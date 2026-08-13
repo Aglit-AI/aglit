@@ -5962,6 +5962,26 @@ app.get('/me', requireAuth, async c => {
     );
   }
 
+  // A readable CSRF cookie can be evicted or left stale independently of the
+  // HttpOnly host session cookie (for example after login/session transfer or
+  // a browser restore). Re-issue the token proven by the consolidated session
+  // boundary so clients can repair one failed mutation without weakening CSRF
+  // validation or creating a second authentication path.
+  const sessionCsrfToken = c.get('sessionCsrfToken');
+  if (typeof sessionCsrfToken === 'string' && sessionCsrfToken.trim().length > 0) {
+    const authService = c.get('authService') as AuthorizationService;
+    c.header(
+      'Set-Cookie',
+      `${authService.getCsrfCookieName()}=${encodeURIComponent(sessionCsrfToken)}; ${authService.getCsrfCookieOptions(
+        {
+          secure: isSecureRequest(c.req.url),
+          sameSite: 'Lax',
+        }
+      )}`,
+      { append: true }
+    );
+  }
+
   const associatedCompany = await resolveAssociatedCompanyForUser(c.env, authenticatedUser);
   return c.json({
     user: {

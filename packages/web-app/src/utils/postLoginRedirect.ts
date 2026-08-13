@@ -1,5 +1,39 @@
 const LOCAL_DEV_HOSTNAMES = new Set(['localhost', '127.0.0.1', '0.0.0.0']);
 
+const unwrapNestedLoginRedirect = (parsed: URL): URL | null => {
+  let current = parsed;
+  const visited = new Set<string>();
+
+  for (let depth = 0; depth < 12; depth += 1) {
+    const serialized = current.toString();
+    if (visited.has(serialized)) {
+      return null;
+    }
+    visited.add(serialized);
+
+    const nestedRedirect = current.searchParams.get('redirectTo');
+    const isLoginEntry = current.pathname === '/' && current.searchParams.get('login') === '1';
+    if (isLoginEntry && !nestedRedirect) {
+      return null;
+    }
+    if (!isLoginEntry && nestedRedirect === null) {
+      return current;
+    }
+
+    if (!nestedRedirect) {
+      return current;
+    }
+
+    try {
+      current = new URL(nestedRedirect);
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
+};
+
 const normalizeRedirectUrl = (parsed: URL): string | null => {
   const normalized = parsed.hostname.trim().toLowerCase();
   if (LOCAL_DEV_HOSTNAMES.has(normalized) || normalized.endsWith('.localhost')) {
@@ -30,7 +64,10 @@ export const normalizePostLoginRedirect = (value: string | null | undefined): st
   }
 
   try {
-    const parsed = new URL(value.trim());
+    const parsed = unwrapNestedLoginRedirect(new URL(value.trim()));
+    if (!parsed) {
+      return null;
+    }
     if (
       (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') ||
       parsed.username ||

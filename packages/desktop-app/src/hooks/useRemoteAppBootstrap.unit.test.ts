@@ -77,7 +77,16 @@ describe('useRemoteAppBootstrap authorization request lifecycle', () => {
     );
     expect(source).toContain('if (ok && payload?.authenticated === true) {');
     expect(source).toContain('setHasAuthorizedWorkspaceShell(true);');
-    expect(source).toContain('hasAuthorizedWorkspaceShell ||\n              isAuthenticated ||');
+    expect(source).toContain('(hasAuthorizedWorkspaceShell && remoteRuntimeAuthReady) ||');
     expect(source).toContain('setHasAuthorizedWorkspaceShell(false);');
+  });
+
+  it('routes a fresh key-binding 2FA challenge to the runtime verification screen', () => {
+    expect(source).toContain(
+      'let freshAuthenticationPayload: RemoteSurfaceAuthPayload | null = null'
+    );
+    expect(source).toContain('freshAuthenticationPayload = authenticateResult.payload');
+    expect(source).toContain('freshAuthenticationPayload?.requiresTwoFactor === true');
+    expect(source).toContain('setShowTwoFactorPage(canPromptForRemoteLogin && requiresTwoFactor)');
   });
 });

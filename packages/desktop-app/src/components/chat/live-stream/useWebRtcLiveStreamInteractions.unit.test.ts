@@ -409,6 +409,63 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     }
   });
 
+  it('waits for queued text dispatch before sending Enter to the same remote target', async () => {
+    let resolveTypeRequest: ((value: unknown) => void) | null = null;
+    jest.mocked(runtimeAPI.requestEndpoint).mockImplementation((endpoint, options: any) => {
+      if (
+        endpoint === RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT &&
+        options?.input?.body?.type === 'type'
+      ) {
+        return new Promise(resolve => {
+          resolveTypeRequest = resolve;
+        }) as never;
+      }
+      return Promise.resolve({}) as never;
+    });
+
+    const payloads: SentInputPayload[] = [];
+    render(
+      createElement(InteractionHarness, {
+        payloads,
+        directInputReady: false,
+        deviceId: 'device-1',
+        workspaceId: 'workspace-1',
+      })
+    );
+    const stream = screen.getByTestId('stream');
+    stream.focus();
+
+    fireEvent.keyDown(stream, { key: 'a', bubbles: true, cancelable: true });
+    fireEvent.keyDown(stream, { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true });
+
+    await waitFor(() => {
+      expect(runtimeAPI.requestEndpoint).toHaveBeenCalledTimes(1);
+      expect(runtimeAPI.requestEndpoint).toHaveBeenCalledWith(
+        RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT,
+        expect.objectContaining({
+          input: expect.objectContaining({
+            body: expect.objectContaining({ type: 'type', text: 'a' }),
+          }),
+        })
+      );
+    });
+
+    resolveTypeRequest?.({});
+
+    await waitFor(() => {
+      expect(runtimeAPI.requestEndpoint).toHaveBeenCalledTimes(2);
+      expect(runtimeAPI.requestEndpoint).toHaveBeenNthCalledWith(
+        2,
+        RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT,
+        expect.objectContaining({
+          input: expect.objectContaining({
+            body: expect.objectContaining({ type: 'key', key: 'enter' }),
+          }),
+        })
+      );
+    });
+  });
+
   it('discards a pending printable batch when the interaction surface unmounts', () => {
     jest.useFakeTimers();
     try {
@@ -842,7 +899,56 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     );
   });
 
-  it('maps cropped oversized live desktop video through the visible stream surface', () => {
+  it('preserves remote coordinates when the padded chat viewport clips the desktop media', () => {
+    const payloads: SentInputPayload[] = [];
+    render(
+      createElement(InteractionHarness, {
+        payloads,
+        containerRect: { x: 20, y: 40, width: 280, height: 140 },
+        videoRect: { x: 0, y: 20, width: 320, height: 180 },
+        videoNaturalSize: { width: 320, height: 180 },
+        videoObjectFit: 'fill',
+        currentFrame: {
+          captureWidth: 320,
+          captureHeight: 180,
+          viewportWidth: 320,
+          viewportHeight: 180,
+          displayBounds: { x: 0, y: 0, width: 320, height: 180 },
+          devicePixelRatio: 1,
+        } as unknown as VisualFrame,
+      })
+    );
+    const stream = screen.getByTestId('stream');
+
+    fireEvent.pointerDown(stream, {
+      pointerId: 1,
+      pointerType: 'mouse',
+      button: 0,
+      buttons: 1,
+      clientX: 20,
+      clientY: 40,
+    });
+    fireEvent.pointerUp(stream, {
+      pointerId: 1,
+      pointerType: 'mouse',
+      button: 0,
+      buttons: 0,
+      clientX: 20,
+      clientY: 40,
+    });
+    fireEvent.click(stream, { button: 0, clientX: 20, clientY: 40 });
+
+    expect(payloads.find(payload => payload.type === 'click')).toEqual(
+      expect.objectContaining({
+        type: 'click',
+        x: 20,
+        y: 20,
+        coordinateSystem: 'display',
+      })
+    );
+  });
+
+  it('maps cropped oversized live desktop video through the full decoded stream surface', () => {
     const payloads: SentInputPayload[] = [];
     render(
       createElement(InteractionHarness, {
@@ -891,7 +997,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     expect(payloads.find(payload => payload.type === 'click')).toEqual(
       expect.objectContaining({
         type: 'click',
-        x: 0,
+        x: 418,
         y: 450,
         coordinateSystem: 'display',
       })
@@ -1342,7 +1448,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     expect(payloads[0].modifiers).not.toEqual(expect.objectContaining({ control: true }));
   });
 
-  it('updates clipboard shortcut modifiers when a desktop stream changes from Windows to Mac', () => {
+  it('updates clipboard shortcut modifiers when a desktop stream changes from Windows to Mac', async () => {
     const payloads: SentInputPayload[] = [];
     const { rerender } = render(
       createElement(InteractionHarness, { payloads, remotePlatform: 'windows' })
@@ -1357,15 +1463,17 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
       bubbles: true,
       cancelable: true,
     });
-    expect(payloads).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          type: 'key',
-          key: 'c',
-          modifiers: expect.objectContaining({ control: true }),
-        }),
-      ])
-    );
+    await waitFor(() => {
+      expect(payloads).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: 'key',
+            key: 'c',
+            modifiers: expect.objectContaining({ control: true }),
+          }),
+        ])
+      );
+    });
     payloads.length = 0;
     jest.mocked(runtimeAPI.requestEndpoint).mockClear();
     rerender(createElement(InteractionHarness, { payloads, remotePlatform: 'macos' }));
@@ -1377,6 +1485,17 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
       cancelable: true,
     });
 
+    await waitFor(() => {
+      expect(payloads).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: 'key',
+            key: 'c',
+            modifiers: expect.objectContaining({ command: true }),
+          }),
+        ])
+      );
+    });
     const keyPayloads = payloads.filter(payload => payload.type === 'key' && payload.key === 'c');
     expect(keyPayloads).toEqual([
       expect.objectContaining({

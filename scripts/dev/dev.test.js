@@ -103,6 +103,12 @@ test('automatic preflight cannot stop the packaged managed app', () => {
   ]);
 });
 
+test('managed VM lean preflight prunes stale global session artifacts', () => {
+  const leanVmScript = fs.readFileSync(path.join(__dirname, 'lean-vm.sh'), 'utf8');
+  assert.match(leanVmScript, /prune_stale_session_artifacts/);
+  assert.match(leanVmScript, /scripts\/dev\/prune-stale-sessions\.js/);
+});
+
 test('managed VM detection requires the canonical boolean setting', () => {
   withSettings('true', settingsPath => {
     assert.equal(

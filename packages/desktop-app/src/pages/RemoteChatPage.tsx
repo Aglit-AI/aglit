@@ -5367,15 +5367,8 @@ export function RemoteChatPage({
     }
     const placeholderAgentId = sessionAgentId ?? 'root-agent';
 
-    const isHostedRemoteRoute = isRemoteAccessPagePath(pathname);
-    if (isHostedRemoteRoute) {
-      return;
-    }
-
     let cancelled = false;
     let pollTimer: number | null = null;
-    let hostedPollAttempts = 0;
-    const hostedFastPollLimit = 180;
 
     const pollConversation = async () => {
       try {
@@ -5430,18 +5423,12 @@ export function RemoteChatPage({
           }
         }
       } catch (error) {
-        if (!cancelled && !isHostedRemoteRoute) {
+        if (!cancelled) {
           console.warn('[RemoteChatPage] Conversation poll failed:', error);
         }
       } finally {
         if (!cancelled) {
-          if (isHostedRemoteRoute) {
-            hostedPollAttempts += 1;
-            const nextDelay = hostedPollAttempts < hostedFastPollLimit ? 500 : 2500;
-            pollTimer = window.setTimeout(pollConversation, nextDelay);
-          } else {
-            pollTimer = window.setTimeout(pollConversation, 2000);
-          }
+          pollTimer = window.setTimeout(pollConversation, 2000);
         }
       }
     };

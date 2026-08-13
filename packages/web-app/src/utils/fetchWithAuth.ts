@@ -118,6 +118,29 @@ export function setupGlobalFetchInterceptor(): void {
 
   // Safe HTTP methods that don't need CSRF protection
   const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+  const CSRF_REPAIR_PATH = '/api/users/me';
+
+  const isInvalidCsrfResponse = async (response: Response): Promise<boolean> => {
+    if (response.status !== 403) return false;
+    try {
+      const body = await response.clone().json();
+      const code = body?.code ?? body?.reason ?? body?.error?.code ?? body?.error;
+      const message = body?.message ?? body?.error?.message;
+      return (
+        code === 'csrf_invalid' ||
+        (typeof message === 'string' && message.toLowerCase().includes('invalid csrf'))
+      );
+    } catch {
+      return false;
+    }
+  };
+
+  const withCurrentCsrfHeader = (requestInit: RequestInit | undefined): RequestInit => {
+    const csrfToken = readCookie('aglit_csrf_token');
+    const headers = new Headers(requestInit?.headers || {});
+    if (csrfToken) headers.set('X-AGLIT-CSRF', csrfToken);
+    return { ...requestInit, headers };
+  };
 
   // Override window.fetch with our wrapper
   window.fetch = async function (input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
@@ -140,7 +163,21 @@ export function setupGlobalFetchInterceptor(): void {
       }
     }
 
-    const response = await originalFetch(input, init);
+    let response = await originalFetch(input, init);
+
+    // CSRF remains deny-by-default on the server. If the readable token cookie
+    // drifted from the still-valid HttpOnly session, refresh it through the
+    // authenticated /users/me boundary and retry this mutation exactly once.
+    if (needsCsrf && (await isInvalidCsrfResponse(response))) {
+      const repairResponse = await originalFetch(CSRF_REPAIR_PATH, {
+        method: 'GET',
+        credentials: 'include',
+        cache: 'no-store',
+      });
+      if (repairResponse.ok) {
+        response = await originalFetch(input, withCurrentCsrfHeader(init));
+      }
+    }
 
     // Automatically redirect on 401 or 403 for any fetch call
     // 401 = Unauthorized (no valid session)

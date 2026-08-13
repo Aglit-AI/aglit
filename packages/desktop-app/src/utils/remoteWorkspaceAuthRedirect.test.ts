@@ -37,6 +37,16 @@ describe('remoteWorkspaceAuthRedirect', () => {
     );
   });
 
+  it('preserves the local app host and does not recursively wrap an existing login URL', () => {
+    const scopedRoute =
+      'http://app.localhost:8788/devices/device123/workspaces/workspace123/chats/session123';
+    const loginUrl = buildRemoteWorkspaceLoginUrl(scopedRoute);
+    expect(loginUrl).toBe(
+      'http://app.localhost:8788/?redirectTo=http%3A%2F%2Fapp.localhost%3A8788%2Fdevices%2Fdevice123%2Fworkspaces%2Fworkspace123%2Fchats%2Fsession123&login=1'
+    );
+    expect(buildRemoteWorkspaceLoginUrl(loginUrl)).toBe(loginUrl);
+  });
+
   it('redirects only on auth_required workspace responses', () => {
     expect(
       shouldRedirectRemoteWorkspaceAuthToApp({

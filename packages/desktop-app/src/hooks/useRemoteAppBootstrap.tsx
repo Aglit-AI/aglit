@@ -2382,6 +2382,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           }
         }
 
+        let freshAuthenticationPayload: RemoteSurfaceAuthPayload | null = null;
         const authenticateWithFreshKeyBinding =
           async (): Promise<PublicApiSecurityBootstrapResult | null> => {
             const injectedRemoteUserEmail =
@@ -2412,12 +2413,16 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
                       : {}),
                   },
                 });
+                freshAuthenticationPayload = authenticateResult.payload;
                 return authenticateResult.ok && authenticateResult.payload?.authenticated === true
                   ? authenticateResult.payload
                   : null;
               },
             });
             const authenticatePayload = result?.payload ?? null;
+            if (authenticatePayload) {
+              freshAuthenticationPayload = authenticatePayload;
+            }
 
             if (authenticatePayload?.authenticated === true && result?.bootstrap) {
               const serverEncryptionPublicKey =
@@ -2553,12 +2558,18 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
             return;
           }
           const reason =
+            readTrimmedString(freshAuthenticationPayload?.reason) ??
+            readTrimmedString(freshAuthenticationPayload?.error) ??
             readTrimmedString(payload?.reason) ??
             readTrimmedString(payload?.error) ??
             'no_encryption_key';
-          const requiresEmail = payload?.requiresEmail === true;
+          const requiresEmail =
+            freshAuthenticationPayload?.requiresEmail === true || payload?.requiresEmail === true;
           // Only the explicit server flag for 2FA challenge. Setup reasons are for repair, not 2FA UI.
-          const requiresTwoFactor = !tunnelUnreachable && payload?.requiresTwoFactor === true;
+          const requiresTwoFactor =
+            !tunnelUnreachable &&
+            (freshAuthenticationPayload?.requiresTwoFactor === true ||
+              payload?.requiresTwoFactor === true);
           console.warn(
             '[RemoteSurface] Authenticated response missing runtime bootstrap material',
             {
@@ -2582,6 +2593,17 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           ) {
             return;
           }
+          if (canPromptForRemoteLogin && requiresTwoFactor) {
+            setAuthenticatedAccountLabel(null);
+            setAuthenticatedAccountSecondaryLabel(null);
+            setAuthenticatedAccountUsesUserOauth(false);
+            setIsAuthenticated(false);
+            setRemoteRuntimeAuthReady(false);
+            setError(null);
+            setShowLoginDialog(false);
+            setShowTwoFactorPage(true);
+            return;
+          }
           lastAuthenticatedScopeRef.current = null;
           clearStaleRemoteWorkspaceSessionState();
           setAuthenticatedAccountLabel(null);
@@ -2590,8 +2612,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           setIsAuthenticated(false);
           setRemoteRuntimeAuthReady(false);
           setError(tunnelUnreachable ? readTrimmedString(payload?.message) : null);
-          setShowLoginDialog(canPromptForRemoteLogin && requiresEmail);
-          setShowTwoFactorPage(canPromptForRemoteLogin && requiresTwoFactor && !requiresEmail);
+          setShowLoginDialog(canPromptForRemoteLogin && requiresEmail && !requiresTwoFactor);
+          setShowTwoFactorPage(canPromptForRemoteLogin && requiresTwoFactor);
           return;
         }
 
@@ -2942,8 +2964,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         ? 'error'
         : requiresWorkspaceBootstrap
           ? 'booting'
-          : hasAuthorizedWorkspaceShell ||
-              isAuthenticated ||
+          : (hasAuthorizedWorkspaceShell && remoteRuntimeAuthReady) ||
+              (isAuthenticated && remoteRuntimeAuthReady) ||
               canOptimisticallyRenderMobileRemoteApp ||
               hasOptimisticRemoteShellContext ||
               canRenderShellForSelectedDeviceError

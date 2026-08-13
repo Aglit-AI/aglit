@@ -7,10 +7,7 @@ import {
 
 const isLocalDevHostname = (hostname: string): boolean => {
   const normalized = hostname.trim().toLowerCase();
-  return (
-    isLoopbackHostname(normalized) ||
-    normalized.endsWith('.localhost')
-  );
+  return isLoopbackHostname(normalized) || normalized.endsWith('.localhost');
 };
 
 const PRODUCTION_LOGIN_ORIGIN = 'https://app.aglit.ai';
@@ -109,8 +106,26 @@ export const buildRemoteWorkspaceLoginUrl = (
   }
 ): string => {
   const workspaceUrl = new URL(currentUrl);
+  const existingRedirect = readTrimmedSearchParam(workspaceUrl, 'redirectTo');
+  if (workspaceUrl.pathname === '/' && workspaceUrl.searchParams.get('login') === '1') {
+    if (!existingRedirect) {
+      return workspaceUrl.toString();
+    }
+    try {
+      const normalizedRedirect = normalizeUserFacingRemoteRedirectTarget(existingRedirect);
+      const loginOrigin = isLocalDevHostname(workspaceUrl.hostname)
+        ? (options?.localAppOrigin ?? workspaceUrl.origin)
+        : (options?.productionAppOrigin ?? PRODUCTION_LOGIN_ORIGIN);
+      const loginUrl = new URL('/', loginOrigin);
+      loginUrl.searchParams.set('redirectTo', normalizedRedirect);
+      loginUrl.searchParams.set('login', '1');
+      return loginUrl.toString();
+    } catch {
+      return workspaceUrl.toString();
+    }
+  }
   const loginOrigin = isLocalDevHostname(workspaceUrl.hostname)
-    ? (options?.localAppOrigin ?? getLocalAppPublicOrigin())
+    ? (options?.localAppOrigin ?? workspaceUrl.origin ?? getLocalAppPublicOrigin())
     : (options?.productionAppOrigin ?? PRODUCTION_LOGIN_ORIGIN);
   const loginUrl = new URL('/', loginOrigin);
   loginUrl.searchParams.set('redirectTo', normalizeUserFacingRemoteRedirectTarget(currentUrl));

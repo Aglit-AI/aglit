@@ -301,6 +301,21 @@ preserve_chrome() {
   log 'Leaving Chrome running; authenticated browser state is never restarted by lean-vm'
 }
 
+prune_stale_session_artifacts() {
+  local prune_script="${project_root}/scripts/dev/prune-stale-sessions.js"
+  if [ ! -f "$prune_script" ]; then
+    log 'Session-prune helper is unavailable; skipping stale global session cleanup'
+    return
+  fi
+
+  log 'Pruning global session artifacts older than the retention window before dev startup'
+  if [ "$dry_run" -eq 1 ]; then
+    node "$prune_script" --dry-run || true
+  else
+    node "$prune_script" || true
+  fi
+}
+
 stop_screen_sharing_if_requested() {
   if [ "$stop_screen_sharing" -eq 0 ]; then
     log 'Leaving Screen Sharing running; pass --stop-screen-sharing when screenshots/CUA are enough'
@@ -419,6 +434,7 @@ stop_packaged_managed_app
 stop_stale_probe_processes
 shutdown_simulators
 preserve_chrome
+prune_stale_session_artifacts
 stop_screen_sharing_if_requested
 prioritize_managed_runtime
 print_memory_summary 'After cleanup'

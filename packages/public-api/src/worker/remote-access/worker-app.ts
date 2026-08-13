@@ -3235,8 +3235,8 @@ const getAppBaseUrl = (env: RemoteChatEnv): string => {
     // Extract port 6173 from DEV_ALLOWED_ORIGINS if present, otherwise default to 6173
     const allowedOrigins = parseAllowedOrigins(env);
     const webAppOrigin =
-      allowedOrigins.find(o => o.includes('.localhost:8788')) ??
-      allowedOrigins.find(o => o.includes(':6173'));
+      allowedOrigins.find(o => o.includes(':6173')) ??
+      allowedOrigins.find(o => o.includes('.localhost:8788'));
     return webAppOrigin || getLocalAppPublicOrigin();
   }
   return 'https://app.aglit.ai';
@@ -8051,7 +8051,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         title: 'Sign in required',
         message: 'Sign in to access this workspace.',
         hint: 'Authenticate before opening a scoped workspace page.',
-        actions: [{ label: 'Sign in', href: 'https://app.aglit.ai/', primary: true }],
+        actions: [{ label: 'Sign in', href: `${getAppBaseUrl(env)}/`, primary: true }],
       },
       nonce
     );
@@ -8065,7 +8065,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         title: 'Sign in required',
         message: 'Sign in to access this workspace.',
         hint: 'Authenticate before requesting workspace agents, chats, or resources.',
-        actions: [{ label: 'Sign in', href: 'https://app.aglit.ai/', primary: true }],
+        actions: [{ label: 'Sign in', href: `${getAppBaseUrl(env)}/`, primary: true }],
       },
       nonce
     );
@@ -8098,7 +8098,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         title: 'Sign in required',
         message: 'Sign in with your Google account to use Anywhere Access.',
         hint: 'The web app needs to verify your identity before it can connect to your desktop agent.',
-        actions: [{ label: 'Sign in', href: 'https://app.aglit.ai/', primary: true }],
+        actions: [{ label: 'Sign in', href: `${getAppBaseUrl(env)}/`, primary: true }],
       },
       nonce
     );
@@ -8821,6 +8821,12 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         response.status === 401 ||
         parsedAuthenticated === false ||
         (!parsedAuthenticated && !userId);
+      const isPendingRuntimeTwoFactorChallenge = Boolean(
+        isRecord(parsed) &&
+        parsed.authenticated === false &&
+        parsed.requiresTwoFactor === true &&
+        isRecord(parsed.challenge)
+      );
       let scopedPublishedWorkspaceAccess: Record<string, unknown> | null = null;
       if (isRecord(enriched) && hasScopedAccessContext) {
         scopedPublishedWorkspaceAccess = await loadPublishedWorkspaceAccessPayload();
@@ -8861,11 +8867,15 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         });
         enriched = {
           ...enriched,
-          authenticated: fallbackAuth.authenticated,
+          // A signed-in public account and a verified remote runtime session are
+          // distinct boundaries. Preserve a device-issued 2FA challenge instead of
+          // rewriting it into an email-login response merely because the runtime has
+          // not authenticated yet.
+          authenticated: isPendingRuntimeTwoFactorChallenge ? false : fallbackAuth.authenticated,
           requiresApiKey: fallbackAuth.requiresApiKey,
-          requiresEmail: fallbackAuth.requiresEmail,
+          requiresEmail: isPendingRuntimeTwoFactorChallenge ? false : fallbackAuth.requiresEmail,
           authMode: fallbackAuth.authMode,
-          ...(fallbackAuth.requiresEmail
+          ...(!isPendingRuntimeTwoFactorChallenge && fallbackAuth.requiresEmail
             ? { allowedEmailPatterns: fallbackAuth.allowedEmailPatterns }
             : {}),
           ...(fallbackAuth.authenticatedEmail

@@ -158,6 +158,13 @@ describe('WebRTC polling failure classification', () => {
     );
   });
 
+  it.each([
+    'Stream source unavailable',
+    'Live stream unavailable. The app, browser tab, or window is no longer active.',
+  ])('self-heals a temporarily unavailable stream source: %s', message => {
+    expect(isTransientWebRtcFailure(new Error(message))).toBe(true);
+  });
+
   it('retries while a new Cloudflare publisher track is propagating', () => {
     expect(isTransientWebRtcFailure(new Error('Track not found on remote peer'))).toBe(true);
     expect(isTransientWebRtcFailure(new Error('not_found_track_error'))).toBe(true);

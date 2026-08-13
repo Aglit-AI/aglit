@@ -93,6 +93,21 @@ class ApiClient {
   });
   private hostSessionHydrationPromise: Promise<void> | null = null;
 
+  private async refreshHostCsrfCookie(): Promise<boolean> {
+    if (typeof window === 'undefined') return false;
+    try {
+      const response = await fetch('/api/users/me', {
+        method: 'GET',
+        credentials: 'include',
+        cache: 'no-store',
+        headers: { Accept: 'application/json', ...getRemoteUserAuthHeaders() },
+      });
+      return response.ok && Boolean(readBrowserCookie(HOST_CSRF_COOKIE_NAME));
+    } catch {
+      return false;
+    }
+  }
+
   private async refreshPublicSessionOwnerToken(
     sessionId: string,
     requestHeaders?: Record<string, string>,
@@ -856,6 +871,26 @@ class ApiClient {
             return this.call({
               ...request,
               sessionOwnerRetryAttempted: true,
+            });
+          }
+        }
+
+        const csrfErrorCode = isRecord(errorBody)
+          ? typeof errorBody.error === 'string'
+            ? errorBody.error
+            : typeof errorBody.code === 'string'
+              ? errorBody.code
+              : null
+          : null;
+        const isInvalidCsrf =
+          response.status === 403 &&
+          (csrfErrorCode === 'csrf_invalid' || errorMessage.toLowerCase().includes('invalid csrf'));
+        if (isInvalidCsrf && request.publicAuthRecoveryAttempted !== true) {
+          const refreshed = await this.refreshHostCsrfCookie();
+          if (refreshed) {
+            return this.call({
+              ...request,
+              publicAuthRecoveryAttempted: true,
             });
           }
         }

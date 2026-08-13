@@ -82,14 +82,15 @@ const WEBRTC_VOLATILE_INPUT_MAX_BUFFERED_AMOUNT = 2 * 1024;
 const DESKTOP_DOUBLE_CLICK_MAX_INTERVAL_MS = 500;
 const DESKTOP_DOUBLE_CLICK_MAX_DISTANCE_PX = 8;
 const REMOTE_CLIPBOARD_READ_DELAY_MS = 140;
-type PendingKeyboardTypeDispatch = {
+type PendingKeyboardDispatch = {
+  kind: 'type' | 'action';
   text: string;
   dispatch: (text: string) => Promise<void>;
 };
 type KeyboardTypeDispatchQueue = {
   inFlight: boolean;
   pendingCharacters: number;
-  jobs: PendingKeyboardTypeDispatch[];
+  jobs: PendingKeyboardDispatch[];
 };
 const isPositiveFiniteNumber = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value > 0;
@@ -200,7 +201,10 @@ const resolveDesktopInteractionContentRect = (
   panOffset: { x: number; y: number }
 ): MediaContentRect => {
   if (zoom <= 1) {
-    return clipDesktopMediaContentRectToVisibleSurface(media, transformedContentRect, 'desktop');
+    // Keep the full decoded desktop content rect as the normalization basis. The stream
+    // viewport may clip that rect because the chat shell reserves header/footer spacing;
+    // treating only the visible slice as the full display shifts every dispatched click.
+    return transformedContentRect;
   }
 
   const parentRect = media.parentElement?.getBoundingClientRect();
@@ -785,7 +789,12 @@ export const useWebRtcLiveStreamInteractions = ({
   }, []);
 
   const enqueueKeyboardTypeDispatch = useCallback(
-    (targetIdentity: string, text: string, dispatch: (text: string) => Promise<void>): boolean => {
+    (
+      targetIdentity: string,
+      text: string,
+      dispatch: (text: string) => Promise<void>,
+      kind: PendingKeyboardDispatch['kind'] = 'type'
+    ): boolean => {
       const queues = keyboardTypeDispatchQueuesRef.current;
       let queue = queues.get(targetIdentity);
       if (!queue) {
@@ -802,11 +811,11 @@ export const useWebRtcLiveStreamInteractions = ({
       }
 
       const lastJob = queue.jobs[queue.jobs.length - 1];
-      if (lastJob) {
+      if (lastJob?.kind === 'type' && kind === 'type') {
         lastJob.text += text;
         lastJob.dispatch = dispatch;
       } else {
-        queue.jobs.push({ text, dispatch });
+        queue.jobs.push({ kind, text, dispatch });
       }
       queue.pendingCharacters += text.length;
       if (queue.inFlight) {
@@ -845,6 +854,21 @@ export const useWebRtcLiveStreamInteractions = ({
     []
   );
 
+  const enqueueKeyboardActionDispatch = useCallback(
+    (dispatch: () => Promise<void>): boolean => {
+      if (!remoteKeyboardTargetIdentity) {
+        return false;
+      }
+      return enqueueKeyboardTypeDispatch(
+        remoteKeyboardTargetIdentity,
+        '',
+        async () => dispatch(),
+        'action'
+      );
+    },
+    [enqueueKeyboardTypeDispatch, remoteKeyboardTargetIdentity]
+  );
+
   const flushPendingKeyboardType = useCallback(
     (expectedGeneration?: number) => {
       if (
@@ -862,12 +886,14 @@ export const useWebRtcLiveStreamInteractions = ({
       if (!currentInteraction.isReady) {
         return;
       }
-      const targetIdentity = `${sessionId ?? ''}\u0000${streamId ?? ''}`;
-      enqueueKeyboardTypeDispatch(targetIdentity, text, nextText =>
+      if (!remoteKeyboardTargetIdentity) {
+        return;
+      }
+      enqueueKeyboardTypeDispatch(remoteKeyboardTargetIdentity, text, nextText =>
         currentInteraction.type({ text: nextText })
       );
     },
-    [clearPendingKeyboardType, enqueueKeyboardTypeDispatch, sessionId, streamId]
+    [clearPendingKeyboardType, enqueueKeyboardTypeDispatch, remoteKeyboardTargetIdentity]
   );
 
   const queueKeyboardType = useCallback(
@@ -4556,11 +4582,13 @@ export const useWebRtcLiveStreamInteractions = ({
       if (mappedSpecialKey) {
         preventDefaultIfAllowed(event);
         flushPendingKeyboardType();
-        void interaction.key({
-          key: mappedSpecialKey,
-          reason: 'User key press',
-          modifiers: buildRemoteModifiers(),
-        });
+        enqueueKeyboardActionDispatch(() =>
+          interaction.key({
+            key: mappedSpecialKey,
+            reason: 'User key press',
+            modifiers: buildRemoteModifiers(),
+          })
+        );
       } else if (event.key.length === 1 && (event.metaKey || event.ctrlKey || event.altKey)) {
         preventDefaultIfAllowed(event);
         flushPendingKeyboardType();
@@ -4570,16 +4598,16 @@ export const useWebRtcLiveStreamInteractions = ({
           modifiers: buildRemoteModifiers(),
         };
         if (isPasteShortcut) {
-          void (async () => {
+          enqueueKeyboardActionDispatch(async () => {
             await syncBrowserClipboardToRemote();
             await interaction.key(keyPayload);
-          })();
+          });
         } else if (isCopyShortcut) {
-          void (async () => {
+          enqueueKeyboardActionDispatch(async () => {
             await copyRemoteSelectionToBrowserClipboard(keyPayload);
-          })();
+          });
         } else {
-          void interaction.key(keyPayload);
+          enqueueKeyboardActionDispatch(() => interaction.key(keyPayload));
         }
       } else if (event.key.length === 1) {
         preventDefaultIfAllowed(event);
@@ -4587,59 +4615,68 @@ export const useWebRtcLiveStreamInteractions = ({
       } else if (event.key === 'Enter') {
         preventDefaultIfAllowed(event);
         flushPendingKeyboardType();
-        void interaction.key({
-          key: 'enter',
-          reason: 'User Enter key press',
-          modifiers: {
-            shift: event.shiftKey || undefined,
-            control: event.ctrlKey || undefined,
-            option: event.altKey || undefined,
-            command: event.metaKey || undefined,
-          },
-        });
+        enqueueKeyboardActionDispatch(() =>
+          interaction.key({
+            key: 'enter',
+            reason: 'User Enter key press',
+            modifiers: {
+              shift: event.shiftKey || undefined,
+              control: event.ctrlKey || undefined,
+              option: event.altKey || undefined,
+              command: event.metaKey || undefined,
+            },
+          })
+        );
       } else if (event.key === 'Tab') {
         preventDefaultIfAllowed(event);
         flushPendingKeyboardType();
-        void interaction.key({
-          key: 'tab',
-          reason: 'User Tab key press',
-          modifiers: {
-            shift: event.shiftKey || undefined,
-            control: event.ctrlKey || undefined,
-            option: event.altKey || undefined,
-            command: event.metaKey || undefined,
-          },
-        });
+        enqueueKeyboardActionDispatch(() =>
+          interaction.key({
+            key: 'tab',
+            reason: 'User Tab key press',
+            modifiers: {
+              shift: event.shiftKey || undefined,
+              control: event.ctrlKey || undefined,
+              option: event.altKey || undefined,
+              command: event.metaKey || undefined,
+            },
+          })
+        );
       } else if (event.key === 'Backspace') {
         preventDefaultIfAllowed(event);
         flushPendingKeyboardType();
-        void interaction.key({
-          key: 'backspace',
-          reason: 'User Backspace key press',
-          modifiers: {
-            shift: event.shiftKey || undefined,
-            control: event.ctrlKey || undefined,
-            option: event.altKey || undefined,
-            command: event.metaKey || undefined,
-          },
-        });
+        enqueueKeyboardActionDispatch(() =>
+          interaction.key({
+            key: 'backspace',
+            reason: 'User Backspace key press',
+            modifiers: {
+              shift: event.shiftKey || undefined,
+              control: event.ctrlKey || undefined,
+              option: event.altKey || undefined,
+              command: event.metaKey || undefined,
+            },
+          })
+        );
       } else if (event.key === 'Delete') {
         preventDefaultIfAllowed(event);
         flushPendingKeyboardType();
-        void interaction.key({
-          key: 'delete',
-          reason: 'User Delete key press',
-          modifiers: {
-            shift: event.shiftKey || undefined,
-            control: event.ctrlKey || undefined,
-            option: event.altKey || undefined,
-            command: event.metaKey || undefined,
-          },
-        });
+        enqueueKeyboardActionDispatch(() =>
+          interaction.key({
+            key: 'delete',
+            reason: 'User Delete key press',
+            modifiers: {
+              shift: event.shiftKey || undefined,
+              control: event.ctrlKey || undefined,
+              option: event.altKey || undefined,
+              command: event.metaKey || undefined,
+            },
+          })
+        );
       }
     },
     [
       flushPendingKeyboardType,
+      enqueueKeyboardActionDispatch,
       hasExplicitRemoteKeyboardOwnership,
       hasStreamInputFocus,
       interaction,

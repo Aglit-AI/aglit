@@ -441,7 +441,7 @@ describe('Remote chat proxy session sync security', () => {
   });
 
   it('prefers remote session header over cookie', async () => {
-    const env = createEnv();
+    const env = await createEnvWithRemoteWorkerIdentity();
     await env.USER_REGISTRY.put(
       'user:google_123',
       JSON.stringify({
@@ -3658,6 +3658,27 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     expect(env.ASSETS.fetch).not.toHaveBeenCalled();
   });
 
+  it('keeps the unauthenticated scoped-page sign-in action on the local app origin', async () => {
+    const app = createApp();
+    const env = {
+      ...createProdEnv(),
+      DEV_ALLOWED_ORIGINS: 'http://app.localhost:8788,http://localhost:6173',
+    };
+
+    const response = await app.request(
+      'https://app.aglit.ai/devices/device-shared/workspaces/workspace123/chats',
+      { method: 'GET' },
+      env as any
+    );
+
+    expect(response.status).toBe(401);
+    const body = await response.text();
+    expect(body).toContain('href="http://localhost:6173/"');
+    expect(body).not.toContain('href="https://app.aglit.ai/"');
+    expect(body).not.toContain('workspace123');
+    expect(body).not.toContain('device-shared');
+  });
+
   it('serves an explicit scoped page after the public session is authenticated', async () => {
     authState.session = {
       sessionId: 'session-scoped-page',
@@ -4656,6 +4677,82 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
           expect.objectContaining({ deviceId: 'device-mac', deviceName: 'Demo Mac' }),
           expect.objectContaining({ deviceId: 'device-linux', deviceName: 'Demo Linux' }),
         ])
+      );
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  }, 15_000);
+
+  it('preserves a device 2FA challenge for a signed-in scoped workspace user', async () => {
+    authState.session = {
+      sessionId: 'session-workspace-runtime-2fa',
+      userId: 'email_workspace_runtime_2fa',
+      email: 'allen@aglit.ai',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      isValid: true,
+      csrfToken: 'csrf-token',
+    };
+
+    const app = createApp();
+    const env = await createEnvWithRemoteWorkerIdentity();
+    await seedGlobalSharedDevice(env, {
+      deviceId: 'device-runtime-2fa',
+      tunnelUrl: 'https://runtime-2fa.example.com',
+      ownerUserId: 'google_owner_runtime_2fa',
+    });
+
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const request = input instanceof Request ? input : new Request(input);
+      if (
+        request.url.includes('/remote-access/api/auth') ||
+        request.url.includes('/remote-access/user/api/chats/auth')
+      ) {
+        return new Response(
+          JSON.stringify({
+            authenticated: false,
+            requiresTwoFactor: true,
+            reason: 'challenge_required',
+            challenge: {
+              challengeId: 'challenge-runtime-2fa',
+              deviceLabel: 'Mac · Chrome',
+              expiresAt: new Date(Date.now() + 60_000).toISOString(),
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      throw new Error(`Unexpected fetch ${request.url}`);
+    });
+
+    try {
+      const response = await app.request(
+        'https://app.aglit.ai/remote-access/api/auth?workspaceId=5c380cb04542b8c3a1d56ae108cd7c7d&deviceId=device-runtime-2fa',
+        {
+          method: 'POST',
+          headers: {
+            Cookie: 'aglit_session_id=session-workspace-runtime-2fa',
+            'X-AGLIT-CSRF': 'csrf-token',
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({
+            clientInstanceId: 'browser-runtime-2fa',
+            signingPublicKey: 'signing-key',
+            encryptionPublicKey: 'encryption-key',
+          }),
+        },
+        env as any
+      );
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toEqual(
+        expect.objectContaining({
+          authenticated: false,
+          requiresTwoFactor: true,
+          requiresEmail: false,
+          reason: 'challenge_required',
+          challenge: expect.objectContaining({ challengeId: 'challenge-runtime-2fa' }),
+        })
       );
     } finally {
       fetchSpy.mockRestore();

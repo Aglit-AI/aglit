@@ -708,6 +708,8 @@ export const isTransientWebRtcFailure = (error: unknown): boolean => {
   if (
     code === 'publisher_not_ready' ||
     code === 'runtime_unavailable' ||
+    code === 'source_unavailable' ||
+    code === 'stream_source_unavailable' ||
     code === 'authentication_required' ||
     code === 'user_not_found'
   ) {
@@ -735,6 +737,9 @@ export const isTransientWebRtcFailure = (error: unknown): boolean => {
     message.includes('webrtc stream not ready') ||
     message.includes('no healthy runtime generation is available') ||
     message.includes('no ready publisher exists') ||
+    message.includes('stream source unavailable') ||
+    message.includes('live stream unavailable') ||
+    message.includes('no longer active') ||
     // Cloudflare can briefly expose a newly-published session before its media
     // track is subscribable. Keep discovering the replacement publisher instead
     // of leaving the viewer permanently unavailable during a rotation.

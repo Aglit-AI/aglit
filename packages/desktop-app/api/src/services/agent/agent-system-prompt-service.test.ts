@@ -36,6 +36,18 @@ describe('agent system prompt tool approval guidance', () => {
     expect(prompt).toContain(
       'Do not call p1_system request_clarification to ask for the same approval'
     );
+    expect(prompt).toContain(
+      'DEPLOYMENT/RELEASE APPROVALS HAVE AN UNCONDITIONAL IMAGE REQUIREMENT'
+    );
+    expect(prompt).toContain(
+      'populate x_aglit_ai_tool_approval_image on the approval-gated tool call with the returned /session-assets/<agentId>/<sessionId>/... URI'
+    );
+    expect(prompt).toContain(
+      'never assume a terminal, browser, desktop, or tool preview substitutes for it'
+    );
+    expect(prompt).toContain(
+      'For non-deployment actions only, omit x_aglit_ai_tool_approval_image'
+    );
   });
 
   it('warns custom agents to avoid tool IDs and use question-style approval requests', () => {
