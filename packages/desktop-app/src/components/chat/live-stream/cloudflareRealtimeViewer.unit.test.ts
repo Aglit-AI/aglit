@@ -42,7 +42,81 @@ const makePeer = () => {
   };
 };
 
+const getPeerListener = (peer: ReturnType<typeof makePeer>, type: string) =>
+  peer.addEventListener.mock.calls.find(([eventType]) => eventType === type)?.[1] as
+    | ((event: any) => void)
+    | undefined;
+
 describe('CloudflareRealtimeViewer control plane', () => {
+  it('does not reconnect when replacing its own media peer ends the old track', async () => {
+    jest.useFakeTimers();
+    try {
+      const firstMediaPeer = makePeer();
+      const controlPeer = makePeer();
+      const replacementMediaPeer = makePeer();
+      const api = {
+        createSession: jest
+          .fn()
+          .mockResolvedValueOnce({ sessionId: 'viewer-media-1' })
+          .mockResolvedValueOnce({ sessionId: 'viewer-control-1' })
+          .mockResolvedValueOnce({ sessionId: 'viewer-media-2' }),
+        addTracks: jest.fn(async () => ({
+          requiresImmediateRenegotiation: true,
+          sessionDescription: { type: 'offer' as const, sdp: 'video-offer' },
+          tracks: [{ location: 'remote' as const, trackName: 'desktop-video' }],
+        })),
+        renegotiate: jest.fn(async () => undefined),
+        establishDataChannelTransport: jest.fn(async () => ({
+          requiresImmediateRenegotiation: true,
+          sessionDescription: { type: 'offer' as const, sdp: 'control-offer' },
+        })),
+        addDataChannels: jest.fn(async () => ({
+          dataChannels: [
+            {
+              dataChannelName: 'aglit-remote-desktop-input-v1',
+              id: 7,
+              location: 'local' as const,
+            },
+          ],
+        })),
+        closeSession: jest.fn(async () => undefined),
+      };
+      const viewer = new CloudflareRealtimeViewer({
+        api,
+        correlationId: 'viewer:peer-replacement',
+        createPeer: jest
+          .fn()
+          .mockReturnValueOnce(firstMediaPeer as unknown as RTCPeerConnection)
+          .mockReturnValueOnce(controlPeer as unknown as RTCPeerConnection)
+          .mockReturnValueOnce(replacementMediaPeer as unknown as RTCPeerConnection),
+        getSource: async () => ({
+          publisherSessionId: 'publisher-media',
+          videoTrackName: 'desktop-video',
+        }),
+      });
+
+      await viewer.connect();
+      const track = new EventTarget();
+      getPeerListener(
+        firstMediaPeer,
+        'track'
+      )?.({
+        track,
+        streams: [{ getTracks: () => [] }],
+      });
+      (firstMediaPeer as any).connectionState = 'failed';
+      getPeerListener(firstMediaPeer, 'connectionstatechange')?.({});
+      await jest.advanceTimersByTimeAsync(0);
+      track.dispatchEvent(new Event('ended'));
+      await jest.advanceTimersByTimeAsync(1);
+
+      expect(api.createSession).toHaveBeenCalledTimes(3);
+      await viewer.close();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('negotiates input on a peer that is isolated from the video peer', async () => {
     const mediaPeer = makePeer();
     const controlPeer = makePeer();

@@ -63,6 +63,7 @@ export class CloudflareRealtimeViewer {
   private controlSessionId: string | null = null;
   private controlPlanePromise: Promise<void> | null = null;
   private reconnectTimer: number | null = null;
+  private reconnectPromise: Promise<void> | null = null;
   private connectPromise: Promise<void> | null = null;
   private reconnectAttempt = 0;
   private closed = false;
@@ -238,6 +239,11 @@ export class CloudflareRealtimeViewer {
         event.track.addEventListener(
           'ended',
           () => {
+            // Closing/replacing our own peer also ends its remote track. Ignore that local
+            // lifecycle event: reconnecting it creates a second overlapping reconnect loop.
+            if (this.closed || peer !== this.peer) {
+              return;
+            }
             this.emitDisconnectDiagnostic('remote-video-track-ended', { delayMs: 0 });
             this.scheduleReconnect(0, 'remote-video-track-ended');
           },
@@ -594,19 +600,27 @@ export class CloudflareRealtimeViewer {
     if (reason === 'reconnect-retry') {
       this.emitDisconnectDiagnostic(reason, { delayMs: retryDelayMs });
     }
-    this.reconnectTimer = window.setTimeout(() => {
+    this.reconnectTimer = globalThis.setTimeout(() => {
       this.reconnectTimer = null;
-      void this.connectWithPublisherRecovery(true).catch(error => {
-        console.warn('[CloudflareRealtimeViewer] Reconnect failed', error);
-        this.reconnectAttempt += 1;
-        this.scheduleReconnect(undefined, 'reconnect-retry');
-      });
+      if (this.reconnectPromise || this.connectPromise || this.closed) {
+        return;
+      }
+      this.reconnectPromise = this.connectWithPublisherRecovery(true)
+        .catch(error => {
+          console.warn('[CloudflareRealtimeViewer] Reconnect failed', error);
+          this.reconnectAttempt += 1;
+          this.scheduleReconnect(undefined, 'reconnect-retry');
+        })
+        .finally(() => {
+          this.reconnectPromise = null;
+        });
     }, retryDelayMs);
   }
 
   private disposePeer(): void {
-    this.peer?.close();
+    const peer = this.peer;
     this.peer = null;
+    peer?.close();
     this.options.onPeer?.(null);
     this.options.onStream?.(null);
   }
@@ -637,7 +651,7 @@ export class CloudflareRealtimeViewer {
     this.closed = true;
     this.reconnectAttempt = 0;
     if (this.reconnectTimer != null) {
-      window.clearTimeout(this.reconnectTimer);
+      globalThis.clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
     const sessionId = this.sessionId;

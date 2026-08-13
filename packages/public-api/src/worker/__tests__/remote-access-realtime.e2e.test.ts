@@ -4,6 +4,7 @@ import * as nodeCrypto from 'crypto';
 import fs from 'fs';
 import { Hono } from 'hono';
 import path from 'path';
+import { REMOTE_ACCESS_CORS_ALLOWED_HEADERS } from '@aglit-ai/types';
 import { applyRemoteAccessApiRoutes } from '../remote-access-api-worker';
 import {
   type CloudflareRealtimeSessionRecord,
@@ -14,6 +15,23 @@ import {
   storeCloudflareRealtimeSession,
 } from '../cloudflare-realtime-sfu';
 import { createInMemoryKV } from './helpers/in-memory-kv';
+
+describe('remote access CORS headers', () => {
+  it('allows every browser runtime header used by remote chat and stream requests', () => {
+    const allowed = new Set(REMOTE_ACCESS_CORS_ALLOWED_HEADERS.map(header => header.toLowerCase()));
+    for (const header of [
+      'cache-control',
+      'x-aglit-auth-mode',
+      'x-aglit-client-instance',
+      'x-aglit-device-label',
+      'x-aglit-remote-session',
+      'x-aglit-runtime-session-id',
+      'x-aglit-session-owner',
+    ]) {
+      expect(allowed).toContain(header);
+    }
+  });
+});
 
 const authState: {
   session: { sessionId: string; userId: string; email: string; csrfToken: string } | null;
@@ -844,6 +862,43 @@ describe('remote desktop Cloudflare Realtime routes', () => {
         '/v1/apps/realtime-app/sessions/viewer-session/tracks/close',
         '/v1/apps/realtime-app/sessions/viewer-session/datachannels/close',
       ]);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('forgets an already-expired realtime session during cleanup', async () => {
+    const env = await createEnv();
+    await storeCloudflareRealtimeSession(env, {
+      realtimeSessionId: 'expired-viewer-session',
+      participantId: 'viewer-id',
+      participantRole: 'viewer',
+      participantSubject: 'google_viewer',
+      deviceId: 'device-1',
+      workspaceId: 'workspace-1',
+      chatSessionId: 'chat-1',
+      agentId: 'agent-1',
+      streamId: 'display-1',
+      createdAt: new Date().toISOString(),
+      tracks: [{ location: 'remote', mid: '1', trackName: 'desktop-video' }],
+    });
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ errors: [{ code: 'session_not_found' }] }), {
+        status: 404,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+    try {
+      const response = await createApp().request(
+        `https://app.aglit.ai${basePath}/expired-viewer-session`,
+        viewerRequest({ agentId: 'agent-1' }, 'DELETE'),
+        env
+      );
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toEqual({ success: true, alreadyClosed: true });
+      await expect(
+        loadCloudflareRealtimeSession(env, 'expired-viewer-session')
+      ).resolves.toBeNull();
     } finally {
       fetchSpy.mockRestore();
     }

@@ -11784,6 +11784,16 @@ const handleCloseRemoteDesktopRealtimeSession = async (c: HonoRequestContext) =>
     (result): result is PromiseRejectedResult => result.status === 'rejected'
   );
   if (failedCleanup) {
+    // Cloudflare may already have expired a viewer session or its tracks. The local
+    // orchestration record must not keep that dead session discoverable forever: doing so
+    // makes every recovery attach to an unavailable source and produces reconnect storms.
+    if (
+      failedCleanup.reason instanceof CloudflareRealtimeApiError &&
+      (failedCleanup.reason.providerStatus === 404 || failedCleanup.reason.providerStatus === 410)
+    ) {
+      await deleteCloudflareRealtimeSession(getRemoteEnv(c), authorized.record.realtimeSessionId);
+      return respond({ success: true, alreadyClosed: true }, 200);
+    }
     return handleCloudflareRealtimeError(failedCleanup.reason, respond);
   }
   await deleteCloudflareRealtimeSession(getRemoteEnv(c), authorized.record.realtimeSessionId);
