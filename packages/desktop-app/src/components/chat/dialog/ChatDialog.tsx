@@ -4691,18 +4691,30 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     const chooseBetterSession = (
       candidate: SessionConversation | null | undefined,
       best: SessionConversation | null,
-      bestScore: number
-    ): { session: SessionConversation | null; score: number } => {
+      bestScore: { messageCount: number; toolCount: number }
+    ): {
+      session: SessionConversation | null;
+      score: { messageCount: number; toolCount: number };
+    } => {
       if (!candidate) {
         return { session: best, score: bestScore };
       }
-      const candidateScore =
-        (candidate.messages?.length ?? 0) + (candidate.toolExecutions?.length ?? 0);
-      if (candidateScore > bestScore) {
+      const candidateScore = {
+        messageCount: candidate.messages?.length ?? 0,
+        toolCount: candidate.toolExecutions?.length ?? 0,
+      };
+      // The timeline is a conversation surface. A stale tool-heavy snapshot must never outrank a
+      // freshly hydrated transcript merely because it contains more tool executions.
+      if (
+        candidateScore.messageCount > bestScore.messageCount ||
+        (candidateScore.messageCount === bestScore.messageCount &&
+          candidateScore.toolCount > bestScore.toolCount)
+      ) {
         return { session: candidate, score: candidateScore };
       }
       if (
-        candidateScore === bestScore &&
+        candidateScore.messageCount === bestScore.messageCount &&
+        candidateScore.toolCount === bestScore.toolCount &&
         best &&
         isPlaceholderSession(best) &&
         !isPlaceholderSession(candidate)
@@ -4719,7 +4731,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
     let bestSession =
       matchingCurrentSession ?? matchingConversationFromStore ?? matchingInitialSession ?? null;
-    let bestScore = bestSession === matchingCurrentSession ? currentMsgCount + currentToolCount : 0;
+    let bestScore =
+      bestSession === matchingCurrentSession
+        ? { messageCount: currentMsgCount, toolCount: currentToolCount }
+        : {
+            messageCount: bestSession?.messages?.length ?? 0,
+            toolCount: bestSession?.toolExecutions?.length ?? 0,
+          };
 
     ({ session: bestSession, score: bestScore } = chooseBetterSession(
       matchingConversationFromStore,

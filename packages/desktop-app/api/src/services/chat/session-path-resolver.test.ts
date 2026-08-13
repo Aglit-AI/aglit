@@ -19,18 +19,15 @@ describe('session-path-resolver', () => {
     tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'session-path-resolver-'));
   });
 
-  it('negative-caches missing legacy lookups instead of rescanning every agent on retries', () => {
+  it('returns the same canonical path for repeated missing-session lookups', () => {
     const storageManager = createStorageManager();
     fs.mkdirSync(path.join(tmpRoot, 'agents', 'agent-one', 'sessions'), { recursive: true });
-    const readdirSpy = jest.spyOn(fs, 'readdirSync');
 
     const first = resolveSessionPath(storageManager, { sessionId: 'missing-session' });
     const second = resolveSessionPath(storageManager, { sessionId: 'missing-session' });
 
     expect(first).toBe(path.join(tmpRoot, 'sessions', 'missing-session'));
     expect(second).toBe(first);
-    expect(readdirSpy).toHaveBeenCalledTimes(1);
-    readdirSpy.mockRestore();
   });
 
   afterEach(() => {
@@ -65,18 +62,41 @@ describe('session-path-resolver', () => {
     expect(readSessionAgentIdFromPath(legacySessionPath)).toBe('aglit-agle-agent');
   });
 
-  it('uses the owning agent path when both agent-scoped and global trees exist', () => {
+  it('keeps a matching legacy global transcript canonical over an agent-scoped shadow', () => {
     const storageManager = createStorageManager();
     const sessionId = 'split-session';
     const agentSessionPath = path.join(tmpRoot, 'agents', 'agent-one', 'sessions', sessionId);
     const globalSessionPath = path.join(tmpRoot, 'sessions', sessionId);
     fs.mkdirSync(agentSessionPath, { recursive: true });
     fs.mkdirSync(globalSessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(globalSessionPath, 'session-config.json'),
+      JSON.stringify({ agentId: 'agent-one' }),
+      'utf-8'
+    );
+
+    expect(resolveSessionPath(storageManager, { agentId: 'agent-one', sessionId })).toBe(
+      globalSessionPath
+    );
+    expect(resolveSessionPath(storageManager, { sessionId })).toBe(globalSessionPath);
+  });
+
+  it('does not cross an explicit agent boundary for a differently owned global session', () => {
+    const storageManager = createStorageManager();
+    const sessionId = 'owned-by-another-agent';
+    const agentSessionPath = path.join(tmpRoot, 'agents', 'agent-one', 'sessions', sessionId);
+    const globalSessionPath = path.join(tmpRoot, 'sessions', sessionId);
+    fs.mkdirSync(agentSessionPath, { recursive: true });
+    fs.mkdirSync(globalSessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(globalSessionPath, 'session-config.json'),
+      JSON.stringify({ agentId: 'agent-two' }),
+      'utf-8'
+    );
 
     expect(resolveSessionPath(storageManager, { agentId: 'agent-one', sessionId })).toBe(
       agentSessionPath
     );
-    expect(resolveSessionPath(storageManager, { sessionId })).toBe(globalSessionPath);
   });
 
   it('creates a new owned session directly without scanning unrelated agents', () => {

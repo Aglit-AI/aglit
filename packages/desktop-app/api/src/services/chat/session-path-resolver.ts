@@ -42,8 +42,7 @@ export const getAgentSessionPath = (
   agentId: string,
   sessionId: string,
   options?: { ensureDirectory?: boolean; ensureParent?: boolean }
-): string =>
-  storageManager.getFullFilePath(['agents', agentId, 'sessions', sessionId], options);
+): string => storageManager.getFullFilePath(['agents', agentId, 'sessions', sessionId], options);
 
 export const readSessionAgentIdFromPath = (sessionPath: string): string | null => {
   const config = readJsonObject(path.join(sessionPath, 'session-config.json'));
@@ -67,30 +66,24 @@ export const resolveSessionPath = (
   params: { sessionId: string; agentId?: string; ensureDirectory?: boolean }
 ): string => {
   const normalizedAgentId = params.agentId?.trim();
-  const canonicalPath = normalizedAgentId
+  const ownedSessionPath = normalizedAgentId
     ? getAgentSessionPath(storageManager, normalizedAgentId, params.sessionId, {
         ensureParent: params.ensureDirectory,
       })
     : getCanonicalSessionPath(storageManager, params.sessionId, {
         ensureParent: params.ensureDirectory,
       });
-  if (fs.existsSync(canonicalPath)) {
-    rememberSessionPath(params.sessionId, {
-      path: canonicalPath,
-      found: true,
-      expiresAt: Date.now() + FOUND_SESSION_TTL_MS,
-    });
-    return canonicalPath;
-  }
-
-  // Global session storage predates agent-scoped storage. When the owning agent is known, prefer
-  // its direct path and use the global location only as a compatibility fallback. This keeps the
-  // provider, MCP sidecar, tools, todos, and timeline on one tree instead of creating two live
-  // histories for the same session ID.
   const legacyGlobalPath = getCanonicalSessionPath(storageManager, params.sessionId, {
     ensureParent: params.ensureDirectory,
   });
-  if (normalizedAgentId && fs.existsSync(legacyGlobalPath)) {
+  const legacyGlobalAgentId = fs.existsSync(legacyGlobalPath)
+    ? readSessionAgentIdFromPath(legacyGlobalPath)
+    : null;
+
+  // A global session with matching ownership is the canonical history for sessions created before
+  // agent-scoped storage. Prefer it even when a later tool-only agent directory exists, otherwise
+  // that shadow directory can hide the real user/assistant transcript for the same session ID.
+  if (normalizedAgentId && legacyGlobalAgentId === normalizedAgentId) {
     rememberSessionPath(params.sessionId, {
       path: legacyGlobalPath,
       found: true,
@@ -99,18 +92,27 @@ export const resolveSessionPath = (
     return legacyGlobalPath;
   }
 
+  if (fs.existsSync(ownedSessionPath)) {
+    rememberSessionPath(params.sessionId, {
+      path: ownedSessionPath,
+      found: true,
+      expiresAt: Date.now() + FOUND_SESSION_TTL_MS,
+    });
+    return ownedSessionPath;
+  }
+
   const cached = sessionPathCache.get(params.sessionId);
   if (cached && cached.expiresAt > Date.now()) {
     if (!cached.found || fs.existsSync(cached.path)) {
       if (params.ensureDirectory && !cached.found) {
         if (!normalizedAgentId) {
-          fs.mkdirSync(canonicalPath, { recursive: true });
+          fs.mkdirSync(ownedSessionPath, { recursive: true });
           rememberSessionPath(params.sessionId, {
-            path: canonicalPath,
+            path: ownedSessionPath,
             found: true,
             expiresAt: Date.now() + FOUND_SESSION_TTL_MS,
           });
-          return canonicalPath;
+          return ownedSessionPath;
         }
         // An earlier ownership-agnostic miss must not create or return global storage once the
         // caller supplies the owning agent. Continue to the direct agent path below.
@@ -131,11 +133,7 @@ export const resolveSessionPath = (
       if (!agentEntry.isDirectory() || agentEntry.name.startsWith('.')) {
         continue;
       }
-      const legacyPath = getAgentSessionPath(
-        storageManager,
-        agentEntry.name,
-        params.sessionId
-      );
+      const legacyPath = getAgentSessionPath(storageManager, agentEntry.name, params.sessionId);
       if (fs.existsSync(legacyPath)) {
         rememberSessionPath(params.sessionId, {
           path: legacyPath,
@@ -150,20 +148,20 @@ export const resolveSessionPath = (
   }
 
   if (params.ensureDirectory) {
-    fs.mkdirSync(canonicalPath, { recursive: true });
+    fs.mkdirSync(ownedSessionPath, { recursive: true });
     rememberSessionPath(params.sessionId, {
-      path: canonicalPath,
+      path: ownedSessionPath,
       found: true,
       expiresAt: Date.now() + FOUND_SESSION_TTL_MS,
     });
   } else {
     rememberSessionPath(params.sessionId, {
-      path: canonicalPath,
+      path: ownedSessionPath,
       found: false,
       expiresAt: Date.now() + MISSING_SESSION_TTL_MS,
     });
   }
-  return canonicalPath;
+  return ownedSessionPath;
 };
 
 export const discoverCanonicalSessionAgentIds = (
