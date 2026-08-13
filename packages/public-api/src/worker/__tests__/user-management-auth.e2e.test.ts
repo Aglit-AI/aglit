@@ -572,7 +572,7 @@ describe('User management auth routes', () => {
     expect(payload.message).toBe('Invalid CSRF token');
   });
 
-  it('prefers bearer tokens over session cookies when present', async () => {
+  it('prefers a validated consolidated session over an optional bearer token', async () => {
     authState.session = {
       sessionId: 'session-123',
       userId: 'user-123',
@@ -602,10 +602,40 @@ describe('User management auth routes', () => {
     );
 
     expect(response.status).toBe(200);
-    expect(mockAuthService.validateSession).not.toHaveBeenCalled();
+    expect(mockAuthService.validateSession).toHaveBeenCalledWith('session-123');
+    expect(mockAuthService.verifyGoogleApiAccessToken).not.toHaveBeenCalled();
     const payload = (await response.json()) as { user?: { email?: string; id?: string } };
-    expect(payload.user?.email).toBe('bearer@example.com');
-    expect(payload.user?.id).toBe('google_google-42');
+    expect(payload.user?.email).toBe('user@example.com');
+    expect(payload.user?.id).toBe('user-123');
+  });
+
+  it('self-heals an expired bearer token when the consolidated session is valid', async () => {
+    authState.session = {
+      sessionId: 'session-123',
+      userId: 'user-123',
+      email: 'user@example.com',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      isValid: true,
+      csrfToken: 'csrf-token',
+    };
+
+    const response = await app.request(
+      '/me',
+      {
+        method: 'GET',
+        headers: {
+          Authorization: 'Bearer expired-google-token',
+          Cookie: sessionCookie,
+        },
+      },
+      createEnv()
+    );
+
+    expect(response.status).toBe(200);
+    expect(mockAuthService.verifyGoogleApiAccessToken).not.toHaveBeenCalled();
+    const payload = (await response.json()) as { user?: { email?: string } };
+    expect(payload.user?.email).toBe('user@example.com');
   });
 
   it('adds allow-listed company association to /me using email domain and auto-default org', async () => {

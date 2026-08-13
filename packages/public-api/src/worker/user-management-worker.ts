@@ -2994,7 +2994,9 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
     return;
   }
 
-  // Prefer session cookie authentication (unless Bearer token is present)
+  // A validated consolidated session is authoritative for browser requests.
+  // A stale optional Google bearer token must not bypass a valid session and
+  // turn an otherwise authenticated request into a transient 401.
   const cookieHeader = c.req.header('Cookie') ?? c.req.header('cookie') ?? null;
   const spoofTokenFromCookie = parseCookieValue(cookieHeader, SPOOF_TOKEN_COOKIE_NAME)?.trim();
   if (spoofTokenFromCookie && !hasBearerToken) {
@@ -3061,9 +3063,7 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
     sessionId ? `${sessionId.substring(0, 8)}...` : 'none'
   );
 
-  // If Bearer token is present, skip session/CSRF auth and use Bearer token instead
-  // Mobile apps may send cookies automatically but intend to use Bearer auth
-  if (sessionId && !hasBearerToken) {
+  if (sessionId) {
     const session = await authService.validateSession(sessionId);
     if (session) {
       if (!SAFE_HTTP_METHODS.has(c.req.method.toUpperCase())) {
@@ -3127,7 +3127,7 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
     typeof publicSessionHeader === 'string' && publicSessionHeader.trim().length > 0
       ? publicSessionHeader.trim()
       : null;
-  if (publicSessionId && !hasBearerToken) {
+  if (publicSessionId) {
     const isSafeMethod = ['GET', 'HEAD', 'OPTIONS'].includes(c.req.method.toUpperCase());
     const headerToken = c.req.header('X-AGLIT-CSRF') ?? c.req.header('x-aglit-csrf') ?? '';
     const session = await authService.validateSession(publicSessionId);

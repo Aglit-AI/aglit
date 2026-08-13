@@ -1548,12 +1548,24 @@ private func dispatchInput(_ command: InputCommand) throws {
             pid: command.pid,
             windowNumber: command.windowNumber
         )
+        let recentlyAuthorizedTarget: Bool
+        if let pid = command.pid, pid > 0,
+           let windowNumber = command.windowNumber, windowNumber > 0 {
+            recentlyAuthorizedTarget = hasRecentInputAuthorization(
+                for: pid,
+                windowNumber: windowNumber
+            )
+        } else {
+            recentlyAuthorizedTarget = false
+        }
         let forceHid = command.forceHid == true
-            && (secureTarget || focusedEditableTarget || frontmostExactWindow)
+            && (secureTarget || focusedEditableTarget || frontmostExactWindow || recentlyAuthorizedTarget)
         if forceHid {
             let targetKind = secureTarget
                 ? "secure"
-                : focusedEditableTarget ? "focused editable" : "frontmost exact-window"
+                : focusedEditableTarget
+                    ? "focused editable"
+                    : frontmostExactWindow ? "frontmost exact-window" : "recently click-authorized"
             sckLog("Delivering authorized \(targetKind) text through HID system events", force: true)
             typeText(text, forceHid: true)
             break
