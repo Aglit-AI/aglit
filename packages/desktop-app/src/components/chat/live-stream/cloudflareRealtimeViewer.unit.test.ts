@@ -47,6 +47,9 @@ const getPeerListener = (peer: ReturnType<typeof makePeer>, type: string) =>
     | ((event: any) => void)
     | undefined;
 
+const getInputChannel = (peer: ReturnType<typeof makePeer>) =>
+  peer.channels.find(item => item.label === 'aglit-remote-desktop-input-v1')?.channel;
+
 describe('CloudflareRealtimeViewer control plane', () => {
   it('does not reconnect when replacing its own media peer ends the old track', async () => {
     jest.useFakeTimers();
@@ -160,10 +163,17 @@ describe('CloudflareRealtimeViewer control plane', () => {
     });
 
     await viewer.connect();
-    for (let attempt = 0; attempt < 10 && controlPeer.channels.length === 0; attempt += 1) {
+    for (let attempt = 0; attempt < 10 && !getInputChannel(controlPeer); attempt += 1) {
       await Promise.resolve();
     }
-    controlPeer.channels[0]?.channel.emit('message', {
+    for (
+      let attempt = 0;
+      attempt < 10 && api.establishDataChannelTransport.mock.calls.length < 2;
+      attempt += 1
+    ) {
+      await Promise.resolve();
+    }
+    getInputChannel(controlPeer)?.emit('message', {
       data: JSON.stringify({
         type: 'inputControlReady',
         protocolVersion: 2,
@@ -172,22 +182,26 @@ describe('CloudflareRealtimeViewer control plane', () => {
       }),
     });
     expect(viewer.inputTransport.readyState).toBe('open');
-    expect(controlPeer.channels[0]?.channel.send).toHaveBeenCalledWith(
+    expect(getInputChannel(controlPeer)?.send).toHaveBeenCalledWith(
       expect.stringContaining('"type":"inputControlHello"')
     );
-    expect(controlPeer.channels[0]?.channel.send).toHaveBeenCalledWith(
+    expect(getInputChannel(controlPeer)?.send).toHaveBeenCalledWith(
       expect.stringContaining('"type":"inputPing"')
     );
     await viewer.close();
 
     expect(mediaPeer.createDataChannel).not.toHaveBeenCalled();
-    expect(controlPeer.channels.map(item => item.label)).toEqual(['aglit-remote-desktop-input-v1']);
+    expect(controlPeer.channels.map(item => item.label)).toEqual([
+      'server-events',
+      'aglit-remote-desktop-input-v1',
+    ]);
     expect(api.establishDataChannelTransport).toHaveBeenCalledWith({
       sessionId: 'viewer-control',
       sessionDescription: { type: 'offer', sdp: 'offer' },
     });
-    expect(controlPeer.createOffer).toHaveBeenCalledTimes(1);
-    expect(controlPeer.createAnswer).toHaveBeenCalledTimes(1);
+    expect(controlPeer.createOffer).toHaveBeenCalledTimes(2);
+    expect(controlPeer.createAnswer).toHaveBeenCalledTimes(2);
+    expect(api.establishDataChannelTransport).toHaveBeenCalledTimes(2);
     expect(api.renegotiate).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: 'viewer-control' })
     );
@@ -242,10 +256,10 @@ describe('CloudflareRealtimeViewer control plane', () => {
       });
 
       await viewer.connect();
-      for (let attempt = 0; attempt < 10 && firstControlPeer.channels.length === 0; attempt += 1) {
+      for (let attempt = 0; attempt < 10 && !getInputChannel(firstControlPeer); attempt += 1) {
         await Promise.resolve();
       }
-      const firstChannel = firstControlPeer.channels[0]!.channel;
+      const firstChannel = getInputChannel(firstControlPeer)!;
       const controlHelloCount = () =>
         firstChannel.send.mock.calls.filter(([value]) => {
           try {
@@ -257,7 +271,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
       expect(controlHelloCount()).toBe(1);
       await jest.advanceTimersByTimeAsync(2_000);
       expect(controlHelloCount()).toBe(3);
-      firstControlPeer.channels[0]?.channel.emit('message', {
+      getInputChannel(firstControlPeer)?.emit('message', {
         data: JSON.stringify({
           type: 'inputControlReady',
           protocolVersion: 2,
@@ -265,7 +279,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
           heartbeatTimeoutMs: 3_000,
         }),
       });
-      expect(firstControlPeer.channels[0]?.channel.send).toHaveBeenCalledWith(
+      expect(getInputChannel(firstControlPeer)?.send).toHaveBeenCalledWith(
         expect.stringContaining('"type":"inputPing"')
       );
       const helloCountAfterReady = controlHelloCount();
@@ -305,12 +319,12 @@ describe('CloudflareRealtimeViewer control plane', () => {
       await jest.advanceTimersByTimeAsync(1_000);
       for (
         let attempt = 0;
-        attempt < 10 && replacementControlPeer.channels.length === 0;
+        attempt < 10 && !getInputChannel(replacementControlPeer);
         attempt += 1
       ) {
         await Promise.resolve();
       }
-      replacementControlPeer.channels[0]?.channel.emit('message', {
+      getInputChannel(replacementControlPeer)?.emit('message', {
         data: JSON.stringify({
           type: 'inputControlReady',
           protocolVersion: 2,
@@ -321,7 +335,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
 
       expect(api.closeSession).toHaveBeenCalledWith('viewer-control-1');
       expect(firstControlPeer.close).toHaveBeenCalled();
-      expect(replacementControlPeer.channels).toHaveLength(1);
+      expect(replacementControlPeer.channels).toHaveLength(2);
       expect(mediaPeer.close).not.toHaveBeenCalled();
       expect(viewer.inputTransport.readyState).toBe('open');
       await viewer.close();

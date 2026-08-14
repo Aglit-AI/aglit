@@ -317,6 +317,13 @@ export class CloudflareRealtimeViewer {
     this.controlSessionId = session.sessionId;
     const sessionId = session.sessionId;
     try {
+      // Establish SCTP before registering the real local input channel. Cloudflare can allocate
+      // an id for a channel added to a brand-new session, but that source is not subscribable
+      // until the peer has an established data transport; publisher attachment then loops on
+      // `not_found_track_error`. The follow-up negotiation below advertises the negotiated input
+      // channel itself after its provider-local id is known.
+      await establishCloudflareDataChannelTransport(this.options.api, peer, sessionId);
+      if (peer !== this.controlPeer || sessionId !== this.controlSessionId || this.closed) return;
       const dataResponse = await this.options.api.addDataChannels({
         sessionId,
         dataChannels: [
@@ -380,10 +387,8 @@ export class CloudflareRealtimeViewer {
       } else {
         inputChannel.addEventListener('open', startControlHandshake, { once: true });
       }
-      // The negotiated input channel must exist before the browser-authored offer so the
-      // offer's SCTP section contains the real channel. A synthetic bootstrap channel here
-      // consumes an SCTP stream id and can leave both negotiated endpoints open but unable
-      // to exchange the input-control hello/ready handshake.
+      // Publish a second browser-authored offer after the negotiated input channel exists. The
+      // first offer makes the source peer subscribable; this offer makes the real channel routable.
       await establishCloudflareDataChannelTransport(this.options.api, peer, sessionId, {
         createBootstrapChannel: false,
       });
