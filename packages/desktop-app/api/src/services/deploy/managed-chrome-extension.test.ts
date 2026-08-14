@@ -48,7 +48,7 @@ describe('managed Chrome extension deployment', () => {
 
   it('derives the stable Chrome ID from the RSA public key', () => {
     expect(getManagedChromeExtensionMacPolicyPath('managed-user')).toBe(
-      '/Library/Managed Preferences/managed-user/com.google.Chrome.plist'
+      '/Library/Preferences/com.google.Chrome.plist'
     );
     const first = crypto.generateKeyPairSync('rsa', { modulusLength: 1024 });
     const second = crypto.generateKeyPairSync('rsa', { modulusLength: 1024 });
@@ -80,6 +80,27 @@ describe('managed Chrome extension deployment', () => {
       expect(firstCrx.subarray(0, 4).toString('ascii')).toBe('Cr24');
       expect(second).toEqual(first);
       expect(await fs.promises.readFile(paths.key, 'utf8')).toContain('PRIVATE KEY');
+    },
+    30_000
+  );
+
+  (process.platform === 'darwin' ? it : it.skip)(
+    'rejects changed extension bytes that reuse an installed version',
+    async () => {
+      const sourceDirectory = path.join(tempRoot, 'extension');
+      await fs.promises.mkdir(sourceDirectory, { recursive: true });
+      await fs.promises.writeFile(
+        path.join(sourceDirectory, 'manifest.json'),
+        JSON.stringify({ manifest_version: 3, name: 'Managed test', version: '1.0.0' })
+      );
+      await fs.promises.writeFile(path.join(sourceDirectory, 'background.js'), 'const value = 1;');
+      await ensureManagedChromeExtensionArtifacts({ sourceDirectory, userDataPath: tempRoot });
+
+      await fs.promises.writeFile(path.join(sourceDirectory, 'background.js'), 'const value = 2;');
+
+      await expect(
+        ensureManagedChromeExtensionArtifacts({ sourceDirectory, userDataPath: tempRoot })
+      ).rejects.toThrow('content changed without a version bump (still 1.0.0)');
     },
     30_000
   );

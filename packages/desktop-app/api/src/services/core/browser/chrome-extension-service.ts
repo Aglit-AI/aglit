@@ -47,6 +47,7 @@ const NATIVE_HOST_PORT_RANGE = {
 } as const;
 const LEGACY_NATIVE_HOST_PORT_RANGE = { start: 49300, end: 49310 } as const;
 const PREFERRED_CHROME_PROFILE_EMAIL_ENV = 'AGLIT_PREFERRED_CHROME_PROFILE_EMAIL';
+const PREFERRED_CHROME_PROFILE_DIRECTORY_ENV = 'AGLIT_CHROME_PROFILE_DIRECTORY';
 const LINUX_CHROME_EXECUTABLE_CANDIDATES = [
   '/usr/bin/google-chrome',
   '/usr/bin/google-chrome-stable',
@@ -375,6 +376,27 @@ export class ChromeExtensionService {
       }
     }
 
+    const configuredDirectory = process.env[PREFERRED_CHROME_PROFILE_DIRECTORY_ENV]?.trim();
+    if (configuredDirectory) {
+      const configured = extensionProfiles.find(profile => profile.profile === configuredDirectory);
+      if (configured) {
+        return configured.profile;
+      }
+      console.warn(
+        `[ChromeExtensionService] Configured Chrome profile ${configuredDirectory} does not contain the Aglit extension`
+      );
+      return null;
+    }
+
+    // Managed Macs use one canonical automation profile. Email and display names are not unique
+    // enough to disambiguate copied/restored Chrome profiles.
+    if (process.env.AGLIT_MANAGED_DEVICE === '1' || process.env.AGLIT_MANAGED_DEVICE_ID) {
+      const managedProfile = extensionProfiles.find(profile => profile.profile === 'Profile 1');
+      if (managedProfile) {
+        return managedProfile.profile;
+      }
+    }
+
     return this.selectPreferredChromeProfile(extensionProfiles)?.profile ?? null;
   }
 
@@ -515,13 +537,6 @@ export class ChromeExtensionService {
     reason: string,
     preferredUrl?: string
   ): Promise<boolean> {
-    if (process.platform === 'darwin') {
-      console.warn(
-        `🔒 [ChromeExtensionService] Skipping macOS Chrome bootstrap (${reason}); browser tools must use an existing extension-backed tab without launching or activating Chrome.`
-      );
-      return false;
-    }
-
     const now = Date.now();
     if (now - this.lastChromeWindowBootstrapAttemptMs < this.chromeWindowBootstrapCooldownMs) {
       return false;
@@ -539,6 +554,26 @@ export class ChromeExtensionService {
     const bootstrapUrl = this.resolveBootstrapWindowUrl(preferredUrl);
 
     try {
+      if (process.platform === 'darwin') {
+        const proc = spawn(
+          '/usr/bin/open',
+          [
+            '-g',
+            '-a',
+            'Google Chrome',
+            '--args',
+            ...profileArgs,
+            ...extensionArgs,
+            '--new-tab',
+            bootstrapUrl,
+          ],
+          { detached: true, stdio: 'ignore' }
+        );
+        proc.unref();
+        await this.sleep(700);
+        return true;
+      }
+
       if (process.platform === 'win32') {
         const programFiles = process.env['ProgramFiles'] || 'C:\\Program Files';
         const programFilesX86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
@@ -554,11 +589,15 @@ export class ChromeExtensionService {
         if (!executable) {
           return false;
         }
-        const proc = spawn(executable, [...profileArgs, ...extensionArgs, '--new-window', bootstrapUrl], {
-          detached: true,
-          stdio: 'ignore',
-          windowsHide: true,
-        });
+        const proc = spawn(
+          executable,
+          [...profileArgs, ...extensionArgs, '--new-window', bootstrapUrl],
+          {
+            detached: true,
+            stdio: 'ignore',
+            windowsHide: true,
+          }
+        );
         proc.unref();
         await this.sleep(700);
         return true;
@@ -609,7 +648,10 @@ export class ChromeExtensionService {
     return await this.sendNativeMessage(outboundMessage, timeoutMs, attempt + 1);
   }
 
-  private async recoverNativeHostPort(reason: string, outboundMessage?: any): Promise<number | null> {
+  private async recoverNativeHostPort(
+    reason: string,
+    outboundMessage?: any
+  ): Promise<number | null> {
     this.refreshAvailability();
     this.clearNativeHostPortFile();
     await this.ensureNativeHostInstalled(reason);

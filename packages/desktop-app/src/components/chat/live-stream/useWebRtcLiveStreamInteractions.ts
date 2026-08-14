@@ -4502,15 +4502,29 @@ export const useWebRtcLiveStreamInteractions = ({
       }
       const editableTarget = isEditableKeyboardTarget(event.target);
       const editableFocused = isLocalEditableElementFocused();
+      const isRemoteKeyboardCaptureTarget = event.target === keyboardCaptureInputRef.current;
+      const isRemoteKeyboardCaptureFocused =
+        document.activeElement === keyboardCaptureInputRef.current;
       // Local editors always own their text. A prior click on the remote stream may leave
       // explicit remote keyboard ownership active, but that must not mirror characters from
       // the type panel (or any other local input) key-by-key before the panel sends the exact
       // composed value through interaction.type().
-      if ((editableTarget || editableFocused) && !allowGlobalFnProxy) {
+      if (
+        (editableTarget || editableFocused) &&
+        !allowGlobalFnProxy &&
+        !isRemoteKeyboardCaptureTarget &&
+        !isRemoteKeyboardCaptureFocused
+      ) {
         return;
       }
       const wantsKeyboard = hasStreamInputFocus();
       const mappedSpecialKey = mapSpecialKeyFromKeyboardEvent(event.key);
+      // The hidden capture input is the native/mobile text path. Printable characters arrive
+      // through its `input` event and must not also be forwarded from keydown, but editing and
+      // submit keys never produce an input event and therefore have to use this key path.
+      if (isRemoteKeyboardCaptureTarget && !mappedSpecialKey) {
+        return;
+      }
       const lowerKey = event.key.toLowerCase();
       const isRemoteClipboardShortcut =
         (event.metaKey || event.ctrlKey) && !event.altKey && (lowerKey === 'c' || lowerKey === 'v');

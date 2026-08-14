@@ -176,7 +176,7 @@ const ENV_OVERRIDES = [
 const LOCAL_OVERRIDES = {
   ENVIRONMENT: 'development',
   DOMAIN_NAME: 'aglit.ai',
-  REMOTE_DEMO_DOMAIN_ROOT: 'localhost',
+  REMOTE_DEMO_DOMAIN_ROOT: process.env.REMOTE_DEMO_DOMAIN_ROOT || 'localhost',
   MODEL_WORKER_BASE_URL: process.env.MODEL_WORKER_BASE_URL || 'https://mike.tailnet.ts.net',
   DEV_APP_HOST: `localhost:${process.env.AGLIT_LOCAL_PUBLIC_API_PORT || process.env.PUBLIC_API_PORT || '8787'}`,
   DEV_ALLOWED_ORIGINS:
@@ -1409,11 +1409,15 @@ function startWorker(worker) {
     // Local mode: use local/in-memory storage
     wranglerArgs.push('--local');
     wranglerArgs.push('--persist-to', '.wrangler/state/dev');
+  }
 
-    // Add local overrides via --var flags
-    for (const [key, value] of Object.entries(LOCAL_OVERRIDES)) {
-      wranglerArgs.push('--var', `${key}:${value}`);
-    }
+  // Both modes serve a local development product surface. `--remote` selects
+  // remote bindings (including production-only secrets); it must not make the
+  // worker reject localhost auth/session-sync requests or route the browser to
+  // production. Keep application routing identical to normal local dev while
+  // allowing the backing Cloudflare resources to differ.
+  for (const [key, value] of Object.entries(LOCAL_OVERRIDES)) {
+    wranglerArgs.push('--var', `${key}:${value}`);
   }
 
   // Load APNs key from secrets folder

@@ -223,6 +223,16 @@ const InteractionHarness = ({
       style: { objectFit: videoObjectFit },
     }),
     createElement('input', {
+      'data-testid': 'keyboard-capture',
+      ref: interactions.keyboardCaptureInputRef,
+      onKeyDown: interactions.handleKeyDown,
+      onInput: (event: React.FormEvent<HTMLInputElement>) => {
+        const text = event.currentTarget.value;
+        event.currentTarget.value = '';
+        interactions.handleKeyboardCaptureInput(text);
+      },
+    }),
+    createElement('input', {
       'data-testid': 'type-input',
       ref: interactions.typeInputRef,
       value: interactions.typeInput,
@@ -464,6 +474,35 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         })
       );
     });
+  });
+
+  it('forwards special keys from the hidden keyboard capture without duplicating text', async () => {
+    const payloads: SentInputPayload[] = [];
+    render(createElement(InteractionHarness, { payloads }));
+    const stream = screen.getByTestId('stream');
+    const keyboardCapture = screen.getByTestId('keyboard-capture');
+
+    clickStreamToAcquireKeyboardOwnership(stream);
+    keyboardCapture.focus();
+    fireEvent.keyDown(keyboardCapture, { key: 'Enter', code: 'Enter' });
+    fireEvent.keyDown(keyboardCapture, { key: 'Backspace', code: 'Backspace' });
+    fireEvent.keyDown(keyboardCapture, { key: 'Delete', code: 'Delete' });
+    fireEvent.keyDown(keyboardCapture, { key: 'a', code: 'KeyA' });
+    fireEvent.input(keyboardCapture, { target: { value: 'a' } });
+
+    await waitFor(() => {
+      expect(payloads).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ type: 'key', key: 'enter' }),
+          expect.objectContaining({ type: 'key', key: 'backspace' }),
+          expect.objectContaining({ type: 'key', key: 'delete' }),
+          expect.objectContaining({ type: 'type', text: 'a' }),
+        ])
+      );
+    });
+    expect(
+      payloads.filter(payload => payload.type === 'type' && payload.text === 'a')
+    ).toHaveLength(1);
   });
 
   it('discards a pending printable batch when the interaction surface unmounts', () => {

@@ -2153,6 +2153,11 @@ export class RuntimeGenerationSupervisor {
         'AGLIT_MANAGED_CHROME_EXTENSION_UPDATE_PORT',
         MANAGED_CHROME_EXTENSION_UPDATE_PORT
       );
+    // Prepare and install the policy before opening the update listener. Otherwise Chrome can
+    // reach a listener that still serves the previous generation's CRX during supervisor startup,
+    // and a failed asynchronous refresh leaves browser automation disconnected until another
+    // deploy or manual restart.
+    await this.refreshManagedChromeExtension();
     const paths = getManagedChromeExtensionPaths(PathManager.getUserDataPath());
     const server = createManagedChromeExtensionUpdateServer(paths);
     await new Promise<void>((resolve, reject) => {
@@ -2166,9 +2171,6 @@ export class RuntimeGenerationSupervisor {
     console.log(
       `[DeploySupervisor] Managed Chrome extension updater listening on loopback port ${port}`
     );
-    void this.refreshManagedChromeExtension().catch(error => {
-      console.warn('[DeploySupervisor] Failed to prepare managed Chrome extension:', error);
-    });
   }
 
   async refreshManagedChromeExtension(

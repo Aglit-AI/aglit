@@ -10,8 +10,8 @@ export const MANAGED_CHROME_EXTENSION_UPDATE_PATH = '/chrome-extension/update.xm
 export const MANAGED_CHROME_EXTENSION_CRX_PATH = '/chrome-extension/aglit-ai-managed.crx';
 export const MANAGED_CHROME_EXTENSION_METADATA_PATH = '/chrome-extension/metadata.json';
 export const getManagedChromeExtensionMacPolicyPath = (
-  username = process.env.USER?.trim() || os.userInfo().username
-): string => path.join('/Library/Managed Preferences', username, 'com.google.Chrome.plist');
+  _username = process.env.USER?.trim() || os.userInfo().username
+): string => path.join('/Library/Preferences', 'com.google.Chrome.plist');
 
 export type ManagedChromeExtensionMetadata = {
   extensionId: string;
