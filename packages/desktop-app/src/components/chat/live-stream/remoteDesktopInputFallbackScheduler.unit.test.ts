@@ -156,7 +156,7 @@ describe('remoteDesktopInputFallbackScheduler', () => {
     ]);
   });
 
-  it('drops reliable fallback input that became stale while queued', async () => {
+  it('keeps keyboard fallback input after a slow reliable request', async () => {
     jest.useFakeTimers();
     try {
       let releaseFirst: (() => void) | undefined;
@@ -178,17 +178,11 @@ describe('remoteDesktopInputFallbackScheduler', () => {
       const stale = scheduler.sendReliable({ type: 'key', key: 'Enter' });
       await jest.advanceTimersByTimeAsync(3_001);
       releaseFirst?.();
-      await expect(first).resolves.toBe(false);
-      await expect(stale).resolves.toBe(false);
-      expect(dispatchCount).toBe(1);
-      expect(telemetry).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            event: 'dropped',
-            kind: 'reliable',
-            queuedAgeMs: expect.any(Number),
-          }),
-        ])
+      await expect(first).resolves.toBe(true);
+      await expect(stale).resolves.toBe(true);
+      expect(dispatchCount).toBe(2);
+      expect(telemetry).not.toEqual(
+        expect.arrayContaining([expect.objectContaining({ event: 'dropped', inputType: 'key' })])
       );
     } finally {
       jest.useRealTimers();

@@ -35,6 +35,7 @@ type TelemetryHandler = (event: RemoteDesktopInputFallbackTelemetry) => void;
 const RELIABLE_FALLBACK_MAX_QUEUE_DEPTH = 32;
 const RELIABLE_FALLBACK_MAX_AGE_MS = 3_000;
 const FALLBACK_DISPATCH_TIMEOUT_MS = 3_000;
+const NON_EXPIRING_RELIABLE_INPUT_TYPES = new Set(['type', 'key', 'clipboard']);
 
 export type RemoteDesktopInputFallbackScheduler = {
   update(fallback: FallbackInput | undefined, buildPayload: BuildPayload): void;
@@ -50,7 +51,6 @@ export const createRemoteDesktopInputFallbackScheduler = (
   let buildPayload: BuildPayload = payload => payload;
   let reliableInFlight = false;
   let volatileInFlight = false;
-  let drainInFlight = false;
   let volatilePending: FallbackJob | null = null;
   let volatileCoalescedCount = 0;
   let volatileDroppedCount = 0;
@@ -124,39 +124,40 @@ export const createRemoteDesktopInputFallbackScheduler = (
     }
   };
 
-  const drain = async (): Promise<void> => {
-    if (drainInFlight) return;
-    drainInFlight = true;
+  const drainReliable = async (): Promise<void> => {
+    if (reliableInFlight) return;
+    reliableInFlight = true;
     try {
-      while (reliableQueue.length > 0 || volatilePending) {
-        const nextReliable = reliableQueue[0];
-        const nextVolatile = volatilePending;
-        const useReliable =
-          nextReliable != null && (nextVolatile == null || nextReliable.order < nextVolatile.order);
-        const job = useReliable ? reliableQueue.shift() : nextVolatile;
-        if (!job) {
+      while (reliableQueue.length > 0) {
+        const job = reliableQueue.shift();
+        if (!job) continue;
+        const queuedAgeMs = Math.max(0, Date.now() - job.queuedAt);
+        if (
+          queuedAgeMs >= RELIABLE_FALLBACK_MAX_AGE_MS &&
+          !NON_EXPIRING_RELIABLE_INPUT_TYPES.has(inputType(job.payload))
+        ) {
+          job.resolves.forEach(resolve => resolve(false));
+          emit('dropped', job, { queuedAgeMs });
           continue;
         }
-        if (!useReliable) {
-          volatilePending = null;
-        }
-        reliableInFlight = job.kind === 'reliable';
-        volatileInFlight = job.kind === 'volatile';
-        try {
-          const queuedAgeMs = Math.max(0, Date.now() - job.queuedAt);
-          if (job.kind === 'reliable' && queuedAgeMs >= RELIABLE_FALLBACK_MAX_AGE_MS) {
-            job.resolves.forEach(resolve => resolve(false));
-            emit('dropped', job, { queuedAgeMs });
-            continue;
-          }
-          await dispatch(job);
-        } finally {
-          reliableInFlight = false;
-          volatileInFlight = false;
-        }
+        await dispatch(job);
       }
     } finally {
-      drainInFlight = false;
+      reliableInFlight = false;
+    }
+  };
+
+  const drainVolatile = async (): Promise<void> => {
+    if (volatileInFlight) return;
+    volatileInFlight = true;
+    try {
+      while (volatilePending) {
+        const job = volatilePending;
+        volatilePending = null;
+        await dispatch(job);
+      }
+    } finally {
+      volatileInFlight = false;
     }
   };
 
@@ -198,7 +199,7 @@ export const createRemoteDesktopInputFallbackScheduler = (
           reliableQueue.push(job);
           emit('queued', job);
         }
-        void drain();
+        void drainReliable();
       });
     },
     queueVolatile(payload) {
@@ -233,7 +234,7 @@ export const createRemoteDesktopInputFallbackScheduler = (
         };
         emit('queued', volatilePending);
       }
-      void drain();
+      void drainVolatile();
       return true;
     },
   };

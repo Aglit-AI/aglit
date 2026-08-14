@@ -430,6 +430,13 @@ function getRemotePrefixedViteAssetPath(pathname) {
       continue;
     }
     const nestedPath = normalizedPathname.slice(remotePrefix.length) || '/';
+    // `/remote-access/assets/*` and `/devices/assets/*` are hashed files from
+    // the bundled remote shell. They must stay on the Public API/static-asset
+    // path; rewriting them to Vite's `/assets/*` returns the SPA HTML fallback
+    // and prevents the real remote UI from mounting.
+    if (nestedPath.startsWith('/assets/')) {
+      return null;
+    }
     if (
       pathMatchesPrefix(nestedPath, LOCAL_APP_VITE_PREFIXES) ||
       isRemoteSurfaceRootAssetPath(nestedPath)
@@ -674,7 +681,6 @@ function isExplicitRemoteViteRequest(rawUrl) {
     rawUrl.startsWith('/remote-access/@react-refresh') ||
     rawUrl.startsWith('/remote-access/@fs/') ||
     rawUrl.startsWith('/remote-access/node_modules/') ||
-    rawUrl.startsWith('/remote-access/assets/') ||
     rawUrl.startsWith('/remote-access/models/')
   );
 }

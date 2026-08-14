@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 
 import { act, render } from '@testing-library/react';
 
-import { useWebRtcViewerState } from './useWebRtcViewerState';
+import { WEBRTC_HIDDEN_TAB_GRACE_MS, useWebRtcViewerState } from './useWebRtcViewerState';
 
 type ViewerStateControls = ReturnType<typeof useWebRtcViewerState>;
 
@@ -24,48 +24,126 @@ function ViewerStateHarness({ onReady }: { onReady: (controls: ViewerStateContro
   return <video ref={controls.webRtcVideoRef} data-testid="webrtc-video" />;
 }
 
-describe('useWebRtcViewerState video binding', () => {
+describe('useWebRtcViewerState stream state', () => {
   let controls: ViewerStateControls | null = null;
-  let videoPlaySpy: jest.SpyInstance<Promise<void>, []>;
 
   beforeEach(() => {
     controls = null;
-    videoPlaySpy = jest.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
   });
 
-  afterEach(() => {
-    videoPlaySpy.mockRestore();
-  });
-
-  it('preserves the attached stream when reconnect temporarily marks WebRTC disconnected', () => {
+  it('preserves the remote stream when reconnect temporarily marks WebRTC disconnected', () => {
     const stream = createFakeMediaStream();
-    const { getByTestId } = render(
+    render(
       <ViewerStateHarness
         onReady={nextControls => {
           controls = nextControls;
         }}
       />
     );
-    const video = getByTestId('webrtc-video') as HTMLVideoElement;
 
     act(() => {
       controls?.setWebRtcRemoteStream(stream);
     });
-    expect(video.srcObject).toBe(stream);
+    expect(controls?.webRtcRemoteStream).toBe(stream);
 
     act(() => {
       controls?.setWebRtcConnected(true);
     });
-    expect(video.srcObject).toBe(stream);
+    expect(controls?.webRtcRemoteStream).toBe(stream);
 
     act(() => {
       controls?.setWebRtcConnected(false);
     });
-    expect(video.srcObject).toBe(stream);
+    expect(controls?.webRtcRemoteStream).toBe(stream);
 
     act(() => {
       controls?.setWebRtcRemoteStream(null);
     });
-    expect(video.srcObject).toBeNull();
+    expect(controls?.webRtcRemoteStream).toBeNull();
+  });
+});
+
+describe('useWebRtcViewerState visibility lifecycle', () => {
+  let controls: ViewerStateControls | null = null;
+  let visibilityState: DocumentVisibilityState;
+  let originalVisibilityDescriptor: PropertyDescriptor | undefined;
+
+  beforeEach(() => {
+    controls = null;
+    visibilityState = 'visible';
+    originalVisibilityDescriptor = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      get: () => visibilityState,
+    });
+    jest.useFakeTimers();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+    if (originalVisibilityDescriptor) {
+      Object.defineProperty(document, 'visibilityState', originalVisibilityDescriptor);
+    } else {
+      delete (document as Document & { visibilityState?: DocumentVisibilityState }).visibilityState;
+    }
+  });
+
+  const renderHarness = () => {
+    render(
+      <ViewerStateHarness
+        onReady={nextControls => {
+          controls = nextControls;
+        }}
+      />
+    );
+  };
+
+  it('keeps a healthy viewer connected during a brief tab switch', () => {
+    renderHarness();
+
+    act(() => {
+      visibilityState = 'hidden';
+      document.dispatchEvent(new Event('visibilitychange'));
+      jest.advanceTimersByTime(WEBRTC_HIDDEN_TAB_GRACE_MS - 1);
+    });
+
+    expect(controls?.webRtcClientActive).toBe(true);
+  });
+
+  it('cancels hidden-tab teardown when the viewer returns before the grace period', () => {
+    renderHarness();
+
+    act(() => {
+      visibilityState = 'hidden';
+      document.dispatchEvent(new Event('visibilitychange'));
+      jest.advanceTimersByTime(WEBRTC_HIDDEN_TAB_GRACE_MS - 1);
+      visibilityState = 'visible';
+      document.dispatchEvent(new Event('visibilitychange'));
+      jest.advanceTimersByTime(1);
+    });
+
+    expect(controls?.webRtcClientActive).toBe(true);
+  });
+
+  it('releases the viewer after the hidden-tab grace period expires', () => {
+    renderHarness();
+
+    act(() => {
+      visibilityState = 'hidden';
+      document.dispatchEvent(new Event('visibilitychange'));
+      jest.advanceTimersByTime(WEBRTC_HIDDEN_TAB_GRACE_MS);
+    });
+
+    expect(controls?.webRtcClientActive).toBe(false);
+  });
+
+  it('releases immediately for a true document unload', () => {
+    renderHarness();
+
+    act(() => {
+      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: false }));
+    });
+
+    expect(controls?.webRtcClientActive).toBe(false);
   });
 });

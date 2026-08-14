@@ -9,6 +9,8 @@ type UseWebRtcViewerStateOptions = {
   streamId?: string | null;
 };
 
+export const WEBRTC_HIDDEN_TAB_GRACE_MS = 30_000;
+
 export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerStateOptions) => {
   const [webRtcRemoteStream, setWebRtcRemoteStream] = useState<MediaStream | null>(null);
   const [webRtcConnected, setWebRtcConnected] = useState(false);
@@ -37,6 +39,7 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
   const webRtcVideoRef = useRef<HTMLVideoElement | null>(null);
   const webRtcConnectTimeoutRef = useRef<number | null>(null);
   const webRtcRestartTimerRef = useRef<number | null>(null);
+  const webRtcHiddenTabTimerRef = useRef<number | null>(null);
   const webRtcInstanceTokenRef = useRef(0);
   const webRtcSoftRetryCountRef = useRef(0);
   const webRtcStateKey = useMemo(
@@ -80,14 +83,41 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
       });
     };
 
-    const updateActiveState = () => {
-      setWebRtcClientActive(prev => {
-        const next = computeIsActive();
-        return prev === next ? prev : next;
-      });
+    const cancelHiddenTabTeardown = () => {
+      if (webRtcHiddenTabTimerRef.current === null) {
+        return;
+      }
+      window.clearTimeout(webRtcHiddenTabTimerRef.current);
+      webRtcHiddenTabTimerRef.current = null;
     };
 
-    const handlePageHide = () => {
+    const scheduleHiddenTabTeardown = () => {
+      if (webRtcHiddenTabTimerRef.current !== null) {
+        return;
+      }
+      webRtcHiddenTabTimerRef.current = window.setTimeout(() => {
+        webRtcHiddenTabTimerRef.current = null;
+        if (!computeIsActive()) {
+          setWebRtcClientActive(false);
+        }
+      }, WEBRTC_HIDDEN_TAB_GRACE_MS);
+    };
+
+    const updateActiveState = () => {
+      if (computeIsActive()) {
+        cancelHiddenTabTeardown();
+        setWebRtcClientActive(true);
+        return;
+      }
+      scheduleHiddenTabTeardown();
+    };
+
+    const handlePageHide = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        scheduleHiddenTabTeardown();
+        return;
+      }
+      cancelHiddenTabTeardown();
       setWebRtcClientActive(false);
     };
 
@@ -102,6 +132,7 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
     );
 
     return () => {
+      cancelHiddenTabTeardown();
       document.removeEventListener('visibilitychange', updateActiveState);
       window.removeEventListener('pagehide', handlePageHide);
       window.removeEventListener('pageshow', updateActiveState);

@@ -67,6 +67,20 @@ time, dispatch time, or end-to-end input age reaches 250 ms, even when verbose i
 disabled. The warning includes current queue depth. Stream teardown marks the queue closed and
 discards buffered input so a delayed packet cannot cross a recovery boundary.
 
+When the negotiated control channel is temporarily unavailable, the viewer's authenticated HTTP
+recovery scheduler keeps volatile pointer samples and reliable keyboard actions on independent
+drains. A hung or slow mouse request must never head-of-line block text, Enter, Backspace, Delete,
+or modifier chords. The viewer may expire stale pointer actions, but it does not expire queued
+`type`, `key`, or `clipboard` actions; the bounded queue and the host's session/age checks remain the
+fail-closed limits. This preserves keyboard ordering without allowing old pointer state to execute
+after recovery.
+
+Remote viewers retain a healthy WebRTC connection for 30 seconds after a browser tab or mobile web
+view moves to the background. Returning within that grace period cancels teardown, avoiding a full
+renegotiation for ordinary tab switches. A true navigation unload still releases immediately; after
+the grace period, the viewer releases the connection while the UI preserves the last decoded frame
+until the foreground replacement stream has decoded a new frame.
+
 An `open` DataChannel is not sufficient health evidence because an SFU path can remain nominally
 open while buffering ordered messages. The viewer first sends `inputControlHello` and enables the
 versioned health protocol only after the publisher replies `inputControlReady`; this keeps mixed
