@@ -13,9 +13,7 @@ Object.defineProperty(globalThis, 'Response', { configurable: true, value: NodeF
 describe('normalizeCloudflareRealtimePublicApiBaseUrl', () => {
   it('uses the host origin when the configured base already contains the remote-access mount', () => {
     expect(
-      normalizeCloudflareRealtimePublicApiBaseUrl(
-        'https://app.aglit.ai/remote-access/api'
-      )
+      normalizeCloudflareRealtimePublicApiBaseUrl('https://app.aglit.ai/remote-access/api')
     ).toBe('https://app.aglit.ai');
     expect(
       normalizeCloudflareRealtimePublicApiBaseUrl(
@@ -116,6 +114,154 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
       globalThis.fetch = originalFetch;
     }
   });
+
+  it('refreshes the host CSRF cookie and replays realtime mutations once', async () => {
+    const originalFetch = globalThis.fetch;
+    const requests: Array<{ csrf: string | null; method?: string; url: string }> = [];
+    let createAttempts = 0;
+    document.cookie = 'aglit_csrf_token=stale; path=/';
+    globalThis.fetch = (async (input, init) => {
+      const url = String(input);
+      requests.push({
+        csrf: new Headers(init?.headers).get('X-AGLIT-CSRF'),
+        method: init?.method,
+        url,
+      });
+      if (url === 'https://app.aglit.ai/api/users/me') {
+        document.cookie = 'aglit_csrf_token=fresh; path=/';
+        return new Response(JSON.stringify({ user: { email: 'allen@aglit.ai' } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      createAttempts += 1;
+      if (createAttempts === 1) {
+        return new Response(
+          JSON.stringify({ error: 'csrf_invalid', message: 'Invalid CSRF token' }),
+          {
+            status: 403,
+            headers: { 'Content-Type': 'application/json' },
+          }
+        );
+      }
+      return new Response(JSON.stringify({ sessionId: 'viewer-session-repaired' }), {
+        status: 201,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
+    const client = createPublicApiClient({
+      baseUrl: 'https://app.aglit.ai',
+      fetch: globalThis.fetch,
+      resolveHeaders: () => ({
+        'X-AGLIT-CSRF': document.cookie.includes('fresh') ? 'fresh' : 'stale',
+      }),
+    });
+    const bindings = createCloudflareRealtimeViewerBindings(client, {
+      agentId: 'agent-1',
+      deviceId: 'device-1',
+      sessionId: 'chat-1',
+      streamId: 'stream-1',
+      workspaceId: 'workspace-1',
+    });
+
+    try {
+      await expect(
+        bindings.api.createSession({ correlationId: 'corr-repair', role: 'viewer' })
+      ).resolves.toEqual({ iceServers: undefined, sessionId: 'viewer-session-repaired' });
+      expect(requests.map(request => [request.method, request.url, request.csrf])).toEqual([
+        [
+          'POST',
+          'https://app.aglit.ai/remote-access/api/devices/device-1/workspaces/workspace-1/chats/chat-1/remote-desktop/realtime/sessions',
+          'stale',
+        ],
+        ['GET', 'https://app.aglit.ai/api/users/me', null],
+        [
+          'POST',
+          'https://app.aglit.ai/remote-access/api/devices/device-1/workspaces/workspace-1/chats/chat-1/remote-desktop/realtime/sessions',
+          'fresh',
+        ],
+      ]);
+    } finally {
+      globalThis.fetch = originalFetch;
+      document.cookie = 'aglit_csrf_token=; path=/; max-age=0';
+    }
+  });
+
+  it('signals bootstrap recovery when the public host session has expired', async () => {
+    const fetchMock: typeof fetch = async () =>
+      new Response(JSON.stringify({ error: 'Unauthorized' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    const client = createPublicApiClient({ baseUrl: 'https://app.aglit.ai', fetch: fetchMock });
+    const bindings = createCloudflareRealtimeViewerBindings(client, {
+      agentId: 'agent-1',
+      deviceId: 'device-1',
+      sessionId: 'chat-1',
+      streamId: 'stream-1',
+      workspaceId: 'workspace-1',
+    });
+    const authRequired = jest.fn();
+    window.addEventListener('remoteSessionAuthRequired', authRequired);
+
+    try {
+      await expect(
+        bindings.api.createSession({ correlationId: 'corr-expired', role: 'viewer' })
+      ).rejects.toMatchObject({ status: 401 });
+      expect(authRequired).toHaveBeenCalledTimes(1);
+      expect((authRequired.mock.calls[0]?.[0] as CustomEvent).detail).toEqual({
+        source: 'cloudflare-realtime-public-api',
+        reason: 'public_session_expired',
+      });
+    } finally {
+      window.removeEventListener('remoteSessionAuthRequired', authRequired);
+    }
+  });
+
+  it('signals bootstrap recovery when one CSRF repair replay is still rejected', async () => {
+    const originalFetch = globalThis.fetch;
+    const urls: string[] = [];
+    globalThis.fetch = (async input => {
+      const url = String(input);
+      urls.push(url);
+      if (url === 'https://app.aglit.ai/api/users/me') {
+        return new Response(JSON.stringify({ user: { email: 'allen@aglit.ai' } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(
+        JSON.stringify({ error: 'csrf_invalid', message: 'Invalid CSRF token' }),
+        { status: 403, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+    const client = createPublicApiClient({
+      baseUrl: 'https://app.aglit.ai',
+      fetch: globalThis.fetch,
+    });
+    const bindings = createCloudflareRealtimeViewerBindings(client, {
+      agentId: 'agent-1',
+      deviceId: 'device-1',
+      sessionId: 'chat-1',
+      streamId: 'stream-1',
+      workspaceId: 'workspace-1',
+    });
+    const authRequired = jest.fn();
+    window.addEventListener('remoteSessionAuthRequired', authRequired);
+
+    try {
+      await expect(
+        bindings.api.createSession({ correlationId: 'corr-still-invalid', role: 'viewer' })
+      ).rejects.toMatchObject({ status: 403 });
+      expect(urls.filter(url => url.endsWith('/api/users/me'))).toHaveLength(1);
+      expect(urls.filter(url => url.includes('/realtime/sessions'))).toHaveLength(2);
+      expect(authRequired).toHaveBeenCalledTimes(1);
+      expect((authRequired.mock.calls[0]?.[0] as CustomEvent).detail.reason).toBe('csrf_invalid');
+    } finally {
+      window.removeEventListener('remoteSessionAuthRequired', authRequired);
+      globalThis.fetch = originalFetch;
+    }
+  });
 });
 
 describe('createDefaultCloudflareRealtimeViewerBindings', () => {
@@ -127,16 +273,14 @@ describe('createDefaultCloudflareRealtimeViewerBindings', () => {
     const originalHref = window.location.href;
     const requests: Array<{ method?: string; url: string }> = [];
 
-    window.history.replaceState(
-      {},
-      '',
-      '/devices/device-1/workspaces/workspace-1/chats/chat-1'
-    );
+    window.history.replaceState({}, '', '/devices/device-1/workspaces/workspace-1/chats/chat-1');
     (window as Window & { __API_BASE_URL__?: string }).__API_BASE_URL__ =
       'https://dedicated-http-host.example/remote-access/api';
-    (window as Window & {
-      __REMOTE_RUNTIME__?: { apiBasePath: string; enabled: boolean; workspaceId: string };
-    }).__REMOTE_RUNTIME__ = {
+    (
+      window as Window & {
+        __REMOTE_RUNTIME__?: { apiBasePath: string; enabled: boolean; workspaceId: string };
+      }
+    ).__REMOTE_RUNTIME__ = {
       apiBasePath: '/remote-access/api',
       enabled: true,
       workspaceId: 'workspace-1',

@@ -298,14 +298,53 @@ class SSESubscriptionManager {
       return true;
     }
     const message = this.getErrorMessage(error).trim().toLowerCase();
+    const responseBody =
+      error && typeof error === 'object' && 'body' in error
+        ? String((error as { body?: unknown }).body ?? '').toLowerCase()
+        : '';
     return (
       message.includes('tunnel_unreachable') ||
       message.includes('bad gateway') ||
       message.includes('gateway timeout') ||
       message.includes('active sessions stream: 502') ||
       message.includes('active sessions stream: 503') ||
-      message.includes('active sessions stream: 504')
+      message.includes('active sessions stream: 504') ||
+      (message.includes('active sessions stream: 403') &&
+        (responseBody.includes('<!doctype html') ||
+          responseBody.includes('cloudflare') ||
+          responseBody.includes('tunnel_unreachable')))
     );
+  }
+
+  private resolveStreamAuthFailureReason(status: number, body: unknown): string | null {
+    if (status === 401) {
+      return 'public_session_expired';
+    }
+    if (status !== 403 || !body || typeof body !== 'object') {
+      return null;
+    }
+    const record = body as Record<string, unknown>;
+    const nestedError =
+      record.error && typeof record.error === 'object'
+        ? (record.error as Record<string, unknown>)
+        : null;
+    const reason = toNonEmptyString(
+      record.reason ?? record.code ?? nestedError?.code ?? record.error
+    );
+    const normalizedReason = reason?.toLowerCase() ?? null;
+    const message = toNonEmptyString(record.message ?? nestedError?.message)?.toLowerCase() ?? '';
+    if (normalizedReason === 'csrf_invalid' || message.includes('invalid csrf')) {
+      return 'csrf_invalid';
+    }
+    if (
+      normalizedReason &&
+      (normalizedReason.includes('session') ||
+        normalizedReason.includes('auth') ||
+        normalizedReason === 'forbidden')
+    ) {
+      return 'remote_session_forbidden';
+    }
+    return null;
   }
 
   private isTransientStreamLoadFailure(error: unknown): boolean {
@@ -840,12 +879,12 @@ class SSESubscriptionManager {
             /* ignore parse errors */
           }
 
-          if (response.status === 401 || response.status === 403) {
-            const reason =
-              parsedBody && typeof parsedBody === 'object'
-                ? (parsedBody as { reason?: string })?.reason
-                : undefined;
-            emitAuthFailure(reason);
+          const authFailureReason = this.resolveStreamAuthFailureReason(
+            response.status,
+            parsedBody
+          );
+          if (authFailureReason) {
+            emitAuthFailure(authFailureReason);
           }
           const error = new Error(
             `Failed to connect to active sessions stream: ${response.status}`

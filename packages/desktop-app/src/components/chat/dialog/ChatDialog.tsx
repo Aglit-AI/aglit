@@ -5482,7 +5482,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     isPublicLayout: enableInlineRemoteStreamLayout,
     enablePublicDesktopAutostart: enablePublicDesktopAutostart && !preferTerminalStreamOpen,
     selectPublicDesktopAutostart:
-      (isDesktopSplitLayout || isRemoteScopedWorkspaceComputerSurface) && !preferTerminalStreamOpen,
+      (isDesktopSplitLayout ||
+        isRemoteScopedWorkspaceComputerSurface ||
+        (isRemoteScopedWorkspaceChatSurface &&
+          isExistingRouteChatSession &&
+          !hasVisibleChatMessages)) &&
+      !preferTerminalStreamOpen,
     preferTerminalOpen: preferTerminalStreamOpen,
     lockVisibleStreamSelection: Boolean(shouldShowApprovalDialog && effectivePendingApproval),
     windowed,

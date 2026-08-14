@@ -2421,7 +2421,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
             });
             const authenticatePayload = result?.payload ?? null;
             if (authenticatePayload) {
-              freshAuthenticationPayload = authenticatePayload;
+              freshAuthenticationPayload = authenticatePayload as RemoteSurfaceAuthPayload;
             }
 
             if (authenticatePayload?.authenticated === true && result?.bootstrap) {
@@ -2549,6 +2549,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         const finalRemoteSessionId = bootstrap.sessionId ?? getRemoteSessionId();
         const finalRemoteSessionToken = bootstrap.sessionToken ?? getRemoteSessionToken();
         if (!finalRemoteSessionId || !finalRemoteSessionToken) {
+          const lastAuthenticationPayload =
+            freshAuthenticationPayload as RemoteSurfaceAuthPayload | null;
           const tunnelUnreachable = isTunnelUnreachablePayload(payload);
           if (tunnelUnreachable) {
             await renderShellForUnavailableSelectedDevice(
@@ -2558,17 +2560,17 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
             return;
           }
           const reason =
-            readTrimmedString(freshAuthenticationPayload?.reason) ??
-            readTrimmedString(freshAuthenticationPayload?.error) ??
+            readTrimmedString(lastAuthenticationPayload?.reason) ??
+            readTrimmedString(lastAuthenticationPayload?.error) ??
             readTrimmedString(payload?.reason) ??
             readTrimmedString(payload?.error) ??
             'no_encryption_key';
           const requiresEmail =
-            freshAuthenticationPayload?.requiresEmail === true || payload?.requiresEmail === true;
+            lastAuthenticationPayload?.requiresEmail === true || payload?.requiresEmail === true;
           // Only the explicit server flag for 2FA challenge. Setup reasons are for repair, not 2FA UI.
           const requiresTwoFactor =
             !tunnelUnreachable &&
-            (freshAuthenticationPayload?.requiresTwoFactor === true ||
+            (lastAuthenticationPayload?.requiresTwoFactor === true ||
               payload?.requiresTwoFactor === true);
           console.warn(
             '[RemoteSurface] Authenticated response missing runtime bootstrap material',
@@ -2851,6 +2853,30 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     }
     void runAuthCheck();
   }, [isMobileEmbed, mobileAuthBootstrapReady, mobileBridgeReady, runAuthCheck]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const handleRemoteSessionAuthRequired = (event: Event) => {
+      const reason =
+        event instanceof CustomEvent && typeof event.detail?.reason === 'string'
+          ? event.detail.reason
+          : null;
+      if (
+        reason !== 'csrf_invalid' &&
+        reason !== 'public_session_expired' &&
+        reason !== 'remote_session_forbidden'
+      ) {
+        return;
+      }
+      void runAuthCheck();
+    };
+    window.addEventListener('remoteSessionAuthRequired', handleRemoteSessionAuthRequired);
+    return () => {
+      window.removeEventListener('remoteSessionAuthRequired', handleRemoteSessionAuthRequired);
+    };
+  }, [runAuthCheck]);
 
   useEffect(() => {
     if (

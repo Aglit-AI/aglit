@@ -4257,7 +4257,13 @@ const isLoopbackHostname = (hostname: string): boolean => {
   );
 };
 
-const isLocalDevRemoteSurfaceRequest = (request: Request, _env: RemoteChatEnv): boolean => {
+const isLocalDevRemoteSurfaceRequest = (request: Request, env: RemoteChatEnv): boolean => {
+  // `wrangler dev --remote` still receives localhost/app.localhost browser
+  // requests, but runs in Cloudflare and cannot reach the user's loopback
+  // desktop runtime. Only a genuinely local worker may select that origin.
+  if (env.ENVIRONMENT === 'production') {
+    return false;
+  }
   const url = new URL(request.url);
   if (isLoopbackHostname(url.hostname)) {
     return true;
@@ -4880,6 +4886,32 @@ const respondWithError = (c: HonoRequestContext, content: ErrorPageContent, nonc
     effectiveNonce
   );
   const response = c.html(html, status);
+  applySecurityHeaders(response.headers, effectiveNonce, allowedOrigins);
+  return response;
+};
+
+const respondWithLoginHandoff = (
+  c: HonoRequestContext,
+  loginUrl: string,
+  nonce?: string
+): Response => {
+  const effectiveNonce = nonce ?? generateNonce();
+  const env = getRemoteEnv(c);
+  const allowedOrigins = parseAllowedOrigins(env);
+  const escapedLoginUrl = escapeHtml(loginUrl);
+  const html = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="refresh" content="0;url=${escapedLoginUrl}" />
+    <title>Aglit AI</title>
+    <script nonce="${escapeHtml(effectiveNonce)}">window.location.replace(${safeJson(loginUrl)});</script>
+  </head>
+  <body></body>
+</html>`;
+  const response = c.html(html, 401);
+  response.headers.set('Cache-Control', 'no-store');
   applySecurityHeaders(response.headers, effectiveNonce, allowedOrigins);
   return response;
 };
@@ -7739,7 +7771,10 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       earlyNormalizedPathname === `${REMOTE_ACCESS_PAGE_PREFIX}/`);
   const isExplicitPrimaryAppLoginRequest =
     isPrimaryAppUnscopedRemoteAccessPageRequest && url.searchParams.get('login') === '1';
-  const primaryAppLoginUrl = `${getAppBaseUrl(env).replace(/\/$/, '')}${REMOTE_ACCESS_PAGE_PREFIX}?login=1`;
+  // Authentication is owned by the app root. /remote-access is the worker-owned
+  // remote surface and intentionally hard-redirects there; using it as the login
+  // destination leaves the app router on an empty remote-route fallback.
+  const primaryAppLoginUrl = `${getAppBaseUrl(env).replace(/\/$/, '')}/?login=1`;
   const earlyAllowViteDev =
     url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '::1';
   const respondWithMissingRemoteAsset = (): Response => {
@@ -8046,18 +8081,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     hasScopedAccessContext &&
     !hasVanityPublicLoginHint
   ) {
-    return respondWithError(
-      c,
-      {
-        status: 401,
-        code: 'auth_required',
-        title: 'Sign in required',
-        message: 'Sign in to access this workspace.',
-        hint: 'Authenticate before opening a scoped workspace page.',
-        actions: [{ label: 'Sign in', href: primaryAppLoginUrl, primary: true }],
-      },
-      nonce
-    );
+    return respondWithLoginHandoff(c, primaryAppLoginUrl, nonce);
   }
   if (!authenticatedUser && isRemoteRuntimeApiPath(url.pathname) && !isAuthRequest) {
     return respondWithError(
@@ -9923,10 +9947,9 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   });
 
   const localDevRemoteProxyBaseUrl =
+    env.ENVIRONMENT !== 'production' &&
     isLocalDevRequestHost &&
-    isRemoteRuntimeApiPath(url.pathname) &&
-    !hasScopedAccessContext &&
-    !requestedDeviceId
+    isRemoteRuntimeApiPath(url.pathname)
       ? getLocalDevRemoteAccessOrigin(env)
       : null;
   let agentBaseOrResponse: string | Response;

@@ -84,7 +84,7 @@ describe('useWebRtcViewerState visibility lifecycle', () => {
     if (originalVisibilityDescriptor) {
       Object.defineProperty(document, 'visibilityState', originalVisibilityDescriptor);
     } else {
-      delete (document as Document & { visibilityState?: DocumentVisibilityState }).visibilityState;
+      Reflect.deleteProperty(document, 'visibilityState');
     }
   });
 

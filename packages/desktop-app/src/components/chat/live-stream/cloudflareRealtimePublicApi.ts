@@ -1,10 +1,15 @@
 import {
   createPublicApiClient,
   type PublicApiClient,
+  PublicApiClientError,
   type PublicApiRouteInput,
 } from '@aglit-ai/public-api-client';
 
-import { getApiBaseUrl, getRemotePublicApiAuthHeaders } from '../../../config/api';
+import {
+  getApiBaseUrl,
+  getRemotePublicApiAuthHeaders,
+  getRemoteUserAuthHeaders,
+} from '../../../config/api';
 import type {
   CloudflareRealtimeClientBindings,
   CloudflareRealtimeDataChannel,
@@ -32,6 +37,89 @@ const ROUTES = {
   viewerSource:
     '/remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime/agents/:agentId/viewer-source',
 } as const;
+
+const dispatchPublicSessionAuthRequired = (reason: 'csrf_invalid' | 'public_session_expired') => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  window.dispatchEvent(
+    new CustomEvent('remoteSessionAuthRequired', {
+      detail: { source: 'cloudflare-realtime-public-api', reason },
+    })
+  );
+};
+
+const isInvalidCsrfPayload = (payload: unknown): boolean => {
+  if (!payload || typeof payload !== 'object') {
+    return false;
+  }
+  const record = payload as Record<string, unknown>;
+  const nestedError =
+    record.error && typeof record.error === 'object'
+      ? (record.error as Record<string, unknown>)
+      : null;
+  const code = record.code ?? record.reason ?? nestedError?.code ?? record.error;
+  const message = record.message ?? nestedError?.message;
+  return (
+    code === 'csrf_invalid' ||
+    (typeof message === 'string' && message.toLowerCase().includes('invalid csrf'))
+  );
+};
+
+let publicAuthRepairPromise: Promise<Response | null> | null = null;
+
+const repairPublicAuth = (requestUrl: string): Promise<Response | null> => {
+  if (!publicAuthRepairPromise) {
+    publicAuthRepairPromise = fetch(new URL('/api/users/me', requestUrl), {
+      method: 'GET',
+      credentials: 'include',
+      cache: 'no-store',
+      headers: { Accept: 'application/json', ...getRemoteUserAuthHeaders() },
+    })
+      .catch(() => null)
+      .finally(() => {
+        publicAuthRepairPromise = null;
+      });
+  }
+  return publicAuthRepairPromise;
+};
+
+const invokeWithPublicAuthRecovery = async <T>(operation: () => Promise<T>): Promise<T> => {
+  try {
+    return await operation();
+  } catch (error) {
+    if (!(error instanceof PublicApiClientError)) {
+      throw error;
+    }
+    if (error.status === 401) {
+      dispatchPublicSessionAuthRequired('public_session_expired');
+      throw error;
+    }
+    if (error.status !== 403 || !isInvalidCsrfPayload(error.payload)) {
+      throw error;
+    }
+
+    const repairResponse = await repairPublicAuth(error.url);
+    if (repairResponse?.ok) {
+      try {
+        return await operation();
+      } catch (replayError) {
+        if (replayError instanceof PublicApiClientError) {
+          if (replayError.status === 401) {
+            dispatchPublicSessionAuthRequired('public_session_expired');
+          } else if (replayError.status === 403 && isInvalidCsrfPayload(replayError.payload)) {
+            dispatchPublicSessionAuthRequired('csrf_invalid');
+          }
+        }
+        throw replayError;
+      }
+    }
+    dispatchPublicSessionAuthRequired(
+      repairResponse?.status === 401 ? 'public_session_expired' : 'csrf_invalid'
+    );
+    throw error;
+  }
+};
 
 export const normalizeCloudflareRealtimePublicApiBaseUrl = (baseUrl: string): string => {
   try {
@@ -146,7 +234,9 @@ export const createCloudflareRealtimeViewerInvoker =
           streamId: request.streamId,
           ...(request.sessionPurpose ? { sessionPurpose: request.sessionPurpose } : {}),
         } as PublicApiRouteInput<typeof ROUTES.create>;
-        const response = await client.invoke(ROUTES.create, input);
+        const response = await invokeWithPublicAuthRecovery(() =>
+          client.invoke(ROUTES.create, input)
+        );
         return {
           sessionDescription: normalizeDescription(response.sessionDescription),
           sessionId: response.sessionId,
@@ -157,7 +247,7 @@ export const createCloudflareRealtimeViewerInvoker =
           ...scopedSession,
           realtimeSessionId: request.realtimeSessionId,
         } satisfies PublicApiRouteInput<typeof ROUTES.session>;
-        await client.invoke(ROUTES.session, input);
+        await invokeWithPublicAuthRecovery(() => client.invoke(ROUTES.session, input));
         return {};
       }
       case 'add-tracks': {
@@ -169,7 +259,9 @@ export const createCloudflareRealtimeViewerInvoker =
             ? { sessionDescription: toCloudflareDescription(request.sessionDescription) }
             : {}),
         } satisfies PublicApiRouteInput<typeof ROUTES.tracks>;
-        const response = await client.invoke(ROUTES.tracks, input);
+        const response = await invokeWithPublicAuthRecovery(() =>
+          client.invoke(ROUTES.tracks, input)
+        );
         return {
           requiresImmediateRenegotiation: response.requiresImmediateRenegotiation,
           sessionDescription: normalizeDescription(response.sessionDescription),
@@ -182,7 +274,9 @@ export const createCloudflareRealtimeViewerInvoker =
           realtimeSessionId: request.realtimeSessionId,
           sessionDescription: toCloudflareDescription(request.sessionDescription),
         } satisfies PublicApiRouteInput<typeof ROUTES.renegotiate>;
-        const response = await client.invoke(ROUTES.renegotiate, input);
+        const response = await invokeWithPublicAuthRecovery(() =>
+          client.invoke(ROUTES.renegotiate, input)
+        );
         return { sessionDescription: normalizeDescription(response.sessionDescription) };
       }
       case 'establish-data-transport': {
@@ -193,7 +287,9 @@ export const createCloudflareRealtimeViewerInvoker =
             ? { sessionDescription: toCloudflareDescription(request.sessionDescription) }
             : {}),
         } satisfies PublicApiRouteInput<typeof ROUTES.establishData>;
-        const response = await client.invoke(ROUTES.establishData, input);
+        const response = await invokeWithPublicAuthRecovery(() =>
+          client.invoke(ROUTES.establishData, input)
+        );
         return {
           requiresImmediateRenegotiation: response.requiresImmediateRenegotiation,
           sessionDescription: normalizeDescription(response.sessionDescription),
@@ -205,7 +301,9 @@ export const createCloudflareRealtimeViewerInvoker =
           realtimeSessionId: request.realtimeSessionId,
           dataChannels: request.dataChannels,
         } satisfies PublicApiRouteInput<typeof ROUTES.dataChannels>;
-        const response = await client.invoke(ROUTES.dataChannels, input);
+        const response = await invokeWithPublicAuthRecovery(() =>
+          client.invoke(ROUTES.dataChannels, input)
+        );
         return { dataChannels: normalizeDataChannels(response.dataChannels) };
       }
     }
@@ -228,6 +326,9 @@ export const createCloudflareRealtimeViewerBindings = (
       credentials: 'include',
       headers: getRemotePublicApiAuthHeaders(),
     });
+    if (response.status === 401) {
+      dispatchPublicSessionAuthRequired('public_session_expired');
+    }
     const payload = (await response.json().catch(() => ({}))) as {
       error?: string;
       message?: string;

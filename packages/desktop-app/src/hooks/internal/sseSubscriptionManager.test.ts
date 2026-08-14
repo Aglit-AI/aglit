@@ -34,6 +34,7 @@ jest.mock('../../api/runtime-api', () => ({
     isSecurityEncryptedEnvelope: jest.fn(() => false),
     decryptSecurityPayloadWithAesKeyBase64: jest.fn(),
     tryGetSecurityDerivedAesKeyBase64: jest.fn(() => Promise.resolve(null)),
+    isTransientRemoteTunnelError: jest.fn(() => false),
   },
 }));
 
@@ -120,6 +121,28 @@ describe('sseSubscriptionManager session lifecycle state', () => {
 
   afterEach(() => {
     resetManager();
+  });
+
+  it('distinguishes expired auth from a Cloudflare HTML tunnel failure', () => {
+    expect(manager.resolveStreamAuthFailureReason(401, null)).toBe('public_session_expired');
+    expect(
+      manager.resolveStreamAuthFailureReason(403, {
+        error: 'csrf_invalid',
+        message: 'Invalid CSRF token',
+      })
+    ).toBe('csrf_invalid');
+    expect(
+      manager.resolveStreamAuthFailureReason(403, {
+        error: 'remote_session_invalid',
+      })
+    ).toBe('remote_session_forbidden');
+    expect(manager.resolveStreamAuthFailureReason(403, '<!DOCTYPE html>Cloudflare')).toBeNull();
+    expect(
+      manager.isTransientTunnelStreamFailure({
+        message: 'Failed to connect to active sessions stream: 403',
+        body: '<!DOCTYPE html><title>Cloudflare tunnel error</title>',
+      })
+    ).toBe(true);
   });
 
   it('clears streaming and pending approval state on global session_stop', () => {

@@ -505,6 +505,65 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     ).toHaveLength(1);
   });
 
+  it('forwards unmodified Space through the reliable text lane', async () => {
+    const payloads: SentInputPayload[] = [];
+    render(createElement(InteractionHarness, { payloads }));
+    const stream = screen.getByTestId('stream');
+    stream.focus();
+
+    fireEvent.keyDown(stream, { key: ' ', code: 'Space', bubbles: true, cancelable: true });
+
+    await waitFor(() => {
+      expect(payloads).toEqual([expect.objectContaining({ type: 'type', text: ' ' })]);
+    });
+  });
+
+  it('lets hidden capture Space emit exactly one native input payload', async () => {
+    const payloads: SentInputPayload[] = [];
+    render(createElement(InteractionHarness, { payloads }));
+    const stream = screen.getByTestId('stream');
+    const keyboardCapture = screen.getByTestId('keyboard-capture');
+
+    clickStreamToAcquireKeyboardOwnership(stream);
+    keyboardCapture.focus();
+    fireEvent.keyDown(keyboardCapture, { key: ' ', code: 'Space' });
+    fireEvent.input(keyboardCapture, { target: { value: ' ' } });
+
+    await waitFor(() => {
+      expect(
+        payloads.filter(payload => payload.type === 'type' && payload.text === ' ')
+      ).toHaveLength(1);
+    });
+    expect(
+      payloads.filter(payload => payload.type === 'key' && payload.key === 'space')
+    ).toHaveLength(0);
+  });
+
+  it('keeps modified Space on the key lane', async () => {
+    const payloads: SentInputPayload[] = [];
+    render(createElement(InteractionHarness, { payloads }));
+    const stream = screen.getByTestId('stream');
+    stream.focus();
+
+    fireEvent.keyDown(stream, {
+      key: ' ',
+      code: 'Space',
+      metaKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+
+    await waitFor(() => {
+      expect(payloads).toEqual([
+        expect.objectContaining({
+          type: 'key',
+          key: 'space',
+          modifiers: expect.objectContaining({ command: true }),
+        }),
+      ]);
+    });
+  });
+
   it('discards a pending printable batch when the interaction surface unmounts', () => {
     jest.useFakeTimers();
     try {

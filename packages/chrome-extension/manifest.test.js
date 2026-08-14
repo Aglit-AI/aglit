@@ -61,10 +61,30 @@ describe('Chrome extension manifest', () => {
     expect(markReady).toBeLessThan(readyHandler);
   });
 
+  it('keeps native reconnect hydration idempotent and serializes user-script registration', () => {
+    const background = fs.readFileSync(path.join(extensionRoot, 'background.js'), 'utf8');
+    const hydrateStart = background.indexOf('async function hydrateScriptsFromSharedStore');
+    const hydrateEnd = background.indexOf('function readScriptsFromStorage', hydrateStart);
+    const hydration = background.slice(hydrateStart, hydrateEnd);
+
+    expect(background).toContain('let userScriptRegistrationTail = Promise.resolve()');
+    expect(background).toContain('function syncUserScriptRegistrations(scripts)');
+    expect(background).toContain('userScriptRegistrationTail = run.catch(() => undefined)');
+    expect(hydration).toContain(
+      'if (JSON.stringify(remoteScripts) !== JSON.stringify(localScripts || []))'
+    );
+    expect(hydration.indexOf('sharedScriptsHydrated = true')).toBeLessThan(
+      hydration.indexOf('await updateScriptCache(remoteScripts')
+    );
+  });
+
   it('uses debugger execution for an explicitly targeted extension tab', () => {
     const background = fs.readFileSync(path.join(extensionRoot, 'background.js'), 'utf8');
     const fallbackStart = background.indexOf('async function executeScriptWithFallback');
-    const fallbackEnd = background.indexOf('async function executeUserScriptViaDebugger', fallbackStart);
+    const fallbackEnd = background.indexOf(
+      'async function executeUserScriptViaDebugger',
+      fallbackStart
+    );
     const fallback = background.slice(fallbackStart, fallbackEnd);
 
     expect(fallback).toContain("normalized.includes('cannot access a chrome-extension:// url')");
@@ -81,6 +101,23 @@ describe('Chrome extension manifest', () => {
     expect(navigateHandler).not.toContain('chrome.tabs.update(tab.id');
   });
 
+  it('bounds background-tab screenshots and resets a poisoned debugger attachment', () => {
+    const background = fs.readFileSync(path.join(extensionRoot, 'background.js'), 'utf8');
+    const captureStart = background.indexOf('async function handleCaptureScreenshot');
+    const captureEnd = background.indexOf('async function handleNavigateTab', captureStart);
+    const captureHandler = background.slice(captureStart, captureEnd);
+
+    expect(background).toContain(
+      'function sendDebuggerCommand(tabId, method, params, timeoutMs = DEBUGGER_COMMAND_TIMEOUT_MS)'
+    );
+    expect(captureHandler).toContain('screenshotCommandTimeoutMs');
+    expect(captureHandler).toContain('captureBeyondViewport: false');
+    expect(captureHandler).toContain("format: 'jpeg'");
+    expect(captureHandler).toContain('debuggerActiveOperationCounts.delete(tab.id)');
+    expect(captureHandler).toContain('state.attachedTabIds.delete(tab.id)');
+    expect(captureHandler).toContain('detachDebugger(tab.id).catch(() => undefined)');
+  });
+
   it('emits a framed readiness message after the native host starts listening', async () => {
     const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-native-host-test-'));
     const child = spawn(process.execPath, [path.join(extensionRoot, 'chrome-native-host.js')], {
@@ -91,7 +128,10 @@ describe('Chrome extension manifest', () => {
     try {
       const message = await new Promise((resolve, reject) => {
         let output = Buffer.alloc(0);
-        const timeout = setTimeout(() => reject(new Error('Native host readiness timed out')), 5000);
+        const timeout = setTimeout(
+          () => reject(new Error('Native host readiness timed out')),
+          5000
+        );
         child.stdout.on('data', chunk => {
           output = Buffer.concat([output, chunk]);
           if (output.length < 4) return;
@@ -107,9 +147,9 @@ describe('Chrome extension manifest', () => {
       });
 
       expect(message).toEqual({ type: 'nativeHostReady', port: expect.any(Number) });
-      expect(fs.readFileSync(path.join(userDataPath, 'logs', 'chrome-native-host.port'), 'utf8')).toBe(
-        String(message.port)
-      );
+      expect(
+        fs.readFileSync(path.join(userDataPath, 'logs', 'chrome-native-host.port'), 'utf8')
+      ).toBe(String(message.port));
     } finally {
       if (child.exitCode === null) {
         const exited = new Promise(resolve => child.once('exit', resolve));

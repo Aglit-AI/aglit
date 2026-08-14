@@ -1912,10 +1912,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               controls={false}
               disablePictureInPicture
               disableRemotePlayback
-              onLoadedMetadata={handleVideoMeasurement}
-              onLoadedData={handleVideoMeasurement}
-              onCanPlay={handleVideoMeasurement}
-              onPlaying={handleVideoMeasurement}
+              onLoadedMetadata={() => handleVideoMeasurement()}
+              onLoadedData={() => handleVideoMeasurement()}
+              onCanPlay={() => handleVideoMeasurement()}
+              onPlaying={() => handleVideoMeasurement(true)}
             />
           </div>
           {statusOverlay && !webRtcRemoteStream ? (

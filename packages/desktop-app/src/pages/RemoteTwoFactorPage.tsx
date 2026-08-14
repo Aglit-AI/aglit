@@ -180,31 +180,75 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
           headers,
         });
 
-        if (ok && payload?.authenticated) {
-          // Already authenticated - redirect or notify
+        const payloadSessionToken = authPayloadString(payload?.sessionToken);
+        const payloadSessionId = authPayloadString(payload?.sessionId);
+        if (ok && payload?.authenticated && payloadSessionToken && payloadSessionId) {
+          // Only a complete runtime session can finish 2FA. Public host/account
+          // authentication alone intentionally carries no runtime credentials.
           setIsComplete(true);
           void runtimeAPI.applySecurityBootstrapPayload(payload, {
             logPrefix: '[RemoteTwoFactor]',
           });
           if (onComplete) {
             onComplete({
-              sessionToken: authPayloadString(payload.sessionToken) ?? '',
-              sessionId: authPayloadString(payload.sessionId) ?? '',
+              sessionToken: payloadSessionToken,
+              sessionId: payloadSessionId,
             });
           }
           postToMobile({
             type: 'TWO_FACTOR_ALREADY_AUTHENTICATED',
             payload: {
-              sessionToken: payload.sessionToken,
-              sessionId: payload.sessionId,
+              sessionToken: payloadSessionToken,
+              sessionId: payloadSessionId,
             },
           });
           return;
         }
 
-        // Need 2FA
-        if (payload?.requiresTwoFactor && payload?.challenge) {
-          setTwoFactorChallenge(payload.challenge as TwoFactorChallengePayload);
+        let challengePayload = payload;
+        if (ok && payload?.authenticated && (!payloadSessionToken || !payloadSessionId)) {
+          // The public account is valid but this browser still needs a device-bound
+          // runtime session. Bind its current keys once to obtain the real challenge;
+          // do not bounce back to the parent with empty session values.
+          const useExternalKey =
+            typeof externalPublicKey === 'string' && externalPublicKey.length > 0;
+          const authResult = await runtimeAPI.authenticateAndCommitSecurityBootstrap({
+            clientInstanceId: clientInstanceIdRef.current,
+            logPrefix: '[RemoteTwoFactor]',
+            externalSigningPublicKey: useExternalKey ? externalPublicKey : null,
+            request: async authBody => {
+              const authResponse = await authenticateRemoteSurface({
+                workspaceId,
+                deviceId,
+                body: {
+                  ...authBody,
+                  ...(workspaceId ? { workspaceId } : {}),
+                  ...(deviceId ? { deviceId } : {}),
+                },
+              });
+              challengePayload = authResponse.payload;
+              return authResponse.ok && authResponse.payload?.authenticated
+                ? authResponse.payload
+                : null;
+            },
+          });
+          const bootstrapSessionToken = authResult?.bootstrap?.sessionToken ?? null;
+          const bootstrapSessionId = authResult?.bootstrap?.sessionId ?? null;
+          if (bootstrapSessionToken && bootstrapSessionId) {
+            setIsComplete(true);
+            const result = {
+              sessionToken: bootstrapSessionToken,
+              sessionId: bootstrapSessionId,
+              publicKeyBase64: useExternalKey ? externalPublicKey : undefined,
+            };
+            onComplete?.(result);
+            postToMobile({ type: 'TWO_FACTOR_ALREADY_AUTHENTICATED', payload: result });
+            return;
+          }
+        }
+
+        if (challengePayload?.requiresTwoFactor && challengePayload?.challenge) {
+          setTwoFactorChallenge(challengePayload.challenge as TwoFactorChallengePayload);
         }
       } catch (error) {
         console.error('[RemoteTwoFactor] Session validation failed:', error);
@@ -213,7 +257,7 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
         setIsInitializing(false);
       }
     },
-    [onComplete, t]
+    [externalPublicKey, onComplete, t]
   );
 
   useEffect(() => {
@@ -421,8 +465,8 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
   // Show loading state
   if (isInitializing) {
     return (
-      <div className="safe-area-container flex min-h-screen w-full items-center justify-center bg-gradient-to-br from-slate-950 via-slate-900 to-black py-8 text-blue-100">
-        <div className="flex items-center gap-3 rounded-2xl border border-blue-400/40 bg-blue-500/10 px-6 py-4 text-sm text-blue-100/80">
+      <div className="safe-area-container flex min-h-screen w-full items-center justify-center bg-[#fbfbfc] px-4 py-8 text-neutral-950">
+        <div className="flex items-center gap-3 rounded-2xl border border-neutral-200 bg-white px-6 py-4 text-sm text-neutral-600 shadow-sm">
           <Loader2 className="h-5 w-5 animate-spin" />
           {t('security.twoFactor.connecting')}
         </div>
@@ -433,23 +477,21 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
   // Show success state
   if (isComplete) {
     return (
-      <div className="safe-area-container flex min-h-screen w-full items-center justify-center bg-gradient-to-br from-slate-950 via-slate-900 to-black py-8 text-blue-100">
-        <div className="w-full max-w-md space-y-6 rounded-3xl border border-green-500/30 bg-slate-900/75 p-8 shadow-xl backdrop-blur-2xl">
+      <div className="safe-area-container flex min-h-screen w-full items-center justify-center bg-[#fbfbfc] px-4 py-8 text-neutral-950">
+        <div className="w-full max-w-md space-y-6 rounded-3xl border border-neutral-200 bg-white p-8 shadow-[0_24px_80px_-42px_rgba(15,23,42,0.38)]">
           <div className="flex flex-col items-center gap-4 text-center">
-            <span className="flex h-14 w-14 items-center justify-center rounded-full bg-green-500/20 text-green-200">
+            <span className="flex h-14 w-14 items-center justify-center rounded-full bg-emerald-50 text-emerald-600">
               <CheckCircle2 className="h-7 w-7" />
             </span>
             <div className="space-y-2">
-              <h1 className="text-xl font-semibold text-green-50">
+              <h1 className="text-xl font-semibold text-neutral-950">
                 {t('security.twoFactor.deviceVerified')}
               </h1>
-              <p className="text-sm text-green-200/70">
-                {t('security.twoFactor.deviceAuthorized')}
-              </p>
+              <p className="text-sm text-neutral-600">{t('security.twoFactor.deviceAuthorized')}</p>
             </div>
           </div>
           {!isMobileEmbed.current && (
-            <p className="text-center text-xs text-blue-200/60">
+            <p className="text-center text-xs text-neutral-500">
               {t('security.twoFactor.closeWindow')}
             </p>
           )}
@@ -460,17 +502,17 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
 
   // Show 2FA form
   return (
-    <div className="safe-area-container flex min-h-screen w-full items-center justify-center bg-gradient-to-br from-slate-950 via-slate-900 to-black py-8 text-blue-100">
-      <div className="w-full max-w-md space-y-6 rounded-3xl border border-blue-500/30 bg-slate-900/75 p-8 shadow-xl backdrop-blur-2xl">
+    <div className="safe-area-container flex min-h-screen w-full items-center justify-center bg-[#fbfbfc] px-4 py-8 text-neutral-950">
+      <div className="w-full max-w-md space-y-6 rounded-3xl border border-neutral-200 bg-white p-8 shadow-[0_24px_80px_-42px_rgba(15,23,42,0.38)]">
         <div className="flex items-center gap-3">
-          <span className="flex h-11 w-11 items-center justify-center rounded-full bg-blue-500/20 text-blue-200">
+          <span className="flex h-11 w-11 items-center justify-center rounded-full bg-neutral-100 text-neutral-700">
             <ShieldCheck className="h-5 w-5" />
           </span>
           <div className="space-y-1">
-            <h1 className="text-xl font-semibold text-blue-50">
+            <h1 className="text-xl font-semibold text-neutral-950">
               {t('security.twoFactor.verifyDevice')}
             </h1>
-            <p className="text-xs text-blue-200/70">
+            <p className="text-xs text-neutral-600">
               {t('security.twoFactor.enterCodeDescription')}
             </p>
           </div>
@@ -490,10 +532,13 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
               resending={requestingNewCode}
               disabled={verifyingTwoFactor}
               maxLength={TWO_FACTOR_CODE_LENGTH}
+              labelClassName="text-neutral-500"
+              resendClassName="text-neutral-600 hover:text-neutral-950"
+              inputClassName="border-neutral-300 bg-white text-neutral-950 focus:border-neutral-500 focus:ring-neutral-200"
             />
 
             <div className="space-y-2">
-              <label className="text-xs font-semibold uppercase tracking-[0.15em] text-blue-200/70">
+              <label className="text-xs font-semibold uppercase tracking-[0.15em] text-neutral-500">
                 {t('security.twoFactor.deviceName')}
               </label>
               <input
@@ -502,15 +547,15 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
                 value={twoFactorDeviceLabel}
                 onChange={event => handleTwoFactorDeviceLabelChange(event.target.value)}
                 disabled={verifyingTwoFactor}
-                className="w-full rounded-2xl border border-blue-400/30 bg-slate-950/60 px-4 py-2.5 text-sm text-blue-100 shadow-inner focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 disabled:opacity-60"
+                className="w-full rounded-2xl border border-neutral-300 bg-white px-4 py-2.5 text-sm text-neutral-950 shadow-inner focus:border-neutral-500 focus:outline-none focus:ring-2 focus:ring-neutral-200 disabled:opacity-60"
               />
-              <p className="text-[11px] text-blue-200/60">
+              <p className="text-[11px] text-neutral-500">
                 {t('security.twoFactor.deviceNameHelp')}
               </p>
             </div>
 
             {twoFactorError ? (
-              <div className="rounded-2xl border border-red-500/40 bg-red-500/10 px-4 py-2 text-xs text-red-200">
+              <div className="rounded-2xl border border-red-200 bg-red-50 px-4 py-2 text-xs text-red-700">
                 {twoFactorError}
               </div>
             ) : null}
@@ -518,7 +563,7 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
             <button
               type="submit"
               disabled={verifyingTwoFactor}
-              className="inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-blue-600 via-sky-500 to-cyan-500 px-4 py-3 text-sm font-semibold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] transition hover:shadow-[0_0_60px_rgba(59,130,246,0.7)] disabled:cursor-not-allowed disabled:opacity-60"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-neutral-950 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-60"
             >
               {verifyingTwoFactor ? (
                 <>
@@ -531,13 +576,13 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
             </button>
           </form>
         ) : (
-          <div className="flex items-center gap-3 rounded-2xl border border-blue-400/40 bg-blue-500/10 px-4 py-3 text-sm text-blue-100/80">
+          <div className="flex items-center gap-3 rounded-2xl border border-neutral-200 bg-neutral-50 px-4 py-3 text-sm text-neutral-600">
             <Loader2 className="h-4 w-4 animate-spin" />
             {t('security.twoFactor.waitingForCode')}
           </div>
         )}
 
-        <p className="text-[11px] text-blue-200/60">{t('security.twoFactor.needCode')}</p>
+        <p className="text-[11px] text-neutral-500">{t('security.twoFactor.needCode')}</p>
       </div>
     </div>
   );

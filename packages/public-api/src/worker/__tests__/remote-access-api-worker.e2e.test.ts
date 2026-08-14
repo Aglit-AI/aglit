@@ -2710,6 +2710,62 @@ describe('Remote chat proxy session sync security', () => {
     }
   });
 
+  it('keeps scoped runtime APIs on the local desktop origin during local development', async () => {
+    authState.session = {
+      sessionId: 'session-email-local-runtime',
+      userId: 'email_user_local_runtime',
+      email: 'developers@aglit.ai',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      isValid: true,
+      csrfToken: 'csrf-token',
+    };
+    authState.csrfValid = true;
+
+    const env = {
+      ...(await createEnvWithRemoteWorkerIdentity()),
+      ENVIRONMENT: 'development',
+      DEV_REMOTE_ACCESS_ORIGIN: 'http://127.0.0.1:55218',
+    };
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const request = input instanceof Request ? input : new Request(input);
+      expect(request.url).toBe(
+        'http://127.0.0.1:55218/remote-access/api/chats/task-session/live-streams/desktop/start?deviceId=device-local&workspaceId=workspace123'
+      );
+      return new Response(JSON.stringify({ success: true, streamTransport: 'webrtc' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    try {
+      const app = createApp();
+      const response = await app.request(
+        'http://localhost:8788/remote-access/api/chats/task-session/live-streams/desktop/start?deviceId=device-local&workspaceId=workspace123',
+        {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+            Cookie:
+              'aglit_session_id=session-email-local-runtime; aglit_remote_session=remote-session-local-runtime',
+          },
+          body: JSON.stringify({ displayId: 1 }),
+        },
+        env
+      );
+
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toEqual({
+        success: true,
+        streamTransport: 'webrtc',
+      });
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it('forwards workspace asset requests through the scoped device owner tunnel', async () => {
     const env = createEnv();
     await seedSharedWorkspaceDevice(env);
@@ -3658,7 +3714,7 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
     expect(env.ASSETS.fetch).not.toHaveBeenCalled();
   });
 
-  it('keeps the unauthenticated scoped-page sign-in action on the local app origin', async () => {
+  it('hands an unauthenticated scoped page to the shared login without rendering the legacy error page', async () => {
     const app = createApp();
     const env = {
       ...createProdEnv(),
@@ -3673,10 +3729,15 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
 
     expect(response.status).toBe(401);
     const body = await response.text();
-    expect(body).toContain('href="http://localhost:6173/remote-access?login=1"');
-    expect(body).not.toContain('href="https://app.aglit.ai/"');
+    expect(body).toContain('content="0;url=http://localhost:6173/?login=1"');
+    expect(body).toContain('window.location.replace(');
+    expect(body).toContain('localhost:6173');
+    expect(body).not.toContain('Sign in required');
+    expect(body).not.toContain('error-card');
+    expect(body).not.toContain('https://app.aglit.ai/');
     expect(body).not.toContain('workspace123');
     expect(body).not.toContain('device-shared');
+    expect(response.headers.get('cache-control')).toBe('no-store');
   });
 
   it('serves the metadata-free login shell instead of redirecting to marketing', async () => {

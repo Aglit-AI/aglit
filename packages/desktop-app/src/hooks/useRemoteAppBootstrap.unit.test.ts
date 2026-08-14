@@ -98,7 +98,17 @@ describe('useRemoteAppBootstrap authorization request lifecycle', () => {
       'let freshAuthenticationPayload: RemoteSurfaceAuthPayload | null = null'
     );
     expect(source).toContain('freshAuthenticationPayload = authenticateResult.payload');
-    expect(source).toContain('freshAuthenticationPayload?.requiresTwoFactor === true');
+    expect(source).toContain('lastAuthenticationPayload?.requiresTwoFactor === true');
     expect(source).toContain('setShowTwoFactorPage(canPromptForRemoteLogin && requiresTwoFactor)');
+  });
+
+  it('revalidates the public session after CSRF or host-session expiry', () => {
+    expect(source).toContain(
+      "window.addEventListener('remoteSessionAuthRequired', handleRemoteSessionAuthRequired)"
+    );
+    expect(source).toContain("reason !== 'csrf_invalid'");
+    expect(source).toContain("reason !== 'public_session_expired'");
+    expect(source).toContain("reason !== 'remote_session_forbidden'");
+    expect(source).toContain('void runAuthCheck()');
   });
 });

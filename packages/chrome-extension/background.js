@@ -580,6 +580,7 @@ const sharedScriptRequests = new Map();
 const nativeHostDirectRequests = new Map();
 let sharedScriptsHydrated = false;
 let sharedScriptsHydrating = null;
+let userScriptRegistrationTail = Promise.resolve();
 const UPLOAD_FETCH_TIMEOUT_MS = 30000;
 const ACTION_RECORDING_SCREENSHOT_MAX_TOTAL_CHARS = 500000;
 const ACTION_RECORDING_SCREENSHOT_MAX_EDGE_PX = 480;
@@ -897,7 +898,7 @@ async function executeUserScriptViaDebugger(tabId, expression) {
   return payload;
 }
 
-async function syncUserScriptRegistrations(scripts) {
+async function performUserScriptRegistrationSync(scripts) {
   if (!supportsUserScripts()) {
     return;
   }
@@ -937,6 +938,15 @@ async function syncUserScriptRegistrations(scripts) {
       state.userScriptsLastError = message;
     }
   }
+}
+
+function syncUserScriptRegistrations(scripts) {
+  const scriptsSnapshot = Array.isArray(scripts) ? scripts.slice() : [];
+  const run = userScriptRegistrationTail
+    .catch(() => undefined)
+    .then(() => performUserScriptRegistrationSync(scriptsSnapshot));
+  userScriptRegistrationTail = run.catch(() => undefined);
+  return run;
 }
 
 function buildSharedScriptRequestId() {
@@ -1121,12 +1131,16 @@ async function hydrateScriptsFromSharedStore(localScripts) {
     const remoteScripts = Array.isArray(response?.scripts) ? response.scripts : [];
 
     if (remoteScripts.length > 0) {
-      await updateScriptCache(remoteScripts, { skipSharedSync: true });
+      sharedScriptsHydrated = true;
+      if (JSON.stringify(remoteScripts) !== JSON.stringify(localScripts || [])) {
+        await updateScriptCache(remoteScripts, { skipSharedSync: true });
+      }
     } else if (Array.isArray(localScripts) && localScripts.length > 0) {
       await sendSharedScriptRequest('sharedScripts:replace', { scripts: localScripts });
+      sharedScriptsHydrated = true;
+    } else if (response?.ok === true) {
+      sharedScriptsHydrated = true;
     }
-
-    sharedScriptsHydrated = true;
   })();
 
   try {
@@ -2650,7 +2664,7 @@ function detachDebugger(tabId) {
   });
 }
 
-function sendDebuggerCommand(tabId, method, params) {
+function sendDebuggerCommand(tabId, method, params, timeoutMs = DEBUGGER_COMMAND_TIMEOUT_MS) {
   return new Promise((resolve, reject) => {
     let settled = false;
     const timeout = setTimeout(() => {
@@ -2658,10 +2672,8 @@ function sendDebuggerCommand(tabId, method, params) {
         return;
       }
       settled = true;
-      reject(
-        new Error(`Debugger command ${method} timed out after ${DEBUGGER_COMMAND_TIMEOUT_MS}ms`)
-      );
-    }, DEBUGGER_COMMAND_TIMEOUT_MS);
+      reject(new Error(`Debugger command ${method} timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
 
     chrome.debugger.sendCommand({ tabId }, method, params || {}, result => {
       if (settled) {
@@ -3476,18 +3488,39 @@ async function handleCaptureScreenshot(message) {
   }
 
   const allowFocus = message?.allowFocus === true;
+  const screenshotCommandTimeoutMs = Math.max(1000, Math.min(screenshotWaitTimeoutMs, 6000));
 
   try {
     const result = await withTabDebuggerActionLock(tab.id, () =>
       withDebugger(tab.id, async () => {
-        await sendDebuggerCommand(tab.id, 'Page.enable');
-        return await sendDebuggerCommand(tab.id, 'Page.captureScreenshot', { format: 'png' });
+        await sendDebuggerCommand(tab.id, 'Page.enable', undefined, screenshotCommandTimeoutMs);
+        return await sendDebuggerCommand(
+          tab.id,
+          'Page.captureScreenshot',
+          {
+            format: 'jpeg',
+            quality: 82,
+            fromSurface: true,
+            captureBeyondViewport: false,
+          },
+          screenshotCommandTimeoutMs
+        );
       })
     );
     if (result && result.data) {
-      return { ok: true, dataUrl: `data:image/png;base64,${result.data}` };
+      return { ok: true, dataUrl: `data:image/jpeg;base64,${result.data}` };
     }
   } catch (error) {
+    // A stuck Page.captureScreenshot can leave Chrome's debugger target unusable
+    // even after the JS-side timeout fires. Tear down that one tab's attachment so
+    // later browser actions are not queued behind a poisoned CDP session.
+    clearDebuggerDetachTimer(tab.id);
+    debuggerActiveOperationCounts.delete(tab.id);
+    state.attachedTabIds.delete(tab.id);
+    await Promise.race([
+      detachDebugger(tab.id).catch(() => undefined),
+      new Promise(resolve => setTimeout(resolve, 1000)),
+    ]);
     // Fall back to visible tab capture only when explicitly allowed, since it may
     // require the Chrome window to be focused (and can steal focus from the user).
   }

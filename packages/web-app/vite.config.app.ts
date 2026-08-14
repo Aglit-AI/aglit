@@ -197,6 +197,15 @@ export default defineConfig(({ mode, command }) => ({
       overlay: true,
     },
     proxy: {
+      // The local Public API owns the authenticated app shell served from
+      // /remote-access?login=1. Its hashed app bundle lives under /app-assets,
+      // so keep those requests on the same backend instead of letting Vite's
+      // SPA fallback return HTML for a JavaScript URL.
+      '/app-assets': {
+        target: localPublicApiTarget,
+        changeOrigin: true,
+        secure: false,
+      },
       // Local-only explicit production public API proxy. This lets local dev
       // validate prod auth/device/workspace behavior without changing the
       // normal local API target for the rest of the app.

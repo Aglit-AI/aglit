@@ -4519,10 +4519,12 @@ export const useWebRtcLiveStreamInteractions = ({
       }
       const wantsKeyboard = hasStreamInputFocus();
       const mappedSpecialKey = mapSpecialKeyFromKeyboardEvent(event.key);
+      const isUnmodifiedSpace =
+        mappedSpecialKey === 'space' && !event.metaKey && !event.ctrlKey && !event.altKey;
       // The hidden capture input is the native/mobile text path. Printable characters arrive
       // through its `input` event and must not also be forwarded from keydown, but editing and
       // submit keys never produce an input event and therefore have to use this key path.
-      if (isRemoteKeyboardCaptureTarget && !mappedSpecialKey) {
+      if (isRemoteKeyboardCaptureTarget && (!mappedSpecialKey || isUnmodifiedSpace)) {
         return;
       }
       const lowerKey = event.key.toLowerCase();
@@ -4609,7 +4611,10 @@ export const useWebRtcLiveStreamInteractions = ({
         return;
       }
 
-      if (mappedSpecialKey) {
+      if (isUnmodifiedSpace) {
+        preventDefaultIfAllowed(event);
+        queueKeyboardType(' ');
+      } else if (mappedSpecialKey) {
         preventDefaultIfAllowed(event);
         flushPendingKeyboardType();
         enqueueKeyboardActionDispatch(() =>
