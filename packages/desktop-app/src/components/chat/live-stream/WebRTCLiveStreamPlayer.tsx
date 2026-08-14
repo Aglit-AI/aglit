@@ -1573,6 +1573,16 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         : { height: '100%', width: '100%' }
     : null;
 
+  const resolvedContainerClassName = `${containerClasses} ${className ?? ''}`
+    .split(/\s+/)
+    .filter(
+      token =>
+        token &&
+        (!isFullscreenLike ||
+          (token !== 'bg-transparent' && token !== 'stream-window-shell-borderless'))
+    )
+    .join(' ');
+
   return (
     <div
       ref={playerRootRef}
@@ -1587,7 +1597,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           ? 'true'
           : undefined
       }
-      className={`${containerClasses} ${className ?? ''}`}
+      className={`${resolvedContainerClassName} ${isFullscreenLike ? 'bg-black' : ''}`}
       style={{
         ...(isFullscreenLike
           ? usesViewportFullscreen || shouldRotateMobileFullscreenLayout

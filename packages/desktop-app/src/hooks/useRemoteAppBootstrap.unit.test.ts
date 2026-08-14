@@ -4,6 +4,18 @@ import path from 'path';
 const source = fs.readFileSync(path.resolve(__dirname, 'useRemoteAppBootstrap.tsx'), 'utf8');
 
 describe('useRemoteAppBootstrap authorization request lifecycle', () => {
+  it('does not invalidate an identical authorization request before the in-flight guard', () => {
+    const inFlightGuardIndex = source.indexOf(
+      'if (authCheckInFlightScopeRef.current === authScopeKey)'
+    );
+    const requestOwnershipIndex = source.indexOf(
+      'const authCheckId = latestAuthCheckIdRef.current + 1;'
+    );
+
+    expect(inFlightGuardIndex).toBeGreaterThan(-1);
+    expect(requestOwnershipIndex).toBeGreaterThan(inFlightGuardIndex);
+  });
+
   it('deduplicates only the same full remote scope while an auth check is in flight', () => {
     expect(source).toContain('const authCheckInFlightScopeRef = useRef<string | null>(null)');
     expect(source).toContain('const authScopeKey = [');

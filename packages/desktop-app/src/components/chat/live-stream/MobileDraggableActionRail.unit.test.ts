@@ -22,6 +22,9 @@ describe('mobile safe-area stream actions', () => {
     const playerSource = fs.readFileSync(require.resolve('./WebRTCLiveStreamPlayer'), 'utf8');
     expect(playerSource).toContain("background: '#000000'");
     expect(playerSource).not.toContain("background: 'rgba(0, 0, 0, 0.94)'");
+    expect(playerSource).toContain("token !== 'bg-transparent'");
+    expect(playerSource).toContain("token !== 'stream-window-shell-borderless'");
+    expect(playerSource).toContain("isFullscreenLike ? 'bg-black' : ''");
     expect(source).not.toContain('localStorage');
     expect(source).not.toContain('onPointerMove');
   });

@@ -3673,10 +3673,36 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
 
     expect(response.status).toBe(401);
     const body = await response.text();
-    expect(body).toContain('href="http://localhost:6173/"');
+    expect(body).toContain('href="http://localhost:6173/remote-access?login=1"');
     expect(body).not.toContain('href="https://app.aglit.ai/"');
     expect(body).not.toContain('workspace123');
     expect(body).not.toContain('device-shared');
+  });
+
+  it('serves the metadata-free login shell instead of redirecting to marketing', async () => {
+    const app = createApp();
+    const env = {
+      ...createProdEnv(),
+      ASSETS: {
+        fetch: jest.fn(
+          async () =>
+            new Response('<!DOCTYPE html><html><head></head><body>login-shell</body></html>', {
+              status: 200,
+              headers: { 'content-type': 'text/html; charset=utf-8' },
+            })
+        ),
+      },
+    };
+
+    const response = await app.request(
+      'https://app.aglit.ai/remote-access?login=1',
+      { method: 'GET' },
+      env as any
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain('login-shell');
+    expect(env.ASSETS.fetch).toHaveBeenCalled();
   });
 
   it('serves an explicit scoped page after the public session is authenticated', async () => {

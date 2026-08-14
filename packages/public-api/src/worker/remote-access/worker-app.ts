@@ -7737,6 +7737,9 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     (earlyNormalizedPathname === '/' ||
       earlyNormalizedPathname === REMOTE_ACCESS_PAGE_PREFIX ||
       earlyNormalizedPathname === `${REMOTE_ACCESS_PAGE_PREFIX}/`);
+  const isExplicitPrimaryAppLoginRequest =
+    isPrimaryAppUnscopedRemoteAccessPageRequest && url.searchParams.get('login') === '1';
+  const primaryAppLoginUrl = `${getAppBaseUrl(env).replace(/\/$/, '')}${REMOTE_ACCESS_PAGE_PREFIX}?login=1`;
   const earlyAllowViteDev =
     url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '::1';
   const respondWithMissingRemoteAsset = (): Response => {
@@ -8051,7 +8054,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         title: 'Sign in required',
         message: 'Sign in to access this workspace.',
         hint: 'Authenticate before opening a scoped workspace page.',
-        actions: [{ label: 'Sign in', href: `${getAppBaseUrl(env)}/`, primary: true }],
+        actions: [{ label: 'Sign in', href: primaryAppLoginUrl, primary: true }],
       },
       nonce
     );
@@ -8065,7 +8068,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         title: 'Sign in required',
         message: 'Sign in to access this workspace.',
         hint: 'Authenticate before requesting workspace agents, chats, or resources.',
-        actions: [{ label: 'Sign in', href: `${getAppBaseUrl(env)}/`, primary: true }],
+        actions: [{ label: 'Sign in', href: primaryAppLoginUrl, primary: true }],
       },
       nonce
     );
@@ -8074,7 +8077,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     !authenticatedUser &&
     requestHostname === 'app.aglit.ai' &&
     isPageEntryRequest &&
-    !hasScopedAccessContext
+    !hasScopedAccessContext &&
+    !isExplicitPrimaryAppLoginRequest
   ) {
     return Response.redirect('https://aglit.ai', 302);
   }
@@ -8098,7 +8102,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         title: 'Sign in required',
         message: 'Sign in with your Google account to use Anywhere Access.',
         hint: 'The web app needs to verify your identity before it can connect to your desktop agent.',
-        actions: [{ label: 'Sign in', href: `${getAppBaseUrl(env)}/`, primary: true }],
+        actions: [{ label: 'Sign in', href: primaryAppLoginUrl, primary: true }],
       },
       nonce
     );

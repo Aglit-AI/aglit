@@ -1744,8 +1744,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       return;
     }
 
-    const authCheckId = latestAuthCheckIdRef.current + 1;
-    latestAuthCheckIdRef.current = authCheckId;
     let currentEffectiveDeviceId = deviceId || remoteHeaderSelectedDeviceId;
     if (localRemoteDevHost && !deviceId) {
       const localDevDevice = await loadLocalRemoteDevDevice();
@@ -2209,6 +2207,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       return;
     }
     authCheckInFlightScopeRef.current = authScopeKey;
+    const authCheckId = latestAuthCheckIdRef.current + 1;
+    latestAuthCheckIdRef.current = authCheckId;
 
     try {
       setIsInitializing(true);
