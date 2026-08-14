@@ -1355,7 +1355,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               data-dock-action="true"
               data-testid="webrtc-live-stream-action-rail"
               data-aglit-fixed-action-rail="true"
-              className="pointer-events-none fixed right-3 top-[9rem] z-[80] w-[5.75rem] rounded-2xl px-1.5 py-1.5 backdrop-blur-md"
+              className="pointer-events-none fixed right-3 top-[9rem] z-[80] w-[5.75rem] rounded-2xl bg-black px-1.5 py-1.5"
               onPointerDown={stopControlEvent}
               onPointerUp={stopControlEvent}
               onClick={stopControlEvent}
@@ -1366,7 +1366,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               onMouseDown={stopControlEvent}
               onMouseUp={stopControlEvent}
               style={{
-                background: 'rgba(0, 0, 0, 0.94)',
+                background: '#000000',
                 border: '1px solid rgba(255, 255, 255, 0.34)',
                 boxShadow:
                   '0 14px 34px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.14) inset',
@@ -1411,9 +1411,9 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             onMouseUp={stopControlEvent}
           >
             <div
-              className="pointer-events-auto flex max-h-[inherit] w-14 flex-col items-center overflow-visible rounded-2xl px-1 py-1 backdrop-blur-md"
+              className="pointer-events-auto flex max-h-[inherit] w-14 flex-col items-center overflow-visible rounded-2xl bg-black px-1 py-1"
               style={{
-                background: 'rgba(0, 0, 0, 0.94)',
+                background: '#000000',
                 border: '1px solid rgba(255, 255, 255, 0.34)',
                 boxShadow:
                   '0 14px 34px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.14) inset',
