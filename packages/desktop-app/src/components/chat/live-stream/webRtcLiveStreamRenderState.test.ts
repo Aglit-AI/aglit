@@ -1,9 +1,35 @@
 import {
+  isRenderableWebRtcVideoSource,
   resolveWebRtcLiveStreamRenderState,
   shouldRevealWebRtcVideoSurface,
   shouldShowPreservedWebRtcFrame,
   shouldSuppressSnapshotFallbackStatus,
 } from './webRtcLiveStreamRenderState';
+
+describe('WebRTC video source readiness', () => {
+  it('does not reuse decoded readiness when a reconnect replaces the MediaStream', () => {
+    const previousStream = {};
+    const replacementStream = {};
+
+    expect(
+      isRenderableWebRtcVideoSource({
+        renderableSource: previousStream,
+        remoteStream: replacementStream,
+      })
+    ).toBe(false);
+  });
+
+  it('reveals only the exact MediaStream that produced a decoded frame', () => {
+    const decodedStream = {};
+
+    expect(
+      isRenderableWebRtcVideoSource({
+        renderableSource: decodedStream,
+        remoteStream: decodedStream,
+      })
+    ).toBe(true);
+  });
+});
 
 describe('resolveWebRtcLiveStreamRenderState', () => {
   it('does not mask WebRTC decode failures with fallback frames by default', () => {

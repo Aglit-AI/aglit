@@ -40,6 +40,7 @@ import {
 } from './webRtcDesktopSurfaceSizing';
 import { getLatestVisualFramePath } from './webRtcLiveStreamPlayerFrames';
 import {
+  isRenderableWebRtcVideoSource,
   resolveWebRtcLiveStreamRenderState,
   shouldRevealWebRtcVideoSurface,
   shouldShowPreservedWebRtcFrame,
@@ -228,19 +229,6 @@ const aspectRatioMismatch = (
   return Math.abs(firstRatio - secondRatio) / secondRatio > 0.03;
 };
 
-const getDecodedVideoFrameCount = (video: HTMLVideoElement): number => {
-  const webkitDecodedFrameCount = (video as HTMLVideoElement & { webkitDecodedFrameCount?: number })
-    .webkitDecodedFrameCount;
-  const playbackQualityFrames =
-    typeof video.getVideoPlaybackQuality === 'function'
-      ? video.getVideoPlaybackQuality().totalVideoFrames
-      : 0;
-  return Math.max(
-    typeof webkitDecodedFrameCount === 'number' ? webkitDecodedFrameCount : 0,
-    typeof playbackQualityFrames === 'number' ? playbackQualityFrames : 0
-  );
-};
-
 const hasLiveVideoTrack = (stream: MediaStream | null | undefined): boolean =>
   Boolean(stream?.getVideoTracks().some(track => track.readyState === 'live'));
 
@@ -367,7 +355,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     isInteractive
   );
   const localCursorCss = resolveLocalCursorCss(localCursorOverlay, isInteractive);
-  const [hasRenderableVideo, setHasRenderableVideo] = useState(false);
+  const [renderableVideoSource, setRenderableVideoSource] = useState<MediaStream | null>(null);
   const [renderSurfaceSize, setRenderSurfaceSize] = useState<{
     width: number;
     height: number;
@@ -413,23 +401,31 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const lastFullscreenPointerActivationRef = useRef(0);
   const speakerAudioEnabledRef = useRef(speakerAudioEnabled);
   const mediaPlaySequenceRef = useRef(0);
+  const decodedVideoSourceRef = useRef<MediaStream | null>(null);
 
   const attachWebRtcVideoSource = useCallback(
     (video: HTMLVideoElement, remoteStream: MediaStream): boolean => {
       if (video.srcObject === remoteStream) {
         return false;
       }
+      if (video.srcObject) {
+        preserveCurrentVideoFrame(video);
+      }
+      decodedVideoSourceRef.current = null;
+      setRenderableVideoSource(null);
       mediaPlaySequenceRef.current += 1;
       video.srcObject = remoteStream;
       return true;
     },
-    []
+    [preserveCurrentVideoFrame]
   );
 
   const clearWebRtcVideoSource = useCallback((video: HTMLVideoElement): void => {
     if (!video.srcObject) {
       return;
     }
+    decodedVideoSourceRef.current = null;
+    setRenderableVideoSource(null);
     mediaPlaySequenceRef.current += 1;
     video.srcObject = null;
   }, []);
@@ -682,61 +678,72 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       : null;
 
   useEffect(() => {
-    setHasRenderableVideo(false);
+    decodedVideoSourceRef.current = null;
+    setRenderableVideoSource(null);
   }, [stream.sessionId, stream.streamId]);
 
-  const handleVideoMeasurement = useCallback(() => {
-    onLoadedMetadata();
-    const video = webRtcVideoElement ?? webRtcVideoRef.current;
-    if (!video) {
-      return;
-    }
-    const decodedFrameCount = getDecodedVideoFrameCount(video);
-    const hasDecodedVideoFrames = decodedFrameCount > 0 || video.currentTime > 0;
-    const renderable =
-      video.videoWidth > 0 &&
-      video.videoHeight > 0 &&
-      (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA || hasDecodedVideoFrames);
-    if (renderable) {
-      onRenderableVideo?.();
-    }
-    const hasAttachedLiveVideoTrack = hasLiveVideoTrack(video.srcObject as MediaStream | null);
-    setHasRenderableVideo(previous => {
-      if (renderable) {
-        return true;
+  const handleVideoMeasurement = useCallback(
+    (decodedFrameObserved = false) => {
+      onLoadedMetadata();
+      const video = webRtcVideoElement ?? webRtcVideoRef.current;
+      if (!video) {
+        return;
       }
-      return previous && hasAttachedLiveVideoTrack;
-    });
-    if (video.videoWidth > 0 && video.videoHeight > 0) {
-      setRenderSurfaceSize(prev =>
-        prev?.width === video.videoWidth && prev?.height === video.videoHeight
-          ? prev
-          : { width: video.videoWidth, height: video.videoHeight }
-      );
-    }
-    if (video.paused) {
-      applyWebRtcVideoAudioState(video, speakerAudioEnabledRef.current);
-      playWebRtcMediaElement(
-        video,
-        '[WebRTCLiveStreamWindow] Failed to resume WebRTC media element:'
-      );
-    }
-  }, [
-    onLoadedMetadata,
-    onRenderableVideo,
-    playWebRtcMediaElement,
-    interactiveContainerRef,
-    stream.sessionId,
-    webRtcVideoElement,
-    webRtcVideoRef,
-  ]);
+      const attachedSource = video.srcObject as MediaStream | null;
+      if (decodedFrameObserved && attachedSource) {
+        decodedVideoSourceRef.current = attachedSource;
+      }
+      const hasDecodedVideoFrames = decodedVideoSourceRef.current === attachedSource;
+      const renderable =
+        attachedSource === webRtcRemoteStream &&
+        video.videoWidth > 0 &&
+        video.videoHeight > 0 &&
+        video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
+        hasDecodedVideoFrames;
+      if (renderable) {
+        onRenderableVideo?.();
+      }
+      const hasAttachedLiveVideoTrack = hasLiveVideoTrack(video.srcObject as MediaStream | null);
+      setRenderableVideoSource(previous => {
+        if (renderable) {
+          return attachedSource;
+        }
+        return previous === attachedSource && hasAttachedLiveVideoTrack ? previous : null;
+      });
+      if (video.videoWidth > 0 && video.videoHeight > 0) {
+        setRenderSurfaceSize(prev =>
+          prev?.width === video.videoWidth && prev?.height === video.videoHeight
+            ? prev
+            : { width: video.videoWidth, height: video.videoHeight }
+        );
+      }
+      if (video.paused) {
+        applyWebRtcVideoAudioState(video, speakerAudioEnabledRef.current);
+        playWebRtcMediaElement(
+          video,
+          '[WebRTCLiveStreamWindow] Failed to resume WebRTC media element:'
+        );
+      }
+    },
+    [
+      onLoadedMetadata,
+      onRenderableVideo,
+      playWebRtcMediaElement,
+      interactiveContainerRef,
+      stream.sessionId,
+      webRtcRemoteStream,
+      webRtcVideoElement,
+      webRtcVideoRef,
+    ]
+  );
 
   useEffect(() => {
     // A replacement MediaStream can expose a live video track before it has
     // decoded a frame. Reset readiness for every stream identity change so a
     // previously-renderable stream cannot make the new (still blank) video
     // opaque and cover the preserved/snapshot fallback underneath it.
-    setHasRenderableVideo(false);
+    decodedVideoSourceRef.current = null;
+    setRenderableVideoSource(null);
   }, [webRtcRemoteStream]);
 
   useEffect(() => {
@@ -810,12 +817,17 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         handleVideoMeasurement();
       }
     };
+    const measureDecodedFrame = () => {
+      if (!disposed) {
+        handleVideoMeasurement(true);
+      }
+    };
     const scheduleVideoFrameMeasurement = () => {
       if (disposed || typeof requestVideoFrameCallback !== 'function') {
         return;
       }
       videoFrameCallbackId = requestVideoFrameCallback.call(video, () => {
-        measure();
+        measureDecodedFrame();
         scheduleVideoFrameMeasurement();
       });
     };
@@ -839,10 +851,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
 
     video.addEventListener('resize', measure);
     video.addEventListener('loadedmetadata', measure);
-    video.addEventListener('loadeddata', measure);
-    video.addEventListener('canplay', measure);
+    video.addEventListener('loadeddata', measureDecodedFrame);
+    video.addEventListener('canplay', measureDecodedFrame);
     video.addEventListener('playing', measure);
-    video.addEventListener('timeupdate', measure);
+    video.addEventListener('timeupdate', measureDecodedFrame);
 
     let observer: ResizeObserver | null = null;
     if (typeof ResizeObserver !== 'undefined') {
@@ -870,10 +882,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       });
       video.removeEventListener('resize', measure);
       video.removeEventListener('loadedmetadata', measure);
-      video.removeEventListener('loadeddata', measure);
-      video.removeEventListener('canplay', measure);
+      video.removeEventListener('loadeddata', measureDecodedFrame);
+      video.removeEventListener('canplay', measureDecodedFrame);
       video.removeEventListener('playing', measure);
-      video.removeEventListener('timeupdate', measure);
+      video.removeEventListener('timeupdate', measureDecodedFrame);
       observer?.disconnect();
     };
   }, [
@@ -984,6 +996,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
 
   const hasLiveRemoteVideoTrack = hasLiveVideoTrack(webRtcRemoteStream);
   const hasConnectedRemoteVideoTrack = Boolean(webRtcRemoteStream) && hasLiveRemoteVideoTrack;
+  const hasRenderableVideo = isRenderableWebRtcVideoSource({
+    renderableSource: renderableVideoSource,
+    remoteStream: webRtcRemoteStream,
+  });
   const shouldRevealVideoSurface = shouldRevealWebRtcVideoSurface({
     webRtcConnected,
     webRtcBootstrapping,

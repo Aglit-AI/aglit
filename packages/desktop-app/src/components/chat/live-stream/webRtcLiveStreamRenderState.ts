@@ -8,6 +8,14 @@ export type WebRtcLiveStreamRenderState = {
   showStatusOverlay: boolean;
 };
 
+export const isRenderableWebRtcVideoSource = ({
+  renderableSource,
+  remoteStream,
+}: {
+  renderableSource: object | null;
+  remoteStream: object | null;
+}): boolean => Boolean(remoteStream && renderableSource === remoteStream);
+
 export const resolveWebRtcLiveStreamRenderState = ({
   hasConnectedRemoteVideoTrack,
   hasRenderableVideo,
