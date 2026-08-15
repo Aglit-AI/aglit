@@ -28,7 +28,12 @@ import {
 
 import generatedEnterpriseWorkspaces from '../../../public-api/src/worker/generated-enterprise-workspaces.json';
 import { Footer } from '../components/Footer';
-import { APP_CHAT_BASE_URL, isLocalWebAppHost, isLocalWebDevHost } from '../config';
+import {
+  APP_CHAT_BASE_URL,
+  LOCAL_DEV_APP_HOSTNAME,
+  isLocalWebAppHost,
+  isLocalWebDevHost,
+} from '../config';
 import {
   GOOGLE_CLIENT_ID,
   consumeOAuthState,
@@ -64,6 +69,9 @@ const FACEBOOK_DESKTOP_STATE_MARKER = '::facebook-desktop::';
 const FACEBOOK_WEB_STATE_PREFIX = 'facebook::';
 const POST_LOGIN_REDIRECT_STORAGE_KEY = 'aglit_post_login_redirect_to';
 const REMOTE_LAUNCHED_QUERY_PARAM = 'remoteLaunched';
+const ALLOWED_LOCAL_POST_LOGIN_HOSTNAMES = LOCAL_DEV_APP_HOSTNAME ? [LOCAL_DEV_APP_HOSTNAME] : [];
+const normalizeConfiguredPostLoginRedirect = (value: string | null | undefined): string | null =>
+  normalizePostLoginRedirect(value, ALLOWED_LOCAL_POST_LOGIN_HOSTNAMES);
 const isLocalWebHost = (hostname: string): boolean => isLocalWebDevHost(hostname);
 const isAuthenticatedWebAppHost = (hostname: string): boolean =>
   hostname === 'app.aglit.ai' || isLocalWebAppHost(hostname);
@@ -206,7 +214,7 @@ const readStoredPostLoginRedirect = (): string | null => {
   }
 
   try {
-    return normalizePostLoginRedirect(
+    return normalizeConfiguredPostLoginRedirect(
       window.sessionStorage.getItem(POST_LOGIN_REDIRECT_STORAGE_KEY)
     );
   } catch {
@@ -1146,7 +1154,7 @@ function MarketingHomePage() {
   const [pendingPostLoginRedirect, setPendingPostLoginRedirect] = useState<string | null>(() =>
     typeof window === 'undefined'
       ? null
-      : (normalizePostLoginRedirect(
+      : (normalizeConfiguredPostLoginRedirect(
           new URLSearchParams(window.location.search).get('redirectTo')
         ) ?? readStoredPostLoginRedirect())
   );
@@ -1279,7 +1287,9 @@ function MarketingHomePage() {
 
     const params = new URLSearchParams(window.location.search);
     const hasExplicitLoginRequest = params.get('login') === '1';
-    const hasPostLoginRedirect = Boolean(normalizePostLoginRedirect(params.get('redirectTo')));
+    const hasPostLoginRedirect = Boolean(
+      normalizeConfiguredPostLoginRedirect(params.get('redirectTo'))
+    );
     if (
       hasExplicitLoginRequest ||
       hasPostLoginRedirect ||
@@ -1307,7 +1317,10 @@ function MarketingHomePage() {
       return;
     }
 
-    const { redirectTo, nextSearch } = extractPostLoginRedirectFromSearch(window.location.search);
+    const { redirectTo, nextSearch } = extractPostLoginRedirectFromSearch(
+      window.location.search,
+      ALLOWED_LOCAL_POST_LOGIN_HOSTNAMES
+    );
     if (redirectTo) {
       writeStoredPostLoginRedirect(redirectTo);
       setPendingPostLoginRedirect(redirectTo);
@@ -1413,7 +1426,8 @@ function MarketingHomePage() {
       }
 
       const redirectTo =
-        normalizePostLoginRedirect(pendingPostLoginRedirect) ?? readStoredPostLoginRedirect();
+        normalizeConfiguredPostLoginRedirect(pendingPostLoginRedirect) ??
+        readStoredPostLoginRedirect();
       if (!redirectTo) {
         writeStoredPostLoginRedirect(null);
         setPendingPostLoginRedirect(null);
@@ -1456,7 +1470,8 @@ function MarketingHomePage() {
     }
 
     const redirectTo =
-      normalizePostLoginRedirect(pendingPostLoginRedirect) ?? readStoredPostLoginRedirect();
+      normalizeConfiguredPostLoginRedirect(pendingPostLoginRedirect) ??
+      readStoredPostLoginRedirect();
     if (!redirectTo) {
       return;
     }
@@ -1924,7 +1939,10 @@ function MarketingHomePage() {
       let devicesPayload: PublicApiDeviceListResponse | null = null;
       try {
         devicesPayload = await resolveWithin(
-          webPublicApiClient.invoke('/users/me/devices', {}) as Promise<PublicApiDeviceListResponse>,
+          webPublicApiClient.invoke(
+            '/users/me/devices',
+            {}
+          ) as Promise<PublicApiDeviceListResponse>,
           5_000,
           null as PublicApiDeviceListResponse | null
         );
@@ -1987,7 +2005,10 @@ function MarketingHomePage() {
                 companyId: requestedCompanyId,
                 workspaceId: preferredWorkspaceId,
               }).catch(error => {
-                console.warn('Remote workspace lookup failed; using public device metadata.', error);
+                console.warn(
+                  'Remote workspace lookup failed; using public device metadata.',
+                  error
+                );
                 return [];
               }),
               3_000,
@@ -2109,7 +2130,8 @@ function MarketingHomePage() {
     }
 
     const hasPendingRedirect = Boolean(
-      normalizePostLoginRedirect(pendingPostLoginRedirect) ?? readStoredPostLoginRedirect()
+      normalizeConfiguredPostLoginRedirect(pendingPostLoginRedirect) ??
+      readStoredPostLoginRedirect()
     );
     if (
       !shouldAutoNavigateAuthenticatedAppRoot({

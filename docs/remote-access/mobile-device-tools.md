@@ -8,7 +8,9 @@ agent/tool caller
        v
 generated YAML schema + first-party provider
        |
-       +-- p1_iphone --> authenticated host iOS bridge --> USB iPhone / WDA
+       +-- p1_iphone --> authenticated host iOS bridge --> persistent Appium MCP session
+       |                                                    |
+       |                                                    `-> installed WDA over usbmux
        |
        `-- p1_android -> argument-safe local ADB -------> USB/Wi-Fi Android
                               |
@@ -32,3 +34,17 @@ The recovery ladder for callers is:
 3. Surface the structured ADB error alongside the latest session-scoped screenshot proof when one is available.
 
 Android device authorization and secure lock-screen credentials remain device-controlled boundaries. The tool does not bypass either boundary.
+
+## iPhone execution and local development
+
+The host bridge pins `appium-mcp@1.92.2` and keeps one Appium XCUITest session per physical iPhone. Screenshots, page source, taps, long presses, swipes, pinch gestures, orientation, and text entry all use that session. There is no per-action Python/WDA or HID typing fallback. If the Appium session becomes invalid, the bridge discards it, reconnects to the already-installed WebDriverAgent through a deterministic `iproxy` port, and retries once against the same device.
+
+Hosts without full Xcode use the signed WebDriverAgent already installed on the phone. The bridge launches it once when Appium needs a session and then releases the bootstrap session before Appium attaches through `appium:webDriverAgentUrl`. This bootstrap is startup plumbing; it is not an alternate interactive automation backend.
+
+For local web and mobile work, run:
+
+```sh
+pnpm run dev:web-mobile
+```
+
+That command starts the minimal local runtime required by remote web, the Public API worker, the web Vite server, and Metro. It keeps simulator startup disabled and, on a managed VM, performs the lean preflight without stopping Chrome or the packaged supervisor/tunnel.

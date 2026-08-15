@@ -1,4 +1,7 @@
 import { isLocalAppHostname, isLoopbackHostname } from '@aglit-ai/types';
+import { matchesConfiguredLocalAppHostname } from './utils/localAppHostname';
+
+export { matchesConfiguredLocalAppHostname } from './utils/localAppHostname';
 
 const apiBaseEnv =
   typeof import.meta !== 'undefined'
@@ -10,6 +13,9 @@ const chatBaseEnv =
     ? (import.meta.env?.VITE_PUBLIC_CHAT_BASE_URL ?? '').trim()
     : '';
 
+export const LOCAL_DEV_APP_HOSTNAME =
+  typeof import.meta !== 'undefined' ? (import.meta.env?.VITE_LOCAL_APP_HOSTNAME ?? '').trim() : '';
+
 /**
  * Detect if running on localhost and return appropriate default URLs.
  * In local dev, use relative URLs so Vite proxy can forward to localhost:8787.
@@ -19,7 +25,8 @@ const chatBaseEnv =
 export const isLocalWebDevHost = (hostname: string): boolean =>
   isLoopbackHostname(hostname) ||
   isLocalAppHostname(hostname) ||
-  hostname.trim().toLowerCase().endsWith('.localhost');
+  hostname.trim().toLowerCase().endsWith('.localhost') ||
+  matchesConfiguredLocalAppHostname(hostname, LOCAL_DEV_APP_HOSTNAME);
 
 export const isLocalWebAppHost = (hostname: string): boolean =>
   hostname === 'app.aglit.ai' || hostname.startsWith('app.') || isLocalWebDevHost(hostname);

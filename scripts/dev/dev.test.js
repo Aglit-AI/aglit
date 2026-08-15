@@ -74,6 +74,11 @@ test('only normal dev opts into cleanup and every mobile dev alias keeps native 
   assert.match(scripts['dev:all'], /AGLIT_DEV_WITH_MOBILE=1/);
   assert.match(scripts['dev:mobile'], /AGLIT_DEV_BOOT_MOBILE_SIMULATOR=0/);
   assert.match(scripts['dev:mobile-sim'], /AGLIT_DEV_BOOT_MOBILE_SIMULATOR=0/);
+  assert.match(scripts['dev:web-mobile'], /AGLIT_DEV_DESKTOP_ONLY=1/);
+  assert.match(scripts['dev:web-mobile'], /AGLIT_DEV_WITH_PUBLIC_API=1/);
+  assert.match(scripts['dev:web-mobile'], /AGLIT_DEV_WITH_WEB=1/);
+  assert.match(scripts['dev:web-mobile'], /AGLIT_DEV_WITH_MOBILE=1/);
+  assert.match(scripts['dev:web-mobile'], /AGLIT_DEV_BOOT_MOBILE_SIMULATOR=0/);
 });
 
 test('honors skip and already-completed guards', () => {

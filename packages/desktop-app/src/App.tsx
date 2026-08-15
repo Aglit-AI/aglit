@@ -79,6 +79,7 @@ import { useSettingsStore } from './stores/settingsStore';
 import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
 import { useVoiceServiceStore } from './stores/voiceServiceStore';
 import './utils/debugHelpers';
+import { isLocalDevelopmentHostname } from './utils/localDevelopmentHostname';
 import { syncRemoteScopedUrlForView } from './utils/remoteScopedNavigation';
 import { buildRemoteWorkspaceLoginUrl } from './utils/remoteWorkspaceAuthRedirect';
 import { type SetupStepKey } from './utils/setupChecks';
@@ -285,6 +286,7 @@ function RemoteScopedApp() {
     !isElectronDesktopContext() &&
     typeof window !== 'undefined' &&
     isBrowserHostedAppHostname(window.location.hostname) &&
+    !isLocalDevelopmentHostname(window.location.hostname, import.meta.env.DEV) &&
     remote.status === 'needs_email' &&
     remote.showLoginDialog;
 
@@ -694,7 +696,11 @@ function AppShell({
   const isDesktop = isElectronDesktopContext();
   const isBrowserHostedAppShell = !isDesktop && isBrowserHostedAppContext();
   const shouldRedirectBrowserHostedLogin =
-    isBrowserHostedAppShell && !remoteScoped && isAuthResolved && !isAuthenticated;
+    isBrowserHostedAppShell &&
+    !remoteScoped &&
+    isAuthResolved &&
+    !isAuthenticated &&
+    !isLocalDevelopmentHostname(window.location.hostname, import.meta.env.DEV);
   const remoteRuntime = typeof window !== 'undefined' ? getRemoteRuntime() : null;
   const isWorkspaceRemoteContext =
     typeof window !== 'undefined' &&

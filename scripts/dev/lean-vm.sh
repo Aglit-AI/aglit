@@ -184,7 +184,7 @@ print_memory_summary() {
 print_top_processes() {
   printf '\n== Top relevant processes ==\n'
   ps axo pid=,pcpu=,rss=,comm= |
-    egrep 'CoreSimulator|Simulator|simctl|log stream|osascript|Applications/Aglit AI.app|Applications/\.aglit-deploys/|Aglit AI \(Dev\)|Google Chrome|Electron|node|workerd|wrangler|esbuild|vite|Metro|Screen Sharing|screensharingd|RemoteManagement' |
+    egrep 'CoreSimulator|Simulator|simctl|log stream|Applications/Aglit AI.app|Applications/\.aglit-deploys/|Aglit AI \(Dev\)|Google Chrome|Electron|node|workerd|wrangler|esbuild|vite|Metro|Screen Sharing|screensharingd|RemoteManagement' |
     sort -k2 -nr |
     sed -n '1,40p' || true
 }
@@ -277,11 +277,10 @@ stop_packaged_managed_app() {
 }
 
 stop_stale_probe_processes() {
-  log 'Stopping stale simulator log streams and long-running AppleScript probes'
+  log 'Stopping stale simulator log streams'
   run_shell "pkill -f 'simctl spawn .* log stream' 2>/dev/null || true"
   run_shell "pkill -f 'log stream --style compact' 2>/dev/null || true"
   run_shell "pkill -f 'log stream --predicate process contains' 2>/dev/null || true"
-  run_shell "pkill -x osascript 2>/dev/null || true"
 }
 
 shutdown_simulators() {

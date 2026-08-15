@@ -24,6 +24,7 @@ const {
   isSafeWdaRetryAction,
   isWdaTransportFailure,
 } = require('./iphone-bridge-reliability');
+const { AppiumIphoneBackend } = require('./appium-iphone-backend');
 
 const DEFAULT_PORT = 51873;
 const configuredBindHost = process.env.AGLIT_HOST_IOS_BRIDGE_BIND || '127.0.0.1';
@@ -135,6 +136,14 @@ const MAX_METRO_PROXY_LISTENERS = Math.max(
   Math.min(8, Number.parseInt(process.env.AGLIT_IOS_METRO_PROXY_MAX_LISTENERS || '4', 10) || 4)
 );
 let metroProxyRestoreStarted = false;
+const appiumIphoneBackend = new AppiumIphoneBackend({
+  bootstrapWda: async (udid, bundleId) =>
+    await runWdaAction(udid, {
+      action: 'source',
+      bundleId: bundleId || undefined,
+      timeoutMs: WDA_TIMEOUT_MS,
+    }),
+});
 
 const isLoopbackBind = host => ['127.0.0.1', '::1', 'localhost'].includes(host);
 const isTartHostOnlyBind = host => host === '192.168.64.1';
@@ -3086,10 +3095,10 @@ async function getCapabilities() {
     interactiveControlReady: pmd3 && developerTunnelReady,
     developerTunnelReady,
     developerTunnelEndpoint: `http://127.0.0.1:${tunneldPort}`,
-    interactiveControlBackend: pmd3 ? 'pymobiledevice3 WebDriverAgent' : null,
+    interactiveControlBackend: pmd3 ? 'Appium MCP (persistent XCUITest session)' : null,
     interactiveControlRequires: pmd3
-      ? 'Developer Mode, mounted DeveloperDiskImage, WebDriverAgent for touch/type/unlock, or host-authorized CoreDevice HID for lock/wake/passcode'
-      : 'WebDriverAgent/Appium or idb companion on the host',
+      ? 'Developer Mode, mounted DeveloperDiskImage, the pinned Appium MCP runtime, and the installed Aglit WebDriverAgent launcher'
+      : 'Appium MCP with an iOS XCUITest driver on the physical host',
   };
 }
 
@@ -3129,159 +3138,34 @@ async function screenshot(payload) {
       error: 'Physical iPhone action is in progress; retry screenshot after it completes',
     };
   }
-  const requestedTimeoutMs = Number.parseInt(String(payload.timeoutMs || ''), 10);
-  const screenshotTimeoutMs =
-    Number.isFinite(requestedTimeoutMs) && requestedTimeoutMs > 0
-      ? requestedTimeoutMs
-      : SCREENSHOT_TIMEOUT_MS;
   return await runDeviceOperation(udid, async () => {
-    const deadline = createDeadline(screenshotTimeoutMs);
-    const passwordProtected =
-      String(await readDeviceKey(udid, 'PasswordProtected')).toLowerCase() === 'true';
-    const outputPath =
-      payload.outputPath || path.join(os.tmpdir(), `aglit-iphone-${Date.now()}-screenshot.png`);
-    fs.mkdirSync(path.dirname(outputPath), { recursive: true });
-    const attempts = [];
-    const returnScreenshot = backend => ({
-      ok: true,
-      outputPath,
-      backend,
-      attempts,
-      pngBase64: fs.readFileSync(outputPath).toString('base64'),
-    });
-    const cacheAndReturnScreenshot = backend => {
-      const payload = returnScreenshot(backend);
-      const cacheEntry = {
-        at: Date.now(),
-        pngBase64: payload.pngBase64,
-        backend,
-      };
+    try {
+      const result = await appiumIphoneBackend.execute(udid, {
+        action: 'screenshot',
+        bundleId: payload.bundleId,
+      });
+      if (!result?.ok || !result.pngBase64) {
+        return {
+          ok: false,
+          backend: 'appium-mcp',
+          error: result?.error || 'Appium did not return an iPhone screenshot',
+        };
+      }
+      const outputPath =
+        payload.outputPath || path.join(os.tmpdir(), `aglit-iphone-${Date.now()}-screenshot.png`);
+      fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+      fs.writeFileSync(outputPath, Buffer.from(result.pngBase64, 'base64'));
+      const cacheEntry = { at: Date.now(), pngBase64: result.pngBase64, backend: 'appium-mcp' };
       screenshotCacheByUdid.set(udid, cacheEntry);
       persistScreenshotCache(udid, cacheEntry);
-      return payload;
-    };
-
-    const screenshotBin = fs.existsSync('/opt/homebrew/bin/idevicescreenshot')
-      ? '/opt/homebrew/bin/idevicescreenshot'
-      : 'idevicescreenshot';
-    // App-bound capture services cannot attach while the phone is locked. In
-    // that state go directly through a SpringBoard WDA session, which is also
-    // the proof surface needed for lock-screen notification validation.
-    if (!passwordProtected && commandExists(screenshotBin)) {
-      const result = await run(screenshotBin, ['-u', udid, outputPath], {
-        timeoutMs: Math.min(deadline.remaining(), 3000),
-      });
-      attempts.push({
-        backend: 'idevicescreenshot',
-        code: result.code,
-        stderr: result.stderr.trim(),
-      });
-      if (result.code === 0 && fs.existsSync(outputPath)) {
-        return cacheAndReturnScreenshot('idevicescreenshot');
-      }
-    }
-
-    if (hasPymobiledevice3()) {
-      if (deadline.expired()) {
-        return {
-          ok: false,
-          error: `iPhone screenshot timed out after ${screenshotTimeoutMs}ms`,
-          outputPath,
-          attempts,
-        };
-      }
-      const coreDeviceResult = passwordProtected
-        ? { code: 1, stdout: '', stderr: 'Skipped app-bound capture while device is locked' }
-        : await runPymobiledevice3(
-            [
-              'developer',
-              'core-device',
-              'screen-capture',
-              'screenshot',
-              '--tunnel',
-              udid,
-              outputPath,
-            ],
-            { timeoutMs: Math.min(deadline.remaining(), 4000) }
-          );
-      attempts.push({
-        backend: 'pymobiledevice3-core-device-screen-capture',
-        code: coreDeviceResult.code,
-        stderr: coreDeviceResult.stderr.trim(),
-      });
-      if ((coreDeviceResult.code === 0 || fs.existsSync(outputPath)) && fs.existsSync(outputPath)) {
-        return cacheAndReturnScreenshot('pymobiledevice3-core-device-screen-capture');
-      }
-
-      if (isDisconnectedOutput(`${coreDeviceResult.stdout}\n${coreDeviceResult.stderr}`)) {
-        return {
-          ok: false,
-          error: coreDeviceResult.stderr.trim() || 'iPhone disconnected',
-          outputPath,
-          attempts,
-        };
-      }
-      if (deadline.expired()) {
-        return {
-          ok: false,
-          error: `iPhone screenshot timed out after ${screenshotTimeoutMs}ms`,
-          outputPath,
-          attempts,
-        };
-      }
-      const pmdResult = passwordProtected
-        ? { code: 1, stdout: '', stderr: 'Skipped DVT capture while device is locked' }
-        : await runPymobiledevice3(
-            ['developer', 'dvt', 'screenshot', '--tunnel', udid, outputPath],
-            { timeoutMs: deadline.remaining() }
-          );
-      attempts.push({
-        backend: 'pymobiledevice3-dvt-screenshot',
-        code: pmdResult.code,
-        stderr: pmdResult.stderr.trim(),
-      });
-      if (pmdResult.code === 0 && fs.existsSync(outputPath)) {
-        return cacheAndReturnScreenshot('pymobiledevice3-dvt-screenshot');
-      }
-
-      if (payload.allowWda === true || passwordProtected) {
-        const wdaResult = await runWdaAction(udid, {
-          action: 'screenshot',
-          outputPath,
-          systemUi: payload.systemUi === true || passwordProtected,
-          authorizeXCTest: false,
-          timeoutMs: screenshotTimeoutMs,
-        });
-        attempts.push({
-          backend: passwordProtected
-            ? 'pymobiledevice3-wda-springboard-screenshot'
-            : 'pymobiledevice3-wda-python-screenshot',
-          code: wdaResult.code,
-          stderr: wdaResult.stderr?.trim?.() || '',
-        });
-        if (wdaResult.ok && fs.existsSync(outputPath)) {
-          return cacheAndReturnScreenshot(
-            passwordProtected
-              ? 'pymobiledevice3-wda-springboard-screenshot'
-              : 'pymobiledevice3-wda-python-screenshot'
-          );
-        }
-      }
-
+      return { ...result, outputPath };
+    } catch (error) {
       return {
         ok: false,
-        error: pmdResult.stderr.trim() || pmdResult.stdout.trim() || 'iPhone screenshot failed',
-        outputPath,
-        attempts,
+        backend: 'appium-mcp',
+        error: error instanceof Error ? error.message : String(error),
       };
     }
-
-    return {
-      ok: false,
-      outputPath,
-      error: attempts.at(-1)?.stderr || 'No iPhone screenshot backend is available',
-      attempts,
-    };
   });
 }
 
@@ -3892,9 +3776,188 @@ async function launchAppUnlocked(payload, deadline) {
 
 async function launchApp(payload) {
   if (!payload.udid) throw new Error('Missing udid');
-  return await runDeviceOperation(payload.udid, async () =>
-    launchAppUnlocked(payload, createDeadline(LAUNCH_TIMEOUT_MS))
-  );
+  return await runDeviceOperation(payload.udid, async () => {
+    await appiumIphoneBackend.invalidate(payload.udid);
+    return await launchAppUnlocked(payload, createDeadline(LAUNCH_TIMEOUT_MS));
+  });
+}
+
+const APPIUM_INTERACTIVE_ACTIONS = new Set([
+  'tap',
+  'type',
+  'set-value',
+  'setValue',
+  'source',
+  'swipe',
+  'drag',
+  'press',
+  'pinch',
+  'set-orientation',
+  'setOrientation',
+]);
+
+async function executeAppiumInteractiveAction(payload) {
+  const { udid, action } = payload;
+  if (!APPIUM_INTERACTIVE_ACTIONS.has(action)) return null;
+  if (
+    action === 'press' &&
+    payload.x === undefined &&
+    ['lock', 'power', 'sleep'].includes(
+      String(payload.button || '')
+        .trim()
+        .toLowerCase()
+    )
+  ) {
+    return null;
+  }
+  try {
+    if (action === 'tap') {
+      if (typeof payload.selector === 'string' && payload.selector.trim()) {
+        return await appiumIphoneBackend.execute(udid, {
+          action: 'tap',
+          selector: payload.selector.trim(),
+          using: payload.using || 'accessibility id',
+          bundleId: payload.bundleId,
+        });
+      }
+      const point =
+        payload.coordinatesArePoints === true
+          ? { x: Math.round(Number(payload.x)), y: Math.round(Number(payload.y)) }
+          : await toWdaPointCoordinates(
+              udid,
+              payload.x,
+              payload.y,
+              payload.coordinateSpaceWidth,
+              payload.coordinateSpaceHeight
+            );
+      return await appiumIphoneBackend.execute(udid, {
+        action: 'tap',
+        x: point.x,
+        y: point.y,
+        bundleId: payload.bundleId,
+      });
+    }
+    if (action === 'swipe' || action === 'drag') {
+      const start = await toWdaPointCoordinates(
+        udid,
+        payload.startX,
+        payload.startY,
+        payload.coordinateSpaceWidth,
+        payload.coordinateSpaceHeight
+      );
+      const end = await toWdaPointCoordinates(
+        udid,
+        payload.endX,
+        payload.endY,
+        payload.coordinateSpaceWidth,
+        payload.coordinateSpaceHeight
+      );
+      return await appiumIphoneBackend.execute(udid, {
+        action: 'swipe',
+        x: start.x,
+        y: start.y,
+        endX: end.x,
+        endY: end.y,
+        duration: Number(payload.duration ?? 0.2),
+        bundleId: payload.bundleId,
+      });
+    }
+    if (action === 'press') {
+      if (payload.x === undefined || payload.y === undefined) {
+        const keyMap = {
+          home: 'HOME',
+          'volume-up': 'VOLUME_UP',
+          volume_up: 'VOLUME_UP',
+          'volume-down': 'VOLUME_DOWN',
+          volume_down: 'VOLUME_DOWN',
+          up: 'UP',
+          down: 'DOWN',
+          left: 'LEFT',
+          right: 'RIGHT',
+          menu: 'MENU',
+          select: 'SELECT',
+          'play-pause': 'PLAY_PAUSE',
+        };
+        const key =
+          keyMap[
+            String(payload.button || 'home')
+              .trim()
+              .toLowerCase()
+          ];
+        if (!key) throw new Error(`Unsupported Appium iPhone button: ${payload.button}`);
+        return await appiumIphoneBackend.execute(udid, {
+          action: 'key',
+          key,
+          bundleId: payload.bundleId,
+        });
+      }
+      const point = await toWdaPointCoordinates(
+        udid,
+        payload.x,
+        payload.y,
+        payload.coordinateSpaceWidth,
+        payload.coordinateSpaceHeight
+      );
+      return await appiumIphoneBackend.execute(udid, {
+        action: 'longPress',
+        x: point.x,
+        y: point.y,
+        duration: payload.duration,
+        bundleId: payload.bundleId,
+      });
+    }
+    if (action === 'pinch') {
+      const center = await toWdaPointCoordinates(
+        udid,
+        payload.centerX,
+        payload.centerY,
+        payload.coordinateSpaceWidth,
+        payload.coordinateSpaceHeight
+      );
+      const startDistance = Number(payload.startDistance ?? 40);
+      const endDistance = Number(payload.endDistance ?? 140);
+      if (!(startDistance > 0) || !(endDistance > 0)) {
+        throw new Error('pinch distances must be positive');
+      }
+      return await appiumIphoneBackend.execute(udid, {
+        action: 'pinch',
+        x: center.x,
+        y: center.y,
+        scale: endDistance / startDistance,
+        duration: payload.duration,
+        bundleId: payload.bundleId,
+      });
+    }
+    if (action === 'set-orientation' || action === 'setOrientation') {
+      return await appiumIphoneBackend.execute(udid, {
+        action: 'orientation',
+        orientation: String(payload.orientation || '')
+          .trim()
+          .toUpperCase(),
+        bundleId: payload.bundleId,
+      });
+    }
+    if (action === 'set-value' || action === 'setValue') {
+      return await appiumIphoneBackend.execute(udid, {
+        action: 'setValue',
+        selector: payload.selector,
+        using: payload.using,
+        text: String(payload.text || ''),
+        bundleId: payload.bundleId,
+      });
+    }
+    return await appiumIphoneBackend.execute(udid, {
+      action,
+      text: payload.text,
+      bundleId: payload.bundleId,
+    });
+  } catch (error) {
+    return {
+      ok: false,
+      backend: 'appium-mcp',
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
 }
 
 async function mobileActionUnlocked(payload) {
@@ -3948,421 +4011,8 @@ async function mobileActionUnlocked(payload) {
 
   await mountDeveloperImage(udid);
 
-  if (action === 'wda-screenshot' || action === 'wda_screenshot') {
-    const outputPath =
-      typeof payload.outputPath === 'string' && payload.outputPath.trim()
-        ? payload.outputPath.trim()
-        : path.join(os.tmpdir(), `aglit-iphone-${Date.now()}-wda-screenshot.png`);
-    fs.mkdirSync(path.dirname(outputPath), { recursive: true });
-    const result = await runWdaAction(udid, {
-      action: 'screenshot',
-      outputPath,
-      bundleId: payload.bundleId,
-      systemUi: payload.systemUi,
-      authorizeXCTest: payload.authorizeXCTest,
-      passcode: payload.passcode,
-      timeoutMs: payload.timeoutMs,
-    });
-    if (!result.ok || !fs.existsSync(outputPath)) {
-      return result;
-    }
-    return {
-      ...result,
-      outputPath,
-      backend: 'pymobiledevice3-wda-current-session-screenshot',
-      pngBase64: fs.readFileSync(outputPath).toString('base64'),
-    };
-  }
-
-  if (action === 'tap') {
-    const selector = payload.selector;
-    if (typeof selector === 'string' && selector.trim()) {
-      return await runWdaAction(udid, {
-        action: 'tap',
-        selector: selector.trim(),
-        using: payload.using || 'accessibility id',
-        bundleId: payload.bundleId,
-        systemUi: payload.systemUi,
-        passcode: payload.passcode,
-      });
-    }
-    const point =
-      payload.coordinatesArePoints === true
-        ? {
-            x: Math.round(Number(payload.x)),
-            y: Math.round(Number(payload.y)),
-            input: { x: Number(payload.x), y: Number(payload.y) },
-            coordinateSpace: { explicit: true, points: true },
-          }
-        : await toWdaPointCoordinates(
-            udid,
-            payload.x,
-            payload.y,
-            payload.coordinateSpaceWidth,
-            payload.coordinateSpaceHeight
-          );
-    if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) {
-      return { ok: false, error: 'tap requires finite point coordinates' };
-    }
-    return await runWdaAction(udid, {
-      action: 'tap',
-      x: point.x,
-      y: point.y,
-      bundleId: payload.bundleId,
-      systemUi: payload.systemUi,
-      authorizeXCTest: payload.authorizeXCTest,
-      passcode: payload.passcode,
-      settleSeconds: payload.settleSeconds,
-      coordinateConversion: point,
-    });
-  }
-
-  if (action === 'press' && payload.x !== undefined && payload.y !== undefined) {
-    const point = await toWdaPointCoordinates(
-      udid,
-      payload.x,
-      payload.y,
-      payload.coordinateSpaceWidth,
-      payload.coordinateSpaceHeight
-    );
-    return await runWdaAction(udid, {
-      action: 'longPress',
-      x: point.x,
-      y: point.y,
-      duration: Number.parseFloat(String(payload.duration || '1.25')),
-      openNotificationCenter: payload.openNotificationCenter === true,
-      notificationCenterStartX: payload.notificationCenterStartX,
-      notificationCenterStartY: payload.notificationCenterStartY,
-      notificationCenterEndX: payload.notificationCenterEndX,
-      notificationCenterEndY: payload.notificationCenterEndY,
-      notificationCenterDuration: payload.notificationCenterDuration,
-      notificationCenterSettle: payload.notificationCenterSettle,
-      bundleId: payload.bundleId,
-      systemUi: payload.systemUi,
-      authorizeXCTest: payload.authorizeXCTest,
-      passcode: payload.passcode,
-      coordinateConversion: point,
-    });
-  }
-
-  if (action === 'type') {
-    const wdaResult = await runWdaAction(udid, {
-      action: 'type',
-      text: String(payload.text || ''),
-      bundleId: payload.bundleId,
-      systemUi: payload.systemUi,
-      authorizeXCTest: payload.authorizeXCTest,
-      passcode: payload.passcode,
-    });
-    if (wdaResult.ok) {
-      return wdaResult;
-    }
-    try {
-      const hidResult = await typeWithHidKeyboard(udid, String(payload.text || ''));
-      return {
-        ...hidResult,
-        wdaFallbackFrom: wdaResult,
-      };
-    } catch (error) {
-      return {
-        ok: false,
-        error:
-          error.message ||
-          wdaResult.stderr?.trim() ||
-          wdaResult.stdout?.trim() ||
-          'WDA type failed and HID keyboard fallback could not type this text',
-        wdaFallbackFrom: wdaResult,
-      };
-    }
-  }
-
-  if (action === 'set-value' || action === 'setValue') {
-    const expectedValue = String(payload.text || '');
-    const result = await runWdaAction(udid, {
-      action: 'setValue',
-      selector: payload.selector,
-      using: payload.using,
-      text: expectedValue,
-      targetIndex:
-        payload.targetIndex === undefined || payload.targetIndex === null
-          ? undefined
-          : Number.parseInt(String(payload.targetIndex), 10),
-      clearBeforeSet: payload.clearBeforeSet !== false,
-      bundleId: payload.bundleId,
-      systemUi: payload.systemUi,
-      authorizeXCTest: payload.authorizeXCTest,
-      passcode: payload.passcode,
-      verifyExact: payload.verifyExact !== false,
-    });
-    if (result.ok && result.verified === true && result.actualValue === expectedValue) {
-      return result;
-    }
-    const proofPath = path.join(os.tmpdir(), `aglit-iphone-text-mismatch-${Date.now()}.png`);
-    let proof;
-    try {
-      proof = await screenshot({ udid, outputPath: proofPath, timeoutMs: SCREENSHOT_TIMEOUT_MS });
-      delete proof.pngBase64;
-    } catch (error) {
-      proof = { ok: false, error: error.message || String(error), outputPath: proofPath };
-    }
-    return {
-      ...result,
-      ok: false,
-      error:
-        result.error ||
-        `Text field verification failed: expected ${JSON.stringify(expectedValue)}, received ${JSON.stringify(result.actualValue ?? null)}. Refusing to continue.`,
-      expectedValue,
-      actualValue: result.actualValue ?? null,
-      verified: false,
-      proof,
-    };
-  }
-
-  if (action === 'request-email-code' || action === 'requestEmailCode') {
-    return await runWdaAction(udid, {
-      action: 'requestEmailCode',
-      email: String(payload.email || '').trim(),
-      forceFreshSession: true,
-      bundleId: payload.bundleId,
-      authorizeXCTest: payload.authorizeXCTest,
-      passcode: payload.passcode,
-    });
-  }
-
-  if (action === 'verify-email-code' || action === 'verifyEmailCode') {
-    const proofDirectory = path.join(
-      os.tmpdir(),
-      `aglit-mobile-pinch-proof-${Date.now()}-${Math.random().toString(36).slice(2)}`
-    );
-    return await runWdaAction(udid, {
-      action: 'verifyEmailCode',
-      code: String(payload.code || '').trim(),
-      targetUrl: String(payload.targetUrl || '').trim(),
-      proofDirectory,
-      routeSettleSeconds: payload.routeSettleSeconds,
-      pinchCenterX: payload.pinchCenterX,
-      pinchCenterY: payload.pinchCenterY,
-      pinchStartDistance: payload.pinchStartDistance,
-      pinchEndDistance: payload.pinchEndDistance,
-      pinchDuration: payload.pinchDuration,
-      pinchSettleSeconds: payload.pinchSettleSeconds,
-      postPinchTapX: payload.postPinchTapX,
-      postPinchTapY: payload.postPinchTapY,
-      tapSettleSeconds: payload.tapSettleSeconds,
-      bundleId: payload.bundleId,
-      authorizeXCTest: payload.authorizeXCTest,
-      passcode: payload.passcode,
-    });
-  }
-
-  if (action === 'complete-email-login' || action === 'completeEmailLogin') {
-    return await runWdaAction(udid, {
-      action: 'completeEmailLogin',
-      email: String(payload.email || '').trim(),
-      code: String(payload.code || '').trim(),
-      bundleId: payload.bundleId,
-      authorizeXCTest: payload.authorizeXCTest,
-      passcode: payload.passcode,
-    });
-  }
-
-  if (action === 'complete-email-login-wait' || action === 'completeEmailLoginWait') {
-    const codePath = emailCodePathForRequest(payload.requestId);
-    const proofDirectory = path.join(
-      os.tmpdir(),
-      `aglit-mobile-pinch-proof-${Date.now()}-${Math.random().toString(36).slice(2)}`
-    );
-    try {
-      return await runWdaAction(udid, {
-        action: 'completeEmailLoginWait',
-        email: String(payload.email || '').trim(),
-        codePath,
-        targetUrl: String(payload.targetUrl || '').trim(),
-        proofDirectory,
-        codeWaitSeconds: payload.codeWaitSeconds,
-        forceFreshSession: true,
-        routeSettleSeconds: payload.routeSettleSeconds,
-        pinchCenterX: payload.pinchCenterX,
-        pinchCenterY: payload.pinchCenterY,
-        pinchStartDistance: payload.pinchStartDistance,
-        pinchEndDistance: payload.pinchEndDistance,
-        pinchDuration: payload.pinchDuration,
-        pinchSettleSeconds: payload.pinchSettleSeconds,
-        postPinchTapX: payload.postPinchTapX,
-        postPinchTapY: payload.postPinchTapY,
-        tapSettleSeconds: payload.tapSettleSeconds,
-        loginTapX: payload.loginTapX,
-        loginTapY: payload.loginTapY,
-        timeoutMs: Math.max(
-          300_000,
-          Math.min(960_000, Number(payload.codeWaitSeconds || 900) * 1000 + 60_000)
-        ),
-        bundleId: payload.bundleId,
-        authorizeXCTest: payload.authorizeXCTest,
-        passcode: payload.passcode,
-      });
-    } finally {
-      fs.rmSync(codePath, { force: true });
-    }
-  }
-
-  if (action === 'swipe' || action === 'drag') {
-    const start = await toWdaPointCoordinates(udid, payload.startX, payload.startY);
-    const end = await toWdaPointCoordinates(udid, payload.endX, payload.endY);
-    return await runWdaAction(udid, {
-      action: 'swipe',
-      startX: start.x,
-      startY: start.y,
-      endX: end.x,
-      endY: end.y,
-      duration: Number(payload.duration ?? 0.2),
-      bundleId: payload.bundleId,
-      systemUi: payload.systemUi,
-      authorizeXCTest: payload.authorizeXCTest,
-      passcode: payload.passcode,
-      coordinateConversion: { start, end },
-    });
-  }
-
-  if (action === 'pinch') {
-    const center =
-      payload.coordinatesArePoints === true
-        ? { x: Math.round(Number(payload.centerX)), y: Math.round(Number(payload.centerY)) }
-        : await toWdaPointCoordinates(
-            udid,
-            payload.centerX,
-            payload.centerY,
-            payload.coordinateSpaceWidth,
-            payload.coordinateSpaceHeight
-          );
-    const startDistance = Number(payload.startDistance ?? 40);
-    const endDistance = Number(payload.endDistance ?? 140);
-    if (
-      !Number.isFinite(center.x) ||
-      !Number.isFinite(center.y) ||
-      !Number.isFinite(startDistance) ||
-      !Number.isFinite(endDistance)
-    ) {
-      return { ok: false, error: 'pinch requires finite center and distance values' };
-    }
-    const result = await runWdaAction(udid, {
-      action: 'pinch',
-      centerX: center.x,
-      centerY: center.y,
-      startDistance,
-      endDistance,
-      duration: Number(payload.duration ?? 0.45),
-      bundleId: payload.bundleId,
-      systemUi: payload.systemUi,
-      authorizeXCTest: payload.authorizeXCTest,
-      passcode: payload.passcode,
-    });
-    const pinchRunner = wdaRunnerByUdid.get(udid);
-    if (pinchRunner) {
-      // Multi-touch W3C actions can leave the physical-device WDA session
-      // accepting no further commands even after a successful response. End
-      // this runner deterministically so the next tap gets a fresh session
-      // instead of hanging until the outer action timeout.
-      await stopWdaRunner(udid, pinchRunner);
-    }
-    return {
-      ...result,
-      wdaRunnerRetiredAfterMultiTouch: Boolean(pinchRunner),
-    };
-  }
-
-  if (action === 'press') {
-    const button = String(payload.button || 'home')
-      .trim()
-      .toLowerCase();
-    if (button === 'home') {
-      const wdaHomeResult = await runWdaAction(udid, {
-        action: 'homeScreen',
-        authorizeXCTest: payload.authorizeXCTest,
-        passcode: payload.passcode,
-      });
-      if (wdaHomeResult.ok) {
-        return {
-          ...wdaHomeResult,
-          backend: 'pymobiledevice3-wda-homescreen',
-        };
-      }
-      const hidFallback = await pressHidButtonBestEffort(udid, 'home');
-      return {
-        ...hidFallback,
-        wdaHomeError: wdaHomeResult.error || wdaHomeResult.stderr || 'WDA homescreen failed',
-        backend: hidFallback.backend || 'core-device-hid-home-fallback',
-      };
-    }
-    const coreDeviceButtonMap = {
-      lock: 'lock',
-      power: 'lock',
-      sleep: 'lock',
-    };
-    if (coreDeviceButtonMap[button]) {
-      return await pressHidButtonBestEffort(udid, coreDeviceButtonMap[button]);
-    }
-    return resultPayload(
-      await runPymobiledevice3(['developer', 'wda', 'press', button, '--udid', udid], {
-        timeoutMs: WDA_TIMEOUT_MS,
-      })
-    );
-  }
-
-  if (action === 'wda-status') {
-    return resultPayload(
-      await runPymobiledevice3(['developer', 'wda', 'status', '--udid', udid], {
-        timeoutMs: WDA_TIMEOUT_MS,
-      })
-    );
-  }
-
-  if (action === 'window-size') {
-    return resultPayload(
-      await runPymobiledevice3(['developer', 'wda', 'window-size', '--udid', udid], {
-        timeoutMs: WDA_TIMEOUT_MS,
-      })
-    );
-  }
-
-  if (action === 'source') {
-    return await runWdaAction(udid, {
-      action: 'source',
-      bundleId: payload.bundleId,
-      systemUi: payload.systemUi,
-      authorizeXCTest: payload.authorizeXCTest,
-      passcode: payload.passcode,
-      timeoutMs: payload.timeoutMs,
-    });
-  }
-
-  if (action === 'open-url' || action === 'openUrl') {
-    return await runWdaAction(udid, {
-      action: 'openUrl',
-      url: String(payload.url || ''),
-      bundleId: payload.bundleId,
-      authorizeXCTest: payload.authorizeXCTest,
-      passcode: payload.passcode,
-      timeoutMs: payload.timeoutMs,
-    });
-  }
-
-  if (action === 'set-orientation' || action === 'setOrientation') {
-    const orientation = String(payload.orientation || '')
-      .trim()
-      .toUpperCase();
-    if (orientation !== 'PORTRAIT' && orientation !== 'LANDSCAPE') {
-      return { ok: false, error: 'orientation must be PORTRAIT or LANDSCAPE' };
-    }
-    return await runWdaAction(udid, {
-      action: 'setOrientation',
-      orientation,
-      bundleId: payload.bundleId,
-      authorizeXCTest: payload.authorizeXCTest,
-      passcode: payload.passcode,
-      timeoutMs: payload.timeoutMs,
-    });
-  }
+  const appiumResult = await executeAppiumInteractiveAction(payload);
+  if (appiumResult) return appiumResult;
 
   return { ok: false, error: `Unsupported mobile action: ${action}` };
 }
@@ -4425,8 +4075,8 @@ function mcpManifest() {
       'Screen streaming is available as an MJPEG fallback at /stream.mjpeg.',
       'A browser-friendly control surface is available at /control and can be streamed through the existing browser live-stream stack.',
       'Lock/wake can use CoreDevice hardware-button HID without WebDriverAgent.',
-      'Unlock can use a caller-supplied passcode through CoreDevice HID where host authorization permits it, then falls back to WebDriverAgent.',
-      'General interactive touch/type control should use WebDriverAgent or CoreDevice HID where host authorization permits it.',
+      'Interactive screenshots, source, touch, gestures, orientation, hardware keys, and text entry use one persistent Appium MCP session with no per-action fallback.',
+      'The installed WebDriverAgent is launched only to bootstrap Appium on hosts without full Xcode.',
       'The host can expose a VM Metro server to the physical iPhone through /metro-proxy/start for USB-connected dev-client QA.',
       'Expose to a VM only on a host-only interface and with AGLIT_HOST_IOS_BRIDGE_TOKEN set.',
     ],
@@ -4477,6 +4127,7 @@ const server = http.createServer(async (req, res) => {
         configuredBindHost,
         port,
         capabilities: await getCapabilities(),
+        appium: appiumIphoneBackend.status(),
         devices: deviceList.devices,
         deviceDiagnostics: deviceList.diagnostics,
       });
@@ -4566,6 +4217,28 @@ server.on('listening', () => {
     console.log('[host-ios-device-bridge] Token authentication enabled.');
   }
   void restoreMetroProxyConfigurations();
+  setTimeout(() => {
+    void listDevices()
+      .then(result =>
+        Promise.allSettled(
+          (result.devices || []).map(device => appiumIphoneBackend.prewarm(device.udid))
+        )
+      )
+      .then(results => {
+        const failures = (results || []).filter(result => result.status === 'rejected');
+        if (failures.length > 0) {
+          console.warn(
+            '[host-ios-device-bridge] Appium prewarm failed:',
+            failures.map(result => result.reason?.message || String(result.reason)).join(' | ')
+          );
+        } else if ((results || []).length > 0) {
+          console.log('[host-ios-device-bridge] Persistent Appium iPhone session ready.');
+        }
+      })
+      .catch(error => {
+        console.warn('[host-ios-device-bridge] Appium prewarm failed:', error);
+      });
+  }, 250);
 });
 
 server.on('error', error => {

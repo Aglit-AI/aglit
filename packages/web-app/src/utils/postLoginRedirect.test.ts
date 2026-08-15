@@ -34,6 +34,22 @@ describe('postLoginRedirect', () => {
     expect(normalizePostLoginRedirect('javascript:alert(1)')).toBeNull();
   });
 
+  it('allows only the explicitly configured secure local-development hostname', () => {
+    const configuredRoute =
+      'https://local-phone-test.trycloudflare.com/devices/device-1/chats/session-1';
+
+    expect(normalizePostLoginRedirect(configuredRoute)).toBeNull();
+    expect(
+      normalizePostLoginRedirect(configuredRoute, ['local-phone-test.trycloudflare.com'])
+    ).toBe(configuredRoute);
+    expect(
+      normalizePostLoginRedirect(
+        'https://another-phone-test.trycloudflare.com/devices/device-1/chats/session-1',
+        ['local-phone-test.trycloudflare.com']
+      )
+    ).toBeNull();
+  });
+
   it('extracts redirect targets and strips the query param', () => {
     expect(
       extractPostLoginRedirectFromSearch(

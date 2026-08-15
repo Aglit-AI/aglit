@@ -1,5 +1,34 @@
 const VITE_DEV_PATH_PATTERN = /^\/(?:src\/|@vite|@react-refresh|@fs\/|node_modules\/\.vite\/)/;
 
+const normalizeHostname = (hostname: string): string =>
+  hostname
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '');
+
+export const shouldUseAbsoluteViteDevUrls = (
+  requestHostname: string,
+  clientHint: string | null
+): boolean => {
+  if (clientHint?.trim().toLowerCase() === 'mobile') {
+    return false;
+  }
+  const normalized = normalizeHostname(requestHostname);
+  return normalized === 'localhost' || normalized === '127.0.0.1' || normalized === '0.0.0.0';
+};
+
+export const resolveDevelopmentRemoteApiBaseUrl = (
+  requestHostname: string,
+  loopbackPublicApiOrigin: string,
+  apiPath: string
+): string => {
+  const normalized = normalizeHostname(requestHostname);
+  if (normalized === 'localhost' || normalized === '127.0.0.1' || normalized === '0.0.0.0') {
+    return `${loopbackPublicApiOrigin.replace(/\/$/, '')}${apiPath}`;
+  }
+  return apiPath;
+};
+
 export const rewriteViteDevUrls = (html: string, viteServerUrl: string): string => {
   const normalizedViteOrigin = viteServerUrl.replace(/\/$/, '');
   const escapedOrigin = normalizedViteOrigin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

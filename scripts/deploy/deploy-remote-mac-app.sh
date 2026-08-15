@@ -458,15 +458,17 @@ install_host_ios_bridge_for_guest_targets() {
   local bridge="$source_dir/host-ios-device-bridge.js"
   local watchdog="$source_dir/host-ios-device-watchdog.js"
   local reliability="$source_dir/iphone-bridge-reliability.js"
-  if [[ ! -f "$installer" || ! -f "$bridge" || ! -f "$watchdog" || ! -f "$reliability" ]]; then
+  local appium_client="$source_dir/appium-mcp-client.js"
+  local appium_backend="$source_dir/appium-iphone-backend.js"
+  if [[ ! -f "$installer" || ! -f "$bridge" || ! -f "$watchdog" || ! -f "$reliability" || ! -f "$appium_client" || ! -f "$appium_backend" ]]; then
     echo "Host iOS bridge source files are missing under $source_dir" >&2
     exit 1
   fi
   local bridge_runtime_fingerprint
-  bridge_runtime_fingerprint="$(cat "$bridge" "$watchdog" "$reliability" | shasum -a 256 | awk '{print $1}')"
+  bridge_runtime_fingerprint="$(cat "$bridge" "$watchdog" "$reliability" "$appium_client" "$appium_backend" | shasum -a 256 | awk '{print $1}')"
   local installed_bridge_dir='${HOME}/Library/Application Support/Aglit AI/host-ios-bridge'
   local installed_bridge_fingerprint_check
-  installed_bridge_fingerprint_check="test -f \"$installed_bridge_dir/host-ios-device-bridge.js\" && test -f \"$installed_bridge_dir/host-ios-device-watchdog.js\" && test -f \"$installed_bridge_dir/iphone-bridge-reliability.js\" && test \"\$(cat \"$installed_bridge_dir/host-ios-device-bridge.js\" \"$installed_bridge_dir/host-ios-device-watchdog.js\" \"$installed_bridge_dir/iphone-bridge-reliability.js\" | shasum -a 256 | awk '{print \$1}')\" = '$bridge_runtime_fingerprint'"
+  installed_bridge_fingerprint_check="test -f \"$installed_bridge_dir/host-ios-device-bridge.js\" && test -f \"$installed_bridge_dir/host-ios-device-watchdog.js\" && test -f \"$installed_bridge_dir/iphone-bridge-reliability.js\" && test -f \"$installed_bridge_dir/appium-mcp-client.js\" && test -f \"$installed_bridge_dir/appium-iphone-backend.js\" && test \"\$(cat \"$installed_bridge_dir/host-ios-device-bridge.js\" \"$installed_bridge_dir/host-ios-device-watchdog.js\" \"$installed_bridge_dir/iphone-bridge-reliability.js\" \"$installed_bridge_dir/appium-mcp-client.js\" \"$installed_bridge_dir/appium-iphone-backend.js\" | shasum -a 256 | awk '{print \$1}')\" = '$bridge_runtime_fingerprint'"
 
   local tunneld_label="${AGLIT_HOST_IOS_TUNNELD_LABEL:-ai.aglit.ios-tunneld}"
   local tunneld_host="${AGLIT_HOST_IOS_TUNNELD_HOST:-127.0.0.1}"
@@ -553,7 +555,7 @@ if (missing.length > 0) {
   remote_bridge_stage_q="$(shell_quote "$remote_bridge_stage")"
   guest_ios_devices_json_q="$(shell_quote "$GUEST_IOS_DEVICES_JSON")"
   run_host_shell "rm -rf $remote_bridge_stage_q && mkdir -p $remote_bridge_stage_q" >/dev/null
-  "${RSYNC_BASE_CMD[@]}" -a "$installer" "$bridge" "$watchdog" "$reliability" "${TAILSCALE_HOST}:$(printf '%q' "$remote_bridge_stage")/"
+  "${RSYNC_BASE_CMD[@]}" -a "$installer" "$bridge" "$watchdog" "$reliability" "$appium_client" "$appium_backend" "${TAILSCALE_HOST}:$(printf '%q' "$remote_bridge_stage")/"
   if ! run_host_shell "$tunneld_check"; then
     if ! run_host_shell "
 cd $remote_bridge_stage_q

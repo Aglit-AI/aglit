@@ -34,9 +34,25 @@ const unwrapNestedLoginRedirect = (parsed: URL): URL | null => {
   return null;
 };
 
-const normalizeRedirectUrl = (parsed: URL): string | null => {
+const normalizeHostname = (hostname: string): string =>
+  hostname
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '');
+
+const normalizeRedirectUrl = (
+  parsed: URL,
+  allowedLocalDevHostnames: readonly string[]
+): string | null => {
   const normalized = parsed.hostname.trim().toLowerCase();
-  if (LOCAL_DEV_HOSTNAMES.has(normalized) || normalized.endsWith('.localhost')) {
+  const normalizedAllowedLocalDevHostnames = new Set(
+    allowedLocalDevHostnames.map(normalizeHostname).filter(Boolean)
+  );
+  if (
+    LOCAL_DEV_HOSTNAMES.has(normalized) ||
+    normalized.endsWith('.localhost') ||
+    normalizedAllowedLocalDevHostnames.has(normalizeHostname(normalized))
+  ) {
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
       return null;
     }
@@ -58,7 +74,10 @@ const normalizeRedirectUrl = (parsed: URL): string | null => {
   return null;
 };
 
-export const normalizePostLoginRedirect = (value: string | null | undefined): string | null => {
+export const normalizePostLoginRedirect = (
+  value: string | null | undefined,
+  allowedLocalDevHostnames: readonly string[] = []
+): string | null => {
   if (typeof value !== 'string' || value.trim().length === 0) {
     return null;
   }
@@ -75,20 +94,21 @@ export const normalizePostLoginRedirect = (value: string | null | undefined): st
     ) {
       return null;
     }
-    return normalizeRedirectUrl(parsed);
+    return normalizeRedirectUrl(parsed, allowedLocalDevHostnames);
   } catch {
     return null;
   }
 };
 
 export const extractPostLoginRedirectFromSearch = (
-  search: string
+  search: string,
+  allowedLocalDevHostnames: readonly string[] = []
 ): {
   redirectTo: string | null;
   nextSearch: string;
 } => {
   const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
-  const redirectTo = normalizePostLoginRedirect(params.get('redirectTo'));
+  const redirectTo = normalizePostLoginRedirect(params.get('redirectTo'), allowedLocalDevHostnames);
   params.delete('redirectTo');
   const nextSearch = params.toString();
   return {

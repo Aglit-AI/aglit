@@ -1159,6 +1159,24 @@ async function main() {
           colors.yellow
         );
       }
+
+      if (WITH_MOBILE) {
+        watchers.push(
+          runCommandBackground(
+            'pnpm',
+            ['--filter', '@aglit-ai/mobile-app', 'run', 'dev:metro-only'],
+            ROOT_DIR,
+            'MOBILE-APP-METRO',
+            { failOnExit: false }
+          )
+        );
+      } else {
+        log(
+          'MOBILE-APP',
+          'Skipping mobile Metro server in lean mode (set AGLIT_DEV_WITH_MOBILE=1 to enable).',
+          colors.yellow
+        );
+      }
     } else {
       watchers.push(
         runCommandBackground(

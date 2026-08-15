@@ -50,9 +50,14 @@ const logsDir = path.join(homeDir, 'Library', 'Logs', 'Aglit AI');
 const bridgeSource = path.join(__dirname, 'host-ios-device-bridge.js');
 const watchdogSource = path.join(__dirname, 'host-ios-device-watchdog.js');
 const reliabilitySource = path.join(__dirname, 'iphone-bridge-reliability.js');
+const appiumClientSource = path.join(__dirname, 'appium-mcp-client.js');
+const appiumBackendSource = path.join(__dirname, 'appium-iphone-backend.js');
 const bridgeTarget = path.join(supportDir, 'host-ios-device-bridge.js');
 const watchdogTarget = path.join(supportDir, 'host-ios-device-watchdog.js');
 const reliabilityTarget = path.join(supportDir, 'iphone-bridge-reliability.js');
+const appiumClientTarget = path.join(supportDir, 'appium-mcp-client.js');
+const appiumBackendTarget = path.join(supportDir, 'appium-iphone-backend.js');
+const appiumMcpVersion = '1.92.2';
 const plistPath = path.join(launchAgentsDir, `${label}.plist`);
 const watchdogPlistPath = path.join(launchAgentsDir, `${watchdogLabel}.plist`);
 const tunneldPlistPath = path.join('/Library/LaunchDaemons', `${tunneldLabel}.plist`);
@@ -92,7 +97,23 @@ function launchctl(args, options = {}) {
 }
 
 function requiredRuntimeSources() {
-  return [bridgeSource, watchdogSource, reliabilitySource];
+  return [bridgeSource, watchdogSource, reliabilitySource, appiumClientSource, appiumBackendSource];
+}
+
+function ensureAppiumMcpInstalled() {
+  const manifestPath = path.join(supportDir, 'node_modules', 'appium-mcp', 'package.json');
+  try {
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    if (manifest.version === appiumMcpVersion) return;
+  } catch {
+    // Install the pinned upstream driver below.
+  }
+  const npmBin = fs.existsSync('/opt/homebrew/bin/npm') ? '/opt/homebrew/bin/npm' : 'npm';
+  execFileSync(
+    npmBin,
+    ['install', '--prefix', supportDir, '--no-save', `appium-mcp@${appiumMcpVersion}`],
+    { stdio: 'inherit', env: { ...process.env, PATH: envPath } }
+  );
 }
 
 function installRuntimeFiles() {
@@ -108,6 +129,11 @@ function installRuntimeFiles() {
   fs.chmodSync(watchdogTarget, 0o755);
   fs.copyFileSync(reliabilitySource, reliabilityTarget);
   fs.chmodSync(reliabilityTarget, 0o644);
+  fs.copyFileSync(appiumClientSource, appiumClientTarget);
+  fs.chmodSync(appiumClientTarget, 0o755);
+  fs.copyFileSync(appiumBackendSource, appiumBackendTarget);
+  fs.chmodSync(appiumBackendTarget, 0o644);
+  ensureAppiumMcpInstalled();
 }
 
 function updateRuntimeOnly() {
@@ -121,7 +147,9 @@ function updateRuntimeOnly() {
   if (kickstart.status !== 0) {
     throw new Error(kickstart.stderr || kickstart.stdout || 'host bridge kickstart failed');
   }
-  console.log(`[host-ios-device-bridge] Updated runtime for ${label}; LaunchAgent settings preserved`);
+  console.log(
+    `[host-ios-device-bridge] Updated runtime for ${label}; LaunchAgent settings preserved`
+  );
 }
 
 function argumentValue(name) {

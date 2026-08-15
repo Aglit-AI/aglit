@@ -84,7 +84,9 @@ import {
 import {
   absolutizeViteDevUrls,
   getRemoteAssetCacheControl,
+  resolveDevelopmentRemoteApiBaseUrl,
   rewriteViteDevUrls,
+  shouldUseAbsoluteViteDevUrls,
 } from './static-shell';
 import {
   REMOTE_SESSION_COOKIE_NAMES,
@@ -7205,7 +7207,7 @@ const serveRemoteAccessPageEntry = async (
   });
   const baseHtml = await loadStaticChatTemplate(env, {
     allowViteDev,
-    useAbsoluteViteDevUrls: allowViteDev && !isMobileClientHint,
+    useAbsoluteViteDevUrls: allowViteDev && shouldUseAbsoluteViteDevUrls(url.hostname, clientHint),
   });
   const basePath = REMOTE_ACCESS_PAGE_PREFIX;
   const apiPath = REMOTE_API_PREFIX;
@@ -7222,7 +7224,11 @@ const serveRemoteAccessPageEntry = async (
     ? normalizedRequestHostname
     : 'localhost';
   const apiBaseUrl = isDev
-    ? `${getLocalPublicApiOrigin(localPublicApiHostname)}${apiPath}`
+    ? resolveDevelopmentRemoteApiBaseUrl(
+        normalizedRequestHostname,
+        getLocalPublicApiOrigin(localPublicApiHostname),
+        apiPath
+      )
     : url.origin.replace(/\/$/, '') + apiPath;
   const vanitySubdomain =
     trimOptionalString(resolvedVanitySubdomain) ||
