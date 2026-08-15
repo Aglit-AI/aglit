@@ -1,7 +1,6 @@
 import {
   applyCloudflareRemoteOffer,
   establishCloudflareDataChannelTransport,
-  renegotiateCloudflareDataChannelTransport,
 } from './cloudflareRealtimePeer';
 import {
   CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED,
@@ -318,12 +317,6 @@ export class CloudflareRealtimeViewer {
     this.controlSessionId = session.sessionId;
     const sessionId = session.sessionId;
     try {
-      // Establish SCTP first, then register the real local source so Cloudflare allocates the
-      // negotiated stream id that remote publishers must subscribe to. Naming the bootstrap
-      // channel as the input source does not register a subscribable provider-side source: the
-      // publisher receives not_found_track_error even though both peers have open SCTP.
-      await establishCloudflareDataChannelTransport(this.options.api, peer, sessionId);
-      if (peer !== this.controlPeer || sessionId !== this.controlSessionId || this.closed) return;
       const dataResponse = await this.options.api.addDataChannels({
         sessionId,
         dataChannels: [
@@ -386,10 +379,13 @@ export class CloudflareRealtimeViewer {
       } else {
         inputChannel.addEventListener('open', startControlHandshake, { once: true });
       }
-      // Advertise the allocated negotiated channel through the dedicated renegotiation API.
-      // Calling /datachannels/establish a second time asks Cloudflare to create another source
-      // and is rejected; omitting renegotiation leaves the registered source unroutable.
-      await renegotiateCloudflareDataChannelTransport(this.options.api, peer, sessionId);
+      // Register the provider-side source first, then include that exact negotiated stream id in
+      // the browser's initial SCTP offer. This is the ordering Cloudflare routes reliably: an
+      // establish-before-add bootstrap creates a different source, while adding the real channel
+      // after establishment leaves the publisher with nothing matching the viewer session.
+      await establishCloudflareDataChannelTransport(this.options.api, peer, sessionId, {
+        createBootstrapChannel: false,
+      });
       if (peer !== this.controlPeer || sessionId !== this.controlSessionId || this.closed) return;
     } catch (error) {
       if (peer === this.controlPeer) this.controlPeer = null;
