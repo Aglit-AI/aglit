@@ -626,7 +626,12 @@ export function WebRtcLiveStreamHeaderControls({
           value={typeInput}
           onChange={event => setTypeInput(event.target.value)}
           onInput={event => {
-            if (!isKeyboardCaptureEnterInputType((event.nativeEvent as InputEvent).inputType)) {
+            const nativeInput = event.nativeEvent as InputEvent;
+            const isNativeReturn =
+              isKeyboardCaptureEnterInputType(nativeInput.inputType) ||
+              nativeInput.data === '\n' ||
+              event.currentTarget.value.includes('\n');
+            if (!isNativeReturn) {
               return;
             }
             if (typeInput.length > 0) {

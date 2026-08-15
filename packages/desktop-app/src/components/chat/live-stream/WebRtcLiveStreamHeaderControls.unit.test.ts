@@ -245,4 +245,26 @@ describe('WebRtcLiveStreamHeaderControls', () => {
 
     expect(handleReturnKeySubmit).toHaveBeenCalledTimes(1);
   });
+
+  it('forwards iOS Return when WebKit reports it as inserted newline text', () => {
+    Object.defineProperty(navigator, 'maxTouchPoints', {
+      configurable: true,
+      value: 1,
+    });
+    const handleReturnKeySubmit = jest.fn();
+    renderControls({ handleReturnKeySubmit, typeInput: '' });
+
+    const nativeInput = document.querySelector(
+      'textarea[aria-label="Native keyboard input"]'
+    ) as HTMLTextAreaElement;
+    nativeInput.dispatchEvent(
+      new InputEvent('input', {
+        bubbles: true,
+        data: '\n',
+        inputType: 'insertText',
+      })
+    );
+
+    expect(handleReturnKeySubmit).toHaveBeenCalledTimes(1);
+  });
 });
