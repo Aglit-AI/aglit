@@ -1761,6 +1761,18 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             spellCheck={false}
             tabIndex={-1}
             defaultValue={'\u200B'}
+            onBeforeInput={event => {
+              const nativeInput = event.nativeEvent as InputEvent;
+              if (nativeInput.inputType === 'deleteContentBackward') {
+                event.preventDefault();
+                event.currentTarget.value = '\u200B';
+                event.currentTarget.setSelectionRange(1, 1);
+                onKeyboardCaptureKey?.('backspace');
+              } else if (nativeInput.inputType === 'insertLineBreak') {
+                event.preventDefault();
+                onKeyboardCaptureKey?.('enter');
+              }
+            }}
             onInput={event => {
               const nativeInput = event.nativeEvent as InputEvent;
               const inputType = nativeInput.inputType ?? '';

@@ -4529,7 +4529,13 @@ export const useWebRtcLiveStreamInteractions = ({
       }
       const lowerKey = event.key.toLowerCase();
       const isRemoteClipboardShortcut =
-        (event.metaKey || event.ctrlKey) && !event.altKey && (lowerKey === 'c' || lowerKey === 'v');
+        !event.altKey &&
+        (lowerKey === 'c' || lowerKey === 'v') &&
+        (remoteDesktopPlatform === 'mac'
+          ? event.metaKey
+          : remoteDesktopPlatform === 'windows' || remoteDesktopPlatform === 'linux'
+            ? event.metaKey || event.ctrlKey
+            : event.metaKey || event.ctrlKey);
       const isPasteShortcut = isRemoteClipboardShortcut && lowerKey === 'v';
       const isCopyShortcut = isRemoteClipboardShortcut && lowerKey === 'c';
       const buildRemoteModifiers = () =>
@@ -4910,14 +4916,12 @@ export const useWebRtcLiveStreamInteractions = ({
     if (!interaction.isReady) {
       return;
     }
-    void (async () => {
-      await copyRemoteSelectionToBrowserClipboard({
-        key: 'c',
-        reason: 'User Ctrl+C shortcut from live stream key panel',
-        modifiers: { control: true },
-      });
-    })();
-  }, [copyRemoteSelectionToBrowserClipboard, interaction.isReady]);
+    void interaction.key({
+      key: 'c',
+      reason: 'User Ctrl+C shortcut from live stream key panel',
+      modifiers: { control: true },
+    });
+  }, [interaction]);
 
   const handleRemotePasteShortcut = useCallback(() => {
     if (!interaction.isReady) {

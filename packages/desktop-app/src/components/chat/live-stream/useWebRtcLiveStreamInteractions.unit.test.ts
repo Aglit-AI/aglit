@@ -249,6 +249,15 @@ const InteractionHarness = ({
       'Type'
     ),
     createElement(
+      'button',
+      {
+        'data-testid': 'control-c',
+        type: 'button',
+        onClick: interactions.handleRemoteControlCopyShortcut,
+      },
+      'Ctrl+C'
+    ),
+    createElement(
       'output',
       { 'data-testid': 'cursor-overlay' },
       JSON.stringify(interactions.localCursorOverlay)
@@ -1345,6 +1354,56 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         }),
       ])
     );
+  });
+
+  it('preserves literal Ctrl+C for a Mac desktop instead of rewriting it as Command+C', () => {
+    const payloads: SentInputPayload[] = [];
+    render(createElement(InteractionHarness, { payloads, remotePlatform: 'macos' }));
+    const stream = screen.getByTestId('stream');
+
+    clickStreamToAcquireKeyboardOwnership(stream);
+    fireEvent.keyDown(window, {
+      key: 'c',
+      code: 'KeyC',
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+
+    expect(payloads).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'key',
+          key: 'c',
+          modifiers: expect.objectContaining({ control: true }),
+        }),
+      ])
+    );
+    expect(payloads).not.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'key',
+          modifiers: expect.objectContaining({ command: true }),
+        }),
+      ])
+    );
+  });
+
+  it('sends the mobile key-panel Ctrl+C action as a literal control chord', () => {
+    const payloads: SentInputPayload[] = [];
+    render(createElement(InteractionHarness, { payloads, remotePlatform: 'macos' }));
+
+    fireEvent.click(screen.getByTestId('control-c'));
+
+    const keyPayloads = payloads.filter(payload => payload.type === 'key');
+    expect(keyPayloads).toEqual([
+      expect.objectContaining({
+        type: 'key',
+        key: 'c',
+        modifiers: expect.objectContaining({ control: true }),
+      }),
+    ]);
+    expect(keyPayloads[0].modifiers).not.toEqual(expect.objectContaining({ command: true }));
   });
 
   it('does not mirror local type-field keys after remote keyboard ownership is acquired', () => {
