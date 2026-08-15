@@ -1,6 +1,7 @@
 import {
   applyCloudflareRemoteOffer,
   establishCloudflareDataChannelTransport,
+  renegotiateCloudflareDataChannelTransport,
 } from './cloudflareRealtimePeer';
 import {
   CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED,
@@ -317,6 +318,8 @@ export class CloudflareRealtimeViewer {
     this.controlSessionId = session.sessionId;
     const sessionId = session.sessionId;
     try {
+      await establishCloudflareDataChannelTransport(this.options.api, peer, sessionId);
+      if (peer !== this.controlPeer || sessionId !== this.controlSessionId || this.closed) return;
       const dataResponse = await this.options.api.addDataChannels({
         sessionId,
         dataChannels: [
@@ -379,13 +382,7 @@ export class CloudflareRealtimeViewer {
       } else {
         inputChannel.addEventListener('open', startControlHandshake, { once: true });
       }
-      // Register the provider-side source first, then include that exact negotiated stream id in
-      // the browser's initial SCTP offer. This is the ordering Cloudflare routes reliably: an
-      // establish-before-add bootstrap creates a different source, while adding the real channel
-      // after establishment leaves the publisher with nothing matching the viewer session.
-      await establishCloudflareDataChannelTransport(this.options.api, peer, sessionId, {
-        createBootstrapChannel: false,
-      });
+      await renegotiateCloudflareDataChannelTransport(this.options.api, peer, sessionId);
       if (peer !== this.controlPeer || sessionId !== this.controlSessionId || this.closed) return;
     } catch (error) {
       if (peer === this.controlPeer) this.controlPeer = null;

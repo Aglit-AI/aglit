@@ -206,17 +206,21 @@ describe('CloudflareRealtimeViewer control plane', () => {
 
     expect(mediaPeer.createDataChannel).not.toHaveBeenCalled();
     expect(controlPeer.channels.map(item => item.label)).toEqual([
+      'server-events',
       'aglit-remote-desktop-input-v1',
     ]);
     expect(api.establishDataChannelTransport).toHaveBeenCalledWith({
       sessionId: 'viewer-control',
       sessionDescription: { type: 'offer', sdp: 'offer' },
     });
-    expect(controlPeer.createOffer).toHaveBeenCalledTimes(1);
+    expect(controlPeer.createOffer).toHaveBeenCalledTimes(2);
     expect(controlPeer.createAnswer).toHaveBeenCalledTimes(1);
     expect(api.establishDataChannelTransport).toHaveBeenCalledTimes(1);
+    expect(api.establishDataChannelTransport.mock.invocationCallOrder[0]).toBeLessThan(
+      api.addDataChannels.mock.invocationCallOrder[0]!
+    );
     expect(api.addDataChannels.mock.invocationCallOrder[0]).toBeLessThan(
-      api.establishDataChannelTransport.mock.invocationCallOrder[0]!
+      api.renegotiate.mock.invocationCallOrder.at(-1)!
     );
     expect(api.renegotiate).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: 'viewer-control' })
@@ -360,7 +364,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
 
       expect(api.closeSession).toHaveBeenCalledWith('viewer-control-1');
       expect(firstControlPeer.close).toHaveBeenCalled();
-      expect(replacementControlPeer.channels).toHaveLength(1);
+      expect(replacementControlPeer.channels).toHaveLength(2);
       expect(mediaPeer.close).not.toHaveBeenCalled();
       expect(viewer.inputTransport.readyState).toBe('open');
       await viewer.close();
