@@ -294,7 +294,11 @@ class AppiumIphoneBackend {
           try {
             await this.startSession(udid, session.bundleId, { reuseRunningWda: true });
           } catch {
-            // The next user action retains the normal installed-WDA bootstrap.
+            try {
+              await this.ensureSession(udid, session.bundleId);
+            } catch {
+              // The next timer tick or user action retains the same bootstrap.
+            }
           }
         }
       } finally {

@@ -145,3 +145,30 @@ test('keeps an idle physical session warm without changing device state', async 
   ]);
   assert.equal(backend.activeCommands.get('phone-1'), 0);
 });
+
+test('restores an idle session in the background when the keepalive transport resets', async () => {
+  const backend = new AppiumIphoneBackend({
+    client: {
+      async callTool() {
+        throw new Error('read ECONNRESET');
+      },
+    },
+    bootstrapWda: async () => ({ ok: false }),
+  });
+  backend.sessions.set('phone-1', { sessionId: 'session-1', bundleId: null, port: 18100 });
+  backend.lastCommands.set('phone-1', new Date(Date.now() - 20_000).toISOString());
+  backend.startSession = async () => {
+    backend.sessions.delete('phone-1');
+    throw new Error('running WDA unavailable');
+  };
+  backend.ensureSession = async udid => {
+    const session = { sessionId: 'session-2', bundleId: null, port: 18100 };
+    backend.sessions.set(udid, session);
+    return session;
+  };
+
+  await backend.keepAliveIdleSessions();
+
+  assert.equal(backend.sessions.get('phone-1').sessionId, 'session-2');
+  assert.equal(backend.lastRecoveries.get('phone-1').action, 'keepAlive');
+});
