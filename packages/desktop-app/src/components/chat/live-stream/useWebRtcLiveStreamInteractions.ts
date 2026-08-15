@@ -417,7 +417,7 @@ export const useWebRtcLiveStreamInteractions = ({
   const zoomRef = useRef(1);
   const panOffsetRef = useRef({ x: 0, y: 0 });
   const interactiveContainerRef = useRef<HTMLDivElement | null>(null);
-  const keyboardCaptureInputRef = useRef<HTMLInputElement | null>(null);
+  const keyboardCaptureInputRef = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
   const focusKeyboardCapture = useCallback(() => {
     const keyboardCapture = keyboardCaptureInputRef.current;
     if (keyboardCapture) {

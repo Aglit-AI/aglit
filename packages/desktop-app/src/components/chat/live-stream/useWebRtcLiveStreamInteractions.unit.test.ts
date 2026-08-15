@@ -224,7 +224,9 @@ const InteractionHarness = ({
     }),
     createElement('input', {
       'data-testid': 'keyboard-capture',
-      ref: interactions.keyboardCaptureInputRef,
+      ref: (node: HTMLInputElement | null) => {
+        interactions.keyboardCaptureInputRef.current = node;
+      },
       onKeyDown: interactions.handleKeyDown,
       onInput: (event: React.FormEvent<HTMLInputElement>) => {
         const text = event.currentTarget.value;

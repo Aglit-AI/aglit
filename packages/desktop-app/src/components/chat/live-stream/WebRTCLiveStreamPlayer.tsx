@@ -71,7 +71,7 @@ type WebRTCLiveStreamPlayerProps = {
   suppressInteractionBlockedNotice?: boolean;
   streamType: VisualStreamType;
   interactiveContainerRef: RefObject<HTMLDivElement | null>;
-  keyboardCaptureInputRef: RefObject<HTMLInputElement | null>;
+  keyboardCaptureInputRef: RefObject<HTMLInputElement | HTMLTextAreaElement | null>;
   onClick?: (event: MouseEvent<HTMLDivElement>) => void;
   onMouseDown?: (event: MouseEvent<HTMLDivElement>) => void;
   onMouseMove?: (event: MouseEvent<HTMLDivElement>) => void;
@@ -1751,7 +1751,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         }
       >
         {isInteractive ? (
-          <input
+          <textarea
             ref={keyboardCaptureInputRef}
             aria-label="Remote stream keyboard input"
             data-testid="webrtc-live-stream-keyboard-capture"
@@ -1761,6 +1761,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             autoCorrect="off"
             spellCheck={false}
             tabIndex={-1}
+            rows={1}
             defaultValue={'\u200B'}
             onBeforeInput={event => {
               const nativeInput = event.nativeEvent as InputEvent;
