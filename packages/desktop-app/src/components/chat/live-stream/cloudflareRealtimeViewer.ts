@@ -317,29 +317,25 @@ export class CloudflareRealtimeViewer {
     this.controlSessionId = session.sessionId;
     const sessionId = session.sessionId;
     try {
-      // Establish SCTP before registering the real local input channel. Cloudflare can allocate
-      // an id for a channel added to a brand-new session, but that source is not subscribable
-      // until the peer has an established data transport; publisher attachment then loops on
-      // `not_found_track_error`. The follow-up negotiation below advertises the negotiated input
-      // channel itself after its provider-local id is known.
-      await establishCloudflareDataChannelTransport(this.options.api, peer, sessionId);
-      if (peer !== this.controlPeer || sessionId !== this.controlSessionId || this.closed) return;
-      const dataResponse = await this.options.api.addDataChannels({
+      const dataResponse = await establishCloudflareDataChannelTransport(
+        this.options.api,
+        peer,
         sessionId,
-        dataChannels: [
-          { location: 'local', dataChannelName: CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL },
-        ],
-      });
+        { bootstrapChannelName: CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL }
+      );
       if (peer !== this.controlPeer || sessionId !== this.controlSessionId || this.closed) return;
-      const input = dataResponse.dataChannels.find(channel => channel.location === 'local');
-      if (!input) {
+      const input = dataResponse.dataChannel;
+      if (!input || input.location !== 'local') {
         throw new Error('Cloudflare Realtime did not create the remote desktop input channel');
       }
-      this.inputChannel = peer.createDataChannel(CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL, {
-        negotiated: true,
-        id: input.id,
-        ordered: true,
-      });
+      // The channel named in the browser-authored SDP must be the same channel named in the
+      // establish request. A synthetic `server-events` channel makes Cloudflare allocate a source
+      // descriptor that does not describe the browser's actual SCTP stream, which later produces
+      // numeric-id and source-scope failures when the publisher subscribes.
+      this.inputChannel = dataResponse.bootstrapChannel ?? null;
+      if (!this.inputChannel) {
+        throw new Error('Cloudflare Realtime did not create the browser input data channel');
+      }
       const inputChannel = this.inputChannel;
       inputChannel.addEventListener('message', event => {
         this.handleInputControlMessage(inputChannel, event.data);
@@ -387,12 +383,6 @@ export class CloudflareRealtimeViewer {
       } else {
         inputChannel.addEventListener('open', startControlHandshake, { once: true });
       }
-      // Publish a second browser-authored offer after the negotiated input channel exists. The
-      // first offer makes the source peer subscribable; this offer makes the real channel routable.
-      await establishCloudflareDataChannelTransport(this.options.api, peer, sessionId, {
-        createBootstrapChannel: false,
-      });
-      if (peer !== this.controlPeer || sessionId !== this.controlSessionId || this.closed) return;
     } catch (error) {
       if (peer === this.controlPeer) this.controlPeer = null;
       if (sessionId === this.controlSessionId) this.controlSessionId = null;
@@ -423,7 +413,7 @@ export class CloudflareRealtimeViewer {
   }
 
   private async delay(ms: number): Promise<void> {
-    await new Promise(resolve => window.setTimeout(resolve, ms));
+    await new Promise(resolve => globalThis.setTimeout(resolve, ms));
   }
 
   private clearInputHeartbeat(): void {
@@ -605,7 +595,7 @@ export class CloudflareRealtimeViewer {
     if (reason === 'reconnect-retry') {
       this.emitDisconnectDiagnostic(reason, { delayMs: retryDelayMs });
     }
-    this.reconnectTimer = window.setTimeout(() => {
+    this.reconnectTimer = globalThis.setTimeout(() => {
       this.reconnectTimer = null;
       if (this.reconnectPromise || this.connectPromise || this.closed) {
         return;

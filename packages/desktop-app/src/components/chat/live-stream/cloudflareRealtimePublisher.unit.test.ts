@@ -155,6 +155,80 @@ describe('CloudflareRealtimePublisher', () => {
     expect(api.closeSession).toHaveBeenCalledTimes(8);
   });
 
+  it('dispatches rapid reliable input in DataChannel order', async () => {
+    const offer = { type: 'offer' as const, sdp: 'offer-sdp' };
+    const answer = { type: 'answer' as const, sdp: 'answer-sdp' };
+    const listeners = new Map<string, (event: { data: string }) => void>();
+    const channel = {
+      readyState: 'open',
+      send: jest.fn(),
+      addEventListener: jest.fn((name: string, listener: (event: { data: string }) => void) => {
+        listeners.set(name, listener);
+      }),
+      close: jest.fn(),
+    };
+    const inputPeer = {
+      iceGatheringState: 'complete',
+      localDescription: offer,
+      createDataChannel: jest.fn(() => channel),
+      createOffer: jest.fn(async () => offer),
+      setLocalDescription: jest.fn(async () => undefined),
+      setRemoteDescription: jest.fn(async () => undefined),
+      close: jest.fn(),
+    };
+    const api = {
+      createSession: jest.fn(async () => ({ sessionId: 'publisher-input-session' })),
+      addDataChannels: jest.fn(async () => ({
+        dataChannels: [
+          { dataChannelName: 'aglit-remote-desktop-input-v1', id: 7, location: 'remote' },
+        ],
+      })),
+      establishDataChannelTransport: jest.fn(async () => ({
+        requiresImmediateRenegotiation: false,
+        sessionDescription: answer,
+      })),
+    };
+    const releases: Array<() => void> = [];
+    const started: string[] = [];
+    const completed: string[] = [];
+    const onInput = jest.fn(
+      (packet: { text?: string }) =>
+        new Promise<void>(resolve => {
+          started.push(packet.text ?? '');
+          releases.push(() => {
+            completed.push(packet.text ?? '');
+            resolve();
+          });
+        })
+    );
+    const publisher = new CloudflareRealtimePublisher({
+      api: api as any,
+      correlationId: 'publisher:device-1:display-1',
+      createPeer: jest.fn(() => inputPeer as any),
+      onInput: onInput as any,
+    });
+
+    await publisher.attachViewerInput('viewer-session');
+    const onMessage = listeners.get('message');
+    expect(onMessage).toBeDefined();
+    onMessage?.({ data: JSON.stringify({ type: 'type', text: 'a' }) });
+    onMessage?.({ data: JSON.stringify({ type: 'type', text: 'b' }) });
+    onMessage?.({ data: JSON.stringify({ type: 'key', key: 'backspace' }) });
+    const flushDispatch = () => new Promise(resolve => globalThis.setTimeout(resolve, 0));
+    await flushDispatch();
+
+    expect(started).toEqual(['a']);
+    releases.shift()?.();
+    await flushDispatch();
+    expect(started).toEqual(['a', 'b']);
+    releases.shift()?.();
+    await flushDispatch();
+    expect(started).toEqual(['a', 'b', '']);
+    releases.shift()?.();
+    await flushDispatch();
+    expect(completed).toEqual(['a', 'b', '']);
+  });
+
   it('publishes video while negotiating control on an independent peer', async () => {
     const states: string[] = [];
     const published: string[] = [];

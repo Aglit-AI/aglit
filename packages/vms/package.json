@@ -23,6 +23,6 @@
     "ensure-bucket": "node scripts/vm-images.mjs ensure-bucket"
   },
   "devDependencies": {
-    "wrangler": "^4.42.1"
+    "wrangler": "^4.123.0"
   }
 }

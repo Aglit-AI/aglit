@@ -11283,6 +11283,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 };
 
 const DEFAULT_REMOTE_DESKTOP_REALTIME_STREAM_ID = 'display-1';
+const REMOTE_DESKTOP_REALTIME_INPUT_CHANNEL = 'aglit-remote-desktop-input-v1';
 
 const resolveManagedDeviceRequestAuth = async (
   c: HonoRequestContext,
@@ -12161,11 +12162,15 @@ const handleEstablishRemoteDesktopRealtimeDataChannel = async (c: HonoRequestCon
     );
   }
   try {
+    const requestedDataChannel =
+      authorized.record.participantRole === 'viewer'
+        ? { location: 'local', dataChannelName: REMOTE_DESKTOP_REALTIME_INPUT_CHANNEL }
+        : { location: 'remote', dataChannelName: 'server-events' };
     const payload = await callCloudflareRealtime(getRemoteEnv(c), {
       action: 'establish-datachannels',
       realtimeSessionId: authorized.record.realtimeSessionId,
       body: {
-        dataChannel: { location: 'remote', dataChannelName: 'server-events' },
+        dataChannel: requestedDataChannel,
         ...(isRealtimeSessionDescription(authorized.body.sessionDescription)
           ? { sessionDescription: authorized.body.sessionDescription }
           : {}),
@@ -12178,7 +12183,26 @@ const handleEstablishRemoteDesktopRealtimeDataChannel = async (c: HonoRequestCon
       requiresImmediateRenegotiation: payload.requiresImmediateRenegotiation === true,
       dataChannelKeys: Object.keys(asRecord(payload.dataChannel) ?? {}).sort(),
     });
-    return respond(payload, 200);
+    const responseDataChannel = mergeRealtimeDataChannelDescriptors(
+      [requestedDataChannel],
+      asRecord(payload.dataChannel) ? [payload.dataChannel] : []
+    )[0];
+    if (!responseDataChannel) {
+      return respond(
+        {
+          error: 'cloudflare_realtime_datachannel_descriptor_missing',
+          message: 'Cloudflare Realtime did not return a valid DataChannel ID.',
+        },
+        502
+      );
+    }
+    await storeCloudflareRealtimeSession(getRemoteEnv(c), {
+      ...authorized.record,
+      dataChannels: mergeCloudflareRealtimeDataChannels(authorized.record.dataChannels, [
+        responseDataChannel,
+      ]),
+    });
+    return respond({ ...payload, dataChannel: responseDataChannel }, 200);
   } catch (error) {
     return handleCloudflareRealtimeError(error, respond);
   }

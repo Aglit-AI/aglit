@@ -14,7 +14,7 @@
  * 3. Assigns different ports to avoid conflicts
  */
 
-const { spawn, execSync } = require('child_process');
+const { spawn, spawnSync, execSync } = require('child_process');
 const http = require('http');
 const net = require('net');
 const path = require('path');
@@ -1479,6 +1479,34 @@ function startWorker(worker) {
   return child;
 }
 
+function verifyRemoteWranglerAuthentication() {
+  if (!isProdMode) {
+    return;
+  }
+  const cwd = path.resolve(__dirname, '..', '..');
+  const wranglerCmd = resolveWranglerCommand();
+  const result = spawnSync(wranglerCmd, ['whoami'], {
+    cwd,
+    env: process.env,
+    encoding: 'utf8',
+    shell: process.platform === 'win32',
+  });
+  if (result.status === 0) {
+    return;
+  }
+  const detail = String(result.stderr || result.stdout || '').trim();
+  throw new Error(
+    [
+      'Cloudflare authentication is unavailable for production-backed local development.',
+      'Run `pnpm --filter @aglit-ai/public-api exec wrangler login`, then retry `pnpm --filter @aglit-ai/public-api run dev:prod`.',
+      'The existing local worker was left running so web and mobile development do not go offline.',
+      detail,
+    ]
+      .filter(Boolean)
+      .join('\n')
+  );
+}
+
 function startLocalSubdomainHostProxy() {
   const server = http.createServer((req, res) => {
     const originalHost = req.headers.host || `localhost:${LOCAL_SUBDOMAIN_PROXY_PORT}`;
@@ -1903,8 +1931,12 @@ function deployBundledWorkspaceDefaults() {
 }
 
 async function main() {
-  ensureSinglePublicApiDevInstance();
   normalizeLocalStripeConfig();
+  // Remote Wrangler startup can fail after an OAuth refresh expires. Check that before terminating
+  // the healthy local worker; otherwise one failed production-backed test attempt takes every
+  // local web/mobile route offline and leaves only a stale tunnel or fallback frame behind.
+  verifyRemoteWranglerAuthentication();
+  ensureSinglePublicApiDevInstance();
 
   const modeLabel = isProdMode ? 'PRODUCTION DATA' : 'LOCAL (in-memory KV)';
   const modeColor = isProdMode ? YELLOW : GREEN;
@@ -1936,7 +1968,7 @@ async function main() {
   console.log('='.repeat(60));
   console.log('');
 
-  // Kill existing processes and wait for ports to be released
+  // Kill existing processes only after every remote-mode preflight has passed.
   await killExistingProcesses();
 
   const children = WORKERS.map(startWorker);

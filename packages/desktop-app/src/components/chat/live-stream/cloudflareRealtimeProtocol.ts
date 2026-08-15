@@ -92,11 +92,12 @@ export interface CloudflareRealtimeSessionApi {
   renegotiate(input: {
     sessionId: string;
     sessionDescription: RTCSessionDescriptionInit;
-  }): Promise<void>;
+  }): Promise<{ sessionDescription?: RTCSessionDescriptionInit }>;
   establishDataChannelTransport(input: {
     sessionId: string;
     sessionDescription?: RTCSessionDescriptionInit;
   }): Promise<{
+    dataChannel?: CloudflareRealtimeDataChannel;
     requiresImmediateRenegotiation: boolean;
     sessionDescription?: RTCSessionDescriptionInit;
   }>;

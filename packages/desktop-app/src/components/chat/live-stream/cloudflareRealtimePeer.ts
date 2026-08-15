@@ -7,9 +7,9 @@ export const waitForCloudflareIceGathering = async (peer: RTCPeerConnection): Pr
     return;
   }
   await new Promise<void>(resolve => {
-    const timeout = window.setTimeout(finish, ICE_GATHERING_TIMEOUT_MS);
+    const timeout = globalThis.setTimeout(finish, ICE_GATHERING_TIMEOUT_MS);
     function finish() {
-      window.clearTimeout(timeout);
+      globalThis.clearTimeout(timeout);
       peer.removeEventListener('icegatheringstatechange', handleChange);
       resolve();
     }
@@ -26,15 +26,20 @@ export const establishCloudflareDataChannelTransport = async (
   api: CloudflareRealtimeSessionApi,
   peer: RTCPeerConnection,
   sessionId: string,
-  options: { createBootstrapChannel?: boolean } = {}
-): Promise<void> => {
+  options: { createBootstrapChannel?: boolean; bootstrapChannelName?: string } = {}
+): Promise<
+  Awaited<ReturnType<CloudflareRealtimeSessionApi['establishDataChannelTransport']>> & {
+    bootstrapChannel?: RTCDataChannel;
+  }
+> => {
   // Start with a browser-authored offer so WebKit and Cloudflare agree on the
   // DTLS role and SCTP stream-id parity before negotiated application channels
   // are added. Creating only a server-authored offer can make Safari reject the
   // later negotiated channel locally while the API still returns a valid id.
-  if (options.createBootstrapChannel !== false) {
-    peer.createDataChannel('server-events');
-  }
+  const bootstrapChannel =
+    options.createBootstrapChannel !== false
+      ? peer.createDataChannel(options.bootstrapChannelName ?? 'server-events')
+      : undefined;
   const offer = await peer.createOffer();
   await peer.setLocalDescription(offer);
   await waitForCloudflareIceGathering(peer);
@@ -47,7 +52,7 @@ export const establishCloudflareDataChannelTransport = async (
   }
   if (!response.requiresImmediateRenegotiation || response.sessionDescription.type === 'answer') {
     await peer.setRemoteDescription(response.sessionDescription);
-    return;
+    return { ...response, bootstrapChannel };
   }
   await peer.setRemoteDescription(response.sessionDescription);
   const answer = await peer.createAnswer();
@@ -57,6 +62,7 @@ export const establishCloudflareDataChannelTransport = async (
     sessionId,
     sessionDescription: peer.localDescription ?? answer,
   });
+  return { ...response, bootstrapChannel };
 };
 
 export const applyCloudflareRemoteOffer = async (

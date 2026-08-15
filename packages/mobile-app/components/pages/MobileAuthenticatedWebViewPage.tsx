@@ -156,8 +156,12 @@ export function MobileAuthenticatedWebViewPage({
         allowsInlineMediaPlayback
         mediaPlaybackRequiresUserAction={false}
         mediaCapturePermissionGrantType="grant"
-        cacheEnabled
-        cacheMode="LOAD_DEFAULT"
+        // The remote shell already owns durable/session asset caching. Letting the native
+        // WebView also cache its HTML and hashed module graph can resurrect a retained old
+        // bundle after a reload or deploy, producing a mixed-version UI/API session. Always
+        // revalidate this authenticated shell; stream frames and media keep their own caches.
+        cacheEnabled={false}
+        cacheMode="LOAD_NO_CACHE"
         bounces={false}
         scalesPageToFit={false}
         originWhitelist={['https://*', 'http://*', 'blob:*', 'about:blank']}

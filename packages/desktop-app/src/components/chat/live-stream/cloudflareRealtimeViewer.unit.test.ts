@@ -70,6 +70,11 @@ describe('CloudflareRealtimeViewer control plane', () => {
         })),
         renegotiate: jest.fn(async () => undefined),
         establishDataChannelTransport: jest.fn(async () => ({
+          dataChannel: {
+            dataChannelName: 'aglit-remote-desktop-input-v1',
+            id: 7,
+            location: 'local' as const,
+          },
           requiresImmediateRenegotiation: true,
           sessionDescription: { type: 'offer' as const, sdp: 'control-offer' },
         })),
@@ -99,6 +104,13 @@ describe('CloudflareRealtimeViewer control plane', () => {
       });
 
       await viewer.connect();
+      for (
+        let attempt = 0;
+        attempt < 30 && !getInputChannel(controlPeer)?.send.mock.calls.length;
+        attempt += 1
+      ) {
+        await Promise.resolve();
+      }
       const track = new EventTarget();
       getPeerListener(
         firstMediaPeer,
@@ -135,6 +147,11 @@ describe('CloudflareRealtimeViewer control plane', () => {
       })),
       renegotiate: jest.fn(async () => undefined),
       establishDataChannelTransport: jest.fn(async () => ({
+        dataChannel: {
+          dataChannelName: 'aglit-remote-desktop-input-v1',
+          id: 7,
+          location: 'local' as const,
+        },
         requiresImmediateRenegotiation: true,
         sessionDescription: { type: 'offer' as const, sdp: 'control-offer' },
       })),
@@ -163,12 +180,9 @@ describe('CloudflareRealtimeViewer control plane', () => {
     });
 
     await viewer.connect();
-    for (let attempt = 0; attempt < 10 && !getInputChannel(controlPeer); attempt += 1) {
-      await Promise.resolve();
-    }
     for (
       let attempt = 0;
-      attempt < 10 && api.establishDataChannelTransport.mock.calls.length < 2;
+      attempt < 30 && !getInputChannel(controlPeer)?.send.mock.calls.length;
       attempt += 1
     ) {
       await Promise.resolve();
@@ -191,17 +205,14 @@ describe('CloudflareRealtimeViewer control plane', () => {
     await viewer.close();
 
     expect(mediaPeer.createDataChannel).not.toHaveBeenCalled();
-    expect(controlPeer.channels.map(item => item.label)).toEqual([
-      'server-events',
-      'aglit-remote-desktop-input-v1',
-    ]);
+    expect(controlPeer.channels.map(item => item.label)).toEqual(['aglit-remote-desktop-input-v1']);
     expect(api.establishDataChannelTransport).toHaveBeenCalledWith({
       sessionId: 'viewer-control',
       sessionDescription: { type: 'offer', sdp: 'offer' },
     });
-    expect(controlPeer.createOffer).toHaveBeenCalledTimes(2);
-    expect(controlPeer.createAnswer).toHaveBeenCalledTimes(2);
-    expect(api.establishDataChannelTransport).toHaveBeenCalledTimes(2);
+    expect(controlPeer.createOffer).toHaveBeenCalledTimes(1);
+    expect(controlPeer.createAnswer).toHaveBeenCalledTimes(1);
+    expect(api.establishDataChannelTransport).toHaveBeenCalledTimes(1);
     expect(api.renegotiate).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: 'viewer-control' })
     );
@@ -227,6 +238,11 @@ describe('CloudflareRealtimeViewer control plane', () => {
         })),
         renegotiate: jest.fn(async () => undefined),
         establishDataChannelTransport: jest.fn(async () => ({
+          dataChannel: {
+            dataChannelName: 'aglit-remote-desktop-input-v1',
+            id: 7,
+            location: 'local' as const,
+          },
           requiresImmediateRenegotiation: true,
           sessionDescription: { type: 'offer' as const, sdp: 'control-offer' },
         })),
@@ -256,7 +272,11 @@ describe('CloudflareRealtimeViewer control plane', () => {
       });
 
       await viewer.connect();
-      for (let attempt = 0; attempt < 10 && !getInputChannel(firstControlPeer); attempt += 1) {
+      for (
+        let attempt = 0;
+        attempt < 30 && !getInputChannel(firstControlPeer)?.send.mock.calls.length;
+        attempt += 1
+      ) {
         await Promise.resolve();
       }
       const firstChannel = getInputChannel(firstControlPeer)!;
@@ -319,7 +339,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
       await jest.advanceTimersByTimeAsync(1_000);
       for (
         let attempt = 0;
-        attempt < 10 && !getInputChannel(replacementControlPeer);
+        attempt < 30 && !getInputChannel(replacementControlPeer)?.send.mock.calls.length;
         attempt += 1
       ) {
         await Promise.resolve();
@@ -335,7 +355,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
 
       expect(api.closeSession).toHaveBeenCalledWith('viewer-control-1');
       expect(firstControlPeer.close).toHaveBeenCalled();
-      expect(replacementControlPeer.channels).toHaveLength(2);
+      expect(replacementControlPeer.channels).toHaveLength(1);
       expect(mediaPeer.close).not.toHaveBeenCalled();
       expect(viewer.inputTransport.readyState).toBe('open');
       await viewer.close();

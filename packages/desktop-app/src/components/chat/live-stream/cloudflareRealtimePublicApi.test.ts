@@ -187,6 +187,70 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
     }
   });
 
+  it('verifies a restored CSRF cookie before creating a realtime viewer', async () => {
+    const originalFetch = globalThis.fetch;
+    const requests: Array<{ csrf: string | null; method?: string; url: string }> = [];
+    document.cookie = 'aglit_csrf_token=restored-stale; path=/';
+    globalThis.fetch = (async (input, init) => {
+      const url = String(input);
+      requests.push({
+        csrf: new Headers(init?.headers).get('X-AGLIT-CSRF'),
+        method: init?.method,
+        url,
+      });
+      if (url.endsWith('/api/users/me')) {
+        document.cookie = 'aglit_csrf_token=verified-fresh; path=/';
+        return new Response(JSON.stringify({ user: { email: 'allen@aglit.ai' } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ sessionId: 'viewer-session-verified' }), {
+        status: 201,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
+    const client = createPublicApiClient({
+      baseUrl: 'https://app.aglit.ai',
+      fetch: globalThis.fetch,
+      resolveHeaders: () => ({
+        'X-AGLIT-CSRF': document.cookie.includes('verified-fresh')
+          ? 'verified-fresh'
+          : 'restored-stale',
+      }),
+    });
+    const bindings = createCloudflareRealtimeViewerBindings(
+      client,
+      {
+        agentId: 'agent-1',
+        deviceId: 'device-1',
+        sessionId: 'chat-1',
+        streamId: 'stream-1',
+        workspaceId: 'workspace-1',
+      },
+      undefined,
+      undefined,
+      { verifyPublicAuthBeforeCreate: true }
+    );
+
+    try {
+      await expect(
+        bindings.api.createSession({ correlationId: 'corr-verified', role: 'viewer' })
+      ).resolves.toEqual({ iceServers: undefined, sessionId: 'viewer-session-verified' });
+      expect(requests.map(request => [request.method, request.url, request.csrf])).toEqual([
+        ['GET', 'http://localhost/api/users/me', null],
+        [
+          'POST',
+          'https://app.aglit.ai/remote-access/api/devices/device-1/workspaces/workspace-1/chats/chat-1/remote-desktop/realtime/sessions',
+          'verified-fresh',
+        ],
+      ]);
+    } finally {
+      globalThis.fetch = originalFetch;
+      document.cookie = 'aglit_csrf_token=; path=/; max-age=0';
+    }
+  });
+
   it('signals bootstrap recovery when the public host session has expired', async () => {
     const fetchMock: typeof fetch = async () =>
       new Response(JSON.stringify({ error: 'Unauthorized' }), {

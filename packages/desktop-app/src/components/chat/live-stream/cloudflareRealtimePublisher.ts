@@ -33,6 +33,7 @@ const MAX_VIEWER_INPUT_TRANSPORTS = 8;
 
 type ViewerInputTransport = {
   channel: RTCDataChannel;
+  dispatchTail: Promise<void>;
   peer: RTCPeerConnection;
   sessionId: string;
 };
@@ -384,7 +385,12 @@ export class CloudflareRealtimePublisher {
       await establishCloudflareDataChannelTransport(this.options.api, peer, session.sessionId, {
         createBootstrapChannel: false,
       });
-      transport = { channel, peer, sessionId: session.sessionId };
+      transport = {
+        channel,
+        dispatchTail: Promise.resolve(),
+        peer,
+        sessionId: session.sessionId,
+      };
       this.inputTransports.set(viewerSessionId, transport);
     } catch (error) {
       peer.close();
@@ -471,7 +477,21 @@ export class CloudflareRealtimePublisher {
           }
           return;
         }
-        void this.options.onInput(packet, viewerSessionId).then(
+        // RTCDataChannel preserves message order, but invoking the async HID dispatcher
+        // concurrently destroys that guarantee. Mobile keyboards commonly emit one `type`
+        // packet per character, so overlapping dispatches can drop/reorder a fast phrase and
+        // race Backspace/Return behind printable text. Keep one promise tail per viewer so
+        // reliable input reaches the OS in wire order. Volatile pointer work resolves without
+        // waiting for the native helper and therefore does not accumulate behind movement.
+        const dispatch = transport.dispatchTail
+          .catch(() => {
+            // A failed action must not poison later input for this viewer.
+          })
+          .then(() => this.options.onInput(packet, viewerSessionId));
+        transport.dispatchTail = dispatch.catch(() => {
+          // Keep the serialized tail fulfilled while handling the original rejection below.
+        });
+        void dispatch.then(
           () => {
             const ack: RemoteDesktopInputAck = {
               type: 'inputAck',

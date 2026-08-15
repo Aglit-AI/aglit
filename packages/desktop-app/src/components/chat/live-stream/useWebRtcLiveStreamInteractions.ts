@@ -4850,12 +4850,13 @@ export const useWebRtcLiveStreamInteractions = ({
   const handleKeyboardCaptureInput = useCallback(
     (text: string) => {
       if (!text || !interaction.isReady) return;
-      void interaction.type({
-        text,
-        reason: 'User native keyboard input from live stream',
-      });
+      // Mobile WebViews usually emit one input event per character. Feed those events through
+      // the same bounded batching/serialization lane used by hardware keydown input. Sending
+      // every character directly lets async native HID calls overlap at the publisher, which
+      // drops/reorders fast text and races Backspace/Return behind printable characters.
+      queueKeyboardType(text);
     },
-    [interaction]
+    [interaction.isReady, queueKeyboardType]
   );
 
   const handleReturnKeySubmit = useCallback(() => {

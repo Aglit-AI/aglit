@@ -66,6 +66,7 @@ export type CloudflareRealtimeOrchestrationRequest = ScopedRequestBase &
   );
 
 export type CloudflareRealtimeOrchestrationResponse = {
+  dataChannel?: CloudflareRealtimeDataChannel;
   dataChannels?: CloudflareRealtimeDataChannel[];
   requiresImmediateRenegotiation?: boolean;
   sessionDescription?: RTCSessionDescriptionInit;
@@ -222,12 +223,13 @@ export const createCloudflareRealtimeSessionApi = (
       };
     },
     async renegotiate(input) {
-      await options.invoke({
+      const response = await options.invoke({
         ...base,
         action: 'renegotiate',
         realtimeSessionId: input.sessionId,
         sessionDescription: input.sessionDescription,
       });
+      return { sessionDescription: response.sessionDescription };
     },
     async establishDataChannelTransport(input) {
       const response = await options.invoke({
@@ -237,6 +239,7 @@ export const createCloudflareRealtimeSessionApi = (
         sessionDescription: input.sessionDescription,
       });
       return {
+        dataChannel: response.dataChannel,
         requiresImmediateRenegotiation: response.requiresImmediateRenegotiation === true,
         sessionDescription: response.sessionDescription,
       };

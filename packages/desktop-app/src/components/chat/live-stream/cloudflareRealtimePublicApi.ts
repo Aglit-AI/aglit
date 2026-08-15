@@ -67,6 +67,8 @@ const isInvalidCsrfPayload = (payload: unknown): boolean => {
 };
 
 let publicAuthRepairPromise: Promise<Response | null> | null = null;
+let publicAuthVerifiedAt = 0;
+const PUBLIC_AUTH_FRESHNESS_MS = 30_000;
 
 const repairPublicAuth = (requestUrl: string): Promise<Response | null> => {
   if (!publicAuthRepairPromise) {
@@ -82,6 +84,20 @@ const repairPublicAuth = (requestUrl: string): Promise<Response | null> => {
       });
   }
   return publicAuthRepairPromise;
+};
+
+const verifyCurrentPublicAuth = async (requestUrl: string): Promise<void> => {
+  // A present readable token can be stale after a WebView/browser restore. Verify it against the
+  // HttpOnly session before creating a provider-side viewer so a rejected first mutation cannot
+  // leave behind an orphan Realtime session. Bearer-only clients safely validate through the same
+  // consolidated endpoint without creating a second authentication path.
+  if (Date.now() - publicAuthVerifiedAt < PUBLIC_AUTH_FRESHNESS_MS) {
+    return;
+  }
+  const response = await repairPublicAuth(requestUrl);
+  if (response?.ok) {
+    publicAuthVerifiedAt = Date.now();
+  }
 };
 
 const invokeWithPublicAuthRecovery = async <T>(operation: () => Promise<T>): Promise<T> => {
@@ -219,7 +235,10 @@ const buildViewerSourceUrl = (scope: CloudflareRealtimeScope, apiBaseUrl?: strin
 };
 
 export const createCloudflareRealtimeViewerInvoker =
-  (client: PublicApiClient): CloudflareRealtimeOrchestrationInvoker =>
+  (
+    client: PublicApiClient,
+    options: { verifyPublicAuthBeforeCreate?: boolean } = {}
+  ): CloudflareRealtimeOrchestrationInvoker =>
   async request => {
     const scopedSession = {
       deviceId: request.deviceId,
@@ -228,6 +247,9 @@ export const createCloudflareRealtimeViewerInvoker =
     };
     switch (request.action) {
       case 'create-session': {
+        if (options.verifyPublicAuthBeforeCreate && typeof window !== 'undefined') {
+          await verifyCurrentPublicAuth(window.location.href);
+        }
         const input = {
           ...scopedSession,
           participantRole: request.role,
@@ -291,6 +313,7 @@ export const createCloudflareRealtimeViewerInvoker =
           client.invoke(ROUTES.establishData, input)
         );
         return {
+          dataChannel: normalizeDataChannels(response.dataChannel ? [response.dataChannel] : [])[0],
           requiresImmediateRenegotiation: response.requiresImmediateRenegotiation,
           sessionDescription: normalizeDescription(response.sessionDescription),
         };
@@ -313,11 +336,12 @@ export const createCloudflareRealtimeViewerBindings = (
   client: PublicApiClient,
   scope: CloudflareRealtimeScope,
   iceServers?: RTCIceServer[],
-  apiBaseUrl?: string
+  apiBaseUrl?: string,
+  options: { verifyPublicAuthBeforeCreate?: boolean } = {}
 ): CloudflareRealtimeClientBindings => ({
   api: createCloudflareRealtimeSessionApi({
     iceServers,
-    invoke: createCloudflareRealtimeViewerInvoker(client),
+    invoke: createCloudflareRealtimeViewerInvoker(client, options),
     role: 'viewer',
     scope,
   }),
@@ -362,6 +386,7 @@ export const createDefaultCloudflareRealtimeViewerBindings = (
     }),
     scope,
     iceServers,
-    apiBaseUrl
+    apiBaseUrl,
+    { verifyPublicAuthBeforeCreate: true }
   );
 };

@@ -710,7 +710,10 @@ describe('remote desktop Cloudflare Realtime routes', () => {
       const body = (await request.json()) as Record<string, unknown>;
       if (request.url.endsWith('/datachannels/establish')) {
         expect(body).toEqual({
-          dataChannel: { location: 'remote', dataChannelName: 'server-events' },
+          dataChannel: {
+            location: 'local',
+            dataChannelName: 'aglit-remote-desktop-input-v1',
+          },
           sessionDescription: { type: 'offer', sdp: 'data-offer' },
         });
         return new Response(JSON.stringify({ dataChannel: { id: 0 } }), { status: 200 });
@@ -757,6 +760,13 @@ describe('remote desktop Cloudflare Realtime routes', () => {
         env
       );
       expect(establish.status).toBe(200);
+      await expect(establish.json()).resolves.toMatchObject({
+        dataChannel: {
+          location: 'local',
+          dataChannelName: 'aglit-remote-desktop-input-v1',
+          id: 0,
+        },
+      });
 
       const add = await createApp().request(
         `https://app.aglit.ai${basePath}/viewer-session/datachannels`,

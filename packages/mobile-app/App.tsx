@@ -398,6 +398,10 @@ function AppContent(): React.JSX.Element {
     Record<string, RemoteSessionRecord>
   >({});
   const [webViewReloadKey, setWebViewReloadKey] = useState(0);
+  // A reload counter alone restarts at zero on every native launch, so a WebView/service worker
+  // can keep serving a retained shell from a prior web deployment. Include one per-runtime nonce
+  // to force a fresh authenticated navigation while keeping reloads deterministic within the run.
+  const webViewRuntimeCacheBustRef = useRef(Date.now().toString(36));
   const [isMobileWebViewRenderReady, setIsMobileWebViewRenderReady] = useState(false);
   const [mobileWebViewReadySessionId, setMobileWebViewReadySessionId] = useState<string | null>(
     null
@@ -1040,7 +1044,7 @@ function AppContent(): React.JSX.Element {
       mode: routeTarget?.mode,
       audit: routeTarget?.audit,
       loginToken: routeTarget?.loginToken,
-      cacheBust: `${APP_VERSION}-${webViewReloadKey}`,
+      cacheBust: `${APP_VERSION}-${webViewRuntimeCacheBustRef.current}-${webViewReloadKey}`,
     });
     // A physical-device dev bundle can load its shared UI from the host Vite
     // proxy while public auth remains on app.aglit.ai. Posting session-sync to
