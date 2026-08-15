@@ -9,6 +9,7 @@ import {
   isHardWebRtcPollingFailure,
   isStaleWebRtcSessionFailure,
   isTransientWebRtcFailure,
+  isKeyboardCaptureEnterInputType,
   mapSpecialKeyFromKeyboardEvent,
   shouldKeepConnectedDesktopStaleWebRtcSession,
   shouldImmediatelyReconnectTerminalWebRtcPeer,
@@ -88,6 +89,14 @@ describe('mapSpecialKeyFromKeyboardEvent', () => {
   it('normalizes Enter and Return for modifier-preserving desktop shortcuts', () => {
     expect(mapSpecialKeyFromKeyboardEvent('Enter')).toBe('enter');
     expect(mapSpecialKeyFromKeyboardEvent('Return')).toBe('enter');
+  });
+});
+
+describe('isKeyboardCaptureEnterInputType', () => {
+  it('accepts both browser and iOS WebKit return input types', () => {
+    expect(isKeyboardCaptureEnterInputType('insertLineBreak')).toBe(true);
+    expect(isKeyboardCaptureEnterInputType('insertParagraph')).toBe(true);
+    expect(isKeyboardCaptureEnterInputType('insertText')).toBe(false);
   });
 });
 

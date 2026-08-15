@@ -456,6 +456,9 @@ export const mapSpecialKeyFromKeyboardEvent = (key: string): string | null => {
   return specialMap[normalized] ?? null;
 };
 
+export const isKeyboardCaptureEnterInputType = (inputType: string): boolean =>
+  inputType === 'insertLineBreak' || inputType === 'insertParagraph';
+
 export type InteractionCoordinateSet = {
   viewport?: { x: number; y: number };
   window?: { x: number; y: number };

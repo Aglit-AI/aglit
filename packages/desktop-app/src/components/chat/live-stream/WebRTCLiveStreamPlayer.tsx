@@ -39,6 +39,7 @@ import {
   resolveStableDesktopSurfaceAspectRatio,
 } from './webRtcDesktopSurfaceSizing';
 import { getLatestVisualFramePath } from './webRtcLiveStreamPlayerFrames';
+import { isKeyboardCaptureEnterInputType } from './webRtcLiveStreamShared';
 import {
   isRenderableWebRtcVideoSource,
   resolveWebRtcLiveStreamRenderState,
@@ -1768,7 +1769,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 event.currentTarget.value = '\u200B';
                 event.currentTarget.setSelectionRange(1, 1);
                 onKeyboardCaptureKey?.('backspace');
-              } else if (nativeInput.inputType === 'insertLineBreak') {
+              } else if (isKeyboardCaptureEnterInputType(nativeInput.inputType)) {
                 event.preventDefault();
                 onKeyboardCaptureKey?.('enter');
               }
@@ -1778,11 +1779,12 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
               const inputType = nativeInput.inputType ?? '';
               if (inputType === 'deleteContentBackward') {
                 onKeyboardCaptureKey?.('backspace');
-              } else if (inputType === 'insertLineBreak') {
+              } else if (isKeyboardCaptureEnterInputType(inputType)) {
                 onKeyboardCaptureKey?.('enter');
               }
               const text =
-                inputType.startsWith('insert') && inputType !== 'insertLineBreak'
+                inputType.startsWith('insert') &&
+                !isKeyboardCaptureEnterInputType(inputType)
                   ? (nativeInput.data ?? event.currentTarget.value.replaceAll('\u200B', ''))
                   : '';
               event.currentTarget.value = '\u200B';
