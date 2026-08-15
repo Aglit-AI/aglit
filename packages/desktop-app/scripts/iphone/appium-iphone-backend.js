@@ -48,6 +48,11 @@ const parseElementUuid = result => {
 const parseActiveBundleId = source =>
   String(source || '').match(/XCUIElementTypeApplication[^>]*\sbundleId="([^"]+)"/)?.[1] || null;
 
+const isRecoverableSessionError = error =>
+  /ECONNRESET|ECONNREFUSED|socket|connection (?:closed|reset)|invalid session|session (?:does not exist|not found)|could not proxy command/i.test(
+    error?.message || String(error)
+  );
+
 const deterministicProxyPort = udid => {
   let hash = 0;
   for (const character of String(udid)) hash = (hash * 31 + character.charCodeAt(0)) >>> 0;
@@ -94,6 +99,7 @@ class AppiumIphoneBackend {
     // that recovery cost during asynchronous startup instead of the user's
     // first screenshot, tap, or source request.
     await this.execute(udid, { action: 'source', bundleId });
+    await this.execute(udid, { action: 'screenshot', bundleId });
     return this.sessions.get(udid);
   }
 
@@ -188,9 +194,10 @@ class AppiumIphoneBackend {
       'appium:deviceName': 'iPhone',
       'appium:automationName': 'XCUITest',
       'appium:webDriverAgentUrl': `http://127.0.0.1:${port}`,
+      'appium:autoLaunch': false,
+      'appium:defaultActiveApplication': 'auto',
       'appium:noReset': true,
       'appium:newCommandTimeout': 3600,
-      ...(bundleId ? { 'appium:bundleId': bundleId } : {}),
     };
     const created = await this.client.callTool(
       'appium_session_management',
@@ -224,6 +231,7 @@ class AppiumIphoneBackend {
     try {
       return await this.executeOnce(udid, payload);
     } catch (firstError) {
+      if (!isRecoverableSessionError(firstError)) throw firstError;
       const previousBundleId = this.sessions.get(udid)?.bundleId || payload.bundleId;
       this.lastRecoveries.set(udid, {
         at: new Date().toISOString(),
@@ -381,4 +389,5 @@ module.exports = {
   parsePageSource,
   parseSessionId,
   resultError,
+  isRecoverableSessionError,
 };

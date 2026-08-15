@@ -4,6 +4,7 @@ const test = require('node:test');
 const {
   AppiumIphoneBackend,
   deterministicProxyPort,
+  isRecoverableSessionError,
   parseActiveBundleId,
   parseElementUuid,
   parsePageSource,
@@ -15,6 +16,12 @@ test('derives stable per-device proxy ports', () => {
   const first = deterministicProxyPort('00000000-0000000000000000');
   assert.equal(first, deterministicProxyPort('00000000-0000000000000000'));
   assert.ok(first >= 18100 && first < 18600);
+});
+
+test('retries only session transport failures', () => {
+  assert.equal(isRecoverableSessionError(new Error('read ECONNRESET')), true);
+  assert.equal(isRecoverableSessionError(new Error('invalid session id')), true);
+  assert.equal(isRecoverableSessionError(new Error('element could not be located')), false);
 });
 
 test('parses Appium MCP session, element, source, and errors', () => {
