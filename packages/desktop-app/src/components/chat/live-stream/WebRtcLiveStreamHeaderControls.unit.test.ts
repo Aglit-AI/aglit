@@ -18,6 +18,8 @@ jest.mock(
 
 jest.mock('./webRtcLiveStreamShared', () => ({
   FUNCTION_KEYS: ['F1', 'F2'],
+  isKeyboardCaptureEnterInputType: (inputType: string) =>
+    inputType === 'insertLineBreak' || inputType === 'insertParagraph',
 }));
 
 const renderControls = (
@@ -160,6 +162,9 @@ describe('WebRtcLiveStreamHeaderControls', () => {
       showTypePanel: true,
     });
 
+    flushSync(() => {
+      getButtonByName('Show advanced keyboard controls').click();
+    });
     getButtonByName('Copy from remote').click();
     getButtonByName('Paste to remote').click();
     getButtonByName('Ctrl+C').click();
@@ -169,7 +174,7 @@ describe('WebRtcLiveStreamHeaderControls', () => {
     expect(handleRemoteControlCopyShortcut).toHaveBeenCalledTimes(1);
   });
 
-  it('opens the native keyboard input without rendering a type panel', () => {
+  it('opens the native keyboard input and its touch type panel', () => {
     Object.defineProperty(navigator, 'maxTouchPoints', {
       configurable: true,
       value: 1,
@@ -178,15 +183,15 @@ describe('WebRtcLiveStreamHeaderControls', () => {
     renderControls({ setShowTypePanel });
 
     const nativeInput = getByTestId('webrtc-live-stream-header-controls').querySelector(
-      'input[aria-label="Native keyboard input"]'
-    ) as HTMLInputElement;
+      'textarea[aria-label="Native keyboard input"]'
+    ) as HTMLTextAreaElement;
     const focusSpy = jest.spyOn(nativeInput, 'focus');
 
     flushSync(() => {
-      getButtonByName('Type with native keyboard').click();
+      getButtonByName('liveStream.visualWindow.typeAndKeysTitle').click();
     });
 
-    expect(setShowTypePanel).toHaveBeenCalledWith(false);
+    expect(setShowTypePanel).toHaveBeenCalledWith(true);
     expect(focusSpy).toHaveBeenCalled();
     expect(document.querySelector('[data-testid="webrtc-quick-type-panel"]')).toBeNull();
     expect(document.body.textContent).not.toContain('F1');
@@ -216,5 +221,28 @@ describe('WebRtcLiveStreamHeaderControls', () => {
 
     expect(handleTypeSubmit).toHaveBeenCalledTimes(1);
     expect(handleReturnKeySubmit).not.toHaveBeenCalled();
+  });
+
+  it('forwards iOS native Return from the hidden touch keyboard control', () => {
+    Object.defineProperty(navigator, 'maxTouchPoints', {
+      configurable: true,
+      value: 1,
+    });
+    const handleReturnKeySubmit = jest.fn();
+    renderControls({ handleReturnKeySubmit, typeInput: '' });
+
+    const nativeInput = document.querySelector(
+      'textarea[aria-label="Native keyboard input"]'
+    ) as HTMLTextAreaElement;
+    expect(nativeInput).toBeInstanceOf(HTMLTextAreaElement);
+
+    nativeInput.dispatchEvent(
+      new InputEvent('input', {
+        bubbles: true,
+        inputType: 'insertParagraph',
+      })
+    );
+
+    expect(handleReturnKeySubmit).toHaveBeenCalledTimes(1);
   });
 });

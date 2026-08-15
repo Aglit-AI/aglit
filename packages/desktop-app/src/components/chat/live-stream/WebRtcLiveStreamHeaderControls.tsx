@@ -23,7 +23,7 @@ import {
 } from 'lucide-react';
 
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
-import { FUNCTION_KEYS } from './webRtcLiveStreamShared';
+import { FUNCTION_KEYS, isKeyboardCaptureEnterInputType } from './webRtcLiveStreamShared';
 
 type WebRtcLiveStreamHeaderControlsProps = {
   handleFixedKey: (key: string) => void;
@@ -109,7 +109,7 @@ export function WebRtcLiveStreamHeaderControls({
   const { t } = useTypedTranslation();
   const [showQuickTypePanel, setShowQuickTypePanel] = useState(false);
   const [showAdvancedKeys, setShowAdvancedKeys] = useState(false);
-  const nativeKeyboardInputRef = useRef<HTMLInputElement | null>(null);
+  const nativeKeyboardInputRef = useRef<HTMLTextAreaElement | null>(null);
   const keyboardPanelRef = useRef<HTMLDivElement | null>(null);
   const isWindowsLike = modifierPanelRows.some(item => item.key === 'alt');
   const isTouchLayout = useMemo(() => {
@@ -621,10 +621,20 @@ export function WebRtcLiveStreamHeaderControls({
         {actionItems}
       </div>
       {isTouchLayout ? (
-        <input
+        <textarea
           ref={nativeKeyboardInputRef}
           value={typeInput}
           onChange={event => setTypeInput(event.target.value)}
+          onInput={event => {
+            if (!isKeyboardCaptureEnterInputType((event.nativeEvent as InputEvent).inputType)) {
+              return;
+            }
+            if (typeInput.length > 0) {
+              handleTypeSubmit();
+            } else {
+              handleReturnKeySubmit();
+            }
+          }}
           onKeyDown={event => {
             if (event.key === 'Enter') {
               event.preventDefault();
@@ -642,6 +652,7 @@ export function WebRtcLiveStreamHeaderControls({
           spellCheck={false}
           inputMode="text"
           enterKeyHint="send"
+          rows={1}
           className="pointer-events-none fixed left-0 top-0 h-px w-px border-0 bg-transparent p-0 text-base opacity-0 outline-none"
         />
       ) : null}
