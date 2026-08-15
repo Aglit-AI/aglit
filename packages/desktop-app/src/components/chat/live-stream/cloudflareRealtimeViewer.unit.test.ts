@@ -68,7 +68,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
           sessionDescription: { type: 'offer' as const, sdp: 'video-offer' },
           tracks: [{ location: 'remote' as const, trackName: 'desktop-video' }],
         })),
-        renegotiate: jest.fn(async () => undefined),
+        renegotiate: jest.fn(async () => ({})),
         establishDataChannelTransport: jest.fn(async () => ({
           dataChannel: {
             dataChannelName: 'aglit-remote-desktop-input-v1',
@@ -145,7 +145,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
         sessionDescription: { type: 'offer' as const, sdp: 'video-offer' },
         tracks: [{ location: 'remote' as const, trackName: 'desktop-video' }],
       })),
-      renegotiate: jest.fn(async () => undefined),
+      renegotiate: jest.fn(async () => ({})),
       establishDataChannelTransport: jest.fn(async () => ({
         dataChannel: {
           dataChannelName: 'aglit-remote-desktop-input-v1',
@@ -205,12 +205,15 @@ describe('CloudflareRealtimeViewer control plane', () => {
     await viewer.close();
 
     expect(mediaPeer.createDataChannel).not.toHaveBeenCalled();
-    expect(controlPeer.channels.map(item => item.label)).toEqual(['aglit-remote-desktop-input-v1']);
+    expect(controlPeer.channels.map(item => item.label)).toEqual([
+      'server-events',
+      'aglit-remote-desktop-input-v1',
+    ]);
     expect(api.establishDataChannelTransport).toHaveBeenCalledWith({
       sessionId: 'viewer-control',
       sessionDescription: { type: 'offer', sdp: 'offer' },
     });
-    expect(controlPeer.createOffer).toHaveBeenCalledTimes(1);
+    expect(controlPeer.createOffer).toHaveBeenCalledTimes(2);
     expect(controlPeer.createAnswer).toHaveBeenCalledTimes(1);
     expect(api.establishDataChannelTransport).toHaveBeenCalledTimes(1);
     expect(api.renegotiate).toHaveBeenCalledWith(
@@ -236,7 +239,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
           sessionDescription: { type: 'offer' as const, sdp: 'video-offer' },
           tracks: [{ location: 'remote' as const, trackName: 'desktop-video' }],
         })),
-        renegotiate: jest.fn(async () => undefined),
+        renegotiate: jest.fn(async () => ({})),
         establishDataChannelTransport: jest.fn(async () => ({
           dataChannel: {
             dataChannelName: 'aglit-remote-desktop-input-v1',
@@ -355,7 +358,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
 
       expect(api.closeSession).toHaveBeenCalledWith('viewer-control-1');
       expect(firstControlPeer.close).toHaveBeenCalled();
-      expect(replacementControlPeer.channels).toHaveLength(1);
+      expect(replacementControlPeer.channels).toHaveLength(2);
       expect(mediaPeer.close).not.toHaveBeenCalled();
       expect(viewer.inputTransport.readyState).toBe('open');
       await viewer.close();

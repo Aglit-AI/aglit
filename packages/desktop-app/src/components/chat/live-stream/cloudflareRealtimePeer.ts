@@ -65,6 +65,23 @@ export const establishCloudflareDataChannelTransport = async (
   return { ...response, bootstrapChannel };
 };
 
+export const renegotiateCloudflareDataChannelTransport = async (
+  api: CloudflareRealtimeSessionApi,
+  peer: RTCPeerConnection,
+  sessionId: string
+): Promise<void> => {
+  const offer = await peer.createOffer();
+  await peer.setLocalDescription(offer);
+  await waitForCloudflareIceGathering(peer);
+  const response = await api.renegotiate({
+    sessionId,
+    sessionDescription: peer.localDescription ?? offer,
+  });
+  if (response?.sessionDescription) {
+    await peer.setRemoteDescription(response.sessionDescription);
+  }
+};
+
 export const applyCloudflareRemoteOffer = async (
   api: CloudflareRealtimeSessionApi,
   peer: RTCPeerConnection,

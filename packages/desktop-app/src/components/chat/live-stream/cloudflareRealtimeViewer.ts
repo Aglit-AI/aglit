@@ -1,6 +1,7 @@
 import {
   applyCloudflareRemoteOffer,
   establishCloudflareDataChannelTransport,
+  renegotiateCloudflareDataChannelTransport,
 } from './cloudflareRealtimePeer';
 import {
   CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED,
@@ -317,25 +318,27 @@ export class CloudflareRealtimeViewer {
     this.controlSessionId = session.sessionId;
     const sessionId = session.sessionId;
     try {
-      const dataResponse = await establishCloudflareDataChannelTransport(
-        this.options.api,
-        peer,
-        sessionId,
-        { bootstrapChannelName: CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL }
-      );
+      // Establish SCTP first, then register the real local source so Cloudflare allocates the
+      // negotiated stream id that remote publishers must subscribe to. Naming the bootstrap
+      // channel as the input source does not register a subscribable provider-side source: the
+      // publisher receives not_found_track_error even though both peers have open SCTP.
+      await establishCloudflareDataChannelTransport(this.options.api, peer, sessionId);
       if (peer !== this.controlPeer || sessionId !== this.controlSessionId || this.closed) return;
-      const input = dataResponse.dataChannel;
-      if (!input || input.location !== 'local') {
+      const dataResponse = await this.options.api.addDataChannels({
+        sessionId,
+        dataChannels: [
+          { location: 'local', dataChannelName: CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL },
+        ],
+      });
+      const input = dataResponse.dataChannels.find(channel => channel.location === 'local');
+      if (!input) {
         throw new Error('Cloudflare Realtime did not create the remote desktop input channel');
       }
-      // The channel named in the browser-authored SDP must be the same channel named in the
-      // establish request. A synthetic `server-events` channel makes Cloudflare allocate a source
-      // descriptor that does not describe the browser's actual SCTP stream, which later produces
-      // numeric-id and source-scope failures when the publisher subscribes.
-      this.inputChannel = dataResponse.bootstrapChannel ?? null;
-      if (!this.inputChannel) {
-        throw new Error('Cloudflare Realtime did not create the browser input data channel');
-      }
+      this.inputChannel = peer.createDataChannel(CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL, {
+        negotiated: true,
+        id: input.id,
+        ordered: true,
+      });
       const inputChannel = this.inputChannel;
       inputChannel.addEventListener('message', event => {
         this.handleInputControlMessage(inputChannel, event.data);
@@ -383,6 +386,11 @@ export class CloudflareRealtimeViewer {
       } else {
         inputChannel.addEventListener('open', startControlHandshake, { once: true });
       }
+      // Advertise the allocated negotiated channel through the dedicated renegotiation API.
+      // Calling /datachannels/establish a second time asks Cloudflare to create another source
+      // and is rejected; omitting renegotiation leaves the registered source unroutable.
+      await renegotiateCloudflareDataChannelTransport(this.options.api, peer, sessionId);
+      if (peer !== this.controlPeer || sessionId !== this.controlSessionId || this.closed) return;
     } catch (error) {
       if (peer === this.controlPeer) this.controlPeer = null;
       if (sessionId === this.controlSessionId) this.controlSessionId = null;
