@@ -1169,6 +1169,11 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         onKeyboardCaptureText={
           isRtcInteractive && !appControlPickerOpen ? handleKeyboardCaptureInput : undefined
         }
+        onKeyboardCaptureKey={
+          isRtcInteractive && !appControlPickerOpen
+            ? key => handleFixedKey(key)
+            : undefined
+        }
         onDropFiles={
           isRtcInteractive && !appControlPickerOpen ? handleDropFilesForStream : undefined
         }

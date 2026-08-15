@@ -91,6 +91,7 @@ type WebRTCLiveStreamPlayerProps = {
   onTouchCancel?: (event: TouchEvent<HTMLDivElement>) => void;
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
   onKeyboardCaptureText?: (text: string) => void;
+  onKeyboardCaptureKey?: (key: 'backspace' | 'enter') => void;
   /** Called when local files are dropped onto the interactive stream area.
    * Coordinates are client-relative to the container; caller converts + forwards to remote + attachments.
    */
@@ -318,6 +319,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   onTouchCancel,
   onKeyDown,
   onKeyboardCaptureText,
+  onKeyboardCaptureKey,
   onDropFiles,
   webRtcConnected,
   webRtcRemoteStream,
@@ -1758,9 +1760,21 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             autoCorrect="off"
             spellCheck={false}
             tabIndex={-1}
+            defaultValue={'\u200B'}
             onInput={event => {
-              const text = event.currentTarget.value;
-              event.currentTarget.value = '';
+              const nativeInput = event.nativeEvent as InputEvent;
+              const inputType = nativeInput.inputType ?? '';
+              if (inputType === 'deleteContentBackward') {
+                onKeyboardCaptureKey?.('backspace');
+              } else if (inputType === 'insertLineBreak') {
+                onKeyboardCaptureKey?.('enter');
+              }
+              const text =
+                inputType.startsWith('insert') && inputType !== 'insertLineBreak'
+                  ? (nativeInput.data ?? event.currentTarget.value.replaceAll('\u200B', ''))
+                  : '';
+              event.currentTarget.value = '\u200B';
+              event.currentTarget.setSelectionRange(1, 1);
               if (text) {
                 onKeyboardCaptureText?.(text);
               }
