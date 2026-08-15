@@ -321,7 +321,10 @@ export class CloudflareRealtimeViewer {
         this.options.api,
         peer,
         sessionId,
-        { bootstrapChannelName: CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL }
+        {
+          bootstrapChannelName: CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL,
+          providerOffer: true,
+        }
       );
       if (peer !== this.controlPeer || sessionId !== this.controlSessionId || this.closed) return;
       const input = dataResponse.dataChannel;

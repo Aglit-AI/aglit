@@ -26,7 +26,11 @@ export const establishCloudflareDataChannelTransport = async (
   api: CloudflareRealtimeSessionApi,
   peer: RTCPeerConnection,
   sessionId: string,
-  options: { createBootstrapChannel?: boolean; bootstrapChannelName?: string } = {}
+  options: {
+    createBootstrapChannel?: boolean;
+    bootstrapChannelName?: string;
+    providerOffer?: boolean;
+  } = {}
 ): Promise<
   Awaited<ReturnType<CloudflareRealtimeSessionApi['establishDataChannelTransport']>> & {
     bootstrapChannel?: RTCDataChannel;
@@ -40,6 +44,21 @@ export const establishCloudflareDataChannelTransport = async (
     options.createBootstrapChannel !== false
       ? peer.createDataChannel(options.bootstrapChannelName ?? 'server-events')
       : undefined;
+  if (options.providerOffer) {
+    const response = await api.establishDataChannelTransport({ sessionId });
+    if (!response.sessionDescription || response.sessionDescription.type !== 'offer') {
+      throw new Error('Cloudflare Realtime did not offer a data transport');
+    }
+    await peer.setRemoteDescription(response.sessionDescription);
+    const answer = await peer.createAnswer();
+    await peer.setLocalDescription(answer);
+    await waitForCloudflareIceGathering(peer);
+    await api.renegotiate({
+      sessionId,
+      sessionDescription: peer.localDescription ?? answer,
+    });
+    return { ...response, bootstrapChannel };
+  }
   const offer = await peer.createOffer();
   await peer.setLocalDescription(offer);
   await waitForCloudflareIceGathering(peer);

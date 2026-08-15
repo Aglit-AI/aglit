@@ -210,9 +210,8 @@ describe('CloudflareRealtimeViewer control plane', () => {
     ]);
     expect(api.establishDataChannelTransport).toHaveBeenCalledWith({
       sessionId: 'viewer-control',
-      sessionDescription: { type: 'offer', sdp: 'offer' },
     });
-    expect(controlPeer.createOffer).toHaveBeenCalledTimes(1);
+    expect(controlPeer.createOffer).not.toHaveBeenCalled();
     expect(controlPeer.createAnswer).toHaveBeenCalledTimes(1);
     expect(api.establishDataChannelTransport).toHaveBeenCalledTimes(1);
     expect(api.renegotiate).toHaveBeenCalledWith(
