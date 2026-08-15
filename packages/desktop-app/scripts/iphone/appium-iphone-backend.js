@@ -66,8 +66,12 @@ class AppiumIphoneBackend {
     this.startPromises = new Map();
     this.proxyProcesses = new Map();
     this.lastRecoveries = new Map();
+    this.lastCommands = new Map();
+    this.activeCommands = new Map();
     this.client =
       options.client || new AppiumMcpClient({ requestTimeoutMs: APPIUM_BOOT_TIMEOUT_MS });
+    this.keepAliveTimer = setInterval(() => void this.keepAliveIdleSessions(), 10_000);
+    this.keepAliveTimer.unref?.();
   }
 
   isEnabled() {
@@ -89,6 +93,7 @@ class AppiumIphoneBackend {
         udid,
         ...recovery,
       })),
+      lastCommands: Array.from(this.lastCommands.entries()).map(([udid, at]) => ({ udid, at })),
     };
   }
 
@@ -210,6 +215,7 @@ class AppiumIphoneBackend {
     if (!sessionId) throw new Error(`Appium did not return a session id: ${contentText(created)}`);
     const session = { sessionId, bundleId: bundleId || null, port };
     this.sessions.set(udid, session);
+    this.lastCommands.set(udid, new Date().toISOString());
     return session;
   }
 
@@ -228,6 +234,16 @@ class AppiumIphoneBackend {
   }
 
   async execute(udid, payload) {
+    this.activeCommands.set(udid, (this.activeCommands.get(udid) || 0) + 1);
+    try {
+      return await this.executeWithRecovery(udid, payload);
+    } finally {
+      this.activeCommands.set(udid, Math.max(0, (this.activeCommands.get(udid) || 1) - 1));
+      this.lastCommands.set(udid, new Date().toISOString());
+    }
+  }
+
+  async executeWithRecovery(udid, payload) {
     try {
       return await this.executeOnce(udid, payload);
     } catch (firstError) {
@@ -251,6 +267,39 @@ class AppiumIphoneBackend {
         throw new Error(
           `Appium iPhone action failed after session recovery: ${retryError?.message || retryError}; initial failure: ${firstError?.message || firstError}`
         );
+      }
+    }
+  }
+
+  async keepAliveIdleSessions() {
+    const now = Date.now();
+    for (const [udid, session] of this.sessions.entries()) {
+      const lastCommandAt = Date.parse(this.lastCommands.get(udid) || '') || 0;
+      if ((this.activeCommands.get(udid) || 0) > 0 || now - lastCommandAt < 15_000) continue;
+      this.activeCommands.set(udid, 1);
+      try {
+        const result = await this.client.callTool('appium_orientation', {
+          action: 'get',
+          sessionId: session.sessionId,
+        });
+        const error = resultError(result);
+        if (error) throw new Error(error);
+      } catch (error) {
+        if (isRecoverableSessionError(error)) {
+          this.lastRecoveries.set(udid, {
+            at: new Date().toISOString(),
+            action: 'keepAlive',
+            error: error?.message || String(error),
+          });
+          try {
+            await this.startSession(udid, session.bundleId, { reuseRunningWda: true });
+          } catch {
+            // The next user action retains the normal installed-WDA bootstrap.
+          }
+        }
+      } finally {
+        this.activeCommands.set(udid, 0);
+        this.lastCommands.set(udid, new Date().toISOString());
       }
     }
   }

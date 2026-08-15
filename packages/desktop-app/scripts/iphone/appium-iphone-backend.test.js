@@ -120,3 +120,28 @@ test('repairs a failed Appium session once on the same device', async () => {
   assert.equal(gestureCalls, 2);
   assert.match(backend.lastRecoveries.get('phone-1').error, /ECONNRESET/);
 });
+
+test('keeps an idle physical session warm without changing device state', async () => {
+  const calls = [];
+  const backend = new AppiumIphoneBackend({
+    client: {
+      async callTool(name, args) {
+        calls.push({ name, args });
+        return { content: [{ type: 'text', text: 'PORTRAIT' }] };
+      },
+    },
+    bootstrapWda: async () => ({ ok: false }),
+  });
+  backend.sessions.set('phone-1', { sessionId: 'session-1', bundleId: null, port: 18100 });
+  backend.lastCommands.set('phone-1', new Date(Date.now() - 20_000).toISOString());
+
+  await backend.keepAliveIdleSessions();
+
+  assert.deepEqual(calls, [
+    {
+      name: 'appium_orientation',
+      args: { action: 'get', sessionId: 'session-1' },
+    },
+  ]);
+  assert.equal(backend.activeCommands.get('phone-1'), 0);
+});
