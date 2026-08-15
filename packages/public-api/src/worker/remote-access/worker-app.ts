@@ -11521,6 +11521,27 @@ const handleCreateRemoteDesktopRealtimeSession = async (c: HonoRequestContext) =
     });
     if (participantRole === 'viewer' && authenticatedUser) {
       const orchestratePublisher = async (): Promise<void> => {
+        if (isViewerControlSession) {
+          const readinessDelaysMs = [0, 100, 200, 400, 800, 1_600];
+          let inputSourceReady = false;
+          for (const readinessDelayMs of readinessDelaysMs) {
+            if (readinessDelayMs > 0) {
+              await new Promise(resolve => setTimeout(resolve, readinessDelayMs));
+            }
+            const currentViewer = await loadCloudflareRealtimeSession(env, realtimeSessionId);
+            inputSourceReady = Boolean(
+              currentViewer?.dataChannels?.some(
+                channel =>
+                  channel.location === 'local' &&
+                  channel.dataChannelName === REMOTE_DESKTOP_REALTIME_INPUT_CHANNEL
+              )
+            );
+            if (inputSourceReady) break;
+          }
+          if (!inputSourceReady) {
+            throw new Error('Viewer input source was not registered before orchestration');
+          }
+        }
         const orchestrationInput = {
           agentId,
           deviceId,

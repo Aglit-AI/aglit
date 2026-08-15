@@ -1,7 +1,6 @@
 import {
   applyCloudflareRemoteOffer,
   establishCloudflareDataChannelTransport,
-  renegotiateCloudflareDataChannelTransport,
 } from './cloudflareRealtimePeer';
 import {
   CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED,
@@ -318,23 +317,21 @@ export class CloudflareRealtimeViewer {
     this.controlSessionId = session.sessionId;
     const sessionId = session.sessionId;
     try {
-      await establishCloudflareDataChannelTransport(this.options.api, peer, sessionId);
-      if (peer !== this.controlPeer || sessionId !== this.controlSessionId || this.closed) return;
-      const dataResponse = await this.options.api.addDataChannels({
+      const dataResponse = await establishCloudflareDataChannelTransport(
+        this.options.api,
+        peer,
         sessionId,
-        dataChannels: [
-          { location: 'local', dataChannelName: CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL },
-        ],
-      });
-      const input = dataResponse.dataChannels.find(channel => channel.location === 'local');
-      if (!input) {
+        { bootstrapChannelName: CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL }
+      );
+      if (peer !== this.controlPeer || sessionId !== this.controlSessionId || this.closed) return;
+      const input = dataResponse.dataChannel;
+      if (!input || input.location !== 'local') {
         throw new Error('Cloudflare Realtime did not create the remote desktop input channel');
       }
-      this.inputChannel = peer.createDataChannel(CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL, {
-        negotiated: true,
-        id: input.id,
-        ordered: true,
-      });
+      this.inputChannel = dataResponse.bootstrapChannel ?? null;
+      if (!this.inputChannel) {
+        throw new Error('Cloudflare Realtime did not create the browser input data channel');
+      }
       const inputChannel = this.inputChannel;
       inputChannel.addEventListener('message', event => {
         this.handleInputControlMessage(inputChannel, event.data);
@@ -382,8 +379,6 @@ export class CloudflareRealtimeViewer {
       } else {
         inputChannel.addEventListener('open', startControlHandshake, { once: true });
       }
-      await renegotiateCloudflareDataChannelTransport(this.options.api, peer, sessionId);
-      if (peer !== this.controlPeer || sessionId !== this.controlSessionId || this.closed) return;
     } catch (error) {
       if (peer === this.controlPeer) this.controlPeer = null;
       if (sessionId === this.controlSessionId) this.controlSessionId = null;

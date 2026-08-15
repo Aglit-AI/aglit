@@ -274,6 +274,12 @@ describe('remote desktop Cloudflare Realtime routes', () => {
   it('authorizes the device once and creates a viewer without probing chat or agent scope', async () => {
     const env = await createEnv();
     let orchestrationAttempts = 0;
+    const backgroundPromises: Promise<unknown>[] = [];
+    const executionCtx: ExecutionContext = {
+      waitUntil: promise => backgroundPromises.push(promise),
+      passThroughOnException: () => {},
+      props: {},
+    };
     const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const request = input instanceof Request ? input : new Request(input, init);
       if (request.url.endsWith('/system/remote-desktop/realtime/publisher/orchestrate')) {
@@ -320,7 +326,12 @@ describe('remote desktop Cloudflare Realtime routes', () => {
           'X-Aglit-Encrypted': '1',
         },
       };
-      const response = await createApp().request(`https://app.aglit.ai${basePath}`, request, env);
+      const response = await createApp().request(
+        `https://app.aglit.ai${basePath}`,
+        request,
+        env,
+        executionCtx
+      );
       expect(response.status).toBe(201);
       const payload = (await response.json()) as Record<string, unknown>;
       expect(payload).toMatchObject({
@@ -329,6 +340,20 @@ describe('remote desktop Cloudflare Realtime routes', () => {
       });
       expect(JSON.stringify(payload)).not.toContain('realtime-token');
       expect(response.headers.get('Cache-Control')).toBe('no-store');
+      expect(orchestrationAttempts).toBe(0);
+      const viewerSession = await loadCloudflareRealtimeSession(env, 'viewer-sfu-session');
+      expect(viewerSession).not.toBeNull();
+      await storeCloudflareRealtimeSession(env, {
+        ...viewerSession!,
+        dataChannels: [
+          {
+            dataChannelName: 'aglit-remote-desktop-input-v1',
+            id: 0,
+            location: 'local',
+          },
+        ],
+      });
+      await Promise.all(backgroundPromises);
       expect(fetchSpy).toHaveBeenCalledTimes(3);
       expect(orchestrationAttempts).toBe(2);
       expect(fetchSpy.mock.calls.some(([input]) => String(input).includes('/api/chats/'))).toBe(
