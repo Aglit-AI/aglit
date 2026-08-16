@@ -116,15 +116,42 @@ interface BrowserClickPreviewProps {
   y?: number;
   selector?: string;
   screenshotUrl?: string;
+  displayName?: string;
+  actionLabel?: string;
+  appIcon?: string;
 }
 
 export const BrowserClickPreview = memo(
-  ({ reason, x, y, selector, screenshotUrl }: BrowserClickPreviewProps) => {
+  ({
+    reason,
+    x,
+    y,
+    selector,
+    screenshotUrl,
+    displayName,
+    actionLabel,
+    appIcon,
+  }: BrowserClickPreviewProps) => {
     const { t } = useTypedTranslation();
     return (
       <ScreenshotPreview
-        title={t('toolPreviews.browser.clickElement')}
-        icon={<MousePointer size={16} />}
+        title={displayName ?? t('toolPreviews.browser.clickElement')}
+        icon={
+          appIcon ? (
+            <ToolPillIcon
+              src={appIcon}
+              sizeClassName="h-3.5 w-3.5"
+              fallback={<MousePointer size={12} />}
+            />
+          ) : (
+            <MousePointer size={12} />
+          )
+        }
+        status={
+          actionLabel ? (
+            <span className="text-[10px] font-normal text-neutral-400">({actionLabel})</span>
+          ) : undefined
+        }
         reason={reason}
         screenshotUrl={screenshotUrl}
       >
@@ -193,15 +220,41 @@ interface BrowserScrollPreviewProps {
   direction?: string;
   amount?: number;
   screenshotUrl?: string;
+  displayName?: string;
+  actionLabel?: string;
+  appIcon?: string;
 }
 
 export const BrowserScrollPreview = memo(
-  ({ reason, direction, amount, screenshotUrl }: BrowserScrollPreviewProps) => {
+  ({
+    reason,
+    direction,
+    amount,
+    screenshotUrl,
+    displayName,
+    actionLabel,
+    appIcon,
+  }: BrowserScrollPreviewProps) => {
     const { t } = useTypedTranslation();
     return (
       <ScreenshotPreview
-        title={t('toolPreviews.browser.scrollPage')}
-        icon={<Scroll size={16} />}
+        title={displayName ?? t('toolPreviews.browser.scrollPage')}
+        icon={
+          appIcon ? (
+            <ToolPillIcon
+              src={appIcon}
+              sizeClassName="h-3.5 w-3.5"
+              fallback={<Scroll size={12} />}
+            />
+          ) : (
+            <Scroll size={12} />
+          )
+        }
+        status={
+          actionLabel ? (
+            <span className="text-[10px] font-normal text-neutral-400">({actionLabel})</span>
+          ) : undefined
+        }
         reason={reason}
         screenshotUrl={screenshotUrl}
       >

@@ -519,13 +519,6 @@ function getExecutionPreviewMeta(execution: ToolExecutionRecord): Record<string,
       ? (resultRecord._meta as Record<string, any>)
       : undefined;
   const directMeta = (execution as Record<string, unknown>)._meta;
-  if (directMeta && typeof directMeta === 'object') {
-    return {
-      ...(metadata ?? {}),
-      ...(resultMeta ?? {}),
-      ...(directMeta as Record<string, any>),
-    };
-  }
   const fullToolData = (execution as Record<string, unknown>).fullToolData as
     | Record<string, unknown>
     | undefined;
@@ -535,17 +528,18 @@ function getExecutionPreviewMeta(execution: ToolExecutionRecord): Record<string,
           | Record<string, unknown>
           | undefined)
       : undefined;
-  if (responseMeta && typeof responseMeta === 'object') {
+  const normalizedDirectMeta =
+    directMeta && typeof directMeta === 'object' ? (directMeta as Record<string, any>) : undefined;
+  const normalizedResponseMeta =
+    responseMeta && typeof responseMeta === 'object'
+      ? (responseMeta as Record<string, any>)
+      : undefined;
+  if (metadata || resultMeta || normalizedResponseMeta || normalizedDirectMeta) {
     return {
       ...(metadata ?? {}),
       ...(resultMeta ?? {}),
-      ...(responseMeta as Record<string, any>),
-    };
-  }
-  if (metadata || resultMeta) {
-    return {
-      ...(metadata ?? {}),
-      ...(resultMeta ?? {}),
+      ...(normalizedResponseMeta ?? {}),
+      ...(normalizedDirectMeta ?? {}),
     };
   }
   return undefined;
@@ -1337,6 +1331,9 @@ function FormattedToolRequestAndResponseComponent({
               y={typeof args.y === 'number' ? args.y : undefined}
               selector={args.selector as string | undefined}
               screenshotUrl={frameSrc}
+              displayName={toTrimmedString(previewMeta?.displayName) ?? undefined}
+              actionLabel={toTrimmedString(previewMeta?.actionLabel) ?? undefined}
+              appIcon={toTrimmedString(previewMeta?.appIcon) ?? undefined}
             />
           );
         }
@@ -1365,6 +1362,9 @@ function FormattedToolRequestAndResponseComponent({
               direction={args.direction as string | undefined}
               amount={(args.amount ?? args.distance) as number | undefined}
               screenshotUrl={frameSrc}
+              displayName={toTrimmedString(previewMeta?.displayName) ?? undefined}
+              actionLabel={toTrimmedString(previewMeta?.actionLabel) ?? undefined}
+              appIcon={toTrimmedString(previewMeta?.appIcon) ?? undefined}
             />
           );
         }
@@ -1555,6 +1555,10 @@ function FormattedToolRequestAndResponseComponent({
         (args.bundleId as string | undefined) ||
         ((args as Record<string, unknown>).app_id as string | undefined);
       const argumentAppName = args.appName as string | undefined;
+      const desktopDisplayName = toTrimmedString(previewMeta?.displayName) ?? undefined;
+      const desktopActionLabel = toTrimmedString(previewMeta?.actionLabel) ?? undefined;
+      const desktopAppIcon =
+        toTrimmedString(previewMeta?.appIcon) ?? previewStreamIcon ?? undefined;
 
       switch (desktopAction) {
         case 'open': {
@@ -1576,6 +1580,9 @@ function FormattedToolRequestAndResponseComponent({
               <AppOpenRequestPreview
                 appId={argumentAppId}
                 appName={argumentAppName}
+                appIcon={desktopAppIcon}
+                displayName={desktopDisplayName}
+                actionLabel={desktopActionLabel}
                 reason={reason}
                 waitForLaunch={waitForLaunchArg ?? true}
                 activateApp={activateAppArg ?? false}
@@ -1618,6 +1625,9 @@ function FormattedToolRequestAndResponseComponent({
             <AppOpenResponsePreview
               appId={resolvedAppId}
               appName={resolvedAppName}
+              appIcon={desktopAppIcon}
+              displayName={desktopDisplayName}
+              actionLabel={desktopActionLabel}
               activateApp={activateAppArg ?? false}
               liveStreamEnabled={liveStreamEnabled}
               launchConfirmed={launchConfirmed}
@@ -1627,13 +1637,7 @@ function FormattedToolRequestAndResponseComponent({
               message={message}
               screenshotUrl={screenshotUrl}
               streamFrameSrc={frameSrc ?? screenshotUrl}
-              streamOverlay={null}
-              streamLabel={previewStreamLabel}
               streamIcon={previewStreamIcon}
-              streamId={previewStreamId}
-              streamSessionId={previewStreamSessionId}
-              resolveStreamById={effectiveResolveStreamById}
-              resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
             />
           );
         }
@@ -1670,6 +1674,9 @@ function FormattedToolRequestAndResponseComponent({
             return (
               <AppViewPreview
                 appName={appName}
+                appIcon={desktopAppIcon}
+                displayName={desktopDisplayName}
+                actionLabel={desktopActionLabel}
                 reason={args.x_aglit_ai_tool_reason}
                 screenshotUrl={screenshotUrl}
               />
@@ -1723,13 +1730,9 @@ function FormattedToolRequestAndResponseComponent({
                 y={y}
                 screenshotUrl={screenshotUrl}
                 frameSrc={frameSrc ?? null}
-                overlay={overlay ?? null}
-                streamLabel={streamLabel}
-                streamIcon={streamIcon}
-                streamId={previewStreamId}
-                streamSessionId={previewStreamSessionId}
-                resolveStreamById={effectiveResolveStreamById}
-                resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
+                appIcon={streamIcon ?? desktopAppIcon}
+                displayName={desktopDisplayName}
+                actionLabel={desktopActionLabel}
               />
             );
           }
@@ -1760,7 +1763,7 @@ function FormattedToolRequestAndResponseComponent({
               : undefined) as Record<string, unknown> | undefined);
           const beforeFrame = meta?.beforeFrame as VisualFrame | undefined;
           const latestFrame = (meta?.latestFrame || meta?.frame) as VisualFrame | undefined;
-          const frameForPreview = beforeFrame ?? latestFrame;
+          const frameForPreview = previewFrame ?? beforeFrame ?? latestFrame;
           const frameSrc = frameForPreview?.path
             ? (resolveSessionAssetSrc([frameForPreview.path]) ?? frameForPreview.path)
             : undefined;
@@ -1775,6 +1778,9 @@ function FormattedToolRequestAndResponseComponent({
               <AppScrollPreview
                 appId={appId}
                 appName={appName}
+                appIcon={desktopAppIcon}
+                displayName={desktopDisplayName}
+                actionLabel={desktopActionLabel}
                 reason={args.x_aglit_ai_tool_reason}
                 direction={direction}
                 amount={amount}
@@ -1816,16 +1822,15 @@ function FormattedToolRequestAndResponseComponent({
               ? (resolveSessionAssetSrc([previewFrame.path]) ?? previewFrame.path)
               : undefined;
           const screenshotUrl = frameSrc ?? extractScreenshotUrl(result, previewMeta);
-          const meta = (
-            result && typeof result === 'object'
-              ? (result as Record<string, unknown>)._meta
-              : undefined
-          ) as Record<string, unknown> | undefined;
+          const meta = previewMeta;
           const appId = resolveAppIdFromArgs(args as Record<string, unknown>);
           return (
             <AppTypePreview
               appId={appId}
-              appName={meta?.appName as string | undefined}
+              appName={(meta?.appName as string | undefined) ?? previewStream?.appName ?? undefined}
+              appIcon={desktopAppIcon}
+              displayName={desktopDisplayName}
+              actionLabel={desktopActionLabel}
               text={(args.text as string | undefined) || (args.value as string | undefined) || ''}
               reason={args.x_aglit_ai_tool_reason}
               screenshotUrl={screenshotUrl}

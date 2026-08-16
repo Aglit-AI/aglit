@@ -86,6 +86,38 @@ const getRecord = (value: unknown): Record<string, unknown> | null =>
     ? (value as Record<string, unknown>)
     : null;
 
+const RESPONSE_ONLY_SYSTEM_ACTIONS = new Set([
+  'reply_to_user',
+  'respond_to_user',
+  'request_clarification',
+]);
+
+const isResponseOnlySystemExecution = (
+  execution: ToolExecutionRecord | null | undefined
+): boolean => {
+  if (!execution) {
+    return false;
+  }
+  const metadata = getRecord(execution.metadata);
+  const normalizedToolId = normalizeToolIdentifier(
+    execution.toolId ||
+      execution.toolName ||
+      (typeof metadata?.resolvedToolId === 'string' ? metadata.resolvedToolId : '')
+  );
+  if (normalizedToolId !== 'p1_system' && !normalizedToolId.startsWith('p1_system_')) {
+    return false;
+  }
+  const args = getRecord(execution.arguments);
+  const directAction =
+    typeof args?.action === 'string'
+      ? args.action.trim().toLowerCase()
+      : typeof metadata?.action === 'string'
+        ? metadata.action.trim().toLowerCase()
+        : '';
+  const action = directAction || normalizedToolId.slice('p1_system_'.length);
+  return RESPONSE_ONLY_SYSTEM_ACTIONS.has(action);
+};
+
 const reconcileAdvancedToolStatuses = (executions: ToolExecutionRecord[]): ToolExecutionRecord[] =>
   executions.map((execution, index) => {
     const hasLaterExecution = index < executions.length - 1;
@@ -883,8 +915,13 @@ export const MessageItem = memo(function MessageItem({
     (messageType === 'message' ||
       metadataMessageType === 'message' ||
       messageMetadata?.fromRespondToUserTool === true);
+  const hasAttachedResponseOnlyFinalization =
+    isAssistantMessage &&
+    (messageMetadata?.fromRespondToUserTool === true ||
+      messageMetadata?.fromRequestClarificationTool === true ||
+      tools.some(isResponseOnlySystemExecution));
   const completedTodoProofItems =
-    isFinalMessage && !truncateToOneLine
+    isFinalMessage && !truncateToOneLine && !hasAttachedResponseOnlyFinalization
       ? resolveCompletedTodoProofItemsFromMetadata(messageMetadata)
       : [];
   const isExplicitThought =
@@ -966,6 +1003,13 @@ export const MessageItem = memo(function MessageItem({
       ) => boolean;
     }) => state.matchesPendingApproval
   );
+  const pendingResponseOnlyExecution = useMemo(
+    () => (isLatestAssistant ? buildExecutionFromPendingApproval(pendingToolApproval) : null),
+    [buildExecutionFromPendingApproval, isLatestAssistant, pendingToolApproval]
+  );
+  const isResponseOnlyCard =
+    hasAttachedResponseOnlyFinalization ||
+    isResponseOnlySystemExecution(pendingResponseOnlyExecution);
   const previousToolCountRef = useRef<number>(0);
   const wasToolScrollAtEndRef = useRef(true);
   const lastToolScrollLeftRef = useRef(0);
@@ -1003,7 +1047,7 @@ export const MessageItem = memo(function MessageItem({
     [toolPillEntries]
   );
   const rawFormattedPreviewTool = useMemo(() => {
-    if (!isAssistantMessage || truncateToOneLine) {
+    if (!isAssistantMessage || truncateToOneLine || isResponseOnlyCard) {
       return null;
     }
     for (let index = toolPillDisplayTargets.length - 1; index >= 0; index -= 1) {
@@ -1025,6 +1069,7 @@ export const MessageItem = memo(function MessageItem({
   }, [
     isAssistantMessage,
     isFinalMessage,
+    isResponseOnlyCard,
     message,
     session,
     toolPillDisplayTargets,
@@ -1305,6 +1350,9 @@ export const MessageItem = memo(function MessageItem({
           <AttachmentList session={session} attachments={attachments} />
 
           {(() => {
+            if (isResponseOnlyCard) {
+              return null;
+            }
             const hasPendingTool = Boolean(
               pendingToolApproval &&
               pendingToolApproval.status === 'pending' &&
