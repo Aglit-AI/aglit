@@ -595,7 +595,7 @@ const baseComponents: Components = {
     </a>
   ),
   table: ({ className, children, ...props }) => (
-    <div className="my-4 overflow-x-auto rounded-lg border border-slate-700/50">
+    <div className="my-4 overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-700/50">
       <table
         className={cn('w-full min-w-max border-collapse text-sm table-auto', className)}
         {...props}
@@ -605,24 +605,30 @@ const baseComponents: Components = {
     </div>
   ),
   thead: ({ className, children, ...props }) => (
-    <thead className={cn('bg-slate-800/50', className)} {...props}>
+    <thead className={cn('bg-slate-100 dark:bg-slate-800/50', className)} {...props}>
       {children}
     </thead>
   ),
   tbody: ({ className, children, ...props }) => (
-    <tbody className={cn('divide-y divide-slate-700/50', className)} {...props}>
+    <tbody
+      className={cn('divide-y divide-slate-200 dark:divide-slate-700/50', className)}
+      {...props}
+    >
       {children}
     </tbody>
   ),
   tr: ({ className, children, ...props }) => (
-    <tr className={cn('hover:bg-slate-800/30 transition-colors', className)} {...props}>
+    <tr
+      className={cn('transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/30', className)}
+      {...props}
+    >
       {children}
     </tr>
   ),
   th: ({ className, children, ...props }) => (
     <th
       className={cn(
-        'px-4 py-2.5 text-left font-semibold text-slate-200 border-b border-slate-700/50 break-words',
+        'px-4 py-2.5 text-left font-semibold !text-slate-900 dark:!text-slate-100 border-b border-slate-200 dark:border-slate-700/50 break-words',
         className
       )}
       {...props}
@@ -631,7 +637,10 @@ const baseComponents: Components = {
     </th>
   ),
   td: ({ className, children, ...props }) => (
-    <td className={cn('px-4 py-2.5 text-slate-300 break-words', className)} {...props}>
+    <td
+      className={cn('px-4 py-2.5 !text-slate-700 dark:!text-slate-300 break-words', className)}
+      {...props}
+    >
       {children}
     </td>
   ),
