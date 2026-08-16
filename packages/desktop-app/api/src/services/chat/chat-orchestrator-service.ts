@@ -159,6 +159,10 @@ import type {
 import { ClaudeAdapter } from '../provider/adapters/claude-adapter';
 import { CopilotAdapter } from '../provider/adapters/copilot-adapter';
 import { CodexAdapter } from '../provider/adapters/codex-adapter';
+import {
+  canRecoverProviderExitForFinalization,
+  hasAuditedSessionHandoff,
+} from './provider-finalization-policy';
 import { GeminiAdapter } from '../provider/adapters/gemini-adapter';
 import { MockAdapter } from '../provider/adapters/mock-adapter';
 import { OllamaAdapter } from '../provider/adapters/ollama-adapter';
@@ -6645,15 +6649,13 @@ export class ChatOrchestratorService {
       }
       const isFinalized = hasStructuredTerminalCompletion;
       const clarificationRequested = wasSessionClarificationRequested(sessionId);
-      const providerNaturallyYielded = wasSessionNaturallyYielded(sessionId);
-      const finalizedWithoutTodos = isFinalized && !hasUnresolvedTodos;
-      // A natural provider yield is only a safe handoff when no task work remains.
-      // Otherwise the provider can exit after emitting status prose and strand the
-      // session even though its persisted todos still require recovery.
-      const hasSafeHandoff =
-        finalizedWithoutTodos ||
-        clarificationRequested ||
-        (providerNaturallyYielded && !hasUnresolvedTodos);
+      // Provider prose is never an audited handoff, even after every todo is resolved.
+      // Only a completed respond_to_user or an explicit clarification can close the run.
+      const hasSafeHandoff = hasAuditedSessionHandoff({
+        hasStructuredTerminalCompletion: isFinalized,
+        clarificationRequested,
+        hasUnresolvedTodos,
+      });
       const stopContext = hasUnresolvedTodos
         ? { hasUnresolvedTodos: true, unresolvedMessage: unresolvedMessage ?? undefined }
         : {};
@@ -6715,8 +6717,11 @@ export class ChatOrchestratorService {
         !hasSafeHandoff &&
         !userCancelled &&
         shouldRetryOnError(sessionId);
+      // A live Codex process must never be killed merely for inactivity, but this callback only
+      // runs after the provider has exited. When its native thread id is available, resume that
+      // exact thread so a plain provider final answer cannot bypass respond_to_user delivery.
       const shouldRestart =
-        request.provider !== 'codex' &&
+        canRecoverProviderExitForFinalization(request.provider, nativeCodexSessionId) &&
         !hasProviderQuotaFailure &&
         !hasProviderAuthFailure &&
         (shouldRestartForFinalizationFlow || shouldRetryErrorOnce);
@@ -6997,11 +7002,7 @@ export class ChatOrchestratorService {
         // Session properly finalized - emit session_stop to close the UI.
         // IMPORTANT: do NOT clear the finalized flag here; the provider may emit multiple exits
         // (e.g., expected SIGTERM after respond_to_user) and we must not restart finalization steering.
-        console.log(
-          providerNaturallyYielded
-            ? `✅ [ChatOrchestratorService] Session ${sessionId} released its provider turn`
-            : `✅ [ChatOrchestratorService] Session ${sessionId} properly finalized`
-        );
+        console.log(`✅ [ChatOrchestratorService] Session ${sessionId} properly finalized`);
         sessionErrorRetryAttempts.delete(sessionId);
         // Emit session_stop BEFORE unregistering so global broadcast works
         emitEventToSession(sessionId, {

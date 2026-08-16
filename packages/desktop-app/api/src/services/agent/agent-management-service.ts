@@ -11102,12 +11102,6 @@ export class AgentManagementService {
     });
 
     const rejectionReason = reason?.trim();
-    this.queueRejectionReasonForSession(
-      sessionId,
-      rejectionReason,
-      hideReasonFromConversation,
-      'fallback'
-    );
 
     // Trigger session resume with the rejection message
     if (sessionPath) {
@@ -11132,6 +11126,14 @@ export class AgentManagementService {
         console.error(`❌ [AgentManagementService] Failed to send session resume request:`, error);
       }
     } else {
+      // Without a resumable provider session, the pending-message queue is the only delivery path.
+      // Do not also queue when resuming: the resume prompt already contains the rejection reason.
+      this.queueRejectionReasonForSession(
+        sessionId,
+        rejectionReason,
+        hideReasonFromConversation,
+        'fallback'
+      );
       console.warn(
         `⚠️ [AgentManagementService] Cannot trigger session resume - sessionPath is empty`,
         { agentId, sessionId, toolName }
@@ -11216,13 +11218,6 @@ export class AgentManagementService {
       );
     }
 
-    this.queueRejectionReasonForSession(
-      sessionId,
-      rejectionReason,
-      hideReasonFromConversation,
-      'primary'
-    );
-
     const rejectionResult = buildApprovalRejectionFollowUpResult(rejectionReason);
     const rejectionEvent = {
       type: 'tool_error',
@@ -11297,6 +11292,15 @@ export class AgentManagementService {
           sessionPath,
           resumeMessage,
         });
+      } else {
+        // The active provider has no writable SSE response, so inject the reason into its next
+        // tool result. Keep this mutually exclusive with both SSE delivery and provider resume.
+        this.queueRejectionReasonForSession(
+          sessionId,
+          rejectionReason,
+          hideReasonFromConversation,
+          'primary'
+        );
       }
     }
   }
