@@ -4476,27 +4476,32 @@ export const useWebRtcLiveStreamInteractions = ({
 
   const processKeyboardEvent = useCallback(
     (
-      event: ReactKeyboardEvent<HTMLDivElement> | globalThis.KeyboardEvent,
-      options?: { allowGlobalFnProxy?: boolean; allowGlobalKeyboard?: boolean }
+      event: ReactKeyboardEvent<HTMLElement> | globalThis.KeyboardEvent,
+      options?: {
+        allowGlobalFnProxy?: boolean;
+        allowGlobalKeyboard?: boolean;
+        allowNativeCapture?: boolean;
+      }
     ) => {
       if (!isInteractive || !interaction.isReady) {
         return;
       }
       const hasExplicitOwnership = hasExplicitRemoteKeyboardOwnership();
-      if (event.defaultPrevented && !hasExplicitOwnership) {
+      if (event.defaultPrevented && !hasExplicitOwnership && !options?.allowNativeCapture) {
         return;
       }
       const container = interactiveContainerRef.current;
+      const allowGlobalFnProxy = options?.allowGlobalFnProxy === true;
       const isFnProxyEvent = isFnProxyKeyboardEvent(event);
       if (isFnProxyEvent) {
         fnProxyActiveRef.current = true;
         return;
       }
-      if (fnProxyActiveRef.current) {
+      if (fnProxyActiveRef.current && !allowGlobalFnProxy) {
         return;
       }
-      const allowGlobalFnProxy = options?.allowGlobalFnProxy === true && isFnProxyEvent;
       const allowGlobalKeyboard = options?.allowGlobalKeyboard === true;
+      const allowNativeCapture = options?.allowNativeCapture === true;
       if (container && event.target !== container && !allowGlobalFnProxy && !allowGlobalKeyboard) {
         return;
       }
@@ -4512,19 +4517,23 @@ export const useWebRtcLiveStreamInteractions = ({
       if (
         (editableTarget || editableFocused) &&
         !allowGlobalFnProxy &&
+        !allowNativeCapture &&
         !isRemoteKeyboardCaptureTarget &&
         !isRemoteKeyboardCaptureFocused
       ) {
         return;
       }
-      const wantsKeyboard = hasStreamInputFocus();
+      const wantsKeyboard = allowNativeCapture || hasStreamInputFocus();
       const mappedSpecialKey = mapSpecialKeyFromKeyboardEvent(event.key);
       const isUnmodifiedSpace =
         mappedSpecialKey === 'space' && !event.metaKey && !event.ctrlKey && !event.altKey;
       // The hidden capture input is the native/mobile text path. Printable characters arrive
       // through its `input` event and must not also be forwarded from keydown, but editing and
       // submit keys never produce an input event and therefore have to use this key path.
-      if (isRemoteKeyboardCaptureTarget && (!mappedSpecialKey || isUnmodifiedSpace)) {
+      if (
+        (isRemoteKeyboardCaptureTarget || allowNativeCapture) &&
+        (!mappedSpecialKey || isUnmodifiedSpace)
+      ) {
         return;
       }
       const lowerKey = event.key.toLowerCase();
@@ -4737,6 +4746,36 @@ export const useWebRtcLiveStreamInteractions = ({
     [processKeyboardEvent]
   );
 
+  const handleNativeKeyboardKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLElement>) => {
+      const mappedSpecialKey = mapSpecialKeyFromKeyboardEvent(event.key);
+      // A physical Ctrl chord is always remote input. In particular, Ctrl+C on a Mac
+      // terminal must remain SIGINT and must never enter the browser clipboard-copy path.
+      if (event.ctrlKey && !event.metaKey && (event.key.length === 1 || mappedSpecialKey)) {
+        preventDefaultIfAllowed(event);
+        event.stopPropagation();
+        flushPendingKeyboardType();
+        enqueueKeyboardActionDispatch(() =>
+          interaction.key({
+            key: mappedSpecialKey ?? event.key,
+            reason: 'User physical control chord from native keyboard capture',
+            modifiers: {
+              shift: event.shiftKey || undefined,
+              control: true,
+              option: event.altKey || undefined,
+            },
+          })
+        );
+        return;
+      }
+      processKeyboardEvent(event, {
+        allowGlobalKeyboard: true,
+        allowNativeCapture: true,
+      });
+    },
+    [enqueueKeyboardActionDispatch, flushPendingKeyboardType, interaction, processKeyboardEvent]
+  );
+
   useEffect(() => {
     if (!isInteractive) {
       fnProxyActiveRef.current = false;
@@ -4745,7 +4784,7 @@ export const useWebRtcLiveStreamInteractions = ({
     }
 
     const handleWindowKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (!hasExplicitRemoteKeyboardOwnership()) {
+      if (!hasExplicitRemoteKeyboardOwnership() && !hasStreamInputFocus()) {
         return;
       }
       if (isFnProxyKeyboardEvent(event)) {
@@ -5063,6 +5102,7 @@ export const useWebRtcLiveStreamInteractions = ({
     handleFixedKey,
     handleKeyboardCaptureInput,
     handleKeyDown,
+    handleNativeKeyboardKeyDown,
     handleMouseDown,
     handleMouseMove,
     handleMouseUp,

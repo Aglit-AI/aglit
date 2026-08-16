@@ -449,6 +449,7 @@ export const mapSpecialKeyFromKeyboardEvent = (key: string): string | null => {
     ' ': 'space',
     spacebar: 'space',
     space: 'space',
+    tab: 'tab',
     backspace: 'backspace',
     delete: 'delete',
   };

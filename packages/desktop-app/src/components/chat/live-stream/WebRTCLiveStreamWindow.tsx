@@ -522,6 +522,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     handleFixedKey,
     handleKeyboardCaptureInput,
     handleKeyDown,
+    handleNativeKeyboardKeyDown,
     handleMouseDown,
     handleMouseMove,
     handleMouseUp,
@@ -1032,6 +1033,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   const renderKeyboardActionControl = (panelPlacement: 'header' | 'dock-left') => (
     <WebRtcLiveStreamHeaderControls
       handleFixedKey={handleFixedKey}
+      handleNativeKeyboardKeyDown={handleNativeKeyboardKeyDown}
       handlePlatformShortcut={handlePlatformShortcut}
       handleRemoteControlCopyShortcut={handleRemoteControlCopyShortcut}
       handleRemoteCopyShortcut={handleRemoteCopyShortcut}

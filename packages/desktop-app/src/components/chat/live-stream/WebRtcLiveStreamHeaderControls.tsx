@@ -27,6 +27,7 @@ import { FUNCTION_KEYS, isKeyboardCaptureEnterInputType } from './webRtcLiveStre
 
 type WebRtcLiveStreamHeaderControlsProps = {
   handleFixedKey: (key: string) => void;
+  handleNativeKeyboardKeyDown: (event: React.KeyboardEvent<HTMLElement>) => void;
   handlePlatformShortcut: (shortcut: 'secure-attention') => void;
   handleRemoteControlCopyShortcut: () => void;
   handleRemoteCopyShortcut: () => void;
@@ -69,6 +70,7 @@ type WebRtcLiveStreamHeaderControlsProps = {
 
 export function WebRtcLiveStreamHeaderControls({
   handleFixedKey,
+  handleNativeKeyboardKeyDown,
   handlePlatformShortcut,
   handleRemoteControlCopyShortcut,
   handleRemoteCopyShortcut,
@@ -641,6 +643,10 @@ export function WebRtcLiveStreamHeaderControls({
             }
           }}
           onKeyDown={event => {
+            handleNativeKeyboardKeyDown(event);
+            if (event.defaultPrevented) {
+              return;
+            }
             if (event.key === 'Enter') {
               event.preventDefault();
               if (typeInput.length > 0) {

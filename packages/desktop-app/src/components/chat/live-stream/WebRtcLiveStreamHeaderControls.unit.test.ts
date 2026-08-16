@@ -27,6 +27,7 @@ const renderControls = (
 ) => {
   const props: Parameters<typeof WebRtcLiveStreamHeaderControls>[0] = {
     handleFixedKey: jest.fn(),
+    handleNativeKeyboardKeyDown: jest.fn(),
     handlePlatformShortcut: jest.fn(),
     handleRemoteControlCopyShortcut: jest.fn(),
     handleRemoteCopyShortcut: jest.fn(),

@@ -234,6 +234,10 @@ const InteractionHarness = ({
         interactions.handleKeyboardCaptureInput(text);
       },
     }),
+    createElement('textarea', {
+      'data-testid': 'native-keyboard-capture',
+      onKeyDown: interactions.handleNativeKeyboardKeyDown,
+    }),
     createElement('input', {
       'data-testid': 'type-input',
       ref: interactions.typeInputRef,
@@ -514,6 +518,65 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     expect(
       payloads.filter(payload => payload.type === 'type' && payload.text === 'a')
     ).toHaveLength(1);
+  });
+
+  it('proxies physical special keys while the native keyboard capture owns focus', async () => {
+    const payloads: SentInputPayload[] = [];
+    render(createElement(InteractionHarness, { payloads, remotePlatform: 'macos' }));
+    const nativeCapture = screen.getByTestId('native-keyboard-capture');
+    const cases = [
+      ['Backspace', 'backspace'],
+      ['Delete', 'delete'],
+      ['Enter', 'enter'],
+      ['Tab', 'tab'],
+      ['Escape', 'escape'],
+      ['Home', 'home'],
+      ['End', 'end'],
+      ['PageUp', 'pageup'],
+      ['PageDown', 'pagedown'],
+      ['ArrowUp', 'up'],
+      ['ArrowDown', 'down'],
+      ['ArrowLeft', 'left'],
+      ['ArrowRight', 'right'],
+      ['F1', 'f1'],
+      ['F12', 'f12'],
+    ] as const;
+
+    nativeCapture.focus();
+    for (const [key] of cases) {
+      fireEvent.keyDown(nativeCapture, { key, code: key });
+    }
+
+    await waitFor(() => {
+      expect(payloads).toHaveLength(cases.length);
+    });
+    expect(payloads).toEqual(
+      cases.map(([, key]) => expect.objectContaining({ type: 'key', key }))
+    );
+  });
+
+  it('proxies physical Ctrl+C from the native keyboard capture as literal control', async () => {
+    const payloads: SentInputPayload[] = [];
+    render(createElement(InteractionHarness, { payloads, remotePlatform: 'macos' }));
+    const nativeCapture = screen.getByTestId('native-keyboard-capture');
+
+    nativeCapture.focus();
+    fireEvent.keyDown(nativeCapture, {
+      key: 'c',
+      code: 'KeyC',
+      ctrlKey: true,
+    });
+
+    await waitFor(() => {
+      expect(payloads).toEqual([
+        expect.objectContaining({
+          type: 'key',
+          key: 'c',
+          modifiers: expect.objectContaining({ control: true }),
+        }),
+      ]);
+    });
+    expect(payloads[0].modifiers).not.toEqual(expect.objectContaining({ command: true }));
   });
 
   it('forwards unmodified Space through the reliable text lane', async () => {
@@ -1853,11 +1916,12 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
       cancelable: true,
     });
 
-    expect(payloads).not.toEqual(
+    expect(payloads).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           type: 'key',
           key: 'left',
+          modifiers: expect.objectContaining({ command: true, option: true }),
         }),
       ])
     );
