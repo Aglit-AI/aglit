@@ -9,8 +9,6 @@ import { resolveCoreToolPillGlyph } from '../components/chat/shared/ToolPillGlyp
 import {
   doesExecutionMatchPendingApproval,
   ensureToolExecutionPresentation,
-  isTaskToolName,
-  isTodoToolName,
   resolveToolAppIcon,
 } from '../components/chat/shared/toolPresentationModel';
 import {
@@ -179,20 +177,6 @@ const resolveWaitActionLabel = (
     ? String(Math.trunc(normalizedSeconds))
     : String(normalizedSeconds);
   return `Wait ${secondsLabel} secs`;
-};
-
-const isViewAction = (
-  toolName: string,
-  args: Record<string, unknown> | null | undefined
-): boolean => {
-  const action = normalizeOptionalString(args?.action)?.toLowerCase();
-  if (action !== 'view') {
-    return false;
-  }
-  if (isTodoToolName(toolName) || isTaskToolName(toolName)) {
-    return false;
-  }
-  return true;
 };
 
 const formatCustomToolName = (toolName: string): string => {
