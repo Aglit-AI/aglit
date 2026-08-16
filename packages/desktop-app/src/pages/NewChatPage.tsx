@@ -3829,16 +3829,20 @@ export const NewChatPage = React.memo(function NewChatPage() {
     streamStageStreams,
     visibleConfiguredStreams,
   ]);
+  const automaticLiveStreamHydrationKeyRef = React.useRef<string | null>(null);
   React.useEffect(() => {
     if (!streamSessionId || !hasConfiguredWorkspaceStreams || !stableSessionLaunchAgentId) {
       return;
     }
+    const hydrationKey = `${streamSessionId}:${stableSessionLaunchAgentId}`;
+    if (automaticLiveStreamHydrationKeyRef.current === hydrationKey) {
+      return;
+    }
+    automaticLiveStreamHydrationKeyRef.current = hydrationKey;
     forceHydrateLiveStreams(streamSessionId, stableSessionLaunchAgentId);
   }, [
     forceHydrateLiveStreams,
     hasConfiguredWorkspaceStreams,
-    routeChatAgentId,
-    sessionLaunchAgentId,
     stableSessionLaunchAgentId,
     streamSessionId,
   ]);

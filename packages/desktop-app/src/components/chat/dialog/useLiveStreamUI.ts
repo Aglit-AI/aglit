@@ -137,9 +137,11 @@ export function useLiveStreamUI({
   showInfo,
   forceHydrateLiveStreams,
 }: UseLiveStreamUIOptions): UseLiveStreamUIResult {
+  const isFreshPublicVisualStreamRef = useRef(isFreshPublicVisualStream);
+  isFreshPublicVisualStreamRef.current = isFreshPublicVisualStream;
   const isUsablePublicPreferredStream = useCallback(
     (stream: LiveStream | null | undefined): stream is LiveStream => {
-      if (!stream || !isFreshPublicVisualStream(stream)) {
+      if (!stream || !isFreshPublicVisualStreamRef.current(stream)) {
         return false;
       }
       if (isDesktopStream(stream)) {
@@ -147,7 +149,7 @@ export function useLiveStreamUI({
       }
       return getVisualFrames(stream).length > 0;
     },
-    [isFreshPublicVisualStream]
+    []
   );
 
   const normalizePublicStateStream = useCallback(
@@ -630,6 +632,9 @@ export function useLiveStreamUI({
     preferredPublicVisualStream,
     publicStatePreferredVisualStream,
   ]);
+  const hasUsableEffectivePreferredPublicVisualStream = isUsablePublicPreferredStream(
+    effectivePreferredPublicVisualStream
+  );
 
   useEffect(() => {
     if (!isPublicLayout) {
@@ -642,7 +647,7 @@ export function useLiveStreamUI({
     if (!targetSessionId || !targetAgentId) {
       return;
     }
-    if (isUsablePublicPreferredStream(effectivePreferredPublicVisualStream)) {
+    if (hasUsableEffectivePreferredPublicVisualStream) {
       return;
     }
 
@@ -696,11 +701,13 @@ export function useLiveStreamUI({
             entry =>
               !isDesktopStream(entry) &&
               getVisualFrames(entry).length > 0 &&
-              isFreshPublicVisualStream(entry)
+              isFreshPublicVisualStreamRef.current(entry)
           ) ??
           candidateStreams.find(
             entry =>
-              isDesktopStream(entry) && isStreamRunning(entry) && isFreshPublicVisualStream(entry)
+              isDesktopStream(entry) &&
+              isStreamRunning(entry) &&
+              isFreshPublicVisualStreamRef.current(entry)
           ) ??
           null;
         if (!cancelled) {
@@ -750,12 +757,11 @@ export function useLiveStreamUI({
     };
   }, [
     agentId,
-    effectivePreferredPublicVisualStream,
+    hasUsableEffectivePreferredPublicVisualStream,
     isPublicLayout,
     normalizePublicStateStream,
     sessionId,
     workspaceId,
-    isFreshPublicVisualStream,
     isUsablePublicPreferredStream,
   ]);
 
