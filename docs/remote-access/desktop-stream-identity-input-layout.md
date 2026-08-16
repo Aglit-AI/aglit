@@ -3,10 +3,20 @@
 ## Employee identity
 
 The employee selector is keyed by canonical `deviceId`, never by display name and never by
-`deviceId + workspaceId`. A device with several managed workspaces renders once and exposes its
-workspace choices beneath that employee row. This prevents duplicate employees such as Milly while
-preserving navigation to each legitimate workspace. Distinct devices that happen to share a label
-remain distinct.
+`deviceId + workspaceId`. Every managed employee registry entry owns exactly one workspace. Adding
+a workspace requires a separate employee entry with its own canonical device identity and a unique
+agent name; a second workspace must never be attached to an existing employee such as Milly.
+Device names and resolved agent names are case-insensitively unique across the managed registry.
+Both the device-level and workspace-level allowlists must retain `allen@aglit.ai` for fleet
+administration.
+
+```mermaid
+flowchart LR
+  W[New managed workspace] --> E[New uniquely named employee]
+  E --> D[Dedicated deviceId]
+  D --> R[One registry entry]
+  R --> O[Exactly one workspace]
+```
 
 Registry entries with `runtimeTarget: "host"` are orchestration transports, not employee desktops.
 They must not be presented as healthy app/stream targets. A user-facing employee needs a guest/app

@@ -97,6 +97,64 @@ export type ManagedDeviceRegistryEntry = {
 
 export type ManagedDeviceRegistry = ManagedDeviceRegistryEntry[];
 
+const REQUIRED_FLEET_ACCESS_EMAIL = 'allen@aglit.ai';
+const normalizeRegistryIdentity = (value: string): string => value.trim().toLocaleLowerCase();
+
+export const assertManagedDeviceRegistryInvariants = (
+  registry: ManagedDeviceRegistry
+): ManagedDeviceRegistry => {
+  const deviceNames = new Map<string, string>();
+  const agentNames = new Map<string, string>();
+
+  for (const device of registry) {
+    const deviceNameKey = normalizeRegistryIdentity(device.deviceName);
+    const existingDeviceName = deviceNames.get(deviceNameKey);
+    if (existingDeviceName) {
+      throw new Error(
+        `Managed device registry device names must be unique: "${device.deviceName}" conflicts with "${existingDeviceName}".`
+      );
+    }
+    deviceNames.set(deviceNameKey, device.deviceName);
+
+    const workspaces = device.workspaces ?? [];
+    if (workspaces.length !== 1) {
+      throw new Error(
+        `Managed employee "${device.deviceName}" must have exactly one workspace; found ${workspaces.length}. Register each additional workspace under a uniquely named employee.`
+      );
+    }
+
+    const deviceAllowedEmails = new Set(
+      (device.remoteAccessAllowedEmailPatterns ?? []).map(normalizeRegistryIdentity)
+    );
+    if (!deviceAllowedEmails.has(REQUIRED_FLEET_ACCESS_EMAIL)) {
+      throw new Error(
+        `Managed employee "${device.deviceName}" must allow ${REQUIRED_FLEET_ACCESS_EMAIL} at the device level.`
+      );
+    }
+
+    const workspaceAllowedEmails = new Set(
+      (workspaces[0]?.remoteAccessAllowedEmailPatterns ?? []).map(normalizeRegistryIdentity)
+    );
+    if (!workspaceAllowedEmails.has(REQUIRED_FLEET_ACCESS_EMAIL)) {
+      throw new Error(
+        `Managed employee "${device.deviceName}" must allow ${REQUIRED_FLEET_ACCESS_EMAIL} for its workspace.`
+      );
+    }
+
+    const agentName = workspaces[0]?.primaryAssistantName?.trim() || device.deviceName;
+    const agentNameKey = normalizeRegistryIdentity(agentName);
+    const existingAgentName = agentNames.get(agentNameKey);
+    if (existingAgentName) {
+      throw new Error(
+        `Managed registry agent names must be unique: "${agentName}" conflicts with "${existingAgentName}".`
+      );
+    }
+    agentNames.set(agentNameKey, agentName);
+  }
+
+  return registry;
+};
+
 const normalizeOptionalString = (value: unknown): string =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : '';
 
@@ -119,7 +177,9 @@ const normalizeFlatDevice = (value: unknown): ManagedDeviceRegistryEntry | null 
   return {
     deviceId: normalizeOptionalString(record.deviceId) || undefined,
     deviceName,
-    ...(normalizeOptionalString(record.notes) ? { notes: normalizeOptionalString(record.notes) } : {}),
+    ...(normalizeOptionalString(record.notes)
+      ? { notes: normalizeOptionalString(record.notes) }
+      : {}),
     ...(Array.isArray(record.agentEmailBoxes)
       ? {
           agentEmailBoxes: record.agentEmailBoxes.filter(
@@ -165,7 +225,7 @@ export const normalizeManagedDeviceRegistry = (value: unknown): ManagedDeviceReg
     return [];
   }
 
-  return value.flatMap(entry => {
+  const registry = value.flatMap(entry => {
     if (!entry || typeof entry !== 'object') {
       return [];
     }
@@ -173,4 +233,6 @@ export const normalizeManagedDeviceRegistry = (value: unknown): ManagedDeviceReg
     const device = normalizeFlatDevice(record);
     return device ? [device] : [];
   });
+
+  return assertManagedDeviceRegistryInvariants(registry);
 };

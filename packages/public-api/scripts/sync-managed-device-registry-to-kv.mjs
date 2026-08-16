@@ -438,7 +438,7 @@ const readRegistry = () => {
   if (!Array.isArray(raw)) {
     throw new Error(`Managed device registry is not an array: ${REGISTRY_PATH}`);
   }
-  return raw;
+  return validateRegistryInvariants(raw);
 };
 
 const readGeneratedWorkspaces = () => {
@@ -459,6 +459,65 @@ const flattenRegistryDevices = registry =>
 
 const normalizeOptionalString = value =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : '';
+
+const REQUIRED_FLEET_ACCESS_EMAIL = 'allen@aglit.ai';
+const normalizeRegistryIdentity = value => normalizeOptionalString(value).toLocaleLowerCase();
+
+const validateRegistryInvariants = registry => {
+  const deviceNames = new Map();
+  const agentNames = new Map();
+
+  for (const device of registry) {
+    const deviceName = normalizeOptionalString(device?.deviceName);
+    const deviceNameKey = normalizeRegistryIdentity(deviceName);
+    const existingDeviceName = deviceNames.get(deviceNameKey);
+    if (!deviceName || existingDeviceName) {
+      throw new Error(
+        existingDeviceName
+          ? `Managed device registry device names must be unique: "${deviceName}" conflicts with "${existingDeviceName}".`
+          : 'Managed device registry entries must have a deviceName.'
+      );
+    }
+    deviceNames.set(deviceNameKey, deviceName);
+
+    const workspaces = Array.isArray(device.workspaces) ? device.workspaces : [];
+    if (workspaces.length !== 1) {
+      throw new Error(
+        `Managed employee "${deviceName}" must have exactly one workspace; found ${workspaces.length}. Register each additional workspace under a uniquely named employee.`
+      );
+    }
+
+    const deviceAllowedEmails = new Set(
+      normalizeAllowedEmailPatterns(device.remoteAccessAllowedEmailPatterns)
+    );
+    if (!deviceAllowedEmails.has(REQUIRED_FLEET_ACCESS_EMAIL)) {
+      throw new Error(
+        `Managed employee "${deviceName}" must allow ${REQUIRED_FLEET_ACCESS_EMAIL} at the device level.`
+      );
+    }
+
+    const workspaceAllowedEmails = new Set(
+      normalizeAllowedEmailPatterns(workspaces[0]?.remoteAccessAllowedEmailPatterns)
+    );
+    if (!workspaceAllowedEmails.has(REQUIRED_FLEET_ACCESS_EMAIL)) {
+      throw new Error(
+        `Managed employee "${deviceName}" must allow ${REQUIRED_FLEET_ACCESS_EMAIL} for its workspace.`
+      );
+    }
+
+    const agentName = normalizeOptionalString(workspaces[0]?.primaryAssistantName) || deviceName;
+    const agentNameKey = normalizeRegistryIdentity(agentName);
+    const existingAgentName = agentNames.get(agentNameKey);
+    if (existingAgentName) {
+      throw new Error(
+        `Managed registry agent names must be unique: "${agentName}" conflicts with "${existingAgentName}".`
+      );
+    }
+    agentNames.set(agentNameKey, agentName);
+  }
+
+  return registry;
+};
 
 const normalizeSubdomainToken = value => {
   const normalized = normalizeOptionalString(value).toLowerCase();

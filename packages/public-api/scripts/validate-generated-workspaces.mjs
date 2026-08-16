@@ -8,13 +8,35 @@ const workspaces = Array.isArray(generatedEnterpriseWorkspaces.workspaces)
   ? generatedEnterpriseWorkspaces.workspaces
   : [];
 
+const primaryAssistantNames = new Map();
+for (const workspace of workspaces) {
+  const primaryAssistantName =
+    typeof workspace?.primaryAssistantName === 'string'
+      ? workspace.primaryAssistantName.trim()
+      : '';
+  if (!primaryAssistantName) {
+    continue;
+  }
+  const normalizedName = primaryAssistantName.toLocaleLowerCase();
+  const existingWorkspace = primaryAssistantNames.get(normalizedName);
+  if (existingWorkspace) {
+    fail(
+      `Workspace primary assistant names must be unique: "${primaryAssistantName}" is used by both ${existingWorkspace} and ${workspace.workspaceKey ?? workspace.workspaceId ?? 'unknown workspace'}.`
+    );
+  }
+  primaryAssistantNames.set(
+    normalizedName,
+    workspace.workspaceKey ?? workspace.workspaceId ?? 'unknown workspace'
+  );
+}
+
 const aglitWorkspace = workspaces.find(
   entry =>
     entry?.workspaceKey === 'aglit-workspace' ||
     entry?.workspaceId === '5c380cb04542b8c3a1d56ae108cd7c7d'
 );
-const mikiWorkspace = workspaces.find(entry =>
-  Array.isArray(entry.vanitySubdomains) && entry.vanitySubdomains.includes('miki')
+const mikiWorkspace = workspaces.find(
+  entry => Array.isArray(entry.vanitySubdomains) && entry.vanitySubdomains.includes('miki')
 );
 
 if (!aglitWorkspace) {
@@ -22,7 +44,9 @@ if (!aglitWorkspace) {
 }
 
 if (aglitWorkspace.primaryAssistantName !== 'Agle') {
-  fail(`Aglit workspace primaryAssistantName must be Agle, got ${JSON.stringify(aglitWorkspace.primaryAssistantName)}.`);
+  fail(
+    `Aglit workspace primaryAssistantName must be Agle, got ${JSON.stringify(aglitWorkspace.primaryAssistantName)}.`
+  );
 }
 
 if (aglitWorkspace.primaryAssistantAgentId !== 'aglit-agle-agent') {
@@ -59,7 +83,9 @@ if (!mikiWorkspace) {
 }
 
 if (mikiWorkspace.companyId !== 'miki.aglit.ai') {
-  fail(`Miki workspace companyId must be miki.aglit.ai, got ${JSON.stringify(mikiWorkspace.companyId)}.`);
+  fail(
+    `Miki workspace companyId must be miki.aglit.ai, got ${JSON.stringify(mikiWorkspace.companyId)}.`
+  );
 }
 
 const expectedMikiEmailPatterns = [
@@ -76,9 +102,7 @@ const actualMikiEmailPatterns = Array.isArray(mikiWorkspace.remoteAccessAllowedE
   ? mikiWorkspace.remoteAccessAllowedEmailPatterns
   : [];
 if (JSON.stringify(actualMikiEmailPatterns) !== JSON.stringify(expectedMikiEmailPatterns)) {
-  fail(
-    `Miki workspace allowed emails mismatch, got ${JSON.stringify(actualMikiEmailPatterns)}.`
-  );
+  fail(`Miki workspace allowed emails mismatch, got ${JSON.stringify(actualMikiEmailPatterns)}.`);
 }
 
 const mikiTasks = Array.isArray(mikiWorkspace.bootstrapResources?.tasks)
@@ -89,5 +113,5 @@ if (!mikiTasks.some(entry => entry?.id === 'miki-account-bootstrap-smoke')) {
 }
 
 console.log(
-  '[validate-generated-workspaces] PASS: aglit and miki workspaces include expected bootstrap resources'
+  '[validate-generated-workspaces] PASS: agent names are unique and aglit/miki workspaces include expected bootstrap resources'
 );
