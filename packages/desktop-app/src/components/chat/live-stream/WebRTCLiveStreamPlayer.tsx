@@ -39,7 +39,6 @@ import {
   resolveStableDesktopSurfaceAspectRatio,
 } from './webRtcDesktopSurfaceSizing';
 import { getLatestVisualFramePath } from './webRtcLiveStreamPlayerFrames';
-import { isKeyboardCaptureEnterInputType } from './webRtcLiveStreamShared';
 import {
   isRenderableWebRtcVideoSource,
   resolveWebRtcLiveStreamRenderState,
@@ -48,6 +47,7 @@ import {
   shouldShowWebRtcFallbackFrame,
   shouldSuppressSnapshotFallbackStatus,
 } from './webRtcLiveStreamRenderState';
+import { isKeyboardCaptureEnterInputType } from './webRtcLiveStreamShared';
 
 type WebRTCLiveStreamPlayerProps = {
   variant?: LiveStreamWindowVariant;
@@ -71,7 +71,7 @@ type WebRTCLiveStreamPlayerProps = {
   suppressInteractionBlockedNotice?: boolean;
   streamType: VisualStreamType;
   interactiveContainerRef: RefObject<HTMLDivElement | null>;
-  keyboardCaptureInputRef: RefObject<HTMLInputElement | HTMLTextAreaElement | null>;
+  keyboardCaptureInputRef: RefObject<HTMLTextAreaElement | null>;
   onClick?: (event: MouseEvent<HTMLDivElement>) => void;
   onMouseDown?: (event: MouseEvent<HTMLDivElement>) => void;
   onMouseMove?: (event: MouseEvent<HTMLDivElement>) => void;
@@ -1784,9 +1784,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 onKeyboardCaptureKey?.('enter');
               }
               const text =
-                inputType.startsWith('insert') &&
-                !isKeyboardCaptureEnterInputType(inputType)
-                  ? (nativeInput.data ?? event.currentTarget.value.replaceAll('\u200B', ''))
+                inputType.startsWith('insert') && !isKeyboardCaptureEnterInputType(inputType)
+                  ? (nativeInput.data ?? event.currentTarget.value.replace(/\u200B/g, ''))
                   : '';
               event.currentTarget.value = '\u200B';
               event.currentTarget.setSelectionRange(1, 1);

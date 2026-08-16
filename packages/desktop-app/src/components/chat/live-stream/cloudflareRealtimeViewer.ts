@@ -594,7 +594,7 @@ export class CloudflareRealtimeViewer {
     if (reason === 'reconnect-retry') {
       this.emitDisconnectDiagnostic(reason, { delayMs: retryDelayMs });
     }
-    this.reconnectTimer = globalThis.setTimeout(() => {
+    this.reconnectTimer = window.setTimeout(() => {
       this.reconnectTimer = null;
       if (this.reconnectPromise || this.connectPromise || this.closed) {
         return;

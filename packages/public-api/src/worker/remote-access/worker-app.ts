@@ -4266,6 +4266,9 @@ const isLocalDevRemoteSurfaceRequest = (request: Request, env: RemoteChatEnv): b
   if (env.ENVIRONMENT === 'production') {
     return false;
   }
+  if (request.headers.get('x-aglit-local-dev-surface') === '1') {
+    return true;
+  }
   const url = new URL(request.url);
   if (isLoopbackHostname(url.hostname)) {
     return true;

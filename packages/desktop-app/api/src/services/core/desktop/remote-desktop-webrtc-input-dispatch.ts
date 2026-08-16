@@ -1423,10 +1423,7 @@ const dispatchWebRtcInputOnceUnarbitrated = async (
 
   if (message.type === 'key') {
     let processId: number | null = null;
-    if (message.target.streamType === 'desktop') {
-      const binding = await resolveDesktopInputBinding(sessionId, message.target);
-      processId = binding.processId;
-    } else {
+    if (message.target.streamType !== 'desktop') {
       const target = await resolveDesktopInputTarget(message.target);
       if (target.windowId === null || target.processId === null) {
         throw new Error('Keyboard input requires an explicit live app window and process');
@@ -1984,13 +1981,15 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
 
   if (message.type === 'key') {
     try {
-      const binding = await resolveDesktopInputBinding(sessionId, message.target);
+      // Full-desktop keyboard input follows the OS focus established by the user's latest
+      // remote click. Do not PID-target a cached desktop binding here: applications can change
+      // focus without changing the display stream, and posting special keys or shortcuts to the
+      // stale process makes Backspace, Enter, Delete, and Ctrl/Cmd chords silently disappear.
+      // App-isolated streams retain their explicit process/window boundary above.
       await dispatchMacWebRtcInput({
         type: 'key',
         key: message.key,
         modifiers: message.modifiers,
-        pid: binding.processId,
-        windowNumber: binding.windowId,
         forceHid: true,
       });
       return true;

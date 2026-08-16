@@ -148,6 +148,10 @@ export default defineConfig(async ({ mode, command }) => {
     env.VITE_REMOTE_ACCESS_SERVER_PORT ||
     env.REMOTE_ACCESS_SERVER_PORT ||
     (isBundledBuild ? '49118' : '49218');
+  const remoteAccessProxyTarget =
+    env.AGLIT_DEV_WITH_PUBLIC_API === '1'
+      ? localPublicApiTarget
+      : `http://${loopbackHost}:${remoteAccessServerPort}`;
   const maxParallelFileOps = parsePositiveInteger(
     env.AGLIT_VITE_MAX_PARALLEL_FILE_OPS || env.ROLLUP_MAX_PARALLEL_FILE_OPS
   );
@@ -177,6 +181,11 @@ export default defineConfig(async ({ mode, command }) => {
         }
         proxyReq.setHeader('x-forwarded-host', requestHost);
         proxyReq.setHeader('x-original-host', requestHost);
+        // Wrangler remote preview rewrites the request URL/Host before the worker runs and can
+        // make a localhost request indistinguishable from its preview hostname. This explicit
+        // development-only marker lets the development worker select DEV_REMOTE_ACCESS_ORIGIN
+        // while production workers continue to ignore it and use the device alias registry.
+        proxyReq.setHeader('x-aglit-local-dev-surface', '1');
       });
 
       options.configure?.(proxy);
@@ -340,13 +349,16 @@ export default defineConfig(async ({ mode, command }) => {
           secure: false,
         },
         '/remote-access/api': withOriginalHostHeaders({
-          target: `http://${loopbackHost}:${remoteAccessServerPort}`,
+          // Production routes every scoped remote request through Public API so it can attach
+          // the signed worker identity before reaching the device. Local public-API dev must use
+          // the identical boundary; proxying straight to the device produces a guaranteed 401.
+          target: remoteAccessProxyTarget,
           changeOrigin: true,
           secure: false,
           ws: true,
         }),
         '/remote-access/assets': withOriginalHostHeaders({
-          target: `http://${loopbackHost}:${remoteAccessServerPort}`,
+          target: remoteAccessProxyTarget,
           changeOrigin: true,
           secure: false,
         }),
