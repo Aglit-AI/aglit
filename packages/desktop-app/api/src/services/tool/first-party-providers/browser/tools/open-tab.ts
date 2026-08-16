@@ -61,12 +61,29 @@ export class OpenTabTool extends BaseBrowserTool {
     let sessionId: string | undefined;
     try {
       const agentId = this.resolveAgentId(args, context);
-      const session = this.getSessionForAgent(agentId, windowId, context);
-      sessionId = session?.sessionId;
+      const requestedSessionId =
+        typeof context?.sessionId === 'string' && context.sessionId.trim().length > 0
+          ? context.sessionId.trim()
+          : undefined;
+      if (requestedSessionId) {
+        const ensured = await this.browserService.ensureSessionForAgent({
+          sessionId: requestedSessionId,
+          agentId,
+          windowId,
+          browserProfileId: args?.browserProfileId,
+          suppressControlIndicator:
+            context?.suppressControlIndicator === true || context?.isRemoteSession === true,
+        });
+        sessionId = ensured.sessionId;
+      }
+      if (!sessionId) {
+        const session = this.getSessionForAgent(agentId, windowId, context);
+        sessionId = session?.sessionId;
+      }
       if (!sessionId) {
         sessionId = this.browserService.resolveSessionIdForAgent(
           agentId,
-          context?.sessionId,
+          requestedSessionId,
           windowId
         );
       }
@@ -214,7 +231,7 @@ ${activationNote} Use other browser tools to interact with the page.`,
         _meta: {
           action: 'new_tab',
           windowId,
-          agentId: args.agentId || context?.agentId,
+          agentId: context?.agentId || args.agentId,
         },
       };
       return {

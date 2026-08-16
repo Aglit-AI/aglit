@@ -439,7 +439,18 @@ export abstract class BaseBrowserTool extends BaseTool {
   }
 
   protected resolveAgentId(args?: Record<string, any>, context?: ToolExecutionContext): string {
-    const agentId = args?.agentId ?? context?.agentId;
+    const normalizeAgentId = (value: unknown): string | undefined => {
+      if (typeof value !== 'string') {
+        return undefined;
+      }
+      const normalized = value.trim();
+      return normalized.length > 0 ? normalized : undefined;
+    };
+
+    // The execution context is populated by the authenticated tool bridge and is
+    // authoritative for ownership. Keep the argument only as a compatibility
+    // fallback for direct internal callers that do not have an execution context.
+    const agentId = normalizeAgentId(context?.agentId) ?? normalizeAgentId(args?.agentId);
     if (!agentId) {
       throw new Error('Agent ID is required for browser session management');
     }
