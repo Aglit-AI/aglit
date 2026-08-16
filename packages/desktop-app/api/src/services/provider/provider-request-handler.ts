@@ -198,11 +198,7 @@ import {
 } from './provider-session-launch-claim';
 import type { ProviderPlanInfo } from './adapters/base-adapter';
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
-import {
-  buildProviderExitAutoFinalizationEvent,
-  shouldAutoFinalizeProviderExit,
-  shouldCompleteQueuedMessageOnProviderExit,
-} from './provider-exit-finalization';
+import { shouldCompleteQueuedMessageOnProviderExit } from './provider-exit-finalization';
 import {
   buildCodexNativeRecoveryResumePrompt,
   isLivePrewarmWaiterForAgent,
@@ -6516,70 +6512,14 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                   observedProviderClarificationRequested ||
                   wasSessionClarificationRequested(actualSessionId) ||
                   observedProviderNaturalYield;
-                const hasUnresolvedTodosAtProviderExit =
-                  currentTodos.some(todo => {
-                    const status =
-                      typeof todo.status === 'string' ? todo.status.trim().toLowerCase() : '';
-                    return status !== 'completed' && status !== 'cancelled';
-                  }) || hasUnresolvedSessionTodos(sessionPath);
-                const autoFinalizeProviderAnswer = shouldAutoFinalizeProviderExit({
-                  success,
-                  assistantResponse: trimmedAssistantResponse,
-                  providerEventType: providerEventPayload?.type,
-                  alreadyFinalized:
-                    observedProviderSessionFinalized || wasSessionFinalized(actualSessionId),
-                  clarificationRequested:
-                    observedProviderClarificationRequested ||
-                    wasSessionClarificationRequested(actualSessionId) ||
-                    observedProviderNaturalYield,
-                  hasUnresolvedTodos: hasUnresolvedTodosAtProviderExit,
-                });
-
                 if (
                   trimmedAssistantResponse &&
                   trimmedAssistantResponse.trim() &&
                   !providerAlreadyHandedOff
                 ) {
-                  const providerEventType = providerEventPayload?.type;
-                  const providerEventMetadata: Record<string, unknown> = {
-                    messageType: 'message',
-                    fromProviderFinalAnswer: true,
-                    ...(autoFinalizeProviderAnswer ? { providerExitAutoFinalized: true } : {}),
-                  };
-                  if (
-                    providerEventType === 'provider_quota_exceeded' ||
-                    providerEventType === 'provider_error'
-                  ) {
-                    providerEventMetadata.providerEventType = providerEventType;
-                  }
-                  adapterContext.logAssistantMessage(trimmedAssistantResponse, {
-                    metadata: providerEventMetadata,
-                  });
-                  appendAssistantOutput(
-                    trimmedAssistantResponse.endsWith('\n')
-                      ? trimmedAssistantResponse
-                      : `${trimmedAssistantResponse}\n`
+                  verboseLog(
+                    `⏳ [ProviderInvocationRouter] Provider exited with assistant output before an audited handoff for session ${actualSessionId}; deferring delivery to finalization recovery`
                   );
-                  safeWrite({
-                    type: 'message_added',
-                    message: {
-                      role: 'assistant',
-                      content: trimmedAssistantResponse,
-                      timestamp: new Date(),
-                      messageType: 'message',
-                      metadata: {
-                        ...providerEventMetadata,
-                      },
-                    },
-                  });
-                  if (autoFinalizeProviderAnswer) {
-                    const finalizationEvent =
-                      buildProviderExitAutoFinalizationEvent(trimmedAssistantResponse);
-                    if (finalizationEvent) {
-                      markSessionAsFinalized(actualSessionId);
-                      safeWrite(finalizationEvent);
-                    }
-                  }
                 } else if (
                   trimmedAssistantResponse &&
                   trimmedAssistantResponse.trim() &&

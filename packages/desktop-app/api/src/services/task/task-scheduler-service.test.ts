@@ -2846,7 +2846,7 @@ describe('TaskSchedulerService polling interval', () => {
     expect(service.durableRuntime.finish).not.toHaveBeenCalled();
   });
 
-  it('finishes a durable run from a clean provider-exit final answer', async () => {
+  it('keeps a durable run active after provider-exit final prose', async () => {
     const service = createService() as any;
     const task = { id: 'task-final-answer', name: 'Return exact phrase' } as any;
     const run = {
@@ -2870,29 +2870,18 @@ describe('TaskSchedulerService polling interval', () => {
     service.readTaskRunUserHandoffState = jest.fn(() => ({
       handoff: null,
       latestUserMessageAtMs: Date.parse('2026-08-08T04:01:00.000Z'),
-      finalAssistantMessageAtMs: Date.parse('2026-08-08T04:01:01.000Z'),
     }));
+    service.readTaskRunFinalMessageCompletion = jest.fn(() => false);
     service.recordUserHandoffRunningTaskRun = jest.fn(async () => {});
     service.durableRuntime = {
       finish: jest.fn(async () => ({ changed: true, run })),
       appendEvent: jest.fn(async () => ({})),
     };
 
-    await expect(service.reconcileDurableRunTerminalHandoff(run, 'test')).resolves.toBe(true);
+    await expect(service.reconcileDurableRunTerminalHandoff(run, 'test')).resolves.toBe(false);
 
-    expect(service.recordUserHandoffRunningTaskRun).toHaveBeenCalledWith(
-      task,
-      persistedRun,
-      { type: 'final_message' },
-      expect.any(Date)
-    );
-    expect(service.durableRuntime.finish).toHaveBeenCalledWith(
-      expect.objectContaining({
-        runId: run.id,
-        state: 'succeeded',
-        payload: expect.objectContaining({ terminalReason: 'final_message' }),
-      })
-    );
+    expect(service.recordUserHandoffRunningTaskRun).not.toHaveBeenCalled();
+    expect(service.durableRuntime.finish).not.toHaveBeenCalled();
   });
 
   it('does not treat persisted active-provider records without a live process as fresh forever', () => {
@@ -7039,8 +7028,7 @@ describe('TaskSchedulerService chat task session routing', () => {
         sessionId,
         agentId: 'root-agent',
         autoApproveTools: false,
-        project:
-          '/Applications/.aglit-deploys/generations/retired/Aglit AI.app/Contents/MacOS',
+        project: '/Applications/.aglit-deploys/generations/retired/Aglit AI.app/Contents/MacOS',
         workingDirectory:
           '/Applications/.aglit-deploys/generations/retired/Aglit AI.app/Contents/MacOS',
       })
