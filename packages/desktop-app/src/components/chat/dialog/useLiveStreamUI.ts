@@ -1299,6 +1299,12 @@ export function useLiveStreamUI({
       if (targetSessionId) {
         setSelectedStreamForSession({ sessionId: targetSessionId, streamId: selectedStreamId });
       }
+      if (streamSelectionSessionId && streamSelectionSessionId !== targetSessionId) {
+        setSelectedStreamForSession({
+          sessionId: streamSelectionSessionId,
+          streamId: selectedStreamId,
+        });
+      }
       if (matchingStream) {
         setDesktopStreamPinned(isDesktopStream(matchingStream));
       } else if (desktopStream?.streamId === streamId) {

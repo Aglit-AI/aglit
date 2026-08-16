@@ -37,6 +37,18 @@ export type ToolSegment = {
 
 const TERMINAL_APP_ID = WELL_KNOWN_APP_IDS.TERMINAL;
 
+const resolveRawToolContext = (tool: ToolExecutionRecord): string | null => {
+  const toolNameCandidate = tool.toolId || tool.toolName;
+  const toolName = typeof toolNameCandidate === 'string' ? toolNameCandidate.trim() : '';
+  const args =
+    tool.arguments && typeof tool.arguments === 'object'
+      ? (tool.arguments as Record<string, unknown>)
+      : null;
+  const action = typeof args?.action === 'string' ? args.action.trim() : '';
+  const parts = [toolName, action].filter(Boolean);
+  return parts.length > 0 ? parts.join(' · ') : null;
+};
+
 const LazyPreview = ({
   children,
   minHeight = 200,
@@ -269,6 +281,14 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
                     row.tool.id === metadata.parentExecutionId);
                 const nestedExecutionId =
                   typeof metadata?.nestedExecutionId === 'string' ? metadata.nestedExecutionId : '';
+                const previewPresentation =
+                  toolPillEntries.length === 1 && row.streamLabel
+                    ? {
+                        label: row.streamLabel.replace(/\s*\n\s*/g, ' · '),
+                        icon: row.streamIcon,
+                        secondaryLabel: resolveRawToolContext(entry.pillTool),
+                      }
+                    : undefined;
                 return (
                   <ToolExecutionPill
                     key={`${row.tool.id || row.tool.toolUseId || row.tool.toolName || 'tool-row'}-${nestedExecutionId || entry.pillTool.id || entry.pillTool.toolUseId || entry.pillTool.toolName || index}-${index}`}
@@ -279,6 +299,7 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
                     executeToolsChildren={entry.executeToolsChildren}
                     onToolClick={onToolClick}
                     visualState={{ isError: row.isError, timedOut: row.timedOut }}
+                    presentationOverride={previewPresentation}
                   />
                 );
               })}

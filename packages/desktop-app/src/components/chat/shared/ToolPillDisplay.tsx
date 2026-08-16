@@ -21,13 +21,34 @@ type ToolPillDisplayBaseProps = {
   model: ToolPillStoreModel;
   maxLabelLength?: number;
   isPending?: boolean;
+  presentationOverride?: ToolPillPresentationOverride;
+};
+
+export type ToolPillPresentationOverride = {
+  label: string;
+  icon?: string | null;
+  secondaryLabel?: string | null;
 };
 
 const ToolPillDisplayBase: React.FC<ToolPillDisplayBaseProps> = ({
   model,
   maxLabelLength = 32,
   isPending = false,
+  presentationOverride,
 }) => {
+  const overrideLabel = presentationOverride?.label.trim() ?? '';
+  const presentation = overrideLabel
+    ? {
+        ...model.presentation,
+        displayName: overrideLabel,
+        operationLabel: null,
+        actionTitle: overrideLabel,
+        label: overrideLabel,
+        reason: null,
+        ...(presentationOverride?.icon ? { icon: presentationOverride.icon, glyph: null } : {}),
+      }
+    : model.presentation;
+  const secondaryLabel = presentationOverride?.secondaryLabel?.trim() ?? '';
   const primaryMetadata = toRecord(model.primaryTool.metadata);
   const sessionIdCandidate =
     typeof primaryMetadata?.sessionId === 'string' ? primaryMetadata.sessionId.trim() : '';
@@ -61,7 +82,7 @@ const ToolPillDisplayBase: React.FC<ToolPillDisplayBaseProps> = ({
           overflowClassName="ml-1 text-[10px] text-cyan-200"
         />
       ) : (
-        <ToolIcon presentation={model.presentation} iconClassName="rounded-sm" />
+        <ToolIcon presentation={presentation} iconClassName="rounded-sm" />
       )}
       {model.isExecuteToolsGroup ? (
         <span className="font-medium">
@@ -69,12 +90,11 @@ const ToolPillDisplayBase: React.FC<ToolPillDisplayBaseProps> = ({
           {model.executeToolsChildren.length === 1 ? '' : 's'}
         </span>
       ) : (
-        <ToolTitle
-          presentation={model.presentation}
-          maxLength={maxLabelLength}
-          isPending={isPending}
-        />
+        <ToolTitle presentation={presentation} maxLength={maxLabelLength} isPending={isPending} />
       )}
+      {!model.isExecuteToolsGroup && secondaryLabel ? (
+        <span className="font-normal text-neutral-400">({secondaryLabel})</span>
+      ) : null}
     </>
   );
 };
@@ -82,6 +102,7 @@ const ToolPillDisplayBase: React.FC<ToolPillDisplayBaseProps> = ({
 type ConnectedToolPillDisplayProps = UseToolPillStoreModelParams & {
   maxLabelLength?: number;
   isPending?: boolean;
+  presentationOverride?: ToolPillPresentationOverride;
 };
 
 const ConnectedToolPillDisplay: React.FC<ConnectedToolPillDisplayProps> = ({
@@ -90,6 +111,7 @@ const ConnectedToolPillDisplay: React.FC<ConnectedToolPillDisplayProps> = ({
   executeToolsChildren = [],
   maxLabelLength = 32,
   isPending = false,
+  presentationOverride,
 }) => {
   const model = useToolPillStoreModel({
     tool,
@@ -98,7 +120,12 @@ const ConnectedToolPillDisplay: React.FC<ConnectedToolPillDisplayProps> = ({
   });
 
   return (
-    <ToolPillDisplayBase model={model} maxLabelLength={maxLabelLength} isPending={isPending} />
+    <ToolPillDisplayBase
+      model={model}
+      maxLabelLength={maxLabelLength}
+      isPending={isPending}
+      presentationOverride={presentationOverride}
+    />
   );
 };
 
@@ -117,6 +144,7 @@ export const ToolPillDisplay: React.FC<ToolPillDisplayProps> = props => {
         model={props.model}
         maxLabelLength={props.maxLabelLength}
         isPending={props.isPending}
+        presentationOverride={props.presentationOverride}
       />
     );
   }

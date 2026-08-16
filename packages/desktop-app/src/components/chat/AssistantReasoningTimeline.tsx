@@ -634,12 +634,44 @@ export const AssistantReasoningTimeline = memo(
             frameTimestamp: derivedFrameTimestamp,
             frameSrc,
             overlay: overlay ?? null,
-            streamLabel:
-              candidateStream?.windowName ??
-              candidateStream?.appName ??
-              (typeof preview.metadataLabel === 'string' ? preview.metadataLabel : null) ??
-              resolvedStreamId ??
-              null,
+            streamLabel: (() => {
+              const isTabScopedBrowser =
+                normalizedToolId.startsWith('p1_browser') &&
+                Boolean(
+                  candidateStream?.tabId ||
+                  previewMeta?.tabId ||
+                  previewMeta?.targetTabId ||
+                  candidateStream?.tabName ||
+                  previewMeta?.tabName
+                );
+              if (isTabScopedBrowser) {
+                const metadataDisplayName =
+                  typeof previewMeta?.displayName === 'string'
+                    ? previewMeta.displayName.trim()
+                    : '';
+                const browserName =
+                  (metadataDisplayName.toLowerCase() !== 'browser' ? metadataDisplayName : '') ||
+                  (typeof previewMeta?.website === 'string' ? previewMeta.website.trim() : '') ||
+                  candidateStream?.appName ||
+                  'Browser';
+                const tabName =
+                  candidateStream?.tabName ??
+                  (typeof previewMeta?.tabName === 'string' ? previewMeta.tabName : null) ??
+                  candidateStream?.windowName ??
+                  (typeof previewMeta?.windowName === 'string' ? previewMeta.windowName : null) ??
+                  (typeof previewMeta?.title === 'string' ? previewMeta.title : null);
+                return tabName && tabName.toLowerCase() !== browserName.toLowerCase()
+                  ? `${browserName}\n${tabName}`
+                  : browserName;
+              }
+              return (
+                (typeof preview.metadataLabel === 'string' ? preview.metadataLabel : null) ??
+                candidateStream?.windowName ??
+                candidateStream?.appName ??
+                resolvedStreamId ??
+                null
+              );
+            })(),
             streamIcon: preview.streamIcon ?? candidateStream?.appIcon ?? null,
             annotation: matchedAnnotation,
             isError,

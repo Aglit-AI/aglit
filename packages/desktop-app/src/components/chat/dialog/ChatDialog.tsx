@@ -43,6 +43,7 @@ import { useFocusedLiveStreamStore } from '../../../stores/focusedLiveStreamStor
 import {
   type SessionStreamMap,
   isStreamRunning,
+  isTerminalStream,
   useLiveStreamStore,
 } from '../../../stores/liveStreamStore';
 import { usePageStore } from '../../../stores/pageStore';
@@ -81,7 +82,10 @@ import {
 } from '../RemoteCameraCapture';
 import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
-import { canRenderInLiveStreamSurface } from '../live-stream/liveStreamSurfaceEligibility';
+import {
+  canRenderInLiveStreamSurface,
+  isDesktopLiveStream,
+} from '../live-stream/liveStreamSurfaceEligibility';
 import { ChatInputPanel } from '../shared/ChatInputPanel';
 import {
   SKETCH_APP_ICON,
@@ -90,6 +94,10 @@ import {
   SKETCH_WINDOW_NAME,
 } from '../sketch/sketchConstants';
 import { TextChatTimeline } from '../text/TextChatTimeline';
+import {
+  focusToolPreviewTarget,
+  resolveToolPreviewFocusTarget,
+} from '../tool-previews/preview-focus';
 import { resolvePendingApprovalRequest, resolvePendingToolReason } from '../utils/toolReason';
 import { ChatAutopilotConfirmDialog } from './ChatAutopilotConfirmDialog';
 import { ChatDeleteDialog } from './ChatDeleteDialog';
@@ -6644,23 +6652,43 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
 
   const handleCollapsedPreviewExpand = useCallback(
-    (previewSessionId: string, streamId: string) => {
+    (previewSessionId: string, stream: LiveStream) => {
+      const focusTarget = resolveToolPreviewFocusTarget({
+        metadata: stream as unknown as Record<string, unknown>,
+      });
+      const opensInStreamPane: boolean = isDesktopLiveStream(stream) || isTerminalStream(stream);
+      if (focusTarget && !opensInStreamPane) {
+        void focusToolPreviewTarget({
+          target: focusTarget,
+          agentId: stream.agentId ?? agentId,
+          sessionId: previewSessionId,
+        }).catch(error => {
+          console.warn('[ChatDialog] Failed to focus collapsed stream target:', error);
+          openLiveStreamWithTracking(
+            previewSessionId,
+            stream.streamId,
+            'collapsed_preview_fallback'
+          );
+        });
+        return;
+      }
       if (isDesktopSplitLayout) {
         setIsSplitStreamPaneCollapsed(false);
       }
       if (windowed || isPublicLayout || !hasElectronOverlay) {
-        openLiveStreamWithTracking(previewSessionId, streamId, 'collapsed_preview');
+        openLiveStreamWithTracking(previewSessionId, stream.streamId, 'collapsed_preview');
         return;
       }
       openOverlay({
         sessionId: previewSessionId,
         skipMinimize: true,
         onFailure: () => {
-          openLiveStreamWithTracking(previewSessionId, streamId, 'collapsed_preview');
+          openLiveStreamWithTracking(previewSessionId, stream.streamId, 'collapsed_preview');
         },
       });
     },
     [
+      agentId,
       hasElectronOverlay,
       isDesktopSplitLayout,
       isPublicLayout,
@@ -6734,9 +6762,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                       deviceId={remoteRouteDeviceId}
                       emphasized={useUniversalWindowedSizing}
                       selected={stream.streamId === livePublicPaneStream?.streamId}
-                      onExpand={() =>
-                        handleCollapsedPreviewExpand(previewSessionId, stream.streamId)
-                      }
+                      onExpand={() => handleCollapsedPreviewExpand(previewSessionId, stream)}
                     />
                   );
                 })}

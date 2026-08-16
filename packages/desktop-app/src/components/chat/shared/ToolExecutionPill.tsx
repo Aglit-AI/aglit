@@ -4,7 +4,7 @@ import type { SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
 import { AlertCircle, Clock, Loader2 } from 'lucide-react';
 
 import { normalizeToolIdentifier } from '../toolIdentifiers';
-import { ToolPillDisplay } from './ToolPillDisplay';
+import { ToolPillDisplay, type ToolPillPresentationOverride } from './ToolPillDisplay';
 import { isToolExecutionPendingOrExecuting } from './toolExecutionStatus';
 import { useToolPillStoreModel } from './toolPillStoreSelectors';
 
@@ -24,6 +24,7 @@ type ToolExecutionPillProps = {
   onToolClick?: (tool: ToolExecutionRecord) => void;
   visualState?: ToolExecutionPillVisualState;
   maxLabelLength?: number;
+  presentationOverride?: ToolPillPresentationOverride;
 };
 
 const resolveToolExecutionPillClassName = ({
@@ -137,6 +138,7 @@ export const ToolExecutionPill = memo(function ToolExecutionPill({
   onToolClick,
   visualState,
   maxLabelLength = 32,
+  presentationOverride,
 }: ToolExecutionPillProps) {
   const visibleExecuteToolsChildren = React.useMemo(
     () => executeToolsChildren.filter(child => !isToolExecutionHiddenFromPill(child)),
@@ -163,6 +165,7 @@ export const ToolExecutionPill = memo(function ToolExecutionPill({
         model={pillModel}
         maxLabelLength={maxLabelLength}
         isPending={showLoadingState}
+        presentationOverride={presentationOverride}
       />
       {visualState?.isError ? (
         <AlertCircle size={12} className="text-red-600" aria-hidden="true" />
