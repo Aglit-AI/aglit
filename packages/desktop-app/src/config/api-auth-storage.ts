@@ -16,11 +16,24 @@ const PUBLIC_CHAT_STORAGE_KEY_PREFIX = 'aglit.publicChat.apiKey.';
 const PUBLIC_CHAT_OWNER_TOKEN_PREFIX = 'aglit.publicChat.ownerToken.';
 const PUBLIC_CHAT_AUTH_SESSION_KEY = 'aglit.publicChat.authSessionId';
 const PUBLIC_CHAT_AUTH_SESSION_KEY_PREFIX = 'aglit.publicChat.authSessionId.';
-const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit.remoteSession.token';
+export const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit.remoteSession.token';
 const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit.remoteSession.sessionId';
-const REMOTE_SESSION_CLIENT_ID_STORAGE_KEY = 'aglit.remoteSession.clientId';
+export const REMOTE_SESSION_CLIENT_ID_STORAGE_KEY = 'aglit.remoteSession.clientId';
 const REMOTE_USER_EMAIL_STORAGE_KEY = 'aglit.remoteUser.email';
 const ACCESS_TOKEN_COOKIE = 'aglit_access_token';
+
+export const REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT = 'aglit:remote-session-credentials-changed';
+
+const notifyRemoteSessionCredentialsChanged = (key: string): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  window.dispatchEvent(
+    new CustomEvent(REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT, {
+      detail: { key },
+    })
+  );
+};
 
 const sanitizeToken = (token: unknown): string | null => {
   if (typeof token !== 'string') {
@@ -486,25 +499,11 @@ export const getPublicChatAuthSessionId = (): string | null => {
   }
 
   const scopedStorageKey = getScopedPublicChatAuthSessionStorageKey();
-  if (scopedStorageKey) {
-    const sessionMap = ((window as any).__PUBLIC_CHAT_AUTH_SESSION_IDS__ ??= {}) as Record<
-      string,
-      string
-    >;
-    const cachedScoped = sanitizeToken(sessionMap[scopedStorageKey]);
-    if (cachedScoped && !shouldIgnoreSyntheticWorkspacePublicChatSessionId(cachedScoped)) {
-      return cachedScoped;
-    }
-  } else {
-    const cached = sanitizeToken((window as any).__PUBLIC_CHAT_AUTH_SESSION_ID__);
-    if (cached && !shouldIgnoreSyntheticWorkspacePublicChatSessionId(cached)) {
-      return cached;
-    }
-  }
-
+  let storageReadSucceeded = false;
   try {
     if (scopedStorageKey) {
       const storedScoped = window.localStorage.getItem(scopedStorageKey);
+      storageReadSucceeded = true;
       if (storedScoped && storedScoped.trim()) {
         const trimmed = storedScoped.trim();
         if (shouldIgnoreSyntheticWorkspacePublicChatSessionId(trimmed)) {
@@ -518,8 +517,14 @@ export const getPublicChatAuthSessionId = (): string | null => {
         sessionMap[scopedStorageKey] = trimmed;
         return trimmed;
       }
+      const sessionMap = ((window as any).__PUBLIC_CHAT_AUTH_SESSION_IDS__ ??= {}) as Record<
+        string,
+        string
+      >;
+      delete sessionMap[scopedStorageKey];
     } else {
       const stored = window.localStorage.getItem(PUBLIC_CHAT_AUTH_SESSION_KEY);
+      storageReadSucceeded = true;
       if (stored && stored.trim()) {
         if (shouldIgnoreSyntheticWorkspacePublicChatSessionId(stored.trim())) {
           window.localStorage.removeItem(PUBLIC_CHAT_AUTH_SESSION_KEY);
@@ -528,9 +533,28 @@ export const getPublicChatAuthSessionId = (): string | null => {
         (window as any).__PUBLIC_CHAT_AUTH_SESSION_ID__ = stored.trim();
         return stored.trim();
       }
+      delete (window as any).__PUBLIC_CHAT_AUTH_SESSION_ID__;
     }
   } catch (error) {
     console.warn('⚠️ Failed to read public chat auth session ID from storage:', error);
+  }
+
+  if (!storageReadSucceeded) {
+    if (scopedStorageKey) {
+      const sessionMap = ((window as any).__PUBLIC_CHAT_AUTH_SESSION_IDS__ ??= {}) as Record<
+        string,
+        string
+      >;
+      const cachedScoped = sanitizeToken(sessionMap[scopedStorageKey]);
+      if (cachedScoped && !shouldIgnoreSyntheticWorkspacePublicChatSessionId(cachedScoped)) {
+        return cachedScoped;
+      }
+    } else {
+      const cached = sanitizeToken((window as any).__PUBLIC_CHAT_AUTH_SESSION_ID__);
+      if (cached && !shouldIgnoreSyntheticWorkspacePublicChatSessionId(cached)) {
+        return cached;
+      }
+    }
   }
 
   const querySessionId = getLocationPublicChatSessionId();
@@ -913,19 +937,24 @@ export const getRemoteSessionToken = (): string | null => {
   }
 
   const cached = sanitizeToken((window as any).__AGLIT_REMOTE_SESSION_TOKEN__);
-  if (cached) {
-    return cached;
-  }
-
   try {
     const stored = window.localStorage.getItem(REMOTE_SESSION_TOKEN_STORAGE_KEY);
     if (stored && stored.trim()) {
       const trimmed = stored.trim();
+      if (cached !== trimmed) {
+        notifyRemoteSessionCredentialsChanged(REMOTE_SESSION_TOKEN_STORAGE_KEY);
+      }
       (window as any).__AGLIT_REMOTE_SESSION_TOKEN__ = trimmed;
       return trimmed;
     }
   } catch (error) {
     console.warn('⚠️ Failed to read remote session token from storage:', error);
+  }
+
+  // Mobile bootstrap may inject the credential before its bridge persists it.
+  // Preserve that valid in-memory handoff when shared storage is still empty.
+  if (cached) {
+    return cached;
   }
 
   // Fallback: check the aglit_remote_session cookie (set by server after 2FA)
@@ -939,7 +968,7 @@ export const getRemoteSessionToken = (): string | null => {
           const value = decodeURIComponent(valueParts.join('='));
           if (value && value.trim()) {
             const trimmed = value.trim();
-            (window as any).__AGLIT_REMOTE_SESSION_TOKEN__ = trimmed;
+            setRemoteSessionToken(trimmed);
             return trimmed;
           }
         }
@@ -1023,19 +1052,22 @@ export const getRemoteSessionId = (): string | null => {
   }
 
   const cached = sanitizeToken((window as any).__AGLIT_REMOTE_SESSION_ID__);
-  if (cached) {
-    return cached;
-  }
-
   try {
     const stored = window.localStorage.getItem(REMOTE_SESSION_ID_STORAGE_KEY);
     if (stored && stored.trim()) {
       const trimmed = stored.trim();
+      if (cached !== trimmed) {
+        notifyRemoteSessionCredentialsChanged(REMOTE_SESSION_ID_STORAGE_KEY);
+      }
       (window as any).__AGLIT_REMOTE_SESSION_ID__ = trimmed;
       return trimmed;
     }
   } catch (error) {
     console.warn('⚠️ Failed to read remote session ID from storage:', error);
+  }
+
+  if (cached) {
+    return cached;
   }
 
   return null;
@@ -1060,10 +1092,6 @@ export const getRemoteSessionClientId = (): string => {
   }
 
   const cached = sanitizeToken((window as any).__AGLIT_REMOTE_CLIENT_ID__);
-  if (cached) {
-    return cached;
-  }
-
   let stored: string | null = null;
   try {
     stored = window.localStorage.getItem(REMOTE_SESSION_CLIENT_ID_STORAGE_KEY);
@@ -1071,10 +1099,11 @@ export const getRemoteSessionClientId = (): string => {
     console.warn('⚠️ Failed to read remote session client ID from storage:', error);
   }
 
-  const normalized =
-    typeof stored === 'string' && stored.trim().length > 0
-      ? stored.trim()
-      : generateClientInstanceId();
+  const normalized = sanitizeToken(stored) ?? cached ?? generateClientInstanceId();
+
+  if (cached && cached !== normalized) {
+    notifyRemoteSessionCredentialsChanged(REMOTE_SESSION_CLIENT_ID_STORAGE_KEY);
+  }
 
   (window as any).__AGLIT_REMOTE_CLIENT_ID__ = normalized;
 

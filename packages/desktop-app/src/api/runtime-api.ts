@@ -271,6 +271,9 @@ import {
   getRemoteSessionId,
   getRemoteSessionToken,
   getRemotePublicApiAuthHeaders,
+  REMOTE_SESSION_CLIENT_ID_STORAGE_KEY,
+  REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT,
+  REMOTE_SESSION_TOKEN_STORAGE_KEY,
   REMOTE_API_PREFIX,
   getRemoteWorkspaceIdFromLocation,
   getRemoteUserAuthHeaders,
@@ -1378,6 +1381,27 @@ const isRuntimeRemoteSessionSetupRequiredReason = (reason: string | null): boole
 let remoteSessionRepairInflight: Promise<boolean> | null = null;
 let remoteSessionFreshBindingInflight: Promise<boolean> | null = null;
 let remoteSessionFreshBindingKey: string | null = null;
+let remoteSessionRepairFailure: {
+  bindingKey: string;
+  retryAfter: number;
+} | null = null;
+
+const REMOTE_SESSION_REPAIR_FAILURE_COOLDOWN_MS = 15_000;
+const REMOTE_SESSION_CHALLENGE_REPAIR_COOLDOWN_MS = 5 * 60_000;
+
+if (typeof window !== 'undefined') {
+  window.addEventListener(REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT, event => {
+    const changedKey = event instanceof CustomEvent ? event.detail?.key : null;
+    if (changedKey === REMOTE_SESSION_TOKEN_STORAGE_KEY) {
+      clearDerivedKeyCache();
+      remoteSessionRepairFailure = null;
+    }
+    if (changedKey === REMOTE_SESSION_CLIENT_ID_STORAGE_KEY) {
+      remoteSessionFreshBindingKey = null;
+      remoteSessionRepairFailure = null;
+    }
+  });
+}
 
 const fingerprintStringForLog = async (value: unknown): Promise<string | null> => {
   const normalized = typeof value === 'string' ? value.trim() : '';
@@ -1450,15 +1474,27 @@ const repairRemoteSessionAuth = async (
     }
   }
 
+  const workspaceId = getScopedAglitReferenceId();
+  const deviceId = getRemoteDeviceId();
+  const clientInstanceId = getRemoteSessionClientId();
+  const repairBindingKey = `${deviceId ?? ''}:${workspaceId ?? ''}:${clientInstanceId}`;
+  if (
+    remoteSessionRepairFailure?.bindingKey === repairBindingKey &&
+    remoteSessionRepairFailure.retryAfter > Date.now()
+  ) {
+    return false;
+  }
+  if (remoteSessionRepairFailure && remoteSessionRepairFailure.retryAfter <= Date.now()) {
+    remoteSessionRepairFailure = null;
+  }
+
   if (remoteSessionRepairInflight) {
     return remoteSessionRepairInflight;
   }
 
   remoteSessionRepairInflight = (async (): Promise<boolean> => {
-    const workspaceId = getScopedAglitReferenceId();
-    const deviceId = getRemoteDeviceId();
-    const clientInstanceId = getRemoteSessionClientId();
     const runtimeSessionId = extractSessionIdFromPath(sourcePath);
+    let authFailureReason: string | null = null;
 
     console.warn('[RuntimeAPI] Repairing remote session auth binding', {
       reason,
@@ -1467,8 +1503,6 @@ const repairRemoteSessionAuth = async (
       hasDeviceId: Boolean(deviceId),
       before: await collectRemoteCryptoLogContext(),
     });
-
-    clearDerivedKeyCache();
 
     let authPath = `${getResolvedRemoteApiPrefix()}/auth`;
     if (workspaceId) {
@@ -1512,6 +1546,8 @@ const repairRemoteSessionAuth = async (
         });
         const payload = await readRemoteAuthPayload(response);
         if (!response.ok || payload?.authenticated !== true) {
+          authFailureReason =
+            payload?.reason ?? payload?.error ?? payload?.message ?? `http_${response.status}`;
           console.warn('[RuntimeAPI] Remote session auth repair failed', {
             status: response.status,
             authenticated: payload?.authenticated,
@@ -1523,27 +1559,48 @@ const repairRemoteSessionAuth = async (
       },
     });
 
-    clearDerivedKeyCache();
-    // Pre-warm the derived AES key under the (possibly new) storage key so the
-    // immediate retry picks up the freshly stored client+server key material
-    // without an extra async derivation window that could race with headers.
-    try {
-      await tryGetDerivedAesKeyBase64();
-    } catch {
-      // Non-fatal; the retry path will derive on demand.
+    const repaired = Boolean(result?.bootstrap?.sessionId && result?.bootstrap?.sessionToken);
+    if (repaired) {
+      remoteSessionRepairFailure = null;
+      clearDerivedKeyCache();
+      // Pre-warm the derived AES key under the (possibly new) storage key so the
+      // immediate retry picks up the freshly stored client+server key material
+      // without an extra async derivation window that could race with headers.
+      try {
+        await tryGetDerivedAesKeyBase64();
+      } catch {
+        // Non-fatal; the retry path will derive on demand.
+      }
+      console.warn('[RuntimeAPI] Remote session auth repair committed', {
+        reason,
+        path: sourcePath,
+        repaired: true,
+        bootstrapSessionId: result?.bootstrap?.sessionId ?? null,
+        hasBootstrapToken: true,
+        afterCommit: await collectRemoteCryptoLogContext(),
+      });
+    } else {
+      remoteSessionRepairFailure = {
+        bindingKey: repairBindingKey,
+        retryAfter:
+          Date.now() +
+          (authFailureReason === 'challenge_required'
+            ? REMOTE_SESSION_CHALLENGE_REPAIR_COOLDOWN_MS
+            : REMOTE_SESSION_REPAIR_FAILURE_COOLDOWN_MS),
+      };
     }
-    console.warn('[RuntimeAPI] Remote session auth repair committed', {
-      reason,
-      path: sourcePath,
-      repaired: Boolean(result?.bootstrap?.sessionId && result?.bootstrap?.sessionToken),
-      bootstrapSessionId: result?.bootstrap?.sessionId ?? null,
-      hasBootstrapToken: Boolean(result?.bootstrap?.sessionToken),
-      afterCommit: await collectRemoteCryptoLogContext(),
+    return repaired;
+  })()
+    .catch(error => {
+      remoteSessionRepairFailure = {
+        bindingKey: repairBindingKey,
+        retryAfter: Date.now() + REMOTE_SESSION_REPAIR_FAILURE_COOLDOWN_MS,
+      };
+      throw error;
+    })
+    .finally(() => {
+      remoteSessionRepairInflight = null;
     });
-    return Boolean(result?.bootstrap?.sessionId && result?.bootstrap?.sessionToken);
-  })().finally(() => {
-    remoteSessionRepairInflight = null;
-  });
 
   return remoteSessionRepairInflight;
 };
@@ -1609,12 +1666,15 @@ const ensureFreshRemoteSessionBindingForRequest = async (
       path
     )
       .then(repaired => {
-        if (repaired) {
-          remoteSessionFreshBindingKey = bindingKey;
-        }
+        // This is a proactive, best-effort refresh. Record the attempt even when
+        // auth requires an explicit challenge so every chat/state poll does not
+        // repeat the same failed bootstrap forever. A protected-request 401 still
+        // follows the normal repair/auth-required path below.
+        remoteSessionFreshBindingKey = bindingKey;
         return repaired;
       })
       .catch(error => {
+        remoteSessionFreshBindingKey = bindingKey;
         console.warn('[RuntimeAPI] Fresh remote session binding failed before request:', {
           path,
           error,
@@ -1901,6 +1961,9 @@ const makeRequest = async <T>(
       : {}),
     waitForCredentials: willEncryptRemotePayload ? false : undefined,
   });
+  const requestRemoteSessionToken = isRemoteSessionContext
+    ? (headers['X-Aglit-Remote-Session'] ?? headers['x-aglit-remote-session'] ?? null)
+    : null;
   if (willEncryptRemotePayload) {
     await waitForStableRemoteSessionCredentials(context, path, 'before-fetch');
     const tokenBeforeFetch = getRemoteSessionToken();
@@ -1978,6 +2041,33 @@ const makeRequest = async <T>(
   const proxiedOrigin = response.headers.get('x-aglit-proxied-origin');
   if (proxiedOrigin) {
     setDesktopDirectUrl(proxiedOrigin);
+  }
+
+  if (
+    response.status === 401 &&
+    isRemoteSessionContext &&
+    !remoteCredentialDriftRecoveryAttempted
+  ) {
+    const currentRemoteSessionToken = getRemoteSessionToken();
+    if (
+      requestRemoteSessionToken &&
+      currentRemoteSessionToken &&
+      requestRemoteSessionToken !== currentRemoteSessionToken
+    ) {
+      remoteSessionFreshBindingKey = getRemoteSessionFreshBindingKey();
+      console.warn('[RuntimeAPI] Retrying stale request with current remote session credentials', {
+        method,
+        path,
+      });
+      await waitForStableRemoteSessionCredentials(context, path, 'stale-response-retry');
+      return makeRequest<T>(context, method, path, body, options, {
+        publicAuthRecoveryAttempted,
+        publicOwnerRecoveryAttempted,
+        remoteDecryptRecoveryAttempted,
+        remoteCredentialDriftRecoveryAttempted: true,
+        remoteTunnelRetryAttempt,
+      });
+    }
   }
 
   let parsedBody: any;
@@ -2382,6 +2472,9 @@ const makeRawRequest = async (
       : {}),
     waitForCredentials: willEncryptRemotePayload ? false : undefined,
   });
+  const requestRemoteSessionToken = isRemoteSessionContext
+    ? (headers['X-Aglit-Remote-Session'] ?? headers['x-aglit-remote-session'] ?? null)
+    : null;
 
   if (willEncryptRemotePayload) {
     await waitForStableRemoteSessionCredentials(context, path, 'raw-before-fetch');
@@ -2418,6 +2511,30 @@ const makeRawRequest = async (
     ...(options?.cache ? { cache: options.cache } : {}),
     ...(options?.signal ? { signal: options.signal } : {}),
   });
+
+  if (
+    response.status === 401 &&
+    isRemoteSessionContext &&
+    !remoteCredentialDriftRecoveryAttempted
+  ) {
+    const currentRemoteSessionToken = getRemoteSessionToken();
+    if (
+      requestRemoteSessionToken &&
+      currentRemoteSessionToken &&
+      requestRemoteSessionToken !== currentRemoteSessionToken
+    ) {
+      remoteSessionFreshBindingKey = getRemoteSessionFreshBindingKey();
+      console.warn(
+        '[RuntimeAPI] Retrying stale raw request with current remote session credentials',
+        { method, path }
+      );
+      await waitForStableRemoteSessionCredentials(context, path, 'raw-stale-response-retry');
+      return makeRawRequest(context, method, path, body, options, {
+        ...retryState,
+        remoteCredentialDriftRecoveryAttempted: true,
+      });
+    }
+  }
 
   const proxiedOrigin = response.headers.get('x-aglit-proxied-origin');
   if (proxiedOrigin) {

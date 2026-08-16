@@ -60,6 +60,12 @@ let cachedDb: IDBDatabase | null = null;
 let cachedDeviceKey: CryptoKey | null = null; // Cache the derived AES key
 let cachedRawDeviceKey: Uint8Array | null = null;
 let cachedStorageKey: string | null = null;
+let derivedKeyCacheGeneration = 0;
+let derivedKeyInflight: {
+  storageKey: string;
+  generation: number;
+  promise: Promise<CryptoKey>;
+} | null = null;
 let credentialUpdatePromise: Promise<void> | null = null;
 let mobileBridgeCacheInvalidationInstalled = false;
 const volatileEncryptionEntries = new Map<string, StoredEncryptionEntry>();
@@ -70,9 +76,11 @@ const volatileEncryptionEntries = new Map<string, StoredEncryptionEntry>();
  * Useful when the server's public key may have changed.
  */
 export function clearDerivedKeyCache(): void {
+  derivedKeyCacheGeneration += 1;
   cachedDeviceKey = null;
   cachedRawDeviceKey = null;
   cachedStorageKey = null;
+  derivedKeyInflight = null;
 }
 
 const clearDerivedKeyCacheIfStorageKeyChanged = (storageKey: string): void => {
@@ -91,8 +99,7 @@ function installMobileBridgeCacheInvalidation(): void {
   }
   mobileBridgeCacheInvalidationInstalled = true;
   window.addEventListener('aglitMobileBridgeRuntimeUpdated', () => {
-    cachedDeviceKey = null;
-    cachedRawDeviceKey = null;
+    clearDerivedKeyCache();
   });
 }
 
@@ -398,14 +405,21 @@ function getInjectedEncryptionKeys(): InjectedEncryptionKeys | null {
  * Get the derived AES key for encryption/decryption.
  * Uses cached key if available, otherwise derives from ECDH.
  */
-async function getDerivedAesKey(): Promise<CryptoKey> {
-  installMobileBridgeCacheInvalidation();
-  const storageKey = getStorageKey();
-  clearDerivedKeyCacheIfStorageKeyChanged(storageKey);
-  if (cachedDeviceKey) {
-    return cachedDeviceKey;
+const cacheDerivedAesKey = (
+  storageKey: string,
+  generation: number,
+  aesKey: CryptoKey,
+  rawKey: Uint8Array
+): void => {
+  if (generation !== derivedKeyCacheGeneration || storageKey !== getStorageKey()) {
+    return;
   }
+  cachedDeviceKey = aesKey;
+  cachedRawDeviceKey = rawKey;
+  cachedStorageKey = storageKey;
+};
 
+async function deriveAesKey(storageKey: string, generation: number): Promise<CryptoKey> {
   // Check for injected keys from mobile app WebView
   const injectedKeys = getInjectedEncryptionKeys();
   if (injectedKeys) {
@@ -427,9 +441,7 @@ async function getDerivedAesKey(): Promise<CryptoKey> {
           false,
           ['encrypt', 'decrypt']
         );
-        cachedDeviceKey = aesKey;
-        cachedRawDeviceKey = hashedSecret;
-        cachedStorageKey = storageKey;
+        cacheDerivedAesKey(storageKey, generation, aesKey, hashedSecret);
         console.log('[requestEncryption] Derived AES key from injected mobile ECDH material');
         return aesKey;
       }
@@ -443,9 +455,7 @@ async function getDerivedAesKey(): Promise<CryptoKey> {
           false,
           ['encrypt', 'decrypt']
         );
-        cachedDeviceKey = aesKey;
-        cachedRawDeviceKey = rawKey;
-        cachedStorageKey = storageKey;
+        cacheDerivedAesKey(storageKey, generation, aesKey, rawKey);
         console.warn('[requestEncryption] Using legacy injected AES key from mobile app');
         return aesKey;
       }
@@ -506,10 +516,37 @@ async function getDerivedAesKey(): Promise<CryptoKey> {
     .join('');
   console.log(`🔐 [E2E] Derived AES key, fingerprint: ${fingerprint}`);
 
-  cachedDeviceKey = aesKey;
-  cachedRawDeviceKey = rawAesKey;
-  cachedStorageKey = storageKey;
+  cacheDerivedAesKey(storageKey, generation, aesKey, rawAesKey);
   return aesKey;
+}
+
+async function getDerivedAesKey(): Promise<CryptoKey> {
+  installMobileBridgeCacheInvalidation();
+  const storageKey = getStorageKey();
+  clearDerivedKeyCacheIfStorageKeyChanged(storageKey);
+  if (cachedDeviceKey) {
+    return cachedDeviceKey;
+  }
+
+  const generation = derivedKeyCacheGeneration;
+  const activeDerivation = derivedKeyInflight;
+  if (
+    activeDerivation &&
+    activeDerivation.storageKey === storageKey &&
+    activeDerivation.generation === generation
+  ) {
+    return activeDerivation.promise;
+  }
+
+  const promise = deriveAesKey(storageKey, generation);
+  derivedKeyInflight = { storageKey, generation, promise };
+  try {
+    return await promise;
+  } finally {
+    if (derivedKeyInflight?.promise === promise) {
+      derivedKeyInflight = null;
+    }
+  }
 }
 
 export type EncryptedPayloadEnvelope = RemoteSessionEncryptedPayloadEnvelope;

@@ -116,6 +116,9 @@ jest.mock('../config/api', () => ({
   getRemoteSessionToken: jest.fn(() => mockRemoteSessionToken),
   getRemoteUserAuthHeaders: jest.fn(() => ({ 'X-Aglit-User-Email': 'qa@example.com' })),
   getRemoteWorkspaceIdFromLocation: jest.fn(() => 'workspace-test'),
+  REMOTE_SESSION_CLIENT_ID_STORAGE_KEY: 'aglit.remoteSession.clientId',
+  REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT: 'aglit:remote-session-credentials-changed',
+  REMOTE_SESSION_TOKEN_STORAGE_KEY: 'aglit.remoteSession.token',
   REMOTE_API_PREFIX: '/remote-access/api',
   setDesktopDirectUrl: jest.fn(),
   setPublicChatAuthSessionId: jest.fn(),
@@ -195,6 +198,11 @@ const createMockResponse = (status: number, body: unknown) =>
 
 describe('RuntimeAPI remote encrypted auth repair', () => {
   beforeEach(() => {
+    window.dispatchEvent(
+      new CustomEvent('aglit:remote-session-credentials-changed', {
+        detail: { key: 'aglit.remoteSession.token' },
+      })
+    );
     jest.clearAllMocks();
     resetDesktopStreamStartRequestCoalescingForTests();
     window.localStorage.clear();
@@ -291,6 +299,97 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
       method: 'GET',
     });
     expect(mockSecurity.encryptPayload).not.toHaveBeenCalled();
+  });
+
+  it('retries a stale cross-tab 401 with the current credentials without repairing again', async () => {
+    let requestCount = 0;
+    (global.fetch as jest.Mock).mockImplementation(async (url: string, init: RequestInit) => {
+      if (!String(url).includes('/remote-access/api/system/settings')) {
+        throw new Error(`Unexpected fetch: ${url}`);
+      }
+
+      requestCount += 1;
+      if (requestCount === 1) {
+        // Ignore the request-start binding check; this assertion is specifically
+        // about whether the stale 401 launches another bootstrap afterward.
+        mockSecurity.authenticateAndCommitBootstrap.mockClear();
+        expect((init.headers as Record<string, string>)['X-Aglit-Remote-Session']).toBe(
+          'initial-token'
+        );
+        mockRemoteSessionToken = 'token-from-other-tab';
+        mockAesKeyBase64 = 'aes-token-from-other-tab';
+        return createMockResponse(401, {
+          authenticated: false,
+          reason: 'invalid_session',
+        });
+      }
+
+      expect((init.headers as Record<string, string>)['X-Aglit-Remote-Session']).toBe(
+        'token-from-other-tab'
+      );
+      return createMockResponse(200, { ok: true });
+    });
+
+    const api = new RuntimeAPI({ context: 'remote', agentId: 'agent-test' });
+
+    await expect(api.fetchJson('GET', '/system/settings')).resolves.toEqual({ ok: true });
+    expect(requestCount).toBe(2);
+    expect(mockSecurity.authenticateAndCommitBootstrap).not.toHaveBeenCalled();
+  });
+
+  it('attempts a challenge-gated proactive binding only once per client binding', async () => {
+    window.dispatchEvent(
+      new CustomEvent('aglit:remote-session-credentials-changed', {
+        detail: { key: 'aglit.remoteSession.clientId' },
+      })
+    );
+    (global.fetch as jest.Mock).mockImplementation(async (url: string) => {
+      if (String(url).includes('/remote-access/api/auth')) {
+        return createMockResponse(200, {
+          authenticated: false,
+          reason: 'challenge_required',
+        });
+      }
+      if (String(url).includes('/remote-access/api/system/settings')) {
+        return createMockResponse(200, { ok: true });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const api = new RuntimeAPI({ context: 'remote', agentId: 'agent-test' });
+    await expect(api.fetchJson('GET', '/system/settings')).resolves.toEqual({ ok: true });
+    await expect(api.fetchJson('GET', '/system/settings')).resolves.toEqual({ ok: true });
+
+    expect(mockSecurity.authenticateAndCommitBootstrap).toHaveBeenCalledTimes(1);
+  });
+
+  it('suppresses repeated missing-session repairs while a device challenge is pending', async () => {
+    window.dispatchEvent(
+      new CustomEvent('aglit:remote-session-credentials-changed', {
+        detail: { key: 'aglit.remoteSession.clientId' },
+      })
+    );
+    (global.fetch as jest.Mock).mockImplementation(async (url: string) => {
+      if (String(url).includes('/remote-access/api/auth')) {
+        return createMockResponse(200, {
+          authenticated: false,
+          reason: 'challenge_required',
+        });
+      }
+      if (String(url).includes('/remote-access/api/system/settings')) {
+        return createMockResponse(401, {
+          authenticated: false,
+          reason: 'missing_session',
+        });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const api = new RuntimeAPI({ context: 'remote', agentId: 'agent-test' });
+    await expect(api.fetchJson('GET', '/system/settings')).rejects.toMatchObject({ status: 401 });
+    await expect(api.fetchJson('GET', '/system/settings')).rejects.toMatchObject({ status: 401 });
+
+    expect(mockSecurity.authenticateAndCommitBootstrap).toHaveBeenCalledTimes(1);
   });
 
   it('retries remote GET tunnel failures twice before succeeding', async () => {
