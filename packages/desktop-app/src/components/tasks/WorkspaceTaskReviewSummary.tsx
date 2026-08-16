@@ -14,7 +14,7 @@ export function WorkspaceTaskReviewSummary({
   const content = (
     <>
       <Sparkles className="h-4 w-4 shrink-0 text-neutral-950" aria-hidden="true" />
-      <span className="min-w-0 overflow-hidden text-left">
+      <span className="hidden min-w-0 overflow-hidden text-left sm:block">
         <span
           className="block truncate text-[12px] font-semibold leading-4 text-slate-900 sm:text-[13px]"
           data-workspace-task-review-text="true"
@@ -31,20 +31,23 @@ export function WorkspaceTaskReviewSummary({
 
   return (
     <div
-      className="flex h-11 w-full min-w-0 max-w-[620px] items-center gap-2 overflow-hidden rounded-xl border border-neutral-200 bg-white px-3 shadow-sm shadow-neutral-950/5"
+      className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-sm shadow-neutral-950/5 sm:h-11 sm:w-full sm:min-w-0 sm:justify-start sm:px-3"
       data-workspace-task-review-summary="true"
     >
       {onOpen ? (
         <button
           type="button"
           onClick={onOpen}
-          className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden rounded-lg text-left transition hover:opacity-75"
-          aria-label="Open task review summary"
+          className="flex h-full w-full min-w-0 items-center justify-center gap-2 overflow-hidden rounded-lg text-left transition hover:opacity-75 sm:justify-start"
+          aria-label="Open Agent Review"
+          title="Open Agent Review"
         >
           {content}
         </button>
       ) : (
-        <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">{content}</div>
+        <div className="flex min-w-0 flex-1 items-center justify-center gap-2 overflow-hidden sm:justify-start">
+          {content}
+        </div>
       )}
     </div>
   );

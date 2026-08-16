@@ -179,7 +179,7 @@ const isTaskQualityReviewText = (value: string | undefined): value is string =>
 
 const WORKSPACE_TASK_REVIEW_DATABASE = 'workspace-task-review-artifacts';
 const WORKSPACE_TASK_REVIEW_MAX_MARKDOWN_LENGTH = 16_000;
-const WORKSPACE_TASK_REVIEW_MIN_REFRESH_INTERVAL_MS = 15 * 60 * 1000;
+const WORKSPACE_TASK_REVIEW_REFRESH_INTERVAL_MS = 8 * 60 * 60 * 1000;
 const activeWorkspaceTaskReviews = new Map<string, Promise<void>>();
 
 type WorkspaceTaskReviewArtifact = {
@@ -1894,6 +1894,11 @@ export class TaskTool extends BaseTool {
       succeededActive: taskEvidence.filter(task => classify(task) === 'succeeded-active'),
       runnable: taskEvidence.filter(task => classify(task) === 'runnable'),
     };
+    const hasActiveTasks =
+      buckets.blocked.length > 0 ||
+      buckets.running.length > 0 ||
+      buckets.succeededActive.length > 0 ||
+      buckets.runnable.length > 0;
     const sortReviewEvidence = (
       left: (typeof taskEvidence)[number],
       right: (typeof taskEvidence)[number]
@@ -1953,14 +1958,15 @@ export class TaskTool extends BaseTool {
       WORKSPACE_TASK_REVIEW_DATABASE,
       workspaceId
     );
+    const previousReviewRequestedAt = existing?.agentReview.requestedAt;
+    const reviewIntervalElapsed =
+      !previousReviewRequestedAt ||
+      now - previousReviewRequestedAt >= WORKSPACE_TASK_REVIEW_REFRESH_INTERVAL_MS;
+    const reviewRefreshDue = hasActiveTasks && reviewIntervalElapsed;
     const reviewIsFresh =
       existing?.agentReview.status === 'ready' &&
-      existing.agentReview.sourceFingerprint === fingerprint;
-    const previousReviewRequestedAt = existing?.agentReview.requestedAt;
-    const reviewRefreshDue =
-      !reviewIsFresh &&
-      (!previousReviewRequestedAt ||
-        now - previousReviewRequestedAt >= WORKSPACE_TASK_REVIEW_MIN_REFRESH_INTERVAL_MS);
+      !reviewRefreshDue &&
+      (existing.agentReview.sourceFingerprint === fingerprint || !hasActiveTasks);
     const artifacts: WorkspaceTaskReviewArtifacts = {
       version: 1,
       workspaceId,
@@ -1992,7 +1998,7 @@ export class TaskTool extends BaseTool {
       'workspace-task-quality-review',
       workspaceId,
       fingerprint.slice(0, 12),
-      Math.floor(now / WORKSPACE_TASK_REVIEW_MIN_REFRESH_INTERVAL_MS),
+      Math.floor(now / WORKSPACE_TASK_REVIEW_REFRESH_INTERVAL_MS),
     ].join('-');
     const prompt = [
       'You are the canonical workspace primary agent performing an operator-facing task-system audit.',

@@ -777,19 +777,6 @@ const formatWeekRange = (weekStartMs: number): string => {
   return `${formatter.format(start)} - ${endFormatter.format(end)}`;
 };
 
-const formatTaskSummaryActivity = (activityMs: number): string => {
-  if (!activityMs) {
-    return 'No activity yet';
-  }
-  const formatter = new Intl.DateTimeFormat(undefined, {
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  });
-  return formatter.format(new Date(activityMs));
-};
-
 const TASK_STATUS_COLUMN_OPTIONS: Array<{ id: TaskStatusBucket; label: string }> = [
   { id: 'draft', label: 'Backlog' },
   { id: 'active', label: 'In Progress' },
@@ -882,42 +869,6 @@ const getDefaultNewTaskStart = (): { startDate: string; timeOfDay: string; timez
     timeOfDay: getLocalTimeInputValue(start),
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
   };
-};
-
-type TaskSummarySnapshotItem = {
-  id: string;
-  issueKey: string;
-  title: string;
-  activityMs: number;
-  activityLabel: string;
-  dependencyKeys: string[];
-  preview: string;
-};
-
-type TaskSummarySnapshot = {
-  total: number;
-  visible: number;
-  counts: Map<TaskStatusBucket, number>;
-  active: TaskSummarySnapshotItem[];
-  needsReview: TaskSummarySnapshotItem[];
-  completed: TaskSummarySnapshotItem[];
-};
-
-const formatTaskSummaryMarkdownList = (
-  items: TaskSummarySnapshotItem[],
-  emptyText: string
-): string => {
-  if (items.length === 0) {
-    return `- ${emptyText}`;
-  }
-  return items
-    .map(item => {
-      const dependencyText =
-        item.dependencyKeys.length > 0 ? ` Waiting on ${item.dependencyKeys.join(', ')}.` : '';
-      const previewText = item.preview ? ` ${item.preview}` : '';
-      return `- **${item.issueKey}** ${item.title} (${item.activityLabel}).${dependencyText}${previewText}`;
-    })
-    .join('\n');
 };
 
 const buildInitialNewTaskDraft = (
@@ -2096,10 +2047,6 @@ export const TasksPage = React.memo(function TasksPage() {
   >([]);
   const [notificationRecipientsLoading, setNotificationRecipientsLoading] = React.useState(false);
   const [taskSummaryOpen, setTaskSummaryOpen] = React.useState(false);
-  const [taskSummaryTab, setTaskSummaryTab] = React.useState<'quick' | 'review'>('quick');
-  const [taskQuickSummaryMarkdown, setTaskQuickSummaryMarkdown] = React.useState<string | null>(
-    null
-  );
   const [taskReviewArtifactStatus, setTaskReviewArtifactStatus] = React.useState<
     'loading' | 'ready' | 'stale' | 'error'
   >('loading');
@@ -2848,109 +2795,6 @@ export const TasksPage = React.memo(function TasksPage() {
       tasksView === 'list' ? compareTaskListSummaries : compareSummariesByActivityDesc
     );
   }, [filteredTaskSummaries, selectedWeekTaskSummaries, tasksView]);
-  const taskSummarySnapshot = React.useMemo<TaskSummarySnapshot>(() => {
-    const counts = new Map<TaskStatusBucket, number>(
-      TASK_STATUS_COLUMN_OPTIONS.map(option => [option.id, 0])
-    );
-    const rows = selectedWeekTaskSummaries.map(summary => {
-      const bucket = getTaskStatusBucket(summary, {
-        summaries: combinedTaskSummaries,
-        issueKeyBySummaryId,
-      });
-      counts.set(bucket, (counts.get(bucket) ?? 0) + 1);
-      const issueKey =
-        issueKeyBySummaryId.get(summary.id) ?? getSummaryTaskId(summary) ?? summary.id;
-      const context = getSummaryContext(summary);
-      const latestMessage =
-        typeof context?.recentPreviewLatestMessage === 'string'
-          ? context.recentPreviewLatestMessage.trim()
-          : '';
-      const dependencyKeys = getTaskDependencyIds(summary).map(dependencyId => {
-        const dependency = combinedTaskSummaries.find(candidate => {
-          if (candidate.id === dependencyId) {
-            return true;
-          }
-          return issueKeyBySummaryId.get(candidate.id) === dependencyId;
-        });
-        return dependency ? (issueKeyBySummaryId.get(dependency.id) ?? dependencyId) : dependencyId;
-      });
-      const activityMs = getSummaryActivityMs(summary);
-      return {
-        bucket,
-        item: {
-          id: summary.id,
-          issueKey,
-          title: summary.title?.trim() || issueKey,
-          activityMs,
-          activityLabel: formatTaskSummaryActivity(activityMs),
-          dependencyKeys,
-          preview: latestMessage || summary.preview?.trim() || '',
-        },
-      };
-    });
-    return {
-      total: selectedWeekTaskSummaries.length,
-      visible: statusFilteredTaskSummaries.length,
-      counts,
-      active: rows
-        .filter(row => row.bucket !== 'completed')
-        .sort((a, b) => b.item.activityMs - a.item.activityMs)
-        .map(row => row.item),
-      needsReview: rows
-        .filter(row => row.bucket === 'paused')
-        .sort((a, b) => b.item.activityMs - a.item.activityMs)
-        .map(row => row.item),
-      completed: rows
-        .filter(row => row.bucket === 'completed')
-        .sort((a, b) => b.item.activityMs - a.item.activityMs)
-        .slice(0, 5)
-        .map(row => row.item),
-    };
-  }, [
-    combinedTaskSummaries,
-    issueKeyBySummaryId,
-    selectedWeekTaskSummaries,
-    statusFilteredTaskSummaries.length,
-  ]);
-  const taskSnapshotMarkdown = React.useMemo(() => {
-    const statusLines = TASK_STATUS_COLUMN_OPTIONS.map(option => {
-      const count = taskSummarySnapshot.counts.get(option.id) ?? 0;
-      return `- **${option.label}:** ${count}`;
-    }).join('\n');
-    return [
-      '# Quick Summary',
-      '',
-      `${taskSummarySnapshot.active.length} active task${
-        taskSummarySnapshot.active.length === 1 ? '' : 's'
-      }, ${taskSummarySnapshot.needsReview.length} needing attention, and ${
-        taskSummarySnapshot.completed.length
-      } recently completed in this view.`,
-      '',
-      '## Local snapshot',
-      `**Workspace:** ${selectedWorkspace.label || 'Current workspace'}`,
-      `**Visible:** ${taskSummarySnapshot.visible} of ${taskSummarySnapshot.total}`,
-      '',
-      '## Status',
-      statusLines,
-      '',
-      '## In progress',
-      formatTaskSummaryMarkdownList(taskSummarySnapshot.active, 'No active tasks'),
-      '',
-      '## Needs review',
-      formatTaskSummaryMarkdownList(taskSummarySnapshot.needsReview, 'No tasks need review'),
-      '',
-      '## Completed',
-      formatTaskSummaryMarkdownList(taskSummarySnapshot.completed, 'No completed tasks'),
-    ].join('\n');
-  }, [
-    selectedWorkspace.label,
-    taskSummarySnapshot.active,
-    taskSummarySnapshot.completed,
-    taskSummarySnapshot.counts,
-    taskSummarySnapshot.needsReview,
-    taskSummarySnapshot.total,
-    taskSummarySnapshot.visible,
-  ]);
   const taskArtifactSourceKey = React.useMemo(
     () =>
       JSON.stringify(
@@ -2997,16 +2841,13 @@ export const TasksPage = React.memo(function TasksPage() {
             }
           | undefined;
         if (!artifacts) return;
-        if (artifacts.quickSummary?.markdown) {
-          setTaskQuickSummaryMarkdown(artifacts.quickSummary.markdown);
-        }
         const review = artifacts.agentReview;
         setTaskReviewArtifactStatus(review?.status ?? 'loading');
         if (review?.markdown) {
           setTaskReviewMarkdown(review.markdown);
           setTaskReviewUpdateText(extractWorkspaceTaskReviewTitle(review.markdown));
         }
-        setTaskReviewUpdatedAt(review?.updatedAt ?? artifacts.quickSummary?.updatedAt ?? null);
+        setTaskReviewUpdatedAt(review?.updatedAt ?? null);
       } catch (error) {
         if (!disposed) {
           console.warn('[TasksPage] Failed to maintain task review artifacts:', error);
@@ -3147,10 +2988,7 @@ export const TasksPage = React.memo(function TasksPage() {
     <WorkspaceTaskReviewSummary
       text={taskReviewHeaderText}
       updatedLabel={taskReviewUpdatedLabel}
-      onOpen={() => {
-        setTaskSummaryTab('quick');
-        setTaskSummaryOpen(true);
-      }}
+      onOpen={() => setTaskSummaryOpen(true)}
     />
   );
   return (
@@ -3171,12 +3009,6 @@ export const TasksPage = React.memo(function TasksPage() {
           onNewChat={handleOpenNewChatPage}
           newChatHref={newChatHref}
         />
-        <div
-          className="flex shrink-0 justify-center pt-2 sm:pt-3"
-          data-tasks-review-summary-row="true"
-        >
-          {taskReviewSummary}
-        </div>
         <main className="relative flex min-h-0 min-w-0 max-w-full flex-1 flex-col overflow-hidden pt-3 sm:pt-4">
           <div className="aglit-tasks-header flex shrink-0 flex-col gap-3 pb-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between sm:gap-4 sm:pb-5">
             <div className="hidden min-w-0 flex-1 sm:block">
@@ -3316,6 +3148,12 @@ export const TasksPage = React.memo(function TasksPage() {
               />
             )}
           </section>
+          <div
+            className="flex shrink-0 justify-end pt-3 sm:w-full sm:justify-stretch sm:pt-4"
+            data-tasks-review-summary-row="true"
+          >
+            {taskReviewSummary}
+          </div>
         </main>
       </div>
       <NewTaskDialog
@@ -3358,10 +3196,10 @@ export const TasksPage = React.memo(function TasksPage() {
             <div className="flex items-start justify-between gap-4 border-b border-neutral-100 px-5 py-4">
               <div className="min-w-0">
                 <h2 id="task-summary-dialog-title" className="text-lg font-semibold leading-6">
-                  Task summaries
+                  Agent Review
                 </h2>
                 <p className="mt-1 text-sm font-medium leading-5 text-neutral-500">
-                  Precomputed workspace artifacts. Opening this dialog never starts a review.
+                  Evidence quality review from the workspace primary agent.
                 </p>
               </div>
               <button
@@ -3373,48 +3211,23 @@ export const TasksPage = React.memo(function TasksPage() {
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="flex gap-1 border-b border-neutral-100 px-5 pt-3" role="tablist">
-              {(
-                [
-                  ['quick', 'Quick Summary'],
-                  ['review', 'Agent Review'],
-                ] as const
-              ).map(([id, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  role="tab"
-                  aria-selected={taskSummaryTab === id}
-                  onClick={() => setTaskSummaryTab(id)}
-                  className={`rounded-t-lg px-3 py-2 text-sm font-semibold transition ${
-                    taskSummaryTab === id
-                      ? 'border-b-2 border-neutral-950 text-neutral-950'
-                      : 'text-neutral-500 hover:text-neutral-800'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
             <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
-              {taskSummaryTab === 'review' && taskReviewArtifactStatus !== 'ready' ? (
+              {taskReviewArtifactStatus !== 'ready' ? (
                 <div
                   className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900"
                   data-task-review-artifact-status={taskReviewArtifactStatus}
                 >
                   {taskReviewArtifactStatus === 'loading'
-                    ? 'Agent Review is being prepared in the background. Quick Summary is available now.'
+                    ? 'Agent Review is being prepared in the background.'
                     : taskReviewArtifactStatus === 'stale'
                       ? 'Showing the previous Agent Review while a newer review is prepared.'
-                      : 'Agent Review is temporarily unavailable. Quick Summary remains current.'}
+                      : 'Agent Review is temporarily unavailable.'}
                 </div>
               ) : null}
               <MarkdownRenderer
                 content={
-                  taskSummaryTab === 'quick'
-                    ? (taskQuickSummaryMarkdown ?? taskSnapshotMarkdown)
-                    : (taskReviewMarkdown ??
-                      '# Agent Review\n\nThe workspace primary agent review has not completed yet.')
+                  taskReviewMarkdown ??
+                  '# Agent Review\n\nThe workspace primary agent review has not completed yet.'
                 }
                 className="prose prose-neutral prose-sm max-w-none"
               />
