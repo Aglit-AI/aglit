@@ -55,13 +55,13 @@ import { ToolDetailDialog } from '../ToolDetailDialog';
 const TODOS_PER_PAGE = 12;
 const EMPTY_TOOL_EXECUTIONS: ToolExecutionRecord[] = [];
 const glassSurfaceClassName =
-  'relative overflow-hidden rounded-[22px] border border-white/10 bg-[linear-gradient(135deg,rgba(15,23,42,0.36),rgba(15,23,42,0.18))] shadow-[0_24px_60px_-34px_rgba(2,6,23,0.92),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[20px]';
+  'relative overflow-hidden rounded-[22px] border border-slate-700 bg-slate-950 shadow-[0_24px_60px_-34px_rgba(2,6,23,0.92),inset_0_1px_0_rgba(255,255,255,0.08)]';
 const glassInsetClassName =
-  'rounded-[18px] border border-white/10 bg-[linear-gradient(180deg,rgba(15,23,42,0.44),rgba(2,6,23,0.42))] shadow-[0_18px_42px_-32px_rgba(2,6,23,0.92),inset_0_1px_0_rgba(255,255,255,0.05)] backdrop-blur-[18px]';
+  'rounded-[18px] border border-slate-700 bg-slate-900 shadow-[0_18px_42px_-32px_rgba(2,6,23,0.92),inset_0_1px_0_rgba(255,255,255,0.06)]';
 const glassBadgeClassName =
-  'inline-flex items-center rounded-full border border-white/10 bg-white/[0.06] px-2 py-1 text-[10px] font-medium text-slate-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[12px]';
+  'inline-flex items-center rounded-full border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-medium text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]';
 const glassIconButtonClassName =
-  'inline-flex h-7 w-7 items-center justify-center rounded-full border border-white/10 bg-white/[0.05] text-slate-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[12px] transition';
+  'inline-flex h-7 w-7 items-center justify-center rounded-full border border-slate-700 bg-slate-900 text-slate-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition';
 
 // Helper functions
 const formatTimestamp = (value: string) => {
@@ -789,7 +789,7 @@ export const TodoListDialog = memo(function TodoListDialog({
                     onKeyDown={handleAddTodoKeyDown}
                     placeholder={t('chat.addTodoPlaceholder')}
                     disabled={isAddingTodo}
-                    className="min-w-0 flex-1 rounded-full border border-white/10 bg-[linear-gradient(135deg,rgba(15,23,42,0.36),rgba(15,23,42,0.20))] px-3 py-2 text-xs text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[18px] placeholder:text-slate-500 focus:border-white/25 focus:outline-none focus:ring-1 focus:ring-white/20 disabled:opacity-50"
+                    className="min-w-0 flex-1 rounded-full border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] placeholder:text-slate-400 focus:border-sky-400 focus:outline-none focus:ring-1 focus:ring-sky-400/30 disabled:opacity-50"
                   />
                   <button
                     type="button"

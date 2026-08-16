@@ -71,12 +71,16 @@ const compactDisplayPath = (filePath: string | undefined): string => {
 const FilePathLabel = memo(function FilePathLabel({ filePath }: { filePath?: string }) {
   const label = compactDisplayPath(filePath);
   if (!label) return null;
+  const suffixMatch = label.match(/^(.*?)(\.[^./\\]+)$/u);
+  const pathStem = suffixMatch?.[1] ?? label;
+  const suffix = suffixMatch?.[2] ?? '';
   return (
     <span
-      className="min-w-0 truncate rounded-md border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] text-foreground/75"
+      className="flex min-w-0 items-center rounded-md border border-border/60 bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] text-foreground/75"
       title={sanitizeDiffDisplayText(filePath ?? '')}
     >
-      {label}
+      <span className="min-w-0 truncate">{pathStem}</span>
+      {suffix ? <span className="shrink-0 font-semibold text-foreground">{suffix}</span> : null}
     </span>
   );
 });
@@ -143,7 +147,7 @@ export const FileUpdatePreview = memo(
             value={content}
             language={language}
             textSize="xs"
-            className="max-h-[200px] rounded border border-border/60"
+            className="h-36 rounded border border-border/60"
           />
         </div>
       );
@@ -210,7 +214,7 @@ export const FileViewPreview = memo(
               value={content}
               language={language}
               textSize="xs"
-              className="max-h-[200px] border-0 bg-transparent shadow-none"
+              className="h-36 border-0 bg-transparent shadow-none"
             />
           )
         )}

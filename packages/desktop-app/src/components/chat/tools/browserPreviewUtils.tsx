@@ -1,5 +1,19 @@
 import { memo } from 'react';
 
+import { Globe } from 'lucide-react';
+
+import { ToolPillIcon } from '../shared/ToolPillIcon';
+
+export const BrowserToolIcon = memo(
+  ({ appIcon, size = 12 }: { appIcon?: string | null; size?: number }) =>
+    appIcon ? (
+      <ToolPillIcon src={appIcon} sizeClassName="h-3.5 w-3.5" fallback={<Globe size={size} />} />
+    ) : (
+      <Globe size={size} />
+    )
+);
+BrowserToolIcon.displayName = 'BrowserToolIcon';
+
 const formatValue = (value: unknown) => {
   if (value === null || value === undefined || value === '') return null;
   if (Array.isArray(value)) {
@@ -49,9 +63,7 @@ export const KeyValueGrid = memo(
             <div
               title={item.displayValue}
               style={valueClampStyle}
-              className={`text-slate-300 text-right break-words ${
-                item.mono ? 'font-mono' : ''
-              }`}
+              className={`text-slate-300 text-right break-words ${item.mono ? 'font-mono' : ''}`}
             >
               {item.displayValue}
             </div>

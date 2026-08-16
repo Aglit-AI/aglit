@@ -65,14 +65,18 @@ export const MarkTodoDoneResponse = memo(({ args, result, isError, _meta }: Tool
         success
           ? isCancelled
             ? t('toolResponse.todoCancelled')
-            : t('toolResponse.todoCompleted')
+            : content
+              ? `✓ ${content}`
+              : t('toolResponse.todoCompleted')
           : t('toolResponse.failedToUpdateTodo')
       }
       description={
-        content || typedResult?.completionSummary ? (
-          <div className="space-y-0.5 text-[10px] text-black/70">
-            {content ? <div className="text-black">{content}</div> : null}
-            {typedResult?.completionSummary ? <div>{typedResult.completionSummary}</div> : null}
+        typedResult?.completionSummary || (isCancelled && content) ? (
+          <div className="space-y-0.5 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1.5 text-[10px] text-emerald-900">
+            {isCancelled && content ? <div className="text-black">{content}</div> : null}
+            {typedResult?.completionSummary ? (
+              <div className="leading-relaxed">{typedResult.completionSummary}</div>
+            ) : null}
           </div>
         ) : undefined
       }

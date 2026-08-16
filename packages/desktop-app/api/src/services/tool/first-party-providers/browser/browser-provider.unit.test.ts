@@ -1729,12 +1729,15 @@ describe('BrowserProvider getToolPreview', () => {
 
     expect((browserService as any).getPageInfo).toHaveBeenCalledWith('browser-session-1');
     expect(preview).toEqual({
+      appId: 'com.google.Chrome',
+      appName: 'Chrome',
+      displayName: 'Chrome',
       currentUrl: 'https://suno.com/home',
       url: 'https://suno.com/home',
       domain: 'suno.com',
       website: 'suno.com',
       appIcon:
-        'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fsuno.com',
+        'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fwww.google.com%2Fchrome',
       tabName: 'Suno',
       windowName: 'Suno',
       title: 'Suno',
@@ -1763,12 +1766,15 @@ describe('BrowserProvider getToolPreview', () => {
 
     expect((chromeExtensionService as any).listTabs).toHaveBeenCalled();
     expect(preview).toEqual({
+      appId: 'com.google.Chrome',
+      appName: 'Chrome',
+      displayName: 'Chrome',
       currentUrl: 'https://news.ycombinator.com',
       url: 'https://news.ycombinator.com',
       domain: 'news.ycombinator.com',
       website: 'news.ycombinator.com',
       appIcon:
-        'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fnews.ycombinator.com',
+        'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fwww.google.com%2Fchrome',
       tabName: 'Hacker News',
       windowName: 'Hacker News',
       title: 'Hacker News',
@@ -1795,6 +1801,7 @@ describe('BrowserProvider getToolPreview', () => {
     expect(preview).toEqual({
       displayName: 'Chrome',
       appName: 'Chrome',
+      appId: 'com.google.Chrome',
       actionLabel: 'List Browser Windows',
       appIcon:
         'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fwww.google.com%2Fchrome',

@@ -1168,44 +1168,6 @@ function FormattedToolRequestAndResponseComponent({
         case 'query':
         case 'run_command':
           if (showResponse) {
-            const argsSessionId = toTrimmedString(args.sessionId);
-            // Older terminal calls used the chat session id in `args.sessionId`; newer calls use
-            // that field for the terminal session itself. Never mistake the chat route for a PTY.
-            const terminalSessionIdFromArgs =
-              argsSessionId && argsSessionId !== executionSessionId ? argsSessionId : null;
-            const terminalWindowId =
-              toTrimmedString(args.windowId) ??
-              terminalSessionIdFromArgs ??
-              toTrimmedString(componentPreviewMeta?.terminalSessionId) ??
-              toTrimmedString(componentPreviewMeta?.windowId) ??
-              toTrimmedString(meta?.terminalSessionId) ??
-              toTrimmedString(meta?.windowId) ??
-              previewStreamId ??
-              soleTerminalPreviewStreamId;
-            if (terminalWindowId && action !== 'query') {
-              return (
-                <div className="min-w-0 max-w-full space-y-2 overflow-hidden">
-                  <TerminalTypeResponse
-                    args={args}
-                    result={result}
-                    isError={execution.isError}
-                    _meta={componentPreviewMeta}
-                    renderOutputPreview={false}
-                  />
-                  <TerminalSnapshotPreview
-                    frame={(componentPreviewMeta?.latestFrame as VisualFrame | undefined) ?? null}
-                    windowId={terminalWindowId}
-                    terminalSessionId={terminalWindowId}
-                    streamLabel={previewStreamLabel}
-                    streamIcon={previewStreamIcon}
-                    streamId={previewStreamId ?? soleTerminalPreviewStreamId ?? terminalWindowId}
-                    streamSessionId={previewStreamSessionId}
-                    resolveStreamById={effectiveResolveStreamById}
-                    resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
-                  />
-                </div>
-              );
-            }
             return (
               <TerminalTypeResponse
                 args={args}

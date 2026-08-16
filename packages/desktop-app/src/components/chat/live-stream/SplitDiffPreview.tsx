@@ -151,14 +151,25 @@ const typeClasses: Record<DiffVisualType, string> = {
   separator: 'bg-muted/70 text-foreground/70 border-border/70 font-semibold',
 };
 
-const DiffCell = ({ text, type }: { text: string | null; type: DiffVisualType }) => {
+const DiffCell = ({
+  text,
+  type,
+  marker,
+}: {
+  text: string | null;
+  type: DiffVisualType;
+  marker?: string;
+}) => {
   const content = normalizeLine(text ?? '');
   return (
     <div
-      className={`whitespace-pre-wrap break-words overflow-wrap-anywhere border px-3 py-1 font-mono text-xs leading-relaxed ${typeClasses[type]}`}
+      className={`grid grid-cols-[1.25rem_minmax(0,1fr)] whitespace-pre-wrap break-words overflow-wrap-anywhere border px-2 py-1 font-mono text-[10px] leading-4 ${typeClasses[type]}`}
       style={{ wordBreak: 'break-word', overflowWrap: 'anywhere' }}
     >
-      {content || '\u00A0'}
+      <span className="select-none text-center font-semibold opacity-55" aria-hidden="true">
+        {marker ?? ''}
+      </span>
+      <span>{content || '\u00A0'}</span>
     </div>
   );
 };
@@ -177,8 +188,12 @@ function SplitDiffPreviewComponent({ diffText, className }: SplitDiffPreviewProp
 
   return (
     <div
-      className={`min-h-0 overflow-auto rounded-2xl border border-border/70 bg-card/40 ${className ?? ''}`}
+      className={`h-36 min-h-0 overflow-auto rounded-xl border border-border/70 bg-card/40 ${className ?? ''}`}
     >
+      <div className="sticky top-0 z-10 grid grid-cols-2 border-b border-border/70 bg-background/95 text-[9px] font-semibold uppercase tracking-wide text-muted-foreground backdrop-blur">
+        <div className="px-3 py-1.5">Before</div>
+        <div className="border-l border-border/70 px-3 py-1.5">After</div>
+      </div>
       <div className="grid grid-cols-2 gap-px">
         {rows.map(row => {
           if (row.leftType === 'separator' && row.rightType === 'separator') {
@@ -190,8 +205,16 @@ function SplitDiffPreviewComponent({ diffText, className }: SplitDiffPreviewProp
           }
           return (
             <div key={row.key} className="contents">
-              <DiffCell text={row.leftText} type={row.leftType} />
-              <DiffCell text={row.rightText} type={row.rightType} />
+              <DiffCell
+                text={row.leftText}
+                type={row.leftType}
+                marker={row.leftType === 'removed' ? '−' : ''}
+              />
+              <DiffCell
+                text={row.rightText}
+                type={row.rightType}
+                marker={row.rightType === 'added' ? '+' : ''}
+              />
             </div>
           );
         })}

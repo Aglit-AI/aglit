@@ -51,14 +51,17 @@ export const ToolPreviewHeader = memo(
         >
           {title}
         </span>
-        {resolvedAction ? (
-          <span className="inline-flex shrink-0 items-center" data-tool-preview-header-action>
-            {resolvedAction}
-          </span>
-        ) : null}
         {status ? (
           <span className="inline-flex shrink-0 items-center" data-tool-preview-header-status>
             {status}
+          </span>
+        ) : null}
+        {resolvedAction ? (
+          <span
+            className="ml-auto inline-flex shrink-0 items-center"
+            data-tool-preview-header-action
+          >
+            {resolvedAction}
           </span>
         ) : null}
       </div>

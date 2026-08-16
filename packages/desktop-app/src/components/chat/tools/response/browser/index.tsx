@@ -19,7 +19,7 @@ import {
 
 import { ToolPillIcon } from '../../../shared/ToolPillIcon';
 import { ScreenshotPreview } from '../../../tool-previews/screenshot-preview';
-import { KeyValueGrid } from '../../browserPreviewUtils';
+import { BrowserToolIcon, KeyValueGrid } from '../../browserPreviewUtils';
 import { ToolResponseProps, extractToolFramePath, extractTypedOutput } from '../../shared';
 
 export { BrowserNavigateResponse } from './BrowserNavigateResponse';
@@ -659,12 +659,16 @@ export const BrowserCloseTabResponse = memo(({ args, isError, _meta }: ToolRespo
     progress: result?.progress,
   };
   const tabIndex = args.tabIndex as number | undefined;
+  const appIcon =
+    typeof _meta?.appIcon === 'string' && _meta.appIcon.trim().length > 0
+      ? _meta.appIcon.trim()
+      : null;
   return (
     <div className="space-y-1">
       <div
         className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
       >
-        {isError ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
+        {isError ? <XCircle size={12} /> : <BrowserToolIcon appIcon={appIcon} />}
         <span className="font-medium text-xs">
           {tabIndex !== undefined
             ? t('toolResponse.tabClosedNum', { num: tabIndex })

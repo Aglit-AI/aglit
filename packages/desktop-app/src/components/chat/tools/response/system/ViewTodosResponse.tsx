@@ -2,7 +2,7 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo, useMemo, useRef } from 'react';
 
-import { ListChecks } from 'lucide-react';
+import { ListChecks, Loader2 } from 'lucide-react';
 
 import { ToolPreviewHeader } from '../../components/ToolPreviewHeader';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
@@ -22,6 +22,7 @@ interface ViewTodosToolOutput {
       displayName?: string;
     };
     cancelledReason?: string;
+    completionSummary?: string;
   }>;
   summary: {
     total: number;
@@ -95,6 +96,7 @@ export const ViewTodosResponse = memo(({ result, _meta }: ToolResponseProps) => 
         content: item.content || '',
         status: normalizeTodoStatus(item.status),
         cancelledReason: item.cancelledReason,
+        completionSummary: item.completionSummary,
       })),
     [typedResult?.items]
   );
@@ -111,6 +113,10 @@ export const ViewTodosResponse = memo(({ result, _meta }: ToolResponseProps) => 
   const completed = todos.filter(todo => todo.status === 'completed').length;
   const summary =
     typedResult?.summary ?? (todos.length > 0 ? { total: todos.length, completed } : null);
+  const hasDefinitiveEmptyState =
+    Array.isArray(typedResult?.items) &&
+    typedResult.items.length === 0 &&
+    typedResult.summary?.total === 0;
 
   return (
     <div className="space-y-1.5">
@@ -124,8 +130,13 @@ export const ViewTodosResponse = memo(({ result, _meta }: ToolResponseProps) => 
       />
       {todos.length > 0 ? (
         <TodoListSnapshot todos={todos} />
-      ) : (
+      ) : hasDefinitiveEmptyState ? (
         <div className="text-[10px] text-slate-400 italic">{t('toolResponse.noTodos')}</div>
+      ) : (
+        <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+          <Loader2 size={11} className="animate-spin" aria-hidden="true" />
+          <span>Loading todos…</span>
+        </div>
       )}
     </div>
   );

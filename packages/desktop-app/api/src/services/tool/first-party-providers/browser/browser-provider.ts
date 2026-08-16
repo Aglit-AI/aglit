@@ -31,6 +31,9 @@ import { BrowserSessionTool } from './tools/browser-session';
 export class BrowserProvider {
   name = 'browser';
   requiresAuth = false;
+  private static readonly DEFAULT_BROWSER_APP_ID = 'com.google.Chrome';
+  private static readonly DEFAULT_BROWSER_ICON =
+    'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fwww.google.com%2Fchrome';
   private static readonly BROWSER_APP_IDS = new Set([
     'com.apple.safari',
     'com.google.chrome',
@@ -231,7 +234,7 @@ export class BrowserProvider {
     args: Record<string, any>,
     sessionId?: string
   ): Record<string, any> | null {
-    const browserType = this.resolvePreviewBrowserType(args, sessionId);
+    const browserType = this.resolvePreviewBrowserType(args, sessionId) ?? 'chrome';
     const browserDisplayName =
       browserType === 'safari'
         ? 'Safari'
@@ -242,6 +245,14 @@ export class BrowserProvider {
             : browserType === 'chrome'
               ? 'Chrome'
               : null;
+    const browserAppId =
+      browserType === 'safari'
+        ? 'com.apple.Safari'
+        : browserType === 'firefox'
+          ? 'org.mozilla.firefox'
+          : browserType === 'edge'
+            ? 'com.microsoft.edgemac'
+            : BrowserProvider.DEFAULT_BROWSER_APP_ID;
     const browserIconUrl =
       browserType === 'safari'
         ? 'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fwww.apple.com%2Fsafari'
@@ -260,6 +271,7 @@ export class BrowserProvider {
     return {
       displayName: browserDisplayName ?? 'Browser',
       appName: browserDisplayName ?? 'Browser',
+      appId: browserAppId,
       actionLabel: 'List Browser Windows',
       ...(browserIconUrl ? { appIcon: browserIconUrl } : {}),
     };
@@ -1630,8 +1642,14 @@ export class BrowserProvider {
     }
     const pageContext = await this.resolveBrowserPreviewPageContext(safeArgs, sessionId);
     const domain = this.extractWebsiteDomain(pageContext.url);
+    const browserPreview = this.buildBrowserListingPreview(safeArgs, sessionId);
 
-    const preview: Record<string, any> = {};
+    const preview: Record<string, any> = {
+      appId: browserPreview?.appId ?? BrowserProvider.DEFAULT_BROWSER_APP_ID,
+      appName: browserPreview?.appName ?? 'Chrome',
+      displayName: browserPreview?.displayName ?? 'Chrome',
+      appIcon: browserPreview?.appIcon ?? BrowserProvider.DEFAULT_BROWSER_ICON,
+    };
     if (pageContext.url) {
       preview.currentUrl = pageContext.url;
       preview.url = pageContext.url;
@@ -1639,9 +1657,6 @@ export class BrowserProvider {
     if (domain) {
       preview.domain = domain;
       preview.website = domain;
-      preview.appIcon = `https://www.google.com/s2/favicons?sz=64&domain_url=${encodeURIComponent(
-        `https://${domain}`
-      )}`;
     }
     if (pageContext.title) {
       preview.tabName = pageContext.title;
@@ -1674,6 +1689,8 @@ export class BrowserProvider {
         isReadOnly: spec?.isReadOnly,
         inputSchema: tool.inputSchema as any,
         browserStreamLabel: (tool as any).browserStreamLabel,
+        appId: BrowserProvider.DEFAULT_BROWSER_APP_ID,
+        appIcon: BrowserProvider.DEFAULT_BROWSER_ICON,
       };
     });
   }

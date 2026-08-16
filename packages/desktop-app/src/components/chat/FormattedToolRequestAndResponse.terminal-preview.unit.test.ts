@@ -6,11 +6,10 @@ const source = fs.readFileSync(
   'utf8'
 );
 
-describe('p1_terminal type timeline preview', () => {
-  it('renders the real terminal stream snapshot when a terminal target is available', () => {
-    expect(source).toContain("case 'type':");
+describe('p1_terminal timeline preview routing', () => {
+  it('renders the real terminal stream snapshot for explicit terminal views', () => {
+    expect(source).toContain("case 'view':");
     expect(source).toContain('const terminalWindowId =');
-    expect(source).toContain('argsSessionId !== executionSessionId');
     expect(source).toContain('<TerminalSnapshotPreview');
     expect(source).toContain(
       'streamId={previewStreamId ?? soleTerminalPreviewStreamId ?? terminalWindowId}'
@@ -18,8 +17,9 @@ describe('p1_terminal type timeline preview', () => {
     expect(source).toContain('terminalSessionId={terminalWindowId}');
   });
 
-  it('suppresses the aggregated output excerpt when the real snapshot can be rendered', () => {
-    expect(source).toContain('renderOutputPreview={false}');
+  it('keeps terminal text responses separate from explicit view snapshots', () => {
+    expect(source).toContain('<TerminalTypeResponse');
+    expect(source).toContain('<TerminalSnapshotPreview');
   });
 
   it('uses the sole persisted terminal stream for legacy calls that only stored the chat id', () => {
@@ -28,7 +28,9 @@ describe('p1_terminal type timeline preview', () => {
     expect(source).toContain('previewStreamId ?? soleTerminalPreviewStreamId ?? terminalWindowId');
   });
 
-  it('keeps terminal query results on the text-only search path', () => {
-    expect(source).toContain("terminalWindowId && action !== 'query'");
+  it('keeps terminal type and query results on the structured text response path', () => {
+    expect(source).toContain("case 'type':");
+    expect(source).toContain("case 'query':");
+    expect(source).toContain('<TerminalTypeResponse');
   });
 });

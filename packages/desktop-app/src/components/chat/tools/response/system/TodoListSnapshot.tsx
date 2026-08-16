@@ -10,6 +10,7 @@ export interface TodoItem {
   status: 'pending' | 'in_progress' | 'processing' | 'completed' | 'cancelled';
   cancelledType?: string;
   cancelledReason?: string;
+  completionSummary?: string;
 }
 
 interface TodoListSnapshotProps {
@@ -58,12 +59,16 @@ const TodoItemRow = memo(({ item }: TodoItemRowProps) => {
   const StatusIcon = () => {
     switch (item.status) {
       case 'completed':
-        return <CheckCircle2 size={12} className="shrink-0 text-emerald-600 dark:text-emerald-300" />;
+        return (
+          <CheckCircle2 size={12} className="shrink-0 text-emerald-600 dark:text-emerald-300" />
+        );
       case 'cancelled':
         return <XCircle size={12} className="shrink-0 text-rose-600 dark:text-rose-300" />;
       case 'in_progress':
       case 'processing':
-        return <CircleDot size={12} className="shrink-0 animate-pulse text-sky-600 dark:text-sky-300" />;
+        return (
+          <CircleDot size={12} className="shrink-0 animate-pulse text-sky-600 dark:text-sky-300" />
+        );
       case 'pending':
       default:
         return <Circle size={12} className="shrink-0 text-muted-foreground" />;
@@ -105,6 +110,11 @@ const TodoItemRow = memo(({ item }: TodoItemRowProps) => {
             <span className="italic text-muted-foreground">{t('toolResponse.noContent')}</span>
           )}
         </p>
+        {item.status === 'completed' && item.completionSummary ? (
+          <p className="mt-0.5 text-[9px] leading-relaxed text-emerald-700 dark:text-emerald-300">
+            {item.completionSummary}
+          </p>
+        ) : null}
         {item.status === 'cancelled' && item.cancelledReason && (
           <p className="mt-0.5 text-[9px] italic text-muted-foreground">
             {t('toolResponse.reason')}: {item.cancelledReason}

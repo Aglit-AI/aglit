@@ -47,6 +47,7 @@ const INNER_WIDTH = 260;
 const INNER_HEIGHT = 150;
 const DEFAULT_SCALE = 0.74;
 const EMPHASIZED_SCALE = 0.92;
+const COLLAPSED_PREVIEW_HEIGHT = Math.ceil(INNER_HEIGHT * DEFAULT_SCALE);
 const ICON_BOX_SIZE_PX = 14;
 const stableCollapsedPreviewFrames = new Map<string, { path: string; src: string | null }>();
 
@@ -222,7 +223,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     const aggregateScale = emphasized ? EMPHASIZED_SCALE : DEFAULT_SCALE;
     const aggregateFrameStyle = {
       width: Math.ceil(INNER_WIDTH * aggregateScale),
-      height: Math.ceil(INNER_HEIGHT * aggregateScale),
+      height: COLLAPSED_PREVIEW_HEIGHT,
     };
     return (
       <button
@@ -260,7 +261,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     const scale = emphasized ? EMPHASIZED_SCALE : DEFAULT_SCALE;
     const frameStyle = {
       width: Math.ceil(INNER_WIDTH * scale),
-      height: Math.ceil(INNER_HEIGHT * scale),
+      height: COLLAPSED_PREVIEW_HEIGHT,
     };
     return (
       <button
@@ -298,8 +299,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     : false;
   const scale = emphasized ? EMPHASIZED_SCALE : DEFAULT_SCALE;
   const previewWidth = Math.ceil(INNER_WIDTH * scale);
-  const previewHeight = Math.ceil(INNER_HEIGHT * scale);
-  const frameStyle = { width: previewWidth, height: previewHeight };
+  const frameStyle = { width: previewWidth, height: COLLAPSED_PREVIEW_HEIGHT };
 
   if (shouldRenderLiveWebRtcPreview && displayEntry) {
     return (
@@ -498,7 +498,7 @@ function CollapsedStreamLoadingPreview({
   const scale = emphasized ? EMPHASIZED_SCALE : DEFAULT_SCALE;
   const frameStyle = {
     width: Math.ceil(INNER_WIDTH * scale),
-    height: Math.ceil(INNER_HEIGHT * scale),
+    height: COLLAPSED_PREVIEW_HEIGHT,
   };
   return (
     <button

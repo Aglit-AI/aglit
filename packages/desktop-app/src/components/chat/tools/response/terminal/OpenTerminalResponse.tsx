@@ -3,8 +3,9 @@ import { useTypedTranslation } from '@/i18n';
 import { memo } from 'react';
 
 import { P1TerminalOpenOutput } from '@aglit-ai/types';
-import { CheckCircle2, XCircle } from 'lucide-react';
+import { CheckCircle2, Folder, Terminal, XCircle } from 'lucide-react';
 
+import { ToolPreviewHeader } from '../../components/ToolPreviewHeader';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
 
 /** Response preview for p1_terminal (action=open) - shows the created terminal with CWD */
@@ -19,22 +20,30 @@ export const OpenTerminalResponse = memo(({ args, result, isError, _meta }: Tool
   const success = !isError && typedResult !== null;
 
   return (
-    <div className="space-y-1">
-      <div
-        className={`flex items-center gap-1.5 ${success ? 'text-emerald-300' : 'text-rose-300'}`}
-      >
-        {success ? <CheckCircle2 size={12} /> : <XCircle size={12} />}
-        <span className="font-medium text-[11px]">
-          {success ? t('toolResponse.terminalOpened') : t('toolResponse.failedToOpenTerminal')}
-        </span>
-      </div>
+    <div className="space-y-2 text-foreground">
+      <ToolPreviewHeader
+        icon={success ? <CheckCircle2 size={12} /> : <XCircle size={12} />}
+        title={success ? t('toolResponse.terminalOpened') : t('toolResponse.failedToOpenTerminal')}
+        tone={success ? 'success' : 'error'}
+      />
       {(windowId || workingDirectory || shell) && (
-        <div className="flex flex-col items-end gap-0.5 text-[10px]">
-          {windowId && <code className="text-amber-300 font-mono">{windowId}</code>}
+        <div className="rounded-lg border border-border/70 bg-slate-950 px-3 py-2 text-slate-100">
           {workingDirectory && (
-            <code className="text-slate-400 font-mono truncate max-w-full">{workingDirectory}</code>
+            <div className="flex min-w-0 items-center gap-2">
+              <Folder size={12} className="shrink-0 text-amber-300" />
+              <code className="min-w-0 truncate font-mono text-[10px] text-slate-200">
+                {workingDirectory}
+              </code>
+            </div>
           )}
-          {shell && <code className="text-slate-500 font-mono">{shell}</code>}
+          {(shell || windowId) && (
+            <div className="mt-1.5 flex min-w-0 items-center gap-2 border-t border-slate-800 pt-1.5">
+              <Terminal size={12} className="shrink-0 text-emerald-300" />
+              <code className="min-w-0 truncate font-mono text-[9px] text-slate-400">
+                {[shell, windowId].filter(Boolean).join(' · ')}
+              </code>
+            </div>
+          )}
         </div>
       )}
     </div>

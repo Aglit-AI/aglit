@@ -39,9 +39,10 @@ describe('ToolPreviewHeader', () => {
     expect(markup.indexOf('data-tool-preview-header-title')).toBeLessThan(
       markup.indexOf('data-tool-preview-header-action')
     );
-    expect(markup.indexOf('data-tool-preview-header-action')).toBeLessThan(
-      markup.indexOf('data-tool-preview-header-status')
+    expect(markup.indexOf('data-tool-preview-header-status')).toBeLessThan(
+      markup.indexOf('data-tool-preview-header-action')
     );
+    expect(markup).toContain('ml-auto inline-flex shrink-0 items-center');
     expect(markup).not.toMatch(/\babsolute\b|\btop-\d|\bright-\d/);
     expect(markup).toContain('padding-inline-start:env(safe-area-inset-left, 0px)');
     expect(markup).toContain('padding-inline-end:env(safe-area-inset-right, 0px)');

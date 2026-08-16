@@ -23,11 +23,11 @@ export const ScreenshotPreview = memo(
         {reason && <div className="text-[10px] text-muted-foreground italic">{reason}</div>}
         {description && <div className="text-xs text-muted-foreground">{description}</div>}
         {screenshotUrl && !imageError && (
-          <div className="overflow-hidden rounded-lg border border-border bg-background">
+          <div className="h-40 overflow-hidden rounded-lg border border-border bg-background">
             <SecureImage
               src={screenshotUrl}
               alt={title}
-              className="w-full h-auto max-h-[400px] object-contain"
+              className="h-full w-full object-cover object-top"
               onError={() => setFailedScreenshotUrl(screenshotUrl ?? null)}
             />
           </div>

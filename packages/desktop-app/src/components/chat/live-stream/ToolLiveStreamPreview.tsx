@@ -609,14 +609,14 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
           ) : null}
         </div>
       ) : null}
-      <div className="relative overflow-hidden rounded-lg border border-black/10 bg-black">
+      <div className="relative h-40 overflow-hidden rounded-lg border border-black/10 bg-black">
         {displayFrameSrc ? (
-          <div className="relative w-full overflow-hidden bg-black">
+          <div className="relative h-full w-full overflow-hidden bg-black">
             <SecureImage
               src={displayFrameSrc}
               assetId={displayFrameAssetId ?? undefined}
               alt={t('liveStream.preview.imageAlt')}
-              className="h-auto w-full select-none object-contain"
+              className="h-full w-full select-none object-contain"
               style={maxHeight ? { maxHeight } : undefined}
               draggable={false}
               onLoad={() => {
@@ -668,7 +668,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
               </div>
             ) : terminalPreviewState.primaryContent !== null ? (
               <div
-                className="relative h-[min(32vh,14rem)] min-h-[8rem] overflow-hidden bg-black py-1.5"
+                className="relative h-40 overflow-hidden bg-black py-1.5"
                 style={maxHeight ? { maxHeight } : undefined}
               >
                 <TerminalStreamView
