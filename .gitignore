@@ -245,6 +245,7 @@ packages/public-api/dist-bundle/
 packages/public-api/chat-dist/
 dist-dev/
 coverage/
+packages/desktop-app/coverage-server/
 
 # Generated action-tool artifacts (now output to dist/tools/ by sync-action-tools)
 packages/app-tools/src/tools/custom_*/main.js
