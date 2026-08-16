@@ -28,6 +28,7 @@ const SCRIPT_STORAGE_KEY = 'aglitUserScripts';
 const SCRIPT_BADGE_COLOR = '#2563EB';
 const DEBUGGER_IDLE_MS = 15000;
 const DEBUGGER_COMMAND_TIMEOUT_MS = 15000;
+const SCRIPT_EXECUTION_TIMEOUT_MS = 12000;
 const NATIVE_MESSAGE_TIMEOUT_DEFAULT_MS = 8000;
 const NATIVE_MESSAGE_TIMEOUT_MAX_MS = 120000;
 const debuggerDetachTimers = new Map(); // Map<tabId, timer> for per-tab idle detach
@@ -831,6 +832,7 @@ async function executeScriptWithFallback(tabId, code) {
       normalized.includes('cannot access contents of the page') ||
       normalized.includes('cannot access a chrome-extension:// url') ||
       normalized.includes('extension manifest must request permission') ||
+      normalized.includes('script execution timed out') ||
       normalized.includes('trustedscript') ||
       normalized.includes('trusted type')
     );
@@ -2922,6 +2924,14 @@ function executeScriptInTab(tabId, code, options = {}) {
 
   const runInWorld = world =>
     new Promise((resolve, reject) => {
+      let settled = false;
+      const timeout = setTimeout(() => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        reject(new Error(`Script execution timed out after ${SCRIPT_EXECUTION_TIMEOUT_MS}ms`));
+      }, SCRIPT_EXECUTION_TIMEOUT_MS);
       chrome.scripting.executeScript(
         {
           target: target(),
@@ -2942,6 +2952,11 @@ function executeScriptInTab(tabId, code, options = {}) {
           args: [code || ''],
         },
         results => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          clearTimeout(timeout);
           const err = chrome.runtime.lastError;
           if (err) {
             reject(new Error(err.message));
@@ -4349,7 +4364,7 @@ async function ensureOffscreenDocument() {
     await offscreenSetupPromise;
     return;
   }
-  offscreenSetupPromise = (async () => {
+  const setupPromise = (async () => {
     try {
       if (chrome.offscreen.hasDocument) {
         const hasDoc = await chrome.offscreen.hasDocument();
@@ -4366,7 +4381,14 @@ async function ensureOffscreenDocument() {
       console.warn('[Aglit] Failed to create offscreen document:', error.message);
     }
   })();
-  await offscreenSetupPromise;
+  offscreenSetupPromise = setupPromise;
+  try {
+    await setupPromise;
+  } finally {
+    if (offscreenSetupPromise === setupPromise) {
+      offscreenSetupPromise = null;
+    }
+  }
 }
 
 function scheduleNativeHostReconnect(hostName) {
@@ -4534,6 +4556,7 @@ chrome.runtime.onConnect.addListener(port => {
     if (offscreenKeepalivePort === port) {
       offscreenKeepalivePort = null;
     }
+    fireAndForget(ensureOffscreenDocument(), 'ensureOffscreenDocument:port-disconnect');
   });
 });
 
