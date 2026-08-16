@@ -3672,6 +3672,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
         return;
       }
       setSelectedLiveStream({ sessionId: targetSessionId, streamId });
+      if (streamSessionId && streamSessionId !== targetSessionId) {
+        setSelectedLiveStream({ sessionId: streamSessionId, streamId });
+      }
       if (options?.requestRetry !== false) {
         requestWebRtcRetryForStream(getWebRtcLiveStreamKey(targetSessionId, streamId));
       }
@@ -3682,6 +3685,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       isCompactStreamViewport,
       setSelectedLiveStream,
       stableSessionLaunchAgentId,
+      streamSessionId,
     ]
   );
   const handleSelectLiveStreamTile = React.useCallback(

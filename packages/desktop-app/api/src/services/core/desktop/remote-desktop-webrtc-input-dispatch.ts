@@ -1436,7 +1436,7 @@ const dispatchWebRtcInputOnceUnarbitrated = async (
         key: message.key.trim().toLowerCase(),
         keyEvent: 'press',
         modifiers: message.modifiers,
-        pid: processId,
+        pid: processId ?? undefined,
       });
     } else {
       const target =
