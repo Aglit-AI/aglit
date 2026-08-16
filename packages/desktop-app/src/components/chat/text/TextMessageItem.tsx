@@ -24,7 +24,9 @@ import {
   CheckCircle2,
   FileText,
   ImageIcon,
+  Maximize2,
   MessageCircle,
+  Minimize2,
   Music,
   Paperclip,
   Play,
@@ -51,6 +53,7 @@ import {
 } from '../shared/executeToolsModel';
 import { isToolExecutionPendingOrExecuting } from '../shared/toolExecutionStatus';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
+import { resolveAssistantCardTimestamp } from './assistantCardTimestamp';
 import { resolveCompletedTodoProofItemsFromMetadata } from './completedTodoProofItems';
 import {
   decodeCodexMarkersForPlainText,
@@ -74,6 +77,7 @@ const toTimestampValue = (value: Date | string | number | undefined): number | n
 };
 
 const TOOL_PREVIEW_MIN_VISIBLE_MS = 3000;
+const COMPACT_TOOL_PREVIEW_HEIGHT_CLASS = 'h-48';
 
 const FILE_VIEW_TOOL_IDS = new Set(['p1_file_view', 'p1_file_read']);
 
@@ -81,6 +85,36 @@ const getRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
+
+const reconcileAdvancedToolStatuses = (executions: ToolExecutionRecord[]): ToolExecutionRecord[] =>
+  executions.map((execution, index) => {
+    const hasLaterExecution = index < executions.length - 1;
+    if (
+      !hasLaterExecution ||
+      execution.approvalStatus === 'pending' ||
+      !isToolExecutionPendingOrExecuting(execution)
+    ) {
+      return execution;
+    }
+
+    const metadata = getRecord(execution.metadata);
+    return {
+      ...execution,
+      ...(execution.toolExecutionContext
+        ? {
+            toolExecutionContext: {
+              ...execution.toolExecutionContext,
+              status: 'completed',
+            },
+          }
+        : {}),
+      metadata: {
+        ...(metadata ?? {}),
+        isExecuting: false,
+        status: 'completed',
+      },
+    };
+  });
 
 const extractToolPreviewOutput = (
   execution: ToolExecutionRecord
@@ -728,6 +762,9 @@ export const MessageItem = memo(function MessageItem({
   const isUserMessage = message.role === 'user';
   const isAssistantMessage = message.role === 'assistant';
   const isSystemMessage = message.role === 'system';
+  const displayTimestamp = isAssistantMessage
+    ? resolveAssistantCardTimestamp(message.timestamp, tools)
+    : message.timestamp;
   const isLatestAssistant = Boolean(
     isAssistantMessage && isSameAssistantMessage(message, latestAssistantMessage)
   );
@@ -895,7 +932,7 @@ export const MessageItem = memo(function MessageItem({
       item.timestamp
     );
     const seen = new Set<string>();
-    return expandedTools.filter((tool, toolIdx) => {
+    const filteredTools = expandedTools.filter((tool, toolIdx) => {
       if (!tool) {
         return false;
       }
@@ -912,6 +949,7 @@ export const MessageItem = memo(function MessageItem({
       seen.add(key);
       return true;
     });
+    return reconcileAdvancedToolStatuses(filteredTools);
   }, [tools, item.timestamp]);
   const buildExecutionFromPendingApproval = useToolPresentationStore(
     (state: {
@@ -998,6 +1036,7 @@ export const MessageItem = memo(function MessageItem({
   const [formattedPreviewTool, setFormattedPreviewTool] = useState<ToolExecutionRecord | null>(
     rawFormattedPreviewTool
   );
+  const [isFormattedPreviewExpanded, setIsFormattedPreviewExpanded] = useState(false);
   const formattedPreviewKeyRef = useRef<string | null>(rawFormattedPreviewToolKey);
   const formattedPreviewShownAtRef = useRef<number>(rawFormattedPreviewToolKey ? Date.now() : 0);
 
@@ -1037,6 +1076,9 @@ export const MessageItem = memo(function MessageItem({
       window.clearTimeout(timeout);
     };
   }, [rawFormattedPreviewTool, rawFormattedPreviewToolKey]);
+  useEffect(() => {
+    setIsFormattedPreviewExpanded(false);
+  }, [rawFormattedPreviewToolKey]);
   const preferFormattedPreviewImageOnly = formattedPreviewTool
     ? shouldPreferImageOnlyToolPreview(formattedPreviewTool)
     : false;
@@ -1186,7 +1228,7 @@ export const MessageItem = memo(function MessageItem({
               {labelText}
             </span>
             <span className="text-[11px] text-neutral-400">
-              {formatTimestamp(message.timestamp)}
+              {formatTimestamp(displayTimestamp)}
             </span>
           </div>
 
@@ -1358,7 +1400,11 @@ export const MessageItem = memo(function MessageItem({
                 {formattedPreviewTool ? (
                   <div
                     data-prevent-assistant-dialog
-                    className="mt-3 max-h-[min(32rem,60vh)] w-full max-w-[56rem] overflow-auto rounded-[14px] border border-neutral-200 bg-white p-3 text-neutral-900 shadow-sm"
+                    className={`relative mt-3 w-full max-w-[56rem] rounded-[14px] border border-neutral-200 bg-white text-neutral-900 shadow-sm ${
+                      isFormattedPreviewExpanded
+                        ? 'max-h-[min(32rem,60vh)] overflow-auto p-3 pb-11'
+                        : `${COMPACT_TOOL_PREVIEW_HEIGHT_CLASS} overflow-hidden p-3 pb-10`
+                    }`}
                   >
                     <FormattedToolRequestAndResponse
                       execution={formattedPreviewTool}
@@ -1366,6 +1412,28 @@ export const MessageItem = memo(function MessageItem({
                       sessionId={session.id}
                       preferImageOnly={preferFormattedPreviewImageOnly}
                     />
+                    {!isFormattedPreviewExpanded ? (
+                      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-white via-white/95 to-transparent" />
+                    ) : null}
+                    <button
+                      type="button"
+                      data-prevent-assistant-dialog
+                      onClick={event => {
+                        event.stopPropagation();
+                        setIsFormattedPreviewExpanded(expanded => !expanded);
+                      }}
+                      className="absolute bottom-2 right-2 z-10 inline-flex h-7 items-center gap-1.5 rounded-full border border-neutral-200 bg-white px-2.5 text-[10px] font-medium text-neutral-700 shadow-sm transition hover:bg-neutral-50 focus:outline-none focus:ring-2 focus:ring-sky-400/40"
+                      aria-label={
+                        isFormattedPreviewExpanded ? 'Collapse tool preview' : 'Expand tool preview'
+                      }
+                    >
+                      {isFormattedPreviewExpanded ? (
+                        <Minimize2 size={12} aria-hidden="true" />
+                      ) : (
+                        <Maximize2 size={12} aria-hidden="true" />
+                      )}
+                      <span>{isFormattedPreviewExpanded ? 'Collapse' : 'Expand'}</span>
+                    </button>
                   </div>
                 ) : null}
               </>

@@ -1756,6 +1756,15 @@ export const collapseAssistantTimelineItems = (
 
     const message = item.data as AssistantChainMessage;
     if (message?.role === 'assistant') {
+      // A final response closes its assistant turn. During remote hydration the next thought can
+      // arrive before the user's just-sent message is persisted into the timeline; without this
+      // boundary it is merged into the previous assistant card until the user event catches up.
+      if (
+        activeAssistant &&
+        activeAssistant.chainEntries.some(entry => isAssistantFinalMessage(entry as SessionMessage))
+      ) {
+        flushAssistantChain();
+      }
       if (!activeAssistant) {
         activeAssistant = {
           startIndex: collapsed.length,
