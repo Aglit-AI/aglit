@@ -8082,7 +8082,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
       <div
         className={`aglit-new-chat-main-shell relative z-20 flex h-full min-h-0 w-full flex-col ${
-          fullscreenLiveStreamId ? 'p-0' : 'px-5 pb-5 pt-4 sm:px-7 sm:pb-7'
+          fullscreenLiveStreamId ? 'p-0' : 'aglit-new-chat-main-shell-padded px-5 pt-4 sm:px-7'
         } ${isRemoteLaunchedDesktopView ? 'is-remote-launched-desktop' : ''}`}
       >
         {!isRemoteLaunchedDesktopView && !fullscreenLiveStreamId ? (

@@ -152,8 +152,16 @@ describe('NewChatPage stream and composer layout', () => {
     expect(newChatPageSource).toContain('role="status" aria-live="polite"');
   });
 
-  it('keeps bottom breathing room around the web chat shell', () => {
-    expect(newChatPageSource).toContain("'px-5 pb-5 pt-4 sm:px-7 sm:pb-7'");
+  it('keeps safe-area-aware bottom breathing room around the web chat shell', () => {
+    const paddedShellRule = readRule('.aglit-new-chat-main-shell-padded {');
+    const widePaddedShellRule = readBlock(
+      indexCss,
+      '@media (min-width: 640px) {\n  .aglit-new-chat-main-shell-padded {'
+    );
+
+    expect(newChatPageSource).toContain("'aglit-new-chat-main-shell-padded px-5 pt-4 sm:px-7'");
+    expect(paddedShellRule).toContain('max(1.25rem, env(safe-area-inset-bottom))');
+    expect(widePaddedShellRule).toContain('max(1.75rem, env(safe-area-inset-bottom))');
     expect(newChatPageSource).not.toContain("'px-5 pb-0 pt-4 sm:px-7 sm:pb-0'");
   });
 

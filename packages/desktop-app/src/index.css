@@ -2575,6 +2575,16 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
   object-fit: cover;
 }
 
+.aglit-new-chat-main-shell-padded {
+  padding-bottom: max(1.25rem, env(safe-area-inset-bottom));
+}
+
+@media (min-width: 640px) {
+  .aglit-new-chat-main-shell-padded {
+    padding-bottom: max(1.75rem, env(safe-area-inset-bottom));
+  }
+}
+
 .aglit-new-chat-composer-input:empty {
   display: block;
 }
