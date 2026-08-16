@@ -5,11 +5,7 @@ import {
   type PublicApiRouteInput,
 } from '@aglit-ai/public-api-client';
 
-import {
-  getApiBaseUrl,
-  getRemotePublicApiAuthHeaders,
-  getRemoteUserAuthHeaders,
-} from '../../../config/api';
+import { getApiBaseUrl, getRemotePublicApiAuthHeaders } from '../../../config/api';
 import type {
   CloudflareRealtimeClientBindings,
   CloudflareRealtimeDataChannel,
@@ -76,7 +72,7 @@ const repairPublicAuth = (requestUrl: string): Promise<Response | null> => {
       method: 'GET',
       credentials: 'include',
       cache: 'no-store',
-      headers: { Accept: 'application/json', ...getRemoteUserAuthHeaders() },
+      headers: { Accept: 'application/json', ...getRemotePublicApiAuthHeaders() },
     })
       .catch(() => null)
       .finally(() => {

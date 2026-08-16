@@ -595,6 +595,39 @@ const REMOTE_TRANSIENT_TUNNEL_STATUS_CODES = new Set([
   502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 530,
 ]);
 const remoteTunnelCooldownByDevice = new Map<string, { until: number; failures: number }>();
+let publicCsrfRepairInflight: Promise<boolean> | null = null;
+
+const repairPublicCsrfCookie = (): Promise<boolean> => {
+  if (typeof window === 'undefined') {
+    return Promise.resolve(false);
+  }
+  if (!publicCsrfRepairInflight) {
+    publicCsrfRepairInflight = fetch(new URL('/api/users/me', window.location.origin), {
+      method: 'GET',
+      credentials: 'include',
+      cache: 'no-store',
+      headers: { Accept: 'application/json', ...getRemotePublicApiAuthHeaders() },
+    })
+      .then(response => response.ok)
+      .catch(() => false)
+      .finally(() => {
+        publicCsrfRepairInflight = null;
+      });
+  }
+  return publicCsrfRepairInflight;
+};
+
+const withoutStaleCsrfHeader = (
+  options: RuntimeRequestOptions | undefined
+): RuntimeRequestOptions | undefined => {
+  if (!options?.headers) {
+    return options;
+  }
+  const headers = Object.fromEntries(
+    Object.entries(options.headers).filter(([key]) => key.toLowerCase() !== 'x-aglit-csrf')
+  );
+  return { ...options, headers };
+};
 
 const getRemoteTunnelRetryLimit = (options?: RuntimeRequestOptions): number => {
   if (typeof options?.remoteTunnelRetryLimit !== 'number') {
@@ -2156,6 +2189,21 @@ const makeRequest = async <T>(
         ? 'invalid_session'
         : null);
     const messageToCheck = typeof errorMessage === 'string' ? errorMessage : '';
+    const isInvalidPublicCsrf =
+      response.status === 403 &&
+      (reason === 'csrf_invalid' || messageToCheck.toLowerCase().includes('invalid csrf'));
+    if (isInvalidPublicCsrf && !publicAuthRecoveryAttempted) {
+      const repaired = await repairPublicCsrfCookie();
+      if (repaired) {
+        return makeRequest<T>(context, method, path, body, withoutStaleCsrfHeader(options), {
+          publicAuthRecoveryAttempted: true,
+          publicOwnerRecoveryAttempted,
+          remoteDecryptRecoveryAttempted,
+          remoteCredentialDriftRecoveryAttempted,
+          remoteTunnelRetryAttempt,
+        });
+      }
+    }
     if (
       isRemoteSessionContext &&
       !publicOwnerRecoveryAttempted &&

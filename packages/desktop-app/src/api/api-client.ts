@@ -100,7 +100,7 @@ class ApiClient {
         method: 'GET',
         credentials: 'include',
         cache: 'no-store',
-        headers: { Accept: 'application/json', ...getRemoteUserAuthHeaders() },
+        headers: { Accept: 'application/json', ...getRemotePublicApiAuthHeaders() },
       });
       return response.ok && Boolean(readBrowserCookie(HOST_CSRF_COOKIE_NAME));
     } catch {

@@ -8962,6 +8962,15 @@ const handleChatRequest = async (c: HonoRequestContext) => {
             if (publicAuthUser) {
               const authService = c.get('authService') as AuthorizationService;
               const publicAuthSession = await authService.createSession(publicAuthUser);
+              headers.append(
+                'Set-Cookie',
+                `${authService.getCsrfCookieName()}=${encodeURIComponent(publicAuthSession.csrfToken)}; ${authService.getCsrfCookieOptions(
+                  {
+                    secure: url.protocol === 'https:',
+                    sameSite: 'Lax',
+                  }
+                )}`
+              );
               enriched = {
                 ...enriched,
                 authSessionId: publicAuthSession.sessionId,

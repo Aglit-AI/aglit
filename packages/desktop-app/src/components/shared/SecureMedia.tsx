@@ -1842,6 +1842,9 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
   const mountedRef = useRef(true);
   const currentUrlRef = useRef<string | undefined>(undefined);
   const currentAssetKeyRef = useRef<string | undefined>(undefined);
+  const onSignedUrlReadyRef = useRef(onSignedUrlReady);
+  onSignedUrlReadyRef.current = onSignedUrlReady;
+  const signedUrlFailedSourcesRef = useRef<Set<string>>(new Set());
   const signedUrlErrorCountsRef = useRef<Map<string, number>>(new Map());
   const secureFetchErrorCountsRef = useRef<Map<string, number>>(new Map());
   // Keep last good src to prevent flash - simple approach
@@ -1878,6 +1881,7 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
 
     const needsSecureFetch = urlNeedsSecureFetch(resolvedSrc);
     if (currentUrlRef.current !== resolvedSrc) {
+      signedUrlFailedSourcesRef.current.clear();
       signedUrlErrorCountsRef.current.clear();
       secureFetchErrorCountsRef.current.clear();
     }
@@ -1895,7 +1899,7 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
       }
       setDataSrc(resolvedSrc);
       lastGoodSrcRef.current = resolvedSrc;
-      onSignedUrlReady?.(resolvedSrc);
+      onSignedUrlReadyRef.current?.(resolvedSrc);
       return () => {
         if (retryTimeout !== null) {
           window.clearTimeout(retryTimeout);
@@ -1913,14 +1917,18 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
     }
 
     const resolveImageSource = async () => {
-      if (!isDeviceLatestFrameRequest(resolvedSrc)) {
+      const signedUrlRetryKey = cacheKey ?? resolvedSrc;
+      if (
+        !isDeviceLatestFrameRequest(resolvedSrc) &&
+        !signedUrlFailedSourcesRef.current.has(signedUrlRetryKey)
+      ) {
         try {
           const signedUrl = await runtimeAPI.signSecurityUrl(resolvedSrc);
           if (hasUrlSignature(signedUrl)) {
             if (mountedRef.current && currentUrlRef.current === resolvedSrc) {
               setDataSrc(signedUrl);
               lastGoodSrcRef.current = signedUrl;
-              onSignedUrlReady?.(signedUrl);
+              onSignedUrlReadyRef.current?.(signedUrl);
             }
             return;
           }
@@ -1939,7 +1947,7 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
           if (mountedRef.current && currentUrlRef.current === resolvedSrc) {
             setDataSrc(cached);
             lastGoodSrcRef.current = cached;
-            onSignedUrlReady?.(cached);
+            onSignedUrlReadyRef.current?.(cached);
           }
           return;
         }
@@ -1950,7 +1958,7 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
         if (mountedRef.current && currentUrlRef.current === resolvedSrc) {
           setDataSrc(dataUrl);
           lastGoodSrcRef.current = dataUrl;
-          onSignedUrlReady?.(dataUrl);
+          onSignedUrlReadyRef.current?.(dataUrl);
         }
       } catch (error) {
         if (isAssetStillProcessingError(error)) {
@@ -1999,7 +2007,7 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
         window.clearTimeout(retryTimeout);
       }
     };
-  }, [src, assetId, onSignedUrlReady, retryNonce, remoteScopeAuthReady, workspaceMediaAuthReady]);
+  }, [src, assetId, retryNonce, remoteScopeAuthReady, workspaceMediaAuthReady]);
 
   // Show last good src while loading to prevent flash
   const displaySrc = dataSrc ?? lastGoodSrcRef.current;
@@ -2012,12 +2020,13 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
       if (!failedSrc || !sourceUrl || !isSignedSessionAssetUrl(failedSrc)) {
         return;
       }
-      const retryKey = `${sourceUrl}\n${failedSrc}`;
+      const retryKey = getAssetCacheKey(sourceUrl, assetId) ?? sourceUrl;
       const previousFailures = signedUrlErrorCountsRef.current.get(retryKey) ?? 0;
-      if (previousFailures >= 2) {
+      if (previousFailures >= 1) {
         return;
       }
       signedUrlErrorCountsRef.current.set(retryKey, previousFailures + 1);
+      signedUrlFailedSourcesRef.current.add(retryKey);
       if (lastGoodSrcRef.current === failedSrc) {
         lastGoodSrcRef.current = undefined;
       }
@@ -2026,7 +2035,7 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
         setRetryNonce(current => current + 1);
       }
     },
-    [displaySrc, onError]
+    [assetId, displaySrc, onError]
   );
 
   if (!displaySrc) {
