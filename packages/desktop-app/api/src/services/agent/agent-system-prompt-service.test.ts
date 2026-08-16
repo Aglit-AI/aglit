@@ -590,4 +590,25 @@ describe('agent system prompt tool approval guidance', () => {
     expect(prompt).toContain('- Grok');
     expect(prompt?.match(/Skills \(follow these workflows when relevant\):/g)).toHaveLength(1);
   });
+
+  it('adds native dialog input recovery guidance only for the root agent', () => {
+    const rootPrompt = buildSystemPromptWithAssets({
+      id: ROOT_AGENT_ID,
+      name: 'Root Agent',
+      systemPrompt: '',
+      toolIds: [],
+    } as any);
+    const customPrompt = buildSystemPromptWithAssets({
+      id: 'custom-agent',
+      name: 'Custom Agent',
+      systemPrompt: '',
+      toolIds: [],
+    } as any);
+
+    expect(rootPrompt).toContain('BROWSER/APP INPUT RECOVERY');
+    expect(rootPrompt).toContain('inspect a fresh full-desktop view');
+    expect(rootPrompt).toContain('permission, clipboard, file-picker, security, approval');
+    expect(rootPrompt).toContain("retry with the target's native browser/app controls first");
+    expect(customPrompt).not.toContain('BROWSER/APP INPUT RECOVERY');
+  });
 });
