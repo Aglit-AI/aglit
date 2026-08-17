@@ -26,6 +26,7 @@ describe('mirrorProviderReadTool', () => {
       toolName: 'read_file',
       toolInput: { path: '/tmp/edited.ts' },
       toolUseId: 'native-edit-1:0',
+      toolReason: 'Inspecting the edited file',
     });
 
     expect(BaseRouter.handleApiRequest).toHaveBeenCalledWith(
@@ -33,6 +34,11 @@ describe('mirrorProviderReadTool', () => {
         method: 'POST',
         path: '/agents/agent-1/tools/execute',
         body: expect.objectContaining({
+          params: expect.objectContaining({
+            arguments: expect.objectContaining({
+              x_aglit_ai_tool_reason: 'Inspecting the edited file',
+            }),
+          }),
           _meta: expect.objectContaining({
             sessionId: 'session-1',
             conversationSessionId: 'session-1',

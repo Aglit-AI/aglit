@@ -173,6 +173,7 @@ export const mirrorProviderReadTool = async (params: {
   toolName: unknown;
   toolInput: ReadToolInput;
   toolUseId?: string | null;
+  toolReason?: string | null;
 }): Promise<void> => {
   const normalizedToolName = normalizeToolName(params.toolName);
   if (!normalizedToolName || !READ_TOOL_NAMES.has(normalizedToolName)) {
@@ -197,7 +198,10 @@ export const mirrorProviderReadTool = async (params: {
     return;
   }
 
-  const reason = `UI: Mirror ${params.provider} ${normalizedToolName} file read`;
+  const reason =
+    typeof params.toolReason === 'string' && params.toolReason.trim().length > 0
+      ? params.toolReason.trim()
+      : `UI: Mirror ${params.provider} ${normalizedToolName} file read`;
 
   for (const target of targets) {
     try {

@@ -34,6 +34,7 @@ describe('mirrorProviderNativeSearch', () => {
         exit_code: 0,
         aggregated_output: 'packages/desktop-app/file.ts:10:native search',
       },
+      toolReason: 'Finding the native search implementation',
     });
 
     expect(BaseRouter.handleApiRequest).toHaveBeenCalledWith(
@@ -48,6 +49,7 @@ describe('mirrorProviderNativeSearch', () => {
               pattern: 'native search',
               path: '/repo/packages/desktop-app',
               glob: '*.ts',
+              x_aglit_ai_tool_reason: 'Finding the native search implementation',
             }),
           }),
           _meta: expect.objectContaining({
@@ -97,6 +99,14 @@ describe('mirrorProviderNativeSearch', () => {
         JSON.stringify({
           type: 'item.completed',
           item: {
+            id: 'item-reasoning',
+            type: 'reasoning',
+            text: 'Locating the requested implementation',
+          },
+        }),
+        JSON.stringify({
+          type: 'item.completed',
+          item: {
             id: 'item-search',
             type: 'command_execution',
             command: `/bin/zsh -c "'/opt/homebrew/bin/rg' '--glob' '"'!.git/'"' '--glob' '"'!**/node_modules/**'"' '--max-filesize' '2M' '-n' '-m' '5' 'needle' 'packages/desktop-app'"`,
@@ -118,6 +128,7 @@ describe('mirrorProviderNativeSearch', () => {
               pattern: 'needle',
               path: '/workspace/packages/desktop-app',
               max_results: 5,
+              x_aglit_ai_tool_reason: 'Locating the requested implementation',
             }),
           }),
           _meta: expect.objectContaining({ sessionPath }),

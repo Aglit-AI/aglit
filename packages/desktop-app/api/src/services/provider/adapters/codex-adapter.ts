@@ -1587,6 +1587,7 @@ class CodexInvocationRuntime {
   private hasSpecificTurnFailureMessage = false;
   private lastAssistantMessageText: string | null = null;
   private finalAssistantMessageText: string | null = null;
+  private lastCodexThoughtText: string | null = null;
   private appendedOutputLength = 0;
   private reasoningSegments: Array<{ start: number; end: number }> = [];
   private invocationStartedAtMs = Date.now();
@@ -1602,6 +1603,7 @@ class CodexInvocationRuntime {
     this.hasSpecificTurnFailureMessage = false;
     this.lastAssistantMessageText = null;
     this.finalAssistantMessageText = null;
+    this.lastCodexThoughtText = null;
     this.appendedOutputLength = 0;
     this.reasoningSegments = [];
 
@@ -1689,6 +1691,7 @@ class CodexInvocationRuntime {
           provider: 'codex',
           toolName: 'view_image',
           toolInput: { path: imagePath },
+          ...(this.lastCodexThoughtText ? { toolReason: this.lastCodexThoughtText } : {}),
         });
       }
       return;
@@ -1723,6 +1726,7 @@ class CodexInvocationRuntime {
         provider: 'codex',
         toolName: toolStartMatch[2],
         toolInput: parsedArguments,
+        ...(this.lastCodexThoughtText ? { toolReason: this.lastCodexThoughtText } : {}),
       });
 
       this.codexPendingTool = {
@@ -2043,6 +2047,7 @@ class CodexInvocationRuntime {
             context: this.context,
             provider: 'codex-native-search',
             item: item as Record<string, unknown>,
+            ...(this.lastCodexThoughtText ? { toolReason: this.lastCodexThoughtText } : {}),
           });
         }
 
@@ -2059,7 +2064,8 @@ class CodexInvocationRuntime {
         return { handled: true };
       }
 
-      if (isReasoning && item.text) {
+      if (isReasoning && typeof item.text === 'string') {
+        this.lastCodexThoughtText = item.text.trim() || this.lastCodexThoughtText;
         verboseLog('💭 [Codex] Reasoning:', item.text);
         // Emit reasoning for thought bubble display in avatar mode (not spoken, not in chat history)
         safeWrite({
@@ -2090,6 +2096,7 @@ class CodexInvocationRuntime {
             item.tool?.input ??
             item.tool?.arguments,
           toolUseId: item.id ?? item.tool_use_id ?? item.tool?.id,
+          ...(this.lastCodexThoughtText ? { toolReason: this.lastCodexThoughtText } : {}),
         });
         return { handled: true };
       }
@@ -2115,6 +2122,7 @@ class CodexInvocationRuntime {
             toolName: 'read_file',
             toolInput: { path: filePath },
             toolUseId: `${typeof item.id === 'string' ? item.id : 'file-change'}:${index}`,
+            ...(this.lastCodexThoughtText ? { toolReason: this.lastCodexThoughtText } : {}),
           });
         }
         return { handled: true };
@@ -2134,6 +2142,7 @@ class CodexInvocationRuntime {
         }
         if (!isFinalAnswer) {
           if (itemPhase.length === 0) {
+            this.lastCodexThoughtText = item.text.trim() || this.lastCodexThoughtText;
             this.hasEmittedAssistantMessage = true;
             this.lastAssistantMessageText = item.text;
             logAssistantMessage(item.text, {

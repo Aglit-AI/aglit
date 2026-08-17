@@ -830,10 +830,7 @@ describe('CodexAdapter prepareSession', () => {
       });
       expect(
         JSON.parse(
-          fs.readFileSync(
-            path.join(sessionPath, '.codex-home', '.codex', 'auth.json'),
-            'utf8'
-          )
+          fs.readFileSync(path.join(sessionPath, '.codex-home', '.codex', 'auth.json'), 'utf8')
         )
       ).toEqual({ source: 'native' });
     } finally {
@@ -1336,6 +1333,17 @@ describe('CodexAdapter prepareSession', () => {
       {
         type: 'item.completed',
         item: {
+          type: 'reasoning',
+          text: 'Checking the updated implementation',
+        },
+      },
+      context
+    );
+
+    adapter.handleInvocationEvent(
+      {
+        type: 'item.completed',
+        item: {
           id: 'native-edit-1',
           type: 'file_change',
           changes: [
@@ -1354,6 +1362,7 @@ describe('CodexAdapter prepareSession', () => {
         toolName: 'read_file',
         toolInput: { path: '/tmp/edited.ts' },
         toolUseId: 'native-edit-1:0',
+        toolReason: 'Checking the updated implementation',
       })
     );
     expect(mirrorProviderReadTool).toHaveBeenCalledTimes(1);
