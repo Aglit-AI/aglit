@@ -216,7 +216,10 @@ const isAssistantFinalMessage = (
   return (
     message.messageType === 'message' ||
     metadataMessageType === 'message' ||
-    metadata?.fromRespondToUserTool === true
+    metadata?.fromRespondToUserTool === true ||
+    metadata?.fromRequestClarificationTool === true ||
+    metadata?.fromSpeakTool === true ||
+    metadata?.fromVoiceSpeech === true
   );
 };
 
@@ -805,7 +808,7 @@ export function buildTimelineItems(
         role: 'assistant' as const,
         content: messageText,
         timestamp: messageTimestamp,
-        ...(respondToUserText ? { messageType: 'message' as const } : {}),
+        messageType: 'message' as const,
         metadata: {
           ...(tool.metadata ?? {}),
           ...(speakText ? { fromSpeakTool: true } : {}),

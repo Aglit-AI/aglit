@@ -86,6 +86,7 @@ import {
   canRenderInLiveStreamSurface,
   isDesktopLiveStream,
 } from '../live-stream/liveStreamSurfaceEligibility';
+import { isSessionFileActivityStream } from '../live-stream/sessionFileActivityStream';
 import { ChatInputPanel } from '../shared/ChatInputPanel';
 import {
   SKETCH_APP_ICON,
@@ -6656,7 +6657,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       const focusTarget = resolveToolPreviewFocusTarget({
         metadata: stream as unknown as Record<string, unknown>,
       });
-      const opensInStreamPane: boolean = isDesktopLiveStream(stream) || isTerminalStream(stream);
+      const opensInStreamPane: boolean =
+        isDesktopLiveStream(stream) ||
+        isTerminalStream(stream) ||
+        isSessionFileActivityStream(stream);
       if (focusTarget && !opensInStreamPane) {
         void focusToolPreviewTarget({
           target: focusTarget,
@@ -6937,7 +6941,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       }}
       onMouseDown={event => event.stopPropagation()}
       onPointerDown={event => event.stopPropagation()}
-      className="absolute right-2 top-2 inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-black/80 text-white shadow-xl backdrop-blur transition hover:border-white/30 hover:bg-black/95 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70"
+      className={`absolute top-2 inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/15 bg-black/80 text-white shadow-xl backdrop-blur transition hover:border-white/30 hover:bg-black/95 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70 ${
+        livePublicPaneStream ? 'right-11' : 'right-2'
+      }`}
       style={{ zIndex: 999 }}
       title={publicStreamPaneCloseLabel}
       aria-label={publicStreamPaneCloseLabel}

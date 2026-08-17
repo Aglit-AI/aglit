@@ -71,6 +71,10 @@ export function buildPresentationToolReason(
     const normalized = explicitReason
       .replace(/[\u0000-\u001f\u007f]+/g, ' ')
       .replace(/\s+/g, ' ')
+      .trim()
+      // UI mirroring is transport context, never a user-facing explanation of the
+      // action. Never expose it in timeline pills, approvals, or notifications.
+      .replace(/^UI\s+Mirror\s*:\s*/i, '')
       .trim();
     if (normalized.length > 0) {
       return normalized.slice(0, MAX_EXPLICIT_TOOL_REASON_LENGTH).trimEnd();

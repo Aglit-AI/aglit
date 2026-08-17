@@ -550,9 +550,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     await waitFor(() => {
       expect(payloads).toHaveLength(cases.length);
     });
-    expect(payloads).toEqual(
-      cases.map(([, key]) => expect.objectContaining({ type: 'key', key }))
-    );
+    expect(payloads).toEqual(cases.map(([, key]) => expect.objectContaining({ type: 'key', key })));
   });
 
   it('proxies physical Ctrl+C from the native keyboard capture as literal control', async () => {
@@ -1323,6 +1321,52 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         ])
       );
     });
+  });
+
+  it('uses native paste event data when Clipboard API reads are unavailable', async () => {
+    const payloads: SentInputPayload[] = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        readText: jest.fn(async () => {
+          throw new DOMException('Clipboard read permission denied', 'NotAllowedError');
+        }),
+      },
+    });
+    render(createElement(InteractionHarness, { payloads }));
+    const stream = screen.getByTestId('stream');
+
+    stream.focus();
+    fireEvent.keyDown(stream, {
+      key: 'v',
+      code: 'KeyV',
+      metaKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    fireEvent.paste(stream, {
+      clipboardData: {
+        getData: (format: string) => (format === 'text/plain' ? 'native clipboard text' : ''),
+      },
+    });
+
+    await waitFor(() => {
+      expect(payloads).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: 'clipboard',
+            text: 'native clipboard text',
+            sensitive: true,
+          }),
+          expect.objectContaining({
+            type: 'key',
+            key: 'v',
+            modifiers: expect.objectContaining({ command: true }),
+          }),
+        ])
+      );
+    });
+    expect(navigator.clipboard.readText).not.toHaveBeenCalled();
   });
 
   it('maps local Command+V to remote Ctrl+V for Windows desktop streams', async () => {

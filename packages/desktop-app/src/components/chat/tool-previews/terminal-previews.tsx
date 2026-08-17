@@ -70,17 +70,17 @@ export const TerminalSnapshotPreview = memo(
 
     return (
       <div className="space-y-3">
-        <div className="flex items-center gap-2 text-violet-300">
+        <div className="flex items-center gap-2 text-neutral-950">
           <Camera size={16} />
           <span className="font-medium">{t('toolPreviews.terminal.snapshot')}</span>
         </div>
-        <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
+        <div className="space-y-2 rounded-lg border border-border/70 bg-muted/20 px-4 py-3">
           {commandCount !== undefined && (
             <div className="flex items-center gap-2 text-sm">
-              <span className="text-slate-500">
+              <span className="text-muted-foreground">
                 {t('toolPreviews.terminal.commandsCapturedLabel')}
               </span>
-              <span className="text-slate-300">{commandCount}</span>
+              <span className="text-foreground">{commandCount}</span>
             </div>
           )}
         </div>

@@ -161,7 +161,7 @@ export const DesktopScrollPreview = memo(
         screenshotUrl={screenshotUrl}
       >
         {(direction || amount !== undefined) && (
-          <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
+          <div className="space-y-2 rounded-lg border border-border/70 bg-muted/20 px-4 py-3">
             {direction && (
               <div className="flex items-center gap-2 text-sm">
                 <span className="text-slate-500">{t('toolPreviews.desktop.directionLabel')}</span>
@@ -204,15 +204,15 @@ export const DesktopDragPreview = memo(
         {startX !== undefined && startY !== undefined && (
           <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
             <div className="flex items-center gap-2 text-sm">
-              <span className="text-slate-500">{t('toolPreviews.desktop.fromLabel')}</span>
-              <code className="px-2 py-0.5 rounded bg-slate-800 text-orange-300 font-mono text-xs">
+              <span className="text-muted-foreground">{t('toolPreviews.desktop.fromLabel')}</span>
+              <code className="rounded bg-muted px-2 py-0.5 font-mono text-xs text-foreground">
                 ({startX}, {startY})
               </code>
             </div>
             {endX !== undefined && endY !== undefined && (
               <div className="flex items-center gap-2 text-sm">
-                <span className="text-slate-500">{t('toolPreviews.desktop.toLabel')}</span>
-                <code className="px-2 py-0.5 rounded bg-slate-800 text-emerald-300 font-mono text-xs">
+                <span className="text-muted-foreground">{t('toolPreviews.desktop.toLabel')}</span>
+                <code className="rounded bg-muted px-2 py-0.5 font-mono text-xs text-foreground">
                   ({endX}, {endY})
                 </code>
               </div>

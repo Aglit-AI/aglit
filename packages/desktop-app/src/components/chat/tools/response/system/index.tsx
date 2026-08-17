@@ -292,7 +292,9 @@ const TaskCard = ({
       <div className="flex min-w-0 items-center gap-1.5">
         <span className="truncate text-[11px] font-medium">{name}</span>
         {showId ? <TaskIdAnchorLink taskId={taskId} displayId={taskDisplayId} /> : null}
-        {status ? <span className="ml-auto text-[10px] text-muted-foreground">{status}</span> : null}
+        {status ? (
+          <span className="ml-auto text-[10px] text-muted-foreground">{status}</span>
+        ) : null}
       </div>
       {description ? (
         <div className="line-clamp-3 text-[10px] text-muted-foreground">{description}</div>
@@ -800,9 +802,7 @@ export const FinalizeMessageResponse = memo(({ args, isError, _meta }: ToolRespo
   );
   return (
     <div className="space-y-1">
-      <div
-        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
-      >
+      <div className="flex items-center gap-1.5 text-neutral-950">
         {isError ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
         <span className="font-medium">
           {isError ? t('toolResponse.finalizeFailed') : t('toolResponse.sessionFinalized')}
@@ -828,7 +828,7 @@ export const SpeakResponse = memo(({ args, isError }: ToolResponseProps) => {
   const text = args.text as string | undefined;
   return (
     <div className="space-y-1">
-      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-white'}`}>
+      <div className="flex items-center gap-1.5 text-neutral-950">
         {isError ? <XCircle size={12} /> : <Volume2 size={12} />}
         <span className="font-medium">
           {isError ? t('toolResponse.speechFailed') : t('toolResponse.spoken')}
@@ -857,9 +857,7 @@ export const ExecuteToolResponse = memo(({ args, isError, result, _meta }: ToolR
   const resultJson = formatJsonBlock(output?.result, 900);
   return (
     <div className="space-y-1.5 rounded border border-slate-700/60 bg-slate-950/40 p-3">
-      <div
-        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
-      >
+      <div className="flex items-center gap-1.5 text-neutral-950">
         {isError ? <XCircle size={12} /> : <Play size={12} />}
         <span className="font-medium">
           {isError
@@ -951,9 +949,7 @@ export const ExecuteToolsResponse = memo(({ args, isError, result, _meta }: Tool
   });
   return (
     <div className="space-y-1.5 rounded border border-slate-700/60 bg-slate-950/40 p-3">
-      <div
-        className={`flex items-center justify-between gap-2 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-      >
+      <div className="flex items-center justify-between gap-2 text-neutral-950">
         <span className="inline-flex min-w-0 items-center gap-1.5">
           {hasError ? (
             <XCircle size={12} className="shrink-0" />
@@ -1021,9 +1017,7 @@ export const ListToolsResponse = memo(({ isError, result, _meta }: ToolResponseP
   const toolCount = output?.count ?? tools.length;
   return (
     <div className="space-y-1.5 rounded border border-slate-800/70 bg-slate-900/60 p-3">
-      <div
-        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
-      >
+      <div className="flex items-center gap-1.5 text-neutral-950">
         {isError ? <XCircle size={12} /> : <List size={12} />}
         <span className="font-medium">
           {isError
@@ -1078,9 +1072,7 @@ export const ListToolNamesResponse = memo(({ isError, result, _meta }: ToolRespo
   const count = output?.count ?? tools.length;
   return (
     <div className="space-y-1.5 rounded border border-slate-800/70 bg-slate-900/60 p-3">
-      <div
-        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
-      >
+      <div className="flex items-center gap-1.5 text-neutral-950">
         {isError ? <XCircle size={12} /> : <List size={12} />}
         <span className="font-medium">
           {isError ? t('toolResponse.listFailed') : t('toolResponse.toolNamesCount', { count })}
@@ -1640,9 +1632,7 @@ export const UpdateSystemResponse = memo(({ args, isError, _meta }: ToolResponse
   }>(_meta?.result, _meta);
   return (
     <div className="space-y-1">
-      <div
-        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
-      >
+      <div className="flex items-center gap-1.5 text-neutral-950">
         {isError ? <XCircle size={12} /> : <RefreshCw size={12} />}
         <span className="font-medium">
           {isError
@@ -1678,9 +1668,7 @@ export const ListBrowserProfilesResponse = memo(({ isError, result, _meta }: Too
   const hasError = typedResult?.success === false || isError;
   return (
     <div className="space-y-1.5">
-      <div
-        className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-      >
+      <div className="flex items-center gap-1.5 text-neutral-950">
         {hasError ? <XCircle size={12} /> : <Globe size={12} />}
         <span className="font-medium">
           {hasError ? t('toolResponse.listFailed') : t('toolResponse.profilesCount', { count })}
@@ -1717,9 +1705,7 @@ export const GetBrowserProfileResponse = memo(({ isError, result, _meta }: ToolR
   const hasError = typedResult?.success === false || isError;
   return (
     <div className="space-y-1.5">
-      <div
-        className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-      >
+      <div className="flex items-center gap-1.5 text-neutral-950">
         {hasError ? <XCircle size={12} /> : <Globe size={12} />}
         <span className="font-medium">
           {hasError ? t('toolResponse.getFailed') : t('toolResponse.profileRetrieved')}
@@ -1781,9 +1767,7 @@ export const DeleteBrowserProfileResponse = memo(
     const hasError = typedResult?.success === false || isError;
     return (
       <div className="space-y-1.5 rounded border border-rose-900/60 bg-rose-950/20 p-3">
-        <div
-          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-        >
+        <div className="flex items-center gap-1.5 text-neutral-950">
           {hasError ? <XCircle size={12} /> : <Trash2 size={12} />}
           <span className="font-medium">
             {hasError ? t('toolResponse.deleteFailed') : t('toolResponse.profileDeleted')}
@@ -1819,9 +1803,7 @@ export const LaunchBrowserProfileResponse = memo(
     const securityJson = formatJsonBlock(typedResult?.securitySettings, 900);
     return (
       <div className="space-y-1.5">
-        <div
-          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-        >
+        <div className="flex items-center gap-1.5 text-neutral-950">
           {hasError ? <XCircle size={12} /> : <Globe size={12} />}
           <span className="font-medium">
             {hasError ? t('toolResponse.launchFailed') : t('toolResponse.browserLaunched')}
@@ -1858,9 +1840,7 @@ export const GetBrowserProfileSessionsResponse = memo(
     const hasError = typedResult?.success === false || isError;
     return (
       <div className="space-y-1.5">
-        <div
-          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-        >
+        <div className="flex items-center gap-1.5 text-neutral-950">
           {hasError ? <XCircle size={12} /> : <Layers size={12} />}
           <span className="font-medium">
             {hasError ? t('common.status.failed') : t('toolResponse.sessionsCount', { count })}
@@ -1902,9 +1882,7 @@ export const GetBrowserProfileResourcesResponse = memo(
     const hasError = typedResult?.success === false || isError;
     return (
       <div className="space-y-1.5">
-        <div
-          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-        >
+        <div className="flex items-center gap-1.5 text-neutral-950">
           {hasError ? <XCircle size={12} /> : <Settings size={12} />}
           <span className="font-medium">
             {hasError ? t('common.status.failed') : t('toolResponse.resourcesRetrieved')}
@@ -1945,9 +1923,7 @@ export const CloseBrowserProfileResourcesResponse = memo(
     const hasError = typedResult?.success === false || isError;
     return (
       <div className="space-y-1.5 rounded border border-rose-900/60 bg-rose-950/20 p-3">
-        <div
-          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-        >
+        <div className="flex items-center gap-1.5 text-neutral-950">
           {hasError ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
           <span className="font-medium">
             {hasError ? t('toolResponse.closeFailed') : t('toolResponse.resourcesClosed')}
@@ -1975,9 +1951,7 @@ export const ListTerminalProfilesResponse = memo(
     const hasError = typedResult?.success === false || isError;
     return (
       <div className="space-y-1.5">
-        <div
-          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-        >
+        <div className="flex items-center gap-1.5 text-neutral-950">
           {hasError ? <XCircle size={12} /> : <Terminal size={12} />}
           <span className="font-medium">
             {hasError ? t('toolResponse.listFailed') : t('toolResponse.profilesCount', { count })}
@@ -2015,9 +1989,7 @@ export const GetTerminalProfileResponse = memo(({ isError, result, _meta }: Tool
   const hasError = typedResult?.success === false || isError;
   return (
     <div className="space-y-1.5">
-      <div
-        className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-      >
+      <div className="flex items-center gap-1.5 text-neutral-950">
         {hasError ? <XCircle size={12} /> : <Terminal size={12} />}
         <span className="font-medium">
           {hasError ? t('toolResponse.getFailed') : t('toolResponse.profileRetrieved')}
@@ -2046,9 +2018,7 @@ export const CreateOrUpdateTerminalProfileResponse = memo(
       operation === 'created' ? t('toolResponse.profileCreated') : t('toolResponse.profileUpdated');
     return (
       <div className="space-y-1.5">
-        <div
-          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-        >
+        <div className="flex items-center gap-1.5 text-neutral-950">
           {hasError ? <XCircle size={12} /> : <Terminal size={12} />}
           <span className="font-medium">
             {hasError ? t('common.status.failed') : title}
@@ -2083,9 +2053,7 @@ export const DeleteTerminalProfileResponse = memo(
     const hasError = typedResult?.success === false || isError;
     return (
       <div className="space-y-1.5 rounded border border-rose-900/60 bg-rose-950/20 p-3">
-        <div
-          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-        >
+        <div className="flex items-center gap-1.5 text-neutral-950">
           {hasError ? <XCircle size={12} /> : <Trash2 size={12} />}
           <span className="font-medium">
             {hasError ? t('toolResponse.deleteFailed') : t('toolResponse.profileDeleted')}
@@ -2119,9 +2087,7 @@ export const LaunchTerminalProfileResponse = memo(
     const securityJson = formatJsonBlock(typedResult?.securitySettings, 900);
     return (
       <div className="space-y-1.5">
-        <div
-          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-        >
+        <div className="flex items-center gap-1.5 text-neutral-950">
           {hasError ? <XCircle size={12} /> : <Terminal size={12} />}
           <span className="font-medium">
             {hasError ? t('toolResponse.launchFailed') : t('toolResponse.terminalLaunched')}
@@ -2152,9 +2118,7 @@ export const GetTerminalProfileSessionsResponse = memo(
     const hasError = typedResult?.success === false || isError;
     return (
       <div className="space-y-1.5">
-        <div
-          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-        >
+        <div className="flex items-center gap-1.5 text-neutral-950">
           {hasError ? <XCircle size={12} /> : <Layers size={12} />}
           <span className="font-medium">
             {hasError ? t('common.status.failed') : t('toolResponse.sessionsCount', { count })}
@@ -2196,9 +2160,7 @@ export const GetTerminalProfileResourcesResponse = memo(
     const hasError = typedResult?.success === false || isError;
     return (
       <div className="space-y-1.5">
-        <div
-          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-        >
+        <div className="flex items-center gap-1.5 text-neutral-950">
           {hasError ? <XCircle size={12} /> : <Settings size={12} />}
           <span className="font-medium">
             {hasError ? t('common.status.failed') : t('toolResponse.resourcesRetrieved')}
@@ -2239,9 +2201,7 @@ export const CloseTerminalProfileResourcesResponse = memo(
     const hasError = typedResult?.success === false || isError;
     return (
       <div className="space-y-1.5 rounded border border-rose-900/60 bg-rose-950/20 p-3">
-        <div
-          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-        >
+        <div className="flex items-center gap-1.5 text-neutral-950">
           {hasError ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
           <span className="font-medium">
             {hasError ? t('toolResponse.closeFailed') : t('toolResponse.resourcesClosed')}
@@ -2269,9 +2229,7 @@ export const ListDesktopAppProfilesResponse = memo(
     const hasError = typedResult?.success === false || isError;
     return (
       <div className="space-y-1.5">
-        <div
-          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-        >
+        <div className="flex items-center gap-1.5 text-neutral-950">
           {hasError ? <XCircle size={12} /> : <Monitor size={12} />}
           <span className="font-medium">
             {hasError ? t('toolResponse.listFailed') : t('toolResponse.profilesCount', { count })}
@@ -2310,9 +2268,7 @@ export const GetDesktopAppProfileResponse = memo(
     const hasError = typedResult?.success === false || isError;
     return (
       <div className="space-y-1.5">
-        <div
-          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-        >
+        <div className="flex items-center gap-1.5 text-neutral-950">
           {hasError ? <XCircle size={12} /> : <Monitor size={12} />}
           <span className="font-medium">
             {hasError ? t('toolResponse.getFailed') : t('toolResponse.profileRetrieved')}
@@ -2342,9 +2298,7 @@ export const CreateOrUpdateDesktopAppProfileResponse = memo(
       operation === 'created' ? t('toolResponse.profileCreated') : t('toolResponse.profileUpdated');
     return (
       <div className="space-y-1.5">
-        <div
-          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-        >
+        <div className="flex items-center gap-1.5 text-neutral-950">
           {hasError ? <XCircle size={12} /> : <Monitor size={12} />}
           <span className="font-medium">
             {hasError ? t('common.status.failed') : title}
@@ -2379,9 +2333,7 @@ export const DeleteDesktopAppProfileResponse = memo(
     const hasError = typedResult?.success === false || isError;
     return (
       <div className="space-y-1.5 rounded border border-rose-900/60 bg-rose-950/20 p-3">
-        <div
-          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-        >
+        <div className="flex items-center gap-1.5 text-neutral-950">
           {hasError ? <XCircle size={12} /> : <Trash2 size={12} />}
           <span className="font-medium">
             {hasError ? t('toolResponse.deleteFailed') : t('toolResponse.profileDeleted')}
@@ -2410,9 +2362,7 @@ export const GetDesktopAppProfileResourcesResponse = memo(
     const hasError = typedResult?.success === false || isError;
     return (
       <div className="space-y-1.5">
-        <div
-          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-        >
+        <div className="flex items-center gap-1.5 text-neutral-950">
           {hasError ? <XCircle size={12} /> : <Settings size={12} />}
           <span className="font-medium">
             {hasError ? t('common.status.failed') : t('toolResponse.resourcesRetrieved')}
@@ -2455,9 +2405,7 @@ export const CloseDesktopAppProfileResourcesResponse = memo(
     const hasError = typedResult?.success === false || isError;
     return (
       <div className="space-y-1.5 rounded border border-rose-900/60 bg-rose-950/20 p-3">
-        <div
-          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-        >
+        <div className="flex items-center gap-1.5 text-neutral-950">
           {hasError ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
           <span className="font-medium">
             {hasError ? t('toolResponse.closeFailed') : t('toolResponse.resourcesClosed')}
@@ -2490,9 +2438,7 @@ export const ListBrowserSessionsResponse = memo(({ isError, result, _meta }: Too
   const hasError = typedResult?.success === false || isError;
   return (
     <div className="space-y-1.5">
-      <div
-        className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-      >
+      <div className="flex items-center gap-1.5 text-neutral-950">
         {hasError ? <XCircle size={12} /> : <Layers size={12} />}
         <span className="font-medium">
           {hasError
@@ -2540,9 +2486,7 @@ export const CloseBrowserSessionResponse = memo(
     const hasError = typedResult?.success === false || isError;
     return (
       <div className="space-y-1.5 rounded border border-rose-900/60 bg-rose-950/20 p-3">
-        <div
-          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-        >
+        <div className="flex items-center gap-1.5 text-neutral-950">
           {hasError ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
           <span className="font-medium">
             {hasError ? t('toolResponse.closeFailed') : t('toolResponse.browserSessionClosed')}
@@ -2569,9 +2513,7 @@ export const ListDesktopSessionsResponse = memo(({ isError, result, _meta }: Too
   const hasError = typedResult?.success === false || isError;
   return (
     <div className="space-y-1.5">
-      <div
-        className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-      >
+      <div className="flex items-center gap-1.5 text-neutral-950">
         {hasError ? <XCircle size={12} /> : <Layers size={12} />}
         <span className="font-medium">
           {hasError
@@ -2615,9 +2557,7 @@ export const CloseDesktopSessionResponse = memo(
     const hasError = typedResult?.success === false || isError;
     return (
       <div className="space-y-1.5 rounded border border-rose-900/60 bg-rose-950/20 p-3">
-        <div
-          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-        >
+        <div className="flex items-center gap-1.5 text-neutral-950">
           {hasError ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
           <span className="font-medium">
             {hasError ? t('toolResponse.closeFailed') : t('toolResponse.desktopSessionClosed')}
@@ -2647,9 +2587,7 @@ export const ListTerminalSessionsResponse = memo(
     const hasError = typedResult?.success === false || isError;
     return (
       <div className="space-y-1.5">
-        <div
-          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-        >
+        <div className="flex items-center gap-1.5 text-neutral-950">
           {hasError ? <XCircle size={12} /> : <Layers size={12} />}
           <span className="font-medium">
             {hasError
@@ -2698,9 +2636,7 @@ export const CloseTerminalSessionResponse = memo(
     const hasError = typedResult?.success === false || isError;
     return (
       <div className="space-y-1.5 rounded border border-rose-900/60 bg-rose-950/20 p-3">
-        <div
-          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-        >
+        <div className="flex items-center gap-1.5 text-neutral-950">
           {hasError ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
           <span className="font-medium">
             {hasError ? t('toolResponse.closeFailed') : t('toolResponse.terminalSessionClosed')}
@@ -2730,9 +2666,7 @@ export const CreateApiKeyResponse = memo(({ isError, result, _meta }: ToolRespon
   const keyLabel = output?.key ? t('toolResponse.generatedHidden') : undefined;
   return (
     <div className="space-y-1.5 rounded border border-amber-900/60 bg-amber-950/20 p-3">
-      <div
-        className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-      >
+      <div className="flex items-center gap-1.5 text-neutral-950">
         {hasError ? <XCircle size={12} /> : <Key size={12} />}
         <span className="font-medium">
           {hasError ? t('toolResponse.createFailed') : t('toolResponse.apiKeyCreated')}
@@ -2764,9 +2698,7 @@ export const PublishPublicChatResponse = memo(({ isError, result, _meta }: ToolR
   const hasError = output?.success === false || isError;
   return (
     <div className="space-y-1.5 rounded border border-emerald-900/60 bg-emerald-950/20 p-3">
-      <div
-        className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-      >
+      <div className="flex items-center gap-1.5 text-neutral-950">
         {hasError ? <XCircle size={12} /> : <Upload size={12} />}
         <span className="font-medium">
           {hasError ? t('toolResponse.publishFailed') : t('toolResponse.publicChatPublished')}
@@ -2798,9 +2730,7 @@ export const UnpublishPublicChatResponse = memo(({ isError, result, _meta }: Too
   const hasError = output?.success === false || isError;
   return (
     <div className="space-y-1.5 rounded border border-rose-900/60 bg-rose-950/20 p-3">
-      <div
-        className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-      >
+      <div className="flex items-center gap-1.5 text-neutral-950">
         {hasError ? <XCircle size={12} /> : <Download size={12} />}
         <span className="font-medium">
           {hasError ? t('toolResponse.unpublishFailed') : t('toolResponse.publicChatUnpublished')}
@@ -2831,9 +2761,7 @@ export const PublishLocalAgentResponse = memo(({ isError, result, _meta }: ToolR
   const hasError = output?.success === false || isError;
   return (
     <div className="space-y-1.5 rounded border border-emerald-900/60 bg-emerald-950/20 p-3">
-      <div
-        className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-      >
+      <div className="flex items-center gap-1.5 text-neutral-950">
         {hasError ? <XCircle size={12} /> : <Link size={12} />}
         <span className="font-medium">
           {hasError ? t('toolResponse.publishFailed') : t('toolResponse.agentPublished')}
@@ -2870,9 +2798,7 @@ export const UnpublishLocalAgentResponse = memo(({ isError, result, _meta }: Too
   const hasError = output?.success === false || isError;
   return (
     <div className="space-y-1.5 rounded border border-rose-900/60 bg-rose-950/20 p-3">
-      <div
-        className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-      >
+      <div className="flex items-center gap-1.5 text-neutral-950">
         {hasError ? <XCircle size={12} /> : <Unlink size={12} />}
         <span className="font-medium">
           {hasError ? t('toolResponse.unpublishFailed') : t('toolResponse.agentUnpublished')}
@@ -2928,9 +2854,7 @@ export const CreateOrUpdateToolResponse = memo(
         : undefined;
     return (
       <div className="space-y-1.5 rounded border border-slate-800/70 bg-slate-900/60 p-3">
-        <div
-          className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-        >
+        <div className="flex items-center gap-1.5 text-neutral-950">
           {hasError ? <XCircle size={12} /> : <Wrench size={12} />}
           <span className="font-medium">{title}</span>
         </div>
@@ -3002,9 +2926,7 @@ export const TestToolResponse = memo(({ args, isError, result, _meta }: ToolResp
   const stderr = typeof output?.stderr === 'string' ? output.stderr : undefined;
   return (
     <div className="space-y-1.5 rounded border border-amber-900/40 bg-amber-950/20 p-3">
-      <div
-        className={`flex items-center gap-1.5 ${didFail ? 'text-rose-300' : 'text-emerald-300'}`}
-      >
+      <div className="flex items-center gap-1.5 text-neutral-950">
         {didFail ? <XCircle size={12} /> : <TestTube size={12} />}
         <span className="font-medium">
           {didFail ? t('toolResponse.toolTestFailed') : t('toolResponse.toolTestPassed')}
@@ -3095,16 +3017,11 @@ TestAgentResponse.displayName = 'TestAgentResponse';
 export const ViewSessionResponse = memo(({ isError }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
   return (
-    <div className="space-y-1">
-      <div
-        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
-      >
-        {isError ? <XCircle size={12} /> : <Eye size={12} />}
-        <span className="font-medium">
-          {isError ? t('toolResponse.viewFailed') : t('toolResponse.sessionRetrieved')}
-        </span>
-      </div>
-    </div>
+    <BaseResponsePreview
+      title={isError ? t('toolResponse.viewFailed') : t('toolResponse.sessionRetrieved')}
+      isError={isError}
+      icon={isError ? <XCircle size={12} /> : <Eye size={12} />}
+    />
   );
 });
 ViewSessionResponse.displayName = 'ViewSessionResponse';
@@ -3116,9 +3033,7 @@ export const IntegrateWithMcpResponse = memo(({ args, isError, _meta }: ToolResp
   const toolCount = Array.isArray(result?.tools) ? result.tools.length : 0;
   return (
     <div className="space-y-1">
-      <div
-        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
-      >
+      <div className="flex items-center gap-1.5 text-neutral-950">
         {isError ? <XCircle size={12} /> : <Server size={12} />}
         <span className="font-medium">
           {isError
@@ -3142,9 +3057,7 @@ export const SearchMcpServersResponse = memo(({ isError, _meta }: ToolResponsePr
   const count = Array.isArray(result?.servers) ? result.servers.length : 0;
   return (
     <div className="space-y-1">
-      <div
-        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
-      >
+      <div className="flex items-center gap-1.5 text-neutral-950">
         {isError ? <XCircle size={12} /> : <Search size={12} />}
         <span className="font-medium">
           {isError ? t('toolResponse.searchFailed') : t('toolResponse.mcpServersFound', { count })}
@@ -3162,9 +3075,7 @@ export const GetEvaluationResponse = memo(({ isError, _meta }: ToolResponseProps
   const count = Array.isArray(result?.evaluations) ? result.evaluations.length : 0;
   return (
     <div className="space-y-1">
-      <div
-        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
-      >
+      <div className="flex items-center gap-1.5 text-neutral-950">
         {isError ? <XCircle size={12} /> : <ClipboardCheck size={12} />}
         <span className="font-medium">
           {isError ? t('common.status.failed') : t('toolResponse.evaluationsCount', { count })}
@@ -3181,9 +3092,7 @@ export const ClearEvaluationResponse = memo(({ args, isError }: ToolResponseProp
   const count = Array.isArray(evaluationIds) ? evaluationIds.length : 0;
   return (
     <div className="space-y-1">
-      <div
-        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
-      >
+      <div className="flex items-center gap-1.5 text-neutral-950">
         {isError ? <XCircle size={12} /> : <ClipboardCheck size={12} />}
         <span className="font-medium">
           {isError
@@ -3197,82 +3106,83 @@ export const ClearEvaluationResponse = memo(({ args, isError }: ToolResponseProp
 ClearEvaluationResponse.displayName = 'ClearEvaluationResponse';
 
 // Task management responses
-export const CreateOrUpdateTaskResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
-  const { t } = useTypedTranslation();
-  const output = extractTypedOutput<{
-    success?: boolean;
-    operation?: string;
-    action?: string;
-    task?: unknown;
-    taskId?: string;
-    clonedFrom?: string;
-  }>(result, _meta);
-  const requestedAction =
-    typeof args.action === 'string'
-      ? args.action
-      : typeof output?.action === 'string'
-        ? output.action
-        : undefined;
-  const followUp = typeof args.message === 'string' ? args.message.trim() : '';
-  const fallbackTask = toTaskRecord({
-    id: args.taskId ?? output?.taskId,
-    name: args.name ?? args.title,
-    description: args.description,
-    status: args.status,
-  });
-  const task = output?.task ? toTaskRecord(output.task) : fallbackTask;
-  const operation =
-    output?.operation ||
-    (requestedAction === 'clone'
-      ? 'cloned'
-      : requestedAction === 'create' ||
-          requestedAction === 'create_ephemeral_browser_link_task' ||
-          requestedAction === 'create_ephemeral_native_link_task'
-        ? 'created'
-        : requestedAction === 'update'
-          ? 'updated'
-          : undefined);
-  const hasError = output?.success === false || isError;
-  const isContinue = requestedAction === 'continue';
-  const isPending = isContinue && !output && !hasError;
-  const headline =
-    isContinue
+export const CreateOrUpdateTaskResponse = memo(
+  ({ args, isError, result, _meta }: ToolResponseProps) => {
+    const { t } = useTypedTranslation();
+    const output = extractTypedOutput<{
+      success?: boolean;
+      operation?: string;
+      action?: string;
+      task?: unknown;
+      taskId?: string;
+      clonedFrom?: string;
+    }>(result, _meta);
+    const requestedAction =
+      typeof args.action === 'string'
+        ? args.action
+        : typeof output?.action === 'string'
+          ? output.action
+          : undefined;
+    const followUp = typeof args.message === 'string' ? args.message.trim() : '';
+    const fallbackTask = toTaskRecord({
+      id: args.taskId ?? output?.taskId,
+      name: args.name ?? args.title,
+      description: args.description,
+      status: args.status,
+    });
+    const task = output?.task ? toTaskRecord(output.task) : fallbackTask;
+    const operation =
+      output?.operation ||
+      (requestedAction === 'clone'
+        ? 'cloned'
+        : requestedAction === 'create' ||
+            requestedAction === 'create_ephemeral_browser_link_task' ||
+            requestedAction === 'create_ephemeral_native_link_task'
+          ? 'created'
+          : requestedAction === 'update'
+            ? 'updated'
+            : undefined);
+    const hasError = output?.success === false || isError;
+    const isContinue = requestedAction === 'continue';
+    const isPending = isContinue && !output && !hasError;
+    const headline = isContinue
       ? isPending
         ? 'Task Continue'
         : 'Task Continued'
       : operation === 'cloned'
-      ? t('toolResponse.taskCloned')
-      : operation === 'updated'
-        ? t('toolResponse.taskUpdated')
-        : operation === 'created'
-          ? t('toolResponse.taskCreated')
-          : hasError
-            ? t('toolResponse.taskFailed')
-            : t('toolResponse.taskUpdated');
-  return (
-    <div className="space-y-1.5">
-      <ToolPreviewHeader
-        icon={
-          hasError ? (
-            <XCircle size={12} />
-          ) : isPending ? (
-            <RefreshCw size={12} className="animate-spin" />
-          ) : (
-            <Plus size={12} />
-          )
-        }
-        title={headline}
-        tone={hasError ? 'error' : isPending ? 'info' : 'success'}
-      />
-      {isContinue && followUp ? (
-        <div className="whitespace-pre-wrap rounded border border-border/70 bg-muted/25 px-2 py-1.5 text-[10px] leading-relaxed text-foreground">
-          {followUp}
-        </div>
-      ) : null}
-      {task && <TaskCard task={task} accent={hasError ? 'rose' : 'slate'} />}
-    </div>
-  );
-});
+        ? t('toolResponse.taskCloned')
+        : operation === 'updated'
+          ? t('toolResponse.taskUpdated')
+          : operation === 'created'
+            ? t('toolResponse.taskCreated')
+            : hasError
+              ? t('toolResponse.taskFailed')
+              : t('toolResponse.taskUpdated');
+    return (
+      <div className="space-y-1.5">
+        <ToolPreviewHeader
+          icon={
+            hasError ? (
+              <XCircle size={12} />
+            ) : isPending ? (
+              <RefreshCw size={12} className="animate-spin" />
+            ) : (
+              <Plus size={12} />
+            )
+          }
+          title={headline}
+          tone={hasError ? 'error' : isPending ? 'info' : 'success'}
+        />
+        {isContinue && followUp ? (
+          <div className="whitespace-pre-wrap rounded border border-border/70 bg-muted/25 px-2 py-1.5 text-[10px] leading-relaxed text-foreground">
+            {followUp}
+          </div>
+        ) : null}
+        {task && <TaskCard task={task} accent={hasError ? 'rose' : 'slate'} />}
+      </div>
+    );
+  }
+);
 CreateOrUpdateTaskResponse.displayName = 'CreateOrUpdateTaskResponse';
 
 export const ListTasksResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
@@ -3353,9 +3263,7 @@ export const DeleteTaskResponse = memo(({ args, isError, result, _meta }: ToolRe
   const hasError = output?.success === false || isError;
   return (
     <div className="space-y-1.5 rounded border border-rose-900/60 bg-rose-950/20 p-3">
-      <div
-        className={`flex items-center gap-1.5 ${hasError ? 'text-rose-300' : 'text-emerald-300'}`}
-      >
+      <div className="flex items-center gap-1.5 text-neutral-950">
         {hasError ? <XCircle size={12} /> : <Trash2 size={12} />}
         <span className="font-medium">
           {hasError ? t('toolResponse.deleteFailed') : t('toolResponse.taskDeleted')}

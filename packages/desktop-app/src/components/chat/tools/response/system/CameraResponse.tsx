@@ -33,12 +33,11 @@ export const CameraResponse = memo(({ args, isError, _meta }: ToolResponseProps)
 
   // Icon based on action/status
   const getIcon = () => {
-    if (isError) return <XCircle size={12} className="text-rose-300" />;
-    if (stream?.status === 'capturing' || stream?.status === 'running')
-      return <Video size={12} className="text-emerald-300" />;
-    if (stream?.status === 'pending') return <Clock size={12} className="text-amber-300" />;
-    if (action === 'list') return <Camera size={12} className="text-blue-300" />;
-    return <CheckCircle2 size={12} className="text-emerald-300" />;
+    if (isError) return <XCircle size={12} />;
+    if (stream?.status === 'capturing' || stream?.status === 'running') return <Video size={12} />;
+    if (stream?.status === 'pending') return <Clock size={12} />;
+    if (action === 'list') return <Camera size={12} />;
+    return <CheckCircle2 size={12} />;
   };
 
   // Message based on action/status
@@ -71,16 +70,10 @@ export const CameraResponse = memo(({ args, isError, _meta }: ToolResponseProps)
     return output?.message || (success ? 'Camera operation complete' : 'Camera operation failed');
   };
 
-  const textColor = isError
-    ? 'text-rose-300'
-    : stream?.status === 'pending'
-      ? 'text-amber-300'
-      : 'text-emerald-300';
-
   return (
-    <div className="flex items-center gap-1.5">
+    <div className="flex items-center gap-1.5 text-neutral-950">
       {getIcon()}
-      <span className={`font-medium text-[11px] ${textColor}`}>{getMessage()}</span>
+      <span className="text-[11px] font-medium">{getMessage()}</span>
     </div>
   );
 });

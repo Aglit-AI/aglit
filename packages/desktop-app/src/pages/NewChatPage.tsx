@@ -8118,7 +8118,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             isRemoteLaunchedDesktopView || fullscreenLiveStreamId ? 'p-0' : 'pb-0 pt-3 sm:pt-4'
           }`}
         >
-          {activeChatSessionId ? (
+          {activeChatSessionId && !hasPrimaryStreamStageSurface ? (
             <section
               className={`relative h-full min-h-0 overflow-hidden rounded-[20px] border-0 bg-white ${
                 isRemoteLaunchedDesktopView ? 'aglit-new-chat-remote-desktop-panel' : ''

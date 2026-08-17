@@ -2089,6 +2089,14 @@ h6 {
   will-change: right, bottom;
 }
 
+@media (min-width: 961px) {
+  .aglit-new-chat-stream-stage {
+    position: absolute;
+    inset: 0;
+    right: 0;
+  }
+}
+
 .aglit-new-chat-stream-focused-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

@@ -188,13 +188,16 @@ DesktopDragRequest.displayName = 'DesktopDragRequest';
 export const DesktopFocusWindowRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const appId = args.appId as string | undefined;
+  const appName = args.appName as string | undefined;
   const windowTitle = args.windowTitle as string | undefined;
+  const windowId = args.windowId as number | string | undefined;
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
+  const target = appName || windowTitle || appId || (windowId ? `#${windowId}` : undefined);
   return (
     <div className="space-y-1.5">
       <RequestHeader
         title={t('toolRequest.focusWindow', {
-          target: appId || windowTitle || t('toolRequest.desktopWindow'),
+          target: target || t('toolRequest.desktopWindow'),
         })}
         reason={reason}
       />

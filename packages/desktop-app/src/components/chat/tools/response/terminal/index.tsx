@@ -21,7 +21,7 @@ export const CloseTerminalResponse = memo(({ isError }: ToolResponseProps) => {
       ) : (
         <CheckCircle2 size={12} className="text-emerald-300" />
       )}
-      <span className={`font-medium text-[11px] ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+      <span className="text-[11px] font-medium text-neutral-950">
         {isError ? t('toolResponse.closeFailed') : t('toolResponse.terminalClosed')}
       </span>
     </div>

@@ -33,8 +33,11 @@ export const MarkTodoDoneResponse = memo(({ args, result, isError, _meta }: Tool
   // Extract typed output from execution._meta.result (first-party tools nest data here)
   const typedResult = extractTypedOutput<MarkTodoDoneToolOutput>(result, _meta);
 
-  const success = !isError && typedResult !== null;
+  const success = !isError;
   const content = typedResult?.content;
+  const completionSummary =
+    typedResult?.completionSummary ||
+    (typeof args.completionSummary === 'string' ? args.completionSummary : undefined);
   const status = typedResult?.status || (args.cancelledType ? 'cancelled' : 'completed');
   const isCancelled = status === 'cancelled' || typedResult?.cancelledType !== undefined;
   const argsProof =
@@ -71,12 +74,10 @@ export const MarkTodoDoneResponse = memo(({ args, result, isError, _meta }: Tool
           : t('toolResponse.failedToUpdateTodo')
       }
       description={
-        typedResult?.completionSummary || (isCancelled && content) ? (
+        completionSummary || (isCancelled && content) ? (
           <div className="space-y-0.5 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1.5 text-[10px] text-emerald-900">
             {isCancelled && content ? <div className="text-black">{content}</div> : null}
-            {typedResult?.completionSummary ? (
-              <div className="leading-relaxed">{typedResult.completionSummary}</div>
-            ) : null}
+            {completionSummary ? <div className="leading-relaxed">{completionSummary}</div> : null}
           </div>
         ) : undefined
       }

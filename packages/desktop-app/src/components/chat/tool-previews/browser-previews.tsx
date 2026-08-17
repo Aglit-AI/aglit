@@ -38,14 +38,14 @@ export const BrowserNavigatePreview = memo(
         reason={reason}
         screenshotUrl={screenshotUrl}
       >
-        <div className="rounded-lg border border-blue-500/40 bg-blue-500/10 px-4 py-3">
+        <div className="rounded-lg border border-border/70 bg-muted/20 px-4 py-3">
           <div className="flex items-center gap-2">
-            <ExternalLink size={14} className="text-blue-400 shrink-0" />
+            <ExternalLink size={14} className="shrink-0 text-muted-foreground" />
             <a
               href={url}
               target="_blank"
               rel="noopener noreferrer"
-              className="text-sm font-mono text-blue-200 hover:text-blue-100 underline break-all"
+              className="break-all font-mono text-sm text-foreground/75 underline hover:text-foreground"
               onClick={event => {
                 if (openExternalUrl(url)) {
                   event.preventDefault();
@@ -56,7 +56,7 @@ export const BrowserNavigatePreview = memo(
             </a>
           </div>
           {title && (
-            <div className="mt-2 text-xs text-slate-400">
+            <div className="mt-2 text-xs text-muted-foreground">
               {t('toolPreviews.browser.pageTitleLabel', { title })}
             </div>
           )}
@@ -385,32 +385,62 @@ interface BrowserSnapshotPreviewProps {
   url?: string;
   title?: string;
   screenshotUrl?: string;
+  displayName?: string;
+  actionLabel?: string;
+  appIcon?: string;
 }
 
 export const BrowserSnapshotPreview = memo(
-  ({ reason, url, title, screenshotUrl }: BrowserSnapshotPreviewProps) => {
+  ({
+    reason,
+    url,
+    title,
+    screenshotUrl,
+    displayName,
+    actionLabel,
+    appIcon,
+  }: BrowserSnapshotPreviewProps) => {
     const { t } = useTypedTranslation();
     return (
       <ScreenshotPreview
-        title={t('toolPreviews.browser.browserSnapshot')}
-        icon={<Camera size={16} />}
+        title={displayName ?? t('toolPreviews.browser.browserSnapshot')}
+        icon={
+          appIcon ? (
+            <ToolPillIcon
+              src={appIcon}
+              sizeClassName="h-3.5 w-3.5"
+              fallback={<Camera size={12} />}
+            />
+          ) : (
+            <Camera size={12} />
+          )
+        }
+        status={
+          actionLabel ? (
+            <span className="text-[10px] font-normal text-neutral-400">({actionLabel})</span>
+          ) : undefined
+        }
         reason={reason}
         screenshotUrl={screenshotUrl}
       >
         {(url || title) && (
-          <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
+          <div className="space-y-1.5 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2">
             {url && (
-              <div className="flex items-center gap-2 text-sm">
-                <span className="text-slate-500">{t('toolPreviews.browser.urlLabel')}</span>
-                <code className="px-2 py-0.5 rounded bg-slate-800 text-blue-300 font-mono text-xs truncate max-w-[400px]">
+              <div className="flex min-w-0 items-center gap-2 text-xs">
+                <span className="shrink-0 text-neutral-500">
+                  {t('toolPreviews.browser.urlLabel')}
+                </span>
+                <code className="min-w-0 max-w-[400px] truncate rounded bg-white px-2 py-0.5 font-mono text-[11px] text-neutral-700 ring-1 ring-neutral-200">
                   {url}
                 </code>
               </div>
             )}
             {title && (
-              <div className="flex items-center gap-2 text-sm">
-                <span className="text-slate-500">{t('toolPreviews.browser.titleLabel')}</span>
-                <span className="text-slate-300 truncate max-w-[400px]">{title}</span>
+              <div className="flex min-w-0 items-center gap-2 text-xs">
+                <span className="shrink-0 text-neutral-500">
+                  {t('toolPreviews.browser.titleLabel')}
+                </span>
+                <span className="max-w-[400px] truncate text-neutral-700">{title}</span>
               </div>
             )}
           </div>
@@ -565,26 +595,12 @@ export const BrowserCheckDownloadProgressPreview = memo(
     const { t } = useTypedTranslation();
     const statusIcon =
       status === 'completed' ? (
-        <CheckCircle size={16} className="text-emerald-400" />
+        <CheckCircle size={16} />
       ) : status === 'error' ? (
-        <XCircle size={16} className="text-rose-400" />
+        <XCircle size={16} />
       ) : (
-        <Loader2 size={16} className="text-blue-400 animate-spin" />
+        <Loader2 size={16} className="animate-spin" />
       );
-
-    const statusColor =
-      status === 'completed'
-        ? 'text-emerald-300'
-        : status === 'error'
-          ? 'text-rose-300'
-          : 'text-blue-300';
-
-    const statusBorderColor =
-      status === 'completed'
-        ? 'border-emerald-500/40'
-        : status === 'error'
-          ? 'border-rose-500/40'
-          : 'border-blue-500/40';
 
     const formatBytes = (bytes: number): string => {
       if (bytes === 0) return '0 B';
@@ -596,7 +612,7 @@ export const BrowserCheckDownloadProgressPreview = memo(
 
     return (
       <div className="space-y-3">
-        <div className={`flex items-center gap-2 ${statusColor}`}>
+        <div className="flex items-center gap-2 text-neutral-950">
           {statusIcon}
           <span className="font-medium">
             {status === 'completed'
@@ -606,35 +622,35 @@ export const BrowserCheckDownloadProgressPreview = memo(
                 : t('toolPreviews.browser.downloadProgress')}
           </span>
         </div>
-        <div
-          className={`rounded-lg border ${statusBorderColor} bg-slate-900/60 px-4 py-3 space-y-3`}
-        >
+        <div className="space-y-3 rounded-lg border border-border/70 bg-muted/20 px-4 py-3">
           {fileName && (
             <div className="flex items-center gap-2 text-sm">
-              <File size={14} className="text-slate-500 shrink-0" />
-              <span className="text-slate-300 font-medium">{fileName}</span>
+              <File size={14} className="shrink-0 text-muted-foreground" />
+              <span className="font-medium text-foreground">{fileName}</span>
             </div>
           )}
           <div className="flex items-center gap-2 text-sm">
-            <span className="text-slate-500">{t('toolPreviews.browser.streamIdLabel')}</span>
-            <code className="px-2 py-0.5 rounded bg-slate-800 text-amber-300 font-mono text-xs">
+            <span className="text-muted-foreground">{t('toolPreviews.browser.streamIdLabel')}</span>
+            <code className="rounded bg-muted px-2 py-0.5 font-mono text-xs text-foreground">
               {streamId}
             </code>
           </div>
           {status === 'running' && progress !== undefined && (
             <div className="space-y-2">
               <div className="flex items-center justify-between text-sm">
-                <span className="text-slate-400">{t('toolPreviews.browser.progressLabel')}</span>
-                <span className="text-blue-300 font-medium">{progress}%</span>
+                <span className="text-muted-foreground">
+                  {t('toolPreviews.browser.progressLabel')}
+                </span>
+                <span className="font-medium text-foreground">{progress}%</span>
               </div>
-              <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
+              <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
                 <div
-                  className="h-full bg-blue-500 rounded-full transition-all duration-300"
+                  className="h-full rounded-full bg-neutral-900 transition-all duration-300"
                   style={{ width: `${progress}%` }}
                 />
               </div>
               {downloadedBytes !== undefined && totalBytes !== undefined && totalBytes > 0 && (
-                <div className="text-xs text-slate-500 text-center">
+                <div className="text-center text-xs text-muted-foreground">
                   {formatBytes(downloadedBytes)} / {formatBytes(totalBytes)}
                 </div>
               )}
@@ -642,24 +658,24 @@ export const BrowserCheckDownloadProgressPreview = memo(
           )}
           {status === 'completed' && filePath && (
             <div className="flex items-start gap-2 text-sm">
-              <span className="text-slate-500 shrink-0">
+              <span className="shrink-0 text-muted-foreground">
                 {t('toolPreviews.browser.savedToLabel')}
               </span>
-              <code className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono text-xs break-all">
+              <code className="break-all rounded bg-muted px-2 py-0.5 font-mono text-xs text-foreground">
                 {filePath}
               </code>
             </div>
           )}
           {status === 'completed' && downloadedBytes !== undefined && (
             <div className="flex items-center gap-2 text-sm">
-              <span className="text-slate-500">{t('toolPreviews.browser.sizeLabel')}</span>
-              <span className="text-emerald-300">{formatBytes(downloadedBytes)}</span>
+              <span className="text-muted-foreground">{t('toolPreviews.browser.sizeLabel')}</span>
+              <span className="text-foreground">{formatBytes(downloadedBytes)}</span>
             </div>
           )}
         </div>
         {status === 'error' && errorMessage && (
-          <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-4 py-3">
-            <div className="flex items-start gap-2 text-rose-300 text-sm">
+          <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3">
+            <div className="flex items-start gap-2 text-sm text-destructive">
               <XCircle size={14} className="shrink-0 mt-0.5" />
               <span>{errorMessage}</span>
             </div>

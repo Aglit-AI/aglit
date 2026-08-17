@@ -24,9 +24,7 @@ import {
   CheckCircle2,
   FileText,
   ImageIcon,
-  Maximize2,
   MessageCircle,
-  Minimize2,
   Music,
   Paperclip,
   Play,
@@ -77,7 +75,7 @@ const toTimestampValue = (value: Date | string | number | undefined): number | n
 };
 
 const TOOL_PREVIEW_MIN_VISIBLE_MS = 3000;
-const COMPACT_TOOL_PREVIEW_HEIGHT_CLASS = 'h-48';
+const COMPACT_TOOL_PREVIEW_HEIGHT_CLASS = 'max-h-48';
 
 const FILE_VIEW_TOOL_IDS = new Set(['p1_file_view', 'p1_file_read']);
 
@@ -914,7 +912,10 @@ export const MessageItem = memo(function MessageItem({
     isAssistantMessage &&
     (messageType === 'message' ||
       metadataMessageType === 'message' ||
-      messageMetadata?.fromRespondToUserTool === true);
+      messageMetadata?.fromRespondToUserTool === true ||
+      messageMetadata?.fromRequestClarificationTool === true ||
+      messageMetadata?.fromSpeakTool === true ||
+      messageMetadata?.fromVoiceSpeech === true);
   const hasAttachedResponseOnlyFinalization =
     isAssistantMessage &&
     (messageMetadata?.fromRespondToUserTool === true ||
@@ -1081,7 +1082,6 @@ export const MessageItem = memo(function MessageItem({
   const [formattedPreviewTool, setFormattedPreviewTool] = useState<ToolExecutionRecord | null>(
     rawFormattedPreviewTool
   );
-  const [isFormattedPreviewExpanded, setIsFormattedPreviewExpanded] = useState(false);
   const formattedPreviewKeyRef = useRef<string | null>(rawFormattedPreviewToolKey);
   const formattedPreviewShownAtRef = useRef<number>(rawFormattedPreviewToolKey ? Date.now() : 0);
 
@@ -1121,9 +1121,6 @@ export const MessageItem = memo(function MessageItem({
       window.clearTimeout(timeout);
     };
   }, [rawFormattedPreviewTool, rawFormattedPreviewToolKey]);
-  useEffect(() => {
-    setIsFormattedPreviewExpanded(false);
-  }, [rawFormattedPreviewToolKey]);
   const preferFormattedPreviewImageOnly = formattedPreviewTool
     ? shouldPreferImageOnlyToolPreview(formattedPreviewTool)
     : false;
@@ -1448,11 +1445,8 @@ export const MessageItem = memo(function MessageItem({
                 {formattedPreviewTool ? (
                   <div
                     data-prevent-assistant-dialog
-                    className={`relative mt-3 w-full max-w-[56rem] rounded-[14px] border border-neutral-200 bg-white text-neutral-900 shadow-sm ${
-                      isFormattedPreviewExpanded
-                        ? 'max-h-[min(32rem,60vh)] overflow-auto p-3 pb-11'
-                        : `${COMPACT_TOOL_PREVIEW_HEIGHT_CLASS} overflow-hidden p-3 pb-10`
-                    }`}
+                    data-tool-preview-scroll
+                    className={`relative mt-3 w-full max-w-[56rem] overflow-y-auto overscroll-contain rounded-[14px] border border-neutral-200 bg-white p-3 text-neutral-900 shadow-sm ${COMPACT_TOOL_PREVIEW_HEIGHT_CLASS}`}
                   >
                     <FormattedToolRequestAndResponse
                       execution={formattedPreviewTool}
@@ -1460,28 +1454,6 @@ export const MessageItem = memo(function MessageItem({
                       sessionId={session.id}
                       preferImageOnly={preferFormattedPreviewImageOnly}
                     />
-                    {!isFormattedPreviewExpanded ? (
-                      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-white via-white/95 to-transparent" />
-                    ) : null}
-                    <button
-                      type="button"
-                      data-prevent-assistant-dialog
-                      onClick={event => {
-                        event.stopPropagation();
-                        setIsFormattedPreviewExpanded(expanded => !expanded);
-                      }}
-                      className="absolute bottom-2 right-2 z-10 inline-flex h-7 items-center gap-1.5 rounded-full border border-neutral-200 bg-white px-2.5 text-[10px] font-medium text-neutral-700 shadow-sm transition hover:bg-neutral-50 focus:outline-none focus:ring-2 focus:ring-sky-400/40"
-                      aria-label={
-                        isFormattedPreviewExpanded ? 'Collapse tool preview' : 'Expand tool preview'
-                      }
-                    >
-                      {isFormattedPreviewExpanded ? (
-                        <Minimize2 size={12} aria-hidden="true" />
-                      ) : (
-                        <Maximize2 size={12} aria-hidden="true" />
-                      )}
-                      <span>{isFormattedPreviewExpanded ? 'Collapse' : 'Expand'}</span>
-                    </button>
                   </div>
                 ) : null}
               </>

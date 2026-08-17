@@ -794,7 +794,7 @@ function ToolDetailDialogComponent({
             description={headerDescription}
             headerExtra={batchHeaderTabs}
             widthClassName="w-[min(92vw,40rem)]"
-            className="flex max-h-[82vh] flex-col bg-white text-neutral-950"
+            className="flex max-h-[82vh] select-text flex-col bg-white text-neutral-950"
             bodyClassName="flex flex-1 min-h-0 flex-col overflow-hidden px-3 pb-3 pt-2"
             compact={true}
             uniformSurface={true}

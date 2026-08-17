@@ -97,6 +97,54 @@ export const DesktopListOpenApplicationsResponse = memo(
 );
 DesktopListOpenApplicationsResponse.displayName = 'DesktopListOpenApplicationsResponse';
 
+export const DesktopFocusWindowResponse = memo(
+  ({ args, result, isError, _meta }: ToolResponseProps) => {
+    const output = extractTypedOutput<{
+      appId?: string;
+      appName?: string;
+      windowId?: number | string;
+      windowTitle?: string;
+    }>(result, _meta);
+    const argsRecord = toRecord(args) ?? {};
+    const metadata = toRecord(_meta) ?? {};
+    const appName =
+      output?.appName ??
+      (typeof metadata.appName === 'string' ? metadata.appName : undefined) ??
+      (typeof argsRecord.appName === 'string' ? argsRecord.appName : undefined);
+    const windowTitle =
+      output?.windowTitle ??
+      (typeof metadata.windowTitle === 'string' ? metadata.windowTitle : undefined) ??
+      (typeof argsRecord.windowTitle === 'string' ? argsRecord.windowTitle : undefined);
+    const appId =
+      output?.appId ??
+      (typeof metadata.appId === 'string' ? metadata.appId : undefined) ??
+      (typeof argsRecord.appId === 'string' ? argsRecord.appId : undefined);
+    const windowId =
+      output?.windowId ??
+      (typeof metadata.windowId === 'number' || typeof metadata.windowId === 'string'
+        ? metadata.windowId
+        : undefined) ??
+      (typeof argsRecord.windowId === 'number' || typeof argsRecord.windowId === 'string'
+        ? argsRecord.windowId
+        : undefined);
+    const target = appName || windowTitle || appId || (windowId ? `window #${windowId}` : null);
+
+    return (
+      <div className="space-y-1.5">
+        <ToolPreviewHeader
+          icon={isError ? <XCircle size={12} /> : <AppWindow size={12} />}
+          title={isError ? 'Window focus failed' : target ? `Focused ${target}` : 'Window focused'}
+          tone={isError ? 'error' : 'default'}
+        />
+        {windowTitle && windowTitle !== target ? (
+          <div className="truncate text-[10px] text-muted-foreground">{windowTitle}</div>
+        ) : null}
+      </div>
+    );
+  }
+);
+DesktopFocusWindowResponse.displayName = 'DesktopFocusWindowResponse';
+
 // p1_desktop now exposes its behavior through the action input. Keep one
 // canonical response export for callers that render the canonical tool ID.
 export const DesktopWindowResponse = DesktopListOpenApplicationsResponse;

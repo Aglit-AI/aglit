@@ -516,6 +516,17 @@ export const useWebRtcLiveStreamInteractions = ({
   const releaseCursorPressTimerRef = useRef<number | null>(null);
   const pendingKeyboardTextRef = useRef('');
   const pendingKeyboardTypeTimerRef = useRef<number | null>(null);
+  const pendingClipboardPasteFallbackTimerRef = useRef<number | null>(null);
+  const pendingClipboardPasteKeyPayloadRef = useRef<{
+    key: string;
+    reason: string;
+    modifiers?: {
+      shift?: boolean;
+      control?: boolean;
+      option?: boolean;
+      command?: boolean;
+    };
+  } | null>(null);
   const pendingKeyboardBatchStartedAtRef = useRef<number | null>(null);
   const pendingKeyboardBatchGenerationRef = useRef(0);
   const keyboardTypeDispatchQueuesRef = useRef(new Map<string, KeyboardTypeDispatchQueue>());
@@ -4397,6 +4408,62 @@ export const useWebRtcLiveStreamInteractions = ({
     }
   }, [interaction]);
 
+  const dispatchLocalClipboardPaste = useCallback(
+    (
+      keyPayload: {
+        key: string;
+        reason: string;
+        modifiers?: {
+          shift?: boolean;
+          control?: boolean;
+          option?: boolean;
+          command?: boolean;
+        };
+      },
+      clipboardText?: string
+    ) => {
+      flushPendingKeyboardType();
+      enqueueKeyboardActionDispatch(async () => {
+        if (clipboardText !== undefined) {
+          await interaction.clipboard({
+            text: clipboardText,
+            sensitive: true,
+          });
+        } else {
+          await syncBrowserClipboardToRemote();
+        }
+        await interaction.key(keyPayload);
+      });
+    },
+    [
+      enqueueKeyboardActionDispatch,
+      flushPendingKeyboardType,
+      interaction,
+      syncBrowserClipboardToRemote,
+    ]
+  );
+
+  const scheduleLocalClipboardPasteFallback = useCallback(
+    (keyPayload: NonNullable<typeof pendingClipboardPasteKeyPayloadRef.current>) => {
+      if (pendingClipboardPasteFallbackTimerRef.current != null) {
+        window.clearTimeout(pendingClipboardPasteFallbackTimerRef.current);
+      }
+      pendingClipboardPasteKeyPayloadRef.current = keyPayload;
+      // A native paste event exposes clipboardData without the permission and focus restrictions
+      // of navigator.clipboard. Give that event the current turn, then retain the async Clipboard
+      // API as a fallback for environments that do not emit paste on the focused stream surface.
+      pendingClipboardPasteFallbackTimerRef.current = window.setTimeout(() => {
+        pendingClipboardPasteFallbackTimerRef.current = null;
+        const pendingKeyPayload = pendingClipboardPasteKeyPayloadRef.current;
+        pendingClipboardPasteKeyPayloadRef.current = null;
+        if (pendingKeyPayload) {
+          dispatchLocalClipboardPaste(pendingKeyPayload);
+        }
+      }, 0);
+    },
+    [dispatchLocalClipboardPaste]
+  );
+
   const readRemoteClipboardTextAfterCopy = useCallback(async (): Promise<string> => {
     if (!sessionId || !agentId) {
       return '';
@@ -4616,7 +4683,11 @@ export const useWebRtcLiveStreamInteractions = ({
       ) {
         return;
       }
-      preventDefaultIfAllowed(event);
+      // Preventing the paste keydown suppresses Chromium's native paste event. Let that event
+      // fire so clipboardData can be read reliably even when navigator.clipboard is denied.
+      if (!isPasteShortcut) {
+        preventDefaultIfAllowed(event);
+      }
       event.stopPropagation();
       if (
         'stopImmediatePropagation' in event &&
@@ -4657,7 +4728,9 @@ export const useWebRtcLiveStreamInteractions = ({
           })
         );
       } else if (event.key.length === 1 && (event.metaKey || event.ctrlKey || event.altKey)) {
-        preventDefaultIfAllowed(event);
+        if (!isPasteShortcut) {
+          preventDefaultIfAllowed(event);
+        }
         flushPendingKeyboardType();
         const keyPayload = {
           key: event.key,
@@ -4665,10 +4738,7 @@ export const useWebRtcLiveStreamInteractions = ({
           modifiers: buildRemoteModifiers(),
         };
         if (isPasteShortcut) {
-          enqueueKeyboardActionDispatch(async () => {
-            await syncBrowserClipboardToRemote();
-            await interaction.key(keyPayload);
-          });
+          scheduleLocalClipboardPasteFallback(keyPayload);
         } else if (isCopyShortcut) {
           enqueueKeyboardActionDispatch(async () => {
             await copyRemoteSelectionToBrowserClipboard(keyPayload);
@@ -4752,6 +4822,7 @@ export const useWebRtcLiveStreamInteractions = ({
       queueKeyboardType,
       copyRemoteSelectionToBrowserClipboard,
       remoteDesktopPlatform,
+      scheduleLocalClipboardPasteFallback,
       syncBrowserClipboardToRemote,
     ]
   );
@@ -4826,6 +4897,36 @@ export const useWebRtcLiveStreamInteractions = ({
         fnProxyActiveRef.current = false;
       }
     };
+    const handleWindowPaste = (event: globalThis.ClipboardEvent) => {
+      if (
+        isLocalEditableElementFocused() ||
+        (!hasExplicitRemoteKeyboardOwnership() && !hasStreamInputFocus())
+      ) {
+        return;
+      }
+      const clipboardText = event.clipboardData?.getData('text/plain');
+      if (clipboardText == null) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      if (pendingClipboardPasteFallbackTimerRef.current != null) {
+        window.clearTimeout(pendingClipboardPasteFallbackTimerRef.current);
+        pendingClipboardPasteFallbackTimerRef.current = null;
+      }
+      const keyPayload = pendingClipboardPasteKeyPayloadRef.current ?? {
+        key: 'v',
+        reason: 'User native paste event from live stream',
+        modifiers:
+          remoteDesktopPlatform === 'mac'
+            ? { command: true }
+            : remoteDesktopPlatform === 'windows' || remoteDesktopPlatform === 'linux'
+              ? { control: true }
+              : { command: true },
+      };
+      pendingClipboardPasteKeyPayloadRef.current = null;
+      dispatchLocalClipboardPaste(keyPayload, clipboardText);
+    };
     const handleWindowPointerDown = (event: globalThis.PointerEvent) => {
       const container = interactiveContainerRef.current;
       if (!container || !(event.target instanceof Node) || !container.contains(event.target)) {
@@ -4845,6 +4946,7 @@ export const useWebRtcLiveStreamInteractions = ({
 
     window.addEventListener('keydown', handleWindowKeyDown, true);
     window.addEventListener('keyup', handleWindowKeyUp, true);
+    window.addEventListener('paste', handleWindowPaste, true);
     window.addEventListener('pointerdown', handleWindowPointerDown, true);
     window.addEventListener('blur', handleWindowBlur);
     document.addEventListener('visibilitychange', handleVisibilityChange);
@@ -4852,17 +4954,25 @@ export const useWebRtcLiveStreamInteractions = ({
     return () => {
       window.removeEventListener('keydown', handleWindowKeyDown, true);
       window.removeEventListener('keyup', handleWindowKeyUp, true);
+      window.removeEventListener('paste', handleWindowPaste, true);
       window.removeEventListener('pointerdown', handleWindowPointerDown, true);
       window.removeEventListener('blur', handleWindowBlur);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       fnProxyActiveRef.current = false;
       remoteKeyboardOwnershipTargetRef.current = null;
+      if (pendingClipboardPasteFallbackTimerRef.current != null) {
+        window.clearTimeout(pendingClipboardPasteFallbackTimerRef.current);
+        pendingClipboardPasteFallbackTimerRef.current = null;
+      }
+      pendingClipboardPasteKeyPayloadRef.current = null;
     };
   }, [
+    dispatchLocalClipboardPaste,
     hasExplicitRemoteKeyboardOwnership,
     hasStreamInputFocus,
     isInteractive,
     processKeyboardEvent,
+    remoteDesktopPlatform,
   ]);
 
   const handleTypeSubmit = useCallback(() => {

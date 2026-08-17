@@ -320,9 +320,7 @@ export const FileImageAnalyzeResponse = memo(
     const imageUrl = filePath ? resolveSessionAssetSrc([filePath]) : null;
     return (
       <div className="space-y-2 rounded border border-slate-700/60 bg-slate-900/60 p-2">
-        <div
-          className={`flex items-center gap-1.5 ${success ? 'text-emerald-300' : 'text-rose-300'}`}
-        >
+        <div className="flex items-center gap-1.5 text-neutral-950">
           {hasError ? <XCircle size={12} /> : <ImageIcon size={12} />}
           <span className="font-medium text-xs">
             {success ? t('toolResponse.imageAnalyzed') : t('toolResponse.analysisFailed')}
@@ -399,9 +397,7 @@ export const FileImageToTextResponse = memo(
     const imageUrl = filePath ? resolveSessionAssetSrc([filePath]) : null;
     return (
       <div className="space-y-2 rounded border border-slate-700/60 bg-slate-900/60 p-2">
-        <div
-          className={`flex items-center gap-1.5 ${success ? 'text-emerald-300' : 'text-rose-300'}`}
-        >
+        <div className="flex items-center gap-1.5 text-neutral-950">
           {hasError ? <XCircle size={12} /> : <ImageIcon size={12} />}
           <span className="font-medium text-xs">
             {success ? t('toolResponse.imageTextExtracted') : t('toolResponse.ocrFailed')}
@@ -541,9 +537,7 @@ export const FileOpenResponse = memo(({ args, isError, result, _meta }: ToolResp
   const success = !hasError;
   return (
     <div className="space-y-1.5 rounded border border-slate-700/60 bg-slate-900/60 p-2">
-      <div
-        className={`flex items-center gap-1.5 ${success ? 'text-emerald-300' : 'text-rose-300'}`}
-      >
+      <div className="flex items-center gap-1.5 text-neutral-950">
         {hasError ? <XCircle size={12} /> : <ExternalLink size={12} />}
         <span className="font-medium text-xs">
           {success ? t('toolResponse.fileOpened') : t('toolResponse.openFailed')}

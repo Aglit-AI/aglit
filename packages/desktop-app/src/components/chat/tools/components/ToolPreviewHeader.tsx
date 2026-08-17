@@ -38,7 +38,7 @@ export const ToolPreviewHeader = memo(
       >
         {icon ? (
           <span
-            className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center bg-transparent text-current [&>img]:h-3.5 [&>img]:w-3.5 [&>img]:object-contain [&>svg]:h-3 [&>svg]:w-3"
+            className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center bg-transparent text-current [&>img]:h-3.5 [&>img]:w-3.5 [&>img]:object-contain [&>svg]:h-3 [&>svg]:w-3 [&>svg]:!text-neutral-950"
             data-tool-preview-header-icon
           >
             {icon}

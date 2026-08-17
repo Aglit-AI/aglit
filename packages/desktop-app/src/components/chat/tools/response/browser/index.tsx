@@ -237,9 +237,7 @@ export const BrowserExecuteJavascriptResponse = memo(({ isError, _meta }: ToolRe
     Array.isArray(logs) && logs.length === 0 && totalCount === 0 ? undefined : totalCount;
   return (
     <div className="space-y-1.5">
-      <div
-        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
-      >
+      <div className="flex items-center gap-1.5 text-neutral-950">
         {isError ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
         <span className="font-medium text-xs">{t('toolResponse.javascriptResult')}</span>
       </div>
@@ -442,9 +440,7 @@ export const BrowserListWindowsResponse = memo(({ isError, _meta }: ToolResponse
 
   return (
     <div className="space-y-1.5">
-      <div
-        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
-      >
+      <div className="flex items-center gap-1.5 text-neutral-950">
         {isError ? <XCircle size={12} /> : <Layers size={12} />}
         <span className="font-medium text-xs">Browser Windows</span>
       </div>
@@ -541,9 +537,7 @@ export const BrowserSelectFileResponse = memo(({ args, isError, _meta }: ToolRes
 
   return (
     <div className="space-y-1">
-      <div
-        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
-      >
+      <div className="flex items-center gap-1.5 text-neutral-950">
         {isError ? <XCircle size={12} /> : <FileCheck size={12} />}
         <span className="font-medium text-xs">
           {isError ? t('toolResponse.uploadFailed') : t('toolResponse.fileUploadedToInput')}
@@ -665,9 +659,7 @@ export const BrowserCloseTabResponse = memo(({ args, isError, _meta }: ToolRespo
       : null;
   return (
     <div className="space-y-1">
-      <div
-        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
-      >
+      <div className="flex items-center gap-1.5 text-neutral-950">
         {isError ? <XCircle size={12} /> : <BrowserToolIcon appIcon={appIcon} />}
         <span className="font-medium text-xs">
           {tabIndex !== undefined
@@ -878,9 +870,7 @@ export const BrowserListBrowsersResponse = memo(({ isError, _meta }: ToolRespons
   } = result || {};
   return (
     <div className="space-y-1">
-      <div
-        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
-      >
+      <div className="flex items-center gap-1.5 text-neutral-950">
         {isError ? <XCircle size={12} /> : <List size={12} />}
         <span className="font-medium text-xs">
           {t('toolResponse.browserSessionCount', { count })}
@@ -986,9 +976,7 @@ export const BrowserViewLogsResponse = memo(({ isError, _meta }: ToolResponsePro
   const logs = result?.logs || [];
   return (
     <div className="space-y-1.5">
-      <div
-        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
-      >
+      <div className="flex items-center gap-1.5 text-neutral-950">
         {isError ? <XCircle size={12} /> : <FileText size={12} />}
         <span className="font-medium text-xs">
           {t('toolResponse.logCount', { count: logs.length })}
@@ -1109,9 +1097,7 @@ export const BrowserDownloadFileResponse = memo(({ isError, _meta }: ToolRespons
   };
   return (
     <div className="space-y-1">
-      <div
-        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
-      >
+      <div className="flex items-center gap-1.5 text-neutral-950">
         {isError ? <XCircle size={12} /> : <Download size={12} />}
         <span className="font-medium text-xs">
           {isError ? t('toolResponse.downloadFailed') : t('toolResponse.downloadStarted')}
@@ -1227,9 +1213,7 @@ export const BrowserCheckDownloadProgressResponse = memo(
     const isRunning = status === 'running';
     return (
       <div className="space-y-1">
-        <div
-          className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : isComplete ? 'text-emerald-300' : 'text-blue-300'}`}
-        >
+        <div className="flex items-center gap-1.5 text-neutral-950">
           {isError ? (
             <XCircle size={12} />
           ) : isRunning ? (

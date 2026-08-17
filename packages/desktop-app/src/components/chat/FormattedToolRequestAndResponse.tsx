@@ -122,6 +122,7 @@ import {
   DeleteTerminalProfileRequest,
   DeleteTerminalProfileResponse,
   // Desktop
+  DesktopFocusWindowResponse,
   DesktopWindowRequest,
   DesktopWindowResponse,
   ExecuteToolsRequest,
@@ -1379,6 +1380,9 @@ function FormattedToolRequestAndResponseComponent({
               url={(previewMeta?.url ?? args.url) as string | undefined}
               title={previewMeta?.title as string | undefined}
               screenshotUrl={frameSrc}
+              displayName={toTrimmedString(previewMeta?.displayName) ?? undefined}
+              actionLabel={toTrimmedString(previewMeta?.actionLabel) ?? undefined}
+              appIcon={toTrimmedString(previewMeta?.appIcon) ?? undefined}
             />
           );
         }
@@ -1848,7 +1852,20 @@ function FormattedToolRequestAndResponseComponent({
             />
           );
 
-        // Fallback for list, close, focus, update_bounds, get_menu, select_menu, etc.
+        case 'focus':
+          if (showResponse) {
+            return (
+              <DesktopFocusWindowResponse
+                args={args}
+                result={result}
+                isError={execution.isError}
+                _meta={componentPreviewMeta}
+              />
+            );
+          }
+          return <DesktopWindowRequest args={args} />;
+
+        // Fallback for list, close, update_bounds, get_menu, select_menu, etc.
         default:
           if (showResponse) {
             return (
