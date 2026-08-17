@@ -20,6 +20,19 @@ import { container } from 'tsyringe';
 import { createDesktopAppTestHarness } from '../../testing/ipc-test-harness';
 import type { PendingApprovalEntry } from './paused-tool-service';
 import { TaskService } from '../task/task-service';
+import { isSuccessfulFinalizationToolResult } from './agent-management-service';
+
+describe('finalization tool result classification', () => {
+  it('rejects sanitized backend tool errors', () => {
+    expect(
+      isSuccessfulFinalizationToolResult({
+        isError: false,
+        _meta: { agentToolError: true, error: 'missing required proof' },
+      })
+    ).toBe(false);
+    expect(isSuccessfulFinalizationToolResult({ isError: false, _meta: {} })).toBe(true);
+  });
+});
 
 describe('AgentManagementService approval resume handling', () => {
   const originalDisableTaskResumption = process.env.AGLIT_DISABLE_TASK_RESUMPTION;

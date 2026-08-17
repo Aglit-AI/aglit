@@ -237,17 +237,7 @@ function hasUnresolvedSessionTodos(sessionPath: string): boolean {
   }
 }
 
-export function handleSuccessfulProviderReleaseToolEvent(
-  event: Record<string, unknown>,
-  options: {
-    sessionId: string;
-    agentId: string;
-    emit: (event: Record<string, unknown>) => void;
-    terminate: (signal: NodeJS.Signals) => void;
-    markObserved: () => void;
-    scheduleTermination?: (callback: () => void, delayMs: number) => void;
-  }
-): boolean {
+function resolveSuccessfulSystemToolAction(event: Record<string, unknown>): string | null {
   const eventData =
     event.data && typeof event.data === 'object'
       ? (event.data as Record<string, unknown>)
@@ -269,7 +259,7 @@ export function handleSuccessfulProviderReleaseToolEvent(
         toolArguments = parsed as Record<string, unknown>;
       }
     } catch {
-      return false;
+      return null;
     }
   }
   const action =
@@ -277,10 +267,26 @@ export function handleSuccessfulProviderReleaseToolEvent(
   if (
     event.type !== 'tool_complete' ||
     toolName !== 'p1_system' ||
-    action !== 'release_provider' ||
     event.isError === true ||
     eventData?.isError === true
   ) {
+    return null;
+  }
+  return action || null;
+}
+
+export function handleSuccessfulProviderReleaseToolEvent(
+  event: Record<string, unknown>,
+  options: {
+    sessionId: string;
+    agentId: string;
+    emit: (event: Record<string, unknown>) => void;
+    terminate: (signal: NodeJS.Signals) => void;
+    markObserved: () => void;
+    scheduleTermination?: (callback: () => void, delayMs: number) => void;
+  }
+): boolean {
+  if (resolveSuccessfulSystemToolAction(event) !== 'release_provider') {
     return false;
   }
 
@@ -297,6 +303,40 @@ export function handleSuccessfulProviderReleaseToolEvent(
     options.scheduleTermination(terminate, 25);
   } else {
     setTimeout(terminate, 25).unref?.();
+  }
+  return true;
+}
+
+export function handleSuccessfulAuditedReplyToolEvent(
+  event: Record<string, unknown>,
+  options: {
+    sessionId: string;
+    agentId: string;
+    emit: (event: Record<string, unknown>) => void;
+    terminate: (signal: NodeJS.Signals) => void;
+    markObserved: () => void;
+    scheduleCloseout?: (callback: () => void, delayMs: number) => void;
+  }
+): boolean {
+  if (resolveSuccessfulSystemToolAction(event) !== 'respond_to_user') {
+    return false;
+  }
+
+  options.markObserved();
+  const closeout = () => {
+    options.emit({
+      type: 'session_finalized',
+      sessionId: options.sessionId,
+      agentId: options.agentId,
+      auditedHandoff: true,
+      timestamp: new Date().toISOString(),
+    });
+    options.terminate('SIGTERM');
+  };
+  if (options.scheduleCloseout) {
+    options.scheduleCloseout(closeout, 25);
+  } else {
+    setTimeout(closeout, 25).unref?.();
   }
   return true;
 }
@@ -3527,6 +3567,15 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           terminate: signal => terminateActiveProviderInvocation?.(signal),
           markObserved: () => {
             observedProviderNaturalYield = true;
+          },
+        });
+        handleSuccessfulAuditedReplyToolEvent(event, {
+          sessionId: actualSessionId,
+          agentId,
+          emit: safeWrite,
+          terminate: signal => terminateActiveProviderInvocation?.(signal),
+          markObserved: () => {
+            observedProviderSessionFinalized = true;
           },
         });
         if (eventType === 'message_added') {

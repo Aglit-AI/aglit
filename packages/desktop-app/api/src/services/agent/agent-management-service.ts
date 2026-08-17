@@ -33,7 +33,10 @@ import {
   updateSessionTitle,
 } from '../chat/chat-history-service';
 import { resolveSessionPath } from '../chat/session-path-resolver';
-import { persistSessionAgentSnapshot } from '../chat/session-agent-snapshot';
+import {
+  getSessionAgentFilePath,
+  persistSessionAgentSnapshot,
+} from '../chat/session-agent-snapshot';
 import { writeSessionConfigFile } from '../chat/session-config-utils';
 import { stampDeferredToolSoftTimeout } from '../tool/deferred-tool-execution-hints';
 import { appendSessionTimelineEntry, ensureSessionTimeline } from '../chat/session-timeline-log';
@@ -1202,6 +1205,24 @@ export function clearResolvedAgentCache(): void {
   resolvedAgentCache.clear();
   console.log(`[AgentManagement] Cleared resolved agent cache (${count} entries)`);
 }
+
+export const isSuccessfulFinalizationToolResult = (result: unknown): boolean => {
+  if (!result || typeof result !== 'object') {
+    return true;
+  }
+  const resultRecord = result as Record<string, unknown>;
+  if (resultRecord.isError === true) {
+    return false;
+  }
+  const meta =
+    resultRecord._meta && typeof resultRecord._meta === 'object'
+      ? (resultRecord._meta as Record<string, unknown>)
+      : null;
+  return !(
+    meta?.agentToolError === true ||
+    (typeof meta?.error === 'string' && meta.error.trim().length > 0)
+  );
+};
 
 @singleton()
 export class AgentManagementService {
@@ -4524,6 +4545,90 @@ export class AgentManagementService {
             );
           }
         }
+
+        if (!agentConfig) {
+          const canonicalAgentSnapshotPath = getSessionAgentFilePath(agentRecoverySessionPath);
+          const configuredAgentSnapshotPath =
+            typeof sessionConfig?.agentFilePath === 'string' &&
+            sessionConfig.agentFilePath.trim().length > 0
+              ? sessionConfig.agentFilePath.trim()
+              : canonicalAgentSnapshotPath;
+          if (
+            path.resolve(configuredAgentSnapshotPath) ===
+              path.resolve(canonicalAgentSnapshotPath) &&
+            fs.existsSync(canonicalAgentSnapshotPath)
+          ) {
+            try {
+              const snapshot = JSON.parse(
+                fs.readFileSync(canonicalAgentSnapshotPath, 'utf8')
+              ) as AgentConfig;
+              if (snapshot.id === agentId && !snapshot.deletedAt) {
+                const inherited = await this.resolveAgentInheritance(snapshot);
+                agentConfig = this.ensureAlwaysEnabledTools(
+                  await this.applyReasonRequirementToSystemPrompt(
+                    await this.hydrateRootAgentTools(inherited)
+                  )
+                );
+              }
+            } catch (error) {
+              console.warn(
+                `⚠️ [AgentManagementService] Session agent snapshot recovery failed for ${agentId}:`,
+                error instanceof Error ? error.message : error
+              );
+            }
+          }
+        }
+
+        if (!agentConfig) {
+          const sessionToolIds = Array.isArray(sessionConfig?.toolIds)
+            ? sessionConfig.toolIds.filter(
+                (toolId): toolId is string => typeof toolId === 'string' && toolId.trim().length > 0
+              )
+            : [];
+          if (sessionToolIds.length > 0) {
+            // The session config is the immutable execution snapshot used below for
+            // access checks as well. Reconstruct only the minimal tool-execution
+            // context when both live and persisted agent registries are temporarily
+            // unavailable during an HMR generation handoff.
+            agentConfig = this.ensureAlwaysEnabledTools({
+              id: agentId,
+              name:
+                typeof sessionConfig?.agentName === 'string' &&
+                sessionConfig.agentName.trim().length > 0
+                  ? sessionConfig.agentName.trim()
+                  : agentId,
+              systemPrompt: '',
+              toolIds: sessionToolIds as ToolId[],
+              toolIdToAgentSpecificToolContext: {},
+              providerSettings: sessionConfig?.providerSettings,
+              version: sessionConfig?.agentVersion ?? undefined,
+            } as AgentConfig);
+          }
+        }
+      }
+
+      if (!agentConfig && agentId !== ROOT_AGENT_ID) {
+        try {
+          const refreshedManagedSnapshot = await getManagedResourcesSnapshot(this.storageManager, {
+            bustCache: true,
+          });
+          const managedAgent = refreshedManagedSnapshot.agents.find(entry =>
+            managedAgentMatchesLookupId(entry, agentId)
+          );
+          if (managedAgent) {
+            const inherited = await this.resolveAgentInheritance(managedAgent.agent);
+            agentConfig = this.ensureAlwaysEnabledTools(
+              await this.applyReasonRequirementToSystemPrompt(
+                await this.hydrateRootAgentTools(inherited)
+              )
+            );
+          }
+        } catch (error) {
+          console.warn(
+            `⚠️ [AgentManagementService] Managed-agent cache refresh failed for ${agentId}:`,
+            error instanceof Error ? error.message : error
+          );
+        }
       }
 
       if (!agentConfig) {
@@ -6616,9 +6721,7 @@ export class AgentManagementService {
         args &&
         typeof (args as Record<string, unknown>).action === 'string' &&
         (args as Record<string, unknown>).action === 'respond_to_user';
-      const isFinalizationSuccess =
-        isRespondToUser &&
-        !(result && typeof result === 'object' && (result as CallToolResult).isError === true);
+      const isFinalizationSuccess = isRespondToUser && isSuccessfulFinalizationToolResult(result);
       if (requestSessionId && isFinalizationTool(toolName) && isFinalizationSuccess) {
         markSessionFinalized(requestSessionId);
         this.toolApprovalService.clearPendingApprovalsForSession(requestSessionId);

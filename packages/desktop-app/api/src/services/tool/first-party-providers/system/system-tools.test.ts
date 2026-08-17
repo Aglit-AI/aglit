@@ -1994,6 +1994,58 @@ describe('SystemToolsProvider approval gating', () => {
     }
   });
 
+  it('persists the clarification prompt before pausing a linked task', async () => {
+    const tmpRoot = fs.mkdtempSync(
+      path.join(os.tmpdir(), `request-clarification-task-${Date.now()}-`)
+    );
+    const agentId = 'agent-clarify-task';
+    const sessionId = 'session-clarify-task';
+    const sessionDir = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+    const timelinePath = path.join(sessionDir, 'timeline', 'chunk-000000.jsonl');
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tmpRoot);
+    try {
+      fs.mkdirSync(sessionDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(sessionDir, 'session-config.json'),
+        JSON.stringify({ createdAt: new Date().toISOString() }, null, 2),
+        'utf-8'
+      );
+
+      const applyChatSessionTaskLifecycleEvent = jest.fn().mockImplementation(async () => {
+        expect(fs.existsSync(timelinePath)).toBe(true);
+        expect(fs.readFileSync(timelinePath, 'utf-8')).toContain(
+          'Enter the six-digit code in the desktop stream.'
+        );
+        return { id: 'task-clarify-visible' };
+      });
+      const provider = createProviderWithStubs({
+        sessionTodoService: {
+          getSummary: jest.fn().mockResolvedValue({
+            unresolvedItems: [{ id: 'todo', content: 'Validate task route', status: 'pending' }],
+          }),
+        },
+        taskService: { applyChatSessionTaskLifecycleEvent },
+      });
+
+      const result = await provider.executeTool(
+        'p1_system',
+        {
+          action: 'request_clarification',
+          inputType: 'physical_action',
+          summary: 'Enter the six-digit code in the desktop stream.',
+        },
+        { id: 'exec-request-clarification-task', sessionId, agentId } as any
+      );
+
+      expect(result.isError).toBe(false);
+      expect(applyChatSessionTaskLifecycleEvent).toHaveBeenCalledTimes(1);
+      expect(toolText(result)).toContain('task is paused until the user replies');
+    } finally {
+      userDataSpy.mockRestore();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
   it('blocks request_clarification when there are no unresolved todos', async () => {
     const getSummary = jest.fn().mockResolvedValue({
       unresolvedItems: [],

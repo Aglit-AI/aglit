@@ -23,6 +23,7 @@ import {
   containsRecoveryScaffold,
   createLocalDevModelProxyAccessToken,
   getTransientProviderRetryDirective,
+  handleSuccessfulAuditedReplyToolEvent,
   handleSuccessfulProviderReleaseToolEvent,
   isAglitNonRetriableProviderError,
   resolveAglitPublicModelProxyAccessToken,
@@ -49,9 +50,7 @@ describe('task workflow context environment', () => {
       runId: 'run-1',
       sessionId: 'session-1',
     });
-    expect(
-      buildTaskWorkflowContextEnvironment({ sessionId: 'ordinary-chat' })
-    ).toEqual({});
+    expect(buildTaskWorkflowContextEnvironment({ sessionId: 'ordinary-chat' })).toEqual({});
   });
 });
 
@@ -94,6 +93,73 @@ describe('provider release tool boundary', () => {
     );
     expect(emit).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'session_finalized' }));
     expect(terminate).toHaveBeenCalledWith('SIGTERM');
+  });
+});
+
+describe('audited reply tool boundary', () => {
+  it('finalizes the stream and terminates only after respond_to_user completes successfully', () => {
+    const emit = jest.fn();
+    const terminate = jest.fn();
+    const markObserved = jest.fn();
+    const scheduleCloseout = jest.fn((callback: () => void, delayMs: number) => {
+      expect(delayMs).toBe(25);
+      callback();
+    });
+
+    const handled = handleSuccessfulAuditedReplyToolEvent(
+      {
+        type: 'tool_complete',
+        toolName: 'p1_system',
+        arguments: { action: 'respond_to_user' },
+        isError: false,
+      },
+      {
+        sessionId: 'reply-session',
+        agentId: 'root-agent',
+        emit,
+        terminate,
+        markObserved,
+        scheduleCloseout,
+      }
+    );
+
+    expect(handled).toBe(true);
+    expect(markObserved).toHaveBeenCalledTimes(1);
+    expect(emit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'session_finalized',
+        sessionId: 'reply-session',
+        auditedHandoff: true,
+      })
+    );
+    expect(terminate).toHaveBeenCalledWith('SIGTERM');
+  });
+
+  it('keeps the stream active when respond_to_user fails', () => {
+    const emit = jest.fn();
+    const terminate = jest.fn();
+    const markObserved = jest.fn();
+
+    const handled = handleSuccessfulAuditedReplyToolEvent(
+      {
+        type: 'tool_complete',
+        toolName: 'p1_system',
+        arguments: { action: 'respond_to_user' },
+        isError: true,
+      },
+      {
+        sessionId: 'reply-session',
+        agentId: 'root-agent',
+        emit,
+        terminate,
+        markObserved,
+      }
+    );
+
+    expect(handled).toBe(false);
+    expect(markObserved).not.toHaveBeenCalled();
+    expect(emit).not.toHaveBeenCalled();
+    expect(terminate).not.toHaveBeenCalled();
   });
 });
 

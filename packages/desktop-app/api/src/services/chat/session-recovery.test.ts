@@ -35,6 +35,8 @@ import {
   markSessionAsFinalized,
   markSessionAsUserCancelled,
   registerProviderInvocation,
+  resolveFinalizationGuardIdleThresholdMs,
+  hasRecentUnrecoverableCodexNativeResumeFailure,
   setSessionPendingApproval,
   setProviderNativeSessionId,
   shouldRetryOnError,
@@ -166,6 +168,41 @@ describe('Session Recovery Mechanism', () => {
   });
 
   describe('Recovery Conditions', () => {
+    it('recognizes a flushed native resume failure even when the recorded thread id changed', () => {
+      const sessionId = `missing-rollout-${Date.now()}`;
+      const sessionPath = fs.mkdtempSync(path.join(os.tmpdir(), `${sessionId}-`));
+      try {
+        fs.writeFileSync(
+          path.join(sessionPath, 'codex-cli.log'),
+          '[STDERR] Error: thread/resume: thread/resume failed: no rollout found for thread id actual-thread-id (code -32600)\n'
+        );
+
+        expect(
+          hasRecentUnrecoverableCodexNativeResumeFailure(
+            sessionId,
+            'captured-before-log-flush',
+            sessionPath,
+            true
+          )
+        ).toBe(true);
+
+        expect(
+          hasRecentUnrecoverableCodexNativeResumeFailure(sessionId, 'new-fresh-thread', sessionPath)
+        ).toBe(false);
+      } finally {
+        fs.rmSync(sessionPath, { recursive: true, force: true });
+      }
+    });
+
+    it('uses the Codex stall window instead of exempting active Codex invocations forever', () => {
+      expect(
+        resolveFinalizationGuardIdleThresholdMs('codex', { codex: 120_000, default: 300_000 })
+      ).toBe(120_000);
+      expect(
+        resolveFinalizationGuardIdleThresholdMs('claude', { codex: 120_000, default: 300_000 })
+      ).toBe(300_000);
+    });
+
     it('should allow restart when session not finalized and under max attempts', () => {
       // Initially should allow restart (attempt count starts at 0)
       expect(shouldRestartForFinalization(testSessionId)).toBe(true);

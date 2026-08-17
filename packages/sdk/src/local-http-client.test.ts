@@ -192,3 +192,143 @@ test('retries a mutating tool request after a BaseRouter route miss', async () =
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
+
+test('retries a tool request when a deploy generation cannot resolve its agent', async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sdk-http-agent-handoff-'));
+  const configPath = path.join(tempDir, 'sdk-ipc.json');
+  fs.writeFileSync(configPath, JSON.stringify({ token: 'handoff-test-token' }));
+
+  const previousBaseUrl = process.env.AGLIT_SDK_HTTP_BASE_URL;
+  process.env.AGLIT_SDK_HTTP_BASE_URL = 'http://127.0.0.1:49218/';
+  const seenUrls: string[] = [];
+  try {
+    const result = await callLocalSdkHttp(
+      {
+        method: 'POST',
+        path: '/agents/aglit-agle-agent/tools/execute',
+        body: { params: { name: 'p1_browser', arguments: { action: 'view' } } },
+      },
+      {
+        configPath,
+        fetch: async input => {
+          const url = input.toString();
+          seenUrls.push(url);
+          if (url.startsWith('http://127.0.0.1:49218/')) {
+            return new Response(
+              JSON.stringify({
+                jsonrpc: '2.0',
+                id: '1',
+                error: { code: -32001, message: 'Agent not found' },
+              }),
+              { status: 404 }
+            );
+          }
+          return new Response(
+            JSON.stringify({ result: { content: [{ type: 'text', text: 'same tab recovered' }] } }),
+            { status: 200 }
+          );
+        },
+      }
+    );
+
+    assert.deepEqual(result, {
+      result: { content: [{ type: 'text', text: 'same tab recovered' }] },
+    });
+    assert.deepEqual(seenUrls.slice(0, 2), [
+      'http://127.0.0.1:49218/agents/aglit-agle-agent/tools/execute',
+      'http://127.0.0.1:49118/agents/aglit-agle-agent/tools/execute',
+    ]);
+  } finally {
+    if (previousBaseUrl === undefined) delete process.env.AGLIT_SDK_HTTP_BASE_URL;
+    else process.env.AGLIT_SDK_HTTP_BASE_URL = previousBaseUrl;
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('does not replay handler-level tool 404 responses', async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sdk-http-handler-404-'));
+  const configPath = path.join(tempDir, 'sdk-ipc.json');
+  fs.writeFileSync(configPath, JSON.stringify({ token: 'handler-404-test-token' }));
+
+  const previousBaseUrl = process.env.AGLIT_SDK_HTTP_BASE_URL;
+  process.env.AGLIT_SDK_HTTP_BASE_URL = 'http://127.0.0.1:49218/';
+  let callCount = 0;
+  try {
+    await assert.rejects(
+      callLocalSdkHttp(
+        {
+          method: 'POST',
+          path: '/agents/aglit-agle-agent/tools/execute',
+          body: { params: { name: 'p1_browser', arguments: { action: 'view' } } },
+        },
+        {
+          configPath,
+          fetch: async () => {
+            callCount += 1;
+            return new Response(
+              JSON.stringify({
+                jsonrpc: '2.0',
+                id: '1',
+                error: { code: -32000, message: 'Browser tab not found' },
+              }),
+              { status: 404 }
+            );
+          },
+        }
+      ),
+      /Browser tab not found/
+    );
+    assert.equal(callCount, 1);
+  } finally {
+    if (previousBaseUrl === undefined) delete process.env.AGLIT_SDK_HTTP_BASE_URL;
+    else process.env.AGLIT_SDK_HTTP_BASE_URL = previousBaseUrl;
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('retries a read-only browser tool after a draining generation returns 504', async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sdk-http-browser-handoff-'));
+  const configPath = path.join(tempDir, 'sdk-ipc.json');
+  fs.writeFileSync(configPath, JSON.stringify({ token: 'browser-handoff-test-token' }));
+
+  const previousBaseUrl = process.env.AGLIT_SDK_HTTP_BASE_URL;
+  process.env.AGLIT_SDK_HTTP_BASE_URL = 'http://127.0.0.1:49218/';
+  const seenUrls: string[] = [];
+  try {
+    const result = await callLocalSdkHttp(
+      {
+        method: 'POST',
+        path: '/agents/aglit-agle-agent/tools/execute',
+        body: { params: { name: 'p1_browser', arguments: { action: 'view' } } },
+      },
+      {
+        configPath,
+        fetch: async input => {
+          const url = input.toString();
+          seenUrls.push(url);
+          if (url.startsWith('http://127.0.0.1:49218/')) {
+            return new Response(JSON.stringify({ message: 'read ECONNRESET' }), { status: 504 });
+          }
+          return new Response(
+            JSON.stringify({
+              result: { content: [{ type: 'text', text: 'tab survived deploy' }] },
+            }),
+            { status: 200 }
+          );
+        },
+      }
+    );
+
+    assert.deepEqual(result, {
+      result: { content: [{ type: 'text', text: 'tab survived deploy' }] },
+    });
+    assert.deepEqual(seenUrls.slice(0, 2), [
+      'http://127.0.0.1:49218/agents/aglit-agle-agent/tools/execute',
+      'http://127.0.0.1:49118/agents/aglit-agle-agent/tools/execute',
+    ]);
+  } finally {
+    if (previousBaseUrl === undefined) delete process.env.AGLIT_SDK_HTTP_BASE_URL;
+    else process.env.AGLIT_SDK_HTTP_BASE_URL = previousBaseUrl;
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});

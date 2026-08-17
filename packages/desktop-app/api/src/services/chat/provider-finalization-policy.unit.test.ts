@@ -1,16 +1,49 @@
 import {
-  canRecoverProviderExitForFinalization,
   hasAuditedSessionHandoff,
+  resolveProviderFinalizationRecoveryStrategy,
 } from './provider-finalization-policy';
 
 describe('provider finalization recovery policy', () => {
-  it('resumes an exited Codex provider only through its native thread', () => {
-    expect(canRecoverProviderExitForFinalization('codex', 'native-codex-thread')).toBe(true);
-    expect(canRecoverProviderExitForFinalization('codex', null)).toBe(false);
+  it('selects native resume for an exited Codex provider with a valid thread', () => {
+    expect(
+      resolveProviderFinalizationRecoveryStrategy({
+        provider: 'codex',
+        nativeCodexSessionId: 'native-codex-thread',
+        nativeResumeFailed: false,
+      })
+    ).toEqual({ kind: 'native_resume', nativeSessionId: 'native-codex-thread' });
   });
 
-  it('keeps ordinary provider recovery enabled', () => {
-    expect(canRecoverProviderExitForFinalization('gemini', null)).toBe(true);
+  it('allows one fresh Codex continuation only after a known native resume failure', () => {
+    expect(
+      resolveProviderFinalizationRecoveryStrategy({
+        provider: 'codex',
+        nativeCodexSessionId: 'missing-native-thread',
+        nativeResumeFailed: true,
+      })
+    ).toEqual({ kind: 'fresh_once' });
+  });
+
+  it('denies Codex recovery when its native thread is missing or invalid', () => {
+    for (const nativeCodexSessionId of [null, '', '   ']) {
+      expect(
+        resolveProviderFinalizationRecoveryStrategy({
+          provider: 'codex',
+          nativeCodexSessionId,
+          nativeResumeFailed: true,
+        })
+      ).toEqual({ kind: 'none' });
+    }
+  });
+
+  it('keeps ordinary provider recovery on the fresh continuation path', () => {
+    expect(
+      resolveProviderFinalizationRecoveryStrategy({
+        provider: 'gemini',
+        nativeCodexSessionId: null,
+        nativeResumeFailed: false,
+      })
+    ).toEqual({ kind: 'fresh_once' });
   });
 
   it('rejects provider prose as a session handoff after todos resolve', () => {

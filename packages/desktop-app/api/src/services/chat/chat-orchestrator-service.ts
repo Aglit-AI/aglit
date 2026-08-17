@@ -160,8 +160,8 @@ import { ClaudeAdapter } from '../provider/adapters/claude-adapter';
 import { CopilotAdapter } from '../provider/adapters/copilot-adapter';
 import { CodexAdapter } from '../provider/adapters/codex-adapter';
 import {
-  canRecoverProviderExitForFinalization,
   hasAuditedSessionHandoff,
+  resolveProviderFinalizationRecoveryStrategy,
 } from './provider-finalization-policy';
 import { GeminiAdapter } from '../provider/adapters/gemini-adapter';
 import { MockAdapter } from '../provider/adapters/mock-adapter';
@@ -907,6 +907,20 @@ if (process.env.NODE_ENV !== 'test') {
   sweepGlobal[SWEEP_TIMER_KEY]?.unref?.();
 }
 
+export const resolveFinalizationGuardIdleThresholdMs = (
+  provider: string | undefined,
+  thresholds: { codex: number; default: number } = {
+    codex: CODEX_STALL_GUARD_IDLE_MS,
+    default: FINALIZATION_GUARD_IDLE_MS,
+  }
+): number =>
+  String(provider ?? '')
+    .trim()
+    .toLowerCase()
+    .includes('codex')
+    ? thresholds.codex
+    : thresholds.default;
+
 const sweepFinalizationGuard = (): void => {
   const now = Date.now();
   for (const [streamId, entry] of activeProviderInvocations.entries()) {
@@ -936,21 +950,11 @@ const sweepFinalizationGuard = (): void => {
       continue;
     }
 
-    const normalizedProvider = String(entry.provider ?? '')
-      .trim()
-      .toLowerCase();
-    const isCodexInvocation = normalizedProvider.includes('codex');
-    if (isCodexInvocation) {
-      // Never use inactivity as authority to terminate Codex. A long reasoning/tool turn is
-      // indistinguishable from a stall here. The durable task owner handles an actually exited
-      // process, while native Codex resume preserves non-task chat continuity.
-      continue;
-    }
-
     if (activeTools > 0) {
       continue;
     }
-    if (idleMs < FINALIZATION_GUARD_IDLE_MS) {
+    const idleThresholdMs = resolveFinalizationGuardIdleThresholdMs(entry.provider);
+    if (idleMs < idleThresholdMs) {
       continue;
     }
     finalizationGuardTriggered.set(sessionId, now);
@@ -5469,6 +5473,31 @@ export function hasRecentCodexAuthFailure(sessionId: string, sessionPath?: strin
   return hasRecentCodexLogMatch(sessionId, CODEX_AUTH_FAILURE_PATTERN, sessionPath);
 }
 
+export function hasRecentUnrecoverableCodexNativeResumeFailure(
+  sessionId: string,
+  nativeCodexSessionId: string | null,
+  sessionPath?: string | null,
+  allowCanonicalScopedMatch = false
+): boolean {
+  const normalizedNativeId = nativeCodexSessionId?.trim().toLowerCase();
+  if (!normalizedNativeId) {
+    return false;
+  }
+  const expectedFailure = `no rollout found for thread id ${normalizedNativeId}`;
+  return readRecentCodexLogTexts(sessionId, sessionPath).some(text => {
+    const normalizedText = text.toLowerCase();
+    // Codex can flush the resume failure after the process exit callback has captured its
+    // original thread id. Match that exact id when available, but also accept the provider's
+    // canonical scoped failure phrase from this session log. Requiring the interpolated id alone
+    // races log flushing and can repeatedly resume the same missing rollout forever.
+    return (
+      normalizedText.includes(expectedFailure) ||
+      (allowCanonicalScopedMatch &&
+        normalizedText.includes('thread/resume failed: no rollout found for thread id '))
+    );
+  });
+}
+
 function hasExplicitSessionFinishToolCall(sessionPath: string): boolean {
   try {
     return (
@@ -6689,6 +6718,19 @@ export class ChatOrchestratorService {
           ? exitEntry[1].codexSessionId.trim()
           : null;
       const nativeCodexSessionId = originalCodexResumeSessionId ?? activeCodexSessionId;
+      const hasUnrecoverableNativeResumeFailure =
+        request.provider === 'codex' &&
+        hasRecentUnrecoverableCodexNativeResumeFailure(
+          sessionId,
+          nativeCodexSessionId,
+          sessionPath,
+          originalCodexResumeSessionId !== null
+        );
+      const recoveryStrategy = resolveProviderFinalizationRecoveryStrategy({
+        provider: request.provider,
+        nativeCodexSessionId,
+        nativeResumeFailed: hasUnrecoverableNativeResumeFailure,
+      });
 
       // Check if session exited cleanly (code 0) but without a safe handoff to the user
       // (missing respond_to_user OR unresolved todos), or if it was terminated by an
@@ -6721,7 +6763,7 @@ export class ChatOrchestratorService {
       // runs after the provider has exited. When its native thread id is available, resume that
       // exact thread so a plain provider final answer cannot bypass respond_to_user delivery.
       const shouldRestart =
-        canRecoverProviderExitForFinalization(request.provider, nativeCodexSessionId) &&
+        recoveryStrategy.kind !== 'none' &&
         !hasProviderQuotaFailure &&
         !hasProviderAuthFailure &&
         (shouldRestartForFinalizationFlow || shouldRetryErrorOnce);
@@ -6885,7 +6927,7 @@ export class ChatOrchestratorService {
                   }
                 }
 
-                if (nativeCodexSessionId) {
+                if (recoveryStrategy.kind === 'native_resume') {
                   const nativeResumeStarted = await invokeSession({
                     agentId,
                     sessionId,
@@ -6897,7 +6939,7 @@ export class ChatOrchestratorService {
                     suppressUserMessageLog: true,
                     recordUserMessage: false,
                     isRecoverySession: true,
-                    codexResumeSessionId: nativeCodexSessionId,
+                    codexResumeSessionId: recoveryStrategy.nativeSessionId,
                     requestScopedPublicApiToken,
                   });
                   if (nativeResumeStarted) {
@@ -6912,11 +6954,17 @@ export class ChatOrchestratorService {
                   continue;
                 }
 
-                if (request.provider === 'codex') {
+                if (recoveryStrategy.kind === 'none') {
                   console.warn(
                     `⚠️ [ChatOrchestratorService] Not restarting Codex session ${sessionId} without a native thread id; fresh fallback would replay the expanded prompt and burn quota`
                   );
                   return;
+                }
+
+                if (request.provider === 'codex' && recoveryStrategy.kind === 'fresh_once') {
+                  console.warn(
+                    `⚠️ [ChatOrchestratorService] Codex native thread ${nativeCodexSessionId ?? 'unknown'} has no recoverable rollout; starting one fresh finalization continuation for ${sessionId}`
+                  );
                 }
 
                 // Use invokeSession helper which goes through provider-request-handler.

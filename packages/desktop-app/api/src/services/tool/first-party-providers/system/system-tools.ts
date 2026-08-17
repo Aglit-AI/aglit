@@ -3036,11 +3036,14 @@ export class SystemToolsProvider {
         } catch (err) {
           console.warn('[SystemTools] Failed to look up initial user message:', err);
         }
-        // Only send notification if we have the user message
-        if (initialUserMessage) {
-          const linkedTask = await this.taskService
-            .resolveTaskBySessionId(context.sessionId)
-            .catch(() => null);
+        const linkedTask = await this.taskService
+          .resolveTaskBySessionId(context.sessionId)
+          .catch(() => null);
+        // Scheduled and delegated task sessions may start from persisted task
+        // context rather than a visible user turn. A linked task is sufficient
+        // notification context; requiring a user message silently drops the
+        // audited completion handoff for those runs.
+        if (initialUserMessage || linkedTask) {
           const linkedTaskRecord = linkedTask as (typeof linkedTask & { ticketId?: string }) | null;
           const isRecurringTask = Array.isArray(linkedTask?.trigger)
             ? linkedTask.trigger.some(trigger => {
@@ -3071,7 +3074,7 @@ export class SystemToolsProvider {
             agentName,
             context.sessionId,
             resolvedFinalMessage.trim(),
-            initialUserMessage,
+            initialUserMessage || linkedTask?.name || resolvedFinalMessage.trim(),
             followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
             proofImageForRelays.url // Use HTTP URL for iOS push notification
           );
@@ -7848,16 +7851,6 @@ export class SystemToolsProvider {
       questions
     );
 
-    const linkedTask = await this.taskService
-      .applyChatSessionTaskLifecycleEvent(
-        sessionId,
-        'request_clarification',
-        clarificationDisplayMessage || summary
-      )
-      .catch(error => {
-        console.warn('[SystemTools] Failed to pause linked task for clarification:', error);
-      });
-
     if (clarificationDisplayMessage && context?.agentId && context?.sessionId) {
       try {
         const { sessionPath } = this.ensureSessionPaths(context.agentId, context.sessionId);
@@ -7904,6 +7897,20 @@ export class SystemToolsProvider {
         console.warn('[SystemTools] Failed to persist clarification prompt:', error);
       }
     }
+
+    // Persist and publish the question before pausing the linked task. Pausing can
+    // synchronously release provider/session ownership, so doing it first races the
+    // message_added event and leaves the UI in an awaiting-input state with no visible
+    // question.
+    const linkedTask = await this.taskService
+      .applyChatSessionTaskLifecycleEvent(
+        sessionId,
+        'request_clarification',
+        clarificationDisplayMessage || summary
+      )
+      .catch(error => {
+        console.warn('[SystemTools] Failed to pause linked task for clarification:', error);
+      });
 
     if (linkedTask) {
       // A task pause is durable. Do not retain this provider generation for up to

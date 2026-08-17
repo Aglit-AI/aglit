@@ -57,6 +57,52 @@ export type LocalHttpClientRequestOptions<Op> = {
 const DEFAULT_TIMEOUT_MS = 2147483647;
 const SDK_HTTP_AUTH_HEADER = 'x-aglit-sdk-authorization';
 const IDEMPOTENT_HTTP_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+const READ_ONLY_BROWSER_TOOL_ACTIONS = new Set([
+  'list',
+  'view',
+  'query_dom',
+  'list_windows',
+  'list_tabs',
+  'list_history',
+  'view_logs',
+  'view_assets',
+  'check_download_progress',
+]);
+const READ_ONLY_DESKTOP_TOOL_ACTIONS = new Set([
+  'list',
+  'view',
+  'screenshot',
+  'get_menu',
+  'get_displays',
+  'accessibility',
+  'get_cursor_position',
+  'list_apps',
+  'resolve_app',
+]);
+
+const isReadOnlyToolExecutionRequest = (request: LocalSdkRequest): boolean => {
+  if (request.method.toUpperCase() !== 'POST' || !/\/tools\/execute(?:\?|$)/.test(request.path)) {
+    return false;
+  }
+  if (!request.body || typeof request.body !== 'object') {
+    return false;
+  }
+  const params = (request.body as Record<string, unknown>).params;
+  if (!params || typeof params !== 'object') {
+    return false;
+  }
+  const paramsRecord = params as Record<string, unknown>;
+  const toolName = typeof paramsRecord.name === 'string' ? paramsRecord.name : '';
+  const args = paramsRecord.arguments;
+  const action =
+    args && typeof args === 'object' && typeof (args as Record<string, unknown>).action === 'string'
+      ? ((args as Record<string, unknown>).action as string)
+      : '';
+  return (
+    (toolName === 'p1_browser' && READ_ONLY_BROWSER_TOOL_ACTIONS.has(action)) ||
+    (toolName === 'p1_desktop' && READ_ONLY_DESKTOP_TOOL_ACTIONS.has(action))
+  );
+};
 
 const isAbortError = (error: unknown): boolean =>
   error instanceof Error && error.name === 'AbortError';
@@ -87,6 +133,33 @@ const isRouterLevelNotFound = (status: number, payload: unknown): boolean => {
     // a stale REMOTE_ACCESS_SERVER_PORT prevents the client from reaching the stable supervisor.
     (status === 404 &&
       record.message === 'This endpoint is not available on the remote access server')
+  );
+};
+
+const isPreDispatchToolAgentNotFound = (
+  request: LocalSdkRequest,
+  status: number,
+  payload: unknown
+): boolean => {
+  if (
+    request.method.toUpperCase() !== 'POST' ||
+    status !== 404 ||
+    !/^\/agents\/[^/]+(?:\/[^/]+)?\/tools\/execute(?:\?|$)/.test(request.path) ||
+    !payload ||
+    typeof payload !== 'object'
+  ) {
+    return false;
+  }
+
+  const error = (payload as Record<string, unknown>).error;
+  if (!error || typeof error !== 'object') {
+    return false;
+  }
+  const errorRecord = error as Record<string, unknown>;
+  return (
+    errorRecord.code === -32001 &&
+    typeof errorRecord.message === 'string' &&
+    /^Agent(?: version .+)? not found$/.test(errorRecord.message)
   );
 };
 
@@ -200,6 +273,7 @@ export async function callLocalSdkHttp(
   let lastError: unknown;
   const method = request.method.toUpperCase();
   const isIdempotent = IDEMPOTENT_HTTP_METHODS.has(method);
+  const isReplaySafe = isIdempotent || isReadOnlyToolExecutionRequest(request);
   for (const baseUrl of baseUrls) {
     for (const authToken of authCandidates) {
       const controller = new AbortController();
@@ -224,15 +298,18 @@ export async function callLocalSdkHttp(
             }`
           );
           Object.assign(responseError, { httpResponseReceived: true });
-          // Authentication rejection and BaseRouter's route-level 404 are
-          // definitive proof the tool handler did not execute. Trying the next
-          // local credential/runtime is therefore safe even for POST requests.
+          // Authentication rejection, BaseRouter's route-level 404, and the agent resolver's
+          // JSON-RPC -32001 are definitive proof the tool handler did not execute. Trying the
+          // next local credential/runtime is therefore safe even for POST requests. The agent
+          // case keeps active MCP sessions alive while managed deploy generations rotate.
           // Any other HTTP response may have come from the handler and must not
           // be replayed against another port.
           if (
             response.status === 401 ||
             response.status === 403 ||
-            isRouterLevelNotFound(response.status, parsed)
+            isRouterLevelNotFound(response.status, parsed) ||
+            isPreDispatchToolAgentNotFound(request, response.status, parsed) ||
+            (isReplaySafe && response.status >= 502 && response.status <= 504)
           ) {
             lastError = responseError;
             continue;
@@ -248,7 +325,7 @@ export async function callLocalSdkHttp(
         // A mutating request that timed out or lost its connection may already
         // have been accepted. Replaying it against fallback localhost ports can
         // duplicate chat messages, tasks, approvals, and notifications.
-        if (!isIdempotent && (isAbortError(error) || !isSafePreDispatchConnectionError(error))) {
+        if (!isReplaySafe && (isAbortError(error) || !isSafePreDispatchConnectionError(error))) {
           throw error;
         }
       } finally {
