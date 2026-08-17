@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { exec, spawn } from 'child_process';
+import { exec, execFile, spawn } from 'child_process';
 import { promisify } from 'util';
 import { IDesktopAutomation, AutomationMethod, KeyModifierState } from '../IDesktopAutomation';
 import { perfLog } from '../../../../../../utils/perf-log';
@@ -29,6 +29,7 @@ import {
 } from '../../../../../core/desktop/macos-webrtc-input-worker';
 
 const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
 type ScrollDirection = 'up' | 'down' | 'left' | 'right';
 type SwiftStatement = string;
@@ -1193,11 +1194,13 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     }
 
     try {
+      const openArgs = activate ? [] : ['-g'];
       if (appId) {
-        await execAsync(`open -b "${appId}"`, { timeout: 5000 });
+        openArgs.push('-b', appId);
       } else if (appName) {
-        await execAsync(`open -a "${appName.replace(/"/g, '\\"')}"`, { timeout: 5000 });
+        openArgs.push('-a', appName);
       }
+      await execFileAsync('open', openArgs, { timeout: 5000 });
     } catch (error) {
       return {
         success: false,

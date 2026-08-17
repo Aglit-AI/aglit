@@ -1,6 +1,7 @@
 import { CallToolResult } from '@aglit-ai/types';
 
 import { DesktopService } from '../../../../core/desktop-automation-service';
+import { getAppIconBase64 } from '../../../../core/window';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool, formatAppStreamLabel } from '../base-desktop-tool';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../constants';
@@ -19,6 +20,26 @@ type FocusWindowArgs = {
 export class DesktopFocusWindowTool extends BaseDesktopTool {
   constructor(desktopService: DesktopService) {
     super(desktopService);
+  }
+
+  private async waitForFrontmostTarget(
+    targetWindow: DesktopWindow,
+    timeoutMs = 1_000
+  ): Promise<boolean> {
+    const deadline = Date.now() + timeoutMs;
+    do {
+      const frontmostWindow = await this.desktopService.getFrontmostWindow().catch(() => null);
+      if (
+        frontmostWindow &&
+        frontmostWindow.appId === targetWindow.appId &&
+        Number(frontmostWindow.id) === Number(targetWindow.id)
+      ) {
+        return true;
+      }
+      await new Promise(resolve => setTimeout(resolve, 25));
+    } while (Date.now() < deadline);
+
+    return false;
   }
 
   get id(): string {
@@ -119,6 +140,16 @@ export class DesktopFocusWindowTool extends BaseDesktopTool {
         });
       }
 
+      const focusSettled = await this.waitForFrontmostTarget(targetWindow);
+      if (!focusSettled) {
+        return this.formatErrorResult(ERROR_MESSAGES.WINDOW_FOCUS_FAILED, {
+          appId: targetWindow.appId,
+          windowId: targetWindow.id,
+          appName: targetWindow.ownerName,
+          reason: 'The operating system did not confirm the requested window as frontmost.',
+        });
+      }
+
       void this.captureAppFrameAfterAction(context, {
         appId: targetWindow.appId,
         windowId: targetWindow.id,
@@ -127,22 +158,23 @@ export class DesktopFocusWindowTool extends BaseDesktopTool {
         label: formatAppStreamLabel(targetWindow.ownerName, targetWindow.title, targetWindow.appId),
       });
 
-      const summary =
-        `🎯 **Window Focused**` +
-        `\n\n- **Application:** ${targetWindow.ownerName || targetWindow.appId}` +
-        `\n- **Window Title:** ${targetWindow.title || 'Untitled'}` +
-        `\n- **Bundle ID:** ${targetWindow.appId}` +
-        `\n- **Window ID:** ${targetWindow.id}` +
-        (windowTitle ? `\n- **Matched Title Filter:** ${windowTitle}` : '') +
-        (appName ? `\n- **Matched App Filter:** ${appName}` : '') +
-        (appId ? `\n- **Requested Bundle ID:** ${appId}` : '') +
-        (reason ? `\n- **Reason:** ${reason}` : '');
+      const resolvedAppName = targetWindow.ownerName || targetWindow.appId;
+      const summary = `Focused ${resolvedAppName}${targetWindow.title ? ` · ${targetWindow.title}` : ''}`;
+      const toolReason = reason || `Focus ${resolvedAppName}`;
+      const appIcon = targetWindow.appId
+        ? await getAppIconBase64(targetWindow.appId).catch(() => null)
+        : null;
 
       const metadata = {
         action: 'focus_window',
+        displayName: this.displayName,
+        actionLabel: 'Focus window',
+        toolReason,
+        appIcon: appIcon ?? undefined,
         appId: targetWindow.appId,
+        appName: resolvedAppName,
         windowId: targetWindow.id,
-        ...(reason ? { reason } : {}),
+        windowTitle: targetWindow.title,
       };
 
       return this.formatSuccessResult(

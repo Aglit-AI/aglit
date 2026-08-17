@@ -248,7 +248,7 @@ export class DesktopKeyTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Send keyboard events without activating the target application. Supports press/down/up, key chords (keys array), optional modifiers, and optional holdMs for press. App-window key input requires process-scoped background delivery and fails instead of falling back to foreground input. Use the explicit desktop focus action first only when the user requested activation.';
+    return 'Send keyboard events without activating another application. Supports press/down/up, key chords (keys array), optional modifiers, and optional holdMs for press. An already-frontmost app target and the raw desktop target follow current OS keyboard focus; non-frontmost app targets use process-scoped background delivery. Use the explicit desktop focus action first only when the user requested activation.';
   }
 
   get shortDescription(): string {
@@ -342,6 +342,16 @@ export class DesktopKeyTool extends BaseDesktopTool {
         }
       }
 
+      const frontmostWindow = !isDesktopTarget
+        ? await this.desktopService.getFrontmostWindow().catch(() => null)
+        : null;
+      const targetIsFrontmost = Boolean(
+        targetWindow &&
+        frontmostWindow &&
+        frontmostWindow.appId === appId &&
+        Number(frontmostWindow.id) === Number(targetWindow.id)
+      );
+
       // These flags intentionally stay mutable beside the conditional focus workflow.
       // eslint-disable-next-line prefer-const
       let focusAttempted = false;
@@ -358,6 +368,17 @@ export class DesktopKeyTool extends BaseDesktopTool {
       let inputMode: 'background' | 'foreground' | 'direct' = 'foreground';
 
       const keyAction = async () => {
+        if (isDesktopTarget || targetIsFrontmost) {
+          await this.desktopService.sendKeyAction({
+            keys,
+            action: event,
+            holdMs,
+            modifiers,
+          });
+          method = this.desktopService.getAutomationMethod();
+          inputMode = 'foreground';
+          return;
+        }
         if (canUseBackgroundKey) {
           const backgroundInput = resolveBackgroundKeyInput(keys, modifiers);
           const result = await this.desktopService.sendKeyToProcess(
@@ -377,7 +398,7 @@ export class DesktopKeyTool extends BaseDesktopTool {
         );
       };
 
-      if (isDesktopTarget) {
+      if (isDesktopTarget || targetIsFrontmost) {
         await keyAction();
       } else {
         await this.executeWithoutFrontmostActivation('Background key input', keyAction);

@@ -39,7 +39,7 @@ export class DesktopClickTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Click using explicit coordinates and an explicit target. For app windows, appId and windowId are required and X/Y are window-relative by default. If the coordinates were read from a screenshot instead of the live window, also pass screenshotWidth and screenshotHeight so the tool can scale them deterministically. Use `"desktop"` as the appId only for raw desktop/screen clicks.';
+    return 'Click using explicit coordinates and an explicit target. For app windows, appId and windowId are required and X/Y are window-relative by default. An already-frontmost target receives a normal foreground click so text fields acquire keyboard focus; non-frontmost app targets remain process-scoped without activation. If the coordinates were read from a screenshot instead of the live window, also pass screenshotWidth and screenshotHeight so the tool can scale them deterministically. Use `"desktop"` as the appId only for raw desktop/screen clicks.';
   }
 
   get shortDescription(): string {
@@ -219,6 +219,13 @@ export class DesktopClickTool extends BaseDesktopTool {
           y: inputY,
         });
       }
+
+      const frontmostWindow = await this.desktopService.getFrontmostWindow().catch(() => null);
+      const targetIsFrontmost = Boolean(
+        frontmostWindow &&
+        frontmostWindow.appId === appId &&
+        Number(frontmostWindow.id) === Number(targetWindow.id)
+      );
 
       let screenX = inputX;
       let screenY = inputY;
@@ -414,6 +421,15 @@ export class DesktopClickTool extends BaseDesktopTool {
 
       const clickAction = async () => {
         if (!isDesktopTarget) {
+          if (targetIsFrontmost) {
+            await this.desktopService.click(screenX, screenY, clickType, holdMs);
+            method = this.desktopService.getAutomationMethod();
+            inputMode = 'foreground';
+            console.log(
+              `✅ [DesktopClick] Foreground click delivered to already-frontmost ${appName}`
+            );
+            return;
+          }
           const backgroundClickType =
             clickType === 'left' || clickType === 'right' || clickType === 'double'
               ? clickType

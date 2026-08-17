@@ -32,7 +32,7 @@ export class DesktopTypeTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return `Type text into an explicitly identified app window. appId and windowId are required for app input. ${TYPING_TOOL_DESCRIPTION_TEMPLATE} Use dismissAutocomplete=true for IDEs, submit_command=true to press Enter. On macOS the tool sends keyboard events to the bound target process and rejects activation drift.`;
+    return `Type text into an explicitly identified app window. appId and windowId are required for app input. ${TYPING_TOOL_DESCRIPTION_TEMPLATE} Use dismissAutocomplete=true for IDEs, submit_command=true to press Enter. An already-frontmost target follows current OS keyboard focus; non-frontmost app targets receive process-scoped input without activation.`;
   }
 
   get shortDescription(): string {
@@ -151,6 +151,13 @@ export class DesktopTypeTool extends BaseDesktopTool {
         });
       }
 
+      const frontmostWindow = await this.desktopService.getFrontmostWindow().catch(() => null);
+      const targetIsFrontmost = Boolean(
+        frontmostWindow &&
+        frontmostWindow.appId === appId &&
+        Number(frontmostWindow.id) === Number(targetWindow.id)
+      );
+
       let windowBounds = targetWindow?.bounds ?? null;
 
       console.log(
@@ -196,7 +203,14 @@ export class DesktopTypeTool extends BaseDesktopTool {
         }
       };
 
-      if (canUseBackgroundTyping) {
+      if (targetIsFrontmost) {
+        await sendAutocompleteEscape('before');
+        await this.desktopService.type(processedText, delay);
+        await sendAutocompleteEscape('after');
+        method = this.desktopService.getAutomationMethod();
+        inputMode = 'global_event';
+        console.log('✅ [DesktopType] Text typed into already-frontmost target');
+      } else if (canUseBackgroundTyping) {
         await this.executeWithoutFrontmostActivation('Background typing', async () => {
           await sendAutocompleteEscape('before');
           await this.typeUsingBackgroundProcess(

@@ -15,6 +15,12 @@ describe('DesktopKeyTool background chords', () => {
       }),
       sendKeyToProcess: jest.fn().mockResolvedValue({ success: true }),
       sendKeyAction: jest.fn().mockResolvedValue(undefined),
+      getFrontmostWindow: jest.fn().mockResolvedValue({
+        id: 2000,
+        appId: 'com.apple.Terminal',
+        ownerName: 'Terminal',
+        ownerProcessId: 5000,
+      }),
       getAutomationMethod: jest.fn().mockReturnValue('macos_input_helper'),
     };
     const tool = new DesktopKeyTool(desktopService);
@@ -35,5 +41,51 @@ describe('DesktopKeyTool background chords', () => {
     expect(result.isError).toBe(false);
     expect(desktopService.sendKeyToProcess).toHaveBeenCalledWith(4804, 6, { command: true });
     expect(desktopService.sendKeyAction).not.toHaveBeenCalled();
+  });
+
+  it('uses current OS keyboard focus when the target window is already frontmost', async () => {
+    const desktopService = {
+      getWindowById: jest.fn().mockResolvedValue({
+        id: 1010,
+        title: 'Aglit Workspace',
+        appId: 'com.google.Chrome',
+        ownerName: 'Google Chrome',
+        ownerProcessId: 4804,
+        isFrontmost: true,
+        bounds: { x: 100, y: 100, width: 900, height: 700 },
+      }),
+      sendKeyToProcess: jest.fn().mockResolvedValue({ success: true }),
+      sendKeyAction: jest.fn().mockResolvedValue(undefined),
+      getFrontmostWindow: jest.fn().mockResolvedValue({
+        id: 1010,
+        appId: 'com.google.Chrome',
+        ownerName: 'Google Chrome',
+        ownerProcessId: 4804,
+      }),
+      getAutomationMethod: jest.fn().mockReturnValue('macos_input_helper'),
+    };
+    const tool = new DesktopKeyTool(desktopService);
+    tool.getAppNameFromBundleId = jest.fn().mockResolvedValue('Google Chrome');
+    tool.captureAppFrameAfterAction = jest.fn().mockResolvedValue(undefined);
+
+    const result = await tool.execute(
+      {
+        action: 'key',
+        appId: 'com.google.Chrome',
+        windowId: '1010',
+        keys: ['COMMAND', 'V'],
+        __userInitiated: true,
+      },
+      { agentId: 'agent', sessionId: 'session' }
+    );
+
+    expect(result.isError).toBe(false);
+    expect(desktopService.sendKeyAction).toHaveBeenCalledWith({
+      keys: ['command', 'v'],
+      action: 'press',
+      holdMs: undefined,
+      modifiers: undefined,
+    });
+    expect(desktopService.sendKeyToProcess).not.toHaveBeenCalled();
   });
 });
