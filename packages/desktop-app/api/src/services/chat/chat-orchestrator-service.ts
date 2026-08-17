@@ -6954,13 +6954,6 @@ export class ChatOrchestratorService {
                   continue;
                 }
 
-                if (recoveryStrategy.kind === 'none') {
-                  console.warn(
-                    `⚠️ [ChatOrchestratorService] Not restarting Codex session ${sessionId} without a native thread id; fresh fallback would replay the expanded prompt and burn quota`
-                  );
-                  return;
-                }
-
                 if (request.provider === 'codex' && recoveryStrategy.kind === 'fresh_once') {
                   console.warn(
                     `⚠️ [ChatOrchestratorService] Codex native thread ${nativeCodexSessionId ?? 'unknown'} has no recoverable rollout; starting one fresh finalization continuation for ${sessionId}`
