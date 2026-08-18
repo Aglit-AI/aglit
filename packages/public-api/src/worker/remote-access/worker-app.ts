@@ -3234,11 +3234,12 @@ const isLocalDevHostname = (hostname: string): boolean => {
 const getAppBaseUrl = (env: RemoteChatEnv): string => {
   const isDev = hasDevOrigins(parseAllowedOrigins(env));
   if (isDev) {
-    // Extract port 6173 from DEV_ALLOWED_ORIGINS if present, otherwise default to 6173
+    // Keep browser auth and scoped app routes on the canonical local Public API surface.
+    // The direct Vite origin is only a fallback for older local configurations.
     const allowedOrigins = parseAllowedOrigins(env);
     const webAppOrigin =
-      allowedOrigins.find(o => o.includes(':6173')) ??
-      allowedOrigins.find(o => o.includes('.localhost:8788'));
+      allowedOrigins.find(o => o.includes('app.localhost:8788')) ??
+      allowedOrigins.find(o => o.includes(':6173'));
     return webAppOrigin || getLocalAppPublicOrigin();
   }
   return 'https://app.aglit.ai';

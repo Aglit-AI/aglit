@@ -285,7 +285,7 @@ const getAppEntryUrl = (): string => {
 
   const hostname = window.location.hostname.trim().toLowerCase();
   if (isLocalWebDevHost(hostname)) {
-    return `${window.location.protocol}//${window.location.hostname}:6173/`;
+    return `${getLocalAppPublicOrigin('app.localhost')}/`;
   }
 
   return APP_CHAT_BASE_URL || 'https://app.aglit.ai/';
@@ -1164,6 +1164,7 @@ function MarketingHomePage() {
     'google' | 'apple' | 'facebook' | 'x' | null
   >(null);
   const autoStartProviderRef = useRef<string | null>(null);
+  const oauthCallbackStartedRef = useRef(false);
   const rootAutoRedirectStartedRef = useRef(false);
   const [isDemoModalOpen, setIsDemoModalOpen] = useState(false);
   const [demoModalMode, setDemoModalMode] = useState<DemoModalMode>('login');
@@ -1557,6 +1558,24 @@ function MarketingHomePage() {
 
   // Handle OAuth callback (Google and Apple)
   useEffect(() => {
+    if (oauthCallbackStartedRef.current) {
+      return;
+    }
+
+    const callbackParams = new URLSearchParams(window.location.search);
+    const hasOAuthCallback =
+      callbackParams.has('code') ||
+      callbackParams.has('error') ||
+      callbackParams.has('apple_id_token') ||
+      callbackParams.has('apple_code') ||
+      callbackParams.has('apple_error');
+    if (!hasOAuthCallback) {
+      return;
+    }
+    // React development StrictMode re-runs effects. OAuth authorization codes are single-use, so
+    // claim this callback synchronously before the first async exchange can yield.
+    oauthCallbackStartedRef.current = true;
+
     const handleOAuthCallback = async () => {
       const params = new URLSearchParams(window.location.search);
       const openAppRedirect = (url: string) => {

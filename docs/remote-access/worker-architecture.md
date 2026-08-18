@@ -36,6 +36,38 @@ route assembler
 device-scoped runtime / Cloudflare Realtime / metadata-free response
 ```
 
+## Local development
+
+Normal local development starts the Public API worker because remote-scoped requests must cross the
+same signed identity boundary as production. The Vite proxy never supplies worker identity itself.
+It forwards `/remote-access/api` to the local Public API, which authenticates the user, signs the
+device-bound request, and only then proxies to the desktop runtime.
+
+```text
+desktop UI on :5174
+        |
+        v
+Vite /remote-access/api proxy
+        |
+        v
+local Public API on :8787 -- authenticate + sign worker identity
+        |
+        v
+local remote-access runtime -- verify signature + authorize scope
+```
+
+The acceptance surface is the authenticated web application: `https://app.aglit.ai` in production
+and `http://app.localhost:8788` for the equivalent local stack. Electron supplies the local device,
+capture, and control bridge only; its renderer is not acceptance proof for chat or stream behavior.
+The local Public API proxies the authenticated shell to the web-app Vite server on port `6173`, not
+the desktop renderer on `5174`, so Google OAuth and remote chat use the production-owned surface.
+
+`pnpm run dev`, `pnpm run dev:web`, and `pnpm run dev:desktop-only` enable this path by default. The
+desktop-only launcher runs Electron as the bridge plus the local authenticated web app, and skips
+the duplicate local model proxy while retaining the Public API signer.
+`pnpm run dev:lean` remains an explicit reduced-stack option and cannot validate remote-scoped
+desktop streams.
+
 ## Browser route canonicalization
 
 The static shell accepts legacy incomplete entry paths so Cloudflare can serve the same SPA asset,

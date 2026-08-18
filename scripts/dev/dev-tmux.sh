@@ -1,7 +1,8 @@
 #!/bin/bash
 # Development script with tmux layout
-# Runs by default: Desktop | Web App.
-# Set AGLIT_DEV_WITH_PUBLIC_API=1 / AGLIT_DEV_WITH_MOBILE=1 for staging-like full stack,
+# Runs by default: Desktop | Public API | Web App.
+# Set AGLIT_DEV_WITH_PUBLIC_API=0 for a lean session that cannot verify remote-scoped flows;
+# set AGLIT_DEV_WITH_MOBILE=1 to add Metro.
 # Mobile opt-in starts Metro only. Native iOS launch is physical-device-only.
 #
 # Logs are written to ~/Library/Application Support/Aglit AI (Dev)/logs/dev-*.log
@@ -24,7 +25,7 @@ export ELECTRON_BRIDGE_PORT="${ELECTRON_BRIDGE_PORT:-55221}"
 export MODEL_PROXY_PORT="${MODEL_PROXY_PORT:-55280}"
 export VITE_REMOTE_ACCESS_SERVER_PORT="${VITE_REMOTE_ACCESS_SERVER_PORT:-55218}"
 export AGLIT_DEV_WITH_WEB="${AGLIT_DEV_WITH_WEB:-0}"
-export AGLIT_DEV_WITH_PUBLIC_API="${AGLIT_DEV_WITH_PUBLIC_API:-0}"
+export AGLIT_DEV_WITH_PUBLIC_API="${AGLIT_DEV_WITH_PUBLIC_API:-1}"
 export AGLIT_DEV_WITH_MOBILE="${AGLIT_DEV_WITH_MOBILE:-0}"
 export AGLIT_DEV_BOOT_MOBILE_SIMULATOR="${AGLIT_DEV_BOOT_MOBILE_SIMULATOR:-0}"
 export AGLIT_DEV_WATCH_WORKSPACES="${AGLIT_DEV_WATCH_WORKSPACES:-0}"
@@ -53,14 +54,64 @@ append_node_old_space_limit() {
 
 append_node_old_space_limit "$AGLIT_DEV_NODE_OLD_SPACE_MB"
 
+# Local dev uses isolated settings, but a managed demo VM must retain the same per-device remote
+# access policy as its packaged bridge. Read the checked-in managed-device registry using the
+# packaged VM's stable device id and pass only the 2FA policy into the dev API. Do not enable the
+# managed lifecycle flags here: the packaged app remains the control bridge and tunnel owner.
+managed_dev_policy="$(node "$PROJECT_ROOT/scripts/dev/resolve-managed-device-dev-policy.js" 2>/dev/null || true)"
+if [[ -n "$managed_dev_policy" ]]; then
+  IFS=$'\t' read -r managed_dev_device_id managed_dev_require_two_factor <<< "$managed_dev_policy"
+  if [[ -n "$managed_dev_device_id" && "$managed_dev_require_two_factor" =~ ^[01]$ ]]; then
+    export AGLIT_MANAGED_REQUIRE_TWO_FACTOR="$managed_dev_require_two_factor"
+  fi
+fi
+
+reuse_or_wait_for_dev_session() {
+  if ! tmux has-session -t "$SESSION_NAME" 2>/dev/null; then
+    return 1
+  fi
+
+  if lsof -tiTCP:"$SERVER_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+    echo "Reusing healthy tmux dev session: $SESSION_NAME (desktop listener on $SERVER_PORT)"
+    echo "Attach with: tmux attach -t $SESSION_NAME"
+    return 0
+  fi
+
+  local session_created now session_age
+  session_created="$(tmux display-message -p -t "$SESSION_NAME" '#{session_created}' 2>/dev/null || true)"
+  now="$(date +%s)"
+  if [[ "$session_created" =~ ^[0-9]+$ ]]; then
+    session_age=$((now - session_created))
+  else
+    session_age=999999
+  fi
+
+  # A normal cold boot can take over a minute on the managed VM. A second `pnpm run dev`
+  # during that window must wait for the existing boot instead of killing all four panes and
+  # creating a restart storm.
+  if (( session_age < ${AGLIT_DEV_STARTUP_GRACE_SECONDS:-180} )); then
+    local wait_seconds="${AGLIT_DEV_STARTUP_WAIT_SECONDS:-120}"
+    echo "Dev session $SESSION_NAME is still starting; waiting for desktop listener on $SERVER_PORT..."
+    for ((second = 0; second < wait_seconds; second += 1)); do
+      if ! tmux has-session -t "$SESSION_NAME" 2>/dev/null; then
+        return 1
+      fi
+      if lsof -tiTCP:"$SERVER_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+        echo "Reusing healthy tmux dev session: $SESSION_NAME (desktop listener on $SERVER_PORT)"
+        echo "Attach with: tmux attach -t $SESSION_NAME"
+        return 0
+      fi
+      sleep 1
+    done
+  fi
+
+  return 1
+}
+
 # Fast-path an already healthy dev stack before lean-VM cleanup, cloud checks, or native builds.
 # Those preflight steps are intentionally skipped on reuse to avoid competing with the running
 # session for CPU, memory, simulators, Chrome, or credentials.
-if [[ "${AGLIT_DEV_RESTART:-0}" != "1" ]] && \
-  tmux has-session -t "$SESSION_NAME" 2>/dev/null && \
-  lsof -tiTCP:"$SERVER_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
-  echo "Reusing healthy tmux dev session: $SESSION_NAME (desktop listener on $SERVER_PORT)"
-  echo "Attach with: tmux attach -t $SESSION_NAME"
+if [[ "${AGLIT_DEV_RESTART:-0}" != "1" ]] && reuse_or_wait_for_dev_session; then
   exit 0
 fi
 
@@ -249,7 +300,12 @@ fi
 # ports and collide with the managed app.
 for env_name in \
   SERVER_PORT REMOTE_ACCESS_SERVER_PORT REMOTE_CHAT_PORT REMOTE_WEBHOOK_PORT \
-  ELECTRON_BRIDGE_PORT MODEL_PROXY_PORT VITE_REMOTE_ACCESS_SERVER_PORT; do
+  ELECTRON_BRIDGE_PORT MODEL_PROXY_PORT VITE_REMOTE_ACCESS_SERVER_PORT \
+  AGLIT_MANAGED_REQUIRE_TWO_FACTOR; do
+  if [[ -z "${!env_name+x}" ]]; then
+    tmux set-environment -gu "$env_name" 2>/dev/null || true
+    continue
+  fi
   tmux set-environment -g "$env_name" "${!env_name}"
 done
 

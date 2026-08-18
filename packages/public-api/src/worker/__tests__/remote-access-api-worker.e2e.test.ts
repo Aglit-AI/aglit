@@ -3729,9 +3729,9 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
 
     expect(response.status).toBe(401);
     const body = await response.text();
-    expect(body).toContain('content="0;url=http://localhost:6173/?login=1"');
+    expect(body).toContain('content="0;url=http://app.localhost:8788/?login=1"');
     expect(body).toContain('window.location.replace(');
-    expect(body).toContain('localhost:6173');
+    expect(body).toContain('app.localhost:8788');
     expect(body).not.toContain('Sign in required');
     expect(body).not.toContain('error-card');
     expect(body).not.toContain('https://app.aglit.ai/');

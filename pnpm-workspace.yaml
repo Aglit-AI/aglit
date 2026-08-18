@@ -28,6 +28,9 @@ allowBuilds:
   tree-sitter-bash: true
   workerd: true
 workspaceConcurrency: 1
+# Do not let a dev command silently relink the full workspace while Vite and Wrangler are live.
+# Missing dependencies must fail explicitly so installs remain deliberate maintenance operations.
+verifyDepsBeforeRun: false
 enablePrePostScripts: true
 allowBuildScripts: true
 nodeLinker: hoisted

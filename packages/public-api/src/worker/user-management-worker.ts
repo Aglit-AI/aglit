@@ -74,7 +74,10 @@ import {
 import type { KVNamespace } from '@cloudflare/workers-types';
 
 const isLocalDevHost = (hostname: string): boolean =>
-  hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '10.0.2.2';
+  hostname === 'localhost' ||
+  hostname.endsWith('.localhost') ||
+  hostname === '127.0.0.1' ||
+  hostname === '10.0.2.2';
 
 const isSecureRequest = (requestUrl: string): boolean => {
   const url = new URL(requestUrl);

@@ -22,11 +22,15 @@ devEnv.REMOTE_CHAT_PORT ||= '55219';
 devEnv.REMOTE_WEBHOOK_PORT ||= '55220';
 devEnv.ELECTRON_BRIDGE_PORT ||= '55221';
 devEnv.VITE_REMOTE_ACCESS_SERVER_PORT ||= devEnv.REMOTE_ACCESS_SERVER_PORT;
+// Remote-scoped UI verification must traverse the local Public API so it receives the same
+// signed worker identity as production. Keep the desktop-only path lean by omitting the local
+// model proxy; Codex traffic continues through the supervised signed relay configured below.
+devEnv.AGLIT_DEV_WITH_PUBLIC_API ||= '1';
+devEnv.AGLIT_PUBLIC_API_DEV_WITH_MODEL_PROXY ||= '0';
+devEnv.AGLIT_DEV_WITH_WEB ||= '1';
 
-// Desktop-only dev deliberately does not start the local Public API worker. A tmux shell can
-// retain its old localhost Public API URL after switching from dev:all, which sends every Codex
-// request to a dead port and makes task providers restart forever. Route both provider modes
-// through the already supervised signed relay unless the caller supplied another live target.
+// Route both provider modes through the already supervised signed relay unless the caller supplied
+// another live target. This keeps provider execution independent from the local Public API worker.
 const signedModelProxyBaseUrl = `http://127.0.0.1:${
   devEnv.AGLIT_CODEX_SIGNED_PROXY_PORT || '49281'
 }/backend-api/codex`;

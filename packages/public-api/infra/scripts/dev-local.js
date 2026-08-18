@@ -103,6 +103,12 @@ const LOCAL_DEV_BIND_HOST =
   process.env.PUBLIC_API_IP ||
   process.env.PUBLIC_API_HOST ||
   '127.0.0.1';
+const DEBUG_LOCAL_SUBDOMAIN_PROXY = process.env.AGLIT_DEBUG_LOCAL_SUBDOMAIN_PROXY === '1';
+const logLocalSubdomainProxy = (...args) => {
+  if (DEBUG_LOCAL_SUBDOMAIN_PROXY) {
+    console.log(...args);
+  }
+};
 const PUBLIC_API_PACKAGE_ROOT = path.resolve(__dirname, '..', '..');
 
 // Secrets that need to be passed via --var flags (not in wrangler.toml for security)
@@ -196,8 +202,8 @@ const LOCAL_OVERRIDES = {
       'http://localhost:49118',
       'http://localhost:49119',
     ].join(','),
-  // Point to desktop-app Vite dev server for HMR support in remote chat
-  // Set to empty string to use static chat-dist instead
+  // Scoped remote pages use the desktop UI bundle while Electron remains only the capture/control
+  // bridge. The app-host proxy separately keeps root/login/OAuth pages on the web Vite surface.
   DEV_VITE_SERVER_URL:
     process.env.DEV_VITE_SERVER_URL ||
     `http://127.0.0.1:${process.env.VITE_DESKTOP_APP_PORT || process.env.AGLIT_LOCAL_DESKTOP_VITE_PORT || '5174'}`,
@@ -573,6 +579,55 @@ function pathMatchesPrefix(pathname, prefixes) {
   );
 }
 
+const LOCAL_DESKTOP_VITE_IMPORTER_TTL_MS = 10 * 60 * 1000;
+const LOCAL_DESKTOP_VITE_IMPORTER_LIMIT = 4096;
+const localDesktopViteImporters = new Map();
+
+function getLocalViteImporterKey(urlLike) {
+  if (typeof urlLike !== 'string' || urlLike.trim().length === 0) {
+    return null;
+  }
+  try {
+    const url = new URL(urlLike, 'http://app.localhost');
+    return `${normalizeProxyPathname(url.pathname)}${url.search}`;
+  } catch {
+    return null;
+  }
+}
+
+function rememberLocalDesktopViteImporter(urlLike) {
+  const key = getLocalViteImporterKey(urlLike);
+  if (!key) {
+    return;
+  }
+  const now = Date.now();
+  localDesktopViteImporters.set(key, now + LOCAL_DESKTOP_VITE_IMPORTER_TTL_MS);
+  if (localDesktopViteImporters.size <= LOCAL_DESKTOP_VITE_IMPORTER_LIMIT) {
+    return;
+  }
+  for (const [candidate, expiresAt] of localDesktopViteImporters) {
+    if (expiresAt <= now || localDesktopViteImporters.size > LOCAL_DESKTOP_VITE_IMPORTER_LIMIT) {
+      localDesktopViteImporters.delete(candidate);
+    }
+  }
+}
+
+function isKnownLocalDesktopViteImporter(urlLike) {
+  const key = getLocalViteImporterKey(urlLike);
+  if (!key) {
+    return false;
+  }
+  const expiresAt = localDesktopViteImporters.get(key);
+  if (!expiresAt) {
+    return false;
+  }
+  if (expiresAt <= Date.now()) {
+    localDesktopViteImporters.delete(key);
+    return false;
+  }
+  return true;
+}
+
 function isRemoteSurfaceReferrer(referrer) {
   if (typeof referrer !== 'string' || referrer.trim().length === 0) {
     return false;
@@ -580,13 +635,17 @@ function isRemoteSurfaceReferrer(referrer) {
   try {
     const url = new URL(referrer);
     const pathname = normalizeProxyPathname(url.pathname);
-    return pathname.startsWith('/devices/') || pathname.startsWith('/remote-access/');
+    return (
+      pathname.startsWith('/devices/') ||
+      pathname.startsWith('/remote-access/') ||
+      isKnownLocalDesktopViteImporter(url.href)
+    );
   } catch {
     return false;
   }
 }
 
-function resolveLocalAppHostUpstream(pathname, headers = {}) {
+function resolveLocalAppHostUpstream(pathname, headers = {}, rawUrl = pathname) {
   const normalizedPathname = normalizeProxyPathname(pathname);
   const referrer =
     typeof headers.referer === 'string'
@@ -596,9 +655,22 @@ function resolveLocalAppHostUpstream(pathname, headers = {}) {
         : '';
   const remoteSurfaceReferrer = isRemoteSurfaceReferrer(referrer);
   const remotePrefixedViteAssetPath = getRemotePrefixedViteAssetPath(normalizedPathname);
+  const desktopViteTarget = () => {
+    rememberLocalDesktopViteImporter(rawUrl);
+    return { host: '127.0.0.1', port: LOCAL_DESKTOP_VITE_PORT };
+  };
+
+  // OAuth providers return the browser to the web shell. Keep these exact callback pages on
+  // the canonical app UI while leaving the remaining /oauth/* runtime API surface untouched.
+  if (
+    normalizedPathname === '/oauth/callback' ||
+    normalizedPathname === '/auth/apple/callback'
+  ) {
+    return { host: '127.0.0.1', port: LOCAL_APP_VITE_PORT };
+  }
 
   if (remotePrefixedViteAssetPath) {
-    return { host: '127.0.0.1', port: LOCAL_DESKTOP_VITE_PORT };
+    return desktopViteTarget();
   }
 
   if (
@@ -611,7 +683,9 @@ function resolveLocalAppHostUpstream(pathname, headers = {}) {
   }
 
   if (isExplicitDesktopViteRequest(normalizedPathname)) {
-    return { host: '127.0.0.1', port: LOCAL_DESKTOP_VITE_PORT };
+    return remoteSurfaceReferrer
+      ? desktopViteTarget()
+      : { host: '127.0.0.1', port: LOCAL_APP_VITE_PORT };
   }
 
   if (normalizedPathname.startsWith('/remote-access/api/')) {
@@ -640,7 +714,9 @@ function resolveLocalAppHostUpstream(pathname, headers = {}) {
     pathMatchesPrefix(normalizedPathname, LOCAL_APP_VITE_PREFIXES) ||
     isRemoteSurfaceRootAssetPath(normalizedPathname)
   ) {
-    return { host: '127.0.0.1', port: LOCAL_DESKTOP_VITE_PORT };
+    return remoteSurfaceReferrer
+      ? desktopViteTarget()
+      : { host: '127.0.0.1', port: LOCAL_APP_VITE_PORT };
   }
 
   if (
@@ -931,6 +1007,8 @@ function writePublicApiDevLock() {
     JSON.stringify(
       {
         pid: process.pid,
+        priority: Number(process.env.AGLIT_PUBLIC_API_DEV_PRIORITY) || 0,
+        mode: isProdMode ? 'remote' : 'local',
         startedAt: new Date().toISOString(),
         cwd: process.cwd(),
       },
@@ -996,6 +1074,23 @@ function clearPublicApiDevLock() {
 }
 
 function ensureSinglePublicApiDevInstance() {
+  const current = readJsonFile(PUBLIC_API_DEV_LOCK_PATH);
+  const existingPid = Number(current?.pid);
+  const existingPriority = Number(current?.priority) || 0;
+  const requestedPriority = Number(process.env.AGLIT_PUBLIC_API_DEV_PRIORITY) || 0;
+  if (
+    Number.isFinite(existingPid) &&
+    existingPid > 0 &&
+    existingPid !== process.pid &&
+    isPidAlive(existingPid) &&
+    existingPriority > requestedPriority
+  ) {
+    console.log(
+      `${YELLOW}Public API dev ports are owned by a higher-priority ${current?.mode || 'local'} stack (pid=${existingPid}); leaving it running.${RESET}`
+    );
+    return false;
+  }
+
   for (const pid of listRunningPublicApiDevPids()) {
     if (pid !== process.pid && isPidAlive(pid)) {
       console.log(`${YELLOW}Stopping pre-existing public-api dev instance (pid=${pid})${RESET}`);
@@ -1003,8 +1098,6 @@ function ensureSinglePublicApiDevInstance() {
     }
   }
 
-  const current = readJsonFile(PUBLIC_API_DEV_LOCK_PATH);
-  const existingPid = Number(current?.pid);
   if (
     Number.isFinite(existingPid) &&
     existingPid > 0 &&
@@ -1017,6 +1110,7 @@ function ensureSinglePublicApiDevInstance() {
     killProcessTree(existingPid);
   }
   writePublicApiDevLock();
+  return true;
 }
 
 function resolveWranglerCommand() {
@@ -1030,6 +1124,20 @@ function resolveWranglerCommand() {
   for (const candidate of localCandidates) {
     if (fs.existsSync(candidate)) {
       return candidate;
+    }
+  }
+
+  // A partially relinked hoisted pnpm install can retain the package while losing `.bin`.
+  // On POSIX the package entry is executable and keeps local dev restartable without a global CLI.
+  if (process.platform !== 'win32') {
+    try {
+      const packagePath = require.resolve('wrangler/package.json', { paths: [REPO_ROOT] });
+      const packageBin = path.join(path.dirname(packagePath), 'bin', 'wrangler.js');
+      if (fs.existsSync(packageBin)) {
+        return packageBin;
+      }
+    } catch {
+      // Fall through to PATH lookup for standard/global installations.
     }
   }
 
@@ -1538,7 +1646,7 @@ function startLocalSubdomainHostProxy() {
       upstreamHeaders['x-forwarded-host'] = forwardedHost;
       upstreamHeaders['x-original-host'] = originalHost;
       upstreamHeaders['x-aglit-proxy-target-host'] = forwardedHost;
-      console.log(
+      logLocalSubdomainProxy(
         `[subdomain-host-proxy] device-api ${forwardedHost}${req.url || '/'} -> http://127.0.0.1:${LOCAL_REMOTE_ACCESS_PORT}${upstreamPath}`
       );
       req.on('aborted', () => {
@@ -1547,7 +1655,7 @@ function startLocalSubdomainHostProxy() {
         );
       });
       res.on('finish', () => {
-        console.log(
+        logLocalSubdomainProxy(
           `[subdomain-host-proxy] device-api complete ${req.method} ${upstreamPath} status=${res.statusCode} totalMs=${Date.now() - proxyStartedAt}`
         );
       });
@@ -1560,7 +1668,7 @@ function startLocalSubdomainHostProxy() {
           headers: upstreamHeaders,
         },
         upstreamResponse => {
-          console.log(
+          logLocalSubdomainProxy(
             `[subdomain-host-proxy] device-api upstream response ${req.method} ${upstreamPath} status=${upstreamResponse.statusCode || 0} firstByteMs=${Date.now() - proxyStartedAt}`
           );
           res.writeHead(upstreamResponse.statusCode || 502, {
@@ -1571,7 +1679,7 @@ function startLocalSubdomainHostProxy() {
         }
       );
       upstreamRequest.on('finish', () => {
-        console.log(
+        logLocalSubdomainProxy(
           `[subdomain-host-proxy] device-api upstream request body sent ${req.method} ${upstreamPath} bodySentMs=${Date.now() - proxyStartedAt}`
         );
       });
@@ -1591,7 +1699,7 @@ function startLocalSubdomainHostProxy() {
       return;
     }
     if (!isLocalAppProxyHost && tryServeLocalRemoteAccessStaticAsset(req, res, requestPathname)) {
-      console.log(
+      logLocalSubdomainProxy(
         `[subdomain-host-proxy] served local remote asset ${requestPathname} from ${resolveRemoteAccessAssetsDir()}`
       );
       return;
@@ -1610,11 +1718,11 @@ function startLocalSubdomainHostProxy() {
     ) {
       const shouldForceDesktopVite = requestPathname === '/' && !isLocalAppProxyHost;
       if (!shouldForceDesktopVite) {
-        console.log(
+        logLocalSubdomainProxy(
           `[subdomain-host-proxy] keeping remote surface on public-api for ${requestPathname} host=${originalHost} forwarded=${forwardedHost}`
         );
       } else {
-        console.log(
+        logLocalSubdomainProxy(
           `[subdomain-host-proxy] forcing desktop vite for ${requestPathname} host=${originalHost} forwarded=${forwardedHost}`
         );
         const upstreamPath = resolveLocalProxyRequestPath(req.url);
@@ -1664,11 +1772,11 @@ function startLocalSubdomainHostProxy() {
       ? { host: '127.0.0.1', port: LOCAL_PUBLIC_API_PORT }
       : forceDesktopRemoteSurface && !requestPathname.startsWith('/remote-access/api/')
         ? { host: '127.0.0.1', port: LOCAL_DESKTOP_VITE_PORT }
+        : isLocalAppProxyHost
+          ? resolveLocalAppHostUpstream(requestPathname, req.headers, req.url)
         : explicitDesktopViteRequest || remotePrefixedViteAssetPath
           ? { host: '127.0.0.1', port: LOCAL_DESKTOP_VITE_PORT }
-          : isLocalAppProxyHost
-            ? resolveLocalAppHostUpstream(requestPathname, req.headers)
-            : { host: '127.0.0.1', port: LOCAL_SUBDOMAIN_UPSTREAM_PORT };
+          : { host: '127.0.0.1', port: LOCAL_SUBDOMAIN_UPSTREAM_PORT };
     const upstreamHeaders = { ...req.headers };
     upstreamHeaders.host = `${upstreamTarget.host}:${upstreamTarget.port}`;
     upstreamHeaders['x-forwarded-host'] = forwardedHost;
@@ -1694,7 +1802,7 @@ function startLocalSubdomainHostProxy() {
         req.url.startsWith('/remote-access/node_modules') ||
         req.url.startsWith('/remote-access/@fs'))
     ) {
-      console.log(
+      logLocalSubdomainProxy(
         `${CYAN}[subdomain-host-proxy]${RESET} vite asset proxy ${req.url} -> http://${upstreamTarget.host}:${upstreamTarget.port}${upstreamPath} (desktopPort=${LOCAL_DESKTOP_VITE_PORT}, appPort=${LOCAL_APP_VITE_PORT}, requestPathname=${requestPathname}, explicitDesktop=${explicitDesktopViteRequest}, remotePrefixed=${remotePrefixedViteAssetPath})`
       );
     }
@@ -1734,7 +1842,7 @@ function startLocalSubdomainHostProxy() {
               : String(normalizedContentType || '');
           const looksLikeHtml = normalizedContentTypeValue.includes('text/html');
           const color = looksLikeHtml ? YELLOW : CYAN;
-          console.log(
+          logLocalSubdomainProxy(
             `${color}[subdomain-host-proxy]${RESET} vite asset response ${req.url} <- http://${upstreamTarget.host}:${upstreamTarget.port}${upstreamPath} status=${upstreamResponse.statusCode || 0} content-type=${normalizedContentType || 'unknown'}`
           );
         }
@@ -1811,11 +1919,11 @@ function startLocalSubdomainHostProxy() {
     ) {
       const shouldForceDesktopVite = requestPathname === '/' && !isLocalAppProxyHost;
       if (!shouldForceDesktopVite) {
-        console.log(
+        logLocalSubdomainProxy(
           `[subdomain-host-proxy] keeping remote websocket surface on public-api for ${requestPathname} host=${originalHost} forwarded=${forwardedHost}`
         );
       } else {
-        console.log(
+        logLocalSubdomainProxy(
           `[subdomain-host-proxy] forcing desktop vite websocket for ${requestPathname} host=${originalHost} forwarded=${forwardedHost}`
         );
         const upstreamSocket = net.connect(LOCAL_DESKTOP_VITE_PORT, '127.0.0.1', () => {
@@ -1865,11 +1973,11 @@ function startLocalSubdomainHostProxy() {
       ? { host: '127.0.0.1', port: LOCAL_PUBLIC_API_PORT }
       : forceDesktopRemoteSurface && !requestPathname.startsWith('/remote-access/api/')
         ? { host: '127.0.0.1', port: LOCAL_DESKTOP_VITE_PORT }
+        : isLocalAppProxyHost
+          ? resolveLocalAppHostUpstream(requestPathname, req.headers, req.url)
         : explicitDesktopViteRequest || remotePrefixedViteAssetPath
           ? { host: '127.0.0.1', port: LOCAL_DESKTOP_VITE_PORT }
-          : isLocalAppProxyHost
-            ? resolveLocalAppHostUpstream(requestPathname, req.headers)
-            : { host: '127.0.0.1', port: LOCAL_SUBDOMAIN_UPSTREAM_PORT };
+          : { host: '127.0.0.1', port: LOCAL_SUBDOMAIN_UPSTREAM_PORT };
     const upstreamSocket = net.connect(upstreamTarget.port, upstreamTarget.host, () => {
       const upstreamPath = resolveLocalProxyRequestPath(req.url);
       const lines = [`GET ${upstreamPath} HTTP/1.1`];
@@ -1936,7 +2044,9 @@ async function main() {
   // the healthy local worker; otherwise one failed production-backed test attempt takes every
   // local web/mobile route offline and leaves only a stale tunnel or fallback frame behind.
   verifyRemoteWranglerAuthentication();
-  ensureSinglePublicApiDevInstance();
+  if (!ensureSinglePublicApiDevInstance()) {
+    return;
+  }
 
   const modeLabel = isProdMode ? 'PRODUCTION DATA' : 'LOCAL (in-memory KV)';
   const modeColor = isProdMode ? YELLOW : GREEN;
@@ -1971,8 +2081,54 @@ async function main() {
   // Kill existing processes only after every remote-mode preflight has passed.
   await killExistingProcesses();
 
-  const children = WORKERS.map(startWorker);
-  const localSubdomainHostProxy = await startLocalSubdomainHostProxy();
+  const children = new Set();
+  const workerRestartAttempts = new Map();
+  let shuttingDown = false;
+  let localSubdomainHostProxy = null;
+
+  const startManagedWorker = worker => {
+    const child = startWorker(worker);
+    children.add(child);
+    const stableTimer = setTimeout(() => {
+      workerRestartAttempts.set(worker.name, 0);
+    }, 60_000);
+    stableTimer.unref?.();
+
+    child.once('close', code => {
+      clearTimeout(stableTimer);
+      children.delete(child);
+      if (shuttingDown) {
+        return;
+      }
+      const nextAttempt = (workerRestartAttempts.get(worker.name) || 0) + 1;
+      workerRestartAttempts.set(worker.name, nextAttempt);
+      if (nextAttempt > 3) {
+        console.error(
+          `${worker.color}[${worker.name}]${RESET} Exhausted local recovery attempts; restarting the Public API stack.`
+        );
+        shuttingDown = true;
+        localSubdomainHostProxy?.close();
+        children.forEach(activeChild => activeChild.kill('SIGTERM'));
+        clearPublicApiDevLock();
+        process.exit(code || 1);
+        return;
+      }
+      const restartDelayMs = 1000 * nextAttempt;
+      console.warn(
+        `${worker.color}[${worker.name}]${RESET} Restarting local worker in ${restartDelayMs}ms (attempt ${nextAttempt}/3).`
+      );
+      const restartTimer = setTimeout(() => {
+        if (!shuttingDown) {
+          startManagedWorker(worker);
+        }
+      }, restartDelayMs);
+      restartTimer.unref?.();
+    });
+    return child;
+  };
+
+  WORKERS.forEach(startManagedWorker);
+  localSubdomainHostProxy = await startLocalSubdomainHostProxy();
   if (!isProdMode) {
     console.log('');
     deployBundledWorkspaceDefaults();
@@ -1981,6 +2137,7 @@ async function main() {
 
   // Handle graceful shutdown
   process.on('SIGINT', () => {
+    shuttingDown = true;
     console.log('\nShutting down workers...');
     localSubdomainHostProxy.close();
     children.forEach(child => {
@@ -1991,6 +2148,7 @@ async function main() {
   });
 
   process.on('SIGTERM', () => {
+    shuttingDown = true;
     console.log('\nShutting down workers...');
     localSubdomainHostProxy.close();
     children.forEach(child => {

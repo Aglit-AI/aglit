@@ -1146,7 +1146,7 @@ async function main() {
         watchers.push(
           runCommandBackground(
             'pnpm',
-            ['--filter', '@aglit-ai/web-app', 'run', 'dev:app'],
+            ['--filter', '@aglit-ai/web-app', 'run', 'dev:app:local'],
             ROOT_DIR,
             'WEB-APP-AUTH',
             { failOnExit: false }

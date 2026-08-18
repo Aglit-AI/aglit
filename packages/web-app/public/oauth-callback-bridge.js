@@ -1,5 +1,5 @@
 (function () {
-  const LOCAL_APP_HOSTNAME = 'localhost';
+  const LOCAL_APP_HOSTNAME = 'app.localhost';
   const LOCAL_APP_HOST_PORT = '8788';
   const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '0.0.0.0']);
 
@@ -29,15 +29,14 @@
   const error = params.get('error');
   const hostname = (window.location.hostname || '').trim().toLowerCase();
   const isLoopbackHost = LOOPBACK_HOSTS.has(hostname);
-  const isLocalAppHost = hostname === LOCAL_APP_HOSTNAME;
+  const isLocalAppHost =
+    hostname === LOCAL_APP_HOSTNAME && window.location.port === LOCAL_APP_HOST_PORT;
   const shouldBridgeToLocalAppHost =
     isLoopbackHost && !isLocalAppHost && (params.toString().length > 0 || pathname !== '/');
 
   log('loaded', {
-    href: window.location.href,
     pathname: pathname,
     hostname: hostname,
-    state: state,
     hasCode: Boolean(code),
     error: error || null,
     isFacebookDesktopFlow: isFacebookDesktopFlow,
@@ -54,7 +53,7 @@
       pathname +
       window.location.search +
       window.location.hash;
-    log('target-computed', { target: target, reason: 'local-app-host-oauth-bridge' });
+    log('target-computed', { reason: 'local-app-host-oauth-bridge' });
     window.location.replace(target);
     return;
   }
@@ -92,9 +91,9 @@
     target = 'aglit-ai://oauth/facebook/callback?' + nextParams.toString();
   }
 
-  log('target-computed', { target: target });
+  log('target-computed', { reason: 'managed-facebook-flow' });
   const tryAnchorClick = function () {
-    log('attempt', { method: 'anchor-click', target: target });
+    log('attempt', { method: 'anchor-click' });
     const anchor = document.createElement('a');
     anchor.href = target;
     anchor.rel = 'noopener';
@@ -108,13 +107,13 @@
     }, 0);
   };
 
-  log('attempt', { method: 'location.replace', target: target });
+  log('attempt', { method: 'location.replace' });
   window.location.replace(target);
   window.setTimeout(function () {
     if (window.location.pathname.indexOf('/oauth/callback') === 0) {
-      log('still-on-callback', { method: 'location.replace', href: window.location.href });
+      log('still-on-callback', { method: 'location.replace' });
       try {
-        log('attempt', { method: 'window.open', target: target });
+        log('attempt', { method: 'window.open' });
         window.open(target, '_self');
       } catch (_error) {
         log('window.open-threw', {
@@ -125,20 +124,20 @@
   }, 75);
   window.setTimeout(function () {
     if (window.location.pathname.indexOf('/oauth/callback') === 0) {
-      log('still-on-callback', { method: 'window.open', href: window.location.href });
-      log('attempt', { method: 'location.assign', target: target });
+      log('still-on-callback', { method: 'window.open' });
+      log('attempt', { method: 'location.assign' });
       window.location.assign(target);
     }
   }, 150);
   window.setTimeout(function () {
     if (window.location.pathname.indexOf('/oauth/callback') === 0) {
-      log('still-on-callback', { method: 'location.assign', href: window.location.href });
+      log('still-on-callback', { method: 'location.assign' });
       tryAnchorClick();
     }
   }, 225);
   window.setTimeout(function () {
     if (window.location.pathname.indexOf('/oauth/callback') === 0) {
-      log('failed-to-leave-callback', { href: window.location.href, target: target });
+      log('failed-to-leave-callback');
     }
   }, 500);
 })();

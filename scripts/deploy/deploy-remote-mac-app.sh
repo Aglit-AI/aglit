@@ -3038,7 +3038,7 @@ if [ ! -f "$lock_dir/deploy_id" ] || [ "$(cat "$lock_dir/deploy_id" 2>/dev/null 
   rm -rf "$lock_dir"
 fi
 ''',
-        timeout=10,
+        timeout=30,
         check=False,
     )
 
@@ -3939,7 +3939,7 @@ print(message)
             managed_workspace_ids_csv,
         ],
         script,
-        timeout=10,
+        timeout=30,
     )
 
 def repair_guest_managed_capture_permissions(vm_name, signing_app_path=None):
@@ -7485,7 +7485,7 @@ if [ ! -f "$lock_dir/deploy_id" ] || [ "$(cat "$lock_dir/deploy_id" 2>/dev/null 
   rm -rf "$lock_dir"
 fi
 ''',
-        timeout=10,
+        timeout=30,
         check=False,
     )
 
@@ -8382,7 +8382,7 @@ print(message)
             managed_workspace_ids_csv,
         ],
         script,
-        timeout=10,
+        timeout=30,
     )
 
 def repair_guest_managed_capture_permissions(vm_name, signing_app_path=None):

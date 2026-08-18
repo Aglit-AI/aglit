@@ -161,7 +161,13 @@ export const resolveRemoteRuntimeApiBaseUrl = (remoteRuntimeApiBasePath: string)
   }
 
   const normalizedPath = remoteRuntimeApiBasePath.trim().replace(/\/$/, '');
-  if (isRemoteDevHostLocation(window.location)) {
+  // app.localhost is the canonical local public-app origin. Keep scoped API requests on that
+  // origin so its auth cookies and the Public API host proxy remain in the request path. Vanity
+  // *.localhost development hosts still use the direct loopback Public API origin.
+  if (
+    isRemoteDevHostLocation(window.location) &&
+    !isBrowserHostedAppHostname(window.location.hostname)
+  ) {
     return `${getCurrentLoopbackPublicApiOrigin()}${normalizedPath}`;
   }
   return `${window.location.origin}${normalizedPath}`;

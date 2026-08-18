@@ -5,7 +5,10 @@ const path = require('node:path');
 const test = require('node:test');
 
 const { getLeanVmArgs, isManagedMacVm, selectDevCommands } = require('./dev');
+const { resolveManagedDeviceDevPolicy } = require('./resolve-managed-device-dev-policy');
 const { scripts } = require('../../package.json');
+  const { scripts: desktopScripts } = require('../../packages/desktop-app/package.json');
+  const { scripts: webScripts } = require('../../packages/web-app/package.json');
 
 function withSettings(runInVirtualMachine, callback) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-dev-preflight-'));
@@ -67,7 +70,10 @@ test('does not clean dev commands that did not opt in, including dev:all and mob
 
 test('only normal dev opts into cleanup and every mobile dev alias keeps native runtimes disabled', () => {
   assert.match(scripts.dev, /AGLIT_DEV_LEAN_VM_PREFLIGHT=1/);
+  assert.match(scripts.dev, /AGLIT_DEV_WITH_PUBLIC_API=1/);
   assert.match(scripts.dev, /AGLIT_DEV_WITH_WEB=1/);
+  assert.match(scripts['dev:web'], /AGLIT_DEV_WITH_PUBLIC_API=1/);
+  assert.match(scripts['dev:lean'], /AGLIT_DEV_WITH_PUBLIC_API=0/);
   assert.match(scripts['dev:lean'], /AGLIT_DEV_WITH_WEB=0/);
   assert.doesNotMatch(scripts['dev:all'], /AGLIT_DEV_LEAN_VM_PREFLIGHT/);
   assert.doesNotMatch(scripts['dev:mobile-sim'], /AGLIT_DEV_LEAN_VM_PREFLIGHT/);
@@ -79,6 +85,63 @@ test('only normal dev opts into cleanup and every mobile dev alias keeps native 
   assert.match(scripts['dev:web-mobile'], /AGLIT_DEV_WITH_WEB=1/);
   assert.match(scripts['dev:web-mobile'], /AGLIT_DEV_WITH_MOBILE=1/);
   assert.match(scripts['dev:web-mobile'], /AGLIT_DEV_BOOT_MOBILE_SIMULATOR=0/);
+  assert.match(desktopScripts.dev, /AGLIT_DEV_WITH_PUBLIC_API=1/);
+  assert.match(desktopScripts['dev:lean'], /AGLIT_DEV_WITH_PUBLIC_API=0/);
+});
+
+test('dev commands never trigger an implicit workspace dependency relink', () => {
+  const workspaceConfig = fs.readFileSync(
+    path.join(__dirname, '..', '..', 'pnpm-workspace.yaml'),
+    'utf8'
+  );
+
+  assert.match(workspaceConfig, /^verifyDepsBeforeRun: false$/m);
+});
+
+test('local managed VM dev inherits only the registry-backed remote 2FA policy', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-managed-dev-policy-'));
+  const prodSettingsPath = path.join(directory, 'system-settings.json');
+  const registryPath = path.join(directory, 'managed-device-registry.json');
+  fs.writeFileSync(
+    prodSettingsPath,
+    JSON.stringify({
+      settings: { runInVirtualMachine: true, remoteAccessDeviceId: 'demo-device' },
+    })
+  );
+  fs.writeFileSync(
+    registryPath,
+    JSON.stringify([
+      {
+        deviceId: 'demo-device',
+        remoteAccess: { enabled: true, requireTwoFactor: false },
+      },
+    ])
+  );
+
+  assert.deepEqual(
+    resolveManagedDeviceDevPolicy({
+      platform: 'darwin',
+      prodSettingsPath,
+      registryPath,
+    }),
+    { deviceId: 'demo-device', requireTwoFactor: false }
+  );
+
+  const tmuxScript = fs.readFileSync(path.join(__dirname, 'dev-tmux.sh'), 'utf8');
+  assert.match(tmuxScript, /resolve-managed-device-dev-policy\.js/);
+  assert.match(tmuxScript, /export AGLIT_MANAGED_REQUIRE_TWO_FACTOR=/);
+  assert.doesNotMatch(tmuxScript, /export AGLIT_MANAGED_DEVICE=/);
+});
+
+test('local web dev keeps public API requests same-origin for auth cookies', () => {
+  assert.doesNotMatch(webScripts['dev:app:local'], /VITE_PUBLIC_API_BASE_URL/);
+  assert.doesNotMatch(webScripts['dev:local'], /VITE_PUBLIC_API_BASE_URL/);
+
+  const webConfig = fs.readFileSync(
+    path.join(__dirname, '..', '..', 'packages', 'web-app', 'src', 'config.ts'),
+    'utf8'
+  );
+  assert.match(webConfig, /if \(isLocalWebDevHost\(hostname\)\)[\s\S]*return '\/api'/);
 });
 
 test('honors skip and already-completed guards', () => {
@@ -139,6 +202,11 @@ test('shared dev ports do not overlap the managed generation pool', () => {
   assert.match(desktopOnlyScript, /devEnv\.REMOTE_CHAT_PORT \|\|= '55219'/);
   assert.match(desktopOnlyScript, /devEnv\.REMOTE_WEBHOOK_PORT \|\|= '55220'/);
   assert.match(desktopOnlyScript, /devEnv\.ELECTRON_BRIDGE_PORT \|\|= '55221'/);
+  assert.match(desktopOnlyScript, /devEnv\.AGLIT_DEV_WITH_PUBLIC_API \|\|= '1'/);
+  assert.match(desktopOnlyScript, /devEnv\.AGLIT_PUBLIC_API_DEV_WITH_MODEL_PROXY \|\|= '0'/);
+  assert.match(desktopOnlyScript, /devEnv\.AGLIT_DEV_WITH_WEB \|\|= '1'/);
+  const devWatchScript = fs.readFileSync(path.join(__dirname, 'dev-watch.js'), 'utf8');
+  assert.match(devWatchScript, /'@aglit-ai\/web-app', 'run', 'dev:app:local'/);
   assert.match(desktopOnlyScript, /AGLIT_CODEX_SIGNED_PROXY_PORT \|\| '49281'/);
   assert.match(desktopOnlyScript, /devEnv\.AGLIT_LOCAL_MODEL_PROXY_BASE_URL \|\|=/);
   assert.match(desktopOnlyScript, /configuredPublicProxyIsUnstartedLocalWorker/);
@@ -163,6 +231,98 @@ test('healthy tmux reuse exits before preflight and native helper builds', () =>
   assert.ok(fastPath < nativeBuild);
   assert.match(
     tmuxScript.slice(fastPath, leanPreflight),
-    /tmux has-session[\s\S]*lsof -tiTCP:[\s\S]*exit 0/
+    /reuse_or_wait_for_dev_session[\s\S]*exit 0/
+  );
+  assert.match(tmuxScript, /tmux has-session[\s\S]*lsof -tiTCP:/);
+  assert.match(tmuxScript, /AGLIT_DEV_STARTUP_GRACE_SECONDS:-180/);
+  assert.match(tmuxScript, /AGLIT_DEV_STARTUP_WAIT_SECONDS:-120/);
+  assert.match(tmuxScript, /is still starting; waiting for desktop listener/);
+});
+
+test('public API stack retries transient worker exits during concurrent startup', () => {
+  const publicApiStack = fs.readFileSync(path.join(__dirname, 'run-public-api-stack.sh'), 'utf8');
+  assert.match(publicApiStack, /concurrently -k --restart-tries 3 --restart-after 2000/);
+  assert.match(publicApiStack, /AGLIT_PUBLIC_API_DEV_PRIORITY.*100/);
+
+  const publicApiDev = fs.readFileSync(
+    path.join(
+      __dirname,
+      '..',
+      '..',
+      'packages',
+      'public-api',
+      'infra',
+      'scripts',
+      'dev-local.js'
+    ),
+    'utf8'
+  );
+  assert.match(publicApiDev, /existingPriority > requestedPriority/);
+  assert.match(publicApiDev, /leaving it running/);
+});
+
+test('local OAuth callbacks bridge to the canonical public app host', () => {
+  const bridgeScript = fs.readFileSync(
+    path.join(__dirname, '..', '..', 'packages', 'web-app', 'public', 'oauth-callback-bridge.js'),
+    'utf8'
+  );
+  const homePageSource = fs.readFileSync(
+    path.join(__dirname, '..', '..', 'packages', 'web-app', 'src', 'pages', 'HomePage.tsx'),
+    'utf8'
+  );
+
+  assert.match(bridgeScript, /const LOCAL_APP_HOSTNAME = 'app\.localhost'/);
+  assert.match(bridgeScript, /window\.location\.port === LOCAL_APP_HOST_PORT/);
+  assert.doesNotMatch(bridgeScript, /href: window\.location\.href/);
+  assert.match(homePageSource, /getLocalAppPublicOrigin\('app\.localhost'\)/);
+  assert.doesNotMatch(homePageSource, /window\.location\.hostname}:6173/);
+
+  const desktopApiConfigSource = fs.readFileSync(
+    path.join(
+      __dirname,
+      '..',
+      '..',
+      'packages',
+      'desktop-app',
+      'src',
+      'config',
+      'api.ts'
+    ),
+    'utf8'
+  );
+  assert.match(
+    desktopApiConfigSource,
+    /isRemoteDevHostLocation\(window\.location\)[\s\S]*!isBrowserHostedAppHostname\(window\.location\.hostname\)/
+  );
+
+  const publicApiDevProxySource = fs.readFileSync(
+    path.join(
+      __dirname,
+      '..',
+      '..',
+      'packages',
+      'public-api',
+      'infra',
+      'scripts',
+      'dev-local.js'
+    ),
+    'utf8'
+  );
+  const callbackRoute = publicApiDevProxySource.indexOf(
+    "normalizedPathname === '/oauth/callback'"
+  );
+  const desktopRuntimeRoute = publicApiDevProxySource.indexOf(
+    'LOCAL_DESKTOP_RUNTIME_EXACT_PATHS.has(normalizedPathname)',
+    callbackRoute
+  );
+  assert.ok(callbackRoute >= 0);
+  assert.ok(desktopRuntimeRoute > callbackRoute);
+  assert.match(publicApiDevProxySource, /localDesktopViteImporters/);
+  assert.match(publicApiDevProxySource, /isKnownLocalDesktopViteImporter\(url\.href\)/);
+  assert.match(publicApiDevProxySource, /Restarting local worker in/);
+  assert.match(publicApiDevProxySource, /Exhausted local recovery attempts/);
+  assert.match(
+    publicApiDevProxySource,
+    /resolveLocalAppHostUpstream\(requestPathname, req\.headers, req\.url\)/
   );
 });
