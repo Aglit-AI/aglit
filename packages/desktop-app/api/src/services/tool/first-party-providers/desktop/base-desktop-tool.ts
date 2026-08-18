@@ -320,12 +320,12 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       return undefined;
     }
 
-    const primary = windows[0];
     const viableWindows = windows.filter(window => {
       const width = window.bounds?.width ?? 0;
       const height = window.bounds?.height ?? 0;
       return width >= 200 && height >= 120;
     });
+    const primary = viableWindows.find(window => window.isFrontmost) ?? windows[0];
 
     if (viableWindows.length === 0 || this.isWindowCaptureViable(primary)) {
       return primary;

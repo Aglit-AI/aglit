@@ -607,7 +607,12 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
 
   // ... (rest of the class)
 
-  async focusWindow(windowId: number, appId: string, processName?: string): Promise<boolean> {
+  async focusWindow(
+    windowId: number,
+    appId: string,
+    processName?: string,
+    processId?: number
+  ): Promise<boolean> {
     this.ensureMacPlatform();
     await this.prewarm();
 
@@ -616,21 +621,45 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
       return false;
     }
 
+    // Multiple Electron generations can share a bundle id and process name. Resolve the
+    // CG window first so System Events raises the owning process instead of whichever
+    // same-name process it happens to return first.
+    const targetWindow = (await this.getWindows(appId)).find(window => window.id === windowId);
+    const targetProcessId = processId ?? targetWindow?.ownerProcessId ?? 0;
+
+    if (targetProcessId > 0) {
+      const result = await this.executeAppleScript(
+        [
+          'tell application "System Events"',
+          `  set frontmost of first application process whose unix id is ${targetProcessId} to true`,
+          'end tell',
+          'return true',
+        ].join('\n'),
+        7000
+      );
+      return normalizeBoolean(result);
+    }
+
     const scriptLines = [
       `set targetWindowId to ${windowId}`,
-      `set targetBundle to "${escapeAppleScriptString(appId)}"`,
       `set targetProcess to "${escapeAppleScriptString(resolvedProcessName)}"`,
+      `set targetProcessId to ${targetProcessId}`,
+      `set targetTitle to "${escapeAppleScriptString(targetWindow?.title ?? '')}"`,
       'set didFocusWindow to false',
-      'tell application id targetBundle to activate',
-      'delay 0.15',
       'tell application "System Events"',
-      '  if not (exists application process targetProcess) then',
+      '  if targetProcessId > 0 then',
+      '    set matchingProcesses to every application process whose unix id is targetProcessId',
+      '  else',
+      '    set matchingProcesses to every application process whose name is targetProcess',
+      '  end if',
+      '  if (count of matchingProcesses) is 0 then',
       '    return false',
       '  end if',
-      '  tell application process targetProcess',
-      '    repeat with w in windows',
+      '  tell item 1 of matchingProcesses',
+      '    set processWindows to windows',
+      '    repeat with w in processWindows',
       '      try',
-      '        if id of w is targetWindowId then',
+      '        if id of w is targetWindowId or (targetTitle is not "" and name of w is targetTitle) then',
       '          perform action "AXRaise" of w',
       '          set frontmost to true',
       '          set didFocusWindow to true',
@@ -639,6 +668,8 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
       '      end try',
       '    end repeat',
       '    if didFocusWindow is false then',
+      '      -- The CG and AX window ids can differ. The process id is authoritative here;',
+      '      -- activating this exact process avoids raising a same-bundle sibling process.',
       '      set frontmost to true',
       '      set didFocusWindow to true',
       '    end if',

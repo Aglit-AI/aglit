@@ -4379,6 +4379,10 @@ const ensureRemoteDesktopHostWindow = async (baseUrl: string): Promise<void> => 
       backgroundThrottling: false,
     },
   });
+  remoteDesktopHostWindow.on('page-title-updated', (event: Event) => {
+    event.preventDefault();
+    remoteDesktopHostWindow?.setTitle('Aglit Remote Desktop Host');
+  });
   remoteDesktopHostWindow.on('closed', () => {
     remoteDesktopHostWindow = null;
   });
@@ -12068,9 +12072,9 @@ if (shouldStartElectronApp) {
   app.on('second-instance', (event: any, argv: string[]) => {
     const managedHostOnlyWindow = Boolean(
       shouldStartHiddenForManagedRuntime() &&
-        mainWindow &&
-        !mainWindow.isDestroyed() &&
-        mainWindow.webContents.getURL().includes('aglitRemoteDesktopHost=1')
+      mainWindow &&
+      !mainWindow.isDestroyed() &&
+      mainWindow.webContents.getURL().includes('aglitRemoteDesktopHost=1')
     );
     // A supervised managed generation may receive second-instance events from deploys,
     // protocol registration, or background tooling. Those events must never turn the hidden

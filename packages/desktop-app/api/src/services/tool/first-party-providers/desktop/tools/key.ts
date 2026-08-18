@@ -281,10 +281,6 @@ export class DesktopKeyTool extends BaseDesktopTool {
     if (args.windowId !== undefined && normalizedWindowId === undefined) {
       throw new Error('windowId must be a valid window identifier when provided');
     }
-    if (args.appId.trim().toLowerCase() !== 'desktop' && normalizedWindowId === undefined) {
-      throw new Error('windowId is required for targeted app key input');
-    }
-
     if (args.holdMs !== undefined) {
       if (typeof args.holdMs !== 'number' || !Number.isFinite(args.holdMs)) {
         throw new Error('holdMs must be a finite number');

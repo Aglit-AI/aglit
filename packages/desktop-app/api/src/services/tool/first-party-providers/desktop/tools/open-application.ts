@@ -99,6 +99,29 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
         });
       }
 
+      // `open` is also the common "reuse this app" entry point. Resolve an existing visible
+      // window before asking LaunchServices to open the bundle again; Electron helpers and apps
+      // with multiple processes can share one bundle ID, and relaunching may activate an internal
+      // bridge window instead of the user's current window.
+      const existingWindowInfo = await this.resolveOpenedWindows({
+        appId: resolvedBundleId,
+        appName: resolvedAppName,
+        timeoutMs: 100,
+      });
+      if (existingWindowInfo.topWindow) {
+        resolvedBundleId = existingWindowInfo.topWindow.appId || resolvedBundleId;
+        resolvedAppName = existingWindowInfo.topWindow.ownerName || resolvedAppName;
+        return await this.buildSuccessResponse({
+          appId: resolvedBundleId,
+          appName: resolvedAppName,
+          activateApp,
+          launchConfirmed: true,
+          frontmost: existingWindowInfo.topWindow.isFrontmost,
+          cachedWindows: existingWindowInfo.windows,
+          context,
+        });
+      }
+
       // Prefer the dedicated desktop automation backend (AppleScript) for reliability
       let automationResult = null;
       const automationStart = Date.now();
@@ -532,23 +555,6 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
 
     const identifier = appName || appId || 'Application';
 
-    // Capture screenshot for opened app
-    let screenshotCapture = null;
-    if (appId && context) {
-      const screenshotStart = Date.now();
-      try {
-        screenshotCapture = await this.captureApplicationScreenshot(appId, context, {
-          appName: identifier,
-          format: 'webp',
-        });
-        perfLog(
-          `[PERF] open_app: Screenshot capture completed in ${Date.now() - screenshotStart}ms`
-        );
-      } catch (error) {
-        console.warn('[DesktopOpenApplicationTool] Screenshot capture failed:', error);
-      }
-    }
-
     const resolvedWindowInfo = await this.resolveOpenedWindows({
       appId,
       appName: identifier,
@@ -558,6 +564,26 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
     const resolvedWindows = resolvedWindowInfo.windows;
     const topWindow = resolvedWindowInfo.topWindow;
     const topWindowId = topWindow?.id !== undefined ? String(topWindow.id) : undefined;
+
+    // Capture the exact same ranked window returned in metadata. App-level capture used to run
+    // its own selection first, allowing the proof stream to show a different window.
+    let screenshotCapture = null;
+    if (appId && context && topWindow) {
+      const screenshotStart = Date.now();
+      try {
+        screenshotCapture = await this.captureWindowScreenshot(topWindow, context, {
+          appName: identifier,
+          appId,
+          format: 'webp',
+          recordLatest: true,
+        });
+        perfLog(
+          `[PERF] open_app: Screenshot capture completed in ${Date.now() - screenshotStart}ms`
+        );
+      } catch (error) {
+        console.warn('[DesktopOpenApplicationTool] Screenshot capture failed:', error);
+      }
+    }
 
     const contentLines: string[] = [
       `✅ App opened: ${identifier}${activateApp && frontmost === true ? ' (active)' : ''}`,

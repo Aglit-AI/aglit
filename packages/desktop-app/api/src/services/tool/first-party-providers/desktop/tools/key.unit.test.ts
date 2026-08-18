@@ -88,4 +88,40 @@ describe('DesktopKeyTool background chords', () => {
     });
     expect(desktopService.sendKeyToProcess).not.toHaveBeenCalled();
   });
+
+  it('selects the visible app window when windowId is omitted', async () => {
+    const visibleWindow = {
+      id: 2078,
+      title: 'Aglit AI (Dev) - Home',
+      appId: 'ai.aglit-dev.desktop',
+      ownerName: 'Aglit AI (Dev)',
+      ownerProcessId: 4804,
+      isFrontmost: true,
+      bounds: { x: 100, y: 100, width: 900, height: 700 },
+    };
+    const desktopService = {
+      getWindows: jest.fn().mockResolvedValue([visibleWindow]),
+      getWindowById: jest.fn().mockResolvedValue(visibleWindow),
+      sendKeyToProcess: jest.fn().mockResolvedValue({ success: true }),
+      sendKeyAction: jest.fn().mockResolvedValue(undefined),
+      getFrontmostWindow: jest.fn().mockResolvedValue(visibleWindow),
+      getAutomationMethod: jest.fn().mockReturnValue('macos_input_helper'),
+    };
+    const tool = new DesktopKeyTool(desktopService);
+    tool.getAppNameFromBundleId = jest.fn().mockResolvedValue('Aglit AI (Dev)');
+    tool.captureAppFrameAfterAction = jest.fn().mockResolvedValue(undefined);
+
+    const result = await tool.execute(
+      {
+        action: 'key',
+        appId: 'ai.aglit-dev.desktop',
+        key: 'escape',
+      },
+      { agentId: 'agent', sessionId: 'session' }
+    );
+
+    expect(result.isError).toBe(false);
+    expect(desktopService.getWindowById).toHaveBeenCalledWith(2078, 'ai.aglit-dev.desktop');
+    expect(desktopService.sendKeyAction).toHaveBeenCalled();
+  });
 });

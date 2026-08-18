@@ -3368,7 +3368,8 @@ export class DesktopService {
   async focusWindow(
     appIdentifier: string,
     windowId: number,
-    processName: string
+    processName: string,
+    processId?: number
   ): Promise<boolean> {
     this.checkPlatformSupported();
     const caller = new Error().stack
@@ -3382,11 +3383,12 @@ export class DesktopService {
         appIdentifier,
         windowId,
         processName,
+        processId: processId ?? null,
         sessionId: getSessionIdFromContext() ?? null,
         caller: caller ?? null,
       })
     );
-    return await this.automation.focusWindow(windowId, appIdentifier, processName);
+    return await this.automation.focusWindow(windowId, appIdentifier, processName, processId);
   }
 
   /**

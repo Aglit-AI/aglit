@@ -62,6 +62,22 @@ const WINDOW_CACHE_TTL_MS = 500;
 const windowCache = new Map<string, { timestamp: number; data: EnumeratedWindow[] }>();
 const pendingEnumerations = new Map<string, Promise<EnumeratedWindow[]>>();
 
+const INTERNAL_DESKTOP_HOST_WINDOW_TITLES = new Set(['aglit remote desktop host']);
+
+/**
+ * Electron keeps hidden infrastructure renderers in the same process and bundle as the
+ * user-facing app. CGWindowList can briefly report those renderers as ordinary layer-0
+ * windows during startup, so app-level desktop actions must exclude them explicitly.
+ */
+export function isInternalDesktopHostWindow(window: Pick<EnumeratedWindow, 'title'>): boolean {
+  const normalizedTitle = window.title?.trim().toLowerCase() ?? '';
+  return INTERNAL_DESKTOP_HOST_WINDOW_TITLES.has(normalizedTitle);
+}
+
+export function filterUserFacingMacWindows(windows: EnumeratedWindow[]): EnumeratedWindow[] {
+  return windows.filter(window => !isInternalDesktopHostWindow(window));
+}
+
 const WINDOW_MANAGEMENT_JXA_SOURCE = `ObjC.import('Foundation')
 ObjC.import('AppKit')
 ObjC.import('ApplicationServices')
@@ -275,7 +291,8 @@ async function enumerateMacWindows(filter: WindowFilter): Promise<EnumeratedWind
         `[WindowManagementService] osascript enumeration completed in ${execTime.toFixed(0)}ms`
       );
 
-      const parsed = stdout.trim().length ? (JSON.parse(stdout) as EnumeratedWindow[]) : [];
+      const parsedWindows = stdout.trim().length ? (JSON.parse(stdout) as EnumeratedWindow[]) : [];
+      const parsed = filterUserFacingMacWindows(parsedWindows);
       if (cacheEnabled) {
         windowCache.set(filterKey, { timestamp: Date.now(), data: parsed });
       }

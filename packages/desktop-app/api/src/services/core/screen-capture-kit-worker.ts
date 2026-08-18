@@ -4,10 +4,12 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as readline from 'readline';
 import { promisify } from 'util';
+import sharp from 'sharp';
 
 import { PathManager } from '../../utils/path-manager';
 
 export const SCREEN_CAPTURE_WINDOW_NOT_FOUND_CODE = 'SCREEN_CAPTURE_WINDOW_NOT_FOUND';
+export const SCREEN_CAPTURE_BLANK_FRAME_CODE = 'SCREEN_CAPTURE_BLANK_FRAME';
 
 const HELPER_WINDOW_NOT_FOUND_REGEX = /HelperError\s+error\s+1|missing\s+window/i;
 const SCK_DEBUG = process.env.AGLIT_SCK_DEBUG === '1';
@@ -41,6 +43,23 @@ export interface ScreenCaptureKitCaptureResult {
   format: 'png';
   /** Window visibility status - only present for window captures, null for display captures */
   windowStatus: WindowCaptureStatus;
+}
+
+export async function isEffectivelyBlankCapture(input: {
+  buffer: Buffer;
+  width: number;
+  height: number;
+}): Promise<boolean> {
+  if (input.width <= 0 || input.height <= 0) return false;
+  // Detailed pixel analysis is needed only for unusually compressible frames. This keeps the
+  // normal live-capture path free of image-decoding overhead.
+  if (input.buffer.length > Math.max(16_384, input.width * input.height * 0.02)) return false;
+  const stats = await sharp(input.buffer).stats();
+  const colorChannels = stats.channels.slice(0, 3);
+  return (
+    colorChannels.length > 0 &&
+    colorChannels.every(channel => channel.mean <= 2 && channel.stdev <= 2)
+  );
 }
 
 export interface SCKWindowInfo {
@@ -95,6 +114,7 @@ type HelperResponse =
 
 export class ScreenCaptureKitWorker {
   private static readonly HELPER_READY_TIMEOUT_MS = 30000;
+  private static readonly BLANK_FRAME_RESTART_THRESHOLD = 2;
 
   private helperPath: string | null = null;
   private child: ChildProcessWithoutNullStreams | null = null;
@@ -131,6 +151,7 @@ export class ScreenCaptureKitWorker {
   private isDisposing = false;
   private captureQueue: Promise<void> = Promise.resolve();
   private restartPromise: Promise<void> | null = null;
+  private consecutiveBlankFrames = 0;
 
   private resolveHelperPath(): string {
     if (this.helperPath && fs.existsSync(this.helperPath)) {
@@ -528,7 +549,7 @@ export class ScreenCaptureKitWorker {
             if (SCK_DEBUG && line) {
               debugLog('Helper stdout', line.slice(0, 400));
             }
-            this.handleHelperLine(line);
+            void this.handleHelperLine(line);
           });
 
           const stderrRl = readline.createInterface({ input: child.stderr });
@@ -611,7 +632,7 @@ export class ScreenCaptureKitWorker {
     return this.startPromise;
   }
 
-  private handleHelperLine(line: string): void {
+  private async handleHelperLine(line: string): Promise<void> {
     let parsed: HelperResponse | null = null;
     try {
       parsed = JSON.parse(line) as HelperResponse;
@@ -699,6 +720,25 @@ export class ScreenCaptureKitWorker {
 
     try {
       const buffer = Buffer.from(parsed.data, 'base64');
+      const blankFrame = await isEffectivelyBlankCapture({
+        buffer,
+        width: parsed.width,
+        height: parsed.height,
+      }).catch(() => false);
+      if (blankFrame) {
+        this.consecutiveBlankFrames += 1;
+        if (this.consecutiveBlankFrames >= ScreenCaptureKitWorker.BLANK_FRAME_RESTART_THRESHOLD) {
+          const error = new Error(
+            'Screen capture helper returned repeated visually blank frames; restarting capture.'
+          ) as Error & { code?: string };
+          error.code = SCREEN_CAPTURE_BLANK_FRAME_CODE;
+          pending.reject(error);
+          void this.scheduleRestartAfterTimeout();
+          return;
+        }
+      } else {
+        this.consecutiveBlankFrames = 0;
+      }
       // Normalize windowStatus to our typed enum
       let windowStatus: WindowCaptureStatus = null;
       if (

@@ -32,7 +32,9 @@ export class DesktopFocusWindowTool extends BaseDesktopTool {
       if (
         frontmostWindow &&
         frontmostWindow.appId === targetWindow.appId &&
-        Number(frontmostWindow.id) === Number(targetWindow.id)
+        (Number(frontmostWindow.id) === Number(targetWindow.id) ||
+          (Boolean(targetWindow.title?.trim()) &&
+            frontmostWindow.title?.trim() === targetWindow.title.trim()))
       ) {
         return true;
       }
@@ -129,7 +131,8 @@ export class DesktopFocusWindowTool extends BaseDesktopTool {
       const focusSucceeded = await this.desktopService.focusWindow(
         targetWindow.appId,
         targetWindow.id,
-        targetWindow.ownerName || targetWindow.appId
+        targetWindow.ownerName || targetWindow.appId,
+        targetWindow.ownerProcessId
       );
 
       if (!focusSucceeded) {

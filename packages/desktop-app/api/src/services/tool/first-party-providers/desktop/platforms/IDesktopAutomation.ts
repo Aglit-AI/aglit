@@ -74,7 +74,12 @@ export interface IDesktopAutomation {
   /**
    * Focus a specific window
    */
-  focusWindow(windowId: number, appIdentifier: string, processName?: string): Promise<boolean>;
+  focusWindow(
+    windowId: number,
+    appIdentifier: string,
+    processName?: string,
+    processId?: number
+  ): Promise<boolean>;
 
   /**
    * Set window bounds (position and size)

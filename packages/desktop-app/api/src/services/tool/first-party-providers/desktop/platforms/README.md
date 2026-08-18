@@ -33,6 +33,7 @@ The desktop automation system has been refactored to support multiple platforms 
 **Features:**
 - App identification via bundle IDs (e.g., `com.apple.reminders`)
 - Window management using platform-specific enumeration helpers (AppleScript/PowerShell/wmctrl)
+- macOS enumeration excludes named internal Electron infrastructure windows before app-level open, focus, capture, or input selects a target; hidden renderers must keep a stable internal-only window title
 - Display detection via `system_profiler`
 - Fast running-application enumeration via AppleScript
 
