@@ -19,6 +19,7 @@ const http = require('http');
 const net = require('net');
 const path = require('path');
 const fs = require('fs');
+const { LocalViteImporterTracker } = require('./local-vite-importer-tracker');
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..', '..');
 const DEV_LOCK_DIR = path.join(REPO_ROOT, '.dev-locks');
 const PUBLIC_API_DEV_LOCK_PATH = path.join(DEV_LOCK_DIR, 'public-api-dev.lock.json');
@@ -579,53 +580,14 @@ function pathMatchesPrefix(pathname, prefixes) {
   );
 }
 
-const LOCAL_DESKTOP_VITE_IMPORTER_TTL_MS = 10 * 60 * 1000;
-const LOCAL_DESKTOP_VITE_IMPORTER_LIMIT = 4096;
-const localDesktopViteImporters = new Map();
-
-function getLocalViteImporterKey(urlLike) {
-  if (typeof urlLike !== 'string' || urlLike.trim().length === 0) {
-    return null;
-  }
-  try {
-    const url = new URL(urlLike, 'http://app.localhost');
-    return `${normalizeProxyPathname(url.pathname)}${url.search}`;
-  } catch {
-    return null;
-  }
-}
+const localDesktopViteImporters = new LocalViteImporterTracker();
 
 function rememberLocalDesktopViteImporter(urlLike) {
-  const key = getLocalViteImporterKey(urlLike);
-  if (!key) {
-    return;
-  }
-  const now = Date.now();
-  localDesktopViteImporters.set(key, now + LOCAL_DESKTOP_VITE_IMPORTER_TTL_MS);
-  if (localDesktopViteImporters.size <= LOCAL_DESKTOP_VITE_IMPORTER_LIMIT) {
-    return;
-  }
-  for (const [candidate, expiresAt] of localDesktopViteImporters) {
-    if (expiresAt <= now || localDesktopViteImporters.size > LOCAL_DESKTOP_VITE_IMPORTER_LIMIT) {
-      localDesktopViteImporters.delete(candidate);
-    }
-  }
+  localDesktopViteImporters.remember(urlLike);
 }
 
 function isKnownLocalDesktopViteImporter(urlLike) {
-  const key = getLocalViteImporterKey(urlLike);
-  if (!key) {
-    return false;
-  }
-  const expiresAt = localDesktopViteImporters.get(key);
-  if (!expiresAt) {
-    return false;
-  }
-  if (expiresAt <= Date.now()) {
-    localDesktopViteImporters.delete(key);
-    return false;
-  }
-  return true;
+  return localDesktopViteImporters.has(urlLike);
 }
 
 function isRemoteSurfaceReferrer(referrer) {
