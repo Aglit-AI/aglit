@@ -74,9 +74,9 @@ const TOUCH_DRAG_THRESHOLD_PX = 4;
 const TOUCH_HOLD_DRAG_DELAY_MS = 180;
 // Keep a tiny coalescing window so adjacent browser key events share one packet without making
 // the remote field visibly trail the user's keyboard. Host-side input remains ordered.
-const KEYBOARD_TYPE_BATCH_DELAY_MS = 4;
-const KEYBOARD_TYPE_BATCH_MAX_DELAY_MS = 8;
-const KEYBOARD_TYPE_BATCH_MAX_CHARS = 24;
+const KEYBOARD_TYPE_BATCH_DELAY_MS = 1;
+const KEYBOARD_TYPE_BATCH_MAX_DELAY_MS = 2;
+const KEYBOARD_TYPE_BATCH_MAX_CHARS = 8;
 const KEYBOARD_TYPE_MAX_PENDING_CHARACTERS = 16 * 1024;
 const KEYBOARD_INPUT_FOCUS_LEASE_MS = 10 * 60_000;
 const WEBRTC_RELIABLE_INPUT_MAX_BUFFERED_AMOUNT = 64 * 1024;
@@ -513,14 +513,6 @@ export const useWebRtcLiveStreamInteractions = ({
     x: number;
     y: number;
     clickType: 'left' | 'right';
-    coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
-  } | null>(null);
-  const pendingWheelFrameRef = useRef<number | null>(null);
-  const pendingWheelEventRef = useRef<{
-    deltaX: number;
-    deltaY: number;
-    x?: number;
-    y?: number;
     coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
   } | null>(null);
   const releaseCursorPressTimerRef = useRef<number | null>(null);
@@ -3459,27 +3451,6 @@ export const useWebRtcLiveStreamInteractions = ({
     [interaction.isReady, isInteractive, releaseActiveRemoteMouseButton, triggerInteractionClick]
   );
 
-  const flushPendingWheel = useCallback(() => {
-    pendingWheelFrameRef.current = null;
-    const pending = pendingWheelEventRef.current;
-    pendingWheelEventRef.current = null;
-    if (!pending) {
-      return;
-    }
-    void interactionRef.current.scroll(pending);
-  }, []);
-
-  useEffect(
-    () => () => {
-      if (pendingWheelFrameRef.current != null) {
-        window.cancelAnimationFrame(pendingWheelFrameRef.current);
-        pendingWheelFrameRef.current = null;
-      }
-      pendingWheelEventRef.current = null;
-    },
-    []
-  );
-
   const handleWheel = useCallback(
     (event: WheelEvent<HTMLDivElement>) => {
       if (!isInteractive || !interaction.isReady) {
@@ -3510,26 +3481,10 @@ export const useWebRtcLiveStreamInteractions = ({
         y: scrollOrigin?.y,
         coordinateSystem,
       };
-      const pending = pendingWheelEventRef.current;
-      if (pending && pending.coordinateSystem === coordinateSystem) {
-        pendingWheelEventRef.current = {
-          ...nextScroll,
-          deltaX: pending.deltaX + event.deltaX,
-          deltaY: pending.deltaY + event.deltaY,
-        };
-      } else {
-        if (pending) {
-          void interactionRef.current.scroll(pending);
-        }
-        pendingWheelEventRef.current = nextScroll;
-      }
-      if (pendingWheelFrameRef.current == null) {
-        pendingWheelFrameRef.current = window.requestAnimationFrame(flushPendingWheel);
-      }
+      void interactionRef.current.scroll(nextScroll);
     },
     [
       convertToVideoCoordinates,
-      flushPendingWheel,
       interaction.isReady,
       isInteractive,
       resolveInteractionPoints,
