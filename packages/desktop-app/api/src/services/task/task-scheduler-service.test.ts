@@ -628,6 +628,31 @@ describe('durable provider lease renewal', () => {
     expect(service.isNonZombieProcessAlive(2_147_483_647)).toBe(false);
   });
 
+  it('reconciles a providerless run from its persisted terminal handoff', async () => {
+    const service = createService() as any;
+    const run = {
+      id: 'run-providerless-handoff',
+      taskId: 'task-providerless-handoff',
+      sessionId: 'session-providerless-handoff',
+      providerPid: null,
+    } as any;
+
+    service.leaseOwnerId = 'test-owner';
+    service.liveTaskProcessSessionIds = new Set();
+    service.liveTaskProcessPidBySessionId = new Map();
+    service.isPersistedProviderInvocationAlive = jest.fn(() => false);
+    service.reconcileDurableRunTerminalHandoff = jest.fn(async () => true);
+    service.durableRuntime = {
+      listOwnedProviderRuns: jest.fn(async () => [run]),
+      heartbeat: jest.fn(async () => true),
+    };
+
+    await service.renewOwnedProviderRunLeases('test');
+
+    expect(service.reconcileDurableRunTerminalHandoff).toHaveBeenCalledWith(run, 'test');
+    expect(service.durableRuntime.heartbeat).not.toHaveBeenCalled();
+  });
+
   it('does not heartbeat a dead provider merely because its task is paused', async () => {
     const service = createService() as any;
     const run = {

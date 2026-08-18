@@ -1997,8 +1997,8 @@ export class TaskSchedulerService {
       }
       if (!run.sessionId || !providerPid || !providerAlive) {
         if (
-          providerPid &&
-          !this.isManagedProviderProcessAlive(providerPid) &&
+          run.sessionId &&
+          !providerAlive &&
           (await this.reconcileDurableRunTerminalHandoff(run, source))
         ) {
           continue;
@@ -7045,7 +7045,15 @@ export class TaskSchedulerService {
     if (!terminalReason) return false;
 
     try {
-      await this.recordUserHandoffRunningTaskRun(task, persistedRun, terminalReason, new Date());
+      const handoffResult = await this.recordUserHandoffRunningTaskRun(
+        task,
+        persistedRun,
+        terminalReason,
+        new Date()
+      );
+      if (handoffResult === 'pending') {
+        return false;
+      }
       if (terminalReason.type === 'handoff' && terminalReason.action === 'request_clarification') {
         // Clarification is an awaiting-user state, not successful completion. Keep the same
         // durable run/session paused so it releases its provider slot exactly once and can be
@@ -7307,7 +7315,7 @@ export class TaskSchedulerService {
       | { type: 'handoff'; action: 'respond_to_user' | 'request_clarification'; timestamp?: string }
       | { type: 'final_message' },
     now: Date
-  ): Promise<void> {
+  ): Promise<'completed' | 'paused' | 'pending'> {
     const reconciledRun = this.reconcileLateChatHandoff(
       run,
       terminalReason.type === 'handoff' ? terminalReason.action : 'final_message'
@@ -7328,7 +7336,7 @@ export class TaskSchedulerService {
           nextRunAt: null,
           status: 'paused',
         });
-        return;
+        return 'paused';
       }
       if (this.readTaskRunTodosUnresolved(reconciledRun)) {
         // A blocked respond_to_user is not task completion. Keep the durable run open so provider
@@ -7344,7 +7352,7 @@ export class TaskSchedulerService {
           nextRunAt: null,
           status: 'active',
         });
-        return;
+        return 'pending';
       }
       await this.taskService.recordTaskRun(task.id, {
         ...reconciledRun,
@@ -7361,6 +7369,7 @@ export class TaskSchedulerService {
         nextRunAt: null,
         status: 'completed',
       });
+      return 'completed';
     } finally {
       // The provider exits naturally after its terminal handoff. Never kill Codex from scheduler
       // bookkeeping; that races final persistence and supervised generation adoption.
