@@ -646,26 +646,9 @@ export const useWebRtcLiveStreamInteractions = ({
       currentFrame?.captureHeight ??
       (frameImageNaturalSize.height > 0 ? frameImageNaturalSize.height : undefined),
     enabled: isInteractive && hasInteractionContext,
-    directInputFallback: async payload => {
-      if (!sessionId || !agentId) {
-        throw new Error('Remote desktop input fallback requires a chat session and agent');
-      }
-      await runtimeAPI.requestEndpoint(RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT, {
-        input: {
-          sessionId,
-          body: {
-            ...payload,
-            agentId,
-          },
-        },
-        query: {
-          agentId,
-          ...(workspaceId ? { workspaceId } : {}),
-          ...(deviceId ? { deviceId } : {}),
-        },
-        transport: 'http',
-      });
-    },
+    // A WebRTC stream must never replay input over HTTP. Besides adding latency, that fallback
+    // can reorder clicks/keystrokes against the optimized reliable and volatile data-channel lanes.
+    requireDirectInputTransport: true,
     directInputTransport: {
       isReady: transport => {
         if (!webRtcInputReady) {

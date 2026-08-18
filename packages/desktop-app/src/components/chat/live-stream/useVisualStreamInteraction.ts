@@ -56,6 +56,11 @@ export interface UseVisualStreamInteractionParams {
   };
   /** Optional fallback when WebRTC direct input transport is unavailable */
   directInputFallback?: (payload: Record<string, unknown>) => Promise<void>;
+  /**
+   * Require the direct transport and fail closed when it is unavailable.
+   * WebRTC stream controls use this to guarantee that input never crosses the HTTP fallback path.
+   */
+  requireDirectInputTransport?: boolean;
   /** Force reliable inputs through the fallback path while keeping volatile move traffic direct. */
   forceReliableInputFallback?: boolean;
 }
@@ -295,6 +300,7 @@ export function useVisualStreamInteraction({
   enabled = true,
   directInputTransport,
   directInputFallback,
+  requireDirectInputTransport = false,
   forceReliableInputFallback = false,
 }: UseVisualStreamInteractionParams): UseVisualStreamInteractionResult {
   const directInputSequenceRef = useRef(0);
@@ -323,26 +329,36 @@ export function useVisualStreamInteraction({
     if (!enabled || !sessionId || !streamId || !webrtcSessionId) {
       return false;
     }
+    let hasTargetContext = false;
     switch (effectiveDirectInputStreamType) {
       case 'desktop':
-        return normalizedDisplayId !== undefined;
+        hasTargetContext = normalizedDisplayId !== undefined;
+        break;
       case 'app':
         if (!agentId) {
           return false;
         }
-        return Boolean(appId && typeof windowId === 'string' && windowId.trim().length > 0);
+        hasTargetContext = Boolean(
+          appId && typeof windowId === 'string' && windowId.trim().length > 0
+        );
+        break;
       case 'browser':
         if (!agentId) {
           return false;
         }
-        return Boolean(
+        hasTargetContext = Boolean(
           typeof windowId === 'string' && windowId.trim().length > 0
             ? true
             : typeof tabId === 'number' && Number.isFinite(tabId)
         );
+        break;
       default:
         return false;
     }
+    if (!hasTargetContext) {
+      return false;
+    }
+    return !requireDirectInputTransport || directInputTransport?.isReady('reliable') === true;
   }, [
     effectiveDirectInputStreamType,
     enabled,
@@ -354,6 +370,8 @@ export function useVisualStreamInteraction({
     windowId,
     tabId,
     normalizedDisplayId,
+    directInputTransport,
+    requireDirectInputTransport,
   ]);
 
   const buildDirectInputTarget = useCallback(
@@ -440,14 +458,23 @@ export function useVisualStreamInteraction({
   );
 
   const sendFallbackInput = useCallback(
-    (payload: Record<string, unknown>): Promise<boolean> =>
-      fallbackInputScheduler.sendReliable(payload),
-    [fallbackInputScheduler]
+    (payload: Record<string, unknown>): Promise<boolean> => {
+      if (requireDirectInputTransport) {
+        return Promise.resolve(false);
+      }
+      return fallbackInputScheduler.sendReliable(payload);
+    },
+    [fallbackInputScheduler, requireDirectInputTransport]
   );
 
   const queueVolatileFallbackInput = useCallback(
-    (payload: Record<string, unknown>): boolean => fallbackInputScheduler.queueVolatile(payload),
-    [fallbackInputScheduler]
+    (payload: Record<string, unknown>): boolean => {
+      if (requireDirectInputTransport) {
+        return false;
+      }
+      return fallbackInputScheduler.queueVolatile(payload);
+    },
+    [fallbackInputScheduler, requireDirectInputTransport]
   );
 
   const move = useCallback(

@@ -317,24 +317,35 @@ export class CloudflareRealtimeViewer {
     this.controlSessionId = session.sessionId;
     const sessionId = session.sessionId;
     try {
-      const dataResponse = await establishCloudflareDataChannelTransport(
+      await establishCloudflareDataChannelTransport(
         this.options.api,
         peer,
         sessionId,
         {
-          bootstrapChannelName: CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL,
+          // A provider-authored offer already contains the SCTP transport. Do not create a
+          // synthetic in-band channel: Cloudflare requires transport establishment to complete
+          // before the named negotiated channel is created through /datachannels/new.
+          createBootstrapChannel: false,
           providerOffer: true,
         }
       );
       if (peer !== this.controlPeer || sessionId !== this.controlSessionId || this.closed) return;
-      const input = dataResponse.dataChannel;
-      if (!input || input.location !== 'local') {
+      const channelResponse = await this.options.api.addDataChannels({
+        sessionId,
+        dataChannels: [
+          { location: 'local', dataChannelName: CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL },
+        ],
+      });
+      if (peer !== this.controlPeer || sessionId !== this.controlSessionId || this.closed) return;
+      const input = channelResponse.dataChannels.find(channel => channel.location === 'local');
+      if (!input) {
         throw new Error('Cloudflare Realtime did not create the remote desktop input channel');
       }
-      this.inputChannel = dataResponse.bootstrapChannel ?? null;
-      if (!this.inputChannel) {
-        throw new Error('Cloudflare Realtime did not create the browser input data channel');
-      }
+      this.inputChannel = peer.createDataChannel(CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL, {
+        negotiated: true,
+        id: input.id,
+        ordered: true,
+      });
       const inputChannel = this.inputChannel;
       inputChannel.addEventListener('message', event => {
         this.handleInputControlMessage(inputChannel, event.data);
