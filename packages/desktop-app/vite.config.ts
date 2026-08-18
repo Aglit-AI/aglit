@@ -128,6 +128,7 @@ export default defineConfig(async ({ mode, command }) => {
   // so root-relative asset URLs are correct there; packaged Electron still needs
   // relative paths for file/asar delivery.
   const isBundledBuild = mode === 'production';
+  const isLocalDevBuild = env.AGLIT_LOCAL_DEV_BUILD === '1' || env.NODE_ENV === 'development';
   const jsxRuntimeNodeEnv = command === 'serve' ? 'development' : 'production';
   const serverPort = env.SERVER_PORT || '49117';
   const loopbackHost = env.VITE_LOOPBACK_HOST || '127.0.0.1';
@@ -135,19 +136,24 @@ export default defineConfig(async ({ mode, command }) => {
   const localPublicApiTarget =
     env.AGLIT_LOCAL_PUBLIC_API_ORIGIN ||
     (env.AGLIT_DEV_WITH_PUBLIC_API === '1'
-      ? env.PUBLIC_API_URL ||
-        `http://${loopbackHost}:${env.AGLIT_LOCAL_PUBLIC_API_PORT || env.PUBLIC_API_PORT || '8787'}`
+      ? `http://${loopbackHost}:${env.AGLIT_LOCAL_PUBLIC_API_PORT || env.PUBLIC_API_PORT || '8787'}`
       : apiBaseUrl);
   const publicApiTarget =
-    env.VITE_PUBLIC_API_BASE_URL ||
-    (isBundledBuild ? DEFAULT_PRODUCTION_PUBLIC_API_BASE_URL : localPublicApiTarget);
+    (isLocalDevBuild
+      ? localPublicApiTarget
+      : env.VITE_PUBLIC_API_BASE_URL ||
+        (isBundledBuild ? DEFAULT_PRODUCTION_PUBLIC_API_BASE_URL : localPublicApiTarget));
   const desktopHost = env.VITE_DESKTOP_APP_HOST || '127.0.0.1';
   const desktopHmrHost = env.VITE_DESKTOP_APP_HMR_HOST || desktopHost;
-  const desktopPort = env.VITE_DESKTOP_APP_PORT || (isBundledBuild ? '5274' : '5174');
+  const desktopPort = isLocalDevBuild
+    ? '5174'
+    : env.VITE_DESKTOP_APP_PORT || (isBundledBuild ? '5274' : '5174');
   const remoteAccessServerPort =
-    env.VITE_REMOTE_ACCESS_SERVER_PORT ||
-    env.REMOTE_ACCESS_SERVER_PORT ||
-    (isBundledBuild ? '49118' : '49218');
+    isLocalDevBuild
+      ? env.VITE_REMOTE_ACCESS_SERVER_PORT || env.REMOTE_ACCESS_SERVER_PORT || '49218'
+      : env.VITE_REMOTE_ACCESS_SERVER_PORT ||
+        env.REMOTE_ACCESS_SERVER_PORT ||
+        (isBundledBuild ? '49118' : '49218');
   const remoteAccessProxyTarget =
     env.AGLIT_DEV_WITH_PUBLIC_API === '1'
       ? localPublicApiTarget
@@ -389,15 +395,6 @@ export default defineConfig(async ({ mode, command }) => {
           'interactive-learning': path.resolve(__dirname, 'interactive-learning.html'),
         },
         output: {
-          // Obfuscate chunk names in production
-          manualChunks:
-            mode === 'production'
-              ? undefined
-              : id => {
-                  if (id.includes('node_modules')) {
-                    return 'vendor';
-                  }
-                },
           // Obfuscate output file names
           chunkFileNames: mode === 'production' ? 'assets/[hash].js' : 'assets/[name]-[hash].js',
           entryFileNames: mode === 'production' ? 'assets/[hash].js' : 'assets/[name]-[hash].js',

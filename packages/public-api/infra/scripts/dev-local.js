@@ -182,6 +182,7 @@ const ENV_OVERRIDES = [
 // Non-secret vars to override for local dev (hardcoded values)
 const LOCAL_OVERRIDES = {
   ENVIRONMENT: 'development',
+  AGLIT_DEV_WITH_PUBLIC_API: isProdMode ? process.env.AGLIT_DEV_WITH_PUBLIC_API || '0' : '1',
   DOMAIN_NAME: 'aglit.ai',
   REMOTE_DEMO_DOMAIN_ROOT: process.env.REMOTE_DEMO_DOMAIN_ROOT || 'localhost',
   MODEL_WORKER_BASE_URL: process.env.MODEL_WORKER_BASE_URL || 'https://mike.tailnet.ts.net',
