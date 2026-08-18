@@ -281,9 +281,7 @@ export function handleSuccessfulProviderReleaseToolEvent(
     sessionId: string;
     agentId: string;
     emit: (event: Record<string, unknown>) => void;
-    terminate: (signal: NodeJS.Signals) => void;
     markObserved: () => void;
-    scheduleTermination?: (callback: () => void, delayMs: number) => void;
   }
 ): boolean {
   if (resolveSuccessfulSystemToolAction(event) !== 'release_provider') {
@@ -298,12 +296,6 @@ export function handleSuccessfulProviderReleaseToolEvent(
     resumable: true,
     timestamp: new Date().toISOString(),
   });
-  const terminate = () => options.terminate('SIGTERM');
-  if (options.scheduleTermination) {
-    options.scheduleTermination(terminate, 25);
-  } else {
-    setTimeout(terminate, 25).unref?.();
-  }
   return true;
 }
 
@@ -313,9 +305,7 @@ export function handleSuccessfulAuditedReplyToolEvent(
     sessionId: string;
     agentId: string;
     emit: (event: Record<string, unknown>) => void;
-    terminate: (signal: NodeJS.Signals) => void;
     markObserved: () => void;
-    scheduleCloseout?: (callback: () => void, delayMs: number) => void;
   }
 ): boolean {
   if (resolveSuccessfulSystemToolAction(event) !== 'respond_to_user') {
@@ -323,21 +313,13 @@ export function handleSuccessfulAuditedReplyToolEvent(
   }
 
   options.markObserved();
-  const closeout = () => {
-    options.emit({
-      type: 'session_finalized',
-      sessionId: options.sessionId,
-      agentId: options.agentId,
-      auditedHandoff: true,
-      timestamp: new Date().toISOString(),
-    });
-    options.terminate('SIGTERM');
-  };
-  if (options.scheduleCloseout) {
-    options.scheduleCloseout(closeout, 25);
-  } else {
-    setTimeout(closeout, 25).unref?.();
-  }
+  options.emit({
+    type: 'session_finalized',
+    sessionId: options.sessionId,
+    agentId: options.agentId,
+    auditedHandoff: true,
+    timestamp: new Date().toISOString(),
+  });
   return true;
 }
 
@@ -3504,7 +3486,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let observedProviderSessionFinalized = false;
       let observedProviderClarificationRequested = false;
       let observedProviderNaturalYield = false;
-      let terminateActiveProviderInvocation: ((signal?: NodeJS.Signals) => void) | null = null;
 
       const safeWrite = (event: Record<string, unknown>) => {
         captureProviderErrorHintFromEvent(event);
@@ -3564,7 +3545,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           sessionId: actualSessionId,
           agentId,
           emit: safeWrite,
-          terminate: signal => terminateActiveProviderInvocation?.(signal),
           markObserved: () => {
             observedProviderNaturalYield = true;
           },
@@ -3573,7 +3553,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           sessionId: actualSessionId,
           agentId,
           emit: safeWrite,
-          terminate: signal => terminateActiveProviderInvocation?.(signal),
           markObserved: () => {
             observedProviderSessionFinalized = true;
           },
@@ -5700,17 +5679,18 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                 });
               };
 
+              // Process control is reserved for explicit stop/abort paths. Normal completion,
+              // deployment handoff, and finalization recovery never call this closure.
               const terminateChild = (signal: NodeJS.Signals = 'SIGTERM') => {
                 try {
                   invocationHandle.kill(signal);
                 } catch (error) {
                   console.warn(
-                    'âš ï¸ [ProviderInvocationRouter] Failed to terminate provider invocation:',
+                    '⚠️ [ProviderInvocationRouter] Failed to stop provider invocation:',
                     error
                   );
                 }
               };
-              terminateActiveProviderInvocation = terminateChild;
 
               const maybeRecoverTransientProviderFailure = (options: {
                 providerEventType?: string | null;

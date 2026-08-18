@@ -6,7 +6,6 @@ export type ProviderFinalizationRecoveryStrategy =
 export function resolveProviderFinalizationRecoveryStrategy(input: {
   provider: string;
   nativeCodexSessionId: string | null;
-  nativeResumeFailed: boolean;
 }): ProviderFinalizationRecoveryStrategy {
   if (input.provider !== 'codex') {
     return { kind: 'fresh_once' };
@@ -15,9 +14,6 @@ export function resolveProviderFinalizationRecoveryStrategy(input: {
   const nativeSessionId = input.nativeCodexSessionId?.trim();
   if (!nativeSessionId) {
     return { kind: 'none' };
-  }
-  if (input.nativeResumeFailed) {
-    return { kind: 'fresh_once' };
   }
   return { kind: 'native_resume', nativeSessionId };
 }

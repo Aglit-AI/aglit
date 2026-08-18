@@ -55,14 +55,9 @@ describe('task workflow context environment', () => {
 });
 
 describe('provider release tool boundary', () => {
-  it('emits a resumable release and SIGTERMs the active invocation without finalizing work', () => {
+  it('emits a resumable release without terminating the active invocation', () => {
     const emit = jest.fn();
-    const terminate = jest.fn();
     const markObserved = jest.fn();
-    const scheduleTermination = jest.fn((callback: () => void, delayMs: number) => {
-      expect(delayMs).toBe(25);
-      callback();
-    });
 
     const handled = handleSuccessfulProviderReleaseToolEvent(
       {
@@ -75,9 +70,7 @@ describe('provider release tool boundary', () => {
         sessionId: 'release-session',
         agentId: 'root-agent',
         emit,
-        terminate,
         markObserved,
-        scheduleTermination,
       }
     );
 
@@ -92,19 +85,13 @@ describe('provider release tool boundary', () => {
       })
     );
     expect(emit).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'session_finalized' }));
-    expect(terminate).toHaveBeenCalledWith('SIGTERM');
   });
 });
 
 describe('audited reply tool boundary', () => {
-  it('finalizes the stream and terminates only after respond_to_user completes successfully', () => {
+  it('finalizes the stream without terminating Codex after respond_to_user succeeds', () => {
     const emit = jest.fn();
-    const terminate = jest.fn();
     const markObserved = jest.fn();
-    const scheduleCloseout = jest.fn((callback: () => void, delayMs: number) => {
-      expect(delayMs).toBe(25);
-      callback();
-    });
 
     const handled = handleSuccessfulAuditedReplyToolEvent(
       {
@@ -117,9 +104,7 @@ describe('audited reply tool boundary', () => {
         sessionId: 'reply-session',
         agentId: 'root-agent',
         emit,
-        terminate,
         markObserved,
-        scheduleCloseout,
       }
     );
 
@@ -132,12 +117,10 @@ describe('audited reply tool boundary', () => {
         auditedHandoff: true,
       })
     );
-    expect(terminate).toHaveBeenCalledWith('SIGTERM');
   });
 
   it('keeps the stream active when respond_to_user fails', () => {
     const emit = jest.fn();
-    const terminate = jest.fn();
     const markObserved = jest.fn();
 
     const handled = handleSuccessfulAuditedReplyToolEvent(
@@ -151,7 +134,6 @@ describe('audited reply tool boundary', () => {
         sessionId: 'reply-session',
         agentId: 'root-agent',
         emit,
-        terminate,
         markObserved,
       }
     );
@@ -159,7 +141,6 @@ describe('audited reply tool boundary', () => {
     expect(handled).toBe(false);
     expect(markObserved).not.toHaveBeenCalled();
     expect(emit).not.toHaveBeenCalled();
-    expect(terminate).not.toHaveBeenCalled();
   });
 });
 

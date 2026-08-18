@@ -9,19 +9,17 @@ describe('provider finalization recovery policy', () => {
       resolveProviderFinalizationRecoveryStrategy({
         provider: 'codex',
         nativeCodexSessionId: 'native-codex-thread',
-        nativeResumeFailed: false,
       })
     ).toEqual({ kind: 'native_resume', nativeSessionId: 'native-codex-thread' });
   });
 
-  it('allows one fresh Codex continuation only after a known native resume failure', () => {
+  it('never forks a fresh Codex continuation after native resume failure', () => {
     expect(
       resolveProviderFinalizationRecoveryStrategy({
         provider: 'codex',
         nativeCodexSessionId: 'missing-native-thread',
-        nativeResumeFailed: true,
       })
-    ).toEqual({ kind: 'fresh_once' });
+    ).toEqual({ kind: 'native_resume', nativeSessionId: 'missing-native-thread' });
   });
 
   it('denies Codex recovery when its native thread is missing or invalid', () => {
@@ -30,7 +28,6 @@ describe('provider finalization recovery policy', () => {
         resolveProviderFinalizationRecoveryStrategy({
           provider: 'codex',
           nativeCodexSessionId,
-          nativeResumeFailed: true,
         })
       ).toEqual({ kind: 'none' });
     }
@@ -41,7 +38,6 @@ describe('provider finalization recovery policy', () => {
       resolveProviderFinalizationRecoveryStrategy({
         provider: 'gemini',
         nativeCodexSessionId: null,
-        nativeResumeFailed: false,
       })
     ).toEqual({ kind: 'fresh_once' });
   });

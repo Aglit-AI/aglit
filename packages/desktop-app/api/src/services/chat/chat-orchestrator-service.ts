@@ -465,7 +465,6 @@ interface ChatOrchestratorHMRState {
   sessionErrorRetryAttempts: Map<string, number>;
   pauseTimeouts: Map<string, NodeJS.Timeout>;
   activeToolCounts: Map<string, number>;
-  finalizationGuardTriggered: Map<string, number>;
   recoveryDispatchSessionIds: Set<string>;
   inactiveCodexRecoveryTimer?: NodeJS.Timeout;
   inactiveCodexRecoveryRunning: boolean;
@@ -498,7 +497,6 @@ if (!globalAny[HMR_STATE_KEY]) {
     sessionErrorRetryAttempts: new Map<string, number>(),
     pauseTimeouts: new Map<string, NodeJS.Timeout>(),
     activeToolCounts: new Map<string, number>(),
-    finalizationGuardTriggered: new Map<string, number>(),
     recoveryDispatchSessionIds: new Set<string>(),
     inactiveCodexRecoveryRunning: false,
     persistedInvocationRecordsCache: new Map<string, PersistedInvocationEntry>(),
@@ -546,7 +544,6 @@ const sessionRestartAttempts = hmrState.sessionRestartAttempts;
 const sessionErrorRetryAttempts = hmrState.sessionErrorRetryAttempts;
 const pauseTimeouts = hmrState.pauseTimeouts;
 const activeToolCounts = hmrState.activeToolCounts;
-const finalizationGuardTriggered = hmrState.finalizationGuardTriggered;
 const recoveryDispatchSessionIds = hmrState.recoveryDispatchSessionIds;
 
 const readAutomaticProviderTaskIds = (
@@ -741,20 +738,6 @@ function parsePositiveIntOrFallback(rawValue: string | undefined, fallbackValue:
   return parsed;
 }
 
-// Finalization guard: if a session goes idle without respond_to_user/request_clarification,
-// terminate the invocation so the finalization restart logic can recover it.
-const FINALIZATION_GUARD_IDLE_MS = parsePositiveIntOrFallback(
-  process.env.AGLIT_FINALIZATION_GUARD_IDLE_MS,
-  5 * 60 * 1000
-); // default 5 minutes
-const FINALIZATION_GUARD_SWEEP_INTERVAL_MS = 2 * 1000; // every 2 seconds
-const FINALIZATION_GUARD_COOLDOWN_MS = 15 * 1000; // avoid repeated kills
-// Codex-specific fast-recovery watchdog: Codex occasionally stalls after thread start or tool usage
-// without exiting. Restart sooner than the general 5-minute guard so users do not need to restart dev.
-const CODEX_STALL_GUARD_IDLE_MS = parsePositiveIntOrFallback(
-  process.env.AGLIT_CODEX_STALL_GUARD_IDLE_MS,
-  5 * 60 * 1000
-); // default 5 minutes
 const INACTIVE_CODEX_RECOVERY_SWEEP_INTERVAL_MS = parsePositiveIntOrFallback(
   process.env.AGLIT_INACTIVE_CODEX_RECOVERY_SWEEP_INTERVAL_MS,
   60 * 1000
@@ -781,9 +764,7 @@ const INVOCATION_FIRST_EVENT_TIMEOUT_MS = Math.max(
 );
 
 const SWEEP_TIMER_KEY = '__aglit_idle_session_sweep_timer__';
-const FINALIZATION_GUARD_TIMER_KEY = '__aglit_finalization_guard_timer__';
 const sweepGlobal = globalThis as unknown as { [SWEEP_TIMER_KEY]?: NodeJS.Timeout };
-const guardGlobal = globalThis as unknown as { [FINALIZATION_GUARD_TIMER_KEY]?: NodeJS.Timeout };
 
 const lastPersistedActivityByStreamId = new Map<string, number>();
 
@@ -815,45 +796,6 @@ const updateActiveToolCount = (sessionId: string, delta: number): void => {
   } else {
     activeToolCounts.set(sessionId, next);
   }
-};
-
-const terminateInvocationForFinalization = (streamId: string, reason: string): boolean => {
-  const entry = activeProviderInvocations.get(streamId);
-  if (!entry) {
-    return false;
-  }
-  const sessionId = entry.sessionId;
-  const agentId = entry.agentId;
-  console.warn(
-    `⚠️ [FinalizationGuard] Terminating invocation streamId=${streamId} sessionId=${sessionId ?? '?'} agent=${agentId ?? '?'} reason=${reason}`
-  );
-  try {
-    if (typeof entry.terminate === 'function') {
-      entry.terminate('SIGTERM');
-    }
-  } catch (error) {
-    console.warn(
-      `⚠️ [FinalizationGuard] Failed to terminate invocation for ${sessionId ?? streamId}:`,
-      error
-    );
-  }
-  const pid = entry.pid;
-  if (pid && pid > 0) {
-    const target = process.platform !== 'win32' ? -pid : pid;
-    try {
-      process.kill(target, 'SIGTERM');
-    } catch {
-      // ignore
-    }
-    setTimeout(() => {
-      try {
-        process.kill(target, 'SIGKILL');
-      } catch {
-        // ignore
-      }
-    }, 2000);
-  }
-  return true;
 };
 
 function sweepIdleSessions(): void {
@@ -905,72 +847,6 @@ if (sweepGlobal[SWEEP_TIMER_KEY]) {
 if (process.env.NODE_ENV !== 'test') {
   sweepGlobal[SWEEP_TIMER_KEY] = setInterval(sweepIdleSessions, IDLE_SESSION_SWEEP_INTERVAL_MS);
   sweepGlobal[SWEEP_TIMER_KEY]?.unref?.();
-}
-
-export const resolveFinalizationGuardIdleThresholdMs = (
-  provider: string | undefined,
-  thresholds: { codex: number; default: number } = {
-    codex: CODEX_STALL_GUARD_IDLE_MS,
-    default: FINALIZATION_GUARD_IDLE_MS,
-  }
-): number =>
-  String(provider ?? '')
-    .trim()
-    .toLowerCase()
-    .includes('codex')
-    ? thresholds.codex
-    : thresholds.default;
-
-const sweepFinalizationGuard = (): void => {
-  const now = Date.now();
-  for (const [streamId, entry] of activeProviderInvocations.entries()) {
-    if (entry.status && entry.status !== 'active') {
-      continue;
-    }
-    if (
-      entry.pausedByUser ||
-      entry.hasPendingApproval ||
-      entry.hiddenUntilUserMessage ||
-      entry.awaitingUserMessage
-    ) {
-      continue;
-    }
-    const sessionId = entry.sessionId;
-    if (!sessionId) {
-      continue;
-    }
-    if (wasSessionFinalized(sessionId) || wasSessionClarificationRequested(sessionId)) {
-      continue;
-    }
-    const activeTools = activeToolCounts.get(sessionId) ?? 0;
-    const lastActive = entry.lastActivity ?? entry.startTime;
-    const idleMs = now - lastActive;
-    const lastTriggered = finalizationGuardTriggered.get(sessionId) ?? 0;
-    if (now - lastTriggered < FINALIZATION_GUARD_COOLDOWN_MS) {
-      continue;
-    }
-
-    if (activeTools > 0) {
-      continue;
-    }
-    const idleThresholdMs = resolveFinalizationGuardIdleThresholdMs(entry.provider);
-    if (idleMs < idleThresholdMs) {
-      continue;
-    }
-    finalizationGuardTriggered.set(sessionId, now);
-    terminateInvocationForFinalization(streamId, 'idle-without-finalization');
-  }
-};
-
-if (guardGlobal[FINALIZATION_GUARD_TIMER_KEY]) {
-  clearInterval(guardGlobal[FINALIZATION_GUARD_TIMER_KEY]);
-}
-if (process.env.NODE_ENV !== 'test') {
-  guardGlobal[FINALIZATION_GUARD_TIMER_KEY] = setInterval(
-    sweepFinalizationGuard,
-    FINALIZATION_GUARD_SWEEP_INTERVAL_MS
-  );
-  guardGlobal[FINALIZATION_GUARD_TIMER_KEY]?.unref?.();
 }
 
 // Callback for when active sessions change
@@ -1504,7 +1380,7 @@ const pruneDeadActiveProviderInvocations = (): number => {
       // entries during provider startup, but do not let a silent orphan retain an obsolete
       // generation forever after the normal provider stall window.
       const lastActivity = entry.lastActivity ?? entry.startTime;
-      if (currentTime - lastActivity < CODEX_STALL_GUARD_IDLE_MS) {
+      if (currentTime - lastActivity < INVOCATION_FIRST_EVENT_TIMEOUT_MS) {
         continue;
       }
     } else if (isProcessAlive(entry.pid)) {
@@ -4686,7 +4562,6 @@ export function markSessionAsFinalized(sessionId: string): void {
   // Clean up restart attempts since finalization was successful
   sessionRestartAttempts.delete(sessionId);
   sessionErrorRetryAttempts.delete(sessionId);
-  finalizationGuardTriggered.delete(sessionId);
   activeToolCounts.delete(sessionId);
   degradedFinalizationSessions.delete(sessionId);
 }
@@ -4734,7 +4609,6 @@ export function clearFinalizedFlag(sessionId: string): void {
   naturallyYieldedSessions.delete(sessionId);
   degradedFinalizationSessions.delete(sessionId);
   sessionRestartAttempts.delete(sessionId);
-  finalizationGuardTriggered.delete(sessionId);
 }
 
 /**
@@ -4755,7 +4629,6 @@ export function markSessionAsClarificationRequested(sessionId: string): void {
   }
   clarificationSessions.add(sessionId);
   sessionErrorRetryAttempts.delete(sessionId);
-  finalizationGuardTriggered.delete(sessionId);
   activeToolCounts.delete(sessionId);
 }
 
@@ -5409,14 +5282,13 @@ export function shouldRestartForFinalization(
 export function shouldRestartProviderExitForFinalization(input: {
   sessionId: string;
   code: number | null;
-  isGuardTermination: boolean;
   isUnexpectedSigtermTermination: boolean;
   hasSafeHandoff: boolean;
   userCancelled: boolean;
   hasUnresolvedTodos: boolean;
 }): boolean {
   return (
-    (input.code === 0 || input.isGuardTermination || input.isUnexpectedSigtermTermination) &&
+    (input.code === 0 || input.isUnexpectedSigtermTermination) &&
     !input.hasSafeHandoff &&
     !input.userCancelled &&
     shouldRestartForFinalization(input.sessionId, {
@@ -5471,31 +5343,6 @@ function hasRecentCodexQuotaFailure(sessionId: string, sessionPath?: string | nu
 
 export function hasRecentCodexAuthFailure(sessionId: string, sessionPath?: string | null): boolean {
   return hasRecentCodexLogMatch(sessionId, CODEX_AUTH_FAILURE_PATTERN, sessionPath);
-}
-
-export function hasRecentUnrecoverableCodexNativeResumeFailure(
-  sessionId: string,
-  nativeCodexSessionId: string | null,
-  sessionPath?: string | null,
-  allowCanonicalScopedMatch = false
-): boolean {
-  const normalizedNativeId = nativeCodexSessionId?.trim().toLowerCase();
-  if (!normalizedNativeId) {
-    return false;
-  }
-  const expectedFailure = `no rollout found for thread id ${normalizedNativeId}`;
-  return readRecentCodexLogTexts(sessionId, sessionPath).some(text => {
-    const normalizedText = text.toLowerCase();
-    // Codex can flush the resume failure after the process exit callback has captured its
-    // original thread id. Match that exact id when available, but also accept the provider's
-    // canonical scoped failure phrase from this session log. Requiring the interpolated id alone
-    // races log flushing and can repeatedly resume the same missing rollout forever.
-    return (
-      normalizedText.includes(expectedFailure) ||
-      (allowCanonicalScopedMatch &&
-        normalizedText.includes('thread/resume failed: no rollout found for thread id '))
-    );
-  });
 }
 
 function hasExplicitSessionFinishToolCall(sessionPath: string): boolean {
@@ -6688,17 +6535,12 @@ export class ChatOrchestratorService {
       const stopContext = hasUnresolvedTodos
         ? { hasUnresolvedTodos: true, unresolvedMessage: unresolvedMessage ?? undefined }
         : {};
-      const guardTriggeredAt = sessionId ? (finalizationGuardTriggered.get(sessionId) ?? 0) : 0;
-      const isGuardTermination =
-        signal === 'SIGTERM' &&
-        guardTriggeredAt > 0 &&
-        Date.now() - guardTriggeredAt < FINALIZATION_GUARD_COOLDOWN_MS + 5000;
       const userCancelled =
         wasSessionUserCancelled(sessionId) ||
         isSessionPersistentlyPausedByUser(sessionId, agentId, sessionPath);
       const isUserInitiatedStop = code === 143 || userCancelled;
       const isUnexpectedSigtermTermination =
-        signal === 'SIGTERM' && !isGuardTermination && !userCancelled;
+        signal === 'SIGTERM' && !userCancelled;
       const isErrorExitForRetry =
         code != null &&
         code !== 0 &&
@@ -6718,18 +6560,9 @@ export class ChatOrchestratorService {
           ? exitEntry[1].codexSessionId.trim()
           : null;
       const nativeCodexSessionId = originalCodexResumeSessionId ?? activeCodexSessionId;
-      const hasUnrecoverableNativeResumeFailure =
-        request.provider === 'codex' &&
-        hasRecentUnrecoverableCodexNativeResumeFailure(
-          sessionId,
-          nativeCodexSessionId,
-          sessionPath,
-          originalCodexResumeSessionId !== null
-        );
       const recoveryStrategy = resolveProviderFinalizationRecoveryStrategy({
         provider: request.provider,
         nativeCodexSessionId,
-        nativeResumeFailed: hasUnrecoverableNativeResumeFailure,
       });
 
       // Check if session exited cleanly (code 0) but without a safe handoff to the user
@@ -6742,7 +6575,6 @@ export class ChatOrchestratorService {
       const shouldRestartForFinalizationFlow = shouldRestartProviderExitForFinalization({
         sessionId,
         code,
-        isGuardTermination,
         isUnexpectedSigtermTermination,
         hasSafeHandoff,
         userCancelled,
@@ -6952,12 +6784,6 @@ export class ChatOrchestratorService {
                     `⚠️ [ChatOrchestratorService] Codex native resume failed for ${sessionId} (dispatch attempt ${dispatchAttempt}/${recoveryDispatchAttempts}); retrying native resume only because a native thread id exists`
                   );
                   continue;
-                }
-
-                if (request.provider === 'codex' && recoveryStrategy.kind === 'fresh_once') {
-                  console.warn(
-                    `⚠️ [ChatOrchestratorService] Codex native thread ${nativeCodexSessionId ?? 'unknown'} has no recoverable rollout; starting one fresh finalization continuation for ${sessionId}`
-                  );
                 }
 
                 // Use invokeSession helper which goes through provider-request-handler.
