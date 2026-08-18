@@ -3668,8 +3668,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     generation.status = 'failed';
     generation.stoppedAt = now();
     generation.lastError = error instanceof Error ? error.message : String(error);
-    const child = this.children.get(id);
-    void terminateProcessTree(child?.pid || generation.pid);
+    // Do not terminate a failed runtime here. It may still own a live provider CLI and its MCP
+    // stdio bridge. Recovery promotes a replacement runtime; the normal reaper retires this one
+    // only after the provider process has exited on its own.
     if (this.state.activeGenerationId === id) {
       this.activateFallbackGeneration(id, `active generation ${id} failed`);
     }
@@ -6106,13 +6107,12 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         // Keep the whole owning runtime alive while any provider CLI or its MCP/tool descendants
         // remain. Orphaning only the child process is not sufficient: the old runtime owns its
         // event stream, finalization, approvals, and durable task handoff, and its shutdown hooks
-        // may terminate children even if the supervisor skips their PIDs. Forced shutdown remains
-        // destructive and intentionally bypasses this guard.
-        const providerOwnedPids =
-          !force && isDraining ? listProviderOwnedProcessPids(processTreePids) : new Set<number>();
+        // may terminate children even if the supervisor skips their PIDs. A force-reap may bypass
+        // drain grace, but it must not bypass live provider ownership.
+        const providerOwnedPids = listProviderOwnedProcessPids(processTreePids);
         if (providerOwnedPids.size > 0) {
           console.log(
-            `[DeploySupervisor] Preserving draining generation ${generation.id}; ` +
+            `[DeploySupervisor] Preserving generation ${generation.id}; ` +
               `${providerOwnedPids.size} provider-owned process(es) remain in its runtime tree.`
           );
           continue;

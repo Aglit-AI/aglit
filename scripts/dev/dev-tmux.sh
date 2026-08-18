@@ -362,8 +362,9 @@ else
 fi
 
 # Send commands to each pane
-# Pane 0 (top-left): Desktop (Electron + API + UI)
-tmux send-keys -t "$SESSION_NAME:0.0" "cd '$PROJECT_ROOT' && echo '=== DESKTOP ===' && AGLIT_LEAN_VM_PREFLIGHT_DONE=1 node '$PROJECT_ROOT/scripts/dev/low-resource-run.js' -- pnpm --dir '$PROJECT_ROOT/packages/desktop-app' run dev" C-m
+# Pane 0 (top-left): Desktop (Electron + API + UI). The dedicated pane below is the sole
+# Public API owner; starting it again inside desktop dev makes both workers kill/restart each other.
+tmux send-keys -t "$SESSION_NAME:0.0" "cd '$PROJECT_ROOT' && echo '=== DESKTOP ===' && AGLIT_LEAN_VM_PREFLIGHT_DONE=1 AGLIT_DEV_WITH_PUBLIC_API=0 node '$PROJECT_ROOT/scripts/dev/low-resource-run.js' -- pnpm --dir '$PROJECT_ROOT/packages/desktop-app' run dev" C-m
 
 # Pane 1 (top-right): Public API + Model Proxy (opt-in)
 if [[ "$AGLIT_DEV_WITH_PUBLIC_API" == "1" ]]; then
