@@ -1084,10 +1084,13 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     />
   );
 
-  const headerRightContent = showDesktopActionControls
+  // Active-chat layouts intentionally hide the larger desktop action set, but fullscreen must
+  // remain reachable. The controls component reduces itself to that one action in this mode.
+  const shouldRenderStreamActionControls = showDesktopActionControls || Boolean(onToggleFullscreen);
+  const headerRightContent = shouldRenderStreamActionControls
     ? renderKeyboardActionControl('header')
     : undefined;
-  const floatingRightContent = showDesktopActionControls
+  const floatingRightContent = shouldRenderStreamActionControls
     ? renderKeyboardActionControl('dock-left')
     : undefined;
 
@@ -1172,9 +1175,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
           isRtcInteractive && !appControlPickerOpen ? handleKeyboardCaptureInput : undefined
         }
         onKeyboardCaptureKey={
-          isRtcInteractive && !appControlPickerOpen
-            ? key => handleFixedKey(key)
-            : undefined
+          isRtcInteractive && !appControlPickerOpen ? key => handleFixedKey(key) : undefined
         }
         onDropFiles={
           isRtcInteractive && !appControlPickerOpen ? handleDropFilesForStream : undefined

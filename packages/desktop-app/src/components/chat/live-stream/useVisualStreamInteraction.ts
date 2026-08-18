@@ -129,6 +129,8 @@ export interface KeyParams {
     option?: boolean;
     command?: boolean;
   };
+  /** Number of identical unmodified key presses to send in this ordered packet. */
+  repeat?: number;
 }
 
 /** File drop event parameters */
@@ -877,7 +879,7 @@ export function useVisualStreamInteraction({
 
   // Key handler using p1_desktop tool action
   const key = useCallback(
-    async ({ key, reason, modifiers }: KeyParams) => {
+    async ({ key, reason, modifiers, repeat }: KeyParams) => {
       if (!isReady) {
         console.warn('[VisualStreamInteraction] Not ready for interactions');
         return;
@@ -888,6 +890,7 @@ export function useVisualStreamInteraction({
           type: 'key',
           key: key.trim(),
           ...(modifiers ? { modifiers } : {}),
+          ...(typeof repeat === 'number' && repeat > 1 ? { repeat: Math.min(32, repeat) } : {}),
         })
       ) {
         logDirectInputDispatch('key', {
@@ -902,6 +905,7 @@ export function useVisualStreamInteraction({
           type: 'key',
           key: key.trim(),
           ...(modifiers ? { modifiers } : {}),
+          ...(typeof repeat === 'number' && repeat > 1 ? { repeat: Math.min(32, repeat) } : {}),
         })
       ) {
         return;
@@ -909,6 +913,7 @@ export function useVisualStreamInteraction({
       void key;
       void reason;
       void modifiers;
+      void repeat;
       warnDirectInputUnavailable('key', effectiveDirectInputStreamType);
     },
     [effectiveDirectInputStreamType, isReady, sendDirectInput, sendFallbackInput]

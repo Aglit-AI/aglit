@@ -302,6 +302,7 @@ export type WebRtcInputMessage =
       type: 'key';
       target: WebRtcInputTarget;
       key: string;
+      repeat?: number;
       modifiers?: {
         shift?: boolean;
         control?: boolean;
@@ -1120,8 +1121,9 @@ const dispatchWebRtcInputOnceUnarbitrated = async (
       return;
     }
     if (message.type === 'key') {
+      const repeat = message.repeat ?? 1;
       await browserService.typeWithSpecialKeys(sessionId, '', {
-        specialKeys: [mapBrowserKey(message.key)],
+        specialKeys: Array.from({ length: repeat }, () => mapBrowserKey(message.key)),
         ...(typeof message.target.tabId === 'number' ? { tabId: message.target.tabId } : {}),
       } as any);
       persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
@@ -1431,13 +1433,15 @@ const dispatchWebRtcInputOnceUnarbitrated = async (
       processId = target.processId;
     }
     if (process.platform === 'darwin') {
-      await dispatchMacWebRtcInput({
-        type: 'key',
-        key: message.key.trim().toLowerCase(),
-        keyEvent: 'press',
-        modifiers: message.modifiers,
-        pid: processId ?? undefined,
-      });
+      for (let index = 0; index < (message.repeat ?? 1); index += 1) {
+        await dispatchMacWebRtcInput({
+          type: 'key',
+          key: message.key.trim().toLowerCase(),
+          keyEvent: 'press',
+          modifiers: message.modifiers,
+          pid: processId ?? undefined,
+        });
+      }
     } else {
       const target =
         message.target.streamType === 'desktop'
@@ -1447,11 +1451,13 @@ const dispatchWebRtcInputOnceUnarbitrated = async (
         throw new Error('Keyboard input target window is no longer available');
       }
       await desktopService.focusWindow(target.appId, target.windowId, target.ownerName);
-      await desktopService.sendKeyAction({
-        keys: [message.key.trim().toLowerCase()],
-        action: 'press',
-        modifiers: message.modifiers,
-      });
+      for (let index = 0; index < (message.repeat ?? 1); index += 1) {
+        await desktopService.sendKeyAction({
+          keys: [message.key.trim().toLowerCase()],
+          action: 'press',
+          modifiers: message.modifiers,
+        });
+      }
     }
     persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
       directDesktop: false,
@@ -1747,23 +1753,37 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
         return true;
       }
       case 'type':
-        await dispatchMacWebRtcInput({
-          type: 'type',
-          text: message.text,
-          pid: target.processId,
-          windowNumber: target.windowId,
-          forceHid: true,
-        });
+        await dispatchMacWebRtcInput(
+          {
+            type: 'type',
+            text: message.text,
+            pid: target.processId,
+            windowNumber: target.windowId,
+            forceHid: true,
+          },
+          undefined,
+          // The helper consumes newline-delimited commands from one stdin stream, so write order
+          // already preserves text/key sequencing. Do not hold the host input queue until the
+          // helper echoes completion for every small browser-side text batch.
+          { waitForResponse: false }
+        );
         return true;
       case 'key':
-        await dispatchMacWebRtcInput({
-          type: 'key',
-          key: message.key,
-          modifiers: message.modifiers,
-          pid: target.processId,
-          windowNumber: target.windowId,
-          forceHid: true,
-        });
+        for (let index = 0; index < (message.repeat ?? 1); index += 1) {
+          const command = {
+            type: 'key' as const,
+            key: message.key,
+            modifiers: message.modifiers,
+            pid: target.processId,
+            windowNumber: target.windowId,
+            forceHid: true,
+          };
+          if (message.key === 'backspace') {
+            await dispatchMacWebRtcInput(command, undefined, { waitForResponse: false });
+          } else {
+            await dispatchMacWebRtcInput(command);
+          }
+        }
         return true;
       case 'clipboard':
         await writeRemoteClipboardText(message.text);
@@ -1951,14 +1971,18 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
   if (message.type === 'type') {
     try {
       const binding = await resolveDesktopInputBinding(sessionId, message.target);
-      await dispatchMacWebRtcInput({
-        type: 'type',
-        text: message.text,
-        pid: binding.processId,
-        windowNumber: binding.windowId,
-        forceHid: true,
-        clickAuthorized: true,
-      });
+      await dispatchMacWebRtcInput(
+        {
+          type: 'type',
+          text: message.text,
+          pid: binding.processId,
+          windowNumber: binding.windowId,
+          forceHid: true,
+          clickAuthorized: true,
+        },
+        undefined,
+        { waitForResponse: false }
+      );
       return true;
     } catch (error) {
       console.warn('[remote-desktop-webrtc-input] targeted desktop type failed', error);
@@ -1981,17 +2005,28 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
 
   if (message.type === 'key') {
     try {
-      // Full-desktop keyboard input follows the OS focus established by the user's latest
-      // remote click. Do not PID-target a cached desktop binding here: applications can change
-      // focus without changing the display stream, and posting special keys or shortcuts to the
-      // stale process makes Backspace, Enter, Delete, and Ctrl/Cmd chords silently disappear.
-      // App-isolated streams retain their explicit process/window boundary above.
-      await dispatchMacWebRtcInput({
-        type: 'key',
-        key: message.key,
-        modifiers: message.modifiers,
-        forceHid: true,
-      });
+      // Keep special keys and shortcuts on the same selected window as text batches. Besides
+      // preventing Enter/Backspace from drifting to another app, resolving the binding here
+      // preserves the stream/session boundary used by the type path.
+      const binding = await resolveDesktopInputBinding(sessionId, message.target);
+      for (let index = 0; index < (message.repeat ?? 1); index += 1) {
+        const command = {
+          type: 'key' as const,
+          key: message.key,
+          modifiers: message.modifiers,
+          pid: binding.processId,
+          windowNumber: binding.windowId,
+          forceHid: true,
+        };
+        if (message.key === 'backspace') {
+          // Backspace is commonly repeated and has no dependent result. The helper's single stdin
+          // stream preserves its position relative to text while avoiding one response round-trip
+          // for every deleted character. Keep acknowledged delivery for shortcuts and other keys.
+          await dispatchMacWebRtcInput(command, undefined, { waitForResponse: false });
+        } else {
+          await dispatchMacWebRtcInput(command);
+        }
+      }
       return true;
     } catch (error) {
       console.warn('[remote-desktop-webrtc-input] targeted desktop key failed', error);

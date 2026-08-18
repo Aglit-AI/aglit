@@ -188,4 +188,36 @@ describe('remoteDesktopInputFallbackScheduler', () => {
       jest.useRealTimers();
     }
   });
+
+  it('coalesces queued plain Backspace presses into bounded repeat packets', async () => {
+    let releaseFirst: (() => void) | undefined;
+    const firstBlocked = new Promise<void>(resolve => {
+      releaseFirst = resolve;
+    });
+    const dispatched: Array<Record<string, unknown>> = [];
+    const scheduler = createRemoteDesktopInputFallbackScheduler();
+    scheduler.update(
+      async payload => {
+        dispatched.push(payload);
+        if (dispatched.length === 1) await firstBlocked;
+      },
+      payload => payload
+    );
+
+    const first = scheduler.sendReliable({ type: 'key', key: 'backspace' });
+    const queued = Array.from({ length: 8 }, () =>
+      scheduler.sendReliable({ type: 'key', key: 'backspace' })
+    );
+    await flushMicrotasks();
+
+    expect(dispatched).toEqual([{ type: 'key', key: 'backspace' }]);
+    releaseFirst?.();
+    await expect(Promise.all([first, ...queued])).resolves.toEqual(
+      Array.from({ length: 9 }, () => true)
+    );
+    expect(dispatched).toEqual([
+      { type: 'key', key: 'backspace' },
+      { type: 'key', key: 'backspace', repeat: 8 },
+    ]);
+  });
 });

@@ -132,12 +132,16 @@ export function WebRtcLiveStreamHeaderControls({
   const [isPhysicalLandscapeViewport, setIsPhysicalLandscapeViewport] = useState(() =>
     typeof window === 'undefined' ? false : window.innerWidth > window.innerHeight
   );
+  const [viewportWidth, setViewportWidth] = useState(() =>
+    typeof window === 'undefined' ? Number.POSITIVE_INFINITY : window.innerWidth
+  );
   useEffect(() => {
     if (typeof window === 'undefined') {
       return;
     }
     const updateOrientation = () => {
       setIsPhysicalLandscapeViewport(window.innerWidth > window.innerHeight);
+      setViewportWidth(window.innerWidth);
     };
     updateOrientation();
     window.addEventListener('resize', updateOrientation);
@@ -258,6 +262,19 @@ export function WebRtcLiveStreamHeaderControls({
   }, [isTouchLayout, showQuickTypePanel, showTypePanel, typeInputRef]);
 
   const canUseAppPicker = Boolean(onOpenAppPicker);
+  const isMobileBrowser =
+    typeof navigator !== 'undefined' &&
+    /(android|iphone|ipad|ipod|mobile|iemobile|blackberry|opera mini)/i.test(
+      navigator.userAgent
+    );
+  const shouldShowStreamRotation =
+    showDesktopActionControls &&
+    isFullscreenLike &&
+    Boolean(onToggleStreamRotation) &&
+    (detectMobileEmbed() || isMobileBrowser) &&
+    isTouchLayout &&
+    !isPhysicalLandscapeViewport &&
+    viewportWidth < 640;
 
   useEffect(() => {
     if (!showDesktopActionControls && showTypePanel) {
@@ -406,7 +423,7 @@ export function WebRtcLiveStreamHeaderControls({
       </button>
     );
   }
-  if (showDesktopActionControls && isFullscreenLike && onToggleStreamRotation) {
+  if (shouldShowStreamRotation && onToggleStreamRotation) {
     pushAction(
       'rotate-stream',
       <button

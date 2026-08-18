@@ -922,6 +922,11 @@ private func postKeyboardEvent(_ event: CGEvent, pid: Int32?, forceHid: Bool = f
     }
 }
 
+// HID delivery is required for secure/native fields, but the previous 8 ms pause on both sides
+// of every key capped remote typing at roughly 62 characters per second before video latency.
+// A 2 ms phase interval preserves distinct down/up events while keeping fast typing responsive.
+private let hidTypingKeyPhaseDelayMicroseconds: useconds_t = 2_000
+
 private func typeText(_ text: String, pid: Int32? = nil, forceHid: Bool = false) {
     let source = forceHid ? try? inputEventSource() : nil
     for scalar in text.unicodeScalars {
@@ -932,12 +937,12 @@ private func typeText(_ text: String, pid: Int32? = nil, forceHid: Bool = false)
                 down.flags = stroke.flags
                 postKeyboardEvent(down, pid: nil, forceHid: true)
             }
-            usleep(8_000)
+            usleep(hidTypingKeyPhaseDelayMicroseconds)
             if let up = CGEvent(keyboardEventSource: source, virtualKey: stroke.keyCode, keyDown: false) {
                 up.flags = stroke.flags
                 postKeyboardEvent(up, pid: nil, forceHid: true)
             }
-            usleep(8_000)
+            usleep(hidTypingKeyPhaseDelayMicroseconds)
             continue
         }
         let characters = Array(String(scalar).utf16)

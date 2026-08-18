@@ -513,11 +513,19 @@ export const parseWebRtcInputMessage = (body: unknown): WebRtcInputMessage | nul
           }
         : null;
     case 'key':
-      return typeof record.key === 'string'
+      return typeof record.key === 'string' &&
+        (record.repeat === undefined ||
+          (typeof record.repeat === 'number' &&
+            Number.isInteger(record.repeat) &&
+            record.repeat >= 1 &&
+            record.repeat <= 32))
         ? {
             type: 'key',
             target,
             key: record.key,
+            ...(typeof record.repeat === 'number' && record.repeat > 1
+              ? { repeat: record.repeat }
+              : {}),
             ...(record.modifiers && typeof record.modifiers === 'object'
               ? { modifiers: record.modifiers }
               : {}),

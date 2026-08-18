@@ -36,6 +36,22 @@ const RELIABLE_FALLBACK_MAX_QUEUE_DEPTH = 32;
 const RELIABLE_FALLBACK_MAX_AGE_MS = 3_000;
 const FALLBACK_DISPATCH_TIMEOUT_MS = 3_000;
 const NON_EXPIRING_RELIABLE_INPUT_TYPES = new Set(['type', 'key', 'clipboard']);
+const MAX_KEY_REPEAT = 32;
+
+const isPlainBackspace = (payload: Record<string, unknown>): boolean => {
+  if (payload.type !== 'key' || String(payload.key).trim().toLowerCase() !== 'backspace') {
+    return false;
+  }
+  if (!payload.modifiers || typeof payload.modifiers !== 'object') {
+    return true;
+  }
+  return !Object.values(payload.modifiers).some(Boolean);
+};
+
+const keyRepeat = (payload: Record<string, unknown>): number =>
+  typeof payload.repeat === 'number' && Number.isInteger(payload.repeat) && payload.repeat > 1
+    ? Math.min(MAX_KEY_REPEAT, payload.repeat)
+    : 1;
 
 export type RemoteDesktopInputFallbackScheduler = {
   update(fallback: FallbackInput | undefined, buildPayload: BuildPayload): void;
@@ -183,6 +199,18 @@ export const createRemoteDesktopInputFallbackScheduler = (
             text: `${lastJob.payload.text}${payload.text}`,
           };
           lastJob.resolves.push(resolve);
+        } else if (
+          isPlainBackspace(payload) &&
+          lastJob?.kind === 'reliable' &&
+          isPlainBackspace(lastJob.payload) &&
+          keyRepeat(lastJob.payload) + keyRepeat(payload) <= MAX_KEY_REPEAT
+        ) {
+          lastJob.payload = {
+            ...lastJob.payload,
+            repeat: keyRepeat(lastJob.payload) + keyRepeat(payload),
+          };
+          lastJob.resolves.push(resolve);
+          emit('coalesced', lastJob);
         } else {
           const job: FallbackJob = {
             kind: 'reliable',

@@ -1786,7 +1786,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
       expect(payloads.filter(payload => payload.type === 'type')).toHaveLength(0);
 
       act(() => {
-        jest.advanceTimersByTime(24);
+        jest.advanceTimersByTime(12);
       });
 
       expect(payloads).toEqual(
@@ -1891,46 +1891,63 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     expect(runtimeAPI.requestEndpoint).not.toHaveBeenCalled();
   });
 
-  it('forwards every desktop wheel event immediately with stream coordinates', () => {
+  it('coalesces desktop wheel events into one smooth animation-frame dispatch', () => {
     const payloads: SentInputPayload[] = [];
-    render(createElement(InteractionHarness, { payloads }));
-    const stream = screen.getByTestId('stream');
-
-    fireEvent.wheel(stream, {
-      deltaX: 0,
-      deltaY: 18,
-      clientX: 40,
-      clientY: 45,
-      bubbles: true,
-      cancelable: true,
+    const originalRequestAnimationFrame = window.requestAnimationFrame;
+    const originalCancelAnimationFrame = window.cancelAnimationFrame;
+    const frameCallbacks = new Map<number, FrameRequestCallback>();
+    let nextFrameId = 1;
+    window.requestAnimationFrame = jest.fn(callback => {
+      const id = nextFrameId;
+      nextFrameId += 1;
+      frameCallbacks.set(id, callback);
+      return id;
     });
-    fireEvent.wheel(stream, {
-      deltaX: 0,
-      deltaY: 22,
-      clientX: 41,
-      clientY: 46,
-      bubbles: true,
-      cancelable: true,
+    window.cancelAnimationFrame = jest.fn(id => {
+      frameCallbacks.delete(id);
     });
 
-    expect(payloads.filter(payload => payload.type === 'scroll')).toEqual([
-      expect.objectContaining({
-        type: 'scroll',
+    try {
+      render(createElement(InteractionHarness, { payloads }));
+      const stream = screen.getByTestId('stream');
+
+      fireEvent.wheel(stream, {
         deltaX: 0,
         deltaY: 18,
-        x: 40,
-        y: 45,
-        coordinateSystem: 'display',
-      }),
-      expect.objectContaining({
-        type: 'scroll',
-        deltaX: 0,
+        clientX: 40,
+        clientY: 45,
+        bubbles: true,
+        cancelable: true,
+      });
+      fireEvent.wheel(stream, {
+        deltaX: 3,
         deltaY: 22,
-        x: 41,
-        y: 46,
-        coordinateSystem: 'display',
-      }),
-    ]);
+        clientX: 41,
+        clientY: 46,
+        bubbles: true,
+        cancelable: true,
+      });
+
+      expect(payloads.filter(payload => payload.type === 'scroll')).toHaveLength(0);
+      expect(frameCallbacks.size).toBe(1);
+      const [[frameId, callback]] = Array.from(frameCallbacks.entries());
+      frameCallbacks.delete(frameId);
+      act(() => callback(16));
+
+      expect(payloads.filter(payload => payload.type === 'scroll')).toEqual([
+        expect.objectContaining({
+          type: 'scroll',
+          deltaX: 3,
+          deltaY: 40,
+          x: 41,
+          y: 46,
+          coordinateSystem: 'display',
+        }),
+      ]);
+    } finally {
+      window.requestAnimationFrame = originalRequestAnimationFrame;
+      window.cancelAnimationFrame = originalCancelAnimationFrame;
+    }
   });
 
   it('uses fn as a local passthrough indicator for browser-reserved modified arrow chords', () => {

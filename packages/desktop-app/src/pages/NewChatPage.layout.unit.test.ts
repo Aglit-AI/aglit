@@ -6,6 +6,10 @@ const webRtcPlayerSource = fs.readFileSync(
   path.resolve(__dirname, '../components/chat/live-stream/WebRTCLiveStreamPlayer.tsx'),
   'utf8'
 );
+const webRtcWindowSource = fs.readFileSync(
+  path.resolve(__dirname, '../components/chat/live-stream/WebRTCLiveStreamWindow.tsx'),
+  'utf8'
+);
 const newChatPageSource = fs.readFileSync(path.resolve(__dirname, './NewChatPage.tsx'), 'utf8');
 const remoteChatPageSource = fs.readFileSync(
   path.resolve(__dirname, './RemoteChatPage.tsx'),
@@ -568,5 +572,14 @@ describe('NewChatPage stream and composer layout', () => {
     expect(webRtcPlayerSource).toContain('data-testid="webrtc-live-stream-expand-button"');
     expect(webRtcPlayerSource).toContain('onTouchEnd={handleFullscreenButtonEvent}');
     expect(indexCss).toContain('width: calc(100dvw - 92px) !important');
+  });
+
+  it('keeps fullscreen reachable when an active chat hides other desktop actions', () => {
+    expect(webRtcWindowSource).toContain(
+      'showDesktopActionControls || Boolean(onToggleFullscreen)'
+    );
+    expect(webRtcWindowSource).toContain(
+      "shouldRenderStreamActionControls\n    ? renderKeyboardActionControl('dock-left')"
+    );
   });
 });

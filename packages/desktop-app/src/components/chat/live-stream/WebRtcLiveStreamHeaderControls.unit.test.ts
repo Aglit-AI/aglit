@@ -120,7 +120,17 @@ describe('WebRtcLiveStreamHeaderControls', () => {
     expect(actionList.className).toContain('overflow-y-auto');
   });
 
-  it('offers manual stream rotation while fullscreen', () => {
+  it('offers manual stream rotation on a compact portrait touch viewport', () => {
+    Object.defineProperty(navigator, 'userAgent', {
+      configurable: true,
+      value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile/15E148',
+    });
+    Object.defineProperty(navigator, 'maxTouchPoints', {
+      configurable: true,
+      value: 1,
+    });
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 844 });
     const onToggleStreamRotation = jest.fn();
     renderControls({
       isFullscreenLike: true,
@@ -131,6 +141,61 @@ describe('WebRtcLiveStreamHeaderControls', () => {
     getButtonByName('Rotate stream').click();
 
     expect(onToggleStreamRotation).toHaveBeenCalledTimes(1);
+  });
+
+  it('hides manual stream rotation on a large fullscreen touch viewport', () => {
+    Object.defineProperty(navigator, 'maxTouchPoints', {
+      configurable: true,
+      value: 1,
+    });
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1024 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 1366 });
+
+    renderControls({
+      isFullscreenLike: true,
+      onToggleFullscreen: jest.fn(),
+      onToggleStreamRotation: jest.fn(),
+    });
+
+    expect(document.querySelector('button[aria-label="Rotate stream"]')).toBeNull();
+  });
+
+  it('hides manual stream rotation on a keyboard and pointer desktop', () => {
+    Object.defineProperty(navigator, 'maxTouchPoints', {
+      configurable: true,
+      value: 0,
+    });
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 900 });
+
+    renderControls({
+      isFullscreenLike: true,
+      onToggleFullscreen: jest.fn(),
+      onToggleStreamRotation: jest.fn(),
+    });
+
+    expect(document.querySelector('button[aria-label="Rotate stream"]')).toBeNull();
+  });
+
+  it('hides manual stream rotation on a compact touch-capable desktop browser', () => {
+    Object.defineProperty(navigator, 'userAgent', {
+      configurable: true,
+      value: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
+    });
+    Object.defineProperty(navigator, 'maxTouchPoints', {
+      configurable: true,
+      value: 1,
+    });
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 500 });
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 });
+
+    renderControls({
+      isFullscreenLike: true,
+      onToggleFullscreen: jest.fn(),
+      onToggleStreamRotation: jest.fn(),
+    });
+
+    expect(document.querySelector('button[aria-label="Rotate stream"]')).toBeNull();
   });
 
   it('disables input controls until the WebRTC interaction channel is ready', () => {

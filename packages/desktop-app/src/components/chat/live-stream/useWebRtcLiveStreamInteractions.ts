@@ -72,8 +72,10 @@ const TOUCH_DRAG_THRESHOLD_PX = 4;
 // Pointer-capable paths still begin dragging immediately once movement crosses
 // the threshold; this only covers WebKit cases where pointer targeting lags.
 const TOUCH_HOLD_DRAG_DELAY_MS = 180;
-const KEYBOARD_TYPE_BATCH_DELAY_MS = 8;
-const KEYBOARD_TYPE_BATCH_MAX_DELAY_MS = 16;
+// Keep a tiny coalescing window so adjacent browser key events share one packet without making
+// the remote field visibly trail the user's keyboard. Host-side input remains ordered.
+const KEYBOARD_TYPE_BATCH_DELAY_MS = 4;
+const KEYBOARD_TYPE_BATCH_MAX_DELAY_MS = 8;
 const KEYBOARD_TYPE_BATCH_MAX_CHARS = 24;
 const KEYBOARD_TYPE_MAX_PENDING_CHARACTERS = 16 * 1024;
 const KEYBOARD_INPUT_FOCUS_LEASE_MS = 10 * 60_000;
@@ -83,7 +85,7 @@ const DESKTOP_DOUBLE_CLICK_MAX_INTERVAL_MS = 500;
 const DESKTOP_DOUBLE_CLICK_MAX_DISTANCE_PX = 8;
 const REMOTE_CLIPBOARD_READ_DELAY_MS = 140;
 type PendingKeyboardDispatch = {
-  kind: 'type' | 'action';
+  kind: 'type' | 'backspace' | 'action';
   text: string;
   dispatch: (text: string) => Promise<void>;
 };
@@ -513,6 +515,14 @@ export const useWebRtcLiveStreamInteractions = ({
     clickType: 'left' | 'right';
     coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
   } | null>(null);
+  const pendingWheelFrameRef = useRef<number | null>(null);
+  const pendingWheelEventRef = useRef<{
+    deltaX: number;
+    deltaY: number;
+    x?: number;
+    y?: number;
+    coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
+  } | null>(null);
   const releaseCursorPressTimerRef = useRef<number | null>(null);
   const pendingKeyboardTextRef = useRef('');
   const pendingKeyboardTypeTimerRef = useRef<number | null>(null);
@@ -830,7 +840,10 @@ export const useWebRtcLiveStreamInteractions = ({
       }
 
       const lastJob = queue.jobs[queue.jobs.length - 1];
-      if (lastJob?.kind === 'type' && kind === 'type') {
+      if (
+        lastJob?.kind === kind &&
+        (kind === 'type' || (kind === 'backspace' && lastJob.text.length < 32))
+      ) {
         lastJob.text += text;
         lastJob.dispatch = dispatch;
       } else {
@@ -914,6 +927,23 @@ export const useWebRtcLiveStreamInteractions = ({
     },
     [clearPendingKeyboardType, enqueueKeyboardTypeDispatch, remoteKeyboardTargetIdentity]
   );
+
+  const enqueueKeyboardBackspaceDispatch = useCallback((): boolean => {
+    if (!remoteKeyboardTargetIdentity) {
+      return false;
+    }
+    return enqueueKeyboardTypeDispatch(
+      remoteKeyboardTargetIdentity,
+      '\b',
+      text =>
+        interaction.key({
+          key: 'backspace',
+          repeat: text.length,
+          reason: 'User Backspace key press',
+        }),
+      'backspace'
+    );
+  }, [enqueueKeyboardTypeDispatch, interaction, remoteKeyboardTargetIdentity]);
 
   const queueKeyboardType = useCallback(
     (text: string) => {
@@ -3429,6 +3459,27 @@ export const useWebRtcLiveStreamInteractions = ({
     [interaction.isReady, isInteractive, releaseActiveRemoteMouseButton, triggerInteractionClick]
   );
 
+  const flushPendingWheel = useCallback(() => {
+    pendingWheelFrameRef.current = null;
+    const pending = pendingWheelEventRef.current;
+    pendingWheelEventRef.current = null;
+    if (!pending) {
+      return;
+    }
+    void interactionRef.current.scroll(pending);
+  }, []);
+
+  useEffect(
+    () => () => {
+      if (pendingWheelFrameRef.current != null) {
+        window.cancelAnimationFrame(pendingWheelFrameRef.current);
+        pendingWheelFrameRef.current = null;
+      }
+      pendingWheelEventRef.current = null;
+    },
+    []
+  );
+
   const handleWheel = useCallback(
     (event: WheelEvent<HTMLDivElement>) => {
       if (!isInteractive || !interaction.isReady) {
@@ -3452,16 +3503,33 @@ export const useWebRtcLiveStreamInteractions = ({
           ? target
           : screen;
 
-      void interactionRef.current.scroll({
+      const nextScroll = {
         deltaX: event.deltaX,
         deltaY: event.deltaY,
         x: scrollOrigin?.x,
         y: scrollOrigin?.y,
         coordinateSystem,
-      });
+      };
+      const pending = pendingWheelEventRef.current;
+      if (pending && pending.coordinateSystem === coordinateSystem) {
+        pendingWheelEventRef.current = {
+          ...nextScroll,
+          deltaX: pending.deltaX + event.deltaX,
+          deltaY: pending.deltaY + event.deltaY,
+        };
+      } else {
+        if (pending) {
+          void interactionRef.current.scroll(pending);
+        }
+        pendingWheelEventRef.current = nextScroll;
+      }
+      if (pendingWheelFrameRef.current == null) {
+        pendingWheelFrameRef.current = window.requestAnimationFrame(flushPendingWheel);
+      }
     },
     [
       convertToVideoCoordinates,
+      flushPendingWheel,
       interaction.isReady,
       isInteractive,
       resolveInteractionPoints,
@@ -4720,13 +4788,23 @@ export const useWebRtcLiveStreamInteractions = ({
       } else if (mappedSpecialKey) {
         preventDefaultIfAllowed(event);
         flushPendingKeyboardType();
-        enqueueKeyboardActionDispatch(() =>
-          interaction.key({
-            key: mappedSpecialKey,
-            reason: 'User key press',
-            modifiers: buildRemoteModifiers(),
-          })
-        );
+        if (
+          mappedSpecialKey === 'backspace' &&
+          !event.shiftKey &&
+          !event.ctrlKey &&
+          !event.altKey &&
+          !event.metaKey
+        ) {
+          enqueueKeyboardBackspaceDispatch();
+        } else {
+          enqueueKeyboardActionDispatch(() =>
+            interaction.key({
+              key: mappedSpecialKey,
+              reason: 'User key press',
+              modifiers: buildRemoteModifiers(),
+            })
+          );
+        }
       } else if (event.key.length === 1 && (event.metaKey || event.ctrlKey || event.altKey)) {
         if (!isPasteShortcut) {
           preventDefaultIfAllowed(event);
@@ -4814,6 +4892,7 @@ export const useWebRtcLiveStreamInteractions = ({
     [
       flushPendingKeyboardType,
       enqueueKeyboardActionDispatch,
+      enqueueKeyboardBackspaceDispatch,
       hasExplicitRemoteKeyboardOwnership,
       hasStreamInputFocus,
       interaction,
@@ -5112,6 +5191,11 @@ export const useWebRtcLiveStreamInteractions = ({
         setPendingModifier(current => (current === key ? null : key));
         return;
       }
+      if (key === 'backspace' && !pendingModifier) {
+        flushPendingKeyboardType();
+        enqueueKeyboardBackspaceDispatch();
+        return;
+      }
       void interaction.key({
         key,
         reason: 'User fixed key from live stream key panel',
@@ -5124,7 +5208,7 @@ export const useWebRtcLiveStreamInteractions = ({
       });
       setPendingModifier(null);
     },
-    [interaction, pendingModifier]
+    [enqueueKeyboardBackspaceDispatch, flushPendingKeyboardType, interaction, pendingModifier]
   );
 
   // Support dropping local files onto the live stream viewer.

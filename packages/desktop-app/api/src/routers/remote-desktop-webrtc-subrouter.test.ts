@@ -106,6 +106,23 @@ describe('buildRemoteDesktopWebRtcRoutePath', () => {
 });
 
 describe('parseWebRtcInputMessage', () => {
+  it('accepts a bounded repeat count for ordered key packets', () => {
+    const target = {
+      streamType: 'desktop',
+      chatSessionId: 'session-1',
+      streamId: 'display-1',
+      webrtcSessionId: 'webrtc-1',
+      displayId: 1,
+    };
+
+    expect(parseWebRtcInputMessage({ type: 'key', key: 'backspace', repeat: 12, target })).toEqual(
+      expect.objectContaining({ type: 'key', key: 'backspace', repeat: 12 })
+    );
+    expect(
+      parseWebRtcInputMessage({ type: 'key', key: 'backspace', repeat: 33, target })
+    ).toBeNull();
+  });
+
   it('preserves correlation and timing fields on authenticated HTTP fallback input', () => {
     const message = parseWebRtcInputMessage({
       type: 'type',

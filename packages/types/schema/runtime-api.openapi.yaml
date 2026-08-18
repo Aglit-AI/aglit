@@ -132,7 +132,12 @@ components:
     RemoteDesktopWebRtcInputPayload:
       type: object
       additionalProperties: true
-      description: Raw remote desktop input event payload forwarded to the active WebRTC host.
+      description: Raw remote desktop input event payload forwarded to the active WebRTC host. Key events may include repeat (1-32) to batch identical ordered presses such as Backspace.
+      properties:
+        repeat:
+          type: integer
+          minimum: 1
+          maximum: 32
 
     RemoteDesktopWebRtcIceCandidate:
       type: object
