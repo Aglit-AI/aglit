@@ -37,6 +37,7 @@ const RELIABLE_FALLBACK_MAX_AGE_MS = 3_000;
 const FALLBACK_DISPATCH_TIMEOUT_MS = 3_000;
 const NON_EXPIRING_RELIABLE_INPUT_TYPES = new Set(['type', 'key', 'clipboard']);
 const MAX_KEY_REPEAT = 32;
+const VOLATILE_FALLBACK_DISPATCH_INTERVAL_MS = 16;
 
 const isPlainBackspace = (payload: Record<string, unknown>): boolean => {
   if (payload.type !== 'key' || String(payload.key).trim().toLowerCase() !== 'backspace') {
@@ -67,6 +68,7 @@ export const createRemoteDesktopInputFallbackScheduler = (
   let buildPayload: BuildPayload = payload => payload;
   let reliableInFlight = false;
   let volatileInFlight = false;
+  let volatileLastDispatchedAt = 0;
   let volatilePending: FallbackJob | null = null;
   let volatileCoalescedCount = 0;
   let volatileDroppedCount = 0;
@@ -163,21 +165,36 @@ export const createRemoteDesktopInputFallbackScheduler = (
     }
   };
 
-  const drainVolatile = async (): Promise<void> => {
+  const drainVolatile = (): void => {
     if (volatileInFlight) return;
     volatileInFlight = true;
-    try {
-      while (volatilePending) {
+    const dispatchLatest = (): void => {
+      const waitMs = Math.max(
+        0,
+        volatileLastDispatchedAt + VOLATILE_FALLBACK_DISPATCH_INTERVAL_MS - Date.now()
+      );
+      if (waitMs > 0) {
+        setTimeout(dispatchLatest, waitMs);
+        return;
+      }
+      try {
         const job = volatilePending;
         volatilePending = null;
+        if (!job) return;
         // Volatile pointer and wheel state must not be paced by an HTTP response. The host drops
-        // stale volatile packets and each later sample supersedes earlier state, so start delivery
-        // immediately and let completion telemetry settle independently.
+        // stale volatile packets and each later sample supersedes earlier state. Still cap fallback
+        // traffic to one packet per animation interval so a wheel gesture cannot flood the tunnel,
+        // native helper, and OS event queue with a growing backlog.
+        volatileLastDispatchedAt = Date.now();
         void dispatch(job);
+      } finally {
+        volatileInFlight = false;
+        if (volatilePending) {
+          drainVolatile();
+        }
       }
-    } finally {
-      volatileInFlight = false;
-    }
+    };
+    dispatchLatest();
   };
 
   return {
@@ -265,7 +282,7 @@ export const createRemoteDesktopInputFallbackScheduler = (
         };
         emit('queued', volatilePending);
       }
-      void drainVolatile();
+      drainVolatile();
       return true;
     },
   };
