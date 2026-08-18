@@ -474,6 +474,7 @@ interface ChatOrchestratorHMRState {
   persistedInvocationRecordsFullRefreshNeeded?: boolean;
   persistedInvocationRecordsLastIncrementalRefreshAt?: number;
   persistedInvocationRecordsLastFullRefreshAt?: number;
+  lastProviderRegistryActivityAt?: number;
   persistedInvocationRecordsRefreshPromise?: Promise<void>;
   persistedInvocationRecordsWatcher?: fs.FSWatcher;
 }
@@ -505,6 +506,7 @@ if (!globalAny[HMR_STATE_KEY]) {
     persistedInvocationRecordsFullRefreshNeeded: true,
     persistedInvocationRecordsLastIncrementalRefreshAt: 0,
     persistedInvocationRecordsLastFullRefreshAt: 0,
+    lastProviderRegistryActivityAt: 0,
   };
 }
 
@@ -525,7 +527,10 @@ hmrState.naturallyYieldedSessions ??= new Set<string>();
 const naturallyYieldedSessions = hmrState.naturallyYieldedSessions;
 const degradedFinalizationSessions = hmrState.degradedFinalizationSessions;
 const clarificationSessions = hmrState.clarificationSessions;
-let lastProviderRegistryActivityAt = Date.now();
+// This is drain-accounting state, so it must survive HMR. Resetting it to Date.now() whenever
+// this module reloads makes an idle, draining generation look provider-active forever and blocks
+// the managed deploy supervisor from retiring it.
+hmrState.lastProviderRegistryActivityAt ??= 0;
 
 // Older HMR state objects do not contain the persisted-registry cache fields.
 hmrState.persistedInvocationRecordsCache ??= new Map<string, PersistedInvocationEntry>();
@@ -2890,8 +2895,8 @@ export function registerProviderInvocation(
     entryWithStatus.autoApproveTools = overrideAutoApprove;
   }
   activeProviderInvocations.set(streamId, entryWithStatus);
-  lastProviderRegistryActivityAt = Math.max(
-    lastProviderRegistryActivityAt,
+  hmrState.lastProviderRegistryActivityAt = Math.max(
+    hmrState.lastProviderRegistryActivityAt ?? 0,
     entryWithStatus.lastActivity ?? Date.now()
   );
 
@@ -2911,7 +2916,7 @@ export function unregisterProviderInvocation(
   }
 
   activeProviderInvocations.delete(streamId);
-  lastProviderRegistryActivityAt = Date.now();
+  hmrState.lastProviderRegistryActivityAt = Date.now();
   lastToolEventSignature.delete(streamId);
   lastPersistedActivityByStreamId.delete(streamId);
   if (options.persist !== false) {
@@ -3679,7 +3684,7 @@ export function getDrainBlockingProviderInvocations(): ActiveSessionSnapshot[] {
 }
 
 export function getLastProviderRegistryActivityAt(): number {
-  let latest = lastProviderRegistryActivityAt;
+  let latest = hmrState.lastProviderRegistryActivityAt ?? 0;
   for (const entry of activeProviderInvocations.values()) {
     latest = Math.max(latest, entry.lastActivity ?? entry.startTime ?? 0);
   }
