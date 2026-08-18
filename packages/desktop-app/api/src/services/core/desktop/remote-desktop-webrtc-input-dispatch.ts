@@ -2017,6 +2017,7 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
           pid: binding.processId,
           windowNumber: binding.windowId,
           forceHid: true,
+          clickAuthorized: true,
         };
         if (message.key === 'backspace') {
           // Backspace is commonly repeated and has no dependent result. The helper's single stdin

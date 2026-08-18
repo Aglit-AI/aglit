@@ -1388,12 +1388,29 @@ private func sendKeyCommand(_ command: InputCommand) throws {
         pid: command.pid,
         windowNumber: command.windowNumber
     )
+    let recentlyAuthorizedTarget: Bool
+    if let pid = command.pid, pid > 0,
+       let windowNumber = command.windowNumber, windowNumber > 0 {
+        recentlyAuthorizedTarget = hasRecentInputAuthorization(
+            for: pid,
+            windowNumber: windowNumber
+        )
+    } else {
+        recentlyAuthorizedTarget = false
+    }
+    let dispatcherAuthorizedTarget = command.clickAuthorized == true
+        && command.pid.map { $0 > 0 } == true
+        && command.windowNumber.map { $0 > 0 } == true
     let forceHid = command.forceHid == true
-        && (secureTarget || focusedEditableTarget || frontmostExactWindow)
+        && (secureTarget || focusedEditableTarget || frontmostExactWindow || recentlyAuthorizedTarget || dispatcherAuthorizedTarget)
     if forceHid {
         let targetKind = secureTarget
             ? "secure"
-            : focusedEditableTarget ? "focused editable" : "frontmost exact-window"
+            : focusedEditableTarget
+                ? "focused editable"
+                : frontmostExactWindow
+                    ? "frontmost exact-window"
+                    : recentlyAuthorizedTarget ? "recently click-authorized" : "dispatcher click-authorized"
         sckLog("Delivering authorized \(targetKind) key through HID system events", force: true)
     }
     if let keyCode = command.keyCode {
