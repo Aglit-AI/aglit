@@ -15,7 +15,6 @@ import { DesktopService } from '../services/core/desktop-automation-service';
 import {
   dispatchWebRtcInput,
   readRemoteClipboardText,
-  tryDispatchDirectDesktopWebRtcInput,
   type WebRtcInputCoordinateSystem,
   type WebRtcInputMessage,
   type WebRtcInputTarget,
@@ -940,11 +939,16 @@ export function addRemoteDesktopWebRtcRoutes(
             error: 'WebRTC input target does not match the requested chat and stream session',
           });
         }
-        if (await tryDispatchDirectDesktopWebRtcInput(chatSessionId, inputMessage)) {
-          return res.json({ success: true, directDesktop: true });
-        }
-        await dispatchWebRtcInput(requestAgentId, chatSessionId, inputMessage);
-        return res.json({ success: true });
+        // Authorization and queue admission are the HTTP contract. Input execution can involve
+        // native automation and must not hold the viewer's fallback queue open until that work
+        // completes: a slow host response otherwise turns typing and scrolling into multi-second
+        // bursts. dispatchWebRtcInput synchronously admits ordered input to its per-stream queue
+        // before returning the promise, so acknowledge immediately and report execution failures
+        // asynchronously without sacrificing host-side ordering.
+        void dispatchWebRtcInput(requestAgentId, chatSessionId, inputMessage).catch(error => {
+          console.error(`❌ [${logPrefix}] Failed to execute accepted WebRTC input:`, error);
+        });
+        return res.json({ success: true, accepted: true });
       } catch (error: any) {
         console.error(`❌ [${logPrefix}] Failed to dispatch WebRTC input:`, error);
         return res.status(500).json({

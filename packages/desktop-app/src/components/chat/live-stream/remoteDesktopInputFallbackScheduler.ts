@@ -170,7 +170,10 @@ export const createRemoteDesktopInputFallbackScheduler = (
       while (volatilePending) {
         const job = volatilePending;
         volatilePending = null;
-        await dispatch(job);
+        // Volatile pointer and wheel state must not be paced by an HTTP response. The host drops
+        // stale volatile packets and each later sample supersedes earlier state, so start delivery
+        // immediately and let completion telemetry settle independently.
+        void dispatch(job);
       }
     } finally {
       volatileInFlight = false;
