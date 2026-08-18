@@ -79,8 +79,9 @@ const GCLOUD_BIN = quoteShellBin(GCLOUD_BIN_RAW);
 // CLOUDSDK_PYTHON is useful on macOS when gcloud is installed via Homebrew, but
 // it breaks the Windows gcloud wrapper (which will try to execute that path).
 const GCLOUD_ENV = { ...process.env };
-if (process.platform === 'darwin') {
-  GCLOUD_ENV.CLOUDSDK_PYTHON = '/opt/homebrew/opt/python@3.10/libexec/bin/python3';
+const HOMEBREW_GCLOUD_PYTHON = '/opt/homebrew/opt/python@3.10/libexec/bin/python3';
+if (process.platform === 'darwin' && fs.existsSync(HOMEBREW_GCLOUD_PYTHON)) {
+  GCLOUD_ENV.CLOUDSDK_PYTHON = HOMEBREW_GCLOUD_PYTHON;
 }
 const SECRET_NAME_DEV = 'aglit-env-development';
 const SECRET_NAME_PROD = 'aglit-env-production';

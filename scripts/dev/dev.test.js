@@ -215,7 +215,7 @@ test('shared dev ports do not overlap the managed generation pool', () => {
     /devEnv\.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL = signedModelProxyBaseUrl/
   );
   assert.match(tmuxScript, /Replacing stale tmux dev session/);
-  assert.match(tmuxScript, /lsof -tiTCP:"\$SERVER_PORT"/);
+  assert.match(tmuxScript, /is_port_listening "\$SERVER_PORT"/);
 });
 
 test('healthy tmux reuse exits before preflight and native helper builds', () => {
@@ -233,10 +233,14 @@ test('healthy tmux reuse exits before preflight and native helper builds', () =>
     tmuxScript.slice(fastPath, leanPreflight),
     /reuse_or_wait_for_dev_session[\s\S]*exit 0/
   );
-  assert.match(tmuxScript, /tmux has-session[\s\S]*lsof -tiTCP:/);
+  assert.match(tmuxScript, /tmux has-session[\s\S]*is_requested_dev_stack_healthy/);
+  assert.match(tmuxScript, /is_port_listening 8787/);
+  assert.match(tmuxScript, /is_port_listening 8788/);
+  assert.match(tmuxScript, /is_port_listening 8789/);
+  assert.match(tmuxScript, /is_port_listening 6173/);
   assert.match(tmuxScript, /AGLIT_DEV_STARTUP_GRACE_SECONDS:-180/);
   assert.match(tmuxScript, /AGLIT_DEV_STARTUP_WAIT_SECONDS:-120/);
-  assert.match(tmuxScript, /is still starting; waiting for desktop listener/);
+  assert.match(tmuxScript, /is still starting; waiting for requested services/);
 });
 
 test('public API stack retries transient worker exits during concurrent startup', () => {

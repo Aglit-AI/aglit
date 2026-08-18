@@ -71,8 +71,8 @@ reuse_or_wait_for_dev_session() {
     return 1
   fi
 
-  if lsof -tiTCP:"$SERVER_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
-    echo "Reusing healthy tmux dev session: $SESSION_NAME (desktop listener on $SERVER_PORT)"
+  if is_requested_dev_stack_healthy; then
+    echo "Reusing healthy tmux dev session: $SESSION_NAME"
     echo "Attach with: tmux attach -t $SESSION_NAME"
     return 0
   fi
@@ -91,13 +91,13 @@ reuse_or_wait_for_dev_session() {
   # creating a restart storm.
   if (( session_age < ${AGLIT_DEV_STARTUP_GRACE_SECONDS:-180} )); then
     local wait_seconds="${AGLIT_DEV_STARTUP_WAIT_SECONDS:-120}"
-    echo "Dev session $SESSION_NAME is still starting; waiting for desktop listener on $SERVER_PORT..."
+    echo "Dev session $SESSION_NAME is still starting; waiting for requested services..."
     for ((second = 0; second < wait_seconds; second += 1)); do
       if ! tmux has-session -t "$SESSION_NAME" 2>/dev/null; then
         return 1
       fi
-      if lsof -tiTCP:"$SERVER_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
-        echo "Reusing healthy tmux dev session: $SESSION_NAME (desktop listener on $SERVER_PORT)"
+      if is_requested_dev_stack_healthy; then
+        echo "Reusing healthy tmux dev session: $SESSION_NAME"
         echo "Attach with: tmux attach -t $SESSION_NAME"
         return 0
       fi
@@ -106,6 +106,23 @@ reuse_or_wait_for_dev_session() {
   fi
 
   return 1
+}
+
+is_port_listening() {
+  lsof -tiTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1
+}
+
+is_requested_dev_stack_healthy() {
+  is_port_listening "$SERVER_PORT" || return 1
+  if [[ "$AGLIT_DEV_WITH_PUBLIC_API" == "1" ]]; then
+    is_port_listening 8787 || return 1
+    is_port_listening 8788 || return 1
+    is_port_listening 8789 || return 1
+  fi
+  if [[ "$AGLIT_DEV_WITH_WEB" == "1" ]]; then
+    is_port_listening 6173 || return 1
+  fi
+  return 0
 }
 
 # Fast-path an already healthy dev stack before lean-VM cleanup, cloud checks, or native builds.
@@ -230,8 +247,8 @@ mkdir -p "$LOG_DIR"
 if tmux has-session -t "$SESSION_NAME" 2>/dev/null; then
   if [[ "${AGLIT_DEV_RESTART:-0}" == "1" ]]; then
     tmux kill-session -t "$SESSION_NAME" 2>/dev/null || true
-  elif lsof -tiTCP:"$SERVER_PORT" -sTCP:LISTEN >/dev/null 2>&1; then
-    echo "Reusing healthy tmux dev session: $SESSION_NAME (desktop listener on $SERVER_PORT)"
+  elif is_requested_dev_stack_healthy; then
+    echo "Reusing healthy tmux dev session: $SESSION_NAME"
     echo "Attach with: tmux attach -t $SESSION_NAME"
     exit 0
   else
