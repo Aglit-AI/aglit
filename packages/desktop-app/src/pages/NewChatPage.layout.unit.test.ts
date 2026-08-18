@@ -510,6 +510,7 @@ describe('NewChatPage stream and composer layout', () => {
     expect(openStageRule).toContain(
       'right: min(var(--aglit-new-chat-panel-width, 380px), calc(100vw - 2rem))'
     );
+    expect(openStageRule).toContain('width: auto');
     expect(fullscreenOpenStageRule).toContain(
       'right: min(var(--aglit-new-chat-panel-width, 380px), calc(100vw - 2rem))'
     );

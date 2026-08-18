@@ -2474,14 +2474,14 @@ h6 {
   position: absolute;
   inset: 0;
   right: min(var(--aglit-new-chat-panel-width, 380px), calc(100vw - 2rem));
+  width: auto;
   border-radius: inherit;
 }
 
 @media (min-width: 961px) {
   .aglit-new-chat-desktop-frame.is-chat-open .aglit-new-chat-stream-primary {
-    /* The stream and chat are one split surface. Keep the outside curve only;
-       rounding the shared edge exposes a bright wedge between the panes. */
-    border-radius: 20px 0 0 20px;
+    /* Keep the selected stream as its own card when the chat panel slides in. */
+    border-radius: 20px;
   }
 }
 
