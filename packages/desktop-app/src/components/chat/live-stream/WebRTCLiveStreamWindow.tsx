@@ -759,6 +759,16 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     },
     [agentId, onOpenStream, sessionId]
   );
+  const keepDesktopStreamPrimary = useCallback(() => {
+    const desktopStream =
+      (streamType === 'desktop' ? event : null) ??
+      props.availableVisualStreams?.find(
+        stream => getVisualStreamType(stream.appId, stream.type) === 'desktop'
+      );
+    if (sessionId && desktopStream?.streamId) {
+      onOpenStream?.(sessionId, desktopStream.streamId, 'app_control_picker_focus_desktop');
+    }
+  }, [event, onOpenStream, props.availableVisualStreams, sessionId, streamType]);
 
   const handleSelectAppControlTarget = useCallback(
     async (target: AppControlTarget) => {
@@ -812,6 +822,26 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
 
         if (target.type === 'browser') {
           const tabId = String(target.tab.tabId);
+          const focusResult = await p1_browserTools.browser(
+            {
+              action: 'switch_tab',
+              tabId: target.tab.tabId,
+              ...(target.tab.windowId ? { windowId: target.tab.windowId } : {}),
+            } as any,
+            'UI: Focus browser tab from live stream app picker',
+            {
+              agentId,
+              hiddenFromConversation: true,
+              sessionId,
+              source: 'user',
+              userHidden: true,
+              userInitiated: true,
+              workspaceId: workspaceId ?? undefined,
+            }
+          );
+          if (!focusResult.success) {
+            throw new Error(focusResult.error || `Failed to focus ${target.tab.title}.`);
+          }
           publishSelectedControlStream({
             streamId: tabId,
             appId: 'com.google.Chrome',
@@ -836,23 +866,29 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
 
         const app = target.app;
         const targetWindowId = target.window?.id ?? app.windows?.[0]?.id ?? app.appId;
-        publishSelectedControlStream({
-          streamId: targetWindowId,
-          appId: app.appId,
-          appName: app.name,
-          appIcon: app.icon ?? null,
-          windowId: targetWindowId,
-          windowName: target.window?.title ?? app.windows?.[0]?.title ?? app.name,
-          timestamp: now,
-          createdAt: now,
-          updatedAt: now,
-          status: 'running',
-          frames: [],
-          annotations: [],
-          sessionId,
-          agentId,
-          type: 'app',
-        });
+        const focusResult = await p1_desktopTools.desktop(
+          {
+            action: 'focus',
+            appId: app.appId,
+            appName: app.name,
+            windowId: targetWindowId,
+            ...(target.window?.title ? { windowTitle: target.window.title } : {}),
+          } as any,
+          'UI: Focus app from live stream app picker',
+          {
+            agentId,
+            hiddenFromConversation: true,
+            sessionId,
+            source: 'user',
+            userHidden: true,
+            userInitiated: true,
+            workspaceId: workspaceId ?? undefined,
+          }
+        );
+        if (!focusResult.success) {
+          throw new Error(focusResult.error || `Failed to focus ${app.name}.`);
+        }
+        keepDesktopStreamPrimary();
         return;
       }
 
@@ -973,61 +1009,17 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         console.warn('[WebRTCLiveStreamWindow] App focus before control failed:', error);
       }
 
-      const result = await p1_desktopTools.desktop(
-        {
-          action: 'view',
-          appId: app.appId,
-          appName: app.name,
-          ...(windowId ? { windowId } : {}),
-          streamTransport: 'webrtc',
-        } as any,
-        'UI: Start app WebRTC control from live stream app picker',
-        {
-          agentId,
-          hiddenFromConversation: true,
-          sessionId,
-          source: 'user',
-          userHidden: true,
-          userInitiated: true,
-          workspaceId: workspaceId ?? undefined,
-        }
-      );
-      if (!result.success) {
-        throw new Error(result.error || `Failed to start control for ${app.name}.`);
-      }
-
-      const data = result.data as Record<string, unknown> | undefined;
-      const nextStreamId =
-        typeof data?.streamId === 'string' && data.streamId.trim().length > 0
-          ? data.streamId.trim()
-          : typeof data?.windowId === 'string' && data.windowId.trim().length > 0
-            ? data.windowId.trim()
-            : windowId;
-      if (nextStreamId) {
-        const resultWindowId =
-          typeof data?.windowId === 'string' && data.windowId.trim().length > 0
-            ? data.windowId.trim()
-            : windowId;
-        publishSelectedControlStream({
-          streamId: nextStreamId,
-          appId: app.appId,
-          appName: app.name,
-          appIcon: app.icon ?? null,
-          windowId: resultWindowId ?? nextStreamId,
-          windowName: windowTitle ?? app.windows?.[0]?.title ?? app.name,
-          timestamp: now,
-          createdAt: now,
-          updatedAt: now,
-          status: 'running',
-          frames: [],
-          annotations: [],
-          sessionId,
-          agentId,
-          type: 'app',
-        });
-      }
+      keepDesktopStreamPrimary();
     },
-    [agentId, desktopDisplayId, onOpenStream, publishSelectedControlStream, sessionId, workspaceId]
+    [
+      agentId,
+      desktopDisplayId,
+      keepDesktopStreamPrimary,
+      onOpenStream,
+      publishSelectedControlStream,
+      sessionId,
+      workspaceId,
+    ]
   );
 
   const renderKeyboardActionControl = (panelPlacement: 'header' | 'dock-left') => (

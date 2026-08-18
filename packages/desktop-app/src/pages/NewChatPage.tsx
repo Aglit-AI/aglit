@@ -3601,8 +3601,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const isMobileEmbeddedNewChat = detectMobileEmbed();
   const embeddedLiveStream = React.useMemo(
     () =>
-      focusedLiveStream ??
-      configuredPrimaryLiveStream ??
+      (isAppLikeLiveStream(focusedLiveStream) ? null : focusedLiveStream) ??
+      (isAppLikeLiveStream(configuredPrimaryLiveStream) ? null : configuredPrimaryLiveStream) ??
       configuredDesktopLiveStream ??
       desktopLiveStream ??
       (isMobileEmbeddedNewChat
@@ -3689,15 +3689,90 @@ export const NewChatPage = React.memo(function NewChatPage() {
     ]
   );
   const handleSelectLiveStreamTile = React.useCallback(
-    (streamId: string) => {
+    (streamId: string, requestedSessionId?: string | null) => {
       const selectedStream = liveStreams.find(stream => stream.streamId === streamId) ?? null;
-      const targetSessionId = selectedStream?.sessionId?.trim() || streamSessionId;
+      const targetSessionId =
+        requestedSessionId?.trim() || selectedStream?.sessionId?.trim() || streamSessionId;
+      if (isAppLikeLiveStream(selectedStream)) {
+        const selectedWindowId =
+          typeof selectedStream?.windowId === 'string' ||
+          typeof selectedStream?.windowId === 'number'
+            ? selectedStream.windowId
+            : undefined;
+        void p1_desktopTools
+          .desktop(
+            {
+              action: 'focus',
+              ...(selectedStream?.appId ? { appId: selectedStream.appId } : {}),
+              ...(selectedStream?.appName ? { appName: selectedStream.appName } : {}),
+              ...(selectedWindowId != null ? { windowId: selectedWindowId } : {}),
+              ...(selectedStream?.windowName ? { windowTitle: selectedStream.windowName } : {}),
+            } as any,
+            'UI: Focus app selected from stream picker',
+            {
+              agentId: stableSessionLaunchAgentId ?? undefined,
+              hiddenFromConversation: true,
+              sessionId: targetSessionId ?? undefined,
+              source: 'user',
+              userHidden: true,
+              userInitiated: true,
+              workspaceId: effectiveRemoteWorkspaceTaskScopeId ?? undefined,
+            }
+          )
+          .catch(error => {
+            console.warn('[NewChatPage] Failed to focus selected app stream target:', error);
+          });
+        if (desktopLiveStream) {
+          handleFocusLiveStream(
+            desktopLiveStream.sessionId?.trim() || targetSessionId,
+            desktopLiveStream.streamId,
+            { requestRetry: false }
+          );
+        }
+        return;
+      }
+      if (isBrowserLikeLiveStream(selectedStream) && selectedStream?.tabId != null) {
+        void p1_browserTools
+          .browser(
+            {
+              action: 'switch_tab',
+              tabId: selectedStream.tabId,
+              ...(selectedStream.windowId != null ? { windowId: selectedStream.windowId } : {}),
+            } as any,
+            'UI: Focus browser tab selected from stream picker',
+            {
+              agentId: stableSessionLaunchAgentId ?? undefined,
+              hiddenFromConversation: true,
+              sessionId: targetSessionId ?? undefined,
+              source: 'user',
+              userHidden: true,
+              userInitiated: true,
+              workspaceId: effectiveRemoteWorkspaceTaskScopeId ?? undefined,
+            }
+          )
+          .catch(error => {
+            console.warn('[NewChatPage] Failed to focus selected browser tab:', error);
+          });
+      }
       handleFocusLiveStream(targetSessionId, streamId, {
         requestRetry:
           isBrowserLikeLiveStream(selectedStream) || isAppLikeLiveStream(selectedStream),
       });
     },
-    [handleFocusLiveStream, liveStreams, streamSessionId]
+    [
+      desktopLiveStream,
+      effectiveRemoteWorkspaceTaskScopeId,
+      handleFocusLiveStream,
+      liveStreams,
+      stableSessionLaunchAgentId,
+      streamSessionId,
+    ]
+  );
+  const handleOpenStreamFromStage = React.useCallback(
+    (targetSessionId: string, streamId: string) => {
+      handleSelectLiveStreamTile(streamId, targetSessionId);
+    },
+    [handleSelectLiveStreamTile]
   );
   const embeddedLiveStreamExpanded = Boolean(expandedLiveStream);
   const initialDesktopPlaceholderStream = React.useMemo<WorkspaceConfiguredStream | null>(
@@ -3718,7 +3793,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
   // and hides the active desktop session until the user taps it.
   const shouldUseCompactStreamStage = false;
   const streamStagePrimaryStream =
-    expandedLiveStream ?? (shouldUseCompactStreamStage ? null : embeddedLiveStream);
+    (isAppLikeLiveStream(expandedLiveStream) ? desktopLiveStream : expandedLiveStream) ??
+    (shouldUseCompactStreamStage ? null : embeddedLiveStream);
   const streamStagePrimaryConfiguredStream =
     !shouldUseCompactStreamStage && !expandedLiveStream && !streamStagePrimaryStream
       ? (configuredDesktopStream ?? configuredFocusedStreams[0] ?? initialDesktopPlaceholderStream)
@@ -8189,7 +8265,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                   allStreams={streamStageAvailableStreams}
                   onToggleFullscreen={handleToggleLiveStreamFullscreen}
                   onClose={handleCloseEmbeddedLiveStream}
-                  onOpenStream={handleFocusLiveStream}
+                  onOpenStream={handleOpenStreamFromStage}
                   onOpenComputer={handleOpenComputerFromStreamStage}
                   onRetry={() => {
                     if (!streamStagePrimaryConfiguredStream) {
