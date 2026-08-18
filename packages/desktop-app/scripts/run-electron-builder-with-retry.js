@@ -10,6 +10,8 @@
  */
 
 const { spawn, spawnSync } = require('child_process');
+const { rmSync } = require('fs');
+const path = require('path');
 
 const maxRetries = Number(process.env.AGLIT_ELECTRON_BUILDER_RETRIES || '3');
 const retryDelayMs = Number(process.env.AGLIT_ELECTRON_BUILDER_RETRY_DELAY_MS || '15000');
@@ -30,6 +32,25 @@ function appendWithLimit(current, chunk) {
 
 function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+function cleanPackagedAppDirectory() {
+  const releaseRoot = process.env.AGLIT_RELEASE_DIR
+    ? path.resolve(__dirname, '..', '..', '..', process.env.AGLIT_RELEASE_DIR)
+    : path.resolve(__dirname, '..', '..', '..', 'release');
+  const arch = builderArgs.includes('--x64') ? 'x64' : process.arch;
+  const appDirectory = builderArgs.includes('--mac')
+    ? path.join(releaseRoot, arch === 'arm64' ? 'mac-arm64' : 'mac')
+    : builderArgs.includes('--win')
+      ? path.join(releaseRoot, 'win-unpacked')
+      : null;
+
+  if (!appDirectory) {
+    return;
+  }
+
+  rmSync(appDirectory, { recursive: true, force: true });
+  console.log(`[builder-retry] Cleaned generated app directory: ${appDirectory}`);
 }
 
 function isTransientBuilderError(output) {
@@ -140,6 +161,8 @@ function quoteForCmd(arg) {
 }
 
 async function main() {
+  cleanPackagedAppDirectory();
+
   for (let attempt = 1; attempt <= maxRetries; attempt += 1) {
     const start = Date.now();
     console.log(
