@@ -3869,6 +3869,7 @@ needs_rewrite = (
     current_executable != expected_executable
     or current_workdir != expected_workdir
     or current_resources != expected_resources
+    or env.get('AGLIT_PUBLIC_API_BASE_URL') != 'https://app.aglit.ai'
     or not expected_worker_public_key
     or env.get('AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY') != expected_worker_public_key
 )
@@ -3891,6 +3892,7 @@ env.update({
     'AGLIT_MANAGED_APP_RENICE': env.get('AGLIT_MANAGED_APP_RENICE', '1'),
     'AGLIT_MANAGED_APP_NICE': env.get('AGLIT_MANAGED_APP_NICE', '-20'),
     'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
+    'AGLIT_PUBLIC_API_BASE_URL': 'https://app.aglit.ai',
     'AGLIT_SDK_XPC_ONLY': '0',
     'PYTHONDONTWRITEBYTECODE': '1',
     'AGLIT_REMOTE_ACCESS_DEVICE_ID': device_id,
@@ -4372,6 +4374,7 @@ program_args[0] = executable
 payload['ProgramArguments'] = program_args
 payload['WorkingDirectory'] = os.path.expanduser('~')
 environment = dict(payload.get('EnvironmentVariables') or {})
+environment['AGLIT_PUBLIC_API_BASE_URL'] = 'https://app.aglit.ai'
 environment['AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT'] = os.path.join(
     app_path, 'Contents', 'Resources', 'workspaces'
 )
@@ -5410,6 +5413,7 @@ payload = {{
         'AGLIT_MANAGED_APP_RENICE': os.environ.get('AGLIT_MANAGED_APP_RENICE', '1'),
         'AGLIT_MANAGED_APP_NICE': os.environ.get('AGLIT_MANAGED_APP_NICE', '-20'),
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
+        'AGLIT_PUBLIC_API_BASE_URL': 'https://app.aglit.ai',
         'AGLIT_SDK_XPC_ONLY': '0',
         'PYTHONDONTWRITEBYTECODE': '1',
         'AGLIT_REMOTE_ACCESS_DEVICE_ID': device_id,
@@ -5554,6 +5558,7 @@ def clear_guest_launch_env_overrides(vm_name):
         'AGLIT_MANAGED_WORKSPACE_IDS',
         'AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT',
         'AGLIT_USER_DATA_PATH',
+        'AGLIT_PUBLIC_API_BASE_URL',
         'AGLIT_PROXY_DUMMY_TOKEN',
         'AGLIT_LOCAL_MODEL_PROXY_BASE_URL',
         'AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT',
@@ -5581,6 +5586,9 @@ def open_guest_app(vm_name, app_path, env_overrides=None):
         'AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT': '0',
         'AGLIT_MANAGED_GENERATION_NICE': os.environ.get('AGLIT_MANAGED_GENERATION_NICE') or '0',
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
+        # A packaged managed app must never inherit a local-dev URL from the
+        # user's launchd environment.
+        'AGLIT_PUBLIC_API_BASE_URL': 'https://app.aglit.ai',
         'AGLIT_PROXY_DUMMY_TOKEN': os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'),
         'AGLIT_LOCAL_MODEL_PROXY_BASE_URL': os.environ.get(
             'AGLIT_LOCAL_MODEL_PROXY_BASE_URL',
@@ -5644,6 +5652,7 @@ if [ -d {q(target_app)} ]; then
   launchctl setenv AGLIT_MANAGED_APP_RENICE {q(os.environ.get('AGLIT_MANAGED_APP_RENICE', '1'))}
   launchctl setenv AGLIT_MANAGED_APP_NICE {q(os.environ.get('AGLIT_MANAGED_APP_NICE', '-20'))}
   launchctl setenv AGLIT_SKIP_STARTUP_RUNTIME_ENSURE 1
+  launchctl setenv AGLIT_PUBLIC_API_BASE_URL https://app.aglit.ai
   launchctl setenv AGLIT_PROXY_DUMMY_TOKEN local-signed-proxy
   launchctl setenv AGLIT_LOCAL_MODEL_PROXY_BASE_URL http://127.0.0.1:49281/backend-api/codex
   if [ -f "$plist" ]; then
@@ -6088,17 +6097,19 @@ done''',
                 )
                 if handoff.get('updateRequired'):
                     candidate_fingerprint = (handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
-                    # Promotion changes generation-owned app/API bytes. The launchd supervisor owns
-                    # the stable listener, tunnel connector, persistent publisher, and provider
-                    # processes, so rotating it as part of an otherwise healthy deploy creates a
-                    # real public outage and interrupts active work. Point the LaunchAgent at the
-                    # promoted bundle for its next natural start without reloading the running job.
+                    # launchd caches ProgramArguments. Updating the plist without reloading it leaves
+                    # the old supervisor running indefinitely, so activate the promoted controller
+                    # and verify that it restored the same durable generation. Provider/Codex trees
+                    # are independently parented and are not targeted by this LaunchAgent reload.
                     set_managed_supervisor_app_path(vm_name, generation_app_path)
-                    print(
-                        'deferred changed supervisor activation until the next natural LaunchAgent '
-                        f'start; preserving the live controller and generation {generation_id} '
-                        f'(next supervisor fingerprint {candidate_fingerprint})'
+                    reload_managed_supervisor_launch_agent(vm_name)
+                    verify_managed_supervisor_handoff(
+                        vm_name,
+                        supervisor_port,
+                        generation_id,
+                        candidate_fingerprint,
                     )
+                    print(f'activated changed supervisor {candidate_fingerprint}')
                 else:
                     current_fingerprint = (handoff.get('currentBuild') or {}).get('supervisorFingerprint')
                     # The supervisor owns the stable localhost listener used by native provider
@@ -8312,6 +8323,7 @@ needs_rewrite = (
     current_executable != expected_executable
     or current_workdir != expected_workdir
     or current_resources != expected_resources
+    or env.get('AGLIT_PUBLIC_API_BASE_URL') != 'https://app.aglit.ai'
     or not expected_worker_public_key
     or env.get('AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY') != expected_worker_public_key
 )
@@ -8334,6 +8346,7 @@ env.update({
     'AGLIT_MANAGED_APP_RENICE': env.get('AGLIT_MANAGED_APP_RENICE', '1'),
     'AGLIT_MANAGED_APP_NICE': env.get('AGLIT_MANAGED_APP_NICE', '-20'),
     'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
+    'AGLIT_PUBLIC_API_BASE_URL': 'https://app.aglit.ai',
     'AGLIT_SDK_XPC_ONLY': '0',
     'PYTHONDONTWRITEBYTECODE': '1',
     'AGLIT_REMOTE_ACCESS_DEVICE_ID': device_id,
@@ -8814,6 +8827,7 @@ program_args[0] = executable
 payload['ProgramArguments'] = program_args
 payload['WorkingDirectory'] = os.path.expanduser('~')
 environment = dict(payload.get('EnvironmentVariables') or {})
+environment['AGLIT_PUBLIC_API_BASE_URL'] = 'https://app.aglit.ai'
 environment['AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT'] = os.path.join(
     app_path, 'Contents', 'Resources', 'workspaces'
 )
@@ -9843,6 +9857,7 @@ payload = {{
         'AGLIT_MANAGED_APP_RENICE': os.environ.get('AGLIT_MANAGED_APP_RENICE', '1'),
         'AGLIT_MANAGED_APP_NICE': os.environ.get('AGLIT_MANAGED_APP_NICE', '-20'),
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
+        'AGLIT_PUBLIC_API_BASE_URL': 'https://app.aglit.ai',
         'AGLIT_SDK_XPC_ONLY': '0',
         'PYTHONDONTWRITEBYTECODE': '1',
         'AGLIT_REMOTE_ACCESS_DEVICE_ID': device_id,
@@ -9987,6 +10002,7 @@ def clear_guest_launch_env_overrides(vm_name):
         'AGLIT_MANAGED_WORKSPACE_IDS',
         'AGLIT_BUNDLED_PACKAGE_RESOURCES_ROOT',
         'AGLIT_USER_DATA_PATH',
+        'AGLIT_PUBLIC_API_BASE_URL',
         'AGLIT_PROXY_DUMMY_TOKEN',
         'AGLIT_LOCAL_MODEL_PROXY_BASE_URL',
         'AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT',
@@ -10014,6 +10030,9 @@ def open_guest_app(vm_name, app_path, env_overrides=None):
         'AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT': '0',
         'AGLIT_MANAGED_GENERATION_NICE': os.environ.get('AGLIT_MANAGED_GENERATION_NICE') or '0',
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
+        # A packaged managed app must never inherit a local-dev URL from the
+        # user's launchd environment.
+        'AGLIT_PUBLIC_API_BASE_URL': 'https://app.aglit.ai',
         'AGLIT_PROXY_DUMMY_TOKEN': os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'),
         'AGLIT_LOCAL_MODEL_PROXY_BASE_URL': os.environ.get(
             'AGLIT_LOCAL_MODEL_PROXY_BASE_URL',
@@ -10074,6 +10093,7 @@ if [ -d {q(target_app)} ]; then
   launchctl setenv AGLIT_MANAGED_APP_RENICE {q(os.environ.get('AGLIT_MANAGED_APP_RENICE', '1'))}
   launchctl setenv AGLIT_MANAGED_APP_NICE {q(os.environ.get('AGLIT_MANAGED_APP_NICE', '-20'))}
   launchctl setenv AGLIT_SKIP_STARTUP_RUNTIME_ENSURE 1
+  launchctl setenv AGLIT_PUBLIC_API_BASE_URL https://app.aglit.ai
   launchctl setenv AGLIT_PROXY_DUMMY_TOKEN local-signed-proxy
   launchctl setenv AGLIT_LOCAL_MODEL_PROXY_BASE_URL http://127.0.0.1:49281/backend-api/codex
   if [ -f "$plist" ]; then
@@ -10516,17 +10536,19 @@ done''',
                 )
                 if handoff.get('updateRequired'):
                     candidate_fingerprint = (handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
-                    # Promotion changes generation-owned app/API bytes. The launchd supervisor owns
-                    # the stable listener, tunnel connector, persistent publisher, and provider
-                    # processes, so rotating it as part of an otherwise healthy deploy creates a
-                    # real public outage and interrupts active work. Point the LaunchAgent at the
-                    # promoted bundle for its next natural start without reloading the running job.
+                    # launchd caches ProgramArguments. Updating the plist without reloading it leaves
+                    # the old supervisor running indefinitely, so activate the promoted controller
+                    # and verify that it restored the same durable generation. Provider/Codex trees
+                    # are independently parented and are not targeted by this LaunchAgent reload.
                     set_managed_supervisor_app_path(vm_name, generation_app_path)
-                    print(
-                        'deferred changed supervisor activation until the next natural LaunchAgent '
-                        f'start; preserving the live controller and generation {generation_id} '
-                        f'(next supervisor fingerprint {candidate_fingerprint})'
+                    reload_managed_supervisor_launch_agent(vm_name)
+                    verify_managed_supervisor_handoff(
+                        vm_name,
+                        supervisor_port,
+                        generation_id,
+                        candidate_fingerprint,
                     )
+                    print(f'activated changed supervisor {candidate_fingerprint}')
                 else:
                     current_fingerprint = (handoff.get('currentBuild') or {}).get('supervisorFingerprint')
                     # The supervisor owns the stable localhost listener used by native provider
