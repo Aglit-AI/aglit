@@ -119,12 +119,15 @@ export const runWorkspaceTaskQualityReviewProcessHarness = async (): Promise<
     const fingerprints: string[] = [];
     const refreshCount = 4;
     for (let index = 0; index < refreshCount; index += 1) {
-      if (index > 0) {
+      if (index === 2) {
         const previous = await storage.get<any>(REVIEW_DATABASE, WORKSPACE_ID);
         assert(previous);
         await storage.put(REVIEW_DATABASE, WORKSPACE_ID, {
           ...previous,
-          agentReview: { ...previous.agentReview, status: 'stale' },
+          agentReview: {
+            ...previous.agentReview,
+            requestedAt: Date.now() - 8 * 60 * 60 * 1000 - 1,
+          },
         });
       }
 
@@ -133,10 +136,16 @@ export const runWorkspaceTaskQualityReviewProcessHarness = async (): Promise<
         { agentId: PRIMARY_AGENT_ID, sessionId: `review-refresh-${index}` } as never
       );
       assert.equal(result.isError, false);
-      await waitFor(
-        async () => reviewInvocationCount === index + 1,
-        `review invocation ${index + 1}`
-      );
+      const expectedInvocationCount = index < 2 ? 1 : 2;
+      if (index === 0 || index === 2) {
+        await waitFor(
+          async () => reviewInvocationCount === expectedInvocationCount,
+          `review invocation ${expectedInvocationCount}`
+        );
+      } else {
+        await new Promise(resolve => setTimeout(resolve, 20));
+        assert.equal(reviewInvocationCount, expectedInvocationCount);
+      }
       await waitFor(
         async () => {
           const artifact = await storage.get<any>(REVIEW_DATABASE, WORKSPACE_ID);
@@ -153,7 +162,7 @@ export const runWorkspaceTaskQualityReviewProcessHarness = async (): Promise<
     const finalArtifact = await storage.get<any>(REVIEW_DATABASE, WORKSPACE_ID);
     assert.equal(finalTasks.length, baselineTasks.length);
     assert.equal(finalTasks.length - baselineTasks.length, 0);
-    assert.equal(reviewInvocationCount, refreshCount);
+    assert.equal(reviewInvocationCount, 2);
     assert.equal(new Set(fingerprints).size, 1, 'task evidence fingerprint must stabilize');
     assert.equal(artifactKeys.length, 1);
     assert.equal(artifactKeys[0], WORKSPACE_ID);
@@ -179,7 +188,7 @@ describe('workspace task quality review process harness', () => {
     const report = await runWorkspaceTaskQualityReviewProcessHarness();
     console.log(JSON.stringify(report));
     expect(report).toMatchObject({
-      reviewInvocations: 4,
+      reviewInvocations: 2,
       taskRecordsCreated: 0,
       reviewerToolIds: ['p1_system'],
       artifactKeys: [WORKSPACE_ID],

@@ -42,7 +42,7 @@ describe('workspace task quality review recursion real-process integration', () 
       throw new Error(`Harness report missing. stderr:\n${errors}\nstdout:\n${output}`);
     const report = JSON.parse(reportLine.slice(reportLine.indexOf('{')));
     expect(report).toMatchObject({
-      reviewInvocations: 4,
+      reviewInvocations: 2,
       taskRecordsCreated: 0,
       reviewerToolIds: ['p1_system'],
       artifactKeys: ['review-recursion-process-harness'],

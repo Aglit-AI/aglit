@@ -43,20 +43,17 @@ describe('TasksPage responsive controls', () => {
     expect(tasksPageSource).not.toContain('setTaskFiltersOpen');
   });
 
-  it('uses the selected date range and compact update controls on small screens', () => {
-    expect(tasksPageSource).toContain(
-      '<span className="sm:hidden">{formatWeekRange(selectedWeekStartMs)}</span>'
-    );
+  it('uses the selected date range and compact Agent Review control on small screens', () => {
+    expect(tasksPageSource).toContain('className="min-w-0 truncate sm:hidden"');
+    expect(tasksPageSource).toContain('{formatWeekRange(selectedWeekStartMs)}');
     expect(tasksPageSource).toContain('<span className="hidden sm:inline">This week</span>');
-    expect(taskReviewSummarySource).toContain(
-      '<span className="hidden xl:inline">Get Update</span>'
-    );
-    expect(taskReviewSummarySource).toContain('title="Get task status update"');
-    expect(tasksPageSource).toContain('data-mobile-task-update-button="true"');
-    expect(tasksPageSource).toContain('reviewSummary={taskReviewSummary}');
+    expect(taskReviewSummarySource).toContain('data-workspace-task-review-summary="true"');
+    expect(taskReviewSummarySource).toContain('aria-label="Open Agent Review"');
+    expect(taskReviewSummarySource).toContain('title="Open Agent Review"');
+    expect(tasksPageSource).toContain('data-tasks-review-summary-row="true"');
     expect(tasksPageSource).not.toContain('mobileReviewSummary=');
     expect(tasksPageSource).toContain('onOpen={() => setTaskSummaryOpen(true)}');
-    expect(tasksPageSource).toContain('void handleRefreshTaskSummary();');
+    expect(tasksPageSource).not.toContain('handleRefreshTaskSummary');
     expect(tasksPageSource).toContain(
       "tasksView === 'board' ? 'Switch to list view' : 'Switch to board view'"
     );
@@ -73,7 +70,7 @@ describe('TasksPage responsive controls', () => {
 
   it('keeps notification settings in user settings instead of the Tasks toolbar', () => {
     expect(tasksPageSource).toContain(
-      'aglit-tasks-actions flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2'
+      'aglit-tasks-actions flex min-w-0 flex-nowrap items-center gap-1.5 sm:flex-wrap sm:gap-2'
     );
     expect(tasksPageSource).not.toContain('aria-label="Notification settings"');
     expect(settingsDialogSource).toContain("id: 'account-notifications'");
@@ -102,20 +99,6 @@ describe('TasksPage responsive controls', () => {
     );
     expect(indexCss).toContain("> [data-chat-attachment-trigger='true'] {");
     expect(indexCss).not.toContain('.aglit-new-chat-composer-actions > div button');
-  });
-
-  it('returns a current task progress snapshot even when the live audit transport is unavailable', () => {
-    expect(taskReviewSummarySource).toContain("'Get a task progress update'");
-    expect(tasksPageSource).toContain('const applyLocalProgressSnapshot = (reason?: string) =>');
-    const immediateSnapshotIndex = tasksPageSource.indexOf('    applyLocalProgressSnapshot();');
-    const liveReviewIndex = tasksPageSource.indexOf('withTaskProgressReviewTimeout(');
-    expect(immediateSnapshotIndex).toBeGreaterThan(0);
-    expect(liveReviewIndex).toBeGreaterThan(immediateSnapshotIndex);
-    expect(tasksPageSource).toContain('applyLocalProgressSnapshot(transportStatusReason)');
-    expect(tasksPageSource).toContain(
-      "applyLocalProgressSnapshot(error instanceof Error ? error.message : 'Live audit unavailable')"
-    );
-    expect(tasksPageSource).toContain("action: 'summarize_workspace'");
   });
 
   it('keys persisted updates by workspace and agent while retaining the selected range', () => {

@@ -59,7 +59,7 @@ describe('NewChatPage stream and composer layout', () => {
     expect(newChatPageSource).not.toContain('WorkspaceTaskReviewSummary');
     expect(newChatPageSource).not.toContain('reviewSummary=');
     expect(newChatPageSource).not.toContain('mobileReviewSummary=');
-    expect(tasksPageSource).toContain('reviewSummary={taskReviewSummary}');
+    expect(tasksPageSource).toContain('data-tasks-review-summary-row="true"');
     expect(tasksPageSource).not.toContain('mobileReviewSummary=');
   });
 
@@ -159,8 +159,10 @@ describe('NewChatPage stream and composer layout', () => {
       '@media (min-width: 640px) {\n  .aglit-new-chat-main-shell-padded {'
     );
 
-    expect(newChatPageSource).toContain("'aglit-new-chat-main-shell-padded px-5 pt-4 sm:px-7'");
-    expect(paddedShellRule).toContain('max(1.25rem, env(safe-area-inset-bottom))');
+    expect(newChatPageSource).toContain(
+      "'aglit-new-chat-main-shell-padded px-2 pt-2 sm:px-7 sm:pt-4'"
+    );
+    expect(paddedShellRule).toContain('max(0.5rem, env(safe-area-inset-bottom))');
     expect(widePaddedShellRule).toContain('max(1.75rem, env(safe-area-inset-bottom))');
     expect(newChatPageSource).not.toContain("'px-5 pb-0 pt-4 sm:px-7 sm:pb-0'");
   });
@@ -276,11 +278,12 @@ describe('NewChatPage stream and composer layout', () => {
 
   it('keeps web shell padding until fullscreen stream mode takes over', () => {
     const shellMatches =
-      newChatPageSource.match(/aglit-new-chat-main-shell[^\n]+px-5 pb-5 pt-4 sm:px-7 sm:pb-7/g) ??
-      [];
+      newChatPageSource.match(
+        /aglit-new-chat-main-shell[^\n]+px-2 pb-2 pt-2 sm:px-7 sm:pb-7 sm:pt-4/g
+      ) ?? [];
     expect(shellMatches.length).toBeGreaterThanOrEqual(1);
     expect(newChatPageSource).toContain(
-      "fullscreenLiveStreamId ? 'p-0' : 'px-5 pb-5 pt-4 sm:px-7 sm:pb-7'"
+      "'aglit-new-chat-main-shell-padded px-2 pt-2 sm:px-7 sm:pt-4'"
     );
     expect(newChatPageSource).not.toMatch(/aglit-new-chat-main-shell[^\n]+(?:pl-|pr-)/);
   });
@@ -309,9 +312,7 @@ describe('NewChatPage stream and composer layout', () => {
   });
 
   it('keeps compact chat and stream frames inside the available height', () => {
-    expect(newChatPageSource).toContain(
-      'className={`relative h-full min-h-0 overflow-hidden rounded-[20px] border-0 bg-white'
-    );
+    expect(newChatPageSource).toContain('rounded-[12px] border-0 bg-white sm:rounded-[20px]');
     expect(newChatPageSource).toContain(
       'aglit-new-chat-desktop-frame relative flex h-full min-h-0 flex-col overflow-hidden'
     );
@@ -411,7 +412,7 @@ describe('NewChatPage stream and composer layout', () => {
   });
 
   it('keeps the web stream framed while the composer retains its safe-area inset', () => {
-    expect(newChatPageSource).toContain('px-5 pb-5 pt-4 sm:px-7 sm:pb-7');
+    expect(newChatPageSource).toContain('px-2 pb-2 pt-2 sm:px-7 sm:pb-7 sm:pt-4');
     expect(newChatPageSource).not.toContain('px-5 pb-0 pt-4 sm:px-7 sm:pb-0');
     expect(indexCss).toContain('bottom: max(0.5rem, env(safe-area-inset-bottom))');
   });
