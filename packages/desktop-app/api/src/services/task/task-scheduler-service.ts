@@ -3959,9 +3959,23 @@ export class TaskSchedulerService {
         (candidate.chatSessionId === sessionId ||
           this.getTaskRunProviderSessionIds(candidate).includes(sessionId))
     );
-    const selectedRunId = input.runId || persistedRun?.id;
-    let directlySelectedRun = selectedRunId ? await this.durableRuntime.get(selectedRunId) : null;
-    if (!directlySelectedRun && selectedRunId && persistedRun?.id === selectedRunId) {
+    const selectedRunId = input.runId || persistedRun?.id || randomUUID();
+    let directlySelectedRun = await this.durableRuntime.get(selectedRunId);
+    if (!directlySelectedRun) {
+      const startedAt = new Date().toISOString();
+      const {
+        finishedAt: _finishedAt,
+        errorDetails: _errorDetails,
+        ...reopenedProjection
+      } = persistedRun ?? {};
+      await this.taskService.recordTaskRun(task.id, {
+        ...reopenedProjection,
+        id: selectedRunId,
+        status: 'running',
+        chatSessionId: sessionId,
+        startedAt: persistedRun?.startedAt ?? startedAt,
+        summary: `Task "${task.name || task.id}" continued in its existing session.`,
+      });
       const restored = await this.taskRunEnqueue.enqueue({
         taskId: task.id,
         runId: selectedRunId,
@@ -3970,37 +3984,32 @@ export class TaskSchedulerService {
         trigger: {
           kind: 'manual',
           key: `restored-continuation:${selectedRunId}`,
-          occurredAt: Date.parse(persistedRun.startedAt),
-          payload: { recoveredFromPersistedProjection: true },
+          occurredAt: Date.parse(persistedRun?.startedAt ?? startedAt),
+          payload: { recoveredFromPersistedProjection: Boolean(persistedRun) },
         },
       });
       if (restored.run.id !== selectedRunId) return null;
-      if (
-        restored.run.state === 'waiting' &&
-        !(await this.durableRuntime.setState(selectedRunId, 'paused'))
-      ) {
-        return null;
-      }
       directlySelectedRun = await this.durableRuntime.get(selectedRunId);
       appendTaskSchedulerDebugLog('durable_runtime.missing_continuation_restored', {
         taskId: task.id,
         runId: selectedRunId,
         sessionId,
+        persistedRunFound: Boolean(persistedRun),
       });
     }
-    const run = selectedRunId
-      ? directlySelectedRun?.taskId === task.id && directlySelectedRun.sessionId === sessionId
+    const run =
+      directlySelectedRun?.taskId === task.id && directlySelectedRun.sessionId === sessionId
         ? directlySelectedRun
-        : null
-      : (await this.durableRuntime.list(500))
-          .filter(candidate => candidate.taskId === task.id && candidate.sessionId === sessionId)
-          .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+        : null;
     if (!run) return null;
 
     let activeRun: DurableTaskRun | null = run;
-    if (run.state === 'starting' || run.state === 'running') {
+    let providerAlive = false;
+    if (run.state === 'waiting') {
+      // The continuation owns this exact queued row below.
+    } else if (run.state === 'starting' || run.state === 'running') {
       const persistedProviderPid = this.readPersistedProviderInvocationPid(sessionId, task.id);
-      const providerAlive = Boolean(
+      providerAlive = Boolean(
         (run.providerPid &&
           this.isPersistedProviderInvocationAlive(sessionId, task.id, run.providerPid)) ||
         (persistedProviderPid && this.isManagedProviderProcessAlive(persistedProviderPid))
@@ -4029,6 +4038,15 @@ export class TaskSchedulerService {
     }
     if (!activeRun) return null;
 
+    if (!providerAlive && activeRun.state === 'waiting') {
+      activeRun = await this.durableRuntime.claim(
+        activeRun.id,
+        this.leaseOwnerId,
+        Math.max(DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS, 5 * 60_000)
+      );
+    }
+    if (!activeRun?.ownerId) return null;
+
     const result = await this.toolsProviderService.executeTool(
       TOOL_IDS.chat,
       {
@@ -4046,7 +4064,7 @@ export class TaskSchedulerService {
         metadata: {
           taskId: task.id,
           taskRunId: activeRun.id,
-          taskRunOwnerId: this.leaseOwnerId,
+          taskRunOwnerId: activeRun.ownerId,
           explicitTaskContinuation: true,
         },
       }

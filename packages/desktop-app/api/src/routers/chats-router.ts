@@ -699,6 +699,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         return;
       }
 
+      // Flush response headers before waiting for a provider invocation. Upstream proxies apply
+      // a shorter header timeout than the activation grace period, so an idle session would
+      // otherwise be aborted before this handler can emit its first connected event.
+      writeRemoteSseComment(remoteReq, res, 'connected');
+
       // Find the active session
       const findActiveSession = () =>
         getActiveProviderInvocations().find(s => s.sessionId === sessionId) ?? null;

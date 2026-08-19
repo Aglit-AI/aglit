@@ -202,7 +202,6 @@ import { shouldCompleteQueuedMessageOnProviderExit } from './provider-exit-final
 import {
   buildCodexNativeRecoveryResumePrompt,
   isLivePrewarmWaiterForAgent,
-  shouldBypassCodexNativeRecoveryResume,
   shouldBypassCodexPrewarmResume,
 } from './prewarm-resume-policy';
 
@@ -3992,8 +3991,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             workingDirectory?: string;
             workspaceId?: string;
             taskId?: string;
-            taskRunId?: string;
-            taskRunOwnerId?: string;
             parentTaskId?: string;
             securitySnapshot?: {
               terminalProfile?: {
@@ -4038,15 +4035,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           if (typeof parsed.taskId === 'string' && parsed.taskId.trim().length > 0) {
             sessionConfigTaskId = parsed.taskId.trim();
           }
-          if (typeof parsed.taskRunId === 'string' && parsed.taskRunId.trim().length > 0) {
-            sessionConfigTaskRunId = parsed.taskRunId.trim();
-          }
-          if (
-            typeof parsed.taskRunOwnerId === 'string' &&
-            parsed.taskRunOwnerId.trim().length > 0
-          ) {
-            sessionConfigTaskRunOwnerId = parsed.taskRunOwnerId.trim();
-          }
           if (typeof parsed.parentTaskId === 'string' && parsed.parentTaskId.trim().length > 0) {
             sessionConfigParentTaskId = parsed.parentTaskId.trim();
           }
@@ -4081,10 +4069,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         sessionConfigTaskRunOwnerId = ownerId;
       }
 
-      // Task session IDs are durable runtime identity, not authorization. If a concurrent
-      // generation replace made session-config temporarily unreadable or stale, retain the
-      // bounded task dispatch path from the canonical task-session shape. Provider ownership is
-      // still re-read and enforced from session-config immediately after process creation.
+      // A task-shaped session ID identifies task context only. Durable run ownership is accepted
+      // exclusively through the validated taskRunIdentity request above; session-config is a
+      // projection and may still contain a prior deployment generation's owner.
       sessionConfigTaskId ??= resolveTaskIdFromTaskSessionId(actualSessionId);
 
       const effectiveAgentProviderSettings =
@@ -5216,21 +5203,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
         throw new Error('No provider configured for agent or request.');
       }
 
-      const effectiveCodexResumeSessionId = shouldBypassCodexNativeRecoveryResume({
-        codexResumeSessionId: normalizedCodexResumeSessionId,
-        disableTools: disableToolsRequested,
-        isRecoverySession: isRecoverySession === true,
-        provider: effectiveProviderForAgent,
-      })
-        ? null
-        : normalizedCodexResumeSessionId;
-      if (normalizedCodexResumeSessionId && !effectiveCodexResumeSessionId) {
-        console.warn(
-          '🧹 [ProviderInvocationRouter] Bypassing Codex native recovery resume for ' +
-            actualSessionId +
-            '; starting a fresh MCP-backed invocation instead.'
-        );
-      }
+      const effectiveCodexResumeSessionId = normalizedCodexResumeSessionId;
       const nativeResumePrompt = buildCodexNativeRecoveryResumePrompt({
         attachmentPromptSection,
         userQuery,
@@ -5863,155 +5836,6 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
               // The session was already registered before startInvocation() to avoid race conditions
               // where the provider makes tool calls before the .then() callback runs.
               const providerPid = invocationHandle.pid;
-              // Task dispatch persists durable ownership immediately before invoking the provider.
-              // Re-read it after process creation so a request that entered while the session file was
-              // being updated cannot launch an unowned provider with stale or missing run identity.
-              try {
-                const latestSessionConfig = JSON.parse(
-                  fs.readFileSync(sessionConfigPath, 'utf8')
-                ) as {
-                  taskId?: unknown;
-                  taskRunId?: unknown;
-                  taskRunOwnerId?: unknown;
-                };
-                sessionConfigTaskId =
-                  typeof latestSessionConfig.taskId === 'string' &&
-                  latestSessionConfig.taskId.trim()
-                    ? latestSessionConfig.taskId.trim()
-                    : sessionConfigTaskId;
-                sessionConfigTaskRunId =
-                  typeof latestSessionConfig.taskRunId === 'string' &&
-                  latestSessionConfig.taskRunId.trim()
-                    ? latestSessionConfig.taskRunId.trim()
-                    : sessionConfigTaskRunId;
-                sessionConfigTaskRunOwnerId =
-                  typeof latestSessionConfig.taskRunOwnerId === 'string' &&
-                  latestSessionConfig.taskRunOwnerId.trim()
-                    ? latestSessionConfig.taskRunOwnerId.trim()
-                    : sessionConfigTaskRunOwnerId;
-              } catch (error) {
-                appendSessionProviderDebugLog(
-                  sessionPath,
-                  'provider_task_identity_refresh_failed',
-                  {
-                    error: error instanceof Error ? error.message : String(error),
-                  }
-                );
-              }
-              const localTaskRunOwnerId = `${process.env.AGLIT_DEPLOY_GENERATION_ID?.trim() || 'local'}:${process.pid}`;
-              if (sessionConfigTaskId && sessionConfigTaskRunId) {
-                try {
-                  const durableRuntime = container.resolve(DurableTaskRuntimeStore);
-                  let currentRun = await durableRuntime.get(sessionConfigTaskRunId);
-                  // A direct exact-session continuation can reach the provider before the
-                  // scheduler has reclaimed a recovered waiting run. The session config still
-                  // contains the prior generation owner, but the durable row has already
-                  // relinquished ownership. Atomically claim that exact row here instead of
-                  // killing a correctly resumed provider because of the stale file projection.
-                  // If another scheduler/provider wins the claim, this returns null and the
-                  // normal owner mismatch guard below continues to reject the duplicate launch.
-                  if (
-                    currentRun?.taskId === sessionConfigTaskId &&
-                    currentRun.sessionId === actualSessionId &&
-                    currentRun.state === 'waiting' &&
-                    currentRun.ownerId === null
-                  ) {
-                    const claimedRun = await durableRuntime.claim(
-                      sessionConfigTaskRunId,
-                      localTaskRunOwnerId,
-                      5 * 60_000
-                    );
-                    if (claimedRun) {
-                      currentRun = claimedRun;
-                      appendSessionProviderDebugLog(
-                        sessionPath,
-                        'provider_task_waiting_run_claimed',
-                        {
-                          taskId: sessionConfigTaskId,
-                          runId: sessionConfigTaskRunId,
-                          sessionId: actualSessionId,
-                          priorConfiguredOwnerId: sessionConfigTaskRunOwnerId ?? null,
-                          ownerId: localTaskRunOwnerId,
-                          providerPid,
-                        }
-                      );
-                    }
-                  }
-                  const durableOwnerMatchesLocalLaunch =
-                    currentRun?.taskId === sessionConfigTaskId &&
-                    currentRun.sessionId === actualSessionId &&
-                    currentRun.ownerId === localTaskRunOwnerId &&
-                    (currentRun.state === 'starting' || currentRun.state === 'running');
-                  if (
-                    durableOwnerMatchesLocalLaunch &&
-                    sessionConfigTaskRunOwnerId !== localTaskRunOwnerId
-                  ) {
-                    appendSessionProviderDebugLog(
-                      sessionPath,
-                      'provider_task_owner_reconciled_from_durable_runtime',
-                      {
-                        taskId: sessionConfigTaskId,
-                        runId: sessionConfigTaskRunId,
-                        sessionId: actualSessionId,
-                        configuredOwnerId: sessionConfigTaskRunOwnerId ?? null,
-                        durableOwnerId: currentRun?.ownerId ?? null,
-                        providerPid,
-                      }
-                    );
-                    sessionConfigTaskRunOwnerId = localTaskRunOwnerId;
-                    let persistedSessionConfig: Record<string, unknown> = {};
-                    try {
-                      persistedSessionConfig = JSON.parse(
-                        fs.readFileSync(sessionConfigPath, 'utf8')
-                      ) as Record<string, unknown>;
-                    } catch {
-                      // The durable identity below is complete and authoritative. Recreate only
-                      // the bounded task ownership fields if the stale projection is unreadable.
-                    }
-                    await writeSessionConfigFile(sessionConfigPath, {
-                      ...persistedSessionConfig,
-                      taskId: sessionConfigTaskId,
-                      taskRunId: sessionConfigTaskRunId,
-                      taskRunOwnerId: localTaskRunOwnerId,
-                      updatedAt: new Date().toISOString(),
-                    });
-                  }
-                } catch (error) {
-                  appendSessionProviderDebugLog(
-                    sessionPath,
-                    'provider_task_owner_durable_reconciliation_failed',
-                    {
-                      taskId: sessionConfigTaskId,
-                      runId: sessionConfigTaskRunId,
-                      sessionId: actualSessionId,
-                      configuredOwnerId: sessionConfigTaskRunOwnerId ?? null,
-                      localOwnerId: localTaskRunOwnerId,
-                      providerPid,
-                      error: error instanceof Error ? error.message : String(error),
-                    }
-                  );
-                }
-              }
-              if (sessionConfigTaskRunOwnerId) {
-                if (sessionConfigTaskRunOwnerId !== localTaskRunOwnerId) {
-                  appendSessionProviderDebugLog(
-                    sessionPath,
-                    'provider_task_owner_generation_mismatch',
-                    {
-                      taskId: sessionConfigTaskId ?? null,
-                      runId: sessionConfigTaskRunId ?? null,
-                      configuredOwnerId: sessionConfigTaskRunOwnerId,
-                      localOwnerId: localTaskRunOwnerId,
-                      providerPid,
-                    }
-                  );
-                  terminateChild('SIGTERM');
-                  cleanupResources();
-                  throw new Error(
-                    `Task run ${sessionConfigTaskRunId ?? '(unknown)'} belongs to ${sessionConfigTaskRunOwnerId}, not ${localTaskRunOwnerId}`
-                  );
-                }
-              }
               registerProviderInvocation(registryStreamId, {
                 process: { kill: invocationHandle.kill },
                 agentId,

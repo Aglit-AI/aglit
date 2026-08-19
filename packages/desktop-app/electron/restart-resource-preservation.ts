@@ -15,20 +15,9 @@ const PROVIDER_PROCESS_PATTERNS = [
   '@github/copilot/bin/copilot',
 ];
 
-const RESTART_RESOURCE_PROCESS_PATTERNS = [
-  ...PROVIDER_PROCESS_PATTERNS,
-  'mcp-stdio-server',
-  'standalone/mcp-stdio-server.js',
-  'screen-capture-helper',
-  'chrome-native-host.js',
-];
+const RESTART_RESOURCE_PROCESS_PATTERNS = ['screen-capture-helper', 'chrome-native-host.js'];
 
-const BRIDGE_RESOURCE_PROCESS_PATTERNS = [
-  'mcp-stdio-server',
-  'standalone/mcp-stdio-server.js',
-  'screen-capture-helper',
-  'chrome-native-host.js',
-];
+const BRIDGE_RESOURCE_PROCESS_PATTERNS = ['screen-capture-helper', 'chrome-native-host.js'];
 
 export const ORPHAN_PROCESS_PATTERNS = RESTART_RESOURCE_PROCESS_PATTERNS;
 
@@ -101,25 +90,6 @@ export const isBridgeResourceProcessCommand = (command: string): boolean => {
   return BRIDGE_RESOURCE_PROCESS_PATTERNS.some(pattern => normalized.includes(pattern));
 };
 
-export const isMcpStdioProcessCommand = (command: string): boolean => {
-  const normalized = normalizeProcessCommand(command);
-  return (
-    normalized.includes('mcp-stdio-server') || normalized.includes('standalone/mcp-stdio-server.js')
-  );
-};
-
-export const isDeployMcpCanaryProcessCommand = (command: string): boolean => {
-  if (!isMcpStdioProcessCommand(command)) {
-    return false;
-  }
-
-  const normalized = normalizeProcessCommand(command);
-  return (
-    normalized.includes('--deploy-canary') ||
-    /(?:^|\s)--session-id(?:=|\s+)deploy-mcp-canary-[^\s]+/i.test(normalized)
-  );
-};
-
 export const isPreservedProviderProcessCommand = (command: string): boolean =>
   shouldPreserveRestartResourcesOnAppRestart() && isProviderProcessCommand(command);
 
@@ -144,21 +114,6 @@ export const selectStaleBridgeResourcePids = (entries: RestartResourceProcessEnt
   return entries
     .filter(entry => isLiveProcessStat(entry.stat))
     .filter(entry => isBridgeResourceProcessCommand(entry.command))
-    .filter(entry => {
-      if (isMcpStdioProcessCommand(entry.command)) {
-        // Runtime promotion owns this short-lived process directly. Its parent is the stable
-        // supervisor rather than a provider, so the ordinary provider-parent test would reap it
-        // while the promotion gate is still waiting for initialize/tools/call. The supervisor
-        // closes stdin and terminates the canary after verification.
-        if (isDeployMcpCanaryProcessCommand(entry.command)) {
-          return false;
-        }
-        // The stdio bridge belongs to exactly one provider process. Preserve it only while that
-        // parent is still a live provider; after provider replacement its inherited stdin can
-        // never be rebound, so retaining it only leaves a dead "Transport closed" endpoint.
-        return entry.ppid === undefined || !liveProviderPids.has(entry.ppid);
-      }
-      return liveProviderPids.size === 0;
-    })
+    .filter(() => liveProviderPids.size === 0)
     .map(entry => entry.pid);
 };

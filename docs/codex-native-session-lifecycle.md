@@ -16,9 +16,10 @@ MCP bridge therefore treats an explicit legacy path as a workspace hint, not cha
 `agents/<agentId>/sessions/<sessionId>` already exists. This keeps live tool cards, backend-provided
 tool reasons, completed results, and later chat hydration on one durable timeline.
 
-If no usable native thread can be recovered—for example, for a legacy session whose provider log is
-missing—the chat tool falls back to bounded Aglit timeline replay. Other providers continue using
-timeline replay when they do not expose an equivalent native resume mechanism.
+Codex continuations always resume the recorded native thread from that agent-scoped session home.
+A missing rollout is surfaced as a recovery error instead of silently starting a replacement thread
+or replaying a synthesized transcript. Other providers may use timeline context when they do not
+expose an equivalent native resume mechanism.
 
 ```mermaid
 sequenceDiagram

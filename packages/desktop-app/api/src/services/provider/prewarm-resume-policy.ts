@@ -26,35 +26,6 @@ export function isLivePrewarmWaiterForAgent(
   return invocation?.status === 'active' && invocation.agentId === requestedAgentId;
 }
 
-export type CodexNativeRecoveryResumeLike =
-  | {
-      codexResumeSessionId?: string | null;
-      disableTools?: boolean;
-      isRecoverySession?: boolean;
-      provider?: string | null;
-    }
-  | null
-  | undefined;
-
-export function shouldBypassCodexNativeRecoveryResume(
-  invocation: CodexNativeRecoveryResumeLike
-): boolean {
-  if (!invocation || invocation.isRecoverySession !== true || invocation.disableTools === true) {
-    return false;
-  }
-  if (
-    typeof invocation.codexResumeSessionId !== 'string' ||
-    invocation.codexResumeSessionId.trim().length === 0
-  ) {
-    return false;
-  }
-  const provider = typeof invocation.provider === 'string' ? invocation.provider.toLowerCase() : '';
-  if (provider !== 'codex' && provider !== 'openai') {
-    return false;
-  }
-  return false;
-}
-
 export function buildCodexNativeRecoveryResumePrompt(options: {
   userQuery: string;
   attachmentPromptSection?: string | null;

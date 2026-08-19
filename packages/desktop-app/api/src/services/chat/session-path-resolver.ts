@@ -73,23 +73,20 @@ export const resolveSessionPath = (
     : getCanonicalSessionPath(storageManager, params.sessionId, {
         ensureParent: params.ensureDirectory,
       });
-  const legacyGlobalPath = getCanonicalSessionPath(storageManager, params.sessionId, {
-    ensureParent: params.ensureDirectory,
-  });
-  const legacyGlobalAgentId = fs.existsSync(legacyGlobalPath)
-    ? readSessionAgentIdFromPath(legacyGlobalPath)
-    : null;
 
-  // A global session with matching ownership is the canonical history for sessions created before
-  // agent-scoped storage. Prefer it even when a later tool-only agent directory exists, otherwise
-  // that shadow directory can hide the real user/assistant transcript for the same session ID.
-  if (normalizedAgentId && legacyGlobalAgentId === normalizedAgentId) {
-    rememberSessionPath(params.sessionId, {
-      path: legacyGlobalPath,
-      found: true,
-      expiresAt: Date.now() + FOUND_SESSION_TTL_MS,
-    });
-    return legacyGlobalPath;
+  // Agent identity makes the location deterministic. Never redirect an owned session to the
+  // legacy global tree: provider-native state (including Codex rollouts) lives with the agent
+  // session, and splitting the transcript from that state makes exact native resume impossible.
+  if (normalizedAgentId) {
+    if (params.ensureDirectory) {
+      fs.mkdirSync(ownedSessionPath, { recursive: true });
+      rememberSessionPath(params.sessionId, {
+        path: ownedSessionPath,
+        found: true,
+        expiresAt: Date.now() + FOUND_SESSION_TTL_MS,
+      });
+    }
+    return ownedSessionPath;
   }
 
   if (fs.existsSync(ownedSessionPath)) {
@@ -105,18 +102,13 @@ export const resolveSessionPath = (
   if (cached && cached.expiresAt > Date.now()) {
     if (!cached.found || fs.existsSync(cached.path)) {
       if (params.ensureDirectory && !cached.found) {
-        if (!normalizedAgentId) {
-          fs.mkdirSync(ownedSessionPath, { recursive: true });
-          rememberSessionPath(params.sessionId, {
-            path: ownedSessionPath,
-            found: true,
-            expiresAt: Date.now() + FOUND_SESSION_TTL_MS,
-          });
-          return ownedSessionPath;
-        }
-        // An earlier ownership-agnostic miss must not create or return global storage once the
-        // caller supplies the owning agent. Continue to the direct agent path below.
-        sessionPathCache.delete(params.sessionId);
+        fs.mkdirSync(ownedSessionPath, { recursive: true });
+        rememberSessionPath(params.sessionId, {
+          path: ownedSessionPath,
+          found: true,
+          expiresAt: Date.now() + FOUND_SESSION_TTL_MS,
+        });
+        return ownedSessionPath;
       } else {
         return cached.path;
       }

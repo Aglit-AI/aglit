@@ -293,35 +293,6 @@ interface KillAllProviderInvocationsOptions {
 
 const PRESERVED_PROVIDER_INVOCATIONS = new Set(['claude', 'codex', 'copilot', 'gemini', 'qwen']);
 
-const parseProviderPreservationBoolEnv = (
-  value: string | undefined,
-  defaultValue = false
-): boolean => {
-  if (typeof value !== 'string') {
-    return defaultValue;
-  }
-  const normalized = value.trim().toLowerCase();
-  if (!normalized) {
-    return defaultValue;
-  }
-  if (['1', 'true', 'yes', 'on'].includes(normalized)) {
-    return true;
-  }
-  if (['0', 'false', 'no', 'off'].includes(normalized)) {
-    return false;
-  }
-  return defaultValue;
-};
-
-const shouldPreserveProviderInvocationsOnAppRestart = (): boolean => {
-  const managedDefault =
-    process.env.AGLIT_MANAGED_DEVICE === '1' || process.env.AGLIT_SUPERVISED_GENERATION === '1';
-  return parseProviderPreservationBoolEnv(
-    process.env.AGLIT_PRESERVE_RESTART_RESOURCES_ON_APP_RESTART,
-    managedDefault
-  );
-};
-
 const getCurrentManagedGenerationAppPaths = (): Set<string> => {
   const currentDir = path.join(path.sep, 'Applications', '.aglit-deploys', 'current');
   const paths = new Set<string>();
@@ -437,9 +408,6 @@ const isCurrentManagedGenerationProcess = (): boolean => {
 const isPreservedProviderInvocation = (
   entry: ProviderInvocationRegistryEntry | undefined
 ): boolean => {
-  if (!shouldPreserveProviderInvocationsOnAppRestart()) {
-    return false;
-  }
   const provider = typeof entry?.provider === 'string' ? entry.provider.toLowerCase() : '';
   return PRESERVED_PROVIDER_INVOCATIONS.has(provider);
 };
@@ -3139,88 +3107,6 @@ export function terminatePausedSession(
   return terminated;
 }
 
-/**
- * Stop an active provider process when an explicit follow-up changes the provider.
- *
- * Reusing an active process from a different provider silently routes the follow-up through
- * the wrong backend (for example, a task configured for `aglit` can be delivered to an old
- * native `codex` process). Mark the old process as a replacement so its exit does not emit a
- * user-visible stop or trigger recovery, then wait briefly for the normal exit handler to
- * unregister it before the caller starts the requested provider.
- */
-export async function replaceMismatchedProviderInvocation(
-  sessionId: string,
-  requestedProvider: ProviderIdentifier
-): Promise<boolean> {
-  const mismatched = Array.from(activeProviderInvocations.entries()).filter(
-    ([, entry]) =>
-      entry.sessionId === sessionId &&
-      entry.status === 'active' &&
-      Boolean(entry.provider) &&
-      entry.provider !== requestedProvider
-  );
-  if (mismatched.length === 0) {
-    return false;
-  }
-
-  for (const [streamId, entry] of mismatched) {
-    console.warn(
-      `[ProviderInvocationRegistry] Replacing ${entry.provider} invocation for ${sessionId} with explicitly requested ${requestedProvider}`
-    );
-    entry.suppressStopEvent = true;
-    persistActiveInvocationRecord(streamId, entry);
-    try {
-      if (typeof entry.terminate === 'function') {
-        await Promise.resolve(entry.terminate('SIGTERM'));
-      } else if (entry.process && typeof entry.process.kill === 'function') {
-        entry.process.kill('SIGTERM');
-      } else if (entry.pid && entry.pid > 0) {
-        process.kill(process.platform !== 'win32' ? -entry.pid : entry.pid, 'SIGTERM');
-      }
-    } catch (error) {
-      console.warn(
-        `[ProviderInvocationRegistry] Failed to terminate mismatched provider for ${sessionId}:`,
-        error
-      );
-    }
-  }
-
-  const deadline = Date.now() + 5_000;
-  while (
-    Date.now() < deadline &&
-    Array.from(activeProviderInvocations.values()).some(
-      entry =>
-        entry.sessionId === sessionId &&
-        entry.status === 'active' &&
-        Boolean(entry.provider) &&
-        entry.provider !== requestedProvider
-    )
-  ) {
-    await new Promise(resolve => setTimeout(resolve, 50));
-  }
-
-  for (const [streamId, entry] of activeProviderInvocations.entries()) {
-    if (
-      entry.sessionId !== sessionId ||
-      entry.status !== 'active' ||
-      !entry.provider ||
-      entry.provider === requestedProvider
-    ) {
-      continue;
-    }
-    try {
-      if (entry.pid && entry.pid > 0) {
-        process.kill(process.platform !== 'win32' ? -entry.pid : entry.pid, 'SIGKILL');
-      }
-    } catch {
-      // The provider may have exited between the registry check and the signal.
-    }
-    unregisterProviderInvocation(streamId);
-  }
-
-  return true;
-}
-
 export function resumePausedSession(sessionId: string, message?: string): { resumed: boolean } {
   if (!sessionId) {
     return { resumed: false };
@@ -5332,7 +5218,7 @@ export function shouldRetryOnError(sessionId: string): boolean {
 const PROVIDER_QUOTA_FAILURE_PATTERN =
   /(?:\b429\b|too many requests|rate limit|quota|usage limit|purchase more credits|try again at|exceeded retry limit)/i;
 const CODEX_AUTH_FAILURE_PATTERN =
-  /(?:provided authentication token is expired|token_expired|access token could not be refreshed|please try signing in again)/i;
+  /(?:provided authentication token is expired|token_expired|access token could not be refreshed|please try signing in again|device is not enabled for aglit model proxy|device_not_allowed)/i;
 const CODEX_QUOTA_RECOVERY_COOLDOWN_MS = parsePositiveIntOrFallback(
   process.env.AGLIT_CODEX_QUOTA_RECOVERY_COOLDOWN_MS,
   30 * 60 * 1000
@@ -6544,8 +6430,7 @@ export class ChatOrchestratorService {
         wasSessionUserCancelled(sessionId) ||
         isSessionPersistentlyPausedByUser(sessionId, agentId, sessionPath);
       const isUserInitiatedStop = code === 143 || userCancelled;
-      const isUnexpectedSigtermTermination =
-        signal === 'SIGTERM' && !userCancelled;
+      const isUnexpectedSigtermTermination = signal === 'SIGTERM' && !userCancelled;
       const isErrorExitForRetry =
         code != null &&
         code !== 0 &&

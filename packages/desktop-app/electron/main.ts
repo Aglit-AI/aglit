@@ -52,6 +52,7 @@ import {
   isBridgeResourceProcessCommand,
   isProviderProcessCommand,
   isPreservedRestartResourceProcessCommand,
+  shouldPreserveRestartResourcesOnAppRestart,
   selectStaleBridgeResourcePids,
   normalizeProcessCommand,
 } from './restart-resource-preservation';
@@ -831,9 +832,9 @@ const isLikelyAglitCloudflaredCommand = (command: string): boolean => {
 
 /**
  * Kill orphan child processes that may have been left behind.
- * This includes mcp-stdio-server, browser native-host, and capture-helper processes.
- * CLI provider and tool-side resource processes are preserved during configured
- * startup/shutdown paths so long-running sessions can survive app generation swaps.
+ * This is limited to replaceable capture/browser helpers. Provider CLIs and their MCP stdio
+ * processes are never app-owned cleanup targets, so long-running sessions survive generation
+ * swaps and reconnect through the stable supervisor.
  */
 const killOrphanChildProcesses = async (
   phase: 'startup' | 'shutdown' = 'shutdown',
@@ -1021,7 +1022,7 @@ const killOrphanChildProcesses = async (
 };
 
 const reapStaleRestartResourceProcesses = async (): Promise<number> => {
-  if (!isPreservedRestartResourceProcessCommand('mcp-stdio-server')) {
+  if (!shouldPreserveRestartResourcesOnAppRestart()) {
     return 0;
   }
 
@@ -1520,6 +1521,18 @@ const isAglitProcessCommand = (command: string): boolean => {
   );
 };
 
+const isSafeStartupCleanupTarget = (command: string): boolean => {
+  if (!isAglitProcessCommand(command)) return false;
+  if (process.env.NODE_ENV === 'production') return true;
+
+  const normalized = normalizeProcessCommand(command);
+  return (
+    normalized.includes('/aglit ai (dev).app/contents/') ||
+    normalized.includes('/dist-dev-electron/desktop-app/') ||
+    normalized.includes('/.cache/dev-electron-dist/')
+  );
+};
+
 /**
  * Ensure startup ports are free by terminating stale Aglit processes from a previous run.
  * This helps recover from crashed/stranded instances that still hold listeners.
@@ -1572,10 +1585,8 @@ const cleanupStaleStartupListeners = async (): Promise<void> => {
   for (const pid of pids) {
     // eslint-disable-next-line no-await-in-loop
     const command = await resolveProcessCommand(pid);
-    if (!isAglitProcessCommand(command)) {
-      console.warn(
-        `⚠️ [Startup] Port owner PID ${pid} is not recognized as Aglit process. Skipping.`
-      );
+    if (!isSafeStartupCleanupTarget(command)) {
+      console.warn(`⚠️ [Startup] Port owner PID ${pid} is outside this runtime channel. Skipping.`);
       continue;
     }
 
