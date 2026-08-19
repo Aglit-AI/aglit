@@ -2648,7 +2648,6 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
 .aglit-remote-chat-layout .chat-dialog-footer-theme,
 .aglit-remote-chat-layout footer {
   background: #ffffff !important;
-  padding-bottom: max(env(safe-area-inset-bottom), 0.75rem);
 }
 
 @media (min-width: 961px) {

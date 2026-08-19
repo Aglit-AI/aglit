@@ -5025,11 +5025,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   ]);
   useEffect(() => {
     if (!voiceStoreSessionId) return;
-    const sanitizedExamplePhrases = examplePhrases
-      .map(phrase => (typeof phrase === 'string' ? phrase.trim() : ''))
-      .filter((phrase): phrase is string => phrase.length > 0);
-    setTextTimelineExamplePhrases(voiceStoreSessionId, sanitizedExamplePhrases);
-  }, [voiceStoreSessionId, examplePhrases, setTextTimelineExamplePhrases]);
+    setTextTimelineExamplePhrases(voiceStoreSessionId, []);
+  }, [voiceStoreSessionId, setTextTimelineExamplePhrases]);
   useEffect(() => {
     if (!voiceStoreSessionId) return;
     setTextTimelinePendingApprovalOverride(voiceStoreSessionId, visiblePendingApproval ?? null);
@@ -6642,11 +6639,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         agentId={agentId}
         sessionProp={sessionForTimeline}
         agentOverride={agent ?? undefined}
+        conversationLoading={
+          props.conversationLoading ||
+          (hydratingSession && !hasHydratedSessionActivity)
+        }
         isRequestInFlight={loading || localSendPending}
         localUserMessagePending={localSendPending}
         userMessageSentCounter={userMessageSentCounter}
         isDialogOpen={isOpen}
         hidePrewarmGreeting={hidePrewarmGreeting}
+        showExampleChipsInEmptyState={false}
         compactSizing={useUniversalWindowedSizing}
       />
     </div>
@@ -6798,7 +6800,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               ? 'chat-dialog-footer-theme flex-none border-t'
               : 'flex-none border-t border-slate-800/60 bg-slate-900/80'
         } pb-[env(safe-area-inset-bottom)] ${
-          useUniversalWindowedSizing ? 'px-2 py-2' : 'px-3 sm:px-5 py-3 sm:py-4'
+          useUniversalWindowedSizing
+            ? isPublicLayout
+              ? 'pl-2 pr-3 pt-2 pb-1'
+              : 'px-2 py-2'
+            : 'px-3 sm:px-5 py-3 sm:py-4'
         } ${windowed ? 'chat-chrome-main-gradient rounded-b-[16px]' : ''}`}
       >
         <ChatInputPanel
@@ -6826,13 +6832,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             followUpSuggestions: suppressInputSuggestions
               ? []
               : sessionForTimeline?.followUpSuggestions,
-            prewarmSuggestions: suppressInputSuggestions
-              ? []
-              : sessionForTimeline?.sessionContext?.prewarmExamplePhrases,
-            learnedSuggestions: suppressInputSuggestions
-              ? []
-              : (suggestedPhrases?.examplePhrases ?? []).map(suggestion => suggestion.phrase),
-            examplePhrases: suppressInputSuggestions ? [] : examplePhrases,
+            prewarmSuggestions: [],
+            learnedSuggestions: [],
+            examplePhrases: [],
             awaitingUserMessage: suppressInputSuggestions ? false : awaitingUserMessage,
             onSuggestionClick: handleFollowUpSuggestionClick,
           }}
