@@ -65,6 +65,29 @@ if [[ -z "$AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY" ]]; then
   echo "Managed deploy requires AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY." >&2
   exit 1
 fi
+
+# Secret deployment inputs cross process and SSH boundaries on stdin. Keep the
+# bootstrap itself constant so neither the local nor remote process argv
+# contains TURN credentials or worker identity material.
+PYTHON_STDIN_ENV_BOOTSTRAP='import base64,json,os,sys; values=json.loads(base64.b64decode(sys.stdin.buffer.readline())); os.environ.update({str(k):str(v) for k,v in values.items()}); source=sys.stdin.buffer.read(); exec(compile(source, "<managed-deploy-stdin>", "exec"))'
+PYTHON_FD_ENV_BOOTSTRAP='import base64,json,os,sys; values=json.loads(base64.b64decode(os.fdopen(3, "rb").readline())); os.environ.update({str(k):str(v) for k,v in values.items()}); source=sys.stdin.buffer.read(); exec(compile(source, "<managed-deploy-fd>", "exec"))'
+
+emit_managed_secret_env_preamble() {
+  python3 - <<'PY'
+import base64
+import json
+import os
+
+keys = (
+    'AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY',
+    'AGLIT_CLOUDFLARE_TURN_KEY_ID',
+    'AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN',
+)
+payload = {key: os.environ.get(key, '') for key in keys}
+print(base64.b64encode(json.dumps(payload, separators=(',', ':')).encode('utf-8')).decode('ascii'))
+PY
+}
+
 MANAGED_DEVICE_REGISTRY_PATH="$ROOT_DIR/packages/public-api/src/worker/managed-device-registry.json"
 HOST_ID=""
 TARGET_DEVICE_ID=""
@@ -1162,7 +1185,7 @@ deploy_host_runtime_targets() {
   echo "Deploying managed mac host runtime target(s)..."
   local host_env_cmd
   host_env_cmd="$(
-    printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_RUNTIME_DEPLOY_ROOT=%q HOST_RUNTIME_DEPLOY_ID=%q HOST_RUNTIME_PAYLOAD_APP=%q HOST_RUNTIME_TARGET_APP=%q HOST_RUNTIME_TARGETS_B64=%q HOST_RUNTIME_SMOKE_WAIT_SECONDS=%q AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY=%q AGLIT_CLOUDFLARE_TURN_KEY_ID=%q AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q AGLIT_WEBRTC_MEDIA_FANOUT=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL=%q AGLIT_MANAGED_GENERATION_NICE=%q AGLIT_MANAGED_GENERATIONS_KEEP=%q python3 -' \
+    printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_RUNTIME_DEPLOY_ROOT=%q HOST_RUNTIME_DEPLOY_ID=%q HOST_RUNTIME_PAYLOAD_APP=%q HOST_RUNTIME_TARGET_APP=%q HOST_RUNTIME_TARGETS_B64=%q HOST_RUNTIME_SMOKE_WAIT_SECONDS=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q AGLIT_WEBRTC_MEDIA_FANOUT=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL=%q AGLIT_MANAGED_GENERATION_NICE=%q AGLIT_MANAGED_GENERATIONS_KEEP=%q python3 -c %q' \
       '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin' \
       '1' \
       "$DEPLOY_ROOT" \
@@ -1171,18 +1194,19 @@ deploy_host_runtime_targets() {
       "$TARGET_APP" \
       "$HOST_TARGETS_B64" \
       "$SMOKE_WAIT_SECONDS" \
-      "$AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY" \
-      "${AGLIT_CLOUDFLARE_TURN_KEY_ID:-}" \
-      "${AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN:-}" \
       "${AGLIT_CLOUDFLARE_TURN_TTL_SECONDS:-}" \
       "${AGLIT_WEBRTC_MEDIA_FANOUT:-}" \
       "${AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL:-}" \
       "${AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL:-}" \
       "${AGLIT_MANAGED_GENERATION_NICE:-0}" \
-      "${AGLIT_MANAGED_GENERATIONS_KEEP:-2}"
+      "${AGLIT_MANAGED_GENERATIONS_KEEP:-2}" \
+      "$PYTHON_STDIN_ENV_BOOTSTRAP"
   )"
   if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
     env \
+      -u AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY \
+      -u AGLIT_CLOUDFLARE_TURN_KEY_ID \
+      -u AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN \
       PYTHONDONTWRITEBYTECODE=1 \
       HOST_RUNTIME_DEPLOY_ROOT="$DEPLOY_ROOT" \
       HOST_RUNTIME_DEPLOY_ID="$deploy_id" \
@@ -1190,16 +1214,13 @@ deploy_host_runtime_targets() {
       HOST_RUNTIME_TARGET_APP="$TARGET_APP" \
       HOST_RUNTIME_TARGETS_B64="$HOST_TARGETS_B64" \
       HOST_RUNTIME_SMOKE_WAIT_SECONDS="$SMOKE_WAIT_SECONDS" \
-      AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY="$AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY" \
-      AGLIT_CLOUDFLARE_TURN_KEY_ID="${AGLIT_CLOUDFLARE_TURN_KEY_ID:-}" \
-      AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN="${AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN:-}" \
       AGLIT_CLOUDFLARE_TURN_TTL_SECONDS="${AGLIT_CLOUDFLARE_TURN_TTL_SECONDS:-}" \
       AGLIT_WEBRTC_MEDIA_FANOUT="${AGLIT_WEBRTC_MEDIA_FANOUT:-}" \
       AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL="${AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL:-}" \
       AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL="${AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL:-}" \
       AGLIT_MANAGED_GENERATION_NICE="${AGLIT_MANAGED_GENERATION_NICE:-0}" \
       AGLIT_MANAGED_GENERATIONS_KEEP="${AGLIT_MANAGED_GENERATIONS_KEEP:-2}" \
-      python3 - <<'PY'
+      python3 -c "$PYTHON_FD_ENV_BOOTSTRAP" 3< <(emit_managed_secret_env_preamble) <<'PY'
 import base64
 import json
 import os
@@ -1499,7 +1520,9 @@ ready_url = wait_health(remote_port, smoke_wait)
 print(json.dumps({'ok': True, 'targetApp': target_app, 'readyUrl': ready_url, 'deviceId': target.get('deviceId')}))
 PY
   else
-    ssh "$TAILSCALE_HOST" "$host_env_cmd" <<'PY'
+    {
+      emit_managed_secret_env_preamble
+      cat <<'PY'
 import base64
 import json
 import os
@@ -1795,6 +1818,7 @@ run(['launchctl', 'kickstart', '-k', f'gui/{uid}/{label}'])
 ready_url = wait_health(remote_port, smoke_wait)
 print(json.dumps({'ok': True, 'targetApp': target_app, 'readyUrl': ready_url, 'deviceId': target.get('deviceId')}))
 PY
+    } | ssh "$TAILSCALE_HOST" "$host_env_cmd"
   fi
 }
 
@@ -1828,7 +1852,7 @@ elif [[ ! -x "$host_fanout_python" ]]; then
   host_fanout_python="$(command -v python3)"
 fi
 remote_env_cmd="$(
-  printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_HOST_IDENTIFIER=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNPACKED_RUNTIME_DELTA=%q HOST_FANOUT_ALLOW_ACTIVE_WEBRTC_PROMOTION=%q HOST_FANOUT_SKIP_DESKTOP_CAPTURE_READY_GATE=%q HOST_FANOUT_CAPTURE_DISPLAY=%q HOST_FANOUT_TART_RUN_EXTRA_ARGS=%q HOST_FANOUT_GUEST_LOCK_TTL_SECONDS=%q HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS=%q HOST_FANOUT_GUEST_METADATA_TIMEOUT_SECONDS=%q HOST_FANOUT_MANAGED_MACOS_TCC_SCRIPT_B64=%q AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY=%q AGLIT_CLOUDFLARE_TURN_KEY_ID=%q AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q AGLIT_WEBRTC_MEDIA_FANOUT=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL=%q AGLIT_MANAGED_GENERATION_NICE=%q AGLIT_MANAGED_GENERATIONS_KEEP=%q %q -' \
+  printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_HOST_IDENTIFIER=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNPACKED_RUNTIME_DELTA=%q HOST_FANOUT_ALLOW_ACTIVE_WEBRTC_PROMOTION=%q HOST_FANOUT_SKIP_DESKTOP_CAPTURE_READY_GATE=%q HOST_FANOUT_CAPTURE_DISPLAY=%q HOST_FANOUT_TART_RUN_EXTRA_ARGS=%q HOST_FANOUT_GUEST_LOCK_TTL_SECONDS=%q HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS=%q HOST_FANOUT_GUEST_METADATA_TIMEOUT_SECONDS=%q HOST_FANOUT_MANAGED_MACOS_TCC_SCRIPT_B64=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q AGLIT_WEBRTC_MEDIA_FANOUT=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL=%q AGLIT_MANAGED_GENERATION_NICE=%q AGLIT_MANAGED_GENERATIONS_KEEP=%q %q -c %q' \
     '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin' \
     '1' \
     "$DEPLOY_ROOT" \
@@ -1852,19 +1876,20 @@ remote_env_cmd="$(
     "$PROMOTE_TIMEOUT_SECONDS" \
     "$GUEST_METADATA_TIMEOUT_SECONDS" \
     "$MANAGED_MACOS_TCC_SCRIPT_B64" \
-    "$AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY" \
-    "${AGLIT_CLOUDFLARE_TURN_KEY_ID:-}" \
-    "${AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN:-}" \
     "${AGLIT_CLOUDFLARE_TURN_TTL_SECONDS:-}" \
     "${AGLIT_WEBRTC_MEDIA_FANOUT:-}" \
     "${AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL:-}" \
     "${AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL:-}" \
     "${AGLIT_MANAGED_GENERATION_NICE:-0}" \
     "${AGLIT_MANAGED_GENERATIONS_KEEP:-2}" \
-    "$host_fanout_python"
+    "$host_fanout_python" \
+    "$PYTHON_STDIN_ENV_BOOTSTRAP"
 )"
 if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
   env \
+    -u AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY \
+    -u AGLIT_CLOUDFLARE_TURN_KEY_ID \
+    -u AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN \
     PYTHONDONTWRITEBYTECODE=1 \
     HOST_FANOUT_DEPLOY_ROOT="$DEPLOY_ROOT" \
     HOST_FANOUT_DEPLOY_ID="$deploy_id" \
@@ -1887,16 +1912,13 @@ if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
     HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS="$PROMOTE_TIMEOUT_SECONDS" \
     HOST_FANOUT_GUEST_METADATA_TIMEOUT_SECONDS="$GUEST_METADATA_TIMEOUT_SECONDS" \
     HOST_FANOUT_MANAGED_MACOS_TCC_SCRIPT_B64="$MANAGED_MACOS_TCC_SCRIPT_B64" \
-    AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY="$AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY" \
-    AGLIT_CLOUDFLARE_TURN_KEY_ID="${AGLIT_CLOUDFLARE_TURN_KEY_ID:-}" \
-    AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN="${AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN:-}" \
     AGLIT_CLOUDFLARE_TURN_TTL_SECONDS="${AGLIT_CLOUDFLARE_TURN_TTL_SECONDS:-}" \
     AGLIT_WEBRTC_MEDIA_FANOUT="${AGLIT_WEBRTC_MEDIA_FANOUT:-}" \
     AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL="${AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL:-}" \
     AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL="${AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL:-}" \
     AGLIT_MANAGED_GENERATION_NICE="${AGLIT_MANAGED_GENERATION_NICE:-0}" \
     AGLIT_MANAGED_GENERATIONS_KEEP="${AGLIT_MANAGED_GENERATIONS_KEEP:-2}" \
-    python3 - <<'PY'
+    python3 -c "$PYTHON_FD_ENV_BOOTSTRAP" 3< <(emit_managed_secret_env_preamble) <<'PY'
 import base64
 import contextlib
 import fcntl
@@ -1914,6 +1936,18 @@ import threading
 import time
 import urllib.error
 import urllib.request
+
+def managed_secret_preamble_bytes():
+    keys = (
+        'AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY',
+        'AGLIT_CLOUDFLARE_TURN_KEY_ID',
+        'AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN',
+    )
+    payload = {key: os.environ.get(key, '') for key in keys}
+    encoded = base64.b64encode(
+        json.dumps(payload, separators=(',', ':')).encode('utf-8')
+    )
+    return encoded + b'\n'
 
 deploy_root = os.environ['HOST_FANOUT_DEPLOY_ROOT']
 deploy_id = os.environ['HOST_FANOUT_DEPLOY_ID']
@@ -2912,16 +2946,30 @@ def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=
 def guest_path_exists(vm_name, path):
     return tart_shell(vm_name, f'test -e {q(path)}', timeout=20, check=False).returncode == 0
 
-def tart_python(vm_name, argv, script_bytes, *, timeout=None):
+def tart_python(vm_name, argv, script_bytes, *, timeout=None, managed_secrets=False):
     encoded_script = base64.b64encode(script_bytes).decode('ascii')
     runner = (
-        'import base64, sys; '
-        'encoded = sys.argv[1]; '
-        'sys.argv = [sys.argv[0], *sys.argv[2:]]; '
+        'import base64, json, os, sys; '
+        'managed_secrets = sys.argv[1] == "1"; '
+        'encoded = sys.argv[2]; '
+        'sys.argv = [sys.argv[0], *sys.argv[3:]]; '
+        'os.environ.update(json.loads(base64.b64decode(sys.stdin.buffer.readline()))) if managed_secrets else None; '
         'exec(compile(base64.b64decode(encoded), "<tart-python>", "exec"))'
     )
-    command = shlex.join(['python3', '-c', runner, encoded_script, *argv])
-    return tart_shell(vm_name, command, timeout=timeout)
+    command = shlex.join([
+        'python3',
+        '-c',
+        runner,
+        '1' if managed_secrets else '0',
+        encoded_script,
+        *argv,
+    ])
+    return tart_shell(
+        vm_name,
+        command,
+        input_bytes=managed_secret_preamble_bytes() if managed_secrets else None,
+        timeout=timeout,
+    )
 
 guest_supervisor_ssh_targets = {
     str(target.get('vmName') or ''): str(target.get('dns') or '').strip()
@@ -3942,6 +3990,7 @@ print(message)
         ],
         script,
         timeout=30,
+        managed_secrets=True,
     )
 
 def repair_guest_managed_capture_permissions(vm_name, signing_app_path=None):
@@ -5218,6 +5267,10 @@ def install_guest_managed_launch_agent(vm_name, app_path, device_id, device_name
         vm_name,
         f'''
 set -e
+IFS= read -r managed_secret_env_b64
+managed_secret_exports="$(MANAGED_SECRET_ENV_B64="$managed_secret_env_b64" python3 -c 'import base64,json,os,shlex; values=json.loads(base64.b64decode(os.environ["MANAGED_SECRET_ENV_B64"])); [print("export %s=%s" % (key, shlex.quote(str(value)))) for key,value in values.items()]')"
+eval "$managed_secret_exports"
+unset managed_secret_env_b64 managed_secret_exports MANAGED_SECRET_ENV_B64
 uid="$(id -u)"
 label={q(label)}
 plist_path="$HOME/Library/LaunchAgents/$label.plist"
@@ -5355,7 +5408,7 @@ launchctl bootstrap "gui/$uid" "$watchdog_plist" || launchctl load -w "$watchdog
 if [ {q('1' if preserve_running_supervisor else '0')} = "1" ]; then
   exit 0
 fi
-AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_MANAGED_REQUIRE_TWO_FACTOR={q('1' if require_two_factor else '0')} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_WORKSPACE_IDS={q(managed_workspace_ids_csv)} AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY={q(os.environ.get('AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY', ''))} AGLIT_CLOUDFLARE_TURN_KEY_ID={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_ID', ''))} AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN', ''))} AGLIT_CLOUDFLARE_TURN_TTL_SECONDS={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''))} AGLIT_WEBRTC_MEDIA_FANOUT={q(os.environ.get('AGLIT_WEBRTC_MEDIA_FANOUT', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL', ''))} AGLIT_PROXY_DUMMY_TOKEN={q(os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'))} AGLIT_LOCAL_MODEL_PROXY_BASE_URL={q(os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', 'http://127.0.0.1:49281/backend-api/codex'))} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
+AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_MANAGED_REQUIRE_TWO_FACTOR={q('1' if require_two_factor else '0')} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_WORKSPACE_IDS={q(managed_workspace_ids_csv)} AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY="$AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY" AGLIT_CLOUDFLARE_TURN_KEY_ID="$AGLIT_CLOUDFLARE_TURN_KEY_ID" AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN="$AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN" AGLIT_CLOUDFLARE_TURN_TTL_SECONDS={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''))} AGLIT_WEBRTC_MEDIA_FANOUT={q(os.environ.get('AGLIT_WEBRTC_MEDIA_FANOUT', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL', ''))} AGLIT_PROXY_DUMMY_TOKEN={q(os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'))} AGLIT_LOCAL_MODEL_PROXY_BASE_URL={q(os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', 'http://127.0.0.1:49281/backend-api/codex'))} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
 import os
 import plistlib
 
@@ -5520,6 +5573,7 @@ launchctl print "gui/$uid/$label" >/dev/null
 prioritize_managed_app
 pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" >/dev/null
 ''',
+        input_bytes=managed_secret_preamble_bytes(),
         timeout=40,
     )
     if not preserve_running_supervisor:
@@ -6359,7 +6413,9 @@ finally:
 print(json.dumps({'results': results}, indent=2))
 PY
 else
-  ssh "$TAILSCALE_HOST" "$remote_env_cmd" <<'PY'
+  {
+    emit_managed_secret_env_preamble
+    cat <<'PY'
 import base64
 import contextlib
 import fcntl
@@ -6377,6 +6433,18 @@ import threading
 import time
 import urllib.error
 import urllib.request
+
+def managed_secret_preamble_bytes():
+    keys = (
+        'AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY',
+        'AGLIT_CLOUDFLARE_TURN_KEY_ID',
+        'AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN',
+    )
+    payload = {key: os.environ.get(key, '') for key in keys}
+    encoded = base64.b64encode(
+        json.dumps(payload, separators=(',', ':')).encode('utf-8')
+    )
+    return encoded + b'\n'
 
 deploy_root = os.environ['HOST_FANOUT_DEPLOY_ROOT']
 deploy_id = os.environ['HOST_FANOUT_DEPLOY_ID']
@@ -7370,16 +7438,30 @@ def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=
 def guest_path_exists(vm_name, path):
     return tart_shell(vm_name, f'test -e {q(path)}', timeout=20, check=False).returncode == 0
 
-def tart_python(vm_name, argv, script_bytes, *, timeout=None):
+def tart_python(vm_name, argv, script_bytes, *, timeout=None, managed_secrets=False):
     encoded_script = base64.b64encode(script_bytes).decode('ascii')
     runner = (
-        'import base64, sys; '
-        'encoded = sys.argv[1]; '
-        'sys.argv = [sys.argv[0], *sys.argv[2:]]; '
+        'import base64, json, os, sys; '
+        'managed_secrets = sys.argv[1] == "1"; '
+        'encoded = sys.argv[2]; '
+        'sys.argv = [sys.argv[0], *sys.argv[3:]]; '
+        'os.environ.update(json.loads(base64.b64decode(sys.stdin.buffer.readline()))) if managed_secrets else None; '
         'exec(compile(base64.b64decode(encoded), "<tart-python>", "exec"))'
     )
-    command = shlex.join(['python3', '-c', runner, encoded_script, *argv])
-    return tart_shell(vm_name, command, timeout=timeout)
+    command = shlex.join([
+        'python3',
+        '-c',
+        runner,
+        '1' if managed_secrets else '0',
+        encoded_script,
+        *argv,
+    ])
+    return tart_shell(
+        vm_name,
+        command,
+        input_bytes=managed_secret_preamble_bytes() if managed_secrets else None,
+        timeout=timeout,
+    )
 
 guest_supervisor_ssh_targets = {
     str(target.get('vmName') or ''): str(target.get('dns') or '').strip()
@@ -8396,6 +8478,7 @@ print(message)
         ],
         script,
         timeout=30,
+        managed_secrets=True,
     )
 
 def repair_guest_managed_capture_permissions(vm_name, signing_app_path=None):
@@ -9662,6 +9745,10 @@ def install_guest_managed_launch_agent(vm_name, app_path, device_id, device_name
         vm_name,
         f'''
 set -e
+IFS= read -r managed_secret_env_b64
+managed_secret_exports="$(MANAGED_SECRET_ENV_B64="$managed_secret_env_b64" python3 -c 'import base64,json,os,shlex; values=json.loads(base64.b64decode(os.environ["MANAGED_SECRET_ENV_B64"])); [print("export %s=%s" % (key, shlex.quote(str(value)))) for key,value in values.items()]')"
+eval "$managed_secret_exports"
+unset managed_secret_env_b64 managed_secret_exports MANAGED_SECRET_ENV_B64
 uid="$(id -u)"
 label={q(label)}
 plist_path="$HOME/Library/LaunchAgents/$label.plist"
@@ -9799,7 +9886,7 @@ launchctl bootstrap "gui/$uid" "$watchdog_plist" || launchctl load -w "$watchdog
 if [ {q('1' if preserve_running_supervisor else '0')} = "1" ]; then
   exit 0
 fi
-AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_MANAGED_REQUIRE_TWO_FACTOR={q('1' if require_two_factor else '0')} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_WORKSPACE_IDS={q(managed_workspace_ids_csv)} AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY={q(os.environ.get('AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY', ''))} AGLIT_CLOUDFLARE_TURN_KEY_ID={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_ID', ''))} AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN', ''))} AGLIT_CLOUDFLARE_TURN_TTL_SECONDS={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''))} AGLIT_WEBRTC_MEDIA_FANOUT={q(os.environ.get('AGLIT_WEBRTC_MEDIA_FANOUT', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL', ''))} AGLIT_PROXY_DUMMY_TOKEN={q(os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'))} AGLIT_LOCAL_MODEL_PROXY_BASE_URL={q(os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', 'http://127.0.0.1:49281/backend-api/codex'))} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
+AGLIT_MANAGED_APP_PATH={q(app_path)} AGLIT_MANAGED_DEVICE_ID={q(device_id)} AGLIT_MANAGED_DEVICE_NAME={q(device_name)} AGLIT_MANAGED_REQUIRE_TWO_FACTOR={q('1' if require_two_factor else '0')} AGLIT_EMAIL_TASK_TRIGGERS_ENABLED={q('1' if email_task_triggers_enabled else '0')} AGLIT_MANAGED_WORKSPACE_IDS={q(managed_workspace_ids_csv)} AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY="$AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY" AGLIT_CLOUDFLARE_TURN_KEY_ID="$AGLIT_CLOUDFLARE_TURN_KEY_ID" AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN="$AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN" AGLIT_CLOUDFLARE_TURN_TTL_SECONDS={q(os.environ.get('AGLIT_CLOUDFLARE_TURN_TTL_SECONDS', ''))} AGLIT_WEBRTC_MEDIA_FANOUT={q(os.environ.get('AGLIT_WEBRTC_MEDIA_FANOUT', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL', ''))} AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL={q(os.environ.get('AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL', ''))} AGLIT_PROXY_DUMMY_TOKEN={q(os.environ.get('AGLIT_PROXY_DUMMY_TOKEN', 'local-signed-proxy'))} AGLIT_LOCAL_MODEL_PROXY_BASE_URL={q(os.environ.get('AGLIT_LOCAL_MODEL_PROXY_BASE_URL', 'http://127.0.0.1:49281/backend-api/codex'))} AGLIT_MANAGED_PLIST_PATH="$plist_path" python3 - <<'AGLIT_MANAGED_PLIST_PY'
 import os
 import plistlib
 
@@ -9964,6 +10051,7 @@ launchctl print "gui/$uid/$label" >/dev/null
 prioritize_managed_app
 pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" >/dev/null
 ''',
+        input_bytes=managed_secret_preamble_bytes(),
         timeout=40,
     )
     if not preserve_running_supervisor:
@@ -10797,6 +10885,7 @@ finally:
 
 print(json.dumps({'results': results}, indent=2))
 PY
+  } | ssh "$TAILSCALE_HOST" "$remote_env_cmd"
 fi
 
 trap - ERR

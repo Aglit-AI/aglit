@@ -1,5 +1,7 @@
 const assert = require('node:assert/strict');
+const { execFileSync, spawn } = require('node:child_process');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 
@@ -475,12 +477,144 @@ test('managed guest Python uses the SSH-first guest shell fallback', () => {
   );
   assert.equal(pythonDefinitions?.length, 2);
   for (const definition of pythonDefinitions) {
-    assert.match(
-      definition,
-      /command = shlex\.join\(\['python3', '-c', runner, encoded_script, \*argv\]\)/
-    );
-    assert.match(definition, /return tart_shell\(vm_name, command, timeout=timeout\)/);
+    assert.match(definition, /managed_secrets=False/);
+    assert.match(definition, /'1' if managed_secrets else '0'/);
+    assert.match(definition, /input_bytes=managed_secret_preamble_bytes\(\) if managed_secrets else None/);
+    assert.match(definition, /return tart_shell\(/);
     assert.doesNotMatch(definition, /\[tart, 'exec', vm_name, 'python3'/);
+  }
+});
+
+test('managed mac deploy transports TURN and worker identity secrets outside argv', () => {
+  const hostRuntimeCommand = macDeployScript.match(
+    /host_env_cmd="\$\([\s\S]*?\n  \)"/
+  )?.[0];
+  const hostFanoutCommand = macDeployScript.match(
+    /remote_env_cmd="\$\([\s\S]*?\n\)"/
+  )?.[0];
+  assert.ok(hostRuntimeCommand);
+  assert.ok(hostFanoutCommand);
+  for (const command of [hostRuntimeCommand, hostFanoutCommand]) {
+    assert.doesNotMatch(command, /AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY=%q/);
+    assert.doesNotMatch(command, /AGLIT_CLOUDFLARE_TURN_KEY_ID=%q/);
+    assert.doesNotMatch(command, /AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN=%q/);
+    assert.match(command, /PYTHON_STDIN_ENV_BOOTSTRAP/);
+  }
+
+  assert.match(
+    macDeployScript,
+    /python3 -c "\$PYTHON_FD_ENV_BOOTSTRAP" 3< <\(emit_managed_secret_env_preamble\)/
+  );
+  assert.match(
+    macDeployScript,
+    /emit_managed_secret_env_preamble[\s\S]*cat <<'PY'[\s\S]*ssh "\$TAILSCALE_HOST" "\$host_env_cmd"/
+  );
+  assert.match(
+    macDeployScript,
+    /emit_managed_secret_env_preamble[\s\S]*cat <<'PY'[\s\S]*ssh "\$TAILSCALE_HOST" "\$remote_env_cmd"/
+  );
+
+  const guestInstallers = macDeployScript.match(
+    /def install_guest_managed_launch_agent[\s\S]*?(?=\ndef stop_guest_processes)/g
+  );
+  assert.equal(guestInstallers?.length, 2);
+  for (const installer of guestInstallers) {
+    assert.match(installer, /IFS= read -r managed_secret_env_b64/);
+    assert.match(installer, /input_bytes=managed_secret_preamble_bytes\(\)/);
+    assert.doesNotMatch(
+      installer,
+      /q\(os\.environ\.get\('AGLIT_(?:REMOTE_WORKER_IDENTITY_PUBLIC_KEY|CLOUDFLARE_TURN_KEY_(?:ID|API_TOKEN))'/
+    );
+  }
+});
+
+test('managed deploy secret consumers keep sentinel values out of live argv', async () => {
+  const workerSecret = 'worker-identity-argv-sentinel';
+  const turnKeyId = 'turn-key-id-argv-sentinel';
+  const turnToken = 'turn-token-argv-sentinel';
+  const sentinels = [workerSecret, turnKeyId, turnToken];
+  const preamble = Buffer.from(
+    JSON.stringify({
+      AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY: workerSecret,
+      AGLIT_CLOUDFLARE_TURN_KEY_ID: turnKeyId,
+      AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN: turnToken,
+    })
+  ).toString('base64');
+  const source = [
+    'import os,sys,time',
+    'assert os.environ["AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY"] == "worker-identity-argv-sentinel"',
+    'assert os.environ["AGLIT_CLOUDFLARE_TURN_KEY_ID"] == "turn-key-id-argv-sentinel"',
+    'assert os.environ["AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN"] == "turn-token-argv-sentinel"',
+    'print("READY", flush=True)',
+    'time.sleep(30)',
+  ].join(';');
+  const fdBootstrap = macDeployScript.match(
+    /^PYTHON_FD_ENV_BOOTSTRAP='([^']+)'$/m
+  )?.[1];
+  const stdinBootstrap = macDeployScript.match(
+    /^PYTHON_STDIN_ENV_BOOTSTRAP='([^']+)'$/m
+  )?.[1];
+  assert.ok(fdBootstrap);
+  assert.ok(stdinBootstrap);
+
+  const waitForReady = child =>
+    new Promise((resolve, reject) => {
+      let stderr = '';
+      child.stderr.on('data', chunk => {
+        stderr += chunk.toString();
+      });
+      const timeout = setTimeout(
+        () => reject(new Error(`secret consumer did not become ready: ${stderr}`)),
+        5000
+      );
+      child.once('error', reject);
+      child.once('exit', code => {
+        if (code !== null && code !== 0) {
+          clearTimeout(timeout);
+          reject(new Error(`secret consumer exited ${code}: ${stderr}`));
+        }
+      });
+      child.stdout.once('data', chunk => {
+        clearTimeout(timeout);
+        assert.match(chunk.toString(), /READY/);
+        resolve();
+      });
+    });
+  const assertArgvIsClean = child => {
+    const command = execFileSync('ps', ['-ww', '-p', String(child.pid), '-o', 'command='], {
+      encoding: 'utf8',
+    });
+    for (const sentinel of sentinels) {
+      assert.doesNotMatch(command, new RegExp(sentinel));
+    }
+  };
+
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-secret-argv-'));
+  const secretPath = path.join(tempRoot, 'deploy-secrets');
+  fs.writeFileSync(secretPath, `${preamble}\n`, { mode: 0o600 });
+  const secretFd = fs.openSync(secretPath, 'r');
+  const localConsumer = spawn('python3', ['-c', fdBootstrap], {
+    stdio: ['pipe', 'pipe', 'pipe', secretFd],
+  });
+  localConsumer.stdin.end(source);
+  try {
+    await waitForReady(localConsumer);
+    assertArgvIsClean(localConsumer);
+  } finally {
+    localConsumer.kill('SIGTERM');
+    fs.closeSync(secretFd);
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
+
+  const remoteConsumer = spawn('python3', ['-c', stdinBootstrap], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  remoteConsumer.stdin.end(`${preamble}\n${source}`);
+  try {
+    await waitForReady(remoteConsumer);
+    assertArgvIsClean(remoteConsumer);
+  } finally {
+    remoteConsumer.kill('SIGTERM');
   }
 });
 
