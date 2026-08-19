@@ -82,6 +82,8 @@ keys = (
     'AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY',
     'AGLIT_CLOUDFLARE_TURN_KEY_ID',
     'AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN',
+    'HOST_RUNTIME_TARGETS_B64',
+    'HOST_FANOUT_GUEST_TARGETS_B64',
 )
 payload = {key: os.environ.get(key, '') for key in keys}
 print(base64.b64encode(json.dumps(payload, separators=(',', ':')).encode('utf-8')).decode('ascii'))
@@ -1185,14 +1187,13 @@ deploy_host_runtime_targets() {
   echo "Deploying managed mac host runtime target(s)..."
   local host_env_cmd
   host_env_cmd="$(
-    printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_RUNTIME_DEPLOY_ROOT=%q HOST_RUNTIME_DEPLOY_ID=%q HOST_RUNTIME_PAYLOAD_APP=%q HOST_RUNTIME_TARGET_APP=%q HOST_RUNTIME_TARGETS_B64=%q HOST_RUNTIME_SMOKE_WAIT_SECONDS=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q AGLIT_WEBRTC_MEDIA_FANOUT=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL=%q AGLIT_MANAGED_GENERATION_NICE=%q AGLIT_MANAGED_GENERATIONS_KEEP=%q python3 -c %q' \
+    printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_RUNTIME_DEPLOY_ROOT=%q HOST_RUNTIME_DEPLOY_ID=%q HOST_RUNTIME_PAYLOAD_APP=%q HOST_RUNTIME_TARGET_APP=%q HOST_RUNTIME_SMOKE_WAIT_SECONDS=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q AGLIT_WEBRTC_MEDIA_FANOUT=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL=%q AGLIT_MANAGED_GENERATION_NICE=%q AGLIT_MANAGED_GENERATIONS_KEEP=%q python3 -c %q' \
       '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin' \
       '1' \
       "$DEPLOY_ROOT" \
       "$deploy_id" \
       "$host_payload_app" \
       "$TARGET_APP" \
-      "$HOST_TARGETS_B64" \
       "$SMOKE_WAIT_SECONDS" \
       "${AGLIT_CLOUDFLARE_TURN_TTL_SECONDS:-}" \
       "${AGLIT_WEBRTC_MEDIA_FANOUT:-}" \
@@ -1212,7 +1213,6 @@ deploy_host_runtime_targets() {
       HOST_RUNTIME_DEPLOY_ID="$deploy_id" \
       HOST_RUNTIME_PAYLOAD_APP="$host_payload_app" \
       HOST_RUNTIME_TARGET_APP="$TARGET_APP" \
-      HOST_RUNTIME_TARGETS_B64="$HOST_TARGETS_B64" \
       HOST_RUNTIME_SMOKE_WAIT_SECONDS="$SMOKE_WAIT_SECONDS" \
       AGLIT_CLOUDFLARE_TURN_TTL_SECONDS="${AGLIT_CLOUDFLARE_TURN_TTL_SECONDS:-}" \
       AGLIT_WEBRTC_MEDIA_FANOUT="${AGLIT_WEBRTC_MEDIA_FANOUT:-}" \
@@ -1220,7 +1220,7 @@ deploy_host_runtime_targets() {
       AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL="${AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL:-}" \
       AGLIT_MANAGED_GENERATION_NICE="${AGLIT_MANAGED_GENERATION_NICE:-0}" \
       AGLIT_MANAGED_GENERATIONS_KEEP="${AGLIT_MANAGED_GENERATIONS_KEEP:-2}" \
-      python3 -c "$PYTHON_FD_ENV_BOOTSTRAP" 3< <(emit_managed_secret_env_preamble) <<'PY'
+      python3 -c "$PYTHON_FD_ENV_BOOTSTRAP" 3< <(HOST_RUNTIME_TARGETS_B64="$HOST_TARGETS_B64" emit_managed_secret_env_preamble) <<'PY'
 import base64
 import json
 import os
@@ -1521,7 +1521,7 @@ print(json.dumps({'ok': True, 'targetApp': target_app, 'readyUrl': ready_url, 'd
 PY
   else
     {
-      emit_managed_secret_env_preamble
+      HOST_RUNTIME_TARGETS_B64="$HOST_TARGETS_B64" emit_managed_secret_env_preamble
       cat <<'PY'
 import base64
 import json
@@ -1852,7 +1852,7 @@ elif [[ ! -x "$host_fanout_python" ]]; then
   host_fanout_python="$(command -v python3)"
 fi
 remote_env_cmd="$(
-  printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_HOST_IDENTIFIER=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_GUEST_TARGETS_B64=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNPACKED_RUNTIME_DELTA=%q HOST_FANOUT_ALLOW_ACTIVE_WEBRTC_PROMOTION=%q HOST_FANOUT_SKIP_DESKTOP_CAPTURE_READY_GATE=%q HOST_FANOUT_CAPTURE_DISPLAY=%q HOST_FANOUT_TART_RUN_EXTRA_ARGS=%q HOST_FANOUT_GUEST_LOCK_TTL_SECONDS=%q HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS=%q HOST_FANOUT_GUEST_METADATA_TIMEOUT_SECONDS=%q HOST_FANOUT_MANAGED_MACOS_TCC_SCRIPT_B64=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q AGLIT_WEBRTC_MEDIA_FANOUT=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL=%q AGLIT_MANAGED_GENERATION_NICE=%q AGLIT_MANAGED_GENERATIONS_KEEP=%q %q -c %q' \
+  printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_HOST_IDENTIFIER=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNPACKED_RUNTIME_DELTA=%q HOST_FANOUT_ALLOW_ACTIVE_WEBRTC_PROMOTION=%q HOST_FANOUT_SKIP_DESKTOP_CAPTURE_READY_GATE=%q HOST_FANOUT_CAPTURE_DISPLAY=%q HOST_FANOUT_TART_RUN_EXTRA_ARGS=%q HOST_FANOUT_GUEST_LOCK_TTL_SECONDS=%q HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS=%q HOST_FANOUT_GUEST_METADATA_TIMEOUT_SECONDS=%q HOST_FANOUT_MANAGED_MACOS_TCC_SCRIPT_B64=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q AGLIT_WEBRTC_MEDIA_FANOUT=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL=%q AGLIT_MANAGED_GENERATION_NICE=%q AGLIT_MANAGED_GENERATIONS_KEEP=%q %q -c %q' \
     '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin' \
     '1' \
     "$DEPLOY_ROOT" \
@@ -1862,7 +1862,6 @@ remote_env_cmd="$(
     "$host_payload_name" \
     "$TARGET_APP" \
     "$SMOKE_WAIT_SECONDS" \
-    "$GUEST_TARGETS_B64" \
     "$SIGN_STAGED_APP" \
     "$SIGN_IDENTITY" \
     "$DELTA_JS_ONLY" \
@@ -1898,7 +1897,6 @@ if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
     HOST_FANOUT_PAYLOAD_NAME="$host_payload_name" \
     HOST_FANOUT_TARGET_APP="$TARGET_APP" \
     HOST_FANOUT_SMOKE_WAIT_SECONDS="$SMOKE_WAIT_SECONDS" \
-    HOST_FANOUT_GUEST_TARGETS_B64="$GUEST_TARGETS_B64" \
     HOST_FANOUT_SIGN_STAGED_APP="$SIGN_STAGED_APP" \
     HOST_FANOUT_SIGN_IDENTITY="$SIGN_IDENTITY" \
     HOST_FANOUT_DELTA_JS_ONLY="$DELTA_JS_ONLY" \
@@ -1918,7 +1916,7 @@ if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
     AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL="${AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL:-}" \
     AGLIT_MANAGED_GENERATION_NICE="${AGLIT_MANAGED_GENERATION_NICE:-0}" \
     AGLIT_MANAGED_GENERATIONS_KEEP="${AGLIT_MANAGED_GENERATIONS_KEEP:-2}" \
-    python3 -c "$PYTHON_FD_ENV_BOOTSTRAP" 3< <(emit_managed_secret_env_preamble) <<'PY'
+    python3 -c "$PYTHON_FD_ENV_BOOTSTRAP" 3< <(HOST_FANOUT_GUEST_TARGETS_B64="$GUEST_TARGETS_B64" emit_managed_secret_env_preamble) <<'PY'
 import base64
 import contextlib
 import fcntl
@@ -1937,13 +1935,14 @@ import time
 import urllib.error
 import urllib.request
 
-def managed_secret_preamble_bytes():
+def managed_secret_preamble_bytes(extra_values=None):
     keys = (
         'AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY',
         'AGLIT_CLOUDFLARE_TURN_KEY_ID',
         'AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN',
     )
     payload = {key: os.environ.get(key, '') for key in keys}
+    payload.update(extra_values or {})
     encoded = base64.b64encode(
         json.dumps(payload, separators=(',', ':')).encode('utf-8')
     )
@@ -2270,7 +2269,7 @@ import stat
 import sys
 
 app_support_name = sys.argv[1]
-private_key_b64 = sys.argv[2]
+private_key_b64 = os.environ.get('AGLIT_MANAGED_DEVICE_PRIVATE_KEY_B64', '')
 
 if not private_key_b64:
     raise SystemExit(0)
@@ -2294,7 +2293,7 @@ import sys
 
 app_support_name = sys.argv[1]
 device_id = sys.argv[2]
-accounts_b64 = sys.argv[3]
+accounts_b64 = os.environ.get('AGLIT_MANAGED_ACCOUNT_CREDENTIALS_B64', '')
 
 if not accounts_b64:
     raise SystemExit(0)
@@ -2946,28 +2945,28 @@ def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=
 def guest_path_exists(vm_name, path):
     return tart_shell(vm_name, f'test -e {q(path)}', timeout=20, check=False).returncode == 0
 
-def tart_python(vm_name, argv, script_bytes, *, timeout=None, managed_secrets=False):
+def tart_python(vm_name, argv, script_bytes, *, timeout=None, managed_secrets=False, secret_env=None):
     encoded_script = base64.b64encode(script_bytes).decode('ascii')
     runner = (
         'import base64, json, os, sys; '
-        'managed_secrets = sys.argv[1] == "1"; '
+        'has_preamble = sys.argv[1] == "1"; '
         'encoded = sys.argv[2]; '
         'sys.argv = [sys.argv[0], *sys.argv[3:]]; '
-        'os.environ.update(json.loads(base64.b64decode(sys.stdin.buffer.readline()))) if managed_secrets else None; '
+        'os.environ.update(json.loads(base64.b64decode(sys.stdin.buffer.readline()))) if has_preamble else None; '
         'exec(compile(base64.b64decode(encoded), "<tart-python>", "exec"))'
     )
     command = shlex.join([
         'python3',
         '-c',
         runner,
-        '1' if managed_secrets else '0',
+        '1' if managed_secrets or secret_env else '0',
         encoded_script,
         *argv,
     ])
     return tart_shell(
         vm_name,
         command,
-        input_bytes=managed_secret_preamble_bytes() if managed_secrets else None,
+        input_bytes=managed_secret_preamble_bytes(secret_env) if managed_secrets or secret_env else None,
         timeout=timeout,
     )
 
@@ -5157,9 +5156,10 @@ def seed_guest_device_identity(vm_name, guest):
     app_support_name = os.path.splitext(os.path.basename(target_app.rstrip('/')))[0]
     tart_python(
         vm_name,
-        [app_support_name, private_key_b64],
+        [app_support_name],
         device_identity_seed_script,
         timeout=GUEST_METADATA_TIMEOUT_SECONDS,
+        secret_env={'AGLIT_MANAGED_DEVICE_PRIVATE_KEY_B64': private_key_b64},
     )
 
 def seed_guest_managed_accounts(vm_name, guest):
@@ -5170,9 +5170,10 @@ def seed_guest_managed_accounts(vm_name, guest):
     device_id = guest.get('deviceId') or ''
     tart_python(
         vm_name,
-        [app_support_name, device_id, accounts_b64],
+        [app_support_name, device_id],
         managed_account_seed_script,
         timeout=GUEST_METADATA_TIMEOUT_SECONDS,
+        secret_env={'AGLIT_MANAGED_ACCOUNT_CREDENTIALS_B64': accounts_b64},
     )
 
 def remove_guest_duplicate_apps(vm_name, target_app):
@@ -6414,7 +6415,7 @@ print(json.dumps({'results': results}, indent=2))
 PY
 else
   {
-    emit_managed_secret_env_preamble
+    HOST_FANOUT_GUEST_TARGETS_B64="$GUEST_TARGETS_B64" emit_managed_secret_env_preamble
     cat <<'PY'
 import base64
 import contextlib
@@ -6434,13 +6435,14 @@ import time
 import urllib.error
 import urllib.request
 
-def managed_secret_preamble_bytes():
+def managed_secret_preamble_bytes(extra_values=None):
     keys = (
         'AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY',
         'AGLIT_CLOUDFLARE_TURN_KEY_ID',
         'AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN',
     )
     payload = {key: os.environ.get(key, '') for key in keys}
+    payload.update(extra_values or {})
     encoded = base64.b64encode(
         json.dumps(payload, separators=(',', ':')).encode('utf-8')
     )
@@ -6780,7 +6782,7 @@ import stat
 import sys
 
 app_support_name = sys.argv[1]
-private_key_b64 = sys.argv[2]
+private_key_b64 = os.environ.get('AGLIT_MANAGED_DEVICE_PRIVATE_KEY_B64', '')
 
 if not private_key_b64:
     raise SystemExit(0)
@@ -6804,7 +6806,7 @@ import sys
 
 app_support_name = sys.argv[1]
 device_id = sys.argv[2]
-accounts_b64 = sys.argv[3]
+accounts_b64 = os.environ.get('AGLIT_MANAGED_ACCOUNT_CREDENTIALS_B64', '')
 
 if not accounts_b64:
     raise SystemExit(0)
@@ -7438,28 +7440,28 @@ def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=
 def guest_path_exists(vm_name, path):
     return tart_shell(vm_name, f'test -e {q(path)}', timeout=20, check=False).returncode == 0
 
-def tart_python(vm_name, argv, script_bytes, *, timeout=None, managed_secrets=False):
+def tart_python(vm_name, argv, script_bytes, *, timeout=None, managed_secrets=False, secret_env=None):
     encoded_script = base64.b64encode(script_bytes).decode('ascii')
     runner = (
         'import base64, json, os, sys; '
-        'managed_secrets = sys.argv[1] == "1"; '
+        'has_preamble = sys.argv[1] == "1"; '
         'encoded = sys.argv[2]; '
         'sys.argv = [sys.argv[0], *sys.argv[3:]]; '
-        'os.environ.update(json.loads(base64.b64decode(sys.stdin.buffer.readline()))) if managed_secrets else None; '
+        'os.environ.update(json.loads(base64.b64decode(sys.stdin.buffer.readline()))) if has_preamble else None; '
         'exec(compile(base64.b64decode(encoded), "<tart-python>", "exec"))'
     )
     command = shlex.join([
         'python3',
         '-c',
         runner,
-        '1' if managed_secrets else '0',
+        '1' if managed_secrets or secret_env else '0',
         encoded_script,
         *argv,
     ])
     return tart_shell(
         vm_name,
         command,
-        input_bytes=managed_secret_preamble_bytes() if managed_secrets else None,
+        input_bytes=managed_secret_preamble_bytes(secret_env) if managed_secrets or secret_env else None,
         timeout=timeout,
     )
 
@@ -9635,9 +9637,10 @@ def seed_guest_device_identity(vm_name, guest):
     app_support_name = os.path.splitext(os.path.basename(target_app.rstrip('/')))[0]
     tart_python(
         vm_name,
-        [app_support_name, private_key_b64],
+        [app_support_name],
         device_identity_seed_script,
         timeout=GUEST_METADATA_TIMEOUT_SECONDS,
+        secret_env={'AGLIT_MANAGED_DEVICE_PRIVATE_KEY_B64': private_key_b64},
     )
 
 def seed_guest_managed_accounts(vm_name, guest):
@@ -9648,9 +9651,10 @@ def seed_guest_managed_accounts(vm_name, guest):
     device_id = guest.get('deviceId') or ''
     tart_python(
         vm_name,
-        [app_support_name, device_id, accounts_b64],
+        [app_support_name, device_id],
         managed_account_seed_script,
         timeout=GUEST_METADATA_TIMEOUT_SECONDS,
+        secret_env={'AGLIT_MANAGED_ACCOUNT_CREDENTIALS_B64': accounts_b64},
     )
 
 def remove_guest_duplicate_apps(vm_name, target_app):

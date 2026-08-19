@@ -478,14 +478,15 @@ test('managed guest Python uses the SSH-first guest shell fallback', () => {
   assert.equal(pythonDefinitions?.length, 2);
   for (const definition of pythonDefinitions) {
     assert.match(definition, /managed_secrets=False/);
-    assert.match(definition, /'1' if managed_secrets else '0'/);
-    assert.match(definition, /input_bytes=managed_secret_preamble_bytes\(\) if managed_secrets else None/);
+    assert.match(definition, /secret_env=None/);
+    assert.match(definition, /'1' if managed_secrets or secret_env else '0'/);
+    assert.match(definition, /managed_secret_preamble_bytes\(secret_env\)/);
     assert.match(definition, /return tart_shell\(/);
     assert.doesNotMatch(definition, /\[tart, 'exec', vm_name, 'python3'/);
   }
 });
 
-test('managed mac deploy transports TURN and worker identity secrets outside argv', () => {
+test('managed mac deploy transports all sensitive payloads outside argv', () => {
   const hostRuntimeCommand = macDeployScript.match(
     /host_env_cmd="\$\([\s\S]*?\n  \)"/
   )?.[0];
@@ -498,12 +499,18 @@ test('managed mac deploy transports TURN and worker identity secrets outside arg
     assert.doesNotMatch(command, /AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY=%q/);
     assert.doesNotMatch(command, /AGLIT_CLOUDFLARE_TURN_KEY_ID=%q/);
     assert.doesNotMatch(command, /AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN=%q/);
+    assert.doesNotMatch(command, /HOST_RUNTIME_TARGETS_B64=%q/);
+    assert.doesNotMatch(command, /HOST_FANOUT_GUEST_TARGETS_B64=%q/);
     assert.match(command, /PYTHON_STDIN_ENV_BOOTSTRAP/);
   }
 
   assert.match(
     macDeployScript,
-    /python3 -c "\$PYTHON_FD_ENV_BOOTSTRAP" 3< <\(emit_managed_secret_env_preamble\)/
+    /python3 -c "\$PYTHON_FD_ENV_BOOTSTRAP" 3< <\(HOST_RUNTIME_TARGETS_B64="\$HOST_TARGETS_B64" emit_managed_secret_env_preamble\)/
+  );
+  assert.match(
+    macDeployScript,
+    /python3 -c "\$PYTHON_FD_ENV_BOOTSTRAP" 3< <\(HOST_FANOUT_GUEST_TARGETS_B64="\$GUEST_TARGETS_B64" emit_managed_secret_env_preamble\)/
   );
   assert.match(
     macDeployScript,
@@ -511,8 +518,25 @@ test('managed mac deploy transports TURN and worker identity secrets outside arg
   );
   assert.match(
     macDeployScript,
-    /emit_managed_secret_env_preamble[\s\S]*cat <<'PY'[\s\S]*ssh "\$TAILSCALE_HOST" "\$remote_env_cmd"/
+    /HOST_FANOUT_GUEST_TARGETS_B64="\$GUEST_TARGETS_B64" emit_managed_secret_env_preamble[\s\S]*cat <<'PY'[\s\S]*ssh "\$TAILSCALE_HOST" "\$remote_env_cmd"/
   );
+
+  const identitySeeders = macDeployScript.match(
+    /def seed_guest_device_identity[\s\S]*?(?=\ndef seed_guest_managed_accounts)/g
+  );
+  const accountSeeders = macDeployScript.match(
+    /def seed_guest_managed_accounts[\s\S]*?(?=\ndef remove_guest_duplicate_apps)/g
+  );
+  assert.equal(identitySeeders?.length, 2);
+  assert.equal(accountSeeders?.length, 2);
+  for (const seeder of identitySeeders) {
+    assert.match(seeder, /secret_env=\{'AGLIT_MANAGED_DEVICE_PRIVATE_KEY_B64': private_key_b64\}/);
+    assert.doesNotMatch(seeder, /\[app_support_name, private_key_b64\]/);
+  }
+  for (const seeder of accountSeeders) {
+    assert.match(seeder, /secret_env=\{'AGLIT_MANAGED_ACCOUNT_CREDENTIALS_B64': accounts_b64\}/);
+    assert.doesNotMatch(seeder, /\[app_support_name, device_id, accounts_b64\]/);
+  }
 
   const guestInstallers = macDeployScript.match(
     /def install_guest_managed_launch_agent[\s\S]*?(?=\ndef stop_guest_processes)/g
@@ -532,12 +556,25 @@ test('managed deploy secret consumers keep sentinel values out of live argv', as
   const workerSecret = 'worker-identity-argv-sentinel';
   const turnKeyId = 'turn-key-id-argv-sentinel';
   const turnToken = 'turn-token-argv-sentinel';
-  const sentinels = [workerSecret, turnKeyId, turnToken];
+  const guestTargets = 'guest-targets-argv-sentinel';
+  const deviceIdentity = 'device-identity-argv-sentinel';
+  const accountCredentials = 'account-credentials-argv-sentinel';
+  const sentinels = [
+    workerSecret,
+    turnKeyId,
+    turnToken,
+    guestTargets,
+    deviceIdentity,
+    accountCredentials,
+  ];
   const preamble = Buffer.from(
     JSON.stringify({
       AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY: workerSecret,
       AGLIT_CLOUDFLARE_TURN_KEY_ID: turnKeyId,
       AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN: turnToken,
+      HOST_FANOUT_GUEST_TARGETS_B64: guestTargets,
+      AGLIT_MANAGED_DEVICE_PRIVATE_KEY_B64: deviceIdentity,
+      AGLIT_MANAGED_ACCOUNT_CREDENTIALS_B64: accountCredentials,
     })
   ).toString('base64');
   const source = [
@@ -545,6 +582,9 @@ test('managed deploy secret consumers keep sentinel values out of live argv', as
     'assert os.environ["AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY"] == "worker-identity-argv-sentinel"',
     'assert os.environ["AGLIT_CLOUDFLARE_TURN_KEY_ID"] == "turn-key-id-argv-sentinel"',
     'assert os.environ["AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN"] == "turn-token-argv-sentinel"',
+    'assert os.environ["HOST_FANOUT_GUEST_TARGETS_B64"] == "guest-targets-argv-sentinel"',
+    'assert os.environ["AGLIT_MANAGED_DEVICE_PRIVATE_KEY_B64"] == "device-identity-argv-sentinel"',
+    'assert os.environ["AGLIT_MANAGED_ACCOUNT_CREDENTIALS_B64"] == "account-credentials-argv-sentinel"',
     'print("READY", flush=True)',
     'time.sleep(30)',
   ].join(';');
