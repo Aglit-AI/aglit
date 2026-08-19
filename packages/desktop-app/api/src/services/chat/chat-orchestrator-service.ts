@@ -1917,6 +1917,22 @@ export const hasProviderInvocationOwnerForSession = (sessionId: string): boolean
   ) {
     return true;
   }
+  // This check gates whether queue_message may launch another provider. Read the exact durable
+  // session record before consulting the directory cache: the fs watcher can lag an atomic rename
+  // during deploy/HMR overlap, and a stale negative here forks an otherwise live Codex thread.
+  const exactRecord = readJsonObjectFile(
+    getInvocationPath(sessionId)
+  ) as PersistedInvocationEntry | null;
+  if (
+    exactRecord?.sessionId === sessionId &&
+    exactRecord.provider !== 'task' &&
+    (!exactRecord.status ||
+      exactRecord.status === 'active' ||
+      exactRecord.status === 'releasing') &&
+    isProcessAlive(exactRecord.pid)
+  ) {
+    return true;
+  }
   return readPersistedInvocationRecords().some(record => {
     if (
       record.sessionId !== sessionId ||
