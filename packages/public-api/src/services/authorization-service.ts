@@ -1431,6 +1431,12 @@ export class AuthorizationService {
       expirationTtl: ttl,
     });
 
+    // KV is eventually consistent. Make a session usable immediately in this
+    // isolate and colo so the first navigation (or a second tab) cannot race the
+    // write and get redirected back to login.
+    cacheSessionValidation(this.sessions, session);
+    await cacheSharedSessionValidation(session);
+
     console.log('✅ [AuthService] Created session:', {
       sessionId: sessionId.substring(0, 8) + '...',
       userId: user.id,
