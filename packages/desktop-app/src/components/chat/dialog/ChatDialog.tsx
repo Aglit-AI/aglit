@@ -6799,12 +6799,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             : workspaceThemeActive
               ? 'chat-dialog-footer-theme flex-none border-t'
               : 'flex-none border-t border-slate-800/60 bg-slate-900/80'
-        } pb-[env(safe-area-inset-bottom)] ${
+        } ${
           useUniversalWindowedSizing
             ? isPublicLayout
-              ? 'pl-2 pr-3 pt-2 pb-1'
+              ? 'px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]'
               : 'px-2 py-2'
-            : 'px-3 sm:px-5 py-3 sm:py-4'
+            : 'px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 sm:px-5 sm:pb-[max(1rem,env(safe-area-inset-bottom))] sm:pt-4'
         } ${windowed ? 'chat-chrome-main-gradient rounded-b-[16px]' : ''}`}
       >
         <ChatInputPanel

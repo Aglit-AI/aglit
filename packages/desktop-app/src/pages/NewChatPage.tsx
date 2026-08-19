@@ -8194,18 +8194,19 @@ export const NewChatPage = React.memo(function NewChatPage() {
             isRemoteLaunchedDesktopView || fullscreenLiveStreamId ? 'p-0' : 'pb-0 pt-3 sm:pt-4'
           }`}
         >
-          {activeChatSessionId && !hasPrimaryStreamStageSurface ? (
+          {activeChatSessionId ? (
             <section
-              className={`relative h-full min-h-0 overflow-hidden rounded-[20px] border-0 bg-white ${
+              className={`aglit-new-chat-conversation-surface relative h-full min-h-0 overflow-hidden rounded-[20px] border-0 bg-white ${
                 isRemoteLaunchedDesktopView ? 'aglit-new-chat-remote-desktop-panel' : ''
               }`}
             >
               {isConcreteChatRuntimePending ? (
-                <div className="flex h-full w-full" role="status" aria-live="polite">
-                  <RemoteWorkspaceLoadingState
-                    title="Loading conversation"
-                    subtitle="Connecting to the selected device"
-                  />
+                <div
+                  className="flex h-full w-full items-center justify-center bg-white text-sm font-medium text-neutral-600"
+                  role="status"
+                  aria-live="polite"
+                >
+                  Loading Conversation
                 </div>
               ) : (
                 <RemoteChatPage
@@ -8325,7 +8326,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                       while using the shortcut.
                     </p>
                   ) : null}
-                  <div className="aglit-new-chat-composer-surface pointer-events-auto w-full max-w-[960px]">
+                  <div className="aglit-new-chat-composer-surface pointer-events-auto mx-auto w-full max-w-[960px]">
                     <NewChatComposer
                       agentDisplayName={agentDisplayName}
                       placeholderText={composerPlaceholder}
