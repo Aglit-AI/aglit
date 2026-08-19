@@ -295,6 +295,15 @@ const pollOrchestration = async () => {
         });
       }
     }
+    // Exact viewer orchestration is the control-channel source of truth. Provider discovery can
+    // omit a healthy viewer while its DataChannel is still open, including after the orchestration
+    // scope's polling TTL expires. Keep that exact channel until it closes or a newer exact viewer
+    // supersedes it; discovery remains authoritative only for viewers found by polling.
+    for (const [viewerSessionId, request] of attachedViewerScopes) {
+      if (request.viewerSessionId === viewerSessionId && isLatestExactViewerRequest(request)) {
+        discoveredViewerSessionIds.add(viewerSessionId);
+      }
+    }
     prunePersistentCloudflareRealtimeViewerInputs(discoveredViewerSessionIds);
     for (const viewerSessionId of [...attachedViewers]) {
       if (discoveredViewerSessionIds.has(viewerSessionId)) continue;
