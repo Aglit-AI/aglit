@@ -1,6 +1,7 @@
 import {
   applyCloudflareRemoteOffer,
   establishCloudflareDataChannelTransport,
+  renegotiateCloudflareDataChannelTransport,
 } from './cloudflareRealtimePeer';
 import {
   CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED,
@@ -56,11 +57,8 @@ export class CloudflareRealtimeViewer {
   private readonly options: CloudflareRealtimeViewerOptions;
   private readonly createPeer: (configuration: RTCConfiguration) => RTCPeerConnection;
   private peer: RTCPeerConnection | null = null;
-  private controlPeer: RTCPeerConnection | null = null;
   private inputChannel: RTCDataChannel | null = null;
-  private cursorChannel: RTCDataChannel | null = null;
   private sessionId: string | null = null;
-  private controlSessionId: string | null = null;
   private controlPlanePromise: Promise<void> | null = null;
   private reconnectTimer: number | null = null;
   private reconnectPromise: Promise<void> | null = null;
@@ -205,7 +203,12 @@ export class CloudflareRealtimeViewer {
 
   private async connectInternal(reconnecting: boolean): Promise<void> {
     this.options.onStateChange?.(reconnecting ? 'reconnecting' : 'connecting');
+    const previousSessionId = this.sessionId;
+    this.sessionId = null;
     this.disposePeer();
+    if (previousSessionId) {
+      await this.options.api.closeSession?.(previousSessionId).catch(() => undefined);
+    }
     const session = await this.options.api.createSession({
       correlationId: this.options.correlationId,
       role: 'viewer',
@@ -252,6 +255,12 @@ export class CloudflareRealtimeViewer {
         this.options.onStream?.(event.streams[0] ?? new MediaStream([event.track]));
       }
     });
+    // Cloudflare permits the DataChannel transport to be established once per provider session.
+    // Do it while this shared visual peer is still fresh, before video negotiation. Re-establishing
+    // SCTP after tracks are attached makes Cloudflare reject the combined SDP as decoding_error.
+    if (CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED) {
+      await this.ensureControlPlane();
+    }
     const tracksResponse = await this.options.api.addTracks({
       sessionId: session.sessionId,
       tracks: [
@@ -281,23 +290,12 @@ export class CloudflareRealtimeViewer {
     this.options.onStateChange?.('connected');
     this.reconnectAttempt = 0;
 
-    // Video is the viewer readiness boundary. Input and cursor channels are an
-    // optional control plane and Cloudflare can reject their negotiation while
-    // the subscribed media track remains healthy. Keep that video connected and
-    // surface controls when negotiation succeeds instead of tearing down the
-    // whole viewer and starting another reconnect loop.
-    if (CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED) {
-      void this.ensureControlPlane().catch(error => {
-        if (!this.closed) {
-          console.warn('[CloudflareRealtimeViewer] Control plane setup failed', error);
-        }
-      });
-    }
+    // Input and video now share one peer/session. A later control failure reconnects that unit.
   }
 
   private ensureControlPlane(): Promise<void> {
     if (this.controlPlanePromise) return this.controlPlanePromise;
-    if (this.controlPeer && this.controlSessionId) return Promise.resolve();
+    if (this.inputChannel) return Promise.resolve();
     this.controlPlanePromise = this.establishControlPlane().finally(() => {
       this.controlPlanePromise = null;
     });
@@ -305,38 +303,24 @@ export class CloudflareRealtimeViewer {
   }
 
   private async establishControlPlane(): Promise<void> {
-    const session = await this.options.api.createSession({
-      correlationId: `${this.options.correlationId}:control`,
-      role: 'viewer',
-    });
-    const peer = this.createPeer({
-      bundlePolicy: 'max-bundle',
-      iceServers: session.iceServers ?? [{ urls: 'stun:stun.cloudflare.com:3478' }],
-    });
-    this.controlPeer = peer;
-    this.controlSessionId = session.sessionId;
-    const sessionId = session.sessionId;
+    const peer = this.peer;
+    const sessionId = this.sessionId;
+    if (!peer || !sessionId || this.closed) {
+      throw new Error('Cloudflare Realtime visual session is not connected');
+    }
     try {
-      await establishCloudflareDataChannelTransport(
-        this.options.api,
-        peer,
-        sessionId,
-        {
-          // A provider-authored offer already contains the SCTP transport. Do not create a
-          // synthetic in-band channel: Cloudflare requires transport establishment to complete
-          // before the named negotiated channel is created through /datachannels/new.
-          createBootstrapChannel: false,
-          providerOffer: true,
-        }
-      );
-      if (peer !== this.controlPeer || sessionId !== this.controlSessionId || this.closed) return;
+      await establishCloudflareDataChannelTransport(this.options.api, peer, sessionId, {
+        createBootstrapChannel: false,
+        providerOffer: true,
+      });
+      if (peer !== this.peer || sessionId !== this.sessionId || this.closed) return;
       const channelResponse = await this.options.api.addDataChannels({
         sessionId,
         dataChannels: [
           { location: 'local', dataChannelName: CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL },
         ],
       });
-      if (peer !== this.controlPeer || sessionId !== this.controlSessionId || this.closed) return;
+      if (peer !== this.peer || sessionId !== this.sessionId || this.closed) return;
       const input = channelResponse.dataChannels.find(channel => channel.location === 'local');
       if (!input) {
         throw new Error('Cloudflare Realtime did not create the remote desktop input channel');
@@ -346,6 +330,8 @@ export class CloudflareRealtimeViewer {
         id: input.id,
         ordered: true,
       });
+      await renegotiateCloudflareDataChannelTransport(this.options.api, peer, sessionId);
+      if (peer !== this.peer || sessionId !== this.sessionId || this.closed) return;
       const inputChannel = this.inputChannel;
       inputChannel.addEventListener('message', event => {
         this.handleInputControlMessage(inputChannel, event.data);
@@ -394,10 +380,7 @@ export class CloudflareRealtimeViewer {
         inputChannel.addEventListener('open', startControlHandshake, { once: true });
       }
     } catch (error) {
-      if (peer === this.controlPeer) this.controlPeer = null;
-      if (sessionId === this.controlSessionId) this.controlSessionId = null;
-      peer.close();
-      await this.options.api.closeSession?.(sessionId).catch(() => undefined);
+      this.disposeControlPlane();
       throw error;
     }
   }
@@ -449,7 +432,7 @@ export class CloudflareRealtimeViewer {
       ) {
         console.warn('[CloudflareRealtimeViewer] Reliable input acknowledgement timed out', {
           correlationId: this.options.correlationId,
-          controlSessionId: this.controlSessionId,
+          sessionId: this.sessionId,
           oldestAckAgeMs: now - oldestPendingInputAckAt,
           pendingAckCount: this.pendingReliableInputAcks.size,
           bufferedAmount: channel.bufferedAmount,
@@ -460,7 +443,7 @@ export class CloudflareRealtimeViewer {
       if (pending && now - pending.sentAt >= INPUT_HEARTBEAT_TIMEOUT_MS) {
         console.warn('[CloudflareRealtimeViewer] Input heartbeat timed out', {
           correlationId: this.options.correlationId,
-          controlSessionId: this.controlSessionId,
+          sessionId: this.sessionId,
           heartbeatAgeMs: now - pending.sentAt,
           bufferedAmount: channel.bufferedAmount,
         });
@@ -522,7 +505,7 @@ export class CloudflareRealtimeViewer {
       this.options.onInputStateChange?.(true);
       console.info('[CloudflareRealtimeViewer] Input heartbeat protocol enabled', {
         correlationId: this.options.correlationId,
-        controlSessionId: this.controlSessionId,
+        sessionId: this.sessionId,
         protocolVersion: (message as RemoteDesktopInputControlReady).protocolVersion,
       });
       this.startInputHeartbeat(channel);
@@ -557,17 +540,11 @@ export class CloudflareRealtimeViewer {
       return this.controlRestartPromise;
     }
     this.controlRestartPromise = (async () => {
-      const controlSessionId = this.controlSessionId;
       this.clearInputHeartbeat();
-      this.emitDisconnectDiagnostic(reason, { peer: this.controlPeer });
+      this.emitDisconnectDiagnostic(reason, { peer: this.peer });
       this.disposeControlPlane();
-      if (controlSessionId) {
-        await this.options.api.closeSession?.(controlSessionId).catch(error => {
-          console.warn('[CloudflareRealtimeViewer] Failed to close stale control session', error);
-        });
-      }
       if (!this.closed) {
-        await this.ensureControlPlane();
+        this.scheduleReconnect(0, reason);
       }
     })().finally(() => {
       this.controlRestartPromise = null;
@@ -624,6 +601,7 @@ export class CloudflareRealtimeViewer {
 
   private disposePeer(): void {
     const peer = this.peer;
+    this.disposeControlPlane();
     this.peer = null;
     peer?.close();
     this.options.onPeer?.(null);
@@ -644,12 +622,7 @@ export class CloudflareRealtimeViewer {
     this.options.onInputStateChange?.(false);
     this.pendingReliableInputAcks.clear();
     this.inputChannel?.close();
-    this.cursorChannel?.close();
     this.inputChannel = null;
-    this.cursorChannel = null;
-    this.controlPeer?.close();
-    this.controlPeer = null;
-    this.controlSessionId = null;
   }
 
   async close(): Promise<void> {
@@ -660,15 +633,9 @@ export class CloudflareRealtimeViewer {
       this.reconnectTimer = null;
     }
     const sessionId = this.sessionId;
-    const controlSessionId = this.controlSessionId;
     this.sessionId = null;
     this.disposePeer();
-    this.disposeControlPlane();
-    await Promise.all(
-      [sessionId, controlSessionId]
-        .filter((value): value is string => Boolean(value))
-        .map(value => this.options.api.closeSession?.(value))
-    );
+    if (sessionId) await this.options.api.closeSession?.(sessionId);
     this.options.onStateChange?.('closed');
   }
 }

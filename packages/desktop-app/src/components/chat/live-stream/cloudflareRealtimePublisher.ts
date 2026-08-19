@@ -1,5 +1,6 @@
 import {
   establishCloudflareDataChannelTransport,
+  renegotiateCloudflareDataChannelTransport,
   waitForCloudflareIceGathering,
 } from './cloudflareRealtimePeer';
 import {
@@ -26,16 +27,13 @@ import {
 const RECONNECT_DELAY_MS = 1_500;
 const VOLATILE_INPUT_MAX_AGE_MS = 2_000;
 const RELIABLE_INPUT_MAX_AGE_MS = 3_000;
-// Exact viewer ids change across reconnects. Keep enough independent input peers for real
-// concurrent viewers, but never let abandoned/reconnecting viewers exhaust Chromium's global
-// RTCPeerConnection limit and disable input for every subsequent stream.
+// Keep enough independent input channels for real concurrent viewers without allowing abandoned
+// viewer ids to accumulate forever on the durable publisher peer.
 const MAX_VIEWER_INPUT_TRANSPORTS = 8;
 
 type ViewerInputTransport = {
   channel: RTCDataChannel;
   dispatchTail: Promise<void>;
-  peer: RTCPeerConnection;
-  sessionId: string;
 };
 
 const getPacketAgeMs = (packet: RemoteDesktopInputPacket, now = Date.now()): number | null => {
@@ -67,10 +65,8 @@ export class CloudflareRealtimePublisher {
   private readonly options: CloudflareRealtimePublisherOptions;
   private readonly createPeer: (configuration: RTCConfiguration) => RTCPeerConnection;
   private peer: RTCPeerConnection | null = null;
-  private controlPeer: RTCPeerConnection | null = null;
   private mediaStream: MediaStream | null = null;
   private sessionId: string | null = null;
-  private controlSessionId: string | null = null;
   private cursorChannel: RTCDataChannel | null = null;
   private inputTransports = new Map<string, ViewerInputTransport>();
   private inputChannelAttachments = new Map<string, Promise<void>>();
@@ -154,6 +150,12 @@ export class CloudflareRealtimePublisher {
     });
     this.peer = peer;
     this.watchConnection(peer);
+    // Establish the shared peer's SCTP transport before its one media negotiation. Calling the
+    // transport-establish endpoint after video is live is a second establishment and Cloudflare
+    // rejects that combined SDP with decoding_error.
+    if (CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED) {
+      await this.ensureControlPlane();
+    }
     const transceiver = peer.addTransceiver(videoTrack, {
       direction: 'sendonly',
       // A remote desktop is a text-heavy primary surface, not camera video. Cloudflare's
@@ -189,23 +191,13 @@ export class CloudflareRealtimePublisher {
     await this.options.onPublished?.(source);
     this.reconnectAttempt = 0;
     this.options.onStateChange?.('connected');
-    // Video publication is the readiness boundary. Cloudflare can transiently
-    // reject the follow-up data-channel transport even though the media track is
-    // already live and discoverable. Do not discard that working publisher or
-    // block every viewer while the optional control plane recovers.
-    if (CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED) {
-      void this.ensureControlPlane().catch(error => {
-        if (!this.closed) {
-          console.warn('[CloudflareRealtimePublisher] Control plane setup failed', error);
-        }
-      });
-    }
+    // Cursor, viewer input, and video now share this one durable peer/session.
     return source;
   }
 
   private ensureControlPlane(): Promise<void> {
     if (this.controlPlanePromise) return this.controlPlanePromise;
-    if (this.controlPeer && this.controlSessionId) return Promise.resolve();
+    if (this.cursorChannel) return Promise.resolve();
     this.controlPlanePromise = this.establishControlPlane().finally(() => {
       this.controlPlanePromise = null;
     });
@@ -213,27 +205,21 @@ export class CloudflareRealtimePublisher {
   }
 
   private async establishControlPlane(): Promise<void> {
-    const session = await this.options.api.createSession({
-      correlationId: `${this.options.correlationId}:control`,
-      role: 'publisher',
-    });
-    const peer = this.createPeer({
-      bundlePolicy: 'max-bundle',
-      iceServers: session.iceServers ?? [{ urls: 'stun:stun.cloudflare.com:3478' }],
-    });
-    this.controlPeer = peer;
-    this.controlSessionId = session.sessionId;
-    const sessionId = session.sessionId;
+    const peer = this.peer;
+    const sessionId = this.sessionId;
+    if (!peer || !sessionId || this.closed) {
+      throw new Error('Cloudflare Realtime visual publisher is not connected');
+    }
     try {
       await establishCloudflareDataChannelTransport(this.options.api, peer, sessionId);
-      if (peer !== this.controlPeer || sessionId !== this.controlSessionId || this.closed) return;
+      if (peer !== this.peer || sessionId !== this.sessionId || this.closed) return;
       const cursorResponse = await this.options.api.addDataChannels({
         sessionId,
         dataChannels: [
           { location: 'local', dataChannelName: CLOUDFLARE_REMOTE_DESKTOP_CURSOR_CHANNEL },
         ],
       });
-      if (peer !== this.controlPeer || sessionId !== this.controlSessionId || this.closed) return;
+      if (peer !== this.peer || sessionId !== this.sessionId || this.closed) return;
       const cursor = cursorResponse.dataChannels[0];
       if (!cursor) {
         throw new Error('Cloudflare Realtime did not create the cursor data channel');
@@ -244,11 +230,10 @@ export class CloudflareRealtimePublisher {
         ordered: false,
         maxRetransmits: 0,
       });
+      await renegotiateCloudflareDataChannelTransport(this.options.api, peer, sessionId);
     } catch (error) {
-      if (peer === this.controlPeer) this.controlPeer = null;
-      if (sessionId === this.controlSessionId) this.controlSessionId = null;
-      peer.close();
-      await this.options.api.closeSession?.(sessionId).catch(() => undefined);
+      this.cursorChannel?.close();
+      this.cursorChannel = null;
       throw error;
     }
   }
@@ -256,9 +241,7 @@ export class CloudflareRealtimePublisher {
   async attachViewerInput(viewerSessionId: string, sourceDataChannelId?: number): Promise<void> {
     const pending = this.inputChannelAttachments.get(viewerSessionId);
     if (pending) return pending;
-    // Cloudflare attachment retries for multiple reconnecting viewer ids used to construct peers
-    // concurrently. Chromium retains recently closed peers long enough for that burst to hit its
-    // process-wide limit. Serialize creation while preserving per-viewer deduplication.
+    // SDP mutations on one shared peer must be serialized. Preserve per-viewer deduplication too.
     const attachment = this.inputAttachmentTail
       .catch(() => undefined)
       .then(() => this.attachViewerInputInternal(viewerSessionId, sourceDataChannelId))
@@ -279,8 +262,6 @@ export class CloudflareRealtimePublisher {
     }
     this.inputTransports.delete(viewerSessionId);
     transport.channel.close();
-    transport.peer.close();
-    void this.options.api.closeSession?.(transport.sessionId).catch(() => undefined);
   }
 
   private async attachViewerInputInternal(
@@ -288,11 +269,7 @@ export class CloudflareRealtimePublisher {
     sourceDataChannelId?: number
   ): Promise<void> {
     for (const [candidateSessionId, candidate] of [...this.inputTransports]) {
-      if (
-        candidate.channel.readyState === 'closed' ||
-        candidate.peer.connectionState === 'closed' ||
-        candidate.peer.connectionState === 'failed'
-      ) {
+      if (candidate.channel.readyState === 'closed') {
         this.disposeViewerInput(candidateSessionId, candidate);
       }
     }
@@ -310,35 +287,24 @@ export class CloudflareRealtimePublisher {
       if (!oldest) break;
       this.disposeViewerInput(oldest[0], oldest[1]);
     }
-    // A negotiated SCTP stream id is unique only within one peer connection.
-    // Cloudflare viewers commonly expose the same local input id, so sharing a
-    // single publisher control peer eventually collides and makes every newly
-    // opened stream non-interactive. Give each viewer its own small data-only
-    // transport while keeping the cursor channel on the shared control plane.
-    const session = await this.options.api.createSession({
-      correlationId: `${this.options.correlationId}:input:${viewerSessionId}`,
-      role: 'publisher',
-    });
-    const peer = this.createPeer({
-      bundlePolicy: 'max-bundle',
-      iceServers: session.iceServers ?? [{ urls: 'stun:stun.cloudflare.com:3478' }],
-    });
+    await this.ensureControlPlane();
+    const peer = this.peer;
+    const sessionId = this.sessionId;
+    if (!peer || !sessionId || this.closed) {
+      throw new Error('Cloudflare Realtime visual publisher is not connected');
+    }
     let transport: ViewerInputTransport | null = null;
+    let createdChannel: RTCDataChannel | null = null;
     try {
-      // Establish the SCTP association before adding the remote subscription. Cloudflare does not
-      // return a negotiated id from /datachannels/new for a brand-new publisher peer whose data
-      // transport has not been established yet. Once the shared SCTP m-line exists, negotiated
-      // channels can be created by id without another SDP exchange. Do not ask the provider to
-      // wait for subscriber acknowledgement here: the viewer cannot acknowledge until this
-      // subscription returns the id used to create the publisher-side negotiated channel.
-      await establishCloudflareDataChannelTransport(this.options.api, peer, session.sessionId);
       const response = await this.options.api.addDataChannels({
-        sessionId: session.sessionId,
+        sessionId,
         dataChannels: [
           {
             location: 'remote',
             sessionId: viewerSessionId,
             dataChannelName: CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL,
+            waitForAck: true,
+            canReply: true,
           },
         ],
       });
@@ -362,6 +328,12 @@ export class CloudflareRealtimePublisher {
       ) {
         throw new Error('Cloudflare Realtime returned an invalid viewer input channel id');
       }
+      const duplicateTransport = [...this.inputTransports.values()].find(
+        candidate => candidate.channel.id === negotiatedId
+      );
+      if (duplicateTransport) {
+        throw new Error('Cloudflare Realtime reused an active publisher input channel id');
+      }
       if (
         typeof sourceDataChannelId === 'number' &&
         Number.isInteger(sourceDataChannelId) &&
@@ -378,23 +350,15 @@ export class CloudflareRealtimePublisher {
         id: negotiatedId,
         ordered: true,
       });
-      // The bootstrap offer establishes SCTP so Cloudflare can allocate the publisher-local
-      // stream id, but it cannot advertise a negotiated channel that did not exist yet. Publish
-      // one follow-up offer after creating the real channel; otherwise both endpoints can report
-      // `open` while control hellos are never routed to the publisher.
-      await establishCloudflareDataChannelTransport(this.options.api, peer, session.sessionId, {
-        createBootstrapChannel: false,
-      });
+      createdChannel = channel;
+      await renegotiateCloudflareDataChannelTransport(this.options.api, peer, sessionId);
       transport = {
         channel,
         dispatchTail: Promise.resolve(),
-        peer,
-        sessionId: session.sessionId,
       };
       this.inputTransports.set(viewerSessionId, transport);
     } catch (error) {
-      peer.close();
-      await this.options.api.closeSession?.(session.sessionId).catch(() => undefined);
+      createdChannel?.close();
       throw error;
     }
     if (!transport) {
@@ -628,6 +592,7 @@ export class CloudflareRealtimePublisher {
   }
 
   private disposePeer(): void {
+    this.disposeControlPlane();
     this.peer?.close();
     this.peer = null;
   }
@@ -638,9 +603,6 @@ export class CloudflareRealtimePublisher {
     for (const viewerSessionId of [...this.inputTransports.keys()]) {
       this.disposeViewerInput(viewerSessionId);
     }
-    this.controlPeer?.close();
-    this.controlPeer = null;
-    this.controlSessionId = null;
   }
 
   async close(): Promise<void> {
@@ -650,15 +612,9 @@ export class CloudflareRealtimePublisher {
       this.reconnectTimer = null;
     }
     const sessionId = this.sessionId;
-    const controlSessionId = this.controlSessionId;
     this.sessionId = null;
     this.disposePeer();
-    this.disposeControlPlane();
-    await Promise.all(
-      [sessionId, controlSessionId]
-        .filter((value): value is string => Boolean(value))
-        .map(value => this.options.api.closeSession?.(value))
-    );
+    if (sessionId) await this.options.api.closeSession?.(sessionId);
     this.options.onStateChange?.('closed');
   }
 }

@@ -11317,6 +11317,65 @@ const resolveManagedDeviceRequestAuth = async (
   });
 };
 
+type RealtimeAuthenticatedUser = NonNullable<Awaited<ReturnType<typeof resolveAuthenticatedUser>>>;
+
+const orchestratePersistentRemoteDesktopPublisher = async (input: {
+  authenticatedUser: RealtimeAuthenticatedUser;
+  env: RemoteChatEnv;
+  forceRestart?: boolean;
+  record: CloudflareRealtimeSessionRecord;
+  registeredUserId: string;
+  targetOrigin: string;
+  viewerSessionId?: string;
+}): Promise<void> => {
+  const { authenticatedUser, env, record, registeredUserId, targetOrigin } = input;
+  const orchestrationInput = {
+    agentId: record.agentId,
+    deviceId: record.deviceId,
+    workspaceId: record.workspaceId,
+    sessionId: record.chatSessionId,
+    streamId: record.streamId || DEFAULT_REMOTE_DESKTOP_REALTIME_STREAM_ID,
+    streamType: 'desktop' as const,
+    ...(input.viewerSessionId ? { viewerSessionId: input.viewerSessionId } : {}),
+    ...(input.forceRestart ? { forceRestart: true } : {}),
+  };
+  const orchestrationBody = JSON.stringify(orchestrationInput);
+  const orchestrationRuntimeClient = createRuntimeApiClient({
+    baseUrl: targetOrigin,
+    context: 'remote',
+  });
+  const runtimeRequest = orchestrationRuntimeClient.prepare(
+    RuntimeApiEndpoint.ORCHESTRATE_PERSISTENT_REMOTE_DESKTOP_PUBLISHER,
+    orchestrationInput
+  );
+  const orchestrationRequest = await createProxiedRequest(
+    env,
+    new Request(runtimeRequest.url, {
+      method: runtimeRequest.method,
+      headers: { 'content-type': 'application/json' },
+      body: orchestrationBody,
+    }),
+    runtimeRequest.url,
+    authenticatedUser,
+    record.agentId,
+    new TextEncoder().encode(orchestrationBody).buffer,
+    {
+      workerIdentity: {
+        email: authenticatedUser.email,
+        userId: authenticatedUser.id ?? registeredUserId,
+        deviceId: record.deviceId,
+        authMode: 'email',
+      },
+    }
+  );
+  const response = await fetch(orchestrationRequest);
+  if (response.ok) return;
+  const payload = asRecord(await response.json().catch(() => null));
+  const errorCode =
+    trimOptionalString(payload?.code) || trimOptionalString(payload?.error) || 'unknown_error';
+  throw new Error(`Persistent publisher orchestration failed (${response.status}: ${errorCode})`);
+};
+
 const handleCreateRemoteDesktopRealtimeSession = async (c: HonoRequestContext) => {
   const nonce = generateNonce();
   const env = getRemoteEnv(c);
@@ -11350,8 +11409,6 @@ const handleCreateRemoteDesktopRealtimeSession = async (c: HonoRequestContext) =
   const participantRole = trimOptionalString(
     body?.participantRole
   ) as CloudflareRealtimeParticipantRole | null;
-  const isViewerControlSession =
-    participantRole === 'viewer' && trimOptionalString(body?.sessionPurpose) === 'control';
   const streamId = trimOptionalString(body?.streamId) || DEFAULT_REMOTE_DESKTOP_REALTIME_STREAM_ID;
   if (
     !body ||
@@ -11496,13 +11553,8 @@ const handleCreateRemoteDesktopRealtimeSession = async (c: HonoRequestContext) =
       ).length === 0;
     const providerPayload = await callCloudflareRealtime(env, {
       action: 'create-session',
-      // A participant can own a media session, a control session, and one
-      // input transport per viewer at the same time. Cloudflare treats the
-      // correlation id as an idempotency key, so reusing the participant id
-      // aliases those peers onto one SFU session and makes their DataChannel
-      // adds race (`repeated_local_track_error` / `not_found_track_error`).
-      // Keep participantId stable for authorization and discovery, while
-      // giving every actual peer connection its own provider session.
+      // The nonce prevents a reconnect from aliasing the previous peer onto the same provider
+      // session while participantId remains the stable authorization and discovery identity.
       correlationId: `${participantId}:${nonce}`,
     });
     const realtimeSessionId = trimOptionalString(providerPayload.sessionId);
@@ -11533,97 +11585,25 @@ const handleCreateRemoteDesktopRealtimeSession = async (c: HonoRequestContext) =
       timestamp: new Date().toISOString(),
     });
     if (participantRole === 'viewer' && authenticatedUser) {
-      const orchestratePublisher = async (): Promise<void> => {
-        if (isViewerControlSession) {
-          const readinessDelaysMs = [0, 100, 200, 400, 800, 1_600];
-          let inputSourceReady = false;
-          for (const readinessDelayMs of readinessDelaysMs) {
-            if (readinessDelayMs > 0) {
-              await new Promise(resolve => setTimeout(resolve, readinessDelayMs));
-            }
-            const currentViewer = await loadCloudflareRealtimeSession(env, realtimeSessionId);
-            inputSourceReady = Boolean(
-              currentViewer?.dataChannels?.some(
-                channel =>
-                  channel.location === 'local' &&
-                  channel.dataChannelName === REMOTE_DESKTOP_REALTIME_INPUT_CHANNEL
-              )
-            );
-            if (inputSourceReady) break;
-          }
-          if (!inputSourceReady) {
-            throw new Error('Viewer input source was not registered before orchestration');
-          }
-        }
-        const orchestrationInput = {
-          agentId,
+      const orchestrationPromise = orchestratePersistentRemoteDesktopPublisher({
+        authenticatedUser,
+        env,
+        forceRestart: forcePublisherRestart,
+        record: {
+          realtimeSessionId,
+          participantId,
+          participantRole,
+          participantSubject,
           deviceId,
           workspaceId,
-          sessionId,
+          chatSessionId: sessionId,
+          agentId,
           streamId,
-          streamType: 'desktop' as const,
-          ...(isViewerControlSession ? { viewerSessionId: realtimeSessionId } : {}),
-          ...(forcePublisherRestart ? { forceRestart: true } : {}),
-        };
-        const orchestrationBody = JSON.stringify(orchestrationInput);
-        const orchestrationRuntimeClient = createRuntimeApiClient({
-          baseUrl: targetOriginOrResponse,
-          context: 'remote',
-        });
-        const orchestrationRuntimeRequest = orchestrationRuntimeClient.prepare(
-          RuntimeApiEndpoint.ORCHESTRATE_PERSISTENT_REMOTE_DESKTOP_PUBLISHER,
-          orchestrationInput
-        );
-        const orchestrationUrl = orchestrationRuntimeRequest.url;
-        const retryDelaysMs = [0, 250, 500, 1_000, 2_000, 4_000];
-        let lastError: Error | null = null;
-        for (const retryDelayMs of retryDelaysMs) {
-          if (retryDelayMs > 0) {
-            await new Promise(resolve => setTimeout(resolve, retryDelayMs));
-          }
-          try {
-            // Sign every attempt independently. Reusing a signed request would
-            // correctly trip the desktop's replay protection after a transient
-            // generation promotion or tunnel handoff.
-            const orchestrationRequest = await createProxiedRequest(
-              env,
-              new Request(orchestrationUrl, {
-                method: orchestrationRuntimeRequest.method,
-                headers: { 'content-type': 'application/json' },
-                body: orchestrationBody,
-              }),
-              orchestrationUrl,
-              authenticatedUser,
-              agentId,
-              new TextEncoder().encode(orchestrationBody).buffer,
-              {
-                workerIdentity: {
-                  email: authenticatedUser.email,
-                  userId: authenticatedUser.id ?? requestIdentity.userId,
-                  deviceId,
-                  authMode: 'email',
-                },
-              }
-            );
-            const orchestrationResponse = await fetch(orchestrationRequest);
-            if (orchestrationResponse.ok) return;
-            const orchestrationError = asRecord(
-              await orchestrationResponse.json().catch(() => null)
-            );
-            const errorCode =
-              trimOptionalString(orchestrationError?.code) ||
-              trimOptionalString(orchestrationError?.error) ||
-              'unknown_error';
-            lastError = new Error(
-              `Persistent publisher orchestration failed (${orchestrationResponse.status}: ${errorCode})`
-            );
-          } catch (error) {
-            lastError = error instanceof Error ? error : new Error(String(error));
-          }
-        }
-        throw lastError || new Error('Persistent publisher orchestration failed');
-      };
-      const orchestrationPromise = orchestratePublisher().catch(error => {
+          createdAt: new Date().toISOString(),
+        },
+        registeredUserId: requestIdentity.userId,
+        targetOrigin: targetOriginOrResponse,
+      }).catch(error => {
         console.warn('[RemoteDesktopRealtime] Persistent publisher orchestration failed', {
           deviceId,
           workspaceId,
@@ -11717,6 +11697,8 @@ type AuthorizedRealtimeSession = {
   record: CloudflareRealtimeSessionRecord;
   body: Record<string, unknown>;
   rawBody: string;
+  authenticatedUser?: RealtimeAuthenticatedUser;
+  registeredUserId?: string;
 };
 
 const authorizeRealtimeSessionOperation = async (
@@ -11812,7 +11794,7 @@ const authorizeRealtimeSessionOperation = async (
       403
     );
   }
-  return { record, body, rawBody };
+  return { record, body, rawBody, authenticatedUser, registeredUserId };
 };
 
 const handleCloseRemoteDesktopRealtimeSession = async (c: HonoRequestContext) => {
@@ -12077,14 +12059,71 @@ const handleRenegotiateRemoteDesktopRealtimeSession = async (c: HonoRequestConte
       400
     );
   }
+  const viewerInputReady =
+    authorized.record.participantRole === 'viewer' &&
+    authorized.record.dataChannels?.some(
+      channel =>
+        channel.location === 'local' &&
+        channel.dataChannelName === REMOTE_DESKTOP_REALTIME_INPUT_CHANNEL
+    );
+  const notifyPublisher = async (): Promise<void> => {
+    if (!viewerInputReady || !authorized.authenticatedUser || !authorized.registeredUserId) return;
+    const targetOrigin = await resolveWorkspaceTunnelBaseUrl(
+      c,
+      authorized.record.workspaceId,
+      authorized.registeredUserId,
+      authorized.record.deviceId,
+      'query',
+      generateNonce(),
+      authorized.authenticatedUser.email
+    );
+    if (typeof targetOrigin !== 'string') return;
+    const orchestrationPromise = orchestratePersistentRemoteDesktopPublisher({
+      authenticatedUser: authorized.authenticatedUser,
+      env: getRemoteEnv(c),
+      record: authorized.record,
+      registeredUserId: authorized.registeredUserId,
+      targetOrigin,
+      viewerSessionId: authorized.record.realtimeSessionId,
+    }).catch(error => {
+      console.warn('[RemoteDesktopRealtime] Control-ready orchestration failed', {
+        realtimeSessionId: authorized.record.realtimeSessionId,
+        deviceId: authorized.record.deviceId,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    });
+    const executionCtx = (() => {
+      try {
+        return (c.executionCtx as { waitUntil?: (promise: Promise<unknown>) => void }) || null;
+      } catch {
+        return null;
+      }
+    })();
+    if (executionCtx?.waitUntil) executionCtx.waitUntil(orchestrationPromise);
+    else await orchestrationPromise;
+  };
   try {
     const payload = await callCloudflareRealtime(getRemoteEnv(c), {
       action: 'renegotiate',
       realtimeSessionId: authorized.record.realtimeSessionId,
       body: { sessionDescription: authorized.body.sessionDescription },
     });
+    await notifyPublisher();
     return respond(payload, 200);
   } catch (error) {
+    const isNegotiatedChannelNoOp =
+      error instanceof CloudflareRealtimeApiError &&
+      error.providerStatus === 406 &&
+      error.providerCode === 'invalid_params' &&
+      authorized.body.sessionDescription.type === 'offer' &&
+      Boolean(authorized.record.dataChannels?.length);
+    if (isNegotiatedChannelNoOp) {
+      // A negotiated DataChannel does not modify SDP. Cloudflare therefore rejects the
+      // post-channel offer as an empty renegotiation even though channel registration succeeded.
+      // Keep the explicit synchronization call, but do not tear down a ready control transport.
+      await notifyPublisher();
+      return respond({}, 200);
+    }
     return handleCloudflareRealtimeError(error, respond);
   }
 };
@@ -12133,6 +12172,9 @@ const normalizeRealtimeDataChannel = (value: unknown): Record<string, unknown> |
       : {}),
     ...(channel.location === 'remote' && typeof channel.waitForAck === 'boolean'
       ? { waitForAck: channel.waitForAck }
+      : {}),
+    ...(channel.location === 'remote' && typeof channel.canReply === 'boolean'
+      ? { canReply: channel.canReply }
       : {}),
   };
 };
@@ -12196,15 +12238,18 @@ const handleEstablishRemoteDesktopRealtimeDataChannel = async (c: HonoRequestCon
     );
   }
   try {
-    const requestedDataChannel =
-      authorized.record.participantRole === 'viewer'
-        ? { location: 'local', dataChannelName: REMOTE_DESKTOP_REALTIME_INPUT_CHANNEL }
-        : { location: 'remote', dataChannelName: 'server-events' };
+    // Cloudflare's establish endpoint is transport-only and permits pulling only its reserved
+    // remote `server-events` channel. Application channels are created separately through
+    // /datachannels/new after the SDP exchange finishes.
+    const transportDataChannel = {
+      location: 'remote',
+      dataChannelName: 'server-events',
+    };
     const payload = await callCloudflareRealtime(getRemoteEnv(c), {
       action: 'establish-datachannels',
       realtimeSessionId: authorized.record.realtimeSessionId,
       body: {
-        dataChannel: requestedDataChannel,
+        dataChannel: transportDataChannel,
         ...(isRealtimeSessionDescription(authorized.body.sessionDescription)
           ? { sessionDescription: authorized.body.sessionDescription }
           : {}),
@@ -12217,26 +12262,7 @@ const handleEstablishRemoteDesktopRealtimeDataChannel = async (c: HonoRequestCon
       requiresImmediateRenegotiation: payload.requiresImmediateRenegotiation === true,
       dataChannelKeys: Object.keys(asRecord(payload.dataChannel) ?? {}).sort(),
     });
-    const responseDataChannel = mergeRealtimeDataChannelDescriptors(
-      [requestedDataChannel],
-      asRecord(payload.dataChannel) ? [payload.dataChannel] : []
-    )[0];
-    if (!responseDataChannel) {
-      return respond(
-        {
-          error: 'cloudflare_realtime_datachannel_descriptor_missing',
-          message: 'Cloudflare Realtime did not return a valid DataChannel ID.',
-        },
-        502
-      );
-    }
-    await storeCloudflareRealtimeSession(getRemoteEnv(c), {
-      ...authorized.record,
-      dataChannels: mergeCloudflareRealtimeDataChannels(authorized.record.dataChannels, [
-        responseDataChannel,
-      ]),
-    });
-    return respond({ ...payload, dataChannel: responseDataChannel }, 200);
+    return respond(payload, 200);
   } catch (error) {
     return handleCloudflareRealtimeError(error, respond);
   }
@@ -12299,39 +12325,11 @@ const handleAddRemoteDesktopRealtimeDataChannels = async (c: HonoRequestContext)
   }
 
   try {
-    const isRemoteSubscription = normalizedChannels.every(channel => channel.location === 'remote');
-    // Keep one provider session's source-readiness retry bounded. The managed publisher wraps
-    // this request in a longer exact-viewer retry loop that creates a fresh publisher session
-    // after a failure. Spending almost that entire outer budget retrying one stale provider
-    // session races the viewer's control-session rotation and can leave video alive with input
-    // permanently unacknowledged. Short retries absorb normal KV/provider propagation; the outer
-    // loop handles a genuinely stale session with a clean peer and SCTP id.
-    const retryDelaysMs = isRemoteSubscription ? [0, 100, 250, 500, 1_000, 2_000] : [0];
-    let payload: Record<string, unknown> = {};
-    for (const [attempt, retryDelayMs] of retryDelaysMs.entries()) {
-      if (retryDelayMs > 0) {
-        await new Promise(resolve => setTimeout(resolve, retryDelayMs));
-      }
-      payload = await callCloudflareRealtime(getRemoteEnv(c), {
-        action: 'add-datachannels',
-        realtimeSessionId: authorized.record.realtimeSessionId,
-        body: { dataChannels: normalizedChannels },
-      });
-      const attemptedChannels = Array.isArray(payload.dataChannels)
-        ? payload.dataChannels
-        : asRecord(payload.dataChannel)
-          ? [payload.dataChannel]
-          : [];
-      const sourceNotReady = attemptedChannels.some(
-        channel => trimOptionalString(asRecord(channel)?.errorCode) === 'not_found_track_error'
-      );
-      if (!sourceNotReady || attempt === retryDelaysMs.length - 1) break;
-      console.info('[RemoteDesktopRealtime] retrying-datachannel-source-not-ready', {
-        realtimeSessionId: authorized.record.realtimeSessionId,
-        attempt: attempt + 1,
-        nextDelayMs: retryDelaysMs[attempt + 1],
-      });
-    }
+    const payload = await callCloudflareRealtime(getRemoteEnv(c), {
+      action: 'add-datachannels',
+      realtimeSessionId: authorized.record.realtimeSessionId,
+      body: { dataChannels: normalizedChannels },
+    });
     const providerChannels = Array.isArray(payload.dataChannels)
       ? payload.dataChannels
       : asRecord(payload.dataChannel)
@@ -12339,6 +12337,12 @@ const handleAddRemoteDesktopRealtimeDataChannels = async (c: HonoRequestContext)
         : [];
     console.info('[RemoteDesktopRealtime] datachannel-add-response', {
       realtimeSessionId: authorized.record.realtimeSessionId,
+      requestedChannels: normalizedChannels.map(channel => ({
+        location: channel.location,
+        dataChannelName: channel.dataChannelName,
+        waitForAck: channel.waitForAck === true,
+        canReply: channel.canReply === true,
+      })),
       responseKeys: Object.keys(payload).sort(),
       dataChannelsIsArray: Array.isArray(payload.dataChannels),
       dataChannelsCount: Array.isArray(payload.dataChannels) ? payload.dataChannels.length : 0,

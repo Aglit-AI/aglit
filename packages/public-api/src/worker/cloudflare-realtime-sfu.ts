@@ -132,6 +132,7 @@ export type CloudflareRealtimeSessionRecord = {
   chatSessionId: string;
   agentId: string;
   streamId?: string;
+  sessionPurpose?: 'control';
   createdAt: string;
   tracks?: Array<Record<string, unknown>>;
   dataChannels?: Array<Record<string, unknown>>;

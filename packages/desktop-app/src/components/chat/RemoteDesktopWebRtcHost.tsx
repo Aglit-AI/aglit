@@ -1183,6 +1183,9 @@ const dispatchWebRtcInputMessage = async (
     await dispatchPhysicalIosWebRtcInputMessage(request, message);
     return;
   }
+  // Legacy desktop viewers emitted focus packets on hover. They are intentionally a no-op for
+  // desktop/browser hosts and are not part of the generated HTTP input contract.
+  if (message.type === 'focus') return;
 
   const electronInvoke =
     typeof window !== 'undefined' &&
@@ -1207,13 +1210,16 @@ const dispatchWebRtcInputMessage = async (
     return;
   }
 
+  const inputBody: Record<string, unknown> & { repeat?: number } = {
+    ...message,
+    ...(typeof agentId === 'string' && agentId.trim().length > 0
+      ? { agentId: agentId.trim() }
+      : {}),
+  };
   await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT, {
     input: {
       sessionId,
-      body:
-        typeof agentId === 'string' && agentId.trim().length > 0
-          ? { ...message, agentId: agentId.trim() }
-          : message,
+      body: inputBody,
     },
   });
 };

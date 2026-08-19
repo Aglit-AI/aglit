@@ -107,6 +107,7 @@ export interface CloudflareRealtimeSessionApi {
       location: 'local' | 'remote';
       sessionId?: string;
       waitForAck?: boolean;
+      canReply?: boolean;
     }>;
     sessionId: string;
   }): Promise<{ dataChannels: CloudflareRealtimeDataChannel[] }>;

@@ -15,8 +15,9 @@ import { container } from 'tsyringe';
 import * as url from 'url';
 import { promisify } from 'util';
 import { getRemoteInfraConfig, resetRemoteInfraConfigCache } from '../api/src/config/remote-config';
-import { getDesktopBuildInfoSummary } from '../api/src/build-info';
+import { getDesktopBuildInfo, getDesktopBuildInfoSummary } from '../api/src/build-info';
 import { RemoteSessionService } from '../api/src/services/remote/remote-session-service';
+import { registerLocalPersistentPublisherOrchestrator } from '../api/src/services/remote/persistent-publisher-orchestrator';
 import {
   dispatchWebRtcInput,
   tryDispatchDirectDesktopWebRtcInput,
@@ -11318,6 +11319,69 @@ if (shouldRunRuntimeSupervisor) {
       }
 
       // Initialize services (this starts Express server)
+      let localDevPersistentPublisherLifecycle:
+        | ReturnType<typeof createElectronPersistentDesktopPublisherLifecycle>
+        | undefined;
+      const localDevManagedDeviceId = isLocalDevRuntime
+        ? (
+            process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID ||
+            process.env.AGLIT_MANAGED_DEVICE_ID ||
+            ''
+          ).trim()
+        : '';
+      if (localDevManagedDeviceId) {
+        localDevPersistentPublisherLifecycle = createElectronPersistentDesktopPublisherLifecycle({
+          BrowserWindow,
+          ipcMain,
+          userDataPath: PathManager.getUserDataPath(),
+          deviceId: localDevManagedDeviceId,
+          publicApiBaseUrl:
+            process.env.AGLIT_PERSISTENT_PUBLISHER_PUBLIC_API_BASE_URL?.trim() ||
+            'http://127.0.0.1:8787',
+          prepareCapture(webContentsId, request) {
+            pendingDisplayMediaTargetsByWebContentsId.set(webContentsId, {
+              streamId: request.streamId,
+              streamType: request.streamType,
+              appId: request.appId,
+              appName: request.appName,
+              windowId: request.windowId,
+              windowTitle: request.windowTitle,
+              displayId: request.displayId,
+              captureSpeakerAudio: false,
+              requestedAt: Date.now(),
+            });
+          },
+          async dispatchInput(request, packet) {
+            const message = packet as WebRtcInputMessage;
+            if (!message?.type || !message.target) {
+              throw new Error('Cloudflare Realtime input packet is missing type or target');
+            }
+            if (
+              await tryDispatchDirectDesktopWebRtcInput(request.sessionId, message, {
+                allowCriticalInput: true,
+              })
+            ) {
+              return;
+            }
+            await dispatchWebRtcInput(request.agentId, request.sessionId, message);
+          },
+        });
+        const buildInfo = getDesktopBuildInfo();
+        await localDevPersistentPublisherLifecycle.reconcile({
+          appPath: __filename,
+          fingerprint:
+            buildInfo?.publisherFingerprint?.trim() ||
+            `local-dev-${buildInfo?.buildId || 'source'}`,
+        });
+        registerLocalPersistentPublisherOrchestrator(request =>
+          localDevPersistentPublisherLifecycle!.orchestrate(request)
+        );
+        app.once('before-quit', () => {
+          registerLocalPersistentPublisherOrchestrator(null);
+          void localDevPersistentPublisherLifecycle?.close();
+        });
+        console.log('[PersistentDesktopPublisher] Local development lifecycle ready');
+      }
       {
         const start = Date.now();
         logStartupMilestone('initializeServices_start');

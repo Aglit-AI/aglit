@@ -2455,6 +2455,9 @@ components:
         waitForAck:
           type: boolean
           description: For remote channels, hold delivery until the subscriber acknowledges within the Cloudflare timeout.
+        canReply:
+          type: boolean
+          description: Allow this remote subscriber to send replies to the source channel.
         id:
           type: number
         errorCode:
