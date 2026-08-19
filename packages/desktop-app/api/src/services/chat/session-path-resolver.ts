@@ -61,6 +61,21 @@ export const readSessionAgentIdFromPath = (sessionPath: string): string | null =
   return null;
 };
 
+const migrateLegacyCodexState = (legacySessionPath: string, ownedSessionPath: string): void => {
+  const legacyCodexPath = path.join(legacySessionPath, '.codex-home', '.codex');
+  if (!fs.existsSync(legacyCodexPath)) return;
+
+  const ownedCodexPath = path.join(ownedSessionPath, '.codex-home', '.codex');
+  for (const directory of ['sessions', 'shell_snapshots']) {
+    const source = path.join(legacyCodexPath, directory);
+    if (!fs.existsSync(source)) continue;
+    fs.cpSync(source, path.join(ownedCodexPath, directory), {
+      recursive: true,
+      force: true,
+    });
+  }
+};
+
 export const resolveSessionPath = (
   storageManager: FileStorageManager,
   params: { sessionId: string; agentId?: string; ensureDirectory?: boolean }
@@ -80,6 +95,16 @@ export const resolveSessionPath = (
   if (normalizedAgentId) {
     if (params.ensureDirectory) {
       fs.mkdirSync(ownedSessionPath, { recursive: true });
+      const legacySessionPath = getCanonicalSessionPath(storageManager, params.sessionId, {
+        ensureParent: false,
+      });
+      if (
+        legacySessionPath !== ownedSessionPath &&
+        fs.existsSync(legacySessionPath) &&
+        readSessionAgentIdFromPath(legacySessionPath) === normalizedAgentId
+      ) {
+        migrateLegacyCodexState(legacySessionPath, ownedSessionPath);
+      }
       rememberSessionPath(params.sessionId, {
         path: ownedSessionPath,
         found: true,
