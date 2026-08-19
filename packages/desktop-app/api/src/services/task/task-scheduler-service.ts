@@ -2520,6 +2520,63 @@ export class TaskSchedulerService {
     });
   }
 
+  private async reconcileTerminalTaskDurableRun(
+    run: DurableTaskRun,
+    task: Task | null,
+    persistedRun: TaskRunDetail | null
+  ): Promise<boolean> {
+    if (!task || !isTaskTerminalForAutomaticScheduling(task)) return false;
+
+    const completedByOwningSession = isCompletedTaskRunOwnedBySession(task, run, persistedRun);
+    if (completedByOwningSession && persistedRun) {
+      if (persistedRun.status !== 'succeeded') {
+        const finishedAt = new Date().toISOString();
+        await this.taskService.recordTaskRun(task.id, {
+          ...persistedRun,
+          status: 'succeeded',
+          finishedAt,
+          summary: `Task "${task.name || task.id}" was completed by its owning session.`,
+        });
+      }
+      await this.durableRuntime.finish({
+        runId: run.id,
+        state: 'succeeded',
+        eventType: 'run.succeeded',
+        eventKey: `${run.id}:task-completed-by-owning-session`,
+        payload: {
+          taskId: run.taskId,
+          sessionId: run.sessionId,
+          taskStatus: task.status,
+        },
+      });
+      appendTaskSchedulerDebugLog('durable_runtime.completed_task_run_succeeded', {
+        taskId: run.taskId,
+        runId: run.id,
+        sessionId: run.sessionId,
+      });
+      return true;
+    }
+
+    await this.durableRuntime.finish({
+      runId: run.id,
+      state: 'cancelled',
+      eventType: 'run.cancelled',
+      eventKey: `${run.id}:task-terminal:${task.status}`,
+      payload: {
+        taskId: run.taskId,
+        sessionId: run.sessionId,
+        taskStatus: task.status,
+      },
+    });
+    appendTaskSchedulerDebugLog('durable_runtime.terminal_task_run_cancelled', {
+      taskId: run.taskId,
+      runId: run.id,
+      sessionId: run.sessionId,
+      taskStatus: task.status,
+    });
+    return true;
+  }
+
   private async reconcileRecoveredDurableRuns(): Promise<void> {
     const maintenanceStartedAt = Date.now();
     this.dependencyBlockedDurableRunIds.clear();
@@ -2643,6 +2700,18 @@ export class TaskSchedulerService {
       try {
         if (run.attempt === 0) continue;
         let task: Task | null = null;
+        if (run.state === 'starting' || run.state === 'running') {
+          task = await this.taskService.getTaskForExecution(run.taskId).catch(() => null);
+          if (await this.reconcileDurableRunTerminalHandoff(run, 'durable-maintenance-live')) {
+            continue;
+          }
+          const persistedRun = await this.taskService
+            .getTaskRun(run.taskId, run.id)
+            .catch(() => null);
+          if (await this.reconcileTerminalTaskDurableRun(run, task, persistedRun)) {
+            continue;
+          }
+        }
         if (
           run.sessionId &&
           run.ownerId &&
@@ -2820,57 +2889,7 @@ export class TaskSchedulerService {
         const persistedRun = await this.taskService
           .getTaskRun(run.taskId, run.id)
           .catch(() => null);
-        if (task && isTaskTerminalForAutomaticScheduling(task)) {
-          const completedByOwningSession = isCompletedTaskRunOwnedBySession(
-            task,
-            run,
-            persistedRun
-          );
-          if (completedByOwningSession && persistedRun) {
-            if (persistedRun.status !== 'succeeded') {
-              const finishedAt = new Date().toISOString();
-              await this.taskService.recordTaskRun(task.id, {
-                ...persistedRun,
-                status: 'succeeded',
-                finishedAt,
-                summary: `Task "${task.name || task.id}" was completed by its owning session.`,
-              });
-            }
-            await this.durableRuntime.finish({
-              runId: run.id,
-              state: 'succeeded',
-              eventType: 'run.succeeded',
-              eventKey: `${run.id}:task-completed-by-owning-session`,
-              payload: {
-                taskId: run.taskId,
-                sessionId: run.sessionId,
-                taskStatus: task.status,
-              },
-            });
-            appendTaskSchedulerDebugLog('durable_runtime.completed_task_run_succeeded', {
-              taskId: run.taskId,
-              runId: run.id,
-              sessionId: run.sessionId,
-            });
-            continue;
-          }
-          await this.durableRuntime.finish({
-            runId: run.id,
-            state: 'cancelled',
-            eventType: 'run.cancelled',
-            eventKey: `${run.id}:task-terminal:${task.status}`,
-            payload: {
-              taskId: run.taskId,
-              sessionId: run.sessionId,
-              taskStatus: task.status,
-            },
-          });
-          appendTaskSchedulerDebugLog('durable_runtime.terminal_task_run_cancelled', {
-            taskId: run.taskId,
-            runId: run.id,
-            sessionId: run.sessionId,
-            taskStatus: task.status,
-          });
+        if (await this.reconcileTerminalTaskDurableRun(run, task, persistedRun)) {
           continue;
         }
         if (task) {
