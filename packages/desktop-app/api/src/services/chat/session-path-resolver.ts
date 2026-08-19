@@ -98,10 +98,15 @@ export const resolveSessionPath = (
       const legacySessionPath = getCanonicalSessionPath(storageManager, params.sessionId, {
         ensureParent: false,
       });
+      const legacyAgentId = fs.existsSync(legacySessionPath)
+        ? readSessionAgentIdFromPath(legacySessionPath)
+        : null;
       if (
         legacySessionPath !== ownedSessionPath &&
         fs.existsSync(legacySessionPath) &&
-        readSessionAgentIdFromPath(legacySessionPath) === normalizedAgentId
+        // The oldest global sessions predate persisted agent ownership. The explicit agent scope
+        // is authoritative for those records; a conflicting recorded owner is still rejected.
+        (!legacyAgentId || legacyAgentId === normalizedAgentId)
       ) {
         migrateLegacyCodexState(legacySessionPath, ownedSessionPath);
       }
