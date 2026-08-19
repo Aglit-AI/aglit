@@ -1468,11 +1468,20 @@ export class AuthorizationService {
         return sharedCachedSession;
       }
 
-      const sessionData = await this.sessions.get(`session:${sessionId}`, {
-        type: 'text',
-        cacheTtlBypass: true,
-      } as any);
+      const readStoredSession = () =>
+        this.sessions.get(`session:${sessionId}`, {
+          type: 'text',
+          cacheTtlBypass: true,
+        } as any);
+      let sessionData = await readStoredSession();
       logAuthorizationKvMetric('miss');
+
+      // A single KV read can transiently miss a valid, shared session. Retry
+      // once before treating the cookie as unauthenticated and redirecting.
+      if (!sessionData) {
+        await new Promise(resolve => setTimeout(resolve, 100));
+        sessionData = await readStoredSession();
+      }
 
       if (!sessionData) {
         evictSessionValidation(this.sessions, sessionId);
