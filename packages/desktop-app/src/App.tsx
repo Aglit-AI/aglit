@@ -32,6 +32,7 @@ import {
   isBrowserHostedAppContext,
   isElectronDesktopContext,
 } from './config/app-execution-context';
+import { resolveInitialLocalView, resolveLocalViewPath } from './config/app-startup-paths';
 import { matchRemoteRoute } from './config/remote-route-paths';
 import {
   clearRemoteRuntimeWindowState,
@@ -812,6 +813,24 @@ function AppShell({
       window.removeEventListener('aglit:remote-url-changed', syncRemoteRoute as EventListener);
     };
   }, [hydrateRemoteRouteFromLocation, remoteScoped]);
+
+  useEffect(() => {
+    if (remoteScoped || typeof window === 'undefined') {
+      return;
+    }
+
+    const syncLocalView = () => {
+      const nextView = resolveInitialLocalView(window.location.pathname);
+      if (nextView) {
+        setCurrentView(resolveActiveView(nextView));
+      }
+    };
+
+    window.addEventListener('popstate', syncLocalView);
+    return () => {
+      window.removeEventListener('popstate', syncLocalView);
+    };
+  }, [remoteScoped, setCurrentView]);
 
   useEffect(() => {
     if (!remoteScoped || typeof window === 'undefined') {
@@ -2601,7 +2620,7 @@ function AppShell({
       ) {
         setCurrentView('new-chat');
         if (remoteScoped) {
-          syncRemoteScopedUrlForView('new-chat');
+          syncRemoteScopedUrlForView('new-chat', { history: 'push' });
         }
         return;
       }
@@ -2618,7 +2637,7 @@ function AppShell({
       if (isRetiredPageView(view)) {
         setCurrentView('new-chat');
         if (remoteScoped) {
-          syncRemoteScopedUrlForView('new-chat');
+          syncRemoteScopedUrlForView('new-chat', { history: 'push' });
         }
         return;
       }
@@ -2628,7 +2647,12 @@ function AppShell({
       }
       setCurrentView(nextView);
       if (remoteScoped) {
-        syncRemoteScopedUrlForView(nextView);
+        syncRemoteScopedUrlForView(nextView, { history: 'push' });
+      } else if (typeof window !== 'undefined') {
+        const nextPath = resolveLocalViewPath(nextView);
+        if (nextPath) {
+          window.history.pushState(window.history.state, '', nextPath);
+        }
       }
     },
     [
@@ -2657,7 +2681,7 @@ function AppShell({
     ) {
       setCurrentView('new-chat');
       if (remoteScoped) {
-        syncRemoteScopedUrlForView('new-chat');
+        syncRemoteScopedUrlForView('new-chat', { history: 'push' });
       }
       setPendingNavigationView(null);
       return;
@@ -2670,7 +2694,12 @@ function AppShell({
       remoteScoped && pendingNavigationView === 'container' ? 'new-chat' : pendingNavigationView;
     setCurrentView(nextView);
     if (remoteScoped) {
-      syncRemoteScopedUrlForView(nextView);
+      syncRemoteScopedUrlForView(nextView, { history: 'push' });
+    } else if (typeof window !== 'undefined') {
+      const nextPath = resolveLocalViewPath(nextView);
+      if (nextPath) {
+        window.history.pushState(window.history.state, '', nextPath);
+      }
     }
     setPendingNavigationView(null);
   }, [

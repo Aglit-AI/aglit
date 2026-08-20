@@ -2018,7 +2018,6 @@ export const TasksPage = React.memo(function TasksPage() {
   const onSelectRemoteHeaderDeviceWorkspace = useRemoteBootstrapStore(
     state => state.onSelectRemoteHeaderDeviceWorkspace
   );
-  const replaceRemoteRoute = useRemoteRouteStore(state => state.replaceRoute);
   const pushRemoteRoute = useRemoteRouteStore(state => state.pushRoute);
   const taskSummaries = useSessionHistoryStore(state => state.summaries);
   const sessionTasksLoading = useSessionHistoryStore(state => state.loading);
@@ -2486,14 +2485,14 @@ export const TasksPage = React.memo(function TasksPage() {
     return '/';
   }, [selectedWorkspaceTaskScopeId, taskDeviceId]);
   const handleOpenNewChatPage = React.useCallback(() => {
-    replaceRemoteRoute({
+    pushRemoteRoute({
       view: 'new-chat',
       sessionId: null,
       mode: 'text',
       agentId: null,
     });
     setCurrentView('new-chat');
-  }, [replaceRemoteRoute, setCurrentView]);
+  }, [pushRemoteRoute, setCurrentView]);
 
   const handleNewTask = React.useCallback((columnId?: TaskStatusBucket) => {
     setNewTaskDefaultColumnId(columnId ?? 'draft');
@@ -2893,11 +2892,7 @@ export const TasksPage = React.memo(function TasksPage() {
       } else {
         url.searchParams.delete('view');
       }
-      window.history.replaceState(
-        window.history.state,
-        '',
-        `${url.pathname}${url.search}${url.hash}`
-      );
+      window.history.pushState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
     },
     [setTasksView]
   );

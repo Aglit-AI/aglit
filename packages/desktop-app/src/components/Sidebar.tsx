@@ -43,6 +43,7 @@ import {
   buildRemoteAccessViewPath,
   buildRemoteChatPath,
 } from '../config/api';
+import { resolveLocalViewPath } from '../config/app-startup-paths';
 import { matchRemoteRoute } from '../config/remote-route-paths';
 import { INITIAL_SESSION_HISTORY_PAGE_SIZE } from '../constants/sessionHistoryPagination';
 import { p1_chatTools } from '../generated/tool-client';
@@ -85,43 +86,6 @@ interface SidebarProps {
   onRemoteAccountLogout?: (() => void | Promise<void>) | null;
   canAccessWorkspacePage?: boolean;
 }
-
-const buildLocalSidebarHref = (view: View): string | undefined => {
-  switch (view) {
-    case 'new-chat':
-      return '/home';
-    case 'home':
-      return '/home';
-    case 'aglits':
-      return '/aglits';
-    case 'skills':
-      return '/skills';
-    case 'devices':
-      return '/security/devices';
-    case 'devices-tv':
-      return '/security/devices/tv';
-    case 'devices-printers':
-      return '/security/devices/printers';
-    case 'devices-smart-home':
-      return '/security/devices/smart-home';
-    case 'apps':
-      return '/apps';
-    case 'browser':
-      return '/browser';
-    case 'container':
-      return '/containers';
-    case 'computer':
-      return '/computer';
-    case 'terminal':
-      return '/terminal';
-    case 'chat':
-      return '/chat';
-    case 'settings':
-      return '/settings';
-    default:
-      return undefined;
-  }
-};
 
 export const Sidebar = memo(function Sidebar({
   onNavigate,
@@ -416,7 +380,7 @@ export const Sidebar = memo(function Sidebar({
   );
   const buildPrimaryItemHref = React.useCallback(
     (item: { key: string; view: View }): string | undefined => {
-      return buildRemoteSidebarHref(item.view) ?? buildLocalSidebarHref(item.view);
+      return buildRemoteSidebarHref(item.view) ?? resolveLocalViewPath(item.view);
     },
     [buildRemoteSidebarHref]
   );
@@ -622,12 +586,12 @@ export const Sidebar = memo(function Sidebar({
           window.location.origin
         );
         nextUrl.searchParams.set('mode', 'chat');
-        window.history.replaceState({}, '', nextUrl);
+        window.history.pushState({}, '', nextUrl);
         window.dispatchEvent(
           new CustomEvent('aglit:remote-url-changed', {
             detail: {
               href: window.location.href,
-              replace: true,
+              replace: false,
             },
           })
         );
@@ -1189,7 +1153,7 @@ export const Sidebar = memo(function Sidebar({
                     <div className="flex items-center gap-1 overflow-x-auto pb-0.5 scrollbar-thin scrollbar-thumb-slate-700/70 scrollbar-track-transparent">
                       {securityCategoryItems.map(item => {
                         const itemHref =
-                          buildRemoteSidebarHref(item.view) ?? buildLocalSidebarHref(item.view);
+                          buildRemoteSidebarHref(item.view) ?? resolveLocalViewPath(item.view);
                         const content = (
                           <>
                             <item.Icon

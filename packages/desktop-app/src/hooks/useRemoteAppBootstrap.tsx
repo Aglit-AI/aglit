@@ -111,7 +111,10 @@ const resolveCurrentRemoteRouteTarget = (fallback: {
       }
       return {
         view: routeFromLocation.page,
-        sessionId: routeFromLocation.sessionId ?? fallback.sessionId,
+        // A matched URL is authoritative, including an intentional null session on `/chats`.
+        // Falling back to stale store state here rewrites new-chat into the previous chat during
+        // auth/bootstrap and unmounts any active desktop stream.
+        sessionId: routeFromLocation.sessionId,
       };
     }
   }
@@ -1312,6 +1315,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   }, [hydrateRemoteRouteFromLocation]);
 
   const replaceRoute = useRemoteRouteStore(state => state.replaceRoute);
+  const pushRoute = useRemoteRouteStore(state => state.pushRoute);
   const setSessionInitAgentId = useRemoteRouteStore(state => state.setSessionInitAgentId);
   const routeDeviceId = useRemoteRouteStore(state => state.deviceId);
   const routeWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
@@ -1450,7 +1454,9 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           }
           return {
             view: routeFromWindow.page,
-            sessionId: routeFromWindow.sessionId ?? fallback.sessionId,
+            // Preserve the concrete address-bar route. In particular, `/chats` means new chat
+            // with no session; it must never inherit a stale session from the route store.
+            sessionId: routeFromWindow.sessionId,
           };
         }
       }
@@ -3155,7 +3161,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       const targetDevice = remoteHeaderDevices.find(device => device.deviceId === normalized);
       const targetWorkspaceId = resolveManagedWorkspaceId(targetDevice);
       if (targetWorkspaceId) {
-        replaceRoute({
+        pushRoute({
           deviceId: normalized,
           workspaceId: targetWorkspaceId,
           view: 'new-chat',
@@ -3166,7 +3172,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       if (!workspaceReferenceId) {
         const fallbackWorkspaceId = await loadFirstRemoteWorkspaceReferenceId(normalized);
         if (fallbackWorkspaceId) {
-          replaceRoute({
+          pushRoute({
             deviceId: normalized,
             workspaceId: fallbackWorkspaceId,
             view: 'new-chat',
@@ -3201,7 +3207,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
               ?.workspaceId?.trim() || null
           : null;
         if (managedWorkspaceId) {
-          replaceRoute({
+          pushRoute({
             deviceId: normalized,
             workspaceId: managedWorkspaceId,
             view: 'new-chat',
@@ -3217,7 +3223,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         setError('The selected desktop device is offline or unreachable right now.');
         return;
       }
-      replaceRoute({
+      pushRoute({
         deviceId: normalized,
         workspaceId: workspaceReferenceId,
         view: 'new-chat',
@@ -3229,7 +3235,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       publicApiClient,
       remoteHeaderDevices,
       remoteHeaderSelectedDeviceId,
-      replaceRoute,
+      pushRoute,
       workspaceReferenceId,
     ]
   );
@@ -3318,7 +3324,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       clearRemoteResolvedContext();
       persistPinnedRemoteDeviceId(remoteHeaderSelectedDeviceId);
       const nextView = routeView === 'chat' ? 'new-chat' : routeView;
-      replaceRoute({
+      pushRoute({
         deviceId: remoteHeaderSelectedDeviceId,
         workspaceId: normalized,
         view: nextView,
@@ -3328,7 +3334,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     [
       clearRemoteResolvedContext,
       remoteHeaderSelectedDeviceId,
-      replaceRoute,
+      pushRoute,
       routeView,
       workspaceReferenceId,
     ]
@@ -3360,7 +3366,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       persistPinnedRemoteDeviceId(normalizedDeviceId);
       setRemoteHeaderSelectedDeviceId(normalizedDeviceId);
       const nextView = routeView === 'chat' ? 'new-chat' : routeView;
-      replaceRoute({
+      pushRoute({
         deviceId: normalizedDeviceId,
         workspaceId: normalizedWorkspaceId,
         view: nextView,
@@ -3370,7 +3376,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     [
       clearRemoteResolvedContext,
       remoteHeaderSelectedDeviceId,
-      replaceRoute,
+      pushRoute,
       routeView,
       workspaceReferenceId,
     ]

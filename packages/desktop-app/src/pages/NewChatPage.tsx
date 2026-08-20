@@ -7836,7 +7836,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       setPreservedStreamSessionId(activeRouteSessionId);
     }
     setChatsDrawerOpen(false);
-    replaceRemoteRoute({
+    pushRemoteRoute({
       view: 'new-chat',
       sessionId: null,
       mode: 'text',
@@ -7847,7 +7847,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     activeRouteSessionId,
     agentId,
     liveStreams.length,
-    replaceRemoteRoute,
+    pushRemoteRoute,
     routeChatAgentId,
     setCurrentView,
   ]);
@@ -7856,7 +7856,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       closeActiveChatPanel();
       return;
     }
-    replaceRemoteRoute({
+    pushRemoteRoute({
       view: 'new-chat',
       sessionId: null,
       mode: 'text',
@@ -7867,16 +7867,16 @@ export const NewChatPage = React.memo(function NewChatPage() {
     activeChatSessionId,
     agentId,
     closeActiveChatPanel,
-    replaceRemoteRoute,
+    pushRemoteRoute,
     routeChatAgentId,
     setCurrentView,
   ]);
   const handleOpenTasksPage = React.useCallback(() => {
     setChatsDrawerOpen(false);
-    if (activeChatSessionId) {
-      closeActiveChatPanel();
+    if (activeRouteSessionId && liveStreams.length > 0) {
+      setPreservedStreamSessionId(activeRouteSessionId);
     }
-    replaceRemoteRoute({
+    pushRemoteRoute({
       view: 'tasks',
       sessionId: null,
       mode: 'text',
@@ -7884,10 +7884,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
     });
     setCurrentView('tasks');
   }, [
-    activeChatSessionId,
+    activeRouteSessionId,
     agentId,
-    closeActiveChatPanel,
-    replaceRemoteRoute,
+    liveStreams.length,
+    pushRemoteRoute,
     routeChatAgentId,
     setCurrentView,
   ]);

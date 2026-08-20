@@ -70,7 +70,10 @@ export function getRemoteScopedReferenceIdFromUrl(): string | null {
   return useRemoteRouteStore.getState().workspaceId;
 }
 
-export function syncRemoteScopedUrlForView(view: View): void {
+export function syncRemoteScopedUrlForView(
+  view: View,
+  options: { history?: 'push' | 'replace' } = {}
+): void {
   if (!isRemoteScopedLocation() || !REMOTE_SCOPED_VIEWS.has(view)) {
     return;
   }
@@ -90,6 +93,7 @@ export function syncRemoteScopedUrlForView(view: View): void {
     (!state.deviceId || state.deviceId === routeFromLocation.deviceId) &&
     (!state.workspaceId || state.workspaceId === routeFromLocation.workspaceId);
   if (
+    options.history !== 'push' &&
     surface === 'new-chat' &&
     routeMatchesCurrentScope &&
     routeFromLocation.page === 'chat' &&
@@ -106,7 +110,8 @@ export function syncRemoteScopedUrlForView(view: View): void {
   }
   const shouldKeepSessionContext =
     surface === 'chat' || surface === 'computer' || surface === 'terminal';
-  state.replaceRoute({
+  const updateRoute = options.history === 'push' ? state.pushRoute : state.replaceRoute;
+  updateRoute({
     view: surface,
     sessionId: shouldKeepSessionContext ? state.sessionId : null,
     agentId: shouldKeepSessionContext ? state.agentId : null,
