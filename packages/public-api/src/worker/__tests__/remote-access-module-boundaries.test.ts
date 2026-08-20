@@ -88,8 +88,6 @@ describe('remote access module boundaries', () => {
     expect(shouldUseAbsoluteViteDevUrls('app.localhost', null)).toBe(true);
     expect(shouldUseAbsoluteViteDevUrls('localhost', 'mobile')).toBe(false);
     expect(shouldUseAbsoluteViteDevUrls('app.localhost', 'mobile')).toBe(false);
-    expect(shouldUseAbsoluteViteDevUrls('app.aglit.ai', null, true)).toBe(true);
-    expect(shouldUseAbsoluteViteDevUrls('app.aglit.ai', 'mobile', true)).toBe(false);
     expect(
       resolveDevelopmentRemoteApiBaseUrl('localhost', 'http://localhost:8787', '/remote-access/api')
     ).toBe('http://localhost:8787/remote-access/api');

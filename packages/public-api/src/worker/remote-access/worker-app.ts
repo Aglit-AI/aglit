@@ -7214,8 +7214,7 @@ const serveRemoteAccessPageEntry = async (
   });
   const baseHtml = await loadStaticChatTemplate(env, {
     allowViteDev,
-    useAbsoluteViteDevUrls:
-      allowViteDev && shouldUseAbsoluteViteDevUrls(url.hostname, clientHint, isLocalDevRequest),
+    useAbsoluteViteDevUrls: allowViteDev && shouldUseAbsoluteViteDevUrls(url.hostname, clientHint),
   });
   const basePath = REMOTE_ACCESS_PAGE_PREFIX;
   const apiPath = REMOTE_API_PREFIX;
