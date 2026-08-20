@@ -4920,8 +4920,13 @@ export const useWebRtcLiveStreamInteractions = ({
       }
     };
     const handleWindowPaste = (event: globalThis.ClipboardEvent) => {
+      const isRemoteKeyboardCaptureTarget = event.target === keyboardCaptureInputRef.current;
+      const isRemoteKeyboardCaptureFocused =
+        document.activeElement === keyboardCaptureInputRef.current;
       if (
-        isLocalEditableElementFocused() ||
+        (!isRemoteKeyboardCaptureTarget &&
+          !isRemoteKeyboardCaptureFocused &&
+          isLocalEditableElementFocused()) ||
         (!hasExplicitRemoteKeyboardOwnership() && !hasStreamInputFocus())
       ) {
         return;

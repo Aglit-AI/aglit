@@ -1369,6 +1369,55 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     expect(navigator.clipboard.readText).not.toHaveBeenCalled();
   });
 
+  it('forwards paste once when the hidden remote keyboard capture is focused', async () => {
+    const payloads: SentInputPayload[] = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        readText: jest.fn(async () => 'fallback clipboard text'),
+      },
+    });
+    render(createElement(InteractionHarness, { payloads }));
+    const keyboardCapture = screen.getByTestId('keyboard-capture');
+
+    keyboardCapture.focus();
+    fireEvent.keyDown(keyboardCapture, {
+      key: 'v',
+      code: 'KeyV',
+      metaKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    const pasteEvent = new Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(pasteEvent, 'clipboardData', {
+      value: {
+        getData: (format: string) =>
+          format === 'text/plain' ? 'native clipboard text' : '',
+      },
+    });
+    keyboardCapture.dispatchEvent(pasteEvent);
+
+    await waitFor(() => {
+      expect(payloads.filter(payload => payload.type === 'clipboard')).toHaveLength(1);
+      expect(payloads.filter(payload => payload.type === 'key')).toHaveLength(1);
+    });
+    expect(pasteEvent.defaultPrevented).toBe(true);
+    expect(navigator.clipboard.readText).not.toHaveBeenCalled();
+    expect(payloads).toEqual([
+      expect.objectContaining({
+        type: 'clipboard',
+        text: 'native clipboard text',
+        sensitive: true,
+      }),
+      expect.objectContaining({
+        type: 'key',
+        key: 'v',
+        modifiers: expect.objectContaining({ command: true }),
+      }),
+    ]);
+    expect(payloads.filter(payload => payload.type === 'type')).toHaveLength(0);
+  });
+
   it('maps local Command+V to remote Ctrl+V for Windows desktop streams', async () => {
     const payloads: SentInputPayload[] = [];
     Object.defineProperty(navigator, 'clipboard', {
