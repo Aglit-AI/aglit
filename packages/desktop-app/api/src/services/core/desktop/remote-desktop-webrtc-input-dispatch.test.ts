@@ -37,7 +37,11 @@ const { DesktopService } = require('../desktop-automation-service');
 const { dispatchMacWebRtcInput } = require('./macos-webrtc-input-worker');
 const { resetGlobalPointerLeaseForTests } =
   require('./remote-desktop-global-pointer-arbiter') as typeof import('./remote-desktop-global-pointer-arbiter');
-const { dispatchWebRtcInput, tryDispatchDirectDesktopWebRtcInput } =
+const {
+  dispatchWebRtcInput,
+  resetRemoteDesktopWebRtcInputDispatchForTests,
+  tryDispatchDirectDesktopWebRtcInput,
+} =
   require('./remote-desktop-webrtc-input-dispatch') as typeof import('./remote-desktop-webrtc-input-dispatch');
 
 const originalPlatform = process.platform;
@@ -58,6 +62,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     resetGlobalPointerLeaseForTests();
+    resetRemoteDesktopWebRtcInputDispatchForTests();
     setProcessPlatform(originalPlatform);
   });
 
@@ -386,10 +391,6 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       {
         type: 'type',
         text: 'hello',
-        pid: 4242,
-        windowNumber: 72,
-        forceHid: true,
-        clickAuthorized: true,
       },
       undefined,
       { waitForResponse: false }
@@ -551,9 +552,6 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       type: 'key',
       key: 'enter',
       modifiers: { shift: true },
-      pid: 4343,
-      windowNumber: 73,
-      forceHid: true,
     });
     expect(desktopService.getWindows).toHaveBeenCalledTimes(1);
   });
@@ -611,9 +609,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       {
         type: 'key',
         key: 'backspace',
-        pid: 4343,
-        windowNumber: 73,
-        forceHid: true,
+        modifiers: undefined,
       },
       undefined,
       { waitForResponse: false },
@@ -666,8 +662,8 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
     }).then(() => {
       typeCompleted = true;
     });
-    await Promise.resolve();
-    expect(typeCompleted).toBe(false);
+    await typeDispatch;
+    expect(typeCompleted).toBe(true);
 
     resolveWindow?.({
       id: 78,
@@ -678,15 +674,10 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       bounds: { x: 0, y: 0, width: 800, height: 600 },
       isFrontmost: true,
     });
-    await typeDispatch;
     expect(dispatchMacWebRtcInput).toHaveBeenLastCalledWith(
       {
         type: 'type',
         text: 'after click',
-        pid: 4848,
-        windowNumber: 78,
-        forceHid: true,
-        clickAuthorized: true,
       },
       undefined,
       { waitForResponse: false }
@@ -762,17 +753,13 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       {
         type: 'type',
         text: 'newest target',
-        pid: 5050,
-        windowNumber: 80,
-        forceHid: true,
-        clickAuthorized: true,
       },
       undefined,
       { waitForResponse: false }
     );
   });
 
-  it('keeps desktop typing pinned to the clicked PID without looking up the frontmost window', async () => {
+  it('routes desktop text and special keys through the global seat after a stream click', async () => {
     setProcessPlatform('darwin');
     const selectedWindow = {
       id: 74,
@@ -822,7 +809,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
     await dispatchWebRtcInput('agent-1', 'session-1', {
       type: 'key',
       target,
-      key: 'enter',
+      key: 'ArrowUp',
     });
 
     expect(desktopService.getWindows).toHaveBeenCalledTimes(1);
@@ -830,21 +817,14 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       {
         type: 'type',
         text: 'fast path',
-        pid: 4444,
-        windowNumber: 74,
-        forceHid: true,
-        clickAuthorized: true,
       },
       undefined,
       { waitForResponse: false }
     );
     expect(dispatchMacWebRtcInput).toHaveBeenCalledWith({
       type: 'key',
-      key: 'enter',
+      key: 'ArrowUp',
       modifiers: undefined,
-      pid: 4444,
-      windowNumber: 74,
-      forceHid: true,
     });
   });
 
@@ -921,18 +901,18 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
         target: { ...boundTarget, streamId: 'display-2' },
         text: 'wrong stream',
       })
-    ).rejects.toThrow('requires a window selected by this stream session');
+    ).rejects.toThrow('requires a click from this stream session');
     await expect(
       dispatchWebRtcInput('agent-1', 'session-1', {
         type: 'key',
         target: { ...boundTarget, webrtcSessionId: 'webrtc-other' },
         key: 'enter',
       })
-    ).rejects.toThrow('requires a window selected by this stream session');
+    ).rejects.toThrow('requires a click from this stream session');
     expect(dispatchMacWebRtcInput).not.toHaveBeenCalled();
   });
 
-  it('clears an existing desktop keyboard binding before a failed click recapture', async () => {
+  it('keeps desktop seat input authorized when optional window discovery fails', async () => {
     setProcessPlatform('darwin');
     const desktopService = {
       getDisplays: jest.fn(async () => [
@@ -976,17 +956,19 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
     await dispatchWebRtcInput('agent-1', 'session-1', click);
     (dispatchMacWebRtcInput as jest.Mock).mockClear();
 
-    await expect(
-      dispatchWebRtcInput('agent-1', 'session-1', {
-        type: 'type',
-        target,
-        text: 'must not reach stale pid',
-      })
-    ).rejects.toThrow('requires a window selected by this stream session');
-    expect(dispatchMacWebRtcInput).not.toHaveBeenCalled();
+    await dispatchWebRtcInput('agent-1', 'session-1', {
+      type: 'type',
+      target,
+      text: 'follows desktop focus',
+    });
+    expect(dispatchMacWebRtcInput).toHaveBeenCalledWith(
+      { type: 'type', text: 'follows desktop focus' },
+      undefined,
+      { waitForResponse: false }
+    );
   });
 
-  it('never binds the Aglit chat window as a desktop keyboard target', async () => {
+  it('does not special-case the Aglit window for full-desktop seat input', async () => {
     setProcessPlatform('darwin');
     const desktopService = {
       getDisplays: jest.fn(async () => [
@@ -1025,18 +1007,18 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       clickType: 'left',
       coordinateSystem: 'display',
     });
-    await expect(
-      dispatchWebRtcInput('agent-1', 'session-1', {
-        type: 'type',
-        target,
-        text: 'must-not-become-a-chat-turn',
-      })
-    ).rejects.toThrow('requires a window selected by this stream session');
+    await dispatchWebRtcInput('agent-1', 'session-1', {
+      type: 'type',
+      target,
+      text: 'desktop-seat-text',
+    });
     expect(
       (dispatchMacWebRtcInput as jest.Mock).mock.calls.filter(
         ([command]) => command.type === 'type'
       )
-    ).toHaveLength(0);
+    ).toEqual([
+      [{ type: 'type', text: 'desktop-seat-text' }, undefined, { waitForResponse: false }],
+    ]);
   });
 
   it('does not direct-dispatch critical macOS input from preflight callers', async () => {

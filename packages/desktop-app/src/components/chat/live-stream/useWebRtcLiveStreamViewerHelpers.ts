@@ -101,12 +101,6 @@ export const shouldKeepWebRtcViewerActive = ({
   visibilityState: DocumentVisibilityState | undefined;
 }): boolean => visibilityState !== 'hidden' && mobileState !== 'background';
 
-export const shouldPreserveWebRtcViewerWhenHidden = ({
-  streamType,
-}: {
-  streamType: VisualStreamType;
-}): boolean => streamType === 'desktop';
-
 export const shouldReconnectWebRtcAfterMediaStall = ({
   connectionState,
   mediaTransportStalled,

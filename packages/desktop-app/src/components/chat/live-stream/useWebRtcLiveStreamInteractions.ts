@@ -84,6 +84,10 @@ const WEBRTC_VOLATILE_INPUT_MAX_BUFFERED_AMOUNT = 2 * 1024;
 const DESKTOP_DOUBLE_CLICK_MAX_INTERVAL_MS = 500;
 const DESKTOP_DOUBLE_CLICK_MAX_DISTANCE_PX = 8;
 const REMOTE_CLIPBOARD_READ_DELAY_MS = 140;
+// Chromium can deliver the native `paste` event on a later task than the shortcut keydown.
+// Keep the Clipboard API fallback behind a short grace period so both paths cannot dispatch
+// the same user paste. The native event remains immediate; only the compatibility fallback waits.
+const NATIVE_PASTE_EVENT_GRACE_MS = 100;
 type PendingKeyboardDispatch = {
   kind: 'type' | 'backspace' | 'action';
   text: string;
@@ -646,8 +650,8 @@ export const useWebRtcLiveStreamInteractions = ({
       currentFrame?.captureHeight ??
       (frameImageNaturalSize.height > 0 ? frameImageNaturalSize.height : undefined),
     enabled: isInteractive && hasInteractionContext,
-    // A WebRTC stream must never replay input over HTTP. Besides adding latency, that fallback
-    // can reorder clicks/keystrokes against the optimized reliable and volatile data-channel lanes.
+    // WebRTC stream input is direct-only. HTTP replay adds user-visible latency and can reorder
+    // keystrokes against pointer events, so fail closed until the data channel is ready.
     requireDirectInputTransport: true,
     directInputTransport: {
       isReady: transport => {
@@ -4456,8 +4460,9 @@ export const useWebRtcLiveStreamInteractions = ({
       }
       pendingClipboardPasteKeyPayloadRef.current = keyPayload;
       // A native paste event exposes clipboardData without the permission and focus restrictions
-      // of navigator.clipboard. Give that event the current turn, then retain the async Clipboard
-      // API as a fallback for environments that do not emit paste on the focused stream surface.
+      // of navigator.clipboard. Give Chromium enough time to deliver that event before invoking
+      // the async Clipboard API fallback. A zero-delay timer can win that race, causing both paths
+      // to forward the same paste and briefly surfacing browser clipboard UI at the hidden input.
       pendingClipboardPasteFallbackTimerRef.current = window.setTimeout(() => {
         pendingClipboardPasteFallbackTimerRef.current = null;
         const pendingKeyPayload = pendingClipboardPasteKeyPayloadRef.current;
@@ -4465,7 +4470,7 @@ export const useWebRtcLiveStreamInteractions = ({
         if (pendingKeyPayload) {
           dispatchLocalClipboardPaste(pendingKeyPayload);
         }
-      }, 0);
+      }, NATIVE_PASTE_EVENT_GRACE_MS);
     },
     [dispatchLocalClipboardPaste]
   );

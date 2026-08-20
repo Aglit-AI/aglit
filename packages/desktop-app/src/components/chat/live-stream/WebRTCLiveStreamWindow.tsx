@@ -18,6 +18,7 @@ import { useAttachmentStore } from '../../../stores/attachmentStore';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { useRemoteScopeStore } from '../../../stores/remoteScopeStore';
 import { detectMobileEmbed, hasMobileRemoteRequestAuthMaterial } from '../../../utils/mobileEmbed';
+import { reportRemoteDeviceReachable } from '../../../utils/remoteDeviceHealth';
 import {
   AppControlPickerDialog,
   type AppControlTarget,
@@ -191,7 +192,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     showAppPickerControl = true,
     workspaceId,
     deviceId,
-    employeeName,
     onRetryConnection,
     attachmentSessionId,
     signalingSessionId,
@@ -445,6 +445,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     source: 'host',
   });
   const webRtcViewerOwnerTokenRef = useRef(Symbol('WebRTC live stream viewer'));
+  const automaticRepairAttemptRef = useRef(0);
   const [webRtcViewerClaimed, setWebRtcViewerClaimed] = useState(false);
   const [webRtcInputReady, setWebRtcInputReady] = useState(false);
   const handleToggleSpeakerAudio = useCallback(() => {
@@ -675,6 +676,11 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     if (!shouldAttachOwnedDedicatedWebRtc) {
       return;
     }
+    reportRemoteDeviceReachable({
+      deviceId: deviceId?.trim() || null,
+      workspaceId: workspaceId?.trim() || null,
+      source: 'desktop-video',
+    });
     if (webRtcConnectTimeoutRef.current != null) {
       window.clearTimeout(webRtcConnectTimeoutRef.current);
       webRtcConnectTimeoutRef.current = null;
@@ -691,9 +697,11 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     setWebRtcConnected,
     setWebRtcUnavailableMessage,
     shouldAttachOwnedDedicatedWebRtc,
+    deviceId,
     webRtcConnectTimeoutRef,
     webRtcConnectedRef,
     webRtcStartingRef,
+    workspaceId,
   ]);
 
   const handleRetryWebRtcConnection = useCallback(async () => {
@@ -727,6 +735,19 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     webRtcSignalingSessionId,
     workspaceId,
   ]);
+
+  useEffect(() => {
+    if (!webRtcUnavailableMessage || webRtcConnected) {
+      automaticRepairAttemptRef.current = 0;
+      return;
+    }
+    const delayMs = Math.min(15_000, 1_000 * 2 ** automaticRepairAttemptRef.current);
+    const timer = window.setTimeout(() => {
+      automaticRepairAttemptRef.current += 1;
+      void handleRetryWebRtcConnection();
+    }, delayMs);
+    return () => window.clearTimeout(timer);
+  }, [handleRetryWebRtcConnection, webRtcConnected, webRtcUnavailableMessage]);
 
   const pendingModifierLabel = useMemo(() => {
     if (!pendingModifier) return null;
@@ -1175,13 +1196,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         speakerAudioEnabled={speakerAudioEnabled}
         webRtcBootstrapping={webRtcBootstrapping}
         webRtcUnavailableMessage={webRtcUnavailableMessage}
-        unavailableContext={{
-          deviceId,
-          employeeName,
-          sessionId: webRtcSignalingSessionId,
-          workspaceId,
-        }}
-        onRetryConnection={handleRetryWebRtcConnection}
         webRtcVideoRef={webRtcVideoRef}
         onLoadedMetadata={handleVideoLoadedMetadata}
         onRenderableVideo={handleRenderableWebRtcVideo}

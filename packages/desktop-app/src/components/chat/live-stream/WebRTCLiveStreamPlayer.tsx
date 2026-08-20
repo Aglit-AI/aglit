@@ -21,7 +21,7 @@ import {
 } from 'react';
 
 import type { LiveStream, VisualFrame } from '@aglit-ai/types';
-import { AlertTriangle, Loader2, Maximize, Minimize, RefreshCw } from 'lucide-react';
+import { Loader2, Maximize, Minimize } from 'lucide-react';
 
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
 import { LiveStreamWindowFooter } from './LiveStreamWindowFooter';
@@ -29,7 +29,6 @@ import { MobileDraggableActionRail } from './MobileDraggableActionRail';
 import { shouldUseEmbeddedDesktopFullBleedLayout } from './embeddedDesktopStreamActivation';
 import type { LiveStreamWindowVariant } from './live-stream-props';
 import { resolveLocalCursorCss, shouldRenderLocalCursorOverlay } from './localCursorOverlay';
-import { resolveStreamUnavailableState } from './streamUnavailableState';
 import { resolveTinyLandscapeContentGeometry } from './streamViewportGeometry';
 import { shouldUseTinyLandscapeVisualStreamLayout } from './tinyLandscapeVisualStreamLayout';
 import type { VisualStreamType } from './useVisualStreamInteraction';
@@ -104,13 +103,6 @@ type WebRTCLiveStreamPlayerProps = {
   speakerAudioEnabled?: boolean;
   webRtcBootstrapping: boolean;
   webRtcUnavailableMessage?: string | null;
-  unavailableContext?: {
-    deviceId?: string | null;
-    employeeName?: string | null;
-    sessionId?: string | null;
-    workspaceId?: string | null;
-  };
-  onRetryConnection?: () => void | Promise<void>;
   webRtcVideoRef: RefObject<HTMLVideoElement | null>;
   onLoadedMetadata: () => void;
   onRenderableVideo?: () => void;
@@ -327,8 +319,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   speakerAudioEnabled = false,
   webRtcBootstrapping,
   webRtcUnavailableMessage,
-  unavailableContext,
-  onRetryConnection,
   webRtcVideoRef,
   onLoadedMetadata,
   onRenderableVideo,
@@ -1245,63 +1235,19 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     streamType === 'desktop'
       ? 'Connecting to interactive desktop...'
       : t('liveStream.visualWindow.connectingLiveStream');
-  const unavailableState = resolveStreamUnavailableState(webRtcUnavailableMessage);
-  const unavailableContextRows = [
-    { label: 'Employee', value: unavailableContext?.employeeName },
-    { label: 'Device', value: unavailableContext?.deviceId },
-    { label: 'Workspace', value: unavailableContext?.workspaceId },
-    { label: 'Session', value: unavailableContext?.sessionId },
-  ].filter((entry): entry is { label: string; value: string } => Boolean(entry.value?.trim()));
   const statusOverlay = showStatusOverlay ? (
-    unavailableState ? (
-      <div
-        className="relative z-10 mx-4 flex max-w-xl flex-col gap-3 rounded-2xl border border-amber-300/30 bg-slate-950/90 p-4 text-left text-slate-100 shadow-2xl backdrop-blur"
-        data-stream-unavailable-kind={unavailableState.kind}
-        role="alert"
-      >
-        <div className="flex items-start gap-3">
-          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-300" />
-          <div className="min-w-0">
-            <div className="text-sm font-semibold">{unavailableState.title}</div>
-            <div className="mt-1 text-xs leading-5 text-slate-300">{unavailableState.message}</div>
-          </div>
-        </div>
-        <div className="text-xs leading-5 text-slate-300">{unavailableState.recovery}</div>
-        {unavailableContextRows.length > 0 ? (
-          <dl className="grid gap-1 rounded-lg bg-white/5 p-2 text-[11px]">
-            {unavailableContextRows.map(entry => (
-              <div className="grid grid-cols-[5rem_minmax(0,1fr)] gap-2" key={entry.label}>
-                <dt className="text-slate-400">{entry.label}</dt>
-                <dd className="truncate font-mono text-slate-200" title={entry.value}>
-                  {entry.value}
-                </dd>
-              </div>
-            ))}
-          </dl>
-        ) : null}
-        {onRetryConnection ? (
-          <button
-            type="button"
-            className="inline-flex min-h-10 items-center justify-center gap-2 self-start rounded-lg bg-white px-3 py-2 text-xs font-semibold text-slate-950 transition hover:bg-slate-100"
-            onClick={() => void onRetryConnection()}
-          >
-            <RefreshCw className="h-4 w-4" />
-            Repair and retry
-          </button>
-        ) : null}
-      </div>
-    ) : (
-      <div className="relative z-10 flex items-center gap-2 rounded-md px-3 py-2 text-slate-300">
-        {webRtcBootstrapping || waitingForDecodedVideo ? (
-          <Loader2 className="h-8 w-8 animate-spin" />
-        ) : null}
-        <span className="text-xs">
-          {webRtcBootstrapping || waitingForDecodedVideo
+    <div className="relative z-10 flex items-center gap-2 rounded-md px-3 py-2 text-slate-300">
+      {webRtcBootstrapping || waitingForDecodedVideo || webRtcUnavailableMessage ? (
+        <Loader2 className="h-8 w-8 animate-spin" />
+      ) : null}
+      <span className="text-xs">
+        {webRtcUnavailableMessage
+          ? 'Reconnecting automatically...'
+          : webRtcBootstrapping || waitingForDecodedVideo
             ? connectingStatusText
             : 'Live stream unavailable.'}
-        </span>
-      </div>
-    )
+      </span>
+    </div>
   ) : null;
 
   const floatingDesktopControls = useMemo(() => {

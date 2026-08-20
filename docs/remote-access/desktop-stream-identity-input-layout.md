@@ -25,14 +25,13 @@ device identity with its own managed keypair, runtime registration, last frame, 
 ## Low-latency desktop typing
 
 Browser key events are coalesced for at most 16 ms. Cloudflare Realtime carries them over a
-persistent reliable data channel negotiated on a dedicated control peer and session. The video
-peer is never renegotiated for data channels: a failed control negotiation closes only the control
-peer, marks the combined stream unhealthy for interaction, and rebuilds that same control session
-while video continues. Clicks, keys, and text never switch to the legacy chat-scoped HTTP input
-route. The host
-requests Cloudflare's server offer first, answers it immediately, and only then creates the
-negotiated channels. The worker must preserve Cloudflare's exact `dataChannel` request spelling;
-an unknown field is rejected and leaves interaction disabled until the control session recovers. The host
+persistent reliable data channel on the same viewer peer and session as video. The viewer uses
+Cloudflare's provider offer without a bootstrap channel, adds the negotiated local input channel,
+and performs the required post-channel renegotiation. The durable publisher attaches that exact
+viewer channel with `waitForAck` and `canReply`. A failed control negotiation replaces the combined
+viewer promptly. Clicks, keys, and text never switch to the legacy chat-scoped HTTP input route.
+The worker must preserve Cloudflare's exact `dataChannel` request spelling; an unknown field is
+rejected and leaves interaction disabled until the viewer recovers. The host
 coalesces input for at most another 8 ms. macOS type and key packets are written to the
 persistent native helper without waiting for an acknowledgement; stdin ordering preserves key/type
 order while preventing a delayed helper acknowledgement from blocking the reliable-input queue for
@@ -47,14 +46,14 @@ to an unrelated or previously selected application.
 ```mermaid
 sequenceDiagram
   participant UI as Stream viewer
-  participant Control as Dedicated SFU control peer
+  participant Control as Shared SFU media/control peer
   participant Host as Desktop WebRTC host
   participant Helper as Native input helper
   participant App as Click-bound remote app PID
   UI->>Control: type(text, clientSentAtEpochMs)
   Control->>Host: reliable input data channel
-  opt control peer unavailable
-    UI->>UI: disable input and rebuild the same control session
+  opt control channel unavailable
+    UI->>UI: disable input and replace the viewer session
   end
   Host->>Host: resolve session-bound PID (memory only)
   Host->>Helper: ordered fire-and-forget type/key packet + PID
@@ -77,19 +76,11 @@ time, dispatch time, or end-to-end input age reaches 250 ms, even when verbose i
 disabled. The warning includes current queue depth. Stream teardown marks the queue closed and
 discards buffered input so a delayed packet cannot cross a recovery boundary.
 
-When the negotiated control channel is temporarily unavailable, the viewer's authenticated HTTP
-recovery scheduler keeps volatile pointer samples and reliable keyboard actions on independent
-drains. A hung or slow mouse request must never head-of-line block text, Enter, Backspace, Delete,
-or modifier chords. The viewer may expire stale pointer actions, but it does not expire queued
-`type`, `key`, or `clipboard` actions; the bounded queue and the host's session/age checks remain the
-fail-closed limits. This preserves keyboard ordering without allowing old pointer state to execute
-after recovery.
-
-Remote viewers retain a healthy WebRTC connection for 30 seconds after a browser tab or mobile web
-view moves to the background. Returning within that grace period cancels teardown, avoiding a full
-renegotiation for ordinary tab switches. A true navigation unload still releases immediately; after
-the grace period, the viewer releases the connection while the UI preserves the last decoded frame
-until the foreground replacement stream has decoded a new frame.
+When the negotiated control channel is unavailable, input fails closed until the direct channel is
+ready; there is no HTTP replay queue. Hidden browser viewers release their WebRTC peer and provider
+session immediately while preserving the last decoded frame. This prevents duplicate tabs from
+retaining independent input ownership or filling the durable publisher with stale per-viewer
+channels. Returning to the tab creates one foreground viewer.
 
 An `open` DataChannel is not sufficient health evidence because an SFU path can remain nominally
 open while buffering ordered messages. The viewer first sends `inputControlHello` and enables the
@@ -97,22 +88,20 @@ versioned health protocol only after the publisher replies `inputControlReady`; 
 viewer/publisher releases compatible. It then sends an ordered `inputPing` every second, and the
 publisher answers with `inputPong` on the same channel. Each reliable action also requires a
 correlated `inputAck`. If neither the expected pong nor action acknowledgement returns within three
-seconds, the viewer closes and recreates only the dedicated control peer/session while preserving
-the live video peer. Input stays disabled during that bounded rebuild; it is never rerouted through
-a second transport.
+seconds, the viewer replaces the combined media/control peer. Input stays disabled during that
+bounded rebuild; it is never rerouted through a second transport. If the initial protocol-ready
+reply never arrives, the viewer retries after ten seconds instead of leaving input dead for a
+minute.
 Publisher and runtime dispatch boundaries independently reject pointer state older than two seconds
 and reliable actions older than three seconds before side effects, ensuring a delayed click can
 never execute after the recovery boundary.
 
-Each viewer input subscription uses a dedicated publisher-side peer. SCTP channel ids are scoped to
-one peer connection, so the viewer's local channel id is discovery metadata only and must never be
-reused as the publisher id. The publisher first establishes the peer's SCTP association with a
-browser-authored offer and bootstrap channel. It then asks Cloudflare to attach the remote viewer
-channel without waiting for subscriber acknowledgement, uses the returned publisher-local id to
-create its negotiated reliable channel, and starts the control handshake on that existing SCTP
-m-line without another SDP exchange. Asking `/datachannels/new` for the remote descriptor before
-establishing SCTP can return no numeric id; that response fails closed rather than retrying until
-Chromium exhausts its PeerConnection limit or silently switching transports.
+Each viewer input subscription uses one negotiated channel on the durable publisher's existing
+media/control peer. SCTP channel ids are scoped to one peer connection, so the viewer's local id is
+discovery metadata and is never reused as the publisher id. Publisher-side SDP mutations are
+serialized; Cloudflare's returned publisher-local id creates the reliable channel, followed by the
+required renegotiation and versioned ready handshake. Invalid or duplicate ids fail closed without
+creating another publisher, capture stack, or fallback transport.
 
 ```mermaid
 sequenceDiagram
@@ -227,8 +216,8 @@ helper probe is used only when no persistent publisher lifecycle is available; r
 owners during promotion can make a healthy candidate fail with ScreenCaptureKit contention.
 
 A browser tab owns a local WebRTC media peer only while it is visible. When the document becomes
-hidden, the viewer closes its peer but preserves the last decoded frame and does not
-terminate the remote signaling session. Returning to the tab performs one foreground reconnect.
+hidden, the viewer closes its peer and remote provider session but preserves the last decoded
+frame. Returning to the tab performs one foreground reconnect.
 Reconnect timers, startup loops, and focus retries must remain idle while the document is hidden.
 
 Sending a chat message must not unmount or restart an already-open desktop viewer. Message dispatch

@@ -217,6 +217,17 @@ describe('CloudflareRealtimePublisher', () => {
     const flushDispatch = () => new Promise(resolve => globalThis.setTimeout(resolve, 0));
     await flushDispatch();
 
+    const acceptedAcks = channel.send.mock.calls
+      .map(([payload]) => {
+        try {
+          return JSON.parse(payload);
+        } catch {
+          return null;
+        }
+      })
+      .filter(payload => payload?.type === 'inputAck' && payload.status === 'accepted');
+    expect(acceptedAcks).toHaveLength(3);
+
     expect(started).toEqual(['a']);
     releases.shift()?.();
     await flushDispatch();

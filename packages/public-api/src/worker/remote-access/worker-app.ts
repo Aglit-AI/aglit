@@ -2085,7 +2085,10 @@ const listAvailablePublishedWorkspaceDevices = async (
 };
 
 const TRANSIENT_TUNNEL_STATUSES = new Set([502, 503, 504, 520, 521, 522, 523, 524, 525, 526]);
-const REMOTE_CHAT_PROXY_EVENT_STREAM_CONNECT_TIMEOUT_MS = 4_000;
+// The desktop session-events route can wait up to five seconds for a just-starting provider
+// invocation before emitting its first event. Keep the proxy's header timeout beyond that grace
+// period so an otherwise healthy idle or activating session is not converted into a 502.
+const REMOTE_CHAT_PROXY_EVENT_STREAM_CONNECT_TIMEOUT_MS = 7_000;
 const isTransientTunnelStatus = (status: number): boolean => TRANSIENT_TUNNEL_STATUSES.has(status);
 
 const isRetryableRemoteProxyFetchError = (error: unknown): boolean => {
@@ -7211,7 +7214,8 @@ const serveRemoteAccessPageEntry = async (
   });
   const baseHtml = await loadStaticChatTemplate(env, {
     allowViteDev,
-    useAbsoluteViteDevUrls: allowViteDev && shouldUseAbsoluteViteDevUrls(url.hostname, clientHint),
+    useAbsoluteViteDevUrls:
+      allowViteDev && shouldUseAbsoluteViteDevUrls(url.hostname, clientHint, isLocalDevRequest),
   });
   const basePath = REMOTE_ACCESS_PAGE_PREFIX;
   const apiPath = REMOTE_API_PREFIX;
@@ -11161,37 +11165,53 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         mutableHeaders.set('content-encoding', 'identity');
 
         if (responseBody) {
-          const upstream = responseBody;
+          const reader = responseBody.getReader();
+          let cancelled = false;
+          let settled = false;
           responseBody = new ReadableStream<Uint8Array>({
             start(controller) {
-              const reader = upstream.getReader();
-
-              const pump = () => {
-                reader
-                  .read()
-                  .then(({ value, done }) => {
+              const close = () => {
+                if (settled) return;
+                settled = true;
+                try {
+                  controller.close();
+                } catch {
+                  // The browser may cancel between read completion and close.
+                }
+              };
+              const pump = async () => {
+                while (!cancelled) {
+                  try {
+                    const { value, done } = await reader.read();
                     if (done) {
-                      controller.close();
+                      close();
                       return;
                     }
-                    if (value) {
-                      controller.enqueue(value);
+                    if (value) controller.enqueue(value);
+                  } catch (error) {
+                    if (!cancelled && (error as { name?: unknown })?.name !== 'AbortError') {
+                      console.warn('[RemoteChatProxy] SSE upstream closed unexpectedly', error);
                     }
-                    pump();
-                  })
-                  .catch(error => {
-                    console.warn('[RemoteChatProxy] SSE stream piping error:', error);
-                    controller.error(error);
-                  });
+                    close();
+                    return;
+                  }
+                }
+                close();
               };
-
-              pump();
+              void pump();
             },
-            cancel(reason) {
+            async cancel(reason) {
+              cancelled = true;
+              settled = true;
               try {
-                upstream.cancel(reason);
+                await reader.cancel(reason);
               } catch {
-                /* ignore */
+                // Browser disconnects are normal SSE lifecycle, including during worker reload.
+              }
+              try {
+                reader.releaseLock();
+              } catch {
+                // Ignore a reader that was already released by the runtime.
               }
             },
           });
@@ -11603,6 +11623,11 @@ const handleCreateRemoteDesktopRealtimeSession = async (c: HonoRequestContext) =
         },
         registeredUserId: requestIdentity.userId,
         targetOrigin: targetOriginOrResponse,
+        // Keep the publisher warm for video, but do not attach this viewer's input yet. The
+        // provider-side local DataChannel does not exist until the viewer completes its channel
+        // creation and post-channel renegotiation below. Attaching it here races those mutations
+        // and Cloudflare rejects one side with not_found_track_error. The renegotiation handler
+        // hands this exact viewer id to the publisher only after the local channel is persisted.
       }).catch(error => {
         console.warn('[RemoteDesktopRealtime] Persistent publisher orchestration failed', {
           deviceId,
@@ -12310,6 +12335,18 @@ const handleAddRemoteDesktopRealtimeDataChannels = async (c: HonoRequestContext)
         ? !samePublisherSourceScope(source, authorized.record)
         : !sameRealtimeScope(source, authorized.record))
     ) {
+      console.warn('[RemoteDesktopRealtime] datachannel-source-scope-mismatch', {
+        subscriberSessionId: authorized.record.realtimeSessionId,
+        subscriberRole: authorized.record.participantRole,
+        subscriberDeviceId: authorized.record.deviceId,
+        subscriberStreamId: authorized.record.streamId || DEFAULT_REMOTE_DESKTOP_REALTIME_STREAM_ID,
+        sourceSessionId,
+        sourceFound: Boolean(source),
+        sourceRole: source?.participantRole ?? null,
+        sourceDeviceId: source?.deviceId ?? null,
+        sourceStreamId:
+          source?.streamId || (source ? DEFAULT_REMOTE_DESKTOP_REALTIME_STREAM_ID : null),
+      });
       return respond(
         { error: 'source_datachannel_forbidden', message: 'DataChannel source scope mismatch.' },
         403

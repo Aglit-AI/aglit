@@ -7,7 +7,6 @@ import {
   isWebRtcViewerTransportAuthReady,
   shouldKeepWebRtcViewerActive,
   shouldPrimeRemoteSessionAuth,
-  shouldPreserveWebRtcViewerWhenHidden,
   shouldReconnectWebRtcAfterInputChannelLoss,
   shouldReconnectWebRtcAfterMediaStall,
   shouldRunWebRtcViewerReconnect,
@@ -48,11 +47,6 @@ describe('WebRTC viewer visibility lifecycle', () => {
 
   it('allows the foreground lifecycle to recover only when needed', () => {
     expect(shouldRunWebRtcViewerReconnect({ visibilityState: 'visible' })).toBe(true);
-  });
-
-  it('preserves an active desktop viewer while the production tab is hidden', () => {
-    expect(shouldPreserveWebRtcViewerWhenHidden({ streamType: 'desktop' })).toBe(true);
-    expect(shouldPreserveWebRtcViewerWhenHidden({ streamType: 'terminal' })).toBe(false);
   });
 });
 

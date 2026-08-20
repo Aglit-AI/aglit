@@ -23,7 +23,6 @@ import {
   buildWebRtcViewerTargetKey,
   isWebRtcViewerTransportAuthReady,
   shouldPrimeRemoteSessionAuth,
-  shouldPreserveWebRtcViewerWhenHidden,
   shouldReconnectWebRtcAfterInputChannelLoss,
   shouldReconnectWebRtcAfterMediaStall,
   shouldRunWebRtcViewerReconnect,
@@ -2691,10 +2690,6 @@ export const useWebRtcLiveStreamViewer = ({
 
     const suspendHiddenViewer = () => {
       markBackgrounded();
-      if (shouldPreserveWebRtcViewerWhenHidden({ streamType })) {
-        recordViewerDebugStep('viewer-preserved-hidden');
-        return;
-      }
       if (!webRtcPeerRef.current && !webRtcSessionIdRef.current && !webRtcStartingRef.current) {
         return;
       }
@@ -2838,7 +2833,6 @@ export const useWebRtcLiveStreamViewer = ({
     shouldUseDedicatedWebRtc,
     stopWebRtcViewer,
     streamId,
-    streamType,
     webRtcClientActive,
     webRtcPeerRef,
     webRtcSessionIdRef,

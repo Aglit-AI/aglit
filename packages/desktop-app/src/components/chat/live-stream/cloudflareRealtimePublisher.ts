@@ -32,6 +32,7 @@ const RELIABLE_INPUT_MAX_AGE_MS = 3_000;
 const MAX_VIEWER_INPUT_TRANSPORTS = 8;
 
 type ViewerInputTransport = {
+  active: boolean;
   channel: RTCDataChannel;
   dispatchTail: Promise<void>;
 };
@@ -261,6 +262,7 @@ export class CloudflareRealtimePublisher {
       return;
     }
     this.inputTransports.delete(viewerSessionId);
+    transport.active = false;
     transport.channel.close();
   }
 
@@ -353,6 +355,7 @@ export class CloudflareRealtimePublisher {
       createdChannel = channel;
       await renegotiateCloudflareDataChannelTransport(this.options.api, peer, sessionId);
       transport = {
+        active: true,
         channel,
         dispatchTail: Promise.resolve(),
       };
@@ -451,35 +454,37 @@ export class CloudflareRealtimePublisher {
           .catch(() => {
             // A failed action must not poison later input for this viewer.
           })
-          .then(() => this.options.onInput(packet, viewerSessionId));
+          .then(() => {
+            // Closing/superseding a viewer is also a cancellation boundary for packets that were
+            // accepted but had not started native delivery yet.
+            if (!transport.active) return;
+            return this.options.onInput(packet, viewerSessionId);
+          });
         transport.dispatchTail = dispatch.catch(() => {
           // Keep the serialized tail fulfilled while handling the original rejection below.
         });
-        void dispatch.then(
-          () => {
-            const ack: RemoteDesktopInputAck = {
-              type: 'inputAck',
-              status: 'accepted',
-              hostReceivedAt,
-              ...(typeof packet.inputDebugId === 'string'
-                ? { inputDebugId: packet.inputDebugId }
-                : {}),
-              ...(typeof packet.seq === 'number' ? { seq: packet.seq } : {}),
-            };
-            if (channel.readyState === 'open') {
-              channel.send(JSON.stringify(ack));
-            }
-          },
-          error => {
-            console.warn('[CloudflareRealtimePublisher] Input dispatch failed', {
-              viewerSessionId,
-              type: packet.type,
-              seq: packet.seq,
-              inputDebugId: packet.inputDebugId,
-              error,
-            });
-          }
-        );
+        // This acknowledgement is the transport acceptance boundary, not completion of a
+        // potentially slow native HID side effect. Waiting for OS delivery here made healthy
+        // fast-typing bursts exceed the viewer's liveness timer and reconnect mid-input.
+        const ack: RemoteDesktopInputAck = {
+          type: 'inputAck',
+          status: 'accepted',
+          hostReceivedAt,
+          ...(typeof packet.inputDebugId === 'string' ? { inputDebugId: packet.inputDebugId } : {}),
+          ...(typeof packet.seq === 'number' ? { seq: packet.seq } : {}),
+        };
+        if (channel.readyState === 'open') {
+          channel.send(JSON.stringify(ack));
+        }
+        void dispatch.catch(error => {
+          console.warn('[CloudflareRealtimePublisher] Input dispatch failed', {
+            viewerSessionId,
+            type: packet.type,
+            seq: packet.seq,
+            inputDebugId: packet.inputDebugId,
+            error,
+          });
+        });
       } catch (error) {
         console.warn('[CloudflareRealtimePublisher] Invalid input packet', error);
       }
@@ -523,6 +528,10 @@ export class CloudflareRealtimePublisher {
 
   hasViewerInput(viewerSessionId: string): boolean {
     return this.inputTransports.get(viewerSessionId)?.channel.readyState === 'open';
+  }
+
+  detachViewerInput(viewerSessionId: string): void {
+    this.disposeViewerInput(viewerSessionId);
   }
 
   pruneViewerInputs(activeViewerSessionIds: ReadonlySet<string>): void {

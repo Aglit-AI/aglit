@@ -41,6 +41,7 @@ type DesktopInputBinding = {
 const desktopInputBindings = new Map<string, DesktopInputBinding>();
 const desktopInputBindingGenerations = new Map<string, number>();
 const desktopInputBindingCaptures = new Map<string, Promise<void>>();
+const desktopInputSeatAuthorizations = new Set<string>();
 const DESKTOP_INPUT_BINDING_WARN_MS = 250;
 const DESKTOP_INPUT_BINDING_WAIT_MS = 1_500;
 const VOLATILE_WEBRTC_INPUT_MAX_AGE_MS = 2_000;
@@ -107,7 +108,18 @@ const invalidateDesktopInputBinding = (
   desktopInputBindingGenerations.set(key, generation);
   desktopInputBindings.delete(key);
   desktopInputBindingCaptures.delete(key);
+  desktopInputSeatAuthorizations.delete(key);
   return { key, generation };
+};
+
+const requireDesktopInputSeatAuthorization = (
+  sessionId: string,
+  target: WebRtcInputTarget
+): void => {
+  const key = getDesktopInputBindingKey(sessionId, target);
+  if (!desktopInputSeatAuthorizations.has(key)) {
+    throw new Error('Desktop keyboard input requires a click from this stream session');
+  }
 };
 
 const startDesktopInputBindingCapture = (
@@ -1425,7 +1437,10 @@ const dispatchWebRtcInputOnceUnarbitrated = async (
 
   if (message.type === 'key') {
     let processId: number | null = null;
-    if (message.target.streamType !== 'desktop') {
+    if (message.target.streamType === 'desktop') {
+      const binding = await resolveDesktopInputBinding(sessionId, message.target);
+      processId = binding.processId;
+    } else {
       const target = await resolveDesktopInputTarget(message.target);
       if (target.windowId === null || target.processId === null) {
         throw new Error('Keyboard input requires an explicit live app window and process');
@@ -1439,7 +1454,7 @@ const dispatchWebRtcInputOnceUnarbitrated = async (
           key: message.key.trim().toLowerCase(),
           keyEvent: 'press',
           modifiers: message.modifiers,
-          pid: processId ?? undefined,
+          pid: processId,
         });
       }
     } else {
@@ -1502,10 +1517,10 @@ const getOrderedInputDispatchKey = (sessionId: string, target: WebRtcInputTarget
   const chatSessionId = target.chatSessionId?.trim() || sessionId.trim();
   const streamId = target.streamId?.trim();
   if (streamId) {
-    // WebRTC sessions rotate during reconnects, but the authenticated chat
-    // stream remains the same target. Keep all reliable input for that stream
-    // on one queue while unrelated streams continue independently.
-    return `${chatSessionId}\u0000${streamId}`;
+    const webrtcSessionId = target.webrtcSessionId?.trim();
+    // A replacement viewer is a new control generation. Never allow reliable
+    // keyboard work queued by its predecessor to cross the reconnect boundary.
+    return `${chatSessionId}\u0000${streamId}\u0000${webrtcSessionId}`;
   }
 
   // Legacy/local callers may not carry a stream id yet. Keep their queue
@@ -1639,6 +1654,15 @@ export const dispatchWebRtcInput = (
   );
   recentInputDispatches.set(dedupKey, entry);
   return entry.promise;
+};
+
+export const resetRemoteDesktopWebRtcInputDispatchForTests = (): void => {
+  desktopInputBindings.clear();
+  desktopInputBindingGenerations.clear();
+  desktopInputBindingCaptures.clear();
+  desktopInputSeatAuthorizations.clear();
+  recentInputDispatches.clear();
+  orderedInputDispatchQueues.clear();
 };
 
 export const tryDispatchDirectDesktopWebRtcInput = async (
@@ -1882,6 +1906,10 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
         forceHid: true,
       });
       if (bindingInvalidation) {
+        // Full-desktop WebRTC control follows the global macOS input seat: the click changes
+        // focus and all subsequent keyboard input follows that focus in wire order. Keep the
+        // exact-window capture only for targeted/fallback delivery; it is not the keyboard route.
+        desktopInputSeatAuthorizations.add(bindingInvalidation.key);
         startDesktopInputBindingCapture(sessionId, message.target, bindingInvalidation, point);
       }
       return true;
@@ -1970,15 +1998,11 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
 
   if (message.type === 'type') {
     try {
-      const binding = await resolveDesktopInputBinding(sessionId, message.target);
+      requireDesktopInputSeatAuthorization(sessionId, message.target);
       await dispatchMacWebRtcInput(
         {
           type: 'type',
           text: message.text,
-          pid: binding.processId,
-          windowNumber: binding.windowId,
-          forceHid: true,
-          clickAuthorized: true,
         },
         undefined,
         { waitForResponse: false }
@@ -2005,19 +2029,12 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
 
   if (message.type === 'key') {
     try {
-      // Keep special keys and shortcuts on the same selected window as text batches. Besides
-      // preventing Enter/Backspace from drifting to another app, resolving the binding here
-      // preserves the stream/session boundary used by the type path.
-      const binding = await resolveDesktopInputBinding(sessionId, message.target);
+      requireDesktopInputSeatAuthorization(sessionId, message.target);
       for (let index = 0; index < (message.repeat ?? 1); index += 1) {
         const command = {
           type: 'key' as const,
           key: message.key,
           modifiers: message.modifiers,
-          pid: binding.processId,
-          windowNumber: binding.windowId,
-          forceHid: true,
-          clickAuthorized: true,
         };
         if (message.key === 'backspace') {
           // Backspace is commonly repeated and has no dependent result. The helper's single stdin
