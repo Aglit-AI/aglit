@@ -60,6 +60,7 @@ import { formatToolReasonText, resolveToolReason } from '../utils/toolReason';
 import { UserInfoForSubstitution, stripAllTTSFormatting } from '../utils/ttsTextUtils';
 import { MessageItem } from './TextMessageItem';
 import { collectCompletedTodoProofItems } from './completedTodoProofItems';
+import { resolveSpeakProofAttachments } from './speakProofAttachment';
 import { shouldRequestOlderTimelineHistory } from './timelineHistoryPagination';
 import { useTextChatTimelineController } from './useTextChatTimelineController';
 
@@ -474,10 +475,7 @@ export function buildTimelineItems(
   const resolveSpeakText = (tool: ToolExecutionRecord): string | null => {
     const normalizedToolId = normalizeToolIdentifier(tool.toolId || tool.toolName || '');
     const action = resolveToolAction(tool).toLowerCase();
-    const isSpeakTool =
-      (normalizedToolId === 'p1_avatar' && action === 'speak') ||
-      normalizedToolId === 'p1_system_speak' ||
-      (normalizedToolId === 'p1_system' && action === 'speak');
+    const isSpeakTool = normalizedToolId === 'p1_system' && action === 'speak';
     if (!isSpeakTool) {
       return null;
     }
@@ -508,6 +506,21 @@ export function buildTimelineItems(
     const fromResult =
       result && typeof result.finalMessage === 'string' ? result.finalMessage.trim() : '';
     return fromResult || null;
+  };
+  const resolveRequestClarificationText = (tool: ToolExecutionRecord): string | null => {
+    const normalizedToolId = normalizeToolIdentifier(tool.toolId || tool.toolName || '');
+    const action = resolveToolAction(tool).toLowerCase();
+    if (normalizedToolId !== 'p1_system' || action !== 'request_clarification') {
+      return null;
+    }
+    const rawArgs = tool.arguments as Record<string, unknown> | undefined;
+    const candidates = [rawArgs?.summary, rawArgs?.text, rawArgs?.question];
+    for (const candidate of candidates) {
+      if (typeof candidate === 'string' && candidate.trim()) {
+        return candidate.trim();
+      }
+    }
+    return null;
   };
   const shouldSkipReason = (tool: ToolExecutionRecord, reason: string): boolean => {
     const rawToolId =
@@ -725,11 +738,16 @@ export function buildTimelineItems(
     });
   }
 
-  const assistantResponseTimestamps = sourceMessages
-    .filter(message => message.role === 'assistant')
-    .map(message => toTimestampValue(message.timestamp))
-    .filter((timestamp): timestamp is number => timestamp !== null)
-    .sort((a, b) => a - b);
+  const assistantFinalMessages = sourceMessages
+    .filter(isAssistantFinalMessage)
+    .map(message => ({
+      text: resolveContentText(message.content).trim(),
+      timestamp: toTimestampValue(message.timestamp),
+    }))
+    .filter(
+      (message): message is { text: string; timestamp: number } =>
+        Boolean(message.text) && message.timestamp !== null
+    );
   const userMessageTimestamps = sourceMessages
     .filter(message => message.role === 'user')
     .map(message => toTimestampValue(message.timestamp))
@@ -753,23 +771,19 @@ export function buildTimelineItems(
     }
     return { startMs, endMs };
   };
-  const hasAssistantResponseInWindow = (startMs: number, endMs: number): boolean =>
-    assistantResponseTimestamps.some(timestamp => timestamp > startMs && timestamp < endMs);
-  const shouldInsertToolMessage = (toolTimestamp: number): boolean => {
-    if (assistantResponseTimestamps.length === 0) {
-      return true;
-    }
-    if (userMessageTimestamps.length === 0) {
-      return false;
-    }
+  const hasMatchingAssistantFinalMessage = (toolTimestamp: number, text: string): boolean => {
     const effectiveTimestamp =
       Number.isFinite(toolTimestamp) && toolTimestamp > 0
         ? toolTimestamp
         : Number.POSITIVE_INFINITY;
     const { startMs, endMs } = findMessageWindow(effectiveTimestamp);
-    return !hasAssistantResponseInWindow(startMs, endMs);
+    return assistantFinalMessages.some(
+      message =>
+        message.timestamp > startMs &&
+        message.timestamp < endMs &&
+        message.text.trim() === text.trim()
+    );
   };
-
   if (session.toolExecutions?.length) {
     const assistantTextTools = filterExecuteToolsChildExecutions(session.toolExecutions);
     const filteredAssistantTextTools = hidePrewarmGreeting
@@ -778,7 +792,8 @@ export function buildTimelineItems(
     filteredAssistantTextTools.forEach(tool => {
       const speakText = resolveSpeakText(tool);
       const respondToUserText = resolveRespondToUserText(tool);
-      const messageText = speakText || respondToUserText;
+      const requestClarificationText = resolveRequestClarificationText(tool);
+      const messageText = speakText || respondToUserText || requestClarificationText;
       if (!messageText) {
         return;
       }
@@ -790,15 +805,11 @@ export function buildTimelineItems(
       ) {
         return;
       }
-      if (!shouldInsertToolMessage(toolTimestamp)) {
-        return;
-      }
-      const isDuplicate = seenAssistantContent.some(existing =>
-        respondToUserText
-          ? existing.trim() === messageText.trim()
-          : hasOverlappingContent(existing, messageText)
-      );
-      if (isDuplicate) {
+      // A provider final elsewhere in this user turn must not suppress a distinct terminal
+      // action. Only skip synthesis when the same text is already represented by a final message
+      // in this exact turn. Distinct speak/respond/clarification executions intentionally retain
+      // distinct cards, even when their text repeats.
+      if (hasMatchingAssistantFinalMessage(toolTimestamp, messageText)) {
         return;
       }
       const messageTimestamp = toolTimestamp
@@ -823,9 +834,10 @@ export function buildTimelineItems(
                 ),
               }
             : {}),
+          ...(requestClarificationText ? { fromRequestClarificationTool: true } : {}),
         },
+        ...(speakText ? { attachments: resolveSpeakProofAttachments(tool) } : {}),
       };
-      seenAssistantContent.push(messageText);
       items.push({
         type: 'message',
         timestamp: messageTimestamp,
@@ -1119,6 +1131,7 @@ interface TextChatTimelineProps {
   pendingToolApprovalOverride?: SessionPausedAction | null;
   showHiddenMessages?: boolean;
   userMessageSentCounter?: number;
+  conversationLoading?: boolean;
   isRequestInFlight?: boolean;
   localUserMessagePending?: boolean;
   isChatActiveOverride?: boolean;
@@ -1813,6 +1826,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   pendingToolApprovalOverride,
   showHiddenMessages,
   userMessageSentCounter,
+  conversationLoading = false,
   isRequestInFlight,
   localUserMessagePending,
   isChatActiveOverride,
@@ -2117,6 +2131,55 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const timelineContentRef = useRef<HTMLDivElement | null>(null);
   const updateIsAtBottomRef = useRef<() => void>(() => {});
+
+  useEffect(() => {
+    const handleTimelineCopy = (event: ClipboardEvent) => {
+      const container = scrollContainerRef.current;
+      const selection = window.getSelection();
+      if (
+        !container ||
+        !selection ||
+        selection.isCollapsed ||
+        !selection.anchorNode ||
+        !selection.focusNode ||
+        !container.contains(selection.anchorNode) ||
+        !container.contains(selection.focusNode)
+      ) {
+        return;
+      }
+
+      const selectedText = selection.toString();
+      if (!selectedText || !event.clipboardData) {
+        return;
+      }
+
+      event.clipboardData.setData('text/plain', selectedText);
+      event.preventDefault();
+    };
+
+    document.addEventListener('copy', handleTimelineCopy, true);
+    return () => document.removeEventListener('copy', handleTimelineCopy, true);
+  }, []);
+
+  const releaseComposerFocusForTimelineSelection = useCallback(() => {
+    const container = scrollContainerRef.current;
+    const activeElement = document.activeElement;
+    if (
+      !container ||
+      !(activeElement instanceof HTMLElement) ||
+      container.contains(activeElement)
+    ) {
+      return;
+    }
+
+    const isEditable =
+      activeElement instanceof HTMLInputElement ||
+      activeElement instanceof HTMLTextAreaElement ||
+      activeElement.isContentEditable;
+    if (isEditable) {
+      activeElement.blur();
+    }
+  }, []);
   const olderHistoryRestoreRef = useRef<{
     previousScrollHeight: number;
     previousScrollTop: number;
@@ -3468,7 +3531,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     ) : null;
 
   if (displayItems.length === 0) {
-    const shouldShowConversationLoadingState = false;
+    const shouldShowConversationLoadingState = conversationLoading;
 
     const thinkingBanner =
       showStreamingBanner && !shouldShowPendingApprovalBanner ? (
@@ -3520,10 +3583,12 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       >
         <div className={`flex flex-col items-start ${timelineEmptyStateGapClass} my-auto w-full`}>
           {shouldShowConversationLoadingState ? (
-            <div className={`w-full max-w-2xl mx-auto ${timelineEmptyStateInnerPaddingClass}`}>
-              <div className="rounded-2xl border border-slate-800/70 bg-slate-900/80 px-4 py-3 text-sm text-slate-200 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
-                {t('chat.timeline.loadingConversation')}
-              </div>
+            <div
+              className={`mx-auto flex w-full max-w-2xl items-center justify-center text-center text-sm font-medium text-neutral-500 ${timelineEmptyStateInnerPaddingClass}`}
+              role="status"
+              aria-live="polite"
+            >
+              Loading Conversation
             </div>
           ) : null}
           {prewarmGreeting && !shouldHidePrewarmGreeting && !shouldShowConversationLoadingState ? (
@@ -3691,6 +3756,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     <Fragment>
       <div
         ref={attachScrollContainer}
+        onPointerDownCapture={releaseComposerFocusForTimelineSelection}
         className="session-timeline-virtuoso flex-1 min-h-0 w-full overflow-y-auto"
       >
         <div
