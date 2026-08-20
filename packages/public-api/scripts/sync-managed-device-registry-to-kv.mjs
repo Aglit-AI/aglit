@@ -782,6 +782,10 @@ const buildUpdatedTunnelRecord = (existing, entry, options = {}) => {
       NOW_ISO,
     ...(entry.platform ? { platform: entry.platform } : {}),
     ...(entry.runtimeTarget === 'host' ? { runtimeTarget: 'host' } : {}),
+    ...(entry.remoteAccessAllowedEmailPatterns.length > 0
+      ? { remoteAccessAllowedEmailPatterns: entry.remoteAccessAllowedEmailPatterns }
+      : {}),
+    ...(entry.managedWorkspaces.length > 0 ? { managedWorkspaces: entry.managedWorkspaces } : {}),
   };
 
   const nextDevices = devices.filter(device => {
