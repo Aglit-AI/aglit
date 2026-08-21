@@ -25,32 +25,11 @@ $defs:
         description: Allowlisted deep-link pattern ID.
       params:
         type: object
-        description: Pattern-specific parameters.
+        description: Pattern-specific parameters, including query, taskId, containerId, browserId, containerProfileId, or browserProfileId when required by the selected pattern.
         additionalProperties: true
-      query:
-        type: string
-        description: Convenience alias for params.query on search_conversations.
-      q:
-        type: string
-        description: Short alias for query.
       sessionId:
         type: string
         description: Convenience alias for params.sessionId on open_chat_session.
-      taskId:
-        type: string
-        description: Convenience alias for params.taskId on open_task.
-      containerId:
-        type: string
-        description: Convenience alias for params.containerId on open_container_profile.
-      browserId:
-        type: string
-        description: Convenience alias for params.browserId on open_browser_profile.
-      containerProfileId:
-        type: string
-        description: Convenience alias for params.containerProfileId on open_container_profile.
-      browserProfileId:
-        type: string
-        description: Convenience alias for params.browserProfileId on open_browser_profile.
       agentId:
         type: string
         description: Optional agent filter or chat agent ID.

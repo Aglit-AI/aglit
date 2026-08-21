@@ -117,9 +117,6 @@ $defs:
             - date
             - stacktrace
           additionalProperties: false
-      memories:
-        type: string
-        description: Legacy full global-memory rewrite (optional). Prefer globalMemoryUpdates for patch-style updates.
       globalMemoryUpdates:
         type: array
         description: Patch-style global memory operations (create/update/delete by id). Preferred over memories full rewrite.
