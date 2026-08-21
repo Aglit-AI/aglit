@@ -49,11 +49,15 @@ export const focusToolPreviewTarget = async ({
     return;
   }
 
+  if (target.windowId == null) {
+    return;
+  }
+
   await p1_desktopTools.desktop(
     {
       action: 'focus',
       ...(target.appId ? { appId: target.appId } : {}),
-      ...(target.windowId != null ? { windowId: target.windowId } : {}),
+      windowId: target.windowId,
     },
     'UI: Focus exact app or window from tool preview',
     context

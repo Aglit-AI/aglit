@@ -83,7 +83,7 @@ export const resolveToolPreviewFocusTarget = ({
 
   const appId = firstString('appId', 'targetAppId');
   const display = firstIdentifier('display', 'displayId', 'targetDisplayId');
-  if (appId || windowId != null || display != null) {
+  if (windowId != null || display != null) {
     return {
       kind: 'desktop-target',
       ...(appId ? { appId } : {}),

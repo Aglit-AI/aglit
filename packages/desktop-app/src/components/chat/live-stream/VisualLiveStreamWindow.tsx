@@ -43,7 +43,6 @@ import {
 import { useBufferedImageSwap } from './useBufferedImageSwap';
 import { getVisualStreamType, useVisualStreamInteraction } from './useVisualStreamInteraction';
 import { selectFilteredVisualFrames } from './visualFrameFilter';
-import { buildDesktopFocusSelectors } from './visualStreamFocus';
 import {
   extractNumericId,
   hasVisualStreamInteractionContext,
@@ -53,30 +52,11 @@ import {
 } from './visualStreamIdentity';
 import { getTouchDistance } from './visualStreamTouchUtils';
 
-const CHROME_APP_ID = 'com.google.Chrome';
-const isChromeAppId = (value: string): boolean =>
-  value.trim().toLowerCase() === CHROME_APP_ID.toLowerCase();
-
 const isMacPlatform = (): boolean => {
   if (typeof navigator === 'undefined') {
     return false;
   }
   return /Mac|iPhone|iPad|iPod/.test(navigator.platform ?? '');
-};
-
-const buildBrowserAppFocusSelector = ({
-  appId,
-  appName,
-}: {
-  appId?: string | null;
-  appName?: string | null;
-}): { appId?: string; appName?: string } => {
-  const normalizedAppId = typeof appId === 'string' ? appId.trim() : '';
-  const normalizedAppName = typeof appName === 'string' ? appName.trim() : '';
-  if (!isMacPlatform()) {
-    return normalizedAppName ? { appName: normalizedAppName } : { appId: normalizedAppId };
-  }
-  return normalizedAppId ? { appId: normalizedAppId } : { appName: normalizedAppName };
 };
 
 const FUNCTION_KEYS = Array.from({ length: 12 }, (_, index) => `F${index + 1}`);
@@ -1563,12 +1543,15 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     }
 
     if (appId === WELL_KNOWN_APP_IDS.DESKTOP) {
+      if (desktopDisplayId == null) {
+        return;
+      }
       try {
         await p1_desktopTools.desktop(
           {
             action: 'view',
             appId: 'desktop',
-            ...(desktopDisplayId != null ? { display: desktopDisplayId } : {}),
+            display: desktopDisplayId,
             fast: true,
             visionMode: 'skip',
           },
@@ -1586,59 +1569,12 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       return;
     }
 
-    const focusDesktopChromeWindow = async () => {
-      if (!isChromeAppId(appId)) {
-        return;
-      }
-
-      const baseFocusArgs = buildBrowserAppFocusSelector({ appId, appName });
-      const titleFocusArgs =
-        typeof windowName === 'string' && windowName.trim().length > 0
-          ? { windowTitle: windowName.trim() }
-          : undefined;
-
-      const focusArgs = {
-        action: 'focus',
-        ...baseFocusArgs,
-        ...(titleFocusArgs ?? {}),
-      } as const;
-
-      const focusResult = await p1_desktopTools.desktop(
-        focusArgs,
-        'UI: Focus Chrome window from live stream',
-        {
-          agentId: agentId ?? undefined,
-          sessionId: sessionId ?? undefined,
-          source: 'user',
-          userInitiated: true,
-        }
-      );
-
-      if (titleFocusArgs && focusResult.success === false) {
-        await p1_desktopTools.desktop(
-          {
-            action: 'focus',
-            ...baseFocusArgs,
-          } as const,
-          'UI: Focus Chrome window from live stream (fallback)',
-          {
-            agentId: agentId ?? undefined,
-            sessionId: sessionId ?? undefined,
-            source: 'user',
-            userInitiated: true,
-          }
-        );
-      }
-    };
-
     try {
       if (isExtensionBrowserStream) {
         if (browserTabId == null) {
           return;
         }
-        await focusDesktopChromeWindow();
-        await new Promise(resolve => setTimeout(resolve, 150));
-        const switchResult = await p1_browserTools.browser(
+        await p1_browserTools.browser(
           {
             action: 'switch_tab',
             tabId: browserTabId,
@@ -1652,50 +1588,26 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
             userInitiated: true,
           }
         );
-        if (switchResult.isError || switchResult.success === false) {
-          await p1_desktopTools.desktop(
-            {
-              action: 'focus',
-              ...buildBrowserAppFocusSelector({ appId, appName }),
-            },
-            'UI: Fallback Chrome focus after tab switch failure',
-            {
-              agentId: agentId ?? undefined,
-              sessionId: sessionId ?? undefined,
-              source: 'user',
-              userInitiated: true,
-            }
-          );
-        }
-        // Switching the tab in the active Chrome window also focuses the owning browser window.
         return;
       }
       const numericWindowId = extractNumericId(windowId, { prefix: 'window' });
-      const focusSelectors = buildDesktopFocusSelectors({
-        appId,
-        appName,
-        windowTitle: windowName,
-        windowId: numericWindowId,
-      });
-
-      for (const selector of focusSelectors) {
-        const result = await p1_desktopTools.desktop(
-          {
-            action: 'focus',
-            ...selector,
-          },
-          'UI: Focus window from live stream',
-          {
-            agentId: agentId ?? undefined,
-            sessionId: sessionId ?? undefined,
-            source: 'user',
-            userInitiated: true,
-          }
-        );
-        if (!result?.isError && result?.success !== false) {
-          return;
-        }
+      if (numericWindowId == null) {
+        return;
       }
+      await p1_desktopTools.desktop(
+        {
+          action: 'focus',
+          windowId: numericWindowId,
+          ...(appId ? { appId } : {}),
+        },
+        'UI: Focus exact window from live stream',
+        {
+          agentId: agentId ?? undefined,
+          sessionId: sessionId ?? undefined,
+          source: 'user',
+          userInitiated: true,
+        }
+      );
     } catch (error) {
       console.error('[VisualLiveStreamWindow] Failed to focus window:', error);
     }
@@ -1715,7 +1627,13 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
 
   // Determine if focus button should be shown
   // Only show for app streams (not desktop/display-level streams)
-  const canFocusWindow = Boolean(appId && sessionId && agentId);
+  const canFocusWindow = Boolean(
+    sessionId &&
+      agentId &&
+      ((appId === WELL_KNOWN_APP_IDS.DESKTOP && desktopDisplayId != null) ||
+        (isExtensionBrowserStream && browserTabId != null) ||
+        extractNumericId(windowId, { prefix: 'window' }) != null)
+  );
   const handleOpenChat = useCallback(() => {
     if (onOpenChat) {
       onOpenChat();
