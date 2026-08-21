@@ -2784,61 +2784,13 @@ export class SystemToolsProvider {
         );
       }
 
-      // Emit session_finalized only after the explicit proof has been validated.
+      // A reply is not finalized until its visible assistant row is durable. Persist before
+      // session_finalized or relay work so a terminal tool/process teardown cannot strand the
+      // full finalMessage only inside the hidden tool-use record.
       if (context?.sessionId) {
-        emitEventToSession(context.sessionId, {
-          type: 'session_finalized',
-          finalMessage: resolvedFinalMessage.trim(),
-          finalMessageSource: 'respond_to_user',
-          summary,
-          followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
-          attachments:
-            normalizedAttachments.uiAttachments.length > 0
-              ? normalizedAttachments.uiAttachments
-              : undefined,
-          bugs,
-          proof: proofImageForRelays.url
-            ? {
-                imageAssetUri: proofImageForRelays.url,
-                sourceImageAssetUri: explicitProofImageAssetUri,
-                caption:
-                  typeof explicitProof?.caption === 'string'
-                    ? explicitProof.caption.trim()
-                    : undefined,
-                boundingBox: proofBoundingBox,
-              }
-            : undefined,
-          hiddenFromConversation: hideFinalMessageInConversation,
-          timestamp: new Date().toISOString(),
-        });
-        console.log(
-          `ðŸ [SystemTools] Session ${context.sessionId} responded with message (${resolvedFinalMessage.length} chars)`
-        );
-
-        await this.postSlackRelayMessage(context.sessionId, resolvedFinalMessage.trim());
-        const emailAttachments = proofImageForRelays.path
-          ? this.buildEmailRelayAttachmentsWithProof(
-              normalizedAttachments.emailAttachments,
-              proofImageForRelays.path
-            )
-          : normalizedAttachments.emailAttachments;
-        await this.postEmailRelayMessage(context.sessionId, resolvedFinalMessage.trim(), {
-          agentId: context.agentId,
-          attachments: emailAttachments,
-          examplePhrases: targetAgent?.examplePhrases,
-          followUpSuggestions,
-        });
-        await this.maybeSpeakEmailRelayMessage(
-          context.sessionId,
-          resolvedFinalMessage.trim(),
-          context
-        );
-
-        // Persist the response message to the session timeline so it appears in chat history
-        // This ensures the final response is the respond_to_user message, not the last reasoning output
-        // messageType: 'message' distinguishes this from 'thought' (LLM direct output)
-        if (context.agentId) {
-          const { sessionPath } = this.ensureSessionPaths(context.agentId, context.sessionId);
+        let persistedResponseTimestamp: string | null = null;
+        {
+          const { sessionPath } = this.ensureSessionPaths(targetAgentId, context.sessionId);
 
           // Check if the finalMessage is already in recent conversation (dedupe against thoughts)
           // This prevents duplicate TTS when Gemini outputs text and then calls respond_to_user with same content
@@ -2913,12 +2865,98 @@ export class SystemToolsProvider {
             };
             try {
               appendSessionTimelineEntry(sessionPath, responseLogEntry);
+              persistedResponseTimestamp = responseLogEntry.timestamp;
               console.log(`ðŸ“ [SystemTools] Persisted response message to session timeline`);
             } catch (error) {
               console.warn('âš ï¸ [SystemTools] Failed to persist response message:', error);
+              return this.createErrorResult(
+                'The final response could not be persisted. The session remains open for recovery.'
+              );
             }
           }
         }
+
+        if (persistedResponseTimestamp && !hideFinalMessageInConversation) {
+          emitEventToSession(context.sessionId, {
+            type: 'message_added',
+            message: {
+              role: 'assistant',
+              content: resolvedFinalMessage.trim(),
+              timestamp: persistedResponseTimestamp,
+              messageType: 'message',
+              metadata: {
+                messageType: 'message',
+                source: 'respond_to_user',
+                proof: proofImageForRelays.url
+                  ? {
+                      imageAssetUri: proofImageForRelays.url,
+                      sourceImageAssetUri: explicitProofImageAssetUri,
+                      caption:
+                        typeof explicitProof?.caption === 'string'
+                          ? explicitProof.caption.trim()
+                          : undefined,
+                      boundingBox: proofBoundingBox,
+                    }
+                  : undefined,
+                followUpSuggestions:
+                  followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
+                attachments:
+                  normalizedAttachments.uiAttachments.length > 0
+                    ? normalizedAttachments.uiAttachments
+                    : undefined,
+                bugs,
+              },
+            },
+          });
+        }
+
+        emitEventToSession(context.sessionId, {
+          type: 'session_finalized',
+          finalMessage: resolvedFinalMessage.trim(),
+          finalMessageSource: 'respond_to_user',
+          summary,
+          followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
+          attachments:
+            normalizedAttachments.uiAttachments.length > 0
+              ? normalizedAttachments.uiAttachments
+              : undefined,
+          bugs,
+          proof: proofImageForRelays.url
+            ? {
+                imageAssetUri: proofImageForRelays.url,
+                sourceImageAssetUri: explicitProofImageAssetUri,
+                caption:
+                  typeof explicitProof?.caption === 'string'
+                    ? explicitProof.caption.trim()
+                    : undefined,
+                boundingBox: proofBoundingBox,
+              }
+            : undefined,
+          hiddenFromConversation: hideFinalMessageInConversation,
+          timestamp: new Date().toISOString(),
+        });
+        console.log(
+          `ðŸ [SystemTools] Session ${context.sessionId} responded with message (${resolvedFinalMessage.length} chars)`
+        );
+
+        await this.postSlackRelayMessage(context.sessionId, resolvedFinalMessage.trim());
+        const emailAttachments = proofImageForRelays.path
+          ? this.buildEmailRelayAttachmentsWithProof(
+              normalizedAttachments.emailAttachments,
+              proofImageForRelays.path
+            )
+          : normalizedAttachments.emailAttachments;
+        await this.postEmailRelayMessage(context.sessionId, resolvedFinalMessage.trim(), {
+          agentId: targetAgentId,
+          attachments: emailAttachments,
+          examplePhrases: targetAgent?.examplePhrases,
+          followUpSuggestions,
+        });
+        await this.maybeSpeakEmailRelayMessage(
+          context.sessionId,
+          resolvedFinalMessage.trim(),
+          context
+        );
       }
 
       if (context?.sessionId) {

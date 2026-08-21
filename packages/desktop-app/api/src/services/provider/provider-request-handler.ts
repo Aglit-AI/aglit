@@ -155,6 +155,7 @@ import {
   getActiveToolCount,
   hasProviderInvocationOwnerForSession,
   getProviderInvocationEntry,
+  markSessionAsDegradedFinalized,
   markSessionAsFinalized,
   ProviderInvocationHandle,
   resumePausedSession,
@@ -167,6 +168,10 @@ import {
   wasSessionFinalized,
   wasSessionUserCancelled,
 } from '../chat/chat-orchestrator-service';
+import {
+  hasDurableVisibleAssistantReplyAfterLatestUserMessage,
+  shouldPromoteCompletedProviderMessage,
+} from '../chat/provider-finalization-policy';
 
 import type { PendingUserMessageService } from '../chat/pending-user-message-service';
 import type { SessionTodoService } from '../chat/session-todo-service';
@@ -6588,10 +6593,89 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                     error
                   );
                 }
-                // NOTE: We no longer emit session_stop here. The p1_system respond_to_user tool
-                // is responsible for properly ending sessions with session_finalized event.
-                // If the provider exits without calling finalize, the ChatOrchestratorService
-                // will restart it to steer it toward proper finalization (up to 3 attempts).
+
+                let hasPendingApproval = true;
+                try {
+                  hasPendingApproval =
+                    toolApprovalService.listPendingApprovalsForSession(actualSessionId).length > 0;
+                } catch (error) {
+                  console.warn(
+                    '⚠️ [ProviderInvocationRouter] Failed to inspect approval state during provider finalization; refusing automatic reply promotion:',
+                    error
+                  );
+                }
+                const invocationState = getProviderInvocationEntry(registryStreamId);
+                const hasPendingInputRequest =
+                  observedProviderClarificationRequested ||
+                  wasSessionClarificationRequested(actualSessionId) ||
+                  observedProviderNaturalYield ||
+                  invocationState?.awaitingUserMessage === true;
+                let hasDurableVisibleAssistantReply = false;
+                try {
+                  hasDurableVisibleAssistantReply =
+                    hasDurableVisibleAssistantReplyAfterLatestUserMessage(
+                      readRecentSessionTimelineEntries(sessionPath, {
+                        limit: 512,
+                        newestFirst: false,
+                      })
+                    );
+                } catch (error) {
+                  hasDurableVisibleAssistantReply = true;
+                  console.warn(
+                    '⚠️ [ProviderInvocationRouter] Failed to inspect durable reply state; refusing automatic reply promotion:',
+                    error
+                  );
+                }
+                const shouldPromoteFinalMessage = shouldPromoteCompletedProviderMessage({
+                  providerTurnCompleted: code === 0 && signal == null,
+                  finalMessage: trimmedAssistantResponse,
+                  hasUnresolvedTodos,
+                  hasCompletedTerminalHandoff:
+                    hasDurableVisibleAssistantReply || hasPendingInputRequest,
+                  hasPendingApproval,
+                  hasPendingInputRequest,
+                });
+
+                if (shouldPromoteFinalMessage && trimmedAssistantResponse) {
+                  const promotedMessage = trimmedAssistantResponse.trim();
+                  adapterContext.logAssistantMessage(promotedMessage, {
+                    metadata: {
+                      messageType: 'message',
+                      providerExitAutoFinalized: true,
+                    },
+                  });
+                  safeWrite({
+                    type: 'message_added',
+                    message: {
+                      role: 'assistant',
+                      content: promotedMessage,
+                      timestamp: new Date(),
+                      messageType: 'message',
+                      metadata: {
+                        messageType: 'message',
+                        providerExitAutoFinalized: true,
+                      },
+                    },
+                  });
+                  safeWrite({
+                    type: 'session_finalized',
+                    sessionId: actualSessionId,
+                    agentId,
+                    finalMessage: promotedMessage,
+                    auditedHandoff: false,
+                    providerExitAutoFinalized: true,
+                    timestamp: new Date().toISOString(),
+                  });
+                  markSessionAsDegradedFinalized(actualSessionId);
+                  observedProviderSessionFinalized = true;
+                  console.warn(
+                    `⚠️ [ProviderInvocationRouter] Promoted completed provider final message into durable reply for session ${actualSessionId} after terminal reply delivery was missing`
+                  );
+                }
+                // NOTE: We no longer emit session_stop here. A completed p1_system
+                // respond_to_user call, or the narrowly guarded provider-exit promotion above,
+                // emits session_finalized. Otherwise ChatOrchestratorService restarts the provider
+                // to steer it toward proper finalization (up to 3 attempts).
                 // The ChatOrchestratorService onExit handler will emit session_stop when appropriate.
 
                 const queuedMessageStatus = shouldCompleteQueuedMessageOnProviderExit({

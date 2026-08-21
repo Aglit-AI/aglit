@@ -697,10 +697,8 @@ const getInternalServerUrl = (): string =>
 const emitMissThrottle = new Map<string, number>();
 type SessionEventSubscriber = (event: Record<string, unknown>) => void;
 
-// Idle session inactivity sweep: clean up non-Codex providers with no activity for 4 hours.
-// Codex owns its native thread lifetime and task recovery adopts/resumes it durably; killing a
-// healthy Codex process here turns ordinary long-running work into a synthetic interruption.
-const IDLE_SESSION_MAX_AGE_MS = 4 * 60 * 60 * 1000; // 4 hours
+// Session maintenance is diagnostic/housekeeping only. Provider lifetime is owned by explicit
+// completion, cancellation, failure, or managed promotion—not elapsed inactivity.
 const IDLE_SESSION_SWEEP_INTERVAL_MS = 10 * 60 * 1000; // every 10 minutes
 
 function parsePositiveIntOrFallback(rawValue: string | undefined, fallbackValue: number): number {
@@ -773,35 +771,6 @@ const updateActiveToolCount = (sessionId: string, delta: number): void => {
 
 function sweepIdleSessions(): void {
   const now = Date.now();
-  const toKill: string[] = [];
-
-  for (const [streamId, entry] of activeProviderInvocations.entries()) {
-    if (
-      String(entry.provider ?? '')
-        .trim()
-        .toLowerCase()
-        .includes('codex')
-    ) {
-      continue;
-    }
-    const lastActive = entry.lastActivity ?? entry.startTime;
-    const idleMs = now - lastActive;
-    if (idleMs >= IDLE_SESSION_MAX_AGE_MS) {
-      toKill.push(streamId);
-      console.warn(
-        `🧹 [IdleSweep] Killing idle session streamId=${streamId} sessionId=${entry.sessionId ?? '?'} ` +
-          `idle=${Math.round(idleMs / 60_000)}min agent=${entry.agentId}`
-      );
-    }
-  }
-
-  for (const streamId of toKill) {
-    killProviderInvocation(streamId, 'SIGTERM');
-  }
-
-  if (toKill.length > 0) {
-    console.log(`🧹 [IdleSweep] Cleaned up ${toKill.length} idle session(s)`);
-  }
 
   // Prune stale throttle entries older than 5 minutes
   for (const [sid, ts] of emitMissThrottle) {
@@ -2296,6 +2265,14 @@ const isVisibleUserRequestEntry = (entry: SessionTimelineLogEntry): boolean =>
   entry.content.trim().length > 0;
 
 const isExplicitChatFinishEntry = (entry: SessionTimelineLogEntry): boolean => {
+  if (
+    entry.role === 'assistant' &&
+    (entry.metadata as Record<string, unknown> | undefined)?.providerExitAutoFinalized === true &&
+    typeof entry.content === 'string' &&
+    entry.content.trim().length > 0
+  ) {
+    return true;
+  }
   if (entry.role !== 'tool' || getTimelineToolName(entry) !== 'p1_system') {
     return false;
   }
@@ -4524,6 +4501,21 @@ export function skipScheduledRecoveryRestartIfUserCancelled(
   return true;
 }
 
+export function skipScheduledRecoveryRestartIfFinalized(
+  sessionId: string,
+  onSkip?: () => void
+): boolean {
+  if (!wasSessionFinalized(sessionId)) {
+    return false;
+  }
+
+  console.log(
+    `✅ [ChatOrchestratorService] Skipping scheduled recovery restart for finalized session ${sessionId}`
+  );
+  onSkip?.();
+  return true;
+}
+
 /**
  * Mark a session as properly finalized (p1_system respond_to_user was called).
  */
@@ -4573,8 +4565,8 @@ export function markSessionAsDegradedFinalized(sessionId: string): void {
       degradedFinalizationSessions.delete(next.value);
     }
   }
-  degradedFinalizationSessions.add(sessionId);
   markSessionAsFinalized(sessionId);
+  degradedFinalizationSessions.add(sessionId);
 }
 
 export function wasSessionDegradedFinalized(sessionId: string): boolean {
@@ -5325,12 +5317,12 @@ export function hasRecentCodexAuthFailure(sessionId: string, sessionPath?: strin
   return hasRecentCodexLogMatch(sessionId, CODEX_AUTH_FAILURE_PATTERN, sessionPath);
 }
 
-function hasExplicitSessionFinishToolCall(sessionPath: string): boolean {
+export function hasExplicitSessionFinishToolCall(sessionPath: string): boolean {
   try {
     return (
       readRecentSessionTimelineEntries(sessionPath, {
         limit: 256,
-        roles: ['tool'],
+        roles: ['tool', 'assistant'],
         predicate: isExplicitChatFinishEntry,
       }).length > 0
     );
@@ -6708,6 +6700,16 @@ export class ChatOrchestratorService {
               if (skipScheduledRecoveryRestartIfUserCancelled(sessionId, doUnregister)) {
                 return;
               }
+              if (skipScheduledRecoveryRestartIfFinalized(sessionId, doUnregister)) {
+                emitEventToSession(sessionId, {
+                  type: 'session_stop',
+                  success: true,
+                  sessionId,
+                  agentId,
+                  ...stopContext,
+                });
+                return;
+              }
 
               // Drop the old invocation entry immediately before recovery restart so
               // the new stream can register cleanly for the same session.
@@ -6734,6 +6736,16 @@ export class ChatOrchestratorService {
                 if (dispatchAttempt > 1) {
                   await new Promise(resolve => setTimeout(resolve, recoveryDispatchDelayMs));
                   if (skipScheduledRecoveryRestartIfUserCancelled(sessionId, doUnregister)) {
+                    return;
+                  }
+                  if (skipScheduledRecoveryRestartIfFinalized(sessionId, doUnregister)) {
+                    emitEventToSession(sessionId, {
+                      type: 'session_stop',
+                      success: true,
+                      sessionId,
+                      agentId,
+                      ...stopContext,
+                    });
                     return;
                   }
                 }
