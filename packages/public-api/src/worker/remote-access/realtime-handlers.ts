@@ -1,54 +1,79 @@
-import type { Hono } from 'hono';
+import type { Context, Hono } from 'hono';
 
 export const REMOTE_DESKTOP_REALTIME_BASE_PATH =
   '/remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime';
 export const REMOTE_DESKTOP_REALTIME_SESSIONS_PATH = `${REMOTE_DESKTOP_REALTIME_BASE_PATH}/sessions`;
 export const REMOTE_DESKTOP_REALTIME_SESSION_PATH = `${REMOTE_DESKTOP_REALTIME_SESSIONS_PATH}/:realtimeSessionId`;
 
-const MANAGED_DEVICE_REALTIME_SCOPE_PATTERN =
-  /^\/remote-access\/api\/devices\/([^/]+)\/workspaces\/[^/]+\/chats\/[^/]+\/remote-desktop\/realtime/;
+const REALTIME_SCOPE_PREFIX = ['remote-access', 'api', 'devices'] as const;
+
+type RealtimeHandler = (context: Context) => Response | Promise<Response>;
 
 export const matchManagedDeviceRealtimeAuthRoute = (
   method: string,
   pathname: string
 ): { deviceId: string } | null => {
-  const scopeMatch = MANAGED_DEVICE_REALTIME_SCOPE_PATTERN.exec(pathname);
-  if (!scopeMatch) return null;
-
-  const suffix = pathname.slice(scopeMatch[0].length);
+  const segments = pathname.split('/').filter(Boolean);
+  if (
+    segments.length < 10 ||
+    !REALTIME_SCOPE_PREFIX.every((segment, index) => segments[index] === segment) ||
+    segments[4] !== 'workspaces' ||
+    segments[6] !== 'chats' ||
+    segments[8] !== 'remote-desktop' ||
+    segments[9] !== 'realtime'
+  ) {
+    return null;
+  }
+  const deviceId = segments[3];
+  const suffix = segments.slice(10);
   const normalizedMethod = method.trim().toUpperCase();
   const methodMatches =
-    (normalizedMethod === 'POST' && suffix === '/sessions') ||
-    (normalizedMethod === 'DELETE' && /^\/sessions\/[^/]+$/.test(suffix)) ||
-    (normalizedMethod === 'GET' && /^\/agents\/[^/]+\/orchestration$/.test(suffix)) ||
+    (normalizedMethod === 'POST' && suffix.length === 1 && suffix[0] === 'sessions') ||
+    (normalizedMethod === 'DELETE' &&
+      suffix.length === 2 &&
+      suffix[0] === 'sessions' &&
+      Boolean(suffix[1])) ||
+    (normalizedMethod === 'GET' &&
+      suffix.length === 3 &&
+      suffix[0] === 'agents' &&
+      Boolean(suffix[1]) &&
+      suffix[2] === 'orchestration') ||
     (normalizedMethod === 'POST' &&
-      /^\/sessions\/[^/]+\/(tracks|datachannels|datachannels\/establish)$/.test(suffix)) ||
+      suffix[0] === 'sessions' &&
+      Boolean(suffix[1]) &&
+      ((suffix.length === 3 && (suffix[2] === 'tracks' || suffix[2] === 'datachannels')) ||
+        (suffix.length === 4 && suffix[2] === 'datachannels' && suffix[3] === 'establish'))) ||
     (normalizedMethod === 'PUT' &&
-      /^\/sessions\/[^/]+\/(renegotiate|tracks\/close|datachannels\/close)$/.test(suffix));
+      suffix[0] === 'sessions' &&
+      Boolean(suffix[1]) &&
+      ((suffix.length === 3 && suffix[2] === 'renegotiate') ||
+        (suffix.length === 4 &&
+          (suffix[2] === 'tracks' || suffix[2] === 'datachannels') &&
+          suffix[3] === 'close')));
   if (!methodMatches) return null;
 
   try {
-    return { deviceId: decodeURIComponent(scopeMatch[1]) };
+    return { deviceId: decodeURIComponent(deviceId) };
   } catch {
     return null;
   }
 };
 
 export type RemoteDesktopRealtimeHandlers = {
-  createSession: any;
-  closeSession: any;
-  addTracks: any;
-  renegotiateSession: any;
-  closeTracks: any;
-  establishDataChannel: any;
-  addDataChannels: any;
-  closeDataChannels: any;
-  getViewerSource: any;
-  getOrchestration: any;
+  createSession: RealtimeHandler;
+  closeSession: RealtimeHandler;
+  addTracks: RealtimeHandler;
+  renegotiateSession: RealtimeHandler;
+  closeTracks: RealtimeHandler;
+  establishDataChannel: RealtimeHandler;
+  addDataChannels: RealtimeHandler;
+  closeDataChannels: RealtimeHandler;
+  getViewerSource: RealtimeHandler;
+  getOrchestration: RealtimeHandler;
 };
 
 export const registerRemoteDesktopRealtimeRoutes = (
-  app: Hono<any>,
+  app: Hono,
   handlers: RemoteDesktopRealtimeHandlers
 ): void => {
   app.post(REMOTE_DESKTOP_REALTIME_SESSIONS_PATH, handlers.createSession);

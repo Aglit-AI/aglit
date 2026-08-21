@@ -1,0 +1,102 @@
+# Remote access worker architecture
+
+## Goal
+
+`worker-app.ts` is a composition root, not an application layer. It registers middleware and
+route modules; it does not resolve ownership, build proxy credentials, normalize product data,
+serve the application shell, or implement Realtime state machines.
+
+Every scoped request is denied by default before any tunnel lookup, fallback, asset response,
+bootstrap payload, or application shell can expose metadata.
+
+## Target modules
+
+| Module | Owns | Must not own |
+| --- | --- | --- |
+| `worker-app.ts` | Hono creation, middleware order, route registration, fatal error boundary | Business rules or response repair |
+| `remote-access-contracts.ts` | Shared authenticated principal, device scope, tunnel target, proxy identity, and failure result types | Runtime behavior |
+| `remote-scope-middleware.ts` | Authentication, CSRF, ownership/membership checks, signed-device verification | Handler-local auth substitutes |
+| `device-repository.ts` | KV/index/managed-registry reads and deterministic merge rules | HTTP responses or UI copy |
+| `tunnel-resolver.ts` | Authorized `deviceId -> current transport origin` resolution and stale-registration refresh result | Raw tunnel host exposure |
+| `proxy-request.ts` | Header allowlist, cookie filtering, worker identity signing, body replay policy | Route selection or fabricated fallback data |
+| `http-proxy.ts` | Idempotent retry, upstream status mapping, SSE streaming | Auth/bootstrap policy |
+| `websocket-proxy.ts` | WebSocket allowlist, upgrade, relay, bounded frame validation | HTTP response rewriting |
+| `bootstrap-controller.ts` | Auth/bootstrap contract and explicit metadata-free `tunnel_unreachable` response | Agents, chats, workspaces, or resources fallback data |
+| `shell-controller.ts` | Authenticated shell/static assets and CSP | Scoped authorization decisions |
+| `realtime-service.ts` | Typed Realtime session orchestration | Hono route declarations |
+| `realtime-authorization.ts` | Device/stream/role authorization and retryable source visibility policy | Provider calls |
+| `realtime-handlers.ts` | Realtime HTTP route declarations | Realtime business logic |
+
+No module boundary may use `any`. External payloads enter as `unknown`, are parsed once, and
+become discriminated results before they can cause a side effect.
+
+## Request flow
+
+```mermaid
+sequenceDiagram
+    participant Client as Web / physical iPhone
+    participant Router as worker-app
+    participant Auth as remote-scope-middleware
+    participant Controller as typed route controller
+    participant Resolver as tunnel-resolver
+    participant Proxy as proxy-request / transport
+    participant Device as Desktop runtime
+
+    Client->>Router: scoped request with route identifiers
+    Router->>Auth: authenticate and authorize scope
+    Auth-->>Client: 401/403 without metadata (failure)
+    Auth->>Controller: AuthorizedRemoteScope (success)
+    Controller->>Resolver: resolve authorized device transport
+    Resolver-->>Controller: reachable target or typed unavailable result
+    Controller-->>Client: explicit tunnel_unreachable (bootstrap only)
+    Controller->>Proxy: typed target + principal + request policy
+    Proxy->>Device: sanitized, signed request
+    Device-->>Proxy: upstream response
+    Proxy-->>Client: streamed/normalized response
+```
+
+## Concrete-route recovery
+
+```mermaid
+stateDiagram-v2
+    [*] --> ConcreteChat
+    ConcreteChat --> DeviceUnavailable: 401+tunnel_unreachable / 404 / transient 5xx
+    DeviceUnavailable --> ConcreteChat: same device becomes reachable
+    DeviceUnavailable --> ExplicitLogin: genuine unauthenticated 401/403
+    ConcreteChat --> ExplicitLogin: genuine unauthenticated 401/403
+
+    note right of DeviceUnavailable
+      Keep deviceId, workspaceId, sessionId,
+      shell authorization, and mounted chat route.
+      Never replace with fabricated empty data.
+    end note
+```
+
+## Realtime source authorization
+
+The transport authorization key is `deviceId + streamId`. Chat, workspace, and agent values are
+orchestration context and never grant access.
+
+- Missing source record: `409 source_datachannel_not_ready`, retryable.
+- Same device and stream with complementary publisher/viewer roles: allowed.
+- Cross-device, cross-stream, same-role, or self-reference: `403`, not retryable.
+
+## Deletion rules
+
+Delete, rather than relocate, code that does any of the following:
+
+- returns successful empty agents, workspaces, chats, sessions, or resources after an upstream
+  failure;
+- treats a failed `/sessions/auth` request as authenticated;
+- verifies the same email code in more than one layer;
+- infers authorization from route identifiers, cookies without a verified session, or tunnel host;
+- retries non-idempotent signed requests without an explicit replay contract;
+- duplicates generated OpenAPI route/client contracts;
+- catches an error only to return a success-shaped product payload.
+
+## Migration gate
+
+Each extraction must reduce `worker-app.ts`, preserve strong types, and pass the public API type
+check before the next extraction. The task is complete only after the real authenticated Chrome
+route and physical-iPhone stream/input flows recover from induced transient failures without
+changing the concrete chat route.

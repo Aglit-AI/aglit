@@ -19,10 +19,8 @@ import {
   registerRemoteDesktopRealtimeRoutes,
 } from '../remote-access/realtime-handlers';
 import {
-  absolutizeViteDevUrls,
   getRemoteAssetCacheControl,
   resolveDevelopmentRemoteApiBaseUrl,
-  rewriteViteDevUrls,
   shouldUseAbsoluteViteDevUrls,
 } from '../remote-access/static-shell';
 
@@ -77,12 +75,6 @@ describe('remote access module boundaries', () => {
   });
 
   it('keeps static shell URL and cache policy deterministic', () => {
-    const absolute = absolutizeViteDevUrls(
-      '<script src="/src/main.ts"></script>',
-      'http://localhost:5174/'
-    );
-    expect(absolute).toContain('http://localhost:5174/src/main.ts');
-    expect(rewriteViteDevUrls(absolute, 'http://localhost:5174/')).toContain('src="/src/main.ts"');
     expect(shouldUseAbsoluteViteDevUrls('localhost', null)).toBe(true);
     expect(shouldUseAbsoluteViteDevUrls('fd81:ab67:d21b::2', null)).toBe(false);
     expect(shouldUseAbsoluteViteDevUrls('app.localhost', null)).toBe(true);

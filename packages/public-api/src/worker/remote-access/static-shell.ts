@@ -1,10 +1,67 @@
-const VITE_DEV_PATH_PATTERN = /^\/(?:src\/|@vite|@react-refresh|@fs\/|node_modules\/\.vite\/)/;
+import { infoLog } from '../../core/info-logging';
+import type { RemoteChatEnv } from './contracts';
+import {
+  applySecurityHeaders,
+  getAppBaseUrl,
+  hasDevOrigins,
+  parseAllowedOrigins,
+} from './http-security';
 
-const normalizeHostname = (hostname: string): string =>
-  hostname
-    .trim()
-    .toLowerCase()
-    .replace(/^\[|\]$/g, '');
+const STATIC_CONTENT_ORIGIN = 'https://static-chat';
+const MIME_TYPE_LOOKUP: Readonly<Record<string, string>> = {
+  '.js': 'application/javascript; charset=UTF-8',
+  '.css': 'text/css; charset=UTF-8',
+  '.html': 'text/html; charset=UTF-8',
+  '.json': 'application/json; charset=UTF-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.svg': 'image/svg+xml',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.txt': 'text/plain; charset=UTF-8',
+};
+
+let cachedStaticBaseChatHtml: string | null = null;
+let staticAssetManifest: Record<string, string> | null = null;
+let loggedTemplateSource = false;
+
+const withoutTrailingSlash = (value: string): string => {
+  let result = value;
+  while (result.length > 1 && result.endsWith('/')) {
+    result = result.slice(0, -1);
+  }
+  return result;
+};
+
+const withoutLeadingSlashes = (value: string): string => {
+  let result = value;
+  while (result.startsWith('/')) {
+    result = result.slice(1);
+  }
+  return result;
+};
+
+const hostnameWithoutPort = (value: string): string => {
+  const trimmed = value.trim();
+  if (trimmed.startsWith('[')) {
+    const closingBracket = trimmed.indexOf(']');
+    return closingBracket >= 0 ? trimmed.slice(0, closingBracket + 1).toLowerCase() : trimmed;
+  }
+  const colonIndex = trimmed.lastIndexOf(':');
+  return (colonIndex > 0 ? trimmed.slice(0, colonIndex) : trimmed).toLowerCase();
+};
+
+const normalizeHostname = (hostname: string): string => {
+  const normalized = hostname.trim().toLowerCase();
+  return normalized.startsWith('[') && normalized.endsWith(']')
+    ? normalized.slice(1, -1)
+    : normalized;
+};
 
 export const shouldUseAbsoluteViteDevUrls = (
   requestHostname: string,
@@ -33,36 +90,73 @@ export const resolveDevelopmentRemoteApiBaseUrl = (
 ): string => {
   const normalized = normalizeHostname(requestHostname);
   if (normalized === 'localhost' || normalized === '127.0.0.1' || normalized === '0.0.0.0') {
-    return `${loopbackPublicApiOrigin.replace(/\/$/, '')}${apiPath}`;
+    return `${withoutTrailingSlash(loopbackPublicApiOrigin)}${apiPath}`;
   }
   return apiPath;
 };
 
-export const rewriteViteDevUrls = (html: string, viteServerUrl: string): string => {
-  const normalizedViteOrigin = viteServerUrl.replace(/\/$/, '');
-  const escapedOrigin = normalizedViteOrigin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const absoluteVitePathPattern = new RegExp(
-    `(["'])${escapedOrigin}(\\/(?:src\\/|@vite|@react-refresh|@fs\\/|node_modules\\/\\.vite\\/))`,
-    'g'
-  );
-  return html.replace(absoluteVitePathPattern, '$1$2');
-};
+const isViteDevPath = (path: string): boolean =>
+  path.startsWith('/src/') ||
+  path.startsWith('/@vite') ||
+  path.startsWith('/@react-refresh') ||
+  path.startsWith('/@fs/') ||
+  path.startsWith('/node_modules/.vite/');
 
-export const absolutizeViteDevUrls = (html: string, viteServerUrl: string): string => {
-  const normalizedViteOrigin = viteServerUrl.replace(/\/$/, '');
-  return html.replace(
-    /\b(src|href)=("|')([^"']+)("|')/g,
-    (match, attr: string, quote: string, rawUrl: string, closingQuote: string) => {
-      if (!VITE_DEV_PATH_PATTERN.test(rawUrl)) {
-        return match;
-      }
-      return `${attr}=${quote}${normalizedViteOrigin}${rawUrl}${closingQuote}`;
-    }
-  );
+const transformViteTemplate = async (
+  html: string,
+  viteServerUrl: string,
+  useAbsoluteUrls: boolean
+): Promise<string> => {
+  const viteOrigin = withoutTrailingSlash(viteServerUrl);
+  const cacheBust = Date.now().toString();
+  const rewriter = new HTMLRewriter();
+
+  for (const attribute of ['src', 'href'] as const) {
+    rewriter.on(`[${attribute}]`, {
+      element(element) {
+        const rawValue = element.getAttribute(attribute);
+        if (!rawValue) {
+          return;
+        }
+        let path = rawValue;
+        try {
+          const parsed = new URL(rawValue, viteOrigin);
+          if (parsed.origin !== new URL(viteOrigin).origin || !isViteDevPath(parsed.pathname)) {
+            return;
+          }
+          path = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+        } catch {
+          return;
+        }
+        if (path.startsWith('/src/main.tsx')) {
+          path = `/src/main.tsx?aglitRemoteDevBust=${cacheBust}`;
+        }
+        element.setAttribute(attribute, useAbsoluteUrls ? `${viteOrigin}${path}` : path);
+      },
+    });
+  }
+
+  if (
+    html.includes('window.$RefreshSig$ = () => (type) => type;') &&
+    !html.includes('window.__vite_plugin_react_preamble_installed__ = true;')
+  ) {
+    rewriter.on('head', {
+      element(element) {
+        element.prepend(
+          '<script>window.__vite_plugin_react_preamble_installed__ = true; window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => (type) => type;</script>',
+          { html: true }
+        );
+      },
+    });
+  }
+
+  return rewriter
+    .transform(new Response(html, { headers: { 'content-type': 'text/html' } }))
+    .text();
 };
 
 export const isVersionedRemoteAssetPath = (assetKey: string): boolean => {
-  const normalizedKey = assetKey.replace(/^\/+/, '');
+  const normalizedKey = withoutLeadingSlashes(assetKey);
   if (!normalizedKey.startsWith('assets/') || normalizedKey.startsWith('assets/company-assets/')) {
     return false;
   }
@@ -71,10 +165,354 @@ export const isVersionedRemoteAssetPath = (assetKey: string): boolean => {
   if (extensionIndex <= 0) {
     return false;
   }
-  return /^[A-Za-z0-9_-]{8,}$/.test(filename.slice(0, extensionIndex));
+  const version = filename.slice(0, extensionIndex);
+  return (
+    version.length >= 8 &&
+    [...version].every(character => {
+      const code = character.charCodeAt(0);
+      return (
+        (code >= 48 && code <= 57) ||
+        (code >= 65 && code <= 90) ||
+        (code >= 97 && code <= 122) ||
+        character === '_' ||
+        character === '-'
+      );
+    })
+  );
 };
 
 export const getRemoteAssetCacheControl = (assetKey: string): string =>
   isVersionedRemoteAssetPath(assetKey)
     ? 'public, max-age=31536000, immutable'
     : 'public, max-age=300';
+
+const guessMimeType = (assetPath: string): string => {
+  const dotIndex = assetPath.lastIndexOf('.');
+  const extension = dotIndex < 0 ? '' : assetPath.slice(dotIndex).toLowerCase();
+  return MIME_TYPE_LOOKUP[extension] ?? 'application/octet-stream';
+};
+
+const logTemplateSource = (message: string, details?: Record<string, unknown>): void => {
+  if (loggedTemplateSource) {
+    return;
+  }
+  loggedTemplateSource = true;
+  infoLog('[RemoteChatProxy]', message, ...(details ? [details] : []));
+};
+
+const getStaticAssetManifest = (env: RemoteChatEnv): Record<string, string> | null => {
+  if (staticAssetManifest) {
+    return staticAssetManifest;
+  }
+  if (!env.__STATIC_CONTENT_MANIFEST) {
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(env.__STATIC_CONTENT_MANIFEST);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return null;
+    }
+    staticAssetManifest = Object.fromEntries(
+      Object.entries(parsed).filter(
+        (entry): entry is [string, string] => typeof entry[1] === 'string'
+      )
+    );
+    return staticAssetManifest;
+  } catch (error) {
+    console.error('[RemoteChatProxy] Failed to parse __STATIC_CONTENT_MANIFEST', error);
+    return null;
+  }
+};
+
+export type StaticChatTemplateOptions = {
+  allowViteDev?: boolean;
+  preserveRelativeViteDevUrls?: boolean;
+  useAbsoluteViteDevUrls?: boolean;
+};
+
+export const loadStaticChatTemplate = async (
+  env: RemoteChatEnv,
+  options: StaticChatTemplateOptions = {}
+): Promise<string> => {
+  const viteServerUrl = env.DEV_VITE_SERVER_URL?.trim();
+  if (viteServerUrl && options.allowViteDev !== false) {
+    try {
+      const response = await fetch(`${viteServerUrl}/index.html`);
+      if (response.ok) {
+        const html = await transformViteTemplate(
+          await response.text(),
+          viteServerUrl,
+          options.useAbsoluteViteDevUrls === true
+        );
+        logTemplateSource('Using Vite dev HTML', { viteServerUrl });
+        return html;
+      }
+      console.warn('[RemoteChatProxy] Vite template request failed', response.status);
+    } catch (error) {
+      console.warn('[RemoteChatProxy] Vite template unavailable; using static shell', error);
+    }
+  }
+
+  if (cachedStaticBaseChatHtml) {
+    return cachedStaticBaseChatHtml;
+  }
+
+  if (env.ASSETS?.fetch) {
+    try {
+      const response = await env.ASSETS.fetch(new Request(`${STATIC_CONTENT_ORIGIN}/index.html`));
+      if (response.ok) {
+        cachedStaticBaseChatHtml = await response.text();
+        logTemplateSource('Using assets binding template');
+        return cachedStaticBaseChatHtml;
+      }
+    } catch (error) {
+      console.warn('[RemoteChatProxy] Assets binding template unavailable', error);
+    }
+  }
+
+  const manifest = getStaticAssetManifest(env);
+  if (env.__STATIC_CONTENT && manifest) {
+    const storageKey =
+      manifest['index.html'] ?? manifest['./index.html'] ?? manifest['/index.html'];
+    if (storageKey) {
+      const html = await env.__STATIC_CONTENT.get(storageKey, 'text');
+      if (html) {
+        cachedStaticBaseChatHtml = html;
+        logTemplateSource('Using static content template');
+        return html;
+      }
+    }
+  }
+
+  const appBaseUrl = getAppBaseUrl(env);
+  for (const candidate of [`${appBaseUrl}/remote-access`, `${appBaseUrl}/`]) {
+    try {
+      const response = await fetch(candidate);
+      if (response.ok) {
+        const html = await response.text();
+        if (html.toLowerCase().includes('<html')) {
+          cachedStaticBaseChatHtml = html;
+          logTemplateSource('Using app page fallback template', { appBaseUrl });
+          return html;
+        }
+      }
+    } catch (error) {
+      console.warn('[RemoteChatProxy] App template fallback unavailable', { candidate, error });
+    }
+  }
+  throw new Error('Failed to load chat template from configured assets');
+};
+
+export const fetchStaticAsset = async (
+  env: RemoteChatEnv,
+  assetKey: string,
+  method: string,
+  options: { allowViteDev?: boolean } = {}
+): Promise<Response | null> => {
+  const normalizedKey = withoutLeadingSlashes(assetKey).split('?')[0].split('#')[0];
+  if (!normalizedKey) {
+    return null;
+  }
+  const upperMethod = method.toUpperCase();
+  if (upperMethod === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: { Allow: 'GET, HEAD, OPTIONS' } });
+  }
+  if (upperMethod !== 'GET' && upperMethod !== 'HEAD') {
+    return new Response('Method Not Allowed', {
+      status: 405,
+      headers: { Allow: 'GET, HEAD, OPTIONS' },
+    });
+  }
+  const isUnexpectedHtml = (response: Response): boolean =>
+    normalizedKey.startsWith('assets/') &&
+    guessMimeType(normalizedKey) !== 'text/html; charset=UTF-8' &&
+    (response.headers.get('content-type') ?? '').toLowerCase().includes('text/html');
+
+  const viteServerUrl = env.DEV_VITE_SERVER_URL?.trim();
+  if (viteServerUrl && options.allowViteDev !== false) {
+    try {
+      const response = await fetch(`${viteServerUrl}/${normalizedKey}`, { method: upperMethod });
+      if (response.ok && !isUnexpectedHtml(response)) {
+        return response;
+      }
+    } catch (error) {
+      console.warn('[RemoteChatProxy] Vite asset unavailable', { normalizedKey, error });
+    }
+  }
+
+  if (env.ASSETS?.fetch) {
+    try {
+      const response = await env.ASSETS.fetch(
+        new Request(`${STATIC_CONTENT_ORIGIN}/${normalizedKey}`, { method: upperMethod })
+      );
+      if (response.ok && !isUnexpectedHtml(response)) {
+        const headers = new Headers(response.headers);
+        headers.set('Cache-Control', getRemoteAssetCacheControl(normalizedKey));
+        return new Response(response.body, { status: response.status, headers });
+      }
+    } catch (error) {
+      console.warn('[RemoteChatProxy] Assets binding request failed', { normalizedKey, error });
+    }
+  }
+
+  const manifest = getStaticAssetManifest(env);
+  if (env.__STATIC_CONTENT && manifest) {
+    const storageKey =
+      manifest[normalizedKey] ?? manifest[`./${normalizedKey}`] ?? manifest[`/${normalizedKey}`];
+    if (storageKey) {
+      const body = await env.__STATIC_CONTENT.get(storageKey, 'arrayBuffer');
+      if (body) {
+        const headers = new Headers({
+          'Content-Type': guessMimeType(normalizedKey),
+          'Cache-Control': getRemoteAssetCacheControl(normalizedKey),
+        });
+        return new Response(upperMethod === 'HEAD' ? null : body, { status: 200, headers });
+      }
+    }
+  }
+
+  try {
+    const response = await fetch(`${getAppBaseUrl(env)}/${normalizedKey}`, { method: upperMethod });
+    if (response.ok && !isUnexpectedHtml(response)) {
+      const headers = new Headers(response.headers);
+      headers.set('Cache-Control', getRemoteAssetCacheControl(normalizedKey));
+      return new Response(response.body, { status: response.status, headers });
+    }
+  } catch (error) {
+    console.warn('[RemoteChatProxy] App asset fallback unavailable', { normalizedKey, error });
+  }
+  return null;
+};
+
+export const getScopedAssetRelativePath = (
+  scopePrefix: string,
+  forwardedPath: string
+): string | null => {
+  if (!forwardedPath.startsWith(scopePrefix)) {
+    return null;
+  }
+  const relative = withoutLeadingSlashes(forwardedPath.slice(scopePrefix.length));
+  if (
+    !relative ||
+    relative.startsWith('api/') ||
+    relative.startsWith('user/api/') ||
+    relative.startsWith('public/api/')
+  ) {
+    return null;
+  }
+  return relative;
+};
+
+export const isRemoteRuntimeApiPath = (pathname: string): boolean =>
+  pathname.startsWith('/remote-access/api') ||
+  pathname.startsWith('/remote-access/user/api') ||
+  pathname.startsWith('/remote-access/public/api');
+
+export const resolveUpstreamForwardedPath = (pathname: string): string => {
+  const userChatPrefix = '/remote-access/user/api/chats';
+  if (pathname === userChatPrefix) {
+    return '/remote-access/api/chats';
+  }
+  if (pathname.startsWith(`${userChatPrefix}/`)) {
+    return `/remote-access/api/chats/${pathname.slice(`${userChatPrefix}/`.length)}`;
+  }
+  return pathname;
+};
+
+export const isLoopbackHostname = (hostname: string): boolean => {
+  const normalized = normalizeHostname(hostname);
+  return (
+    normalized === 'localhost' ||
+    normalized === '127.0.0.1' ||
+    normalized === '::1' ||
+    normalized.endsWith('.localhost')
+  );
+};
+
+export const isLocalDevRemoteSurfaceRequest = (request: Request, env: RemoteChatEnv): boolean => {
+  if (env.ENVIRONMENT === 'production') {
+    return false;
+  }
+  if (request.headers.get('x-aglit-local-dev-surface') === '1') {
+    return true;
+  }
+  if (isLoopbackHostname(new URL(request.url).hostname)) {
+    return true;
+  }
+  const host = hostnameWithoutPort(request.headers.get('host') ?? '');
+  if (host && isLoopbackHostname(host)) {
+    return true;
+  }
+  const forwardedHost = hostnameWithoutPort(
+    request.headers.get('x-forwarded-host') ??
+      request.headers.get('x-original-host') ??
+      request.headers.get('x-aglit-original-host') ??
+      ''
+  );
+  return Boolean(forwardedHost) && isLoopbackHostname(forwardedHost);
+};
+
+export const getLocalDevRemoteAccessOrigin = (env: RemoteChatEnv): string =>
+  withoutTrailingSlash(
+    env.DEV_REMOTE_ACCESS_ORIGIN?.trim() ||
+      `http://127.0.0.1:${env.REMOTE_ACCESS_SERVER_PORT?.trim() || '49218'}`
+  );
+
+export const getLocalDevMainApiOrigin = (env: RemoteChatEnv): string => {
+  const configuredServerPort = env.SERVER_PORT?.trim();
+  if (configuredServerPort) {
+    return `http://127.0.0.1:${configuredServerPort}`;
+  }
+  const remoteAccessPort = Number.parseInt(env.REMOTE_ACCESS_SERVER_PORT?.trim() || '49218', 10);
+  const mainApiPort = Number.isFinite(remoteAccessPort) ? remoteAccessPort - 1 : 49217;
+  return `http://127.0.0.1:${mainApiPort > 0 ? mainApiPort : 49217}`;
+};
+
+export type ScopedAssetRequestOptions = {
+  restrictToAssetsDirectory?: boolean;
+  agentIdForCookie?: string | null;
+  allowViteDev?: boolean;
+  setAgentCookie?: (headers: Headers, agentId: string, isDev: boolean) => void;
+};
+
+export const tryServeScopedAssetRequest = async (
+  env: RemoteChatEnv,
+  scopePrefix: string,
+  forwardedPath: string,
+  method: string,
+  nonce: string,
+  options: ScopedAssetRequestOptions = {}
+): Promise<Response | null> => {
+  const normalizedMethod = method.toUpperCase();
+  if (normalizedMethod !== 'GET' && normalizedMethod !== 'HEAD') {
+    return null;
+  }
+  const relativeAssetPath = getScopedAssetRelativePath(scopePrefix, forwardedPath);
+  if (
+    !relativeAssetPath ||
+    (options.restrictToAssetsDirectory && !relativeAssetPath.startsWith('assets/'))
+  ) {
+    return null;
+  }
+  const assetResponse = await fetchStaticAsset(env, relativeAssetPath, normalizedMethod, {
+    allowViteDev: options.allowViteDev,
+  });
+  if (!assetResponse) {
+    return null;
+  }
+  const headers = new Headers(assetResponse.headers);
+  headers.set('Cache-Control', getRemoteAssetCacheControl(relativeAssetPath));
+  applySecurityHeaders(headers, nonce, parseAllowedOrigins(env));
+  if (options.agentIdForCookie && options.setAgentCookie) {
+    options.setAgentCookie(
+      headers,
+      options.agentIdForCookie,
+      hasDevOrigins(parseAllowedOrigins(env))
+    );
+  }
+  return new Response(assetResponse.body, {
+    status: assetResponse.status,
+    statusText: assetResponse.statusText,
+    headers,
+  });
+};

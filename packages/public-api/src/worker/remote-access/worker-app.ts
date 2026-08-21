@@ -1,5 +1,4 @@
-import type { AnalyticsEngineDataset, KVNamespace } from '@cloudflare/workers-types';
-import type { Context, MiddlewareHandler } from 'hono';
+import type { Context, Env, MiddlewareHandler } from 'hono';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
@@ -11,10 +10,7 @@ import {
   REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE,
   REMOTE_ACCESS_ERRORS,
   REMOTE_BROWSER_ROUTE_DEFS,
-  RuntimeApiEndpoint,
-  createRuntimeApiClient,
   getLocalPublicApiOrigin,
-  getLocalAppPublicOrigin,
   isBrowserHostedAppHostname,
   matchRemoteBrowserRoute,
 } from '@aglit-ai/types';
@@ -42,29 +38,10 @@ import {
   type ManagedDeviceRegistryEntry,
 } from '../managed-device-registry-types';
 import { buildManagedDeviceAgentEmailBoxes } from '../managed-device-email-boxes';
-import type { AgentEmailBox } from '../remote-access-device-types';
 import { createModelProxyAuthToken } from '../model-proxy-auth-token';
 import { createHash, createPrivateKey, createPublicKey } from 'node:crypto';
-import {
-  CloudflareRealtimeApiError,
-  CloudflareRealtimeConfigurationError,
-  buildCloudflareRealtimeParticipantId,
-  callCloudflareRealtime,
-  getCloudflareRealtimeHealth,
-  listCloudflareRealtimeSessionsForScope,
-  listCloudflareRealtimeSessionsForSourceScope,
-  loadCloudflareRealtimeSession,
-  deleteCloudflareRealtimeSession,
-  mergeCloudflareRealtimeDataChannels,
-  createCloudflareRealtimeSession,
-  storeCloudflareRealtimeSession,
-  type CloudflareRealtimeParticipantRole,
-  type CloudflareRealtimeSessionRecord,
-} from '../cloudflare-realtime-sfu';
-import {
-  verifyThirdPartyDeviceRequest,
-  type DeviceAuthResult,
-} from '../third-party-api/device-signature-auth';
+import { getCloudflareRealtimeHealth } from '../cloudflare-realtime-sfu';
+import { type DeviceAuthResult } from '../third-party-api/device-signature-auth';
 import {
   AUTH_PROXY_RETRY_DELAYS_MS,
   REMOTE_ACCESS_REQUEST_HEADER,
@@ -82,11 +59,17 @@ import {
   resolveDeviceTunnelUrl,
 } from './device-registry';
 import {
-  absolutizeViteDevUrls,
-  getRemoteAssetCacheControl,
+  fetchStaticAsset,
+  getLocalDevMainApiOrigin,
+  getLocalDevRemoteAccessOrigin,
+  isLocalDevRemoteSurfaceRequest,
+  isLoopbackHostname,
+  isRemoteRuntimeApiPath,
+  loadStaticChatTemplate,
   resolveDevelopmentRemoteApiBaseUrl,
-  rewriteViteDevUrls,
+  resolveUpstreamForwardedPath,
   shouldUseAbsoluteViteDevUrls,
+  tryServeScopedAssetRequest,
 } from './static-shell';
 import {
   REMOTE_SESSION_COOKIE_NAMES,
@@ -94,64 +77,59 @@ import {
   normalizeRemoteSessionResponseCookies,
 } from './auth-session';
 import { registerRemoteDesktopRealtimeRoutes } from './realtime-handlers';
+import { createRemoteDesktopRealtimeHandlers } from './realtime-service';
+import {
+  buildWorkspaceBootstrapAuthFallback,
+  emailDomainForLog,
+  hasRuntimeAuthBootstrapMaterial,
+  isAllowedEmailForPatterns,
+  maskEmailForLog,
+  normalizeRemoteAccessAllowedEmailPatterns,
+  trimOptionalString,
+} from './email-access-policy';
+export { buildWorkspaceBootstrapAuthFallback } from './email-access-policy';
+import {
+  PRODUCTION_SESSION_SYNC_ORIGINS,
+  SAFE_HTTP_METHODS,
+  applyCorsHeaders,
+  applySecurityHeaders,
+  generateNonce,
+  getAppBaseUrl,
+  getRemoteEnv,
+  hasDevOrigins,
+  isAllowedWebSocketPath,
+  isLocalDevHostname,
+  parseAllowedOrigins,
+} from './http-security';
+import {
+  PRESERVED_ROOT_ASSET_PATH_PREFIXES,
+  PRESERVED_ROOT_ASSET_PATHS,
+  canonicalizeRemoteAccessPath,
+  normalizeScopedPrefix,
+  transformRemoteHtml,
+} from './shell-path-rewrite';
+import type {
+  AuthenticatedUser,
+  CompanyMembershipScopeRecord,
+  CompanyMembershipUserIndexRecord,
+  DevicePlatform,
+  DeviceRegistration,
+  GlobalRemoteDeviceIndexRecord,
+  ProxiedRequestOptions,
+  PublicRemoteBootstrapDevice,
+  PublicRemoteBootstrapPayload,
+  PublishedWorkspaceReferenceRecord,
+  RemoteChatEnv,
+  ScopedRemoteDeviceByDeviceIndexRecord,
+  ScopedRemoteDeviceRecord,
+  ScopedRemoteDeviceScopeIndexRecord,
+  TunnelRegistration,
+} from './contracts';
 
 type HonoRequestContext = Context;
 
 const WORKSPACE_COLOR_THEMES_ENABLED = false;
 const AGLIT_REMOTE_ACCESS_ALLOWED_EMAIL_PATTERNS = [...AGLIT_INTERNAL_ADMIN_EMAILS];
-
-/**
- * Single device registration for multi-device support.
- */
-type DeviceRegistration = {
-  deviceId: string;
-  deviceName: string;
-  agentEmailBoxes?: AgentEmailBox[];
-  platform?: 'mac' | 'win' | 'linux';
-  runtimeTarget?: 'vm' | 'host';
-  managedByRegistry?: boolean;
-  specs?: {
-    modelName?: string;
-    model?: string;
-    hardwareModel?: string;
-    productName?: string;
-    marketingName?: string;
-    architecture?: string;
-    osVersion?: string;
-    cpuModel?: string;
-    cpuCores?: number;
-    memoryGb?: number;
-    storageGb?: number;
-    battery?: {
-      available?: boolean;
-      status?: 'unknown' | 'not_supported';
-      percentage?: number;
-      charging?: boolean;
-      powerSource?: string;
-    };
-  };
-  enabled: boolean;
-  registeredAt: string;
-  lastUpdated: string;
-  lastSeen?: string;
-  managedWorkspaces?: ScopedRemoteDeviceRecord['managedWorkspaces'];
-};
-
-type PublicRemoteBootstrapDevice = {
-  deviceId: string;
-  deviceName: string;
-  isHealthy: boolean;
-  agentEmailBoxes?: AgentEmailBox[];
-  platform?: 'mac' | 'win' | 'linux';
-  specs?: DeviceRegistration['specs'];
-  lastSeen?: string;
-  lastDesktopFrameUrl: string;
-  lastDesktopFrameUpdatedAt?: string;
-  managedWorkspaces?: ScopedRemoteDeviceRecord['managedWorkspaces'];
-};
-
-type DevicePlatform = DeviceRegistration['platform'];
-type DeviceSpecs = NonNullable<DeviceRegistration['specs']>;
 
 const REMOTE_DEVICE_HEALTHY_MAX_AGE_MS = 10 * 60 * 1000;
 const MANAGED_REMOTE_DEVICE_HEALTHY_MAX_AGE_MS = 2 * 60 * 60 * 1000;
@@ -164,6 +142,15 @@ const REMOTE_ACCESS_LEGACY_CHAT_AUTH_PATH = `${REMOTE_API_PREFIX}/chats/auth`;
 const REMOTE_ACCESS_PAGE_ENTRIES = Object.values(REMOTE_BROWSER_ROUTE_DEFS).map(
   route => route.expressPath
 );
+const REMOTE_ACCESS_PROXY_ROUTE_PATTERNS = [
+  '/remote-access',
+  '/remote-access/*',
+  '/devices/assets',
+  '/devices/assets/*',
+  '/devices/icons',
+  '/devices/icons/*',
+  ...REMOTE_ACCESS_PAGE_ENTRIES,
+] as const;
 const MANAGED_DEVICE_REGISTRY_ENTRIES =
   normalizeManagedDeviceRegistryEntries(managedDeviceRegistryRaw);
 const MANAGED_DEVICE_REGISTRY_BY_ID = new Map(
@@ -192,46 +179,6 @@ const resolveDeviceDisplayName = (
   }
   const normalizedDeviceId = typeof deviceId === 'string' ? deviceId.trim() : '';
   return normalizedDeviceId || 'unknown-device';
-};
-
-/**
- * User tunnel registration from KV.
- */
-type TunnelRegistration = {
-  userId: string;
-  // Multi-device support
-  devices?: DeviceRegistration[];
-};
-
-type PublicRemoteBootstrapPayload = {
-  availableDevices: Array<{
-    deviceId: string;
-    deviceName: string;
-    isHealthy: boolean;
-    platform?: 'mac' | 'win' | 'linux';
-    specs?: {
-      modelName?: string;
-      model?: string;
-      hardwareModel?: string;
-      productName?: string;
-      marketingName?: string;
-      architecture?: string;
-      osVersion?: string;
-      cpuModel?: string;
-      cpuCores?: number;
-      memoryGb?: number;
-      storageGb?: number;
-      battery?: DeviceSpecs['battery'];
-    };
-    lastSeen?: string;
-    managedWorkspaces?: ScopedRemoteDeviceRecord['managedWorkspaces'];
-  }>;
-  selectedDeviceId: string | null;
-  selectedDeviceName: string | null;
-  authModeHint: 'email';
-  requiresApiKey: boolean;
-  requiresEmail: boolean;
-  requiresTwoFactor?: boolean;
 };
 
 const isLoginSafeMetadataString = (
@@ -442,149 +389,12 @@ const findDeviceById = (
   return undefined;
 };
 
-type AuthenticatedUser = {
-  id?: string;
-  /** Internal user id proven by a validated session or a registry lookup. */
-  registeredUserId?: string;
-  email: string;
-  source: 'oauth-token' | 'session' | 'remote-session' | 'public-email-session';
-  sessionId?: string;
-  sessionCsrfToken?: string;
-  accessToken?: string;
-  actorEmail?: string;
-};
-
-interface RemoteChatEnv {
-  USER_REGISTRY: KVNamespace;
-  EMAIL_TO_USER_ID: KVNamespace;
-  USER_TUNNELS: KVNamespace;
-  USER_SESSIONS: KVNamespace;
-  SCOPED_REMOTE_DEVICES?: KVNamespace;
-  AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?: string;
-  AGLIT_CLOUDFLARE_TURN_KEY_ID?: string;
-  AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN?: string;
-  AGLIT_CLOUDFLARE_TURN_TTL_SECONDS?: string;
-  CLOUDFLARE_REALTIME_APP_ID?: string;
-  CLOUDFLARE_REALTIME_API_TOKEN?: string;
-  DOMAIN_NAME?: string;
-  ENVIRONMENT: string;
-  DEBUG?: string;
-  REMOTE_CHAT_ANALYTICS?: AnalyticsEngineDataset;
-  GOOGLE_CLIENT_ID: string;
-  GOOGLE_CLIENT_SECRET: string;
-  GOOGLE_GMAIL_SEND_FROM_EMAIL?: string;
-  GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_JSON?: string;
-  GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_CLIENT_EMAIL?: string;
-  GOOGLE_GMAIL_SEND_SERVICE_ACCOUNT_PRIVATE_KEY?: string;
-  GOOGLE_GMAIL_SEND_DELEGATED_USER_EMAIL?: string;
-  AGLIT_EMAIL_LOGIN_SIGNING_KEY?: string;
-  ASSETS?: Fetcher;
-  __STATIC_CONTENT?: KVNamespace;
-  __STATIC_CONTENT_MANIFEST?: string;
-  /** Comma-separated list of allowed origins for dev (e.g., http://localhost:6173,http://localhost:8787) */
-  DEV_ALLOWED_ORIGINS?: string;
-  /** URL of the Vite dev server to proxy to in development (e.g., http://localhost:5174) */
-  DEV_VITE_SERVER_URL?: string;
-  /** URL of the local remote access server in development (e.g., http://127.0.0.1:49218) */
-  DEV_REMOTE_ACCESS_ORIGIN?: string;
-  /** Local subdomain host proxy port in development (e.g., 8788) */
-  DEV_SUBDOMAIN_PROXY_PORT?: string;
-  /** Host for API endpoints in dev mode (e.g., localhost:8787) */
-  REMOTE_DEMO_DOMAIN_ROOT?: string;
-  /** Local desktop API port in development (e.g., 49217) */
-  SERVER_PORT?: string;
-  /** Local remote access server port in development (e.g., 49218) */
-  REMOTE_ACCESS_SERVER_PORT?: string;
-}
-
 type Variables = {
   authService: AuthorizationService;
   userService: UserInformationService;
   managedDeviceAuth?: Extract<DeviceAuthResult, { ok: true }>;
 };
 export type RemoteAccessApiVariables = Variables;
-
-type CompanyMembershipScopeRecord = {
-  userId: string;
-  userEmail?: string;
-  scopeType: 'company' | 'organization' | 'team';
-  scopeId: string;
-  companyId: string;
-  organizationId?: string;
-  teamId?: string;
-  role?: string;
-};
-
-type ScopedRemoteDeviceRecord = {
-  deviceId: string;
-  deviceName?: string;
-  platform?: DevicePlatform;
-  specs?: DeviceSpecs;
-  enabled?: boolean;
-  registeredAt?: string;
-  lastUpdated?: string;
-  lastSeen?: string;
-  managedByRegistry?: boolean;
-  runtimeTarget?: 'vm' | 'host';
-  ownerUserId?: string;
-  ownerEmail?: string;
-  scopeType?: 'company' | 'organization' | 'team';
-  scopeId?: string;
-  companyId?: string;
-  organizationId?: string;
-  teamId?: string;
-  remoteAccessAllowedEmailPatterns?: string[];
-  managedWorkspaces?: Array<{
-    slug?: string;
-    notes?: string;
-    workspaceId?: string;
-    taskIdPrefix?: string;
-    companyId?: string;
-    companyName?: string;
-    companyLogoUrl?: string;
-    primaryAssistantAgentId?: string;
-    primaryAssistantName?: string;
-    primaryAssistantShortDescription?: string;
-    primaryAssistantExamplePhrases?: string[];
-    runtimeConfig?: Record<string, unknown>;
-    remoteAccessAllowedEmailPatterns?: string[];
-  }>;
-};
-
-type ScopedRemoteDeviceByDeviceIndexRecord = {
-  version?: number;
-  deviceId?: string;
-  scopedDevices?: ScopedRemoteDeviceRecord[];
-  globalDevice?: ScopedRemoteDeviceRecord | null;
-  updatedAt?: string;
-};
-
-type ScopedRemoteDeviceScopeIndexRecord = {
-  version?: number;
-  scopeType?: 'company' | 'organization' | 'team';
-  scopeId?: string;
-  devices?: ScopedRemoteDeviceRecord[];
-  updatedAt?: string;
-};
-
-type GlobalRemoteDeviceIndexRecord = {
-  version?: number;
-  devices?: ScopedRemoteDeviceRecord[];
-  updatedAt?: string;
-};
-
-type CompanyMembershipUserIndexRecord = {
-  version?: number;
-  userId?: string;
-  memberships?: CompanyMembershipScopeRecord[];
-  updatedAt?: string;
-};
-
-type PublishedWorkspaceReferenceRecord = {
-  id: string;
-  scopeType?: 'company' | 'organization' | 'team';
-  scopeId?: string;
-};
 
 const getRemoteDeviceTimestamp = (
   device:
@@ -1429,10 +1239,10 @@ const loadIndexedScopedDevicesByDeviceId = async (
   if (!env.SCOPED_REMOTE_DEVICES) {
     return mergeScopedRemoteDeviceRecordLists(bundledDevices);
   }
-  const raw = await env.SCOPED_REMOTE_DEVICES.get(scopedRemoteDeviceByDeviceIndexKey(deviceId), {
-    type: 'text',
-    cacheTtlBypass: true,
-  } as any);
+  const raw = await env.SCOPED_REMOTE_DEVICES.get(
+    scopedRemoteDeviceByDeviceIndexKey(deviceId),
+    'text'
+  );
   if (!raw) {
     return mergeScopedRemoteDeviceRecordLists(bundledDevices);
   }
@@ -1459,10 +1269,7 @@ const loadIndexedScopeDevices = async (
   }
   const raw = await env.SCOPED_REMOTE_DEVICES.get(
     scopedRemoteDeviceScopeIndexKey(scopeType, scopeId),
-    {
-      type: 'text',
-      cacheTtlBypass: true,
-    } as any
+    'text'
   );
   if (!raw) {
     return mergeScopedRemoteDeviceRecordLists(bundledDevices);
@@ -1485,10 +1292,7 @@ const loadIndexedGlobalDevices = async (
   if (!env.SCOPED_REMOTE_DEVICES) {
     return mergeScopedRemoteDeviceRecordLists(bundledDevices);
   }
-  const raw = await env.SCOPED_REMOTE_DEVICES.get(GLOBAL_REMOTE_DEVICE_LIST_INDEX_KEY, {
-    type: 'text',
-    cacheTtlBypass: true,
-  } as any);
+  const raw = await env.SCOPED_REMOTE_DEVICES.get(GLOBAL_REMOTE_DEVICE_LIST_INDEX_KEY, 'text');
   if (!raw) {
     return mergeScopedRemoteDeviceRecordLists(bundledDevices);
   }
@@ -1618,10 +1422,10 @@ const listCompanyMembershipsForUser = async (
     return [];
   }
 
-  const indexedRaw = await env.USER_REGISTRY.get(companyMembershipUserIndexKey(normalizedUserId), {
-    type: 'text',
-    cacheTtlBypass: true,
-  } as any);
+  const indexedRaw = await env.USER_REGISTRY.get(
+    companyMembershipUserIndexKey(normalizedUserId),
+    'text'
+  );
   if (indexedRaw) {
     try {
       const parsed = JSON.parse(indexedRaw) as CompanyMembershipUserIndexRecord;
@@ -1701,10 +1505,10 @@ const loadScopedSharedDeviceForUser = async (
   }
   for (const normalizedDeviceId of candidateDeviceIds) {
     for (const prefix of prefixes) {
-      const raw = await env.SCOPED_REMOTE_DEVICES.get(`${prefix}device:${normalizedDeviceId}`, {
-        type: 'text',
-        cacheTtlBypass: true,
-      } as any);
+      const raw = await env.SCOPED_REMOTE_DEVICES.get(
+        `${prefix}device:${normalizedDeviceId}`,
+        'text'
+      );
       if (!raw) {
         continue;
       }
@@ -1745,10 +1549,7 @@ const loadCompanyScopedSharedDeviceForEmailDomain = async (
   for (const normalizedDeviceId of candidateDeviceIds) {
     const raw = await env.SCOPED_REMOTE_DEVICES.get(
       `${scopedRemoteDeviceScopePrefix('company', companyId)}device:${normalizedDeviceId}`,
-      {
-        type: 'text',
-        cacheTtlBypass: true,
-      } as any
+      'text'
     );
     if (!raw) {
       continue;
@@ -1796,10 +1597,7 @@ const loadScopedSharedDeviceByDeviceId = async (
     if (!keyName.includes(':device:')) {
       continue;
     }
-    const raw = await env.SCOPED_REMOTE_DEVICES.get(keyName, {
-      type: 'text',
-      cacheTtlBypass: true,
-    } as any);
+    const raw = await env.SCOPED_REMOTE_DEVICES.get(keyName, 'text');
     if (!raw) {
       continue;
     }
@@ -1841,19 +1639,13 @@ const loadPublishedWorkspaceReferenceById = async (
 
   const referenceKey = await env.USER_REGISTRY.get(
     buildAglitReferenceByIdKey(normalizedWorkspaceId),
-    {
-      type: 'text',
-      cacheTtlBypass: true,
-    } as any
+    'text'
   );
   if (!referenceKey) {
     return null;
   }
 
-  const raw = await env.USER_REGISTRY.get(referenceKey, {
-    type: 'text',
-    cacheTtlBypass: true,
-  } as any);
+  const raw = await env.USER_REGISTRY.get(referenceKey, 'text');
   if (!raw) {
     return null;
   }
@@ -1917,10 +1709,10 @@ const loadGlobalDeviceRegistrationByDeviceId = async (
     if (!env.SCOPED_REMOTE_DEVICES) {
       continue;
     }
-    const raw = await env.SCOPED_REMOTE_DEVICES.get(globalRemoteDeviceKey(normalizedDeviceId), {
-      type: 'text',
-      cacheTtlBypass: true,
-    } as any);
+    const raw = await env.SCOPED_REMOTE_DEVICES.get(
+      globalRemoteDeviceKey(normalizedDeviceId),
+      'text'
+    );
     if (!raw) {
       continue;
     }
@@ -2136,137 +1928,6 @@ const isFetchNetworkError = (error: unknown): boolean => {
 };
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null;
-const EMAIL_EXACT_PATTERN_RE = /^[^\s@]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
-const EMAIL_DOMAIN_WILDCARD_PATTERN_RE = /^\*@[a-z0-9.-]+\.[a-z]{2,}$/i;
-const trimOptionalString = (value: unknown): string | null => {
-  if (typeof value !== 'string') {
-    return null;
-  }
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-};
-const hasRuntimeAuthBootstrapMaterial = (payload: Record<string, unknown>): boolean =>
-  Boolean(
-    (trimOptionalString(payload.sessionToken) &&
-      (trimOptionalString(payload.remoteSessionId) ?? trimOptionalString(payload.sessionId)) &&
-      trimOptionalString(payload.authenticatedEmail) &&
-      trimOptionalString(payload.serverEncryptionPublicKey)) ||
-    payload.requiresTwoFactor === true
-  );
-const maskEmailForLog = (value: unknown): string | null => {
-  const normalized = trimOptionalString(value)?.toLowerCase();
-  if (!normalized) {
-    return null;
-  }
-  const atIndex = normalized.indexOf('@');
-  if (atIndex <= 0) {
-    return `${normalized.slice(0, 2)}***`;
-  }
-  const local = normalized.slice(0, atIndex);
-  const domain = normalized.slice(atIndex + 1);
-  return `${local.slice(0, 2)}***@${domain}`;
-};
-const emailDomainForLog = (value: unknown): string | null => {
-  const normalized = trimOptionalString(value)?.toLowerCase();
-  if (!normalized) {
-    return null;
-  }
-  const atIndex = normalized.indexOf('@');
-  return atIndex >= 0 ? normalized.slice(atIndex + 1) || null : null;
-};
-const normalizeRemoteAccessAllowedEmailPatterns = (value: unknown): string[] => {
-  const unique = new Set<string>();
-  if (Array.isArray(value)) {
-    for (const entry of value) {
-      if (typeof entry !== 'string') {
-        continue;
-      }
-      const normalized = entry.trim().toLowerCase();
-      if (!normalized) {
-        continue;
-      }
-      if (
-        !EMAIL_EXACT_PATTERN_RE.test(normalized) &&
-        !EMAIL_DOMAIN_WILDCARD_PATTERN_RE.test(normalized)
-      ) {
-        continue;
-      }
-      unique.add(normalized);
-    }
-  }
-
-  return Array.from(unique);
-};
-
-const isAllowedEmailForPatterns = (
-  email: string | null | undefined,
-  patterns: string[]
-): boolean => {
-  const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
-  if (!normalizedEmail) {
-    return false;
-  }
-  if (hasAglitInternalAdminAccess(normalizedEmail)) {
-    return true;
-  }
-  if (patterns.length === 0) {
-    return false;
-  }
-  for (const pattern of patterns) {
-    const normalizedPattern = pattern.trim().toLowerCase();
-    if (!normalizedPattern) {
-      continue;
-    }
-    if (normalizedPattern.startsWith('*@')) {
-      const domain = normalizedPattern.slice(2);
-      if (domain && normalizedEmail.endsWith(`@${domain}`)) {
-        return true;
-      }
-      continue;
-    }
-    if (normalizedEmail === normalizedPattern) {
-      return true;
-    }
-  }
-  return false;
-};
-
-export const buildWorkspaceBootstrapAuthFallback = (params: {
-  hasRemoteSession: boolean;
-  hasSignedInUser: boolean;
-  allowSignedInUserBypass: boolean;
-  signedInEmail?: string | null;
-  remoteAccessAllowedEmailPatterns?: unknown;
-  companyId?: string | null;
-}): {
-  authenticated: boolean;
-  requiresApiKey: boolean;
-  requiresEmail: boolean;
-  authMode: 'email' | 'user';
-  allowedEmailPatterns: string[];
-  authenticatedEmail: string | null;
-} => {
-  const signedInEmail = params.allowSignedInUserBypass
-    ? (trimOptionalString(params.signedInEmail) ?? null)
-    : null;
-  const allowedEmailPatterns = normalizeRemoteAccessAllowedEmailPatterns(
-    params.remoteAccessAllowedEmailPatterns
-  );
-  const emailAuthenticated = isAllowedEmailForPatterns(signedInEmail, allowedEmailPatterns);
-  const authenticated =
-    params.hasRemoteSession ||
-    (params.allowSignedInUserBypass && params.hasSignedInUser) ||
-    emailAuthenticated;
-
-  return {
-    authenticated,
-    requiresApiKey: false,
-    requiresEmail: !authenticated,
-    authMode: signedInEmail ? 'user' : 'email',
-    allowedEmailPatterns,
-    authenticatedEmail: emailAuthenticated ? signedInEmail : null,
-  };
-};
 
 const buildDirectWorkspaceIconUrl = (workspaceId: string, deviceId: string): string => {
   const normalizedWorkspaceId = workspaceId.trim();
@@ -2575,8 +2236,9 @@ const loadChallengeDeviceMapping = async (
       buildChallengeDeviceKey(userId, challengeId),
       'json'
     );
-    if (stored && typeof (stored as any).deviceId === 'string') {
-      return String((stored as any).deviceId);
+    const storedRecord = asRecord(stored);
+    if (typeof storedRecord?.deviceId === 'string') {
+      return storedRecord.deviceId;
     }
   } catch (error) {
     console.warn('[RemoteChatProxy] Failed to load challenge->device mapping', error);
@@ -2589,17 +2251,17 @@ const base64urlEncode = (input: Uint8Array): string => {
   for (let index = 0; index < input.length; index += 1) {
     binary += String.fromCharCode(input[index]);
   }
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
+  return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
 };
 
 const decodeBase64DerOrPem = (input: string, pemLabel: string): Uint8Array => {
   const trimmed = input.trim();
-  const normalized = trimmed.includes(`BEGIN ${pemLabel}`)
+  const withoutPemMarkers = trimmed.includes(`BEGIN ${pemLabel}`)
     ? trimmed
-        .replace(new RegExp(`-----BEGIN ${pemLabel}-----`, 'g'), '')
-        .replace(new RegExp(`-----END ${pemLabel}-----`, 'g'), '')
-        .replace(/\s/g, '')
-    : trimmed.replace(/\s/g, '');
+        .replaceAll(`-----BEGIN ${pemLabel}-----`, '')
+        .replaceAll(`-----END ${pemLabel}-----`, '')
+    : trimmed;
+  const normalized = [...withoutPemMarkers].filter(character => character.trim() !== '').join('');
 
   const binaryString = atob(normalized);
   const bytes = new Uint8Array(binaryString.length);
@@ -2810,8 +2472,9 @@ const loadRemoteSessionDeviceMapping = async (
       buildRemoteSessionDeviceKey(userId, tokenHash),
       'json'
     );
-    if (stored && typeof (stored as any).deviceId === 'string') {
-      return String((stored as any).deviceId);
+    const storedRecord = asRecord(stored);
+    if (typeof storedRecord?.deviceId === 'string') {
+      return storedRecord.deviceId;
     }
   } catch (error) {
     console.warn('[RemoteChatProxy] Failed to load remote-session->device mapping', error);
@@ -3171,383 +2834,13 @@ const removeCookiesByName = (
   return filtered.join('; ');
 };
 
-const SAFE_HTTP_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
-
-/**
- * Allowed WebSocket paths for remote access.
- * WebSocket upgrades to paths not in this list will be rejected.
- */
-const ALLOWED_WEBSOCKET_PATHS = new Set(['/voice/ws', '/remote-access/api/voice/ws']);
-
-/**
- * Check if a WebSocket path is allowed.
- * Handles paths with query strings by extracting just the pathname.
- */
-const isAllowedWebSocketPath = (pathname: string): boolean => {
-  // Normalize: remove trailing slashes and query strings
-  const normalizedPath = pathname.split('?')[0].replace(/\/+$/, '');
-  return ALLOWED_WEBSOCKET_PATHS.has(normalizedPath);
-};
-
-const generateNonce = (): string => {
-  const array = new Uint8Array(16);
-  crypto.getRandomValues(array);
-  let binary = '';
-  array.forEach(byte => {
-    binary += String.fromCharCode(byte);
-  });
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-};
-
-/**
- * Parse DEV_ALLOWED_ORIGINS env var into an array of origin strings.
- * Returns empty array if not set (production mode).
- */
-const parseAllowedOrigins = (env: RemoteChatEnv): string[] => {
-  if (!env.DEV_ALLOWED_ORIGINS) {
-    return [];
-  }
-  return env.DEV_ALLOWED_ORIGINS.split(',')
-    .map(o => o.trim())
-    .filter(Boolean);
-};
-
-/**
- * Check if any of the allowed origins are localhost/development origins.
- */
-const hasDevOrigins = (allowedOrigins: string[]): boolean =>
-  allowedOrigins.some(o => o.includes('localhost') || o.includes('127.0.0.1'));
-
-const isLocalDevHostname = (hostname: string): boolean => {
-  const normalizedHostname = hostname.trim().toLowerCase();
-  return (
-    normalizedHostname === 'localhost' ||
-    normalizedHostname.endsWith('.localhost') ||
-    normalizedHostname === '127.0.0.1' ||
-    normalizedHostname === '::1' ||
-    normalizedHostname === '[::1]'
-  );
-};
-
-/**
- * Get the app base URL for error action buttons.
- * In dev mode, redirect to the web-app dev server (port 6173).
- * In production, use the production app URL.
- */
-const getAppBaseUrl = (env: RemoteChatEnv): string => {
-  const isDev = hasDevOrigins(parseAllowedOrigins(env));
-  if (isDev) {
-    // Keep browser auth and scoped app routes on the canonical local Public API surface.
-    // The direct Vite origin is only a fallback for older local configurations.
-    const allowedOrigins = parseAllowedOrigins(env);
-    const webAppOrigin =
-      allowedOrigins.find(o => o.includes('app.localhost:8788')) ??
-      allowedOrigins.find(o => o.includes(':6173'));
-    return webAppOrigin || getLocalAppPublicOrigin();
-  }
-  return 'https://app.aglit.ai';
-};
-
-const buildSecurityHeaders = (
-  nonce: string,
-  allowedOrigins: string[] = []
-): Record<string, string> => {
-  const isDev = hasDevOrigins(allowedOrigins);
-
-  // Build extra CSP sources from allowed dev origins
-  const devOrigins = allowedOrigins.filter(
-    o => o.startsWith('http://localhost') || o.startsWith('http://127.0.0.1')
-  );
-
-  // For connect-src: add both http and ws versions
-  const extraConnectSrc =
-    devOrigins.length > 0
-      ? ' ' + devOrigins.flatMap(o => [o, o.replace('http://', 'ws://')]).join(' ')
-      : '';
-
-  // For script-src: add dev origins so Vite HMR scripts can load cross-origin
-  const extraScriptSrc = devOrigins.length > 0 ? ' ' + devOrigins.join(' ') : '';
-
-  // For img-src: just the http origins
-  const extraImgSrc = devOrigins.length > 0 ? ' ' + devOrigins.join(' ') : '';
-
-  // For frame-ancestors: include dev origins or deny in production
-  const frameAncestors = isDev ? `'self' ${allowedOrigins.join(' ')}` : "'none'";
-
-  return {
-    'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
-    'Content-Security-Policy': [
-      "default-src 'self'",
-      `script-src 'self' blob: 'nonce-${nonce}' https://accounts.google.com https://apis.google.com https://static.cloudflareinsights.com https://www.googletagmanager.com${extraScriptSrc}`,
-      `connect-src 'self' blob: https://app.aglit.ai https://api.github.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://*.aglit.ai https://*.trycloudflare.com https://cloudflareinsights.com https://www.google-analytics.com https://region1.google-analytics.com https://stats.g.doubleclick.net https://www.googletagmanager.com wss://*.aglit.ai wss://*.trycloudflare.com${extraConnectSrc}`,
-      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-      "font-src 'self' https://fonts.gstatic.com data:",
-      // Allow https images so markdown/rendered content can load external assets
-      `img-src 'self' data: blob: https: https://lh3.googleusercontent.com https://lh4.googleusercontent.com https://lh5.googleusercontent.com https://lh6.googleusercontent.com https://app.aglit.ai https://www.google-analytics.com${extraImgSrc}`,
-      "frame-src 'self' https://accounts.google.com",
-      `frame-ancestors ${frameAncestors}`,
-      "base-uri 'self' https://*.aglit.ai https://*.trycloudflare.com",
-      "form-action 'self' https://accounts.google.com",
-      "object-src 'none'",
-      // Only upgrade insecure requests in production (no dev origins)
-      ...(isDev ? [] : ['upgrade-insecure-requests']),
-    ].join('; '),
-    'Referrer-Policy': 'strict-origin-when-cross-origin',
-    'X-Content-Type-Options': 'nosniff',
-    'X-Frame-Options': isDev ? 'SAMEORIGIN' : 'DENY',
-    'Permissions-Policy': 'camera=(self), microphone=*, geolocation=()',
-  };
-};
-
-const getRemoteEnv = (c: HonoRequestContext): RemoteChatEnv => c.env as RemoteChatEnv;
-
-const applySecurityHeaders = (headers: Headers, nonce: string, allowedOrigins: string[] = []) => {
-  const securityHeaders = buildSecurityHeaders(nonce, allowedOrigins);
-  Object.entries(securityHeaders).forEach(([key, value]) => {
-    headers.set(key, value);
-  });
-};
-
-/**
- * Apply CORS headers to a response if the origin is allowed.
- * Used for cross-origin API requests in local dev and production.
- */
-const applyCorsHeaders = (headers: Headers, origin: string | undefined, env: RemoteChatEnv) => {
-  if (!origin) return;
-
-  // Build allowed origins: production + dev origins
-  const devOrigins = parseAllowedOrigins(env);
-  const allAllowedOrigins = new Set([...PRODUCTION_SESSION_SYNC_ORIGINS, ...devOrigins]);
-
-  if (allAllowedOrigins.has(origin)) {
-    headers.set('Access-Control-Allow-Origin', origin);
-    headers.set('Access-Control-Allow-Credentials', 'true');
-    headers.set(
-      'Access-Control-Expose-Headers',
-      [
-        'X-Aglit-Encrypted',
-        'X-Aglit-Request-Nonce',
-        'X-Aglit-Request-Signature',
-        'X-Aglit-Remote-Session',
-      ].join(', ')
-    );
-    headers.set('Vary', 'Origin');
-  }
-};
-
-const rewriteApiBaseBootstrap = (
-  html: string,
-  absoluteApiBase: string,
-  relativeApiPath: string
-): string => {
-  let output = html.replace(
-    /window\.__API_BASE_URL__\s*=\s*['"][^'"]*['"]/g,
-    `window.__API_BASE_URL__ = '${absoluteApiBase}'`
-  );
-  output = output.replace(
-    /window\.__REMOTE_CHAT_API_BASE_PATH__\s*=\s*['"][^'"]*['"]/g,
-    `window.__REMOTE_CHAT_API_BASE_PATH__ = '${relativeApiPath}'`
-  );
-  return output;
-};
-
-const normalizeScopedPrefix = (value: string): string =>
-  value.replace(/\/remote-access\/{2,}/g, '/remote-access/');
-
-const canonicalizeRemoteAccessPath = (pathname: string): string => {
-  const normalizedPath = normalizeScopedPrefix(pathname || '/');
-  if (
-    normalizedPath === '/remote-access/workspaces' ||
-    normalizedPath === '/remote-access/workspaces/'
-  ) {
-    return REMOTE_ACCESS_PAGE_PREFIX;
-  }
-  return normalizedPath;
-};
-
-const ensureCanonicalRemotePath = (rawPath: string, basePrefix: string): string => {
-  const normalizedScope = basePrefix.replace(/\/$/, '');
-  let normalized = rawPath.replace(/^\.\//, '/');
-  if (!normalized.startsWith('/')) {
-    normalized = `/${normalized}`;
-  }
-  if (normalized === '/remote-access') {
-    return normalized;
-  }
-  if (normalized === normalizedScope) {
-    return normalized;
-  }
-  if (normalized.startsWith(normalizedScope + '/')) {
-    return normalized;
-  }
-  if (normalized.startsWith('/remote-access/')) {
-    return normalized;
-  }
-  return normalizeScopedPrefix(`${normalizedScope}${normalized}`);
-};
-
-const PRESERVED_ROOT_ASSET_PATHS = new Set([
-  '/favicon.png',
-  '/logo.png',
-  '/logo-icon.png',
-  '/aglit-splash-screen.mp4',
-  '/startup-triangle-overlay-vertical.svg',
-  '/startup-bootstrap.js',
-  '/oauth-callback-bridge.js',
-]);
-const PRESERVED_ROOT_ASSET_PATH_PREFIXES = ['/models/'] as const;
-
-const PRESERVED_VITE_DEV_PATH_PREFIXES = [
-  '/@vite',
-  '/@react-refresh',
-  '/@fs/',
-  '/src/',
-  '/node_modules/.vite/',
-];
-
-const rewriteAssetUrls = (html: string, _agentId: string | null, basePrefix: string): string => {
-  const encodePath = (rawPath: string): string => ensureCanonicalRemotePath(rawPath, basePrefix);
-  const getNormalizedAssetPath = (value: string): string => {
-    const trimmed = value.trim();
-    const queryIndex = trimmed.search(/[?#]/);
-    return queryIndex >= 0 ? trimmed.slice(0, queryIndex) : trimmed;
-  };
-
-  const shouldRewritePath = (value: string): boolean => {
-    const trimmed = value.trim();
-    if (trimmed.length === 0) {
-      return false;
-    }
-    if (/^(?:[a-z][a-z0-9+\-.]*:|\/\/|#)/i.test(trimmed)) {
-      return false;
-    }
-    const normalizedAssetPath = getNormalizedAssetPath(trimmed);
-    if (
-      normalizedAssetPath.startsWith('/') &&
-      PRESERVED_VITE_DEV_PATH_PREFIXES.some(prefix => normalizedAssetPath.startsWith(prefix))
-    ) {
-      return false;
-    }
-    if (
-      normalizedAssetPath.startsWith('/') &&
-      PRESERVED_ROOT_ASSET_PATHS.has(normalizedAssetPath)
-    ) {
-      return false;
-    }
-    return true;
-  };
-
-  let rewritten = html.replace(
-    /((?:src|href)=["'])([^"']+)(["'])/gi,
-    (match, prefix: string, path: string, suffix: string) => {
-      if (!shouldRewritePath(path)) {
-        return match;
-      }
-      return `${prefix}${encodePath(path)}${suffix}`;
-    }
-  );
-
-  rewritten = rewritten.replace(
-    /url\((['"]?)([^)'"]+)(\1)?\)/gi,
-    (match, quote = '', rawPath: string) => {
-      if (!shouldRewritePath(rawPath)) {
-        return match;
-      }
-      const q = quote || '';
-      return `url(${q}${encodePath(rawPath)}${q})`;
-    }
-  );
-
-  const normalizedOutput = normalizeScopedPrefix(rewritten);
-  const normalizedScope = basePrefix.replace(/\/$/, '');
-  if (!normalizedScope) {
-    return normalizedOutput;
-  }
-
-  return normalizedOutput
-    .replaceAll(`${normalizedScope}/favicon.png`, '/favicon.png')
-    .replaceAll(`${normalizedScope}/logo-icon.png`, '/logo-icon.png')
-    .replaceAll(`${normalizedScope}/aglit-splash-screen.mp4`, '/aglit-splash-screen.mp4')
-    .replaceAll(
-      `${normalizedScope}/startup-triangle-overlay-vertical.svg`,
-      '/startup-triangle-overlay-vertical.svg'
-    );
-};
-
-const escapeRegex = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-const rewriteInternalApiUrls = (
-  html: string,
-  _staticPrefix: string,
-  apiPrefix: string,
-  _agentId: string | null
-): string => {
-  let output = html;
-
-  const routes = ['/remote-user-access', '/remote-api', '/remote-access'];
-  for (const route of routes) {
-    const pattern = new RegExp('([\'"`])' + escapeRegex(route), 'g');
-    output = output.replace(pattern, (_match, quote: string) => {
-      const scopedRoute = ensureCanonicalRemotePath(route, apiPrefix);
-      return `${quote}${scopedRoute}`;
-    });
-  }
-
-  return normalizeScopedPrefix(output);
-};
-
-const addNonceToInlineScripts = (html: string, nonce: string): string => {
-  if (!nonce) {
-    return html;
-  }
-  return html.replace(/<script\b([^>]*)>/gi, (_match, attrs: string) => {
-    const normalizedAttrs = /\snonce\s*=/i.test(attrs)
-      ? attrs.replace(/\snonce\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/i, '')
-      : attrs;
-    return `<script${normalizedAttrs} nonce="${nonce}">`;
-  });
-};
-
-const STATIC_CONTENT_ORIGIN = 'https://static-chat';
-
-const MIME_TYPE_LOOKUP: Record<string, string> = {
-  '.js': 'application/javascript; charset=UTF-8',
-  '.css': 'text/css; charset=UTF-8',
-  '.html': 'text/html; charset=UTF-8',
-  '.json': 'application/json; charset=UTF-8',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.gif': 'image/gif',
-  '.svg': 'image/svg+xml',
-  '.webp': 'image/webp',
-  '.ico': 'image/x-icon',
-  '.woff': 'font/woff',
-  '.woff2': 'font/woff2',
-  '.ttf': 'font/ttf',
-  '.txt': 'text/plain; charset=UTF-8',
-};
-
-const guessMimeType = (assetPath: string): string => {
-  const dotIndex = assetPath.lastIndexOf('.');
-  if (dotIndex === -1) {
-    return 'application/octet-stream';
-  }
-  const ext = assetPath.substring(dotIndex).toLowerCase();
-  return MIME_TYPE_LOOKUP[ext] ?? 'application/octet-stream';
-};
-
 const app = new Hono<{ Bindings: RemoteChatEnv; Variables: Variables }>();
 app.use('*', async (c, next) => {
   initializeInfoLogging(getRemoteEnv(c));
   await next();
 });
 
-/**
- * Production session sync origins (always allowed).
- * Dev origins are dynamically added from DEV_ALLOWED_ORIGINS env var.
- */
-const PRODUCTION_SESSION_SYNC_ORIGINS = ['https://app.aglit.ai'];
+const elapsedMs = (startedAt: number): number => Date.now() - startedAt;
 
 /**
  * Build the allowed session sync origins set from env.
@@ -3608,15 +2901,21 @@ const parseCookieValue = (cookieHeader: string | null | undefined, name: string)
   if (!cookieHeader) {
     return null;
   }
-  const pattern = new RegExp(`(?:^|;\\s*)${name}=([^;]*)`);
-  const match = cookieHeader.match(pattern);
-  if (!match) {
+  const matchingPair = cookieHeader
+    .split(';')
+    .map(pair => pair.trim())
+    .find(pair => {
+      const separatorIndex = pair.indexOf('=');
+      return separatorIndex > 0 && pair.slice(0, separatorIndex).trim() === name;
+    });
+  if (!matchingPair) {
     return null;
   }
+  const encodedValue = matchingPair.slice(matchingPair.indexOf('=') + 1);
   try {
-    return decodeURIComponent(match[1]);
+    return decodeURIComponent(encodedValue);
   } catch {
-    return match[1];
+    return encodedValue;
   }
 };
 
@@ -3686,7 +2985,7 @@ const setTokenCookies = (
 const DEFAULT_ALLOWED_TUNNEL_SUFFIXES = ['.trycloudflare.com', '.cfargotunnel.com'];
 
 const parseAllowedTunnelSuffixes = (env: RemoteChatEnv): string[] => {
-  const raw = (env as any).ALLOWED_TUNNEL_HOST_SUFFIXES;
+  const raw = env.ALLOWED_TUNNEL_HOST_SUFFIXES;
   if (typeof raw !== 'string' || raw.trim().length === 0) {
     return DEFAULT_ALLOWED_TUNNEL_SUFFIXES;
   }
@@ -3807,567 +3106,6 @@ const scopedDeviceForLog = (
   };
 };
 
-let cachedStaticBaseChatHtml: string | null = null;
-let staticAssetManifest: Record<string, string> | null = null;
-let loggedTemplateSource = false;
-
-const logTemplateSource = (message: string, details?: Record<string, unknown>): void => {
-  if (loggedTemplateSource) {
-    return;
-  }
-  loggedTemplateSource = true;
-  if (details) {
-    infoLog('[RemoteChatProxy]', message, details);
-    return;
-  }
-  infoLog('[RemoteChatProxy]', message);
-};
-
-const elapsedMs = (startedAt: number): number => Date.now() - startedAt;
-
-const getStaticAssetManifest = (env: RemoteChatEnv): Record<string, string> | null => {
-  if (staticAssetManifest) {
-    return staticAssetManifest;
-  }
-  if (!env.__STATIC_CONTENT_MANIFEST) {
-    return null;
-  }
-  try {
-    staticAssetManifest = JSON.parse(env.__STATIC_CONTENT_MANIFEST);
-    return staticAssetManifest;
-  } catch (error) {
-    console.error('[RemoteChatProxy] Failed to parse __STATIC_CONTENT_MANIFEST', error);
-    return null;
-  }
-};
-
-const loadStaticChatTemplate = async (
-  env: RemoteChatEnv,
-  options: {
-    allowViteDev?: boolean;
-    preserveRelativeViteDevUrls?: boolean;
-    useAbsoluteViteDevUrls?: boolean;
-  } = {}
-): Promise<string> => {
-  const htmlEntryCandidates = ['index.html'];
-  // In dev mode with Vite server configured, always fetch fresh from Vite (no caching for HMR).
-  // For non-local clients (e.g., Android emulator via 10.0.2.2), prefer the proxied/static assets.
-  const viteServerUrl = env.DEV_VITE_SERVER_URL?.trim();
-  if (viteServerUrl && options.allowViteDev !== false) {
-    try {
-      const response = await fetch(`${viteServerUrl}/index.html`);
-      if (response.ok) {
-        let html = await response.text();
-        if (
-          html.includes('window.$RefreshSig$ = () => (type) => type;') &&
-          !html.includes('window.__vite_plugin_react_preamble_installed__ = true;')
-        ) {
-          html = html.replace(
-            '<script type="module">',
-            '<script>window.__vite_plugin_react_preamble_installed__ = true; window.$RefreshReg$ = () => {}; window.$RefreshSig$ = () => (type) => type;</script>\n<script type="module">'
-          );
-        }
-        const viteDevCacheBust = Date.now().toString();
-        html = html.replace(
-          /(<script\b[^>]*type="module"[^>]*src=")([^"]*\/src\/main\.tsx(?:\?[^"]*)?)("[^>]*><\/script>)/i,
-          `$1/src/main.tsx?aglitRemoteDevBust=${viteDevCacheBust}$3`
-        );
-        if (options.useAbsoluteViteDevUrls) {
-          html = absolutizeViteDevUrls(html, viteServerUrl);
-        } else if (!options.preserveRelativeViteDevUrls) {
-          html = rewriteViteDevUrls(html, viteServerUrl);
-        }
-        logTemplateSource('Using Vite dev HTML', { viteServerUrl });
-        infoLog('[RemoteChatProxy] Loaded template from Vite dev server:', viteServerUrl);
-        return html;
-      }
-      console.warn(
-        '[RemoteChatProxy] Vite dev server returned unexpected response',
-        response.status,
-        response.statusText
-      );
-    } catch (error) {
-      console.warn(
-        '[RemoteChatProxy] Failed to fetch from Vite dev server, falling back to static assets:',
-        error
-      );
-    }
-  }
-
-  if (cachedStaticBaseChatHtml) {
-    logTemplateSource('Using cached chat template');
-    return cachedStaticBaseChatHtml;
-  }
-
-  const fetchViaAssetsBinding = async (): Promise<string | null> => {
-    if (!env.ASSETS || typeof env.ASSETS.fetch !== 'function') {
-      return null;
-    }
-    for (const candidate of htmlEntryCandidates) {
-      try {
-        const response = await env.ASSETS.fetch(
-          new Request(`${STATIC_CONTENT_ORIGIN}/${candidate}`)
-        );
-        if (response && response.ok) {
-          return await response.text();
-        }
-        console.warn(
-          '[RemoteChatProxy] ASSETS binding returned unexpected response',
-          candidate,
-          response?.status,
-          response?.statusText
-        );
-      } catch (error) {
-        console.error(
-          '[RemoteChatProxy] Failed to load chat template via ASSETS binding',
-          candidate,
-          error
-        );
-      }
-    }
-    return null;
-  };
-
-  const fetchViaStaticContent = async (): Promise<string | null> => {
-    if (!env.__STATIC_CONTENT || !env.__STATIC_CONTENT_MANIFEST) {
-      return null;
-    }
-    try {
-      const manifest = getStaticAssetManifest(env);
-      if (!manifest) {
-        throw new Error('static asset manifest unavailable');
-      }
-      let asset = null;
-      for (const candidate of htmlEntryCandidates) {
-        const manifestKey =
-          manifest[candidate] ?? manifest[`./${candidate}`] ?? manifest[`/${candidate}`] ?? null;
-        if (!manifestKey) {
-          continue;
-        }
-        asset = await env.__STATIC_CONTENT.get(manifestKey, 'text');
-        if (asset) {
-          break;
-        }
-      }
-      if (!asset) {
-        throw new Error('chat template not found in static content storage');
-      }
-      return asset;
-    } catch (error) {
-      console.error(
-        '[RemoteChatProxy] Failed to load chat template via __STATIC_CONTENT binding',
-        error
-      );
-      return null;
-    }
-  };
-
-  const fetchViaAppPage = async (): Promise<string | null> => {
-    const appBaseUrl = getAppBaseUrl(env);
-    try {
-      const candidateUrls = [`${appBaseUrl}/remote-access`, `${appBaseUrl}/`];
-      let response: Response | null = null;
-      for (const url of candidateUrls) {
-        const next = await fetch(url);
-        if (next.ok) {
-          response = next;
-          break;
-        }
-        console.warn(
-          '[RemoteChatProxy] App page fallback returned unexpected response',
-          next.status,
-          next.statusText,
-          { url }
-        );
-      }
-      if (!response) {
-        return null;
-      }
-      const html = await response.text();
-      if (!html || !/<html/i.test(html)) {
-        console.warn('[RemoteChatProxy] App page fallback returned invalid HTML payload');
-        return null;
-      }
-      logTemplateSource('Using app page fallback template', { appBaseUrl });
-      return html;
-    } catch (error) {
-      console.error('[RemoteChatProxy] Failed to load chat template via app page fallback', error);
-      return null;
-    }
-  };
-
-  const rawHtml =
-    (await fetchViaAssetsBinding()) ?? (await fetchViaStaticContent()) ?? (await fetchViaAppPage());
-
-  if (!rawHtml) {
-    throw new Error('Failed to load chat template from asset bucket');
-  }
-
-  const templateSource = env.ASSETS
-    ? 'assets-binding'
-    : env.__STATIC_CONTENT
-      ? 'static-content'
-      : 'unknown';
-  logTemplateSource('Using static chat template', { templateSource });
-
-  let html = rawHtml;
-  html = html.replace(/(["'])\.\/assets\//g, `$1${REMOTE_ACCESS_PAGE_PREFIX}/assets/`);
-  html = html.replace(
-    /<script defer src=['"]https:\/\/static.cloudflareinsights.com\/beacon.min.js['"] data-cf-beacon='[^>]*'><\/script>\s*<!-- End Cloudflare Web Analytics -->/i,
-    ''
-  );
-
-  cachedStaticBaseChatHtml = html;
-  return html;
-};
-
-const fetchStaticAsset = async (
-  env: RemoteChatEnv,
-  assetKey: string,
-  method: string,
-  options: { allowViteDev?: boolean } = {}
-): Promise<Response | null> => {
-  const withoutSlashes = assetKey.replace(/^\/+/, '');
-  if (!withoutSlashes) {
-    return null;
-  }
-  const [pathPart] = withoutSlashes.split(/[?#]/);
-  if (!pathPart) {
-    return null;
-  }
-  const normalizedKey = pathPart;
-  const expectedMimeType = guessMimeType(normalizedKey);
-  const isHtmlFallbackForAsset = (response: Response): boolean => {
-    if (!normalizedKey.startsWith('assets/')) {
-      return false;
-    }
-    if (expectedMimeType === 'text/html') {
-      return false;
-    }
-    const contentType = response.headers.get('content-type')?.toLowerCase() || '';
-    return contentType.includes('text/html');
-  };
-
-  const upperMethod = method.toUpperCase();
-  if (upperMethod === 'OPTIONS') {
-    return new Response(null, {
-      status: 204,
-      headers: {
-        Allow: 'GET, HEAD, OPTIONS',
-      },
-    });
-  }
-  if (upperMethod !== 'GET' && upperMethod !== 'HEAD') {
-    return new Response('Method Not Allowed', {
-      status: 405,
-      headers: {
-        Allow: 'GET, HEAD, OPTIONS',
-      },
-    });
-  }
-
-  // In dev mode with Vite server configured, proxy asset requests to Vite
-  const viteServerUrl = env.DEV_VITE_SERVER_URL?.trim();
-  if (viteServerUrl && options.allowViteDev !== false) {
-    try {
-      const response = await fetch(`${viteServerUrl}/${normalizedKey}`, { method });
-      if (response.ok) {
-        if (isHtmlFallbackForAsset(response)) {
-          infoLog('[RemoteChatProxy] Ignoring Vite HTML fallback for static asset:', normalizedKey);
-        } else {
-          return new Response(response.body, {
-            status: response.status,
-            statusText: response.statusText,
-            headers: response.headers,
-          });
-        }
-      }
-      // Fall through to static assets if Vite doesn't have the file
-      infoLog('[RemoteChatProxy] Asset not found in Vite, falling back to static:', normalizedKey);
-    } catch (error) {
-      console.warn(
-        '[RemoteChatProxy] Failed to fetch asset from Vite dev server:',
-        normalizedKey,
-        error
-      );
-    }
-  }
-
-  const fetchViaAssetsBinding = async (): Promise<Response | null> => {
-    if (!env.ASSETS || typeof env.ASSETS.fetch !== 'function') {
-      return null;
-    }
-    try {
-      const request = new Request(`${STATIC_CONTENT_ORIGIN}/${normalizedKey}`, { method });
-      const response = await env.ASSETS.fetch(request);
-      if (response && response.ok) {
-        if (isHtmlFallbackForAsset(response)) {
-          console.warn('[RemoteChatProxy] ASSETS binding returned HTML fallback for asset', {
-            normalizedKey,
-            contentType: response.headers.get('content-type') ?? null,
-          });
-          return null;
-        }
-        const headers = new Headers(response.headers);
-        headers.set('Cache-Control', getRemoteAssetCacheControl(normalizedKey));
-        return new Response(response.body, {
-          status: response.status,
-          statusText: response.statusText,
-          headers,
-        });
-      }
-      console.warn(
-        '[RemoteChatProxy] ASSETS binding failed to serve asset',
-        normalizedKey,
-        response?.status,
-        response?.statusText
-      );
-    } catch (error) {
-      console.error(
-        '[RemoteChatProxy] Error serving asset via ASSETS binding',
-        normalizedKey,
-        error
-      );
-    }
-    return null;
-  };
-
-  const fetchViaStaticContent = async (): Promise<Response | null> => {
-    if (!env.__STATIC_CONTENT) {
-      return null;
-    }
-    const manifest = getStaticAssetManifest(env);
-    if (!manifest) {
-      return null;
-    }
-    const candidateKeys = [normalizedKey, `./${normalizedKey}`, `/${normalizedKey}`];
-    const manifestKey = candidateKeys.find(key => key in manifest);
-    if (!manifestKey) {
-      console.warn('[RemoteChatProxy] Asset missing from manifest', normalizedKey);
-      return null;
-    }
-    const storageKey = manifest[manifestKey];
-    if (!storageKey) {
-      return null;
-    }
-    try {
-      const body = await env.__STATIC_CONTENT.get(storageKey, 'arrayBuffer');
-      if (!body) {
-        return null;
-      }
-      const headers = new Headers({
-        'Content-Type': guessMimeType(normalizedKey),
-        'Cache-Control': getRemoteAssetCacheControl(normalizedKey),
-      });
-      if (upperMethod === 'HEAD') {
-        return new Response(null, {
-          status: 204,
-          headers,
-        });
-      }
-      return new Response(body, { status: 200, headers });
-    } catch (error) {
-      console.error(
-        '[RemoteChatProxy] Error loading asset from __STATIC_CONTENT',
-        normalizedKey,
-        error
-      );
-      return null;
-    }
-  };
-
-  const fetchViaAppOrigin = async (): Promise<Response | null> => {
-    const appBaseUrl = getAppBaseUrl(env);
-    try {
-      const response = await fetch(`${appBaseUrl}/${normalizedKey}`, { method });
-      if (!response.ok) {
-        console.warn(
-          '[RemoteChatProxy] App origin fallback failed to serve asset',
-          normalizedKey,
-          response.status,
-          response.statusText
-        );
-        return null;
-      }
-      if (isHtmlFallbackForAsset(response)) {
-        console.warn('[RemoteChatProxy] App origin returned HTML fallback for asset', {
-          normalizedKey,
-          contentType: response.headers.get('content-type') ?? null,
-        });
-        return null;
-      }
-      const headers = new Headers(response.headers);
-      headers.set('Cache-Control', getRemoteAssetCacheControl(normalizedKey));
-      return new Response(response.body, {
-        status: response.status,
-        statusText: response.statusText,
-        headers,
-      });
-    } catch (error) {
-      console.error(
-        '[RemoteChatProxy] App origin fallback asset fetch failed',
-        normalizedKey,
-        error
-      );
-      return null;
-    }
-  };
-
-  return (
-    (await fetchViaAssetsBinding()) ??
-    (await fetchViaStaticContent()) ??
-    (await fetchViaAppOrigin())
-  );
-};
-
-const getScopedAssetRelativePath = (scopePrefix: string, forwardedPath: string): string | null => {
-  if (!forwardedPath.startsWith(scopePrefix)) {
-    return null;
-  }
-  const relative = forwardedPath.slice(scopePrefix.length).replace(/^\/+/, '');
-  if (
-    !relative ||
-    relative.startsWith('api/') ||
-    relative.startsWith('user/api/') ||
-    relative.startsWith('public/api/')
-  ) {
-    return null;
-  }
-  return relative;
-};
-
-const isRemoteRuntimeApiPath = (pathname: string): boolean =>
-  pathname.startsWith(REMOTE_API_PREFIX) ||
-  pathname.startsWith(REMOTE_USER_API_PREFIX) ||
-  pathname.startsWith(REMOTE_PUBLIC_API_PREFIX);
-
-const resolveUpstreamForwardedPath = (pathname: string): string => {
-  const userChatPrefix = `${REMOTE_USER_API_PREFIX}/chats`;
-  if (pathname === userChatPrefix) {
-    return `${REMOTE_API_PREFIX}/chats`;
-  }
-  if (pathname.startsWith(`${userChatPrefix}/`)) {
-    return `${REMOTE_API_PREFIX}/chats/${pathname.slice(`${userChatPrefix}/`.length)}`;
-  }
-  return pathname;
-};
-
-const isLoopbackHostname = (hostname: string): boolean => {
-  const normalized = hostname.trim().toLowerCase();
-  return (
-    normalized === 'localhost' ||
-    normalized === '127.0.0.1' ||
-    normalized === '::1' ||
-    normalized === '[::1]' ||
-    normalized.endsWith('.localhost')
-  );
-};
-
-const isLocalDevRemoteSurfaceRequest = (request: Request, env: RemoteChatEnv): boolean => {
-  // `wrangler dev --remote` still receives localhost/app.localhost browser
-  // requests, but runs in Cloudflare and cannot reach the user's loopback
-  // desktop runtime. Only a genuinely local worker may select that origin.
-  if (env.ENVIRONMENT === 'production') {
-    return false;
-  }
-  if (request.headers.get('x-aglit-local-dev-surface') === '1') {
-    return true;
-  }
-  const url = new URL(request.url);
-  if (isLoopbackHostname(url.hostname)) {
-    return true;
-  }
-
-  const host = request.headers.get('host') || request.headers.get('Host') || '';
-  const hostHostname = host.replace(/:\d+$/, '').trim().toLowerCase();
-  if (hostHostname.length > 0 && isLoopbackHostname(hostHostname)) {
-    return true;
-  }
-
-  const forwardedHost =
-    request.headers.get('x-forwarded-host') ||
-    request.headers.get('x-original-host') ||
-    request.headers.get('x-aglit-original-host') ||
-    '';
-  const forwardedHostname = forwardedHost.replace(/:\d+$/, '').trim().toLowerCase();
-  return forwardedHostname.length > 0 && isLoopbackHostname(forwardedHostname);
-};
-
-const getLocalDevRemoteAccessOrigin = (env: RemoteChatEnv): string =>
-  (
-    env.DEV_REMOTE_ACCESS_ORIGIN?.trim() ||
-    `http://127.0.0.1:${env.REMOTE_ACCESS_SERVER_PORT?.trim() || '49218'}`
-  ).replace(/\/+$/, '');
-
-const getLocalDevMainApiOrigin = (env: RemoteChatEnv): string => {
-  const configuredServerPort = env.SERVER_PORT?.trim() || '';
-  if (configuredServerPort) {
-    return `http://127.0.0.1:${configuredServerPort}`;
-  }
-  const remoteAccessPort = Number.parseInt(env.REMOTE_ACCESS_SERVER_PORT?.trim() || '49218', 10);
-  const mainApiPort = Number.isFinite(remoteAccessPort) ? remoteAccessPort - 1 : 49217;
-  return `http://127.0.0.1:${mainApiPort > 0 ? mainApiPort : 49217}`;
-};
-
-const tryServeScopedAssetRequest = async (
-  env: RemoteChatEnv,
-  scopePrefix: string,
-  forwardedPath: string,
-  method: string,
-  nonce: string,
-  options: {
-    restrictToAssetsDirectory?: boolean;
-    agentIdForCookie?: string | null;
-    allowViteDev?: boolean;
-  } = {}
-): Promise<Response | null> => {
-  const normalizedMethod = method.toUpperCase();
-  if (normalizedMethod !== 'GET' && normalizedMethod !== 'HEAD') {
-    return null;
-  }
-
-  const relativeAssetPath = getScopedAssetRelativePath(scopePrefix, forwardedPath);
-  if (!relativeAssetPath) {
-    return null;
-  }
-
-  if (options.restrictToAssetsDirectory && !relativeAssetPath.startsWith('assets/')) {
-    return null;
-  }
-
-  const assetResponse = await fetchStaticAsset(env, relativeAssetPath, normalizedMethod, {
-    allowViteDev: options.allowViteDev,
-  });
-  if (!assetResponse) {
-    return null;
-  }
-
-  const headers = new Headers(assetResponse.headers);
-  headers.set('Cache-Control', getRemoteAssetCacheControl(relativeAssetPath));
-  const responseBody =
-    relativeAssetPath.toLowerCase().endsWith('.css') && normalizedMethod === 'GET'
-      ? await assetResponse
-          .text()
-          .then(css =>
-            css.replace(/url\((["']?)\/assets\//g, `url($1${REMOTE_ACCESS_PAGE_PREFIX}/assets/`)
-          )
-      : assetResponse.body;
-  if (typeof responseBody === 'string') {
-    headers.set('Content-Length', String(new TextEncoder().encode(responseBody).byteLength));
-  }
-  const allowedOrigins = parseAllowedOrigins(env);
-  applySecurityHeaders(headers, nonce, allowedOrigins);
-  if (options.agentIdForCookie) {
-    setAgentContextCookie(headers, options.agentIdForCookie, hasDevOrigins(allowedOrigins));
-  }
-
-  return new Response(responseBody, {
-    status: assetResponse.status,
-    statusText: assetResponse.statusText,
-    headers,
-  });
-};
-
 // Safely serialize JSON for injection into a <script> tag
 // Note: Can't use serialize-javascript in Cloudflare Workers (uses crypto.getRandomValues in global scope)
 // Escapes match serialize-javascript library: https://github.com/yahoo/serialize-javascript
@@ -4388,111 +3126,6 @@ const escapeHtml = (value: string): string =>
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#039;');
-
-const applyWorkspaceVanityHtmlPresentation = (
-  html: string,
-  options: {
-    title?: string | null;
-    iconHref?: string | null;
-    isDemoComputer?: boolean;
-    nonce?: string | null;
-  }
-): string => {
-  let output = html;
-  const title = toTrimmedString(options.title);
-  const iconHref = toTrimmedString(options.iconHref);
-  const faviconHref = '/favicon.png';
-  const iconType = 'image/png';
-
-  if (title) {
-    if (/<title>.*?<\/title>/is.test(output)) {
-      output = output.replace(/<title>.*?<\/title>/is, `<title>${escapeHtml(title)}</title>`);
-    } else if (/<head[^>]*>/i.test(output)) {
-      output = output.replace(
-        /<head[^>]*>/i,
-        match => `${match}\n<title>${escapeHtml(title)}</title>`
-      );
-    }
-  }
-
-  if (iconHref || title) {
-    const iconTag = `<link rel="icon" type="${iconType}" href="${escapeHtml(faviconHref)}" />`;
-    const shortcutTag = `<link rel="shortcut icon" type="${iconType}" href="${escapeHtml(faviconHref)}" />`;
-    const appleTag = `<link rel="apple-touch-icon" href="${escapeHtml(faviconHref)}" />`;
-
-    output = /<link rel="icon"[^>]*>/i.test(output)
-      ? output.replace(/<link rel="icon"[^>]*>/i, iconTag)
-      : output.replace(/<\/head>/i, `${iconTag}\n</head>`);
-    output = /<link rel="shortcut icon"[^>]*>/i.test(output)
-      ? output.replace(/<link rel="shortcut icon"[^>]*>/i, shortcutTag)
-      : output.replace(/<\/head>/i, `${shortcutTag}\n</head>`);
-    output = /<link rel="apple-touch-icon"[^>]*>/i.test(output)
-      ? output.replace(/<link rel="apple-touch-icon"[^>]*>/i, appleTag)
-      : output.replace(/<\/head>/i, `${appleTag}\n</head>`);
-  }
-
-  const needsDemoStyle = options.isDemoComputer === true;
-  const needsPresentationScript = Boolean(title || iconHref);
-
-  if (needsDemoStyle || needsPresentationScript) {
-    const nonceAttr = options.nonce ? ` nonce="${escapeHtml(options.nonce)}"` : '';
-    const injected = [
-      needsDemoStyle
-        ? `<style id="aglit-vanity-demo-overrides">.pointer-events-none.fixed.right-4.top-4.z-40.hidden.justify-end.sm\\:flex{display:none!important;pointer-events:none!important;}</style>`
-        : '',
-      needsPresentationScript
-        ? `<script${nonceAttr}>(${(() => {
-            const ensureLink = (rel: string) => {
-              let link = document.querySelector(`link[rel="${rel}"]`) as HTMLLinkElement | null;
-              if (!link) {
-                link = document.createElement('link');
-                link.setAttribute('rel', rel);
-                document.head.appendChild(link);
-              }
-              return link;
-            };
-
-            return (
-              titleValue: string | null,
-              iconValue: string | null,
-              iconMimeType: string | null,
-              appleIconValue: string | null
-            ) => {
-              const apply = () => {
-                if (titleValue) {
-                  document.title = titleValue;
-                }
-                if (iconValue) {
-                  const iconLink = ensureLink('icon');
-                  iconLink.setAttribute('href', iconValue);
-                  if (iconMimeType) {
-                    iconLink.setAttribute('type', iconMimeType);
-                  }
-                  const shortcutLink = ensureLink('shortcut icon');
-                  shortcutLink.setAttribute('href', iconValue);
-                  if (iconMimeType) {
-                    shortcutLink.setAttribute('type', iconMimeType);
-                  }
-                  ensureLink('apple-touch-icon').setAttribute('href', appleIconValue || iconValue);
-                }
-              };
-
-              apply();
-              window.addEventListener('load', apply, { once: true });
-              window.setTimeout(apply, 1500);
-            };
-          }).toString()})(${safeJson(title)}, ${safeJson(faviconHref)}, ${safeJson(iconType)}, ${safeJson(faviconHref)});</script>`
-        : '',
-      '',
-    ]
-      .filter(Boolean)
-      .join('\n');
-
-    output = output.replace(/<\/head>/i, `${injected}\n</head>`);
-  }
-
-  return output;
-};
 
 type ErrorPageAction = {
   label: string;
@@ -4532,7 +3165,7 @@ const formatRemoteDeviceLabel = (options: {
   return options.shared ? 'shared desktop device' : 'desktop device';
 };
 
-type RequestedDeviceSource = 'query' | 'agent' | 'cookie' | null;
+export type RequestedDeviceSource = 'query' | 'agent' | 'cookie' | null;
 
 const buildOfflineDeviceErrorContent = (options: {
   href: string;
@@ -4888,12 +3521,9 @@ const respondWithError = (c: HonoRequestContext, content: ErrorPageContent, nonc
     applySecurityHeaders(response.headers, effectiveNonce, allowedOrigins);
     return response;
   }
-  const html = addNonceToInlineScripts(
-    buildErrorHtml(content, appBaseUrl, {
-      hideBackLink: isNativeMobileEmbed && !isDesktopStreamPage,
-    }),
-    effectiveNonce
-  );
+  const html = buildErrorHtml(content, appBaseUrl, {
+    hideBackLink: isNativeMobileEmbed && !isDesktopStreamPage,
+  });
   const response = c.html(html, status);
   applySecurityHeaders(response.headers, effectiveNonce, allowedOrigins);
   return response;
@@ -5535,10 +4165,7 @@ const getTunnelRegistration = async (
 ): Promise<TunnelRegistration | null> => {
   const env = getRemoteEnv(c);
   infoLog('[RemoteChatProxy] getTunnelRegistration lookup:', { userId });
-  const record = await env.USER_TUNNELS.get(userId, {
-    type: 'text',
-    cacheTtlBypass: true,
-  } as any);
+  const record = await env.USER_TUNNELS.get(userId, 'text');
   if (!record) {
     infoLog('[RemoteChatProxy] getTunnelRegistration: no record found for userId:', userId);
     return null;
@@ -6801,17 +5428,7 @@ const createProxiedRequest = async (
   user: AuthenticatedUser | null,
   _agentId: string | null,
   bodyBuffer: ArrayBuffer | null = null,
-  options?: {
-    stripRemoteSessionHeader?: boolean;
-    remoteSessionOverride?: string | null;
-    suppressUserAuthHeaders?: boolean;
-    workerIdentity?: {
-      email?: string | null;
-      userId?: string | null;
-      deviceId?: string | null;
-      authMode: 'oauth' | 'email';
-    };
-  }
+  options?: ProxiedRequestOptions
 ): Promise<Request> => {
   const headers = new Headers(original.headers);
   const targetUrlObj = new URL(targetUrl);
@@ -6831,7 +5448,6 @@ const createProxiedRequest = async (
     headers.has('x-aglit-remote-session') || headers.has('X-Aglit-Remote-Session');
   const remoteSessionHeaderExplicitlyBlank =
     remoteSessionHeaderPresent && !(remoteSessionHeader && remoteSessionHeader.trim());
-  const remoteSessionOverride = options?.remoteSessionOverride?.trim() || null;
   const stripRemoteSessionHeader = options?.stripRemoteSessionHeader === true;
 
   // Remove sensitive headers so we never leak end-user credentials or cookies
@@ -6867,7 +5483,7 @@ const createProxiedRequest = async (
 
   const safeCookies = filterSafeCookies(originalCookieHeader);
   let forwardedCookies =
-    stripRemoteSessionHeader || remoteSessionOverride || remoteSessionHeaderExplicitlyBlank
+    stripRemoteSessionHeader || remoteSessionHeaderExplicitlyBlank
       ? removeCookiesByName(safeCookies, REMOTE_SESSION_COOKIE_NAMES)
       : safeCookies;
   if (
@@ -6949,7 +5565,6 @@ const createProxiedRequest = async (
   // Forward remote session token for user-authenticated remote chat (required for SSE/streams)
   // unless explicitly disabled by caller for device-scoped auth requests.
   const effectiveRemoteSession =
-    remoteSessionOverride ||
     (remoteSessionHeaderExplicitlyBlank ? null : remoteSessionHeader) ||
     (remoteSessionHeaderExplicitlyBlank ? null : remoteSessionCookie);
   if (!stripRemoteSessionHeader) {
@@ -7040,7 +5655,6 @@ const createProxiedRequest = async (
     hasScopedModelProxyToken: Boolean(scopedModelProxyToken),
     hasRemoteSessionHeader: Boolean(remoteSessionHeader),
     hasRemoteSessionCookie: Boolean(remoteSessionCookie),
-    hasRemoteSessionOverride: Boolean(remoteSessionOverride),
     stripRemoteSessionHeader,
     forwardsRemoteSessionHeader: !stripRemoteSessionHeader && Boolean(effectiveRemoteSession),
     hasForwardedCookies: Boolean(forwardedCookies),
@@ -7129,45 +5743,18 @@ const createProxiedRequest = async (
   return new Request(targetUrlObj.toString(), init);
 };
 
-const escapeForScript = (value: string): string =>
-  value
-    .replace(/\\/g, '\\\\')
-    .replace(/`/g, '\\x60')
-    .replace(/</g, '\\x3C')
-    .replace(/>/g, '\\x3E')
-    .replace(/'/g, '\\x27');
-
-const injectRemoteUserBootstrap = (
-  html: string,
-  user: AuthenticatedUser | null,
-  options: { nonce?: string } = {}
-): string => {
-  const applyNonce = (output: string) =>
-    options.nonce ? addNonceToInlineScripts(output, options.nonce) : output;
-
+const buildRemoteUserBootstrapHtml = (user: AuthenticatedUser | null, nonce: string): string => {
   if (!user?.accessToken) {
-    return applyNonce(html);
+    return '';
   }
-
-  const token = escapeForScript(user.accessToken);
-  const email = escapeForScript(user.email);
   const tokenMeta = `\n<meta name="aglit-remote-user-token" content="${escapeHtml(user.accessToken)}">`;
   const emailMeta = `\n<meta name="aglit-remote-user-email" content="${escapeHtml(user.email)}">`;
-  const nonceAttr = options.nonce ? ` nonce="${options.nonce}"` : '';
   const script =
-    `\n<script${nonceAttr} id="aglit-remote-user-bootstrap">` +
-    `window.__AGLIT_REMOTE_USER_TOKEN__ = '${token}';` +
-    `window.__AGLIT_REMOTE_USER_EMAIL__ = '${email}';` +
+    `\n<script nonce="${escapeHtml(nonce)}" id="aglit-remote-user-bootstrap">` +
+    `window.__AGLIT_REMOTE_USER_TOKEN__ = ${safeJson(user.accessToken)};` +
+    `window.__AGLIT_REMOTE_USER_EMAIL__ = ${safeJson(user.email)};` +
     `</script>`;
-  const injection = `${tokenMeta}${emailMeta}${script}`;
-
-  const headTagRegex = /<head([^>]*)>/i;
-  if (headTagRegex.test(html)) {
-    const withInjection = html.replace(headTagRegex, (_, attrs) => `<head${attrs}>${injection}`);
-    return applyNonce(withInjection);
-  }
-
-  return applyNonce(`${injection}${html}`);
+  return `${tokenMeta}${emailMeta}${script}`;
 };
 
 const serveRemoteAccessPageEntry = async (
@@ -7350,16 +5937,11 @@ const serveRemoteAccessPageEntry = async (
   }
 
   // Don't prefetch agent metadata - let the frontend fetch with proper signing
-  const agentData: any = null;
-  let chatConfig: any = null;
   const activeSessionId = url.searchParams.get('sessionId');
-  if (activeSessionId) {
-    if (chatConfig && typeof chatConfig === 'object') {
-      chatConfig = { ...chatConfig, activeSessionId };
-    } else {
-      chatConfig = { activeSessionId };
-    }
-  }
+  const agentData: null = null;
+  const chatConfig: { activeSessionId: string } | null = activeSessionId
+    ? { activeSessionId }
+    : null;
 
   const bootstrapStyle = `
     <style id="remote-chat-bootstrap-style">
@@ -7523,50 +6105,16 @@ const serveRemoteAccessPageEntry = async (
       : ''
     : '';
 
-  let html = baseHtml;
-  html = rewriteAssetUrls(html, agentId, basePath);
-  html = rewriteInternalApiUrls(html, basePath, apiPath, agentId);
-  html = rewriteApiBaseBootstrap(html, apiBaseUrl, apiPath);
-  html = html.replace(
-    /<title>[^<]*<\/title>/i,
-    `<title>${escapeHtml(workspaceDocumentTitle)}</title>`
-  );
-  {
-    const faviconHref = '/favicon.png';
-    const faviconType = 'image/png';
-    html = html.replace(
-      /<link rel="icon"[^>]*href="[^"]*"[^>]*>/i,
-      `<link rel="icon" type="${faviconType}" href="${escapeHtml(faviconHref)}" />`
-    );
-    if (/<link rel="shortcut icon"[^>]*href="[^"]*"[^>]*>/i.test(html)) {
-      html = html.replace(
-        /<link rel="shortcut icon"[^>]*href="[^"]*"[^>]*>/i,
-        `<link rel="shortcut icon" type="${faviconType}" href="${escapeHtml(faviconHref)}" />`
-      );
-    } else {
-      html = html.replace(
-        /<link rel="icon"[^>]*href="[^"]*"[^>]*>/i,
-        `<link rel="icon" type="${faviconType}" href="${escapeHtml(faviconHref)}" />\n<link rel="shortcut icon" type="${faviconType}" href="${escapeHtml(faviconHref)}" />`
-      );
-    }
-    html = /<link rel="apple-touch-icon"[^>]*href="[^"]*"[^>]*>/i.test(html)
-      ? html.replace(
-          /<link rel="apple-touch-icon"[^>]*href="[^"]*"[^>]*>/i,
-          `<link rel="apple-touch-icon" href="${escapeHtml(faviconHref)}" />`
-        )
-      : html.replace(
-          /<\/head>/i,
-          `<link rel="apple-touch-icon" href="${escapeHtml(faviconHref)}" />\n</head>`
-        );
-  }
-  const headInjection = `${surfaceMetaTag}\n${agentMetaTag}\n${deviceMetaTag}\n${bootstrapStyle}\n${bootstrapScript}`;
-  if (/<head[^>]*>/i.test(html)) {
-    html = html.replace(/(<head[^>]*>)/i, `$1${headInjection}`);
-  } else {
-    html = `${headInjection}\n${html}`;
-  }
-
-  html = injectRemoteUserBootstrap(html, authenticatedUser, { nonce });
+  const headInjection =
+    `${surfaceMetaTag}\n${agentMetaTag}\n${deviceMetaTag}\n${bootstrapStyle}\n${bootstrapScript}` +
+    buildRemoteUserBootstrapHtml(authenticatedUser, nonce);
+  const html = await transformRemoteHtml(baseHtml, {
+    basePrefix: basePath,
+    headHtml: headInjection,
+    title: workspaceDocumentTitle,
+    faviconHref: '/favicon.png',
+    nonce,
+  });
 
   const headers = new Headers({ 'Content-Type': 'text/html; charset=UTF-8' });
   // Remote-access pages should always be fresh so clients pick up the newest asset hashes.
@@ -8234,111 +6782,18 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     forwardedPath: string,
     status: number
   ): Promise<Response | null> => {
-    if (!hasScopedAccessContext) {
-      return null;
-    }
-
     const normalizedForwardedPath = forwardedPath.split('?')[0] ?? forwardedPath;
-    const publishedWorkspaceAccess = asRecord(await loadPublishedWorkspaceAccessPayload());
-    if (!publishedWorkspaceAccess && normalizedForwardedPath !== REMOTE_ACCESS_AUTH_PATH) {
+    // Only the auth/bootstrap contract may describe an unavailable tunnel. Returning
+    // fabricated 200 responses for agents, workspaces, chats, active sessions, or resources
+    // turns a transport failure into authoritative empty product state. On a concrete chat URL
+    // that can remount the home/new-chat shell even though routing never changed.
+    if (!hasScopedAccessContext || normalizedForwardedPath !== REMOTE_ACCESS_AUTH_PATH) {
       return null;
     }
 
+    const publishedWorkspaceAccess = asRecord(await loadPublishedWorkspaceAccessPayload());
     const fallbackWorkspaceId =
       trimOptionalString(publishedWorkspaceAccess?.workspaceId) ?? requestedWorkspaceId;
-    const fallbackSlug =
-      trimOptionalString(publishedWorkspaceAccess?.slug) ?? fallbackWorkspaceId ?? 'workspace';
-    const fallbackDisplayName =
-      trimOptionalString(publishedWorkspaceAccess?.displayName) ||
-      trimOptionalString(publishedWorkspaceAccess?.companyName) ||
-      trimOptionalString(publishedWorkspaceAccess?.organizationName) ||
-      trimOptionalString(publishedWorkspaceAccess?.teamName) ||
-      fallbackSlug;
-    const rawFallbackScopeType = trimOptionalString(publishedWorkspaceAccess?.scopeType);
-    const fallbackScopeType =
-      rawFallbackScopeType === 'company' ||
-      rawFallbackScopeType === 'organization' ||
-      rawFallbackScopeType === 'team'
-        ? rawFallbackScopeType
-        : undefined;
-    const fallbackBootstrapResources = asRecord(publishedWorkspaceAccess?.bootstrapResources);
-    const fallbackReference =
-      fallbackWorkspaceId && fallbackSlug
-        ? {
-            id: fallbackWorkspaceId,
-            slug: fallbackSlug,
-            displayName: fallbackDisplayName,
-            ...(fallbackScopeType ? { scopeType: fallbackScopeType } : {}),
-            ...(trimOptionalString(publishedWorkspaceAccess?.scopeId)
-              ? { scopeId: trimOptionalString(publishedWorkspaceAccess?.scopeId) }
-              : {}),
-            ...(trimOptionalString(publishedWorkspaceAccess?.companyId)
-              ? { companyId: trimOptionalString(publishedWorkspaceAccess?.companyId) }
-              : {}),
-            ...(trimOptionalString(publishedWorkspaceAccess?.organizationId)
-              ? { organizationId: trimOptionalString(publishedWorkspaceAccess?.organizationId) }
-              : {}),
-            ...(trimOptionalString(publishedWorkspaceAccess?.teamId)
-              ? { teamId: trimOptionalString(publishedWorkspaceAccess?.teamId) }
-              : {}),
-            ...(trimOptionalString(publishedWorkspaceAccess?.companyName)
-              ? { companyName: trimOptionalString(publishedWorkspaceAccess?.companyName) }
-              : {}),
-            ...(trimOptionalString(publishedWorkspaceAccess?.organizationName)
-              ? { organizationName: trimOptionalString(publishedWorkspaceAccess?.organizationName) }
-              : {}),
-            ...(trimOptionalString(publishedWorkspaceAccess?.teamName)
-              ? { teamName: trimOptionalString(publishedWorkspaceAccess?.teamName) }
-              : {}),
-            ...(normalizeCompanyAssetLogoUrl(publishedWorkspaceAccess?.companyLogoUrl)
-              ? {
-                  companyLogoUrl: normalizeCompanyAssetLogoUrl(
-                    publishedWorkspaceAccess?.companyLogoUrl
-                  ),
-                }
-              : {}),
-            ...(Array.isArray(publishedWorkspaceAccess?.remoteAccessAllowedEmailPatterns)
-              ? {
-                  remoteAccessAllowedEmailPatterns:
-                    publishedWorkspaceAccess?.remoteAccessAllowedEmailPatterns,
-                }
-              : {}),
-            ...(asRecord(publishedWorkspaceAccess?.websiteBranding)
-              ? { websiteBranding: publishedWorkspaceAccess?.websiteBranding }
-              : {}),
-            ...(trimOptionalString(publishedWorkspaceAccess?.primaryAssistantAgentId)
-              ? {
-                  primaryAssistantAgentId: trimOptionalString(
-                    publishedWorkspaceAccess?.primaryAssistantAgentId
-                  ),
-                }
-              : {}),
-            ...(trimOptionalString(publishedWorkspaceAccess?.primaryAssistantName)
-              ? {
-                  primaryAssistantName: trimOptionalString(
-                    publishedWorkspaceAccess?.primaryAssistantName
-                  ),
-                }
-              : {}),
-            ...(trimOptionalString(publishedWorkspaceAccess?.primaryAssistantShortDescription)
-              ? {
-                  primaryAssistantShortDescription: trimOptionalString(
-                    publishedWorkspaceAccess?.primaryAssistantShortDescription
-                  ),
-                }
-              : {}),
-            ...(Array.isArray(publishedWorkspaceAccess?.primaryAssistantExamplePhrases)
-              ? {
-                  primaryAssistantExamplePhrases:
-                    publishedWorkspaceAccess.primaryAssistantExamplePhrases,
-                }
-              : {}),
-            ...(asRecord(publishedWorkspaceAccess?.runtimeConfig)
-              ? { runtimeConfig: publishedWorkspaceAccess?.runtimeConfig }
-              : {}),
-          }
-        : null;
-
     const attachFallbackHeaders = (response: Response): Response => {
       applySecurityHeaders(response.headers, nonce, parseAllowedOrigins(env));
       applyCorsHeaders(response.headers, requestOrigin, env);
@@ -8407,8 +6862,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     if (normalizedForwardedPath === REMOTE_ACCESS_AUTH_PATH) {
       const fallbackAuth = buildWorkspaceBootstrapAuthFallback({
         hasRemoteSession,
-        hasSignedInUser: Boolean(proxiedAuthenticatedUser?.email ?? authenticatedUser?.email),
-        allowSignedInUserBypass: true,
         signedInEmail: proxiedAuthenticatedUser?.email ?? authenticatedUser?.email ?? null,
         remoteAccessAllowedEmailPatterns:
           publishedWorkspaceAccess?.remoteAccessAllowedEmailPatterns,
@@ -8461,204 +6914,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       return attachFallbackHeaders(c.json(fallbackPayload, fallbackAuth.authenticated ? 200 : 401));
     }
 
-    if (normalizedForwardedPath === `${REMOTE_API_PREFIX}/agents`) {
-      const fallbackManagedSource = {
-        workspaceId: fallbackWorkspaceId,
-        slug: fallbackSlug,
-        displayName: fallbackDisplayName,
-        ...(trimOptionalString(publishedWorkspaceAccess?.companyId)
-          ? { companyId: trimOptionalString(publishedWorkspaceAccess?.companyId) }
-          : {}),
-        ...(trimOptionalString(publishedWorkspaceAccess?.organizationId)
-          ? {
-              organizationId: trimOptionalString(publishedWorkspaceAccess?.organizationId),
-            }
-          : {}),
-        ...(trimOptionalString(publishedWorkspaceAccess?.teamId)
-          ? { teamId: trimOptionalString(publishedWorkspaceAccess?.teamId) }
-          : {}),
-        ...(trimOptionalString(publishedWorkspaceAccess?.companyName)
-          ? { companyName: trimOptionalString(publishedWorkspaceAccess?.companyName) }
-          : {}),
-        ...(trimOptionalString(publishedWorkspaceAccess?.organizationName)
-          ? {
-              organizationName: trimOptionalString(publishedWorkspaceAccess?.organizationName),
-            }
-          : {}),
-        ...(trimOptionalString(publishedWorkspaceAccess?.teamName)
-          ? { teamName: trimOptionalString(publishedWorkspaceAccess?.teamName) }
-          : {}),
-        ...(normalizeCompanyAssetLogoUrl(publishedWorkspaceAccess?.companyLogoUrl)
-          ? {
-              companyLogoUrl: normalizeCompanyAssetLogoUrl(
-                publishedWorkspaceAccess?.companyLogoUrl
-              ),
-            }
-          : {}),
-      };
-      const bootstrapAgents = Array.isArray(fallbackBootstrapResources?.agents)
-        ? (fallbackBootstrapResources.agents
-            .filter(isRecord)
-            .map(agent => {
-              const agentId = trimOptionalString(agent.id);
-              const agentName = trimOptionalString(agent.name);
-              if (!agentId || !agentName) {
-                return null;
-              }
-              const description =
-                trimOptionalString(agent.description) ??
-                trimOptionalString(agent.shortDescription) ??
-                '';
-              const examplePhrases = Array.isArray(agent.examplePhrases)
-                ? agent.examplePhrases
-                    .map(phrase =>
-                      typeof phrase === 'string'
-                        ? trimOptionalString(phrase)
-                        : isRecord(phrase)
-                          ? trimOptionalString(phrase.phrase)
-                          : null
-                    )
-                    .filter((phrase): phrase is string => Boolean(phrase))
-                    .map(phrase => ({ phrase }))
-                : [];
-              return {
-                ...agent,
-                id: agentId,
-                name: agentName,
-                shortDescription:
-                  trimOptionalString(agent.shortDescription) || description || agentName,
-                description: description || agentName,
-                examplePhrases,
-                scenarios: Array.isArray(agent.scenarios) ? agent.scenarios : [],
-                managedSource: {
-                  ...fallbackManagedSource,
-                  ...(isRecord(agent.managedSource) ? agent.managedSource : {}),
-                  resourceType: 'agent',
-                  resourceId: agentId,
-                },
-              };
-            })
-            .filter(Boolean) as Array<Record<string, unknown>>)
-        : [];
-      const fallbackAgentId =
-        trimOptionalString(publishedWorkspaceAccess?.primaryAssistantAgentId) ??
-        `${fallbackWorkspaceId || 'workspace'}-assistant`;
-      const fallbackAgentName =
-        trimOptionalString(publishedWorkspaceAccess?.primaryAssistantName) ??
-        fallbackDisplayName ??
-        'Assistant';
-      const fallbackShortDescription =
-        trimOptionalString(publishedWorkspaceAccess?.primaryAssistantShortDescription) ??
-        `${fallbackAgentName} is temporarily loading while the remote desktop reconnects.`;
-      const fallbackExamplePhrases = Array.isArray(
-        publishedWorkspaceAccess?.primaryAssistantExamplePhrases
-      )
-        ? publishedWorkspaceAccess.primaryAssistantExamplePhrases
-            .map(phrase => trimOptionalString(phrase))
-            .filter((phrase): phrase is string => Boolean(phrase))
-            .map(phrase => ({ phrase }))
-        : [];
-
-      return attachFallbackHeaders(
-        c.json(
-          {
-            success: true,
-            agents:
-              bootstrapAgents.length > 0
-                ? bootstrapAgents
-                : [
-                    {
-                      id: fallbackAgentId,
-                      name: fallbackAgentName,
-                      shortDescription: fallbackShortDescription,
-                      description: fallbackShortDescription,
-                      picture: '',
-                      examplePhrases: fallbackExamplePhrases,
-                      scenarios: [],
-                      managedSource: {
-                        ...fallbackManagedSource,
-                        resourceType: 'agent',
-                        resourceId: fallbackAgentId,
-                      },
-                    },
-                  ],
-            tunnelState: 'starting',
-            retryable: true,
-            fallback: 'workspace_bootstrap',
-            tunnelStatus: status,
-          },
-          200
-        )
-      );
-    }
-
-    if (normalizedForwardedPath === `${REMOTE_API_PREFIX}/workspaces`) {
-      return attachFallbackHeaders(
-        c.json(
-          {
-            success: true,
-            references: fallbackReference ? [fallbackReference] : [],
-            tunnelState: 'starting',
-            retryable: true,
-            fallback: 'workspace_bootstrap',
-            tunnelStatus: status,
-          },
-          200
-        )
-      );
-    }
-
-    if (normalizedForwardedPath === `${REMOTE_API_PREFIX}/chats`) {
-      return attachFallbackHeaders(
-        c.json(
-          {
-            summaries: [],
-            tunnelState: 'starting',
-            retryable: true,
-            fallback: 'workspace_bootstrap',
-            tunnelStatus: status,
-          },
-          200
-        )
-      );
-    }
-
-    if (normalizedForwardedPath === `${REMOTE_API_PREFIX}/chats/active`) {
-      const headers = new Headers({
-        'content-type': 'text/event-stream; charset=UTF-8',
-        'cache-control': 'no-cache, no-transform',
-        connection: 'keep-alive',
-      });
-      const payload = JSON.stringify({
-        type: 'sessions',
-        sessions: [],
-        tunnelState: 'starting',
-        retryable: true,
-        fallback: 'workspace_bootstrap',
-        tunnelStatus: status,
-      });
-      return attachFallbackHeaders(new Response(`data: ${payload}\n\n`, { status: 200, headers }));
-    }
-
-    if (
-      normalizedForwardedPath.startsWith(`${REMOTE_API_PREFIX}/workspaces/`) &&
-      normalizedForwardedPath.endsWith('/resources')
-    ) {
-      return attachFallbackHeaders(
-        c.json(
-          {
-            success: true,
-            resources: fallbackBootstrapResources ?? {},
-            tunnelState: 'starting',
-            retryable: true,
-            fallback: 'workspace_bootstrap',
-            tunnelStatus: status,
-          },
-          200
-        )
-      );
-    }
-
     return null;
   };
   const canUseWorkspaceTunnelFallback = (forwardedPath: string): boolean => {
@@ -8666,15 +6921,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       return false;
     }
     const normalizedForwardedPath = forwardedPath.split('?')[0] ?? forwardedPath;
-    return (
-      normalizedForwardedPath === REMOTE_ACCESS_AUTH_PATH ||
-      normalizedForwardedPath === `${REMOTE_API_PREFIX}/agents` ||
-      normalizedForwardedPath === `${REMOTE_API_PREFIX}/workspaces` ||
-      normalizedForwardedPath === `${REMOTE_API_PREFIX}/chats` ||
-      normalizedForwardedPath === `${REMOTE_API_PREFIX}/chats/active` ||
-      (normalizedForwardedPath.startsWith(`${REMOTE_API_PREFIX}/workspaces/`) &&
-        normalizedForwardedPath.endsWith('/resources'))
-    );
+    return normalizedForwardedPath === REMOTE_ACCESS_AUTH_PATH;
   };
 
   const forwardedSearchParams = new URLSearchParams(url.searchParams);
@@ -8691,41 +6938,21 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
     user = await userService.getUserByEmail(proxiedAuthenticatedUser.email);
     if (!user) {
-      // Auto-create user if not found (supports local dev where user registry is empty)
-      try {
-        const emailUsername = proxiedAuthenticatedUser.email.split('@')[0] || 'User';
-        // Extract raw ID from prefixed format (e.g., "google_123456" -> "123456")
-        // This is needed because authenticatedUser.id is already prefixed but createUser will prefix it again
-        const rawExternalId = (
-          proxiedAuthenticatedUser.id || proxiedAuthenticatedUser.email
-        ).replace(/^google_/, '');
-        const createResult = await userService.createUser(
-          {
-            email: proxiedAuthenticatedUser.email,
-            firstName: emailUsername,
-            lastName: '',
-            provider: 'google',
-          },
-          'google',
-          rawExternalId
-        );
-        user = createResult.user;
-        infoLog(`✅ [RemoteChatProxy] Auto-created user for ${proxiedAuthenticatedUser.email}`);
-      } catch (createError) {
-        console.error('[RemoteChatProxy] Failed to auto-create user:', createError);
-        return respondWithError(
-          c,
-          {
-            status: 404,
-            code: 'user_not_found',
-            title: 'User not found',
-            message: 'We could not find an Aglit account for this Google email.',
-            hint: 'Sign in with the same Google account you used in the desktop app.',
-            actions: [{ label: 'Switch account', href: 'https://app.aglit.ai/', primary: true }],
-          },
-          nonce
-        );
-      }
+      // Authentication may identify only an existing registered user. Creating an account in a
+      // scoped proxy handler would turn a routing request into an authorization-side mutation and
+      // makes local/prod behavior diverge. Account creation belongs to the public auth flow.
+      return respondWithError(
+        c,
+        {
+          status: 404,
+          code: 'user_not_found',
+          title: 'User not found',
+          message: 'We could not find an Aglit account for this Google email.',
+          hint: 'Sign in with the same Google account you used in the desktop app.',
+          actions: [{ label: 'Switch account', href: 'https://app.aglit.ai/', primary: true }],
+        },
+        nonce
+      );
     }
   }
 
@@ -8750,8 +6977,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     remoteSessionMappedDeviceId &&
     remoteSessionMappedDeviceId !== requestedDeviceId
   );
-  const remoteSessionHeaderOverride: string | null = null;
-  void remoteSessionHeaderOverride;
   if (shouldStripCrossDeviceRemoteSession) {
     infoLog('[RemoteChatProxy] Ignoring cross-device remote session for explicit device request', {
       path: url.pathname,
@@ -8899,9 +7124,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       if (isRecord(enriched) && hasScopedAccessContext && shouldStripLoginMetadata) {
         const fallbackAuth = buildWorkspaceBootstrapAuthFallback({
           hasRemoteSession,
-          hasSignedInUser: Boolean(proxiedAuthenticatedUser?.email ?? authenticatedUser?.email),
-          allowSignedInUserBypass:
-            c.req.raw.method.toUpperCase() === 'GET' || c.req.raw.method.toUpperCase() === 'HEAD',
           signedInEmail: proxiedAuthenticatedUser?.email ?? authenticatedUser?.email ?? null,
           remoteAccessAllowedEmailPatterns:
             scopedPublishedWorkspaceAccess?.remoteAccessAllowedEmailPatterns,
@@ -9092,8 +7314,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
     const fallbackAuth = buildWorkspaceBootstrapAuthFallback({
       hasRemoteSession,
-      hasSignedInUser: Boolean(proxiedAuthenticatedUser?.email ?? authenticatedUser?.email),
-      allowSignedInUserBypass: authMethod === 'GET' || authMethod === 'HEAD',
       signedInEmail: proxiedAuthenticatedUser?.email ?? authenticatedUser?.email ?? null,
       remoteAccessAllowedEmailPatterns:
         publishedWorkspaceAccessPayload?.remoteAccessAllowedEmailPatterns,
@@ -9208,7 +7428,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         '0.0.0.0';
 
       try {
-        const result = await requestEmailLoginChallengeCode(env as any, requestedEmail, clientIp);
+        const result = await requestEmailLoginChallengeCode(env, requestedEmail, clientIp);
         const response = buildScopedAuthFallbackResponse(200, result);
         setPublicEmailAuthCookie(response.headers, null, url.protocol === 'https:');
         return response;
@@ -9229,12 +7449,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ||
         '0.0.0.0';
       try {
-        await verifyEmailLoginChallengeCode(
-          env as any,
-          requestedEmail,
-          requestedVerifyCode,
-          clientIp
-        );
+        await verifyEmailLoginChallengeCode(env, requestedEmail, requestedVerifyCode, clientIp);
         scopedEmailCodeVerified = true;
       } catch (error) {
         if (error instanceof EmailLoginError) {
@@ -9503,109 +7718,14 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       const isEmailVerifyRequest = normalizedEmail.length > 0 && normalizedCode.length > 0;
 
       if (isEmailVerifyRequest) {
-        let challengePayload: Record<string, unknown> | null = null;
-        const verificationMessage = 'Invalid or expired verification code.';
-        const verificationStatus = 401;
-
+        // The consolidated email-login verifier above is the only authority for codes. Do not
+        // re-read or compare challenge records here; a second verifier can drift on hashing,
+        // attempt limits, expiry, and deletion semantics.
         if (!scopedEmailCodeVerified) {
-          const challengeKey = `email-login:challenge:${normalizedEmail}`;
-          const challengeRaw = await env.USER_SESSIONS.get(challengeKey, 'text');
-
-          if (!challengeRaw) {
-            challengePayload = {
-              error: 'Unauthorized',
-              message: verificationMessage,
-            };
-          } else {
-            try {
-              const parsedChallenge = JSON.parse(challengeRaw) as {
-                code?: string;
-                codeHash?: string;
-                expiresAt?: number;
-                attempts?: number;
-              };
-              const storedCode =
-                typeof parsedChallenge.code === 'string' ? parsedChallenge.code.trim() : '';
-              const expiresAt =
-                typeof parsedChallenge.expiresAt === 'number' ? parsedChallenge.expiresAt : 0;
-              const attempts =
-                typeof parsedChallenge.attempts === 'number' ? parsedChallenge.attempts : 0;
-              const now = Date.now();
-
-              if (!storedCode || expiresAt <= now) {
-                await env.USER_SESSIONS.delete(challengeKey);
-                challengePayload = {
-                  error: 'Unauthorized',
-                  message: verificationMessage,
-                };
-              } else if (storedCode !== normalizedCode) {
-                const nextAttempts = attempts + 1;
-                if (nextAttempts >= 3) {
-                  await env.USER_SESSIONS.delete(challengeKey);
-                } else {
-                  await env.USER_SESSIONS.put(
-                    challengeKey,
-                    JSON.stringify({
-                      ...parsedChallenge,
-                      attempts: nextAttempts,
-                    }),
-                    {
-                      expirationTtl: Math.max(1, Math.floor((expiresAt - now) / 1000)),
-                    }
-                  );
-                }
-                challengePayload = {
-                  error: 'Unauthorized',
-                  message: verificationMessage,
-                };
-              } else {
-                await env.USER_SESSIONS.delete(challengeKey);
-              }
-            } catch {
-              await env.USER_SESSIONS.delete(challengeKey);
-              challengePayload = {
-                error: 'Unauthorized',
-                message: verificationMessage,
-              };
-            }
-          }
-        }
-
-        if (challengePayload) {
-          const orderedBootstrapDevices = orderDevicesByHealthAndRecency(
-            availableWorkspaceDevices?.length ? availableWorkspaceDevices : enabledDevices
-          );
-          const selectedBootstrapDevice =
-            (requestedDeviceId
-              ? orderedBootstrapDevices.find(device =>
-                  remoteDeviceIdsMatch(device.deviceId, requestedDeviceId)
-                )
-              : undefined) ?? selectPrimaryDevice(orderedBootstrapDevices);
-          let failurePayload: Record<string, unknown> = buildPublicRemoteBootstrapPayload({
-            requestedDeviceId,
-            selectedDevice: selectedBootstrapDevice,
-            devices: orderedBootstrapDevices,
-            authModeHint: 'email',
-          }) as unknown as Record<string, unknown>;
-          if (publishedWorkspaceAccessPayload) {
-            failurePayload = {
-              ...failurePayload,
-              aglitAccess: mergeWorkspaceAccessPayload(null, publishedWorkspaceAccessPayload),
-            };
-          }
-          failurePayload = {
-            ...failurePayload,
+          return buildScopedAuthFallbackResponse(401, {
             authenticated: false,
-            requiresApiKey: false,
-            requiresEmail: true,
-            authMode: 'email',
-            ...challengePayload,
-          };
-          const headers = new Headers();
-          headers.set('content-type', 'application/json; charset=UTF-8');
-          return new Response(JSON.stringify(stripLoginDeviceMetadata(failurePayload)), {
-            status: verificationStatus,
-            headers,
+            error: 'Unauthorized',
+            message: 'Invalid or expired verification code.',
           });
         }
 
@@ -9634,9 +7754,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
               bootstrapBodyBuffer,
               {
                 stripRemoteSessionHeader: shouldStripAuthRemoteSession,
-                remoteSessionOverride: shouldStripAuthRemoteSession
-                  ? null
-                  : remoteSessionHeaderOverride,
                 workerIdentity: {
                   email: normalizedEmail,
                   userId: null,
@@ -9700,9 +7817,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
             authBodyBuffer,
             {
               stripRemoteSessionHeader: shouldStripAuthRemoteSession,
-              remoteSessionOverride: shouldStripAuthRemoteSession
-                ? null
-                : remoteSessionHeaderOverride,
               workerIdentity: {
                 email: proxiedAuthenticatedUser?.email ?? null,
                 userId: authenticatedUser?.id ?? null,
@@ -9741,206 +7855,14 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       }
     }
 
-    if (hasScopedAccessContext && !user && isAuthRequest) {
-      if (c.req.raw.method !== 'GET' && c.req.raw.method !== 'HEAD') {
-        const workspaceTunnelFallback = await buildWorkspaceTunnelFallbackResponse(
-          forwardedPath,
-          502
-        );
-        if (workspaceTunnelFallback) {
-          return workspaceTunnelFallback;
-        }
-        return respondWithError(
-          c,
-          {
-            status: 502,
-            code: 'tunnel_unreachable',
-            title: requestedDeviceId ? 'Desktop device offline' : 'No online desktop devices',
-            message: requestedDeviceId
-              ? `The selected desktop device, "${requestedDeviceId}", is offline or unreachable right now.`
-              : 'No online desktop devices are available for Anywhere Access right now.',
-            hint: requestedDeviceId
-              ? 'Open Aglit on that computer and confirm Anywhere Access is enabled, then retry.'
-              : 'Open Aglit on one of your desktops and confirm Anywhere Access is enabled, then retry.',
-            actions: [{ label: 'Retry', href: c.req.url, primary: true }],
-          },
-          nonce
-        );
-      }
-      const authModeHint = 'email';
-      const bootstrapDevicePool = availableWorkspaceDevices ?? enabledDevices;
-      const orderedBootstrapDevices = orderDevicesByHealthAndRecency(bootstrapDevicePool);
-      const now = Date.now();
-      const fallbackAuth = buildWorkspaceBootstrapAuthFallback({
-        hasRemoteSession,
-        hasSignedInUser: Boolean(proxiedAuthenticatedUser?.email ?? authenticatedUser?.email),
-        allowSignedInUserBypass: c.req.raw.method === 'GET' || c.req.raw.method === 'HEAD',
-        signedInEmail: proxiedAuthenticatedUser?.email ?? authenticatedUser?.email ?? null,
-        remoteAccessAllowedEmailPatterns:
-          publishedWorkspaceAccessPayload?.remoteAccessAllowedEmailPatterns,
-      });
-      const hasAnyHealthyBootstrapDevice = orderedBootstrapDevices.some(device =>
-        isRemoteDeviceHealthy(device, now)
-      );
-      const selectedBootstrapDevice =
-        (requestedDeviceId
-          ? orderedBootstrapDevices.find(
-              device =>
-                remoteDeviceIdsMatch(device.deviceId, requestedDeviceId) &&
-                (!hasAnyHealthyBootstrapDevice || isRemoteDeviceHealthy(device, now))
-            )
-          : undefined) ?? selectPrimaryDevice(orderedBootstrapDevices);
-      let bootstrapPayload: Record<string, unknown> = buildPublicRemoteBootstrapPayload({
-        requestedDeviceId,
-        selectedDevice: selectedBootstrapDevice,
-        devices: orderedBootstrapDevices,
-        authModeHint,
-      }) as unknown as Record<string, unknown>;
-      if (publishedWorkspaceAccessPayload) {
-        bootstrapPayload = {
-          ...bootstrapPayload,
-          aglitAccess: mergeWorkspaceAccessPayload(null, publishedWorkspaceAccessPayload),
-        };
-      }
-      bootstrapPayload = {
-        ...bootstrapPayload,
-        authenticated: fallbackAuth.authenticated,
-        requiresApiKey: fallbackAuth.requiresApiKey,
-        requiresEmail: fallbackAuth.requiresEmail,
-        authMode: fallbackAuth.authMode,
-        ...(fallbackAuth.requiresEmail
-          ? { allowedEmailPatterns: fallbackAuth.allowedEmailPatterns }
-          : {}),
-        ...(fallbackAuth.authenticatedEmail
-          ? { authenticatedEmail: fallbackAuth.authenticatedEmail }
-          : {}),
-        error: 'tunnel_unreachable',
-        message: getWorkspaceTunnelUnreachableMessage(requestedDeviceId),
-        hint: getWorkspaceTunnelUnreachableHint(requestedDeviceId),
-        retryable: true,
-        tunnelStatus: 502,
-      };
-      const headers = new Headers();
-      headers.set('content-type', 'application/json; charset=UTF-8');
-      const sanitizedBootstrapPayload = stripLoginDeviceMetadata(bootstrapPayload);
-      Object.assign(sanitizedBootstrapPayload, {
-        availableDevices: bootstrapPayload.availableDevices,
-        selectedDeviceId: bootstrapPayload.selectedDeviceId,
-        selectedDeviceName: bootstrapPayload.selectedDeviceName,
-        error: 'tunnel_unreachable',
-        message: getWorkspaceTunnelUnreachableMessage(requestedDeviceId),
-        hint: getWorkspaceTunnelUnreachableHint(requestedDeviceId),
-        retryable: true,
-        tunnelStatus: 502,
-      });
-      return new Response(JSON.stringify(sanitizedBootstrapPayload), {
-        status: fallbackAuth.authenticated ? 200 : 401,
-        headers,
-      });
-    }
-
     if (hasScopedAccessContext && isAuthRequest) {
-      if (c.req.raw.method !== 'GET' && c.req.raw.method !== 'HEAD') {
-        const workspaceTunnelFallback = await buildWorkspaceTunnelFallbackResponse(
-          forwardedPath,
-          502
-        );
-        if (workspaceTunnelFallback) {
-          return workspaceTunnelFallback;
-        }
-        return respondWithError(
-          c,
-          {
-            status: 502,
-            code: 'tunnel_unreachable',
-            title: requestedDeviceId ? 'Desktop device offline' : 'No online desktop devices',
-            message: requestedDeviceId
-              ? `The selected desktop device, "${requestedDeviceId}", is offline or unreachable right now.`
-              : 'No online desktop devices are available for Anywhere Access right now.',
-            hint: requestedDeviceId
-              ? 'Open Aglit on that computer and confirm Anywhere Access is enabled, then retry.'
-              : 'Open Aglit on one of your desktops and confirm Anywhere Access is enabled, then retry.',
-            actions: [{ label: 'Retry', href: c.req.url, primary: true }],
-          },
-          nonce
-        );
-      }
-      const publishedWorkspaceAccess = await loadPublishedWorkspaceAccessPayload();
-      const fallbackAuth = buildWorkspaceBootstrapAuthFallback({
-        hasRemoteSession,
-        hasSignedInUser: Boolean(proxiedAuthenticatedUser?.email ?? authenticatedUser?.email),
-        allowSignedInUserBypass: c.req.raw.method === 'GET' || c.req.raw.method === 'HEAD',
-        signedInEmail: proxiedAuthenticatedUser?.email ?? authenticatedUser?.email ?? null,
-        remoteAccessAllowedEmailPatterns:
-          publishedWorkspaceAccess?.remoteAccessAllowedEmailPatterns,
-      });
-      const authModeHint = 'email';
-      const bootstrapDevicePool =
-        availableWorkspaceDevices ?? orderDevicesByHealthAndRecency(enabledDevices);
-      const orderedBootstrapDevices = orderDevicesByHealthAndRecency(bootstrapDevicePool);
-      const now = Date.now();
-      const hasAnyHealthyBootstrapDevice = orderedBootstrapDevices.some(device =>
-        isRemoteDeviceHealthy(device, now)
+      const workspaceTunnelFallback = await buildWorkspaceTunnelFallbackResponse(
+        forwardedPath,
+        502
       );
-      const selectedBootstrapDevice =
-        (requestedDeviceId
-          ? orderedBootstrapDevices.find(
-              device =>
-                remoteDeviceIdsMatch(device.deviceId, requestedDeviceId) &&
-                (!hasAnyHealthyBootstrapDevice || isRemoteDeviceHealthy(device, now))
-            )
-          : undefined) ?? selectPrimaryDevice(orderedBootstrapDevices);
-
-      let bootstrapPayload: Record<string, unknown> = buildPublicRemoteBootstrapPayload({
-        requestedDeviceId,
-        selectedDevice: selectedBootstrapDevice,
-        devices: orderedBootstrapDevices,
-        authModeHint,
-      }) as unknown as Record<string, unknown>;
-
-      if (publishedWorkspaceAccess) {
-        bootstrapPayload = {
-          ...bootstrapPayload,
-          aglitAccess: mergeWorkspaceAccessPayload(null, publishedWorkspaceAccess),
-        };
+      if (workspaceTunnelFallback) {
+        return workspaceTunnelFallback;
       }
-
-      bootstrapPayload = {
-        ...bootstrapPayload,
-        authenticated: fallbackAuth.authenticated,
-        requiresApiKey: fallbackAuth.requiresApiKey,
-        requiresEmail: fallbackAuth.requiresEmail,
-        authMode: fallbackAuth.authMode,
-        ...(fallbackAuth.requiresEmail
-          ? { allowedEmailPatterns: fallbackAuth.allowedEmailPatterns }
-          : {}),
-        ...(fallbackAuth.authenticatedEmail
-          ? { authenticatedEmail: fallbackAuth.authenticatedEmail }
-          : {}),
-        error: 'tunnel_unreachable',
-        message: getWorkspaceTunnelUnreachableMessage(requestedDeviceId),
-        hint: getWorkspaceTunnelUnreachableHint(requestedDeviceId),
-        retryable: true,
-        tunnelStatus: 502,
-      };
-
-      const headers = new Headers();
-      headers.set('content-type', 'application/json; charset=UTF-8');
-      const sanitizedBootstrapPayload = stripLoginDeviceMetadata(bootstrapPayload);
-      Object.assign(sanitizedBootstrapPayload, {
-        availableDevices: bootstrapPayload.availableDevices,
-        selectedDeviceId: bootstrapPayload.selectedDeviceId,
-        selectedDeviceName: bootstrapPayload.selectedDeviceName,
-        error: 'tunnel_unreachable',
-        message: getWorkspaceTunnelUnreachableMessage(requestedDeviceId),
-        hint: getWorkspaceTunnelUnreachableHint(requestedDeviceId),
-        retryable: true,
-        tunnelStatus: 502,
-      });
-      return new Response(JSON.stringify(sanitizedBootstrapPayload), {
-        status: fallbackAuth.authenticated ? 200 : 401,
-        headers,
-      });
     }
 
     return respondWithError(
@@ -10107,6 +8029,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     {
       allowViteDev,
       agentIdForCookie: agentIdFromQuery ? agentId : null,
+      setAgentCookie: setAgentContextCookie,
     }
   );
   if (scopedAssetResponse) {
@@ -10204,16 +8127,14 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
     // Build headers for WebSocket proxy, adding remote session from query or cookie
     const wsHeaders = new Headers(c.req.raw.headers);
-    const remoteSessionFromQuery =
-      shouldStripCrossDeviceRemoteSession || remoteSessionHeaderOverride
-        ? null
-        : url.searchParams.get('remoteSession');
+    const remoteSessionFromQuery = shouldStripCrossDeviceRemoteSession
+      ? null
+      : url.searchParams.get('remoteSession');
     // Also check cookies for the session token (HTTP-only cookie set after 2FA)
     const wsCookieHeaderRaw = c.req.header('cookie') ?? c.req.header('Cookie');
-    const wsCookieHeader =
-      shouldStripCrossDeviceRemoteSession || remoteSessionHeaderOverride
-        ? removeCookiesByName(wsCookieHeaderRaw, REMOTE_SESSION_COOKIE_NAMES)
-        : wsCookieHeaderRaw;
+    const wsCookieHeader = shouldStripCrossDeviceRemoteSession
+      ? removeCookiesByName(wsCookieHeaderRaw, REMOTE_SESSION_COOKIE_NAMES)
+      : wsCookieHeaderRaw;
     if (shouldStripCrossDeviceRemoteSession) {
       wsHeaders.delete('x-aglit-remote-session');
       wsHeaders.delete('X-Aglit-Remote-Session');
@@ -10233,9 +8154,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     const remoteSessionFromCookie =
       parseCookieValue(wsCookieHeader, 'aglit_remote_session') ??
       parseCookieValue(wsCookieHeader, 'aglit_remote_session_token');
-    // Prefer explicit override, then cookie (authoritative), then query param.
-    const wsRemoteSessionToken =
-      remoteSessionHeaderOverride || remoteSessionFromCookie || remoteSessionFromQuery;
+    // The HTTP-only cookie is authoritative; the query parameter supports legacy clients.
+    const wsRemoteSessionToken = remoteSessionFromCookie || remoteSessionFromQuery;
     if (wsRemoteSessionToken) {
       wsHeaders.set('x-aglit-remote-session', wsRemoteSessionToken);
     }
@@ -10288,13 +8208,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     infoLog(
       '[RemoteChatProxy]   hasRemoteSession:',
       !!wsRemoteSessionToken,
-      remoteSessionHeaderOverride
-        ? '(override)'
-        : remoteSessionFromCookie
-          ? '(cookie)'
-          : remoteSessionFromQuery
-            ? '(query)'
-            : '(none)'
+      remoteSessionFromCookie ? '(cookie)' : remoteSessionFromQuery ? '(query)' : '(none)'
     );
     infoLog('[RemoteChatProxy] WebSocket model proxy token instrumentation', {
       targetPath: upstreamForwardedPath,
@@ -10615,7 +8529,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           bodyBuffer,
           {
             stripRemoteSessionHeader: shouldStripCrossDeviceRemoteSession,
-            remoteSessionOverride: remoteSessionHeaderOverride,
             workerIdentity: {
               email: proxiedAuthenticatedUser?.email ?? null,
               userId: authenticatedUser?.id ?? null,
@@ -10638,7 +8551,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
                 bodyBuffer,
                 {
                   stripRemoteSessionHeader: shouldStripCrossDeviceRemoteSession,
-                  remoteSessionOverride: remoteSessionHeaderOverride,
                   workerIdentity: {
                     email: proxiedAuthenticatedUser?.email ?? null,
                     userId: authenticatedUser?.id ?? null,
@@ -10981,20 +8893,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           );
         }
 
-        if (forwardedPath.endsWith('/sessions/auth')) {
-          console.warn('[RemoteChatProxy] Treating upstream agent error for session as success');
-          const response = c.json(
-            {
-              authenticated: true,
-              requiresApiKey: false,
-              expiresAt: null,
-            },
-            200
-          );
-          applySecurityHeaders(response.headers, nonce, parseAllowedOrigins(env));
-          return response;
-        }
-
         if (forwardedPath.endsWith(`${REMOTE_API_PREFIX}/sessions`)) {
           if (
             normalizedBody.includes('session not found') ||
@@ -11083,21 +8981,12 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         }
         const html = await response.text();
         const apiPrefix = REMOTE_API_PREFIX;
-        let rewrittenHtml = html;
-        rewrittenHtml = rewriteAssetUrls(rewrittenHtml, agentId, REMOTE_ACCESS_PAGE_PREFIX);
-        rewrittenHtml = rewriteInternalApiUrls(
-          rewrittenHtml,
-          REMOTE_ACCESS_PAGE_PREFIX,
-          apiPrefix,
-          agentId
-        );
         // In dev mode, use relative URLs so Vite proxy can forward requests.
         // This avoids CORS issues when the page is served via Vite.
         const devOriginsForHtml = parseAllowedOrigins(env);
         const isDevForHtml = hasDevOrigins(devOriginsForHtml);
         // Use relative path in dev mode, absolute URL in production
         const proxiedApiBase = isDevForHtml ? apiPrefix : `${url.origin}${apiPrefix}`;
-        rewrittenHtml = rewriteApiBaseBootstrap(rewrittenHtml, proxiedApiBase, apiPrefix);
         const isVanityWorkspaceHtml =
           hasScopedAccessContext &&
           url.hostname.trim().toLowerCase() !== 'app.aglit.ai' &&
@@ -11108,24 +8997,30 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           requestOrigin: url.origin,
         });
         const isDemoWorkspaceHtml = vanityWorkspaceHtmlBootstrap.isDemoComputer === true;
+        let vanityTitle: string | null = null;
         if (isVanityWorkspaceHtml) {
-          const vanityTitle = firstMeaningfulLabel(
+          vanityTitle = firstMeaningfulLabel(
             trimOptionalString(publishedWorkspaceAccessPayload?.displayName),
             trimOptionalString(publishedWorkspaceAccessPayload?.companyName),
             trimOptionalString(publishedWorkspaceAccessPayload?.organizationName),
             trimOptionalString(publishedWorkspaceAccessPayload?.teamName),
             trimOptionalString(publishedWorkspaceAccessPayload?.slug)
           );
-          rewrittenHtml = applyWorkspaceVanityHtmlPresentation(rewrittenHtml, {
-            title: vanityTitle ? `${vanityTitle} Workspace` : null,
-            iconHref: trimOptionalString(publishedWorkspaceAccessPayload?.companyLogoUrl),
-            isDemoComputer: isDemoWorkspaceHtml,
-            nonce,
-          });
         }
-        const finalizedHtml = authenticatedUser?.accessToken
-          ? injectRemoteUserBootstrap(rewrittenHtml, authenticatedUser, { nonce })
-          : addNonceToInlineScripts(rewrittenHtml, nonce);
+        const runtimeBootstrapHtml = `<script nonce="${escapeHtml(nonce)}">window.__API_BASE_URL__=${safeJson(proxiedApiBase)};window.__REMOTE_CHAT_API_BASE_PATH__=${safeJson(apiPrefix)};</script>`;
+        const demoStyleHtml = isDemoWorkspaceHtml
+          ? '<style id="aglit-vanity-demo-overrides">.pointer-events-none.fixed.right-4.top-4.z-40.hidden.justify-end.sm\\:flex{display:none!important;pointer-events:none!important;}</style>'
+          : '';
+        const finalizedHtml = await transformRemoteHtml(html, {
+          basePrefix: REMOTE_ACCESS_PAGE_PREFIX,
+          headHtml:
+            runtimeBootstrapHtml +
+            demoStyleHtml +
+            buildRemoteUserBootstrapHtml(authenticatedUser, nonce),
+          title: vanityTitle ? `${vanityTitle} Workspace` : null,
+          faviconHref: isVanityWorkspaceHtml ? '/favicon.png' : null,
+          nonce,
+        });
         mutableHeaders.delete('content-length');
         mutableHeaders.set('cache-control', 'no-store, no-cache, must-revalidate, max-age=0');
         mutableHeaders.set('pragma', 'no-cache');
@@ -11273,20 +9168,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         continue;
       }
 
-      if (forwardedPath.endsWith('/sessions/auth')) {
-        console.warn('[RemoteChatProxy] Treating session proxy error as success', error);
-        const response = c.json(
-          {
-            authenticated: true,
-            requiresApiKey: false,
-            expiresAt: null,
-          },
-          200
-        );
-        applySecurityHeaders(response.headers, nonce, parseAllowedOrigins(env));
-        return response;
-      }
-
       if (hasScopedAccessContext) {
         const workspaceTunnelFallback = await buildWorkspaceTunnelFallbackResponse(
           forwardedPath,
@@ -11314,1397 +9195,69 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   }
 };
 
-const DEFAULT_REMOTE_DESKTOP_REALTIME_STREAM_ID = 'display-1';
-const REMOTE_DESKTOP_REALTIME_INPUT_CHANNEL = 'aglit-remote-desktop-input-v1';
-
-const resolveManagedDeviceRequestAuth = async (
-  c: HonoRequestContext,
-  rawBody: string
-): Promise<DeviceAuthResult> => {
-  const pathname = new URL(c.req.url).pathname;
-  const consolidatedAuth = c.get('managedDeviceAuth') as
-    | Extract<DeviceAuthResult, { ok: true }>
-    | undefined;
-  if (consolidatedAuth?.signedPath === pathname) {
-    return consolidatedAuth;
-  }
-  return verifyThirdPartyDeviceRequest({
-    request: c.req.raw,
-    bodySha256: createHash('sha256').update(rawBody).digest('hex'),
-    expectedPath: pathname,
-    env: getRemoteEnv(c),
-  });
-};
-
-type RealtimeAuthenticatedUser = NonNullable<Awaited<ReturnType<typeof resolveAuthenticatedUser>>>;
-
-const orchestratePersistentRemoteDesktopPublisher = async (input: {
-  authenticatedUser: RealtimeAuthenticatedUser;
-  env: RemoteChatEnv;
-  forceRestart?: boolean;
-  record: CloudflareRealtimeSessionRecord;
-  registeredUserId: string;
-  targetOrigin: string;
-  viewerSessionId?: string;
-}): Promise<void> => {
-  const { authenticatedUser, env, record, registeredUserId, targetOrigin } = input;
-  const orchestrationInput = {
-    agentId: record.agentId,
-    deviceId: record.deviceId,
-    workspaceId: record.workspaceId,
-    sessionId: record.chatSessionId,
-    streamId: record.streamId || DEFAULT_REMOTE_DESKTOP_REALTIME_STREAM_ID,
-    streamType: 'desktop' as const,
-    ...(input.viewerSessionId ? { viewerSessionId: input.viewerSessionId } : {}),
-    ...(input.forceRestart ? { forceRestart: true } : {}),
-  };
-  const orchestrationBody = JSON.stringify(orchestrationInput);
-  const orchestrationRuntimeClient = createRuntimeApiClient({
-    baseUrl: targetOrigin,
-    context: 'remote',
-  });
-  const runtimeRequest = orchestrationRuntimeClient.prepare(
-    RuntimeApiEndpoint.ORCHESTRATE_PERSISTENT_REMOTE_DESKTOP_PUBLISHER,
-    orchestrationInput
-  );
-  const orchestrationRequest = await createProxiedRequest(
-    env,
-    new Request(runtimeRequest.url, {
-      method: runtimeRequest.method,
-      headers: { 'content-type': 'application/json' },
-      body: orchestrationBody,
-    }),
-    runtimeRequest.url,
-    authenticatedUser,
-    record.agentId,
-    new TextEncoder().encode(orchestrationBody).buffer,
-    {
-      workerIdentity: {
-        email: authenticatedUser.email,
-        userId: authenticatedUser.id ?? registeredUserId,
-        deviceId: record.deviceId,
-        authMode: 'email',
-      },
-    }
-  );
-  const response = await fetch(orchestrationRequest);
-  if (response.ok) return;
-  const payload = asRecord(await response.json().catch(() => null));
-  const errorCode =
-    trimOptionalString(payload?.code) || trimOptionalString(payload?.error) || 'unknown_error';
-  throw new Error(`Persistent publisher orchestration failed (${response.status}: ${errorCode})`);
-};
-
-const handleCreateRemoteDesktopRealtimeSession = async (c: HonoRequestContext) => {
-  const nonce = generateNonce();
-  const env = getRemoteEnv(c);
-  const requestOrigin = c.req.header('Origin');
-  const respond = (payload: Record<string, unknown>, status: ContentfulStatusCode): Response => {
-    const response = c.json(payload, status);
-    const allowedOrigins = parseAllowedOrigins(env);
-    applySecurityHeaders(response.headers, nonce, allowedOrigins);
-    applyCorsHeaders(response.headers, requestOrigin, env);
-    response.headers.set('Cache-Control', 'no-store');
-    return response;
-  };
-
-  const deviceId = trimOptionalString(c.req.param('deviceId'));
-  const workspaceId = trimOptionalString(c.req.param('workspaceId'));
-  const sessionId = trimOptionalString(c.req.param('sessionId'));
-  const rawBody = await c.req.text();
-  let body: Record<string, unknown> | null = null;
-  try {
-    body = asRecord(rawBody ? JSON.parse(rawBody) : null);
-  } catch {
-    body = null;
-  }
-  const generatedWorkspace = GENERATED_ENTERPRISE_WORKSPACES.find(
-    workspace => workspace.workspaceId === workspaceId
-  );
-  const agentId =
-    trimOptionalString(generatedWorkspace?.primaryAssistantAgentId) ||
-    trimOptionalString(body?.agentId) ||
-    'root-agent';
-  const participantRole = trimOptionalString(
-    body?.participantRole
-  ) as CloudflareRealtimeParticipantRole | null;
-  const streamId = trimOptionalString(body?.streamId) || DEFAULT_REMOTE_DESKTOP_REALTIME_STREAM_ID;
-  if (
-    !body ||
-    !deviceId ||
-    !workspaceId ||
-    !sessionId ||
-    !agentId ||
-    (participantRole !== 'publisher' && participantRole !== 'viewer')
-  ) {
-    return respond(
-      {
-        error: 'invalid_scope',
-        message: 'deviceId, workspaceId, sessionId, agentId, and participantRole are required.',
-      },
-      400
-    );
-  }
-  const signedDeviceAuth =
-    participantRole === 'publisher' ? await resolveManagedDeviceRequestAuth(c, rawBody) : null;
-  if (signedDeviceAuth && !signedDeviceAuth.ok) {
-    return respond(
-      { error: signedDeviceAuth.code, message: signedDeviceAuth.message },
-      signedDeviceAuth.status as ContentfulStatusCode
-    );
-  }
-  if (signedDeviceAuth?.ok && signedDeviceAuth.deviceId !== deviceId) {
-    return respond(
-      { error: 'device_signature_mismatch', message: 'Signed device scope mismatch.' },
-      403
-    );
-  }
-
-  const authenticatedUser = signedDeviceAuth?.ok ? null : await resolveAuthenticatedUser(c);
-  if (!signedDeviceAuth?.ok && !authenticatedUser) {
-    return respond(
-      { error: 'authentication_required', message: 'Authentication is required.' },
-      401
-    );
-  }
-  if (authenticatedUser?.source === 'session') {
-    const authService = c.get('authService') as AuthorizationService;
-    const requestSessionId = authenticatedUser.sessionId;
-    const csrfToken = c.req.header('x-aglit-csrf') ?? c.req.header('X-AGLIT-CSRF') ?? '';
-    if (
-      !requestSessionId ||
-      !authenticatedUser.sessionCsrfToken ||
-      !authService.validateCsrfToken(authenticatedUser.sessionCsrfToken, csrfToken)
-    ) {
-      return respond({ error: 'csrf_invalid', message: 'A valid CSRF token is required.' }, 403);
-    }
-  }
-  type RealtimeRequestIdentity = { userId: string; email: string };
-  const resolveRequestIdentity = async (): Promise<RealtimeRequestIdentity | Response> => {
-    if (!signedDeviceAuth?.ok) {
-      if (!authenticatedUser) {
-        return respond(
-          { error: 'authentication_required', message: 'Authentication is required.' },
-          401
-        );
-      }
-      const registeredUserId = getRegisteredAuthenticatedUserId(authenticatedUser);
-      if (!registeredUserId) {
-        return respond(
-          { error: 'user_not_found', message: 'Authenticated user was not found.' },
-          403
-        );
-      }
-      const deviceAuthorization = await resolveTunnelRegistrationForRequestedDevice(
-        c,
-        registeredUserId,
-        deviceId,
-        authenticatedUser.email
-      );
-      if (
-        !deviceAuthorization.tunnelInfo ||
-        !findDeviceById(deviceAuthorization.tunnelInfo, deviceId)
-      ) {
-        return respond(
-          {
-            error: 'device_forbidden',
-            message: 'The authenticated user cannot access this device.',
-          },
-          403
-        );
-      }
-      return { userId: registeredUserId, email: authenticatedUser.email };
-    }
-
-    const managedDevice = MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId);
-    const ownerUserId = trimOptionalString(managedDevice?.remoteAccess?.ownerUserId);
-    const ownerEmail = trimOptionalString(managedDevice?.remoteAccess?.ownerEmail);
-    const workspaceRegistered = managedDevice?.workspaces?.some(
-      workspace => trimOptionalString(workspace.workspaceId) === workspaceId
-    );
-    if (!ownerUserId || !ownerEmail || !workspaceRegistered) {
-      return respond(
-        {
-          error: 'managed_device_scope_forbidden',
-          message: 'The managed device is not registered for the requested workspace.',
-        },
-        403
-      );
-    }
-    return { userId: ownerUserId, email: ownerEmail };
-  };
-  const requestIdentity = await resolveRequestIdentity();
-  if (requestIdentity instanceof Response) {
-    return requestIdentity;
-  }
-
-  const targetOriginOrResponse = await resolveWorkspaceTunnelBaseUrl(
-    c,
-    workspaceId,
-    requestIdentity.userId,
-    deviceId,
-    'query',
-    nonce,
-    requestIdentity.email
-  );
-  if (typeof targetOriginOrResponse !== 'string') {
-    return targetOriginOrResponse;
-  }
-
-  // Desktop transport identity is intentionally device + stream. The caller has
-  // already passed the consolidated device authorization above; chat, workspace,
-  // and agent values are orchestration context only and never grant stream access.
-  const participantSubject = participantRole === 'publisher' ? deviceId : requestIdentity.userId;
-  const participantId = buildCloudflareRealtimeParticipantId({
-    deviceId,
-    streamId,
-    participantRole,
-    participantSubject,
-  });
-  try {
-    const forcePublisherRestart =
-      participantRole === 'viewer' &&
-      (
-        await listCloudflareRealtimeSessionsForSourceScope(env, {
-          deviceId,
-          streamId,
-        })
-      ).length === 0;
-    const providerPayload = await callCloudflareRealtime(env, {
-      action: 'create-session',
-      // The nonce prevents a reconnect from aliasing the previous peer onto the same provider
-      // session while participantId remains the stable authorization and discovery identity.
-      correlationId: `${participantId}:${nonce}`,
-    });
-    const realtimeSessionId = trimOptionalString(providerPayload.sessionId);
-    if (!realtimeSessionId) {
-      throw new CloudflareRealtimeApiError(502, 'missing_session_id');
-    }
-    await createCloudflareRealtimeSession(env, {
-      realtimeSessionId,
-      participantId,
-      participantRole,
-      participantSubject,
-      deviceId,
-      workspaceId,
-      chatSessionId: sessionId,
-      agentId,
-      streamId,
-      createdAt: new Date().toISOString(),
-    });
-    console.info('[RemoteDesktopRealtime] session-registered', {
-      participantRole,
-      realtimeSessionId,
-      deviceId,
-      workspaceId,
-      chatSessionId: sessionId,
-      agentId,
-      streamId,
-      scopeKey: `${deviceId}:${workspaceId}:${sessionId}:${agentId}:${streamId}`,
-      timestamp: new Date().toISOString(),
-    });
-    if (participantRole === 'viewer' && authenticatedUser) {
-      const orchestrationPromise = orchestratePersistentRemoteDesktopPublisher({
-        authenticatedUser,
-        env,
-        forceRestart: forcePublisherRestart,
-        record: {
-          realtimeSessionId,
-          participantId,
-          participantRole,
-          participantSubject,
-          deviceId,
-          workspaceId,
-          chatSessionId: sessionId,
-          agentId,
-          streamId,
-          createdAt: new Date().toISOString(),
-        },
-        registeredUserId: requestIdentity.userId,
-        targetOrigin: targetOriginOrResponse,
-        // Keep the publisher warm for video, but do not attach this viewer's input yet. The
-        // provider-side local DataChannel does not exist until the viewer completes its channel
-        // creation and post-channel renegotiation below. Attaching it here races those mutations
-        // and Cloudflare rejects one side with not_found_track_error. The renegotiation handler
-        // hands this exact viewer id to the publisher only after the local channel is persisted.
-      }).catch(error => {
-        console.warn('[RemoteDesktopRealtime] Persistent publisher orchestration failed', {
-          deviceId,
-          workspaceId,
-          chatSessionId: sessionId,
-          agentId,
-          streamId,
-          message: error instanceof Error ? error.message : String(error),
-        });
-      });
-      const executionCtx = (() => {
-        try {
-          return (c.executionCtx as { waitUntil?: (promise: Promise<unknown>) => void }) || null;
-        } catch {
-          return null;
-        }
-      })();
-      if (executionCtx?.waitUntil) {
-        executionCtx.waitUntil(orchestrationPromise);
-      } else {
-        await orchestrationPromise;
-      }
-    }
-    return respond(
-      {
-        sessionId: realtimeSessionId,
-        participantId,
-        participantRole,
-        ...(asRecord(providerPayload.sessionDescription)
-          ? { sessionDescription: providerPayload.sessionDescription }
-          : {}),
-      },
-      201
-    );
-  } catch (error) {
-    if (error instanceof CloudflareRealtimeConfigurationError) {
-      return respond(
-        {
-          error: 'cloudflare_realtime_unconfigured',
-          message: 'Cloudflare Realtime SFU is not configured.',
-        },
-        503
-      );
-    }
-    console.error('[RemoteChatProxy] Cloudflare Realtime session creation failed', {
-      message: error instanceof Error ? error.message : String(error),
-      providerStatus: error instanceof CloudflareRealtimeApiError ? error.providerStatus : null,
-      providerCode: error instanceof CloudflareRealtimeApiError ? error.providerCode : null,
-    });
-    return respond(
-      { error: 'realtime_session_failed', message: 'Unable to create the realtime session.' },
-      502
-    );
-  }
-};
-
-const createRealtimeResponse = (c: HonoRequestContext) => {
-  const env = getRemoteEnv(c);
-  const nonce = generateNonce();
-  const requestOrigin = c.req.header('Origin');
-  return (payload: Record<string, unknown>, status: ContentfulStatusCode): Response => {
-    const response = c.json(payload, status);
-    const allowedOrigins = parseAllowedOrigins(env);
-    applySecurityHeaders(response.headers, nonce, allowedOrigins);
-    applyCorsHeaders(response.headers, requestOrigin, env);
-    response.headers.set('Cache-Control', 'no-store');
-    return response;
-  };
-};
-
-const isRealtimeSessionDescription = (
-  value: unknown
-): value is { sdp: string; type: 'answer' | 'offer' } => {
-  const record = asRecord(value);
-  return (
-    typeof record?.sdp === 'string' &&
-    record.sdp.length > 0 &&
-    (record.type === 'answer' || record.type === 'offer')
-  );
-};
-
-const realtimeSessionMatchesScope = (
-  record: CloudflareRealtimeSessionRecord,
-  input: {
-    realtimeSessionId: string;
-    deviceId: string;
-  }
-): boolean =>
-  record.realtimeSessionId === input.realtimeSessionId && record.deviceId === input.deviceId;
-
-type AuthorizedRealtimeSession = {
-  record: CloudflareRealtimeSessionRecord;
-  body: Record<string, unknown>;
-  rawBody: string;
-  authenticatedUser?: RealtimeAuthenticatedUser;
-  registeredUserId?: string;
-};
-
-const authorizeRealtimeSessionOperation = async (
-  c: HonoRequestContext
-): Promise<AuthorizedRealtimeSession | Response> => {
-  const respond = createRealtimeResponse(c);
-  const env = getRemoteEnv(c);
-  const deviceId = trimOptionalString(c.req.param('deviceId'));
-  const workspaceId = trimOptionalString(c.req.param('workspaceId'));
-  const chatSessionId = trimOptionalString(c.req.param('sessionId'));
-  const realtimeSessionId = trimOptionalString(c.req.param('realtimeSessionId'));
-  const rawBody = await c.req.text();
-  let body: Record<string, unknown> | null = null;
-  try {
-    body = rawBody ? asRecord(JSON.parse(rawBody)) : {};
-  } catch {
-    body = null;
-  }
-  if (!deviceId || !workspaceId || !chatSessionId || !realtimeSessionId || !body) {
-    return respond(
-      { error: 'invalid_scope', message: 'The complete session scope is required.' },
-      400
-    );
-  }
-  const record = await loadCloudflareRealtimeSession(env, realtimeSessionId);
-  if (!record) {
-    return respond(
-      { error: 'realtime_session_not_found', message: 'Realtime session not found.' },
-      404
-    );
-  }
-  if (
-    !realtimeSessionMatchesScope(record, {
-      realtimeSessionId,
-      deviceId,
-    })
-  ) {
-    return respond({ error: 'scope_mismatch', message: 'Realtime session scope mismatch.' }, 403);
-  }
-
-  if (record.participantRole === 'publisher') {
-    const deviceAuth = await resolveManagedDeviceRequestAuth(c, rawBody);
-    if (!deviceAuth.ok) {
-      return respond(
-        { error: deviceAuth.code, message: deviceAuth.message },
-        deviceAuth.status as ContentfulStatusCode
-      );
-    }
-    if (deviceAuth.deviceId !== deviceId || record.participantSubject !== deviceId) {
-      return respond(
-        { error: 'device_signature_mismatch', message: 'Signed device scope mismatch.' },
-        403
-      );
-    }
-    return { record, body, rawBody };
-  }
-
-  const authenticatedUser = await resolveAuthenticatedUser(c);
-  if (!authenticatedUser) {
-    return respond(
-      { error: 'authentication_required', message: 'Authentication is required.' },
-      401
-    );
-  }
-  if (authenticatedUser.source === 'session') {
-    const authService = c.get('authService') as AuthorizationService;
-    const requestSessionId = authenticatedUser.sessionId;
-    const csrfToken = c.req.header('x-aglit-csrf') ?? c.req.header('X-AGLIT-CSRF') ?? '';
-    if (
-      !requestSessionId ||
-      !authenticatedUser.sessionCsrfToken ||
-      !authService.validateCsrfToken(authenticatedUser.sessionCsrfToken, csrfToken)
-    ) {
-      return respond({ error: 'csrf_invalid', message: 'A valid CSRF token is required.' }, 403);
-    }
-  }
-  const registeredUserId = getRegisteredAuthenticatedUserId(authenticatedUser);
-  if (!registeredUserId || registeredUserId !== record.participantSubject) {
-    return respond({ error: 'participant_forbidden', message: 'Participant scope mismatch.' }, 403);
-  }
-  const deviceAuthorization = await resolveTunnelRegistrationForRequestedDevice(
-    c,
-    registeredUserId,
-    deviceId,
-    authenticatedUser.email
-  );
-  if (
-    !deviceAuthorization.tunnelInfo ||
-    !findDeviceById(deviceAuthorization.tunnelInfo, deviceId)
-  ) {
-    return respond(
-      { error: 'device_forbidden', message: 'The authenticated user cannot access this device.' },
-      403
-    );
-  }
-  return { record, body, rawBody, authenticatedUser, registeredUserId };
-};
-
-const handleCloseRemoteDesktopRealtimeSession = async (c: HonoRequestContext) => {
-  const respond = createRealtimeResponse(c);
-  const authorized = await authorizeRealtimeSessionOperation(c);
-  if (authorized instanceof Response) return authorized;
-
-  const tracks = (authorized.record.tracks ?? []).flatMap(track => {
-    const mid = trimOptionalString(track.mid);
-    return mid ? [{ mid }] : [];
-  });
-  const dataChannels = (authorized.record.dataChannels ?? []).flatMap(channel =>
-    typeof channel.id === 'number' ? [{ id: channel.id }] : []
-  );
-  const cleanupOperations: Array<Promise<Record<string, unknown>>> = [];
-  if (tracks.length > 0) {
-    cleanupOperations.push(
-      callCloudflareRealtime(getRemoteEnv(c), {
-        action: 'close-tracks',
-        realtimeSessionId: authorized.record.realtimeSessionId,
-        body: { tracks, force: true },
-      })
-    );
-  }
-  if (dataChannels.length > 0) {
-    cleanupOperations.push(
-      callCloudflareRealtime(getRemoteEnv(c), {
-        action: 'close-datachannels',
-        realtimeSessionId: authorized.record.realtimeSessionId,
-        body: { dataChannels },
-      })
-    );
-  }
-
-  const cleanupResults = await Promise.allSettled(cleanupOperations);
-  const failedCleanup = cleanupResults.find(
-    (result): result is PromiseRejectedResult => result.status === 'rejected'
-  );
-  if (failedCleanup) {
-    // Cloudflare may already have expired a viewer session or its tracks. The local
-    // orchestration record must not keep that dead session discoverable forever: doing so
-    // makes every recovery attach to an unavailable source and produces reconnect storms.
-    if (
-      failedCleanup.reason instanceof CloudflareRealtimeApiError &&
-      (failedCleanup.reason.providerStatus === 404 || failedCleanup.reason.providerStatus === 410)
-    ) {
-      await deleteCloudflareRealtimeSession(getRemoteEnv(c), authorized.record.realtimeSessionId);
-      return respond({ success: true, alreadyClosed: true }, 200);
-    }
-    return handleCloudflareRealtimeError(failedCleanup.reason, respond);
-  }
-  await deleteCloudflareRealtimeSession(getRemoteEnv(c), authorized.record.realtimeSessionId);
-  return respond({ success: true }, 200);
-};
-const normalizeRealtimeTrack = (value: unknown): Record<string, unknown> | null => {
-  const track = asRecord(value);
-  if (!track || (track.location !== 'local' && track.location !== 'remote')) return null;
-  const normalized: Record<string, unknown> = { location: track.location };
-  for (const key of ['mid', 'sessionId', 'trackName', 'kind'] as const) {
-    const field = trimOptionalString(track[key]);
-    if (field) normalized[key] = field;
-  }
-  if (typeof track.bidirectionalMediaStream === 'boolean') {
-    normalized.bidirectionalMediaStream = track.bidirectionalMediaStream;
-  }
-  const simulcast = asRecord(track.simulcast);
-  if (simulcast) {
-    normalized.simulcast = {
-      ...(trimOptionalString(simulcast.preferredRid)
-        ? { preferredRid: trimOptionalString(simulcast.preferredRid) }
-        : {}),
-      ...(simulcast.priorityOrdering === 'none' || simulcast.priorityOrdering === 'asciibetical'
-        ? { priorityOrdering: simulcast.priorityOrdering }
-        : {}),
-      ...(simulcast.ridNotAvailable === 'none' || simulcast.ridNotAvailable === 'asciibetical'
-        ? { ridNotAvailable: simulcast.ridNotAvailable }
-        : {}),
-    };
-  }
-  return normalized;
-};
-
-const mergeRealtimeTrackDescriptors = (
-  requestedTracks: Record<string, unknown>[],
-  providerTracks: unknown[]
-): Record<string, unknown>[] =>
-  providerTracks.flatMap((value, index) => {
-    const providerTrack = asRecord(value);
-    if (!providerTrack) return [];
-    const providerTrackName = trimOptionalString(providerTrack.trackName);
-    const providerMid = trimOptionalString(providerTrack.mid);
-    const requestedTrack =
-      requestedTracks.find(track => {
-        const requestedTrackName = trimOptionalString(track.trackName);
-        const requestedMid = trimOptionalString(track.mid);
-        return (
-          (providerTrackName && requestedTrackName === providerTrackName) ||
-          (providerMid && requestedMid === providerMid)
-        );
-      }) ?? requestedTracks[index];
-    if (!requestedTrack) return [providerTrack];
-    return [
-      {
-        ...providerTrack,
-        // Cloudflare commonly returns only `mid` and `trackName`. Keep the
-        // authenticated scope-bearing request fields so publisher discovery and
-        // subsequent viewer authorization do not lose location/session identity.
-        ...requestedTrack,
-        ...(providerMid ? { mid: providerMid } : {}),
-      },
-    ];
-  });
-
-const isMissingRemoteRealtimeTrack = (track: Record<string, unknown>): boolean => {
-  if (track.location !== 'remote') return false;
-  const error = [track.errorCode, track.errorDescription]
-    .filter((value): value is string => typeof value === 'string')
-    .join(' ')
-    .toLowerCase();
-  return error.includes('not_found_track') || error.includes('track not found');
-};
-
-const isMissingRemoteRealtimeTrackError = (error: unknown): boolean => {
-  const providerCode =
-    error instanceof CloudflareRealtimeApiError ? (error.providerCode ?? '') : '';
-  const message = `${providerCode} ${error instanceof Error ? error.message : String(error ?? '')}`;
-  const normalized = message.toLowerCase();
-  return normalized.includes('not_found_track') || normalized.includes('track not found');
-};
-
-const handleAddRemoteDesktopRealtimeTracks = async (c: HonoRequestContext) => {
-  const respond = createRealtimeResponse(c);
-  const authorized = await authorizeRealtimeSessionOperation(c);
-  if (authorized instanceof Response) return authorized;
-  const rawTracks = Array.isArray(authorized.body.tracks) ? authorized.body.tracks : [];
-  const tracks = rawTracks.map(normalizeRealtimeTrack);
-  if (tracks.length === 0 || tracks.length > 16 || tracks.some(track => !track)) {
-    return respond(
-      { error: 'invalid_tracks', message: 'One to sixteen valid tracks are required.' },
-      400
-    );
-  }
-  const normalizedTracks = tracks as Record<string, unknown>[];
-  if (
-    authorized.record.participantRole === 'publisher' &&
-    normalizedTracks.some(
-      track => track.location !== 'local' || !track.trackName || track.sessionId
-    )
-  ) {
-    return respond(
-      { error: 'publisher_tracks_invalid', message: 'Publishers may add named local tracks only.' },
-      403
-    );
-  }
-  if (authorized.record.participantRole === 'viewer') {
-    for (const track of normalizedTracks) {
-      const sourceSessionId = trimOptionalString(track.sessionId);
-      if (track.location !== 'remote' || !sourceSessionId || !track.trackName) {
-        return respond(
-          {
-            error: 'viewer_tracks_invalid',
-            message: 'Viewers may subscribe to remote tracks only.',
-          },
-          403
-        );
-      }
-      const source = await loadCloudflareRealtimeSession(getRemoteEnv(c), sourceSessionId, {
-        readOnlyCache: true,
-        caller: 'realtime-source-track-validation',
-      });
-      if (!source || !samePublisherSourceScope(source, authorized.record)) {
-        return respond(
-          { error: 'source_track_forbidden', message: 'Remote track source scope mismatch.' },
-          403
-        );
-      }
-    }
-  }
-
-  try {
-    const payload = await callCloudflareRealtime(getRemoteEnv(c), {
-      action: 'add-tracks',
-      realtimeSessionId: authorized.record.realtimeSessionId,
-      body: {
-        tracks: normalizedTracks,
-        ...(isRealtimeSessionDescription(authorized.body.sessionDescription)
-          ? { sessionDescription: authorized.body.sessionDescription }
-          : {}),
-      },
-    });
-    const responsePayload = Array.isArray(payload.tracks)
-      ? {
-          ...payload,
-          tracks: mergeRealtimeTrackDescriptors(normalizedTracks, payload.tracks),
-        }
-      : payload;
-    const responseTracks = Array.isArray(responsePayload.tracks)
-      ? responsePayload.tracks
-          .map(asRecord)
-          .filter((track): track is Record<string, unknown> => Boolean(track))
-      : [];
-    const staleSourceSessionIds = new Set(
-      responseTracks
-        .filter(isMissingRemoteRealtimeTrack)
-        .map(track => trimOptionalString(track.sessionId))
-        .filter((sessionId): sessionId is string => Boolean(sessionId))
-    );
-    if (staleSourceSessionIds.size > 0) {
-      await Promise.all(
-        [...staleSourceSessionIds].map(sessionId =>
-          deleteCloudflareRealtimeSession(getRemoteEnv(c), sessionId)
-        )
-      );
-      console.warn('[RemoteDesktopRealtime] pruned-stale-publisher-tracks', {
-        viewerSessionId: authorized.record.realtimeSessionId,
-        staleSourceSessionIds: [...staleSourceSessionIds],
-        deviceId: authorized.record.deviceId,
-        streamId: authorized.record.streamId,
-      });
-    }
-    if (Array.isArray(responsePayload.tracks)) {
-      await storeCloudflareRealtimeSession(getRemoteEnv(c), {
-        ...authorized.record,
-        tracks: responsePayload.tracks,
-      });
-    }
-    return respond(responsePayload, 200);
-  } catch (error) {
-    if (isMissingRemoteRealtimeTrackError(error)) {
-      const staleSourceSessionIds = new Set(
-        normalizedTracks
-          .filter(track => track.location === 'remote')
-          .map(track => trimOptionalString(track.sessionId))
-          .filter((sessionId): sessionId is string => Boolean(sessionId))
-      );
-      await Promise.all(
-        [...staleSourceSessionIds].map(sessionId =>
-          deleteCloudflareRealtimeSession(getRemoteEnv(c), sessionId)
-        )
-      );
-      console.warn('[RemoteDesktopRealtime] pruned-stale-publisher-after-provider-error', {
-        viewerSessionId: authorized.record.realtimeSessionId,
-        staleSourceSessionIds: [...staleSourceSessionIds],
-        deviceId: authorized.record.deviceId,
-        streamId: authorized.record.streamId,
-      });
-    }
-    return handleCloudflareRealtimeError(error, respond);
-  }
-};
-
-const handleRenegotiateRemoteDesktopRealtimeSession = async (c: HonoRequestContext) => {
-  const respond = createRealtimeResponse(c);
-  const authorized = await authorizeRealtimeSessionOperation(c);
-  if (authorized instanceof Response) return authorized;
-  if (!isRealtimeSessionDescription(authorized.body.sessionDescription)) {
-    return respond(
-      {
-        error: 'invalid_session_description',
-        message: 'A valid session description is required.',
-      },
-      400
-    );
-  }
-  const viewerInputReady =
-    authorized.record.participantRole === 'viewer' &&
-    authorized.record.dataChannels?.some(
-      channel =>
-        channel.location === 'local' &&
-        channel.dataChannelName === REMOTE_DESKTOP_REALTIME_INPUT_CHANNEL
-    );
-  const notifyPublisher = async (): Promise<void> => {
-    if (!viewerInputReady || !authorized.authenticatedUser || !authorized.registeredUserId) return;
-    const targetOrigin = await resolveWorkspaceTunnelBaseUrl(
+const remoteDesktopRealtimeHandlers = createRemoteDesktopRealtimeHandlers({
+  applyCorsHeaders,
+  applySecurityHeaders,
+  asRecord,
+  authorizeUserDeviceAccess: async (c, userId, deviceId, viewerEmail) => {
+    const resolution = await resolveTunnelRegistrationForRequestedDevice(
       c,
-      authorized.record.workspaceId,
-      authorized.registeredUserId,
-      authorized.record.deviceId,
-      'query',
-      generateNonce(),
-      authorized.authenticatedUser.email
-    );
-    if (typeof targetOrigin !== 'string') return;
-    const orchestrationPromise = orchestratePersistentRemoteDesktopPublisher({
-      authenticatedUser: authorized.authenticatedUser,
-      env: getRemoteEnv(c),
-      record: authorized.record,
-      registeredUserId: authorized.registeredUserId,
-      targetOrigin,
-      viewerSessionId: authorized.record.realtimeSessionId,
-    }).catch(error => {
-      console.warn('[RemoteDesktopRealtime] Control-ready orchestration failed', {
-        realtimeSessionId: authorized.record.realtimeSessionId,
-        deviceId: authorized.record.deviceId,
-        message: error instanceof Error ? error.message : String(error),
-      });
-    });
-    const executionCtx = (() => {
-      try {
-        return (c.executionCtx as { waitUntil?: (promise: Promise<unknown>) => void }) || null;
-      } catch {
-        return null;
-      }
-    })();
-    if (executionCtx?.waitUntil) executionCtx.waitUntil(orchestrationPromise);
-    else await orchestrationPromise;
-  };
-  try {
-    const payload = await callCloudflareRealtime(getRemoteEnv(c), {
-      action: 'renegotiate',
-      realtimeSessionId: authorized.record.realtimeSessionId,
-      body: { sessionDescription: authorized.body.sessionDescription },
-    });
-    await notifyPublisher();
-    return respond(payload, 200);
-  } catch (error) {
-    const isNegotiatedChannelNoOp =
-      error instanceof CloudflareRealtimeApiError &&
-      error.providerStatus === 406 &&
-      error.providerCode === 'invalid_params' &&
-      authorized.body.sessionDescription.type === 'offer' &&
-      Boolean(authorized.record.dataChannels?.length);
-    if (isNegotiatedChannelNoOp) {
-      // A negotiated DataChannel does not modify SDP. Cloudflare therefore rejects the
-      // post-channel offer as an empty renegotiation even though channel registration succeeded.
-      // Keep the explicit synchronization call, but do not tear down a ready control transport.
-      await notifyPublisher();
-      return respond({}, 200);
-    }
-    return handleCloudflareRealtimeError(error, respond);
-  }
-};
-
-const handleCloseRemoteDesktopRealtimeTracks = async (c: HonoRequestContext) => {
-  const respond = createRealtimeResponse(c);
-  const authorized = await authorizeRealtimeSessionOperation(c);
-  if (authorized instanceof Response) return authorized;
-  const tracks = Array.isArray(authorized.body.tracks)
-    ? authorized.body.tracks
-        .map(track => trimOptionalString(asRecord(track)?.mid))
-        .filter((mid): mid is string => Boolean(mid))
-        .map(mid => ({ mid }))
-    : [];
-  if (tracks.length === 0 || tracks.length > 16) {
-    return respond({ error: 'invalid_tracks', message: 'Track mids are required.' }, 400);
-  }
-  try {
-    const payload = await callCloudflareRealtime(getRemoteEnv(c), {
-      action: 'close-tracks',
-      realtimeSessionId: authorized.record.realtimeSessionId,
-      body: {
-        tracks,
-        ...(isRealtimeSessionDescription(authorized.body.sessionDescription)
-          ? { sessionDescription: authorized.body.sessionDescription }
-          : {}),
-        ...(typeof authorized.body.force === 'boolean' ? { force: authorized.body.force } : {}),
-      },
-    });
-    return respond(payload, 200);
-  } catch (error) {
-    return handleCloudflareRealtimeError(error, respond);
-  }
-};
-
-const normalizeRealtimeDataChannel = (value: unknown): Record<string, unknown> | null => {
-  const channel = asRecord(value);
-  if (!channel || (channel.location !== 'local' && channel.location !== 'remote')) return null;
-  const dataChannelName = trimOptionalString(channel.dataChannelName);
-  if (!dataChannelName) return null;
-  return {
-    location: channel.location,
-    dataChannelName,
-    ...(trimOptionalString(channel.sessionId)
-      ? { sessionId: trimOptionalString(channel.sessionId) }
-      : {}),
-    ...(channel.location === 'remote' && typeof channel.waitForAck === 'boolean'
-      ? { waitForAck: channel.waitForAck }
-      : {}),
-    ...(channel.location === 'remote' && typeof channel.canReply === 'boolean'
-      ? { canReply: channel.canReply }
-      : {}),
-  };
-};
-
-const mergeRealtimeDataChannelDescriptors = (
-  requestedChannels: Record<string, unknown>[],
-  providerChannels: unknown[]
-): Record<string, unknown>[] =>
-  providerChannels.flatMap((value, index) => {
-    const providerChannel = asRecord(value);
-    const requestedChannel = requestedChannels[index];
-    if (!providerChannel || !requestedChannel) return [];
-    const rawId = providerChannel.id;
-    const id =
-      typeof rawId === 'number'
-        ? rawId
-        : typeof rawId === 'string' && rawId.trim() !== ''
-          ? Number(rawId)
-          : Number.NaN;
-    if (!Number.isInteger(id) || id < 0 || id > 65_534) return [];
-    return [
-      {
-        ...providerChannel,
-        // Cloudflare commonly returns only the negotiated id. Restore the
-        // authenticated request fields so the OpenAPI response and persisted
-        // orchestration record remain complete and independently verifiable.
-        ...requestedChannel,
-        id,
-      },
-    ];
-  });
-
-const sameRealtimeScope = (
-  left: CloudflareRealtimeSessionRecord,
-  right: CloudflareRealtimeSessionRecord
-): boolean =>
-  left.deviceId === right.deviceId &&
-  (left.streamId || DEFAULT_REMOTE_DESKTOP_REALTIME_STREAM_ID) ===
-    (right.streamId || DEFAULT_REMOTE_DESKTOP_REALTIME_STREAM_ID);
-
-const samePublisherSourceScope = (
-  source: CloudflareRealtimeSessionRecord,
-  subscriber: CloudflareRealtimeSessionRecord
-): boolean =>
-  source.participantRole === 'publisher' &&
-  source.deviceId === subscriber.deviceId &&
-  (source.streamId || DEFAULT_REMOTE_DESKTOP_REALTIME_STREAM_ID) ===
-    (subscriber.streamId || DEFAULT_REMOTE_DESKTOP_REALTIME_STREAM_ID);
-
-const handleEstablishRemoteDesktopRealtimeDataChannel = async (c: HonoRequestContext) => {
-  const respond = createRealtimeResponse(c);
-  const authorized = await authorizeRealtimeSessionOperation(c);
-  if (authorized instanceof Response) return authorized;
-  if (
-    authorized.body.sessionDescription !== undefined &&
-    !isRealtimeSessionDescription(authorized.body.sessionDescription)
-  ) {
-    return respond(
-      { error: 'invalid_session_description', message: 'Invalid session description.' },
-      400
-    );
-  }
-  try {
-    // Cloudflare's establish endpoint is transport-only and permits pulling only its reserved
-    // remote `server-events` channel. Application channels are created separately through
-    // /datachannels/new after the SDP exchange finishes.
-    const transportDataChannel = {
-      location: 'remote',
-      dataChannelName: 'server-events',
-    };
-    const payload = await callCloudflareRealtime(getRemoteEnv(c), {
-      action: 'establish-datachannels',
-      realtimeSessionId: authorized.record.realtimeSessionId,
-      body: {
-        dataChannel: transportDataChannel,
-        ...(isRealtimeSessionDescription(authorized.body.sessionDescription)
-          ? { sessionDescription: authorized.body.sessionDescription }
-          : {}),
-      },
-    });
-    console.info('[RemoteDesktopRealtime] datachannel-establish-response', {
-      realtimeSessionId: authorized.record.realtimeSessionId,
-      responseKeys: Object.keys(payload).sort(),
-      hasSessionDescription: Boolean(asRecord(payload.sessionDescription)),
-      requiresImmediateRenegotiation: payload.requiresImmediateRenegotiation === true,
-      dataChannelKeys: Object.keys(asRecord(payload.dataChannel) ?? {}).sort(),
-    });
-    return respond(payload, 200);
-  } catch (error) {
-    return handleCloudflareRealtimeError(error, respond);
-  }
-};
-
-const handleAddRemoteDesktopRealtimeDataChannels = async (c: HonoRequestContext) => {
-  const respond = createRealtimeResponse(c);
-  const authorized = await authorizeRealtimeSessionOperation(c);
-  if (authorized instanceof Response) return authorized;
-  const rawChannels = Array.isArray(authorized.body.dataChannels)
-    ? authorized.body.dataChannels
-    : [];
-  const channels = rawChannels.map(normalizeRealtimeDataChannel);
-  if (channels.length === 0 || channels.length > 16 || channels.some(channel => !channel)) {
-    return respond(
-      {
-        error: 'invalid_datachannels',
-        message: 'One to sixteen valid DataChannels are required.',
-      },
-      400
-    );
-  }
-  const normalizedChannels = channels as Record<string, unknown>[];
-  for (const channel of normalizedChannels) {
-    if (channel.location === 'local') {
-      if (channel.sessionId) {
-        return respond(
-          {
-            error: 'local_datachannel_invalid',
-            message: 'Local DataChannels cannot name a source session.',
-          },
-          400
-        );
-      }
-      continue;
-    }
-    const sourceSessionId = trimOptionalString(channel.sessionId);
-    const source = sourceSessionId
-      ? await loadCloudflareRealtimeSession(getRemoteEnv(c), sourceSessionId)
-      : null;
-    if (
-      !source ||
-      source.realtimeSessionId === authorized.record.realtimeSessionId ||
-      (authorized.record.participantRole === 'viewer'
-        ? !samePublisherSourceScope(source, authorized.record)
-        : !sameRealtimeScope(source, authorized.record))
-    ) {
-      console.warn('[RemoteDesktopRealtime] datachannel-source-scope-mismatch', {
-        subscriberSessionId: authorized.record.realtimeSessionId,
-        subscriberRole: authorized.record.participantRole,
-        subscriberDeviceId: authorized.record.deviceId,
-        subscriberStreamId: authorized.record.streamId || DEFAULT_REMOTE_DESKTOP_REALTIME_STREAM_ID,
-        sourceSessionId,
-        sourceFound: Boolean(source),
-        sourceRole: source?.participantRole ?? null,
-        sourceDeviceId: source?.deviceId ?? null,
-        sourceStreamId:
-          source?.streamId || (source ? DEFAULT_REMOTE_DESKTOP_REALTIME_STREAM_ID : null),
-      });
-      return respond(
-        { error: 'source_datachannel_forbidden', message: 'DataChannel source scope mismatch.' },
-        403
-      );
-    }
-    // The source record is the authorization boundary, but KV is not a safe readiness
-    // signal for this handshake. A viewer creates its provider-side local DataChannel and
-    // updates this record while the managed publisher is already retrying from another
-    // request/colo. Requiring that mutable field here can therefore reject a channel that
-    // Cloudflare already considers ready and deadlock the exact-viewer attachment. Let the
-    // provider response below be the readiness source of truth while retaining the strict
-    // participant/scope checks above.
-  }
-
-  try {
-    const payload = await callCloudflareRealtime(getRemoteEnv(c), {
-      action: 'add-datachannels',
-      realtimeSessionId: authorized.record.realtimeSessionId,
-      body: { dataChannels: normalizedChannels },
-    });
-    const providerChannels = Array.isArray(payload.dataChannels)
-      ? payload.dataChannels
-      : asRecord(payload.dataChannel)
-        ? [payload.dataChannel]
-        : [];
-    console.info('[RemoteDesktopRealtime] datachannel-add-response', {
-      realtimeSessionId: authorized.record.realtimeSessionId,
-      requestedChannels: normalizedChannels.map(channel => ({
-        location: channel.location,
-        dataChannelName: channel.dataChannelName,
-        waitForAck: channel.waitForAck === true,
-        canReply: channel.canReply === true,
-      })),
-      responseKeys: Object.keys(payload).sort(),
-      dataChannelsIsArray: Array.isArray(payload.dataChannels),
-      dataChannelsCount: Array.isArray(payload.dataChannels) ? payload.dataChannels.length : 0,
-      firstDataChannelKeys: Object.keys(asRecord(providerChannels[0]) ?? {}).sort(),
-      firstDataChannelIdType: typeof asRecord(providerChannels[0])?.id,
-      firstDataChannelErrorCode:
-        trimOptionalString(asRecord(providerChannels[0])?.errorCode) || null,
-      firstDataChannelErrorDescription:
-        trimOptionalString(asRecord(providerChannels[0])?.errorDescription) || null,
-      singularDataChannelKeys: Object.keys(asRecord(payload.dataChannel) ?? {}).sort(),
-    });
-    const responseChannels = mergeRealtimeDataChannelDescriptors(
-      normalizedChannels,
-      providerChannels
-    );
-    if (responseChannels.length !== normalizedChannels.length) {
-      return respond(
-        {
-          error: 'cloudflare_realtime_datachannel_descriptor_missing',
-          message:
-            'Cloudflare Realtime did not return a valid numeric ID for every requested DataChannel.',
-        },
-        502
-      );
-    }
-    const responsePayload = { ...payload, dataChannels: responseChannels };
-    await storeCloudflareRealtimeSession(getRemoteEnv(c), {
-      ...authorized.record,
-      dataChannels: mergeCloudflareRealtimeDataChannels(
-        authorized.record.dataChannels,
-        responseChannels
-      ),
-    });
-    return respond(responsePayload, 200);
-  } catch (error) {
-    return handleCloudflareRealtimeError(error, respond);
-  }
-};
-
-const handleCloseRemoteDesktopRealtimeDataChannels = async (c: HonoRequestContext) => {
-  const respond = createRealtimeResponse(c);
-  const authorized = await authorizeRealtimeSessionOperation(c);
-  if (authorized instanceof Response) return authorized;
-  const dataChannels = Array.isArray(authorized.body.dataChannels)
-    ? authorized.body.dataChannels
-        .map(channel => asRecord(channel)?.id)
-        .filter((id): id is number => typeof id === 'number' && Number.isInteger(id) && id >= 0)
-        .map(id => ({ id }))
-    : [];
-  if (dataChannels.length === 0 || dataChannels.length > 16) {
-    return respond(
-      { error: 'invalid_datachannels', message: 'DataChannel IDs are required.' },
-      400
-    );
-  }
-  try {
-    const payload = await callCloudflareRealtime(getRemoteEnv(c), {
-      action: 'close-datachannels',
-      realtimeSessionId: authorized.record.realtimeSessionId,
-      body: { dataChannels },
-    });
-    const closedIds = new Set(dataChannels.map(channel => channel.id));
-    await storeCloudflareRealtimeSession(getRemoteEnv(c), {
-      ...authorized.record,
-      dataChannels: authorized.record.dataChannels?.filter(
-        channel => typeof channel.id !== 'number' || !closedIds.has(channel.id)
-      ),
-    });
-    return respond(payload, 200);
-  } catch (error) {
-    return handleCloudflareRealtimeError(error, respond);
-  }
-};
-
-const handleGetRemoteDesktopRealtimeViewerSource = async (c: HonoRequestContext) => {
-  const respond = createRealtimeResponse(c);
-  const env = getRemoteEnv(c);
-  const deviceId = trimOptionalString(c.req.param('deviceId'));
-  const workspaceId = trimOptionalString(c.req.param('workspaceId'));
-  const chatSessionId = trimOptionalString(c.req.param('sessionId'));
-  const agentId = trimOptionalString(c.req.param('agentId'));
-  const streamId =
-    trimOptionalString(c.req.query('streamId')) || DEFAULT_REMOTE_DESKTOP_REALTIME_STREAM_ID;
-  if (!deviceId || !workspaceId || !chatSessionId || !agentId) {
-    return respond({ error: 'invalid_scope', message: 'The complete scope is required.' }, 400);
-  }
-
-  const authenticatedUser = await resolveAuthenticatedUser(c);
-  if (!authenticatedUser) {
-    return respond(
-      { error: 'authentication_required', message: 'Authentication is required.' },
-      401
-    );
-  }
-  const registeredUserId = getRegisteredAuthenticatedUserId(authenticatedUser);
-  if (!registeredUserId) {
-    return respond({ error: 'user_not_found', message: 'Authenticated user was not found.' }, 403);
-  }
-  const deviceAuthorization = await resolveTunnelRegistrationForRequestedDevice(
-    c,
-    registeredUserId,
-    deviceId,
-    authenticatedUser.email
-  );
-  if (
-    !deviceAuthorization.tunnelInfo ||
-    !findDeviceById(deviceAuthorization.tunnelInfo, deviceId)
-  ) {
-    return respond(
-      { error: 'device_forbidden', message: 'The authenticated user cannot access this device.' },
-      403
-    );
-  }
-
-  const publishers = (
-    await listCloudflareRealtimeSessionsForSourceScope(env, {
+      userId,
       deviceId,
-      streamId,
-    })
-  )
-    .filter(
-      session =>
-        session.participantRole === 'publisher' &&
-        session.deviceId === deviceId &&
-        (session.streamId || DEFAULT_REMOTE_DESKTOP_REALTIME_STREAM_ID) === streamId
-    )
-    .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
-  console.info('[RemoteDesktopRealtime] source-list', {
-    deviceId,
-    workspaceId,
-    chatSessionId,
-    agentId,
-    streamId,
-    publisherCount: publishers.length,
-    scopeKey: `${deviceId}:${streamId}`,
-    timestamp: new Date().toISOString(),
-  });
-  for (const publisher of publishers) {
-    const localTracks = (publisher.tracks ?? []).filter(
-      track => track.location === 'local' && Boolean(trimOptionalString(track.trackName))
+      viewerEmail
     );
-    const videoTrack =
-      localTracks.find(track => trimOptionalString(track.kind) === 'video') ?? localTracks[0];
-    const videoTrackName = trimOptionalString(videoTrack?.trackName);
-    if (!videoTrackName) continue;
-    const cursorDataChannelName = trimOptionalString(
-      (publisher.dataChannels ?? []).find(channel => channel.location === 'local')?.dataChannelName
-    );
-    return respond(
-      {
-        publisherSessionId: publisher.realtimeSessionId,
-        videoTrackName,
-        ...(cursorDataChannelName ? { cursorDataChannelName } : {}),
-      },
-      200
-    );
-  }
-  return respond(
-    { error: 'publisher_not_ready', message: 'No ready publisher exists for this stream scope.' },
-    404
-  );
-};
+    return Boolean(resolution.tunnelInfo && findDeviceById(resolution.tunnelInfo, deviceId));
+  },
+  createProxiedRequest,
+  generateNonce,
+  generatedEnterpriseWorkspaces: GENERATED_ENTERPRISE_WORKSPACES,
+  getRegisteredAuthenticatedUserId,
+  getRemoteEnv,
+  managedDeviceRegistryById: MANAGED_DEVICE_REGISTRY_BY_ID,
+  parseAllowedOrigins,
+  resolveAuthenticatedUser,
+  resolveWorkspaceTunnelBaseUrl,
+  trimOptionalString,
+});
 
-const handleGetRemoteDesktopRealtimeOrchestration = async (c: HonoRequestContext) => {
-  const respond = createRealtimeResponse(c);
-  const env = getRemoteEnv(c);
-  const deviceId = trimOptionalString(c.req.param('deviceId'));
-  const workspaceId = trimOptionalString(c.req.param('workspaceId'));
-  const chatSessionId = trimOptionalString(c.req.param('sessionId'));
-  const agentId = trimOptionalString(c.req.param('agentId'));
-  const streamId =
-    trimOptionalString(c.req.query('streamId')) || DEFAULT_REMOTE_DESKTOP_REALTIME_STREAM_ID;
-  if (!deviceId || !workspaceId || !chatSessionId || !agentId) {
-    return respond({ error: 'invalid_scope', message: 'The complete scope is required.' }, 400);
-  }
-  const deviceAuth = await resolveManagedDeviceRequestAuth(c, '');
-  if (!deviceAuth.ok) {
-    return respond(
-      { error: deviceAuth.code, message: deviceAuth.message },
-      deviceAuth.status as ContentfulStatusCode
-    );
-  }
-  if (deviceAuth.deviceId !== deviceId) {
-    return respond(
-      { error: 'device_signature_mismatch', message: 'Signed device scope mismatch.' },
-      403
-    );
-  }
-  const managedDevice = MANAGED_DEVICE_REGISTRY_BY_ID.get(deviceId);
-  if (
-    !managedDevice?.workspaces?.some(
-      workspace => trimOptionalString(workspace.workspaceId) === workspaceId
-    )
-  ) {
-    return respond(
-      { error: 'managed_device_scope_forbidden', message: 'Workspace scope is not registered.' },
-      403
-    );
-  }
-  const sessions = (
-    await listCloudflareRealtimeSessionsForScope(env, {
-      agentId,
-      chatSessionId,
-      deviceId,
-      streamId,
-      workspaceId,
-    })
-  )
-    .filter(
-      session =>
-        session.deviceId === deviceId &&
-        session.workspaceId === workspaceId &&
-        session.chatSessionId === chatSessionId &&
-        session.agentId === agentId &&
-        (session.streamId || DEFAULT_REMOTE_DESKTOP_REALTIME_STREAM_ID) === streamId
-    )
-    .map(session => ({
-      sessionId: session.realtimeSessionId,
-      participantId: session.participantId,
-      participantRole: session.participantRole,
-      tracks: session.tracks ?? [],
-      dataChannels: session.dataChannels ?? [],
-      createdAt: session.createdAt,
-    }));
-  return respond({ deviceId, workspaceId, sessionId: chatSessionId, agentId, sessions }, 200);
-};
-
-const handleCloudflareRealtimeError = (
-  error: unknown,
-  respond: (payload: Record<string, unknown>, status: ContentfulStatusCode) => Response
-): Response => {
-  if (error instanceof CloudflareRealtimeConfigurationError) {
-    return respond(
-      {
-        error: 'cloudflare_realtime_unconfigured',
-        message: 'Cloudflare Realtime SFU is not configured.',
-      },
-      503
-    );
-  }
-  if (error instanceof CloudflareRealtimeApiError) {
-    return respond(
-      {
-        error: 'cloudflare_realtime_rejected',
-        message: 'Cloudflare Realtime SFU rejected the operation.',
-      },
-      502
-    );
-  }
-  console.error('[RemoteChatProxy] Cloudflare Realtime operation failed', {
-    message: error instanceof Error ? error.message : String(error),
-  });
-  return respond(
-    { error: 'cloudflare_realtime_failed', message: 'Cloudflare Realtime SFU is unavailable.' },
-    502
-  );
-};
-
-export function registerRemoteAccessWorkerApp(
-  targetApp: Hono<any>,
+export function registerRemoteAccessWorkerApp<E extends Env>(
+  targetApp: Hono<E>,
   options: { standalone?: boolean } = {}
 ) {
   const standalone = options.standalone ?? false;
   const scopedServiceMiddleware = createScopedServiceMiddleware();
+  // Hono's route-builder type is invariant in the parent app environment. The
+  // registrar only uses the common routing surface; request bindings are read
+  // by the handlers from their validated RemoteChatEnv contract.
+  const routeApp = targetApp as unknown as Hono;
 
   const registerScopedMiddleware = (pattern: string) => {
-    targetApp.use(pattern, scopedServiceMiddleware as any);
+    routeApp.use(pattern, scopedServiceMiddleware);
   };
 
   if (standalone) {
-    targetApp.use('*', scopedServiceMiddleware as any);
+    routeApp.use('*', scopedServiceMiddleware);
   } else {
-    const scopedPatterns = [
-      '/remote-access',
-      '/remote-access/*',
-      '/devices/assets',
-      '/devices/assets/*',
-      '/devices/icons',
-      '/devices/icons/*',
-      ...REMOTE_ACCESS_PAGE_ENTRIES,
-    ];
+    const scopedPatterns = [...REMOTE_ACCESS_PROXY_ROUTE_PATTERNS];
     scopedPatterns.push(...SESSION_SYNC_PATHS);
     scopedPatterns.forEach(registerScopedMiddleware);
   }
 
   for (const path of SESSION_SYNC_PATHS) {
-    targetApp.options(path, handleSessionSyncOptions as any);
-    targetApp.post(path, handleSessionSync as any);
+    routeApp.options(path, handleSessionSyncOptions);
+    routeApp.post(path, handleSessionSync);
   }
 
   // CORS preflight handlers for remote-access API routes (must be registered before .all())
-  targetApp.options('/remote-access', handleRemoteAccessOptions as any);
-  targetApp.options('/remote-access/*', handleRemoteAccessOptions as any);
-  targetApp.options('/devices/assets', handleRemoteAccessOptions as any);
-  targetApp.options('/devices/assets/*', handleRemoteAccessOptions as any);
-  targetApp.options('/devices/icons', handleRemoteAccessOptions as any);
-  targetApp.options('/devices/icons/*', handleRemoteAccessOptions as any);
-  for (const pageEntry of REMOTE_ACCESS_PAGE_ENTRIES) {
-    targetApp.options(pageEntry, handleRemoteAccessOptions as any);
+  for (const routePattern of REMOTE_ACCESS_PROXY_ROUTE_PATTERNS) {
+    routeApp.options(routePattern, handleRemoteAccessOptions);
   }
 
-  targetApp.get(WORKSPACE_BRANDING_LOGO_PATH, handleWorkspaceBrandingLogoRequest as any);
-  targetApp.get(
-    '/remote-access/api/workspace-branding/logo',
-    handleWorkspaceBrandingLogoRequest as any
-  );
-  registerRemoteDesktopRealtimeRoutes(targetApp, {
-    createSession: handleCreateRemoteDesktopRealtimeSession,
-    closeSession: handleCloseRemoteDesktopRealtimeSession,
-    addTracks: handleAddRemoteDesktopRealtimeTracks,
-    renegotiateSession: handleRenegotiateRemoteDesktopRealtimeSession,
-    closeTracks: handleCloseRemoteDesktopRealtimeTracks,
-    establishDataChannel: handleEstablishRemoteDesktopRealtimeDataChannel,
-    addDataChannels: handleAddRemoteDesktopRealtimeDataChannels,
-    closeDataChannels: handleCloseRemoteDesktopRealtimeDataChannels,
-    getViewerSource: handleGetRemoteDesktopRealtimeViewerSource,
-    getOrchestration: handleGetRemoteDesktopRealtimeOrchestration,
-  });
-  targetApp.all('/remote-access', handleChatRequest as any);
-  targetApp.all('/remote-access/*', handleChatRequest as any);
-  targetApp.all('/devices/assets', handleChatRequest as any);
-  targetApp.all('/devices/assets/*', handleChatRequest as any);
-  targetApp.all('/devices/icons', handleChatRequest as any);
-  targetApp.all('/devices/icons/*', handleChatRequest as any);
-  for (const pageEntry of REMOTE_ACCESS_PAGE_ENTRIES) {
-    targetApp.all(pageEntry, handleChatRequest as any);
+  routeApp.get(WORKSPACE_BRANDING_LOGO_PATH, handleWorkspaceBrandingLogoRequest);
+  routeApp.get('/remote-access/api/workspace-branding/logo', handleWorkspaceBrandingLogoRequest);
+  registerRemoteDesktopRealtimeRoutes(routeApp, remoteDesktopRealtimeHandlers);
+  for (const routePattern of REMOTE_ACCESS_PROXY_ROUTE_PATTERNS) {
+    routeApp.all(routePattern, handleChatRequest);
   }
 
   // In dev mode, proxy Vite dev server assets (/@vite/*, /src/*, /node_modules/*, etc.)
@@ -12733,16 +9286,16 @@ export function registerRemoteAccessWorkerApp(
   };
 
   const viteProxyHandler = createViteProxyHandler();
-  targetApp.get('/@vite/*', viteProxyHandler);
-  targetApp.get('/@fs/*', viteProxyHandler);
-  targetApp.get('/@react-refresh', viteProxyHandler);
-  targetApp.get('/@vite-plugin-checker-runtime', viteProxyHandler);
-  targetApp.get('/src/*', viteProxyHandler);
-  targetApp.get('/node_modules/*', viteProxyHandler);
-  targetApp.get('/models/*', viteProxyHandler);
+  routeApp.get('/@vite/*', viteProxyHandler);
+  routeApp.get('/@fs/*', viteProxyHandler);
+  routeApp.get('/@react-refresh', viteProxyHandler);
+  routeApp.get('/@vite-plugin-checker-runtime', viteProxyHandler);
+  routeApp.get('/src/*', viteProxyHandler);
+  routeApp.get('/node_modules/*', viteProxyHandler);
+  routeApp.get('/models/*', viteProxyHandler);
 
   if (standalone) {
-    targetApp.get('/health', c => {
+    routeApp.get('/health', c => {
       const env = getRemoteEnv(c);
       return c.json({
         status: 'ok',
@@ -12755,7 +9308,7 @@ export function registerRemoteAccessWorkerApp(
       });
     });
 
-    targetApp.onError((err, c) => {
+    routeApp.onError((err, c) => {
       if (err instanceof HTTPException) {
         return c.json({ error: err.message, status: err.status }, err.status);
       }
@@ -12763,7 +9316,7 @@ export function registerRemoteAccessWorkerApp(
       return c.json({ error: 'Internal Server Error' }, 500);
     });
 
-    targetApp.notFound(c =>
+    routeApp.notFound(c =>
       c.json(
         {
           error: 'Not Found',

@@ -4115,8 +4115,6 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
   it('returns email auth fallback for enterprise vanity workspace auth checks', () => {
     const payload = buildWorkspaceBootstrapAuthFallback({
       hasRemoteSession: false,
-      hasSignedInUser: false,
-      allowSignedInUserBypass: false,
       signedInEmail: null,
       remoteAccessAllowedEmailPatterns: ['*@meridian.ai'],
       companyId: 'meridian.ai',
@@ -4137,8 +4135,6 @@ describe('Remote chat proxy workspace entry bootstrap', () => {
   it('allows allen@aglit.ai through enterprise vanity email auth fallback', () => {
     const payload = buildWorkspaceBootstrapAuthFallback({
       hasRemoteSession: false,
-      hasSignedInUser: true,
-      allowSignedInUserBypass: true,
       signedInEmail: 'allen@aglit.ai',
       remoteAccessAllowedEmailPatterns: ['*@openai.com'],
       companyId: 'openai.com',

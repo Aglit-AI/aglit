@@ -115,7 +115,7 @@ const createApp = () => {
 const basePath =
   '/remote-access/api/devices/device-1/workspaces/workspace-1/chats/chat-1/remote-desktop/realtime/sessions';
 const managedDeviceId = '6ff440cb793a8849';
-const managedWorkspaceId = '5f8c08585cbc4ba986391f82d2c78a07';
+const managedWorkspaceId = '5c380cb04542b8c3a1d56ae108cd7c7d';
 
 const viewerRequest = (body: Record<string, unknown>, method = 'POST') => ({
   method,
@@ -291,7 +291,6 @@ describe('remote desktop Cloudflare Realtime routes', () => {
           workspaceId: 'workspace-1',
           sessionId: 'chat-1',
           streamType: 'desktop',
-          viewerSessionId: 'viewer-sfu-session',
           forceRestart: true,
         });
         if (orchestrationAttempts === 1) {
@@ -354,8 +353,8 @@ describe('remote desktop Cloudflare Realtime routes', () => {
         ],
       });
       await Promise.all(backgroundPromises);
-      expect(fetchSpy).toHaveBeenCalledTimes(3);
-      expect(orchestrationAttempts).toBe(2);
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(orchestrationAttempts).toBe(1);
       expect(fetchSpy.mock.calls.some(([input]) => String(input).includes('/api/chats/'))).toBe(
         false
       );
@@ -736,8 +735,8 @@ describe('remote desktop Cloudflare Realtime routes', () => {
       if (request.url.endsWith('/datachannels/establish')) {
         expect(body).toEqual({
           dataChannel: {
-            location: 'local',
-            dataChannelName: 'aglit-remote-desktop-input-v1',
+            location: 'remote',
+            dataChannelName: 'server-events',
           },
           sessionDescription: { type: 'offer', sdp: 'data-offer' },
         });
@@ -786,11 +785,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
       );
       expect(establish.status).toBe(200);
       await expect(establish.json()).resolves.toMatchObject({
-        dataChannel: {
-          location: 'local',
-          dataChannelName: 'aglit-remote-desktop-input-v1',
-          id: 0,
-        },
+        dataChannel: { id: 0 },
       });
 
       const add = await createApp().request(
@@ -982,6 +977,47 @@ describe('remote desktop Cloudflare Realtime routes', () => {
         env
       );
       expect(response.status).toBe(403);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('returns a retryable conflict while a same-scope DataChannel source propagates', async () => {
+    const env = await createEnv();
+    await storeCloudflareRealtimeSession(env, {
+      realtimeSessionId: 'viewer-session',
+      participantId: 'viewer-id',
+      participantRole: 'viewer',
+      participantSubject: 'google_viewer',
+      deviceId: 'device-1',
+      workspaceId: 'workspace-1',
+      chatSessionId: 'chat-1',
+      agentId: 'agent-1',
+      createdAt: new Date().toISOString(),
+    });
+    const fetchSpy = jest.spyOn(globalThis, 'fetch');
+    try {
+      const response = await createApp().request(
+        `https://app.aglit.ai${basePath}/viewer-session/datachannels`,
+        viewerRequest({
+          agentId: 'agent-1',
+          dataChannels: [
+            {
+              location: 'remote',
+              sessionId: 'publisher-still-propagating',
+              dataChannelName: 'publisher-cursor',
+              waitForAck: true,
+            },
+          ],
+        }),
+        env
+      );
+      expect(response.status).toBe(409);
+      await expect(response.json()).resolves.toMatchObject({
+        error: 'source_datachannel_not_ready',
+        retryable: true,
+      });
       expect(fetchSpy).not.toHaveBeenCalled();
     } finally {
       fetchSpy.mockRestore();

@@ -1,4 +1,4 @@
-import type { Hono } from 'hono';
+import type { Env, Hono } from 'hono';
 import { registerRemoteAccessWorkerApp } from './remote-access/worker-app';
 
 export {
@@ -12,8 +12,8 @@ export type { RemoteAccessApiVariables } from './remote-access/worker-app';
  * middleware before any remote route and terminates unmatched requests with
  * the standalone deny-by-default 404 boundary.
  */
-export function applyRemoteAccessApiRoutes(
-  targetApp: Hono<any>,
+export function applyRemoteAccessApiRoutes<E extends Env>(
+  targetApp: Hono<E>,
   options: { standalone?: boolean } = {}
 ): void {
   registerRemoteAccessWorkerApp(targetApp, options);
