@@ -5,13 +5,22 @@ Desktop automation treats application activation as an explicit user-visible sid
 ## Contract
 
 - `view`, `click`, `type`, `key`, and `scroll` never request, restore, or fall back to foreground focus.
-- App-window input requires an explicit `appId` and `windowId` and uses process-scoped background delivery.
+- Every action that observes or changes a concrete app window requires an explicit numeric `windowId`. This includes `view`, `screenshot`, accessibility/menu reads, focus/close/bounds changes, and all pointer/keyboard input. `appId` may be derived only by resolving that exact window ID.
+- Missing, blank, nonnumeric, or unknown window IDs fail before the action can use the frontmost window. There is no frontmost-window fallback.
 - On macOS, a process-scoped click hit-tests the target application's Accessibility tree, assigns focus to the deepest focusable target without activating the application, and remembers that element for subsequent input.
 - macOS text input first replaces the remembered element's selected text (or its UTF-16 value range) through Accessibility. Process-scoped CoreGraphics events remain the compatibility fallback when the target does not expose editable Accessibility attributes.
 - If process-scoped delivery is unavailable or fails, the action returns a structured error. It must not retry through global foreground input.
 - Focus-related aliases such as `focus`, `allowFocus`, and `skipFocus` are rejected before input side effects.
 - Activation is allowed only through the dedicated desktop `focus` action after an explicit user request, or through the stream Focus button pressed by the user.
-- Raw `appId: "desktop"` input remains an explicit screen-wide operation and is not an app-window fallback.
+- Untargeted desktop operations are limited to discovery, opening an application, display-level recording, capture-helper management, and cursor-position inspection.
+
+## Browser tab ownership
+
+- `open_tab` is the creation boundary and returns the stable numeric `tabId`; `list_tabs` is the discovery boundary.
+- Navigation, tab switching/closing, clicks, typing, scrolling, DOM/JavaScript access, views/logs/assets, and tab-backed file operations require that exact `tabId` in the OpenAPI schema and again at the provider execution boundary.
+- A malformed tab ID is rejected. It is never deleted, repaired, or replaced with the active tab, even when an agent/session browser context exists.
+- Browser tabs open in the background by default. Callers retain the returned `tabId` and pass it on every later action; concurrent tasks never share an implicitly active target.
+- Electron automation uses an explicit `windowId` only for the Electron target path. That exception does not permit Chrome/Safari browser actions to omit `tabId`.
 
 ## Flow
 
