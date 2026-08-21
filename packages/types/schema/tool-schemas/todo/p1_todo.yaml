@@ -37,7 +37,7 @@ $defs:
           - no_longer_needed
           - error
           - other
-        description: "Type of cancellation. NOTE: If a todo is blocked waiting for user input or clarification, do NOT cancel it. Instead, use p1_system with action: request_user_input to pause and ask the user."
+        description: 'Type of cancellation. NOTE: If a todo is blocked waiting for user input or clarification, do NOT cancel it. Instead, use p1_system with action: request_user_input to pause and ask the user.'
       cancelledReason:
         type: string
         description: Reason for cancellation.
@@ -65,7 +65,7 @@ $defs:
     additionalProperties: false
   TodoMarkDoneInput:
     type: object
-    description: "Mark a todo as completed or cancelled. Completion requires an explicit session-scoped image proof. Cancellation requires cancelledType + cancelledReason."
+    description: 'Mark a todo as completed or cancelled. Completion requires an explicit session-scoped image proof. Cancellation requires cancelledType + cancelledReason.'
     properties:
       action:
         type: string
@@ -74,9 +74,6 @@ $defs:
       todoId:
         type: string
         description: ID of the todo to mark.
-      userCompleted:
-        type: boolean
-        description: Deprecated and rejected. Todo completion now requires explicit image proof.
       proof:
         type: object
         description: Required for completion. The image must be an existing agent/session-scoped proof asset.
@@ -126,7 +123,7 @@ $defs:
           - no_longer_needed
           - error
           - other
-        description: "Cancellation type. Use only when cancelling instead of completing. NOTE: If a todo is blocked waiting for user input or clarification, do NOT cancel it. Instead, use p1_system with action: request_user_input to pause and ask the user."
+        description: 'Cancellation type. Use only when cancelling instead of completing. NOTE: If a todo is blocked waiting for user input or clarification, do NOT cancel it. Instead, use p1_system with action: request_user_input to pause and ask the user.'
       cancelledReason:
         type: string
         description: Required when cancelledType is set.
@@ -183,7 +180,7 @@ $defs:
       todos:
         type: array
         items:
-          $ref: "#/$defs/TodoItem"
+          $ref: '#/$defs/TodoItem'
         description: The newly created todo items.
       count:
         type: integer
@@ -204,7 +201,7 @@ $defs:
         type: boolean
         description: Operation success status.
       todo:
-        $ref: "#/$defs/TodoItem"
+        $ref: '#/$defs/TodoItem'
         description: The updated todo item.
       message:
         type: string
@@ -226,7 +223,7 @@ $defs:
       todos:
         type: array
         items:
-          $ref: "#/$defs/TodoItem"
+          $ref: '#/$defs/TodoItem'
         description: List of todos matching the filter.
       total:
         type: integer
@@ -255,20 +252,20 @@ p1_todo:
   inputSchema:
     type: object
     oneOf:
-      - $ref: "#/$defs/TodoAddInput"
-      - $ref: "#/$defs/TodoMarkDoneInput"
-      - $ref: "#/$defs/TodoViewInput"
+      - $ref: '#/$defs/TodoAddInput'
+      - $ref: '#/$defs/TodoMarkDoneInput'
+      - $ref: '#/$defs/TodoViewInput'
     discriminator:
       propertyName: action
       mapping:
-        add: "#/$defs/TodoAddInput"
-        mark_done: "#/$defs/TodoMarkDoneInput"
-        view: "#/$defs/TodoViewInput"
+        add: '#/$defs/TodoAddInput'
+        mark_done: '#/$defs/TodoMarkDoneInput'
+        view: '#/$defs/TodoViewInput'
   outputSchema:
     type: object
     oneOf:
-      - $ref: "#/$defs/TodoAddOutput"
-      - $ref: "#/$defs/TodoMarkDoneOutput"
-      - $ref: "#/$defs/TodoViewOutput"
+      - $ref: '#/$defs/TodoAddOutput'
+      - $ref: '#/$defs/TodoMarkDoneOutput'
+      - $ref: '#/$defs/TodoViewOutput'
     discriminator:
       propertyName: action

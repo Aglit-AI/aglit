@@ -6,8 +6,6 @@ const DEFAULT_APPROVAL_REQUEST_DESCRIPTION =
   'Short user-facing approval request aligned with x_aglit_ai_tool_reason. Write it as a direct permission question (for example, "Can I search Google for OpenClaw feedback?"). Avoid tool IDs (e.g., p1_browser); use a human action or display name instead.';
 const DEFAULT_APPROVAL_IMAGE_DESCRIPTION =
   'Existing session-scoped /session-assets/... image URI that provides the visual context required for this approval. Deployment/release and completed-form submission approvals require this field.';
-const DEFAULT_CHAT_TITLE_DESCRIPTION =
-  'Short descriptive chat title for the request (use an empty string to keep the current title). This shorthand never creates a task; use p1_system set_chat_title with createTask=true only for explicitly tracked new work.';
 const DEFAULT_RISK_SCORE_DESCRIPTION =
   'Risk score for this action from 0 to 100. Use 0-25 for low-risk reads/drafts/setup-only actions, 26-75 for reversible edits or moderate side effects, and 76-100 for high-risk actions like sending emails, purchases/checkouts, deleting data, publishing, credentials, or security changes.';
 
@@ -181,7 +179,6 @@ export function addFrameworkParamsToSchema(
   const params: FrameworkParamSpec[] = [
     { name: 'x_aglit_ai_tool_reason', description: reasonDescription },
     { name: 'x_aglit_ai_risk_score', description: DEFAULT_RISK_SCORE_DESCRIPTION },
-    { name: 'x_aglit_ai_set_chat_title', description: DEFAULT_CHAT_TITLE_DESCRIPTION },
   ];
   if (includeApprovalRequest) {
     params.splice(
