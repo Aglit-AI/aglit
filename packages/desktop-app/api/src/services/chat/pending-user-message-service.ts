@@ -509,7 +509,11 @@ export class PendingUserMessageService {
   /**
    * Wait for the next pending message (or return immediately if already queued).
    */
-  async waitForMessage(sessionId: string, timeoutMs: number): Promise<string | null> {
+  async waitForMessage(
+    sessionId: string,
+    timeoutMs: number,
+    options?: { signal?: AbortSignal }
+  ): Promise<string | null> {
     if (!sessionId) {
       return null;
     }
@@ -520,32 +524,41 @@ export class PendingUserMessageService {
 
     return await new Promise<string | null>(resolve => {
       let timeoutHandle: NodeJS.Timeout | null = null;
+      let settled = false;
+      const waiters = this.pendingWaiters.get(sessionId) ?? new Set<(message: string) => void>();
+      let resolver: (message: string) => void;
 
       const finalize = (value: string | null) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
         if (timeoutHandle) {
           clearTimeout(timeoutHandle);
         }
+        const activeWaiters = this.pendingWaiters.get(sessionId);
+        if (activeWaiters) {
+          activeWaiters.delete(resolver);
+          if (activeWaiters.size === 0) {
+            this.pendingWaiters.delete(sessionId);
+          }
+        }
+        options?.signal?.removeEventListener('abort', handleAbort);
         resolve(value);
       };
 
-      const waiters = this.pendingWaiters.get(sessionId) ?? new Set<(message: string) => void>();
-      const resolver = (message: string) => finalize(message);
+      const handleAbort = () => finalize(null);
+      resolver = (message: string) => finalize(message);
       waiters.add(resolver);
       this.pendingWaiters.set(sessionId, waiters);
 
-      timeoutHandle = setTimeout(
-        () => {
-          const activeWaiters = this.pendingWaiters.get(sessionId);
-          if (activeWaiters) {
-            activeWaiters.delete(resolver);
-            if (activeWaiters.size === 0) {
-              this.pendingWaiters.delete(sessionId);
-            }
-          }
-          finalize(null);
-        },
-        Math.max(0, timeoutMs)
-      );
+      if (options?.signal?.aborted) {
+        finalize(null);
+        return;
+      }
+      options?.signal?.addEventListener('abort', handleAbort, { once: true });
+
+      timeoutHandle = setTimeout(() => finalize(null), Math.max(0, timeoutMs));
     });
   }
 }

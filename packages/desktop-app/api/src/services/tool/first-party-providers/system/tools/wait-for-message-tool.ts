@@ -593,10 +593,69 @@ export class WaitForMessageTool extends BaseTool {
       : `## Need your input\\n${summary}`;
     await this.postSlackRelayPrompt(sessionId, promptMessage, { includeActions: manualActions });
 
-    // Wait for approval resolution
-    const approvalResult = await toolApprovalService.waitForApprovalResolution(manualEntry.id, {
-      pollIntervalMs: 500,
-    });
+    // A free-form user follow-up must preempt the action-card wait just as it preempts a simple
+    // wait. Race both sources and abort the loser so no dormant waiter can consume a later turn.
+    const pendingService = container.resolve(PendingUserMessageService);
+    const approvalAbortController = new AbortController();
+    const messageAbortController = new AbortController();
+    const waitOutcome = await Promise.race([
+      toolApprovalService
+        .waitForApprovalResolution(manualEntry.id, {
+          pollIntervalMs: 500,
+          abortSignal: approvalAbortController.signal,
+        })
+        .then(result => ({ kind: 'approval' as const, result })),
+      pendingService
+        .waitForMessage(sessionId, WAIT_FOR_MESSAGE_TIMEOUT_MS, {
+          signal: messageAbortController.signal,
+        })
+        .then(message => ({ kind: 'message' as const, message })),
+    ]);
+
+    if (waitOutcome.kind === 'message' && waitOutcome.message) {
+      approvalAbortController.abort();
+      toolApprovalService.consumePendingApproval(manualEntry.id, {
+        status: 'rejected',
+        resolvedAt: new Date().toISOString(),
+        message: 'Superseded by a newer user message.',
+      });
+      setSessionPendingApproval(sessionId, false);
+      pendingService.markDelivered(sessionId, Date.now(), waitOutcome.message.length);
+      emitEventToSession(sessionId, {
+        type: 'follow_up_received',
+        queuedAt: pendingService.takeLastQueuedAt(sessionId) ?? undefined,
+        timestamp: new Date().toISOString(),
+      });
+      const responseMessage = [
+        'User message received.',
+        '',
+        '[USER MESSAGE]',
+        waitOutcome.message,
+      ].join('\n');
+      const result = this.createSuccessResult(
+        {
+          action: 'wait_for_message',
+          success: true,
+          message: waitOutcome.message,
+          nextUserMessage: waitOutcome.message,
+          interruptedActionWait: true,
+        },
+        'system',
+        responseMessage
+      );
+      if (result._meta) {
+        result._meta.x_aglit_user_msg = waitOutcome.message;
+      }
+      return result;
+    }
+
+    messageAbortController.abort();
+    const approvalResult =
+      waitOutcome.kind === 'approval'
+        ? waitOutcome.result
+        : await toolApprovalService.waitForApprovalResolution(manualEntry.id, {
+            pollIntervalMs: 500,
+          });
 
     // Handle resolution
     if (approvalResult.status === 'aborted') {

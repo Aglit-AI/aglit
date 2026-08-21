@@ -192,7 +192,10 @@ export class WaitTool extends BaseTool {
       seconds = DEFAULT_WAIT_SECONDS;
     }
 
-    const interruptOnUserMessage = args.interrupt_on_user_message === true;
+    // A user follow-up always outranks passive waiting. Do not require the caller to opt in:
+    // older prompts and providers may omit interrupt_on_user_message, but the runtime must still
+    // return control immediately instead of idling through a newly queued turn.
+    const interruptOnUserMessage = Boolean((context?.sessionId ?? '').trim());
     const toolExecutionId =
       typeof args.tool_execution_id === 'string' ? args.tool_execution_id.trim() : '';
     const pollIntervalCandidate = Number(args.poll_interval_ms);
