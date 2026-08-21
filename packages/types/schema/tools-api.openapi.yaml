@@ -1002,7 +1002,7 @@ components:
                   description: A concise, specific description of what this tool call will accomplish. Describe the actual action and purpose, not just "Using a tool". Examples - "Searching for Journal pages in Notion", "Navigating to news.yahoo.com to find today's headlines", "Reading the user's calendar events for today".
                 x_aglit_ai_tool_approval_image:
                   type: string
-                  description: Optional approval image that must reference a recent, nonblank, existing /session-assets/<agentId>/<sessionId>/... image from the exact executing agent/session. Required for deployment/release, completed-form submission, and other approval-gated actions without a canonical browser or desktop pre-action preview; shown above the normal approval preview and attached to mobile approval notifications.
+                  description: Optional contextual image that should reference a recent, nonblank, existing /session-assets/<agentId>/<sessionId>/... image from the exact executing agent/session. Strongly recommended when it helps the user understand the action, especially in phone notifications, but omission never blocks creation of the approval. When valid, it is shown above the normal approval preview and attached to mobile approval notifications.
               required: [x_aglit_ai_tool_reason]
               additionalProperties: true
           required: [name, arguments]

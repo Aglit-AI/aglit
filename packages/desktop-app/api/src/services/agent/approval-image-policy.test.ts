@@ -5,35 +5,11 @@ import path from 'node:path';
 import sharp from 'sharp';
 
 import {
-  classifyApprovalImageRequirement,
   hasCanonicalApprovalPreview,
-  hasRequiredApprovalVisualContext,
   resolveSessionScopedApprovalImage,
 } from './approval-image-policy';
 
 describe('approval image policy', () => {
-  it('requires screenshots for app deploys and completed form submissions', () => {
-    expect(
-      classifyApprovalImageRequirement({
-        resolvedToolId: 'p1_terminal',
-        toolReason: 'Deploy the iPhone build to TestFlight',
-        approvalRequest: 'Can I deploy this app build?',
-      })
-    ).toBe('deployment');
-    expect(
-      classifyApprovalImageRequirement({
-        resolvedToolId: 'p1_browser',
-        toolReason: 'Submit the completed employment application form',
-      })
-    ).toBe('form_submission');
-    expect(
-      classifyApprovalImageRequirement({
-        resolvedToolId: 'p1_terminal',
-        toolReason: 'Inspect deployment status and logs',
-      })
-    ).toBeNull();
-  });
-
   it('recognizes exact browser and desktop action previews', () => {
     expect(
       hasCanonicalApprovalPreview({
@@ -66,37 +42,6 @@ describe('approval image policy', () => {
         windowId: 'terminal-1',
       })
     ).toBe(false);
-  });
-
-  it('requires explicit images for deploys and opaque approvals', () => {
-    expect(
-      hasRequiredApprovalVisualContext({
-        requirement: null,
-        hasCanonicalPreview: true,
-        approvalImage: null,
-      })
-    ).toBe(true);
-    expect(
-      hasRequiredApprovalVisualContext({
-        requirement: 'deployment',
-        hasCanonicalPreview: true,
-        approvalImage: null,
-      })
-    ).toBe(false);
-    expect(
-      hasRequiredApprovalVisualContext({
-        requirement: null,
-        hasCanonicalPreview: false,
-        approvalImage: null,
-      })
-    ).toBe(false);
-    expect(
-      hasRequiredApprovalVisualContext({
-        requirement: 'form_submission',
-        hasCanonicalPreview: false,
-        approvalImage: '/session-assets/agent/session/proof.png',
-      })
-    ).toBe(true);
   });
 
   it('accepts only recent nonblank images in the exact agent session scope', async () => {

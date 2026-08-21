@@ -4,6 +4,23 @@ import { buildSystemPromptWithAssets } from './agent-system-prompt-service';
 import { ROOT_AGENT_ID } from './system/root-agent';
 
 describe('agent system prompt tool approval guidance', () => {
+  it('recommends contextual approval images without making them blocking', () => {
+    const prompt = buildSystemPromptWithAssets({
+      id: ROOT_AGENT_ID,
+      name: 'Root Agent',
+      systemPrompt: '',
+      toolIds: [],
+    } as any);
+
+    expect(prompt).toContain('APPROVAL IMAGES ARE STRONGLY RECOMMENDED BUT OPTIONAL');
+    expect(prompt).toContain(
+      'especially helpful when the user reviews an approval from a phone notification'
+    );
+    expect(prompt).toContain(
+      'The backend ignores a missing or invalid optional image and still creates the approval request'
+    );
+  });
+
   it('warns root agent to avoid tool IDs and use question-style approval requests', () => {
     const prompt = buildSystemPromptWithAssets({
       id: ROOT_AGENT_ID,
@@ -36,17 +53,19 @@ describe('agent system prompt tool approval guidance', () => {
     expect(prompt).toContain(
       'Do not call p1_system request_clarification to ask for the same approval'
     );
+    expect(prompt).toContain('APPROVAL IMAGES ARE STRONGLY RECOMMENDED BUT OPTIONAL');
     expect(prompt).toContain(
-      'DEPLOYMENT/RELEASE APPROVALS HAVE AN UNCONDITIONAL IMAGE REQUIREMENT'
+      'populate x_aglit_ai_tool_approval_image with its /session-assets/<agentId>/<sessionId>/... URI'
     );
     expect(prompt).toContain(
-      'populate x_aglit_ai_tool_approval_image on the approval-gated tool call with the returned /session-assets/<agentId>/<sessionId>/... URI'
+      'reuse a canonical browser or desktop pre-action preview when it clearly shows the exact target and action'
+    );
+    expect(prompt).toContain('Never delay or skip an approval because this field is absent');
+    expect(prompt).toContain(
+      'The backend ignores a missing or invalid optional image and still creates the approval request'
     );
     expect(prompt).toContain(
-      'never assume a terminal, browser, desktop, or tool preview substitutes for it'
-    );
-    expect(prompt).toContain(
-      'For non-deployment actions only, omit x_aglit_ai_tool_approval_image'
+      'especially helpful when the user reviews an approval from a phone notification'
     );
   });
 

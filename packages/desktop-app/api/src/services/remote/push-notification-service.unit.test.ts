@@ -419,6 +419,57 @@ describe('PushNotificationService tool approval notifications', () => {
     });
   });
 
+  it('sends an actionable approval notification when the optional image is omitted', async () => {
+    const storageManager = createMockStorageManager(
+      fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-push-approval-no-image-'))
+    );
+    const service = new PushNotificationService(storageManager as any);
+    const sendToUser = jest.fn<SendToUserMock>(async () => [
+      {
+        deviceId: 'device-1',
+        success: true,
+        timestamp: new Date().toISOString(),
+      },
+    ]);
+    (service as any).sendToUser = sendToUser;
+
+    await service.sendToolApprovalNotification(
+      'access-token',
+      'aglit-agle-agent',
+      'session-1',
+      'tool-execution-no-image',
+      {
+        agentName: 'Agle',
+        toolName: 'Terminal',
+        approvalRequest: 'Can I deploy the build?',
+        deviceId: 'device-1',
+        workspaceId: 'workspace-1',
+      }
+    );
+
+    expect(sendToUser).toHaveBeenCalledTimes(1);
+    const [, payload, sensitivePayload] = sendToUser.mock.calls[0] as [
+      string,
+      PushNotificationPayload,
+      Record<string, unknown>,
+    ];
+    expect(payload).toMatchObject({
+      type: 'tool_approval_required',
+      actionable: true,
+      category: 'tool_approval',
+    });
+    expect(sensitivePayload).toMatchObject({
+      type: 'tool_approval_required',
+      approvalRequest: 'Can I deploy the build?',
+      id: 'tool-execution-no-image',
+    });
+    expect(payload).not.toHaveProperty('imageUrl');
+    expect(payload).not.toHaveProperty('proofImageUrl');
+    expect(sensitivePayload).not.toHaveProperty('approvalImage');
+    expect(sensitivePayload).not.toHaveProperty('imageUrl');
+    expect(sensitivePayload).not.toHaveProperty('proofImageUrl');
+  });
+
   it('sends each pending tool approval only once while it remains unresolved', async () => {
     const storageManager = createMockStorageManager(
       fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-push-approval-dedupe-'))
