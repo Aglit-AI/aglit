@@ -2884,6 +2884,33 @@ const resolveStoredUserByEmail = async (
   };
 };
 
+const AUTH_PROFILE_ENRICHMENT_TIMEOUT_MS = 1_500;
+
+const loadOptionalAuthUserProfile = async (
+  userService: UserInformationService,
+  userId: string
+): Promise<User | null> => {
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      userService
+        .getUser(userId)
+        .then(({ user }) => user)
+        .catch(error => {
+          console.warn('[UserManagement] Failed to load optional auth user profile:', error);
+          return null;
+        }),
+      new Promise<null>(resolve => {
+        timeoutId = setTimeout(() => resolve(null), AUTH_PROFILE_ENRICHMENT_TIMEOUT_MS);
+      }),
+    ]);
+  } finally {
+    if (timeoutId !== undefined) {
+      clearTimeout(timeoutId);
+    }
+  }
+};
+
 // Authentication middleware (for protected routes)
 export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
   if (c.get('authenticatedUser')) {
@@ -3082,13 +3109,7 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
         }
       }
 
-      let userProfile: User | null = null;
-      try {
-        const { user } = await userService.getUser(session.userId);
-        userProfile = user;
-      } catch (error) {
-        console.warn('[UserManagement] Failed to load user profile for session:', error);
-      }
+      const userProfile = await loadOptionalAuthUserProfile(userService, session.userId);
 
       c.set('authenticatedUser', {
         id: session.userId,
@@ -3145,16 +3166,7 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
         );
       }
 
-      let userProfile: User | null = null;
-      try {
-        const { user } = await userService.getUser(session.userId);
-        userProfile = user;
-      } catch (error) {
-        console.warn(
-          '[UserManagement] Failed to load user profile for public session header:',
-          error
-        );
-      }
+      const userProfile = await loadOptionalAuthUserProfile(userService, session.userId);
 
       const authenticatedUser = {
         id: session.userId,
