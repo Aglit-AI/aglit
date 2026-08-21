@@ -17,7 +17,7 @@ describe('p1_terminal timeline preview routing', () => {
     expect(source).toContain('terminalSessionId={terminalWindowId}');
   });
 
-  it('keeps terminal text responses separate from explicit view snapshots', () => {
+  it('uses terminal-native surfaces for text responses and explicit view snapshots', () => {
     expect(source).toContain('<TerminalTypeResponse');
     expect(source).toContain('<TerminalSnapshotPreview');
   });
@@ -28,7 +28,7 @@ describe('p1_terminal timeline preview routing', () => {
     expect(source).toContain('previewStreamId ?? soleTerminalPreviewStreamId ?? terminalWindowId');
   });
 
-  it('keeps terminal type and query results on the structured text response path', () => {
+  it('keeps terminal type and query results on the terminal response path', () => {
     expect(source).toContain("case 'type':");
     expect(source).toContain("case 'query':");
     expect(source).toContain('<TerminalTypeResponse');

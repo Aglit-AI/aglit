@@ -72,7 +72,7 @@ export const ToolItem = memo(function ToolItem({
   const normalizedId = canonicalizeToolIdentifier(execution.toolName || '');
   const action = (rawArgs?.action as string | undefined) || (execution.metadata as any)?.action;
 
-  // For p1_avatar speak: get cleaned text from result (backend already strips markers)
+  // For p1_system speak: get cleaned text from result (backend already strips markers)
   // or strip markers from raw text if result not available
   const stripNamespaceMarkers = (text: string): string => {
     if (!text || !text.includes('${')) return text;
@@ -86,7 +86,7 @@ export const ToolItem = memo(function ToolItem({
   };
 
   const rawSpeakText =
-    normalizedId === 'p1_avatar' && action === 'speak' && typeof rawArgs?.text === 'string'
+    normalizedId === 'p1_system' && action === 'speak' && typeof rawArgs?.text === 'string'
       ? rawArgs.text
       : null;
   // Prefer cleaned text from result, fallback to stripping markers from raw text
@@ -178,10 +178,7 @@ export const ToolItem = memo(function ToolItem({
       // For speak tools, filter out verbose fields (phonemes, audioPath) for cleaner display
       const toolId = resolveToolId(execution);
       const toolAction = (execution.arguments as Record<string, unknown> | undefined)?.action;
-      const isSpeakTool =
-        (toolId === 'p1_avatar' && toolAction === 'speak') ||
-        toolId === 'p1_system_speak' ||
-        (toolId === 'p1_system' && toolAction === 'speak');
+      const isSpeakTool = toolId === 'p1_system' && toolAction === 'speak';
       if (isSpeakTool && typeof rawExpandedPayload === 'object') {
         const {
           phonemes: _phonemes,

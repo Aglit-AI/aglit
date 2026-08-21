@@ -3,9 +3,8 @@ import { useTypedTranslation } from '@/i18n';
 import { memo } from 'react';
 
 import { P1TerminalOpenOutput } from '@aglit-ai/types';
-import { CheckCircle2, Folder, Terminal, XCircle } from 'lucide-react';
 
-import { ToolPreviewHeader } from '../../components/ToolPreviewHeader';
+import { TerminalStreamView } from '../../../live-stream/TerminalStreamView';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
 
 /** Response preview for p1_terminal (action=open) - shows the created terminal with CWD */
@@ -19,33 +18,24 @@ export const OpenTerminalResponse = memo(({ args, result, isError, _meta }: Tool
   const shell = typedResult?.shell || args.shell;
   const success = !isError && typedResult !== null;
 
+  const terminalContent = [
+    workingDirectory ? `cwd: ${workingDirectory}` : null,
+    shell ? `shell: ${shell}` : null,
+    windowId ? `window: ${windowId}` : null,
+  ]
+    .filter((value): value is string => Boolean(value))
+    .join('\n');
+
   return (
-    <div className="space-y-2 text-foreground">
-      <ToolPreviewHeader
-        icon={success ? <CheckCircle2 size={12} /> : <XCircle size={12} />}
+    <div className="h-[132px] min-h-[96px] w-full overflow-hidden rounded-lg">
+      <TerminalStreamView
+        content={terminalContent}
         title={success ? t('toolResponse.terminalOpened') : t('toolResponse.failedToOpenTerminal')}
-        tone={success ? 'success' : 'error'}
+        variant="compact"
+        interactive={false}
+        autoFocusTerminal={false}
+        hideFromAccessibility={false}
       />
-      {(windowId || workingDirectory || shell) && (
-        <div className="rounded-lg border border-border/70 bg-slate-950 px-3 py-2 text-slate-100">
-          {workingDirectory && (
-            <div className="flex min-w-0 items-center gap-2">
-              <Folder size={12} className="shrink-0 text-amber-300" />
-              <code className="min-w-0 truncate font-mono text-[10px] text-slate-200">
-                {workingDirectory}
-              </code>
-            </div>
-          )}
-          {(shell || windowId) && (
-            <div className="mt-1.5 flex min-w-0 items-center gap-2 border-t border-slate-800 pt-1.5">
-              <Terminal size={12} className="shrink-0 text-emerald-300" />
-              <code className="min-w-0 truncate font-mono text-[9px] text-slate-400">
-                {[shell, windowId].filter(Boolean).join(' · ')}
-              </code>
-            </div>
-          )}
-        </div>
-      )}
     </div>
   );
 });

@@ -1,4 +1,5 @@
 // Additional system response components - inline for efficiency
+import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
@@ -37,6 +38,7 @@ import {
   buildExecuteToolsBatchIconItems,
 } from '../../../shared/ExecuteToolsBatchIcons';
 import { buildExecuteToolsChildren } from '../../../shared/executeToolsModel';
+import { ScreenshotPreview } from '../../../tool-previews/screenshot-preview';
 import {
   BaseResponsePreview,
   CodeBlock,
@@ -822,25 +824,45 @@ export const FinalizeMessageResponse = memo(({ args, isError, _meta }: ToolRespo
 });
 FinalizeMessageResponse.displayName = 'FinalizeMessageResponse';
 
-// p1_avatar with action: speak (legacy: p1_system_speak, p1_system with action: speak)
-export const SpeakResponse = memo(({ args, isError }: ToolResponseProps) => {
+// p1_system with action: speak
+export const SpeakResponse = memo(({ args, result, isError, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
   const text = args.text as string | undefined;
+  const typedResult = extractTypedOutput<{
+    proof?: { imageAssetUri?: string; caption?: string };
+    framePath?: string;
+  }>(result, _meta);
+  const argsProof =
+    args.proof && typeof args.proof === 'object' && !Array.isArray(args.proof)
+      ? (args.proof as Record<string, unknown>)
+      : null;
+  const proofImageAssetUri =
+    typedResult?.proof?.imageAssetUri ||
+    typedResult?.framePath ||
+    (typeof argsProof?.imageAssetUri === 'string' ? argsProof.imageAssetUri : undefined);
+  const proofImageUrl = proofImageAssetUri ? resolveSessionAssetSrc([proofImageAssetUri]) : null;
+  const proofCaption =
+    typedResult?.proof?.caption ||
+    (typeof argsProof?.caption === 'string' ? argsProof.caption : undefined);
   return (
-    <div className="space-y-1">
-      <div className="flex items-center gap-1.5 text-neutral-950">
-        {isError ? <XCircle size={12} /> : <Volume2 size={12} />}
-        <span className="font-medium">
-          {isError ? t('toolResponse.speechFailed') : t('toolResponse.spoken')}
-        </span>
-      </div>
-      {text && (
-        <div className="text-xs text-slate-300 italic">
-          "{text.slice(0, 100)}
-          {text.length > 100 ? '...' : ''}"
-        </div>
-      )}
-    </div>
+    <ScreenshotPreview
+      screenshotUrl={proofImageUrl ?? undefined}
+      icon={isError ? <XCircle size={12} /> : <Volume2 size={12} />}
+      title={isError ? t('toolResponse.speechFailed') : t('toolResponse.spoken')}
+      description={
+        text || proofCaption ? (
+          <div className="space-y-1 text-xs text-slate-300">
+            {text ? (
+              <div className="italic">
+                "{text.slice(0, 100)}
+                {text.length > 100 ? '...' : ''}"
+              </div>
+            ) : null}
+            {proofCaption ? <div className="text-[10px] text-slate-400">{proofCaption}</div> : null}
+          </div>
+        ) : undefined
+      }
+    />
   );
 });
 SpeakResponse.displayName = 'SpeakResponse';

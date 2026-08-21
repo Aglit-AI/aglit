@@ -10,19 +10,17 @@ describe('TerminalTypeResponse mobile preview layout', () => {
     expect(source).not.toContain('args.command as string');
   });
 
-  it('bounds command and output blocks inside the mobile timeline', () => {
-    expect(source).toContain('min-w-0 max-w-full space-y-1 overflow-hidden');
-    expect(source).toContain('w-full max-w-full overflow-x-auto');
-    expect(source).toContain('w-full max-w-full overflow-auto');
-    expect(source).toContain('bg-slate-950 text-slate-100');
-    expect(source.match(/forceReadableText/g)).toHaveLength(3);
+  it('bounds the terminal component inside the mobile timeline', () => {
+    expect(source).toContain('h-[160px] min-h-[112px] w-full overflow-hidden');
+    expect(source).toContain('<TerminalStreamView');
+    expect(source).toContain('variant="compact"');
+    expect(source).toContain('autoFocusTerminal={false}');
   });
 
-  it('uses the shared semantic header while keeping terminal content readable', () => {
-    expect(source).toContain('overflow-hidden text-foreground');
-    expect(source).toContain('<ToolPreviewHeader');
-    expect(source).toContain("tone={commandSuccess ? 'success' : 'error'}");
-    expect(source).toContain('bg-slate-950 text-slate-100');
-    expect(source).toContain('renderOutputPreview && hasOutput');
+  it('integrates status and output into one terminal surface', () => {
+    expect(source).not.toContain('<ToolPreviewHeader');
+    expect(source).not.toContain('<CodePreview');
+    expect(source).toContain('title={');
+    expect(source).toMatch(/renderOutputPreview\s*\?\s*terminalContent/);
   });
 });

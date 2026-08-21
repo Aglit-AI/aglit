@@ -250,7 +250,7 @@ export const InitializeTaskRequest = memo(({ args }: ToolRequestProps) => {
 });
 InitializeTaskRequest.displayName = 'InitializeTaskRequest';
 
-// p1_avatar with action: speak (legacy: p1_system_speak, p1_system with action: speak)
+// p1_system with action: speak
 export const SpeakRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const text = args.text as string | undefined;

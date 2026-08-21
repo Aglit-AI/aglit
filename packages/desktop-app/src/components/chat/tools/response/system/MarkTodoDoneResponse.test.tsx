@@ -45,10 +45,13 @@ describe('MarkTodoDoneResponse', () => {
       />
     );
 
-    expect(markup).toContain('Todo completed');
+    expect(markup).toContain('✓ Capture final layout proof');
     expect(markup).toContain('Capture final layout proof');
+    expect(markup).toContain('Todo:');
     expect(markup).toContain('Captured and inspected the finished layout.');
-    expect(markup).toContain('alt="Todo completed"');
+    expect(markup).toContain('Proof:');
+    expect(markup).toContain('Workspace screenshot');
+    expect(markup).toContain('alt="✓ Capture final layout proof"');
     expect(markup).toContain('src="/session-assets/sessions/test/frame.png"');
   });
 });

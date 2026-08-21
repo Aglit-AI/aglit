@@ -108,12 +108,7 @@ export const isToolExecutionHiddenFromPill = (
   ) {
     return true;
   }
-  if (
-    (normalizedToolId === 'p1_system' && action === 'speak') ||
-    normalizedToolId === 'p1_system_speak' ||
-    (normalizedToolId === 'p1_avatar' && action === 'speak') ||
-    normalizedToolId === 'p1_avatar_speak'
-  ) {
+  if (normalizedToolId === 'p1_system' && action === 'speak') {
     return true;
   }
   if (

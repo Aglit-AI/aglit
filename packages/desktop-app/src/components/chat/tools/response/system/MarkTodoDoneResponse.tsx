@@ -19,6 +19,7 @@ interface MarkTodoDoneToolOutput {
     id: string;
     toolName: string;
     displayName?: string;
+    caption?: string;
     imageAssetUri?: string;
     framePath?: string;
   };
@@ -49,6 +50,12 @@ export const MarkTodoDoneResponse = memo(({ args, result, isError, _meta }: Tool
     typedResult?.proof?.framePath ||
     (typeof argsProof?.imageAssetUri === 'string' ? argsProof.imageAssetUri : undefined);
   const proofFrameUrl = proofImageAssetUri ? resolveSessionAssetSrc([proofImageAssetUri]) : null;
+  const proofLabel =
+    typedResult?.proof?.displayName ||
+    typedResult?.proof?.caption ||
+    (typeof argsProof?.caption === 'string' ? argsProof.caption : undefined) ||
+    typedResult?.proof?.toolName;
+  const todoLabel = content || (typeof args.todoId === 'string' ? args.todoId : undefined);
 
   return (
     <ScreenshotPreview
@@ -74,10 +81,19 @@ export const MarkTodoDoneResponse = memo(({ args, result, isError, _meta }: Tool
           : t('toolResponse.failedToUpdateTodo')
       }
       description={
-        completionSummary || (isCancelled && content) ? (
-          <div className="space-y-0.5 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1.5 text-[10px] text-emerald-900">
-            {isCancelled && content ? <div className="text-black">{content}</div> : null}
+        todoLabel || completionSummary || proofLabel ? (
+          <div className="space-y-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1.5 text-[10px] text-emerald-900">
+            {todoLabel ? (
+              <div className="leading-relaxed">
+                <span className="font-semibold">Todo:</span> {todoLabel}
+              </div>
+            ) : null}
             {completionSummary ? <div className="leading-relaxed">{completionSummary}</div> : null}
+            {proofLabel ? (
+              <div className="leading-relaxed">
+                <span className="font-semibold">Proof:</span> {proofLabel}
+              </div>
+            ) : null}
           </div>
         ) : undefined
       }

@@ -3,12 +3,13 @@ import { useTypedTranslation } from '@/i18n';
 import { memo } from 'react';
 
 import type { LiveStream, VisualFrame } from '@aglit-ai/types';
-import { Camera } from 'lucide-react';
 
+import { TerminalStreamView } from '../live-stream/TerminalStreamView';
 import { ToolLiveStreamPreview } from '../live-stream/ToolLiveStreamPreview';
 
 interface TerminalSnapshotPreviewProps {
   commandCount?: number;
+  content?: string | null;
   windowId?: string;
   terminalSessionId?: string | null;
   streamLabel?: string | null;
@@ -23,6 +24,7 @@ interface TerminalSnapshotPreviewProps {
 export const TerminalSnapshotPreview = memo(
   ({
     commandCount,
+    content,
     windowId,
     terminalSessionId,
     streamLabel,
@@ -36,54 +38,40 @@ export const TerminalSnapshotPreview = memo(
     const { t } = useTypedTranslation();
     const effectiveStreamId =
       streamId ?? windowId ?? (frame && 'path' in frame ? frame.path : null);
-    const metadataFooter =
-      commandCount !== undefined ? (
-        <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-300">
-          {commandCount !== undefined ? (
-            <span>
-              {t('toolPreviews.terminal.commandsCapturedLabel')}
-              <span className="ml-1 text-slate-200">{commandCount}</span>
-            </span>
-          ) : null}
-        </div>
-      ) : null;
-
     if (effectiveStreamId) {
       return (
-        <div className="space-y-2">
-          <ToolLiveStreamPreview
-            title={t('toolPreviews.terminal.snapshot')}
-            streamLabel={streamLabel ?? undefined}
-            streamIcon={streamIcon ?? undefined}
-            streamId={effectiveStreamId}
-            fallbackFrame={frame}
-            streamSessionId={streamSessionId ?? undefined}
-            terminalSessionId={terminalSessionId ?? windowId ?? undefined}
-            resolveStreamById={resolveStreamById}
-            resolveAssetUrl={resolveAssetUrl}
-            preferLiveStreamFrames
-            footer={metadataFooter}
-          />
-        </div>
+        <ToolLiveStreamPreview
+          title={t('toolPreviews.terminal.snapshot')}
+          streamLabel={streamLabel ?? undefined}
+          streamIcon={streamIcon ?? undefined}
+          streamId={effectiveStreamId}
+          fallbackFrame={frame}
+          streamSessionId={streamSessionId ?? undefined}
+          terminalSessionId={terminalSessionId ?? windowId ?? undefined}
+          terminalContent={content}
+          resolveStreamById={resolveStreamById}
+          resolveAssetUrl={resolveAssetUrl}
+          preferLiveStreamFrames
+        />
       );
     }
 
+    const fallbackContent =
+      content?.trim() ||
+      (commandCount === undefined
+        ? t('toolPreviews.terminal.snapshot')
+        : `${t('toolPreviews.terminal.commandsCapturedLabel')} ${commandCount}`);
+
     return (
-      <div className="space-y-3">
-        <div className="flex items-center gap-2 text-neutral-950">
-          <Camera size={16} />
-          <span className="font-medium">{t('toolPreviews.terminal.snapshot')}</span>
-        </div>
-        <div className="space-y-2 rounded-lg border border-border/70 bg-muted/20 px-4 py-3">
-          {commandCount !== undefined && (
-            <div className="flex items-center gap-2 text-sm">
-              <span className="text-muted-foreground">
-                {t('toolPreviews.terminal.commandsCapturedLabel')}
-              </span>
-              <span className="text-foreground">{commandCount}</span>
-            </div>
-          )}
-        </div>
+      <div className="h-[120px] min-h-[92px] w-full overflow-hidden rounded-lg">
+        <TerminalStreamView
+          content={fallbackContent}
+          title={t('toolPreviews.terminal.snapshot')}
+          variant="compact"
+          interactive={false}
+          autoFocusTerminal={false}
+          hideFromAccessibility={false}
+        />
       </div>
     );
   }

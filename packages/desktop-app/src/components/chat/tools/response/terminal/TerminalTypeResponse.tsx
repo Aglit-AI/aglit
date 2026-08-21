@@ -3,10 +3,8 @@ import { useTypedTranslation } from '@/i18n';
 import { memo, useMemo } from 'react';
 
 import { P1TerminalTypeOutput } from '@aglit-ai/types';
-import { CheckCircle2, XCircle } from 'lucide-react';
 
-import { CodePreview } from '../../../live-stream/CodePreview';
-import { ToolPreviewHeader } from '../../components/ToolPreviewHeader';
+import { TerminalStreamView } from '../../../live-stream/TerminalStreamView';
 import { ToolResponseProps, extractTypedOutput, normalizeTerminalOutput } from '../../shared';
 
 interface TerminalTypeResponseProps extends ToolResponseProps {
@@ -42,54 +40,39 @@ export const TerminalTypeResponse = memo(
       [output]
     );
 
-    const hasOutput = Boolean(normalizedOutput);
     const commandSuccess = !isError && (exitCode === undefined || exitCode === 0);
-    const isQuery = args.action === 'query';
-    const combinedQueryPreview = useMemo(
+    const terminalContent = useMemo(
       () =>
         [normalizedCommand ? `$ ${normalizedCommand}` : null, normalizedOutput]
           .filter((value): value is string => Boolean(value))
-          .join('\n\n'),
+          .join('\n'),
       [normalizedCommand, normalizedOutput]
     );
 
+    if (!terminalContent) {
+      return null;
+    }
+
     return (
-      <div className="min-w-0 max-w-full space-y-1 overflow-hidden text-foreground">
-        <ToolPreviewHeader
-          icon={commandSuccess ? <CheckCircle2 size={12} /> : <XCircle size={12} />}
+      <div className="h-[160px] min-h-[112px] w-full overflow-hidden rounded-lg">
+        <TerminalStreamView
+          content={
+            renderOutputPreview
+              ? terminalContent
+              : normalizedCommand
+                ? `$ ${normalizedCommand}`
+                : ''
+          }
           title={
             commandSuccess
               ? t('toolResponse.commandExecuted')
               : t('toolResponse.commandFailed', { exitCode: exitCode ?? '?' })
           }
-          tone={commandSuccess ? 'success' : 'error'}
+          variant="compact"
+          interactive={false}
+          autoFocusTerminal={false}
+          hideFromAccessibility={false}
         />
-        {isQuery && combinedQueryPreview ? (
-          <CodePreview
-            value={combinedQueryPreview}
-            language="text"
-            textSize="xs"
-            forceReadableText
-            className="max-h-[180px] w-full max-w-full overflow-auto rounded border border-slate-700 bg-slate-950 !text-slate-100"
-          />
-        ) : normalizedCommand ? (
-          <CodePreview
-            value={`$ ${normalizedCommand}`}
-            language="bash"
-            textSize="xs"
-            forceReadableText
-            className="w-full max-w-full overflow-x-auto rounded border border-slate-300/80 bg-slate-950 text-slate-100 max-h-[80px]"
-          />
-        ) : null}
-        {!isQuery && renderOutputPreview && hasOutput && (
-          <CodePreview
-            value={normalizedOutput!}
-            language="text"
-            textSize="xs"
-            forceReadableText
-            className="w-full max-w-full overflow-auto rounded border border-slate-300/80 bg-slate-950 text-slate-100 max-h-[120px]"
-          />
-        )}
       </div>
     );
   }

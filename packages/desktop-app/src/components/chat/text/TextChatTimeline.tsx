@@ -105,7 +105,9 @@ const isFinalizationSystemTool = (
     return false;
   }
   const action = resolveSystemToolAction(toolId, args, metadata);
-  return action === 'respond_to_user' || action === 'request_clarification';
+  return (
+    action === 'speak' || action === 'respond_to_user' || action === 'request_clarification'
+  );
 };
 
 const isSystemMetadataUpdateTool = (
@@ -748,6 +750,17 @@ export function buildTimelineItems(
       (message): message is { text: string; timestamp: number } =>
         Boolean(message.text) && message.timestamp !== null
     );
+  const attachedTerminalToolKeys = new Set<string>();
+  items.forEach(item => {
+    if (item.type !== 'message' || !Array.isArray(item.data?.tools)) {
+      return;
+    }
+    (item.data.tools as ToolExecutionRecord[]).forEach((tool, toolIndex) => {
+      attachedTerminalToolKeys.add(
+        resolveToolExecutionKey(tool, `terminal-attached-${toolIndex}`)
+      );
+    });
+  });
   const userMessageTimestamps = sourceMessages
     .filter(message => message.role === 'user')
     .map(message => toTimestampValue(message.timestamp))
@@ -789,12 +802,19 @@ export function buildTimelineItems(
     const filteredAssistantTextTools = hidePrewarmGreeting
       ? assistantTextTools.filter(tool => !shouldSuppressPrewarmTool(tool))
       : assistantTextTools;
-    filteredAssistantTextTools.forEach(tool => {
+    filteredAssistantTextTools.forEach((tool, toolIndex) => {
       const speakText = resolveSpeakText(tool);
       const respondToUserText = resolveRespondToUserText(tool);
       const requestClarificationText = resolveRequestClarificationText(tool);
       const messageText = speakText || respondToUserText || requestClarificationText;
       if (!messageText) {
+        return;
+      }
+      if (
+        attachedTerminalToolKeys.has(
+          resolveToolExecutionKey(tool, `terminal-synthesized-${toolIndex}`)
+        )
+      ) {
         return;
       }
       const toolTimestamp = resolveToolTimestamp(tool);
@@ -3757,7 +3777,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       <div
         ref={attachScrollContainer}
         onPointerDownCapture={releaseComposerFocusForTimelineSelection}
-        className="session-timeline-virtuoso flex-1 min-h-0 w-full overflow-y-auto"
+        className="session-timeline-virtuoso flex-1 min-h-0 w-full select-text overflow-y-auto"
+        style={{ WebkitAppRegion: 'no-drag', WebkitUserSelect: 'text', userSelect: 'text' }}
       >
         <div
           ref={timelineContentRef}

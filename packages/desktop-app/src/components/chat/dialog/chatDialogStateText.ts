@@ -67,7 +67,7 @@ export const resolveToolDialogUpdate = (
     return trimmed ? { kind: 'assistant', text: trimmed } : null;
   }
   if (
-    toolName === 'p1_avatar' &&
+    toolName === 'p1_system' &&
     toolArgs?.action === 'speak' &&
     typeof toolArgs.text === 'string'
   ) {

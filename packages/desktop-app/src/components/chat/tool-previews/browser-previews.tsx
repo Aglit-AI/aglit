@@ -2,6 +2,7 @@ import { useTypedTranslation } from '@/i18n';
 
 import { type ReactNode, memo } from 'react';
 
+import type { LiveStream } from '@aglit-ai/types';
 import {
   Camera,
   CheckCircle,
@@ -17,6 +18,7 @@ import {
 
 import { openExternalUrl } from '../../../utils/externalLinks';
 import { CodePreview } from '../live-stream/CodePreview';
+import { ToolLiveStreamPreview } from '../live-stream/ToolLiveStreamPreview';
 import { ToolPillIcon } from '../shared/ToolPillIcon';
 import { ScreenshotPreview } from './screenshot-preview';
 
@@ -116,6 +118,12 @@ interface BrowserClickPreviewProps {
   y?: number;
   selector?: string;
   screenshotUrl?: string;
+  frameSrc?: string | null;
+  overlay?: { xPercent: number; yPercent: number } | null;
+  streamId?: string | null;
+  streamSessionId?: string | null;
+  resolveStreamById?: (streamId: string) => LiveStream | null;
+  resolveAssetUrl?: (path: string) => string;
   displayName?: string;
   actionLabel?: string;
   appIcon?: string;
@@ -128,14 +136,52 @@ export const BrowserClickPreview = memo(
     y,
     selector,
     screenshotUrl,
+    frameSrc,
+    overlay,
+    streamId,
+    streamSessionId,
+    resolveStreamById,
+    resolveAssetUrl,
     displayName,
     actionLabel,
     appIcon,
   }: BrowserClickPreviewProps) => {
     const { t } = useTypedTranslation();
+    const title = displayName ?? t('toolPreviews.browser.clickElement');
+    const visualFrameSrc = frameSrc ?? screenshotUrl;
+    if (visualFrameSrc || streamId) {
+      return (
+        <ToolLiveStreamPreview
+          title={title}
+          frameSrc={visualFrameSrc}
+          overlay={overlay ?? null}
+          streamLabel={displayName ?? undefined}
+          streamIcon={appIcon ?? undefined}
+          streamId={streamId ?? undefined}
+          streamSessionId={streamSessionId ?? undefined}
+          resolveStreamById={resolveStreamById}
+          resolveAssetUrl={resolveAssetUrl}
+          preferLiveStreamFrames
+          emptyLabel={null}
+          footer={
+            x !== undefined && y !== undefined ? (
+              <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-300">
+                <span>
+                  {t('toolPreviews.browser.coordinatesLabel')}
+                  <code className="ml-1 rounded bg-slate-800 px-2 py-0.5 font-mono text-[10px] text-orange-300">
+                    ({x}, {y})
+                  </code>
+                </span>
+                {selector ? <code className="max-w-[280px] truncate">{selector}</code> : null}
+              </div>
+            ) : undefined
+          }
+        />
+      );
+    }
     return (
       <ScreenshotPreview
-        title={displayName ?? t('toolPreviews.browser.clickElement')}
+        title={title}
         icon={
           appIcon ? (
             <ToolPillIcon

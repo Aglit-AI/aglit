@@ -185,7 +185,7 @@ export async function runAgentScenario({
 
     try {
       await executeTool({
-        toolName: 'p1_avatar' as any,
+        toolName: 'p1_system' as any,
         args: { action: 'speak', text: intro, use_cached: true },
         agentId,
         sessionId: sessionId ?? undefined,
@@ -239,7 +239,7 @@ export async function runAgentScenario({
 
     try {
       await executeTool({
-        toolName: 'p1_avatar' as any,
+        toolName: 'p1_system' as any,
         args: {
           action: 'speak',
           text: `Here is a quick markdown table of the recent transactions I pulled for this wallet. You can copy it directly into a report.`,

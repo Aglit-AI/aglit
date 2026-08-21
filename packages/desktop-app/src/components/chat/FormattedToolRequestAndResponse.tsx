@@ -191,7 +191,6 @@ import {
   MobileDeviceResponse,
   // Terminal
   OpenTerminalRequest,
-  OpenTerminalResponse,
   PhotosRequest,
   PhotosResponse,
   PreviewAgentRequest,
@@ -205,7 +204,6 @@ import {
   SpeakRequest,
   SpeakResponse,
   TerminalTypeRequest,
-  TerminalTypeResponse,
   TestAgentRequest,
   TestAgentResponse,
   TestToolRequest,
@@ -222,7 +220,6 @@ import {
   ViewTaskRequest,
   ViewTaskResponse,
   ViewTerminalRequest,
-  ViewTerminalResponse,
   ViewTodosRequest,
   ViewTodosResponse,
   WaitRequest,
@@ -1141,88 +1138,128 @@ function FormattedToolRequestAndResponseComponent({
       const resultRecord =
         result && typeof result === 'object' ? (result as Record<string, unknown>) : undefined;
       const meta = resultRecord?._meta as Record<string, unknown> | undefined;
-      const action =
+      const action = (
         (typeof args.action === 'string' && args.action) ||
         (previewMeta?.action as string | undefined) ||
-        (meta?.action as string | undefined);
+        (meta?.action as string | undefined) ||
+        'view'
+      ).toLowerCase();
+      const terminalMeta =
+        componentPreviewMeta?.terminal && typeof componentPreviewMeta.terminal === 'object'
+          ? (componentPreviewMeta.terminal as Record<string, unknown>)
+          : undefined;
+      const resultTerminalMeta =
+        meta?.terminal && typeof meta.terminal === 'object'
+          ? (meta.terminal as Record<string, unknown>)
+          : undefined;
+      const terminalWindowId =
+        toTrimmedString(args.windowId) ??
+        toTrimmedString(args.window_id) ??
+        toTrimmedString(resultRecord?.windowId) ??
+        toTrimmedString(resultRecord?.terminalSessionId) ??
+        toTrimmedString(componentPreviewMeta?.windowId) ??
+        toTrimmedString(componentPreviewMeta?.terminalSessionId) ??
+        toTrimmedString(terminalMeta?.windowId) ??
+        toTrimmedString(terminalMeta?.terminalSessionId) ??
+        toTrimmedString(meta?.windowId) ??
+        toTrimmedString(meta?.terminalSessionId) ??
+        toTrimmedString(resultTerminalMeta?.windowId) ??
+        toTrimmedString(resultTerminalMeta?.terminalSessionId) ??
+        previewStreamId ??
+        soleTerminalPreviewStreamId;
+      const terminalStreamId =
+        previewStreamId ??
+        toTrimmedString(componentPreviewMeta?.streamId) ??
+        toTrimmedString(meta?.streamId) ??
+        terminalWindowId ??
+        soleTerminalPreviewStreamId;
+      const terminalFrame =
+        ((componentPreviewMeta?.latestFrame ??
+          componentPreviewMeta?.afterFrame ??
+          componentPreviewMeta?.frame ??
+          meta?.latestFrame ??
+          meta?.afterFrame ??
+          meta?.frame) as VisualFrame | undefined) ?? null;
+      const terminalOutput = (() => {
+        const directCandidates = [
+          resultRecord?.output,
+          resultRecord?.content,
+          componentPreviewMeta?.output,
+          componentPreviewMeta?.content,
+          componentPreviewMeta?.lastOutputPreview,
+          terminalMeta?.output,
+          terminalMeta?.content,
+          terminalMeta?.lastOutputPreview,
+          meta?.output,
+          meta?.content,
+          resultTerminalMeta?.output,
+          resultTerminalMeta?.content,
+          resultTerminalMeta?.lastOutputPreview,
+        ];
+        for (const candidate of directCandidates) {
+          if (typeof candidate === 'string' && candidate.trim()) {
+            return candidate;
+          }
+        }
+
+        const contentItems = Array.isArray(resultRecord?.content) ? resultRecord.content : [];
+        for (const item of contentItems) {
+          if (!item || typeof item !== 'object') continue;
+          const text = (item as Record<string, unknown>).text;
+          if (typeof text !== 'string' || !text.trim()) continue;
+          const businessText = text.split(/\n\n\*\*Explore Terminal History\*\*/iu)[0]?.trim();
+          if (!businessText) continue;
+          try {
+            const parsed = JSON.parse(businessText) as Record<string, unknown>;
+            const parsedOutput = parsed.output ?? parsed.content;
+            if (typeof parsedOutput === 'string' && parsedOutput.trim()) {
+              return parsedOutput;
+            }
+          } catch {
+            return businessText;
+          }
+        }
+        return null;
+      })();
+      const renderTerminalPreview = (commandCount?: number) => (
+        <TerminalSnapshotPreview
+          commandCount={commandCount}
+          content={terminalOutput}
+          windowId={terminalWindowId ?? undefined}
+          terminalSessionId={terminalWindowId}
+          frame={terminalFrame}
+          streamLabel={previewStreamLabel}
+          streamIcon={previewStreamIcon}
+          streamId={terminalStreamId}
+          streamSessionId={previewStreamSessionId ?? executionSessionId}
+          resolveStreamById={effectiveResolveStreamById}
+          resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
+        />
+      );
 
       switch (action) {
         case 'open':
           if (showResponse) {
-            return (
-              <OpenTerminalResponse
-                args={args}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            );
+            return renderTerminalPreview();
           }
           return <OpenTerminalRequest args={args} />;
         case 'type':
         case 'query':
         case 'run_command':
           if (showResponse) {
-            return (
-              <TerminalTypeResponse
-                args={args}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            );
+            return renderTerminalPreview();
           }
           return <TerminalTypeRequest args={args} />;
-        case 'view': {
+        case 'view':
+        case 'snapshot': {
           if (!showResponse) {
             return <ViewTerminalRequest args={args} />;
           }
-          const terminalWindowId =
-            toTrimmedString(args.windowId) ??
-            toTrimmedString(resultRecord?.windowId) ??
-            toTrimmedString(resultRecord?.terminalSessionId) ??
-            toTrimmedString(componentPreviewMeta?.terminalSessionId) ??
-            toTrimmedString(componentPreviewMeta?.windowId) ??
-            toTrimmedString(meta?.terminalSessionId) ??
-            toTrimmedString(meta?.windowId) ??
-            previewStreamId ??
-            soleTerminalPreviewStreamId;
-          const terminalFrame =
-            (componentPreviewMeta?.latestFrame as VisualFrame | undefined) ?? null;
-          if (terminalWindowId || terminalFrame) {
-            return (
-              <TerminalSnapshotPreview
-                windowId={terminalWindowId ?? undefined}
-                terminalSessionId={terminalWindowId}
-                frame={terminalFrame}
-                streamLabel={previewStreamLabel}
-                streamIcon={previewStreamIcon}
-                streamId={previewStreamId ?? soleTerminalPreviewStreamId ?? terminalWindowId}
-                streamSessionId={previewStreamSessionId}
-                resolveStreamById={effectiveResolveStreamById}
-                resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
-              />
-            );
-          }
-          return (
-            <ViewTerminalResponse
-              args={args}
-              result={result}
-              isError={execution.isError}
-              _meta={componentPreviewMeta}
-            />
-          );
+          return renderTerminalPreview();
         }
         case 'change_directory':
           if (showResponse) {
-            return (
-              <ViewTerminalResponse
-                args={args}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            );
+            return renderTerminalPreview();
           }
           return <ChangeDirectoryRequest args={args} />;
         case 'close':
@@ -1239,39 +1276,8 @@ function FormattedToolRequestAndResponseComponent({
           return <CloseTerminalRequest args={args} />;
         case 'list':
         default: {
-          const windowId =
-            toTrimmedString(args.windowId) ??
-            toTrimmedString(resultRecord?.windowId) ??
-            toTrimmedString(meta?.windowId);
-          const terminalFrame =
-            (componentPreviewMeta?.latestFrame as VisualFrame | undefined) ?? null;
-          if (windowId || terminalFrame) {
-            return (
-              <TerminalSnapshotPreview
-                commandCount={meta?.commandCount as number | undefined}
-                windowId={windowId ?? undefined}
-                terminalSessionId={
-                  (meta?.terminalSessionId as string | undefined) ?? windowId ?? undefined
-                }
-                frame={terminalFrame}
-                streamLabel={previewStreamLabel}
-                streamIcon={previewStreamIcon}
-                streamId={previewStreamId}
-                streamSessionId={previewStreamSessionId}
-                resolveStreamById={effectiveResolveStreamById}
-                resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
-              />
-            );
-          }
           if (showResponse) {
-            return (
-              <ViewTerminalResponse
-                args={args}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            );
+            return renderTerminalPreview(meta?.commandCount as number | undefined);
           }
           return <ViewTerminalRequest args={args} />;
         }
@@ -1321,17 +1327,57 @@ function FormattedToolRequestAndResponseComponent({
           }
           return <BrowserNavigateRequest args={args} />;
         case 'click': {
+          const clickMeta =
+            previewMeta ??
+            ((result && typeof result === 'object'
+              ? (result as Record<string, unknown>)._meta
+              : undefined) as Record<string, unknown> | undefined);
+          const clickX =
+            typeof args.x === 'number'
+              ? args.x
+              : typeof clickMeta?.x === 'number'
+                ? clickMeta.x
+                : undefined;
+          const clickY =
+            typeof args.y === 'number'
+              ? args.y
+              : typeof clickMeta?.y === 'number'
+                ? clickMeta.y
+                : undefined;
           const frameSrc =
             previewFrame && typeof previewFrame.path === 'string'
               ? (resolveSessionAssetSrc([previewFrame.path]) ?? previewFrame.path)
-              : extractScreenshotUrl(result, previewMeta);
+              : null;
+          const overlay =
+            previewFrame && clickX !== undefined && clickY !== undefined
+              ? computeClickOverlay(
+                  {
+                    ...clickMeta,
+                    ...argsRecord,
+                    x: clickX,
+                    y: clickY,
+                    coordinateSystem:
+                      argsRecord.coordinateSystem ?? clickMeta?.coordinateSystem ?? 'viewport',
+                  },
+                  previewFrame
+                )
+              : null;
+          const screenshotUrl = frameSrc ? undefined : extractScreenshotUrl(result, previewMeta);
           return (
             <BrowserClickPreview
               reason={args.x_aglit_ai_tool_reason as string | undefined}
-              x={typeof args.x === 'number' ? args.x : undefined}
-              y={typeof args.y === 'number' ? args.y : undefined}
-              selector={args.selector as string | undefined}
-              screenshotUrl={frameSrc}
+              x={clickX}
+              y={clickY}
+              selector={
+                (args.selector as string | undefined) ?? (clickMeta?.selector as string | undefined)
+              }
+              screenshotUrl={screenshotUrl}
+              frameSrc={frameSrc}
+              overlay={overlay}
+              streamId={previewStreamId}
+              streamSessionId={previewStreamSessionId}
+              resolveStreamById={effectiveResolveStreamById}
+              resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
               displayName={toTrimmedString(previewMeta?.displayName) ?? undefined}
               actionLabel={toTrimmedString(previewMeta?.actionLabel) ?? undefined}
               appIcon={toTrimmedString(previewMeta?.appIcon) ?? undefined}
@@ -1654,12 +1700,14 @@ function FormattedToolRequestAndResponseComponent({
               : undefined;
           const screenshotUrl = frameSrc ?? extractScreenshotUrl(result, previewMeta);
           const meta = previewMeta;
-          const appId = resolveAppIdFromArgs(args as Record<string, unknown>);
           const firstWindow = Array.isArray(meta?.windows)
             ? (meta.windows[0] as Record<string, unknown> | undefined)
             : undefined;
           const appName =
-            (meta?.appName as string | undefined) ?? previewStream?.appName ?? undefined;
+            (meta?.appName as string | undefined) ??
+            previewStream?.appName ??
+            argumentAppName ??
+            undefined;
           const windowTitle =
             (meta?.windowTitle as string | undefined) ??
             (firstWindow?.title as string | undefined) ??
@@ -1674,23 +1722,20 @@ function FormattedToolRequestAndResponseComponent({
               />
             );
           }
-          if (appId || appName || windowTitle) {
-            return (
-              <AppViewPreview
-                appName={appName}
-                appIcon={desktopAppIcon}
-                displayName={desktopDisplayName}
-                actionLabel={desktopActionLabel}
-                reason={args.x_aglit_ai_tool_reason}
-                screenshotUrl={screenshotUrl}
-              />
-            );
-          }
           return (
             <DesktopViewPreview
               reason={args.x_aglit_ai_tool_reason}
               screenshotUrl={screenshotUrl}
               displayId={meta?.displayId as number | undefined}
+              appName={appName}
+              displayName={desktopDisplayName}
+              windowTitle={windowTitle}
+              appIcon={desktopAppIcon}
+              streamId={previewStreamId}
+              streamSessionId={previewStreamSessionId}
+              fallbackFrame={previewFrame}
+              resolveStreamById={effectiveResolveStreamById}
+              resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
             />
           );
         }
@@ -1713,7 +1758,10 @@ function FormattedToolRequestAndResponseComponent({
           const screenshotUrl = frameSrc ? undefined : extractScreenshotUrl(result, previewMeta);
           const appId = resolveAppIdFromArgs(args as Record<string, unknown>);
           const appName =
-            (meta?.appName as string | undefined) ?? previewStream?.appName ?? undefined;
+            (meta?.appName as string | undefined) ??
+            previewStream?.appName ??
+            argumentAppName ??
+            undefined;
           const streamLabel =
             previewStreamLabel ?? (meta?.windowTitle as string | undefined) ?? appName ?? undefined;
           const streamIcon =
@@ -1773,7 +1821,7 @@ function FormattedToolRequestAndResponseComponent({
             : undefined;
           const screenshotUrl = frameSrc ?? extractScreenshotUrl(result, previewMeta);
           const appId = resolveAppIdFromArgs(args as Record<string, unknown>);
-          const appName = meta?.appName as string | undefined;
+          const appName = (meta?.appName as string | undefined) ?? argumentAppName ?? undefined;
           const direction = args.direction as string | undefined;
           const amount =
             (args.amount as number | undefined) ?? (args.distance as number | undefined);
@@ -1831,7 +1879,12 @@ function FormattedToolRequestAndResponseComponent({
           return (
             <AppTypePreview
               appId={appId}
-              appName={(meta?.appName as string | undefined) ?? previewStream?.appName ?? undefined}
+              appName={
+                (meta?.appName as string | undefined) ??
+                previewStream?.appName ??
+                argumentAppName ??
+                undefined
+              }
               appIcon={desktopAppIcon}
               displayName={desktopDisplayName}
               actionLabel={desktopActionLabel}
@@ -1950,6 +2003,18 @@ function FormattedToolRequestAndResponseComponent({
     case 'p1_system': {
       const systemAction = (args as { action?: string }).action;
       switch (systemAction) {
+        case 'speak':
+          if (showResponse) {
+            return (
+              <SpeakResponse
+                args={args}
+                result={result}
+                isError={execution.isError}
+                _meta={componentPreviewMeta}
+              />
+            );
+          }
+          return <SpeakRequest args={args} />;
         case 'wait':
           if (showResponse) {
             return (
@@ -1998,7 +2063,6 @@ function FormattedToolRequestAndResponseComponent({
             );
           }
           return <ExecuteToolsRequest args={args} _meta={componentPreviewMeta} />;
-        case 'finalize':
         case 'respond_to_user':
           if (showResponse) {
             return (
@@ -2023,18 +2087,6 @@ function FormattedToolRequestAndResponseComponent({
             );
           }
           return <InitializeTaskRequest args={args} />;
-        case 'speak':
-          if (showResponse) {
-            return (
-              <SpeakResponse
-                args={args}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            );
-          }
-          return <SpeakRequest args={args} />;
         case 'update':
           if (showResponse) {
             return (
@@ -2835,25 +2887,6 @@ function FormattedToolRequestAndResponseComponent({
         );
       }
       return <CustomToolRequest args={args} _meta={componentPreviewMeta} />;
-    }
-
-    // Avatar tool (speak, etc.)
-    case 'p1_avatar': {
-      const avatarAction = (args as { action?: string }).action;
-      if (avatarAction === 'speak') {
-        if (showResponse) {
-          return (
-            <SpeakResponse
-              args={args}
-              result={result}
-              isError={execution.isError}
-              _meta={componentPreviewMeta}
-            />
-          );
-        }
-        return <SpeakRequest args={args} />;
-      }
-      return showResponse ? fallbackResponse : fallbackRequest;
     }
 
     // Camera tool (remote and desktop camera capture)

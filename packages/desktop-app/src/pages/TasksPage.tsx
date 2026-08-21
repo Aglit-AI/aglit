@@ -15,6 +15,7 @@ import {
   Plus,
   Repeat,
   Search,
+  Settings2,
   Upload,
   Webhook,
   X,
@@ -22,6 +23,7 @@ import {
 
 import { typedApi } from '../api/desktop-api';
 import MarkdownRenderer from '../components/MarkdownRenderer';
+import { RecentConversationsPanel } from '../components/RecentConversationsPanel';
 import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceSelector';
 import { RemoteWorkspaceDeviceSelector } from '../components/aglit/RemoteWorkspaceDeviceSelector';
 import { RemoteWorkspaceHeader } from '../components/aglit/RemoteWorkspaceHeader';
@@ -32,6 +34,12 @@ import {
   normalizePrimaryAssistantAgentId,
 } from '../components/aglit/aglitWorkspaceModel';
 import { ChatInputPanel } from '../components/chat/shared/ChatInputPanel';
+import {
+  MAX_MINI_CHATS,
+  MIN_FLOATING_CHAT_VIEWPORT_WIDTH,
+  type MiniChatDescriptor,
+  WebChatDock,
+} from '../components/chat/multi-chat/WebChatDock';
 import { TaskBoardPanel, buildTaskIssueKeyMap } from '../components/tasks/TaskBoardPanel';
 import { TaskListPanel } from '../components/tasks/TaskListPanel';
 import { WorkspaceTaskReviewSummary } from '../components/tasks/WorkspaceTaskReviewSummary';
@@ -68,6 +76,7 @@ import {
 import { useToast } from '../hooks/useToast';
 import { executeTool } from '../hooks/useToolsAPI';
 import { useAgentConfigStore } from '../stores/agentConfigStore';
+import { useAgentStore } from '../stores/agentStore';
 import {
   type PendingAttachmentState,
   normalizePendingAttachments,
@@ -86,6 +95,8 @@ import {
   extractWorkspaceTaskReviewTitle,
   formatWorkspaceTaskReviewUpdatedAgo,
 } from '../utils/workspaceTaskReviewStorage';
+
+const TASKS_SHOW_UNLINKED_CHATS_STORAGE_KEY = 'aglit.tasks.show-unlinked-chats';
 
 const getSummaryContext = (summary: P1ChatConversationSummary): Record<string, unknown> | null =>
   summary.sessionContext && typeof summary.sessionContext === 'object'
@@ -2037,7 +2048,14 @@ export const TasksPage = React.memo(function TasksPage() {
   } = useRemoteWorkspaceSelection();
   const { user } = useAuth();
   const [taskSearch, setTaskSearch] = React.useState('');
+  const [chatsOpen, setChatsOpen] = React.useState(false);
+  const [miniChats, setMiniChats] = React.useState<MiniChatDescriptor[]>([]);
   const [mobileTaskSearchOpen, setMobileTaskSearchOpen] = React.useState(false);
+  const [tasksDisplaySettingsOpen, setTasksDisplaySettingsOpen] = React.useState(false);
+  const [showUnlinkedChats, setShowUnlinkedChats] = React.useState(() => {
+    if (typeof window === 'undefined') return false;
+    return window.localStorage.getItem(TASKS_SHOW_UNLINKED_CHATS_STORAGE_KEY) === 'true';
+  });
   const currentWeekStartMs = React.useMemo(() => startOfWeek(new Date()).getTime(), []);
   const [selectedWeekStartMs, setSelectedWeekStartMs] = React.useState(currentWeekStartMs);
   const [userSelectedWeek, setUserSelectedWeek] = React.useState(false);
@@ -2257,10 +2275,8 @@ export const TasksPage = React.memo(function TasksPage() {
     agentId: taskAgentId,
     deviceId: taskDeviceId,
   });
-  const setAgentConfigTarget = useAgentConfigStore(state => state.setTarget);
-  React.useEffect(() => {
-    setAgentConfigTarget({ agentId: taskAgentId, agentName: tasksAgentName });
-  }, [taskAgentId, tasksAgentName, setAgentConfigTarget]);
+  const openAgentConfigForTarget = useAgentConfigStore(state => state.openForTarget);
+  const agents = useAgentStore(state => state.agents);
   const taskStreamingRefreshKey = useSessionStreamingStore(state => {
     const activeEntries = Object.entries(state.activeSessions)
       .filter(([, entry]) => !taskAgentId || entry.agentId === taskAgentId)
@@ -2403,9 +2419,35 @@ export const TasksPage = React.memo(function TasksPage() {
     });
     return mergedTaskDefinitionSummaries.sort(compareSummariesByActivityDesc);
   }, [sessionSummaryById, sessionSummaryByTaskId, taskDefinitionSummaries]);
+  const unlinkedChatSummaries = React.useMemo(
+    () =>
+      workspaceSessionSummaries.filter(summary => {
+        const taskId = getSummaryTaskId(summary);
+        return !taskId && !taskDefinitionSessionIds.has(summary.id);
+      }),
+    [taskDefinitionSessionIds, workspaceSessionSummaries]
+  );
+  const visibleTaskSummaries = React.useMemo(() => {
+    if (!showUnlinkedChats) return combinedTaskSummaries;
+    const taskSessionIds = new Set(
+      combinedTaskSummaries
+        .map(summary => getSummaryChatSessionId(summary))
+        .filter((sessionId): sessionId is string => Boolean(sessionId))
+    );
+    return [
+      ...combinedTaskSummaries,
+      ...unlinkedChatSummaries.filter(summary => !taskSessionIds.has(summary.id)),
+    ].sort(compareSummariesByActivityDesc);
+  }, [combinedTaskSummaries, showUnlinkedChats, unlinkedChatSummaries]);
+  React.useEffect(() => {
+    window.localStorage.setItem(
+      TASKS_SHOW_UNLINKED_CHATS_STORAGE_KEY,
+      showUnlinkedChats ? 'true' : 'false'
+    );
+  }, [showUnlinkedChats]);
   const issueKeyBySummaryId = React.useMemo(
-    () => buildTaskIssueKeyMap(combinedTaskSummaries, taskIssuePrefix),
-    [combinedTaskSummaries, taskIssuePrefix]
+    () => buildTaskIssueKeyMap(visibleTaskSummaries, taskIssuePrefix),
+    [taskIssuePrefix, visibleTaskSummaries]
   );
   const taskStreamingRefreshLastKeyRef = React.useRef<string | null>(null);
   React.useEffect(() => {
@@ -2443,7 +2485,7 @@ export const TasksPage = React.memo(function TasksPage() {
     tasksQuery.isLoading,
     tasksQuery.refetch,
   ]);
-  const hasTaskRows = combinedTaskSummaries.length > 0;
+  const hasTaskRows = visibleTaskSummaries.length > 0;
   const tasksLoading =
     !hasTaskRows &&
     (!remoteScopedAgentReady ||
@@ -2468,6 +2510,50 @@ export const TasksPage = React.memo(function TasksPage() {
       setCurrentView('new-chat');
     },
     [sessionSummaryByTaskId, setCurrentView]
+  );
+  const handleRecentChatClick = React.useCallback(
+    (summary: P1ChatConversationSummary) => {
+      setChatsOpen(false);
+      const sessionId = summary.id?.trim();
+      if (!sessionId) return;
+      const resolvedAgentId = summary.agentId?.trim() || taskAgentId;
+      if (
+        typeof window !== 'undefined' &&
+        window.innerWidth < MIN_FLOATING_CHAT_VIEWPORT_WIDTH
+      ) {
+        handleTaskClick(summary);
+        return;
+      }
+      const nextChat: MiniChatDescriptor = {
+        sessionId,
+        agentId: resolvedAgentId,
+        title: summary.title?.trim() || 'Chat',
+        participants: [
+          { id: resolvedAgentId, name: summary.agentName?.trim() || tasksAgentName || 'Assistant' },
+        ],
+      };
+      setMiniChats(current => {
+        const withoutExisting = current.filter(chat => chat.sessionId !== sessionId);
+        return [...withoutExisting, nextChat].slice(-MAX_MINI_CHATS);
+      });
+    },
+    [handleTaskClick, taskAgentId, tasksAgentName]
+  );
+  const closeMiniChat = React.useCallback((sessionId: string) => {
+    setMiniChats(current => current.filter(chat => chat.sessionId !== sessionId));
+  }, []);
+  const expandMiniChat = React.useCallback(
+    (chat: MiniChatDescriptor) => {
+      closeMiniChat(chat.sessionId);
+      navigateToRemoteScopedChatSession(chat.sessionId, {
+        mode: 'text',
+        agentId: chat.agentId,
+        workspaceId: selectedWorkspaceTaskScopeId,
+        deviceId: taskDeviceId,
+      });
+      setCurrentView('new-chat');
+    },
+    [closeMiniChat, selectedWorkspaceTaskScopeId, setCurrentView, taskDeviceId]
   );
 
   const newChatHref = React.useMemo(() => {
@@ -2745,8 +2831,8 @@ export const TasksPage = React.memo(function TasksPage() {
     [tasksBoardHref]
   );
   const filteredTaskSummaries = React.useMemo(
-    () => combinedTaskSummaries.filter(summary => summaryMatchesSearch(summary, taskSearch)),
-    [combinedTaskSummaries, taskSearch]
+    () => visibleTaskSummaries.filter(summary => summaryMatchesSearch(summary, taskSearch)),
+    [taskSearch, visibleTaskSummaries]
   );
   const availableWeekStarts = React.useMemo(() => {
     const starts = new Set<number>();
@@ -2977,6 +3063,22 @@ export const TasksPage = React.memo(function TasksPage() {
       workspaceDeviceLabels={workspaceDeviceLabels}
       workspaceDeviceDescriptions={workspaceDeviceDescriptions}
       devicePreviewSrcs={devicePreviewSrcs}
+      onOpenAgentSettings={target => {
+        const targetName = target.agentName.trim().toLowerCase();
+        const matchingAgent = agents.find(candidate => {
+          const candidateId = normalizePrimaryAssistantAgentId(candidate.id);
+          return (
+            candidateId === normalizePrimaryAssistantAgentId(target.agentId) ||
+            candidate.name?.trim().toLowerCase() === targetName
+          );
+        });
+        const workspaceAgentId =
+          normalizePrimaryAssistantAgentId(matchingAgent?.id ?? target.agentId) ?? taskAgentId;
+        openAgentConfigForTarget({
+          agentId: workspaceAgentId,
+          agentName: target.agentName,
+        });
+      }}
     />
   );
   const taskReviewSummary = (
@@ -2992,11 +3094,17 @@ export const TasksPage = React.memo(function TasksPage() {
       <div className="relative z-20 flex h-full min-h-0 w-full min-w-0 max-w-full flex-col overflow-hidden px-3 pb-3 pt-3 sm:px-7 sm:pb-7 sm:pt-4">
         <RemoteWorkspaceHeader
           selector={headerSelector}
-          chatsOpen={false}
+          chatsOpen={chatsOpen}
+          chatsPanel={
+            <RecentConversationsPanel
+              hideHeader={true}
+              onConversationClick={handleRecentChatClick}
+            />
+          }
           tasksOpen={true}
           todoCount={0}
           chatMode="new"
-          showChatToggle={false}
+          onToggleChats={() => setChatsOpen(open => !open)}
           onToggleTasks={() => undefined}
           tasksHref={tasksBoardHref}
           brandHref={newChatHref}
@@ -3015,7 +3123,7 @@ export const TasksPage = React.memo(function TasksPage() {
                 hoc work.
               </p>
             </div>
-            <div className="aglit-tasks-actions flex min-w-0 flex-nowrap items-center gap-1.5 sm:flex-wrap sm:gap-2">
+            <div className="aglit-tasks-actions relative flex min-w-0 flex-nowrap items-center gap-1.5 lg:flex-wrap lg:gap-2">
               <button
                 type="button"
                 onClick={() => handleSelectWeek(previousTaskWeekStart)}
@@ -3033,7 +3141,7 @@ export const TasksPage = React.memo(function TasksPage() {
                 <span className="min-w-0 truncate sm:hidden">
                   {formatWeekRange(selectedWeekStartMs)}
                 </span>
-                <span className="hidden sm:inline">This week</span>
+                <span className="hidden lg:inline">This week</span>
               </button>
               <button
                 type="button"
@@ -3044,13 +3152,16 @@ export const TasksPage = React.memo(function TasksPage() {
               >
                 <ChevronRight className="h-4 w-4" />
               </button>
-              <span className="hidden min-w-0 flex-1 truncate px-1 text-xs font-medium text-slate-500 sm:inline sm:flex-none sm:px-2 sm:text-sm">
+              <span className="hidden min-w-0 flex-1 truncate px-1 text-xs font-medium text-slate-500 lg:inline lg:flex-none lg:px-2 lg:text-sm">
                 {formatWeekRange(selectedWeekStartMs)}
               </span>
+              <div className="lg:hidden" data-mobile-task-update-button="true">
+                {taskReviewSummary}
+              </div>
               <button
                 type="button"
                 onClick={() => setMobileTaskSearchOpen(open => !open)}
-                className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border shadow-sm transition sm:hidden ${
+                className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border shadow-sm transition lg:hidden ${
                   mobileTaskSearchOpen || taskSearch
                     ? 'border-neutral-950 bg-neutral-950 text-white'
                     : 'border-neutral-200 bg-white text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50'
@@ -3065,7 +3176,7 @@ export const TasksPage = React.memo(function TasksPage() {
                   <Search className="h-4 w-4" aria-hidden="true" />
                 )}
               </button>
-              <label className="hidden h-10 min-w-[220px] items-center gap-2 rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-900 shadow-sm focus-within:ring-2 focus-within:ring-neutral-900/10 sm:inline-flex">
+              <label className="hidden h-10 min-w-[220px] items-center gap-2 rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-900 shadow-sm focus-within:ring-2 focus-within:ring-neutral-900/10 lg:inline-flex">
                 <Search className="h-4 w-4 text-neutral-500" aria-hidden="true" />
                 <input
                   value={taskSearch}
@@ -3076,7 +3187,7 @@ export const TasksPage = React.memo(function TasksPage() {
                 />
               </label>
               {mobileTaskSearchOpen ? (
-                <label className="order-10 inline-flex h-9 w-full min-w-0 items-center gap-2 rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-900 shadow-sm focus-within:ring-2 focus-within:ring-neutral-900/10 sm:hidden">
+                <label className="order-10 inline-flex h-9 w-full min-w-0 items-center gap-2 rounded-lg border border-neutral-200 bg-white px-3 text-sm font-medium text-neutral-900 shadow-sm focus-within:ring-2 focus-within:ring-neutral-900/10 lg:hidden">
                   <Search className="h-4 w-4 shrink-0 text-neutral-500" aria-hidden="true" />
                   <input
                     value={taskSearch}
@@ -3087,6 +3198,44 @@ export const TasksPage = React.memo(function TasksPage() {
                     autoFocus
                   />
                 </label>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => setTasksDisplaySettingsOpen(open => !open)}
+                className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border shadow-sm transition sm:h-10 sm:w-10 ${
+                  tasksDisplaySettingsOpen || showUnlinkedChats
+                    ? 'border-neutral-950 bg-neutral-950 text-white'
+                    : 'border-neutral-200 bg-white text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50'
+                }`}
+                aria-label="Task display settings"
+                aria-expanded={tasksDisplaySettingsOpen}
+                title="Task display settings"
+              >
+                <Settings2 className="h-4 w-4" aria-hidden="true" />
+              </button>
+              {tasksDisplaySettingsOpen ? (
+                <div
+                  className="absolute right-0 top-[calc(100%+0.5rem)] z-50 w-[min(20rem,calc(100vw-1.5rem))] rounded-xl border border-neutral-200 bg-white p-3 shadow-xl"
+                  role="dialog"
+                  aria-label="Task display settings"
+                >
+                  <label className="flex cursor-pointer items-start gap-3 rounded-lg p-2 hover:bg-neutral-50">
+                    <input
+                      type="checkbox"
+                      checked={showUnlinkedChats}
+                      onChange={event => setShowUnlinkedChats(event.target.checked)}
+                      className="mt-0.5 h-4 w-4 rounded border-neutral-300 text-neutral-950 focus:ring-neutral-900"
+                    />
+                    <span className="min-w-0">
+                      <span className="block text-sm font-semibold text-neutral-900">
+                        Show chats without tasks
+                      </span>
+                      <span className="mt-0.5 block text-xs leading-4 text-neutral-500">
+                        Include workspace chats that are not linked to a task record.
+                      </span>
+                    </span>
+                  </label>
+                </div>
               ) : null}
               <a
                 href={tasksView === 'board' ? tasksListHref : tasksBoardHref}
@@ -3144,7 +3293,7 @@ export const TasksPage = React.memo(function TasksPage() {
             )}
           </section>
           <div
-            className="flex shrink-0 justify-end pt-3 sm:w-full sm:justify-stretch sm:pt-4"
+            className="hidden shrink-0 justify-end pt-3 lg:flex lg:w-full lg:justify-stretch lg:pt-4"
             data-tasks-review-summary-row="true"
           >
             {taskReviewSummary}
@@ -3230,6 +3379,13 @@ export const TasksPage = React.memo(function TasksPage() {
           </div>
         </div>
       ) : null}
+      <WebChatDock
+        chats={miniChats}
+        workspaceId={selectedWorkspaceTaskScopeId}
+        deviceId={taskDeviceId}
+        onClose={closeMiniChat}
+        onExpand={expandMiniChat}
+      />
     </div>
   );
 });

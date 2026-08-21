@@ -2,8 +2,8 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
 
-import type { LiveStream } from '@aglit-ai/types';
-import { Camera, Monitor, MousePointer, Move, Scroll } from 'lucide-react';
+import type { LiveStream, VisualFrame } from '@aglit-ai/types';
+import { Camera, MousePointer, Move, Scroll } from 'lucide-react';
 
 import { ToolLiveStreamPreview } from '../live-stream/ToolLiveStreamPreview';
 import { ScreenshotPreview } from './screenshot-preview';
@@ -12,21 +12,53 @@ interface DesktopViewPreviewProps {
   reason?: string;
   screenshotUrl?: string;
   displayId?: number;
+  appName?: string;
+  displayName?: string;
+  windowTitle?: string;
+  appIcon?: string;
+  streamId?: string | null;
+  streamSessionId?: string | null;
+  fallbackFrame?: VisualFrame | null;
+  resolveStreamById?: (streamId: string) => LiveStream | null;
+  resolveAssetUrl?: (path: string) => string;
 }
 
 export const DesktopViewPreview = memo(
-  ({ reason, screenshotUrl, displayId }: DesktopViewPreviewProps) => {
+  ({
+    reason,
+    screenshotUrl,
+    displayId,
+    appName,
+    displayName,
+    windowTitle,
+    appIcon,
+    streamId,
+    streamSessionId,
+    fallbackFrame,
+    resolveStreamById,
+    resolveAssetUrl,
+  }: DesktopViewPreviewProps) => {
     const { t } = useTypedTranslation();
+    const title =
+      displayName ??
+      appName ??
+      (displayId !== undefined
+        ? t('toolPreviews.desktop.viewWithDisplay', { displayId })
+        : t('toolPreviews.desktop.view'));
     return (
-      <ScreenshotPreview
-        title={
-          displayId !== undefined
-            ? t('toolPreviews.desktop.viewWithDisplay', { displayId })
-            : t('toolPreviews.desktop.view')
-        }
-        icon={<Monitor size={16} />}
-        reason={reason}
-        screenshotUrl={screenshotUrl}
+      <ToolLiveStreamPreview
+        title={title}
+        frameSrc={screenshotUrl}
+        streamLabel={windowTitle ?? appName ?? title}
+        streamSubLabel={reason}
+        streamIcon={appIcon}
+        streamId={streamId}
+        streamSessionId={streamSessionId}
+        fallbackFrame={fallbackFrame}
+        resolveStreamById={resolveStreamById}
+        resolveAssetUrl={resolveAssetUrl}
+        preferLiveStreamFrames
+        emptyLabel={null}
       />
     );
   }
