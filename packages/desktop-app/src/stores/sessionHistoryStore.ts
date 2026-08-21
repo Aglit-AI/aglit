@@ -492,15 +492,15 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
     const requestKey = buildRecentConversationRequestKey(limit, agentId, normalizedOffset, options);
     const scopeKey = buildRecentConversationScopeKey();
     const now = Date.now();
-    // For remote workspace, do not short-circuit the fetch using the in-memory recent cache.
-    // We want to refresh (to keep the persisted blob up to date) even right after seeding.
-    // The panel for remote also intentionally bypasses its "using cached data" skip.
+    // Reuse the scoped in-memory cache on every surface, including remote workspaces.
+    // SSE invalidation and explicit force refreshes remain authoritative, while opening
+    // another header or mini-chat surface no longer repeats the same history request.
     const isMemoryCacheSkippable =
-      !isWorkspaceRemote &&
       normalizedOffset === 0 &&
       options?.force !== true &&
       get().summaries.length > 0 &&
       recentConversationsLastRequestKey === requestKey &&
+      recentConversationsActiveScopeKey === scopeKey &&
       now - recentConversationsLastRequestAt < RECENT_CONVERSATIONS_MEMORY_CACHE_MS;
     if (isMemoryCacheSkippable) {
       return { success: true, skipped: true };
