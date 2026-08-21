@@ -541,11 +541,20 @@ describe('CodexAdapter prepareSession', () => {
     ).toBe(true);
   });
 
-  it('disables the inherited generic Aglit MCP alias', () => {
+  it('disables the generic Aglit MCP alias with a valid transport', () => {
     const adapter = new CodexAdapter();
     const sanitized = adapter.sanitizeArgs([], 'hello');
+    const config = adapter.buildConfig({
+      agentId: 'agent-test',
+      sessionId: 'session-test',
+      commandPath: '/tmp/mcp-stdio-server.js',
+      projectPath: '/tmp/project',
+      env: {},
+    });
 
-    expect(sanitized.cliArgs).toContain('mcp_servers.aglit.enabled=false');
+    expect(sanitized.cliArgs).not.toContain('mcp_servers.aglit.enabled=false');
+    expect(config).toContain('[mcp_servers.aglit]');
+    expect(config).toContain('enabled = false');
   });
 
   it('injects the shared-checkout policy even when an agent prompt is contradictory', () => {

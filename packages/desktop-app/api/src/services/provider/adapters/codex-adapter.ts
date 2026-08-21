@@ -829,10 +829,6 @@ export class CodexAdapter implements ProviderAdapter {
     );
     sanitizedProviderArgs.push('-c', 'shell_environment_policy.inherit="none"');
     sanitizedProviderArgs.push('-c', 'allow_login_shell=false');
-    // The host Codex config may expose a generic `aglit` MCP server. Aglit sessions attach
-    // their own agent/session-scoped server, so disable the inherited alias to avoid loading
-    // every first-party tool schema twice.
-    sanitizedProviderArgs.push('-c', 'mcp_servers.aglit.enabled=false');
     if (enableProviderNativeSearch) {
       sanitizedProviderArgs.push('-c', 'approval_policy="never"');
       sanitizedProviderArgs.push('-c', 'sandbox_workspace_write.network_access=false');
@@ -1101,6 +1097,13 @@ max_threads = ${CODEX_SUBAGENT_MAX_THREADS}
 max_depth = ${CODEX_SUBAGENT_MAX_DEPTH}
 interrupt_message = false
 
+# Keep the generic alias structurally valid even when the host config does not define it.
+# The scoped server below is the only active Aglit MCP server for this session.
+[mcp_servers.aglit]
+command = "${escapedNodeExecutable}"
+args = [${mcpArgs}]
+enabled = false
+
 [mcp_servers."${serverName}"]
 command = "${escapedNodeExecutable}"
 args = [${mcpArgs}]
@@ -1158,6 +1161,11 @@ view_image_tool = true
 max_threads = ${CODEX_SUBAGENT_MAX_THREADS}
 max_depth = ${CODEX_SUBAGENT_MAX_DEPTH}
 interrupt_message = false
+
+[mcp_servers.aglit]
+command = "${escapedNodeExecutable}"
+args = [${mcpArgs}]
+enabled = false
 
 [mcp_servers."${serverName}"]
 command = "${escapedNodeExecutable}"
