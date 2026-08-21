@@ -105,9 +105,7 @@ const isFinalizationSystemTool = (
     return false;
   }
   const action = resolveSystemToolAction(toolId, args, metadata);
-  return (
-    action === 'speak' || action === 'respond_to_user' || action === 'request_clarification'
-  );
+  return action === 'speak' || action === 'respond_to_user' || action === 'request_clarification';
 };
 
 const isSystemMetadataUpdateTool = (
@@ -247,7 +245,6 @@ const isAssistantThoughtMessage = (
   return metadataMessageType === 'thought' || metadata?.isReasoning === true;
 };
 
-const USER_MESSAGE_RENDER_DUPLICATE_WINDOW_MS = 15_000;
 const EXAMPLE_CAROUSEL_AUTO_SWIPE_INTERVAL_MS = 4200;
 const EXAMPLE_CAROUSEL_AUTO_SWIPE_DURATION_MS = 1800;
 const TIMELINE_VIRTUALIZATION_MIN_ITEMS = 60;
@@ -267,9 +264,6 @@ const defaultFormatTimestamp = (value: Date | string): string => {
     return String(value);
   }
 };
-
-const normalizeUserMessageRenderText = (text: string): string =>
-  text.replace(/\s+/g, ' ').trim().toLocaleLowerCase();
 
 export const buildTimelineItemKey = (
   sessionId: string,
@@ -629,11 +623,7 @@ export function buildTimelineItems(
 
   // Track assistant message content for deduplication
   const seenAssistantContent: string[] = [];
-  const seenUserSignatures = new Set<string>();
-  const seenUserMessagesByContent = new Map<
-    string,
-    { timestampMs: number; hasClientMessageId: boolean }
-  >();
+  const seenUserMessageIds = new Set<string>();
 
   // Process messages
   if (sourceMessages.length > 0) {
@@ -671,35 +661,20 @@ export function buildTimelineItems(
           typeof (displayMessage as { clientMessageId?: string }).clientMessageId === 'string'
             ? (displayMessage as { clientMessageId?: string }).clientMessageId!
             : '';
-        const timestampMs = toTimestampValue(displayMessage.timestamp) ?? 0;
-        const normalizedMessageText = normalizeUserMessageRenderText(messageText);
-        const matchingRenderedMessage = normalizedMessageText
-          ? seenUserMessagesByContent.get(normalizedMessageText)
-          : null;
-        if (
-          matchingRenderedMessage &&
-          Math.abs(timestampMs - matchingRenderedMessage.timestampMs) <=
-            USER_MESSAGE_RENDER_DUPLICATE_WINDOW_MS &&
-          (Boolean(clientMessageId) || matchingRenderedMessage.hasClientMessageId)
-        ) {
-          return;
-        }
-        const signatureKey = clientMessageId
+        const explicitMessageId =
+          typeof (displayMessage as { id?: string }).id === 'string'
+            ? ((displayMessage as { id?: string }).id ?? '').trim()
+            : '';
+        const stableMessageId = clientMessageId
           ? `client:${clientMessageId}`
-          : normalizedMessageText
-            ? `user:${normalizedMessageText}:${Math.floor(
-                timestampMs / USER_MESSAGE_RENDER_DUPLICATE_WINDOW_MS
-              )}`
-            : `user:${Math.floor(timestampMs / 1000)}`;
-        if (seenUserSignatures.has(signatureKey)) {
+          : explicitMessageId
+            ? `id:${explicitMessageId}`
+            : '';
+        if (stableMessageId && seenUserMessageIds.has(stableMessageId)) {
           return;
         }
-        seenUserSignatures.add(signatureKey);
-        if (normalizedMessageText) {
-          seenUserMessagesByContent.set(normalizedMessageText, {
-            timestampMs,
-            hasClientMessageId: Boolean(clientMessageId),
-          });
+        if (stableMessageId) {
+          seenUserMessageIds.add(stableMessageId);
         }
       }
       if (displayMessage.role === 'assistant' && messageText.length === 0) {
@@ -756,9 +731,7 @@ export function buildTimelineItems(
       return;
     }
     (item.data.tools as ToolExecutionRecord[]).forEach((tool, toolIndex) => {
-      attachedTerminalToolKeys.add(
-        resolveToolExecutionKey(tool, `terminal-attached-${toolIndex}`)
-      );
+      attachedTerminalToolKeys.add(resolveToolExecutionKey(tool, `terminal-attached-${toolIndex}`));
     });
   });
   const userMessageTimestamps = sourceMessages
@@ -3185,6 +3158,28 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     sessionId,
     trackTimelineEvent,
   ]);
+  useEffect(() => {
+    if (
+      hasVisibleUserMessage ||
+      !effectiveHasOlderHistory ||
+      !canRequestOlderHistory ||
+      effectiveLoadingOlderHistory ||
+      olderHistoryLoadPendingRef.current
+    ) {
+      return;
+    }
+    // The backend normally anchors the newest page with a real user turn. If an older
+    // projection or hydration race omits that anchor, keep paging until the causal user
+    // context is present instead of rendering an assistant-only conversation.
+    olderHistoryLoadPendingRef.current = true;
+    void handleLoadOlderHistory();
+  }, [
+    canRequestOlderHistory,
+    effectiveHasOlderHistory,
+    effectiveLoadingOlderHistory,
+    handleLoadOlderHistory,
+    hasVisibleUserMessage,
+  ]);
   const handleStreamPreviewOpen = useCallback(
     (streamId: string, frameTimestamp?: number | null) => {
       if (!streamId) {
@@ -3778,7 +3773,13 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         ref={attachScrollContainer}
         onPointerDownCapture={releaseComposerFocusForTimelineSelection}
         className="session-timeline-virtuoso flex-1 min-h-0 w-full select-text overflow-y-auto"
-        style={{ WebkitAppRegion: 'no-drag', WebkitUserSelect: 'text', userSelect: 'text' }}
+        style={
+          {
+            WebkitAppRegion: 'no-drag',
+            WebkitUserSelect: 'text',
+            userSelect: 'text',
+          } as React.CSSProperties & { WebkitAppRegion: string }
+        }
       >
         <div
           ref={timelineContentRef}

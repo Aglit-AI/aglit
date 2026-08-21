@@ -12,7 +12,6 @@ type SessionContext = SessionConversation['sessionContext'];
 type LastDialogKind = SessionContext['lastDialogKind'];
 
 const MAX_CACHED_CONVERSATIONS = 8;
-const USER_MESSAGE_DUPLICATE_WINDOW_MS = 15_000;
 
 const stripConversationSnapshots = (conversation: SessionConversation): SessionConversation => {
   const { liveStreamSnapshots: _liveStreamSnapshots, ...rest } = conversation;
@@ -247,26 +246,6 @@ const buildMessageMergeKey = (message: SessionMessage): string => {
   return `${message.role}:${message.messageType ?? ''}:${toolUseId}:${timestamp}:${content}`;
 };
 
-const buildMessageContentSignature = (message: SessionMessage): string => {
-  const content = extractMessageText(message).trim();
-  return `${message.role}:${message.messageType ?? ''}:${content}`;
-};
-
-const areLikelySameUserMessage = (left: SessionMessage, right: SessionMessage): boolean => {
-  if (left.role !== 'user' || right.role !== 'user') {
-    return false;
-  }
-  if (buildMessageContentSignature(left) !== buildMessageContentSignature(right)) {
-    return false;
-  }
-  const leftTimestamp = normalizeDialogTimestamp(left.timestamp);
-  const rightTimestamp = normalizeDialogTimestamp(right.timestamp);
-  if (leftTimestamp === 0 || rightTimestamp === 0) {
-    return true;
-  }
-  return Math.abs(leftTimestamp - rightTimestamp) <= USER_MESSAGE_DUPLICATE_WINDOW_MS;
-};
-
 const preferMessageForDuplicate = (
   existing: SessionMessage,
   candidate: SessionMessage
@@ -292,17 +271,6 @@ const dedupeSessionMessages = (messages: SessionMessage[]): SessionMessage[] => 
     const exactIndex = mergeKeyIndexes.get(mergeKey);
     if (exactIndex !== undefined) {
       deduped[exactIndex] = preferMessageForDuplicate(deduped[exactIndex], message);
-      continue;
-    }
-
-    const likelyDuplicateIndex = deduped.findIndex(existingMessage =>
-      areLikelySameUserMessage(existingMessage, message)
-    );
-    if (likelyDuplicateIndex >= 0) {
-      deduped[likelyDuplicateIndex] = preferMessageForDuplicate(
-        deduped[likelyDuplicateIndex],
-        message
-      );
       continue;
     }
 
@@ -408,7 +376,6 @@ export const mergeConversationPreservingLocalState = (
   const nextMessages = dedupeSessionMessages(sanitizedConversation.messages ?? []);
   const existingMessages = existing.messages ?? [];
   const incomingKeys = new Set(nextMessages.map(buildMessageMergeKey));
-  const incomingContentSignatures = new Set(nextMessages.map(buildMessageContentSignature));
   const incomingClientIds = new Set<string>();
   nextMessages.forEach(message => {
     if (message.clientMessageId) {
@@ -425,9 +392,6 @@ export const mergeConversationPreservingLocalState = (
     if (incomingKeys.has(buildMessageMergeKey(message))) {
       return false;
     }
-    if (incomingContentSignatures.has(buildMessageContentSignature(message))) {
-      return false;
-    }
     if (message.status === 'queued' || (message.role === 'user' && message.clientMessageId)) {
       return true;
     }
@@ -436,14 +400,32 @@ export const mergeConversationPreservingLocalState = (
   const mergedMessages = dedupeSessionMessages(
     preservedMessages.length === 0
       ? nextMessages
-      : [...nextMessages, ...preservedMessages].sort((left, right) => {
-          const leftTimestamp = normalizeDialogTimestamp(left.timestamp);
-          const rightTimestamp = normalizeDialogTimestamp(right.timestamp);
-          if (leftTimestamp !== rightTimestamp) {
-            return leftTimestamp - rightTimestamp;
-          }
-          return buildMessageMergeKey(left).localeCompare(buildMessageMergeKey(right));
-        })
+      : [...nextMessages, ...preservedMessages]
+          .map((message, index) => ({ message, index }))
+          .sort((left, right) => {
+            const leftTimestamp = normalizeDialogTimestamp(left.message.timestamp);
+            const rightTimestamp = normalizeDialogTimestamp(right.message.timestamp);
+            if (leftTimestamp !== rightTimestamp) {
+              return leftTimestamp - rightTimestamp;
+            }
+            const resolveSequence = (message: SessionMessage): number | null => {
+              const metadata = message.metadata as Record<string, unknown> | undefined;
+              const explicitSequence = metadata?.timelineSequence ?? metadata?.sequence;
+              if (typeof explicitSequence === 'number' && Number.isFinite(explicitSequence)) {
+                return Math.trunc(explicitSequence);
+              }
+              const messageId = getExplicitMessageId(message);
+              const match = messageId.match(/:message:(\d+)$/);
+              return match ? Number.parseInt(match[1]!, 10) : null;
+            };
+            const leftSequence = resolveSequence(left.message);
+            const rightSequence = resolveSequence(right.message);
+            if (leftSequence !== null && rightSequence !== null && leftSequence !== rightSequence) {
+              return leftSequence - rightSequence;
+            }
+            return left.index - right.index;
+          })
+          .map(entry => entry.message)
   );
   const mergedToolExecutions = mergeSessionToolExecutions(
     existing.toolExecutions ?? [],

@@ -144,7 +144,7 @@ const UPL_RECENT_SLOW_COOLDOWN_MS = Number.parseInt(
   10
 );
 const RECENT_PERSISTED_RESPONSE_CACHE_MS = Number.parseInt(
-  process.env.AGLIT_RECENT_PERSISTED_RESPONSE_CACHE_MS || '86400000',
+  process.env.AGLIT_RECENT_PERSISTED_RESPONSE_CACHE_MS || '30000',
   10
 );
 const RECENT_SESSION_DIRECTORY_SELECTION_CACHE_MS = Number.parseInt(
@@ -676,7 +676,7 @@ type RecentConversationResponseCacheEntry = {
 };
 
 const recentConversationPersistentCacheKey = (cacheKey: string): string =>
-  `recent:${createHash('sha256').update(cacheKey).digest('hex')}`;
+  `recent:v2:${createHash('sha256').update(cacheKey).digest('hex')}`;
 
 const toNonNegativeInt = (value: unknown, fallback = 0): number => {
   if (typeof value !== 'number' || !Number.isFinite(value)) {
@@ -885,6 +885,7 @@ export class ChatHistoryService {
   private userAgentCacheLoaded = false;
   private recentConversationResponseCache: Map<string, RecentConversationResponseCacheEntry> =
     new Map();
+  private recentConversationCacheGeneration = 0;
   private recentConversationSlowUntil = 0;
 
   // Session metadata cache with TTL to avoid repeated filesystem scans
@@ -971,6 +972,7 @@ export class ChatHistoryService {
     }
 
     const startedAt = Date.now();
+    const cacheGeneration = this.recentConversationCacheGeneration;
     const requestHolder: { promise?: Promise<SessionHistoryResponse> } = {};
     const request = (async (): Promise<SessionHistoryResponse> => {
       try {
@@ -981,7 +983,9 @@ export class ChatHistoryService {
             { agentId: query.agentId, limit: query.limit }
           )) ?? (await this._getRecentConversationsImpl(query));
         const elapsedMs = Date.now() - startedAt;
-        this.rememberRecentConversationResponse(query, cacheKey, response, elapsedMs);
+        if (cacheGeneration === this.recentConversationCacheGeneration) {
+          this.rememberRecentConversationResponse(query, cacheKey, response, elapsedMs);
+        }
         return response;
       } catch (error) {
         const fallback = this.getRecentConversationResponseFromCache(query, cacheKey);
@@ -1072,10 +1076,7 @@ export class ChatHistoryService {
         'chat-history-cache',
         recentConversationPersistentCacheKey(cacheKey)
       );
-      const maxAgeMs = Math.max(
-        0,
-        positiveNumberOr(RECENT_PERSISTED_RESPONSE_CACHE_MS, 86_400_000)
-      );
+      const maxAgeMs = Math.max(0, positiveNumberOr(RECENT_PERSISTED_RESPONSE_CACHE_MS, 30_000));
       if (
         !stored ||
         !Number.isFinite(stored.timestamp) ||
@@ -1152,9 +1153,12 @@ export class ChatHistoryService {
     cacheKey: string
   ): void {
     if (this.recentConversationInFlight.has(cacheKey)) return;
+    const cacheGeneration = this.recentConversationCacheGeneration;
     const request = this._getRecentConversationsImpl(query)
       .then(response => {
-        this.rememberRecentConversationResponse(query, cacheKey, response, 0);
+        if (cacheGeneration === this.recentConversationCacheGeneration) {
+          this.rememberRecentConversationResponse(query, cacheKey, response, 0);
+        }
         return response;
       })
       .catch(error => {
@@ -1978,9 +1982,17 @@ export class ChatHistoryService {
       mergedToolExecutions,
       pausedAction
     );
+    const canonicalSessionPath = resolveSessionPath(this.storageManager, {
+      sessionId: primaryConversation.id,
+    });
+    const canonicalConversation = conversations.find(
+      conversation => path.resolve(conversation.sessionPath) === path.resolve(canonicalSessionPath)
+    );
+    const canonicalTitle = canonicalConversation?.title?.trim();
 
     return {
       ...primaryConversation,
+      ...(canonicalTitle ? { title: canonicalTitle } : {}),
       agentId: primaryConversation.agentId || requestedAgentId,
       lastActivity,
       messages: mergedMessages,
@@ -2260,8 +2272,31 @@ export class ChatHistoryService {
       return this.reconstructConversation(metadataGroup[0], options);
     }
 
+    // Each agent owns a distinct timeline slice for shared sessions. Fetch a bounded
+    // global-window candidate from every slice, merge chronologically, then apply the
+    // requested offset exactly once. Passing the caller's offset into every slice and
+    // projecting again after merge double-applies pagination and can turn a non-empty
+    // older page into an empty terminal page.
+    const messageOffset = toNonNegativeInt(options.messageOffset, 0);
+    const toolExecutionOffset = toNonNegativeInt(options.toolExecutionOffset, 0);
+    const groupedHydrationOptions: ConversationHydrationOptions = {
+      ...options,
+      messageOffset: 0,
+      toolExecutionOffset: 0,
+      ...(options.messageLimit !== undefined
+        ? { messageLimit: messageOffset + Math.max(0, options.messageLimit) + 1 }
+        : {}),
+      ...(options.toolExecutionLimit !== undefined
+        ? {
+            toolExecutionLimit:
+              toolExecutionOffset + Math.max(0, options.toolExecutionLimit) + 1,
+          }
+        : {}),
+    };
     const conversations = await Promise.all(
-      metadataGroup.map(metadata => this.reconstructConversation(metadata, options))
+      metadataGroup.map(metadata =>
+        this.reconstructConversation(metadata, groupedHydrationOptions)
+      )
     );
     const mergedConversation = this.mergeConversationsAcrossAgents(
       requestedAgentId,
@@ -2272,9 +2307,15 @@ export class ChatHistoryService {
     if (!mergedConversation) {
       return null;
     }
+    const mergedHasOlderMessages = mergedConversation.sessionContext?.hasOlderMessages === true;
+    const mergedHasOlderToolExecutions =
+      mergedConversation.sessionContext?.hasOlderToolExecutions === true;
     return this.projectConversationForOptions(mergedConversation, options, {
-      totalMessages: mergedConversation.messages.length,
-      totalToolExecutions: mergedConversation.toolExecutions.length,
+      // These are honest bounded lower bounds. One extra unseen item is enough to
+      // retain the continuation signal without scanning complete shared histories.
+      totalMessages: mergedConversation.messages.length + (mergedHasOlderMessages ? 1 : 0),
+      totalToolExecutions:
+        mergedConversation.toolExecutions.length + (mergedHasOlderToolExecutions ? 1 : 0),
     });
   }
 
@@ -4469,6 +4510,25 @@ ${toolsList}
       'unknown-agent';
     const timelineRoleCounts = getSessionTimelineRoleCounts(sessionPath);
 
+    const isVisibleProjectedMessageEntry = (entry: ConversationLogEntry): boolean => {
+      if (this.isConversationEntryHidden(entry) || isSyntheticChatHistoryReplay(entry)) {
+        return false;
+      }
+      if (this.extractCompletedRespondToUserText(entry) !== null) {
+        return true;
+      }
+      if (entry.role === 'tool') {
+        return false;
+      }
+      if (entry.role === 'assistant') {
+        return sanitizeRecoveryScaffoldContent(entry.content ?? '').trim().length > 0;
+      }
+      if (entry.role === 'user') {
+        return sanitizeInternalTaskUserMessage(entry.content ?? '').trim().length > 0;
+      }
+      return true;
+    };
+
     const timelineEntries =
       options.readLimit !== undefined
         ? readRecentSessionTimelineEntries(sessionPath, {
@@ -4476,13 +4536,8 @@ ${toolsList}
             ...(options.onlyUserMessages ? { roles: ['user'] as const } : {}),
             predicate: entry =>
               options.onlyUserMessages
-                ? entry.role === 'user' &&
-                  !this.isConversationEntryHidden(entry) &&
-                  !isSyntheticChatHistoryReplay(entry)
-                : (entry.role !== 'tool' &&
-                    !this.isConversationEntryHidden(entry) &&
-                    !isSyntheticChatHistoryReplay(entry)) ||
-                  this.extractCompletedRespondToUserText(entry) !== null,
+                ? entry.role === 'user' && isVisibleProjectedMessageEntry(entry)
+                : isVisibleProjectedMessageEntry(entry),
           })
         : this.readSessionTimelineEntries(sessionPath);
 
@@ -4511,6 +4566,11 @@ ${toolsList}
             (entry as any).tool_use_id.trim().length > 0
               ? (entry as any).tool_use_id.trim()
               : undefined;
+          const timelineSequence =
+            typeof (entry as ConversationLogEntry & { sequence?: unknown }).sequence === 'number' &&
+            Number.isFinite((entry as ConversationLogEntry & { sequence?: number }).sequence)
+              ? Math.trunc((entry as ConversationLogEntry & { sequence: number }).sequence)
+              : null;
           messages.push({
             id: `${sessionId}:${agentId}:respond-to-user:${toolUseId ?? entry.timestamp}`,
             sessionId,
@@ -4522,6 +4582,7 @@ ${toolsList}
             metadata: {
               source: 'respond_to_user',
               toolName: 'p1_system',
+              ...(timelineSequence !== null ? { timelineSequence } : {}),
             },
           });
           continue;
@@ -4629,16 +4690,23 @@ ${toolsList}
         // Extract messageType from metadata ('thought' or 'message')
         const messageType = entry.metadata?.messageType as 'thought' | 'message' | undefined;
         // Preserve metadata for user action messages (terminal typing, desktop interactions, etc.)
-        const preservedMetadata = this.normalizeFollowUpSuggestionsMetadata(
-          entry.metadata && typeof entry.metadata === 'object'
-            ? ({ ...entry.metadata } as Record<string, unknown>)
-            : undefined
-        );
+        const preservedMetadata =
+          this.normalizeFollowUpSuggestionsMetadata(
+            entry.metadata && typeof entry.metadata === 'object'
+              ? ({ ...entry.metadata } as Record<string, unknown>)
+              : undefined
+          ) ?? {};
         // Remove internal fields from preserved metadata
-        if (preservedMetadata) {
-          delete preservedMetadata.attachments;
-          delete preservedMetadata.toolUse;
-          delete preservedMetadata.messageType;
+        delete preservedMetadata.attachments;
+        delete preservedMetadata.toolUse;
+        delete preservedMetadata.messageType;
+        const timelineSequence =
+          typeof (entry as ConversationLogEntry & { sequence?: unknown }).sequence === 'number' &&
+          Number.isFinite((entry as ConversationLogEntry & { sequence?: number }).sequence)
+            ? Math.trunc((entry as ConversationLogEntry & { sequence: number }).sequence)
+            : null;
+        if (timelineSequence !== null) {
+          preservedMetadata.timelineSequence = timelineSequence;
         }
         const message: SessionMessage = {
           id: this.buildMessageId(sessionId, agentId, entry),
@@ -4648,9 +4716,7 @@ ${toolsList}
           timestamp: new Date(entry.timestamp),
           toolUseId: entry.metadata?.toolUse,
           ...(messageType ? { messageType } : {}),
-          ...(preservedMetadata && Object.keys(preservedMetadata).length > 0
-            ? { metadata: preservedMetadata }
-            : {}),
+          ...(Object.keys(preservedMetadata).length > 0 ? { metadata: preservedMetadata } : {}),
         };
         if (entry.hidden === true) {
           message.hidden = true;
@@ -5947,6 +6013,23 @@ ${toolsList}
     verboseLog('🧹 [SessionHistoryService] Cache cleared');
   }
 
+  private async invalidateRecentConversationResponses(): Promise<void> {
+    this.recentConversationCacheGeneration += 1;
+    this.recentConversationResponseCache.clear();
+    this.recentConversationInFlight.clear();
+
+    try {
+      const persistedKeys = await this.storageManager.list('chat-history-cache', 'recent:v2:');
+      await Promise.all(
+        persistedKeys.map(key => this.storageManager.delete('chat-history-cache', key))
+      );
+    } catch (error) {
+      console.warn('[SessionHistoryService] Failed to invalidate persisted recent conversations', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
   /**
    * Refresh a specific session conversation
    */
@@ -6026,6 +6109,7 @@ ${toolsList}
 
     await fs.promises.mkdir(sessionPath, { recursive: true });
     await writeSessionConfigFile(configPath, config);
+    await this.invalidateRecentConversationResponses();
     this.clearCache();
     void this.taskService
       .syncChatSessionTaskMetadata(sessionId, { title: trimmedTitle })

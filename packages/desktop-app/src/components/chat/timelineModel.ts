@@ -1,7 +1,5 @@
 import type { ToolExecutionRecord } from '@aglit-ai/types';
 
-const MAX_TOOL_START_SKEW_MS = 2 * 60 * 1000;
-
 export const toTimelineTimestampValue = (
   value: Date | string | number | null | undefined
 ): number | null => {
@@ -23,6 +21,24 @@ export const toTimelineTimestampValue = (
   return null;
 };
 
+const resolveTimelineCausalSequence = (record: unknown): number | null => {
+  if (!record || typeof record !== 'object') {
+    return null;
+  }
+  const value = record as Record<string, unknown>;
+  const metadata =
+    value.metadata && typeof value.metadata === 'object'
+      ? (value.metadata as Record<string, unknown>)
+      : undefined;
+  const candidates = [value.sequence, metadata?.timelineSequence, metadata?.sequence];
+  for (const candidate of candidates) {
+    if (typeof candidate === 'number' && Number.isFinite(candidate)) {
+      return Math.trunc(candidate);
+    }
+  }
+  return null;
+};
+
 export const sortTimelineRecordsByTimestamp = <
   T extends { timestamp?: Date | string | number | null },
 >(
@@ -35,7 +51,15 @@ export const sortTimelineRecordsByTimestamp = <
       const rightTimestamp = toTimelineTimestampValue(right.record.timestamp);
       if (leftTimestamp !== null && rightTimestamp !== null) {
         const delta = leftTimestamp - rightTimestamp;
-        return delta !== 0 ? delta : left.index - right.index;
+        if (delta !== 0) {
+          return delta;
+        }
+        const leftSequence = resolveTimelineCausalSequence(left.record);
+        const rightSequence = resolveTimelineCausalSequence(right.record);
+        if (leftSequence !== null && rightSequence !== null && leftSequence !== rightSequence) {
+          return leftSequence - rightSequence;
+        }
+        return left.index - right.index;
       }
       if (leftTimestamp !== null) {
         return -1;
@@ -109,17 +133,11 @@ export const resolveToolTimelineTimestamp = (
       : typeof fileNameMs === 'number'
         ? fileNameMs
         : null;
-  if (typeof completedMs === 'number') {
-    if (typeof startMs === 'number') {
-      const skew = Math.abs(completedMs - startMs);
-      if (skew <= MAX_TOOL_START_SKEW_MS) {
-        return Math.min(startMs, completedMs);
-      }
-    }
-    return completedMs;
-  }
   if (typeof startMs === 'number') {
     return startMs;
+  }
+  if (typeof completedMs === 'number') {
+    return completedMs;
   }
   return 0;
 };
@@ -140,34 +158,6 @@ export const isToolHiddenFromConversation = (
   return metadata?.hiddenFromConversation === true || metadata?.hidden_from_conversation === true;
 };
 
-const resolveToolTieBreaker = (tool: ToolExecutionRecord | null | undefined): string => {
-  if (!tool) {
-    return '';
-  }
-  if (typeof tool.id === 'string' && tool.id.trim().length > 0) {
-    return tool.id.trim();
-  }
-  const metadata =
-    tool.metadata && typeof tool.metadata === 'object'
-      ? (tool.metadata as Record<string, unknown>)
-      : undefined;
-  const candidates = [
-    metadata?.executionId,
-    metadata?.toolUseId,
-    metadata?.toolUseFileName,
-    metadata?.toolUseFilePath,
-    tool.toolUseId,
-    tool.filePath,
-    tool.toolName,
-  ];
-  for (const candidate of candidates) {
-    if (typeof candidate === 'string' && candidate.trim().length > 0) {
-      return candidate.trim();
-    }
-  }
-  return '';
-};
-
 export const compareToolsByTimelineAsc = (
   left: ToolExecutionRecord,
   right: ToolExecutionRecord
@@ -176,7 +166,7 @@ export const compareToolsByTimelineAsc = (
   if (timestampDiff !== 0) {
     return timestampDiff;
   }
-  return resolveToolTieBreaker(left).localeCompare(resolveToolTieBreaker(right));
+  return 0;
 };
 
 export const compareToolsByTimelineDesc = (
@@ -187,7 +177,7 @@ export const compareToolsByTimelineDesc = (
   if (timestampDiff !== 0) {
     return timestampDiff;
   }
-  return resolveToolTieBreaker(right).localeCompare(resolveToolTieBreaker(left));
+  return 0;
 };
 
 const hasAuthoritativeValue = (value: unknown): boolean => {

@@ -480,15 +480,6 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
       return recentConversationsLoadPromise;
     }
 
-    const shouldSkipBackgroundRefresh =
-      normalizedOffset === 0 &&
-      get().summaries.length > 0 &&
-      typeof document !== 'undefined' &&
-      typeof window !== 'undefined' &&
-      (document.visibilityState !== 'visible' || !window.document.hasFocus());
-    if (shouldSkipBackgroundRefresh) {
-      return { success: true, skipped: true };
-    }
     const requestKey = buildRecentConversationRequestKey(limit, agentId, normalizedOffset, options);
     const scopeKey = buildRecentConversationScopeKey();
     const now = Date.now();
