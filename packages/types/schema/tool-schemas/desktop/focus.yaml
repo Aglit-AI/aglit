@@ -17,6 +17,7 @@ $defs:
           - type: number
     required:
       - action
+      - windowId
     additionalProperties: true
   P1DesktopFocusOutput:
     type: object

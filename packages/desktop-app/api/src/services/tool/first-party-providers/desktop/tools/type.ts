@@ -32,7 +32,7 @@ export class DesktopTypeTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return `Type text into an explicitly identified app window. appId and windowId are required for app input. ${TYPING_TOOL_DESCRIPTION_TEMPLATE} Use dismissAutocomplete=true for IDEs, submit_command=true to press Enter. An already-frontmost target follows current OS keyboard focus; non-frontmost app targets receive process-scoped input without activation.`;
+    return `Type text into an explicitly identified app window. appId and windowId are required for app input. ${TYPING_TOOL_DESCRIPTION_TEMPLATE} Use replace_existing=true for verified exact-window replacement. Browser address bars additionally support focus_address_bar=true to explicitly activate that exact window, focus its omnibox, and replace in one operation. Use dismissAutocomplete=true for IDEs, submit_command=true to press Enter. An already-frontmost target follows current OS keyboard focus; non-frontmost app targets receive process-scoped input without activation unless focus_address_bar is explicitly requested.`;
   }
 
   get shortDescription(): string {
@@ -73,6 +73,16 @@ export class DesktopTypeTool extends BaseDesktopTool {
       }
     }
 
+    if (args.replace_existing !== undefined && typeof args.replace_existing !== 'boolean') {
+      throw new Error('replace_existing must be a boolean');
+    }
+    if (args.focus_address_bar !== undefined && typeof args.focus_address_bar !== 'boolean') {
+      throw new Error('focus_address_bar must be a boolean');
+    }
+    if (args.focus_address_bar === true && args.replace_existing !== true) {
+      throw new Error('focus_address_bar requires replace_existing=true');
+    }
+
     const normalizedWindowId = this.normalizeWindowId(args.windowId);
     if (args.appId.trim().toLowerCase() !== 'desktop' && normalizedWindowId === undefined) {
       throw new Error('windowId is required for targeted app typing');
@@ -99,6 +109,8 @@ export class DesktopTypeTool extends BaseDesktopTool {
       const reason = extractReasonFromArgs(args, '');
       const delay = args.delay || 0;
       const dismissAutocomplete = args.dismissAutocomplete ?? false;
+      const replaceExisting = args.replace_existing === true;
+      const focusAddressBar = args.focus_address_bar === true;
       const originalWindowId = args.windowId;
       const initiatedByUser =
         args?.initiatedBy === 'user' || args?.source === 'user' || args?.__userInitiated === true;
@@ -107,6 +119,11 @@ export class DesktopTypeTool extends BaseDesktopTool {
       const processedText = textProcessor.process(text);
 
       if (isDesktopTarget) {
+        if (replaceExisting || focusAddressBar) {
+          throw new Error(
+            'Verified text replacement requires an explicit appId and windowId target'
+          );
+        }
         return this.executeDesktopSurfaceType({
           text: processedText,
           rawText: text,
@@ -203,7 +220,108 @@ export class DesktopTypeTool extends BaseDesktopTool {
         }
       };
 
-      if (targetIsFrontmost) {
+      if (replaceExisting) {
+        let replacementTargetIsFrontmost = targetIsFrontmost;
+        if (!targetPid) {
+          throw new Error(
+            `Verified text replacement requires a process identity for ${appName} window ${windowId}.`
+          );
+        }
+
+        if (focusAddressBar) {
+          const browserAppIds = new Set([
+            'com.google.chrome',
+            'com.google.chrome.canary',
+            'com.apple.safari',
+            'com.microsoft.edgemac',
+            'com.brave.browser',
+            'company.thebrowser.browser',
+          ]);
+          if (!browserAppIds.has(appIdNormalized)) {
+            throw new Error('focus_address_bar is supported only for known browser applications');
+          }
+          if (!replacementTargetIsFrontmost) {
+            const focusSucceeded = await this.desktopService.focusWindow(
+              appId,
+              Number(windowId),
+              targetWindow.ownerName || appName,
+              targetPid
+            );
+            if (!focusSucceeded) {
+              throw new Error(
+                `Address-bar focus could not activate ${appName} window ${windowId}.`
+              );
+            }
+            await new Promise(resolve => setTimeout(resolve, 150));
+            replacementTargetIsFrontmost = true;
+          }
+
+          await this.desktopService.sendKeyAction({
+            keys: ['l'],
+            action: 'press',
+            modifiers: { command: true },
+          });
+          await new Promise(resolve => setTimeout(resolve, 75));
+
+          const focusedWindowAfterShortcut = await this.desktopService
+            .getFrontmostWindow()
+            .catch(() => null);
+          if (
+            !focusedWindowAfterShortcut ||
+            focusedWindowAfterShortcut.appId !== appId ||
+            Number(focusedWindowAfterShortcut.id) !== Number(windowId)
+          ) {
+            throw new Error(
+              `Address-bar focus changed the target window identity; expected ${appId} window ${windowId}.`
+            );
+          }
+        }
+
+        const currentTarget = await this.desktopService.getWindowById(windowId, appId);
+        if (
+          !currentTarget ||
+          (typeof currentTarget.ownerProcessId === 'number' &&
+            currentTarget.ownerProcessId > 0 &&
+            currentTarget.ownerProcessId !== targetPid)
+        ) {
+          throw new Error(
+            `Target window identity changed before replacement; expected ${appId} window ${windowId} owned by process ${targetPid}.`
+          );
+        }
+
+        let replacementResult: { success: boolean; error?: string } = {
+          success: false,
+          error: 'Replacement did not run',
+        };
+        const replacementAttempts = focusAddressBar ? 3 : 1;
+        for (let attempt = 0; attempt < replacementAttempts; attempt += 1) {
+          replacementResult = await this.desktopService.replaceTextInProcess(
+            targetPid,
+            args.text,
+            {
+              windowNumber: Number(windowId),
+              pressEnter: submitCommand,
+            }
+          );
+          if (replacementResult.success) {
+            break;
+          }
+          if (attempt + 1 < replacementAttempts) {
+            await new Promise(resolve => setTimeout(resolve, 75));
+          }
+        }
+        if (!replacementResult.success) {
+          throw new Error(
+            replacementResult.error ||
+              `Verified text replacement failed for ${appName} window ${windowId}.`
+          );
+        }
+        method = 'verified_accessibility';
+        inputMode = replacementTargetIsFrontmost ? 'direct' : 'background';
+        console.log(
+          `✅ [DesktopType] Verified complete text replacement in exact window ${windowId}`
+        );
+      } else if (targetIsFrontmost) {
         await sendAutocompleteEscape('before');
         await this.desktopService.type(processedText, delay);
         await sendAutocompleteEscape('after');
@@ -248,6 +366,7 @@ export class DesktopTypeTool extends BaseDesktopTool {
       }
 
       windowBounds = targetWindow?.bounds ?? windowBounds;
+      const deliveredText = replaceExisting ? args.text : text;
 
       const renderedInputMode = inputMode as string;
       const message =
@@ -264,7 +383,7 @@ export class DesktopTypeTool extends BaseDesktopTool {
         (windowBounds
           ? `**Window Bounds:** x=${windowBounds.x}, y=${windowBounds.y}, width=${windowBounds.width}, height=${windowBounds.height}\n`
           : '') +
-        `**Length:** ${text.length} characters\n` +
+        `**Length:** ${deliveredText.length} characters\n` +
         `**Method:** ${method}\n` +
         `**Input Mode:** ${
           renderedInputMode === 'background'
@@ -282,20 +401,26 @@ export class DesktopTypeTool extends BaseDesktopTool {
         windowId,
         windowTitle: targetWindow?.title,
         action: 'type',
-        text,
+        text: deliveredText,
         source,
         reason,
         inputMode,
+        replaceExisting,
+        focusAddressBar,
+        replacementVerified: replaceExisting,
       };
 
       const successResult = this.formatSuccessResult(message, {
         appId,
         appBundleId: appId,
         appName,
-        text, // Add the actual text for annotation
-        textLength: text.length,
+        text: deliveredText,
+        textLength: deliveredText.length,
         method,
         inputMode,
+        replaceExisting,
+        focusAddressBar,
+        replacementVerified: replaceExisting,
         source,
         delay,
         windowId: originalWindowId ?? windowId,

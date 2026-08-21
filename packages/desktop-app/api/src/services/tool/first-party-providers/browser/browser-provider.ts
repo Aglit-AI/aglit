@@ -43,6 +43,7 @@ export class BrowserProvider {
     'org.mozilla.firefox',
   ]);
   private static readonly TAB_SCOPED_ACTIONS_REQUIRING_TAB_ID = new Set([
+    'navigate',
     'switch_tab',
     'close_tab',
     'click',
@@ -1021,10 +1022,6 @@ export class BrowserProvider {
               : undefined
           ) || this.browserService.getSession(explicitToolSessionId)
         : undefined;
-      const contextScopedBrowserSession =
-        context?.agentId && context?.sessionId
-          ? this.browserService.getSessionForAgent(context.agentId, context.sessionId)
-          : undefined;
       const requestedWindowId =
         toolArgs.windowId === undefined || toolArgs.windowId === null
           ? undefined
@@ -1051,24 +1048,12 @@ export class BrowserProvider {
         suppliedTabIdRaw === undefined || suppliedTabIdRaw === null
           ? ''
           : String(suppliedTabIdRaw).trim();
-      let hasSuppliedTabId = suppliedTabIdText.length > 0;
-      let parsedSuppliedTabId = hasSuppliedTabId ? this.parseNumericTabId(suppliedTabIdRaw) : null;
-      const hasRecoverableBrowserContext = Boolean(
-        explicitBrowserSession || windowScopedBrowserSession || contextScopedBrowserSession
-      );
-      let recoveredInvalidSuppliedTabId = false;
+      const hasSuppliedTabId = suppliedTabIdText.length > 0;
+      const parsedSuppliedTabId = hasSuppliedTabId
+        ? this.parseNumericTabId(suppliedTabIdRaw)
+        : null;
       if (hasSuppliedTabId && parsedSuppliedTabId === null) {
-        if (hasRecoverableBrowserContext) {
-          console.warn(
-            `⚠️ [BrowserProvider] Ignoring non-numeric tabId ${JSON.stringify(suppliedTabIdRaw)} and falling back to the current browser target for agent ${context.agentId}.`
-          );
-          delete toolArgs.tabId;
-          hasSuppliedTabId = false;
-          parsedSuppliedTabId = null;
-          recoveredInvalidSuppliedTabId = true;
-        } else {
-          throw new Error('tabId must be a number');
-        }
+        throw new Error('tabId must be a valid numeric browser tab identifier');
       }
       const requestedRuntime =
         typeof toolArgs.runtime === 'string' ? toolArgs.runtime.trim().toLowerCase() : '';
@@ -1103,8 +1088,7 @@ export class BrowserProvider {
         normalizedRequestedAction &&
         BrowserProvider.TAB_SCOPED_ACTIONS_REQUIRING_TAB_ID.has(normalizedRequestedAction) &&
         !isElectronAutomationActionRuntime &&
-        !hasSuppliedTabId &&
-        !recoveredInvalidSuppliedTabId
+        !hasSuppliedTabId
       ) {
         throw new Error(
           `tabId is required for p1_browser action "${normalizedRequestedAction}". Provide tabId explicitly.`

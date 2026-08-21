@@ -76,14 +76,16 @@ const TOUCH_HOLD_DRAG_DELAY_MS = 180;
 // the remote field visibly trail the user's keyboard. Host-side input remains ordered.
 const KEYBOARD_TYPE_BATCH_DELAY_MS = 1;
 const KEYBOARD_TYPE_BATCH_MAX_DELAY_MS = 2;
-const KEYBOARD_TYPE_BATCH_MAX_CHARS = 8;
+const KEYBOARD_TYPE_BATCH_MAX_CHARS = 256;
 const KEYBOARD_TYPE_MAX_PENDING_CHARACTERS = 16 * 1024;
 const KEYBOARD_INPUT_FOCUS_LEASE_MS = 10 * 60_000;
 const WEBRTC_RELIABLE_INPUT_MAX_BUFFERED_AMOUNT = 64 * 1024;
 const WEBRTC_VOLATILE_INPUT_MAX_BUFFERED_AMOUNT = 2 * 1024;
 const DESKTOP_DOUBLE_CLICK_MAX_INTERVAL_MS = 500;
 const DESKTOP_DOUBLE_CLICK_MAX_DISTANCE_PX = 8;
-const REMOTE_CLIPBOARD_READ_DELAY_MS = 140;
+const REMOTE_CLIPBOARD_COPY_INITIAL_DELAY_MS = 80;
+const REMOTE_CLIPBOARD_COPY_POLL_INTERVAL_MS = 80;
+const REMOTE_CLIPBOARD_COPY_TIMEOUT_MS = 1_600;
 // Chromium can deliver the native `paste` event on a later task than the shortcut keydown.
 // Keep the Clipboard API fallback behind a short grace period so both paths cannot dispatch
 // the same user paste. The native event remains immediate; only the compatibility fallback waits.
@@ -523,6 +525,7 @@ export const useWebRtcLiveStreamInteractions = ({
   const pendingKeyboardTextRef = useRef('');
   const pendingKeyboardTypeTimerRef = useRef<number | null>(null);
   const pendingClipboardPasteFallbackTimerRef = useRef<number | null>(null);
+  const processedKeyboardEventsRef = useRef<WeakSet<Event>>(new WeakSet());
   const pendingClipboardPasteKeyPayloadRef = useRef<{
     key: string;
     reason: string;
@@ -590,8 +593,6 @@ export const useWebRtcLiveStreamInteractions = ({
       return null;
     }
     return JSON.stringify({
-      deviceId: deviceId?.trim() || null,
-      workspaceId: workspaceId?.trim() || null,
       chatSessionId: normalizedSessionId,
       streamId: normalizedStreamId,
       webrtcSessionId: normalizedWebRtcSessionId,
@@ -607,12 +608,10 @@ export const useWebRtcLiveStreamInteractions = ({
     browserInteractionWindowId,
     browserTabId,
     desktopDisplayId,
-    deviceId,
     sessionId,
     streamId,
     streamType,
     webrtcSessionId,
-    workspaceId,
   ]);
 
   const platformModifierKeys = useMemo(() => {
@@ -796,6 +795,17 @@ export const useWebRtcLiveStreamInteractions = ({
     pendingKeyboardBatchGenerationRef.current += 1;
   }, []);
 
+  const keyboardTargetIdentity = `${sessionId ?? ''}\u0000${streamId ?? ''}\u0000${webrtcSessionId ?? ''}`;
+  const keyboardTargetIdentityRef = useRef(keyboardTargetIdentity);
+  useEffect(() => {
+    if (keyboardTargetIdentityRef.current === keyboardTargetIdentity) {
+      return;
+    }
+    clearPendingKeyboardType();
+    keyboardTypeDispatchQueuesRef.current.clear();
+    keyboardTargetIdentityRef.current = keyboardTargetIdentity;
+  }, [clearPendingKeyboardType, keyboardTargetIdentity]);
+
   const enqueueKeyboardTypeDispatch = useCallback(
     (
       targetIdentity: string,
@@ -889,7 +899,6 @@ export const useWebRtcLiveStreamInteractions = ({
         return;
       }
       const text = pendingKeyboardTextRef.current;
-      clearPendingKeyboardType();
       if (!text) {
         return;
       }
@@ -900,12 +909,24 @@ export const useWebRtcLiveStreamInteractions = ({
       if (!remoteKeyboardTargetIdentity) {
         return;
       }
+      clearPendingKeyboardType();
       enqueueKeyboardTypeDispatch(remoteKeyboardTargetIdentity, text, nextText =>
         currentInteraction.type({ text: nextText })
       );
     },
     [clearPendingKeyboardType, enqueueKeyboardTypeDispatch, remoteKeyboardTargetIdentity]
   );
+
+  useEffect(() => {
+    if (!interaction.isReady || !remoteKeyboardTargetIdentity) {
+      return;
+    }
+    flushPendingKeyboardType();
+  }, [
+    flushPendingKeyboardType,
+    interaction.isReady,
+    remoteKeyboardTargetIdentity,
+  ]);
 
   const enqueueKeyboardBackspaceDispatch = useCallback((): boolean => {
     if (!remoteKeyboardTargetIdentity) {
@@ -978,16 +999,6 @@ export const useWebRtcLiveStreamInteractions = ({
       touchDragStartRef.current = null;
     };
   }, [clearPendingKeyboardType]);
-
-  const keyboardTargetIdentity = `${sessionId ?? ''}\u0000${streamId ?? ''}\u0000${webrtcSessionId ?? ''}`;
-  const keyboardTargetIdentityRef = useRef(keyboardTargetIdentity);
-  useEffect(() => {
-    if (keyboardTargetIdentityRef.current === keyboardTargetIdentity) {
-      return;
-    }
-    clearPendingKeyboardType();
-    keyboardTargetIdentityRef.current = keyboardTargetIdentity;
-  }, [clearPendingKeyboardType, keyboardTargetIdentity]);
 
   useEffect(() => {
     return () => {
@@ -4368,13 +4379,13 @@ export const useWebRtcLiveStreamInteractions = ({
       if (touchDragHoldTimerRef.current != null) {
         window.clearTimeout(touchDragHoldTimerRef.current);
       }
-      flushPendingKeyboardType();
+      clearPendingKeyboardType();
       clearPendingTouchTap();
       touchDragStartRef.current = null;
     };
     // This cleanup must be unmount-only. Running it on ordinary re-renders clears
     // active drag state between mousemove and mouseup, which turns drags into clicks.
-  }, [cancelPendingMouseDrag]);
+  }, [cancelPendingMouseDrag, clearPendingKeyboardType]);
 
   const hasStreamInputFocus = useCallback(() => {
     if (hasExplicitRemoteKeyboardOwnership()) {
@@ -4475,11 +4486,10 @@ export const useWebRtcLiveStreamInteractions = ({
     [dispatchLocalClipboardPaste]
   );
 
-  const readRemoteClipboardTextAfterCopy = useCallback(async (): Promise<string> => {
+  const readRemoteClipboardText = useCallback(async (): Promise<string> => {
     if (!sessionId || !agentId) {
       return '';
     }
-    await delay(REMOTE_CLIPBOARD_READ_DELAY_MS);
     const response = await runtimeAPI.requestEndpoint(
       RuntimeApiEndpoint.GET_REMOTE_DESKTOP_WEB_RTC_CLIPBOARD,
       {
@@ -4498,6 +4508,22 @@ export const useWebRtcLiveStreamInteractions = ({
       ? (response as { text: string }).text
       : '';
   }, [agentId, sessionId, workspaceId]);
+
+  const readRemoteClipboardTextAfterCopy = useCallback(
+    async (sentinel: string): Promise<string> => {
+      const startedAt = Date.now();
+      await delay(REMOTE_CLIPBOARD_COPY_INITIAL_DELAY_MS);
+      while (Date.now() - startedAt < REMOTE_CLIPBOARD_COPY_TIMEOUT_MS) {
+        const text = await readRemoteClipboardText();
+        if (text !== sentinel) {
+          return text;
+        }
+        await delay(REMOTE_CLIPBOARD_COPY_POLL_INTERVAL_MS);
+      }
+      throw new Error('Remote clipboard did not change after copy shortcut');
+    },
+    [readRemoteClipboardText]
+  );
 
   const writeRemoteClipboardPromiseToBrowser = useCallback(async (textPromise: Promise<string>) => {
     if (typeof navigator === 'undefined' || !navigator.clipboard) {
@@ -4543,13 +4569,21 @@ export const useWebRtcLiveStreamInteractions = ({
         command?: boolean;
       };
     }): Promise<void> => {
+      const sentinel = `__aglit_remote_copy_${Date.now().toString(36)}_${Math.random()
+        .toString(36)
+        .slice(2)}__`;
       const textPromise = (async () => {
+        await interaction.clipboard({ text: sentinel, sensitive: true });
         await interaction.key(keyPayload);
-        return readRemoteClipboardTextAfterCopy();
+        return readRemoteClipboardTextAfterCopy(sentinel);
       })();
       await writeRemoteClipboardPromiseToBrowser(textPromise);
     },
-    [interaction, readRemoteClipboardTextAfterCopy, writeRemoteClipboardPromiseToBrowser]
+    [
+      interaction,
+      readRemoteClipboardTextAfterCopy,
+      writeRemoteClipboardPromiseToBrowser,
+    ]
   );
 
   const processKeyboardEvent = useCallback(
@@ -4568,6 +4602,11 @@ export const useWebRtcLiveStreamInteractions = ({
       if (event.defaultPrevented && !hasExplicitOwnership && !options?.allowNativeCapture) {
         return;
       }
+      const nativeEvent = 'nativeEvent' in event ? event.nativeEvent : event;
+      if (processedKeyboardEventsRef.current.has(nativeEvent)) {
+        return;
+      }
+      processedKeyboardEventsRef.current.add(nativeEvent);
       const container = interactiveContainerRef.current;
       const allowGlobalFnProxy = options?.allowGlobalFnProxy === true;
       const isFnProxyEvent = isFnProxyKeyboardEvent(event);

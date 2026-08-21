@@ -9,10 +9,17 @@ $defs:
         type: string
       windowId:
         type: string
+      tabId:
+        oneOf:
+          - type: integer
+          - type: string
+            pattern: '^\\d+$'
+        description: Exact browser tab identifier returned by open_tab or list_tabs.
     required:
       - action
       - filePath
       - windowId
+      - tabId
     additionalProperties: true
   P1BrowserSelectFileOutput:
     type: object

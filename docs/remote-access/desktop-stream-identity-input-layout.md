@@ -139,11 +139,18 @@ sequence has ended, preventing the surviving first finger from becoming a remote
 
 Every printable batch receives one monotonically increasing client `seq` and one `inputDebugId`.
 Viewer rerenders may preserve a batch only while the explicit chat, stream, and WebRTC session
-identity is unchanged. An unmount or target-identity change discards pending text, and timer
-callbacks carry a batch generation so an obsolete callback cannot flush text owned by a later
-surface. The host treats `chatSessionId + streamId + webrtcSessionId + inputDebugId` as an
+identity is unchanged. A brief reliable-channel transition retains a not-yet-dispatched batch and
+flushes it when that same input session becomes ready again. An unmount or target-identity change
+discards pending text, and timer callbacks carry a batch generation so an obsolete callback cannot
+flush text owned by a later surface. The host treats
+`chatSessionId + streamId + webrtcSessionId + inputDebugId` as an
 idempotency key for two minutes: concurrent or replayed copies await the first dispatch and are not
 injected or persisted again, while a failed first dispatch releases the key for a safe retry.
+
+Remote copy sends the platform shortcut globally (`Command+C` on macOS and `Ctrl+C` on Windows or
+Linux). Before the shortcut, the viewer writes a unique sensitive sentinel to the remote clipboard,
+then polls until the shortcut replaces it. Only the replaced value is written to the viewer's local
+clipboard, so a slow terminal copy cannot return an older clipboard value after a fixed delay.
 
 ## Viewer and transport lifecycle
 

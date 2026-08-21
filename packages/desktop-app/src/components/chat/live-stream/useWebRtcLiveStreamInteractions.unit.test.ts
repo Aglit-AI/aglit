@@ -434,6 +434,51 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     }
   });
 
+  it('retains a printable batch across a brief input-channel transition', async () => {
+    jest.useFakeTimers();
+    try {
+      const payloads: SentInputPayload[] = [];
+      const { rerender } = render(
+        createElement(InteractionHarness, {
+          payloads,
+          inputHandshakeReady: true,
+        })
+      );
+      const stream = screen.getByTestId('stream');
+      stream.focus();
+      for (const key of 'keep') {
+        fireEvent.keyDown(stream, { key, bubbles: true, cancelable: true });
+      }
+
+      rerender(
+        createElement(InteractionHarness, {
+          payloads,
+          inputHandshakeReady: false,
+        })
+      );
+      act(() => {
+        jest.runOnlyPendingTimers();
+      });
+      expect(payloads.filter(payload => payload.type === 'type')).toHaveLength(0);
+
+      rerender(
+        createElement(InteractionHarness, {
+          payloads,
+          inputHandshakeReady: true,
+        })
+      );
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(payloads.filter(payload => payload.type === 'type')).toEqual([
+        expect.objectContaining({ type: 'type', text: 'keep' }),
+      ]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('waits for queued text dispatch before sending Enter to the same remote target', async () => {
     let resolveTypeRequest: ((value: unknown) => void) | null = null;
     jest.mocked(runtimeAPI.requestEndpoint).mockImplementation((endpoint, options: any) => {
@@ -1702,6 +1747,52 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
       configurable: true,
       value: originalClipboardItem,
     });
+  });
+
+  it('polls past a stale remote clipboard value after Command+C', async () => {
+    const payloads: SentInputPayload[] = [];
+    const writeText = jest.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+    let clipboardReadCount = 0;
+    jest.mocked(runtimeAPI.requestEndpoint).mockImplementation(() => {
+      clipboardReadCount += 1;
+      const sentinel = String(
+        payloads.find(payload => payload.type === 'clipboard')?.text ?? ''
+      );
+      if (clipboardReadCount === 1) {
+        return Promise.resolve({ success: true, text: sentinel }) as never;
+      }
+      return Promise.resolve({ success: true, text: 'fresh selected text' }) as never;
+    });
+    render(createElement(InteractionHarness, { payloads }));
+    const stream = screen.getByTestId('stream');
+
+    stream.focus();
+    fireEvent.keyDown(stream, {
+      key: 'c',
+      code: 'KeyC',
+      metaKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith('fresh selected text');
+    });
+    expect(clipboardReadCount).toBeGreaterThanOrEqual(2);
+    expect(payloads).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: 'clipboard' }),
+        expect.objectContaining({
+          type: 'key',
+          key: 'c',
+          modifiers: expect.objectContaining({ command: true }),
+        }),
+      ])
+    );
   });
 
   it('maps click-owned local Command+C to remote Ctrl+C for Windows desktop streams', () => {

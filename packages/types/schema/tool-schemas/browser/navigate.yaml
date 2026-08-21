@@ -7,9 +7,16 @@ $defs:
         const: navigate
       url:
         type: string
+      tabId:
+        oneOf:
+          - type: integer
+          - type: string
+            pattern: '^\\d+$'
+        description: Exact browser tab identifier returned by open_tab or list_tabs.
     required:
       - action
       - url
+      - tabId
     additionalProperties: true
   P1BrowserNavigateOutput:
     type: object

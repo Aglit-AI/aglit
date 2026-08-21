@@ -1936,6 +1936,31 @@ JSON.stringify(result);
     }
   }
 
+  /** Replace and verify the complete focused text value in one exact process window. */
+  async replaceTextInProcess(
+    pid: number,
+    text: string,
+    options: { windowNumber: number; pressEnter?: boolean }
+  ): Promise<{ success: boolean; error?: string }> {
+    this.ensureMacPlatform();
+
+    try {
+      await this.dispatchNativeInput({
+        type: 'replaceText',
+        pid,
+        windowNumber: options.windowNumber,
+        text,
+        pressEnter: options.pressEnter === true,
+      });
+      return { success: true };
+    } catch (error: any) {
+      return {
+        success: false,
+        error: error.message || String(error),
+      };
+    }
+  }
+
   /** Click a process-scoped AX target or post the mouse event directly to its PID. */
   async clickInProcess(
     pid: number,

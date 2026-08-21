@@ -19,6 +19,7 @@ $defs:
         description: Target window id. For app windows, x and y are relative to this window and input is process-scoped on macOS.
     required:
       - action
+      - windowId
       - x
       - y
     additionalProperties: true

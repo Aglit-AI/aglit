@@ -16,6 +16,7 @@ type MacWebRtcInputCommand = {
     | 'scroll'
     | 'gesture'
     | 'type'
+    | 'replaceText'
     | 'key';
   x?: number;
   y?: number;
@@ -29,6 +30,7 @@ type MacWebRtcInputCommand = {
   clickType?: 'left' | 'right' | 'double';
   forceHid?: boolean;
   clickAuthorized?: boolean;
+  pressEnter?: boolean;
   pid?: number;
   windowNumber?: number;
   text?: string;
@@ -323,7 +325,7 @@ export const getMacWebRtcCursorSnapshot = async (): Promise<MacWebRtcCursorSnaps
 
 export const dispatchMacWebRtcInput = async (
   command: MacWebRtcInputCommand,
-  timeoutMs: number = command.type === 'type'
+  timeoutMs: number = command.type === 'type' || command.type === 'replaceText'
     ? MAC_INPUT_WORKER_TYPE_TIMEOUT_MS
     : MAC_INPUT_WORKER_REQUEST_TIMEOUT_MS,
   options: { waitForResponse?: boolean } = {}

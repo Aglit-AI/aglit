@@ -16,8 +16,15 @@ $defs:
         type: number
       deltaY:
         type: number
+      tabId:
+        oneOf:
+          - type: integer
+          - type: string
+            pattern: '^\\d+$'
+        description: Exact browser tab identifier returned by open_tab or list_tabs.
     required:
       - action
+      - tabId
     additionalProperties: true
   P1BrowserScrollOutput:
     type: object

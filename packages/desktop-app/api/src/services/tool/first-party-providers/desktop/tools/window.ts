@@ -235,6 +235,32 @@ const APP_ID_INFERABLE_FROM_WINDOW_ACTIONS = new Set<DesktopWindowAction>([
   'type',
   'scroll',
   'drag',
+  'move_cursor',
+  'focus',
+]);
+
+// Any action that observes or changes a concrete application window must carry the
+// exact window identity. Discovery, app creation, display-level capture/recording,
+// and cursor inspection are the only intentionally untargeted operations.
+const WINDOW_SCOPED_ACTIONS_REQUIRING_WINDOW_ID = new Set<DesktopWindowAction>([
+  'get',
+  'view',
+  'screenshot',
+  'update_bounds',
+  'close',
+  'get_menu',
+  'select_menu',
+  'accessibility',
+  'click',
+  'key',
+  'key_press',
+  'key_down',
+  'key_up',
+  'type',
+  'scroll',
+  'drag',
+  'move_cursor',
+  'focus',
 ]);
 
 const normalizeAppSelectorToken = (value: string): string =>
@@ -755,6 +781,14 @@ export class DesktopWindowTool extends BaseDesktopTool {
     if (!action) {
       throw new Error('action is required');
     }
+    if (WINDOW_SCOPED_ACTIONS_REQUIRING_WINDOW_ID.has(action)) {
+      const windowId = normalizeWindowId(args?.windowId);
+      if (windowId === undefined || !/^\d+$/.test(windowId)) {
+        throw new Error(
+          `windowId is required for p1_desktop action "${action}" and must be a valid numeric window identifier`
+        );
+      }
+    }
     // These actions don't require appId - they operate at screen/system level
     const actionsWithoutAppId: DesktopWindowAction[] = [
       'accessibility',
@@ -777,15 +811,7 @@ export class DesktopWindowTool extends BaseDesktopTool {
       const hasWindowId = normalizeWindowId(args?.windowId) !== undefined;
       const canInferAppIdFromWindow =
         hasWindowId && APP_ID_INFERABLE_FROM_WINDOW_ACTIONS.has(action);
-      if (action === 'focus') {
-        const hasWindowTitle =
-          typeof args?.windowTitle === 'string' && args.windowTitle.trim().length > 0;
-        if (!hasAppName && !hasWindowTitle && !hasWindowId) {
-          throw new Error(
-            'Provide at least one selector (appId, appName, windowTitle, or windowId) to focus a window.'
-          );
-        }
-      } else if (action === 'open') {
+      if (action === 'open') {
         if (!hasAppName) {
           throw new Error('appId or appName is required');
         }
@@ -840,20 +866,6 @@ export class DesktopWindowTool extends BaseDesktopTool {
       args.appId = appId;
       if (normalizedWindowId === undefined && appSelection.windowId !== undefined) {
         args.windowId = String(appSelection.windowId);
-      }
-    }
-
-    if (!appId && appSelectorActions) {
-      const frontmost = await this.resolveFrontmostApp();
-      if (!frontmost) {
-        return this.createErrorResult(
-          'No frontmost app detected. Ensure a non-Aglit application window is visible.'
-        );
-      }
-      appId = frontmost.appId;
-      args.appId = appId;
-      if (normalizedWindowId === undefined && frontmost.windowId !== undefined) {
-        args.windowId = String(frontmost.windowId);
       }
     }
 

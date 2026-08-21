@@ -65,6 +65,56 @@ const CDP_SPECIAL_KEYS: Record<string, CdpKeyDefinition> = {
 };
 
 export class CdpBrowserAutomationService {
+  private static resolvePrintableKeyDefinition(char: string): CdpKeyDefinition {
+    if (/^[a-z]$/i.test(char)) {
+      const upper = char.toUpperCase();
+      return { key: char, code: `Key${upper}`, keyCode: upper.charCodeAt(0), text: char };
+    }
+    if (/^[0-9]$/.test(char)) {
+      return { key: char, code: `Digit${char}`, keyCode: char.charCodeAt(0), text: char };
+    }
+
+    const punctuation: Record<string, { code: string; keyCode: number }> = {
+      '`': { code: 'Backquote', keyCode: 192 },
+      '~': { code: 'Backquote', keyCode: 192 },
+      '-': { code: 'Minus', keyCode: 189 },
+      _: { code: 'Minus', keyCode: 189 },
+      '=': { code: 'Equal', keyCode: 187 },
+      '+': { code: 'Equal', keyCode: 187 },
+      '[': { code: 'BracketLeft', keyCode: 219 },
+      '{': { code: 'BracketLeft', keyCode: 219 },
+      ']': { code: 'BracketRight', keyCode: 221 },
+      '}': { code: 'BracketRight', keyCode: 221 },
+      '\\': { code: 'Backslash', keyCode: 220 },
+      '|': { code: 'Backslash', keyCode: 220 },
+      ';': { code: 'Semicolon', keyCode: 186 },
+      ':': { code: 'Semicolon', keyCode: 186 },
+      "'": { code: 'Quote', keyCode: 222 },
+      '"': { code: 'Quote', keyCode: 222 },
+      ',': { code: 'Comma', keyCode: 188 },
+      '<': { code: 'Comma', keyCode: 188 },
+      '.': { code: 'Period', keyCode: 190 },
+      '>': { code: 'Period', keyCode: 190 },
+      '/': { code: 'Slash', keyCode: 191 },
+      '?': { code: 'Slash', keyCode: 191 },
+      '!': { code: 'Digit1', keyCode: 49 },
+      '@': { code: 'Digit2', keyCode: 50 },
+      '#': { code: 'Digit3', keyCode: 51 },
+      '$': { code: 'Digit4', keyCode: 52 },
+      '%': { code: 'Digit5', keyCode: 53 },
+      '^': { code: 'Digit6', keyCode: 54 },
+      '&': { code: 'Digit7', keyCode: 55 },
+      '*': { code: 'Digit8', keyCode: 56 },
+      '(': { code: 'Digit9', keyCode: 57 },
+      ')': { code: 'Digit0', keyCode: 48 },
+      ' ': { code: 'Space', keyCode: 32 },
+    };
+    const mapped = punctuation[char];
+    return mapped
+      ? { key: char, code: mapped.code, keyCode: mapped.keyCode, text: char }
+      : { key: char, code: 'Unidentified', keyCode: 0, text: char };
+  }
+
   private static normalizeModifier(part: string): CdpModifier | null {
     switch (part.trim().toLowerCase()) {
       case 'cmd':
@@ -538,30 +588,29 @@ export class CdpBrowserAutomationService {
 
     for (const char of Array.from(textChunk)) {
       throwIfCancelled?.();
-      const codePoint = char.codePointAt(0);
-      const keyCode = typeof codePoint === 'number' && codePoint <= 65535 ? codePoint : 0;
+      const keyDefinition = this.resolvePrintableKeyDefinition(char);
       // Send full key lifecycle so spreadsheet/grid apps receive keydown/keyup, not just text insertion.
       await dispatchKeyEvent({
         type: 'rawKeyDown',
         key: char,
-        code: 'Unidentified',
-        windowsVirtualKeyCode: keyCode,
-        nativeVirtualKeyCode: keyCode,
+        code: keyDefinition.code,
+        windowsVirtualKeyCode: keyDefinition.keyCode,
+        nativeVirtualKeyCode: keyDefinition.keyCode,
       });
       await dispatchKeyEvent({
         type: 'char',
         key: char,
-        code: 'Unidentified',
+        code: keyDefinition.code,
         text: char,
-        windowsVirtualKeyCode: keyCode,
-        nativeVirtualKeyCode: keyCode,
+        windowsVirtualKeyCode: keyDefinition.keyCode,
+        nativeVirtualKeyCode: keyDefinition.keyCode,
       });
       await dispatchKeyEvent({
         type: 'keyUp',
         key: char,
-        code: 'Unidentified',
-        windowsVirtualKeyCode: keyCode,
-        nativeVirtualKeyCode: keyCode,
+        code: keyDefinition.code,
+        windowsVirtualKeyCode: keyDefinition.keyCode,
+        nativeVirtualKeyCode: keyDefinition.keyCode,
       });
 
       const interKeyDelayMs = this.resolveInterKeyDelayMs({

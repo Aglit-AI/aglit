@@ -15,6 +15,7 @@ $defs:
         description: Target window id. When provided, appId can be omitted.
     required:
       - action
+      - windowId
     additionalProperties: true
   P1DesktopCloseOutput:
     type: object

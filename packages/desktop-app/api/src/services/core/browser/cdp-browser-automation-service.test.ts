@@ -25,6 +25,29 @@ describe('CdpBrowserAutomationService', () => {
     ]);
   });
 
+  it('uses keyboard virtual-key codes for punctuation instead of colliding control codes', async () => {
+    const events: Array<{ type: string; key: string; code: string; keyCode: number }> = [];
+
+    await CdpBrowserAutomationService.runCdpTypingSequence({
+      text: 'allen@aglit.ai',
+      dispatchKeyEvent: async params => {
+        events.push({
+          type: params.type,
+          key: params.key,
+          code: params.code,
+          keyCode: params.windowsVirtualKeyCode,
+        });
+      },
+    });
+
+    expect(events.filter(event => event.type === 'rawKeyDown' && event.key === '.')).toEqual([
+      { type: 'rawKeyDown', key: '.', code: 'Period', keyCode: 190 },
+    ]);
+    expect(events.filter(event => event.type === 'rawKeyDown' && event.key === '@')).toEqual([
+      { type: 'rawKeyDown', key: '@', code: 'Digit2', keyCode: 50 },
+    ]);
+  });
+
   it('applies inter-key delays with jitter during per-character typing', async () => {
     const delays: number[] = [];
 

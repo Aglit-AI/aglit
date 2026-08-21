@@ -1186,6 +1186,13 @@ const dispatchWebRtcInputOnceUnarbitrated = async (
 
   if (message.type === 'click') {
     const point = await toScreenPoint(message.target, message, message.coordinateSystem);
+    const bindingInvalidation =
+      message.target.streamType === 'desktop' &&
+      message.target.chatSessionId?.trim() &&
+      message.target.streamId?.trim() &&
+      message.target.webrtcSessionId?.trim()
+        ? invalidateDesktopInputBinding(sessionId, message.target)
+        : null;
     if (shouldLogWebRtcInputDebug()) {
       console.log('[remote-desktop-webrtc-input] desktop click', {
         sessionId,
@@ -1200,6 +1207,9 @@ const dispatchWebRtcInputOnceUnarbitrated = async (
       });
     }
     await desktopService.click(point.x, point.y, message.clickType ?? 'left');
+    if (bindingInvalidation) {
+      desktopInputSeatAuthorizations.add(bindingInvalidation.key);
+    }
     persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
       directDesktop: false,
     });
@@ -1397,29 +1407,24 @@ const dispatchWebRtcInputOnceUnarbitrated = async (
   }
 
   if (message.type === 'type') {
-    let processId: number | null = null;
     if (message.target.streamType === 'desktop') {
-      const binding = await resolveDesktopInputBinding(sessionId, message.target);
-      processId = binding.processId;
+      requireDesktopInputSeatAuthorization(sessionId, message.target);
+      if (process.platform === 'darwin') {
+        await dispatchMacWebRtcInput({ type: 'type', text: message.text });
+      } else {
+        await desktopService.type(message.text);
+      }
     } else {
       const target = await resolveDesktopInputTarget(message.target);
       if (target.windowId === null || target.processId === null) {
         throw new Error('Keyboard input requires an explicit live app window and process');
       }
-      processId = target.processId;
-    }
-    if (process.platform === 'darwin') {
-      await dispatchMacWebRtcInput({ type: 'type', text: message.text, pid: processId });
-    } else {
-      const target =
-        message.target.streamType === 'desktop'
-          ? await resolveDesktopInputBinding(sessionId, message.target)
-          : await resolveDesktopInputTarget(message.target);
-      if (target.windowId === null) {
-        throw new Error('Keyboard input target window is no longer available');
+      if (process.platform === 'darwin') {
+        await dispatchMacWebRtcInput({ type: 'type', text: message.text, pid: target.processId });
+      } else {
+        await desktopService.focusWindow(target.appId, target.windowId, target.ownerName);
+        await desktopService.type(message.text);
       }
-      await desktopService.focusWindow(target.appId, target.windowId, target.ownerName);
-      await desktopService.type(message.text);
     }
     persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
       directDesktop: false,
@@ -1436,42 +1441,51 @@ const dispatchWebRtcInputOnceUnarbitrated = async (
   }
 
   if (message.type === 'key') {
-    let processId: number | null = null;
+    const repeat = message.repeat ?? 1;
     if (message.target.streamType === 'desktop') {
-      const binding = await resolveDesktopInputBinding(sessionId, message.target);
-      processId = binding.processId;
+      requireDesktopInputSeatAuthorization(sessionId, message.target);
+      if (process.platform === 'darwin') {
+        for (let index = 0; index < repeat; index += 1) {
+          await dispatchMacWebRtcInput({
+            type: 'key',
+            key: message.key.trim().toLowerCase(),
+            keyEvent: 'press',
+            modifiers: message.modifiers,
+          });
+        }
+      } else {
+        for (let index = 0; index < repeat; index += 1) {
+          await desktopService.sendKeyAction({
+            keys: [message.key.trim().toLowerCase()],
+            action: 'press',
+            modifiers: message.modifiers,
+          });
+        }
+      }
     } else {
       const target = await resolveDesktopInputTarget(message.target);
       if (target.windowId === null || target.processId === null) {
         throw new Error('Keyboard input requires an explicit live app window and process');
       }
-      processId = target.processId;
-    }
-    if (process.platform === 'darwin') {
-      for (let index = 0; index < (message.repeat ?? 1); index += 1) {
-        await dispatchMacWebRtcInput({
-          type: 'key',
-          key: message.key.trim().toLowerCase(),
-          keyEvent: 'press',
-          modifiers: message.modifiers,
-          pid: processId,
-        });
-      }
-    } else {
-      const target =
-        message.target.streamType === 'desktop'
-          ? await resolveDesktopInputBinding(sessionId, message.target)
-          : await resolveDesktopInputTarget(message.target);
-      if (target.windowId === null) {
-        throw new Error('Keyboard input target window is no longer available');
-      }
-      await desktopService.focusWindow(target.appId, target.windowId, target.ownerName);
-      for (let index = 0; index < (message.repeat ?? 1); index += 1) {
-        await desktopService.sendKeyAction({
-          keys: [message.key.trim().toLowerCase()],
-          action: 'press',
-          modifiers: message.modifiers,
-        });
+      if (process.platform === 'darwin') {
+        for (let index = 0; index < repeat; index += 1) {
+          await dispatchMacWebRtcInput({
+            type: 'key',
+            key: message.key.trim().toLowerCase(),
+            keyEvent: 'press',
+            modifiers: message.modifiers,
+            pid: target.processId,
+          });
+        }
+      } else {
+        await desktopService.focusWindow(target.appId, target.windowId, target.ownerName);
+        for (let index = 0; index < repeat; index += 1) {
+          await desktopService.sendKeyAction({
+            keys: [message.key.trim().toLowerCase()],
+            action: 'press',
+            modifiers: message.modifiers,
+          });
+        }
       }
     }
     persistWebRtcUserActionBestEffort(agentId, sessionId, message, {

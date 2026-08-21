@@ -152,6 +152,7 @@ struct InputCommand: Decodable {
     let clickType: String?
     let forceHid: Bool?
     let clickAuthorized: Bool?
+    let pressEnter: Bool?
     let text: String?
     let key: String?
     let keyCode: UInt16?
@@ -1047,7 +1048,6 @@ private func replaceSelectedTextUsingAccessibility(
 ) -> Bool {
     guard let pid = pid, pid > 0,
           let windowNumber,
-          !text.isEmpty,
           let window = exactAXWindow(pid: pid, windowNumber: windowNumber) else {
         return false
     }
@@ -1135,6 +1135,62 @@ private func replaceSelectedTextUsingAccessibility(
     )
     sckLog("Replaced accessibility value in window \(windowNumber) verified=\(verified)", force: true)
     return verified
+}
+
+private func replaceEntireFocusedTextUsingAccessibility(
+    _ text: String,
+    pid: Int32?,
+    windowNumber: UInt32?
+) -> Bool {
+    guard let pid = pid, pid > 0,
+          let windowNumber, windowNumber > 0 else {
+        return false
+    }
+
+    let app = AXUIElementCreateApplication(pid)
+    var focusedValue: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(
+        app,
+        kAXFocusedUIElementAttribute as CFString,
+        &focusedValue
+    ) == .success, let focusedValue else {
+        return false
+    }
+
+    let focused = focusedValue as! AXUIElement
+    guard copyAXWindowNumber(focused) == windowNumber,
+          isEditableAXElement(focused) else {
+        return false
+    }
+
+    var currentValue: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(
+        focused,
+        kAXValueAttribute as CFString,
+        &currentValue
+    ) == .success, let currentText = currentValue as? String else {
+        return false
+    }
+
+    var fullRange = CFRange(location: 0, length: currentText.utf16.count)
+    guard let fullRangeValue = AXValueCreate(.cfRange, &fullRange),
+          AXUIElementSetAttributeValue(
+              focused,
+              kAXSelectedTextRangeAttribute as CFString,
+              fullRangeValue
+          ) == .success,
+          let selectedRange = copyAXTextRange(focused),
+          selectedRange.location == 0,
+          selectedRange.length == currentText.utf16.count else {
+        return false
+    }
+
+    rememberProcessInputElement(focused, pid: pid, windowNumber: windowNumber)
+    return replaceSelectedTextUsingAccessibility(
+        text,
+        pid: pid,
+        windowNumber: windowNumber
+    )
 }
 
 private func typeTextUsingProcessScopedEventsWhenAXMutationUnsupported(
@@ -1623,6 +1679,31 @@ private func dispatchInput(_ command: InputCommand) throws {
             }
         } else {
             typeText(text)
+        }
+    case "replaceText":
+        let text = command.text ?? ""
+        guard replaceEntireFocusedTextUsingAccessibility(
+            text,
+            pid: command.pid,
+            windowNumber: command.windowNumber
+        ) else {
+            throw HelperError.inputFailed(
+                "Exact-window text replacement was not verified for window \(command.windowNumber.map(String.init) ?? "unknown")"
+            )
+        }
+        if command.pressEnter == true {
+            try postKey(
+                "enter",
+                keyDown: true,
+                modifiers: nil,
+                pid: command.pid
+            )
+            try postKey(
+                "enter",
+                keyDown: false,
+                modifiers: nil,
+                pid: command.pid
+            )
         }
     case "key":
         try sendKeyCommand(command)

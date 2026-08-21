@@ -7,6 +7,12 @@ $defs:
         const: view
       appId:
         type: string
+      windowId:
+        oneOf:
+          - type: string
+            pattern: '^\\d+$'
+          - type: integer
+        description: Exact target window identifier returned by list or resolve_app.
       fast:
         type: boolean
       display:
@@ -21,6 +27,7 @@ $defs:
           - skip
     required:
       - action
+      - windowId
     additionalProperties: true
   P1DesktopViewOutput:
     type: object

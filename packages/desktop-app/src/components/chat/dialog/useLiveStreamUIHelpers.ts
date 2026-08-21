@@ -408,16 +408,6 @@ export function shouldAllowPublicSidebarStreamPane({
   if (!isRemoteScopedWorkspaceChatSurface) {
     return false;
   }
-  // Existing chats start with cheap collapsed previews so history remains fast. Once the user
-  // explicitly opens a preview, reveal the real stream pane; leaving these chats permanently in
-  // thumbnail mode makes the WebRTC surface non-interactive because the preview is itself a
-  // selection button.
-  // A concrete stream-only chat has no timeline messages, so it has no
-  // collapsed preview to click. Render its stream pane immediately; otherwise
-  // the route is a permanently blank composer despite having a live desktop.
-  if (isExistingRouteChatSession && !hasVisibleChatMessages) {
-    return true;
-  }
   if (isExistingRouteChatSession || hasVisibleChatMessages) {
     return hasExplicitStreamSelection;
   }
@@ -446,7 +436,7 @@ export function shouldShowCollapsedStreamPreviews({
   isVoiceMode,
   isPublicLayout,
   isExistingRouteChatSession,
-  hasVisibleChatMessages,
+  hasVisibleChatMessages: _hasVisibleChatMessages,
   windowed = false,
 }: {
   isVoiceMode: boolean;
@@ -458,7 +448,7 @@ export function shouldShowCollapsedStreamPreviews({
   if (isVoiceMode || !isPublicLayout || windowed) {
     return false;
   }
-  return isExistingRouteChatSession && hasVisibleChatMessages;
+  return isExistingRouteChatSession;
 }
 
 export function getPersistedLastLiveStreamId(sessionId: string | null | undefined): string | null {

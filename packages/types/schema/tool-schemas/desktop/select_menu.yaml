@@ -17,6 +17,7 @@ $defs:
         type: string
     required:
       - action
+      - windowId
       - menuPath
     additionalProperties: true
   P1DesktopSelectMenuOutput:

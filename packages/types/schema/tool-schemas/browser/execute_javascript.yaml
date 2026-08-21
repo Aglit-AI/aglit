@@ -7,9 +7,16 @@ $defs:
         const: execute_javascript
       code:
         type: string
+      tabId:
+        oneOf:
+          - type: integer
+          - type: string
+            pattern: '^\\d+$'
+        description: Exact browser tab identifier returned by open_tab or list_tabs.
     required:
       - action
       - code
+      - tabId
     additionalProperties: true
   P1BrowserExecuteJavascriptOutput:
     type: object

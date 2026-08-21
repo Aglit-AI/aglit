@@ -7,9 +7,16 @@ $defs:
         const: query_dom
       selector:
         type: string
+      tabId:
+        oneOf:
+          - type: integer
+          - type: string
+            pattern: '^\\d+$'
+        description: Exact browser tab identifier returned by open_tab or list_tabs.
     required:
       - action
       - selector
+      - tabId
     additionalProperties: true
   P1BrowserQueryDomOutput:
     type: object

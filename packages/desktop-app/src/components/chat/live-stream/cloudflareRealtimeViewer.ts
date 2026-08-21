@@ -31,6 +31,11 @@ const INPUT_CONTROL_HELLO_RETRY_MS = 1_000;
 // The publisher gives each channel five seconds to open. If no protocol-ready reply follows,
 // replace this viewer promptly instead of leaving keyboard and pointer input dead for a minute.
 const INPUT_CONTROL_READY_TIMEOUT_MS = 10_000;
+// A browser fetch can remain pending indefinitely when the local tunnel, worker, or SFU drops
+// while a tab is backgrounded. The reconnect loop must never wait forever on that abandoned
+// generation: bound cleanup tightly, then give each new negotiation phase a larger budget.
+const SESSION_CLEANUP_TIMEOUT_MS = 5_000;
+const NEGOTIATION_PHASE_TIMEOUT_MS = 15_000;
 
 const isMissingPublisherTrackError = (error: unknown): boolean => {
   const message = error instanceof Error ? error.message : String(error ?? '');
@@ -206,12 +211,25 @@ export class CloudflareRealtimeViewer {
     this.sessionId = null;
     this.disposePeer();
     if (previousSessionId) {
-      await this.options.api.closeSession?.(previousSessionId).catch(() => undefined);
+      await this.withTimeout(
+        this.options.api.closeSession?.(previousSessionId) ?? Promise.resolve(),
+        SESSION_CLEANUP_TIMEOUT_MS,
+        'close previous viewer session'
+      ).catch(error => {
+        console.warn(
+          '[CloudflareRealtimeViewer] Previous viewer cleanup did not finish before reconnect',
+          { previousSessionId, error }
+        );
+      });
     }
-    const session = await this.options.api.createSession({
-      correlationId: this.options.correlationId,
-      role: 'viewer',
-    });
+    const session = await this.withTimeout(
+      this.options.api.createSession({
+        correlationId: this.options.correlationId,
+        role: 'viewer',
+      }),
+      NEGOTIATION_PHASE_TIMEOUT_MS,
+      'create viewer session'
+    );
     this.sessionId = session.sessionId;
     this.options.onSession?.(session.sessionId);
     let source: CloudflareRealtimeSource;
@@ -258,23 +276,31 @@ export class CloudflareRealtimeViewer {
     // Do it while this shared visual peer is still fresh, before video negotiation. Re-establishing
     // SCTP after tracks are attached makes Cloudflare reject the combined SDP as decoding_error.
     if (CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED) {
-      await this.ensureControlPlane();
+      await this.withTimeout(
+        this.ensureControlPlane(),
+        NEGOTIATION_PHASE_TIMEOUT_MS,
+        'establish viewer control plane'
+      );
     }
-    const tracksResponse = await this.options.api.addTracks({
-      sessionId: session.sessionId,
-      tracks: [
-        {
-          location: 'remote',
-          sessionId: source.publisherSessionId,
-          trackName: source.videoTrackName,
-          simulcast: {
-            preferredRid: 'f',
-            priorityOrdering: 'asciibetical',
-            ridNotAvailable: 'asciibetical',
+    const tracksResponse = await this.withTimeout(
+      this.options.api.addTracks({
+        sessionId: session.sessionId,
+        tracks: [
+          {
+            location: 'remote',
+            sessionId: source.publisherSessionId,
+            trackName: source.videoTrackName,
+            simulcast: {
+              preferredRid: 'f',
+              priorityOrdering: 'asciibetical',
+              ridNotAvailable: 'asciibetical',
+            },
           },
-        },
-      ],
-    });
+        ],
+      }),
+      NEGOTIATION_PHASE_TIMEOUT_MS,
+      'subscribe to publisher video'
+    );
     const failedTrack = tracksResponse.tracks.find(
       track => track.errorCode || track.errorDescription
     );
@@ -285,7 +311,11 @@ export class CloudflareRealtimeViewer {
           'Cloudflare Realtime could not subscribe to the publisher video track'
       );
     }
-    await applyCloudflareRemoteOffer(this.options.api, peer, session.sessionId, tracksResponse);
+    await this.withTimeout(
+      applyCloudflareRemoteOffer(this.options.api, peer, session.sessionId, tracksResponse),
+      NEGOTIATION_PHASE_TIMEOUT_MS,
+      'apply publisher video offer'
+    );
     this.options.onStateChange?.('connected');
     this.reconnectAttempt = 0;
 
@@ -324,14 +354,12 @@ export class CloudflareRealtimeViewer {
       if (!input) {
         throw new Error('Cloudflare Realtime did not create the remote desktop input channel');
       }
-      this.inputChannel = peer.createDataChannel(CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL, {
+      const inputChannel = peer.createDataChannel(CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL, {
         negotiated: true,
         id: input.id,
         ordered: true,
       });
-      await renegotiateCloudflareDataChannelTransport(this.options.api, peer, sessionId);
-      if (peer !== this.peer || sessionId !== this.sessionId || this.closed) return;
-      const inputChannel = this.inputChannel;
+      this.inputChannel = inputChannel;
       inputChannel.addEventListener('message', event => {
         this.handleInputControlMessage(inputChannel, event.data);
       });
@@ -345,6 +373,14 @@ export class CloudflareRealtimeViewer {
           void this.restartControlPlane('input-channel-error');
         }
       });
+      await renegotiateCloudflareDataChannelTransport(this.options.api, peer, sessionId);
+      if (
+        peer !== this.peer ||
+        sessionId !== this.sessionId ||
+        inputChannel !== this.inputChannel ||
+        this.closed
+      )
+        return;
       const sendControlHello = () => {
         if (inputChannel !== this.inputChannel || inputChannel.readyState !== 'open') {
           return;
@@ -394,7 +430,11 @@ export class CloudflareRealtimeViewer {
         throw new Error('Cloudflare Realtime viewer was closed before publisher source resolved');
       }
       try {
-        return await this.options.getSource();
+        return await this.withTimeout(
+          this.options.getSource(),
+          NEGOTIATION_PHASE_TIMEOUT_MS,
+          'resolve publisher source'
+        );
       } catch (error) {
         lastError = error;
       }
@@ -406,6 +446,25 @@ export class CloudflareRealtimeViewer {
 
   private async delay(ms: number): Promise<void> {
     await new Promise(resolve => globalThis.setTimeout(resolve, ms));
+  }
+
+  private async withTimeout<T>(promise: Promise<T>, timeoutMs: number, phase: string): Promise<T> {
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    try {
+      return await Promise.race([
+        promise,
+        new Promise<never>((_resolve, reject) => {
+          timeoutId = globalThis.setTimeout(
+            () => reject(new Error(`Cloudflare Realtime timed out while trying to ${phase}`)),
+            timeoutMs
+          );
+        }),
+      ]);
+    } finally {
+      if (timeoutId != null) {
+        globalThis.clearTimeout(timeoutId);
+      }
+    }
   }
 
   private clearInputHeartbeat(): void {
@@ -583,7 +642,16 @@ export class CloudflareRealtimeViewer {
     }
     this.reconnectTimer = window.setTimeout(() => {
       this.reconnectTimer = null;
-      if (this.reconnectPromise || this.connectPromise || this.closed) {
+      if (this.closed) {
+        return;
+      }
+      if (this.reconnectPromise || this.connectPromise) {
+        // A control failure can arrive while the initial visual negotiation (or an earlier
+        // replacement) is still settling. Dropping the retry here leaves video alive with a
+        // permanently closed input channel until the page is refreshed. Keep one deferred retry
+        // armed so the shared media/control peer is replaced as soon as the in-flight attempt
+        // finishes.
+        this.scheduleReconnect(RECONNECT_DELAY_MS, reason);
         return;
       }
       this.reconnectPromise = this.connectWithPublisherRecovery(true)
@@ -634,7 +702,18 @@ export class CloudflareRealtimeViewer {
     const sessionId = this.sessionId;
     this.sessionId = null;
     this.disposePeer();
-    if (sessionId) await this.options.api.closeSession?.(sessionId);
+    if (sessionId) {
+      await this.withTimeout(
+        this.options.api.closeSession?.(sessionId) ?? Promise.resolve(),
+        SESSION_CLEANUP_TIMEOUT_MS,
+        'close viewer session'
+      ).catch(error => {
+        console.warn('[CloudflareRealtimeViewer] Viewer cleanup timed out during close', {
+          sessionId,
+          error,
+        });
+      });
+    }
     this.options.onStateChange?.('closed');
   }
 }

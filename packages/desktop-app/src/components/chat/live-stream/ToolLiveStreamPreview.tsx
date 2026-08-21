@@ -51,6 +51,8 @@ interface ToolLiveStreamPreviewProps {
   streamSessionId?: string | null;
   /** Explicit terminal session/window identifier for live PTY previews */
   terminalSessionId?: string | null;
+  /** Captured terminal output used while live PTY or archived ANSI content is unavailable. */
+  terminalContent?: string | null;
   /** Function to resolve stream by ID */
   resolveStreamById?: (id: string) => LiveStream | null;
   /** Function to resolve asset URLs */
@@ -78,6 +80,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   fallbackFrame,
   streamSessionId,
   terminalSessionId,
+  terminalContent,
   resolveStreamById,
   resolveAssetUrl,
   preferLiveStreamFrames = false,
@@ -508,7 +511,10 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
       archivedTerminalContent !== null && archivedTerminalContent.length > 0
         ? archivedTerminalContent
         : null,
-    directContent: null,
+    directContent:
+      typeof terminalContent === 'string' && terminalContent.trim().length > 0
+        ? capTerminalContentForVariant(terminalContent, 'compact')
+        : null,
     liveChunk: liveTerminalChunk,
     liveChunkRevision: liveTerminalChunkRevision,
   });

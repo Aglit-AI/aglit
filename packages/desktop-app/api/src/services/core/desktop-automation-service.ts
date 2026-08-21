@@ -3685,6 +3685,20 @@ export class DesktopService {
     return await this.automation.typeToProcess(pid, text, options);
   }
 
+  async replaceTextInProcess(
+    pid: number,
+    text: string,
+    options: { windowNumber: number; pressEnter?: boolean }
+  ): Promise<{ success: boolean; error?: string }> {
+    if (!automationHasMethod(this.automation, 'replaceTextInProcess')) {
+      return {
+        success: false,
+        error: 'Verified exact-window text replacement is not supported on this platform',
+      };
+    }
+    return await this.automation.replaceTextInProcess(pid, text, options);
+  }
+
   /**
    * Click at coordinates within a specific process without bringing it to foreground (macOS only).
    * Uses CGEventPostToPid for non-disruptive background input.

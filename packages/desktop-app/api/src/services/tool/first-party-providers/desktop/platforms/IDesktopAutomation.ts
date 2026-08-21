@@ -221,6 +221,16 @@ export interface IDesktopAutomation {
   ): Promise<{ success: boolean; error?: string }>;
 
   /**
+   * Optional: Replace the complete value of the exact focused editable element
+   * in one process window and verify the resulting value before returning.
+   */
+  replaceTextInProcess?(
+    pid: number,
+    text: string,
+    options: { windowNumber: number; pressEnter?: boolean }
+  ): Promise<{ success: boolean; error?: string }>;
+
+  /**
    * Optional: Click at coordinates in a background application by PID.
    * Does NOT bring the application to the foreground.
    *

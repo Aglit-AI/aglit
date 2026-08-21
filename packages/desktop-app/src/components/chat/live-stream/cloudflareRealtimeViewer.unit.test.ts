@@ -138,6 +138,175 @@ describe('CloudflareRealtimeViewer control plane', () => {
     }
   });
 
+  it('defers rather than loses an input reconnect while visual negotiation is still active', async () => {
+    jest.useFakeTimers();
+    try {
+      const firstPeer = makePeer();
+      const replacementPeer = makePeer();
+      let finishFirstVideoNegotiation!: (value: {
+        requiresImmediateRenegotiation: boolean;
+        sessionDescription: { type: 'offer'; sdp: string };
+        tracks: Array<{ location: 'remote'; trackName: string }>;
+      }) => void;
+      const firstVideoNegotiation = new Promise<{
+        requiresImmediateRenegotiation: boolean;
+        sessionDescription: { type: 'offer'; sdp: string };
+        tracks: Array<{ location: 'remote'; trackName: string }>;
+      }>(resolve => {
+        finishFirstVideoNegotiation = resolve;
+      });
+      const api = {
+        createSession: jest
+          .fn()
+          .mockResolvedValueOnce({ sessionId: 'viewer-in-flight-1' })
+          .mockResolvedValueOnce({ sessionId: 'viewer-in-flight-2' }),
+        addTracks: jest
+          .fn()
+          .mockReturnValueOnce(firstVideoNegotiation)
+          .mockResolvedValueOnce({
+            requiresImmediateRenegotiation: true,
+            sessionDescription: { type: 'offer' as const, sdp: 'replacement-video-offer' },
+            tracks: [{ location: 'remote' as const, trackName: 'desktop-video' }],
+          }),
+        renegotiate: jest.fn(async () => ({})),
+        establishDataChannelTransport: jest.fn(async () => ({
+          dataChannel: {
+            dataChannelName: 'aglit-remote-desktop-input-v1',
+            id: 7,
+            location: 'local' as const,
+          },
+          requiresImmediateRenegotiation: true,
+          sessionDescription: { type: 'offer' as const, sdp: 'control-offer' },
+        })),
+        addDataChannels: jest.fn(async () => ({
+          dataChannels: [
+            {
+              dataChannelName: 'aglit-remote-desktop-input-v1',
+              id: 7,
+              location: 'local' as const,
+            },
+          ],
+        })),
+        closeSession: jest.fn(async () => undefined),
+      };
+      const viewer = new CloudflareRealtimeViewer({
+        api,
+        correlationId: 'viewer:deferred-control-reconnect',
+        createPeer: jest
+          .fn()
+          .mockReturnValueOnce(firstPeer as unknown as RTCPeerConnection)
+          .mockReturnValueOnce(replacementPeer as unknown as RTCPeerConnection),
+        getSource: async () => ({
+          publisherSessionId: 'publisher-media',
+          videoTrackName: 'desktop-video',
+        }),
+      });
+
+      const connectPromise = viewer.connect();
+      for (let attempt = 0; attempt < 30 && !getInputChannel(firstPeer); attempt += 1) {
+        await Promise.resolve();
+      }
+      getInputChannel(firstPeer)?.emit('close');
+      await Promise.resolve();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(api.createSession).toHaveBeenCalledTimes(1);
+
+      finishFirstVideoNegotiation({
+        requiresImmediateRenegotiation: true,
+        sessionDescription: { type: 'offer', sdp: 'first-video-offer' },
+        tracks: [{ location: 'remote', trackName: 'desktop-video' }],
+      });
+      await connectPromise;
+      await jest.advanceTimersByTimeAsync(1_500);
+      for (let attempt = 0; attempt < 30 && api.createSession.mock.calls.length < 2; attempt += 1) {
+        await Promise.resolve();
+      }
+
+      expect(api.closeSession).toHaveBeenCalledWith('viewer-in-flight-1');
+      expect(firstPeer.close).toHaveBeenCalled();
+      expect(api.createSession).toHaveBeenCalledTimes(2);
+      expect(getInputChannel(replacementPeer)).toBeDefined();
+      await viewer.close();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('replaces a viewer when cleanup of the disconnected generation never resolves', async () => {
+    jest.useFakeTimers();
+    try {
+      const firstPeer = makePeer();
+      const replacementPeer = makePeer();
+      const api = {
+        createSession: jest
+          .fn()
+          .mockResolvedValueOnce({ sessionId: 'viewer-stuck-cleanup-1' })
+          .mockResolvedValueOnce({ sessionId: 'viewer-stuck-cleanup-2' }),
+        addTracks: jest.fn(async () => ({
+          requiresImmediateRenegotiation: true,
+          sessionDescription: { type: 'offer' as const, sdp: 'video-offer' },
+          tracks: [{ location: 'remote' as const, trackName: 'desktop-video' }],
+        })),
+        renegotiate: jest.fn(async () => ({})),
+        establishDataChannelTransport: jest.fn(async () => ({
+          dataChannel: {
+            dataChannelName: 'aglit-remote-desktop-input-v1',
+            id: 7,
+            location: 'local' as const,
+          },
+          requiresImmediateRenegotiation: true,
+          sessionDescription: { type: 'offer' as const, sdp: 'control-offer' },
+        })),
+        addDataChannels: jest.fn(async () => ({
+          dataChannels: [
+            {
+              dataChannelName: 'aglit-remote-desktop-input-v1',
+              id: 7,
+              location: 'local' as const,
+            },
+          ],
+        })),
+        closeSession: jest
+          .fn()
+          .mockImplementationOnce(() => new Promise<void>(() => undefined))
+          .mockResolvedValue(undefined),
+      };
+      const viewer = new CloudflareRealtimeViewer({
+        api,
+        correlationId: 'viewer:stuck-cleanup',
+        createPeer: jest
+          .fn()
+          .mockReturnValueOnce(firstPeer as unknown as RTCPeerConnection)
+          .mockReturnValueOnce(replacementPeer as unknown as RTCPeerConnection),
+        getSource: async () => ({
+          publisherSessionId: 'publisher-media',
+          videoTrackName: 'desktop-video',
+        }),
+      });
+
+      await viewer.connect();
+      (firstPeer as any).connectionState = 'failed';
+      getPeerListener(firstPeer, 'connectionstatechange')?.({});
+      await jest.advanceTimersByTimeAsync(0);
+      expect(api.closeSession).toHaveBeenCalledWith('viewer-stuck-cleanup-1');
+      expect(api.createSession).toHaveBeenCalledTimes(1);
+
+      await jest.advanceTimersByTimeAsync(4_999);
+      expect(api.createSession).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(1);
+      for (let attempt = 0; attempt < 30 && api.createSession.mock.calls.length < 2; attempt += 1) {
+        await Promise.resolve();
+      }
+
+      expect(firstPeer.close).toHaveBeenCalled();
+      expect(api.createSession).toHaveBeenCalledTimes(2);
+      expect(getInputChannel(replacementPeer)).toBeDefined();
+      await viewer.close();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('does not reconnect when replacing its own media peer ends the old track', async () => {
     jest.useFakeTimers();
     try {

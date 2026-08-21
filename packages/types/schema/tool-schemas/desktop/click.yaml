@@ -19,6 +19,7 @@ $defs:
         type: number
     required:
       - action
+      - windowId
       - x
       - y
     additionalProperties: true

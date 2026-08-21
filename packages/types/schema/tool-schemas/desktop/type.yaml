@@ -15,8 +15,17 @@ $defs:
         description: Target window id. When provided, appId can be omitted.
       text:
         type: string
+      replace_existing:
+        type: boolean
+        default: false
+        description: Replace the complete value of the exact focused editable field in the target window and verify the resulting value before reporting success.
+      focus_address_bar:
+        type: boolean
+        default: false
+        description: Explicitly activate the exact target browser window, focus its address bar, then perform a verified replace_existing operation. Fails closed if the window or process identity changes.
     required:
       - action
+      - windowId
       - text
     additionalProperties: true
   P1DesktopTypeOutput:
