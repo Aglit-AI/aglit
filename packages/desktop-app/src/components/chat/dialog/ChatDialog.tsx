@@ -7381,21 +7381,30 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const hideOverlayDialogs = avatarOverlayActive && !isPublicLayout && !windowed;
 
   const mainContent = windowed ? (
-    <div className="relative w-full h-full" style={{ borderRadius: '16px' }}>
+    <div
+      className="relative h-full w-full"
+      style={{ borderRadius: useCardChrome ? '16px' : 'inherit' }}
+    >
       <div
         className="relative w-full h-full flex flex-col overflow-hidden"
         style={{
           ...(workspaceThemeActive ? workspaceThemeStyle : {}),
-          background: workspaceThemeActive
-            ? 'linear-gradient(135deg, var(--aglit-theme-bg-start, rgba(15, 23, 42, 0.98)) 0%, var(--aglit-theme-app-bg, rgba(15, 23, 42, 0.98)) 58%, var(--aglit-theme-bg-end, rgba(30, 41, 59, 0.98)) 100%)'
-            : 'linear-gradient(135deg, rgba(15, 23, 42, 0.98) 0%, rgba(30, 41, 59, 0.98) 100%)',
-          borderRadius: '16px',
-          border: workspaceThemeActive
-            ? '1px solid rgb(var(--aglit-theme-primary-rgb, 148 163 184) / 0.24)'
-            : '1px solid rgba(148, 163, 184, 0.2)',
-          boxShadow: workspaceThemeActive
-            ? '0 25px 50px -12px rgb(0 0 0 / 0.5), 0 0 42px rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.12)'
-            : '0 25px 50px -12px rgba(0, 0, 0, 0.5)',
+          background: useCardChrome
+            ? workspaceThemeActive
+              ? 'linear-gradient(135deg, var(--aglit-theme-bg-start, rgba(15, 23, 42, 0.98)) 0%, var(--aglit-theme-app-bg, rgba(15, 23, 42, 0.98)) 58%, var(--aglit-theme-bg-end, rgba(30, 41, 59, 0.98)) 100%)'
+              : 'linear-gradient(135deg, rgba(15, 23, 42, 0.98) 0%, rgba(30, 41, 59, 0.98) 100%)'
+            : 'transparent',
+          borderRadius: useCardChrome ? '16px' : 'inherit',
+          border: useCardChrome
+            ? workspaceThemeActive
+              ? '1px solid rgb(var(--aglit-theme-primary-rgb, 148 163 184) / 0.24)'
+              : '1px solid rgba(148, 163, 184, 0.2)'
+            : 'none',
+          boxShadow: useCardChrome
+            ? workspaceThemeActive
+              ? '0 25px 50px -12px rgb(0 0 0 / 0.5), 0 0 42px rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.12)'
+              : '0 25px 50px -12px rgba(0, 0, 0, 0.5)'
+            : 'none',
         }}
       >
         <div className="flex-1 flex flex-col min-h-0 overflow-hidden">{mainPanel}</div>

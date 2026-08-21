@@ -231,6 +231,8 @@ export interface SessionRecording {
  * Session-level context information
  */
 export interface SessionContext {
+  /** Provenance for the displayed conversation title. Only `explicit` was persisted intentionally. */
+  titleSource?: 'explicit' | 'first_message' | 'external_mcp' | 'tool' | 'session_id';
   workspaceId?: string; // Workspace reference this session was started under
   project?: string; // Working directory/project path
   totalMessages?: number; // Total number of persisted conversation messages

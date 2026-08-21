@@ -70,6 +70,7 @@ import type {
   HomePersonalization,
   HomePersonalizationTheme,
   LiveStream,
+  P1ChatConversationSummary,
   Provider,
   SessionConversation,
   SessionTodoItem,
@@ -101,12 +102,7 @@ import { RecentConversationsPanel } from '../components/RecentConversationsPanel
 import { ChatDialog } from '../components/chat/dialog/ChatDialog';
 import { HomePersonalizationPanel } from '../components/chat/dialog/HomePersonalizationPanel';
 import { deriveQueuedTodoPendingCount } from '../components/chat/dialog/todoPendingCount';
-import {
-  MAX_MINI_CHATS,
-  MIN_FLOATING_CHAT_VIEWPORT_WIDTH,
-  type MiniChatDescriptor,
-  WebChatDock,
-} from '../components/chat/multi-chat/WebChatDock';
+import { MIN_FLOATING_CHAT_VIEWPORT_WIDTH } from '../components/chat/multi-chat/WebChatDock';
 import { NewChatComposer } from '../components/chat/new-chat/NewChatComposer';
 import {
   type SampledLibraryPhoto,
@@ -148,6 +144,11 @@ import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
+import {
+  type MiniChatDescriptor,
+  resolveExplicitMiniChatTitle,
+  useWebChatDockStore,
+} from '../stores/webChatDockStore';
 import type { ApiAgent } from '../types/api';
 import {
   detectMobileEmbed,
@@ -2960,7 +2961,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const [chatPanelWidth, setChatPanelWidth] = React.useState(NEW_CHAT_PANEL_DEFAULT_WIDTH_PX);
   const lastStreamWorkspaceKeyRef = React.useRef<string | null>(null);
   const [chatsDrawerOpen, setChatsDrawerOpen] = React.useState(false);
-  const [miniChats, setMiniChats] = React.useState<MiniChatDescriptor[]>([]);
+  const openMiniChat = useWebChatDockStore(state => state.openChat);
   const personalizationReferenceId = isDefaultSelectedWorkspace ? null : selectedWorkspace.id;
   const personalizationEnabled = !isRemoteScopedLocation() && isDefaultSelectedWorkspace;
   const { personalization: homePersonalization, setPersonalization: setHomePersonalization } =
@@ -4384,12 +4385,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     ]
   );
   const handleRecentConversationClick = React.useCallback(
-    (summary: {
-      id: string;
-      agentId?: string | null;
-      agentName?: string | null;
-      title?: string | null;
-    }) => {
+    (summary: P1ChatConversationSummary) => {
       const sessionId = summary.id?.trim();
       if (!sessionId) {
         return;
@@ -4410,32 +4406,21 @@ export const NewChatPage = React.memo(function NewChatPage() {
       const nextChat: MiniChatDescriptor = {
         sessionId,
         agentId: resolvedAgentId,
-        title: summary.title?.trim() || 'Chat',
+        title: resolveExplicitMiniChatTitle(summary.title, summary.sessionContext),
+        hasExplicitTitle: summary.sessionContext?.titleSource === 'explicit',
         participants: [{ id: resolvedAgentId, name: participantName }],
-      };
-      setMiniChats(current => {
-        const withoutExisting = current.filter(chat => chat.sessionId !== sessionId);
-        return [...withoutExisting, nextChat].slice(-MAX_MINI_CHATS);
-      });
-    },
-    [agentId, effectiveRemoteDeviceId, effectiveRemoteWorkspaceTaskScopeId, setCurrentView]
-  );
-  const closeMiniChat = React.useCallback((sessionId: string) => {
-    setMiniChats(current => current.filter(chat => chat.sessionId !== sessionId));
-  }, []);
-  const expandMiniChat = React.useCallback(
-    (chat: MiniChatDescriptor) => {
-      closeMiniChat(chat.sessionId);
-      setChatsDrawerOpen(false);
-      navigateToRemoteScopedChatSession(chat.sessionId, {
-        mode: 'text',
-        agentId: chat.agentId,
         workspaceId: effectiveRemoteWorkspaceTaskScopeId,
         deviceId: effectiveRemoteDeviceId,
-      });
-      setCurrentView('new-chat');
+      };
+      openMiniChat(nextChat);
     },
-    [closeMiniChat, effectiveRemoteDeviceId, effectiveRemoteWorkspaceTaskScopeId, setCurrentView]
+    [
+      agentId,
+      effectiveRemoteDeviceId,
+      effectiveRemoteWorkspaceTaskScopeId,
+      openMiniChat,
+      setCurrentView,
+    ]
   );
 
   const taskRailItems = React.useMemo(
@@ -8349,13 +8334,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
           )}
         </main>
       </div>
-      <WebChatDock
-        chats={miniChats}
-        workspaceId={effectiveRemoteWorkspaceTaskScopeId}
-        deviceId={effectiveRemoteDeviceId}
-        onClose={closeMiniChat}
-        onExpand={expandMiniChat}
-      />
       {inlineVoiceSession ? (
         <div className="fixed inset-0 z-50 bg-slate-950">
           <ChatDialog

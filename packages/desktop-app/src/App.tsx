@@ -22,6 +22,7 @@ import { Sidebar } from './components/Sidebar';
 import { ToastContainer } from './components/ToastNotification';
 import { UpdateDialogContainer } from './components/UpdateDialog';
 import { UpgradePlanDialog } from './components/UpgradePlanDialog';
+import { WebChatDock } from './components/chat/multi-chat/WebChatDock';
 import {
   ProviderSetupDialog,
   VisionProviderSetupDialog,
@@ -79,9 +80,13 @@ import { useSessionConversationStore } from './stores/sessionConversationStore';
 import { useSettingsStore } from './stores/settingsStore';
 import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
 import { useVoiceServiceStore } from './stores/voiceServiceStore';
+import { type MiniChatDescriptor, useWebChatDockStore } from './stores/webChatDockStore';
 import './utils/debugHelpers';
 import { isLocalDevelopmentHostname } from './utils/localDevelopmentHostname';
-import { syncRemoteScopedUrlForView } from './utils/remoteScopedNavigation';
+import {
+  navigateToRemoteScopedChatSession,
+  syncRemoteScopedUrlForView,
+} from './utils/remoteScopedNavigation';
 import { buildRemoteWorkspaceLoginUrl } from './utils/remoteWorkspaceAuthRedirect';
 import { type SetupStepKey } from './utils/setupChecks';
 import { getUserTierFromPlan, isPaidPlan } from './utils/subscriptionPlans';
@@ -416,6 +421,27 @@ function AppShell({
     : onRemoteAccountLogout;
   const currentView = usePageStore(state => state.currentView);
   const setCurrentView = usePageStore(state => state.setCurrentView);
+  const dockChats = useWebChatDockStore(state => state.chats);
+  const closeDockChat = useWebChatDockStore(state => state.closeChat);
+  const handleCloseDockChat = useCallback(
+    (chat: MiniChatDescriptor) => {
+      closeDockChat(chat.sessionId);
+    },
+    [closeDockChat]
+  );
+  const handleExpandDockChat = useCallback(
+    (chat: MiniChatDescriptor) => {
+      closeDockChat(chat.sessionId);
+      navigateToRemoteScopedChatSession(chat.sessionId, {
+        mode: 'text',
+        agentId: chat.agentId,
+        workspaceId: chat.workspaceId,
+        deviceId: chat.deviceId,
+      });
+      setCurrentView('new-chat');
+    },
+    [closeDockChat, setCurrentView]
+  );
   const remoteRouteView = useRemoteRouteStore(state => state.view);
   const remoteRouteWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
   const hydrateRemoteRouteFromLocation = useRemoteRouteStore(state => state.hydrateFromLocation);
@@ -3079,6 +3105,12 @@ function AppShell({
           </div>
         </main>
       </div>
+
+      <WebChatDock
+        chats={dockChats}
+        onClose={handleCloseDockChat}
+        onExpand={handleExpandDockChat}
+      />
 
       {/* Error Toast Container */}
       <ErrorToastContainer errors={errors} onRemoveError={removeError} />

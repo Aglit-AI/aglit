@@ -38,6 +38,15 @@ $defs:
     type: object
     additionalProperties: true
     properties:
+      titleSource:
+        type: string
+        enum:
+          - explicit
+          - first_message
+          - external_mcp
+          - tool
+          - session_id
+        description: Provenance for the displayed conversation title. Only explicit titles were persisted intentionally.
       providerSettings:
         $ref: "#/$defs/ProviderSettings"
         description: Provider settings.

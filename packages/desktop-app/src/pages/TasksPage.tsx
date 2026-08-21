@@ -33,12 +33,7 @@ import {
   isDefaultWorkspace,
   normalizePrimaryAssistantAgentId,
 } from '../components/aglit/aglitWorkspaceModel';
-import {
-  MAX_MINI_CHATS,
-  MIN_FLOATING_CHAT_VIEWPORT_WIDTH,
-  type MiniChatDescriptor,
-  WebChatDock,
-} from '../components/chat/multi-chat/WebChatDock';
+import { MIN_FLOATING_CHAT_VIEWPORT_WIDTH } from '../components/chat/multi-chat/WebChatDock';
 import { ChatInputPanel } from '../components/chat/shared/ChatInputPanel';
 import { TaskBoardPanel, buildTaskIssueKeyMap } from '../components/tasks/TaskBoardPanel';
 import { TaskListPanel } from '../components/tasks/TaskListPanel';
@@ -89,6 +84,11 @@ import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import { useTasksSurfaceStore } from '../stores/tasksSurfaceStore';
 import type { TasksSurfaceView } from '../stores/tasksSurfaceStore';
+import {
+  type MiniChatDescriptor,
+  resolveExplicitMiniChatTitle,
+  useWebChatDockStore,
+} from '../stores/webChatDockStore';
 import { matchesWorkspace, resolveManagedTaskSource } from '../utils/aglitWorkspace';
 import { navigateToRemoteScopedChatSession } from '../utils/remoteScopedNavigation';
 import {
@@ -2049,7 +2049,7 @@ export const TasksPage = React.memo(function TasksPage() {
   const { user } = useAuth();
   const [taskSearch, setTaskSearch] = React.useState('');
   const [chatsOpen, setChatsOpen] = React.useState(false);
-  const [miniChats, setMiniChats] = React.useState<MiniChatDescriptor[]>([]);
+  const openMiniChat = useWebChatDockStore(state => state.openChat);
   const [mobileTaskSearchOpen, setMobileTaskSearchOpen] = React.useState(false);
   const [tasksDisplaySettingsOpen, setTasksDisplaySettingsOpen] = React.useState(false);
   const [showUnlinkedChats, setShowUnlinkedChats] = React.useState(() => {
@@ -2503,13 +2503,39 @@ export const TasksPage = React.memo(function TasksPage() {
       if (!sessionId) {
         return;
       }
+      const resolvedAgentId = summary.agentId?.trim() || taskAgentId;
+      if (typeof window !== 'undefined' && window.innerWidth >= MIN_FLOATING_CHAT_VIEWPORT_WIDTH) {
+        openMiniChat({
+          sessionId,
+          agentId: resolvedAgentId,
+          title: summary.title?.trim() || 'Task chat',
+          participants: [
+            {
+              id: resolvedAgentId,
+              name: summary.agentName?.trim() || tasksAgentName || 'Assistant',
+            },
+          ],
+          taskId,
+          workspaceId: selectedWorkspaceTaskScopeId,
+          deviceId: taskDeviceId,
+        });
+        return;
+      }
       navigateToRemoteScopedChatSession(sessionId, {
         mode: 'text',
-        agentId: summary.agentId?.trim() || undefined,
+        agentId: resolvedAgentId,
       });
       setCurrentView('new-chat');
     },
-    [sessionSummaryByTaskId, setCurrentView]
+    [
+      openMiniChat,
+      selectedWorkspaceTaskScopeId,
+      sessionSummaryByTaskId,
+      setCurrentView,
+      taskAgentId,
+      taskDeviceId,
+      tasksAgentName,
+    ]
   );
   const handleRecentChatClick = React.useCallback(
     (summary: P1ChatConversationSummary) => {
@@ -2524,33 +2550,25 @@ export const TasksPage = React.memo(function TasksPage() {
       const nextChat: MiniChatDescriptor = {
         sessionId,
         agentId: resolvedAgentId,
-        title: summary.title?.trim() || 'Chat',
+        title: resolveExplicitMiniChatTitle(summary.title, summary.sessionContext),
+        hasExplicitTitle: summary.sessionContext?.titleSource === 'explicit',
         participants: [
           { id: resolvedAgentId, name: summary.agentName?.trim() || tasksAgentName || 'Assistant' },
         ],
-      };
-      setMiniChats(current => {
-        const withoutExisting = current.filter(chat => chat.sessionId !== sessionId);
-        return [...withoutExisting, nextChat].slice(-MAX_MINI_CHATS);
-      });
-    },
-    [handleTaskClick, taskAgentId, tasksAgentName]
-  );
-  const closeMiniChat = React.useCallback((sessionId: string) => {
-    setMiniChats(current => current.filter(chat => chat.sessionId !== sessionId));
-  }, []);
-  const expandMiniChat = React.useCallback(
-    (chat: MiniChatDescriptor) => {
-      closeMiniChat(chat.sessionId);
-      navigateToRemoteScopedChatSession(chat.sessionId, {
-        mode: 'text',
-        agentId: chat.agentId,
+        taskId: getSummaryTaskId(summary),
         workspaceId: selectedWorkspaceTaskScopeId,
         deviceId: taskDeviceId,
-      });
-      setCurrentView('new-chat');
+      };
+      openMiniChat(nextChat);
     },
-    [closeMiniChat, selectedWorkspaceTaskScopeId, setCurrentView, taskDeviceId]
+    [
+      handleTaskClick,
+      openMiniChat,
+      selectedWorkspaceTaskScopeId,
+      taskAgentId,
+      taskDeviceId,
+      tasksAgentName,
+    ]
   );
 
   const newChatHref = React.useMemo(() => {
@@ -3376,13 +3394,6 @@ export const TasksPage = React.memo(function TasksPage() {
           </div>
         </div>
       ) : null}
-      <WebChatDock
-        chats={miniChats}
-        workspaceId={selectedWorkspaceTaskScopeId}
-        deviceId={taskDeviceId}
-        onClose={closeMiniChat}
-        onExpand={expandMiniChat}
-      />
     </div>
   );
 });

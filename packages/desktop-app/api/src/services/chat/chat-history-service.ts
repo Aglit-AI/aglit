@@ -2998,6 +2998,12 @@ export class ChatHistoryService {
         typeof extractedInfo.title === 'string' && extractedInfo.title.trim().length > 0
           ? extractedInfo.title.trim()
           : fallbackTitleFromFirstUserMessage || `Session ${sessionId.split('-').pop()}`;
+      const titleSource: SessionConversation['sessionContext']['titleSource'] =
+        typeof extractedInfo.title === 'string' && extractedInfo.title.trim().length > 0
+          ? 'explicit'
+          : fallbackTitleFromFirstUserMessage
+            ? 'first_message'
+            : 'session_id';
       const title =
         stripPastedTags(baseTitle).trim() ||
         fallbackTitleFromFirstUserMessage ||
@@ -3025,6 +3031,7 @@ export class ChatHistoryService {
       }
       const todoSummaryContext = readTodoSummaryContext(sessionPath);
       const sessionContext = {
+        titleSource,
         totalToolCalls: logScan.totalToolCalls,
         hasError: logScan.hasToolError,
         providerSettings,
@@ -3661,6 +3668,8 @@ ${toolsList}
       stripPastedTags(baseTitle).trim() ||
       generatedTitle.title ||
       `Session ${sessionId.split('-').pop()}`;
+    const titleSource: SessionConversation['sessionContext']['titleSource'] =
+      titleOverride && titleOverride.trim().length > 0 ? 'explicit' : generatedTitle.source;
 
     // Load agent name
     const agentName = await this.loadAgentName(sessionPath, agentId);
@@ -3700,6 +3709,7 @@ ${toolsList}
     );
     const todoSummaryContext = readTodoSummaryContext(sessionPath);
     const sessionContext = {
+      titleSource,
       totalMessages,
       loadedMessageCount,
       hasOlderMessages,
