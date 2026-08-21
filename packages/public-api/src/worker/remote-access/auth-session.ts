@@ -29,15 +29,21 @@ export const rewriteRemoteSessionSetCookie = (
   setCookieValue: string,
   requestUrl: string
 ): string => {
-  let rewritten = setCookieValue
-    .replace(/;\s*Domain=[^;]*/gi, '')
-    .replace(/;\s*Path=[^;]*/gi, '')
-    .replace(/;\s*SameSite=[^;]*/gi, '');
-  rewritten += '; Path=/; SameSite=Strict';
-  if (requestUrl.startsWith('https://') && !/;\s*Secure\b/i.test(rewritten)) {
-    rewritten += '; Secure';
+  const segments = setCookieValue.split(';').map(segment => segment.trim());
+  const cookiePair = segments.shift() ?? '';
+  const attributes = segments.filter(segment => {
+    const separatorIndex = segment.indexOf('=');
+    const name = (separatorIndex < 0 ? segment : segment.slice(0, separatorIndex)).toLowerCase();
+    return name !== 'domain' && name !== 'path' && name !== 'samesite';
+  });
+  attributes.push('Path=/', 'SameSite=Strict');
+  if (
+    requestUrl.startsWith('https://') &&
+    !attributes.some(attribute => attribute.toLowerCase() === 'secure')
+  ) {
+    attributes.push('Secure');
   }
-  return rewritten;
+  return [cookiePair, ...attributes].join('; ');
 };
 
 export const splitSetCookieHeaderValue = (setCookieValue: string): string[] => {
@@ -47,7 +53,8 @@ export const splitSetCookieHeaderValue = (setCookieValue: string): string[] => {
   }
   if (normalized.includes('\n')) {
     return normalized
-      .split(/\r?\n/)
+      .replaceAll('\r', '')
+      .split('\n')
       .map(value => value.trim())
       .filter(Boolean);
   }
@@ -67,8 +74,14 @@ export const splitSetCookieHeaderValue = (setCookieValue: string): string[] => {
       continue;
     }
     if (!inExpires && char === ',') {
-      const remaining = normalized.slice(index + 1);
-      if (/^\s*[^=;,]+=[^;,]/.test(remaining)) {
+      const remaining = normalized.slice(index + 1).trimStart();
+      const equalsIndex = remaining.indexOf('=');
+      const delimiterIndexes = [remaining.indexOf(';'), remaining.indexOf(',')].filter(
+        delimiterIndex => delimiterIndex >= 0
+      );
+      const nextDelimiterIndex =
+        delimiterIndexes.length > 0 ? Math.min(...delimiterIndexes) : Infinity;
+      if (equalsIndex > 0 && equalsIndex < nextDelimiterIndex) {
         const cookie = current.slice(0, -1).trim();
         if (cookie) {
           cookies.push(cookie);
