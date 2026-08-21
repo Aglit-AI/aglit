@@ -541,6 +541,13 @@ describe('CodexAdapter prepareSession', () => {
     ).toBe(true);
   });
 
+  it('disables the inherited generic Aglit MCP alias', () => {
+    const adapter = new CodexAdapter();
+    const sanitized = adapter.sanitizeArgs([], 'hello');
+
+    expect(sanitized.cliArgs).toContain('mcp_servers.aglit.enabled=false');
+  });
+
   it('injects the shared-checkout policy even when an agent prompt is contradictory', () => {
     const adapter = new CodexAdapter();
     const sanitized = adapter.sanitizeArgs([], 'create an isolated checkout');

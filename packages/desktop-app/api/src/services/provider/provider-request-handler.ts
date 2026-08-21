@@ -5180,13 +5180,11 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
         );
       }
 
-      // Effective prompt: system prompt + context + conversation history + user query
+      // Effective prompt: system prompt + conversation history + user query. Session context was
+      // already appended to systemPromptForSession above and must not be emitted a second time.
       const promptParts: string[] = [];
       if (systemPromptForSession) {
         promptParts.push(`System: ${systemPromptForSession}`);
-      }
-      if (sessionContextForPrompt) {
-        promptParts.push(sessionContextForPrompt);
       }
       if (conversationPrefill) {
         promptParts.push(conversationPrefill);

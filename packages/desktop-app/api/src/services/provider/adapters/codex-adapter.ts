@@ -829,6 +829,10 @@ export class CodexAdapter implements ProviderAdapter {
     );
     sanitizedProviderArgs.push('-c', 'shell_environment_policy.inherit="none"');
     sanitizedProviderArgs.push('-c', 'allow_login_shell=false');
+    // The host Codex config may expose a generic `aglit` MCP server. Aglit sessions attach
+    // their own agent/session-scoped server, so disable the inherited alias to avoid loading
+    // every first-party tool schema twice.
+    sanitizedProviderArgs.push('-c', 'mcp_servers.aglit.enabled=false');
     if (enableProviderNativeSearch) {
       sanitizedProviderArgs.push('-c', 'approval_policy="never"');
       sanitizedProviderArgs.push('-c', 'sandbox_workspace_write.network_access=false');
