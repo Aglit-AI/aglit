@@ -27,6 +27,7 @@ describe('tool reason schema helpers', () => {
     expect(schema.properties.x_aglit_ai_tool_approval_image).toMatchObject({
       type: 'string',
     });
+    expect(schema.properties.x_aglit_ai_set_chat_title).toBeUndefined();
   });
 
   it('can require risk score for intelligent approval descriptors', () => {
