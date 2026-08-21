@@ -350,8 +350,8 @@ describe('BaseBrowserTool extension stream metadata', () => {
       const metadata = payload.toolResult.metadata as Record<string, unknown>;
 
       expect(meta.appId).toBe('com.google.Chrome');
-      expect(String(meta.appIcon)).toContain('google.com/s2/favicons');
-      expect(String(metadata.appIcon)).toContain('google.com/s2/favicons');
+      expect(meta.appIcon).toBe('chrome-app-icon');
+      expect(metadata.appIcon).toBe('chrome-app-icon');
       expect(metadata.displayName).toBe('Example');
       expect(metadata.actionLabel).toBe('Switch Tab in Example');
     } finally {
