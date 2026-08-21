@@ -8,13 +8,22 @@ const normalizeHostname = (hostname: string): string =>
 
 export const shouldUseAbsoluteViteDevUrls = (
   requestHostname: string,
-  clientHint: string | null
+  clientHint: string | null,
+  isLocalDevRequest = false
 ): boolean => {
   if (clientHint?.trim().toLowerCase() === 'mobile') {
     return false;
   }
+  if (isLocalDevRequest) {
+    return true;
+  }
   const normalized = normalizeHostname(requestHostname);
-  return normalized === 'localhost' || normalized === '127.0.0.1' || normalized === '0.0.0.0';
+  return (
+    normalized === 'localhost' ||
+    normalized === 'app.localhost' ||
+    normalized === '127.0.0.1' ||
+    normalized === '0.0.0.0'
+  );
 };
 
 export const resolveDevelopmentRemoteApiBaseUrl = (

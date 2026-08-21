@@ -270,7 +270,9 @@ const enableWorkspaceWatchers = String(env.AGLIT_DEV_WATCH_WORKSPACES || '0') !=
 const enableInterfaceWatchers = String(env.AGLIT_DEV_WATCH_INTERFACES || '0') !== '0';
 const enablePublicChatWatch = String(env.AGLIT_DEV_WATCH_PUBLIC_CHAT || '0') !== '0';
 const enableWebAppWatch = String(env.AGLIT_DEV_WATCH_WEB_APP || '0') !== '0';
-const enablePublicApiDev = String(env.AGLIT_DEV_WITH_PUBLIC_API || '0') === '1';
+// Standalone desktop dev keeps its historical Public API default, while callers such as the
+// root tmux stack can explicitly disable it and keep a single owner for ports 8787-8789.
+const enablePublicApiDev = String(env.AGLIT_DEV_WITH_PUBLIC_API ?? '1') === '1';
 const enableElectronDev = String(env.AGLIT_DEV_WITH_ELECTRON || '1') !== '0';
 
 if (enablePublicApiDev) {

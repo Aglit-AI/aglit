@@ -27,7 +27,7 @@ Aglit AI tools that require Python dependencies automatically manage their own i
   - Default: `en_US-lessac-medium` (60MB)
 
 **Used by:**
-- `p1_system_speak` - Convert text to speech and play it
+- `p1_system` with `action: "speak"` - Convert text to speech and play it
 
 **Parameters:**
 - `language`: en, es, fr, de

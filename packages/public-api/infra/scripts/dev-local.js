@@ -112,7 +112,8 @@ const logLocalSubdomainProxy = (...args) => {
 };
 const PUBLIC_API_PACKAGE_ROOT = path.resolve(__dirname, '..', '..');
 
-// Secrets that need to be passed via --var flags (not in wrangler.toml for security)
+// Secrets loaded into a permission-restricted Wrangler env file. Putting their values in
+// `--var` arguments exposes them through the OS process table.
 const SECRET_VARS = [
   'AGLIT_EMAIL_LOGIN_SIGNING_KEY',
   'AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY',
@@ -622,13 +623,15 @@ function resolveLocalAppHostUpstream(pathname, headers = {}, rawUrl = pathname) 
     rememberLocalDesktopViteImporter(rawUrl);
     return { host: '127.0.0.1', port: LOCAL_DESKTOP_VITE_PORT };
   };
+  const acceptsHtml = String(headers.accept || '')
+    .toLowerCase()
+    .includes('text/html');
+  const isDocumentNavigation =
+    String(headers['sec-fetch-dest'] || '').toLowerCase() === 'document' || acceptsHtml;
 
   // OAuth providers return the browser to the web shell. Keep these exact callback pages on
   // the canonical app UI while leaving the remaining /oauth/* runtime API surface untouched.
-  if (
-    normalizedPathname === '/oauth/callback' ||
-    normalizedPathname === '/auth/apple/callback'
-  ) {
+  if (normalizedPathname === '/oauth/callback' || normalizedPathname === '/auth/apple/callback') {
     return { host: '127.0.0.1', port: LOCAL_APP_VITE_PORT };
   }
 
@@ -642,7 +645,11 @@ function resolveLocalAppHostUpstream(pathname, headers = {}, rawUrl = pathname) 
     normalizedPathname === '/devices' ||
     normalizedPathname.startsWith('/devices/')
   ) {
-    return { host: '127.0.0.1', port: LOCAL_PUBLIC_API_PORT };
+    // Serve local page navigations from Vite so the remote UI gets the same HMR loop as the
+    // desktop UI. Data/API requests remain on the Public API worker.
+    return isDocumentNavigation
+      ? desktopViteTarget()
+      : { host: '127.0.0.1', port: LOCAL_PUBLIC_API_PORT };
   }
 
   if (isExplicitDesktopViteRequest(normalizedPathname)) {
@@ -1509,12 +1516,20 @@ function startWorker(worker) {
     process.env.APPLE_PRIVATE_KEY = appleSignInKey;
   }
 
-  // Pass secrets via --var flags (wrangler doesn't read from process.env for bindings)
+  const secretEnv = [];
   for (const secretName of SECRET_VARS) {
     const value = process.env[secretName];
     if (value) {
-      wranglerArgs.push('--var', `${secretName}:${value}`);
+      secretEnv.push(`${secretName}=${JSON.stringify(value)}`);
     }
+  }
+  let secretEnvPath = null;
+  if (secretEnv.length > 0) {
+    const secretEnvDir = path.join(cwd, '.wrangler', 'state', 'dev');
+    fs.mkdirSync(secretEnvDir, { recursive: true });
+    secretEnvPath = path.join(secretEnvDir, `.dev.vars.${worker.name}.${process.pid}`);
+    fs.writeFileSync(secretEnvPath, `${secretEnv.join('\n')}\n`, { mode: 0o600 });
+    wranglerArgs.push('--env-file', secretEnvPath);
   }
 
   // Pass env overrides from .env.development (override wrangler.toml values)
@@ -1544,6 +1559,11 @@ function startWorker(worker) {
   });
 
   child.on('close', code => {
+    if (secretEnvPath) {
+      try {
+        fs.unlinkSync(secretEnvPath);
+      } catch {}
+    }
     console.log(`${worker.color}[${worker.name}]${RESET} Exited with code ${code}`);
   });
 
@@ -1737,9 +1757,9 @@ function startLocalSubdomainHostProxy() {
         ? { host: '127.0.0.1', port: LOCAL_DESKTOP_VITE_PORT }
         : isLocalAppProxyHost
           ? resolveLocalAppHostUpstream(requestPathname, req.headers, req.url)
-        : explicitDesktopViteRequest || remotePrefixedViteAssetPath
-          ? { host: '127.0.0.1', port: LOCAL_DESKTOP_VITE_PORT }
-          : { host: '127.0.0.1', port: LOCAL_SUBDOMAIN_UPSTREAM_PORT };
+          : explicitDesktopViteRequest || remotePrefixedViteAssetPath
+            ? { host: '127.0.0.1', port: LOCAL_DESKTOP_VITE_PORT }
+            : { host: '127.0.0.1', port: LOCAL_SUBDOMAIN_UPSTREAM_PORT };
     const upstreamHeaders = { ...req.headers };
     upstreamHeaders.host = `${upstreamTarget.host}:${upstreamTarget.port}`;
     upstreamHeaders['x-forwarded-host'] = forwardedHost;
@@ -1791,6 +1811,17 @@ function startLocalSubdomainHostProxy() {
             req.url.startsWith('/remote-access/node_modules') ||
             req.url.startsWith('/@fs') ||
             req.url.startsWith('/remote-access/@fs'));
+        const responseHeaders = { ...upstreamResponse.headers };
+        if (shouldLogViteAssetResponse) {
+          // Vite may expose an optimized dependency URL while it is still replacing the
+          // corresponding chunk. Its normal one-year immutable header is safe when talking to
+          // Vite directly because the optimizer rotates hashes, but it is unsafe through this
+          // multiplexing proxy: a transient response can poison the browser's module cache and
+          // leave the entire local app blank until the browser cache is manually cleared.
+          responseHeaders['cache-control'] = 'no-store';
+          delete responseHeaders.etag;
+          delete responseHeaders['last-modified'];
+        }
         if (shouldLogViteAssetResponse) {
           const contentTypeHeader =
             upstreamResponse.headers['content-type'] ||
@@ -1809,7 +1840,7 @@ function startLocalSubdomainHostProxy() {
             `${color}[subdomain-host-proxy]${RESET} vite asset response ${req.url} <- http://${upstreamTarget.host}:${upstreamTarget.port}${upstreamPath} status=${upstreamResponse.statusCode || 0} content-type=${normalizedContentType || 'unknown'}`
           );
         }
-        res.writeHead(upstreamResponse.statusCode || 502, upstreamResponse.headers);
+        res.writeHead(upstreamResponse.statusCode || 502, responseHeaders);
         upstreamResponse.pipe(res);
       }
     );
@@ -1938,9 +1969,9 @@ function startLocalSubdomainHostProxy() {
         ? { host: '127.0.0.1', port: LOCAL_DESKTOP_VITE_PORT }
         : isLocalAppProxyHost
           ? resolveLocalAppHostUpstream(requestPathname, req.headers, req.url)
-        : explicitDesktopViteRequest || remotePrefixedViteAssetPath
-          ? { host: '127.0.0.1', port: LOCAL_DESKTOP_VITE_PORT }
-          : { host: '127.0.0.1', port: LOCAL_SUBDOMAIN_UPSTREAM_PORT };
+          : explicitDesktopViteRequest || remotePrefixedViteAssetPath
+            ? { host: '127.0.0.1', port: LOCAL_DESKTOP_VITE_PORT }
+            : { host: '127.0.0.1', port: LOCAL_SUBDOMAIN_UPSTREAM_PORT };
     const upstreamSocket = net.connect(upstreamTarget.port, upstreamTarget.host, () => {
       const upstreamPath = resolveLocalProxyRequestPath(req.url);
       const lines = [`GET ${upstreamPath} HTTP/1.1`];

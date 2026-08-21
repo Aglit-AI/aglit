@@ -138,22 +138,20 @@ export default defineConfig(async ({ mode, command }) => {
     (env.AGLIT_DEV_WITH_PUBLIC_API === '1'
       ? `http://${loopbackHost}:${env.AGLIT_LOCAL_PUBLIC_API_PORT || env.PUBLIC_API_PORT || '8787'}`
       : apiBaseUrl);
-  const publicApiTarget =
-    (isLocalDevBuild
-      ? localPublicApiTarget
-      : env.VITE_PUBLIC_API_BASE_URL ||
-        (isBundledBuild ? DEFAULT_PRODUCTION_PUBLIC_API_BASE_URL : localPublicApiTarget));
+  const publicApiTarget = isLocalDevBuild
+    ? localPublicApiTarget
+    : env.VITE_PUBLIC_API_BASE_URL ||
+      (isBundledBuild ? DEFAULT_PRODUCTION_PUBLIC_API_BASE_URL : localPublicApiTarget);
   const desktopHost = env.VITE_DESKTOP_APP_HOST || '127.0.0.1';
   const desktopHmrHost = env.VITE_DESKTOP_APP_HMR_HOST || desktopHost;
   const desktopPort = isLocalDevBuild
     ? '5174'
     : env.VITE_DESKTOP_APP_PORT || (isBundledBuild ? '5274' : '5174');
-  const remoteAccessServerPort =
-    isLocalDevBuild
-      ? env.VITE_REMOTE_ACCESS_SERVER_PORT || env.REMOTE_ACCESS_SERVER_PORT || '49218'
-      : env.VITE_REMOTE_ACCESS_SERVER_PORT ||
-        env.REMOTE_ACCESS_SERVER_PORT ||
-        (isBundledBuild ? '49118' : '49218');
+  const remoteAccessServerPort = isLocalDevBuild
+    ? env.VITE_REMOTE_ACCESS_SERVER_PORT || env.REMOTE_ACCESS_SERVER_PORT || '49218'
+    : env.VITE_REMOTE_ACCESS_SERVER_PORT ||
+      env.REMOTE_ACCESS_SERVER_PORT ||
+      (isBundledBuild ? '49118' : '49218');
   const remoteAccessProxyTarget =
     env.AGLIT_DEV_WITH_PUBLIC_API === '1'
       ? localPublicApiTarget
@@ -466,6 +464,10 @@ export default defineConfig(async ({ mode, command }) => {
         target: 'esnext',
         define: {
           'process.env.NODE_ENV': JSON.stringify(jsxRuntimeNodeEnv),
+          // Bump only when the optimized-dependency cache contract changes. This revision
+          // invalidates dependency URLs cached before app.localhost stopped forwarding Vite's
+          // immutable headers, so existing local Chrome profiles recover without manual cleanup.
+          __AGLIT_VITE_DEP_CACHE_SCHEMA__: JSON.stringify('app-localhost-no-immutable-v1'),
         },
       },
     },

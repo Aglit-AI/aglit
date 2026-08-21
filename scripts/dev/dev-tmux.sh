@@ -125,6 +125,63 @@ is_requested_dev_stack_healthy() {
   return 0
 }
 
+DEV_START_LOCK_DIR="${TMPDIR:-/tmp}/aglit-ai-dev-start.lock"
+DEV_START_LOCK_OWNER="$DEV_START_LOCK_DIR/owner-pid"
+DEV_START_LOCK_OWNED=0
+
+release_dev_start_lock() {
+  if [[ "$DEV_START_LOCK_OWNED" != "1" ]]; then
+    return
+  fi
+  local recorded_owner=""
+  recorded_owner="$(cat "$DEV_START_LOCK_OWNER" 2>/dev/null || true)"
+  if [[ "$recorded_owner" == "$$" ]]; then
+    rm -f "$DEV_START_LOCK_OWNER"
+    rmdir "$DEV_START_LOCK_DIR" 2>/dev/null || true
+  fi
+  DEV_START_LOCK_OWNED=0
+}
+
+acquire_dev_start_lock() {
+  local wait_seconds="${AGLIT_DEV_START_LOCK_WAIT_SECONDS:-180}"
+  local second=0
+  while (( second < wait_seconds )); do
+    if mkdir "$DEV_START_LOCK_DIR" 2>/dev/null; then
+      printf '%s\n' "$$" > "$DEV_START_LOCK_OWNER"
+      DEV_START_LOCK_OWNED=1
+      return 0
+    fi
+
+    local owner_pid=""
+    owner_pid="$(cat "$DEV_START_LOCK_OWNER" 2>/dev/null || true)"
+    if [[ "$owner_pid" =~ ^[0-9]+$ ]] && ! kill -0 "$owner_pid" 2>/dev/null; then
+      rm -f "$DEV_START_LOCK_OWNER"
+      rmdir "$DEV_START_LOCK_DIR" 2>/dev/null || true
+      continue
+    fi
+
+    if is_requested_dev_stack_healthy; then
+      echo "Reusing healthy tmux dev session: $SESSION_NAME"
+      echo "Attach with: tmux attach -t $SESSION_NAME"
+      exit 0
+    fi
+
+    if (( second == 0 )); then
+      echo "Another dev startup owns the shared stack; waiting instead of restarting its services..."
+    fi
+    sleep 1
+    second=$((second + 1))
+  done
+
+  echo "The shared dev startup lock did not become healthy within ${wait_seconds}s." >&2
+  exit 1
+}
+
+acquire_dev_start_lock
+trap release_dev_start_lock EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+
 # Fast-path an already healthy dev stack before lean-VM cleanup, cloud checks, or native builds.
 # Those preflight steps are intentionally skipped on reuse to avoid competing with the running
 # session for CPU, memory, simulators, Chrome, or credentials.
@@ -188,7 +245,7 @@ cleanup_opt_out_services() {
 }
 
 cleanup_opt_out_services
-trap cleanup_opt_out_services EXIT
+trap 'cleanup_opt_out_services; release_dev_start_lock' EXIT
 
 # Use Electron's standard userData path for dev
 if [[ "$OSTYPE" == "darwin"* ]]; then
@@ -389,6 +446,10 @@ fi
 
 # Select pane 0 (desktop) as the active pane
 tmux select-pane -t "$SESSION_NAME:0.0"
+
+# The shared services now own their tmux panes. Release the startup mutex before an
+# interactive caller attaches so other agents can immediately reuse the healthy session.
+release_dev_start_lock
 
 echo "Logs are being written to:"
 echo "  $LOG_DIR/dev-desktop.log"

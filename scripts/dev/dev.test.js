@@ -247,6 +247,9 @@ test('public API stack retries transient worker exits during concurrent startup'
   const publicApiStack = fs.readFileSync(path.join(__dirname, 'run-public-api-stack.sh'), 'utf8');
   assert.match(publicApiStack, /concurrently -k --restart-tries 3 --restart-after 2000/);
   assert.match(publicApiStack, /AGLIT_PUBLIC_API_DEV_PRIORITY.*100/);
+  assert.match(publicApiStack, /aglit-ai-public-api-dev\.lock/);
+  assert.match(publicApiStack, /refusing to launch a duplicate/);
+  assert.match(publicApiStack, /starting only the missing Public API workers/);
 
   const publicApiDev = fs.readFileSync(
     path.join(
@@ -263,6 +266,13 @@ test('public API stack retries transient worker exits during concurrent startup'
   );
   assert.match(publicApiDev, /existingPriority > requestedPriority/);
   assert.match(publicApiDev, /leaving it running/);
+});
+
+test('concurrent dev callers serialize shared tmux startup', () => {
+  const tmuxScript = fs.readFileSync(path.join(__dirname, 'dev-tmux.sh'), 'utf8');
+  assert.match(tmuxScript, /aglit-ai-dev-start\.lock/);
+  assert.match(tmuxScript, /Another dev startup owns the shared stack/);
+  assert.match(tmuxScript, /release_dev_start_lock/);
 });
 
 test('local OAuth callbacks bridge to the canonical public app host', () => {
