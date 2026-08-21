@@ -38,6 +38,7 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import { PerformanceMetricsService } from '../core/performance-metrics-service';
 import { WarmSessionManager } from '../core/warm-session-manager';
 import { TaskService } from '../task/task-service';
+import { resolveCanonicalToolAppIcon } from '../tool/tool-presentation-icon';
 import { stripPastedTags } from '../../utils/text-utils';
 import { sanitizeToolResponseForStorage } from '../../utils/sanitize-tool-response';
 import {
@@ -845,6 +846,16 @@ const resolvePresentationFromExecutionRecords = (params: {
   resultMetadata?: Record<string, unknown> | null;
 }): ToolExecutionRecord['presentation'] => {
   const { toolName, displayName, metadata, meta, resultMetadata } = params;
+  const appId =
+    (typeof metadata?.appId === 'string' ? metadata.appId : null) ??
+    (typeof meta?.appId === 'string' ? meta.appId : null) ??
+    (typeof resultMetadata?.appId === 'string' ? resultMetadata.appId : null);
+  const appIcon = resolveCanonicalToolAppIcon(
+    appId,
+    (typeof metadata?.appIcon === 'string' ? metadata.appIcon : null) ??
+      (typeof meta?.appIcon === 'string' ? meta.appIcon : null) ??
+      (typeof resultMetadata?.appIcon === 'string' ? resultMetadata.appIcon : null)
+  );
   return createToolPresentation({
     toolName,
     resolvedToolId:
@@ -863,14 +874,8 @@ const resolvePresentationFromExecutionRecords = (params: {
       (typeof metadata?.actionLabel === 'string' ? metadata.actionLabel : null) ??
       (typeof meta?.actionLabel === 'string' ? meta.actionLabel : null) ??
       (typeof resultMetadata?.actionLabel === 'string' ? resultMetadata.actionLabel : null),
-    appIcon:
-      (typeof metadata?.appIcon === 'string' ? metadata.appIcon : null) ??
-      (typeof meta?.appIcon === 'string' ? meta.appIcon : null) ??
-      (typeof resultMetadata?.appIcon === 'string' ? resultMetadata.appIcon : null),
-    appId:
-      (typeof metadata?.appId === 'string' ? metadata.appId : null) ??
-      (typeof meta?.appId === 'string' ? meta.appId : null) ??
-      (typeof resultMetadata?.appId === 'string' ? resultMetadata.appId : null),
+    appIcon,
+    appId,
   });
 };
 

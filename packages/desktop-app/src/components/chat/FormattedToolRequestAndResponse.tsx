@@ -204,6 +204,7 @@ import {
   SpeakRequest,
   SpeakResponse,
   TerminalTypeRequest,
+  TerminalTypeResponse,
   TestAgentRequest,
   TestAgentResponse,
   TestToolRequest,
@@ -1244,10 +1245,27 @@ function FormattedToolRequestAndResponseComponent({
           }
           return <OpenTerminalRequest args={args} />;
         case 'type':
-        case 'query':
         case 'run_command':
           if (showResponse) {
             return renderTerminalPreview();
+          }
+          return <TerminalTypeRequest args={args} />;
+        case 'query':
+          if (showResponse) {
+            // A read-only query response is captured command output, not a live terminal surface.
+            // In particular, validation failures contain policy/help prose (for example allowed
+            // redirections) that must not be poured into a terminal emulator preview.
+            if (execution.isError) {
+              return null;
+            }
+            return (
+              <TerminalTypeResponse
+                args={args}
+                result={result}
+                isError={execution.isError}
+                _meta={componentPreviewMeta}
+              />
+            );
           }
           return <TerminalTypeRequest args={args} />;
         case 'view':
