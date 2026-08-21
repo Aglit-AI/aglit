@@ -64,15 +64,16 @@ import {
   hasMobileBridgeReady,
   hasMobileRemoteAuthMaterial,
 } from '../utils/mobileEmbed';
-import {
-  REMOTE_DEVICE_REACHABLE_EVENT,
-  type RemoteDeviceReachableEventDetail,
-} from '../utils/remoteDeviceHealth';
 import { logoutRemoteAuthSession } from '../utils/remoteAuthSession';
 import {
   buildRemoteAuthenticatedAccountState,
   fetchRemoteAuthenticatedAccountEmail,
 } from '../utils/remoteAuthenticatedAccount';
+import { classifyRemoteBootstrapFailure } from '../utils/remoteBootstrapFailurePolicy';
+import {
+  REMOTE_DEVICE_REACHABLE_EVENT,
+  type RemoteDeviceReachableEventDetail,
+} from '../utils/remoteDeviceHealth';
 import {
   type RemoteSurfaceAuthPayload,
   authenticateRemoteSurface,
@@ -296,8 +297,6 @@ const selectFirstOnlineDevice = (
   return workspaceDevices[0] ?? enabledDevices[0] ?? null;
 };
 
-const TRANSIENT_REMOTE_DEVICE_TRANSPORT_STATUSES = new Set([502, 503, 504, 524, 530]);
-
 const isTunnelUnreachablePayload = (
   payload: RemoteSurfaceAuthPayload | null | undefined
 ): boolean => {
@@ -314,8 +313,7 @@ const isTunnelUnreachablePayload = (
 const isTransientRemoteDeviceTransportFailure = (
   status: number,
   payload: RemoteSurfaceAuthPayload | null | undefined
-): boolean =>
-  TRANSIENT_REMOTE_DEVICE_TRANSPORT_STATUSES.has(status) || isTunnelUnreachablePayload(payload);
+): boolean => classifyRemoteBootstrapFailure(status, payload) === 'device-unavailable';
 
 export const isSelectedDeviceUnavailableError = (value: string | null | undefined): boolean => {
   const normalized = readTrimmedString(value)?.toLowerCase();
@@ -2759,6 +2757,27 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       const requiresTwoFactor = payload?.requiresTwoFactor === true;
       const requiresEmail = payload?.requiresEmail === true;
 
+      // Transport failures must be classified before authentication failures. The
+      // worker can return a metadata-safe 401 with `tunnel_unreachable` while the
+      // public account remains valid but the selected runtime is offline. Clearing
+      // the session in that case remounts the generic shell even though a concrete
+      // chat URL remains authoritative.
+      if (isTransientRemoteDeviceTransportFailure(status, payload)) {
+        if (
+          !hasExplicitScopedRoute &&
+          (await routeToFirstAccessibleUserDevice('transient-device-transport-failure', {
+            excludeCurrentDevice: true,
+          }))
+        ) {
+          return;
+        }
+        await renderShellForUnavailableSelectedDevice(
+          payload,
+          payloadDeviceId || effectiveDeviceId || null
+        );
+        return;
+      }
+
       if (status === 401) {
         setHasAuthorizedWorkspaceShell(false);
         rootPublicDevicesAuthMissingRef.current = false;
@@ -2787,22 +2806,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         setIsAuthenticated(false);
         setRemoteRuntimeAuthReady(false);
         setIsInitializing(false);
-        return;
-      }
-
-      if (isTransientRemoteDeviceTransportFailure(status, payload)) {
-        if (
-          !hasExplicitScopedRoute &&
-          (await routeToFirstAccessibleUserDevice('transient-device-transport-failure', {
-            excludeCurrentDevice: true,
-          }))
-        ) {
-          return;
-        }
-        await renderShellForUnavailableSelectedDevice(
-          payload,
-          payloadDeviceId || effectiveDeviceId || null
-        );
         return;
       }
 

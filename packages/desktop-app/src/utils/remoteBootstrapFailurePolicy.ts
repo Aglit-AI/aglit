@@ -1,0 +1,44 @@
+export type RemoteBootstrapFailurePayload = {
+  error?: unknown;
+  reason?: unknown;
+};
+
+export type RemoteBootstrapFailureDisposition = 'authenticate' | 'device-unavailable' | 'fatal';
+
+const TRANSIENT_DEVICE_STATUSES = new Set([404, 408, 425, 429, 502, 503, 504, 524, 530]);
+const TRANSIENT_DEVICE_CODES = new Set([
+  'device_not_found',
+  'device_unavailable',
+  'tunnel_unreachable',
+]);
+
+const normalizedPayloadCode = (
+  payload: RemoteBootstrapFailurePayload | null | undefined
+): string => {
+  const value =
+    typeof payload?.error === 'string'
+      ? payload.error
+      : typeof payload?.reason === 'string'
+        ? payload.reason
+        : '';
+  return value.trim().toLowerCase();
+};
+
+/**
+ * Classifies only the top-level remote bootstrap/auth response. Protocol-specific
+ * failures must remain local to their protocol handler and must never clear the
+ * remote application session.
+ */
+export const classifyRemoteBootstrapFailure = (
+  status: number,
+  payload: RemoteBootstrapFailurePayload | null | undefined
+): RemoteBootstrapFailureDisposition => {
+  const code = normalizedPayloadCode(payload);
+  if (TRANSIENT_DEVICE_CODES.has(code) || TRANSIENT_DEVICE_STATUSES.has(status)) {
+    return 'device-unavailable';
+  }
+  if (status === 401 || status === 403) {
+    return 'authenticate';
+  }
+  return 'fatal';
+};
