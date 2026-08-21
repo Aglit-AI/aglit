@@ -868,10 +868,14 @@ const generateToolSchemas = () => {
     if (Array.isArray(union) && union.length > 0) {
       const mode = oneOf ? 'oneOf' : anyOf ? 'anyOf' : 'allOf';
       const flattenedVariants = union.map(item => flattenUnions(item)).filter(Boolean);
+      // Flatten sibling properties before merging so nested primitive unions
+      // (for example `display: number | string` next to `anyOf` required keys)
+      // cannot leak `oneOf` into Gemini-facing runtime schemas.
+      const flattenedRest = flattenUnions(rest);
       if (flattenedVariants.every(item => isObjectSchema(item))) {
-        return mergeObjectSchemas(flattenedVariants, mode, rest);
+        return mergeObjectSchemas(flattenedVariants, mode, flattenedRest);
       }
-      return { ...rest };
+      return flattenedRest;
     }
 
     const result = {};
