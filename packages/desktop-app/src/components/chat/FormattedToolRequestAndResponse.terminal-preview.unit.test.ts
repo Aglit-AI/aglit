@@ -11,9 +11,7 @@ describe('p1_terminal timeline preview routing', () => {
     expect(source).toContain("case 'view':");
     expect(source).toContain('const terminalWindowId =');
     expect(source).toContain('<TerminalSnapshotPreview');
-    expect(source).toContain(
-      'streamId={previewStreamId ?? soleTerminalPreviewStreamId ?? terminalWindowId}'
-    );
+    expect(source).toContain('streamId={terminalStreamId}');
     expect(source).toContain('terminalSessionId={terminalWindowId}');
   });
 
@@ -25,12 +23,15 @@ describe('p1_terminal timeline preview routing', () => {
   it('uses the sole persisted terminal stream for legacy calls that only stored the chat id', () => {
     expect(source).toContain('effectiveLiveStreams.filter(isTerminalStream)');
     expect(source).toContain('terminalStreams.length === 1');
-    expect(source).toContain('previewStreamId ?? soleTerminalPreviewStreamId ?? terminalWindowId');
+    expect(source).toContain('terminalWindowId ??');
+    expect(source).toContain('soleTerminalPreviewStreamId');
   });
 
-  it('keeps terminal type and query results on the terminal response path', () => {
+  it('keeps terminal type and successful query output on terminal-native response paths', () => {
     expect(source).toContain("case 'type':");
     expect(source).toContain("case 'query':");
     expect(source).toContain('<TerminalTypeResponse');
+    expect(source).toContain('if (execution.isError)');
+    expect(source).toContain('return null;');
   });
 });
