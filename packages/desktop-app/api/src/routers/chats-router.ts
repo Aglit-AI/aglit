@@ -1448,11 +1448,12 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         indexedCount: stats.totalIndexed,
       });
 
-      if (stats.totalIndexed === 0) {
-        console.log('🔍 [ChatsRouter] Index empty, starting indexing...');
-        const indexStats = await searchService.indexAllConversations();
-        console.log('🔍 [ChatsRouter] Indexing complete:', indexStats);
-      }
+      // Search is a user-driven discovery surface, so it must include messages appended since
+      // the last process-wide index pass. indexAllConversations is incremental (mtime based) and
+      // joins an in-flight pass, making this both fresh and deterministic without rebuilding
+      // unchanged sessions.
+      const indexStats = await searchService.indexAllConversations();
+      console.log('🔍 [ChatsRouter] Search index refresh complete:', indexStats);
 
       const results = await searchService.search(query, limit);
       console.log('🔍 [ChatsRouter] Search results:', results.length);

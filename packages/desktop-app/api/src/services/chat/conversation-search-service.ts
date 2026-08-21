@@ -47,6 +47,8 @@ export class ConversationSearchService {
   private db: DatabaseType | null = null;
   private dbPath: string;
   private indexingInProgress = false;
+  private indexingPromise: Promise<{ indexed: number; skipped: number; errors: number }> | null =
+    null;
   private lastIndexTime: Date | null = null;
   private dbInitFailed: { error: unknown; loggedAt: number } | null = null;
 
@@ -204,11 +206,27 @@ export class ConversationSearchService {
    * Index all conversations (runs in background)
    */
   async indexAllConversations(): Promise<{ indexed: number; skipped: number; errors: number }> {
-    if (this.indexingInProgress) {
-      verboseLog('🔍 [ConversationSearchService] Indexing already in progress, skipping');
-      return { indexed: 0, skipped: 0, errors: 0 };
+    if (this.indexingPromise) {
+      verboseLog('🔍 [ConversationSearchService] Indexing already in progress, joining');
+      return await this.indexingPromise;
     }
 
+    const indexingPromise = this.indexAllConversationsInternal();
+    this.indexingPromise = indexingPromise;
+    try {
+      return await indexingPromise;
+    } finally {
+      if (this.indexingPromise === indexingPromise) {
+        this.indexingPromise = null;
+      }
+    }
+  }
+
+  private async indexAllConversationsInternal(): Promise<{
+    indexed: number;
+    skipped: number;
+    errors: number;
+  }> {
     this.indexingInProgress = true;
     const stats = { indexed: 0, skipped: 0, errors: 0 };
 

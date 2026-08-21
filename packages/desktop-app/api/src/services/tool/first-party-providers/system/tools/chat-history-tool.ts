@@ -1082,12 +1082,10 @@ export class ChatHistoryTool extends BaseTool {
         ? Math.min(Math.max(Math.trunc(args.limit), 1), 100)
         : 20;
 
-    // Ensure the search index is populated before searching
-    const stats = this.conversationSearchService.getStats();
-    if (stats.totalIndexed === 0) {
-      console.log('🔍 [ChatHistoryTool] Search index empty, indexing conversations...');
-      await this.conversationSearchService.indexAllConversations();
-    }
+    // Search must see newly appended durable timeline entries, not merely whatever happened to
+    // be present during the first index pass after startup. This scan is incremental and joins
+    // any pass already in flight.
+    await this.conversationSearchService.indexAllConversations();
 
     const results = await this.conversationSearchService.search(query, limit);
     const normalized = results.map(result => ({
