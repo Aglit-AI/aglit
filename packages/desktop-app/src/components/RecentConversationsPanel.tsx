@@ -1034,28 +1034,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       return;
     }
 
-    // For remote workspace (browser remote UI for scoped device/workspace), seed persisted
-    // recents from localStorage (keyed by device+workspace) into the store *early*. This makes the
-    // panel show the last known chats immediately on refresh or re-load ("no loads from
-    // scratch"), while we still do the fetch below to refresh with current data (per the
-    // requested lifecycle). If the fetch is slow or fails (e.g. E2E transient on refresh),
-    // previous data remains visible. We seed before the lastIdentity guard (the guard only
-    // suppresses redundant *fetches* for stable non-remote identities).
-    if (isRemoteWorkspaceContext) {
-      const devId = effectiveRemoteDeviceId;
-      const wsId = effectiveRemoteWorkspaceId;
-      if (devId && wsId) {
-        const seeded = useSessionHistoryStore.getState().loadPersistedRemoteRecents(devId, wsId);
-        if (seeded) {
-          console.log('[RecentConversationsPanel] seeded remote recents from localStorage', {
-            devId,
-            wsId,
-            count: useSessionHistoryStore.getState().summaries.length,
-          });
-        }
-      }
-    }
-
     if (lastIdentityFetchKeyRef.current === recentConversationsIdentityKey) {
       return;
     }
@@ -1085,8 +1063,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     remoteWorkspaceAuthReady,
     requestedLimit,
     summaries.length,
-    effectiveRemoteDeviceId,
-    effectiveRemoteWorkspaceId,
   ]);
 
   // Fallback polling only when SSE is disconnected
@@ -1945,7 +1921,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   }
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-b-[18px]">
+    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-b-[18px] bg-white text-neutral-950">
       {!hideHeader && (
         <div className="relative px-3 py-2 pb-1 flex-shrink-0 min-h-[44px] flex items-center justify-end">
           <div className="text-xs font-semibold text-slate-400 mr-auto">{resolvedTitle}</div>
@@ -2007,7 +1983,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
             value={searchQuery}
             onChange={handleSearchChange}
             placeholder={t('chat.searchPlaceholder')}
-            className="w-full h-8 pl-8 pr-8 text-xs bg-slate-800/50 border border-slate-700/50 rounded-lg text-slate-200 placeholder-slate-500 focus:outline-none focus:border-slate-600 focus:ring-1 focus:ring-slate-600/50 transition-colors"
+            className="h-9 w-full rounded-full border border-neutral-200 bg-neutral-100 pl-8 pr-8 text-xs text-neutral-900 placeholder-neutral-500 transition-colors focus:border-blue-300 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-100"
           />
           {searchQuery && (
             <button
@@ -2089,7 +2065,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       {!showSearchResults && (
         <div
           ref={conversationListRef}
-          className="min-h-0 flex-1 overflow-y-auto px-2 pb-3 scrollbar-hide"
+          className="min-h-0 flex-1 overflow-y-auto px-1 pb-3 scrollbar-hide"
         >
           {loading && displaySummaries.length === 0 ? (
             <div className="py-2 text-center text-xs text-slate-400">
@@ -2124,10 +2100,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 const channelType = resolveConversationChannel(
                   summary.sessionContext as SessionContext | undefined,
                   activeEntry
-                );
-                const defaultIcon = renderChannelIcon(
-                  channelType,
-                  'mt-0.5 flex-shrink-0 text-slate-400'
                 );
                 const displayTitle = sanitizeTitle(
                   summary.title,
@@ -2177,55 +2149,46 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                       : { type: 'button' as const, disabled }),
                     onClick: (event: React.MouseEvent<HTMLAnchorElement | HTMLButtonElement>) =>
                       handleConversationLinkClick(event, summary, context),
-                    className: `group relative w-full rounded-lg p-2 text-left no-underline transition-all hover:bg-slate-900/40 ${
-                      isSelectedConversation
-                        ? 'bg-cyan-400/10 shadow-[0_0_22px_rgba(34,211,238,0.16)] ring-1 ring-cyan-300/20'
-                        : ''
-                    } ${disabled ? 'opacity-60 cursor-not-allowed hover:bg-transparent' : ''}`,
+                    className: `group relative w-full rounded-xl px-2 py-2.5 text-left no-underline transition-all hover:bg-neutral-100 ${
+                      isSelectedConversation ? 'bg-blue-50 ring-1 ring-blue-200' : ''
+                    } ${disabled ? 'cursor-not-allowed opacity-60 hover:bg-transparent' : ''}`,
                   },
                   <>
-                    <div className="flex items-start gap-2">
+                    <div className="flex items-center gap-3">
+                      <div
+                        className={`relative flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 bg-neutral-100 text-neutral-600 ${
+                          isSelectedConversation ? 'border-blue-400' : 'border-white shadow-sm'
+                        }`}
+                      >
+                        {previewFrameSrc ? (
+                          <SecureImage
+                            src={previewFrameSrc}
+                            alt={t('common.sessionHistory.previewAlt', { title: displayTitle })}
+                            className="h-full w-full object-cover object-center"
+                            loading="lazy"
+                            decoding="async"
+                            onError={() => markPreviewFrameAsFailed(summary.id, previewFrameSrc)}
+                          />
+                        ) : customTag === 'agent-test' ? (
+                          <Bot size={18} className="text-emerald-600" />
+                        ) : customTag === 'tool-test' ? (
+                          <FlaskConical size={18} className="text-sky-600" />
+                        ) : (
+                          renderChannelIcon(channelType, 'text-neutral-600')
+                        )}
+                        {isActive ? (
+                          <span className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-white bg-emerald-500" />
+                        ) : null}
+                      </div>
                       <div className="min-w-0 flex-1 flex flex-col gap-1">
                         <div className="flex items-start gap-2">
-                          {summary.hasPendingApproval &&
-                          summary.sessionContext?.autoApproveTools === false ? (
-                            <AlertTriangle
-                              size={14}
-                              className="mt-[2px] flex-shrink-0 text-amber-300"
-                            />
-                          ) : customTag === 'agent-test' ? (
-                            <Bot size={14} className="mt-[2px] flex-shrink-0 text-emerald-300" />
-                          ) : customTag === 'tool-test' ? (
-                            <FlaskConical
-                              size={14}
-                              className="mt-[2px] flex-shrink-0 text-sky-300"
-                            />
-                          ) : customTag === 'delegation-child' ||
-                            customTag === 'delegation-parent' ? (
-                            <GitBranch size={14} className="mt-[2px] flex-shrink-0 text-blue-300" />
-                          ) : isActive ? (
-                            <div className="flex-shrink-0 flex items-center gap-[2px] mt-[2px]">
-                              <span
-                                className="w-1 h-1 rounded-full bg-emerald-400 animate-bounce"
-                                style={{ animationDelay: '0ms', animationDuration: '900ms' }}
-                              />
-                              <span
-                                className="w-1 h-1 rounded-full bg-emerald-400 animate-bounce"
-                                style={{ animationDelay: '220ms', animationDuration: '900ms' }}
-                              />
-                              <span
-                                className="w-1 h-1 rounded-full bg-emerald-400 animate-bounce"
-                                style={{ animationDelay: '440ms', animationDuration: '900ms' }}
-                              />
-                            </div>
-                          ) : (
-                            defaultIcon
-                          )}
-                          <div
-                            className={`min-w-0 flex-1 truncate text-xs font-medium text-slate-200 ${previewFrameSrc ? 'max-w-[84%]' : ''}`}
-                          >
+                          <div className="min-w-0 flex-1 truncate text-sm font-semibold text-neutral-950">
                             {displayTitle}
                           </div>
+                          {summary.hasPendingApproval &&
+                          summary.sessionContext?.autoApproveTools === false ? (
+                            <AlertTriangle size={14} className="shrink-0 text-amber-500" />
+                          ) : null}
                           {metadata?.badge ? (
                             <span className="flex-shrink-0 text-[10px] uppercase tracking-wide text-blue-300 bg-blue-500/10 border border-blue-400/30 rounded-full px-2 py-[2px]">
                               {metadata.badge}
@@ -2234,7 +2197,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                             <Sparkles size={12} className="text-blue-300 flex-shrink-0" />
                           ) : null}
                         </div>
-                        <div className="flex items-center gap-2 text-[10px] text-slate-400">
+                        <div className="flex items-center gap-2 text-[11px] text-neutral-500">
                           <span className="flex-shrink-0">
                             {formatRelativeTime(
                               getLastMessageActivityMs(summary, activeEntry, sessionConversation)
@@ -2255,7 +2218,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                             ) : null}
                             {assistantPreviewText ? (
                               <div
-                                className={`flex items-start gap-1 text-[10px] text-slate-300/90 ${previewParts.latestIsReasoning ? 'italic' : ''}`}
+                                className={`flex items-start gap-1 text-xs text-neutral-600 ${previewParts.latestIsReasoning ? 'italic' : ''}`}
                               >
                                 <Bot size={11} className="mt-[1px] flex-shrink-0 text-sky-300/90" />
                                 <span className="line-clamp-1">
@@ -2266,24 +2229,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                           </div>
                         ) : null}
                       </div>
-                      {previewFrameSrc ? (
-                        <div className="w-[80px] self-start flex-shrink-0 flex justify-center">
-                          <div className="h-[64px] w-[76px] overflow-hidden rounded-md border border-slate-700/70 bg-[linear-gradient(45deg,rgba(15,23,42,0.95)_25%,rgba(30,41,59,0.9)_25%,rgba(30,41,59,0.9)_50%,rgba(15,23,42,0.95)_50%,rgba(15,23,42,0.95)_75%,rgba(30,41,59,0.9)_75%,rgba(30,41,59,0.9))] bg-[length:10px_10px]">
-                            <SecureImage
-                              src={previewFrameSrc}
-                              alt={t('common.sessionHistory.previewAlt', { title: displayTitle })}
-                              className="h-full w-full object-cover object-center"
-                              loading="lazy"
-                              decoding="async"
-                              onError={() => {
-                                if (previewFrameSrc) {
-                                  markPreviewFrameAsFailed(summary.id, previewFrameSrc);
-                                }
-                              }}
-                            />
-                          </div>
-                        </div>
-                      ) : null}
                     </div>
                   </>
                 );
