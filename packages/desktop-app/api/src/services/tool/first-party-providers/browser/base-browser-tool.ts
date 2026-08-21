@@ -16,6 +16,7 @@ import {
 import { ToolExecutionContext } from '../../tool-provider-types';
 import { BaseTool } from '../base-tool';
 import { buildDefaultToolReason } from '../../tool-reason';
+import { resolveCanonicalToolAppIcon } from '../../tool-presentation-icon';
 
 type ToolContentArray = NonNullable<CallToolResult['content']>;
 type ToolContentItem = ToolContentArray extends Array<infer T> ? T : never;
@@ -258,13 +259,13 @@ const resolveBrowserIconFallback = (
   if (!browserType) {
     return undefined;
   }
-  const websiteByBrowserType: Record<'chrome' | 'safari' | 'firefox' | 'edge', string> = {
-    chrome: 'https://www.google.com/chrome',
-    safari: 'https://www.apple.com/safari',
-    firefox: 'https://www.mozilla.org/firefox',
-    edge: 'https://www.microsoft.com/edge',
+  const iconByBrowserType: Record<'chrome' | 'safari' | 'firefox' | 'edge', string> = {
+    chrome: 'https://cdn.simpleicons.org/googlechrome',
+    safari: 'https://cdn.simpleicons.org/safari',
+    firefox: 'https://cdn.simpleicons.org/firefoxbrowser',
+    edge: 'https://cdn.simpleicons.org/microsoftedge',
   };
-  return `https://www.google.com/s2/favicons?sz=64&domain_url=${encodeURIComponent(websiteByBrowserType[browserType])}`;
+  return iconByBrowserType[browserType];
 };
 
 const resolveBrowserDisplayName = (
@@ -1456,9 +1457,6 @@ export abstract class BaseBrowserTool extends BaseTool {
         typeof (annotatedResult.metadata as Record<string, unknown>).appIcon === 'string'
           ? ((annotatedResult.metadata as Record<string, unknown>).appIcon as string).trim()
           : undefined);
-      if (!appIcon && websiteContext && useWebsiteIdentity) {
-        appIcon = resolveWebsiteFaviconUrl(websiteContext.host);
-      }
       if (!appIcon) {
         try {
           appIcon = (await getAppIconBase64(appId)) ?? undefined;
@@ -1469,6 +1467,7 @@ export abstract class BaseBrowserTool extends BaseTool {
       if (!appIcon) {
         appIcon = resolveBrowserIconFallback(resolvedBrowserType);
       }
+      appIcon = resolveCanonicalToolAppIcon(appId, appIcon) ?? undefined;
 
       const extensionStreamIdentity = metadataTabId ?? extensionStreamWindowId;
       const streamId = isExtensionSession
