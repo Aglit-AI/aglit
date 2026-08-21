@@ -1156,13 +1156,14 @@ describe('TaskTool', () => {
       workspaceId: undefined,
       defaultWorkspaceId: 'default-workspace',
     });
-    const sendFollowUp = jest.fn().mockResolvedValue({
-      isError: false,
-      _meta: { sessionId: 'original-task-session' },
+    const continueTaskRun = jest.fn().mockResolvedValue({
+      runId: 'original-run',
+      sessionId: 'original-task-session',
+      agentId: 'root-agent',
     });
     mockContainerResolve.mockImplementation((token: { name?: string }) => {
       if (token?.name === 'FileStorageManager') return {};
-      if (token?.name === 'ToolsProviderService') return { executeTool: sendFollowUp };
+      if (token?.name === 'TaskSchedulerService') return { continueTaskRun };
       if (token?.name === 'AgentManagementService') return { getAgent: jest.fn() };
       return {};
     });
@@ -1226,15 +1227,13 @@ describe('TaskTool', () => {
     expect(previewText).toContain('Matched task: Finish interrupted validation');
     expect(previewText).toContain('Task ID: task-interrupted');
     expect(previewText).toContain('Follow-up sent: "finish it"');
-    expect(taskService.updateTask).toHaveBeenCalledWith(task.id, {
-      status: 'active',
-      nextRunAt: null,
-      chatSessionId: 'original-task-session',
-    });
-    expect(sendFollowUp).toHaveBeenCalledWith(
-      'p1_chat',
-      expect.objectContaining({ session_id: 'original-task-session' }),
-      expect.any(Object)
+    expect(continueTaskRun).toHaveBeenCalledWith(
+      expect.objectContaining({ id: task.id }),
+      expect.objectContaining({
+        sessionId: 'original-task-session',
+        message: 'finish it',
+        focus: false,
+      })
     );
   });
 

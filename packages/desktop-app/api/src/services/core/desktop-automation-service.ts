@@ -3358,7 +3358,14 @@ export class DesktopService {
    */
   async getWindowById(windowId: number, appId?: string): Promise<DesktopWindow | null> {
     const windows = await this.getWindows(appId);
-    const match = windows.find(window => window.id === windowId);
+    // Native enumerators and serialized SDK responses can surface CGWindow IDs as either
+    // numbers or decimal strings. Treat both representations as the same canonical numeric
+    // identity so an ID returned by `list` is always accepted by the next targeted action.
+    const match = windows.find(window => {
+      const rawId = window.id ?? window.numericId;
+      const numericId = typeof rawId === 'number' ? rawId : Number(rawId);
+      return Number.isFinite(numericId) && numericId === windowId;
+    });
     return match ?? null;
   }
 
@@ -3697,6 +3704,20 @@ export class DesktopService {
       };
     }
     return await this.automation.replaceTextInProcess(pid, text, options);
+  }
+
+  async replaceBrowserAddressInProcess(
+    pid: number,
+    text: string,
+    options: { windowNumber: number; pressEnter?: boolean }
+  ): Promise<{ success: boolean; error?: string }> {
+    if (!automationHasMethod(this.automation, 'replaceBrowserAddressInProcess')) {
+      return {
+        success: false,
+        error: 'Verified browser address replacement is not supported on this platform',
+      };
+    }
+    return await this.automation.replaceBrowserAddressInProcess(pid, text, options);
   }
 
   /**

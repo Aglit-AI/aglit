@@ -393,7 +393,10 @@ private func pressAXDescendant(containing point: CGPoint, from root: AXUIElement
         visited += 1
 
         let frame = copyAXFrame(element)
-        let containsPoint = frame.map { $0.insetBy(dx: -2, dy: -2).contains(point) } ?? true
+        // A missing AX frame is not evidence that the element is under the requested point.
+        // Electron's accessibility tree contains frame-less proxy nodes; treating those as a hit
+        // can press an unrelated control in the right process but the wrong part of the window.
+        let containsPoint = frame.map { $0.insetBy(dx: -2, dy: -2).contains(point) } ?? false
         if containsPoint, tryPressAXElement(element, point: point, source: "descendant-\(depth)") {
             return true
         }
@@ -701,7 +704,9 @@ private func focusAXDescendant(
         visited += 1
 
         let frame = copyAXFrame(element)
-        let containsPoint = frame.map { $0.insetBy(dx: -2, dy: -2).contains(point) } ?? true
+        // Fail closed when AX cannot locate an editable element. Frame-less Electron proxy
+        // elements must never become the fallback target for an exact-coordinate click.
+        let containsPoint = frame.map { $0.insetBy(dx: -2, dy: -2).contains(point) } ?? false
         if containsPoint {
             candidates.append((element, depth))
         }
@@ -1191,6 +1196,102 @@ private func replaceEntireFocusedTextUsingAccessibility(
         pid: pid,
         windowNumber: windowNumber
     )
+}
+
+private func browserAddressAXDescendant(from window: AXUIElement) -> AXUIElement? {
+    guard let windowFrame = copyAXFrame(window) else {
+        return nil
+    }
+
+    var queue: [(AXUIElement, Int)] = [(window, 0)]
+    var best: (element: AXUIElement, score: CGFloat)?
+    var visited = 0
+    while !queue.isEmpty && visited < 350 {
+        let (element, depth) = queue.removeFirst()
+        visited += 1
+
+        let role = copyAXStringAttribute(element, kAXRoleAttribute as CFString)
+        if role == (kAXTextFieldRole as String), let frame = copyAXFrame(element) {
+            let insideTopChrome =
+                frame.minX >= windowFrame.minX
+                && frame.maxX <= windowFrame.maxX
+                && frame.minY >= windowFrame.minY
+                && frame.maxY <= windowFrame.minY + 180
+                && frame.width >= 200
+                && frame.height <= 80
+            if insideTopChrome {
+                let label = [
+                    copyAXStringAttribute(element, kAXDescriptionAttribute as CFString),
+                    copyAXStringAttribute(element, kAXTitleAttribute as CFString),
+                    copyAXStringAttribute(element, kAXHelpAttribute as CFString),
+                ]
+                    .compactMap { $0 }
+                    .joined(separator: " ")
+                    .lowercased()
+                let semanticBonus =
+                    label.contains("address") || label.contains("search") || label.contains("location")
+                    ? CGFloat(10_000)
+                    : CGFloat(0)
+                let score = semanticBonus + frame.width - abs(frame.minY - windowFrame.minY)
+                if best == nil || score > best!.score {
+                    best = (element, score)
+                }
+            }
+        }
+
+        guard depth < 10 else { continue }
+        for child in copyAXElementArrayAttribute(element, kAXChildrenAttribute as CFString) {
+            queue.append((child, depth + 1))
+        }
+    }
+    return best?.element
+}
+
+private func replaceBrowserAddressUsingAccessibility(
+    _ text: String,
+    pid: Int32?,
+    windowNumber: UInt32?
+) -> Bool {
+    guard let pid = pid, pid > 0,
+          let windowNumber, windowNumber > 0,
+          let window = exactAXWindow(pid: pid, windowNumber: windowNumber),
+          let addressField = browserAddressAXDescendant(from: window) else {
+        return false
+    }
+
+    _ = AXUIElementSetAttributeValue(
+        addressField,
+        kAXFocusedAttribute as CFString,
+        kCFBooleanTrue
+    )
+
+    var currentValue: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(
+        addressField,
+        kAXValueAttribute as CFString,
+        &currentValue
+    ) == .success, let currentText = currentValue as? String else {
+        return false
+    }
+
+    var fullRange = CFRange(location: 0, length: currentText.utf16.count)
+    guard let fullRangeValue = AXValueCreate(.cfRange, &fullRange),
+          AXUIElementSetAttributeValue(
+              addressField,
+              kAXSelectedTextRangeAttribute as CFString,
+              fullRangeValue
+          ) == .success else {
+        return false
+    }
+
+    rememberProcessInputElement(addressField, pid: pid, windowNumber: windowNumber)
+    let verified = replaceSelectedTextUsingAccessibility(
+        text,
+        pid: pid,
+        windowNumber: windowNumber
+    )
+    sckLog("Replaced browser address in window \(windowNumber) verified=\(verified)", force: true)
+    return verified
 }
 
 private func typeTextUsingProcessScopedEventsWhenAXMutationUnsupported(
@@ -1704,6 +1805,21 @@ private func dispatchInput(_ command: InputCommand) throws {
                 modifiers: nil,
                 pid: command.pid
             )
+        }
+    case "replaceBrowserAddress":
+        let text = command.text ?? ""
+        guard replaceBrowserAddressUsingAccessibility(
+            text,
+            pid: command.pid,
+            windowNumber: command.windowNumber
+        ) else {
+            throw HelperError.inputFailed(
+                "Browser address replacement was not verified for window \(command.windowNumber.map(String.init) ?? "unknown")"
+            )
+        }
+        if command.pressEnter == true {
+            try postKey("enter", keyDown: true, modifiers: nil, pid: command.pid)
+            try postKey("enter", keyDown: false, modifiers: nil, pid: command.pid)
         }
     case "key":
         try sendKeyCommand(command)

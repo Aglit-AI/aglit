@@ -230,6 +230,13 @@ export interface IDesktopAutomation {
     options: { windowNumber: number; pressEnter?: boolean }
   ): Promise<{ success: boolean; error?: string }>;
 
+  /** Optional: Resolve, focus, replace, and verify a browser address field in one exact window. */
+  replaceBrowserAddressInProcess?(
+    pid: number,
+    text: string,
+    options: { windowNumber: number; pressEnter?: boolean }
+  ): Promise<{ success: boolean; error?: string }>;
+
   /**
    * Optional: Click at coordinates in a background application by PID.
    * Does NOT bring the application to the foreground.

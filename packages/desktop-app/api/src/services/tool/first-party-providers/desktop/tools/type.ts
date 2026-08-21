@@ -255,26 +255,6 @@ export class DesktopTypeTool extends BaseDesktopTool {
             await new Promise(resolve => setTimeout(resolve, 150));
             replacementTargetIsFrontmost = true;
           }
-
-          await this.desktopService.sendKeyAction({
-            keys: ['l'],
-            action: 'press',
-            modifiers: { command: true },
-          });
-          await new Promise(resolve => setTimeout(resolve, 75));
-
-          const focusedWindowAfterShortcut = await this.desktopService
-            .getFrontmostWindow()
-            .catch(() => null);
-          if (
-            !focusedWindowAfterShortcut ||
-            focusedWindowAfterShortcut.appId !== appId ||
-            Number(focusedWindowAfterShortcut.id) !== Number(windowId)
-          ) {
-            throw new Error(
-              `Address-bar focus changed the target window identity; expected ${appId} window ${windowId}.`
-            );
-          }
         }
 
         const currentTarget = await this.desktopService.getWindowById(windowId, appId);
@@ -295,14 +275,21 @@ export class DesktopTypeTool extends BaseDesktopTool {
         };
         const replacementAttempts = focusAddressBar ? 3 : 1;
         for (let attempt = 0; attempt < replacementAttempts; attempt += 1) {
-          replacementResult = await this.desktopService.replaceTextInProcess(
-            targetPid,
-            args.text,
-            {
-              windowNumber: Number(windowId),
-              pressEnter: submitCommand,
-            }
-          );
+          const replacementOptions = {
+            windowNumber: Number(windowId),
+            pressEnter: submitCommand,
+          };
+          replacementResult = focusAddressBar
+            ? await this.desktopService.replaceBrowserAddressInProcess(
+                targetPid,
+                args.text,
+                replacementOptions
+              )
+            : await this.desktopService.replaceTextInProcess(
+                targetPid,
+                args.text,
+                replacementOptions
+              );
           if (replacementResult.success) {
             break;
           }
