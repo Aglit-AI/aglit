@@ -27,7 +27,11 @@ $defs:
           - skip
     required:
       - action
-      - windowId
+    anyOf:
+      - required:
+          - windowId
+      - required:
+          - display
     additionalProperties: true
   P1DesktopViewOutput:
     type: object

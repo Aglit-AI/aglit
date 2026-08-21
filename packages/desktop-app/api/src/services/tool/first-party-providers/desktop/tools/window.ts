@@ -460,11 +460,11 @@ export class DesktopWindowTool extends BaseDesktopTool {
   }
 
   private resolveWindowNumericId(window: { id?: number; numericId?: number }): number | undefined {
-    if (typeof window.id === 'number' && Number.isFinite(window.id)) {
-      return window.id;
-    }
-    if (typeof window.numericId === 'number' && Number.isFinite(window.numericId)) {
-      return window.numericId;
+    for (const rawId of [window.id, window.numericId] as unknown[]) {
+      const numericId = typeof rawId === 'number' ? rawId : Number(rawId);
+      if (Number.isFinite(numericId)) {
+        return numericId;
+      }
     }
     return undefined;
   }
@@ -783,6 +783,13 @@ export class DesktopWindowTool extends BaseDesktopTool {
     }
     if (WINDOW_SCOPED_ACTIONS_REQUIRING_WINDOW_ID.has(action)) {
       const windowId = normalizeWindowId(args?.windowId);
+      const hasExplicitDisplayTarget =
+        action === 'view' &&
+        (typeof args?.display === 'number' ||
+          (typeof args?.display === 'string' && args.display.trim().length > 0));
+      if (hasExplicitDisplayTarget) {
+        return;
+      }
       if (windowId === undefined || !/^\d+$/.test(windowId)) {
         throw new Error(
           `windowId is required for p1_desktop action "${action}" and must be a valid numeric window identifier`

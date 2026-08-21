@@ -5,7 +5,7 @@ Desktop automation treats application activation as an explicit user-visible sid
 ## Contract
 
 - `view`, `click`, `type`, `key`, and `scroll` never request, restore, or fall back to foreground focus.
-- Every action that observes or changes a concrete app window requires an explicit numeric `windowId`. This includes `view`, `screenshot`, accessibility/menu reads, focus/close/bounds changes, and all pointer/keyboard input. `appId` may be derived only by resolving that exact window ID.
+- Every action that observes or changes a concrete app window requires an explicit numeric `windowId`. This includes window `view`, `screenshot`, accessibility/menu reads, focus/close/bounds changes, and all pointer/keyboard input. Display-level `view` is the only observation exception and requires an explicit `display` identifier. `appId` may be derived only by resolving the exact window ID.
 - Missing, blank, nonnumeric, or unknown window IDs fail before the action can use the frontmost window. There is no frontmost-window fallback.
 - On macOS, a process-scoped click hit-tests the target application's Accessibility tree, assigns focus to the deepest focusable target without activating the application, and remembers that element for subsequent input.
 - macOS text input first replaces the remembered element's selected text (or its UTF-16 value range) through Accessibility. Process-scoped CoreGraphics events remain the compatibility fallback when the target does not expose editable Accessibility attributes.

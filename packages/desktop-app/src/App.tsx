@@ -1016,8 +1016,22 @@ function AppShell({
                 : undefined,
           };
         })();
-        const target = { appId: 'desktop', captureTarget: 'desktop' } as const;
-        const args: P1DesktopInput = { action: 'view', appId: target.appId };
+        const actionContext = await actionContextPromise;
+        const targetWindowId = actionContext.frontmost?.windowId;
+        const targetAppId = actionContext.frontmost?.appId;
+        if (!targetWindowId || !targetAppId) {
+          throw new Error('Exact frontmost window target was unavailable for proactive capture');
+        }
+        const target = {
+          appId: targetAppId,
+          windowId: targetWindowId,
+          captureTarget: 'window',
+        } as const;
+        const args: P1DesktopInput = {
+          action: 'view',
+          appId: target.appId,
+          windowId: target.windowId,
+        };
         const capturePromise = executeTool({
           toolName: 'p1_desktop',
           args,
@@ -1027,10 +1041,7 @@ function AppShell({
         const timeoutPromise = new Promise<never>((_, reject) => {
           window.setTimeout(() => reject(new Error('Capture timeout')), 15000);
         });
-        const [result, actionContext] = await Promise.all([
-          Promise.race([capturePromise, timeoutPromise]),
-          actionContextPromise,
-        ]);
+        const result = await Promise.race([capturePromise, timeoutPromise]);
 
         if (!cancelled && result.success && result.data) {
           const payload =
@@ -1039,7 +1050,7 @@ function AppShell({
                   ...(result.data as unknown as Record<string, unknown>),
                   captureTarget: target.captureTarget,
                   captureAppId: target.appId,
-                  captureWindowId: undefined,
+                  captureWindowId: target.windowId,
                   actionContext,
                 }
               : result.data;

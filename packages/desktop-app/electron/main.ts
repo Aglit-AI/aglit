@@ -11060,6 +11060,13 @@ if (shouldRunRuntimeSupervisor) {
   app.whenReady().then(async () => {
     logStartupMilestone('electron_whenReady_enter', { isPackaged: app.isPackaged });
     try {
+      // The desktop tool targets this renderer through the macOS accessibility tree when it must
+      // interact without activating the app. Electron otherwise enables renderer accessibility
+      // lazily, leaving only native title-bar controls visible. Electron requires this call after
+      // readiness; calling it during module initialization aborts the Electron API setup.
+      if (typeof app.setAccessibilitySupportEnabled === 'function') {
+        app.setAccessibilitySupportEnabled(true);
+      }
       await resetMacPermissionsOnDevStart();
 
       // Configure Cloudflare Analytics header fix for Electron (must be before window loads)

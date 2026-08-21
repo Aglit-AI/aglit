@@ -509,17 +509,11 @@ private func rememberInputAuthorization(at point: CGPoint) {
     if hitResult == .success, let hitElement {
         var targetPid: pid_t = 0
         if AXUIElementGetPid(hitElement, &targetPid) == .success, targetPid > 0 {
-            if hasSecureTextFieldSubrole(hitElement) || isEditableAXElement(hitElement) {
-                let focusResult = AXUIElementSetAttributeValue(
-                    hitElement,
-                    kAXFocusedAttribute as CFString,
-                    kCFBooleanTrue
-                )
-                sckLog(
-                    "Focused authorized input element pid=\(targetPid) result=\(focusResult.rawValue)",
-                    force: true
-                )
-            }
+            // This lookup follows a real global HID click and is bookkeeping
+            // only. Mutating AX focus here races the click itself and can
+            // activate a different window from the one under the pointer.
+            // Exact PID/window background input performs its own scoped AX
+            // focus in clickMouse's targeted branch above.
             rememberInputAuthorization(
                 for: Int32(targetPid),
                 windowNumber: copyAXWindowNumber(hitElement)
