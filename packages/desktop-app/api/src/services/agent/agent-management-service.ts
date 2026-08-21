@@ -123,6 +123,7 @@ import {
   inferMimeTypeFromPath,
   persistFilePreviewAsset,
 } from '../tool/first-party-providers/file/file-tool-service';
+import { toolInputDeclaresProperty } from '../tool/tool-input-schema-property';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -568,15 +569,6 @@ const getGenericActionPresentation = (
 ): ToolActionPresentationOverride | null => {
   const inputSchema = getToolSchema(toolName)?.inputSchema as Record<string, unknown> | undefined;
   return getActionPresentationFromInputSchema(inputSchema, args, platform);
-};
-
-const toolInputDeclaresProperty = (toolName: string, propertyName: string): boolean => {
-  const inputSchema = getToolSchema(toolName)?.inputSchema as Record<string, unknown> | undefined;
-  if (!isRecord(inputSchema)) {
-    return false;
-  }
-  const properties = isRecord(inputSchema.properties) ? inputSchema.properties : null;
-  return Boolean(properties && Object.prototype.hasOwnProperty.call(properties, propertyName));
 };
 
 const getCodeActionPresentation = (
@@ -4443,14 +4435,14 @@ export class AgentManagementService {
         if (
           profiles.browser &&
           typeof profiles.browser === 'string' &&
-          toolInputDeclaresProperty(rawToolName, 'browserProfileId')
+          toolInputDeclaresProperty(rawToolName, 'browserProfileId', args.action)
         ) {
           args.browserProfileId = profiles.browser;
         }
         if (
           profiles.terminal &&
           typeof profiles.terminal === 'string' &&
-          toolInputDeclaresProperty(rawToolName, 'terminalProfileId')
+          toolInputDeclaresProperty(rawToolName, 'terminalProfileId', args.action)
         ) {
           args.terminalProfileId = profiles.terminal;
         }
@@ -4975,21 +4967,29 @@ export class AgentManagementService {
       if (
         !args.browserProfileId &&
         inheritedBrowserProfileId &&
-        toolInputDeclaresProperty(tool.id || tool.name || toolName, 'browserProfileId')
+        toolInputDeclaresProperty(tool.id || tool.name || toolName, 'browserProfileId', args.action)
       ) {
         args.browserProfileId = inheritedBrowserProfileId;
       }
       if (
         !args.terminalProfileId &&
         inheritedTerminalProfileId &&
-        toolInputDeclaresProperty(tool.id || tool.name || toolName, 'terminalProfileId')
+        toolInputDeclaresProperty(
+          tool.id || tool.name || toolName,
+          'terminalProfileId',
+          args.action
+        )
       ) {
         args.terminalProfileId = inheritedTerminalProfileId;
       }
       if (
         !args.desktopAppProfileId &&
         inheritedDesktopAppProfileId &&
-        toolInputDeclaresProperty(tool.id || tool.name || toolName, 'desktopAppProfileId')
+        toolInputDeclaresProperty(
+          tool.id || tool.name || toolName,
+          'desktopAppProfileId',
+          args.action
+        )
       ) {
         args.desktopAppProfileId = inheritedDesktopAppProfileId;
       }
