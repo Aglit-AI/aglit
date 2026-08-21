@@ -64,6 +64,10 @@ import {
   hasMobileBridgeReady,
   hasMobileRemoteAuthMaterial,
 } from '../utils/mobileEmbed';
+import {
+  REMOTE_DEVICE_REACHABLE_EVENT,
+  type RemoteDeviceReachableEventDetail,
+} from '../utils/remoteDeviceHealth';
 import { logoutRemoteAuthSession } from '../utils/remoteAuthSession';
 import {
   buildRemoteAuthenticatedAccountState,
@@ -1564,6 +1568,45 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     }
     return useRemoteRouteStore.getState().deviceId ?? null;
   }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const handleRemoteDeviceReachable = (event: Event) => {
+      const detail = (event as CustomEvent<RemoteDeviceReachableEventDetail>).detail;
+      const route = matchRemoteRoute(window.location.pathname ?? '');
+      const currentDeviceId = route.deviceId?.trim() || getCurrentRouteDeviceId();
+      const currentWorkspaceId = route.workspaceId?.trim() || workspaceReferenceId || null;
+      if (detail?.deviceId && currentDeviceId && detail.deviceId !== currentDeviceId) {
+        return;
+      }
+      if (detail?.workspaceId && currentWorkspaceId && detail.workspaceId !== currentWorkspaceId) {
+        return;
+      }
+      setError(currentError => {
+        if (!isSelectedDeviceUnavailableError(currentError)) {
+          return currentError;
+        }
+        console.info('[RemoteSurface] Cleared stale device-unavailable state', {
+          deviceId: currentDeviceId,
+          workspaceId: currentWorkspaceId,
+          source: detail?.source ?? null,
+        });
+        return null;
+      });
+    };
+    window.addEventListener(
+      REMOTE_DEVICE_REACHABLE_EVENT,
+      handleRemoteDeviceReachable as EventListener
+    );
+    return () => {
+      window.removeEventListener(
+        REMOTE_DEVICE_REACHABLE_EVENT,
+        handleRemoteDeviceReachable as EventListener
+      );
+    };
+  }, [getCurrentRouteDeviceId, workspaceReferenceId]);
 
   useEffect(() => {
     applyRemoteRuntimeWindowState({

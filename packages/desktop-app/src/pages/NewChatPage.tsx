@@ -101,6 +101,12 @@ import { RecentConversationsPanel } from '../components/RecentConversationsPanel
 import { ChatDialog } from '../components/chat/dialog/ChatDialog';
 import { HomePersonalizationPanel } from '../components/chat/dialog/HomePersonalizationPanel';
 import { deriveQueuedTodoPendingCount } from '../components/chat/dialog/todoPendingCount';
+import {
+  MAX_MINI_CHATS,
+  MIN_FLOATING_CHAT_VIEWPORT_WIDTH,
+  type MiniChatDescriptor,
+  WebChatDock,
+} from '../components/chat/multi-chat/WebChatDock';
 import { NewChatComposer } from '../components/chat/new-chat/NewChatComposer';
 import {
   type SampledLibraryPhoto,
@@ -1329,64 +1335,6 @@ const NEW_CHAT_PANEL_DEFAULT_WIDTH_PX = 380;
 const NEW_CHAT_PANEL_MIN_WIDTH_PX = 320;
 const NEW_CHAT_PANEL_MAX_WIDTH_PX = 720;
 
-function NewChatSideDrawer({
-  open,
-  title,
-  subtitle,
-  className = '',
-  children,
-  onClose,
-}: {
-  open: boolean;
-  title: string;
-  subtitle?: string;
-  className?: string;
-  children: React.ReactNode;
-  onClose: () => void;
-}) {
-  return (
-    <div
-      className={`aglit-new-chat-side-drawer-root fixed inset-0 z-40 transition ${
-        open ? '' : 'pointer-events-none'
-      }`}
-      aria-hidden={!open}
-    >
-      <button
-        type="button"
-        className={`absolute inset-0 bg-neutral-950/28 transition-opacity duration-300 ${
-          open ? 'opacity-100' : 'opacity-0'
-        }`}
-        aria-label={`Close ${title}`}
-        onClick={onClose}
-        tabIndex={open ? 0 : -1}
-      />
-      <aside
-        className={`aglit-new-chat-standard-drawer absolute bottom-0 right-0 top-0 flex w-[min(420px,calc(100vw-1rem))] flex-col overflow-hidden border-l border-neutral-200 bg-white text-neutral-950 shadow-[0_24px_80px_-34px_rgba(15,23,42,0.42)] transition-transform duration-300 ease-out ${
-          open ? 'translate-x-0' : 'translate-x-[calc(100%+2rem)]'
-        } ${className}`}
-      >
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-neutral-200 px-4 py-3">
-          <div className="min-w-0">
-            <div className="truncate text-sm font-semibold text-neutral-950">{title}</div>
-            {subtitle ? (
-              <div className="mt-0.5 truncate text-[11px] text-neutral-500">{subtitle}</div>
-            ) : null}
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-neutral-200 text-neutral-700 transition hover:bg-neutral-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/15"
-            aria-label={`Close ${title}`}
-          >
-            <X className="h-4 w-4" aria-hidden="true" />
-          </button>
-        </div>
-        <div className="min-h-0 flex-1 overflow-hidden">{children}</div>
-      </aside>
-    </div>
-  );
-}
-
 const toEmailLocalPart = (value: string): string =>
   value
     .trim()
@@ -2511,6 +2459,21 @@ export const NewChatPage = React.memo(function NewChatPage() {
     return trimmed.length > 0 ? trimmed : null;
   }, [routeSessionId, routeView]);
   const concreteRouteSessionId = activeRouteSessionId ?? getCurrentPathChatSessionId();
+  React.useEffect(() => {
+    writeDevNewChatDebug({
+      activeRouteSessionId,
+      concreteRouteSessionId,
+      pathname: typeof window === 'undefined' ? null : window.location.pathname,
+      routeSessionId,
+      routeView,
+    });
+  }, [
+    activeRouteSessionId,
+    concreteRouteSessionId,
+    routeSessionId,
+    routeView,
+    writeDevNewChatDebug,
+  ]);
   const routeChatAgentId = routeRequestedChatAgentId ?? agentId;
   const remoteScopedChatAgentReady =
     !isRemoteScopedPage || routeRequestedChatAgentId !== null || routeChatAgentId !== ROOT_AGENT_ID;
@@ -2710,69 +2673,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     stripTrailingWorkspaceSuffix(referencePrimaryAgentName) ||
     stripTrailingWorkspaceSuffix(selectedWorkspace.primaryAssistantName) ||
     'Assistant';
-  const initialAgentConfigForHeader = React.useMemo(() => {
-    const sources = [
-      selectedAgentRecord,
-      selectedAssistant,
-      referencePrimaryAgent,
-      remotePrimaryAssistant,
-    ]
-      .filter(Boolean)
-      .map(source => source as Record<string, unknown>);
-    const readFirstString = (...keys: string[]): string | undefined => {
-      for (const source of sources) {
-        for (const key of keys) {
-          const value = source[key];
-          if (typeof value === 'string' && value.trim()) {
-            return value.trim();
-          }
-        }
-      }
-      return undefined;
-    };
-    const readFirstValue = (...keys: string[]): unknown => {
-      for (const source of sources) {
-        for (const key of keys) {
-          const value = source[key];
-          if (value !== undefined && value !== null) {
-            return value;
-          }
-        }
-      }
-      return undefined;
-    };
-    return {
-      id: agentId,
-      name: agentDisplayName,
-      description: readFirstString('description', 'shortDescription'),
-      systemPrompt: readFirstString('systemPrompt', 'instructions', 'prompt'),
-      riskInstructions: readFirstString('riskInstructions'),
-      memoryEnabled: readFirstValue('memoryEnabled'),
-      permissions: readFirstValue('permissions'),
-      tools: readFirstValue('tools'),
-      toolIds: readFirstValue('toolIds'),
-      devices: readFirstValue('devices'),
-      equipment: readFirstValue('equipment'),
-      deviceAccess: readFirstValue('deviceAccess'),
-      securityConfig: readFirstValue('securityConfig'),
-      securityProfileId: readFirstValue('securityProfileId'),
-    };
-  }, [
-    agentDisplayName,
-    agentId,
-    referencePrimaryAgent,
-    remotePrimaryAssistant,
-    selectedAgentRecord,
-    selectedAssistant,
-  ]);
-  const setAgentConfigTarget = useAgentConfigStore(state => state.setTarget);
-  React.useEffect(() => {
-    setAgentConfigTarget({
-      agentId,
-      agentName: agentDisplayName,
-      initialAgentConfig: initialAgentConfigForHeader,
-    });
-  }, [agentDisplayName, agentId, initialAgentConfigForHeader, setAgentConfigTarget]);
+  const openAgentConfigForTarget = useAgentConfigStore(state => state.openForTarget);
   const agentDescription = React.useMemo(() => {
     const workspaceDescription =
       agentId === primaryAssistantId
@@ -3059,6 +2960,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const [chatPanelWidth, setChatPanelWidth] = React.useState(NEW_CHAT_PANEL_DEFAULT_WIDTH_PX);
   const lastStreamWorkspaceKeyRef = React.useRef<string | null>(null);
   const [chatsDrawerOpen, setChatsDrawerOpen] = React.useState(false);
+  const [miniChats, setMiniChats] = React.useState<MiniChatDescriptor[]>([]);
   const personalizationReferenceId = isDefaultSelectedWorkspace ? null : selectedWorkspace.id;
   const personalizationEnabled = !isRemoteScopedLocation() && isDefaultSelectedWorkspace;
   const { personalization: homePersonalization, setPersonalization: setHomePersonalization } =
@@ -4482,20 +4384,61 @@ export const NewChatPage = React.memo(function NewChatPage() {
     ]
   );
   const handleRecentConversationClick = React.useCallback(
-    (summary: { id: string; agentId?: string | null }) => {
+    (summary: {
+      id: string;
+      agentId?: string | null;
+      agentName?: string | null;
+      title?: string | null;
+    }) => {
       const sessionId = summary.id?.trim();
       if (!sessionId) {
         return;
       }
-      navigateToRemoteScopedChatSession(sessionId, {
+      const resolvedAgentId = summary.agentId?.trim() || agentId;
+      if (
+        typeof window !== 'undefined' &&
+        window.innerWidth < MIN_FLOATING_CHAT_VIEWPORT_WIDTH
+      ) {
+        setChatsDrawerOpen(false);
+        navigateToRemoteScopedChatSession(sessionId, {
+          mode: 'text',
+          agentId: resolvedAgentId,
+          workspaceId: effectiveRemoteWorkspaceTaskScopeId,
+          deviceId: effectiveRemoteDeviceId,
+        });
+        setCurrentView('new-chat');
+        return;
+      }
+      const participantName = summary.agentName?.trim() || 'Assistant';
+      const nextChat: MiniChatDescriptor = {
+        sessionId,
+        agentId: resolvedAgentId,
+        title: summary.title?.trim() || 'Chat',
+        participants: [{ id: resolvedAgentId, name: participantName }],
+      };
+      setMiniChats(current => {
+        const withoutExisting = current.filter(chat => chat.sessionId !== sessionId);
+        return [...withoutExisting, nextChat].slice(-MAX_MINI_CHATS);
+      });
+    },
+    [agentId, effectiveRemoteDeviceId, effectiveRemoteWorkspaceTaskScopeId, setCurrentView]
+  );
+  const closeMiniChat = React.useCallback((sessionId: string) => {
+    setMiniChats(current => current.filter(chat => chat.sessionId !== sessionId));
+  }, []);
+  const expandMiniChat = React.useCallback(
+    (chat: MiniChatDescriptor) => {
+      closeMiniChat(chat.sessionId);
+      setChatsDrawerOpen(false);
+      navigateToRemoteScopedChatSession(chat.sessionId, {
         mode: 'text',
-        agentId: summary.agentId?.trim() || agentId,
+        agentId: chat.agentId,
         workspaceId: effectiveRemoteWorkspaceTaskScopeId,
         deviceId: effectiveRemoteDeviceId,
       });
       setCurrentView('new-chat');
     },
-    [agentId, effectiveRemoteDeviceId, effectiveRemoteWorkspaceTaskScopeId, setCurrentView]
+    [closeMiniChat, effectiveRemoteDeviceId, effectiveRemoteWorkspaceTaskScopeId, setCurrentView]
   );
 
   const taskRailItems = React.useMemo(
@@ -7780,9 +7723,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
   const canSend = draft.trim().length > 0 || pendingAttachments.length > 0;
   const activeChatSessionId = concreteRouteSessionId;
-  const isConcreteChatRuntimePending = Boolean(
-    activeChatSessionId && isRemoteScopedRoute && !remoteScopedDesktopStreamAuthReady
-  );
   const activeChatAgentId = activeChatSessionId
     ? getCreatedSessionAgentId(activeChatSessionId, routeChatAgentId || sessionLaunchAgentId) ||
       routeChatAgentId ||
@@ -7974,6 +7914,22 @@ export const NewChatPage = React.memo(function NewChatPage() {
       workspaceDeviceEmails={workspaceDeviceEmails}
       devicePreviewSrcs={devicePreviewSrcs}
       deferOpenUntilOptionsReady={headerSelectorOptionsPending}
+      onOpenAgentSettings={target => {
+        const targetName = target.agentName.trim().toLowerCase();
+        const matchingAgent = agents.find(candidate => {
+          const candidateId = normalizePrimaryAssistantAgentId(candidate.id);
+          return (
+            candidateId === normalizePrimaryAssistantAgentId(target.agentId) ||
+            candidate.name?.trim().toLowerCase() === targetName
+          );
+        });
+        const workspaceAgentId =
+          normalizePrimaryAssistantAgentId(matchingAgent?.id ?? target.agentId) ?? ROOT_AGENT_ID;
+        openAgentConfigForTarget({
+          agentId: workspaceAgentId,
+          agentName: target.agentName,
+        });
+      }}
     />
   );
 
@@ -8029,12 +7985,18 @@ export const NewChatPage = React.memo(function NewChatPage() {
         style={{ WebkitAppRegion: 'no-drag', ...pageSurfaceStyle } as React.CSSProperties}
       >
         <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
-        <div className="aglit-new-chat-main-shell relative z-20 flex h-full min-h-0 w-full flex-col px-5 pb-5 pt-4 sm:px-7 sm:pb-7">
+        <div className="aglit-new-chat-main-shell relative z-20 flex h-full min-h-0 w-full flex-col px-2 pb-2 pt-2 sm:px-7 sm:pb-7 sm:pt-4">
           <RemoteWorkspaceHeader
             selector={remoteWorkspaceHeaderSelector}
             chatsOpen={chatsDrawerOpen}
+            chatsPanel={
+              <RecentConversationsPanel
+                hideHeader={true}
+                onConversationClick={summary => handleRecentConversationClick(summary)}
+              />
+            }
             tasksOpen={false}
-            showChatToggle={false}
+            showChatToggle={true}
             todoCount={queuedPendingCount}
             chatMode={activeChatSessionId ? 'existing' : 'new'}
             onToggleChats={() => setChatsDrawerOpen(open => !open)}
@@ -8108,7 +8070,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       >
         <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
         <div
-          className={`aglit-new-chat-main-shell relative z-20 flex h-full min-h-0 w-full flex-col px-5 pb-5 pt-4 sm:px-7 sm:pb-7 ${
+          className={`aglit-new-chat-main-shell relative z-20 flex h-full min-h-0 w-full flex-col px-2 pb-2 pt-2 sm:px-7 sm:pb-7 sm:pt-4 ${
             isRemoteLaunchedDesktopView ? 'is-remote-launched-desktop' : ''
           }`}
         >
@@ -8116,8 +8078,14 @@ export const NewChatPage = React.memo(function NewChatPage() {
             <RemoteWorkspaceHeader
               selector={remoteWorkspaceHeaderSelector}
               chatsOpen={chatsDrawerOpen}
+              chatsPanel={
+                <RecentConversationsPanel
+                  hideHeader={true}
+                  onConversationClick={summary => handleRecentConversationClick(summary)}
+                />
+              }
               tasksOpen={false}
-              showChatToggle={false}
+              showChatToggle={true}
               todoCount={queuedPendingCount}
               chatMode={activeChatSessionId ? 'existing' : 'new'}
               onToggleChats={() => {
@@ -8166,15 +8134,23 @@ export const NewChatPage = React.memo(function NewChatPage() {
       <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
       <div
         className={`aglit-new-chat-main-shell relative z-20 flex h-full min-h-0 w-full flex-col ${
-          fullscreenLiveStreamId ? 'p-0' : 'aglit-new-chat-main-shell-padded px-5 pt-4 sm:px-7'
+          fullscreenLiveStreamId
+            ? 'p-0'
+            : 'aglit-new-chat-main-shell-padded px-2 pt-2 sm:px-7 sm:pt-4'
         } ${isRemoteLaunchedDesktopView ? 'is-remote-launched-desktop' : ''}`}
       >
         {!isRemoteLaunchedDesktopView && !fullscreenLiveStreamId ? (
           <RemoteWorkspaceHeader
             selector={remoteWorkspaceHeaderSelector}
             chatsOpen={chatsDrawerOpen}
+            chatsPanel={
+              <RecentConversationsPanel
+                hideHeader={true}
+                onConversationClick={summary => handleRecentConversationClick(summary)}
+              />
+            }
             tasksOpen={false}
-            showChatToggle={false}
+            showChatToggle={true}
             todoCount={queuedPendingCount}
             chatMode={activeChatSessionId ? 'existing' : 'new'}
             onToggleChats={() => {
@@ -8196,32 +8172,22 @@ export const NewChatPage = React.memo(function NewChatPage() {
         >
           {activeChatSessionId ? (
             <section
-              className={`aglit-new-chat-conversation-surface relative h-full min-h-0 overflow-hidden rounded-[20px] border-0 bg-white ${
+              className={`aglit-new-chat-conversation-surface relative h-full min-h-0 overflow-hidden rounded-[12px] border-0 bg-white sm:rounded-[20px] ${
                 isRemoteLaunchedDesktopView ? 'aglit-new-chat-remote-desktop-panel' : ''
               }`}
             >
-              {isConcreteChatRuntimePending ? (
-                <div
-                  className="flex h-full w-full items-center justify-center bg-white text-sm font-medium text-neutral-600"
-                  role="status"
-                  aria-live="polite"
-                >
-                  Loading Conversation
-                </div>
-              ) : (
-                <RemoteChatPage
-                  key={`${activeChatAgentId}:${activeChatSessionId}:${routeMode}`}
-                  initialSurface="desktop"
-                  publicStreamSessionIdOverride={streamOnlySessionId}
-                  embeddedPanel={false}
-                  onEmbeddedClose={closeActiveChatPanel}
-                />
-              )}
+              <RemoteChatPage
+                key={`${activeChatAgentId}:${activeChatSessionId}:${routeMode}`}
+                initialSurface="desktop"
+                publicStreamSessionIdOverride={streamOnlySessionId}
+                embeddedPanel={false}
+                onEmbeddedClose={closeActiveChatPanel}
+              />
             </section>
           ) : (
             <section
               data-aglit-mobile-stream-surface="true"
-              className={`aglit-new-chat-desktop-frame relative flex h-full min-h-0 flex-col overflow-hidden rounded-[20px] border-0 bg-white ${
+              className={`aglit-new-chat-desktop-frame relative flex h-full min-h-0 flex-col overflow-hidden rounded-[12px] border-0 bg-white sm:rounded-[20px] ${
                 rightChatPanelOpen ? 'is-chat-open' : ''
               } ${
                 fullscreenLiveStreamId ? 'is-stream-fullscreen' : ''
@@ -8355,7 +8321,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
               ) : null}
 
               <aside
-                className={`aglit-new-chat-drawer absolute inset-0 z-30 h-full w-full rounded-[20px] border-0 bg-white shadow-none transition-all duration-300 ease-out ${
+                className={`aglit-new-chat-drawer absolute inset-0 z-30 h-full w-full rounded-[12px] border-0 bg-white shadow-none transition-all duration-300 ease-out sm:rounded-[20px] ${
                   rightChatPanelOpen
                     ? 'translate-x-0 opacity-100'
                     : 'pointer-events-none translate-x-[calc(100%+2rem)] opacity-0'
@@ -8386,22 +8352,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
           )}
         </main>
       </div>
-      <NewChatSideDrawer
-        open={chatsDrawerOpen}
-        title="Chats"
-        onClose={() => setChatsDrawerOpen(false)}
-        className="aglit-new-chat-recents-drawer"
-      >
-        {chatsDrawerOpen ? (
-          <RecentConversationsPanel
-            hideHeader={true}
-            onConversationClick={summary => {
-              setChatsDrawerOpen(false);
-              handleRecentConversationClick(summary);
-            }}
-          />
-        ) : null}
-      </NewChatSideDrawer>
+      <WebChatDock
+        chats={miniChats}
+        workspaceId={effectiveRemoteWorkspaceTaskScopeId}
+        deviceId={effectiveRemoteDeviceId}
+        onClose={closeMiniChat}
+        onExpand={expandMiniChat}
+      />
       {inlineVoiceSession ? (
         <div className="fixed inset-0 z-50 bg-slate-950">
           <ChatDialog

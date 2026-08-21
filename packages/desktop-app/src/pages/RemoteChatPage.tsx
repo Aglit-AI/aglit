@@ -2293,8 +2293,10 @@ export function RemoteChatPage({
     if (typeof window === 'undefined') {
       return false;
     }
-    return new URLSearchParams(window.location.search).get('audit')?.trim() === '1';
+    const auditMode = new URLSearchParams(window.location.search).get('audit')?.trim();
+    return auditMode === '1' || auditMode === 'full';
   }, [urlRewriteRevision]);
+  const includeFullToolDataForAudit = isAuditMode;
 
   // Keep requiresTwoFactorRef in sync with state so the callback can read
   // the latest value without needing requiresTwoFactor in the dependency array
@@ -5190,10 +5192,9 @@ export function RemoteChatPage({
       );
     };
 
-    // A concrete chat has one explicit hydration owner. Hosted /devices routes used to
-    // skip this preload and silently rely on ChatDialog to recover, leaving a blank
-    // surface for older or slower conversations.
-    const shouldBlockOnInitialPreload = true;
+    // Paint the cached/placeholder snapshot immediately. The bounded initial page refreshes
+    // in the background; stream/runtime readiness must not hide already available chat data.
+    const shouldBlockOnInitialPreload = false;
     setInitialSessionSnapshot(preloadSnapshot);
     setIsInitialSessionSnapshotReady(!shouldBlockOnInitialPreload);
     setIsInitialSessionSnapshotLoading(shouldBlockOnInitialPreload);
@@ -5245,9 +5246,9 @@ export function RemoteChatPage({
             sessionAgentId ?? undefined,
             {
               includeMessages: true,
-              includeToolExecutions: false,
-              includeFullToolData: false,
-              messageLimit: REMOTE_EXISTING_CHAT_INITIAL_MESSAGE_LIMIT,
+              includeToolExecutions: isAuditMode,
+              includeFullToolData: includeFullToolDataForAudit,
+              messageLimit: isAuditMode ? 50 : REMOTE_EXISTING_CHAT_INITIAL_MESSAGE_LIMIT,
               messageOffset: 0,
             },
             effectiveWorkspaceId
@@ -5343,6 +5344,7 @@ export function RemoteChatPage({
     remoteResolvedContext?.resolvedAgentId,
     remoteWorkspacePrimaryAssistantAgentId,
     isAuditMode,
+    includeFullToolDataForAudit,
     remoteNewChatLaunchGateVersion,
   ]);
 
@@ -5378,9 +5380,9 @@ export function RemoteChatPage({
           sessionAgentId ?? undefined,
           {
             includeMessages: true,
-            includeToolExecutions: false,
-            includeFullToolData: false,
-            messageLimit: REMOTE_EXISTING_CHAT_INITIAL_MESSAGE_LIMIT,
+            includeToolExecutions: isAuditMode,
+            includeFullToolData: includeFullToolDataForAudit,
+            messageLimit: isAuditMode ? 50 : REMOTE_EXISTING_CHAT_INITIAL_MESSAGE_LIMIT,
             messageOffset: 0,
           },
           effectiveWorkspaceId
@@ -5450,6 +5452,7 @@ export function RemoteChatPage({
     remoteResolvedContext?.resolvedAgentId,
     remoteWorkspacePrimaryAssistantAgentId,
     isAuditMode,
+    includeFullToolDataForAudit,
     remoteNewChatLaunchGateVersion,
     processingRemoteNewChatLaunchSessionId,
   ]);
@@ -6119,16 +6122,6 @@ export function RemoteChatPage({
       />
       {hasMainContent ? (
         <main className="flex flex-1 min-h-0 max-h-full flex-col overflow-hidden">
-          {showSessionLoading ? (
-            <div
-              className="flex shrink-0 items-center justify-center gap-2 border-b border-neutral-200 bg-white/90 px-3 py-2 text-xs text-neutral-600"
-              role="status"
-              aria-live="polite"
-            >
-              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-              <span>Loading conversation</span>
-            </div>
-          ) : null}
           <ChatDialog
             key={remoteChatDialogKey}
             isOpen={true}
@@ -6150,6 +6143,7 @@ export function RemoteChatPage({
               }
             }}
             initialSession={initialSessionSnapshot}
+            conversationLoading={showSessionLoading}
             workspaceBrandingScope={toWorkspaceBrandingScope(remoteWorkspace)}
             forkSessionId={forkSessionId}
             allowSessionActions={true}

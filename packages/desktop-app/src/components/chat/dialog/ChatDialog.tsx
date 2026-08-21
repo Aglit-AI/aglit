@@ -4965,7 +4965,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     void (async () => {
       try {
         const result = await executeTool({
-          toolName: 'p1_avatar',
+          toolName: 'p1_system',
           args: {
             action: 'speak',
             text: phrase,

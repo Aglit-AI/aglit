@@ -23,6 +23,12 @@
       tags: [Chats]
       parameters:
         - $ref: '#/components/parameters/SessionId'
+        - name: agentId
+          in: query
+          required: true
+          description: Agent that owns the session.
+          schema:
+            type: string
       responses:
         '200':
           description: SSE event stream

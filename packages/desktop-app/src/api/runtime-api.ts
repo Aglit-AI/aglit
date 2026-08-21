@@ -3346,10 +3346,11 @@ export class RuntimeAPI {
             path: appendWorkspaceIdIfProvided(path, targetWorkspaceId),
           });
         }
+        const scopedStatePath = appendQueryParamIfMissing(path, 'agentId', targetAgentId);
         return await makeRequest<Record<string, any>>(
           this.context,
           'GET',
-          appendWorkspaceIdIfProvided(path, targetWorkspaceId),
+          appendWorkspaceIdIfProvided(scopedStatePath, targetWorkspaceId),
           undefined,
           {
             sessionId,

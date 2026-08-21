@@ -2273,7 +2273,11 @@ const listInactiveCodexSessionRoots = (): InactiveCodexSessionRoot[] => {
 };
 
 const getTimelineToolName = (entry: SessionTimelineLogEntry): string => {
-  const raw = entry.toolName ?? entry.tool_name ?? entry.metadata?.toolUse;
+  const raw =
+    entry.toolName ??
+    entry.tool_name ??
+    entry.metadata?.toolUse ??
+    (entry.metadata as Record<string, unknown> | undefined)?.resolvedToolId;
   return typeof raw === 'string' ? raw.trim() : '';
 };
 
@@ -2295,9 +2299,25 @@ const isExplicitChatFinishEntry = (entry: SessionTimelineLogEntry): boolean => {
   if (entry.role !== 'tool' || getTimelineToolName(entry) !== 'p1_system') {
     return false;
   }
+  if (
+    entry.is_error === true ||
+    (entry.metadata as Record<string, unknown> | undefined)?.isExecuting === true ||
+    entry.content === 'PENDING_EXECUTION'
+  ) {
+    return false;
+  }
   const action = getTimelineToolAction(entry);
   return action === 'respond_to_user' || action === 'request_clarification';
 };
+
+const hasCompletedClarificationHandoff = (sessionPath: string): boolean =>
+  readRecentSessionTimelineEntries(sessionPath, {
+    limit: RECOVERY_TIMELINE_ENTRY_LIMIT,
+    newestFirst: true,
+  }).some(
+    entry =>
+      isExplicitChatFinishEntry(entry) && getTimelineToolAction(entry) === 'request_clarification'
+  );
 
 const hasUnfinishedUserRequestInTimeline = (
   sessionPath: string,
@@ -2489,17 +2509,70 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
       typeof record.sessionId === 'string' && record.sessionId.trim().length > 0
         ? record.sessionId.trim()
         : null;
+    const persistedSessionPath = recordSessionId
+      ? resolvePersistedInvocationSessionPath(record)
+      : null;
+    const protectedTodoState = recordSessionId
+      ? readPersistedUnresolvedTodoSummary(
+          recordSessionId,
+          persistedSessionPath ??
+            path.join(PathManager.getUserDataPath(), 'sessions', recordSessionId)
+        )
+      : { hasUnresolvedTodos: false };
+    const hasAwaitingUserState =
+      record.awaitingUserMessage === true || record.hasPendingApproval === true;
+    const hasValidAwaitingUserState =
+      hasAwaitingUserState &&
+      (!protectedTodoState.hasUnresolvedTodos ||
+        (persistedSessionPath !== null && hasCompletedClarificationHandoff(persistedSessionPath)));
     if (
       record.prewarm === true ||
       record.hiddenUntilUserMessage === true ||
-      record.awaitingUserMessage === true ||
       record.pausedByUser === true ||
-      record.hasPendingApproval === true
+      hasValidAwaitingUserState
     ) {
       if (recordSessionId) {
         inactiveRecoverySkippedSessionIds.add(recordSessionId);
       }
       continue;
+    }
+
+    if (hasAwaitingUserState && protectedTodoState.hasUnresolvedTodos && recordSessionId) {
+      console.warn(
+        `[ProviderInvocationRegistry] Clearing invalid awaiting-user handoff with autonomous todos before Codex recovery session=${recordSessionId}`
+      );
+      record.awaitingUserMessage = false;
+      record.hiddenUntilUserMessage = false;
+      record.hasPendingApproval = false;
+      record.status = 'ended';
+      writeJsonFileAtomicallySync(getInvocationPath(record.streamId), record);
+      hmrState.persistedInvocationRecordsCache?.set(
+        path.basename(getInvocationPath(record.streamId)),
+        {
+          ...record,
+        }
+      );
+      if (persistedSessionPath) {
+        const configPath = path.join(persistedSessionPath, 'session-config.json');
+        const config = readJsonObjectFile(configPath);
+        if (config) {
+          writeJsonFileAtomicallySync(configPath, {
+            ...config,
+            awaitingUserMessage: false,
+            hiddenUntilUserMessage: false,
+            updatedAt: new Date().toISOString(),
+          });
+        }
+      }
+      try {
+        const { PausedToolService } = await import('../agent/paused-tool-service');
+        container.resolve(PausedToolService).clearPendingApprovalsForSession(recordSessionId);
+      } catch (error) {
+        console.warn(
+          `[ProviderInvocationRegistry] Failed to clear invalid pending input card for ${recordSessionId}:`,
+          error
+        );
+      }
     }
 
     if (provider !== 'codex' || !recordSessionId || !record.agentId) {
@@ -6608,7 +6681,7 @@ export class ChatOrchestratorService {
             `There are unresolved todos that must be resolved before you finalize. ` +
             `Resume the real task work now at the first unresolved todo; do not repeat completed todos or re-verify work already marked done. ` +
             `Your next meaningful action must advance an unresolved todo with actual tools. ` +
-            `Do not emit status-only acknowledgements, do not just say you are continuing, and do not call p1_avatar merely to narrate progress. ` +
+            `Do not emit status-only acknowledgements, do not just say you are continuing, and do not call p1_system action=speak merely to narrate progress. ` +
             `If the task already names the required tools or actions, use them directly instead of inspecting tool schemas, reading local source files, or running terminal searches. ` +
             `If a workbook, document, browser tab, or other output artifact already exists, keep filling that real artifact instead of researching how to do it. ` +
             `If you need terminal inspection, prefer p1_terminal open + type + view so the terminal stream stays visible; do not default to p1_terminal query unless the task explicitly requires a read-only one-shot query. ` +

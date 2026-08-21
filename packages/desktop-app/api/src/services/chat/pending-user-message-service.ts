@@ -13,7 +13,15 @@ interface PendingUserMessageEntry {
   displayMessage?: string;
   hiddenFromConversation?: boolean;
   source?: string;
+  idempotencyKey?: string;
   queuedAt?: number;
+}
+
+interface PendingUserMessageOptions {
+  displayMessage?: string;
+  hiddenFromConversation?: boolean;
+  source?: string;
+  idempotencyKey?: string;
 }
 
 interface PendingUserMessageHMRState {
@@ -24,6 +32,7 @@ interface PendingUserMessageHMRState {
   lastDeliveredMessageChars: Map<string, number>;
   lastDeliveredDisplayMessage: Map<string, string>;
   lastDeliveredHiddenFromConversation: Map<string, boolean>;
+  deliveredIdempotencyKeys: Map<string, Map<string, number>>;
 }
 
 const HMR_STATE_KEY = '__aglit_pending_user_message_hmr_state__';
@@ -38,11 +47,38 @@ if (!globalAny[HMR_STATE_KEY]) {
     lastDeliveredMessageChars: new Map<string, number>(),
     lastDeliveredDisplayMessage: new Map<string, string>(),
     lastDeliveredHiddenFromConversation: new Map<string, boolean>(),
+    deliveredIdempotencyKeys: new Map<string, Map<string, number>>(),
   };
 }
 
 const hmrState = globalAny[HMR_STATE_KEY];
+hmrState.deliveredIdempotencyKeys ??= new Map<string, Map<string, number>>();
 const DEBUG_REJECTION_REASON = process.env.AGLIT_DEBUG_REJECTION_REASON === '1';
+const DELIVERED_IDEMPOTENCY_TTL_MS = 10 * 60_000;
+
+const INTERNAL_FOLLOW_UP_PREFIXES = [
+  '[INSTRUCTIONS] A pending tool request was declined.',
+  '[INSTRUCTIONS] User follow-up received while the tool was running.',
+  '[INSTRUCTIONS] User follow-up received while waiting.',
+] as const;
+
+/**
+ * Remove one transport-owned follow-up envelope while preserving the user's payload verbatim.
+ * This intentionally recognizes only Aglit's exact internal prefixes so ordinary user text that
+ * happens to mention `[INSTRUCTIONS]` or `[USER MESSAGE]` is never rewritten.
+ */
+export const unwrapInternalFollowUpEnvelope = (message: string): string => {
+  const trimmed = message.trim();
+  if (!INTERNAL_FOLLOW_UP_PREFIXES.some(prefix => trimmed.startsWith(prefix))) {
+    return trimmed;
+  }
+  const userMessageMarker = '\n\n[USER MESSAGE] ';
+  const markerIndex = trimmed.indexOf(userMessageMarker);
+  if (markerIndex < 0) {
+    return '';
+  }
+  return trimmed.slice(markerIndex + userMessageMarker.length).trim();
+};
 
 const normalizePendingMessage = (message: string): string => message.replace(/\s+/g, ' ').trim();
 
@@ -76,6 +112,19 @@ export class PendingUserMessageService {
   private lastDeliveredMessageChars = hmrState.lastDeliveredMessageChars;
   private lastDeliveredDisplayMessage = hmrState.lastDeliveredDisplayMessage;
   private lastDeliveredHiddenFromConversation = hmrState.lastDeliveredHiddenFromConversation;
+  private deliveredIdempotencyKeys = hmrState.deliveredIdempotencyKeys;
+
+  private hasDeliveredIdempotencyKey(sessionId: string, idempotencyKey?: string): boolean {
+    if (!idempotencyKey) return false;
+    const now = Date.now();
+    const delivered = this.deliveredIdempotencyKeys.get(sessionId);
+    if (!delivered) return false;
+    for (const [key, expiresAt] of delivered) {
+      if (expiresAt <= now) delivered.delete(key);
+    }
+    if (delivered.size === 0) this.deliveredIdempotencyKeys.delete(sessionId);
+    return (delivered.get(idempotencyKey) ?? 0) > now;
+  }
 
   private recordDeliveredMeta(sessionId: string, entry: PendingUserMessageEntry): void {
     if (!sessionId) {
@@ -91,20 +140,24 @@ export class PendingUserMessageService {
     } else {
       this.lastDeliveredHiddenFromConversation.delete(sessionId);
     }
+    if (entry.idempotencyKey) {
+      const delivered = this.deliveredIdempotencyKeys.get(sessionId) ?? new Map<string, number>();
+      delivered.set(entry.idempotencyKey, Date.now() + DELIVERED_IDEMPOTENCY_TTL_MS);
+      this.deliveredIdempotencyKeys.set(sessionId, delivered);
+    }
   }
 
   /**
    * Queue a user message to be included in the next tool response
    */
-  queue(
-    sessionId: string,
-    message: string,
-    options?: { displayMessage?: string; hiddenFromConversation?: boolean; source?: string }
-  ): void {
+  queue(sessionId: string, message: string, options?: PendingUserMessageOptions): void {
     if (!sessionId || !message?.trim()) {
       return;
     }
     const trimmed = message.trim();
+    if (this.hasDeliveredIdempotencyKey(sessionId, options?.idempotencyKey)) {
+      return;
+    }
     const queuedAt = Date.now();
     const waiters = this.pendingWaiters.get(sessionId);
     if (waiters && waiters.size > 0) {
@@ -115,6 +168,7 @@ export class PendingUserMessageService {
         displayMessage: options?.displayMessage,
         hiddenFromConversation: options?.hiddenFromConversation,
         source: options?.source,
+        idempotencyKey: options?.idempotencyKey,
       });
       waiters.forEach(resolve => resolve(trimmed));
       console.log(
@@ -132,6 +186,9 @@ export class PendingUserMessageService {
     const queued = this.pendingMessages.get(sessionId) ?? [];
     const normalizedQueuedMessage = normalizePendingMessage(trimmed);
     const duplicateQueued = queued.some(entry => {
+      if (options?.idempotencyKey && entry.idempotencyKey === options.idempotencyKey) {
+        return true;
+      }
       if (normalizePendingMessage(entry.message) !== normalizedQueuedMessage) {
         return false;
       }
@@ -158,6 +215,7 @@ export class PendingUserMessageService {
       displayMessage: options?.displayMessage,
       hiddenFromConversation: options?.hiddenFromConversation,
       source: options?.source,
+      idempotencyKey: options?.idempotencyKey,
       queuedAt,
     });
     this.pendingMessages.set(sessionId, queued);
@@ -180,10 +238,13 @@ export class PendingUserMessageService {
   tryDeliverToWaiter(
     sessionId: string,
     message: string,
-    options?: { displayMessage?: string; hiddenFromConversation?: boolean; source?: string }
+    options?: PendingUserMessageOptions
   ): boolean {
     if (!sessionId || !message?.trim()) {
       return false;
+    }
+    if (this.hasDeliveredIdempotencyKey(sessionId, options?.idempotencyKey)) {
+      return true;
     }
     const waiters = this.pendingWaiters.get(sessionId);
     if (waiters && waiters.size > 0) {
@@ -195,6 +256,7 @@ export class PendingUserMessageService {
         displayMessage: options?.displayMessage,
         hiddenFromConversation: options?.hiddenFromConversation,
         source: options?.source,
+        idempotencyKey: options?.idempotencyKey,
       });
       waiters.forEach(resolve => resolve(trimmed));
       if (DEBUG_REJECTION_REASON && options?.source === 'tool_rejection_reason') {
@@ -256,6 +318,7 @@ export class PendingUserMessageService {
       return [];
     }
     this.pendingMessages.delete(sessionId);
+    queued.forEach(entry => this.recordDeliveredMeta(sessionId, entry));
     if (DEBUG_REJECTION_REASON) {
       const rejectionEntries = queued.filter(entry => entry.source === 'tool_rejection_reason');
       if (rejectionEntries.length > 0) {
@@ -302,6 +365,7 @@ export class PendingUserMessageService {
     this.lastDeliveredMessageChars.delete(sessionId);
     this.lastDeliveredDisplayMessage.delete(sessionId);
     this.lastDeliveredHiddenFromConversation.delete(sessionId);
+    this.deliveredIdempotencyKeys.delete(sessionId);
   }
 
   /**
@@ -352,6 +416,7 @@ export class PendingUserMessageService {
     this.lastDeliveredMessageChars.clear();
     this.lastDeliveredDisplayMessage.clear();
     this.lastDeliveredHiddenFromConversation.clear();
+    this.deliveredIdempotencyKeys.clear();
   }
 
   /**
@@ -371,6 +436,7 @@ export class PendingUserMessageService {
     this.lastDeliveredMessageChars.delete(sessionId);
     this.lastDeliveredDisplayMessage.delete(sessionId);
     this.lastDeliveredHiddenFromConversation.delete(sessionId);
+    this.deliveredIdempotencyKeys.delete(sessionId);
   }
 
   /**

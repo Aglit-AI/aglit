@@ -706,6 +706,12 @@ paths:
             $ref: '#/components/schemas/SessionId'
         - name: agentId
           in: query
+          required: true
+          description: Agent that owns the session.
+          schema:
+            type: string
+        - name: agentId
+          in: query
           schema:
             $ref: '#/components/schemas/AgentId'
         - name: includeMessages

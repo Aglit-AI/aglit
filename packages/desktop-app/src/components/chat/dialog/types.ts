@@ -72,6 +72,8 @@ export type ChatDialogProps = {
   onAutoLaunchComplete?: () => void;
   sessionId?: string | null;
   initialSession?: SessionConversation | null;
+  /** Keep the empty timeline non-interactive while an existing conversation hydrates. */
+  conversationLoading?: boolean;
   messagePlaceholder?: string;
   allowSessionActions?: boolean;
   inlineModeOverride?: boolean;

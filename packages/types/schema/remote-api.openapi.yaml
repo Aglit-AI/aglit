@@ -645,6 +645,12 @@ paths:
             description: Chat session identifier
         - name: agentId
           in: query
+          required: true
+          description: Agent that owns the session.
+          schema:
+            type: string
+        - name: agentId
+          in: query
           schema:
             type: string
             description: Agent identifier

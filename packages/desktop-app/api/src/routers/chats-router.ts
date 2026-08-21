@@ -50,7 +50,10 @@ import { SystemSettingsService } from '../services/system-settings-service';
 import { ConversationSearchService } from '../services/chat/conversation-search-service';
 import { ChatHistoryService } from '../services/chat/chat-history-service';
 import { initializeAgentSession } from '../services/chat/session-init-service';
-import { readSessionAgentIdFromPath } from '../services/chat/session-path-resolver';
+import {
+  getAgentSessionPath,
+  readSessionAgentIdFromPath,
+} from '../services/chat/session-path-resolver';
 import { ProactiveExamplePhrasesService } from '../services/chat/proactive-example-phrases-service';
 import { PersonalizationService } from '../services/home/personalization-service';
 import { resolveManagedWorkspacePrimaryAgentId } from '../services/workspace/workspace-service';
@@ -534,7 +537,27 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     storageMgr: FileStorageManager | undefined
   ): string | null => {
     if (explicitAgentId && explicitAgentId.trim().length > 0) {
-      return explicitAgentId.trim();
+      const scopedAgentId = explicitAgentId.trim();
+      if (!storageMgr) {
+        return null;
+      }
+      try {
+        const scopedSessionPath = getAgentSessionPath(storageMgr, scopedAgentId, sessionId, {
+          ensureParent: false,
+        });
+        if (!fs.existsSync(scopedSessionPath)) {
+          return null;
+        }
+        return readSessionAgentIdFromPath(scopedSessionPath) === scopedAgentId
+          ? scopedAgentId
+          : null;
+      } catch (error) {
+        console.warn(
+          `⚠️ [ChatsRouter] Failed to verify scoped session ${sessionId} for agent ${scopedAgentId}:`,
+          error
+        );
+        return null;
+      }
     }
 
     const active = getActiveProviderInvocations().find(
@@ -689,12 +712,22 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   const sessionEventsStreamHandler = createTypedHandler<'/chats/{sessionId}/events/stream', 'get'>(
     async (req, res) => {
       const { sessionId } = req.params;
+      const explicitAgentId =
+        typeof req.query.agentId === 'string' ? req.query.agentId.trim() : undefined;
       const remoteReq = req as RemoteAccessRequest;
       applyRemoteSseHeaders(remoteReq, res);
 
       if (!sessionId) {
         // SSE headers are already set by BaseRouter, so use SSE format for errors
         writeRemoteSseData(remoteReq, res, { type: 'error', error: 'Session ID is required' });
+        res.end();
+        return;
+      }
+      if (!explicitAgentId) {
+        writeRemoteSseData(remoteReq, res, {
+          type: 'error',
+          error: 'Agent ID is required',
+        });
         res.end();
         return;
       }
@@ -706,7 +739,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
       // Find the active session
       const findActiveSession = () =>
-        getActiveProviderInvocations().find(s => s.sessionId === sessionId) ?? null;
+        getActiveProviderInvocations().find(
+          s =>
+            s.sessionId === sessionId &&
+            (!explicitAgentId || s.agentId === explicitAgentId)
+        ) ?? null;
 
       let session = findActiveSession();
       if (!session) {
@@ -804,7 +841,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
       // If no active invocation, check if the session exists on disk (idle session)
       if (!session) {
-        const agentIdForSession = resolveAgentIdForSession(sessionId, undefined, storageManager);
+        const agentIdForSession = resolveAgentIdForSession(
+          sessionId,
+          explicitAgentId,
+          storageManager
+        );
 
         if (!agentIdForSession) {
           // Session doesn't exist at all - send stop

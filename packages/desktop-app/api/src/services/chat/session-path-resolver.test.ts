@@ -62,7 +62,7 @@ describe('session-path-resolver', () => {
     expect(readSessionAgentIdFromPath(legacySessionPath)).toBe('aglit-agle-agent');
   });
 
-  it('keeps a matching legacy global transcript canonical over an agent-scoped shadow', () => {
+  it('keeps agent-scoped storage canonical when a matching legacy global session exists', () => {
     const storageManager = createStorageManager();
     const sessionId = 'split-session';
     const agentSessionPath = path.join(tmpRoot, 'agents', 'agent-one', 'sessions', sessionId);
@@ -76,7 +76,7 @@ describe('session-path-resolver', () => {
     );
 
     expect(resolveSessionPath(storageManager, { agentId: 'agent-one', sessionId })).toBe(
-      globalSessionPath
+      agentSessionPath
     );
     expect(resolveSessionPath(storageManager, { sessionId })).toBe(globalSessionPath);
   });

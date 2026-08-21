@@ -70,6 +70,60 @@ const SESSION_DETAIL_TOOL_STATE_SCAN_LIMIT = 200;
 const DEFAULT_FULL_TOOL_DATA_TOOL_EXECUTION_LIMIT = 40;
 const TOOL_RESULT_PROJECTION_TEXT_LIMIT = 20_000;
 const SPAWNED_SUBSESSION_TOOL_SCAN_LIMIT = 80;
+
+const normalizeApprovalArgumentsForComparison = (value: unknown): unknown => {
+  if (Array.isArray(value)) {
+    return value.map(normalizeApprovalArgumentsForComparison);
+  }
+  if (!value || typeof value !== 'object') {
+    return value;
+  }
+  const normalized: Record<string, unknown> = {};
+  for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+    if (key.startsWith('x_aglit_') || key.startsWith('__')) {
+      continue;
+    }
+    normalized[key] = normalizeApprovalArgumentsForComparison(
+      (value as Record<string, unknown>)[key]
+    );
+  }
+  return normalized;
+};
+
+const buildApprovalExecutionSignature = (execution: ToolExecutionRecord): string | null => {
+  const toolName =
+    (typeof execution.toolId === 'string' && execution.toolId.trim()) ||
+    (typeof execution.toolName === 'string' && execution.toolName.trim()) ||
+    '';
+  if (!toolName || !execution.arguments || typeof execution.arguments !== 'object') {
+    return null;
+  }
+  return `${toolName}:${JSON.stringify(
+    normalizeApprovalArgumentsForComparison(execution.arguments)
+  )}`;
+};
+
+const isResolvedSuccessfulToolExecution = (execution: ToolExecutionRecord): boolean => {
+  if (execution.isError === true) {
+    return false;
+  }
+  const approvalStatus =
+    typeof execution.approvalStatus === 'string'
+      ? execution.approvalStatus.trim().toLowerCase()
+      : '';
+  if (approvalStatus === 'approved') {
+    return true;
+  }
+  const metadataApprovalStatus =
+    typeof execution.metadata?.approvalStatus === 'string'
+      ? execution.metadata.approvalStatus.trim().toLowerCase()
+      : '';
+  if (metadataApprovalStatus === 'approved' || metadataApprovalStatus === 'not_required') {
+    return true;
+  }
+  const result = typeof execution.result === 'string' ? execution.result.trim() : '';
+  return result.length > 0 && result !== 'PENDING_APPROVAL' && result !== 'PENDING_EXECUTION';
+};
 const UPL_PRESSURE_FAST_RECENTS_ENABLED = process.env.AGLIT_UPL_PRESSURE_FAST_RECENTS !== '0';
 const UPL_PRESSURE_LOAD_RATIO = Number.parseFloat(
   process.env.AGLIT_UPL_PRESSURE_LOAD_RATIO || '0.75'
@@ -3188,6 +3242,7 @@ export class ChatHistoryService {
     let pausedAction: SessionPausedAction | null = null;
     const livePausedAction = this.pausedToolService.getSessionPausedAction(sessionId);
     const resolvedApprovalTargetIds = new Set<string>();
+    const supersededPendingApprovalIds = new Set<string>();
     if (allToolExecutions.length > 0) {
       for (const execution of allToolExecutions) {
         if (execution.toolName !== 'p1_approvals') {
@@ -3217,9 +3272,39 @@ export class ChatHistoryService {
         }
       }
 
+      for (let index = 0; index < allToolExecutions.length; index += 1) {
+        const execution = allToolExecutions[index];
+        if (execution.approvalStatus !== 'pending') {
+          continue;
+        }
+        const signature = buildApprovalExecutionSignature(execution);
+        if (!signature) {
+          continue;
+        }
+        const executionTime =
+          execution.timestamp instanceof Date ? execution.timestamp.getTime() : 0;
+        const hasNewerResolvedEquivalent = allToolExecutions.some(candidate => {
+          if (candidate.id === execution.id || !isResolvedSuccessfulToolExecution(candidate)) {
+            return false;
+          }
+          const candidateTime =
+            candidate.timestamp instanceof Date ? candidate.timestamp.getTime() : 0;
+          return (
+            candidateTime > executionTime &&
+            buildApprovalExecutionSignature(candidate) === signature
+          );
+        });
+        if (hasNewerResolvedEquivalent) {
+          supersededPendingApprovalIds.add(execution.id);
+        }
+      }
+
       for (let index = allToolExecutions.length - 1; index >= 0; index -= 1) {
         const execution = allToolExecutions[index];
-        if (resolvedApprovalTargetIds.has(execution.id)) {
+        if (
+          resolvedApprovalTargetIds.has(execution.id) ||
+          supersededPendingApprovalIds.has(execution.id)
+        ) {
           continue;
         }
         if (execution.approvalStatus === 'pending') {
@@ -3349,7 +3434,9 @@ export class ChatHistoryService {
           execution.approvalStatus === 'pending'
             ? resolvedApprovalTargetIds.has(execution.id)
               ? 'approved'
-              : undefined
+              : supersededPendingApprovalIds.has(execution.id)
+                ? 'rejected'
+                : undefined
             : execution.approvalStatus;
         const metadataApprovalStatus =
           typeof metadata?.approvalStatus === 'string'
@@ -3358,9 +3445,22 @@ export class ChatHistoryService {
         if (metadataApprovalStatus === 'pending' || metadataApprovalStatus === 'pending_approval') {
           if (resolvedApprovalTargetIds.has(execution.id)) {
             metadata!.approvalStatus = 'approved';
+          } else if (supersededPendingApprovalIds.has(execution.id)) {
+            metadata!.approvalStatus = 'rejected';
+            metadata!.status = 'rejected';
           } else {
             delete metadata!.approvalStatus;
           }
+        }
+
+        if (supersededPendingApprovalIds.has(execution.id)) {
+          return {
+            ...execution,
+            result: 'Approval superseded by a newer completed equivalent tool execution.',
+            metadata,
+            approvalStatus: 'rejected',
+            requiresApproval: false,
+          };
         }
 
         const metadataStatus =
@@ -3795,11 +3895,27 @@ ${toolsList}
       }
     };
 
+    const isUserFacingSystemResponse = (entry: ConversationLogEntry): boolean => {
+      const toolName =
+        entry.tool_name ||
+        entry.toolName ||
+        (entry.metadata as Record<string, unknown> | undefined)?.resolvedToolId;
+      const args = entry.arguments as Record<string, unknown> | undefined;
+      const action = typeof args?.action === 'string' ? args.action.trim() : '';
+      return (
+        toolName === 'p1_system' &&
+        (action === 'request_clarification' || action === 'respond_to_user' || action === 'speak')
+      );
+    };
+
     const timelineEntries =
       options.readLimit !== undefined
         ? readRecentSessionTimelineEntries(sessionPath, {
             limit: options.readLimit,
-            predicate: entry => entry.role === 'tool' && !this.isConversationEntryHidden(entry),
+            predicate: entry =>
+              entry.role === 'tool' &&
+              (!this.isConversationEntryHidden(entry) ||
+                isUserFacingSystemResponse(entry as ConversationLogEntry)),
           })
         : this.readSessionTimelineEntries(sessionPath);
     if (timelineEntries.length === 0) {
@@ -3827,6 +3943,11 @@ ${toolsList}
             | undefined;
           const provider = (entryMetadata?.provider || '').toLowerCase();
           const entryToolName = entry.tool_name || entry.toolName || 'unknown';
+          const forceVisible = isUserFacingSystemResponse(entry);
+          if (forceVisible && entryMetadata) {
+            delete entryMetadata.hiddenFromConversation;
+            delete entryMetadata.hidden_from_conversation;
+          }
           const isPendingApproval = entry.content === 'PENDING_APPROVAL';
           const isPendingExecution =
             entry.content === 'PENDING_EXECUTION' || entryMetadata?.isExecuting === true;
@@ -3871,7 +3992,8 @@ ${toolsList}
           };
           const entryHidden = this.isConversationEntryHidden(entry);
           const hiddenFromConversation =
-            entryHidden || (entryMetadata?.excludeFromLLM === true ? true : false);
+            !forceVisible &&
+            (entryHidden || (entryMetadata?.excludeFromLLM === true ? true : false));
           if (hiddenFromConversation) {
             continue;
           }

@@ -236,6 +236,17 @@ describe('NewChatPage stream and composer layout', () => {
     expect(gutterRule).toContain('background: #020617 !important');
   });
 
+  it('keeps desktop stream and chat panes side by side with a smooth resize', () => {
+    expect(indexCss).toContain(
+      '.aglit-remote-chat-layout .aglit-public-stream-chat-layout {\n    flex-direction: row;'
+    );
+    expect(indexCss).toContain('flex-basis 360ms cubic-bezier(0.22, 1, 0.36, 1)');
+    expect(indexCss).toContain(
+      '.aglit-remote-chat-layout .aglit-public-stream-resize-handle {\n    display: flex;'
+    );
+    expect(indexCss).toContain('@media (prefers-reduced-motion: reduce)');
+  });
+
   it('limits compact-height stream sizing to the stacked remote layout', () => {
     const stackedStreamRule = readBlock(
       narrowLayoutCss,

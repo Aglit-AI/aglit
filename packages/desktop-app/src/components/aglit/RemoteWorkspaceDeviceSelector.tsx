@@ -17,6 +17,7 @@ import {
   MemoryStick,
   MonitorSmartphone,
   RefreshCw,
+  Settings,
   Trash2,
   User,
   UserPlus,
@@ -43,6 +44,11 @@ interface RemoteWorkspaceDeviceSelectorProps {
   workspaceDeviceEmails?: Record<string, string>;
   devicePreviewSrcs?: Record<string, string>;
   deferOpenUntilOptionsReady?: boolean;
+  onOpenAgentSettings?: (target: {
+    agentId: string;
+    agentName: string;
+    workspace: AglitWorkspace;
+  }) => void;
 }
 
 type WorkspaceSectionKey = 'company' | 'organization' | 'team' | 'personal';
@@ -544,6 +550,29 @@ const getDeviceEmployeeEmail = (
   return null;
 };
 
+const getDeviceEmployeeAgentId = (
+  device: RemoteHeaderDeviceOption,
+  preferredLocalPart?: string | null
+): string | null => {
+  const boxes = Array.isArray(device.agentEmailBoxes) ? device.agentEmailBoxes : [];
+  const normalizedPreferredLocalPart = preferredLocalPart?.trim().toLowerCase() || '';
+  const preferredAgentId = normalizedPreferredLocalPart
+    ? boxes.find(
+        box => box.emailAlias?.trim().toLowerCase() === `${normalizedPreferredLocalPart}@aglit.ai`
+      )?.agentId
+    : null;
+  if (preferredAgentId?.trim()) {
+    return preferredAgentId.trim();
+  }
+  for (const box of boxes) {
+    const agentId = box.agentId?.trim();
+    if (agentId) {
+      return agentId;
+    }
+  }
+  return null;
+};
+
 const toEmployeeNameFromDevice = (device: RemoteHeaderDeviceOption): string => {
   const normalizedName = device.deviceName.trim();
   if (!normalizedName) {
@@ -775,6 +804,7 @@ export function RemoteWorkspaceDeviceSelector({
   workspaceDeviceEmails,
   devicePreviewSrcs,
   deferOpenUntilOptionsReady = false,
+  onOpenAgentSettings,
 }: RemoteWorkspaceDeviceSelectorProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [activePanel, setActivePanel] = useState<'device' | 'workspace'>('device');
@@ -902,6 +932,7 @@ export function RemoteWorkspaceDeviceSelector({
       workspaceChoices: AglitWorkspace[];
       device: RemoteHeaderDeviceOption;
       label: string;
+      agentId: string;
       description: string;
       email: string;
     }> = [];
@@ -951,6 +982,10 @@ export function RemoteWorkspaceDeviceSelector({
           workspaceChoices: optionWorkspaces,
           device,
           label: employeeName,
+          agentId:
+            getDeviceEmployeeAgentId(device, preferredEmailLocalPart) ||
+            managedWorkspace?.primaryAssistantAgentId?.trim() ||
+            workspace.primaryAssistantAgentId,
           description:
             managedWorkspace?.primaryAssistantShortDescription?.trim() ||
             workspaceDeviceDescriptions?.[workspace.id]?.trim() ||
@@ -1276,7 +1311,13 @@ export function RemoteWorkspaceDeviceSelector({
                             : isPendingSelection
                               ? 'border-neutral-300 bg-neutral-50'
                               : 'border-transparent bg-white hover:border-neutral-200 hover:bg-neutral-50'
-                        } ${onDeleteDevice && isDeletable ? 'pr-12' : 'pr-3'}`}
+                        } ${
+                          onOpenAgentSettings && onDeleteDevice && isDeletable
+                            ? 'pr-20'
+                            : onOpenAgentSettings || (onDeleteDevice && isDeletable)
+                              ? 'pr-12'
+                              : 'pr-3'
+                        }`}
                       >
                         <span className="inline-flex h-12 w-16 shrink-0 items-center justify-center overflow-hidden rounded-[10px] border border-neutral-200 bg-neutral-100 text-neutral-800">
                           {hasDevicePreviewSrc && visibleDevicePreviewSrc ? (
@@ -1335,6 +1376,28 @@ export function RemoteWorkspaceDeviceSelector({
                           ) : null}
                         </span>
                       </a>
+                      {onOpenAgentSettings ? (
+                        <button
+                          type="button"
+                          title={`Agent settings for ${option.label}`}
+                          aria-label={`Agent settings for ${option.label}`}
+                          onClick={event => {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            setIsOpen(false);
+                            onOpenAgentSettings({
+                              agentId: option.agentId,
+                              agentName: option.label,
+                              workspace,
+                            });
+                          }}
+                          className={`absolute top-1/2 z-10 inline-grid h-8 w-8 -translate-y-1/2 place-items-center rounded-[10px] text-neutral-500 transition hover:bg-neutral-200 hover:text-neutral-950 focus:bg-neutral-200 focus:text-neutral-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 ${
+                            onDeleteDevice && isDeletable ? 'right-11' : 'right-2'
+                          }`}
+                        >
+                          <Settings size={14} aria-hidden="true" />
+                        </button>
+                      ) : null}
                       {option.workspaceChoices.length > 1 ? (
                         <div
                           className="flex flex-wrap gap-1 px-3 pb-2"
@@ -1690,47 +1753,68 @@ export function RemoteWorkspaceDeviceSelector({
                         const isPersonalWorkspace = isDefaultWorkspace(workspace);
                         const workspaceIconSrc = resolveWorkspaceIconSrc(workspace);
                         return (
-                          <button
-                            key={workspace.id}
-                            type="button"
-                            onClick={() => {
-                              onSelectWorkspace(workspace.id);
-                              setIsOpen(false);
-                            }}
-                            className={`flex w-full items-center gap-3 rounded-[14px] border px-3 py-2.5 text-left shadow-[inset_0_1px_0_rgba(148,163,184,0.06)] transition ${
-                              isSelected
-                                ? 'border-neutral-300 bg-neutral-100'
-                                : 'border-neutral-200 bg-white hover:border-neutral-300 hover:bg-neutral-50'
-                            }`}
-                          >
-                            {workspaceIconSrc ? (
-                              <img
-                                src={workspaceIconSrc}
-                                alt=""
-                                className="h-5 w-5 shrink-0 rounded object-contain"
-                              />
-                            ) : isPersonalWorkspace ? (
-                              <User
-                                size={20}
-                                className="h-5 w-5 shrink-0 text-neutral-800"
-                                aria-hidden="true"
-                              />
-                            ) : (
-                              <DefaultWorkspaceIcon className="h-5 w-5 shrink-0 bg-white" />
-                            )}
-                            <span className="min-w-0 flex-1">
-                              <span className="block truncate text-[10px] font-semibold uppercase tracking-[0.16em] text-neutral-500">
-                                {toWorkspaceScopeLine(workspace) ??
-                                  getWorkspaceScopeFallback(workspace)}
+                          <div key={workspace.id} className="group relative">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onSelectWorkspace(workspace.id);
+                                setIsOpen(false);
+                              }}
+                              className={`flex w-full items-center gap-3 rounded-[14px] border py-2.5 pl-3 text-left shadow-[inset_0_1px_0_rgba(148,163,184,0.06)] transition ${
+                                isSelected
+                                  ? 'border-neutral-300 bg-neutral-100'
+                                  : 'border-neutral-200 bg-white hover:border-neutral-300 hover:bg-neutral-50'
+                              } ${onOpenAgentSettings ? 'pr-12' : 'pr-3'}`}
+                            >
+                              {workspaceIconSrc ? (
+                                <img
+                                  src={workspaceIconSrc}
+                                  alt=""
+                                  className="h-5 w-5 shrink-0 rounded object-contain"
+                                />
+                              ) : isPersonalWorkspace ? (
+                                <User
+                                  size={20}
+                                  className="h-5 w-5 shrink-0 text-neutral-800"
+                                  aria-hidden="true"
+                                />
+                              ) : (
+                                <DefaultWorkspaceIcon className="h-5 w-5 shrink-0 bg-white" />
+                              )}
+                              <span className="min-w-0 flex-1">
+                                <span className="block truncate text-[10px] font-semibold uppercase tracking-[0.16em] text-neutral-500">
+                                  {toWorkspaceScopeLine(workspace) ??
+                                    getWorkspaceScopeFallback(workspace)}
+                                </span>
+                                <span className="block truncate text-[13px] font-semibold text-neutral-950">
+                                  {toPrimaryWorkspaceName(workspace)}
+                                </span>
                               </span>
-                              <span className="block truncate text-[13px] font-semibold text-neutral-950">
-                                {toPrimaryWorkspaceName(workspace)}
-                              </span>
-                            </span>
-                            {isSelected ? (
-                              <Check size={16} className="shrink-0 text-neutral-950" />
+                              {isSelected ? (
+                                <Check size={16} className="shrink-0 text-neutral-950" />
+                              ) : null}
+                            </button>
+                            {onOpenAgentSettings ? (
+                              <button
+                                type="button"
+                                onClick={event => {
+                                  event.preventDefault();
+                                  event.stopPropagation();
+                                  setIsOpen(false);
+                                  onOpenAgentSettings({
+                                    agentId: workspace.primaryAssistantAgentId,
+                                    agentName: toWorkspaceEmployeeName(workspace),
+                                    workspace,
+                                  });
+                                }}
+                                className="absolute right-2 top-1/2 z-10 inline-grid h-8 w-8 -translate-y-1/2 place-items-center rounded-[10px] text-neutral-500 transition hover:bg-neutral-200 hover:text-neutral-950 focus:bg-neutral-200 focus:text-neutral-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20"
+                                aria-label={`Agent settings for ${toWorkspaceEmployeeName(workspace)}`}
+                                title={`Agent settings for ${toWorkspaceEmployeeName(workspace)}`}
+                              >
+                                <Settings size={14} aria-hidden="true" />
+                              </button>
                             ) : null}
-                          </button>
+                          </div>
                         );
                       })}
                     </div>

@@ -4,7 +4,7 @@ import { useSettingsStore } from '@/stores/settingsStore';
 
 import React from 'react';
 
-import { Bot, ListTodo, MessageSquare, Plus, SquarePen, User } from 'lucide-react';
+import { ListTodo, MessageCircle, Plus, SquarePen, User } from 'lucide-react';
 
 import { AgentMemoryDialog } from '../chat/dialog/AgentMemoryDialog';
 import { SettingsDialog } from '../settings/SettingsDialog';
@@ -12,6 +12,7 @@ import { SettingsDialog } from '../settings/SettingsDialog';
 type RemoteWorkspaceHeaderProps = {
   selector: React.ReactNode;
   chatsOpen: boolean;
+  chatsPanel?: React.ReactNode;
   tasksOpen?: boolean;
   showChatToggle?: boolean;
   brandHref?: string;
@@ -31,6 +32,7 @@ type RemoteWorkspaceHeaderProps = {
 export function RemoteWorkspaceHeader({
   selector,
   chatsOpen,
+  chatsPanel,
   tasksOpen = false,
   showChatToggle = true,
   brandHref,
@@ -48,7 +50,6 @@ export function RemoteWorkspaceHeader({
 }: RemoteWorkspaceHeaderProps) {
   const agentConfigTarget = useAgentConfigStore(state => state.target);
   const agentConfigOpen = useAgentConfigStore(state => state.isOpen);
-  const openAgentConfig = useAgentConfigStore(state => state.open);
   const closeAgentConfig = useAgentConfigStore(state => state.close);
   const openSettings = useSettingsStore(state => state.openSettings);
   const closeSettings = useSettingsStore(state => state.closeSettings);
@@ -161,27 +162,29 @@ export function RemoteWorkspaceHeader({
               ) : null}
             </a>
           ) : null}
-          {agentConfigTarget ? (
-            <button
-              type="button"
-              onClick={openAgentConfig}
-              className="aglit-remote-header-icon-button"
-              aria-label="Agent settings"
-              title="Agent settings"
-            >
-              <Bot className="h-4 w-4" />
-            </button>
-          ) : null}
           {showChatToggle && onToggleChats ? (
-            <button
-              type="button"
-              onClick={onToggleChats}
-              className={`aglit-remote-header-icon-button ${chatsOpen ? 'is-active' : ''}`}
-              aria-label="Chats"
-              aria-pressed={chatsOpen}
-            >
-              <MessageSquare className="h-4 w-4" />
-            </button>
+            <div className="relative">
+              <button
+                type="button"
+                onClick={onToggleChats}
+                className={`aglit-remote-header-icon-button ${chatsOpen ? 'is-active' : ''}`}
+                aria-label="Chat"
+                aria-expanded={chatsOpen}
+                aria-haspopup="dialog"
+                title="Chat"
+              >
+                <MessageCircle className="h-4 w-4" />
+              </button>
+              {chatsOpen && chatsPanel ? (
+                <div
+                  className="aglit-header-chat-panel absolute right-0 top-[calc(100%+0.55rem)] z-50 flex h-[min(480px,calc(100vh-6rem))] w-[min(340px,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-[0_20px_55px_rgba(15,23,42,0.18)]"
+                  role="dialog"
+                  aria-label="Recent chats"
+                >
+                  {chatsPanel}
+                </div>
+              ) : null}
+            </div>
           ) : null}
           <button
             type="button"

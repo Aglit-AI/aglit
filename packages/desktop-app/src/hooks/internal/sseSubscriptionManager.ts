@@ -1143,8 +1143,18 @@ class SSESubscriptionManager {
       isCrossAgentToolEvent: boolean;
     } => {
       const toolMeta = resolvedToolEventData?.toolMeta;
+      const resolvedToolId =
+        (typeof toolMeta?.resolvedToolId === 'string' && toolMeta.resolvedToolId.trim()) ||
+        resolvedToolEventData?.toolName ||
+        '';
+      const normalizedToolId = resolvedToolId.trim().toLowerCase();
+      const action = (resolvedToolEventData?.toolAction || '').trim().toLowerCase();
+      const isTerminalSystemAction =
+        normalizedToolId === 'p1_system' &&
+        (action === 'speak' || action === 'respond_to_user' || action === 'request_clarification');
       const isHiddenToolEvent =
-        toolMeta?.hiddenFromConversation === true || toolMeta?.hidden_from_conversation === true;
+        !isTerminalSystemAction &&
+        (toolMeta?.hiddenFromConversation === true || toolMeta?.hidden_from_conversation === true);
       const normalizedEventAgentId =
         typeof eventAgentId === 'string' && eventAgentId.trim().length > 0
           ? eventAgentId.trim()
@@ -1329,9 +1339,10 @@ class SSESubscriptionManager {
         }
         this.notifyListeners(true);
       }
-      if (!hasSessionSubscription) {
-        sessionEventsManager.injectEvent(sessionId, normalizedEvent);
-      }
+      // The global stream is the recovery path when a per-session subscription is stale or
+      // silently disconnected. Always forward tool lifecycle events; SessionEventsManager
+      // deduplicates the identical event when both transports are healthy.
+      sessionEventsManager.injectEvent(sessionId, normalizedEvent);
       return;
     }
 
@@ -1344,25 +1355,43 @@ class SSESubscriptionManager {
         const isWaitForMessage = toolName === 'p1_system' && toolAction === 'wait_for_message';
         const isRequestClarification =
           toolName === 'p1_system' && toolAction === 'request_clarification';
+        const isSpeak = toolName === 'p1_system' && toolAction === 'speak';
         const isRespondToUser =
           toolName === 'p1_system' && (toolAction === 'respond_to_user' || hasFinalMessage);
+        const normalizedApprovalStatus =
+          typeof resolvedToolCompletionData.toolMeta?.approvalStatus === 'string'
+            ? resolvedToolCompletionData.toolMeta.approvalStatus.trim().toLowerCase()
+            : '';
+        const completionStillPendingApproval =
+          normalizedApprovalStatus === 'pending' ||
+          normalizedApprovalStatus === 'pending_approval' ||
+          normalizedApprovalStatus === 'awaiting_approval';
+        const resolvesPausedApproval =
+          !completionStillPendingApproval &&
+          executionId != null &&
+          session.pausedAction?.status === 'pending' &&
+          session.pausedAction.id === executionId;
         this.markToolExecutionEnd(sessionId, executionId);
-        if (eventType === 'tool_complete' && (isRespondToUser || isWaitForMessage)) {
+        if (resolvesPausedApproval) {
+          session.hasPendingApproval = false;
+          session.pausedAction = null;
+        }
+        if (eventType === 'tool_complete' && (isRespondToUser || isSpeak || isWaitForMessage)) {
           // Treat respond_to_user completion as turn completion immediately so
           // the UI does not keep showing the session as active while the worker
           // process remains alive for warm reuse/follow-ups.
-          session.status = isRespondToUser ? 'stopped' : 'active';
+          session.status = isRespondToUser || isSpeak ? 'stopped' : 'active';
           session.messageStreamActive = false;
-          session.awaitingUserMessage = isWaitForMessage;
+          session.awaitingUserMessage = isRespondToUser || isSpeak || isWaitForMessage;
           session.recentStopAt = undefined;
           this.clearToolExecutionState(sessionId);
         } else if (eventType === 'tool_complete' && isRequestClarification) {
-          // request_clarification can continue immediately after a user reply.
-          // Keep it non-streaming and let follow_up_received mark the resumed turn active.
+          // Clarification is a terminal handoff. Keep the session non-streaming and awaiting
+          // the user; follow_up_received marks the resumed turn active.
           session.status = 'stopped';
           session.messageStreamActive = false;
-          session.awaitingUserMessage = false;
-          this.syncToolExecutionState(session, sessionId);
+          session.awaitingUserMessage = true;
+          this.clearToolExecutionState(sessionId);
         } else {
           this.syncToolExecutionState(session, sessionId);
           // Tool completion only updates the tool projection. It must not transition the
@@ -1380,9 +1409,9 @@ class SSESubscriptionManager {
         this.requestRecentHistoryRefresh(true);
         this.scheduleRecentHistoryFollowUpRefresh(true);
       }
-      if (!hasSessionSubscription) {
-        sessionEventsManager.injectEvent(sessionId, normalizedEvent);
-      }
+      // See tool_start above: forwarding both transports is safe because injection is
+      // signature-deduplicated and is necessary when the per-session stream is stale.
+      sessionEventsManager.injectEvent(sessionId, normalizedEvent);
       return;
     }
 

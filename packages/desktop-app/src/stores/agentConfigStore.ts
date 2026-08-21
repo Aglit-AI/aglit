@@ -10,6 +10,7 @@ interface AgentConfigState {
   isOpen: boolean;
   target: AgentConfigTarget | null;
   setTarget: (target: AgentConfigTarget | null) => void;
+  openForTarget: (target: AgentConfigTarget) => void;
   open: () => void;
   close: () => void;
 }
@@ -35,6 +36,13 @@ export const useAgentConfigStore = create<AgentConfigState>()(set => ({
   isOpen: false,
   target: null,
   setTarget: target => set({ target: normalizeTarget(target) }),
+  openForTarget: target =>
+    set(() => {
+      const normalizedTarget = normalizeTarget(target);
+      return normalizedTarget
+        ? { target: normalizedTarget, isOpen: true }
+        : { target: null, isOpen: false };
+    }),
   open: () => set(state => (state.target ? { isOpen: true } : state)),
   close: () => set({ isOpen: false }),
 }));

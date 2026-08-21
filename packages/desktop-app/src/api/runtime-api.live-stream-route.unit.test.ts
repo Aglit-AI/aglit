@@ -15,7 +15,7 @@ describe('runtime live-stream state route contract', () => {
       sessionId,
     })`
     );
-    expect(methodSource).not.toContain("appendQueryParamIfMissing(path, 'agentId'");
+    expect(methodSource).toContain("appendQueryParamIfMissing(path, 'agentId', targetAgentId)");
   });
 
   it('single-flights scoped state hydration and reuses it for snapshot callers', () => {
