@@ -65,17 +65,22 @@ const isInvalidCsrfPayload = (payload: unknown): boolean => {
 let publicAuthRepairPromise: Promise<Response | null> | null = null;
 let publicAuthVerifiedAt = 0;
 const PUBLIC_AUTH_FRESHNESS_MS = 30_000;
+const PUBLIC_AUTH_REPAIR_TIMEOUT_MS = 5_000;
 
 const repairPublicAuth = (requestUrl: string): Promise<Response | null> => {
   if (!publicAuthRepairPromise) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), PUBLIC_AUTH_REPAIR_TIMEOUT_MS);
     publicAuthRepairPromise = fetch(new URL('/api/users/me', requestUrl), {
       method: 'GET',
       credentials: 'include',
       cache: 'no-store',
       headers: { Accept: 'application/json', ...getRemotePublicApiAuthHeaders() },
+      signal: controller.signal,
     })
       .catch(() => null)
       .finally(() => {
+        clearTimeout(timeout);
         publicAuthRepairPromise = null;
       });
   }
@@ -146,6 +151,36 @@ export const normalizeCloudflareRealtimePublicApiBaseUrl = (baseUrl: string): st
     // Preserve the configured base when it is not URL-shaped.
   }
   return baseUrl;
+};
+
+type BrowserLocationLike = Pick<Location, 'hostname' | 'origin' | 'port' | 'protocol'>;
+
+export const resolveCloudflareRealtimePublicApiTransportBaseUrl = (
+  baseUrl: string,
+  browserLocation: BrowserLocationLike | undefined =
+    typeof window !== 'undefined' ? window.location : undefined
+): string => {
+  const normalizedBaseUrl = normalizeCloudflareRealtimePublicApiBaseUrl(baseUrl);
+  if (
+    !browserLocation ||
+    !browserLocation.hostname.endsWith('.localhost') ||
+    browserLocation.port !== '8788'
+  ) {
+    return normalizedBaseUrl;
+  }
+  try {
+    if (new URL(normalizedBaseUrl, browserLocation.origin).origin !== browserLocation.origin) {
+      return normalizedBaseUrl;
+    }
+  } catch {
+    return normalizedBaseUrl;
+  }
+
+  // The local subdomain proxy and its long-lived chat SSE requests share an HTTP/1
+  // browser connection pool. Realtime signaling must use the direct worker origin
+  // so those streams cannot starve control-session creation. Production remains on
+  // the same public origin and protocol path.
+  return `${browserLocation.protocol}//localhost:8787`;
 };
 
 const normalizeDescription = (
@@ -372,16 +407,15 @@ export const createDefaultCloudflareRealtimeViewerBindings = (
   scope: CloudflareRealtimeScope,
   iceServers?: RTCIceServer[]
 ): CloudflareRealtimeClientBindings => {
-  const apiBaseUrl = getApiBaseUrl();
+  const apiBaseUrl = resolveCloudflareRealtimePublicApiTransportBaseUrl(getApiBaseUrl());
   return createCloudflareRealtimeViewerBindings(
     createPublicApiClient({
-      baseUrl: normalizeCloudflareRealtimePublicApiBaseUrl(apiBaseUrl),
+      baseUrl: apiBaseUrl,
       credentials: 'include',
       resolveHeaders: () => getRemotePublicApiAuthHeaders(),
     }),
     scope,
     iceServers,
-    apiBaseUrl,
-    { verifyPublicAuthBeforeCreate: true }
+    apiBaseUrl
   );
 };

@@ -3473,6 +3473,11 @@ export const useWebRtcLiveStreamViewer = ({
       requestRateLimitedWebRtcReconnect('active-reconnect', {
         bootstrapping: true,
         clearUnavailable: true,
+        // A fully torn-down viewer has no in-flight peer or provider session to
+        // protect from duplicate recovery. Waiting for the normal cooldown in
+        // this state makes a dropped input channel look disconnected until the
+        // user refreshes the page.
+        ignoreCooldown: !peer && !webRtcSessionIdRef.current,
       });
     }, activeReconnectIntervalMs);
 
