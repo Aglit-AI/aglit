@@ -1,6 +1,8 @@
 import {
   hasAuditedSessionHandoff,
+  hasDurableVisibleAssistantReplyAfterLatestUserMessage,
   resolveProviderFinalizationRecoveryStrategy,
+  shouldPromoteCompletedProviderMessage,
 } from './provider-finalization-policy';
 
 describe('provider finalization recovery policy', () => {
@@ -42,12 +44,46 @@ describe('provider finalization recovery policy', () => {
     ).toEqual({ kind: 'fresh_once' });
   });
 
-  it('rejects provider prose as a session handoff after todos resolve', () => {
+  it('does not treat provider prose alone as an audited terminal handoff', () => {
     expect(
       hasAuditedSessionHandoff({
         hasStructuredTerminalCompletion: false,
         clarificationRequested: false,
         hasUnresolvedTodos: false,
+      })
+    ).toBe(false);
+  });
+
+  it('promotes a completed provider final message when all work is resolved', () => {
+    expect(
+      shouldPromoteCompletedProviderMessage({
+        providerTurnCompleted: true,
+        finalMessage: 'The requested work is complete.',
+        hasUnresolvedTodos: false,
+        hasCompletedTerminalHandoff: false,
+        hasPendingApproval: false,
+        hasPendingInputRequest: false,
+      })
+    ).toBe(true);
+  });
+
+  it.each([
+    ['provider turn did not complete', { providerTurnCompleted: false }],
+    ['final message is empty', { finalMessage: '   ' }],
+    ['todos remain', { hasUnresolvedTodos: true }],
+    ['terminal handoff already completed', { hasCompletedTerminalHandoff: true }],
+    ['approval is pending', { hasPendingApproval: true }],
+    ['input request is pending', { hasPendingInputRequest: true }],
+  ])('does not promote when %s', (_label, override) => {
+    expect(
+      shouldPromoteCompletedProviderMessage({
+        providerTurnCompleted: true,
+        finalMessage: 'The requested work is complete.',
+        hasUnresolvedTodos: false,
+        hasCompletedTerminalHandoff: false,
+        hasPendingApproval: false,
+        hasPendingInputRequest: false,
+        ...override,
       })
     ).toBe(false);
   });
@@ -74,5 +110,25 @@ describe('provider finalization recovery policy', () => {
         hasUnresolvedTodos: true,
       })
     ).toBe(false);
+  });
+
+  it('requires a visible durable assistant message after the latest user turn', () => {
+    expect(
+      hasDurableVisibleAssistantReplyAfterLatestUserMessage([
+        { role: 'assistant', content: 'Old reply', metadata: { messageType: 'message' } },
+        { role: 'user', content: 'New request' },
+        { role: 'assistant', content: 'Interim text', metadata: { messageType: 'thought' } },
+      ])
+    ).toBe(false);
+    expect(
+      hasDurableVisibleAssistantReplyAfterLatestUserMessage([
+        { role: 'user', content: 'New request' },
+        {
+          role: 'assistant',
+          content: 'Durable reply',
+          metadata: { providerExitAutoFinalized: true, messageType: 'message' },
+        },
+      ])
+    ).toBe(true);
   });
 });

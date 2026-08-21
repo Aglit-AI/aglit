@@ -48,6 +48,14 @@ const chatOrchestrator = require('../../../chat/chat-orchestrator-service') as {
     streamId: string
   ) => { status?: string; awaitingUserMessage?: boolean } | undefined;
   unregisterProviderInvocation: (streamId: string, options?: { persist?: boolean }) => void;
+  addSessionEventSubscriber: (
+    sessionId: string,
+    subscriber: (event: Record<string, unknown>) => void
+  ) => boolean;
+  removeSessionEventSubscriber: (
+    sessionId: string,
+    subscriber: (event: Record<string, unknown>) => void
+  ) => boolean;
 };
 const { TaskEmailRelayService } = require('../../../task/task-email-relay-service') as {
   TaskEmailRelayService: new (...args: any[]) => unknown;
@@ -1608,6 +1616,59 @@ describe('SystemToolsProvider approval gating', () => {
         matchingAssistantEntries.some(entry => entry.metadata?.messageType === 'message')
       ).toBe(true);
     } finally {
+      userDataSpy.mockRestore();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('persists the visible reply before emitting terminal session_finalized', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `respond-durable-before-finalize-`));
+    const agentId = 'root-agent';
+    const sessionId = 'session-durable-before-finalize';
+    const sessionDir = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+    const finalMessage = 'This reply must already be durable when finalization is observed.';
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tmpRoot);
+    fs.mkdirSync(sessionDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionDir, 'session-config.json'),
+      JSON.stringify({ createdAt: new Date().toISOString() }),
+      'utf-8'
+    );
+
+    let durableAtFinalization = false;
+    const observedEvents: string[] = [];
+    const subscriber = (event: Record<string, unknown>) => {
+      if (typeof event.type === 'string') observedEvents.push(event.type);
+      if (event.type !== 'session_finalized') return;
+      durableAtFinalization = readRecentSessionTimelineEntries(sessionDir, { limit: 10 }).some(
+        entry =>
+          entry.role === 'assistant' &&
+          entry.content === finalMessage &&
+          entry.metadata?.messageType === 'message'
+      );
+    };
+    chatOrchestrator.addSessionEventSubscriber(sessionId, subscriber);
+
+    try {
+      const provider = createProviderWithStubs();
+      const result = await provider.executeTool(
+        'p1_system',
+        {
+          action: 'respond_to_user',
+          finalMessage,
+          proof: attachRespondProof(provider, agentId, sessionId),
+        },
+        { id: 'exec-durable-before-finalize', sessionId, agentId } as any
+      );
+
+      expect(result.isError).toBe(false);
+      expect(durableAtFinalization).toBe(true);
+      expect(observedEvents).toContain('message_added');
+      expect(observedEvents.indexOf('message_added')).toBeLessThan(
+        observedEvents.indexOf('session_finalized')
+      );
+    } finally {
+      chatOrchestrator.removeSessionEventSubscriber(sessionId, subscriber);
       userDataSpy.mockRestore();
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }

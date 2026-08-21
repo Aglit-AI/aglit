@@ -30,6 +30,7 @@ import {
   getActiveProviderInvocations,
   getAndIncrementErrorRetryAttempts,
   getAndIncrementRestartAttempts,
+  hasExplicitSessionFinishToolCall,
   isSessionActive,
   markSessionAsClarificationRequested,
   markSessionAsFinalized,
@@ -40,11 +41,13 @@ import {
   shouldRetryOnError,
   shouldRestartProviderExitForFinalization,
   shouldRestartForFinalization,
+  skipScheduledRecoveryRestartIfFinalized,
   skipScheduledRecoveryRestartIfUserCancelled,
   unregisterProviderInvocation,
   wasSessionFinalized,
   wasSessionUserCancelled,
 } from './chat-orchestrator-service';
+import { appendSessionTimelineEntry, ensureSessionTimeline } from './session-timeline-log';
 
 describe('Session Recovery Mechanism', () => {
   const testSessionId = 'test-session-' + Date.now();
@@ -442,6 +445,49 @@ describe('Session Recovery Mechanism', () => {
       expect(skipped).toBe(true);
       expect(onSkip).toHaveBeenCalledTimes(1);
       expect(isSessionActive(testSessionId)).toBe(false);
+    });
+
+    it('should skip a scheduled recovery restart after provider-exit promotion finalizes', () => {
+      registerProviderInvocation(
+        testStreamId,
+        {
+          sessionId: testSessionId,
+          agentId: 'test-agent',
+          provider: 'mock',
+          status: 'active',
+          startTime: Date.now(),
+        },
+        { persist: false }
+      );
+
+      markSessionAsFinalized(testSessionId);
+      const onSkip = jest.fn(() => {
+        unregisterProviderInvocation(testStreamId, { persist: false });
+      });
+
+      expect(skipScheduledRecoveryRestartIfFinalized(testSessionId, onSkip)).toBe(true);
+      expect(onSkip).toHaveBeenCalledTimes(1);
+      expect(isSessionActive(testSessionId)).toBe(false);
+    });
+
+    it('recognizes a durable provider-exit promoted assistant reply after restart', () => {
+      const sessionPath = fs.mkdtempSync(path.join(os.tmpdir(), 'provider-exit-finalized-'));
+      ensureSessionTimeline(sessionPath);
+      appendSessionTimelineEntry(
+        sessionPath,
+        {
+          role: 'assistant',
+          content: 'The completed result.',
+          timestamp: new Date().toISOString(),
+          metadata: { providerExitAutoFinalized: true, messageType: 'message' },
+        } as any
+      );
+
+      try {
+        expect(hasExplicitSessionFinishToolCall(sessionPath)).toBe(true);
+      } finally {
+        fs.rmSync(sessionPath, { recursive: true, force: true });
+      }
     });
 
     it('should unregister immediately after max restart attempts', () => {
