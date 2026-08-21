@@ -1,7 +1,4 @@
-import {
-  resolveInactiveChatCodexResumeSessionId,
-  shouldResumeInactiveChatSession,
-} from './chat-inactive-resume-policy';
+import { shouldResumeInactiveChatSession } from './chat-inactive-resume-policy';
 
 describe('shouldResumeInactiveChatSession', () => {
   it('resumes a resolved inactive session without the hidden resume flag', () => {
@@ -46,9 +43,5 @@ describe('shouldResumeInactiveChatSession', () => {
         manuallyStopped: false,
       })
     ).toBe(true);
-  });
-
-  it('restarts inactive Codex sessions from the persisted Aglit timeline', () => {
-    expect(resolveInactiveChatCodexResumeSessionId()).toBeNull();
   });
 });

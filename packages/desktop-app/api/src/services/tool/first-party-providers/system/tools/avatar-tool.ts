@@ -27,6 +27,7 @@ import {
 } from '../../../../chat/session-timeline-log';
 import { getCanonicalSessionPath } from '../../../../chat/session-path-resolver';
 import { resolveOsLabel } from '../../../../agent/agent-system-prompt-service';
+import { resolveSessionScopedApprovalImage } from '../../../../agent/approval-image-policy';
 import { TaskEmailRelayService } from '../../../../task/task-email-relay-service';
 import { DurableTaskRuntimeStore } from '../../../../task/durable-task-runtime-store';
 import { TaskService } from '../../../../task/task-service';
@@ -55,7 +56,8 @@ const KNOWLEDGE_VAR_RE = /\$\{\s*knowledge:/i;
 
 const emitTaskProgressNotification = async (
   context: ToolExecutionContext | undefined,
-  statusText: string
+  statusText: string,
+  imageUrl?: string
 ): Promise<void> => {
   const agentId = context?.agentId?.trim();
   const sessionId = context?.sessionId?.trim();
@@ -116,6 +118,7 @@ const emitTaskProgressNotification = async (
         sessionId,
         status: 'progress',
         progressMessage: body,
+        imageUrl,
         taskRunId: checkpoint.runId,
         taskUpdateInterval: checkpoint.interval,
       }
@@ -373,8 +376,9 @@ function persistAvatarSpeechToTimeline(options: {
   text: string;
   audioPath?: string | null;
   source?: string;
+  proof?: { imageAssetUri: string; caption?: string };
 }): void {
-  const { agentId, sessionId, text, audioPath, source = 'avatar_speak' } = options;
+  const { agentId, sessionId, text, audioPath, source = 'avatar_speak', proof } = options;
   const displayText = text.trim();
   if (!agentId || !sessionId || !displayText) {
     return;
@@ -405,10 +409,38 @@ function persistAvatarSpeechToTimeline(options: {
         fromVoiceSpeech: true,
         source,
         ...(audioPath ? { audioPath } : {}),
+        ...(proof
+          ? {
+              proofImageUrl: proof.imageAssetUri,
+              attachments: [
+                {
+                  name: proof.caption?.trim() || 'Progress proof',
+                  mimeType: resolveProofImageMimeType(proof.imageAssetUri),
+                  renderAs: 'image',
+                  sessionAssetUri: proof.imageAssetUri,
+                  previewSessionAssetUri: proof.imageAssetUri,
+                },
+              ],
+            }
+          : {}),
       },
     });
   } catch (error) {
     console.warn('[AvatarTool] Failed to persist speech to session timeline:', error);
+  }
+}
+
+function resolveProofImageMimeType(imageAssetUri: string): string {
+  switch (path.extname(imageAssetUri.split('?')[0] ?? '').toLowerCase()) {
+    case '.jpg':
+    case '.jpeg':
+      return 'image/jpeg';
+    case '.webp':
+      return 'image/webp';
+    case '.gif':
+      return 'image/gif';
+    default:
+      return 'image/png';
   }
 }
 
@@ -593,6 +625,10 @@ interface AvatarToolArgs {
   /** Preferred emotion for action=speak (dedicated speak parameter). */
   speak_emotion?: AvatarEmotion;
   text?: string;
+  proof?: {
+    imageAssetUri: string;
+    caption?: string;
+  };
   target?: { x: number; y: number; z: number };
   /** If true (look_at only), capture a screenshot of the 3D scene and return capturePath. */
   capture?: boolean;
@@ -744,11 +780,11 @@ function axisAngleToQuat(
  */
 export class AvatarTool extends BaseTool {
   get id(): string {
-    return 'p1_avatar';
+    return 'p1_system';
   }
 
   get name(): string {
-    return 'p1_avatar';
+    return 'p1_system';
   }
 
   get categories(): string[] {
@@ -816,6 +852,7 @@ export class AvatarTool extends BaseTool {
         force_file,
         output_path,
         suggestions,
+        proof,
         __remoteAccess,
       } = args as AvatarToolArgs;
 
@@ -862,6 +899,41 @@ export class AvatarTool extends BaseTool {
         return this.createErrorResult('text parameter is required for action=speak', {
           windowId: 'system',
         });
+      }
+
+      let resolvedSpeakProof: { imageAssetUri: string; caption?: string } | undefined;
+      if (action === 'speak' && proof !== undefined) {
+        if (!proof || typeof proof !== 'object' || Array.isArray(proof)) {
+          return this.createErrorResult('proof must be an object for action=speak', {
+            windowId: 'system',
+          });
+        }
+        const imageAssetUri =
+          typeof proof.imageAssetUri === 'string' ? proof.imageAssetUri.trim() : '';
+        if (!imageAssetUri || !context?.agentId || !context.sessionId) {
+          return this.createErrorResult(
+            'speak proof requires proof.imageAssetUri plus agent and session context',
+            { windowId: 'system' }
+          );
+        }
+        const validatedImageAssetUri = await resolveSessionScopedApprovalImage({
+          imageAssetUri,
+          agentId: context.agentId,
+          sessionId: context.sessionId,
+          sessionPath: resolveCanonicalAvatarSessionPath(context.sessionId),
+        });
+        if (!validatedImageAssetUri) {
+          return this.createErrorResult(
+            'proof.imageAssetUri must be a recent, nonblank image from this exact agent/session scope',
+            { windowId: 'system' }
+          );
+        }
+        resolvedSpeakProof = {
+          imageAssetUri: validatedImageAssetUri,
+          ...(typeof proof.caption === 'string' && proof.caption.trim()
+            ? { caption: proof.caption.trim() }
+            : {}),
+        };
       }
 
       const resolvedSpeakAction: AvatarAnimation | undefined =
@@ -1060,6 +1132,7 @@ export class AvatarTool extends BaseTool {
             lighting,
             object: spawnObject || object,
             material,
+            ...(resolvedSpeakProof ? { proofImageUrl: resolvedSpeakProof.imageAssetUri } : {}),
           },
           timestamp: Date.now(),
         };
@@ -1500,6 +1573,10 @@ export class AvatarTool extends BaseTool {
               : displayText;
           message = `Avatar speaking: "${preview}"`;
           resultData.text = displayText;
+          if (resolvedSpeakProof) {
+            resultData.proof = resolvedSpeakProof;
+            resultData.framePath = resolvedSpeakProof.imageAssetUri;
+          }
           if (speakAnimation) {
             resultData.speak_action = speakAnimation;
           }
@@ -1536,6 +1613,9 @@ export class AvatarTool extends BaseTool {
                   animations: ttsResult?.animations,
                   emotions: ttsResult?.emotions,
                   phonemes: ttsResult?.phonemes,
+                  ...(resolvedSpeakProof
+                    ? { proofImageUrl: resolvedSpeakProof.imageAssetUri }
+                    : {}),
                 },
                 timestamp: Date.now(),
               });
@@ -1594,6 +1674,7 @@ export class AvatarTool extends BaseTool {
               : streamed
                 ? 'avatar_speak_stream'
                 : 'avatar_speak',
+            proof: resolvedSpeakProof,
           });
           void this.postEmailRelayForSpeak(displayText, context);
           break;
@@ -1711,7 +1792,11 @@ export class AvatarTool extends BaseTool {
       // Debug: log resultData before returning to trace animation flow
       if (action === 'speak') {
         if (typeof resultData.text === 'string') {
-          await emitTaskProgressNotification(context, resultData.text);
+          await emitTaskProgressNotification(
+            context,
+            resultData.text,
+            resolvedSpeakProof?.imageAssetUri
+          );
         }
         console.log('[AvatarTool] 📦 Returning resultData:', {
           action,

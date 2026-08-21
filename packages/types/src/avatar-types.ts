@@ -187,6 +187,8 @@ export interface AvatarActionEvent {
     animations?: AvatarTTSAnimation[];
     emotions?: AvatarTTSEmotion[];
     phonemes?: AvatarTTSPhoneme[];
+    /** Optional agent/session-scoped proof image shown with spoken progress. */
+    proofImageUrl?: string;
   };
   timestamp: number;
 }

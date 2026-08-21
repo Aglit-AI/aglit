@@ -1535,11 +1535,11 @@ export const en = {
           description:
             'Control which emotions and actions the avatar can express. System defaults can be toggled, and you can add custom entries.',
           emotionsTitle: 'Emotions',
-          emotionsDescription: 'System defaults map to p1_avatar action=emotion.',
+          emotionsDescription: 'System defaults control avatar emotion behavior.',
           addEmotionPlaceholder: 'Add emotion (e.g., curious)',
           addEmotion: 'Add emotion',
           actionsTitle: 'Actions',
-          actionsDescription: 'System defaults map to p1_avatar action=animation.',
+          actionsDescription: 'System defaults control avatar animation behavior.',
           addActionPlaceholder: 'Add action (e.g., clap)',
           addAction: 'Add action',
         },

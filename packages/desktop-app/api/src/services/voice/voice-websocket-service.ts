@@ -115,7 +115,6 @@ import { voiceWakeWordService } from './voice-wake-word-service';
 import type {
   ToolStartEventPayload,
   P1SystemInput,
-  P1AvatarInput,
   SystemFinalizeArguments,
 } from '@aglit-ai/types';
 
@@ -1960,9 +1959,9 @@ class VoiceWebSocketService {
 
             // Check if this is a speech tool - these have their own content, don't speak tool_reason
             const isAvatarSpeakAttempt = (() => {
-              if (toolName === 'p1_avatar') {
-                const avatarArgs = (args ?? {}) as { action?: string; text?: unknown };
-                return avatarArgs?.action === 'speak' && typeof avatarArgs?.text === 'string';
+              if (toolName === 'p1_system') {
+                const speakArgs = (args ?? {}) as { action?: string; text?: unknown };
+                return speakArgs?.action === 'speak' && typeof speakArgs?.text === 'string';
               }
               return false;
             })();
@@ -2142,7 +2141,7 @@ class VoiceWebSocketService {
                   return;
                 }
 
-                // Dedupe only exact duplicates: if the agent already used p1_avatar speak with
+                // Dedupe only exact duplicates: if the agent already used p1_system speak with
                 // exactly the same text, don't speak it again.
                 try {
                   const lastSpeakAt = session.lastAvatarSpeakAt ?? 0;
@@ -4693,7 +4692,7 @@ class VoiceWebSocketService {
           }
 
           const isAvatarSpeakAttempt =
-            (toolName === 'p1_avatar' || toolName === 'p1_system_speak') &&
+            toolName === 'p1_system' &&
             args?.action === 'speak' &&
             typeof args?.text === 'string';
           const isAvatarSpeak = isAvatarSpeakAttempt && this.hasValidAvatarSpeakArgs(args);

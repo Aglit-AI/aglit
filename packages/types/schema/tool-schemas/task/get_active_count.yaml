@@ -1,0 +1,55 @@
+$defs:
+  P1TaskGetActiveCountInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: get_active_count
+        description: Count task runs that are currently starting or running on this device.
+  P1TaskGetActiveCountOutput:
+    type: object
+    additionalProperties: false
+    required:
+      - success
+      - action
+      - activeCount
+      - startingCount
+      - runningCount
+      - queueHintThreshold
+      - shouldQueueNewTasks
+      - immediateStartAllowed
+      - advisory
+    properties:
+      success:
+        type: boolean
+        const: true
+      action:
+        type: string
+        const: get_active_count
+      activeCount:
+        type: integer
+        minimum: 0
+        description: Total task runs currently starting or running on this device.
+      startingCount:
+        type: integer
+        minimum: 0
+      runningCount:
+        type: integer
+        minimum: 0
+      queueHintThreshold:
+        type: integer
+        const: 5
+        description: Queueing is advised only when activeCount is greater than this threshold.
+      shouldQueueNewTasks:
+        type: boolean
+        description: True when more than five task runs are active.
+      immediateStartAllowed:
+        type: boolean
+        const: true
+        description: The advisory never blocks an explicitly required immediate start.
+      advisory:
+        type: string
+        description: Human-readable load guidance for the calling agent.

@@ -1031,6 +1031,30 @@ export const resolveAglitPublicModelProxyAccessToken = async (
   }
   diagnostics.unavailableReasons.push('missing_aglit_public_api_access_token_env');
 
+  // A local worker has local auth/allowlist state. Identify the signed request as the local
+  // authenticated user before considering the packaged managed-device identity, whose registry
+  // record may intentionally exist only in production.
+  if (process.env.NODE_ENV !== 'production') {
+    const workerIdentitySecret = process.env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?.trim();
+    diagnostics.hasLocalDevWorkerIdentityKey = Boolean(workerIdentitySecret);
+    if (workerIdentitySecret) {
+      const identity = await resolveLocalDevModelProxyIdentity(storageManager);
+      diagnostics.localDevIdentitySource = identity?.source ?? null;
+      diagnostics.localDevIdentityEmailDomain = getEmailDomainForDiagnostics(identity?.email);
+      const token = createLocalDevModelProxyAccessToken({
+        secretMaterial: workerIdentitySecret,
+        email: identity?.email,
+        userId: identity?.userId,
+      });
+      if (token) {
+        return { token, source: 'local-dev-worker-identity', diagnostics };
+      }
+      diagnostics.unavailableReasons.push('local_dev_model_proxy_token_create_failed');
+    } else {
+      diagnostics.unavailableReasons.push('missing_local_dev_worker_identity_secret');
+    }
+  }
+
   const managedDeviceId = resolveManagedModelProxyDeviceId();
   diagnostics.managedDeviceId = managedDeviceId;
   const managedDeviceSigningSecret = process.env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?.trim();
@@ -1061,28 +1085,6 @@ export const resolveAglitPublicModelProxyAccessToken = async (
   } catch {
     diagnostics.unavailableReasons.push('desktop_oauth_token_unavailable');
     verboseLog('ℹ️ [ProviderInvocationRouter] No usable Aglit public API token for model proxy');
-  }
-
-  if (process.env.NODE_ENV !== 'production') {
-    const workerIdentitySecret = process.env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?.trim();
-    diagnostics.hasLocalDevWorkerIdentityKey = Boolean(workerIdentitySecret);
-    if (!workerIdentitySecret) {
-      diagnostics.unavailableReasons.push('missing_local_dev_worker_identity_secret');
-      return { token: null, source: null, diagnostics };
-    }
-
-    const identity = await resolveLocalDevModelProxyIdentity(storageManager);
-    diagnostics.localDevIdentitySource = identity?.source ?? null;
-    diagnostics.localDevIdentityEmailDomain = getEmailDomainForDiagnostics(identity?.email);
-    const token = createLocalDevModelProxyAccessToken({
-      secretMaterial: workerIdentitySecret,
-      email: identity?.email,
-      userId: identity?.userId,
-    });
-    if (token) {
-      return { token, source: 'local-dev-worker-identity', diagnostics };
-    }
-    diagnostics.unavailableReasons.push('local_dev_model_proxy_token_create_failed');
   }
 
   return { token: null, source: null, diagnostics };
@@ -5558,7 +5560,12 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
               let followUpLatencyMark: { deliveredAt: number; messageChars?: number } | null = null;
               let followUpFirstTextLogged = false;
               const isTaskBackedSession = Boolean(sessionConfigTaskId || sessionConfigParentTaskId);
-              const defaultIdleTimeoutMs = isTaskBackedSession
+              // Codex can legitimately remain quiet while continuing a native turn after a tool
+              // result. Give it the same durable window as task work instead of interpreting 90s
+              // without streamed output as abandonment.
+              const requiresExtendedIdleWindow =
+                isTaskBackedSession || invocationProvider === 'codex';
+              const defaultIdleTimeoutMs = requiresExtendedIdleWindow
                 ? TASK_PROVIDER_IDLE_TIMEOUT_MS
                 : DEFAULT_PROVIDER_IDLE_TIMEOUT_MS;
               const configuredIdleTimeoutMs =
@@ -5567,11 +5574,11 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                   10
                 ) || defaultIdleTimeoutMs;
               const invocationIdleTimeoutMs = Math.max(
-                isTaskBackedSession ? TASK_PROVIDER_IDLE_TIMEOUT_MS : 30_000,
+                requiresExtendedIdleWindow ? TASK_PROVIDER_IDLE_TIMEOUT_MS : 30_000,
                 configuredIdleTimeoutMs
               );
               let invocationIdleTimeoutHandle: NodeJS.Timeout | null = null;
-              let providerIdleTimeoutTriggered = false;
+              const providerIdleTimeoutTriggered = false;
               const clearInvocationIdleTimeout = () => {
                 if (invocationIdleTimeoutHandle) {
                   clearTimeout(invocationIdleTimeoutHandle);
@@ -5598,7 +5605,7 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                     armInvocationIdleTimeout();
                     return;
                   }
-                  if (isTaskBackedSession && hasUnresolvedSessionTodos(sessionPath)) {
+                  if (hasUnresolvedSessionTodos(sessionPath)) {
                     const invocationEntry = getActiveProviderInvocations(true).find(
                       entry => entry.sessionId === actualSessionId
                     );
@@ -5606,16 +5613,15 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                       invocationEntry?.lastActivity ?? invocationEntry?.startTime ?? Date.now();
                     const idleMs = Math.max(0, Date.now() - lastActivity);
                     console.warn(
-                      `⏱️ [ProviderInvocationRouter] Skipping provider idle timeout for task session ${actualSessionId} with unresolved todos (sessionIdle=${idleMs}ms timeout=${invocationIdleTimeoutMs}ms)`
+                      `⏱️ [ProviderInvocationRouter] Skipping provider idle timeout for session ${actualSessionId} with unresolved todos (sessionIdle=${idleMs}ms timeout=${invocationIdleTimeoutMs}ms)`
                     );
                     armInvocationIdleTimeout();
                     return;
                   }
-                  providerIdleTimeoutTriggered = true;
                   console.warn(
-                    `⏱️ [ProviderInvocationRouter] Provider invocation idle timeout after ${invocationIdleTimeoutMs}ms for session ${actualSessionId}`
+                    `⏱️ [ProviderInvocationRouter] Provider invocation has been quiet for ${invocationIdleTimeoutMs}ms in session ${actualSessionId}; leaving the live provider running`
                   );
-                  terminateChild('SIGTERM');
+                  armInvocationIdleTimeout();
                 }, invocationIdleTimeoutMs);
               };
               const appendAssistantOutput = (chunk: string) => {

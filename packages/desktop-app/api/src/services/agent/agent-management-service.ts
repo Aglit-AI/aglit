@@ -186,6 +186,7 @@ function resolveCanonicalAgentName(
 }
 
 const NEVER_APPROVAL_SYSTEM_ACTIONS = new Set([
+  'speak',
   'wait',
   'wait_for_message',
   'request_clarification',
@@ -8725,7 +8726,7 @@ export class AgentManagementService {
     if (normalizedToolId === 'p1_memory' && normalizedOperation === 'search') {
       return true;
     }
-    return normalizedToolId === 'p1_avatar' && normalizedOperation === 'speak';
+    return false;
   }
 
   private getExecuteToolsChildCalls(
@@ -12310,17 +12311,20 @@ export class AgentManagementService {
     toolArgs?: Record<string, any> | null,
     _sessionPath?: string
   ): boolean {
-    // Allow hiding for any source when explicitly requested
-    // This is used by MCP internal calls (like agent config fetching) and UI-initiated hidden actions
+    const action = typeof toolArgs?.action === 'string' ? toolArgs.action.trim() : '';
+    const isUserFacingTerminalAction =
+      (toolName === 'p1_system' &&
+        (action === 'request_clarification' ||
+          action === 'respond_to_user' ||
+          action === 'speak'));
+    if (isUserFacingTerminalAction) {
+      return false;
+    }
+
     if (meta?.hiddenFromConversation === true) {
       return true;
     }
-
-    const action = typeof toolArgs?.action === 'string' ? toolArgs.action : null;
     if (action === WAIT_FOR_MESSAGE_ACTION && toolName === 'p1_system') {
-      return true;
-    }
-    if (toolName === 'p1_system' && action === 'request_clarification') {
       return true;
     }
     if (toolName === 'p1_system' && action === 'view_action_input_schema') {
@@ -12337,14 +12341,9 @@ export class AgentManagementService {
     ) {
       return true;
     }
-
-    if (toolName === 'p1_system' && action === 'respond_to_user') {
-      return true;
-    }
     if (toolName === 'p1_custom' && (action === 'describe' || action === 'get_schema')) {
       return true;
     }
-
     return false;
   }
 

@@ -297,7 +297,7 @@ If the user reports a user-visible bug or formatting problem, verify the visible
 Form one complete user-facing message independent of delivery mode. Keep it separate from internal reasoning and tool activity.
 - Use plain assistant prose for interim updates.
 - Use \`p1_system respond_to_user\` for the final message.
-- Do not call \`p1_avatar speak\` to choose or transform delivery. The runtime owns voice delivery and generates audio only while the session is actively in voice mode.
+- Do not call \`p1_system speak\` to choose or transform delivery. The runtime owns voice delivery and generates audio only while the session is actively in voice mode.
 
 **x_aglit_ai_tool_reason** - Include in tool calls for context. Shows as text in chat.
 **x_aglit_ai_hint / x_aglit_ai_warning** - Treat tool response metadata with these fields as current runtime guidance. If a hint names proof, screenshots, artifacts, validation, or evidence, follow it before responding. For stream/session/debugging work, call \`p1_livestream\` with \`{"action":"view"}\` frequently and refer to streams by displayName or alias when available. Before asking the user to assist in a specific stream, first call \`p1_livestream\` with \`{"action":"focus","stream_id":"..."}\` for that stream so the UI selects it as the primary live stream. If a stream warning says a display name is missing, call \`p1_livestream\` with \`{"action":"update","stream_id":"...","display_name":"..."}\` so the user and future debugging can understand why that resource is open.

@@ -19,8 +19,8 @@ export function areAutomaticSpokenRepliesEnabled(env: NodeJS.ProcessEnv = proces
 
 export function buildAutomaticSpokenReplyInstruction(env: NodeJS.ProcessEnv = process.env): string {
   if (areAutomaticSpokenRepliesEnabled(env)) {
-    return 'Immediately acknowledge with p1_avatar speak within 1 second of receiving a user message. This must be the first tool call before reasoning or other actions.';
+    return 'Immediately acknowledge with p1_system action=speak within 1 second of receiving a user message. This must be the first tool call before reasoning or other actions.';
   }
 
-  return 'Do not call p1_avatar merely for an automatic acknowledgement. If you intentionally send any interim user-facing status, explanation, question, or blocker before finalization, use p1_avatar speak and put the complete intended text in its text field because plain assistant prose may be truncated. Deliver the complete final reply through p1_system respond_to_user so normal reply notifications remain intact.';
+  return 'Do not call p1_system action=speak merely for an automatic acknowledgement. If you intentionally send any interim user-facing status, explanation, question, or blocker before finalization, use p1_system action=speak and put the complete intended text in its text field because plain assistant prose may be truncated. Deliver the complete final reply through p1_system respond_to_user so normal reply notifications remain intact.';
 }

@@ -21,7 +21,10 @@ import { ThirdPartyMcpToolsProviderService } from './third-party-mcp-tools-provi
 import type { AgentManagementService } from '../agent/agent-management-service';
 import { ToolExecutionStreamingInterceptor } from './tool-execution-streaming-interceptor';
 import { ToolMetricsService } from './tool-metrics-service';
-import { PendingUserMessageService } from '../chat/pending-user-message-service';
+import {
+  PendingUserMessageService,
+  unwrapInternalFollowUpEnvelope,
+} from '../chat/pending-user-message-service';
 import { SessionTodoService } from '../chat/session-todo-service';
 import { ComputerMetricsService } from '../core/computer-metrics-service';
 import { SemanticMatchingService } from './semantic-matching-service';
@@ -628,35 +631,40 @@ export class ToolsProviderService {
           enrichedContext.sessionId
         );
         if (pendingMessages.length > 0) {
-          const pendingMessageText = pendingMessages.join('\n\n');
-          if (DEBUG_REJECTION_REASON) {
-            console.log('🔎 [RejectionReason] Injecting pending user message into tool result', {
-              sessionId: enrichedContext.sessionId,
-              toolId,
-              pendingCount: pendingMessages.length,
-              firstMessagePreview: pendingMessages[0]?.slice(0, 120),
-            });
-          }
-          const pendingMessageNotice = [
-            '[INSTRUCTIONS] User follow-up received while the tool was running. Acknowledge within 1 second before any other tools or extended reasoning. Keep it to one short sentence, then continue.',
-            '',
-            '[USER MESSAGE] ' + pendingMessageText,
-          ].join('\n');
-          const existingContent = Array.isArray(finalResult.content) ? finalResult.content : [];
-          finalResult = {
-            ...finalResult,
-            content: [
-              ...existingContent,
-              {
-                type: 'text',
-                text: pendingMessageNotice,
+          const pendingMessageText = pendingMessages
+            .map(unwrapInternalFollowUpEnvelope)
+            .filter(Boolean)
+            .join('\n\n');
+          if (pendingMessageText) {
+            if (DEBUG_REJECTION_REASON) {
+              console.log('🔎 [RejectionReason] Injecting pending user message into tool result', {
+                sessionId: enrichedContext.sessionId,
+                toolId,
+                pendingCount: pendingMessages.length,
+                firstMessagePreview: pendingMessages[0]?.slice(0, 120),
+              });
+            }
+            const pendingMessageNotice = [
+              '[INSTRUCTIONS] User follow-up received while the tool was running. Acknowledge within 1 second before any other tools or extended reasoning. Keep it to one short sentence, then continue.',
+              '',
+              '[USER MESSAGE] ' + pendingMessageText,
+            ].join('\n');
+            const existingContent = Array.isArray(finalResult.content) ? finalResult.content : [];
+            finalResult = {
+              ...finalResult,
+              content: [
+                ...existingContent,
+                {
+                  type: 'text',
+                  text: pendingMessageNotice,
+                },
+              ],
+              _meta: {
+                ...finalResult._meta,
+                x_aglit_user_msg: pendingMessageText,
               },
-            ],
-            _meta: {
-              ...finalResult._meta,
-              x_aglit_user_msg: pendingMessageText,
-            },
-          };
+            };
+          }
         }
       }
 

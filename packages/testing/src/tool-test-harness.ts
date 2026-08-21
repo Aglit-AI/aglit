@@ -1537,7 +1537,7 @@ export class TestHarness {
   }
 
   /**
-   * Generate speech audio via the real TTS tool (p1_avatar speak).
+   * Generate speech audio via the real TTS action (p1_system speak).
    * Returns the output path of the generated WAV file.
    */
   async synthesizeSpeech(options: SynthesizeSpeechOptions): Promise<SynthesizeSpeechResult> {
@@ -1550,7 +1550,7 @@ export class TestHarness {
     const forceFile = options.forceFile !== false;
 
     const result = await this.executeTool(
-      'p1_avatar',
+      'p1_system',
       {
         action: 'speak',
         text: options.text,

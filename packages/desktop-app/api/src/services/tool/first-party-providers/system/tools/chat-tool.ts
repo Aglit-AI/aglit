@@ -409,6 +409,9 @@ export class ChatTool extends ChatInvocationTool {
       return this.createErrorResult('session_id is required for queue_message action.');
     }
     const requestedAgentId = this.resolveAgentId(args.agent_id, context);
+    const clientMessageId = (
+      args as QueueMessageInput & { client_message_id?: string }
+    ).client_message_id?.trim();
     const resolvedSession = requestedAgentId
       ? this.resolveExistingSession(requestedAgentId, sessionId)
       : null;
@@ -569,6 +572,7 @@ export class ChatTool extends ChatInvocationTool {
         pendingMessageService.queue(sessionId, message, {
           hiddenFromConversation,
           source: queuedMessageSource,
+          idempotencyKey: clientMessageId || undefined,
         });
         console.log(`⏱️ [ChatTool] Queued user message for ${sessionId} (${message.length} chars)`);
       }

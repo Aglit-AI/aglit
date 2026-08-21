@@ -5250,6 +5250,13 @@ export function createSystemRouter(
     path: '/remote-desktop/realtime/publisher/orchestrate',
     method: 'POST',
     handler: async (req: Request, res: Response) => {
+      const { orchestrateLocalPersistentPublisher } = await import(
+        '../services/remote/persistent-publisher-orchestrator'
+      );
+      if (await orchestrateLocalPersistentPublisher(req.body)) {
+        res.json({ success: true, mode: 'local' });
+        return;
+      }
       const supervisorPort = Number.parseInt(process.env.AGLIT_RUNTIME_SUPERVISOR_PORT || '', 10);
       if (!Number.isFinite(supervisorPort) || supervisorPort <= 0) {
         res

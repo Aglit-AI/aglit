@@ -374,8 +374,9 @@ paths:
                   jsonrpc: "2.0"
                   id: "exec-001"
                   params:
-                    name: "p1_system_speak"
+                    name: "p1_system"
                     arguments:
+                      action: "speak"
                       text: "Hello from the API docs"
                       x_aglit_ai_tool_reason: "Docs demo: speak text"
                   context:

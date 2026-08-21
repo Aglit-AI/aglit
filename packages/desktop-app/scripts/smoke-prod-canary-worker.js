@@ -3152,9 +3152,9 @@ async function generateSpeechAudio({ outputPath, text, agentId, sessionId, reaso
     timeoutMs: 600_000,
     request: {
       jsonrpc: '2.0',
-      id: `smoke-avatar-speak-${Date.now()}`,
+      id: `smoke-system-speak-${Date.now()}`,
       params: {
-        name: 'p1_avatar',
+        name: 'p1_system',
         arguments: {
           action: 'speak',
           text,
@@ -3171,7 +3171,7 @@ async function generateSpeechAudio({ outputPath, text, agentId, sessionId, reaso
   speakResult = speak.data && speak.data.result ? speak.data.result : null;
   if (!speakResult || speakResult.isError) {
     const detail = speakResult ? extractJsonText(speakResult) : '';
-    throw new Error(`p1_avatar speak failed${detail ? `: ${detail.slice(0, 400)}` : ''}`);
+    throw new Error(`p1_system speak failed${detail ? `: ${detail.slice(0, 400)}` : ''}`);
   }
 
   if (!fileExists(outputPath)) {
@@ -3182,7 +3182,7 @@ async function generateSpeechAudio({ outputPath, text, agentId, sessionId, reaso
   }
 
   return {
-    generatedByAvatarTool: true,
+    generatedBySystemSpeak: true,
   };
 }
 
@@ -4183,7 +4183,7 @@ async function runSingleProviderSmokeCanary({
     `Important scope: complete this only in the currently opened canary chat session ${sessionId}${canarySessionScope}.`,
     `Canary target hints (must be used for app targeting): ${targetHintLine}.`,
     strictTargetingInstruction,
-    'Do not call p1_avatar or p1_todo.',
+    'Do not call p1_system action=speak or p1_todo.',
     resetPreamble,
     `If the setup panel shows "Didn't launch? Click to retry", click retry and finish OAuth.`,
     `Wait until ${providerLabel} is visibly connected in setup before stopping.`,
@@ -5425,10 +5425,10 @@ async function main() {
     text: speakText,
     agentId,
     sessionId,
-    reason: 'Smoke: validate TTS via p1_avatar speak (force_file)',
+    reason: 'Smoke: validate TTS via p1_system speak (force_file)',
   });
   ok(`speech audio file exists: ${ttsOutPath}`);
-  ok('Cartesia TTS canary confirmed via p1_avatar speak output');
+  ok('Cartesia TTS canary confirmed via p1_system speak output');
 
   ok(`starting wake-word audio synthesis -> ${wakeWordOutPath}`);
   await generateSpeechAudio({

@@ -90,6 +90,33 @@ export class PausedToolService {
     const trimmed = value.trim();
     return trimmed.length > 0 ? trimmed : null;
   }
+  private normalizeApprovalArgumentsForComparison(value: unknown): unknown {
+    if (Array.isArray(value)) {
+      return value.map(item => this.normalizeApprovalArgumentsForComparison(item));
+    }
+    if (!value || typeof value !== 'object') {
+      return value;
+    }
+    const normalized: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      if (key.startsWith('x_aglit_') || key.startsWith('__')) {
+        continue;
+      }
+      normalized[key] = this.normalizeApprovalArgumentsForComparison(
+        (value as Record<string, unknown>)[key]
+      );
+    }
+    return normalized;
+  }
+  private approvalRequestSignature(toolName: unknown, args: unknown): string | null {
+    const normalizedToolName = this.normalizeNonEmptyString(toolName);
+    if (!normalizedToolName || !args || typeof args !== 'object' || Array.isArray(args)) {
+      return null;
+    }
+    return `${normalizedToolName}:${JSON.stringify(
+      this.normalizeApprovalArgumentsForComparison(args)
+    )}`;
+  }
   private isPendingApprovalExpired(
     entry: Pick<PendingApprovalEntry, 'requestedAt'> & { pausedType?: PausedActionType }
   ): boolean {
@@ -171,6 +198,128 @@ export class PausedToolService {
     } finally {
       await this.clearExpiredApprovalState(toolExecutionId, sessionId);
     }
+  }
+
+  private async reconcileSupersededToolUseApproval(
+    toolUseFilePath: string,
+    parsed: Record<string, any>,
+    toolExecutionId: string,
+    sessionId?: string
+  ): Promise<void> {
+    const resolvedAt = new Date().toISOString();
+    const metadata =
+      parsed.metadata && typeof parsed.metadata === 'object'
+        ? (parsed.metadata as Record<string, any>)
+        : {};
+    parsed.metadata = {
+      ...metadata,
+      status: 'rejected',
+      approvalStatus: 'rejected',
+      isExecuting: false,
+      resolvedAt,
+      resolutionReason: 'Superseded by a newer completed equivalent tool execution.',
+    };
+    parsed.response = {
+      status: 'rejected',
+      error: 'Approval was superseded by a newer completed equivalent tool execution.',
+      resolvedAt,
+    };
+    try {
+      await this.atomicWriteToolUseJson(toolUseFilePath, parsed);
+    } finally {
+      this.pendingApprovals.delete(toolExecutionId);
+      await this.deleteFromStorage(toolExecutionId);
+      if (sessionId) {
+        const remaining = Array.from(this.pendingApprovals.values()).some(
+          entry => entry.sessionId === sessionId && entry.status === 'pending'
+        );
+        if (!remaining) {
+          setSessionPendingApproval(sessionId, false, { pausedAction: null });
+        }
+      }
+    }
+  }
+
+  private findNewerEquivalentResolvedToolUse(
+    toolUseFilePath: string,
+    parsed: Record<string, any>
+  ): string | null {
+    const request =
+      parsed.request && typeof parsed.request === 'object'
+        ? (parsed.request as Record<string, unknown>)
+        : null;
+    const signature = this.approvalRequestSignature(request?.toolName, request?.arguments);
+    if (!signature) {
+      return null;
+    }
+    const toolUseDir = path.dirname(toolUseFilePath);
+    const currentFileName = path.basename(toolUseFilePath);
+    let laterFiles: string[] = [];
+    try {
+      laterFiles = fs
+        .readdirSync(toolUseDir)
+        .filter(fileName => fileName.endsWith('.json') && fileName > currentFileName)
+        .sort();
+    } catch {
+      return null;
+    }
+    for (const fileName of laterFiles) {
+      try {
+        const candidate = JSON.parse(
+          fs.readFileSync(path.join(toolUseDir, fileName), 'utf8')
+        ) as Record<string, unknown>;
+        if (candidate.isError === true || !this.isResolvedApprovalRecord(candidate)) {
+          continue;
+        }
+        const candidateRequest =
+          candidate.request && typeof candidate.request === 'object'
+            ? (candidate.request as Record<string, unknown>)
+            : null;
+        const candidateSignature = this.approvalRequestSignature(
+          candidateRequest?.toolName,
+          candidateRequest?.arguments
+        );
+        if (candidateSignature === signature) {
+          return path.join(toolUseDir, fileName);
+        }
+      } catch {
+        continue;
+      }
+    }
+    return null;
+  }
+
+  private pruneSupersededSessionApprovals(sessionId: string): boolean {
+    const pendingEntries = Array.from(this.pendingApprovals.values()).filter(
+      entry => entry.sessionId === sessionId && entry.status === 'pending'
+    );
+    let pruned = false;
+    for (const entry of pendingEntries) {
+      const toolUseFilePath = this.findPendingApprovalToolUseFile(entry.id, sessionId);
+      if (!toolUseFilePath) {
+        continue;
+      }
+      try {
+        const parsed = JSON.parse(fs.readFileSync(toolUseFilePath, 'utf8')) as Record<string, any>;
+        if (!this.findNewerEquivalentResolvedToolUse(toolUseFilePath, parsed)) {
+          continue;
+        }
+        this.pendingApprovals.delete(entry.id);
+        pruned = true;
+        void this.reconcileSupersededToolUseApproval(toolUseFilePath, parsed, entry.id, sessionId);
+      } catch {
+        continue;
+      }
+    }
+    if (pruned) {
+      const remaining = Array.from(this.pendingApprovals.values()).some(
+        entry => entry.sessionId === sessionId && entry.status === 'pending'
+      );
+      if (!remaining) {
+        setSessionPendingApproval(sessionId, false, { pausedAction: null });
+      }
+    }
+    return pruned;
   }
 
   private isValidPresentation(value: unknown): value is ToolPresentation {
@@ -872,6 +1021,27 @@ export class PausedToolService {
         return null;
       }
 
+      const newerEquivalentToolUse = this.findNewerEquivalentResolvedToolUse(
+        toolUseFilePath,
+        parsed
+      );
+      if (newerEquivalentToolUse) {
+        const sessionPath = path.dirname(path.dirname(toolUseFilePath));
+        const sessionId = path.basename(sessionPath);
+        await this.reconcileSupersededToolUseApproval(
+          toolUseFilePath,
+          parsed,
+          toolExecutionId,
+          sessionId
+        );
+        console.log('[PausedToolService] Reconciled superseded pending approval', {
+          toolExecutionId,
+          sessionId,
+          newerEquivalentToolUse,
+        });
+        return null;
+      }
+
       const agentId =
         typeof metadata?.agentId === 'string' && metadata.agentId.trim().length > 0
           ? metadata.agentId.trim()
@@ -1145,6 +1315,7 @@ export class PausedToolService {
     if (!sessionId) {
       return [];
     }
+    this.pruneSupersededSessionApprovals(sessionId);
     if (this.pruneFinalizedSessionApprovals(sessionId)) {
       return [];
     }
@@ -1171,6 +1342,7 @@ export class PausedToolService {
     if (!sessionId) {
       return null;
     }
+    this.pruneSupersededSessionApprovals(sessionId);
     if (this.pruneFinalizedSessionApprovals(sessionId)) {
       return null;
     }

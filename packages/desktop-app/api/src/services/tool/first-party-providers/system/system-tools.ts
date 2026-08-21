@@ -89,7 +89,6 @@ import {
 } from '../../../chat/session-timeline-log';
 import {
   ChatOrchestratorService,
-  clearFinalizedFlag,
   emitEventToSession,
   isDesktopAppFocused,
   markSessionAsClarificationRequested,
@@ -162,7 +161,7 @@ import { ExecuteToolsTool } from './tools/execute-tools';
 import { ListToolNamesTool } from './tools/list-tool-names';
 import { PreviewAgentTool } from './tools/preview-agent-tool';
 import { PublicChatTool } from './tools/public-chat-tool';
-// SpeakTool removed - all speak actions now route through AvatarTool with action: 'speak'
+// AvatarTool is the internal speech engine; speak is exposed only through p1_system.
 import { ApprovalsTool } from './tools/approvals-tool';
 import { AvatarTool } from './tools/avatar-tool';
 import { DeviceTool } from './tools/device-tool';
@@ -181,7 +180,6 @@ import { ViewLiveStreamsTool } from './tools/view-live-streams-tool';
 import { WaitTool } from './tools/wait-tool';
 import { getAgentWorkspaceId, resolveWorkspaceScope } from './tools/workspace-scope';
 import { WaitForMessageTool } from './tools/wait-for-message-tool';
-import { extractUserInputTodoContents } from './user-input-todo-utils';
 // Debug tools
 import { CameraCaptureService } from '../../../core/camera/camera-capture-service';
 import { RemoteCameraService } from '../../../core/camera/remote-camera-service';
@@ -257,36 +255,6 @@ const applyFollowUpMessageTemplate = (
 
   const formattedUserMessage = formatFollowUpUserMessage(nextMessage, openAppsSummary);
   return `${speakFirstPrefix}[USER MESSAGE] ${formattedUserMessage}`;
-};
-
-const extractUserMessageForConversation = (
-  nextMessage: string
-): { content: string; hiddenFromConversation: boolean } => {
-  const trimmed = nextMessage.trim();
-  if (!trimmed) {
-    return { content: '', hiddenFromConversation: true };
-  }
-
-  const marker = '[USER MESSAGE]';
-  const markerIndex = trimmed.indexOf(marker);
-  const hasInstructionPrefix = trimmed.startsWith('[INSTRUCTIONS]') || markerIndex >= 0;
-  if (!hasInstructionPrefix) {
-    return { content: trimmed, hiddenFromConversation: false };
-  }
-
-  let candidate = markerIndex >= 0 ? trimmed.slice(markerIndex + marker.length).trim() : trimmed;
-
-  const requestHeader = "### User's Actual Request";
-  const headerIndex = candidate.indexOf(requestHeader);
-  if (headerIndex >= 0) {
-    candidate = candidate.slice(headerIndex + requestHeader.length).trim();
-  }
-
-  if (!candidate) {
-    return { content: '', hiddenFromConversation: true };
-  }
-
-  return { content: candidate, hiddenFromConversation: false };
 };
 
 type MemorySearchSource = 'global' | 'app' | 'website' | 'session';
@@ -377,7 +345,7 @@ export class SystemToolsProvider {
   // System runtime tools (used by agents at runtime)
   private listToolsTool: ListToolNamesTool;
   private executeToolsTool: ExecuteToolsTool;
-  // speakTool removed - speak is now handled by avatarTool with action: 'speak'
+  // Internal speech engine for the canonical p1_system action=speak surface.
   private avatarTool: AvatarTool;
   private waitTool: WaitTool;
   private waitForMessageTool: WaitForMessageTool;
@@ -459,7 +427,6 @@ export class SystemToolsProvider {
     // System runtime tools
     this.listToolsTool = new ListToolNamesTool();
     this.executeToolsTool = new ExecuteToolsTool();
-    // speakTool removed - speak is handled by avatarTool
     this.avatarTool = new AvatarTool();
     this.waitTool = new WaitTool();
     this.waitForMessageTool = new WaitForMessageTool(
@@ -561,7 +528,6 @@ export class SystemToolsProvider {
     // System runtime tools (only those with schemas)
     const systemRuntimeTools = [
       this.cameraTool,
-      this.avatarTool,
       this.photosTool,
       this.passwordsTool,
       this.deviceTool,
@@ -630,8 +596,6 @@ export class SystemToolsProvider {
       case 'p1_system_camera':
         return this.cameraTool.execute(args, context);
 
-      case 'p1_avatar':
-        return this.avatarTool.execute(args, context);
       case 'p1_photos':
         return this.photosTool.execute(args, context);
       case 'p1_device':
@@ -654,8 +618,7 @@ export class SystemToolsProvider {
 
       // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
       // CONSOLIDATED CORE TOOL
-      // Routes based on action: wait, respond_to_user, approve, reject, stop_session, update
-      // Note: speak action removed - use p1_avatar with action: speak instead
+      // Routes based on action: speak, wait, respond_to_user, approve, reject, stop_session, update
       // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
       case 'p1_system': {
         const action =
@@ -664,6 +627,8 @@ export class SystemToolsProvider {
             ? 'respond_to_user'
             : undefined);
         switch (action) {
+          case 'speak':
+            return this.avatarTool.execute(args, context);
           case 'list_tools':
             return this.listToolsTool.execute(args, context);
           case 'enable_anywhere_access':
@@ -2630,7 +2595,6 @@ export class SystemToolsProvider {
         );
 
         if (!todoCheck.canFinalize) {
-          const unresolvedUserInputTodos = extractUserInputTodoContents(todoCheck.summary);
           const unresolvedItems = Array.isArray(todoCheck.summary?.unresolvedItems)
             ? todoCheck.summary.unresolvedItems
             : [];
@@ -2638,9 +2602,7 @@ export class SystemToolsProvider {
             unresolvedItems.length > 0 && unresolvedItems.every(item => item.status === 'pending');
           const clarificationHint = hasStaleAllPendingState
             ? 'Todo state is stale: every unresolved item is still pending. Call p1_todo view and complete each evidence-backed item with completionSummary and its exact imageAssetUri before respond_to_user; leave unfinished items pending. If an unfinished item is blocked on genuinely unavailable user input, call p1_system action="request_clarification" instead of cancelling it.'
-            : unresolvedUserInputTodos.length > 0
-              ? 'Hint: unresolved todos require user input. Call p1_system action="request_clarification" with a concise summary/details of what you need from the user.'
-              : 'Hint: complete or cancel the remaining todos first. If blocked on user input, call p1_system action="request_clarification" instead of respond_to_user.';
+            : 'Hint: complete or cancel the remaining todos first. If blocked on genuinely unavailable user input, call p1_system action="request_clarification" instead of respond_to_user.';
           let deferredToolHint: string | null = null;
           try {
             const { sessionPath } = this.ensureSessionPaths(context.agentId, context.sessionId);
@@ -7794,10 +7756,6 @@ export class SystemToolsProvider {
       ? this.detectRecentSpeechCutoff()
       : { suspected: false, entries: [] };
 
-    const CONTINUOUS_SESSION_TIMEOUT_MS = 24 * 24 * 60 * 60 * 1000; // 24 days
-    const KEEPALIVE_INTERVAL_MS = 15000;
-    const pendingService = container.resolve(PendingUserMessageService);
-
     try {
       if (context?.sessionId) {
         const sessionPath = path.join(
@@ -7912,152 +7870,31 @@ export class SystemToolsProvider {
         console.warn('[SystemTools] Failed to pause linked task for clarification:', error);
       });
 
-    if (linkedTask) {
-      // A task pause is durable. Do not retain this provider generation for up to
-      // 24 days waiting inside the tool: the next user reply reactivates the same
-      // task/session through applyChatSessionTaskLifecycleEvent('user_message').
-      // Keeping the promise open caused deploy generations to accumulate, counted
-      // paused tasks as active work, and replayed clarification notifications after
-      // recovery. Return a terminal handoff after task state and the prompt are
-      // persisted so the scheduler can release provider ownership immediately.
-      return {
-        content: [
-          {
-            type: 'text',
-            text: 'Clarification requested. The task is paused until the user replies.',
-          },
-        ],
-        isError: false,
-        _meta: {
-          result: {
-            action: 'request_clarification',
-            success: true,
-            awaitingUserInput: true,
-            taskId: linkedTask.id,
-          },
-        },
-      };
-    }
-
-    // Task-linked clarifications resume through the task lifecycle. Registering a
-    // PendingUserMessageService waiter before the linked-task early return leaves
-    // an orphan waiter that can consume the user's reply before task reactivation.
-    const waitPromise = pendingService.waitForMessage(sessionId, CONTINUOUS_SESSION_TIMEOUT_MS);
-
-    const keepAliveTimer = setInterval(() => {
-      emitEventToSession(sessionId, {
-        type: 'session_keepalive',
-        timestamp: new Date().toISOString(),
-      });
-    }, KEEPALIVE_INTERVAL_MS);
-
-    let nextMessage: string | null = null;
-    try {
-      nextMessage = await waitPromise;
-    } finally {
-      clearInterval(keepAliveTimer);
-    }
-
-    const waitResolvedAt = Date.now();
-    const queuedAt = pendingService.takeLastQueuedAt(sessionId);
-    pendingService.markDelivered(sessionId, waitResolvedAt, nextMessage?.length ?? 0);
-
-    if (nextMessage === '' || nextMessage === null) {
-      return {
-        content: [{ type: 'text', text: 'Clarification request aborted' }],
-        isError: true,
-        _meta: { result: { action: 'request_clarification', success: false } },
-      };
-    }
-
-    try {
-      if (context?.sessionId) {
-        const sessionPath = path.join(
-          PathManager.getUserDataPath(),
-          'agents',
-          resolvedAgentId,
-          'sessions',
-          context.sessionId
-        );
-        await updateSessionPrewarmState(sessionPath, {
-          awaitingUserMessage: false,
-          hiddenUntilUserMessage: false,
-        });
-      }
-    } catch (error) {
-      console.warn('âš ï¸ [SystemTools] Failed to clear awaiting user state:', error);
-    }
-
-    setSessionHiddenUntilUserMessage(sessionId, false);
-
-    emitEventToSession(sessionId, {
-      type: 'follow_up_received',
-      queuedAt: queuedAt ?? undefined,
-      timestamp: new Date().toISOString(),
-    });
-
-    try {
-      if (context?.sessionId) {
-        const sessionPath = path.join(
-          PathManager.getUserDataPath(),
-          'agents',
-          resolvedAgentId,
-          'sessions',
-          context.sessionId
-        );
-        const pendingMeta = pendingService.takeLastDeliveredMeta(context.sessionId);
-        let displayMessage = pendingMeta?.displayMessage?.trim() ?? '';
-        let hiddenFromConversation = pendingMeta?.hiddenFromConversation ?? false;
-        if (!displayMessage) {
-          const extracted = extractUserMessageForConversation(nextMessage);
-          displayMessage = extracted.content;
-          hiddenFromConversation = hiddenFromConversation || extracted.hiddenFromConversation;
-        }
-        let alreadyLogged = false;
-        if (hasSessionTimelineEntries(sessionPath)) {
-          const recentEntries = readRecentSessionTimelineEntries(sessionPath, { limit: 5 });
-          for (const entry of recentEntries) {
-            if (entry?.role === 'user' && entry?.content === displayMessage) {
-              alreadyLogged = true;
-              break;
-            }
-          }
-        }
-        if (!alreadyLogged && displayMessage) {
-          await this.chatHistoryService.logUserMessage(context.sessionId, resolvedAgentId, {
-            content: displayMessage,
-            timestamp: new Date(),
-            metadata: {
-              source: 'queued_user_message',
-              sourceDetail: 'request_clarification',
-              ...(hiddenFromConversation ? { hiddenFromConversation: true } : {}),
-            },
-          });
-        }
-      }
-    } catch (error) {
-      console.warn('[SystemTools] Failed to log clarification message:', error);
-    }
-
-    clearFinalizedFlag(sessionId);
-
-    const successResult = {
-      action: 'request_clarification',
-      success: true,
-      cutoffSuspected: cutoffSignal.suspected,
-      cutoffSnippets: cutoffSignal.entries,
-      message: nextMessage,
-    };
-
+    // Clarification is always a terminal handoff. The prompt and awaiting-user state
+    // are durable before this return, and the next user message resumes the same
+    // task/session through the normal chat lifecycle. Keeping a tool waiter alive for
+    // ordinary chats caused apparently stuck runs and let the waiter consume replies
+    // before the native provider/session resume path saw them.
     return {
       content: [
         {
           type: 'text',
-          text: nextMessage,
+          text: linkedTask
+            ? 'Clarification requested. The task is paused until the user replies.'
+            : 'Clarification requested. The session is waiting for the user to reply.',
         },
       ],
       isError: false,
-      _meta: { result: successResult, x_aglit_user_msg: nextMessage },
+      _meta: {
+        result: {
+          action: 'request_clarification',
+          success: true,
+          awaitingUserInput: true,
+          cutoffSuspected: cutoffSignal.suspected,
+          cutoffSnippets: cutoffSignal.entries,
+          ...(linkedTask ? { taskId: linkedTask.id } : {}),
+        },
+      },
     };
   }
 

@@ -2,6 +2,7 @@ p1_system:
   displayName: System
   description: Core session/system actions.
   x_aglit_ai_autoexecute:
+    - speak
     - wait
     - wait_for_message
     - request_clarification
@@ -26,6 +27,7 @@ p1_system:
     - get_system_prompt
   inputSchema:
     oneOf:
+      - $ref: ./speak.yaml#/$defs/P1SystemSpeakInput
       - $ref: ./wait.yaml#/$defs/P1SystemWaitInput
       - $ref: ./wait_for_message.yaml#/$defs/P1SystemWaitForMessageInput
       - $ref: ./request_clarification.yaml#/$defs/P1SystemRequestClarificationInput
@@ -73,6 +75,7 @@ p1_system:
     discriminator:
       propertyName: action
       mapping:
+        speak: ./speak.yaml#/$defs/P1SystemSpeakInput
         wait: ./wait.yaml#/$defs/P1SystemWaitInput
         wait_for_message: ./wait_for_message.yaml#/$defs/P1SystemWaitForMessageInput
         request_clarification: ./request_clarification.yaml#/$defs/P1SystemRequestClarificationInput
@@ -119,6 +122,7 @@ p1_system:
         update_home_theme: ./update_home_theme.yaml#/$defs/P1SystemUpdateHomeThemeInput
   outputSchema:
     oneOf:
+      - $ref: ./speak.yaml#/$defs/P1SystemSpeakOutput
       - $ref: ./wait.yaml#/$defs/P1SystemWaitOutput
       - $ref: ./wait_for_message.yaml#/$defs/P1SystemWaitForMessageOutput
       - $ref: ./request_clarification.yaml#/$defs/P1SystemRequestClarificationOutput

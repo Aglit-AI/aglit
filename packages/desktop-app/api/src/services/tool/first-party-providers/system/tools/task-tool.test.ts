@@ -1213,6 +1213,19 @@ describe('TaskTool', () => {
 
     expect(result.isError).toBe(false);
     expect((result._meta as any)?.result?.selectedChatSessionId).toBe('original-task-session');
+    expect((result._meta as any)?.result).toEqual(
+      expect.objectContaining({
+        selectedTaskId: 'task-interrupted',
+        selectedTaskName: 'Finish interrupted validation',
+        followUpMessageSent: 'finish it',
+      })
+    );
+    const previewText = Array.isArray(result.content)
+      ? result.content.map(item => ('text' in item ? item.text : '')).join('\n')
+      : '';
+    expect(previewText).toContain('Matched task: Finish interrupted validation');
+    expect(previewText).toContain('Task ID: task-interrupted');
+    expect(previewText).toContain('Follow-up sent: "finish it"');
     expect(taskService.updateTask).toHaveBeenCalledWith(task.id, {
       status: 'active',
       nextRunAt: null,

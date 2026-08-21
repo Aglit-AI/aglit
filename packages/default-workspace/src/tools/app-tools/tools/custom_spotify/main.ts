@@ -1750,7 +1750,7 @@ const captureView = async (
 const triggerAvatarDance = async (): Promise<void> => {
   try {
     await runTool({
-      toolName: 'p1_avatar',
+      toolName: 'p1_system',
       args: { action: 'animation', animation: 'dance' },
       reason: 'Dance along with Spotify playback',
     });

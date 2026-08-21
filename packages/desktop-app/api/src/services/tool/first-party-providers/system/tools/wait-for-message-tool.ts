@@ -32,7 +32,6 @@ import {
 import { PathManager } from '../../../../../utils/path-manager';
 import { SessionTodoService } from '../../../../chat/session-todo-service';
 import { SessionManager } from '../../../../core/session-manager';
-import { extractUserInputTodoContents } from '../user-input-todo-utils';
 
 const WAIT_FOR_MESSAGE_TIMEOUT_MS = 24 * 24 * 60 * 60 * 1000; // 24 days
 const KEEPALIVE_INTERVAL_MS = 15000;
@@ -45,44 +44,6 @@ type RecommendedTool = {
   readOnlyActions?: string[];
 };
 type FrontmostAppInfo = { label: string; title?: string | null };
-
-const normalizeWaitText = (value: unknown): string =>
-  typeof value === 'string' ? value.trim().toLowerCase() : '';
-
-const shouldRejectAutonomousWaitActions = (
-  summary: string,
-  details: string,
-  actions: unknown[]
-): boolean => {
-  const actionText = actions
-    .map(action => {
-      if (!action || typeof action !== 'object') {
-        return '';
-      }
-      const candidate = action as Record<string, unknown>;
-      return [
-        candidate.label,
-        candidate.title,
-        candidate.value,
-        candidate.id,
-        candidate.description,
-      ]
-        .map(normalizeWaitText)
-        .filter(Boolean)
-        .join(' ');
-    })
-    .filter(Boolean)
-    .join('\n');
-  const text = [summary, details, actionText].map(normalizeWaitText).filter(Boolean).join('\n');
-
-  return (
-    /\bwait\s+\d+\s*(?:sec|secs|second|seconds|min|mins|minute|minutes)\b/.test(text) ||
-    /\b(waiting for|wait for)\b.*\b(deploy|deployment|redeploy|redeployment|verify|verification|install|build|finish|complete|ready|url)\b/.test(
-      text
-    ) ||
-    /\b(deploy|verify|retry|refresh)\s+(?:deployment|vercel|url|status)\b/.test(text)
-  );
-};
 
 const formatRecommendedCustomToolsSnippet = (tools: RecommendedTool[]): string => {
   if (!Array.isArray(tools) || tools.length === 0) {
@@ -158,8 +119,10 @@ export class WaitForMessageTool extends BaseTool {
       return this.createErrorResult('wait_for_message requires an active sessionId.');
     }
 
-    const allowPendingTodos =
-      args.interrupt_on_user_message === true || args.allow_pending_todos === true;
+    const actions = Array.isArray(args.actions) ? args.actions : [];
+    // interrupt_on_user_message is reserved for the simple recording/listening flow. It must not
+    // become a general escape hatch for action cards while autonomous work remains.
+    const allowPendingTodos = args.interrupt_on_user_message === true && actions.length === 0;
 
     // Allow waiting when the remaining work is explicitly blocked on user input
     // (for example, an active recording flow waiting for "stop recording").
@@ -167,25 +130,24 @@ export class WaitForMessageTool extends BaseTool {
       try {
         const todoSummary = await this.todoService.getSummary(agentId, sessionId);
         if (!todoSummary.allResolved && todoSummary.unresolvedItems.length > 0) {
-          const userInputTodos = extractUserInputTodoContents(todoSummary);
-          if (userInputTodos.length > 0) {
-            return this.executeWaitFlow(args, context, sessionId, agentId);
-          }
           const unresolvedList = todoSummary.unresolvedItems
             .map(i => i.content)
             .slice(0, 3)
             .join(', ');
           const remaining = todoSummary.unresolvedItems.length - 3;
           return this.createErrorResult(
-            'Cannot use wait_for_message while todos are pending unless a remaining todo explicitly depends on user input. ' +
-              'Complete or cancel the remaining work first, or make the waiting/user-input step explicit in the todo list.\n\n' +
+            'Cannot use wait_for_message while todos are pending. Continue the remaining work. ' +
+              'If a concrete unavailable user input truly blocks it, use request_clarification.\n\n' +
               `Unresolved todos (${todoSummary.unresolvedItems.length}): ${unresolvedList}` +
               (remaining > 0 ? ` and ${remaining} more` : '')
           );
         }
       } catch (error) {
-        // If we can't check todos, log warning but continue
+        // A failed todo check cannot authorize a terminal awaiting-user handoff.
         console.warn('⚠️ [WaitForMessage] Failed to check todos:', error);
+        return this.createErrorResult(
+          'Cannot enter wait_for_message because the remaining-work state could not be verified. Continue the task and retry the todo check.'
+        );
       }
     }
 
@@ -296,12 +258,12 @@ export class WaitForMessageTool extends BaseTool {
             ? (execution.arguments as Record<string, unknown>)
             : {};
         let isAssistantResponse = false;
-        if (toolName === 'p1_avatar') {
+        if (toolName === 'p1_system') {
           const action = typeof args.action === 'string' ? args.action : '';
-          isAssistantResponse = action === 'speak';
-        } else if (toolName === 'p1_system') {
-          const action = typeof args.action === 'string' ? args.action : '';
-          isAssistantResponse = action === 'respond_to_user' || action === 'request_clarification';
+          isAssistantResponse =
+            action === 'speak' ||
+            action === 'respond_to_user' ||
+            action === 'request_clarification';
         }
         if (!isAssistantResponse) {
           continue;
@@ -582,12 +544,6 @@ export class WaitForMessageTool extends BaseTool {
 
     // Normalize action choices
     const manualActions = this.normalizeManualActions(actions);
-
-    if (shouldRejectAutonomousWaitActions(summary, details, actions)) {
-      return this.createErrorResult(
-        'wait_for_message action choices are for real user decisions, not autonomous polling, waiting, retries, deployment checks, login/OAuth setup, or tool-result verification. Use p1_system wait, p1_system view_tool_result, or the relevant browser/terminal/tool status check and continue without user input.'
-      );
-    }
 
     // Detect cutoff if requested
     const cutoffSignal = detectCutoff

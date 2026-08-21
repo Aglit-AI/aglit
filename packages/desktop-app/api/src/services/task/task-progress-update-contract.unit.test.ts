@@ -1,7 +1,27 @@
 import {
+  buildTaskProgressHint,
   buildTaskProgressContentEventKey,
   resolveTaskProgressCheckpoint,
 } from './task-progress-update-contract';
+
+describe('task progress agent hint', () => {
+  it('asks for inspected session-scoped visual proof when it improves the update', () => {
+    const hint = buildTaskProgressHint({
+      taskId: 'task-1',
+      runId: 'run-1',
+      interval: 1,
+      intervalMs: 15 * 60 * 1000,
+      startedAt: 1,
+      dueAt: 2,
+      eventKey: 'task-progress:task-1:run-1:1',
+    });
+
+    expect(hint).toContain('p1_system action="speak"');
+    expect(hint).toContain('proof.imageAssetUri');
+    expect(hint).toContain('chat message and mobile notification');
+    expect(hint).toContain('uninspected images');
+  });
+});
 
 describe('task progress content fingerprint', () => {
   it('deduplicates cosmetic variations of the same update within one interval', () => {

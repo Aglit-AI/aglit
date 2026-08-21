@@ -12,6 +12,7 @@
  * - continue: Search unfinished tasks and queue a follow-up into matching task chats
  * - list: List all automation tasks
  * - get: Get a single automation task
+ * - get_active_count: Count task runs currently starting or running and return queue guidance
  */
 
 import {
@@ -47,6 +48,7 @@ import {
   prioritizeTaskList,
 } from '../../../../task/task-list-pagination';
 import { compactTasksForList } from '../../../../task/task-list-output';
+import { DurableTaskRuntimeStore } from '../../../../task/durable-task-runtime-store';
 import { container } from 'tsyringe';
 import { ToolsProviderService } from '../../../tools-provider-service';
 import { resolveManagedWorkspacePrimaryAgentId } from '../../../../workspace/workspace-service';
@@ -680,7 +682,7 @@ export class TaskTool extends BaseTool {
 
     if (!action) {
       return this.createErrorResult(
-        'action is required. Valid actions: continue, create, create_ephemeral_browser_link_task, create_ephemeral_native_link_task, update, delete, clone, list, get, run'
+        'action is required. Valid actions: continue, create, create_ephemeral_browser_link_task, create_ephemeral_native_link_task, update, delete, clone, list, get, get_active_count, run'
       );
     }
 
@@ -741,6 +743,8 @@ export class TaskTool extends BaseTool {
           return await this.listTasks(scopedArgs);
         case 'get':
           return await this.getTask(scopedArgs);
+        case 'get_active_count':
+          return await this.getActiveTaskCount();
         case 'run':
           return await this.runTask(scopedArgs);
         case 'pause_until':
@@ -1768,11 +1772,13 @@ export class TaskTool extends BaseTool {
         ...(decision === 'continued' && top
           ? {
               selectedTaskId: top.taskId,
+              selectedTaskName: top.name,
               ...(top.ticketId ? { selectedTicketId: top.ticketId } : {}),
               ...(top.chatSessionId ? { selectedChatSessionId: top.chatSessionId } : {}),
             }
           : {}),
         followUpQueued,
+        ...(followUpQueued ? { followUpMessageSent: followUpMessage } : {}),
         ...(continuationRun
           ? {
               durableRunId: continuationRun.runId,
@@ -1790,6 +1796,14 @@ export class TaskTool extends BaseTool {
         ...(scopeGuidance ? { scopeGuidance } : {}),
       },
       `${this.formatContinuationSummary(decision, candidates, rationale)}${
+        decision === 'continued' && top
+          ? `\nMatched task: ${top.name}\nTask ID: ${top.taskId}${
+              followUpQueued
+                ? `\nFollow-up sent: ${JSON.stringify(followUpMessage)}`
+                : ''
+            }`
+          : ''
+      }${
         scopeGuidance ? `\n${scopeGuidance}` : ''
       }`
     );
@@ -2144,6 +2158,37 @@ export class TaskTool extends BaseTool {
       quickSummaryMarkdown
     );
   }
+  // ─────────────────────────────────────────────────────────────
+  // ACTIVE COUNT
+  // ─────────────────────────────────────────────────────────────
+
+  private async getActiveTaskCount(): Promise<CallToolResult> {
+    const activeRuns = await container.resolve(DurableTaskRuntimeStore).listActive(500);
+    const startingCount = activeRuns.filter(run => run.state === 'starting').length;
+    const runningCount = activeRuns.filter(run => run.state === 'running').length;
+    const activeCount = startingCount + runningCount;
+    const queueHintThreshold = 5;
+    const shouldQueueNewTasks = activeCount > queueHintThreshold;
+    const advisory = shouldQueueNewTasks
+      ? `${activeCount} tasks are active. Prefer enqueueing additional tasks to prevent overloading the computer. If the user explicitly needs a task to start now, immediate start remains allowed.`
+      : `${activeCount} tasks are active. Immediate starts are within the normal load guidance.`;
+
+    return this.createSuccessResult(
+      {
+        success: true,
+        action: 'get_active_count',
+        activeCount,
+        startingCount,
+        runningCount,
+        queueHintThreshold,
+        shouldQueueNewTasks,
+        immediateStartAllowed: true,
+        advisory,
+      },
+      advisory
+    );
+  }
+
   // ─────────────────────────────────────────────────────────────
   // LIST
   // ─────────────────────────────────────────────────────────────

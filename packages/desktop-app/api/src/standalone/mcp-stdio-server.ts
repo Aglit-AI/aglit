@@ -1305,13 +1305,8 @@ function setupMCPHandlers(server: Server) {
             if (action === 'delete') return 'Deleting a file';
             return 'Working with files';
           }
-          if (normalized.startsWith('p1_avatar')) {
-            if (action === 'speak') return 'Speaking';
-            if (action === 'emotion') return 'Showing an emotion';
-            if (action === 'animation') return 'Animating the avatar';
-            return 'Updating the avatar';
-          }
           if (normalized.startsWith('p1_system')) {
+            if (action === 'speak') return 'Speaking';
             if (action === 'respond_to_user') return 'Wrapping up';
             if (action === 'request_user_input') return 'Asking for input';
             return 'Using system tools';

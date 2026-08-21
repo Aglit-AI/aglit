@@ -30,4 +30,22 @@ describe('buildApprovalRejectionFollowUpResult', () => {
       true
     );
   });
+
+  it('does not nest a transport envelope inside the rejection user message', () => {
+    const wrappedReason = [
+      "[INSTRUCTIONS] A pending tool request was declined. Continue with the user's latest direction and do not retry the declined tool unless they ask.",
+      '',
+      '[USER MESSAGE] Continue the existing Codex session',
+    ].join('\n');
+
+    const result = buildApprovalRejectionFollowUpResult(wrappedReason);
+    const content = Array.isArray(result.content) ? result.content : [];
+    const text = content.find(item => item.type === 'text')?.text ?? '';
+
+    expect(text.match(/\[INSTRUCTIONS\]/g)).toHaveLength(1);
+    expect(text).toContain('[USER MESSAGE] Continue the existing Codex session');
+    expect((result as { _meta?: { x_aglit_user_msg?: string } })._meta?.x_aglit_user_msg).toBe(
+      'Continue the existing Codex session'
+    );
+  });
 });

@@ -232,7 +232,6 @@ type SendMessageInput = Extract<P1ChatInput, { action: 'send_message' }>;
 
 const TOOL_IDS = {
   chat: 'p1_chat' as const satisfies FirstPartyToolId,
-  avatar: 'p1_avatar' as const satisfies FirstPartyToolId,
 };
 const NATIVE_BROWSER_OPEN_URL_TOOL_ID = 'native_browser_open_url';
 const MAPPED_EMAIL_FOLLOWUP_RUNTIME_TASK_ID = 'system:mapped-email-followups';
@@ -1607,7 +1606,7 @@ function buildScopedTaskSessionContext(task: Task, context: WorkflowContext): st
   collectTaskEvidenceReferences(context.results, evidenceReferences);
   return [
     'TASK-SCOPED CONTEXT (bounded; no parent/root conversation history is inherited)',
-    'Execution policy: This is a scheduled/delegated task run, not a live voice turn. Do not call p1_avatar merely to acknowledge the task. Start the requested work directly and keep todos current.',
+    'Execution policy: This is a scheduled/delegated task run, not a live voice turn. Do not call p1_system action=speak merely to acknowledge the task. Start the requested work directly and keep todos current.',
     'Proof policy: Validate the requested outcome in the real product surface. Try production first when it is the target. If proof tooling, auth restore, transport, deployment, or the production runtime fails, repair the repo-owned failure, validate through the real local product UI, deploy the validated fix, and retry production proof. Do not cancel todos or claim completion until these checks pass.',
     'Clarification policy: Request clarification only for a genuinely unavailable new credential, MFA, CAPTCHA, or physical/external approval. Repair and retry recoverable runtime, authentication, tooling, development, deployment, and proof failures.',
     `Task ID: ${task.id}`,
@@ -2110,7 +2109,7 @@ export class TaskSchedulerService {
       // an unchanged "still running" sentence is scheduler state, not progress, and sending it on
       // every interval created noisy notifications while tasks were actually stuck. Close this
       // interval durably without pushing; a later interval can still deliver a new checkpoint
-      // authored by the live provider through p1_avatar.
+      // authored by the live provider through p1_system action=speak.
       await this.durableRuntime.appendEvent({
         runId: run.id,
         type: 'task.progress_interval_suppressed',
@@ -2132,7 +2131,7 @@ export class TaskSchedulerService {
     }
 
     // Claim before dispatch so scheduler restarts or overlapping ticks cannot spam the session.
-    // The actual notification remains independently claimed by p1_avatar after the agent supplies
+    // The actual notification remains independently claimed by p1_system action=speak after the agent supplies
     // a useful status sentence.
     await this.durableRuntime.appendEvent({
       runId: run.id,

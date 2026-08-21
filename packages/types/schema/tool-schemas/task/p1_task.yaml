@@ -1,8 +1,9 @@
 p1_task:
   displayName: Task
-  description: Unified automation task management. Use action="continue" before creating or delegating overlapping complex, recovery, bug-fix, or repeated work so unfinished task chats receive follow-ups instead of duplicate tasks. For multi-step work, create explicit subtasks with parentTaskId and blockedByTaskIds only after continuation search is not a strong match, so progress and dependencies are visible on the Tasks page.
+  description: Unified automation task management. Use action="continue" before creating or delegating overlapping complex, recovery, bug-fix, or repeated work so unfinished task chats receive follow-ups instead of duplicate tasks. Use action="get_active_count" before starting additional concurrent work; when it reports more than five active runs, prefer enqueueing to prevent computer overload, while allowing an explicitly user-required task to start immediately. For multi-step work, create explicit subtasks with parentTaskId and blockedByTaskIds only after continuation search is not a strong match, so progress and dependencies are visible on the Tasks page.
   x_aglit_ai_autoexecute:
     - get
+    - get_active_count
     - list
   inputSchema:
     $defs:
@@ -236,6 +237,7 @@ p1_task:
       - $ref: ./summarize_workspace.yaml#/$defs/P1TaskSummarizeWorkspaceInput
       - $ref: ./list.yaml#/$defs/P1TaskListInput
       - $ref: ./get.yaml#/$defs/P1TaskGetInput
+      - $ref: ./get_active_count.yaml#/$defs/P1TaskGetActiveCountInput
       - $ref: ./run.yaml#/$defs/P1TaskRunInput
       - $ref: ./pause_until.yaml#/$defs/P1TaskPauseUntilInput
       - $ref: ./resume.yaml#/$defs/P1TaskResumeInput
@@ -265,6 +267,7 @@ p1_task:
         summarize_workspace: ./summarize_workspace.yaml#/$defs/P1TaskSummarizeWorkspaceInput
         list: ./list.yaml#/$defs/P1TaskListInput
         get: ./get.yaml#/$defs/P1TaskGetInput
+        get_active_count: ./get_active_count.yaml#/$defs/P1TaskGetActiveCountInput
         run: ./run.yaml#/$defs/P1TaskRunInput
         pause_until: ./pause_until.yaml#/$defs/P1TaskPauseUntilInput
         resume: ./resume.yaml#/$defs/P1TaskResumeInput
@@ -444,6 +447,7 @@ p1_task:
       - $ref: ./summarize_workspace.yaml#/$defs/P1TaskSummarizeWorkspaceOutput
       - $ref: ./list.yaml#/$defs/P1TaskListOutput
       - $ref: ./get.yaml#/$defs/P1TaskGetOutput
+      - $ref: ./get_active_count.yaml#/$defs/P1TaskGetActiveCountOutput
       - $ref: ./run.yaml#/$defs/P1TaskRunOutput
       - $ref: ./pause_until.yaml#/$defs/P1TaskPauseUntilOutput
       - $ref: ./resume.yaml#/$defs/P1TaskResumeOutput

@@ -446,7 +446,7 @@ const toolsPrompt = `Canary marker: ${marker}
 Run this as an Aglit agent/tool exposure smoke test, not as manual tester work.
 
 Required path:
-1. Call p1_avatar action="speak" with a short acknowledgement.
+1. Call p1_system action="speak" with a short acknowledgement.
 2. Call p1_passwords for website "vercel" and username "allen@aglit.ai". Do not print or summarize the returned password.
 3. Open a terminal with p1_terminal and run: echo ${marker}
 4. Use p1_terminal action="view" to verify the marker is visible.

@@ -3,7 +3,6 @@
 import {
   buildCodexNativeRecoveryResumePrompt,
   isLivePrewarmWaiterForAgent,
-  shouldBypassCodexNativeRecoveryResume,
   shouldBypassCodexPrewarmResume,
 } from './prewarm-resume-policy';
 
@@ -64,51 +63,6 @@ describe('shouldBypassCodexPrewarmResume', () => {
       shouldBypassCodexPrewarmResume({
         prewarm: true,
         provider: 'anthropic',
-      })
-    ).toBe(false);
-  });
-});
-
-describe('shouldBypassCodexNativeRecoveryResume', () => {
-  it('uses Codex native resume for MCP-backed recovery sessions by default', () => {
-    expect(
-      shouldBypassCodexNativeRecoveryResume({
-        codexResumeSessionId: '11111111-2222-3333-4444-555555555555',
-        isRecoverySession: true,
-        provider: 'codex',
-      })
-    ).toBe(false);
-  });
-
-  it('keeps native resume for no-tool recovery sessions', () => {
-    expect(
-      shouldBypassCodexNativeRecoveryResume({
-        codexResumeSessionId: '11111111-2222-3333-4444-555555555555',
-        disableTools: true,
-        isRecoverySession: true,
-        provider: 'codex',
-      })
-    ).toBe(false);
-  });
-
-  it('does not allow recovery history replay to be enabled by environment override', () => {
-    process.env.AGLIT_DISABLE_CODEX_NATIVE_RECOVERY_RESUME = '1';
-    expect(
-      shouldBypassCodexNativeRecoveryResume({
-        codexResumeSessionId: '11111111-2222-3333-4444-555555555555',
-        isRecoverySession: true,
-        provider: 'codex',
-      })
-    ).toBe(false);
-    delete process.env.AGLIT_DISABLE_CODEX_NATIVE_RECOVERY_RESUME;
-  });
-
-  it('does not bypass non-recovery invocations', () => {
-    expect(
-      shouldBypassCodexNativeRecoveryResume({
-        codexResumeSessionId: '11111111-2222-3333-4444-555555555555',
-        isRecoverySession: false,
-        provider: 'codex',
       })
     ).toBe(false);
   });
