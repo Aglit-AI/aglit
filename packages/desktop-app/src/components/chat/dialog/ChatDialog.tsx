@@ -6640,8 +6640,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         sessionProp={sessionForTimeline}
         agentOverride={agent ?? undefined}
         conversationLoading={
-          props.conversationLoading ||
-          (hydratingSession && !hasHydratedSessionActivity)
+          !props.suppressConversationLoadingState &&
+          (props.conversationLoading || (hydratingSession && !hasHydratedSessionActivity))
         }
         isRequestInFlight={loading || localSendPending}
         localUserMessagePending={localSendPending}

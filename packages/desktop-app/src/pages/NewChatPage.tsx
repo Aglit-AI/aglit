@@ -4395,10 +4395,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         return;
       }
       const resolvedAgentId = summary.agentId?.trim() || agentId;
-      if (
-        typeof window !== 'undefined' &&
-        window.innerWidth < MIN_FLOATING_CHAT_VIEWPORT_WIDTH
-      ) {
+      if (typeof window !== 'undefined' && window.innerWidth < MIN_FLOATING_CHAT_VIEWPORT_WIDTH) {
         setChatsDrawerOpen(false);
         navigateToRemoteScopedChatSession(sessionId, {
           mode: 'text',

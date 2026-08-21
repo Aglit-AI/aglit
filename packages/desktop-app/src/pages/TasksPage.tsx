@@ -33,13 +33,13 @@ import {
   isDefaultWorkspace,
   normalizePrimaryAssistantAgentId,
 } from '../components/aglit/aglitWorkspaceModel';
-import { ChatInputPanel } from '../components/chat/shared/ChatInputPanel';
 import {
   MAX_MINI_CHATS,
   MIN_FLOATING_CHAT_VIEWPORT_WIDTH,
   type MiniChatDescriptor,
   WebChatDock,
 } from '../components/chat/multi-chat/WebChatDock';
+import { ChatInputPanel } from '../components/chat/shared/ChatInputPanel';
 import { TaskBoardPanel, buildTaskIssueKeyMap } from '../components/tasks/TaskBoardPanel';
 import { TaskListPanel } from '../components/tasks/TaskListPanel';
 import { WorkspaceTaskReviewSummary } from '../components/tasks/WorkspaceTaskReviewSummary';
@@ -2517,10 +2517,7 @@ export const TasksPage = React.memo(function TasksPage() {
       const sessionId = summary.id?.trim();
       if (!sessionId) return;
       const resolvedAgentId = summary.agentId?.trim() || taskAgentId;
-      if (
-        typeof window !== 'undefined' &&
-        window.innerWidth < MIN_FLOATING_CHAT_VIEWPORT_WIDTH
-      ) {
+      if (typeof window !== 'undefined' && window.innerWidth < MIN_FLOATING_CHAT_VIEWPORT_WIDTH) {
         handleTaskClick(summary);
         return;
       }

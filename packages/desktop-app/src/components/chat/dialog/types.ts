@@ -74,6 +74,8 @@ export type ChatDialogProps = {
   initialSession?: SessionConversation | null;
   /** Keep the empty timeline non-interactive while an existing conversation hydrates. */
   conversationLoading?: boolean;
+  /** Render the cached/empty chat surface immediately while hydration continues in the background. */
+  suppressConversationLoadingState?: boolean;
   messagePlaceholder?: string;
   allowSessionActions?: boolean;
   inlineModeOverride?: boolean;

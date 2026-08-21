@@ -55,13 +55,7 @@ function ParticipantStack({ participants }: { participants: MiniChatParticipant[
   );
 }
 
-export function WebChatDock({
-  chats,
-  workspaceId,
-  deviceId,
-  onClose,
-  onExpand,
-}: WebChatDockProps) {
+export function WebChatDock({ chats, workspaceId, deviceId, onClose, onExpand }: WebChatDockProps) {
   if (chats.length === 0) {
     return null;
   }
@@ -120,6 +114,7 @@ export function WebChatDock({
               initialSession={
                 useSessionConversationStore.getState().getConversation(chat.sessionId) ?? undefined
               }
+              suppressConversationLoadingState={true}
               mode="text"
               allowSessionActions={true}
               hideHeader={true}
