@@ -101,50 +101,6 @@ function listRunningDesktopDevPids() {
   }
 }
 
-function listChildPidsUnix(pid) {
-  try {
-    const out = execSync(`pgrep -P ${pid}`, {
-      stdio: ['ignore', 'pipe', 'ignore'],
-      encoding: 'utf-8',
-    })
-      .trim()
-      .split(/\s+/)
-      .map(value => Number.parseInt(value, 10))
-      .filter(value => Number.isFinite(value) && value > 0);
-    return out;
-  } catch {
-    return [];
-  }
-}
-
-function killProcessTree(pid) {
-  const numericPid = Number.parseInt(String(pid), 10);
-  if (!Number.isFinite(numericPid) || numericPid <= 0 || numericPid === process.pid) {
-    return;
-  }
-  if (process.platform === 'win32') {
-    try {
-      execSync(`taskkill /PID ${numericPid} /T /F`, { stdio: 'ignore' });
-    } catch {
-      // Ignore if process is already gone.
-    }
-    return;
-  }
-  for (const childPid of listChildPidsUnix(numericPid)) {
-    killProcessTree(childPid);
-  }
-  try {
-    process.kill(numericPid, 'SIGTERM');
-  } catch {
-    // Ignore if process is already gone.
-  }
-  try {
-    process.kill(numericPid, 'SIGKILL');
-  } catch {
-    // Ignore if process is already gone.
-  }
-}
-
 function readJsonFile(filePath) {
   try {
     if (!fs.existsSync(filePath)) {
@@ -156,21 +112,21 @@ function readJsonFile(filePath) {
   }
 }
 
-function writeDesktopDevLock() {
+function tryWriteDesktopDevLock() {
   fs.mkdirSync(lockDir, { recursive: true });
-  fs.writeFileSync(
-    desktopDevLockPath,
+  const payload =
     JSON.stringify(
-      {
-        pid: process.pid,
-        startedAt: new Date().toISOString(),
-        cwd: process.cwd(),
-      },
+      { pid: process.pid, startedAt: new Date().toISOString(), cwd: process.cwd() },
       null,
       2
-    ) + '\n',
-    'utf-8'
-  );
+    ) + '\n';
+  try {
+    fs.writeFileSync(desktopDevLockPath, payload, { encoding: 'utf-8', flag: 'wx' });
+    return true;
+  } catch (error) {
+    if (error?.code === 'EEXIST') return false;
+    throw error;
+  }
 }
 
 function clearDesktopDevLock() {
@@ -186,28 +142,38 @@ function clearDesktopDevLock() {
 }
 
 function ensureSingleDesktopDevInstance() {
-  for (const pid of listRunningDesktopDevPids()) {
-    if (pid !== process.pid && isPidAlive(pid)) {
-      console.log(`[run-dev] Stopping pre-existing desktop dev instance (pid=${pid})`);
-      killProcessTree(pid);
-    }
+  const runningOwner = listRunningDesktopDevPids().find(
+    pid => pid !== process.pid && isPidAlive(pid)
+  );
+  if (runningOwner) {
+    console.log(
+      `[run-dev] Existing desktop dev instance owns the workspace (pid=${runningOwner}); ` +
+        'exiting this new attempt. Reuse tmux session aglit-dev.'
+    );
+    return false;
   }
 
-  const current = readJsonFile(desktopDevLockPath);
-  const existingPid = Number(current?.pid);
-  if (
-    Number.isFinite(existingPid) &&
-    existingPid > 0 &&
-    existingPid !== process.pid &&
-    isPidAlive(existingPid)
-  ) {
-    console.log(`[run-dev] Found existing desktop dev instance (pid=${existingPid}); stopping it`);
-    killProcessTree(existingPid);
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (tryWriteDesktopDevLock()) return true;
+    const current = readJsonFile(desktopDevLockPath);
+    const existingPid = Number(current?.pid);
+    if (existingPid !== process.pid && isPidAlive(existingPid)) {
+      console.log(
+        `[run-dev] Existing desktop dev lock owner wins (pid=${existingPid}); ` +
+          'exiting this new attempt. Reuse tmux session aglit-dev.'
+      );
+      return false;
+    }
+    try {
+      fs.rmSync(desktopDevLockPath, { force: true });
+    } catch {}
   }
-  writeDesktopDevLock();
+  throw new Error('Could not acquire the desktop dev ownership lock');
 }
 
-ensureSingleDesktopDevInstance();
+if (!ensureSingleDesktopDevInstance()) {
+  process.exit(0);
+}
 
 const explicitDevRoutingEnv = Object.fromEntries(
   [

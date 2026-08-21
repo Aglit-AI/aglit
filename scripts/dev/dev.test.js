@@ -214,13 +214,14 @@ test('shared dev ports do not overlap the managed generation pool', () => {
     desktopOnlyScript,
     /devEnv\.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL = signedModelProxyBaseUrl/
   );
-  assert.match(tmuxScript, /Replacing stale tmux dev session/);
+  assert.doesNotMatch(tmuxScript, /Replacing stale tmux dev session/);
+  assert.doesNotMatch(tmuxScript, /tmux kill-session/);
   assert.match(tmuxScript, /is_port_listening "\$SERVER_PORT"/);
 });
 
-test('healthy tmux reuse exits before preflight and native helper builds', () => {
+test('existing tmux always wins before preflight and native helper builds', () => {
   const tmuxScript = fs.readFileSync(path.join(__dirname, 'dev-tmux.sh'), 'utf8');
-  const fastPath = tmuxScript.indexOf('# Fast-path an already healthy dev stack');
+  const fastPath = tmuxScript.indexOf('# Absolute fast path');
   const leanPreflight = tmuxScript.indexOf('run-lean-vm-preflight.js');
   const gcloudSetup = tmuxScript.indexOf('ensure-gcloud.js');
   const nativeBuild = tmuxScript.indexOf('build:sdk-xpc-broker');
@@ -233,14 +234,36 @@ test('healthy tmux reuse exits before preflight and native helper builds', () =>
     tmuxScript.slice(fastPath, leanPreflight),
     /reuse_or_wait_for_dev_session[\s\S]*exit 0/
   );
-  assert.match(tmuxScript, /tmux has-session[\s\S]*is_requested_dev_stack_healthy/);
-  assert.match(tmuxScript, /is_port_listening 8787/);
-  assert.match(tmuxScript, /is_port_listening 8788/);
-  assert.match(tmuxScript, /is_port_listening 8789/);
-  assert.match(tmuxScript, /is_port_listening 6173/);
-  assert.match(tmuxScript, /AGLIT_DEV_STARTUP_GRACE_SECONDS:-180/);
-  assert.match(tmuxScript, /AGLIT_DEV_STARTUP_WAIT_SECONDS:-120/);
-  assert.match(tmuxScript, /is still starting; waiting for requested services/);
+  assert.match(tmuxScript, /tmux switch-client -t "\$SESSION_NAME"/);
+  assert.match(tmuxScript, /exec tmux attach-session -t "\$SESSION_NAME"/);
+  assert.doesNotMatch(tmuxScript, /AGLIT_DEV_RESTART/);
+  assert.doesNotMatch(tmuxScript, /tmux kill-session/);
+});
+
+test('desktop and Electron launchers refuse live duplicate owners', () => {
+  const desktopDevScript = fs.readFileSync(
+    path.join(__dirname, '..', '..', 'packages', 'desktop-app', 'scripts', 'run-dev.js'),
+    'utf8'
+  );
+  const electronLaunchScript = fs.readFileSync(
+    path.join(
+      __dirname,
+      '..',
+      '..',
+      'packages',
+      'desktop-app',
+      'scripts',
+      'launch-electron.js'
+    ),
+    'utf8'
+  );
+
+  assert.match(desktopDevScript, /flag: 'wx'/);
+  assert.match(desktopDevScript, /Existing desktop dev instance owns the workspace/);
+  assert.doesNotMatch(desktopDevScript, /killProcessTree/);
+  assert.match(electronLaunchScript, /aglit-ai-dev-electron-launch\.lock/);
+  assert.match(electronLaunchScript, /Reusing dev Electron owned by launcher/);
+  assert.match(electronLaunchScript, /if \(isDevMode && !acquireDevLauncherLock\(\)\)/);
 });
 
 test('public API stack retries transient worker exits during concurrent startup', () => {

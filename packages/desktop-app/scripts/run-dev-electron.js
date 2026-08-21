@@ -1,4 +1,5 @@
 const { spawn, spawnSync } = require('child_process');
+const { randomUUID } = require('crypto');
 const path = require('path');
 const fs = require('fs');
 const dotenv = require('dotenv');
@@ -72,6 +73,10 @@ const env = {
   AGLIT_DESKTOP_DIST_DIR: 'packages/desktop-app/dist-dev',
   AGLIT_ELECTRON_DIST_DIR: process.env.AGLIT_ELECTRON_DIST_DIR || 'dist-dev-electron',
   AGLIT_DISABLE_DIST_CACHE: '1',
+  // Every nodemon watcher owns one launcher lineage. Nodemon can leave the previous
+  // command's shell behind during a rebuild; the stable lineage lets the replacement
+  // retire only its own orphan without disrupting another agent's healthy dev stack.
+  AGLIT_DEV_ELECTRON_WATCHER_ID: process.env.AGLIT_DEV_ELECTRON_WATCHER_ID || randomUUID(),
 };
 if (env.NODE_ENV !== 'production') {
   delete env.AGLIT_SUPERVISED_GENERATION;

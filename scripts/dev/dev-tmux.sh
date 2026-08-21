@@ -71,41 +71,17 @@ reuse_or_wait_for_dev_session() {
     return 1
   fi
 
-  if is_requested_dev_stack_healthy; then
-    echo "Reusing healthy tmux dev session: $SESSION_NAME"
-    echo "Attach with: tmux attach -t $SESSION_NAME"
-    return 0
-  fi
-
-  local session_created now session_age
-  session_created="$(tmux display-message -p -t "$SESSION_NAME" '#{session_created}' 2>/dev/null || true)"
-  now="$(date +%s)"
-  if [[ "$session_created" =~ ^[0-9]+$ ]]; then
-    session_age=$((now - session_created))
+  echo "Existing tmux dev session owns the workspace: $SESSION_NAME"
+  echo "This new startup attempt will exit without replacing any process."
+  if [[ -n "${TMUX:-}" ]]; then
+    tmux switch-client -t "$SESSION_NAME" 2>/dev/null || true
+  elif [[ -t 0 && -t 1 ]]; then
+    release_dev_start_lock
+    exec tmux attach-session -t "$SESSION_NAME"
   else
-    session_age=999999
+    echo "Attach with: tmux attach -t $SESSION_NAME"
   fi
-
-  # A normal cold boot can take over a minute on the managed VM. A second `pnpm run dev`
-  # during that window must wait for the existing boot instead of killing all four panes and
-  # creating a restart storm.
-  if (( session_age < ${AGLIT_DEV_STARTUP_GRACE_SECONDS:-180} )); then
-    local wait_seconds="${AGLIT_DEV_STARTUP_WAIT_SECONDS:-120}"
-    echo "Dev session $SESSION_NAME is still starting; waiting for requested services..."
-    for ((second = 0; second < wait_seconds; second += 1)); do
-      if ! tmux has-session -t "$SESSION_NAME" 2>/dev/null; then
-        return 1
-      fi
-      if is_requested_dev_stack_healthy; then
-        echo "Reusing healthy tmux dev session: $SESSION_NAME"
-        echo "Attach with: tmux attach -t $SESSION_NAME"
-        return 0
-      fi
-      sleep 1
-    done
-  fi
-
-  return 1
+  return 0
 }
 
 is_port_listening() {
@@ -160,6 +136,13 @@ acquire_dev_start_lock() {
       continue
     fi
 
+    # The first caller may have created the shared tmux session while this caller
+    # was contending for the startup lock. Session ownership is absolute: reuse it
+    # immediately even while its services are still booting.
+    if reuse_or_wait_for_dev_session; then
+      exit 0
+    fi
+
     if is_requested_dev_stack_healthy; then
       echo "Reusing healthy tmux dev session: $SESSION_NAME"
       echo "Attach with: tmux attach -t $SESSION_NAME"
@@ -177,15 +160,21 @@ acquire_dev_start_lock() {
   exit 1
 }
 
+# Absolute fast path: an existing tmux session always owns local dev, regardless
+# of requested services, health, age, or restart flags. Do this before acquiring
+# the startup mutex so concurrent callers never wait behind an existing owner.
+if reuse_or_wait_for_dev_session; then
+  exit 0
+fi
+
 acquire_dev_start_lock
 trap release_dev_start_lock EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM HUP
 
-# Fast-path an already healthy dev stack before lean-VM cleanup, cloud checks, or native builds.
-# Those preflight steps are intentionally skipped on reuse to avoid competing with the running
-# session for CPU, memory, simulators, Chrome, or credentials.
-if [[ "${AGLIT_DEV_RESTART:-0}" != "1" ]] && reuse_or_wait_for_dev_session; then
+# Close the race where another caller creates the session immediately before this
+# caller acquires the startup lock.
+if reuse_or_wait_for_dev_session; then
   exit 0
 fi
 
@@ -302,16 +291,9 @@ echo "✅ All native binaries built successfully"
 mkdir -p "$LOG_DIR"
 
 if tmux has-session -t "$SESSION_NAME" 2>/dev/null; then
-  if [[ "${AGLIT_DEV_RESTART:-0}" == "1" ]]; then
-    tmux kill-session -t "$SESSION_NAME" 2>/dev/null || true
-  elif is_requested_dev_stack_healthy; then
-    echo "Reusing healthy tmux dev session: $SESSION_NAME"
-    echo "Attach with: tmux attach -t $SESSION_NAME"
-    exit 0
-  else
-    echo "Replacing stale tmux dev session: $SESSION_NAME has no desktop listener on $SERVER_PORT"
-    tmux kill-session -t "$SESSION_NAME" 2>/dev/null || true
-  fi
+  echo "Existing tmux dev session owns the workspace: $SESSION_NAME"
+  echo "Refusing to replace it. Attach with: tmux attach -t $SESSION_NAME"
+  exit 0
 fi
 
 # Kill stale dev processes from previous sessions

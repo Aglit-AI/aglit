@@ -5,6 +5,84 @@ const { prepareDevElectronDist } = require('./prepare-dev-electron-dist');
 const { prepareDevRuntimeEmulationRoot } = require('./prepare-dev-runtime-emulation');
 const { resolveElectronMainEntry } = require('./utils/electron-dist-paths');
 
+const devLauncherLockDir = path.join(
+  process.env.TMPDIR || '/tmp',
+  'aglit-ai-dev-electron-launch.lock'
+);
+const devLauncherOwnerPath = path.join(devLauncherLockDir, 'owner.json');
+let ownsDevLauncherLock = false;
+
+const isProcessAlive = pid => {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const readDevLauncherOwner = () => {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(devLauncherOwnerPath, 'utf8'));
+    return {
+      pid: Number(parsed.pid),
+      watcherId: typeof parsed.watcherId === 'string' ? parsed.watcherId : '',
+    };
+  } catch {
+    return null;
+  }
+};
+
+const releaseDevLauncherLock = () => {
+  if (!ownsDevLauncherLock) return;
+  const owner = readDevLauncherOwner();
+  if (owner?.pid === process.pid) {
+    try {
+      fs.unlinkSync(devLauncherOwnerPath);
+    } catch {}
+    try {
+      fs.rmdirSync(devLauncherLockDir);
+    } catch {}
+  }
+  ownsDevLauncherLock = false;
+};
+
+const acquireDevLauncherLock = () => {
+  const watcherId = String(process.env.AGLIT_DEV_ELECTRON_WATCHER_ID || '').trim();
+  for (let attempt = 0; attempt < 80; attempt += 1) {
+    try {
+      fs.mkdirSync(devLauncherLockDir);
+      fs.writeFileSync(
+        devLauncherOwnerPath,
+        JSON.stringify({ pid: process.pid, watcherId, startedAt: new Date().toISOString() })
+      );
+      ownsDevLauncherLock = true;
+      return true;
+    } catch (error) {
+      if (error?.code !== 'EEXIST') throw error;
+    }
+
+    const owner = readDevLauncherOwner();
+    if (!owner || !isProcessAlive(owner.pid)) {
+      try {
+        fs.unlinkSync(devLauncherOwnerPath);
+      } catch {}
+      try {
+        fs.rmdirSync(devLauncherLockDir);
+      } catch {}
+      continue;
+    }
+
+    console.log(
+      `[launch-electron] Reusing dev Electron owned by launcher pid=${owner.pid}; ` +
+        'this concurrent launcher will exit.'
+    );
+    return false;
+  }
+  throw new Error('Timed out acquiring the shared dev Electron launcher lease');
+};
+
 const rawArgs = process.argv.slice(2);
 if (rawArgs.length === 0) {
   console.error('Usage: node scripts/launch-electron.js <main.js> [args...]');
@@ -42,13 +120,15 @@ const args = [resolvedMainEntry, ...rawArgs.slice(1)];
 
 let electronBin = null;
 const isDevMode = env.NODE_ENV !== 'production';
+if (isDevMode && !acquireDevLauncherLock()) {
+  process.exit(0);
+}
 // Local dev must keep the desktop API/remote-access host alive while Vite,
 // Wrangler, and Metro continue running. A transient renderer eviction or an
 // Electron exit must not leave an apparently healthy dev stack with both
 // desktop ports permanently dead. The bounded relaunch window below prevents
 // an unbounded crash loop.
-const autoRelaunchEnabled =
-  isDevMode && String(env.AGLIT_DEV_AUTO_RELAUNCH || '1').trim() !== '0';
+const autoRelaunchEnabled = isDevMode && String(env.AGLIT_DEV_AUTO_RELAUNCH || '1').trim() !== '0';
 
 if (!env.AGLIT_RUNTIME_ASSET_VERSION && !env.AGLIT_APP_VERSION) {
   try {
@@ -176,7 +256,9 @@ function spawnElectron() {
   currentChild = spawn(electronBin, args, { stdio: 'inherit', env });
   console.log(`[launch-electron] Spawned Electron pid=${currentChild.pid ?? 'unknown'}`);
   currentChild.on('exit', (code, signal) => {
-    console.log(`[launch-electron] Electron exited code=${code ?? 'null'} signal=${signal ?? 'null'}`);
+    console.log(
+      `[launch-electron] Electron exited code=${code ?? 'null'} signal=${signal ?? 'null'}`
+    );
     if (shouldRelaunchNow()) {
       console.log(
         `🔄 Electron exited in dev (code=${code ?? 'null'}, signal=${signal ?? 'null'}); ` +
@@ -197,6 +279,8 @@ function shutdown(signal) {
     process.exit(0);
   }
 }
+
+process.on('exit', releaseDevLauncherLock);
 
 spawnElectron();
 
