@@ -250,16 +250,76 @@ const preferMessageForDuplicate = (
   existing: SessionMessage,
   candidate: SessionMessage
 ): SessionMessage => {
+  let preferred = existing;
   if (existing.status === 'queued' && candidate.status !== 'queued') {
-    return candidate;
+    preferred = candidate;
+  } else if (getExplicitMessageId(candidate) && !getExplicitMessageId(existing)) {
+    preferred = candidate;
+  } else if (existing.clientMessageId && !candidate.clientMessageId && candidate.role === 'user') {
+    preferred = candidate;
   }
-  if (getExplicitMessageId(candidate) && !getExplicitMessageId(existing)) {
-    return candidate;
+  const explicitId = getExplicitMessageId(candidate) || getExplicitMessageId(existing);
+  const clientMessageId =
+    (typeof existing.clientMessageId === 'string' && existing.clientMessageId.trim()) ||
+    (typeof candidate.clientMessageId === 'string' && candidate.clientMessageId.trim()) ||
+    '';
+  return {
+    ...preferred,
+    ...(explicitId ? { id: explicitId } : {}),
+    ...(clientMessageId ? { clientMessageId } : {}),
+    status:
+      preferred.status === 'queued' && candidate.status !== 'queued'
+        ? candidate.status
+        : preferred.status,
+  };
+};
+
+const isWeakUserDelivery = (message: SessionMessage): boolean => {
+  if (message.role !== 'user') {
+    return false;
   }
-  if (existing.clientMessageId && !candidate.clientMessageId && candidate.role === 'user') {
-    return candidate;
+  if (message.status === 'queued') {
+    return true;
   }
-  return existing;
+  return !getExplicitMessageId(message);
+};
+
+const collapseEquivalentUserDeliveries = (messages: SessionMessage[]): SessionMessage[] => {
+  const collapsed: SessionMessage[] = [];
+  for (const message of messages) {
+    if (message.role !== 'user') {
+      collapsed.push(message);
+      continue;
+    }
+    const content = extractMessageText(message).trim();
+    const incomingId = getExplicitMessageId(message);
+    const incomingClient =
+      typeof message.clientMessageId === 'string' ? message.clientMessageId.trim() : '';
+    const matchIndex = collapsed.findIndex(existing => {
+      if (existing.role !== 'user') {
+        return false;
+      }
+      if (extractMessageText(existing).trim() !== content) {
+        return false;
+      }
+      const existingId = getExplicitMessageId(existing);
+      if (existingId && incomingId && existingId !== incomingId) {
+        return false;
+      }
+      const existingClient =
+        typeof existing.clientMessageId === 'string' ? existing.clientMessageId.trim() : '';
+      if (existingClient && incomingClient && existingClient !== incomingClient) {
+        return false;
+      }
+      return isWeakUserDelivery(existing) || isWeakUserDelivery(message);
+    });
+    if (matchIndex === -1) {
+      collapsed.push(message);
+      continue;
+    }
+    collapsed[matchIndex] = preferMessageForDuplicate(collapsed[matchIndex], message);
+  }
+  return collapsed;
 };
 
 const dedupeSessionMessages = (messages: SessionMessage[]): SessionMessage[] => {
@@ -278,7 +338,7 @@ const dedupeSessionMessages = (messages: SessionMessage[]): SessionMessage[] => 
     deduped.push(message);
   }
 
-  return deduped;
+  return collapseEquivalentUserDeliveries(deduped);
 };
 
 const buildToolExecutionMergeKey = (execution: ToolExecutionRecord): string => {

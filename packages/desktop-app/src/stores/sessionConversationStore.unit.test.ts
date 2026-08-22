@@ -74,3 +74,81 @@ describe('mergeConversationPreservingLocalState tool executions', () => {
     });
   });
 });
+
+describe('mergeConversationPreservingLocalState user messages', () => {
+  it('collapses launch, live, and history copies of the same user turn', () => {
+    const content =
+      'can you debug why the other employees are not working? When I click on Milly, it just gets stuck on loading screen infinitely';
+    const existing = buildConversation([], {
+      messages: [
+        {
+          id: 'remote-new-chat-session-1',
+          clientMessageId: 'remote-new-chat-session-1',
+          role: 'user',
+          content,
+          timestamp: new Date('2026-08-22T07:42:59.800Z'),
+          status: 'queued',
+        },
+        {
+          role: 'user',
+          content,
+          timestamp: new Date('2026-08-22T07:42:59.900Z'),
+        },
+      ],
+    });
+    const incoming = buildConversation([], {
+      messages: [
+        {
+          id: 'session-1:aglit-agle-agent:message:3',
+          role: 'user',
+          content,
+          timestamp: new Date('2026-08-22T07:42:59.654Z'),
+        },
+        {
+          clientMessageId: 'remote-new-chat-session-1',
+          role: 'user',
+          content,
+          timestamp: new Date('2026-08-22T07:43:00.010Z'),
+          status: 'queued',
+        },
+      ],
+    });
+
+    const merged = mergeConversationPreservingLocalState(existing, incoming);
+    const userMessages = (merged.messages ?? []).filter(message => message.role === 'user');
+
+    expect(userMessages).toHaveLength(1);
+    expect(userMessages[0]?.id).toBe('session-1:aglit-agle-agent:message:3');
+    expect(userMessages[0]?.clientMessageId).toBe('remote-new-chat-session-1');
+    expect(userMessages[0]?.content).toBe(content);
+  });
+
+  it('keeps two intentional user sends with distinct client message ids', () => {
+    const content = 'retry this';
+    const existing = buildConversation([], {
+      messages: [
+        {
+          clientMessageId: 'client-msg-1',
+          role: 'user',
+          content,
+          timestamp: new Date('2026-08-22T07:42:59.000Z'),
+        },
+      ],
+    });
+    const incoming = buildConversation([], {
+      messages: [
+        {
+          clientMessageId: 'client-msg-2',
+          role: 'user',
+          content,
+          timestamp: new Date('2026-08-22T07:43:05.000Z'),
+        },
+      ],
+    });
+
+    const merged = mergeConversationPreservingLocalState(existing, incoming);
+    const userMessages = (merged.messages ?? []).filter(message => message.role === 'user');
+
+    expect(userMessages).toHaveLength(2);
+  });
+});

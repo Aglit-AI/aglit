@@ -560,6 +560,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     containerClassName = '',
     onSessionIdChange,
     hideHeader = false,
+    headerOverride,
     sessionId: routeSessionId = null,
     initialSession = null,
     onChatDeleted,
@@ -7097,7 +7098,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     </div>
   );
 
-  const chatHeader = !hideHeader ? (
+  const chatHeader = headerOverride ? (
+    headerOverride
+  ) : !hideHeader ? (
     <DesktopChatHeader
       agent={agent}
       agentId={agentId}

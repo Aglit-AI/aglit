@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import type {
   AgentExamplePhrase,
   ChatUIMode,
@@ -92,6 +93,8 @@ export type ChatDialogProps = {
   useCardChrome?: boolean;
   /** Hide the standard session header (agent avatar + metadata). */
   hideHeader?: boolean;
+  /** Optional header rendered only inside the chat pane, not across the stream row. */
+  headerOverride?: ReactNode;
   /**
    * Dialog layout preset.
    * - `desktop`: default desktop chat layout

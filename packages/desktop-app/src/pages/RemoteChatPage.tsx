@@ -6221,13 +6221,6 @@ export function RemoteChatPage({
       />
       {hasMainContent ? (
         <main className="flex flex-1 min-h-0 max-h-full flex-col overflow-hidden">
-          {compactDockChat ? (
-            <CompactChatHeader
-              chat={compactDockChat}
-              onMinimize={handleMinimizeCompactChat}
-              onClose={handleCloseCompactChat}
-            />
-          ) : null}
           <ChatDialog
             key={remoteChatDialogKey}
             isOpen={true}
@@ -6268,6 +6261,15 @@ export function RemoteChatPage({
                 : 'aglit-remote-chat-layout flex flex-1 min-h-0 max-h-full bg-transparent'
             }
             hideHeader={embeddedPanel || Boolean(sessionIdParam)}
+            headerOverride={
+              compactDockChat ? (
+                <CompactChatHeader
+                  chat={compactDockChat}
+                  onMinimize={handleMinimizeCompactChat}
+                  onClose={handleCloseCompactChat}
+                />
+              ) : undefined
+            }
             layout="public"
             initialRemoteSurface={
               embeddedPanel

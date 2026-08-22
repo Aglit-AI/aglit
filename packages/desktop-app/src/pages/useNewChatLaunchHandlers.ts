@@ -69,7 +69,7 @@ const appendRemoteScopedLaunchMessage = (sessionId: string, message: string): st
     return null;
   }
 
-  const clientMessageId = `remote-scoped-launch-${sessionId}-${Date.now().toString(36)}`;
+  const clientMessageId = `remote-new-chat-${sessionId}`;
   const optimisticMessage: SessionMessage = {
     id: clientMessageId,
     clientMessageId,

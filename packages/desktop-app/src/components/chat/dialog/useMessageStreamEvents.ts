@@ -75,6 +75,8 @@ export const useMessageStreamEvents = (params: UseMessageStreamEventsParams) => 
         const messageSource = event.message ?? event.data;
         if (!messageSource || typeof messageSource !== 'object') return false;
         const message = messageSource as {
+          id?: string;
+          clientMessageId?: string;
           role?: string;
           content?: unknown;
           timestamp?: string | number;
@@ -190,10 +192,15 @@ export const useMessageStreamEvents = (params: UseMessageStreamEventsParams) => 
                 ...(message?.isReasoning ? { isReasoning: true } : {}),
               }
             : undefined;
+        const explicitId = typeof message.id === 'string' ? message.id.trim() : '';
+        const clientMessageId =
+          typeof message.clientMessageId === 'string' ? message.clientMessageId.trim() : '';
         const newMessage: SessionMessage = {
           role: normalizedRole,
           content: normalizedContent,
           timestamp: resolvedTimestamp,
+          ...(explicitId ? { id: explicitId } : {}),
+          ...(clientMessageId ? { clientMessageId } : {}),
           ...(normalizedMessageType ? { messageType: normalizedMessageType } : {}),
           ...(mergedMetadata ? { metadata: mergedMetadata } : {}),
         };
