@@ -65,6 +65,12 @@ describe('persistent desktop publisher process readiness', () => {
         displayId: 2,
       })
     ).toBe(false);
+    expect(
+      canReusePersistentDesktopPublisher(
+        { ...current, publicApiBaseUrl: 'http://127.0.0.1:8787' },
+        current
+      )
+    ).toBe(false);
   });
 
   it('prefers the runtime delta publisher over the stale app archive', () => {

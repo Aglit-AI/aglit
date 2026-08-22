@@ -37,7 +37,8 @@ export const canReusePersistentDesktopPublisher = (
     current.streamType === next.streamType &&
     current.displayId === next.displayId &&
     current.appId === next.appId &&
-    current.windowId === next.windowId
+    current.windowId === next.windowId &&
+    (current.publicApiBaseUrl || '') === (next.publicApiBaseUrl || '')
   );
 import { resolvePersistentPublisherPublicApiBaseUrl } from './persistent-desktop-publisher-public-api';
 import {

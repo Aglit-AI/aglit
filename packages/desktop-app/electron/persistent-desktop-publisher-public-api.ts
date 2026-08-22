@@ -21,6 +21,14 @@ const localPublicApiOrigin = (): string => {
 export const configuredPersistentPublisherPublicApiOrigin = (): string | null =>
   trimOrigin(process.env.AGLIT_PERSISTENT_PUBLISHER_PUBLIC_API_BASE_URL);
 
+export const shouldProbeLocalPublicApiOrigin = (): boolean => {
+  if (configuredPersistentPublisherPublicApiOrigin()) return false;
+  const runtimeMode = (process.env.AGLIT_RUNTIME_MODE ?? '').trim().toLowerCase();
+  if (runtimeMode === 'production') return false;
+  if ((process.env.AGLIT_IS_PACKAGED ?? '').trim() === '1') return false;
+  return true;
+};
+
 export const probeLocalPublicApiOrigin = async (
   fetchImpl: typeof fetch = fetch
 ): Promise<string | null> => {
@@ -53,9 +61,10 @@ export const resetPersistentPublisherPublicApiProbe = (): void => {
 };
 
 /**
- * Packaged supervisors default to production. When local `pnpm run dev` is serving
- * the Public API on this machine, register publisher sessions there so
- * https://app.aglit.dev viewer-source reads the same KV the host writes.
+ * Packaged production hosts always register with production unless orchestration
+ * (local-dev viewer-source) or AGLIT_PERSISTENT_PUBLISHER_PUBLIC_API_BASE_URL
+ * pins another origin. Auto-probing 8787 on a packaged canary steals production
+ * source-active records into isolated local KV while app.aglit.ai still 404s.
  */
 export const resolvePersistentPublisherPublicApiBaseUrl = async (
   fallback = PRODUCTION_PUBLIC_API_ORIGIN,
@@ -66,5 +75,9 @@ export const resolvePersistentPublisherPublicApiBaseUrl = async (
   if (configured) return configured;
   const requested = trimOrigin(requestOrigin);
   if (requested) return requested;
-  return (await probeLocalPublicApiOrigin(fetchImpl)) ?? trimOrigin(fallback) ?? PRODUCTION_PUBLIC_API_ORIGIN;
+  if (shouldProbeLocalPublicApiOrigin()) {
+    const localOrigin = await probeLocalPublicApiOrigin(fetchImpl);
+    if (localOrigin) return localOrigin;
+  }
+  return trimOrigin(fallback) ?? PRODUCTION_PUBLIC_API_ORIGIN;
 };

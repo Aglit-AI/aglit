@@ -79,12 +79,14 @@ would run that worker on Cloudflare's edge, where localhost device proxying retu
 Cloudflare 1003 and leaves remote bootstrap frozen. Default local-dev KV is isolated
 (persisted under `.wrangler/state/dev`), including users and Realtime publisher records.
 Sign in on `app.aglit.dev` creates that local account through the normal public auth flow.
-The packaged publisher probes `http://127.0.0.1:8787/health` and, when that worker is up,
-registers new sessions through the same local worker instead of production. Local-dev
-orchestration also includes `publicApiBaseUrl: http://127.0.0.1:8787` so a host whose
-env still points at production writes source-active records into the isolated local KV
-the web viewer reads. An empty local source list must not `forceRestart` the host
-publisher; that tears down a healthy session registered in a different store.
+Packaged production publishers register with `https://app.aglit.ai`. They do not
+auto-probe local `8787`, because this canary also runs `pnpm run dev` and that
+probe stole production source-active records into isolated local KV.
+Local-dev `viewer-source` is the explicit variant: development orchestration
+sends `publicApiBaseUrl: http://127.0.0.1:8787` so only those sessions land in
+the local store. Unpackaged desktop-dev may still probe `8787` when it is healthy.
+An empty local source list must not `forceRestart` the host publisher; that tears
+down a healthy session registered in a different store.
 
 Production uses the same auth bootstrap path: the public API worker proxies
 `POST /remote-access/api/auth` to the device alias. Cloudflare origin pages such as

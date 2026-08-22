@@ -11,6 +11,8 @@ describe('resolvePersistentPublisherPublicApiBaseUrl', () => {
   const previousPublicApi = process.env.AGLIT_PUBLIC_API_BASE_URL;
   const previousPublisherApi = process.env.AGLIT_PERSISTENT_PUBLISHER_PUBLIC_API_BASE_URL;
   const previousLocalPort = process.env.AGLIT_LOCAL_PUBLIC_API_PORT;
+  const previousRuntimeMode = process.env.AGLIT_RUNTIME_MODE;
+  const previousPackaged = process.env.AGLIT_IS_PACKAGED;
 
   afterEach(() => {
     resetPersistentPublisherPublicApiProbe();
@@ -20,6 +22,10 @@ describe('resolvePersistentPublisherPublicApiBaseUrl', () => {
     else process.env.AGLIT_PERSISTENT_PUBLISHER_PUBLIC_API_BASE_URL = previousPublisherApi;
     if (previousLocalPort == null) delete process.env.AGLIT_LOCAL_PUBLIC_API_PORT;
     else process.env.AGLIT_LOCAL_PUBLIC_API_PORT = previousLocalPort;
+    if (previousRuntimeMode == null) delete process.env.AGLIT_RUNTIME_MODE;
+    else process.env.AGLIT_RUNTIME_MODE = previousRuntimeMode;
+    if (previousPackaged == null) delete process.env.AGLIT_IS_PACKAGED;
+    else process.env.AGLIT_IS_PACKAGED = previousPackaged;
   });
 
   it('uses an explicit publisher origin when configured', async () => {
@@ -32,8 +38,10 @@ describe('resolvePersistentPublisherPublicApiBaseUrl', () => {
     ).resolves.toBe('http://127.0.0.1:8787');
   });
 
-  it('registers with the local Public API when its health endpoint is ready', async () => {
+  it('registers with the local Public API from unpackaged desktop-dev when health is ready', async () => {
     delete process.env.AGLIT_PERSISTENT_PUBLISHER_PUBLIC_API_BASE_URL;
+    delete process.env.AGLIT_IS_PACKAGED;
+    process.env.AGLIT_RUNTIME_MODE = 'development';
     process.env.AGLIT_PUBLIC_API_BASE_URL = 'https://app.aglit.ai';
     process.env.AGLIT_LOCAL_PUBLIC_API_PORT = '8787';
     await expect(
@@ -46,6 +54,24 @@ describe('resolvePersistentPublisherPublicApiBaseUrl', () => {
           })
       )
     ).resolves.toBe('http://127.0.0.1:8787');
+  });
+
+  it('keeps packaged production on app.aglit.ai even when local 8787 is healthy', async () => {
+    delete process.env.AGLIT_PERSISTENT_PUBLISHER_PUBLIC_API_BASE_URL;
+    process.env.AGLIT_RUNTIME_MODE = 'production';
+    process.env.AGLIT_IS_PACKAGED = '1';
+    process.env.AGLIT_PUBLIC_API_BASE_URL = 'https://app.aglit.ai';
+    process.env.AGLIT_LOCAL_PUBLIC_API_PORT = '8787';
+    await expect(
+      resolvePersistentPublisherPublicApiBaseUrl(
+        'https://app.aglit.ai',
+        async () =>
+          new Response(JSON.stringify({ status: 'healthy' }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })
+      )
+    ).resolves.toBe('https://app.aglit.ai');
   });
 
   it('prefers an orchestration-provided origin over the production fallback', async () => {
