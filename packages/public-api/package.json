@@ -19,6 +19,7 @@
     "build:worker-third-party-api": "wrangler deploy --dry-run --outdir dist/bundle/third-party-api --config wrangler-third-party-api.toml",
     "build:worker-notification": "wrangler deploy --dry-run --outdir dist/bundle/notification --config wrangler-notification.toml",
     "dev": "node infra/scripts/dev-local.js",
+    "dev:local": "node infra/scripts/dev-local.js --local",
     "dev:prod": "node infra/scripts/dev-local.js --prod",
     "type-check": "pnpm run generate:enterprise-workspaces && tsc --noEmit",
     "test": "node ../../scripts/dev/low-resource-run.js -- jest --runInBand",

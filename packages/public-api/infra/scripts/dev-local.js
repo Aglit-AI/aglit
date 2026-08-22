@@ -5,13 +5,16 @@
  * Local development script that runs all Cloudflare workers locally.
  *
  * Usage:
- *   node dev-local.js          # Local mode: in-memory KV, localhost endpoints
- *   node dev-local.js --prod   # Prod mode: connects to production KV
+ *   node dev-local.js          # Local worker + local KV (default)
+ *   node dev-local.js --local  # Same isolated local KV
+ *   node dev-local.js --prod   # Production env files + production KV
  *
  * This script:
- * 1. Loads environment from .env.development (local) or .env.production (prod)
+ * 1. Loads environment from .env.development (default) or .env.production (--prod)
  * 2. Starts multiple wrangler dev instances for each worker
  * 3. Assigns different ports to avoid conflicts
+ * 4. Runs the worker locally so device auth can reach 127.0.0.1:49118
+ * 5. Default KV is local. `--prod` uses production KV bindings.
  */
 
 const { spawn, spawnSync, execSync } = require('child_process');
@@ -41,6 +44,8 @@ const CYAN = '\x1b[36m';
 // Parse command line arguments
 const args = process.argv.slice(2);
 const isProdMode = args.includes('--prod') || args.includes('--remote');
+const isolateLocalKv = !isProdMode;
+const useRemoteKv = isProdMode;
 
 // Load env before deriving any host/port constants used by the local proxy.
 loadEnvironment();
@@ -1054,7 +1059,7 @@ function writePublicApiDevLock() {
       {
         pid: process.pid,
         priority: Number(process.env.AGLIT_PUBLIC_API_DEV_PRIORITY) || 0,
-        mode: isProdMode ? 'remote' : 'local',
+        mode: useRemoteKv ? 'remote-kv' : 'local',
         startedAt: new Date().toISOString(),
         cwd: process.cwd(),
       },
@@ -1212,21 +1217,63 @@ function ensureRemoteAccessDists() {
   ensureRemoteAccessDist(resolveRemoteAccessAssetsDir());
 }
 
+function enableRemoteKvBindings(tomlSource) {
+  const remoteKvBindings = new Set(['USER_SESSIONS', 'USER_REGISTRY', 'EMAIL_TO_USER_ID']);
+  const parts = tomlSource.split(/(?=\[\[kv_namespaces\]\])/);
+  return parts
+    .map(part => {
+      if (!part.startsWith('[[kv_namespaces]]')) {
+        return part;
+      }
+      const nextSection = part.search(/\n\[\[/);
+      const block = nextSection === -1 ? part : part.slice(0, nextSection);
+      const after = nextSection === -1 ? '' : part.slice(nextSection);
+      const binding = block.match(/binding\s*=\s*"([^"]+)"/)?.[1];
+      if (/^\s*remote\s*=/m.test(block) || !binding || !remoteKvBindings.has(binding)) {
+        return part;
+      }
+      return `${block.replace(/(\nid\s*=\s*"[^"]+")/, '$1\nremote = true')}${after}`;
+    })
+    .join('');
+}
+
 function resolveWorkerConfigPath(worker) {
   const cwd = path.resolve(__dirname, '..', '..');
   const configPath = path.join(cwd, worker.config);
-  if (isProdMode || worker.name !== 'public-api') {
+  let source = fs.readFileSync(configPath, 'utf8');
+  let changed = false;
+
+  if (!isProdMode && worker.name === 'public-api') {
+    const assetsDir = resolveRemoteAccessAssetsDir();
+    const rewritten = source.replace(
+      /directory\s*=\s*"\.\/(?:chat-dist|remote-access-dist|remote-access-dev-dist)"/,
+      `directory = "./${assetsDir}"`
+    );
+    if (rewritten !== source) {
+      source = rewritten;
+      changed = true;
+    }
+  }
+
+  if (useRemoteKv) {
+    const withRemoteKv = enableRemoteKvBindings(source);
+    if (withRemoteKv !== source) {
+      source = withRemoteKv;
+      changed = true;
+    }
+  }
+
+  if (!changed) {
     return configPath;
   }
 
-  const source = fs.readFileSync(configPath, 'utf8');
-  const assetsDir = resolveRemoteAccessAssetsDir();
-  const rewritten = source.replace(
-    /directory\s*=\s*"\.\/(?:chat-dist|remote-access-dist|remote-access-dev-dist)"/,
-    `directory = "./${assetsDir}"`
+  const generatedConfigPath = path.join(
+    cwd,
+    worker.name === 'public-api'
+      ? 'wrangler.public-api.dev.toml'
+      : `wrangler.${worker.name}.dev.toml`
   );
-  const generatedConfigPath = path.join(cwd, 'wrangler.public-api.dev.toml');
-  fs.writeFileSync(generatedConfigPath, rewritten, 'utf8');
+  fs.writeFileSync(generatedConfigPath, source, 'utf8');
   return generatedConfigPath;
 }
 
@@ -1562,20 +1609,14 @@ function startWorker(worker) {
     listenIp,
   ];
 
-  if (isProdMode) {
-    // Production mode: connect to remote KV namespaces
-    wranglerArgs.push('--remote');
-  } else {
-    // Local mode: use local/in-memory storage
+  if (isolateLocalKv) {
     wranglerArgs.push('--local');
     wranglerArgs.push('--persist-to', '.wrangler/state/dev');
   }
 
-  // Both modes serve a local development product surface. `--remote` selects
-  // remote bindings (including production-only secrets); it must not make the
-  // worker reject localhost auth/session-sync requests or route the browser to
-  // production. Keep application routing identical to normal local dev while
-  // allowing the backing Cloudflare resources to differ.
+  // Default local-dev executes the worker locally with its own persisted KV.
+  // Do not pass Wrangler `--remote`: that runs the worker on Cloudflare's edge,
+  // where localhost device proxying returns Cloudflare 1003 and freezes bootstrap.
   for (const [key, value] of Object.entries(LOCAL_OVERRIDES)) {
     wranglerArgs.push('--var', `${key}:${value}`);
   }
@@ -1647,7 +1688,7 @@ function startWorker(worker) {
 }
 
 function verifyRemoteWranglerAuthentication() {
-  if (!isProdMode) {
+  if (!useRemoteKv) {
     return;
   }
   const cwd = path.resolve(__dirname, '..', '..');
@@ -1665,7 +1706,8 @@ function verifyRemoteWranglerAuthentication() {
   throw new Error(
     [
       'Cloudflare authentication is unavailable for production-backed local development.',
-      'Run `pnpm --filter @aglit-ai/public-api exec wrangler login`, then retry `pnpm --filter @aglit-ai/public-api run dev:prod`.',
+      'Run `pnpm --filter @aglit-ai/public-api exec wrangler login`, then retry `pnpm run dev`.',
+      'Isolated in-memory KV is `pnpm --filter @aglit-ai/public-api run dev:local`.',
       'The existing local worker was left running so web and mobile development do not go offline.',
       detail,
     ]
@@ -2150,7 +2192,7 @@ async function main() {
     return;
   }
 
-  const modeLabel = isProdMode ? 'PRODUCTION DATA' : 'LOCAL (in-memory KV)';
+  const modeLabel = isProdMode ? 'PRODUCTION DATA' : 'LOCAL (isolated KV)';
   const modeColor = isProdMode ? YELLOW : GREEN;
 
   console.log('='.repeat(60));
@@ -2168,12 +2210,14 @@ async function main() {
     );
   }
   console.log('');
-  if (isProdMode) {
+  if (useRemoteKv) {
     console.log(`${YELLOW}WARNING: Connected to PRODUCTION KV namespaces!${RESET}`);
+    console.log(`${YELLOW}The worker still runs locally so device auth can reach 127.0.0.1.${RESET}`);
     console.log(`${YELLOW}Changes will affect real data.${RESET}`);
     console.log('');
   } else {
-    console.log('Using local in-memory KV storage (persisted to .wrangler/state/dev)');
+    console.log('Using local KV storage (persisted to .wrangler/state/dev)');
+    console.log('Sign in on app.aglit.dev to create the local account. Default is not production data.');
     console.log('');
   }
   console.log('Press Ctrl+C to stop all workers.');

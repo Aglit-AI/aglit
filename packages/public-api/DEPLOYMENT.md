@@ -2,9 +2,9 @@
 
 ## Local Development
 
-### Default Mode (Local KV Storage)
+### Default Mode (Local KV)
 
-To run all Cloudflare workers locally with in-memory KV storage:
+To run all Cloudflare workers locally with isolated KV:
 
 ```bash
 pnpm run dev
@@ -15,34 +15,21 @@ This starts:
 - **subdomain-proxy** on http://localhost:8788
 
 Features:
-- Uses local/in-memory KV storage (persisted to `.wrangler/state/dev`)
-- Uses `wrangler-dev.toml` configuration (localhost endpoints)
+- Worker executes locally so device auth can reach `127.0.0.1:49118`
+- Uses local KV (persisted to `.wrangler/state/dev`)
+- Application routing stays on `app.aglit.dev` (`ENVIRONMENT=development`)
 - Environment loaded from `.env.development`
-- No connection to production data
+- Sign in on `app.aglit.dev` creates the local account through the normal auth flow
 
 ### Production Data Mode
 
-To run workers locally but connect to **production KV namespaces**:
+To load production env files and connect to **production KV namespaces**:
 
 ```bash
 pnpm run dev:prod
 ```
 
-**Warning:** This mode connects to real production data. Changes will affect live users.
-
-### Individual Workers
-
-Run specific workers in isolation:
-
-```bash
-# Local mode (in-memory KV)
-pnpm run dev:public-api       # Public API on :8787
-pnpm run dev:subdomain-proxy  # Subdomain proxy on :8788
-
-# Production mode (connects to prod KV)
-pnpm run dev:public-api:prod
-pnpm run dev:subdomain-proxy:prod
-```
+**Warning:** `--prod` connects to real production data. Changes will affect live users.
 
 ## Production Deployment
 

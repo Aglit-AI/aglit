@@ -295,6 +295,11 @@ test('public API stack retries transient worker exits during concurrent startup'
   );
   assert.match(publicApiDev, /existingPriority > requestedPriority/);
   assert.match(publicApiDev, /leaving it running/);
+  assert.match(publicApiDev, /const isolateLocalKv = !isProdMode/);
+  assert.match(publicApiDev, /const useRemoteKv = isProdMode/);
+  assert.match(publicApiDev, /function enableRemoteKvBindings\(/);
+  assert.doesNotMatch(publicApiDev, /wranglerArgs.push\('--remote'\)/);
+  assert.match(publicApiDev, /wranglerArgs.push\('--local'\)/);
 });
 
 test('local HTTPS Vite HMR is demuxed for app vs desktop', () => {
