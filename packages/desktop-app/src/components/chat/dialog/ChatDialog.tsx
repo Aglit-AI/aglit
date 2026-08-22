@@ -585,7 +585,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const isPublicLayout = layout === 'public';
   const isRemoteScopedPublicLayout = isPublicLayout && isRemoteScopedLocation();
   const suppressPublicStreamPaneResolved =
-    suppressPublicStreamPane || containerClassName.includes('aglit-new-chat-embedded-chat');
+    suppressPublicStreamPane ||
+    containerClassName.includes('aglit-new-chat-embedded-chat') ||
+    containerClassName.includes('aglit-web-mini-chat-dialog');
   const routeRemoteScopedState =
     typeof window !== 'undefined' ? getRemoteRouteState(window.location.pathname) : null;
   const routeRemoteScopedSurface = routeRemoteScopedState?.page ?? null;
@@ -633,7 +635,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     (!isRemoteScopedPublicLayout ||
       isRemoteScopedWorkspaceChatSurface ||
       isRemoteScopedWorkspaceStreamSurface);
-  const isSplitLayoutEnabled = windowed || enableInlineRemoteStreamLayout;
+  const isSplitLayoutEnabled =
+    !suppressPublicStreamPaneResolved && (windowed || enableInlineRemoteStreamLayout);
   const isMobileEmbeddedPublicChat = isPublicLayout && detectMobileEmbed();
   const isMobileLandscapeViewport = useCallback(() => {
     if (typeof window === 'undefined') {
@@ -6806,7 +6809,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               ? 'px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]'
               : 'px-2 py-2'
             : 'px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 sm:px-5 sm:pb-[max(1rem,env(safe-area-inset-bottom))] sm:pt-4'
-        } ${windowed ? 'chat-chrome-main-gradient rounded-b-[16px]' : ''}`}
+        } ${
+          windowed && !containerClassName.includes('aglit-web-mini-chat-dialog')
+            ? 'chat-chrome-main-gradient rounded-b-[16px]'
+            : ''
+        }`}
       >
         <ChatInputPanel
           sessionId={sessionIdForStreams ?? voiceSessionId}
