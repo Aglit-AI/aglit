@@ -632,6 +632,39 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     expect(payloads[0].modifiers).not.toEqual(expect.objectContaining({ command: true }));
   });
 
+  it('forwards a second rapid physical Ctrl+C instead of collapsing it into one chord', async () => {
+    const payloads: SentInputPayload[] = [];
+    render(createElement(InteractionHarness, { payloads, remotePlatform: 'macos' }));
+    const nativeCapture = screen.getByTestId('native-keyboard-capture');
+
+    nativeCapture.focus();
+    fireEvent.keyDown(nativeCapture, {
+      key: 'c',
+      code: 'KeyC',
+      ctrlKey: true,
+    });
+    fireEvent.keyDown(nativeCapture, {
+      key: 'c',
+      code: 'KeyC',
+      ctrlKey: true,
+    });
+
+    await waitFor(() => {
+      expect(payloads.filter(payload => payload.type === 'key')).toEqual([
+        expect.objectContaining({
+          type: 'key',
+          key: 'c',
+          modifiers: expect.objectContaining({ control: true }),
+        }),
+        expect.objectContaining({
+          type: 'key',
+          key: 'c',
+          modifiers: expect.objectContaining({ control: true }),
+        }),
+      ]);
+    });
+  });
+
   it('keeps the hidden keyboard capture focused after Ctrl+C so typing continues', async () => {
     const payloads: SentInputPayload[] = [];
     render(createElement(InteractionHarness, { payloads, remotePlatform: 'macos' }));

@@ -66,6 +66,38 @@ type PointerButtonLatch = {
   coordinateSystem?: WebRtcInputCoordinateSystem;
 };
 const pointerButtonLatches = new Map<string, PointerButtonLatch>();
+// SIGINT is a single bit: two Control+C deliveries closer than a human double-tap
+// collapse into one. Helper `press` is only ~22ms, so a rapid second Ctrl+C was lost.
+const INTERRUPT_CHORD_MIN_INTERVAL_MS = 100;
+let lastDesktopInterruptChordAt = 0;
+
+const isDesktopInterruptChord = (message: WebRtcInputMessage): boolean => {
+  if (message.type !== 'key') {
+    return false;
+  }
+  if (message.modifiers?.control !== true || message.modifiers.command === true) {
+    return false;
+  }
+  const key = message.key.trim().toLowerCase();
+  if (key !== 'c') {
+    return false;
+  }
+  const keyEvent = message.keyEvent ?? 'press';
+  return keyEvent === 'press' || keyEvent === 'down';
+};
+
+const paceDesktopInterruptChord = async (message: WebRtcInputMessage): Promise<void> => {
+  if (!isDesktopInterruptChord(message)) {
+    return;
+  }
+  const elapsedMs = Date.now() - lastDesktopInterruptChordAt;
+  if (elapsedMs < INTERRUPT_CHORD_MIN_INTERVAL_MS) {
+    await new Promise<void>(resolve => {
+      setTimeout(resolve, INTERRUPT_CHORD_MIN_INTERVAL_MS - elapsedMs);
+    });
+  }
+  lastDesktopInterruptChordAt = Date.now();
+};
 const NEVER_DROP_ORDERED_WEBRTC_INPUT_TYPES = new Set<WebRtcInputMessage['type']>([
   'key',
   'type',
@@ -353,6 +385,7 @@ export type WebRtcInputMessage =
       target: WebRtcInputTarget;
       key: string;
       repeat?: number;
+      keyEvent?: 'press' | 'down' | 'up';
       modifiers?: {
         shift?: boolean;
         control?: boolean;
@@ -1164,6 +1197,9 @@ const dispatchWebRtcInputOnceUnarbitratedBody = async (
   sessionId: string,
   message: WebRtcInputMessage
 ): Promise<void> => {
+  if (message.type === 'key') {
+    await paceDesktopInterruptChord(message);
+  }
   if (
     await tryDispatchDirectDesktopWebRtcInput(sessionId, message, {
       allowCriticalInput: true,
@@ -1592,7 +1628,7 @@ const dispatchWebRtcInputOnceUnarbitratedBody = async (
             {
               type: 'key',
               key,
-              keyEvent: 'press',
+              keyEvent: message.keyEvent ?? 'press',
               modifiers: message.modifiers,
             },
             undefined,
@@ -1619,7 +1655,7 @@ const dispatchWebRtcInputOnceUnarbitratedBody = async (
             {
               type: 'key',
               key: message.key.trim().toLowerCase(),
-              keyEvent: 'press',
+              keyEvent: message.keyEvent ?? 'press',
               modifiers: message.modifiers,
               pid: target.processId,
             },
@@ -1905,6 +1941,7 @@ export const resetRemoteDesktopWebRtcInputDispatchForTests = (): void => {
   orderedInputDispatchQueues.clear();
   unorderedInputCoalesceLanes.clear();
   pointerButtonLatches.clear();
+  lastDesktopInterruptChordAt = 0;
 };
 
 export const tryDispatchDirectDesktopWebRtcInput = async (
@@ -2042,6 +2079,7 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
           const command = {
             type: 'key' as const,
             key: message.key,
+            keyEvent: message.keyEvent ?? 'press',
             modifiers: message.modifiers,
             pid: target.processId,
             windowNumber: target.windowId,
@@ -2278,6 +2316,7 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
         const command = {
           type: 'key' as const,
           key: message.key,
+          keyEvent: message.keyEvent ?? 'press',
           modifiers: message.modifiers,
         };
         await dispatchMacWebRtcInput(command, undefined, MAC_KEY_DISPATCH_OPTIONS);

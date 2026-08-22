@@ -657,6 +657,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       {
         type: 'key',
         key: 'enter',
+        keyEvent: 'press',
         modifiers: { shift: true },
       },
       undefined,
@@ -718,6 +719,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       {
         type: 'key',
         key: 'backspace',
+        keyEvent: 'press',
         modifiers: undefined,
       },
       undefined,
@@ -782,11 +784,75 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       {
         type: 'key',
         key: 'c',
+        keyEvent: 'press',
         modifiers: { control: true },
       },
       undefined,
       { waitForResponse: false },
     ]);
+  });
+
+  it('spaces rapid Control+C deliveries so the second SIGINT is not coalesced', async () => {
+    setProcessPlatform('darwin');
+    const desktopService = {
+      getDisplays: jest.fn(async () => [
+        { id: '1', bounds: { x: 0, y: 0, width: 1440, height: 900 } },
+      ]),
+      getWindows: jest.fn(async () => [
+        {
+          id: 73,
+          title: 'Routing target',
+          appId: 'com.apple.Terminal',
+          ownerName: 'Terminal',
+          ownerProcessId: 4343,
+          bounds: { x: 0, y: 0, width: 800, height: 600 },
+          isFrontmost: true,
+        },
+      ]),
+    };
+    (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
+      if (token === BrowserService) return {};
+      if (token === DesktopService) return desktopService;
+      throw new Error(`Unexpected resolve token: ${String(token)}`);
+    });
+
+    const target = {
+      streamType: 'desktop' as const,
+      chatSessionId: 'session-1',
+      streamId: 'display-1',
+      webrtcSessionId: 'webrtc-sigint-pace',
+      displayId: 1,
+    };
+    await dispatchWebRtcInput('agent-1', 'session-1', {
+      type: 'click',
+      target,
+      x: 10,
+      y: 20,
+      clickType: 'left',
+      coordinateSystem: 'display',
+    });
+
+    const startedAt = Date.now();
+    await Promise.all([
+      dispatchWebRtcInput('agent-1', 'session-1', {
+        type: 'key',
+        target,
+        key: 'c',
+        modifiers: { control: true },
+      }),
+      dispatchWebRtcInput('agent-1', 'session-1', {
+        type: 'key',
+        target,
+        key: 'c',
+        modifiers: { control: true },
+      }),
+    ]);
+
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(90);
+    const interruptCalls = (dispatchMacWebRtcInput as jest.Mock).mock.calls.filter(
+      ([command]) => command.type === 'key' && command.key === 'c'
+    );
+    expect(interruptCalls).toHaveLength(2);
   });
 
   it('does not hold click completion behind slow desktop binding discovery', async () => {
@@ -998,6 +1064,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       {
         type: 'key',
         key: 'ArrowUp',
+        keyEvent: 'press',
         modifiers: undefined,
       },
       undefined,
@@ -1088,6 +1155,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       {
         type: 'key',
         key: 'enter',
+        keyEvent: 'press',
         modifiers: undefined,
       },
       undefined,
