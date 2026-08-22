@@ -96,7 +96,7 @@ function MiniChat({
 
   return (
     <article
-      className="aglit-web-mini-chat aglit-remote-chat-light-theme pointer-events-auto flex h-[min(400px,calc(100dvh-96px))] w-[300px] shrink-0 flex-col overflow-hidden rounded-[4px] border border-neutral-200 bg-white shadow-[0_12px_40px_rgba(15,23,42,0.18)]"
+      className="aglit-web-mini-chat aglit-remote-chat-light-theme pointer-events-auto flex h-[min(480px,calc(100dvh-96px))] w-[360px] shrink-0 flex-col overflow-hidden rounded-[4px] border border-neutral-200 bg-white shadow-[0_12px_40px_rgba(15,23,42,0.18)]"
       aria-label={chat.title || 'Open chat'}
     >
       <CompactChatHeader chat={chat} density="mini" onExpand={onExpand} onClose={onClose} />
