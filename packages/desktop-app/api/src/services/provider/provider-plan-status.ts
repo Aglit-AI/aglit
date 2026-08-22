@@ -318,6 +318,15 @@ export const resolveProviderPlanInfo = (provider: AglitRouteTarget): ProviderPla
       return resolveGeminiPlanInfo();
     case 'copilot':
       return resolveCopilotPlanInfo();
+    case 'grok':
+      return (
+        apiKeyPlanInfo('grok', ['XAI_API_KEY', 'GROK_CODE_XAI_API_KEY']) ?? {
+          isPaidPlan: true,
+          planLabel: 'grok.com',
+          priority: 40,
+          source: 'grok:auth.json',
+        }
+      );
     case 'qwen':
       return FREE_PLAN_INFO;
     case 'ollama':

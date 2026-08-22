@@ -15,6 +15,7 @@ export type CliStatusSnapshot = {
   claude: LoggedInStatus;
   gemini: LoggedInStatus;
   qwen: LoggedInStatus;
+  grok: LoggedInStatus;
   copilot: LoggedInStatus;
 };
 
@@ -542,6 +543,53 @@ const determineCopilotLoginStatus = (): LoggedInStatus => {
   };
 };
 
+const determineGrokLoginStatus = (): LoggedInStatus => {
+  if (process.env.XAI_API_KEY?.trim() || process.env.GROK_CODE_XAI_API_KEY?.trim()) {
+    return {
+      loggedIn: true,
+      evidencePaths: ['Environment variable: XAI_API_KEY'],
+    };
+  }
+
+  const runtimeHints: string[] = [];
+  try {
+    runtimeHints.push(`CLI executable: ${PathManager.getGrokCliPath()}`);
+  } catch {
+    // Ignore missing CLI path hints.
+  }
+
+  const candidates = Array.from(
+    new Set([
+      path.join(PathManager.getGrokHomeDir(), 'auth.json'),
+      path.join(os.homedir(), '.grok', 'auth.json'),
+    ])
+  );
+
+  const authEvidencePaths: string[] = [];
+  for (const candidate of candidates) {
+    if (!fs.existsSync(candidate)) {
+      continue;
+    }
+    try {
+      const raw = fs.readFileSync(candidate, 'utf8');
+      if (!raw || raw.trim().length === 0) {
+        continue;
+      }
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed && typeof parsed === 'object' && Object.keys(parsed as object).length > 0) {
+        authEvidencePaths.push(candidate);
+      }
+    } catch {
+      // Ignore unreadable auth files.
+    }
+  }
+
+  return {
+    loggedIn: authEvidencePaths.length > 0,
+    evidencePaths: authEvidencePaths.length > 0 ? authEvidencePaths : runtimeHints,
+  };
+};
+
 export const getProviderCliStatusSnapshot = async (): Promise<CliStatusSnapshot> => {
   if (cliStatusCache && Date.now() - cliStatusCache.timestamp < CLI_STATUS_CACHE_TTL_MS) {
     return cliStatusCache.snapshot;
@@ -552,6 +600,7 @@ export const getProviderCliStatusSnapshot = async (): Promise<CliStatusSnapshot>
     claude: determineClaudeCodeLoginStatus(),
     gemini: determineGeminiLoginStatus(),
     qwen: determineQwenLoginStatus(),
+    grok: determineGrokLoginStatus(),
     copilot: determineCopilotLoginStatus(),
   };
 

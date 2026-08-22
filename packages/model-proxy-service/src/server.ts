@@ -32,6 +32,13 @@ type ServiceConfig = {
   codexHomes?: string[];
   codexAccountHomes?: Record<string, string>;
   codexAccountPools?: Record<string, string[]>;
+  grokApiBaseUrl?: string;
+  grokHome?: string;
+  grokHomes?: string[];
+  grokAccountHomes?: Record<string, string>;
+  grokOAuthTokenUrl?: string;
+  grokOAuthClientId?: string;
+  grokApiKey?: string | null;
   codexExtraPath?: string | null;
   codexBackendBaseUrl?: string;
   codexClientVersion?: string;
@@ -1087,6 +1094,323 @@ const resolveConfiguredCodexHomes = (config: ServiceConfig): string[] => {
   }
   const fallback = (config.codexHome || `${process.env.HOME}/.codex`).trim();
   return fallback && existsSync(fallback) ? [fallback] : [];
+};
+
+export const resolveConfiguredGrokHomes = (config: ServiceConfig): string[] => {
+  const configured = [...(config.grokHomes || []), ...Object.values(config.grokAccountHomes || {})]
+    .map(home => home.trim())
+    .filter(Boolean);
+  const existingHomes = configured.filter(home => existsSync(home));
+  if (existingHomes.length !== configured.length) {
+    for (const home of configured) {
+      if (!existsSync(home)) {
+        console.warn('[ModelProxy] Skipping configured Grok home that does not exist', {
+          grokHome: home,
+        });
+      }
+    }
+  }
+  if (existingHomes.length > 0) {
+    return Array.from(new Set(existingHomes));
+  }
+  const fallback = (config.grokHome || `${process.env.HOME}/.grok`).trim();
+  if (fallback && existsSync(join(fallback, 'auth.json'))) {
+    return [fallback];
+  }
+  if (config.grokApiKey?.trim()) {
+    return fallback ? [fallback] : [];
+  }
+  return fallback && existsSync(fallback) ? [fallback] : [];
+};
+
+type GrokAuthRecord = {
+  key?: unknown;
+  refresh_token?: unknown;
+  expires_at?: unknown;
+  email?: unknown;
+  oidc_client_id?: unknown;
+};
+
+const readGrokAuthJson = (grokHome: string): Record<string, GrokAuthRecord> | null => {
+  try {
+    const raw = readFileSync(join(grokHome, 'auth.json'), 'utf8');
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return null;
+    }
+    return parsed as Record<string, GrokAuthRecord>;
+  } catch {
+    return null;
+  }
+};
+
+const resolveGrokAuthEntry = (
+  grokHome: string
+): { issuer: string; record: GrokAuthRecord } | null => {
+  const parsed = readGrokAuthJson(grokHome);
+  if (!parsed) {
+    return null;
+  }
+  for (const [issuer, record] of Object.entries(parsed)) {
+    if (!record || typeof record !== 'object') {
+      continue;
+    }
+    const key = typeof record.key === 'string' ? record.key.trim() : '';
+    if (key) {
+      return { issuer, record };
+    }
+  }
+  return null;
+};
+
+const resolveGrokAccessToken = (config: ServiceConfig, grokHome: string): string | null => {
+  const envKey = config.grokApiKey?.trim();
+  if (envKey) {
+    return envKey;
+  }
+  const entry = resolveGrokAuthEntry(grokHome);
+  const key = typeof entry?.record.key === 'string' ? entry.record.key.trim() : '';
+  return key || null;
+};
+
+const resolveGrokAccountId = (config: ServiceConfig, grokHome: string): string => {
+  const entry = resolveGrokAuthEntry(grokHome);
+  const email = typeof entry?.record.email === 'string' ? entry.record.email.trim() : '';
+  return normalizeAccountId(email) || `grok:${grokHome}`;
+};
+
+const grokAccessTokenExpiresSoon = (token: string | null, grokHome: string): boolean => {
+  if (!token) {
+    return true;
+  }
+  const payload = decodeJwtPayload(token);
+  const exp = typeof payload?.exp === 'number' ? payload.exp * 1000 : null;
+  if (exp && Number.isFinite(exp)) {
+    return exp - Date.now() < 60_000;
+  }
+  const entry = resolveGrokAuthEntry(grokHome);
+  if (typeof entry?.record.expires_at === 'string') {
+    const parsed = Date.parse(entry.record.expires_at);
+    if (Number.isFinite(parsed)) {
+      return parsed - Date.now() < 60_000;
+    }
+  }
+  return false;
+};
+
+const persistGrokAccessToken = (
+  grokHome: string,
+  accessToken: string,
+  refreshToken?: string | null,
+  expiresAt?: string | null
+): void => {
+  const parsed = readGrokAuthJson(grokHome) || {};
+  const entry = resolveGrokAuthEntry(grokHome);
+  const issuer = entry?.issuer || 'https://auth.x.ai';
+  const current = parsed[issuer] && typeof parsed[issuer] === 'object' ? parsed[issuer] : {};
+  parsed[issuer] = {
+    ...current,
+    key: accessToken,
+    ...(refreshToken ? { refresh_token: refreshToken } : {}),
+    ...(expiresAt ? { expires_at: expiresAt } : {}),
+  };
+  mkdirSync(grokHome, { recursive: true, mode: 0o700 });
+  writeFileSync(join(grokHome, 'auth.json'), JSON.stringify(parsed, null, 2), {
+    encoding: 'utf8',
+    mode: 0o600,
+  });
+};
+
+const refreshGrokAuthToken = async (config: ServiceConfig, grokHome: string): Promise<boolean> => {
+  const entry = resolveGrokAuthEntry(grokHome);
+  const refreshToken =
+    typeof entry?.record.refresh_token === 'string' ? entry.record.refresh_token.trim() : '';
+  if (!refreshToken) {
+    return false;
+  }
+  const tokenUrl = config.grokOAuthTokenUrl?.trim() || DEFAULT_GROK_OAUTH_TOKEN_URL;
+  const clientId =
+    (typeof entry?.record.oidc_client_id === 'string' && entry.record.oidc_client_id.trim()) ||
+    config.grokOAuthClientId?.trim() ||
+    DEFAULT_GROK_OAUTH_CLIENT_ID;
+  try {
+    const body = new URLSearchParams({
+      grant_type: 'refresh_token',
+      refresh_token: refreshToken,
+      client_id: clientId,
+    });
+    const response = await fetch(tokenUrl, {
+      method: 'POST',
+      headers: {
+        accept: 'application/json',
+        'content-type': 'application/x-www-form-urlencoded',
+      },
+      body: body.toString(),
+    });
+    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!response.ok) {
+      console.warn('[ModelProxy] Grok OAuth refresh failed', {
+        grokHome,
+        status: response.status,
+      });
+      return false;
+    }
+    const accessToken =
+      typeof payload?.access_token === 'string' ? payload.access_token.trim() : '';
+    if (!accessToken) {
+      return false;
+    }
+    const nextRefresh =
+      typeof payload?.refresh_token === 'string' ? payload.refresh_token.trim() : refreshToken;
+    const expiresIn = typeof payload?.expires_in === 'number' ? payload.expires_in : null;
+    const expiresAt =
+      expiresIn && Number.isFinite(expiresIn)
+        ? new Date(Date.now() + expiresIn * 1000).toISOString()
+        : null;
+    persistGrokAccessToken(grokHome, accessToken, nextRefresh, expiresAt);
+    return true;
+  } catch (error) {
+    console.warn('[ModelProxy] Grok OAuth refresh error', {
+      grokHome,
+      message: error instanceof Error ? error.message : String(error),
+    });
+    return false;
+  }
+};
+
+const resolveGrokApiBaseUrl = (config: ServiceConfig): string =>
+  (config.grokApiBaseUrl?.trim() || DEFAULT_GROK_API_BASE_URL).replace(/\/+$/, '');
+
+const handleGrokBackendProxyRequest = async (
+  req: IncomingMessage,
+  res: ServerResponse,
+  body: Buffer,
+  config: ServiceConfig,
+  runtimeState: RuntimeState,
+  responseMetrics: ResponseMetrics,
+  attemptMetrics: UpstreamAttemptMetrics
+) => {
+  const grokHomes = resolveConfiguredGrokHomes(config);
+  const grokApiBaseUrl = resolveGrokApiBaseUrl(config);
+  attemptMetrics.codexHomePoolSize = grokHomes.length;
+  if (grokHomes.length === 0 && !config.grokApiKey?.trim()) {
+    json(res, 502, {
+      error: 'Bad Gateway',
+      message: 'Grok auth token is unavailable for the model proxy.',
+    });
+    return;
+  }
+  const homes = grokHomes.length > 0 ? grokHomes : [config.grokHome || `${process.env.HOME}/.grok`];
+  const startIndex = 0;
+  let lastError = 'Grok auth token is unavailable for the model proxy.';
+
+  for (let attempts = 0; attempts < homes.length; attempts += 1) {
+    const activeHome = homes[(startIndex + attempts) % homes.length];
+    attemptMetrics.codexHomeAttempts += 1;
+    attemptMetrics.codexHome = activeHome;
+    attemptMetrics.upstreamAttempts += 1;
+    const now = Date.now();
+    const homeFailure = runtimeState.codexHomeFailures.get(activeHome);
+    if (homeFailure && homeFailure.retryAfterMs > now) {
+      lastError = `Grok home ${activeHome} is temporarily unavailable.`;
+      continue;
+    }
+    let accessToken = resolveGrokAccessToken(config, activeHome);
+    if (grokAccessTokenExpiresSoon(accessToken, activeHome)) {
+      const refreshed = await refreshGrokAuthToken(config, activeHome);
+      accessToken = resolveGrokAccessToken(config, activeHome);
+      if (!refreshed && grokAccessTokenExpiresSoon(accessToken, activeHome) && !accessToken) {
+        markCodexHomeFailure(config, runtimeState, activeHome, 'auth_unusable');
+        lastError = `Grok auth token is unavailable for home ${activeHome}.`;
+        continue;
+      }
+    }
+    if (!accessToken) {
+      lastError = `Grok auth token is unavailable for home ${activeHome}.`;
+      continue;
+    }
+
+    const upstreamUrl = new URL(req.url || '/', `${grokApiBaseUrl}/`);
+    const headers = stripHopByHopHeaders(req.headers);
+    headers.set('Authorization', `Bearer ${accessToken}`);
+    headers.delete('chatgpt-account-id');
+    headers.delete('ChatGPT-Account-Id');
+    let upstream: globalThis.Response;
+    try {
+      upstream = await fetch(upstreamUrl, {
+        method: req.method,
+        headers,
+        body: req.method === 'GET' || req.method === 'HEAD' ? undefined : body,
+      });
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : 'Grok upstream request failed.';
+      continue;
+    }
+    if (upstream.status === 401 || upstream.status === 403) {
+      const refreshed = await refreshGrokAuthToken(config, activeHome);
+      if (refreshed) {
+        attemptMetrics.retriedAfter401 = true;
+        const retryToken = resolveGrokAccessToken(config, activeHome);
+        if (retryToken) {
+          try {
+            upstream = await fetch(upstreamUrl, {
+              method: req.method,
+              headers: {
+                ...Object.fromEntries(headers.entries()),
+                Authorization: `Bearer ${retryToken}`,
+              },
+              body: req.method === 'GET' || req.method === 'HEAD' ? undefined : body,
+            });
+          } catch (error) {
+            lastError = error instanceof Error ? error.message : 'Grok upstream retry failed.';
+            continue;
+          }
+        }
+      }
+    }
+    if (upstream.status === 429) {
+      markCodexHomeFailure(config, runtimeState, activeHome, 'quota_exhausted', {
+        status: upstream.status,
+      });
+      lastError = `Grok quota exhausted for home ${activeHome}.`;
+      if (attempts < homes.length - 1) {
+        continue;
+      }
+    }
+    if (upstream.status < 400) {
+      clearCodexHomeFailure(runtimeState, activeHome);
+    }
+    res.statusCode = upstream.status;
+    res.statusMessage = upstream.statusText;
+    copyHeaders(upstream.headers, res);
+    if (!upstream.body) {
+      res.end();
+      return;
+    }
+    const reader = upstream.body.getReader();
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) {
+          break;
+        }
+        const chunk = Buffer.from(value);
+        recordResponseChunk(responseMetrics, chunk);
+        res.write(chunk);
+      }
+      finalizeResponseMetrics(responseMetrics);
+      res.end();
+    } catch (error) {
+      req.destroy(error instanceof Error ? error : undefined);
+      res.destroy(error instanceof Error ? error : undefined);
+    }
+    return;
+  }
+
+  json(res, 502, {
+    error: 'Bad Gateway',
+    message: lastError,
+  });
 };
 
 const resolveCodexHomeAuthState = (config: ServiceConfig, codexHome: string) => {
@@ -2550,6 +2874,14 @@ const handleStatusRequest = async (
       reason: failure.reason ?? null,
       retryAfter: new Date(failure.retryAfterMs).toISOString(),
     }));
+  const grokHomesForStatus = resolveConfiguredGrokHomes(config);
+  const grokAccounts = grokHomesForStatus.map(home => ({
+    available: Boolean(resolveGrokAccessToken(config, home)),
+    source: 'grok',
+    kind: 'grok',
+    accountId: resolveGrokAccountId(config, home),
+    home,
+  }));
   const account =
     config.backend === 'codex'
       ? await fetchCodexAccountStatus(config, runtimeState, pool)
@@ -2557,6 +2889,11 @@ const handleStatusRequest = async (
 
   json(res, 200, {
     ok: true,
+    grok: {
+      enabled: grokHomesForStatus.length > 0 || Boolean(config.grokApiKey?.trim()),
+      homePoolSize: grokHomesForStatus.length,
+      accounts: grokAccounts,
+    },
     backend: config.backend ?? 'proxy',
     generatedAt: new Date(now).toISOString(),
     pool:
@@ -2565,12 +2902,21 @@ const handleStatusRequest = async (
             id: pool.poolId,
             requestedId: pool.requestedPoolId,
             fallbackApplied: pool.fallbackApplied,
-            accountIds: pool.accountIds,
-            accountCount: pool.homes.length,
+            accountIds: [...grokAccounts.map(account => account.accountId), ...pool.accountIds],
+            accountCount: grokAccounts.length + pool.homes.length,
             aggregate: recordValue(account)?.poolAggregate ?? null,
           }
         : undefined,
-    account,
+    account:
+      grokAccounts.length > 0
+        ? {
+            ...account,
+            poolAccounts: [
+              ...grokAccounts,
+              ...(((account as { poolAccounts?: unknown[] }).poolAccounts as unknown[]) || []),
+            ],
+          }
+        : account,
     observedUsage: {
       source: 'in_memory_proxy_process',
       retentionMs: WEEK_MS,
@@ -3632,7 +3978,30 @@ const handleCodexResponsesRequest = async (
   });
 };
 
-const handleCodexModelsRequest = (res: ServerResponse) => {
+export const GROK_PROXY_MODEL_IDS = ['grok-4.6', 'grok-4.5'] as const;
+const DEFAULT_GROK_API_BASE_URL = 'https://api.x.ai/v1';
+const DEFAULT_GROK_OAUTH_TOKEN_URL = 'https://auth.x.ai/oauth2/token';
+const DEFAULT_GROK_OAUTH_CLIENT_ID = 'b1a00492-073a-47ea-816f-4c329264a828';
+
+export const isGrokRequestedModel = (model: string | null | undefined): boolean => {
+  if (typeof model !== 'string') {
+    return false;
+  }
+  return model.trim().toLowerCase().startsWith('grok-');
+};
+
+const handleCodexModelsRequest = (res: ServerResponse, config?: ServiceConfig) => {
+  const grokEnabled =
+    Boolean(config?.grokApiKey?.trim()) ||
+    resolveConfiguredGrokHomes(config || ({} as ServiceConfig)).length > 0;
+  const grokModels = grokEnabled
+    ? GROK_PROXY_MODEL_IDS.map(id => ({
+        id,
+        object: 'model',
+        created: 0,
+        owned_by: 'xai',
+      }))
+    : [];
   const modelIds = [
     'codex',
     'gpt-5.5',
@@ -3647,12 +4016,15 @@ const handleCodexModelsRequest = (res: ServerResponse) => {
   ];
   json(res, 200, {
     object: 'list',
-    data: modelIds.map(id => ({
-      id,
-      object: 'model',
-      created: 0,
-      owned_by: 'openai',
-    })),
+    data: [
+      ...grokModels,
+      ...modelIds.map(id => ({
+        id,
+        object: 'model',
+        created: 0,
+        owned_by: 'openai',
+      })),
+    ],
   });
 };
 
@@ -3770,13 +4142,17 @@ const handleProxyRequest = async (
 
   if (requestPathname === '/health') {
     const codexHomes = config.backend === 'codex' ? resolveConfiguredCodexHomes(config) : [];
+    const grokHomes = resolveConfiguredGrokHomes(config);
     const unavailableCodexHomeCount = Array.from(runtimeState.codexHomeFailures.entries()).filter(
-      ([home, failure]) => codexHomes.includes(home) && failure.retryAfterMs > Date.now()
+      ([home, failure]) =>
+        (codexHomes.includes(home) || grokHomes.includes(home)) && failure.retryAfterMs > Date.now()
     ).length;
     json(res, 200, {
       ok: true,
       backend: config.backend ?? 'proxy',
       trustedWorkerPublicKeyFingerprint: trustedWorkerPublicKeyFingerprint(config),
+      grokHomePoolSize: grokHomes.length,
+      grokEnabled: grokHomes.length > 0 || Boolean(config.grokApiKey?.trim()),
       codexHomePoolSize: codexHomes.length,
       activeCodexHomeIndex:
         codexHomes.length > 0
@@ -3799,9 +4175,7 @@ const handleProxyRequest = async (
   requestedReasoningEffort = requestSummary.reasoningEffort;
   requestedServiceTier = requestSummary.serviceTier;
   requestShape = requestSummary.shape;
-  const codexMaxResponsesBodyBytes = configuredPositiveNumber(
-    config.codexMaxResponsesBodyBytes
-  );
+  const codexMaxResponsesBodyBytes = configuredPositiveNumber(config.codexMaxResponsesBodyBytes);
   const isCodexResponsesRequest =
     config.backend === 'codex' &&
     req.method === 'POST' &&
@@ -3883,6 +4257,37 @@ const handleProxyRequest = async (
       codexPool
     );
     updateResponsesContinuationState(runtimeState, responsesContinuationCapture, responseMetrics);
+    return;
+  }
+
+  const grokHomes = resolveConfiguredGrokHomes(config);
+  const grokEnabled = grokHomes.length > 0 || Boolean(config.grokApiKey?.trim());
+  if (
+    grokEnabled &&
+    req.method === 'GET' &&
+    (req.url === '/v1/models' || req.url?.startsWith('/v1/models?'))
+  ) {
+    handleCodexModelsRequest(res, config);
+    return;
+  }
+  if (
+    grokEnabled &&
+    isGrokRequestedModel(requestedModel) &&
+    req.method === 'POST' &&
+    (req.url === '/v1/responses' ||
+      req.url?.startsWith('/v1/responses?') ||
+      req.url === '/v1/chat/completions' ||
+      req.url?.startsWith('/v1/chat/completions?'))
+  ) {
+    await handleGrokBackendProxyRequest(
+      req,
+      res,
+      forwardedBody,
+      config,
+      runtimeState,
+      responseMetrics,
+      attemptMetrics
+    );
     return;
   }
 
@@ -4011,15 +4416,12 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
     env.MODEL_PROXY_CODEX_MAX_RESPONSES_BODY_BYTES || '',
     10
   );
-  const fastPriorityDisableFlag = env.MODEL_PROXY_CODEX_DISABLE_FAST_PRIORITY_SERVICE_TIER
-    ?.trim()
-    .toLowerCase();
-  const responsesStatefulRewriteFlag = env.MODEL_PROXY_RESPONSES_STATEFUL_REWRITE
-    ?.trim()
-    .toLowerCase();
-  const codexForceReasoningEffortFlag = env.MODEL_PROXY_CODEX_FORCE_REASONING_EFFORT
-    ?.trim()
-    .toLowerCase();
+  const fastPriorityDisableFlag =
+    env.MODEL_PROXY_CODEX_DISABLE_FAST_PRIORITY_SERVICE_TIER?.trim().toLowerCase();
+  const responsesStatefulRewriteFlag =
+    env.MODEL_PROXY_RESPONSES_STATEFUL_REWRITE?.trim().toLowerCase();
+  const codexForceReasoningEffortFlag =
+    env.MODEL_PROXY_CODEX_FORCE_REASONING_EFFORT?.trim().toLowerCase();
   const parseObjectJson = <T extends Record<string, unknown>>(
     value: string | undefined
   ): T | undefined => {
@@ -4044,6 +4446,9 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
   const codexAccountPools = parseObjectJson<Record<string, string[]>>(
     env.MODEL_PROXY_CODEX_ACCOUNT_POOLS_JSON
   );
+  const grokAccountHomes = parseObjectJson<Record<string, string>>(
+    env.MODEL_PROXY_GROK_ACCOUNT_HOMES_JSON
+  );
 
   return {
     host: env.MODEL_PROXY_HOST?.trim() || DEFAULT_HOST,
@@ -4059,6 +4464,16 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
       .filter(Boolean),
     codexAccountHomes,
     codexAccountPools,
+    grokApiBaseUrl: env.MODEL_PROXY_GROK_API_BASE_URL?.trim() || DEFAULT_GROK_API_BASE_URL,
+    grokHome: env.MODEL_PROXY_GROK_HOME?.trim() || `${process.env.HOME}/.grok`,
+    grokHomes: (env.MODEL_PROXY_GROK_HOMES || '')
+      .split(pathDelimiter)
+      .map(home => home.trim())
+      .filter(Boolean),
+    grokAccountHomes,
+    grokOAuthTokenUrl: env.MODEL_PROXY_GROK_OAUTH_TOKEN_URL?.trim() || DEFAULT_GROK_OAUTH_TOKEN_URL,
+    grokOAuthClientId: env.MODEL_PROXY_GROK_OAUTH_CLIENT_ID?.trim() || DEFAULT_GROK_OAUTH_CLIENT_ID,
+    grokApiKey: env.MODEL_PROXY_GROK_API_KEY?.trim() || env.XAI_API_KEY?.trim() || null,
     codexExtraPath: env.MODEL_PROXY_CODEX_EXTRA_PATH?.trim() || null,
     codexBackendBaseUrl:
       env.MODEL_PROXY_CODEX_BACKEND_BASE_URL?.trim() || 'https://chatgpt.com/backend-api/codex',

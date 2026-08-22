@@ -451,6 +451,7 @@ p1_agent:
           - claude
           - codex
           - gemini
+          - grok
           - qwen
           - copilot
           - ollama

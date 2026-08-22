@@ -110,6 +110,22 @@ describe('Provider Adapter Args Verification', () => {
     });
   });
 
+  describe('Grok Adapter', () => {
+    const adapterPath = path.join(adaptersDir, 'grok-adapter.ts');
+
+    it('should include --use-desktop-approvals in MCP server args', () => {
+      const content = fs.readFileSync(adapterPath, 'utf-8');
+
+      expect(content).toContain('"--use-desktop-approvals"');
+    });
+
+    it('should NOT include deprecated --bypass-approvals flag', () => {
+      const content = fs.readFileSync(adapterPath, 'utf-8');
+
+      expect(content).not.toContain('"--bypass-approvals"');
+    });
+  });
+
   describe('Copilot Adapter', () => {
     const adapterPath = path.join(adaptersDir, 'copilot-adapter.ts');
 

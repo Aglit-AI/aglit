@@ -453,7 +453,7 @@ export const shouldUseAglitModelProviderForAttempt = (options: {
   currentRouteCandidate?: AglitResolvedCandidate;
 }): boolean => {
   if (
-    options.invocationProvider !== 'codex' ||
+    (options.invocationProvider !== 'codex' && options.invocationProvider !== 'grok') ||
     !options.aglitModelProxyEnv?.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim()
   ) {
     return false;
@@ -829,6 +829,9 @@ const resolveAglitAvailableProviders = async (
   }
   if (snapshot.qwen.loggedIn) {
     availableProviders.add('qwen');
+  }
+  if (snapshot.grok.loggedIn) {
+    availableProviders.add('grok');
   }
   return availableProviders;
 };
@@ -2233,6 +2236,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             return modelLower.startsWith('claude-');
           case 'gemini':
             return modelLower.startsWith('gemini');
+          case 'grok':
+            return modelLower.startsWith('grok');
           case 'qwen':
             return modelLower.startsWith('qwen') || modelLower.startsWith('qwq');
           case 'copilot':
@@ -4226,6 +4231,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             return modelLower.startsWith('claude-');
           case 'gemini':
             return modelLower.startsWith('gemini');
+          case 'grok':
+            return modelLower.startsWith('grok');
           case 'qwen':
             return modelLower.startsWith('qwen') || modelLower.startsWith('qwq');
           case 'copilot':

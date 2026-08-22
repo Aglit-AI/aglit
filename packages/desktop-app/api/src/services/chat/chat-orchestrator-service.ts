@@ -164,6 +164,7 @@ import {
   resolveProviderFinalizationRecoveryStrategy,
 } from './provider-finalization-policy';
 import { GeminiAdapter } from '../provider/adapters/gemini-adapter';
+import { GrokAdapter } from '../provider/adapters/grok-adapter';
 import { MockAdapter } from '../provider/adapters/mock-adapter';
 import { OllamaAdapter } from '../provider/adapters/ollama-adapter';
 import { QwenAdapter } from '../provider/adapters/qwen-adapter';
@@ -5679,6 +5680,7 @@ export class ChatOrchestratorService {
   private readonly codexAdapter: CodexAdapter;
   private readonly claudeAdapter: ClaudeAdapter;
   private readonly geminiAdapter: GeminiAdapter;
+  private readonly grokAdapter: GrokAdapter;
   private readonly qwenAdapter: QwenAdapter;
   private readonly copilotAdapter: CopilotAdapter;
   private readonly mockAdapter: MockAdapter;
@@ -5697,6 +5699,7 @@ export class ChatOrchestratorService {
     this.codexAdapter = new CodexAdapter();
     this.claudeAdapter = new ClaudeAdapter();
     this.geminiAdapter = new GeminiAdapter();
+    this.grokAdapter = new GrokAdapter();
     this.qwenAdapter = new QwenAdapter();
     this.copilotAdapter = new CopilotAdapter();
     this.mockAdapter = new MockAdapter();
@@ -5711,6 +5714,8 @@ export class ChatOrchestratorService {
         return this.codexAdapter;
       case 'gemini':
         return this.geminiAdapter;
+      case 'grok':
+        return this.grokAdapter;
       case 'qwen':
         return this.qwenAdapter;
       case 'copilot':
@@ -6092,6 +6097,10 @@ export class ChatOrchestratorService {
           finalProviderArgs = finalProviderArgs.filter(arg => arg !== '--aglit-disable-tools');
           finalProviderArgs.push('--aglit-disable-tools');
           break;
+        case 'grok':
+          finalProviderArgs = finalProviderArgs.filter(arg => arg !== '--aglit-disable-tools');
+          finalProviderArgs.push('--aglit-disable-tools');
+          break;
         // Gemini is handled separately below with --allowed-mcp-server-names
         default:
           break;
@@ -6166,6 +6175,10 @@ export class ChatOrchestratorService {
           break;
         case 'copilot':
           invocationEnv.COPILOT_MODEL = requestedModel;
+          break;
+        case 'grok':
+          invocationEnv.XAI_MODEL = requestedModel;
+          invocationEnv.GROK_MODEL = requestedModel;
           break;
         default:
           break;
@@ -6289,6 +6302,9 @@ export class ChatOrchestratorService {
     if (request.disableTools && provider === 'gemini') {
       configEnv.AGLIT_GEMINI_DISABLE_TOOLS = '1';
     }
+    if (request.disableTools && provider === 'grok') {
+      configEnv.AGLIT_GROK_DISABLE_TOOLS = '1';
+    }
     if (provider === 'codex') {
       configEnv.AGLIT_CODEX_COMPUTER_USE_ENABLED = codexComputerUseEnabled ? '1' : '0';
       configEnv.AGLIT_CODEX_NATIVE_SEARCH_ENABLED = codexNativeSearchEnabled ? '1' : '0';
@@ -6337,6 +6353,10 @@ export class ChatOrchestratorService {
           break;
         case 'copilot':
           configEnv.COPILOT_MODEL = requestedModel;
+          break;
+        case 'grok':
+          configEnv.XAI_MODEL = requestedModel;
+          configEnv.GROK_MODEL = requestedModel;
           break;
         default:
           break;

@@ -46,6 +46,8 @@
                     type: boolean
                   qwenLoggedIn:
                     type: boolean
+                  grokLoggedIn:
+                    type: boolean
                   copilotLoggedIn:
                     type: boolean
                   codexEvidencePaths:
@@ -61,6 +63,10 @@
                     items:
                       type: string
                   qwenEvidencePaths:
+                    type: array
+                    items:
+                      type: string
+                  grokEvidencePaths:
                     type: array
                     items:
                       type: string
@@ -786,6 +792,9 @@
                         type: string
                         nullable: true
                       qwenCliPath:
+                        type: string
+                        nullable: true
+                      grokCliPath:
                         type: string
                         nullable: true
                       environment:

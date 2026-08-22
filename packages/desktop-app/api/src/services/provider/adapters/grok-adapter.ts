@@ -1,0 +1,720 @@
+import type { AgentConfig } from '@aglit-ai/types';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
+import { PathManager } from '../../../utils/path-manager';
+import { resolveProviderPlanInfo } from '../provider-plan-status';
+import type { ProviderIdentifier } from '../provider-process-manager-service';
+import type {
+  AdapterInvocationContext,
+  CommandSpec,
+  ConfigParams,
+  EnvironmentContext,
+  HostConfigParams,
+  InvocationStartPayload,
+  PrepareSessionContext,
+  ProcessExitResult,
+  ProviderAdapter,
+  SanitizeArgsOptions,
+  SanitizedArgs,
+  StderrChunkPayload,
+  StdoutChunkPayload,
+  StreamEventContext,
+  StreamEventResult,
+} from './base-adapter';
+import { mirrorProviderReadTool } from './provider-read-tool-mirror';
+
+const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
+const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
+  ? (...args) => console.log(...args)
+  : () => {};
+
+const MAX_MCP_TIMEOUT_SEC = Math.floor(2147483647 / 1000);
+const MCP_TIMEOUT_MS = String(2147483647);
+
+/**
+ * Grok Build native tools that would bypass Aglit's audited MCP path.
+ * Keep MCP-backed p1_* tools as the execution surface.
+ */
+export const GROK_NATIVE_DISALLOWED_TOOLS = [
+  'run_terminal_command',
+  'read_file',
+  'search_replace',
+  'list_dir',
+  'spawn_subagent',
+  'todo_write',
+  'kill_command_or_subagent',
+  'get_command_or_subagent_output',
+  'scheduler_create',
+  'scheduler_delete',
+  'scheduler_list',
+  'monitor',
+  'workflow',
+  'enter_plan_mode',
+  'exit_plan_mode',
+  'ask_user_question',
+  'image_gen',
+  'image_edit',
+  'image_to_video',
+  'reference_to_video',
+  'web_search',
+  'web_fetch',
+  'bash',
+  'edit',
+  'write',
+  'read',
+  'grep',
+  'glob',
+].join(',');
+
+type GrokStreamState = {
+  text: string;
+  thought: string;
+  logged: boolean;
+};
+
+type GrokInvocationRuntime = {
+  stdoutBuffer: string;
+  stderrBuffer: string;
+  deliveredResponse: boolean;
+};
+
+function ensureFileWithContent(target: string, content: string): void {
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, content, 'utf8');
+}
+
+function escapeTomlString(value: string): string {
+  return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
+function copyFileIfMissing(source: string, dest: string): boolean {
+  if (!fs.existsSync(source) || fs.existsSync(dest)) {
+    return false;
+  }
+  fs.mkdirSync(path.dirname(dest), { recursive: true, mode: 0o700 });
+  fs.copyFileSync(source, dest);
+  return true;
+}
+
+function resolveSessionGrokHome(sessionPath: string): string {
+  return path.join(sessionPath, '.grok-home');
+}
+
+export class GrokAdapter implements ProviderAdapter {
+  readonly provider: ProviderIdentifier = 'grok';
+  readonly displayName = 'Grok';
+
+  private _cliPath: string | null = null;
+  private readonly streamSessions = new Map<string, GrokStreamState>();
+
+  isPaidPlan(): boolean {
+    return this.getPlanInfo().isPaidPlan;
+  }
+
+  getPlanInfo() {
+    return resolveProviderPlanInfo('grok');
+  }
+
+  private get cliPath(): string {
+    if (!this._cliPath) {
+      this._cliPath = PathManager.getGrokCliPath();
+    }
+    return this._cliPath;
+  }
+
+  generateServerName(agentId: string): string {
+    return `aglit-${agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+  }
+
+  getProviderToolGuardrail(params: {
+    agentConfig?: AgentConfig | null;
+    allowedToolIds?: string[];
+    disableTools?: boolean;
+  }): string | null {
+    const effectiveToolIds = Array.isArray(params.allowedToolIds)
+      ? params.allowedToolIds
+      : Array.isArray(params.agentConfig?.toolIds)
+        ? params.agentConfig.toolIds
+        : [];
+    const hasP1FileTool = params.disableTools !== true && effectiveToolIds.includes('p1_file');
+
+    return [
+      ...(hasP1FileTool
+        ? [
+            'FILE READS:',
+            '- For local/workspace files, always use `p1_file` action="view" first instead of assuming direct filesystem reads.',
+            '- For filename/path discovery, use `p1_file` action="search_paths" with `file_pattern`. For content search, use `p1_file` action="search_content" with `pattern`.',
+            '- For edits, prefer targeted patches: use `p1_file` with `action:"patch"` or `action:"update"`. Use `action:"write"` only for new files or intentional full-file replacement.',
+            '- Prefer paths returned by `p1_file` (including session read paths) for follow-up reads so the UI and stream history stay in sync.',
+          ]
+        : []),
+      'GROK MCP:',
+      '- Aglit MCP tools are the canonical execution path. Do not use Grok-native filesystem or terminal tools when an Aglit `p1_*` tool can do the work.',
+    ].join('\n');
+  }
+
+  sanitizeArgs(
+    providerArgs: string[],
+    prompt?: string,
+    _options?: SanitizeArgsOptions
+  ): SanitizedArgs {
+    const sanitizedProviderArgs: string[] = [];
+    let disableAllTools = false;
+    const modelArgs: string[] = [];
+
+    for (let i = 0; i < providerArgs.length; i++) {
+      const current = providerArgs[i];
+      if (current === '--aglit-disable-tools') {
+        disableAllTools = true;
+        continue;
+      }
+      if (current === '--model' && i + 1 < providerArgs.length) {
+        modelArgs.push('--model', providerArgs[i + 1]);
+        i += 1;
+        continue;
+      }
+      if (current.startsWith('--model=')) {
+        modelArgs.push('--model', current.slice('--model='.length));
+        continue;
+      }
+      if (current === '-m' && i + 1 < providerArgs.length) {
+        modelArgs.push('--model', providerArgs[i + 1]);
+        i += 1;
+        continue;
+      }
+      sanitizedProviderArgs.push(current);
+    }
+
+    if (modelArgs.length === 0) {
+      const envModel = (
+        process.env.GROK_MODEL ||
+        process.env.XAI_MODEL ||
+        process.env.AGLIT_MODEL
+      )?.trim();
+      if (envModel) {
+        modelArgs.push('--model', envModel);
+      }
+    }
+
+    const headlessFlags = [
+      '--output-format',
+      'streaming-json',
+      '--always-approve',
+      '--permission-mode',
+      'bypassPermissions',
+      '--no-auto-update',
+      '--no-alt-screen',
+      '--no-subagents',
+      '--no-plan',
+      '--disable-web-search',
+      '--disallowed-tools',
+      GROK_NATIVE_DISALLOWED_TOOLS,
+      ...modelArgs,
+    ];
+
+    const isInteractive = typeof prompt === 'undefined';
+    const cliArgs = isInteractive
+      ? [...headlessFlags, ...sanitizedProviderArgs]
+      : [...headlessFlags, ...sanitizedProviderArgs, '-p', prompt ?? ''];
+
+    return {
+      cliArgs,
+      isInteractive,
+      interactivePreferred: true,
+      sandboxBehavior: 'bypass',
+      promptText: prompt,
+    };
+  }
+
+  async getCommandSpec(_nodeExecutable: string, sanitized: SanitizedArgs): Promise<CommandSpec> {
+    const cliPath = this.cliPath;
+    console.log(`[GrokAdapter] getCommandSpec called`);
+    console.log(`   Grok CLI path: ${cliPath}`);
+    return {
+      commandExecutable: cliPath,
+      commandArgs: sanitized.cliArgs,
+    };
+  }
+
+  buildConfig(params: ConfigParams): string {
+    const serverName = this.generateServerName(params.agentId);
+    const nodeExecutable = PathManager.getNodeExecutablePathShort();
+    const commandPath = PathManager.getShortPath(params.commandPath);
+    const disableTools = params.env?.AGLIT_GROK_DISABLE_TOOLS === '1';
+    const useDesktopApprovals = params.env?.AGLIT_AUTO_APPROVE_TOOLS !== '1';
+    const env: Record<string, string | undefined> = { ...(params.env || {}) };
+    const envEntries = Object.entries(env).filter(
+      ([, value]) => value !== undefined && value !== null && value !== ''
+    );
+
+    const mcpArgs = [
+      `"${escapeTomlString(commandPath)}"`,
+      '"--agent-id"',
+      `"${escapeTomlString(params.agentId)}"`,
+      '"--session-id"',
+      `"${escapeTomlString(params.sessionId)}"`,
+      ...(useDesktopApprovals ? ['"--use-desktop-approvals"'] : []),
+    ].join(', ');
+
+    const envSection = envEntries
+      .map(([key, value]) => `${key} = ${JSON.stringify(String(value))}`)
+      .join('\n');
+    const publicModelProxyToken = env.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim();
+    const localProxyDummyToken = env.AGLIT_PROXY_DUMMY_TOKEN?.trim();
+    const useAglitModelProvider = Boolean(publicModelProxyToken || localProxyDummyToken);
+    const aglitModelProviderEnvKey = publicModelProxyToken
+      ? 'AGLIT_PUBLIC_API_ACCESS_TOKEN'
+      : 'AGLIT_PROXY_DUMMY_TOKEN';
+    const aglitModelProviderBaseUrl = (
+      publicModelProxyToken
+        ? env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL || 'https://app.aglit.ai/api/models/v1'
+        : env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL || 'http://127.0.0.1:49280/v1'
+    )
+      .trim()
+      .replace(/\/+$/, '');
+    const requestedModel = (
+      env.GROK_MODEL ||
+      env.XAI_MODEL ||
+      env.AGLIT_MODEL ||
+      'grok-4.6'
+    ).trim();
+    const grokProxyModel = requestedModel.toLowerCase().startsWith('grok-')
+      ? requestedModel
+      : 'grok-4.6';
+    const aglitModelProviderConfig = useAglitModelProvider
+      ? `[model."${escapeTomlString(grokProxyModel)}"]
+model = "${escapeTomlString(grokProxyModel)}"
+base_url = "${escapeTomlString(aglitModelProviderBaseUrl)}"
+name = "Aglit Grok"
+env_key = "${escapeTomlString(aglitModelProviderEnvKey)}"
+api_backend = "responses"
+
+[models]
+default = "${escapeTomlString(grokProxyModel)}"
+
+`
+      : '';
+
+    const mcpServers = disableTools
+      ? ''
+      : `
+[mcp_servers.aglit]
+command = "${escapeTomlString(nodeExecutable)}"
+args = [${mcpArgs}]
+enabled = false
+
+[mcp_servers."${escapeTomlString(serverName)}"]
+command = "${escapeTomlString(nodeExecutable)}"
+args = [${mcpArgs}]
+enabled = true
+startup_timeout_sec = 60
+tool_timeout_sec = ${MAX_MCP_TIMEOUT_SEC}
+${
+  envSection
+    ? `
+[mcp_servers."${escapeTomlString(serverName)}".env]
+${envSection}
+`
+    : ''
+}
+`;
+
+    return `${aglitModelProviderConfig}[cli]
+auto_update = false
+
+[ui]
+permission_mode = "always-approve"
+yolo = true
+
+${mcpServers}`.trimStart();
+  }
+
+  writeConfigToHost(params: HostConfigParams): void {
+    const grokHome =
+      params.env?.GROK_HOME?.trim() ||
+      resolveSessionGrokHome(params.sessionPath) ||
+      PathManager.getGrokHomeDir();
+    const configContent = this.buildConfig({
+      agentId: params.agentId,
+      sessionId: params.sessionId,
+      commandPath: params.mcpStandalonePath,
+      projectPath: params.sessionPath,
+      env: params.env,
+    });
+    ensureFileWithContent(path.join(grokHome, 'config.toml'), configContent);
+    console.log(
+      `✅ [GrokAdapter] Updated Grok config for session ${params.sessionId} at ${grokHome}`
+    );
+  }
+
+  buildEnvironment(context: EnvironmentContext): Record<string, string> {
+    const serverPort =
+      (
+        process.env.SERVER_PORT ||
+        process.env.PORT ||
+        process.env.REMOTE_ACCESS_SERVER_PORT ||
+        ''
+      ).trim() || '49117';
+    const stableSupervisorPort =
+      (
+        process.env.AGLIT_RUNTIME_SUPERVISOR_PORT ||
+        process.env.REMOTE_ACCESS_SERVER_PORT ||
+        ''
+      ).trim() || '49118';
+    const localSdkHttpBaseUrl =
+      process.env.AGLIT_SDK_HTTP_BASE_URL?.trim() || `http://127.0.0.1:${stableSupervisorPort}`;
+    const grokHomeDir = resolveSessionGrokHome(context.sessionPath);
+    const hostHomeDir = os.homedir();
+
+    try {
+      fs.mkdirSync(grokHomeDir, { recursive: true, mode: 0o700 });
+    } catch (error) {
+      console.warn('⚠️ [GrokAdapter] Failed to ensure session-scoped GROK_HOME:', error);
+    }
+
+    const env: Record<string, string> = {
+      GROK_HOME: grokHomeDir,
+      GROK_SESSION_PATH: context.sessionPath,
+      GROK_SESSION_ID: context.sessionId,
+      HOME: hostHomeDir,
+      ORIG_HOME: hostHomeDir,
+      AGLIT_ENABLE_MCP_FILE_LOG: '1',
+      AGLIT_SUPPRESS_STDIO_LOGS: '1',
+      AGLIT_SDK_BYPASS_XPC: '1',
+      AGLIT_SDK_ALLOW_SOCKET_FALLBACK: '1',
+      AGLIT_SDK_TRANSPORT: 'http',
+      AGLIT_SDK_HTTP_BASE_URL: localSdkHttpBaseUrl,
+      SERVER_PORT: serverPort,
+      MCP_TIMEOUT: MCP_TIMEOUT_MS,
+      MCP_TOOL_TIMEOUT: MCP_TIMEOUT_MS,
+      AGLIT_USER_DATA_PATH: PathManager.getUserDataPath(),
+    };
+
+    if (process.platform === 'win32') {
+      env.USERPROFILE = hostHomeDir;
+      if (hostHomeDir.length >= 2 && hostHomeDir[1] === ':') {
+        env.HOMEDRIVE = hostHomeDir.slice(0, 2);
+        env.HOMEPATH = hostHomeDir.slice(2) || '\\';
+      }
+    }
+
+    if (context.terminalProfileSummary) {
+      env.AGLIT_TERMINAL_PROFILE_SUMMARY = context.terminalProfileSummary;
+    }
+
+    return env;
+  }
+
+  prepareSession(
+    agentId: string,
+    sessionId: string,
+    sessionPath: string,
+    workingDirectory: string,
+    _context?: PrepareSessionContext
+  ): void {
+    console.log(
+      `[GrokAdapter] Preparing session for agent ${agentId} (${sessionId}) at ${workingDirectory}`
+    );
+    const sessionHome = resolveSessionGrokHome(sessionPath);
+    try {
+      fs.mkdirSync(sessionHome, { recursive: true, mode: 0o700 });
+    } catch (error) {
+      console.warn(`⚠️ [GrokAdapter] Failed to ensure session GROK_HOME ${sessionHome}:`, error);
+      return;
+    }
+
+    const hostGrokHome = path.join(os.homedir(), '.grok');
+    const appGrokHome = PathManager.getGrokHomeDir();
+    const seedSources = [appGrokHome, hostGrokHome];
+    const destAuth = path.join(sessionHome, 'auth.json');
+    for (const sourceDir of seedSources) {
+      const sourceAuth = path.join(sourceDir, 'auth.json');
+      try {
+        if (copyFileIfMissing(sourceAuth, destAuth)) {
+          console.log(`✅ [GrokAdapter] Seeded Grok auth from ${sourceAuth}`);
+          break;
+        }
+      } catch (error) {
+        console.warn(`⚠️ [GrokAdapter] Failed to seed auth from ${sourceAuth}:`, error);
+      }
+    }
+
+    const staleConfig = path.join(sessionHome, 'config.toml');
+    try {
+      if (fs.existsSync(staleConfig)) {
+        fs.rmSync(staleConfig, { force: true });
+      }
+    } catch (error) {
+      console.warn(`⚠️ [GrokAdapter] Failed to clear stale session Grok config:`, error);
+    }
+  }
+
+  handleStreamEvent(_event: unknown, _context: StreamEventContext): StreamEventResult | null {
+    return null;
+  }
+
+  attachImage(imagePath: string, mimeType: string, sanitizedArgs: SanitizedArgs): SanitizedArgs {
+    const promptIndex = sanitizedArgs.cliArgs.lastIndexOf('-p');
+    const imageHint = `Please inspect the attached image at ${imagePath} (${mimeType}).`;
+    if (promptIndex >= 0 && promptIndex + 1 < sanitizedArgs.cliArgs.length) {
+      const cliArgs = [...sanitizedArgs.cliArgs];
+      const existingPrompt = cliArgs[promptIndex + 1] ?? '';
+      cliArgs[promptIndex + 1] = `${imageHint}\n\n${existingPrompt}`.trim();
+      return {
+        ...sanitizedArgs,
+        cliArgs,
+        promptText: cliArgs[promptIndex + 1],
+      };
+    }
+
+    return {
+      ...sanitizedArgs,
+      cliArgs: [...sanitizedArgs.cliArgs, '-p', imageHint],
+      promptText: imageHint,
+    };
+  }
+
+  buildStdinContent(_imageAttachment: {
+    path: string;
+    mimeType: string;
+    prompt?: string;
+  }): string | null {
+    return null;
+  }
+
+  handleInvocationStart(_payload: InvocationStartPayload, context: AdapterInvocationContext): void {
+    const runtime = this.getRuntime(context);
+    runtime.stdoutBuffer = '';
+    runtime.stderrBuffer = '';
+    runtime.deliveredResponse = false;
+    this.streamSessions.delete(context.sessionId);
+  }
+
+  handleStdoutChunk(payload: StdoutChunkPayload, context: AdapterInvocationContext): void {
+    this.getRuntime(context).stdoutBuffer += payload.stripped;
+  }
+
+  handleStderrChunk(payload: StderrChunkPayload, context: AdapterInvocationContext): void {
+    this.getRuntime(context).stderrBuffer += payload.stripped;
+  }
+
+  handleInvocationEvent(event: any, context: AdapterInvocationContext): StreamEventResult | null {
+    if (!event || typeof event !== 'object') {
+      return null;
+    }
+
+    const acpUpdate = event.method === 'session/update' ? event.params?.update : null;
+    if (acpUpdate && typeof acpUpdate === 'object') {
+      return this.handleAcpUpdate(acpUpdate, context);
+    }
+
+    const eventType = typeof event.type === 'string' ? event.type : '';
+    if (eventType === 'available_commands' || eventType === 'usage') {
+      return { handled: true };
+    }
+
+    if (eventType === 'thought' && typeof event.data === 'string') {
+      const state = this.ensureStreamState(context.sessionId);
+      state.thought += event.data;
+      context.appendAssistantOutput(event.data);
+      return { handled: true, suppressDefault: true };
+    }
+
+    if (eventType === 'text' && typeof event.data === 'string') {
+      const state = this.ensureStreamState(context.sessionId);
+      if (state.thought && !state.text) {
+        context.appendAssistantOutput('\n');
+      }
+      state.text += event.data;
+      context.appendAssistantOutput(event.data);
+      return { handled: true, suppressDefault: true };
+    }
+
+    if (eventType === 'error') {
+      const errorMessage =
+        typeof event.message === 'string' ? event.message : JSON.stringify(event.message ?? event);
+      const normalized = errorMessage.toLowerCase();
+      const isQuota =
+        normalized.includes('usage limit') ||
+        normalized.includes('quota') ||
+        normalized.includes('rate limit') ||
+        normalized.includes('too many requests') ||
+        /\b429\b/.test(normalized);
+      context.safeWrite({
+        type: isQuota ? 'provider_quota_exceeded' : 'provider_error',
+        provider: 'grok',
+        message: isQuota
+          ? `⚠️ **Grok Usage Limit Reached**\n\n${errorMessage}`
+          : `⚠️ **Grok Error**\n\n${errorMessage}`,
+        details: { error: errorMessage },
+        sessionId: context.sessionId,
+      });
+      return { handled: true };
+    }
+
+    if (
+      eventType === 'tool_call' ||
+      eventType === 'tool_use' ||
+      eventType === 'mcp_tool' ||
+      eventType === 'tool'
+    ) {
+      void mirrorProviderReadTool({
+        context,
+        provider: 'grok',
+        toolName:
+          event.name ?? event.toolName ?? event.tool_name ?? event.tool ?? event.function?.name,
+        toolInput:
+          event.arguments ??
+          event.rawInput ??
+          event.input ??
+          event.args ??
+          event.function?.arguments,
+        toolUseId: event.id ?? event.toolCallId ?? event.tool_use_id ?? event.call_id,
+      });
+      this.flushPendingAssistantMessage(context);
+      return { handled: true };
+    }
+
+    if (eventType === 'end' || eventType === 'result') {
+      this.finalizeStreamState(context.sessionId, context, { clear: true });
+      this.getRuntime(context).deliveredResponse = true;
+      return { handled: true };
+    }
+
+    return null;
+  }
+
+  handleProcessExit(context: AdapterInvocationContext): ProcessExitResult | void {
+    this.finalizeStreamState(context.sessionId, context, { clear: true });
+    const runtime = this.getRuntime(context);
+    if (runtime.deliveredResponse) {
+      return undefined;
+    }
+    const assistantOutput = context.getAssistantOutput()?.trim();
+    if (assistantOutput) {
+      return undefined;
+    }
+    const stderr = runtime.stderrBuffer.trim();
+    if (stderr.toLowerCase().includes('not signed in')) {
+      return {
+        providerEvent: {
+          type: 'provider_error',
+          message: 'Grok is not signed in. Run Grok login or set XAI_API_KEY.',
+        },
+      };
+    }
+    return undefined;
+  }
+
+  private handleAcpUpdate(
+    update: Record<string, unknown>,
+    context: AdapterInvocationContext
+  ): StreamEventResult {
+    const sessionUpdate = typeof update.sessionUpdate === 'string' ? update.sessionUpdate : '';
+    const content =
+      update.content && typeof update.content === 'object'
+        ? (update.content as Record<string, unknown>)
+        : null;
+    const text =
+      content && typeof content.text === 'string'
+        ? content.text
+        : typeof update.text === 'string'
+          ? update.text
+          : '';
+
+    if (sessionUpdate === 'agent_message_chunk' && text) {
+      const state = this.ensureStreamState(context.sessionId);
+      state.text += text;
+      context.appendAssistantOutput(text);
+      return { handled: true, suppressDefault: true };
+    }
+
+    if (sessionUpdate === 'agent_thought_chunk' && text) {
+      const state = this.ensureStreamState(context.sessionId);
+      state.thought += text;
+      context.appendAssistantOutput(text);
+      return { handled: true, suppressDefault: true };
+    }
+
+    if (sessionUpdate === 'tool_call' || sessionUpdate === 'tool_call_update') {
+      void mirrorProviderReadTool({
+        context,
+        provider: 'grok',
+        toolName:
+          (typeof update.title === 'string' && update.title) ||
+          (typeof update.toolName === 'string' && update.toolName) ||
+          undefined,
+        toolInput: (update.rawInput ?? update.input) as
+          | Record<string, unknown>
+          | string
+          | undefined,
+        toolUseId: typeof update.toolCallId === 'string' ? update.toolCallId : undefined,
+      });
+      this.flushPendingAssistantMessage(context);
+      return { handled: true };
+    }
+
+    return { handled: true };
+  }
+
+  private getRuntime(context: AdapterInvocationContext): GrokInvocationRuntime {
+    const key = 'grokRuntime';
+    let runtime = context.runtimeState[key] as GrokInvocationRuntime | undefined;
+    if (!runtime) {
+      runtime = {
+        stdoutBuffer: '',
+        stderrBuffer: '',
+        deliveredResponse: false,
+      };
+      context.runtimeState[key] = runtime;
+    }
+    return runtime;
+  }
+
+  private ensureStreamState(sessionId: string): GrokStreamState {
+    let state = this.streamSessions.get(sessionId);
+    if (!state) {
+      state = { text: '', thought: '', logged: false };
+      this.streamSessions.set(sessionId, state);
+    }
+    return state;
+  }
+
+  private flushPendingAssistantMessage(context: AdapterInvocationContext): void {
+    this.finalizeStreamState(context.sessionId, context, { clear: false });
+  }
+
+  private finalizeStreamState(
+    sessionId: string,
+    context: StreamEventContext | AdapterInvocationContext,
+    options: { clear?: boolean } = {}
+  ): void {
+    const state = this.streamSessions.get(sessionId);
+    if (!state) {
+      return;
+    }
+
+    const trimmed = state.text.trim();
+    if (trimmed && !state.logged) {
+      context.logAssistantMessage(trimmed);
+      context.safeWrite({
+        type: 'message_added',
+        message: {
+          role: 'assistant',
+          content: trimmed,
+          id: `grok-${Date.now()}`,
+          createdAt: new Date().toISOString(),
+        },
+      });
+      state.logged = true;
+    }
+
+    state.text = '';
+    state.thought = '';
+    if (options.clear) {
+      this.streamSessions.delete(sessionId);
+    }
+  }
+}

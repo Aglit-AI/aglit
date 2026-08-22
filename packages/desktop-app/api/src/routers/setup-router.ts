@@ -391,6 +391,11 @@ const applyProviderAuthEnvironment = (
     const copilotConfigDir = PathManager.getCopilotConfigDir();
     environmentVars.COPILOT_HOME = copilotConfigDir;
   }
+
+  if (providerId === 'grok' || providerId === 'xai') {
+    const grokHomeDir = PathManager.getGrokHomeDir();
+    environmentVars.GROK_HOME = grokHomeDir;
+  }
 };
 
 const getGeminiConfigDirs = (): string[] => {
@@ -1648,6 +1653,11 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         commandTokens = wrapWithNode(cliPath);
         directShellBinary = nodeExecutable;
         directShellArgs = [cliPath];
+      } else if (providerId === 'grok' || providerId === 'xai') {
+        const cliPath = PathManager.getGrokCliPath();
+        commandTokens = [cliPath];
+        directShellBinary = cliPath;
+        directShellArgs = [];
       } else if (
         providerId === 'copilot' ||
         providerId === 'github' ||
@@ -1741,18 +1751,22 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
       const isCodexProvider = providerId === 'openai' || providerId === 'codex';
       const isCopilotProvider =
         providerId === 'copilot' || providerId === 'github' || providerId === 'githubcopilot';
+      const isGrokProvider = providerId === 'grok' || providerId === 'xai';
       const shouldStartCliDirectly =
         !!directShellBinary &&
         (isGeminiProvider ||
           isClaudeProvider ||
           providerId === 'qwen' ||
+          isGrokProvider ||
           ((isCodexProvider || isCopilotProvider) && requestedMode === 'login'));
       const directLaunchArgs =
         shouldStartCliDirectly &&
-        (isCodexProvider || isCopilotProvider) &&
+        (isCodexProvider || isCopilotProvider || isGrokProvider) &&
         requestedMode === 'login'
           ? [...directShellArgs, 'login']
-          : directShellArgs;
+          : shouldStartCliDirectly && isGrokProvider && requestedMode === 'relogin'
+            ? [...directShellArgs, 'login']
+            : directShellArgs;
 
       const { sessionId, windowId, streamId } = await startSetupTerminalSession({
         terminalService: activeTerminalService,

@@ -10,6 +10,7 @@ const PROVIDER_UPGRADE_URLS: Partial<Record<Provider, string>> = {
   claude: `https://claude.ai/upgrade?${PROVIDER_QUOTA_UTM}`,
   codex: `https://chatgpt.com/pricing?${PROVIDER_QUOTA_UTM}`,
   copilot: `https://github.com/features/copilot/plans?${PROVIDER_QUOTA_UTM}`,
+  grok: `https://grok.com/?${PROVIDER_QUOTA_UTM}`,
 };
 
 export const getProviderUpgradeUrl = (provider?: Provider | null): string | null => {
@@ -36,6 +37,7 @@ export type ProviderCliStatusSnapshot = {
   codexLoggedIn?: boolean;
   geminiCodeLoggedIn?: boolean;
   qwenLoggedIn?: boolean;
+  grokLoggedIn?: boolean;
   copilotLoggedIn?: boolean;
 } | null;
 
@@ -69,6 +71,9 @@ export const isProviderAuthenticated = (
         if (target === 'copilot') {
           return Boolean(cliStatus?.copilotLoggedIn);
         }
+        if (target === 'grok') {
+          return Boolean(cliStatus?.grokLoggedIn);
+        }
         return false;
       });
     }
@@ -80,6 +85,8 @@ export const isProviderAuthenticated = (
       return Boolean(cliStatus?.geminiCodeLoggedIn);
     case 'qwen':
       return Boolean(cliStatus?.qwenLoggedIn);
+    case 'grok':
+      return Boolean(cliStatus?.grokLoggedIn);
     case 'copilot':
       return Boolean(cliStatus?.copilotLoggedIn);
     default:

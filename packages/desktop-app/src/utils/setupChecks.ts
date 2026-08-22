@@ -25,11 +25,13 @@ interface ProviderCliStatus {
   codexLoggedIn: boolean;
   geminiCodeLoggedIn: boolean;
   qwenLoggedIn: boolean;
+  grokLoggedIn: boolean;
   copilotLoggedIn: boolean;
   codexEvidencePaths?: string[];
   claudeCodeEvidencePaths?: string[];
   geminiCodeEvidencePaths?: string[];
   qwenEvidencePaths?: string[];
+  grokEvidencePaths?: string[];
   copilotEvidencePaths?: string[];
 }
 
@@ -208,11 +210,13 @@ async function fetchCliStatusSafe(): Promise<ProviderCliStatus> {
       codexLoggedIn: false,
       geminiCodeLoggedIn: false,
       qwenLoggedIn: false,
+      grokLoggedIn: false,
       copilotLoggedIn: false,
       codexEvidencePaths: [],
       claudeCodeEvidencePaths: [],
       geminiCodeEvidencePaths: [],
       qwenEvidencePaths: [],
+      grokEvidencePaths: [],
       copilotEvidencePaths: [],
     };
   }
@@ -224,11 +228,13 @@ async function fetchCliStatusSafe(): Promise<ProviderCliStatus> {
       codexLoggedIn: Boolean(response?.codexLoggedIn),
       geminiCodeLoggedIn: Boolean(response?.geminiCodeLoggedIn),
       qwenLoggedIn: Boolean(response?.qwenLoggedIn),
+      grokLoggedIn: Boolean(response?.grokLoggedIn),
       copilotLoggedIn: Boolean(response?.copilotLoggedIn),
       codexEvidencePaths: response?.codexEvidencePaths ?? [],
       claudeCodeEvidencePaths: response?.claudeCodeEvidencePaths ?? [],
       geminiCodeEvidencePaths: response?.geminiCodeEvidencePaths ?? [],
       qwenEvidencePaths: response?.qwenEvidencePaths ?? [],
+      grokEvidencePaths: response?.grokEvidencePaths ?? [],
       copilotEvidencePaths: response?.copilotEvidencePaths ?? [],
     };
   } catch (error) {
@@ -238,11 +244,13 @@ async function fetchCliStatusSafe(): Promise<ProviderCliStatus> {
       codexLoggedIn: false,
       geminiCodeLoggedIn: false,
       qwenLoggedIn: false,
+      grokLoggedIn: false,
       copilotLoggedIn: false,
       codexEvidencePaths: [],
       claudeCodeEvidencePaths: [],
       geminiCodeEvidencePaths: [],
       qwenEvidencePaths: [],
+      grokEvidencePaths: [],
       copilotEvidencePaths: [],
     };
   }

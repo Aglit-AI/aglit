@@ -18,6 +18,7 @@ interface PathManagerCache {
   codexCliPath: string | null;
   geminiCliPath: string | null;
   qwenCliPath: string | null;
+  grokCliPath: string | null;
   copilotCliPath: string | null;
   initialized: boolean;
 }
@@ -32,6 +33,7 @@ function getPathCache(): PathManagerCache {
       codexCliPath: null,
       geminiCliPath: null,
       qwenCliPath: null,
+      grokCliPath: null,
       copilotCliPath: null,
       initialized: false,
     };
@@ -373,6 +375,23 @@ export class PathManager {
    * Get the GitHub Copilot CLI config directory used by the app.
    * Keep Copilot auth/config scoped to userData for consistent desktop behavior.
    */
+  /**
+   * Dedicated GROK_HOME used by the app-managed Grok login flow.
+   * Session invocations use a session-scoped GROK_HOME and seed auth from here
+   * (then ~/.grok) so host CLI credentials still work.
+   */
+  static getGrokHomeDir(): string {
+    const homeDir = path.join(this.getUserDataPath(), 'grok-home');
+    try {
+      if (!fs.existsSync(homeDir)) {
+        fs.mkdirSync(homeDir, { recursive: true, mode: 0o700 });
+      }
+    } catch (error) {
+      console.warn(`⚠️ [PathManager] Failed to ensure Grok home dir ${homeDir}:`, error);
+    }
+    return homeDir;
+  }
+
   static getCopilotConfigDir(): string {
     const configDir = path.join(this.getUserDataPath(), '.copilot');
     try {
@@ -1119,7 +1138,15 @@ export class PathManager {
         if (workspaceRoot) {
           candidates.add(
             path.resolve(
-              path.join(workspaceRoot, 'packages', 'desktop-app', 'node_modules', 'cloudflared', 'bin', name)
+              path.join(
+                workspaceRoot,
+                'packages',
+                'desktop-app',
+                'node_modules',
+                'cloudflared',
+                'bin',
+                name
+              )
             )
           );
         }
@@ -1270,6 +1297,53 @@ export class PathManager {
     return result;
   }
 
+  static getGrokCliPath(): string {
+    const cache = getPathCache();
+    const cachedPath = this.getValidCachedRuntimePath(cache.grokCliPath);
+    if (cachedPath) {
+      return cachedPath;
+    }
+
+    const binaryName = process.platform === 'win32' ? 'grok.exe' : 'grok';
+    const candidates: string[] = [];
+    const envPath = process.env.AGLIT_GROK_CLI_PATH?.trim();
+    if (envPath) {
+      candidates.push(envPath);
+    }
+    candidates.push(path.join(this.getGrokHomeDir(), 'bin', binaryName));
+    candidates.push(path.join(os.homedir(), '.grok', 'bin', binaryName));
+    try {
+      const which = spawnSync(process.platform === 'win32' ? 'where' : 'which', [binaryName], {
+        encoding: 'utf8',
+        windowsHide: true,
+      });
+      if (which.status === 0 && typeof which.stdout === 'string') {
+        const first = which.stdout
+          .split(/\r?\n/)
+          .map(line => line.trim())
+          .find(Boolean);
+        if (first) {
+          candidates.push(first);
+        }
+      }
+    } catch {
+      // PATH lookup is best-effort; fall through to well-known locations.
+    }
+    candidates.push(path.join('/usr/local/bin', binaryName));
+    candidates.push(path.join('/opt/homebrew/bin', binaryName));
+
+    for (const candidatePath of candidates) {
+      if (candidatePath && fs.existsSync(candidatePath)) {
+        cache.grokCliPath = path.resolve(candidatePath);
+        return cache.grokCliPath;
+      }
+    }
+
+    throw new Error(
+      `Grok CLI executable not found.\nPaths checked:\n${candidates.join('\n')}\nInstall Grok Build (https://x.ai/cli) or set AGLIT_GROK_CLI_PATH.`
+    );
+  }
+
   static getCopilotCliPath(): string {
     const cache = getPathCache();
     const cachedPath = this.getValidCachedRuntimePath(cache.copilotCliPath);
@@ -1338,6 +1412,7 @@ export class PathManager {
     cache.codexCliPath = null;
     cache.geminiCliPath = null;
     cache.qwenCliPath = null;
+    cache.grokCliPath = null;
     cache.copilotCliPath = null;
   }
 
@@ -1406,27 +1481,27 @@ export class PathManager {
       if (!workspaceRoot) {
         throw new Error('Cannot find workspace root for dev screen-capture-helper');
       }
-	      const distPath = path.join(
-	        workspaceRoot,
-	        'packages',
-	        'desktop-app',
-	        'dist-electron',
-	        'desktop-app',
-	        'bin',
-	        'screen-capture-helper'
-	      );
-	      const distAppPath = path.join(
-	        workspaceRoot,
-	        'packages',
-	        'desktop-app',
-	        'dist-electron',
-	        'desktop-app',
-	        'bin',
-	        'screen-capture-helper.app',
-	        'Contents',
-	        'MacOS',
-	        'screen-capture-helper'
-	      );
+      const distPath = path.join(
+        workspaceRoot,
+        'packages',
+        'desktop-app',
+        'dist-electron',
+        'desktop-app',
+        'bin',
+        'screen-capture-helper'
+      );
+      const distAppPath = path.join(
+        workspaceRoot,
+        'packages',
+        'desktop-app',
+        'dist-electron',
+        'desktop-app',
+        'bin',
+        'screen-capture-helper.app',
+        'Contents',
+        'MacOS',
+        'screen-capture-helper'
+      );
       const debugPath = path.join(
         workspaceRoot,
         'packages',
@@ -1437,15 +1512,15 @@ export class PathManager {
         'debug',
         'screen-capture-helper'
       );
-	      if (process.env.AGLIT_SCK_HELPER_PREFER_DEV_BUILD === '1') {
-	        return debugPath;
-	      }
-	      if (fs.existsSync(distAppPath)) {
-	        return distAppPath;
-	      }
-	      if (fs.existsSync(distPath)) {
-	        return distPath;
-	      }
+      if (process.env.AGLIT_SCK_HELPER_PREFER_DEV_BUILD === '1') {
+        return debugPath;
+      }
+      if (fs.existsSync(distAppPath)) {
+        return distAppPath;
+      }
+      if (fs.existsSync(distPath)) {
+        return distPath;
+      }
       return debugPath;
     }
 
@@ -1510,27 +1585,27 @@ export class PathManager {
       if (!workspaceRoot) {
         return;
       }
-	      const distPath = path.join(
-	        workspaceRoot,
-	        'packages',
-	        'desktop-app',
-	        'dist-electron',
-	        'desktop-app',
-	        'bin',
-	        'screen-capture-helper'
-	      );
-	      const distAppPath = path.join(
-	        workspaceRoot,
-	        'packages',
-	        'desktop-app',
-	        'dist-electron',
-	        'desktop-app',
-	        'bin',
-	        'screen-capture-helper.app',
-	        'Contents',
-	        'MacOS',
-	        'screen-capture-helper'
-	      );
+      const distPath = path.join(
+        workspaceRoot,
+        'packages',
+        'desktop-app',
+        'dist-electron',
+        'desktop-app',
+        'bin',
+        'screen-capture-helper'
+      );
+      const distAppPath = path.join(
+        workspaceRoot,
+        'packages',
+        'desktop-app',
+        'dist-electron',
+        'desktop-app',
+        'bin',
+        'screen-capture-helper.app',
+        'Contents',
+        'MacOS',
+        'screen-capture-helper'
+      );
       const debugPath = path.join(
         workspaceRoot,
         'packages',
@@ -1541,41 +1616,41 @@ export class PathManager {
         'debug',
         'screen-capture-helper'
       );
-	      const devElectronPath = path.join(
-	        workspaceRoot,
-	        'packages',
-	        'desktop-app',
-	        'dist-dev-electron',
-	        'desktop-app',
-	        'bin',
-	        'screen-capture-helper'
-	      );
-	      const devElectronAppPath = path.join(
-	        workspaceRoot,
-	        'packages',
-	        'desktop-app',
-	        'dist-dev-electron',
-	        'desktop-app',
-	        'bin',
-	        'screen-capture-helper.app',
-	        'Contents',
-	        'MacOS',
-	        'screen-capture-helper'
-	      );
+      const devElectronPath = path.join(
+        workspaceRoot,
+        'packages',
+        'desktop-app',
+        'dist-dev-electron',
+        'desktop-app',
+        'bin',
+        'screen-capture-helper'
+      );
+      const devElectronAppPath = path.join(
+        workspaceRoot,
+        'packages',
+        'desktop-app',
+        'dist-dev-electron',
+        'desktop-app',
+        'bin',
+        'screen-capture-helper.app',
+        'Contents',
+        'MacOS',
+        'screen-capture-helper'
+      );
 
-	      if (process.env.AGLIT_SCK_HELPER_PREFER_DEV_BUILD === '1') {
-	        addCandidate(debugPath);
-	        addCandidate(devElectronAppPath);
-	        addCandidate(devElectronPath);
-	        addCandidate(distAppPath);
-	        addCandidate(distPath);
-	      } else {
-	        addCandidate(devElectronAppPath);
-	        addCandidate(devElectronPath);
-	        addCandidate(distAppPath);
-	        addCandidate(distPath);
-	        addCandidate(debugPath);
-	      }
+      if (process.env.AGLIT_SCK_HELPER_PREFER_DEV_BUILD === '1') {
+        addCandidate(debugPath);
+        addCandidate(devElectronAppPath);
+        addCandidate(devElectronPath);
+        addCandidate(distAppPath);
+        addCandidate(distPath);
+      } else {
+        addCandidate(devElectronAppPath);
+        addCandidate(devElectronPath);
+        addCandidate(distAppPath);
+        addCandidate(distPath);
+        addCandidate(debugPath);
+      }
     };
 
     if (this.isDevMode()) {

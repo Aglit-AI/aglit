@@ -2333,6 +2333,15 @@ components:
           enum:
             - control
           description: Marks the viewer control-plane session so its exact ID can be attached immediately.
+        realtimeSessionId:
+          type: string
+          minLength: 1
+          description: Existing Cloudflare Realtime session to persist into this worker's store without creating a new SFU session. Used to replica a production publisher into local-dev KV.
+        tracks:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
     RemoteDesktopRealtimeCreateSessionResponse:
       type: object
       additionalProperties: false

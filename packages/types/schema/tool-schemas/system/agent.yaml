@@ -1210,7 +1210,7 @@ p1_agent:
 
       Provider:
         type: string
-        enum: [ aglit, claude, codex, gemini, qwen, copilot, ollama, mock, custom ]
+        enum: [ aglit, claude, codex, gemini, grok, qwen, copilot, ollama, mock, custom ]
         description: "Supported AI providers."
 
       TTSProvider:

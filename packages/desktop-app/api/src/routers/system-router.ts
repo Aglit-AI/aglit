@@ -1276,6 +1276,50 @@ export function createSystemRouter(
     };
   };
 
+  const determineGrokLoginStatus = (): { loggedIn: boolean; evidencePaths: string[] } => {
+    if (process.env.XAI_API_KEY?.trim() || process.env.GROK_CODE_XAI_API_KEY?.trim()) {
+      return {
+        loggedIn: true,
+        evidencePaths: ['Environment variable: XAI_API_KEY'],
+      };
+    }
+
+    const runtimeHints: string[] = [];
+    try {
+      runtimeHints.push(`CLI executable: ${PathManager.getGrokCliPath()}`);
+    } catch {
+      // Ignore missing CLI path hints.
+    }
+
+    const authEvidencePaths: string[] = [];
+    const candidates = [
+      path.join(PathManager.getGrokHomeDir(), 'auth.json'),
+      path.join(os.homedir(), '.grok', 'auth.json'),
+    ];
+    for (const candidate of candidates) {
+      if (!fs.existsSync(candidate)) {
+        continue;
+      }
+      try {
+        const raw = fs.readFileSync(candidate, 'utf8');
+        if (!raw || raw.trim().length === 0) {
+          continue;
+        }
+        const parsed = JSON.parse(raw) as unknown;
+        if (parsed && typeof parsed === 'object' && Object.keys(parsed as object).length > 0) {
+          authEvidencePaths.push(candidate);
+        }
+      } catch {
+        // Ignore unreadable auth files.
+      }
+    }
+
+    return {
+      loggedIn: authEvidencePaths.length > 0,
+      evidencePaths: authEvidencePaths.length > 0 ? authEvidencePaths : runtimeHints,
+    };
+  };
+
   const determineCopilotLoginStatus = (): { loggedIn: boolean; evidencePaths: string[] } => {
     const authEvidencePaths: string[] = [];
     const runtimeHints: string[] = [];
@@ -1393,6 +1437,7 @@ export function createSystemRouter(
     claude: { loggedIn: boolean; evidencePaths: string[] };
     gemini: { loggedIn: boolean; evidencePaths: string[] };
     qwen: { loggedIn: boolean; evidencePaths: string[] };
+    grok: { loggedIn: boolean; evidencePaths: string[] };
     copilot: { loggedIn: boolean; evidencePaths: string[] };
   };
 
@@ -1419,6 +1464,7 @@ export function createSystemRouter(
           claude: determineClaudeCodeLoginStatus(),
           gemini: determineGeminiLoginStatus(),
           qwen: determineQwenLoginStatus(),
+          grok: determineGrokLoginStatus(),
           copilot: determineCopilotLoginStatus(),
         };
 
@@ -1543,11 +1589,13 @@ export function createSystemRouter(
           claudeCodeLoggedIn: snapshot.claude.loggedIn,
           geminiCodeLoggedIn: snapshot.gemini.loggedIn,
           qwenLoggedIn: snapshot.qwen.loggedIn,
+          grokLoggedIn: snapshot.grok.loggedIn,
           copilotLoggedIn: snapshot.copilot.loggedIn,
           codexEvidencePaths: snapshot.codex.evidencePaths,
           claudeCodeEvidencePaths: snapshot.claude.evidencePaths,
           geminiCodeEvidencePaths: snapshot.gemini.evidencePaths,
           qwenEvidencePaths: snapshot.qwen.evidencePaths,
+          grokEvidencePaths: snapshot.grok.evidencePaths,
           copilotEvidencePaths: snapshot.copilot.evidencePaths,
         });
       } catch (error) {
@@ -3831,6 +3879,7 @@ export function createSystemRouter(
           codexCliPath?: string | null;
           geminiCliPath?: string | null;
           qwenCliPath?: string | null;
+          grokCliPath?: string | null;
           copilotCliPath?: string | null;
           environment?: Record<string, string | null>;
         } = {
@@ -3872,6 +3921,12 @@ export function createSystemRouter(
           installationInfo.qwenCliPath = PathManager.getQwenCliPath();
         } catch (qwenCliError) {
           installationInfo.qwenCliPath = null;
+        }
+
+        try {
+          installationInfo.grokCliPath = PathManager.getGrokCliPath();
+        } catch {
+          installationInfo.grokCliPath = null;
         }
 
         console.log('📍 [System] Installation info requested:', installationInfo);
@@ -5250,9 +5305,8 @@ export function createSystemRouter(
     path: '/remote-desktop/realtime/publisher/orchestrate',
     method: 'POST',
     handler: async (req: Request, res: Response) => {
-      const { orchestrateLocalPersistentPublisher } = await import(
-        '../services/remote/persistent-publisher-orchestrator'
-      );
+      const { orchestrateLocalPersistentPublisher } =
+        await import('../services/remote/persistent-publisher-orchestrator');
       if (await orchestrateLocalPersistentPublisher(req.body)) {
         res.json({ success: true, mode: 'local' });
         return;

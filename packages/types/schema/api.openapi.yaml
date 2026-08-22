@@ -443,6 +443,8 @@ paths:
                     type: boolean
                   qwenLoggedIn:
                     type: boolean
+                  grokLoggedIn:
+                    type: boolean
                   copilotLoggedIn:
                     type: boolean
                   codexEvidencePaths:
@@ -458,6 +460,10 @@ paths:
                     items:
                       type: string
                   qwenEvidencePaths:
+                    type: array
+                    items:
+                      type: string
+                  grokEvidencePaths:
                     type: array
                     items:
                       type: string
@@ -1183,6 +1189,9 @@ paths:
                         type: string
                         nullable: true
                       qwenCliPath:
+                        type: string
+                        nullable: true
+                      grokCliPath:
                         type: string
                         nullable: true
                       environment:
@@ -4531,8 +4540,8 @@ components:
 
     Provider:
       type: string
-      enum: [aglit, claude, codex, gemini, qwen, copilot, ollama, mock, custom]
-      description: Supported AI providers (includes 'aglit' for smart provider routing, 'copilot' for GitHub Copilot, 'ollama' for local models, and 'custom' for user-registered endpoints)
+      enum: [aglit, claude, codex, gemini, grok, qwen, copilot, ollama, mock, custom]
+      description: Supported AI providers (includes 'aglit' for smart provider routing, 'grok' for xAI Grok Build, 'copilot' for GitHub Copilot, 'ollama' for local models, and 'custom' for user-registered endpoints)
 
     TTSProvider:
       type: string

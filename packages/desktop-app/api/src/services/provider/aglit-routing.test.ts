@@ -35,28 +35,55 @@ describe('Aglit provider routing', () => {
     });
 
     expect(candidates[0]).toMatchObject({
+      provider: 'grok',
+      transport: 'public-model-proxy',
+    });
+    expect(candidates[1]).toMatchObject({
       provider: 'codex',
       transport: 'public-model-proxy',
     });
-    expect(candidates.slice(1).every(candidate => candidate.transport === 'local')).toBe(true);
-    expect(candidates.slice(1).map(candidate => candidate.provider)).toEqual([
+    expect(candidates.slice(2).every(candidate => candidate.transport === 'local')).toBe(true);
+    expect(candidates.slice(2).map(candidate => candidate.provider)).toEqual([
       'gemini',
       'copilot',
       'claude',
     ]);
   });
 
+  it('places Grok public model proxy first when Grok is an available route target', () => {
+    const candidates = resolveAglitProviderCandidatesWithPublicModelProxyFirst({
+      availableProviders: new Set<AglitRouteTarget>([
+        'grok',
+        'claude',
+        'codex',
+        'gemini',
+        'copilot',
+      ]),
+      publicModelProxyAvailable: true,
+    });
+
+    expect(candidates[0]).toMatchObject({
+      provider: 'grok',
+      transport: 'public-model-proxy',
+    });
+    expect(candidates[1]).toMatchObject({
+      provider: 'codex',
+      transport: 'public-model-proxy',
+    });
+  });
+
   it('does not add a local Codex duplicate when public proxy is available', () => {
     const candidates = resolveAglitProviderCandidatesWithPublicModelProxyFirst({
+      providerSettings: { aglitRouteTargets: ['codex'] } as ProviderModelSettings,
       availableProviders: new Set<AglitRouteTarget>(['codex']),
-      requestedModel: 'gpt-5.5',
+      requestedModel: 'gpt-5.1-codex',
       publicModelProxyAvailable: true,
     });
 
     expect(candidates).toEqual([
       {
         provider: 'codex',
-        model: 'gpt-5.5',
+        model: 'gpt-5.1-codex',
         transport: 'public-model-proxy',
       },
     ]);
@@ -69,12 +96,8 @@ describe('Aglit provider routing', () => {
       publicModelProxyOnly: true,
     });
 
-    expect(candidates).toEqual([
-      expect.objectContaining({
-        provider: 'codex',
-        transport: 'public-model-proxy',
-      }),
-    ]);
+    expect(candidates.map(candidate => candidate.provider)).toEqual(['grok', 'codex']);
+    expect(candidates.every(candidate => candidate.transport === 'public-model-proxy')).toBe(true);
   });
 
   it('falls back to local CLI candidates when public proxy is unavailable', () => {

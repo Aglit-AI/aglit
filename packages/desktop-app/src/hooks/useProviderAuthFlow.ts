@@ -200,9 +200,11 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
             ? 'OpenAI'
             : authState.provider === 'qwen'
               ? 'Qwen'
-              : authState.provider === 'copilot'
-                ? 'GitHub Copilot'
-                : 'your provider';
+              : authState.provider === 'grok'
+                ? 'Grok'
+                : authState.provider === 'copilot'
+                  ? 'GitHub Copilot'
+                  : 'your provider';
     const timer = setTimeout(() => {
       setWaitingHint(
         `Still waiting for ${providerLabel} OAuth completion. Check your browser and finish any remaining verification steps.`

@@ -433,6 +433,21 @@ describe('shouldUseAglitModelProviderForAttempt', () => {
     ).toBe(true);
   });
 
+  it('uses proxy env for the active Grok public-model-proxy candidate', () => {
+    expect(
+      shouldUseAglitModelProviderForAttempt({
+        invocationProvider: 'grok',
+        aglitModelProxyEnv: proxyEnv,
+        aglitRoutedAttempt: true,
+        currentRouteCandidate: {
+          provider: 'grok',
+          model: 'grok-4.6',
+          transport: 'public-model-proxy',
+        },
+      })
+    ).toBe(true);
+  });
+
   it('uses proxy env for the active public-model-proxy candidate when explicitly forced', () => {
     process.env.AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER = '1';
     expect(

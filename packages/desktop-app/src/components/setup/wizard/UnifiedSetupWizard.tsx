@@ -87,11 +87,12 @@ const SETUP_PROVIDER_ORDER: Provider[] = [
   'gemini',
   'codex',
   'claude',
+  'grok',
   'qwen',
   'copilot',
   'ollama',
 ];
-const CLI_AUTH_PROVIDERS: Provider[] = ['gemini', 'copilot', 'codex', 'claude', 'qwen'];
+const CLI_AUTH_PROVIDERS: Provider[] = ['gemini', 'copilot', 'codex', 'claude', 'grok', 'qwen'];
 const DEFAULT_MACOS_PERMISSIONS_STATUS: MacOSPermissionsStatus = {
   supported: false,
   accessibility: 'unknown',
@@ -1232,9 +1233,7 @@ export function UnifiedSetupWizard({
         resetProviderAuthFlow();
         geminiAutoLaunchAttemptedRef.current = false;
 
-        const isAuthenticated = selectedProviderRequiresCliAuth
-          ? await checkGeminiReady()
-          : false;
+        const isAuthenticated = selectedProviderRequiresCliAuth ? await checkGeminiReady() : false;
         const canAdvance = canAdvanceProviderSetupStep({
           requiresCliAuth: selectedProviderRequiresCliAuth,
           isProviderAuthenticated: isAuthenticated,

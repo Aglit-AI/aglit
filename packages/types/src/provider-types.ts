@@ -39,12 +39,14 @@ export const AGLIT_ROUTABLE_PROVIDERS: AglitRouteTarget[] = [
   'claude',
   'codex',
   'gemini',
+  'grok',
   'copilot',
   'qwen',
   'ollama',
 ];
 
 export const DEFAULT_AGLIT_ROUTE_TARGETS: AglitRouteTarget[] = [
+  'grok',
   'claude',
   'codex',
   'gemini',
@@ -120,6 +122,8 @@ export const PROVIDER_MODELS: Record<Provider, ProviderModelInfo[]> = {
     { id: 'gemini-2.5-pro', name: 'gemini-2.5-pro', supportsVision: true },
     { id: 'gemini-2.5-flash', name: 'gemini-2.5-flash', supportsVision: true },
     { id: 'gemini-2.5-flash-lite', name: 'gemini-2.5-flash-lite', supportsVision: true },
+    { id: 'grok-4.6', name: 'grok-4.6', supportsVision: true },
+    { id: 'grok-4.5', name: 'grok-4.5', supportsVision: true },
     { id: 'claude-sonnet-4.5', name: 'claude-sonnet-4.5', supportsVision: false },
     { id: 'claude-sonnet-4.6', name: 'claude-sonnet-4.6', supportsVision: false },
     { id: 'claude-haiku-4.5', name: 'claude-haiku-4.5', supportsVision: false },
@@ -170,6 +174,16 @@ export const PROVIDER_MODELS: Record<Provider, ProviderModelInfo[]> = {
     { id: 'gpt-5.1-codex', name: 'gpt-5.1-codex', supportsVision: true },
     { id: 'gpt-5.1-codex-mini', name: 'gpt-5.1-codex-mini', supportsVision: true },
     { id: 'gpt-5.1', name: 'gpt-5.1', supportsVision: true },
+  ],
+  grok: [
+    {
+      id: 'grok-4.6',
+      name: 'grok-4.6',
+      supportsVision: true,
+      isDefault: true,
+      isDefaultVision: true,
+    },
+    { id: 'grok-4.5', name: 'grok-4.5', supportsVision: true },
   ],
   gemini: [
     {
@@ -393,10 +407,7 @@ export const TTS_MODELS: Record<Exclude<TTSProvider, 'custom'>, TTSModelInfo[]> 
     {
       id: 'sonic-3.5',
       name: 'Cartesia Sonic 3.5',
-      voices: [
-        CARTESIA_VOICE_AGENT_VOICE_IDS.feminine,
-        CARTESIA_VOICE_AGENT_VOICE_IDS.masculine,
-      ],
+      voices: [CARTESIA_VOICE_AGENT_VOICE_IDS.feminine, CARTESIA_VOICE_AGENT_VOICE_IDS.masculine],
       isDefault: true,
     },
   ],
@@ -428,9 +439,7 @@ export interface STTModelInfo {
 }
 
 export const STT_MODELS: Record<Exclude<STTProvider, 'custom'>, STTModelInfo[]> = {
-  cartesia: [
-    { id: 'ink-whisper', name: 'Cartesia Ink Whisper', isDefault: true },
-  ],
+  cartesia: [{ id: 'ink-whisper', name: 'Cartesia Ink Whisper', isDefault: true }],
 };
 
 export function getSTTModels(provider: STTProvider): STTModelInfo[] {
@@ -708,6 +717,7 @@ export const PROVIDER_LOGO_FILES: Record<Provider, string> = {
   claude: 'anthropic.png',
   codex: 'chat-gpt.png',
   gemini: 'google.png',
+  grok: 'grok.png',
   qwen: 'qwen.png',
   copilot: 'copilot.png',
   ollama: 'ollama.png',
@@ -749,6 +759,9 @@ export function normalizeProviderInput(value?: string | null): Provider | null {
   if (lower === 'google') {
     return 'gemini';
   }
+  if (lower === 'grok' || lower === 'xai' || lower === 'x.ai') {
+    return 'grok';
+  }
   if (lower === 'qwen' || lower === 'tongyi') {
     return 'qwen';
   }
@@ -782,6 +795,8 @@ export function providerDisplayLabel(provider: Provider | null | undefined): str
       return 'Anthropic';
     case 'gemini':
       return 'Google';
+    case 'grok':
+      return 'xAI Grok';
     case 'qwen':
       return 'Qwen';
     case 'copilot':

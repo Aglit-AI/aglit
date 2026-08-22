@@ -21,6 +21,11 @@ Useful environment variables:
 - `MODEL_PROXY_CODEX_HOMES`: optional path-list of Codex auth directories. When set, the proxy starts on the first home and rotates to the next one after a quota-exhaustion response from the Codex backend.
 - `MODEL_PROXY_CODEX_ACCOUNT_HOMES_JSON`: optional JSON object mapping Codex account ids to auth directories. Account ids should be the account email, for example `{"person@example.com":"/Users/aglit/.codex-person"}`.
 - `MODEL_PROXY_CODEX_ACCOUNT_POOLS_JSON`: optional JSON object mapping pool ids to account email arrays, for example `{"default":["person@example.com"],"demo":["demo@example.com"]}`. Unknown or missing pools fall back to `default`, which is synthesized from `MODEL_PROXY_CODEX_HOMES` when no JSON pool is configured.
+- `MODEL_PROXY_GROK_HOME`: Grok/xAI auth directory for the service host, default `~/.grok`. The proxy reads `auth.json` (`key` / `refresh_token`) and can refresh the OIDC token against `auth.x.ai`.
+- `MODEL_PROXY_GROK_HOMES`: optional path-list of Grok auth directories. Grok accounts are listed first in `/status` pool account ids, ahead of Codex homes.
+- `MODEL_PROXY_GROK_API_KEY` or `XAI_API_KEY`: optional xAI API key used when `auth.json` is absent.
+- `MODEL_PROXY_GROK_API_BASE_URL`: xAI API base URL, default `https://api.x.ai/v1`.
+Requests whose `model` starts with `grok-` are forwarded to xAI. Codex/GPT models continue to use the Codex backend and its account rotation.
 - `MODEL_PROXY_CODEX_BACKEND_BASE_URL`: optional Codex backend base URL override for tests, default `https://chatgpt.com/backend-api/codex`.
 - `MODEL_PROXY_CODEX_REFRESH_TOKEN_URL`: optional Codex OAuth refresh endpoint override for tests.
 - `MODEL_PROXY_CODEX_REFRESH_TIMEOUT_MS`: optional timeout for Codex auth refresh attempts, default `30000`.

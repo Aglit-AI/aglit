@@ -34,6 +34,7 @@ type ResolveAglitProviderCandidatesWithProxyOptions = ResolveAglitProviderCandid
 };
 
 const CHAT_PRIORITY_PAID: AglitRouteTarget[] = [
+  'grok',
   'codex',
   'claude',
   'gemini',
@@ -47,12 +48,27 @@ const CHAT_PRIORITY_FREE: AglitRouteTarget[] = [
   'copilot',
   'ollama',
   'qwen',
+  'grok',
   'codex',
   'claude',
 ];
 
-const VISION_PRIORITY_PAID: AglitRouteTarget[] = ['codex', 'claude', 'gemini', 'ollama', 'qwen'];
-const VISION_PRIORITY_FREE: AglitRouteTarget[] = ['gemini', 'ollama', 'qwen', 'codex', 'claude'];
+const VISION_PRIORITY_PAID: AglitRouteTarget[] = [
+  'grok',
+  'codex',
+  'claude',
+  'gemini',
+  'ollama',
+  'qwen',
+];
+const VISION_PRIORITY_FREE: AglitRouteTarget[] = [
+  'gemini',
+  'ollama',
+  'qwen',
+  'grok',
+  'codex',
+  'claude',
+];
 
 const normalizeRequestedModel = (value?: string | null): string | null => {
   if (typeof value !== 'string') {
@@ -166,26 +182,38 @@ export const resolveAglitProviderCandidatesWithPublicModelProxyFirst = (
   }
 
   const routeTargets = getAglitRouteTargets(options.providerSettings);
-  if (!routeTargets.includes('codex')) {
-    return options.publicModelProxyOnly ? [] : localCandidates;
+  const proxyProviders: AglitRouteTarget[] = ['grok', 'codex'];
+  const proxyCandidates: AglitResolvedCandidate[] = [];
+  for (const provider of proxyProviders) {
+    if (!routeTargets.includes(provider)) {
+      continue;
+    }
+    const requestedModel =
+      provider === 'grok' &&
+      options.requestedModel &&
+      !options.requestedModel.trim().toLowerCase().startsWith('grok-')
+        ? null
+        : options.requestedModel;
+    const proxyCandidate = resolveAglitProviderCandidates({
+      ...options,
+      requestedModel,
+      availableProviders: [provider],
+    }).find(candidate => candidate.provider === provider);
+    if (proxyCandidate) {
+      proxyCandidates.push({
+        ...proxyCandidate,
+        transport: 'public-model-proxy',
+      });
+    }
   }
 
-  const proxyCandidate = resolveAglitProviderCandidates({
-    ...options,
-    availableProviders: ['codex'],
-  }).find(candidate => candidate.provider === 'codex');
-
-  if (!proxyCandidate) {
-    return options.publicModelProxyOnly ? [] : localCandidates;
+  if (options.publicModelProxyOnly) {
+    return proxyCandidates;
   }
 
+  const proxiedProviders = new Set(proxyCandidates.map(candidate => candidate.provider));
   return [
-    {
-      ...proxyCandidate,
-      transport: 'public-model-proxy' as const,
-    },
-    ...(options.publicModelProxyOnly
-      ? []
-      : localCandidates.filter(candidate => candidate.provider !== 'codex')),
+    ...proxyCandidates,
+    ...localCandidates.filter(candidate => !proxiedProviders.has(candidate.provider)),
   ];
 };

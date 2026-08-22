@@ -280,6 +280,7 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
     if (providerSelection === 'claude') return 'Claude';
     if (providerSelection === 'codex') return 'OpenAI';
     if (providerSelection === 'gemini') return 'Google';
+    if (providerSelection === 'grok') return 'Grok';
     if (providerSelection === 'qwen') return 'Qwen';
     if (providerSelection === 'copilot') return 'GitHub Copilot';
     if (providerSelection === 'ollama') return 'Ollama';
@@ -295,6 +296,7 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
       claude: 'Claude',
       codex: 'Codex',
       gemini: 'Gemini',
+      grok: 'Grok',
       copilot: 'Copilot',
       qwen: 'Qwen',
       ollama: 'Ollama',
@@ -1176,6 +1178,14 @@ function ProviderStep({
           name: 'Claude (Anthropic)',
           description: 'Requires a subscription.',
           image: getAssetPath('anthropic.png'),
+          costTier: 'paid' as const,
+          supportsVision: true,
+        },
+        {
+          id: 'grok' as Provider,
+          name: 'Grok (xAI)',
+          description: 'Uses the Grok Build CLI. Sign in with grok.com or XAI_API_KEY.',
+          image: getAssetPath('grok.png'),
           costTier: 'paid' as const,
           supportsVision: true,
         },
