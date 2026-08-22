@@ -58,13 +58,70 @@ export const nextRemoteDesktopControlOwner = (input: {
       ownerViewerSessionId: input.previousOwnerViewerSessionId,
     };
   }
-  const ownerViewerSessionId = remaining[0] ?? null;
+  if (!previousOwnerEmail) {
+    const ownerViewerSessionId = remaining[0] ?? null;
+    return {
+      ownerEmail: ownerViewerSessionId
+        ? (normalizeRemoteDesktopViewerEmail(input.viewerEmails.get(ownerViewerSessionId)) ?? null)
+        : null,
+      ownerViewerSessionId,
+    };
+  }
+  // Keep the owner account reserved across a remount. Handing remaining[0] to a
+  // different employee made the original viewer's mouse die until Take control.
   return {
-    ownerEmail: ownerViewerSessionId
-      ? (normalizeRemoteDesktopViewerEmail(input.viewerEmails.get(ownerViewerSessionId)) ?? null)
-      : null,
-    ownerViewerSessionId,
+    ownerEmail: previousOwnerEmail,
+    ownerViewerSessionId: null,
   };
+};
+
+export const viewerReclaimsRemoteDesktopControlOnHello = (input: {
+  ownerEmail: string | null;
+  ownerViewerSessionId: string | null;
+  viewerEmail?: string | null;
+  viewerSessionId: string;
+}): boolean => {
+  if (input.ownerViewerSessionId === input.viewerSessionId) {
+    return true;
+  }
+  const viewerEmail = normalizeRemoteDesktopViewerEmail(input.viewerEmail);
+  const ownerEmail = normalizeRemoteDesktopViewerEmail(input.ownerEmail);
+  if (!input.ownerViewerSessionId) {
+    return (
+      !ownerEmail ||
+      Boolean(viewerEmail && ownerEmail.toLowerCase() === viewerEmail.toLowerCase())
+    );
+  }
+  return Boolean(
+    ownerEmail && viewerEmail && ownerEmail.toLowerCase() === viewerEmail.toLowerCase()
+  );
+};
+
+export const REMOTE_DESKTOP_TAKE_CONTROL_GRACE_MS = 2_000;
+
+export const nextRemoteDesktopInputControlUiState = (input: {
+  incoming: RemoteDesktopInputControlUiState;
+  takeControlRequestedAt: number | null;
+  now?: number;
+  graceMs?: number;
+}): {
+  state: RemoteDesktopInputControlUiState;
+  takeControlRequestedAt: number | null;
+} => {
+  const now = input.now ?? Date.now();
+  const graceMs = input.graceMs ?? REMOTE_DESKTOP_TAKE_CONTROL_GRACE_MS;
+  const pending =
+    input.takeControlRequestedAt != null && now - input.takeControlRequestedAt < graceMs;
+  if (input.incoming.hasControl) {
+    return { state: input.incoming, takeControlRequestedAt: null };
+  }
+  if (pending) {
+    return {
+      state: { ...input.incoming, hasControl: true },
+      takeControlRequestedAt: input.takeControlRequestedAt,
+    };
+  }
+  return { state: input.incoming, takeControlRequestedAt: null };
 };
 
 export const formatRemoteDesktopControlBanner = (

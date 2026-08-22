@@ -1,7 +1,9 @@
 import {
   formatRemoteDesktopControlBanner,
   nextRemoteDesktopControlOwner,
+  nextRemoteDesktopInputControlUiState,
   viewerHasRemoteDesktopControl,
+  viewerReclaimsRemoteDesktopControlOnHello,
 } from './remoteDesktopInputControl';
 
 describe('remote desktop input control', () => {
@@ -74,7 +76,7 @@ describe('remote desktop input control', () => {
     });
   });
 
-  it('hands control to the next remaining viewer when the owner account leaves', () => {
+  it('reserves the owner account when they remount instead of handing the mouse to another employee', () => {
     expect(
       nextRemoteDesktopControlOwner({
         previousOwnerEmail: 'allen@aglit.ai',
@@ -83,9 +85,82 @@ describe('remote desktop input control', () => {
         viewerEmails: new Map([['viewer-b', 'maya@aglit.ai']]),
       })
     ).toEqual({
+      ownerEmail: 'allen@aglit.ai',
+      ownerViewerSessionId: null,
+    });
+  });
+
+  it('hands control to a remaining viewer when the owner had no account email', () => {
+    expect(
+      nextRemoteDesktopControlOwner({
+        previousOwnerEmail: null,
+        previousOwnerViewerSessionId: 'viewer-a',
+        remainingViewerSessionIds: ['viewer-b'],
+        viewerEmails: new Map([['viewer-b', 'maya@aglit.ai']]),
+      })
+    ).toEqual({
       ownerEmail: 'maya@aglit.ai',
       ownerViewerSessionId: 'viewer-b',
     });
+  });
+
+  it('lets the reserved owner reclaim control on hello and blocks a different account', () => {
+    expect(
+      viewerReclaimsRemoteDesktopControlOnHello({
+        ownerEmail: 'allen@aglit.ai',
+        ownerViewerSessionId: null,
+        viewerEmail: 'allen@aglit.ai',
+        viewerSessionId: 'viewer-a-reconnect',
+      })
+    ).toBe(true);
+    expect(
+      viewerReclaimsRemoteDesktopControlOnHello({
+        ownerEmail: 'allen@aglit.ai',
+        ownerViewerSessionId: null,
+        viewerEmail: 'maya@aglit.ai',
+        viewerSessionId: 'viewer-b',
+      })
+    ).toBe(false);
+    expect(
+      viewerReclaimsRemoteDesktopControlOnHello({
+        ownerEmail: 'maya@aglit.ai',
+        ownerViewerSessionId: 'viewer-b',
+        viewerEmail: 'allen@aglit.ai',
+        viewerSessionId: 'viewer-a-reconnect',
+      })
+    ).toBe(false);
+  });
+
+  it('keeps Take control from being overwritten by a stale not-controller snapshot', () => {
+    expect(
+      nextRemoteDesktopInputControlUiState({
+        incoming: {
+          connectedEmails: ['allen@aglit.ai', 'maya@aglit.ai'],
+          hasControl: false,
+          ownerEmail: 'maya@aglit.ai',
+        },
+        takeControlRequestedAt: 1_000,
+        now: 1_200,
+      })
+    ).toEqual({
+      state: {
+        connectedEmails: ['allen@aglit.ai', 'maya@aglit.ai'],
+        hasControl: true,
+        ownerEmail: 'maya@aglit.ai',
+      },
+      takeControlRequestedAt: 1_000,
+    });
+    expect(
+      nextRemoteDesktopInputControlUiState({
+        incoming: {
+          connectedEmails: ['allen@aglit.ai', 'maya@aglit.ai'],
+          hasControl: true,
+          ownerEmail: 'allen@aglit.ai',
+        },
+        takeControlRequestedAt: 1_000,
+        now: 1_200,
+      }).takeControlRequestedAt
+    ).toBeNull();
   });
 
   it('shows a faint multi-account warning and Take control only for other accounts', () => {

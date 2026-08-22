@@ -25,6 +25,7 @@ import { uniqueRemoteDesktopViewerEmails } from './remoteDesktopConnectedAccount
 import {
   nextRemoteDesktopControlOwner,
   viewerHasRemoteDesktopControl,
+  viewerReclaimsRemoteDesktopControlOnHello,
 } from './remoteDesktopInputControl';
 import {
   collectCloudflareRealtimePeerStats,
@@ -364,18 +365,24 @@ export class CloudflareRealtimePublisher {
     });
   }
 
-  private assignInputOwner(viewerSessionId: string, email?: unknown): void {
+  private assignInputOwner(
+    viewerSessionId: string,
+    email?: unknown,
+    options?: { keepReservedEmail?: boolean }
+  ): void {
     this.rememberViewerEmail(viewerSessionId, email);
     this.inputOwnerViewerSessionId = viewerSessionId;
-    // Never keep the previous account's email. A stale ownerEmail made Take control
-    // leave the old employee in charge while the new session could not move or type.
-    this.inputOwnerEmail = this.viewerEmails.get(viewerSessionId) ?? null;
+    const knownEmail = this.viewerEmails.get(viewerSessionId) ?? null;
+    // Take control must replace the previous account. A remount before hello
+    // should keep the reserved owner email so the other employee cannot steal
+    // the mouse during the gap.
+    this.inputOwnerEmail = knownEmail ?? (options?.keepReservedEmail ? this.inputOwnerEmail : null);
     this.broadcastInputControlState();
   }
 
   private ensureInputOwner(viewerSessionId: string): void {
     if (!this.inputOwnerViewerSessionId) {
-      this.assignInputOwner(viewerSessionId);
+      this.assignInputOwner(viewerSessionId, undefined, { keepReservedEmail: true });
       return;
     }
     this.broadcastInputControlState();
@@ -544,8 +551,12 @@ export class CloudflareRealtimePublisher {
             channel.send(JSON.stringify(ready));
           }
           if (
-            this.inputOwnerViewerSessionId === viewerSessionId ||
-            !this.inputOwnerViewerSessionId
+            viewerReclaimsRemoteDesktopControlOnHello({
+              ownerEmail: this.inputOwnerEmail,
+              ownerViewerSessionId: this.inputOwnerViewerSessionId,
+              viewerEmail: this.viewerEmails.get(viewerSessionId) ?? null,
+              viewerSessionId,
+            })
           ) {
             this.assignInputOwner(
               viewerSessionId,

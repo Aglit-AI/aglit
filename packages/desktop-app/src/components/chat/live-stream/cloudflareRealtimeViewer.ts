@@ -95,6 +95,7 @@ export class CloudflareRealtimeViewer {
   private controlRestartPromise: Promise<void> | null = null;
   private inputHeartbeatSequence = 0;
   private inputControlProtocolEnabled = false;
+  private pendingTakeControl = false;
   private pendingReliableInputAcks = new Map<string, number>();
 
   private emitDisconnectDiagnostic(
@@ -428,6 +429,7 @@ export class CloudflareRealtimeViewer {
       const startControlHandshake = () => {
         this.options.onInputStateChange?.(true);
         sendControlHello();
+        this.flushTakeControl();
         this.inputControlReadyTimer = globalThis.setTimeout(() => {
           if (
             !this.closed &&
@@ -622,12 +624,25 @@ export class CloudflareRealtimeViewer {
       return;
     }
     if (message.type === 'inputControlState') {
-      this.options.onInputControlState?.(message as RemoteDesktopInputControlState);
+      const state = message as RemoteDesktopInputControlState;
+      if (state.hasControl) {
+        this.pendingTakeControl = false;
+      }
+      this.options.onInputControlState?.(state);
     }
   }
 
   takeControl(): void {
-    if (this.closed || this.inputChannel?.readyState !== 'open') {
+    if (this.closed) {
+      return;
+    }
+    this.pendingTakeControl = true;
+    this.flushTakeControl();
+  }
+
+  private flushTakeControl(): void {
+    const channel = this.inputChannel;
+    if (!this.pendingTakeControl || !channel || channel.readyState !== 'open') {
       return;
     }
     const packet: RemoteDesktopInputTakeControl = {
@@ -635,7 +650,7 @@ export class CloudflareRealtimeViewer {
       sentAt: Date.now(),
       ...(this.options.viewerEmail ? { email: this.options.viewerEmail } : {}),
     };
-    this.inputChannel.send(JSON.stringify(packet));
+    channel.send(JSON.stringify(packet));
   }
 
   private restartControlPlane(reason: string): Promise<void> {

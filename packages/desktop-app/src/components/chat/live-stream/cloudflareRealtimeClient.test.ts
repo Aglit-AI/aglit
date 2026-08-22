@@ -231,6 +231,67 @@ describe('Cloudflare Realtime remote desktop client', () => {
     ).toBe(true);
   });
 
+  it('lets the original account move the mouse after remounting beside another employee', async () => {
+    const api = makeApi();
+    const peer = new FakePeer();
+    const onInput = jest.fn().mockResolvedValue(undefined);
+    const publisher = new CloudflareRealtimePublisher({
+      api,
+      correlationId: 'publisher-device-1',
+      createPeer: () => peer as unknown as RTCPeerConnection,
+      onInput,
+    });
+    await publisher.connect(makeMediaStream());
+    await publisher.attachViewerInput('viewer-1');
+    await publisher.attachViewerInput('viewer-2');
+    const inputChannels = peer.channels.filter(
+      channel => channel.label === 'aglit-remote-desktop-input-v1'
+    );
+    const ownerChannel = inputChannels[0]!;
+    const otherChannel = inputChannels[1]!;
+    ownerChannel.emit('open');
+    otherChannel.emit('open');
+    ownerChannel.emit('message', {
+      data: JSON.stringify({
+        type: 'inputControlHello',
+        protocolVersion: 2,
+        sentAt: Date.now(),
+        email: 'allen@aglit.ai',
+      }),
+    });
+    otherChannel.emit('message', {
+      data: JSON.stringify({
+        type: 'inputControlHello',
+        protocolVersion: 2,
+        sentAt: Date.now(),
+        email: 'maya@aglit.ai',
+      }),
+    });
+
+    ownerChannel.readyState = 'closed';
+    ownerChannel.emit('close');
+    await publisher.attachViewerInput('viewer-1-reconnect');
+    const reconnectChannel = peer.channels
+      .filter(channel => channel.label === 'aglit-remote-desktop-input-v1')
+      .at(-1)!;
+    reconnectChannel.emit('open');
+    reconnectChannel.emit('message', {
+      data: JSON.stringify({
+        type: 'inputControlHello',
+        protocolVersion: 2,
+        sentAt: Date.now(),
+        email: 'allen@aglit.ai',
+      }),
+    });
+    reconnectChannel.emit('message', { data: JSON.stringify({ type: 'move', x: 8, y: 9 }) });
+    otherChannel.emit('message', { data: JSON.stringify({ type: 'move', x: 3, y: 4 }) });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(onInput).toHaveBeenCalledWith({ type: 'move', x: 8, y: 9 }, 'viewer-1-reconnect');
+    expect(onInput).not.toHaveBeenCalledWith({ type: 'move', x: 3, y: 4 }, 'viewer-2');
+  });
+
   it('answers control heartbeats and drops stale input before dispatch', async () => {
     const api = makeApi();
     const peer = new FakePeer();

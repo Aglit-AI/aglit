@@ -134,6 +134,7 @@ const InteractionHarness = ({
   webrtcSessionId = 'webrtc-1',
   workspaceId,
   volatileBackpressure,
+  isInteractive = true,
 }: {
   payloads: SentInputPayload[];
   remotePlatform?: string;
@@ -151,6 +152,7 @@ const InteractionHarness = ({
   webrtcSessionId?: string;
   workspaceId?: string;
   volatileBackpressure?: { bufferedAmount: number };
+  isInteractive?: boolean;
 }) => {
   const reliableChannelRef = useRef<RTCDataChannel | null>(
     directInputReady ? makeDataChannel(payloads) : null
@@ -171,7 +173,7 @@ const InteractionHarness = ({
     desktopDisplayId: 1,
     deviceId,
     hasInteractionContext: true,
-    isInteractive: true,
+    isInteractive,
     isPreview: false,
     sessionId,
     streamId,
@@ -873,6 +875,34 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('keeps remote keyboard ownership after exclusive input flips off and back on', () => {
+    const payloads: SentInputPayload[] = [];
+    const { rerender } = render(createElement(InteractionHarness, { payloads, isInteractive: true }));
+    const stream = screen.getByTestId('stream');
+    clickStreamToAcquireKeyboardOwnership(stream);
+
+    rerender(createElement(InteractionHarness, { payloads, isInteractive: false }));
+    rerender(createElement(InteractionHarness, { payloads, isInteractive: true }));
+
+    fireEvent.keyDown(window, {
+      key: 'Enter',
+      code: 'Enter',
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+
+    expect(payloads).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'key',
+          key: 'enter',
+          modifiers: expect.objectContaining({ shift: true }),
+        }),
+      ])
+    );
   });
 
   it('releases remote keyboard ownership on a deliberate outside pointer action', () => {

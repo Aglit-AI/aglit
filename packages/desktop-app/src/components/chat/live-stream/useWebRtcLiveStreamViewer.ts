@@ -68,6 +68,7 @@ import { createDefaultCloudflareRealtimeViewerBindings } from './cloudflareRealt
 import { getRemoteUserEmail } from '../../../config/api-auth-storage';
 import { CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED } from './cloudflareRealtimeProtocol';
 import { CloudflareRealtimeViewer } from './cloudflareRealtimeViewer';
+import { nextRemoteDesktopInputControlUiState } from './remoteDesktopInputControl';
 
 const WEBRTC_CREATE_SESSION_TIMEOUT_MS = 20_000;
 const MOBILE_WEBRTC_CREATE_SESSION_TIMEOUT_MS = 60_000;
@@ -646,6 +647,7 @@ export const useWebRtcLiveStreamViewer = ({
   const webRtcResolvedChatSessionIdRef = useRef<string | null>(null);
   const webRtcWasBackgroundedRef = useRef(false);
   const webRtcLastFocusRetryAtRef = useRef(0);
+  const takeControlRequestedAtRef = useRef<number | null>(null);
   const webRtcDisconnectedRestartTimerRef = useRef<number | null>(null);
   const webRtcInputChannelRestartTimerRef = useRef<number | null>(null);
   const webRtcStartupRetryTimerRef = useRef<number | null>(null);
@@ -784,6 +786,7 @@ export const useWebRtcLiveStreamViewer = ({
       if (takeDesktopInputControlRef) {
         takeDesktopInputControlRef.current = null;
       }
+      takeControlRequestedAtRef.current = null;
       setDesktopInputControl?.({
         connectedEmails: [],
         hasControl: true,
@@ -1201,11 +1204,16 @@ export const useWebRtcLiveStreamViewer = ({
             if (instanceToken !== webRtcInstanceTokenRef.current) {
               return;
             }
-            setDesktopInputControl?.({
-              connectedEmails: Array.isArray(state.connectedEmails) ? state.connectedEmails : [],
-              hasControl: state.hasControl === true,
-              ownerEmail: typeof state.ownerEmail === 'string' ? state.ownerEmail : null,
+            const next = nextRemoteDesktopInputControlUiState({
+              incoming: {
+                connectedEmails: Array.isArray(state.connectedEmails) ? state.connectedEmails : [],
+                hasControl: state.hasControl === true,
+                ownerEmail: typeof state.ownerEmail === 'string' ? state.ownerEmail : null,
+              },
+              takeControlRequestedAt: takeControlRequestedAtRef.current,
             });
+            takeControlRequestedAtRef.current = next.takeControlRequestedAt;
+            setDesktopInputControl?.(next.state);
           },
           viewerEmail: getRemoteUserEmail(),
           onSession: realtimeSessionId => {
@@ -1251,7 +1259,10 @@ export const useWebRtcLiveStreamViewer = ({
         });
         cloudflareRealtimeViewerRef.current = viewer;
         if (takeDesktopInputControlRef) {
-          takeDesktopInputControlRef.current = () => viewer.takeControl();
+          takeDesktopInputControlRef.current = () => {
+            takeControlRequestedAtRef.current = Date.now();
+            viewer.takeControl();
+          };
         }
         webRtcResolvedAgentIdRef.current = resolvedAgentId;
         webRtcResolvedChatSessionIdRef.current = sessionId;

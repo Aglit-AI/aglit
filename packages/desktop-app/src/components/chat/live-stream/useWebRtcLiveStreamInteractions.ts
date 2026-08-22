@@ -840,6 +840,11 @@ export const useWebRtcLiveStreamInteractions = ({
   useEffect(() => {
     remoteKeyboardOwnershipTargetRef.current = null;
   }, [remoteKeyboardTargetIdentity]);
+  useEffect(() => {
+    return () => {
+      remoteKeyboardOwnershipTargetRef.current = null;
+    };
+  }, []);
   const previousInteractionReadyRef = useRef(false);
   useEffect(() => {
     const becameReady = interaction.isReady && !previousInteractionReadyRef.current;
@@ -5153,7 +5158,8 @@ export const useWebRtcLiveStreamInteractions = ({
       window.removeEventListener('blur', handleWindowBlur);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       fnProxyActiveRef.current = false;
-      remoteKeyboardOwnershipTargetRef.current = null;
+      // Keep the keyboard seat when exclusive input flips isInteractive. Clearing
+      // it here made typing die after swapping employees until another click.
       if (pendingClipboardPasteFallbackTimerRef.current != null) {
         window.clearTimeout(pendingClipboardPasteFallbackTimerRef.current);
         pendingClipboardPasteFallbackTimerRef.current = null;
