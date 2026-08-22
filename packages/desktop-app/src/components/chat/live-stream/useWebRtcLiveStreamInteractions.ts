@@ -2173,25 +2173,20 @@ export const useWebRtcLiveStreamInteractions = ({
             : null;
 
       const currentInteraction = interactionRef.current;
-      const resolvedReleaseTarget = releaseTarget ?? {
-        x: 0,
-        y: 0,
-        coordinateSystem: 'display' as const,
-      };
       try {
-        if (currentInteraction.isReady) {
+        if (releaseTarget && currentInteraction.isReady) {
           logInputDebug('releaseActiveRemoteMouseButton', {
             reason,
-            x: resolvedReleaseTarget.x,
-            y: resolvedReleaseTarget.y,
-            coordinateSystem: resolvedReleaseTarget.coordinateSystem,
+            x: releaseTarget.x,
+            y: releaseTarget.y,
+            coordinateSystem: releaseTarget.coordinateSystem,
           });
           suppressNextSyntheticClick();
           void currentInteraction.mouseUp({
-            x: resolvedReleaseTarget.x,
-            y: resolvedReleaseTarget.y,
+            x: releaseTarget.x,
+            y: releaseTarget.y,
             clickType: 'left',
-            coordinateSystem: resolvedReleaseTarget.coordinateSystem,
+            coordinateSystem: releaseTarget.coordinateSystem,
           });
         }
       } catch {

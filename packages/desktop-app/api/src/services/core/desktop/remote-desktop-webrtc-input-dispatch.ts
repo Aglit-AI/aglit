@@ -60,7 +60,13 @@ const recentInputDispatches = new Map<
 >();
 const orderedInputDispatchQueues = new Map<string, { tail: Promise<void>; pendingCount: number }>();
 const ORDERED_INPUT_DISPATCH_MAX_PENDING = 64;
-const pointerButtonsDownByTarget = new Set<string>();
+type PointerButtonLatch = {
+  x: number;
+  y: number;
+  clickType: 'left' | 'right';
+  coordinateSystem?: WebRtcInputCoordinateSystem;
+};
+const pointerButtonLatches = new Map<string, PointerButtonLatch>();
 const NEVER_DROP_ORDERED_WEBRTC_INPUT_TYPES = new Set<WebRtcInputMessage['type']>([
   'key',
   'type',
@@ -1054,7 +1060,7 @@ const dispatchWebRtcInputOnceUnarbitrated = async (
 
   const pointerButtonKey = getOrderedInputDispatchKey(sessionId, message.target);
   let dispatchMessage = message;
-  if (message.type === 'mouseDrag' && !pointerButtonsDownByTarget.has(pointerButtonKey)) {
+  if (message.type === 'mouseDrag' && !pointerButtonLatches.has(pointerButtonKey)) {
     // A coalesced mouseDrag can outrun mouseUp. Keep the cursor following as a
     // plain move instead of dropping the sample (which froze the remote pointer).
     dispatchMessage = {
@@ -1062,36 +1068,63 @@ const dispatchWebRtcInputOnceUnarbitrated = async (
       type: 'move',
     };
   }
-  if (message.type === 'mouseDown') {
-    pointerButtonsDownByTarget.add(pointerButtonKey);
-  }
+
+  const pointFromMessage = (
+    input: WebRtcInputMessage
+  ): PointerButtonLatch | null => {
+    if (
+      (input.type === 'mouseDown' ||
+        input.type === 'mouseDrag' ||
+        input.type === 'mouseUp' ||
+        input.type === 'move' ||
+        input.type === 'click') &&
+      typeof input.x === 'number' &&
+      typeof input.y === 'number'
+    ) {
+      return {
+        x: input.x,
+        y: input.y,
+        clickType: 'clickType' in input && input.clickType === 'right' ? 'right' : 'left',
+        coordinateSystem: 'coordinateSystem' in input ? input.coordinateSystem : undefined,
+      };
+    }
+    return null;
+  };
 
   try {
-    if (
-      dispatchMessage.type === 'move' &&
-      pointerButtonsDownByTarget.has(pointerButtonKey) &&
-      'x' in dispatchMessage &&
-      typeof dispatchMessage.x === 'number' &&
-      typeof dispatchMessage.y === 'number'
-    ) {
-      // Hover move while the host still thinks the button is down means mouseUp
-      // was dropped (tunnel/DataChannel blip). Release before moving so a resize
-      // cannot stay latched after the user already let go.
+    const existingLatch = pointerButtonLatches.get(pointerButtonKey);
+    const shouldReleaseAtLatch =
+      existingLatch != null &&
+      (dispatchMessage.type === 'move' ||
+        message.type === 'mouseDown' ||
+        message.type === 'click');
+    if (shouldReleaseAtLatch && existingLatch) {
+      // mouseUp was dropped, but the OS still has the button down. Finish the
+      // old drag at its last known point, never at the new click/hover — that
+      // would shrink a completed resize into the next click.
       await dispatchWebRtcInputOnceUnarbitratedBody(agentId, sessionId, {
         type: 'mouseUp',
-        target: dispatchMessage.target,
-        x: dispatchMessage.x,
-        y: dispatchMessage.y,
-        clickType: 'left',
-        coordinateSystem: dispatchMessage.coordinateSystem,
+        target: message.target,
+        x: existingLatch.x,
+        y: existingLatch.y,
+        clickType: existingLatch.clickType,
+        coordinateSystem: existingLatch.coordinateSystem,
       });
-      pointerButtonsDownByTarget.delete(pointerButtonKey);
-      releaseGlobalPointerLease(dispatchMessage.target);
+      pointerButtonLatches.delete(pointerButtonKey);
+      releaseGlobalPointerLease(message.target);
     }
+
+    if (message.type === 'mouseDown' || dispatchMessage.type === 'mouseDrag') {
+      const nextLatch = pointFromMessage(message);
+      if (nextLatch) {
+        pointerButtonLatches.set(pointerButtonKey, nextLatch);
+      }
+    }
+
     await dispatchWebRtcInputOnceUnarbitratedBody(agentId, sessionId, dispatchMessage);
   } finally {
     if (message.type === 'mouseUp' || message.type === 'click' || message.type === 'drag') {
-      pointerButtonsDownByTarget.delete(pointerButtonKey);
+      pointerButtonLatches.delete(pointerButtonKey);
     }
   }
 };
@@ -1787,7 +1820,7 @@ export const resetRemoteDesktopWebRtcInputDispatchForTests = (): void => {
   desktopInputSeatAuthorizations.clear();
   recentInputDispatches.clear();
   orderedInputDispatchQueues.clear();
-  pointerButtonsDownByTarget.clear();
+  pointerButtonLatches.clear();
 };
 
 export const tryDispatchDirectDesktopWebRtcInput = async (
