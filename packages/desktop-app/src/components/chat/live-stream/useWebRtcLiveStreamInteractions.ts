@@ -81,6 +81,14 @@ const KEYBOARD_TYPE_MAX_PENDING_CHARACTERS = 16 * 1024;
 const KEYBOARD_INPUT_FOCUS_LEASE_MS = 10 * 60_000;
 const WEBRTC_RELIABLE_INPUT_MAX_BUFFERED_AMOUNT = 64 * 1024;
 const WEBRTC_VOLATILE_INPUT_MAX_BUFFERED_AMOUNT = 2 * 1024;
+const WEBRTC_CRITICAL_RELIABLE_INPUT_TYPES = new Set([
+  'key',
+  'type',
+  'mouseDown',
+  'mouseUp',
+  'click',
+  'drag',
+]);
 const DESKTOP_DOUBLE_CLICK_MAX_INTERVAL_MS = 500;
 const DESKTOP_DOUBLE_CLICK_MAX_DISTANCE_PX = 8;
 const REMOTE_CLIPBOARD_COPY_INITIAL_DELAY_MS = 80;
@@ -328,11 +336,15 @@ const isEditableKeyboardTarget = (target: EventTarget | null): boolean => {
   );
 };
 
-const isLocalEditableElementFocused = (): boolean => {
+const isLocalEditableElementFocused = (remoteKeyboardCapture?: Element | null): boolean => {
   if (typeof document === 'undefined') {
     return false;
   }
-  return isEditableKeyboardTarget(document.activeElement);
+  const activeElement = document.activeElement;
+  if (remoteKeyboardCapture != null && activeElement === remoteKeyboardCapture) {
+    return false;
+  }
+  return isEditableKeyboardTarget(activeElement);
 };
 
 const isFnProxyKeyboardEvent = (event: Pick<globalThis.KeyboardEvent, 'key' | 'code'>): boolean => {
@@ -672,7 +684,12 @@ export const useWebRtcLiveStreamInteractions = ({
         if (!channel || channel.readyState !== 'open') {
           return false;
         }
-        if (channel.bufferedAmount > WEBRTC_RELIABLE_INPUT_MAX_BUFFERED_AMOUNT) {
+        const payloadType = typeof payload.type === 'string' ? payload.type : '';
+        const isCriticalReliableInput = WEBRTC_CRITICAL_RELIABLE_INPUT_TYPES.has(payloadType);
+        if (
+          channel.bufferedAmount > WEBRTC_RELIABLE_INPUT_MAX_BUFFERED_AMOUNT &&
+          !isCriticalReliableInput
+        ) {
           logInputDebug('transport-backpressure', {
             transport: 'reliable',
             outcome: 'backpressured',
@@ -922,11 +939,7 @@ export const useWebRtcLiveStreamInteractions = ({
       return;
     }
     flushPendingKeyboardType();
-  }, [
-    flushPendingKeyboardType,
-    interaction.isReady,
-    remoteKeyboardTargetIdentity,
-  ]);
+  }, [flushPendingKeyboardType, interaction.isReady, remoteKeyboardTargetIdentity]);
 
   const enqueueKeyboardBackspaceDispatch = useCallback((): boolean => {
     if (!remoteKeyboardTargetIdentity) {
@@ -1797,7 +1810,11 @@ export const useWebRtcLiveStreamInteractions = ({
     if (!pending || !interactionRef.current.isReady) {
       return;
     }
-    void interactionRef.current.mouseDrag({ ...pending, reliable: true });
+    try {
+      void interactionRef.current.mouseDrag({ ...pending, reliable: true });
+    } catch {
+      // Keep the let-go path moving even if the last drag sample cannot be sent.
+    }
   }, []);
 
   const queueMouseDrag = useCallback(
@@ -1910,30 +1927,9 @@ export const useWebRtcLiveStreamInteractions = ({
           : null);
       if (clickDrag) {
         pendingClickDragRef.current = null;
-        const clientDelta = Math.hypot(
-          clickDrag.endX - clickDrag.startX,
-          clickDrag.endY - clickDrag.startY
-        );
-        const startCoords = convertToVideoCoordinates(clickDrag.startX, clickDrag.startY);
-        const endCoords = convertToVideoCoordinates(clickDrag.endX, clickDrag.endY);
-        const { target: startTarget } = resolveInteractionPoints(startCoords);
-        const { target: endTarget, coordinateSystem } = resolveInteractionPoints(endCoords);
-        if (clientDelta > 3 && startTarget && endTarget) {
-          preventDefaultIfAllowed(event);
-          void interaction.drag({
-            fromX: startTarget.x,
-            fromY: startTarget.y,
-            toX: endTarget.x,
-            toY: endTarget.y,
-            coordinateSystem,
-          });
-          mouseDragActiveRef.current = false;
-          pointerDragStartRef.current = null;
-          pointerDragStartClientRef.current = null;
-          pointerDragLastTargetRef.current = null;
-          pointerDragMovedRef.current = false;
-          return;
-        }
+        mouseDragActiveRef.current = false;
+        // A streaming click-and-hold already sent mouseDown/mouseDrag/mouseUp.
+        // Never follow that with a second atomic drag on the synthetic click.
       }
       triggerInteractionClick(
         event.clientX,
@@ -1957,7 +1953,7 @@ export const useWebRtcLiveStreamInteractions = ({
       if (!isInteractive || !interaction.isReady) {
         return;
       }
-      if (isLocalEditableElementFocused()) {
+      if (isLocalEditableElementFocused(keyboardCaptureInputRef.current)) {
         return;
       }
       lastPointerActivityRef.current = Date.now();
@@ -1978,6 +1974,19 @@ export const useWebRtcLiveStreamInteractions = ({
       }
       focusKeyboardCapture();
       lastPointerActivityRef.current = Date.now();
+      if (mouseFallbackButtonDownRef.current) {
+        const lastTarget = pointerDragLastTargetRef.current;
+        flushPendingMouseDragReliably();
+        mouseFallbackButtonDownRef.current = false;
+        if (lastTarget && interactionRef.current.isReady) {
+          void interactionRef.current.mouseUp({
+            x: lastTarget.x,
+            y: lastTarget.y,
+            clickType: 'left',
+            coordinateSystem: lastTarget.coordinateSystem,
+          });
+        }
+      }
       logInputDebug('mouseDown', {
         button: event.button,
         buttons: event.buttons,
@@ -2007,6 +2016,7 @@ export const useWebRtcLiveStreamInteractions = ({
     },
     [
       convertToVideoCoordinates,
+      flushPendingMouseDragReliably,
       focusKeyboardCapture,
       interaction,
       isInteractive,
@@ -2026,6 +2036,28 @@ export const useWebRtcLiveStreamInteractions = ({
         pressed: event.buttons === 1 || mouseFallbackButtonDownRef.current,
         source: 'mouse',
       });
+      if (mouseFallbackButtonDownRef.current && event.buttons !== 1) {
+        const lastTarget = pointerDragLastTargetRef.current;
+        flushPendingMouseDragReliably();
+        mouseFallbackButtonDownRef.current = false;
+        mouseDragStartRef.current = null;
+        pointerDragMovedRef.current = false;
+        if (lastTarget && interactionRef.current.isReady) {
+          logInputDebug('mouseMove.releaseMissedMouseUp', {
+            x: lastTarget.x,
+            y: lastTarget.y,
+            coordinateSystem: lastTarget.coordinateSystem,
+          });
+          void interactionRef.current.mouseUp({
+            x: lastTarget.x,
+            y: lastTarget.y,
+            clickType: 'left',
+            coordinateSystem: lastTarget.coordinateSystem,
+          });
+        }
+        pointerDragLastTargetRef.current = null;
+        return;
+      }
       if (!mouseDragStartRef.current || event.buttons !== 1) {
         if (interaction.isReady) {
           const coords = convertToVideoCoordinates(event.clientX, event.clientY);
@@ -2102,6 +2134,7 @@ export const useWebRtcLiveStreamInteractions = ({
     },
     [
       convertToVideoCoordinates,
+      flushPendingMouseDragReliably,
       interaction,
       isInteractive,
       queueMouseDrag,
@@ -2111,39 +2144,108 @@ export const useWebRtcLiveStreamInteractions = ({
     ]
   );
 
+  const releaseActiveRemoteMouseButton = useCallback(
+    (reason: string, clientX?: number, clientY?: number): boolean => {
+      // Flush the last coalesced drag before mouseUp so the remote pointer lands where the
+      // user released. Dropping that sample made click-and-hold overshoot or stay latched.
+      flushPendingMouseDragReliably();
+      const touchDragStart = touchDragStartRef.current;
+      const hadActiveDown =
+        pointerMouseButtonDownRef.current ||
+        mouseFallbackButtonDownRef.current ||
+        touchDragStart?.active === true;
+      if (!hadActiveDown) {
+        return false;
+      }
+
+      // Prefer the last in-stream point. Let-go often happens outside the video;
+      // converting those client coordinates can miss and leave the remote button down.
+      const lastTarget = pointerDragLastTargetRef.current;
+      const releaseTarget =
+        lastTarget && typeof lastTarget.x === 'number' && typeof lastTarget.y === 'number'
+          ? lastTarget
+          : touchDragStart && typeof touchDragStart.x === 'number'
+            ? {
+                x: touchDragStart.x,
+                y: touchDragStart.y,
+                coordinateSystem: touchDragStart.coordinateSystem,
+              }
+            : null;
+
+      const currentInteraction = interactionRef.current;
+      const resolvedReleaseTarget = releaseTarget ?? {
+        x: 0,
+        y: 0,
+        coordinateSystem: 'display' as const,
+      };
+      try {
+        if (currentInteraction.isReady) {
+          logInputDebug('releaseActiveRemoteMouseButton', {
+            reason,
+            x: resolvedReleaseTarget.x,
+            y: resolvedReleaseTarget.y,
+            coordinateSystem: resolvedReleaseTarget.coordinateSystem,
+          });
+          suppressNextSyntheticClick();
+          void currentInteraction.mouseUp({
+            x: resolvedReleaseTarget.x,
+            y: resolvedReleaseTarget.y,
+            clickType: 'left',
+            coordinateSystem: resolvedReleaseTarget.coordinateSystem,
+          });
+        }
+      } catch {
+        // Never let overlay/coordinate failures keep the remote button held.
+      } finally {
+        pointerMouseButtonDownRef.current = false;
+        mouseFallbackButtonDownRef.current = false;
+        mouseDragStartRef.current = null;
+        mouseDragActiveRef.current = false;
+        pointerDragStartRef.current = null;
+        pointerDragStartClientRef.current = null;
+        pointerDragLastTargetRef.current = null;
+        pointerDragMovedRef.current = false;
+        touchDragStartRef.current = null;
+        if (touchDragHoldTimerRef.current != null) {
+          window.clearTimeout(touchDragHoldTimerRef.current);
+          touchDragHoldTimerRef.current = null;
+        }
+      }
+      if (typeof clientX === 'number' && typeof clientY === 'number') {
+        try {
+          updateLocalCursorOverlay(clientX, clientY, {
+            visible: true,
+            pressed: false,
+          });
+        } catch {
+          setLocalCursorOverlay(prev => (prev.pressed ? { ...prev, pressed: false } : prev));
+        }
+      } else {
+        setLocalCursorOverlay(prev => (prev.pressed ? { ...prev, pressed: false } : prev));
+      }
+      return true;
+    },
+    [flushPendingMouseDragReliably, suppressNextSyntheticClick, updateLocalCursorOverlay]
+  );
+
   const handleMouseUp = useCallback(
     (event: MouseEvent<HTMLDivElement>) => {
+      const hadStreamingButtonDown = mouseFallbackButtonDownRef.current;
+      if (hadStreamingButtonDown) {
+        // Click-and-hold already sent mouseDown. The let-go path must send mouseUp
+        // even when the data channel blips or the pointer left the video.
+        preventDefaultIfAllowed(event);
+        event.stopPropagation();
+        releaseActiveRemoteMouseButton('mouseup streaming', event.clientX, event.clientY);
+        return;
+      }
       if (!isInteractive || !interaction.isReady) {
         mouseDragStartRef.current = null;
         return;
       }
       const start = mouseDragStartRef.current;
       mouseDragStartRef.current = null;
-      const usedMouseFallbackButton = mouseFallbackButtonDownRef.current;
-      mouseFallbackButtonDownRef.current = false;
-      cancelPendingMouseDrag();
-      const sendMouseFallbackRelease = (
-        target: { x: number; y: number },
-        coordinateSystem: 'viewport' | 'window' | 'display' | 'screen',
-        delta: number
-      ) => {
-        logInputDebug('mouseUp.streamingFallback', {
-          x: target.x,
-          y: target.y,
-          coordinateSystem,
-          moved: delta > 3,
-        });
-        preventDefaultIfAllowed(event);
-        event.stopPropagation();
-        suppressNextSyntheticClick();
-        pointerDragMovedRef.current = false;
-        void interaction.mouseUp({
-          x: target.x,
-          y: target.y,
-          clickType: 'left',
-          coordinateSystem,
-        });
-      };
+      flushPendingMouseDragReliably();
       if (!start || event.button !== 0) {
         logInputDebug('mouseUp.noStart', {
           hasStart: Boolean(start),
@@ -2157,10 +2259,6 @@ export const useWebRtcLiveStreamInteractions = ({
       const endCoords = convertToVideoCoordinates(event.clientX, event.clientY);
       const { target: startTarget } = resolveInteractionPoints(startCoords);
       const { target: endTarget, coordinateSystem } = resolveInteractionPoints(endCoords);
-      const fallbackReleaseTarget =
-        endTarget != null
-          ? { x: endTarget.x, y: endTarget.y, coordinateSystem }
-          : pointerDragLastTargetRef.current;
       if (!startTarget || !endTarget) {
         logInputDebug('mouseUp.noTarget', {
           startCoords,
@@ -2168,19 +2266,6 @@ export const useWebRtcLiveStreamInteractions = ({
           hasStartTarget: Boolean(startTarget),
           hasEndTarget: Boolean(endTarget),
         });
-        if (usedMouseFallbackButton && fallbackReleaseTarget) {
-          sendMouseFallbackRelease(
-            { x: fallbackReleaseTarget.x, y: fallbackReleaseTarget.y },
-            fallbackReleaseTarget.coordinateSystem,
-            delta
-          );
-          pointerDragLastTargetRef.current = null;
-        }
-        return;
-      }
-      if (usedMouseFallbackButton) {
-        sendMouseFallbackRelease(endTarget, coordinateSystem, delta);
-        pointerDragLastTargetRef.current = null;
         return;
       }
       if (delta <= 3) {
@@ -2257,10 +2342,11 @@ export const useWebRtcLiveStreamInteractions = ({
     },
     [
       acquireRemoteKeyboardOwnership,
-      cancelPendingMouseDrag,
       convertToVideoCoordinates,
+      flushPendingMouseDragReliably,
       interaction,
       isInteractive,
+      releaseActiveRemoteMouseButton,
       resolveInteractionPoints,
       suppressNextSyntheticClick,
       streamType,
@@ -2273,84 +2359,6 @@ export const useWebRtcLiveStreamInteractions = ({
     }
     updateHoverFocus(false);
   }, [updateHoverFocus]);
-
-  const releaseActiveRemoteMouseButton = useCallback(
-    (reason: string, clientX?: number, clientY?: number): boolean => {
-      // A release boundary must retire queued motion before sending mouseUp. Otherwise a
-      // requestAnimationFrame queued by the first finger can run after a second finger starts a
-      // local pinch and re-latch or move the remote pointer after it was released.
-      cancelPendingMouseDrag();
-      const touchDragStart = touchDragStartRef.current;
-      const hadActiveDown =
-        pointerMouseButtonDownRef.current ||
-        mouseFallbackButtonDownRef.current ||
-        touchDragStart?.active === true;
-      if (!hadActiveDown) {
-        return false;
-      }
-
-      const coords =
-        typeof clientX === 'number' && typeof clientY === 'number'
-          ? convertToVideoCoordinates(clientX, clientY)
-          : null;
-      const { target, coordinateSystem } = resolveInteractionPoints(coords);
-      const releaseTarget = target
-        ? { x: target.x, y: target.y, coordinateSystem }
-        : (pointerDragLastTargetRef.current ??
-          (touchDragStart
-            ? {
-                x: touchDragStart.x,
-                y: touchDragStart.y,
-                coordinateSystem: touchDragStart.coordinateSystem,
-              }
-            : null));
-
-      const currentInteraction = interactionRef.current;
-      if (releaseTarget && currentInteraction.isReady) {
-        logInputDebug('releaseActiveRemoteMouseButton', {
-          reason,
-          x: releaseTarget.x,
-          y: releaseTarget.y,
-          coordinateSystem: releaseTarget.coordinateSystem,
-        });
-        void currentInteraction.mouseUp({
-          x: releaseTarget.x,
-          y: releaseTarget.y,
-          clickType: 'left',
-          coordinateSystem: releaseTarget.coordinateSystem,
-        });
-      }
-
-      pointerMouseButtonDownRef.current = false;
-      mouseFallbackButtonDownRef.current = false;
-      mouseDragStartRef.current = null;
-      mouseDragActiveRef.current = false;
-      pointerDragStartRef.current = null;
-      pointerDragStartClientRef.current = null;
-      pointerDragLastTargetRef.current = null;
-      pointerDragMovedRef.current = false;
-      touchDragStartRef.current = null;
-      if (touchDragHoldTimerRef.current != null) {
-        window.clearTimeout(touchDragHoldTimerRef.current);
-        touchDragHoldTimerRef.current = null;
-      }
-      if (typeof clientX === 'number' && typeof clientY === 'number') {
-        updateLocalCursorOverlay(clientX, clientY, {
-          visible: true,
-          pressed: false,
-        });
-      } else {
-        setLocalCursorOverlay(prev => (prev.pressed ? { ...prev, pressed: false } : prev));
-      }
-      return true;
-    },
-    [
-      cancelPendingMouseDrag,
-      convertToVideoCoordinates,
-      resolveInteractionPoints,
-      updateLocalCursorOverlay,
-    ]
-  );
 
   const handlePointerDown = useCallback(
     (event: PointerEvent<HTMLDivElement>) => {
@@ -2451,6 +2459,10 @@ export const useWebRtcLiveStreamInteractions = ({
       lastPointerActivityRef.current = Date.now();
       interactiveContainerRef.current?.focus();
       updateHoverFocus(true);
+      // A missed let-go leaves the remote button held, so a later click (for
+      // example on another window while a resize is still latched) must end the
+      // previous drag before this new press starts.
+      releaseActiveRemoteMouseButton('pointerdown ends stuck button', event.clientX, event.clientY);
       updateLocalCursorOverlay(event.clientX, event.clientY, {
         visible: true,
         pressed: true,
@@ -2706,29 +2718,11 @@ export const useWebRtcLiveStreamInteractions = ({
         ready: interaction.isReady,
       });
       const skipPointerActionForMouse = event.pointerType === 'mouse';
-      const usedStreamingMouseButton =
-        !skipPointerActionForMouse &&
-        pointerMouseButtonDownRef.current &&
-        isInteractive &&
-        interaction.isReady &&
-        Boolean(target);
-      if (usedStreamingMouseButton) {
-        cancelPendingMouseDrag();
-      }
-      if (usedStreamingMouseButton && target) {
-        logInputDebug('pointerUp.mouseUp', {
-          x: target.x,
-          y: target.y,
-          coordinateSystem,
-        });
-        suppressNextSyntheticClick();
-        void interaction.mouseUp({
-          x: target.x,
-          y: target.y,
-          clickType: 'left',
-          coordinateSystem,
-        });
-      }
+      // Mouse let-go is owned by mouseup so pointerup cannot race it or drop
+      // the following click. Touch/pen still release here.
+      const usedStreamingMouseButton = skipPointerActionForMouse
+        ? false
+        : releaseActiveRemoteMouseButton('pointerup', event.clientX, event.clientY);
       if (!usedStreamingMouseButton && !dragStart && clientStart?.pointerId === event.pointerId) {
         const startCoords = convertToVideoCoordinates(clientStart.x, clientStart.y);
         const { target: startTarget, coordinateSystem: startCoordinateSystem } =
@@ -2789,7 +2783,7 @@ export const useWebRtcLiveStreamInteractions = ({
       pointerMouseButtonDownRef.current = false;
       pointerDragLastTargetRef.current = null;
       pointerDragMovedRef.current = false;
-      if (!skipPointerActionForMouse) {
+      if (!skipPointerActionForMouse || usedStreamingMouseButton) {
         mouseDragStartRef.current = null;
         mouseDragActiveRef.current = false;
         mouseFallbackButtonDownRef.current = false;
@@ -2827,11 +2821,11 @@ export const useWebRtcLiveStreamInteractions = ({
       updateHoverFocus(stillInside);
     },
     [
-      cancelPendingMouseDrag,
       convertToVideoCoordinates,
       getTouchClickType,
       interaction,
       isInteractive,
+      releaseActiveRemoteMouseButton,
       releaseActiveTouchMouseButton,
       releaseTrackedTouchPointer,
       resetTrackedTouchSequence,
@@ -4303,9 +4297,9 @@ export const useWebRtcLiveStreamInteractions = ({
     };
 
     const handleWindowMouseUp = (event: globalThis.MouseEvent) => {
-      if (isEventInsideInteractiveContainer(event)) {
-        return;
-      }
+      // Always try to release. If the element mouseup already ran this is a no-op.
+      // If it was missed (pointer left the video, overlay ate the event), this is
+      // the let-go that stops a stuck click-and-hold / window resize.
       releaseActiveRemoteMouseButton('window mouseup', event.clientX, event.clientY);
     };
     const handleWindowPointerUp = (event: globalThis.PointerEvent) => {
@@ -4402,7 +4396,7 @@ export const useWebRtcLiveStreamInteractions = ({
     const recent = now - lastPointerActivityRef.current < 4000;
     const recentKeyboard =
       now - lastKeyboardInputForwardedAtRef.current < KEYBOARD_INPUT_FOCUS_LEASE_MS;
-    if (isLocalEditableElementFocused()) {
+    if (isLocalEditableElementFocused(keyboardCaptureInputRef.current)) {
       return false;
     }
     return hover || capture || streamHasDomFocus || recent || recentKeyboard;
@@ -4579,11 +4573,7 @@ export const useWebRtcLiveStreamInteractions = ({
       })();
       await writeRemoteClipboardPromiseToBrowser(textPromise);
     },
-    [
-      interaction,
-      readRemoteClipboardTextAfterCopy,
-      writeRemoteClipboardPromiseToBrowser,
-    ]
+    [interaction, readRemoteClipboardTextAfterCopy, writeRemoteClipboardPromiseToBrowser]
   );
 
   const processKeyboardEvent = useCallback(
@@ -4636,7 +4626,7 @@ export const useWebRtcLiveStreamInteractions = ({
         return;
       }
       const editableTarget = isEditableKeyboardTarget(event.target);
-      const editableFocused = isLocalEditableElementFocused();
+      const editableFocused = isLocalEditableElementFocused(keyboardCaptureInputRef.current);
       // Local editors always own their text. A prior click on the remote stream may leave
       // explicit remote keyboard ownership active, but that must not mirror characters from
       // the type panel (or any other local input) key-by-key before the panel sends the exact
@@ -4746,12 +4736,21 @@ export const useWebRtcLiveStreamInteractions = ({
         event.stopImmediatePropagation();
       }
 
-      // Re-claim DOM focus on the container when we decide to forward input. This
-      // keeps streamHasDomFocus true for follow-up keys and helps recover from
-      // "sudden stops" after transient focus loss.
+      // Keep the hidden capture focused after a physical Ctrl chord (SIGINT, etc.).
+      // Do not steal focus from the stream container for Command+C clipboard chords.
       if (
+        event.ctrlKey &&
+        !event.metaKey &&
+        document.activeElement !== keyboardCaptureInputRef.current &&
+        document.activeElement !== typeInputRef.current &&
+        !isEditableKeyboardTarget(event.target)
+      ) {
+        focusKeyboardCapture();
+      } else if (
         interactiveContainerRef.current &&
-        document.activeElement !== interactiveContainerRef.current
+        document.activeElement !== interactiveContainerRef.current &&
+        document.activeElement !== keyboardCaptureInputRef.current &&
+        !isEditableKeyboardTarget(event.target)
       ) {
         interactiveContainerRef.current.focus();
       }
@@ -4875,6 +4874,7 @@ export const useWebRtcLiveStreamInteractions = ({
       flushPendingKeyboardType,
       enqueueKeyboardActionDispatch,
       enqueueKeyboardBackspaceDispatch,
+      focusKeyboardCapture,
       hasExplicitRemoteKeyboardOwnership,
       hasStreamInputFocus,
       interaction,
@@ -4901,9 +4901,19 @@ export const useWebRtcLiveStreamInteractions = ({
       // A physical Ctrl chord is always remote input. In particular, Ctrl+C on a Mac
       // terminal must remain SIGINT and must never enter the browser clipboard-copy path.
       if (event.ctrlKey && !event.metaKey && (event.key.length === 1 || mappedSpecialKey)) {
+        const nativeEvent = 'nativeEvent' in event ? event.nativeEvent : event;
+        processedKeyboardEventsRef.current.add(nativeEvent);
         preventDefaultIfAllowed(event);
         event.stopPropagation();
         flushPendingKeyboardType();
+        lastKeyboardInputForwardedAtRef.current = Date.now();
+        if (
+          event.target === keyboardCaptureInputRef.current ||
+          (!isEditableKeyboardTarget(event.target) &&
+            document.activeElement !== typeInputRef.current)
+        ) {
+          focusKeyboardCapture();
+        }
         enqueueKeyboardActionDispatch(() =>
           interaction.key({
             key: mappedSpecialKey ?? event.key,
@@ -4922,7 +4932,13 @@ export const useWebRtcLiveStreamInteractions = ({
         allowNativeCapture: true,
       });
     },
-    [enqueueKeyboardActionDispatch, flushPendingKeyboardType, interaction, processKeyboardEvent]
+    [
+      enqueueKeyboardActionDispatch,
+      flushPendingKeyboardType,
+      focusKeyboardCapture,
+      interaction,
+      processKeyboardEvent,
+    ]
   );
 
   useEffect(() => {
@@ -4965,7 +4981,7 @@ export const useWebRtcLiveStreamInteractions = ({
       if (
         (!isRemoteKeyboardCaptureTarget &&
           !isRemoteKeyboardCaptureFocused &&
-          isLocalEditableElementFocused()) ||
+          isLocalEditableElementFocused(keyboardCaptureInputRef.current)) ||
         (!hasExplicitRemoteKeyboardOwnership() && !hasStreamInputFocus())
       ) {
         return;

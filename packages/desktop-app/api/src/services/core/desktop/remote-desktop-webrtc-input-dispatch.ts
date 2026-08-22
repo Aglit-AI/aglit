@@ -34,6 +34,9 @@ const AGLIT_DESKTOP_APP_ID = 'ai.aglit.desktop';
 // Helper stdin is already ordered. Waiting for each key ACK serializes every
 // keystroke behind a helper round-trip and makes rapid input feel broken.
 const MAC_KEY_DISPATCH_OPTIONS = { waitForResponse: false } as const;
+// Same for mouse buttons: an ACK-waited mouseUp can land after later mouseDrag
+// samples, which leaves the remote button held and makes click-and-hold overshoot.
+const MAC_POINTER_BUTTON_DISPATCH_OPTIONS = { waitForResponse: false } as const;
 
 type DesktopInputBinding = {
   appId: string;
@@ -56,6 +59,13 @@ const recentInputDispatches = new Map<
 >();
 const orderedInputDispatchQueues = new Map<string, { tail: Promise<void>; pendingCount: number }>();
 const ORDERED_INPUT_DISPATCH_MAX_PENDING = 64;
+const pointerButtonsDownByTarget = new Set<string>();
+const NEVER_DROP_ORDERED_WEBRTC_INPUT_TYPES = new Set<WebRtcInputMessage['type']>([
+  'key',
+  'type',
+  'mouseDown',
+  'mouseUp',
+]);
 
 type PersistedWebRtcUserAction = {
   timestamp: string;
@@ -356,10 +366,22 @@ const getWebRtcInputAgeMs = (
   return sentAt === null ? null : Math.max(0, timestamp - sentAt);
 };
 
-const getWebRtcInputMaxAgeMs = (message: WebRtcInputMessage): number =>
-  message.type === 'move' || message.type === 'mouseDrag' || message.type === 'scroll'
-    ? VOLATILE_WEBRTC_INPUT_MAX_AGE_MS
-    : RELIABLE_WEBRTC_INPUT_MAX_AGE_MS;
+const getWebRtcInputMaxAgeMs = (message: WebRtcInputMessage): number => {
+  if (message.type === 'move' || message.type === 'mouseDrag' || message.type === 'scroll') {
+    return VOLATILE_WEBRTC_INPUT_MAX_AGE_MS;
+  }
+  // Dropping a queued key or mouse button after a Ctrl+C mash / click-hold makes
+  // typing appear to stop and leaves the remote pointer stuck. Keep those events.
+  if (
+    message.type === 'key' ||
+    message.type === 'type' ||
+    message.type === 'mouseDown' ||
+    message.type === 'mouseUp'
+  ) {
+    return Number.POSITIVE_INFINITY;
+  }
+  return RELIABLE_WEBRTC_INPUT_MAX_AGE_MS;
+};
 
 const getDesktopService = () => container.resolve(DesktopService);
 const getBrowserService = () => container.resolve(BrowserService);
@@ -1028,6 +1050,31 @@ const dispatchWebRtcInputOnceUnarbitrated = async (
   if (message.type === 'focus') {
     return;
   }
+
+  const pointerButtonKey = getOrderedInputDispatchKey(sessionId, message.target);
+  if (message.type === 'mouseDrag' && !pointerButtonsDownByTarget.has(pointerButtonKey)) {
+    // A coalesced mouseDrag can outrun mouseUp when it travels unordered. Ignore
+    // samples after the button is already up so the cursor cannot keep dragging.
+    return;
+  }
+  if (message.type === 'mouseDown') {
+    pointerButtonsDownByTarget.add(pointerButtonKey);
+  }
+
+  try {
+    await dispatchWebRtcInputOnceUnarbitratedBody(agentId, sessionId, message);
+  } finally {
+    if (message.type === 'mouseUp' || message.type === 'click' || message.type === 'drag') {
+      pointerButtonsDownByTarget.delete(pointerButtonKey);
+    }
+  }
+};
+
+const dispatchWebRtcInputOnceUnarbitratedBody = async (
+  agentId: string | null | undefined,
+  sessionId: string,
+  message: WebRtcInputMessage
+): Promise<void> => {
   if (
     await tryDispatchDirectDesktopWebRtcInput(sessionId, message, {
       allowCriticalInput: true,
@@ -1534,11 +1581,28 @@ const dispatchWebRtcInputOnce = async (
   return dispatchWebRtcInputOnceUnarbitrated(agentId, sessionId, message);
 };
 
-const UNORDERED_WEBRTC_INPUT_TYPES = new Set<WebRtcInputMessage['type']>([
-  'move',
-  'mouseDrag',
-  'scroll',
-]);
+const UNORDERED_WEBRTC_INPUT_TYPES = new Set<WebRtcInputMessage['type']>(['move', 'scroll']);
+
+const getOrderedInputLane = (
+  type: WebRtcInputMessage['type']
+): 'keyboard' | 'pointer' | 'control' => {
+  switch (type) {
+    case 'key':
+    case 'type':
+    case 'clipboard':
+      return 'keyboard';
+    case 'mouseDown':
+    case 'mouseDrag':
+    case 'mouseUp':
+    case 'click':
+    case 'drag':
+    case 'gesture':
+    case 'fileDrop':
+      return 'pointer';
+    default:
+      return 'control';
+  }
+};
 
 const getOrderedInputDispatchKey = (sessionId: string, target: WebRtcInputTarget): string => {
   const chatSessionId = target.chatSessionId?.trim() || sessionId.trim();
@@ -1572,13 +1636,16 @@ const dispatchWebRtcInputSerialized = (
     return dispatchWebRtcInputOnce(agentId, sessionId, message);
   }
 
-  const queueKey = getOrderedInputDispatchKey(sessionId, message.target);
+  const queueKey = `${getOrderedInputDispatchKey(sessionId, message.target)}\u0000${getOrderedInputLane(message.type)}`;
   const existingQueue = orderedInputDispatchQueues.get(queueKey);
   const queue = existingQueue ?? { tail: Promise.resolve(), pendingCount: 0 };
   if (!existingQueue) {
     orderedInputDispatchQueues.set(queueKey, queue);
   }
-  if (queue.pendingCount >= ORDERED_INPUT_DISPATCH_MAX_PENDING) {
+  if (
+    queue.pendingCount >= ORDERED_INPUT_DISPATCH_MAX_PENDING &&
+    !NEVER_DROP_ORDERED_WEBRTC_INPUT_TYPES.has(message.type)
+  ) {
     return Promise.reject(
       new Error(
         `Reliable WebRTC input queue reached its ${ORDERED_INPUT_DISPATCH_MAX_PENDING}-item bound`
@@ -1690,6 +1757,7 @@ export const resetRemoteDesktopWebRtcInputDispatchForTests = (): void => {
   desktopInputSeatAuthorizations.clear();
   recentInputDispatches.clear();
   orderedInputDispatchQueues.clear();
+  pointerButtonsDownByTarget.clear();
 };
 
 export const tryDispatchDirectDesktopWebRtcInput = async (
@@ -1768,7 +1836,7 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
             pid: target.processId,
           },
           undefined,
-          message.type === 'mouseDrag' ? { waitForResponse: false } : undefined
+          MAC_POINTER_BUTTON_DISPATCH_OPTIONS
         );
         return true;
       }
@@ -1964,7 +2032,7 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
           clickType: message.clickType ?? 'left',
         },
         undefined,
-        message.type === 'mouseDrag' ? { waitForResponse: false } : undefined
+        MAC_POINTER_BUTTON_DISPATCH_OPTIONS
       );
       return true;
     } catch (error) {

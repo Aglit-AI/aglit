@@ -1202,6 +1202,141 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
     );
   });
 
+  it('dispatches macOS mouseDown and mouseUp without waiting for helper ACKs', async () => {
+    setProcessPlatform('darwin');
+    const desktopService = {
+      getDisplays: jest.fn(async () => [
+        {
+          id: '1',
+          bounds: { x: 100, y: 50, width: 1440, height: 900 },
+        },
+      ]),
+    };
+
+    (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
+      if (token === BrowserService) {
+        return {};
+      }
+      if (token === DesktopService) {
+        return desktopService;
+      }
+      throw new Error(`Unexpected resolve token: ${String(token)}`);
+    });
+
+    const target = {
+      ...defaultWebRtcTargetIdentity,
+      streamType: 'desktop' as const,
+      displayId: 1,
+    };
+
+    await expect(
+      tryDispatchDirectDesktopWebRtcInput(
+        'session-1',
+        {
+          type: 'mouseDown',
+          target,
+          x: 10,
+          y: 20,
+          clickType: 'left',
+          coordinateSystem: 'display',
+        },
+        { allowCriticalInput: true }
+      )
+    ).resolves.toBe(true);
+    await expect(
+      tryDispatchDirectDesktopWebRtcInput(
+        'session-1',
+        {
+          type: 'mouseUp',
+          target,
+          x: 40,
+          y: 50,
+          clickType: 'left',
+          coordinateSystem: 'display',
+        },
+        { allowCriticalInput: true }
+      )
+    ).resolves.toBe(true);
+
+    expect(dispatchMacWebRtcInput).toHaveBeenNthCalledWith(
+      1,
+      { type: 'mouseDown', x: 110, y: 70, clickType: 'left' },
+      undefined,
+      { waitForResponse: false }
+    );
+    expect(dispatchMacWebRtcInput).toHaveBeenNthCalledWith(
+      2,
+      { type: 'mouseUp', x: 140, y: 100, clickType: 'left' },
+      undefined,
+      { waitForResponse: false }
+    );
+  });
+
+  it('ignores desktop mouseDrag samples after mouseUp so click-and-hold cannot keep dragging', async () => {
+    setProcessPlatform('darwin');
+    const desktopService = {
+      getDisplays: jest.fn(async () => [
+        {
+          id: '1',
+          bounds: { x: 100, y: 50, width: 1440, height: 900 },
+        },
+      ]),
+    };
+
+    (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
+      if (token === BrowserService) {
+        return {};
+      }
+      if (token === DesktopService) {
+        return desktopService;
+      }
+      throw new Error(`Unexpected resolve token: ${String(token)}`);
+    });
+
+    const target = {
+      ...defaultWebRtcTargetIdentity,
+      streamType: 'desktop' as const,
+      displayId: 1,
+    };
+
+    await dispatchWebRtcInput('agent-1', 'session-1', {
+      type: 'mouseDown',
+      target,
+      x: 10,
+      y: 20,
+      clickType: 'left',
+      coordinateSystem: 'display',
+    });
+    await dispatchWebRtcInput('agent-1', 'session-1', {
+      type: 'mouseDrag',
+      target,
+      x: 24,
+      y: 28,
+      clickType: 'left',
+      coordinateSystem: 'display',
+    });
+    await dispatchWebRtcInput('agent-1', 'session-1', {
+      type: 'mouseUp',
+      target,
+      x: 40,
+      y: 50,
+      clickType: 'left',
+      coordinateSystem: 'display',
+    });
+    (dispatchMacWebRtcInput as jest.Mock).mockClear();
+
+    await dispatchWebRtcInput('agent-1', 'session-1', {
+      type: 'mouseDrag',
+      target,
+      x: 80,
+      y: 90,
+      clickType: 'left',
+      coordinateSystem: 'display',
+    });
+
+    expect(dispatchMacWebRtcInput).not.toHaveBeenCalled();
+  });
+
   it('resolves macOS desktop WebRTC scroll origins before direct dispatch', async () => {
     setProcessPlatform('darwin');
     const browserService = {};

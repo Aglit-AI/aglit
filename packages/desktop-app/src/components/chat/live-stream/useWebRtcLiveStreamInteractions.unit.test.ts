@@ -622,6 +622,38 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     expect(payloads[0].modifiers).not.toEqual(expect.objectContaining({ command: true }));
   });
 
+  it('keeps the hidden keyboard capture focused after Ctrl+C so typing continues', async () => {
+    const payloads: SentInputPayload[] = [];
+    render(createElement(InteractionHarness, { payloads, remotePlatform: 'macos' }));
+    const stream = screen.getByTestId('stream');
+    const keyboardCapture = screen.getByTestId('keyboard-capture');
+
+    clickStreamToAcquireKeyboardOwnership(stream);
+    keyboardCapture.focus();
+    fireEvent.keyDown(keyboardCapture, {
+      key: 'c',
+      code: 'KeyC',
+      ctrlKey: true,
+    });
+
+    expect(document.activeElement).toBe(keyboardCapture);
+
+    fireEvent.input(keyboardCapture, { target: { value: 'next' } });
+
+    await waitFor(() => {
+      expect(payloads).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: 'key',
+            key: 'c',
+            modifiers: expect.objectContaining({ control: true }),
+          }),
+          expect.objectContaining({ type: 'type', text: 'next' }),
+        ])
+      );
+    });
+  });
+
   it('forwards unmodified Space through the reliable text lane', async () => {
     const payloads: SentInputPayload[] = [];
     render(createElement(InteractionHarness, { payloads }));
@@ -1436,8 +1468,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     const pasteEvent = new Event('paste', { bubbles: true, cancelable: true });
     Object.defineProperty(pasteEvent, 'clipboardData', {
       value: {
-        getData: (format: string) =>
-          format === 'text/plain' ? 'native clipboard text' : '',
+        getData: (format: string) => (format === 'text/plain' ? 'native clipboard text' : ''),
       },
     });
     keyboardCapture.dispatchEvent(pasteEvent);
@@ -1534,7 +1565,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     );
   });
 
-  it('forwards Command+C after a real stream click acquires keyboard ownership', () => {
+  it('forwards Command+C after a real stream click acquires keyboard ownership', async () => {
     const payloads: SentInputPayload[] = [];
     render(createElement(InteractionHarness, { payloads }));
     const stream = screen.getByTestId('stream');
@@ -1548,15 +1579,17 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
       cancelable: true,
     });
 
-    expect(payloads).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          type: 'key',
-          key: 'c',
-          modifiers: expect.objectContaining({ command: true }),
-        }),
-      ])
-    );
+    await waitFor(() => {
+      expect(payloads).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: 'key',
+            key: 'c',
+            modifiers: expect.objectContaining({ command: true }),
+          }),
+        ])
+      );
+    });
   });
 
   it('preserves literal Ctrl+C for a Mac desktop instead of rewriting it as Command+C', () => {
@@ -1759,9 +1792,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     let clipboardReadCount = 0;
     jest.mocked(runtimeAPI.requestEndpoint).mockImplementation(() => {
       clipboardReadCount += 1;
-      const sentinel = String(
-        payloads.find(payload => payload.type === 'clipboard')?.text ?? ''
-      );
+      const sentinel = String(payloads.find(payload => payload.type === 'clipboard')?.text ?? '');
       if (clipboardReadCount === 1) {
         return Promise.resolve({ success: true, text: sentinel }) as never;
       }
@@ -1795,7 +1826,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     );
   });
 
-  it('maps click-owned local Command+C to remote Ctrl+C for Windows desktop streams', () => {
+  it('maps click-owned local Command+C to remote Ctrl+C for Windows desktop streams', async () => {
     const payloads: SentInputPayload[] = [];
     render(createElement(InteractionHarness, { payloads, remotePlatform: 'windows' }));
     const stream = screen.getByTestId('stream');
@@ -1809,15 +1840,17 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
       cancelable: true,
     });
 
-    expect(payloads).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          type: 'key',
-          key: 'c',
-          modifiers: expect.objectContaining({ control: true }),
-        }),
-      ])
-    );
+    await waitFor(() => {
+      expect(payloads).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: 'key',
+            key: 'c',
+            modifiers: expect.objectContaining({ control: true }),
+          }),
+        ])
+      );
+    });
     expect(payloads).not.toEqual(
       expect.arrayContaining([
         expect.objectContaining({
@@ -1828,7 +1861,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     );
   });
 
-  it('preserves Command+C when the remote desktop platform is not known yet', () => {
+  it('preserves Command+C when the remote desktop platform is not known yet', async () => {
     const payloads: SentInputPayload[] = [];
     render(createElement(InteractionHarness, { payloads, remotePlatform: '' }));
     const stream = screen.getByTestId('stream');
@@ -1842,15 +1875,17 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
       cancelable: true,
     });
 
-    expect(payloads).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          type: 'key',
-          key: 'c',
-          modifiers: expect.objectContaining({ command: true }),
-        }),
-      ])
-    );
+    await waitFor(() => {
+      expect(payloads).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: 'key',
+            key: 'c',
+            modifiers: expect.objectContaining({ command: true }),
+          }),
+        ])
+      );
+    });
     expect(payloads[0].modifiers).not.toEqual(expect.objectContaining({ control: true }));
   });
 
@@ -2160,6 +2195,49 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     );
   });
 
+  it('ends a stuck click-and-hold when the next press starts on another target', () => {
+    const payloads: SentInputPayload[] = [];
+    const originalRequestAnimationFrame = window.requestAnimationFrame;
+    const originalCancelAnimationFrame = window.cancelAnimationFrame;
+    const frameCallbacks = new Map<number, FrameRequestCallback>();
+    let nextFrameId = 1;
+    window.requestAnimationFrame = jest.fn(callback => {
+      const id = nextFrameId;
+      nextFrameId += 1;
+      frameCallbacks.set(id, callback);
+      return id;
+    });
+    window.cancelAnimationFrame = jest.fn(id => {
+      frameCallbacks.delete(id);
+    });
+
+    try {
+      render(createElement(InteractionHarness, { payloads }));
+      const stream = screen.getByTestId('stream');
+
+      fireEvent.mouseDown(stream, { button: 0, buttons: 1, clientX: 10, clientY: 10 });
+      fireEvent.mouseMove(stream, { buttons: 1, clientX: 40, clientY: 45 });
+      const [[frameId, callback]] = Array.from(frameCallbacks.entries());
+      frameCallbacks.delete(frameId);
+      act(() => {
+        callback(16);
+      });
+
+      payloads.length = 0;
+      fireEvent.mouseDown(stream, { button: 0, buttons: 1, clientX: 70, clientY: 20 });
+
+      expect(payloads.filter(payload => payload.type === 'mouseUp')).toEqual([
+        expect.objectContaining({
+          type: 'mouseUp',
+          clickType: 'left',
+        }),
+      ]);
+    } finally {
+      window.requestAnimationFrame = originalRequestAnimationFrame;
+      window.cancelAnimationFrame = originalCancelAnimationFrame;
+    }
+  });
+
   it('coalesces streaming mouse drag moves to the latest animation frame', () => {
     const payloads: SentInputPayload[] = [];
     const originalRequestAnimationFrame = window.requestAnimationFrame;
@@ -2205,6 +2283,50 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
           coordinateSystem: 'display',
         })
       );
+    } finally {
+      window.requestAnimationFrame = originalRequestAnimationFrame;
+      window.cancelAnimationFrame = originalCancelAnimationFrame;
+    }
+  });
+
+  it('flushes the last click-hold drag sample before mouseUp instead of sending a second atomic drag', () => {
+    const payloads: SentInputPayload[] = [];
+    const originalRequestAnimationFrame = window.requestAnimationFrame;
+    const originalCancelAnimationFrame = window.cancelAnimationFrame;
+    const frameCallbacks = new Map<number, FrameRequestCallback>();
+    let nextFrameId = 1;
+    window.requestAnimationFrame = jest.fn(callback => {
+      const id = nextFrameId;
+      nextFrameId += 1;
+      frameCallbacks.set(id, callback);
+      return id;
+    });
+    window.cancelAnimationFrame = jest.fn(id => {
+      frameCallbacks.delete(id);
+    });
+
+    try {
+      render(createElement(InteractionHarness, { payloads }));
+      const stream = screen.getByTestId('stream');
+
+      fireEvent.mouseDown(stream, { button: 0, buttons: 1, clientX: 10, clientY: 10 });
+      fireEvent.mouseMove(stream, { buttons: 1, clientX: 20, clientY: 20 });
+      fireEvent.mouseMove(stream, { buttons: 1, clientX: 50, clientY: 55 });
+      fireEvent.mouseUp(stream, { button: 0, buttons: 0, clientX: 50, clientY: 55 });
+      fireEvent.click(stream, { button: 0, clientX: 50, clientY: 55 });
+
+      expect(frameCallbacks.size).toBe(0);
+      expect(nonFocusInputTypes(payloads)).toEqual(['mouseDown', 'mouseDrag', 'mouseUp']);
+      expect(payloads.filter(payload => payload.type === 'mouseDrag')).toEqual([
+        expect.objectContaining({
+          type: 'mouseDrag',
+          x: 50,
+          y: 55,
+          clickType: 'left',
+        }),
+      ]);
+      expect(payloads.filter(payload => payload.type === 'drag')).toEqual([]);
+      expect(payloads.filter(payload => payload.type === 'click')).toEqual([]);
     } finally {
       window.requestAnimationFrame = originalRequestAnimationFrame;
       window.cancelAnimationFrame = originalCancelAnimationFrame;
