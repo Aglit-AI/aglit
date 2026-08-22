@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 
 import { resolveConversationDisplayTitle } from '../utils/conversationDisplayTitle';
+import { buildRemoteEmployeeSelectionScopeKey } from '../utils/remoteEmployeeSelection';
 
 export const MAX_MINI_CHATS = 5;
 export const MIN_FLOATING_CHAT_VIEWPORT_WIDTH = 900;
@@ -68,6 +69,64 @@ type WebChatDockState = {
   openChat: (chat: MiniChatDescriptor) => void;
   updateChat: (sessionId: string, patch: Partial<MiniChatDescriptor>) => void;
   closeChat: (sessionId: string) => void;
+  adoptUnscopedChats: (scope: { deviceId?: string | null; workspaceId?: string | null }) => void;
+};
+
+export const buildMiniChatDockScopeKey = (options: {
+  deviceId?: string | null;
+  workspaceId?: string | null;
+}): string | null => buildRemoteEmployeeSelectionScopeKey(options);
+
+export const filterDockChatsForEmployee = (
+  chats: MiniChatDescriptor[],
+  options: {
+    deviceId?: string | null;
+    workspaceId?: string | null;
+    excludeSessionId?: string | null;
+  }
+): MiniChatDescriptor[] => {
+  const scopeKey = buildMiniChatDockScopeKey(options);
+  const excludeSessionId = options.excludeSessionId?.trim() || null;
+  return chats.filter(chat => {
+    if (excludeSessionId && chat.sessionId === excludeSessionId) {
+      return false;
+    }
+    if (!scopeKey) {
+      return true;
+    }
+    const chatScope = buildMiniChatDockScopeKey({
+      deviceId: chat.deviceId,
+      workspaceId: chat.workspaceId,
+    });
+    return chatScope === scopeKey;
+  });
+};
+
+const mergeOpenedDockChat = (
+  chats: MiniChatDescriptor[],
+  next: MiniChatDescriptor
+): MiniChatDescriptor[] => {
+  const scopeKey = buildMiniChatDockScopeKey({
+    deviceId: next.deviceId,
+    workspaceId: next.workspaceId,
+  });
+  const remaining: MiniChatDescriptor[] = [];
+  const scoped: MiniChatDescriptor[] = [];
+  chats.forEach(chat => {
+    if (chat.sessionId === next.sessionId) {
+      return;
+    }
+    const chatScope = buildMiniChatDockScopeKey({
+      deviceId: chat.deviceId,
+      workspaceId: chat.workspaceId,
+    });
+    if (scopeKey && chatScope === scopeKey) {
+      scoped.push(chat);
+      return;
+    }
+    remaining.push(chat);
+  });
+  return [...remaining, ...[...scoped, next].slice(-MAX_MINI_CHATS)];
 };
 
 const normalizeChat = (value: unknown): MiniChatDescriptor | null => {
@@ -152,11 +211,10 @@ export const useWebChatDockStore = create<WebChatDockState>(set => ({
         returnView: normalized.returnView ?? existing?.returnView,
         ticketLabel: normalized.ticketLabel || existing?.ticketLabel || null,
         taskId: normalized.taskId || existing?.taskId || null,
+        deviceId: normalized.deviceId || existing?.deviceId || null,
+        workspaceId: normalized.workspaceId || existing?.workspaceId || null,
       };
-      const chats = [
-        ...state.chats.filter(existing => existing.sessionId !== normalized.sessionId),
-        next,
-      ].slice(-MAX_MINI_CHATS);
+      const chats = mergeOpenedDockChat(state.chats, next);
       persistChats(chats);
       return { chats };
     }),
@@ -174,6 +232,33 @@ export const useWebChatDockStore = create<WebChatDockState>(set => ({
   closeChat: sessionId =>
     set(state => {
       const chats = state.chats.filter(chat => chat.sessionId !== sessionId);
+      persistChats(chats);
+      return { chats };
+    }),
+  adoptUnscopedChats: scope =>
+    set(state => {
+      const deviceId = scope.deviceId?.trim() || null;
+      const workspaceId = scope.workspaceId?.trim() || null;
+      if (!deviceId && !workspaceId) {
+        return state;
+      }
+      let changed = false;
+      const chats = state.chats.map(chat => {
+        const nextDeviceId = chat.deviceId?.trim() || deviceId;
+        const nextWorkspaceId = chat.workspaceId?.trim() || workspaceId;
+        if (nextDeviceId === chat.deviceId && nextWorkspaceId === chat.workspaceId) {
+          return chat;
+        }
+        changed = true;
+        return {
+          ...chat,
+          deviceId: nextDeviceId,
+          workspaceId: nextWorkspaceId,
+        };
+      });
+      if (!changed) {
+        return state;
+      }
       persistChats(chats);
       return { chats };
     }),

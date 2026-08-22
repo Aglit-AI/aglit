@@ -4114,6 +4114,32 @@ export const NewChatPage = React.memo(function NewChatPage() {
               headerSelectorSelectedWorkspaceId.trim().toLowerCase() !== 'default'
             ? headerSelectorSelectedWorkspaceId
             : null;
+      const currentDeviceId = effectiveRemoteDeviceId?.trim() || null;
+      const currentWorkspaceId = effectiveRemoteWorkspaceTaskScopeId?.trim() || null;
+      const isEmployeeSwap =
+        (currentDeviceId && currentDeviceId !== normalizedDeviceId) ||
+        (normalizedWorkspaceId &&
+          currentWorkspaceId &&
+          currentWorkspaceId !== normalizedWorkspaceId);
+      const openSessionId = concreteRouteSessionId?.trim() || null;
+      if (isEmployeeSwap && openSessionId) {
+        const stashAgentId =
+          routeChatAgentId || sessionLaunchAgentId || agentId || ROOT_AGENT_ID;
+        openMiniChat({
+          sessionId: openSessionId,
+          agentId: stashAgentId,
+          title: selectedAssistant?.name?.trim() || '',
+          participants: [
+            {
+              id: stashAgentId,
+              name: selectedAssistant?.name?.trim() || 'Assistant',
+            },
+          ],
+          workspaceId: currentWorkspaceId,
+          deviceId: currentDeviceId,
+          returnView: 'new-chat',
+        });
+      }
       const nextPrimaryAssistantId = getHeaderWorkspacePrimaryAssistantId(normalizedWorkspaceId);
       pushRemoteRoute({
         deviceId: normalizedDeviceId,
@@ -4127,9 +4153,17 @@ export const NewChatPage = React.memo(function NewChatPage() {
       setCurrentView('new-chat');
     },
     [
+      agentId,
+      concreteRouteSessionId,
+      effectiveRemoteDeviceId,
+      effectiveRemoteWorkspaceTaskScopeId,
       getHeaderWorkspacePrimaryAssistantId,
       headerSelectorSelectedWorkspaceId,
+      openMiniChat,
       pushRemoteRoute,
+      routeChatAgentId,
+      selectedAssistant?.name,
+      sessionLaunchAgentId,
       setCurrentView,
     ]
   );

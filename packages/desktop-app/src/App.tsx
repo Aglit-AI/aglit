@@ -81,7 +81,11 @@ import { useSessionConversationStore } from './stores/sessionConversationStore';
 import { useSettingsStore } from './stores/settingsStore';
 import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
 import { useVoiceServiceStore } from './stores/voiceServiceStore';
-import { type MiniChatDescriptor, useWebChatDockStore } from './stores/webChatDockStore';
+import {
+  filterDockChatsForEmployee,
+  type MiniChatDescriptor,
+  useWebChatDockStore,
+} from './stores/webChatDockStore';
 import './utils/debugHelpers';
 import { syncRemoteScopedUrlForView } from './utils/remoteScopedNavigation';
 import { buildRemoteWorkspaceLoginUrl } from './utils/remoteWorkspaceAuthRedirect';
@@ -418,6 +422,7 @@ function AppShell({
   const currentView = usePageStore(state => state.currentView);
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const dockChats = useWebChatDockStore(state => state.chats);
+  const adoptUnscopedDockChats = useWebChatDockStore(state => state.adoptUnscopedChats);
   const handleCloseDockChat = useCallback((chat: MiniChatDescriptor) => {
     closeMiniChat(chat);
   }, []);
@@ -426,9 +431,42 @@ function AppShell({
   }, []);
   const remoteRouteView = useRemoteRouteStore(state => state.view);
   const remoteRouteSessionId = useRemoteRouteStore(state => state.sessionId);
+  const remoteRouteDeviceId = useRemoteRouteStore(state => state.deviceId);
   const remoteRouteWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
   const hydrateRemoteRouteFromLocation = useRemoteRouteStore(state => state.hydrateFromLocation);
+  const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
   const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
+  const dockEmployeeDeviceId = remoteRouteDeviceId?.trim() || remoteScopeDeviceId?.trim() || null;
+  const dockEmployeeWorkspaceId =
+    remoteRouteWorkspaceId?.trim() || remoteScopeWorkspaceId?.trim() || null;
+  const visibleDockChats = useMemo(
+    () =>
+      remoteScoped
+        ? filterDockChatsForEmployee(dockChats, {
+            deviceId: dockEmployeeDeviceId,
+            workspaceId: dockEmployeeWorkspaceId,
+            excludeSessionId: remoteRouteSessionId,
+          })
+        : dockChats.filter(
+            chat => !remoteRouteSessionId || chat.sessionId !== remoteRouteSessionId
+          ),
+    [
+      dockChats,
+      dockEmployeeDeviceId,
+      dockEmployeeWorkspaceId,
+      remoteRouteSessionId,
+      remoteScoped,
+    ]
+  );
+  useEffect(() => {
+    if (!remoteScoped || !dockEmployeeDeviceId || !dockEmployeeWorkspaceId) {
+      return;
+    }
+    adoptUnscopedDockChats({
+      deviceId: dockEmployeeDeviceId,
+      workspaceId: dockEmployeeWorkspaceId,
+    });
+  }, [adoptUnscopedDockChats, dockEmployeeDeviceId, dockEmployeeWorkspaceId, remoteScoped]);
   const [hasMountedNewChatOnce, setHasMountedNewChatOnce] = useState(() => remoteScoped);
   const shellForcedReferenceId = remoteScoped
     ? remoteScopeWorkspaceId?.trim() || remoteRouteWorkspaceId?.trim() || null
@@ -3094,9 +3132,7 @@ function AppShell({
       </div>
 
       <WebChatDock
-        chats={dockChats.filter(
-          chat => !remoteRouteSessionId || chat.sessionId !== remoteRouteSessionId
-        )}
+        chats={visibleDockChats}
         onClose={handleCloseDockChat}
         onExpand={handleExpandDockChat}
       />
