@@ -296,7 +296,7 @@ export const createElectronPersistentDesktopPublisherLifecycle = (options: {
     return { deviceId: identity.deviceId, keyFingerprint: identity.keyFingerprint };
   });
   options.ipcMain.handle(channels.invokeManagedDevice, async (event, request) => {
-    const process = current(event);
+    const publisherProcess = current(event);
     if (
       request.deviceId !== identity.deviceId ||
       request.keyFingerprint !== identity.keyFingerprint
@@ -308,7 +308,7 @@ export const createElectronPersistentDesktopPublisherLifecycle = (options: {
       (process.env.AGLIT_IS_PACKAGED ?? '').trim() === '1';
     const baseUrl = isPackagedProduction
       ? fallbackPublicApiBaseUrl
-      : await resolveSignedRequestBaseUrl(process.desiredPublicApiBaseUrl);
+      : await resolveSignedRequestBaseUrl(publisherProcess.desiredPublicApiBaseUrl);
     console.info('[PersistentDesktopPublisher] invoke-managed-device', {
       deviceId: identity.deviceId,
       publicApiOrigin: baseUrl,
@@ -356,10 +356,10 @@ export const createElectronPersistentDesktopPublisherLifecycle = (options: {
     return payload;
   });
   options.ipcMain.handle(channels.discoverOrchestration, async (event, request) => {
-    const process = current(event);
+    const publisherProcess = current(event);
     const scopePath = `/remote-access/api/devices/${encodeURIComponent(request.deviceId)}/workspaces/${encodeURIComponent(request.workspaceId)}/chats/${encodeURIComponent(request.sessionId)}/remote-desktop/realtime/agents/${encodeURIComponent(request.agentId)}/orchestration?streamId=${encodeURIComponent(request.streamId)}`;
     return signedManagedDeviceRequest({
-      baseUrl: await resolveSignedRequestBaseUrl(process.desiredPublicApiBaseUrl),
+      baseUrl: await resolveSignedRequestBaseUrl(publisherProcess.desiredPublicApiBaseUrl),
       deviceId: identity.deviceId,
       method: 'GET',
       path: scopePath,
