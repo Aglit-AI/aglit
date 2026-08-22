@@ -721,13 +721,22 @@ export class CloudflareRealtimeViewer {
       return;
     }
     const channel = this.inputChannel;
+    const peerState = this.peer?.connectionState ?? null;
     console.info('[CloudflareRealtimeViewer] Nudging input handshake', {
       correlationId: this.options.correlationId,
       sessionId: this.sessionId,
       channelState: channel?.readyState ?? null,
+      connectionState: peerState,
       protocolEnabled: this.inputControlProtocolEnabled,
       pendingTakeControl: this.pendingTakeControl,
     });
+    if (peerState === 'failed' || peerState === 'disconnected') {
+      this.scheduleReconnect(
+        0,
+        peerState === 'failed' ? 'peer-connection-failed' : 'peer-connection-disconnected'
+      );
+      return;
+    }
     if (!channel || channel.readyState !== 'open') {
       void this.restartControlPlane(channel ? 'input-never-opened' : 'input-channel-closed');
       return;
@@ -796,6 +805,13 @@ export class CloudflareRealtimeViewer {
         this.emitDisconnectDiagnostic('peer-connection-failed', { delayMs: 0, peer });
         this.scheduleReconnect(0, 'peer-connection-failed');
       } else if (peer.connectionState === 'disconnected') {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+          console.info('[CloudflareRealtimeViewer] Deferring ICE reconnect until the tab is visible', {
+            correlationId: this.options.correlationId,
+            sessionId: this.sessionId,
+          });
+          return;
+        }
         this.emitDisconnectDiagnostic('peer-connection-disconnected', {
           delayMs: CLOUDFLARE_ICE_DISCONNECTED_RECONNECT_GRACE_MS,
           peer,
@@ -837,6 +853,14 @@ export class CloudflareRealtimeViewer {
     this.reconnectTimer = window.setTimeout(() => {
       this.reconnectTimer = null;
       if (this.closed) {
+        return;
+      }
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        console.info('[CloudflareRealtimeViewer] Skipping scheduled reconnect while the tab is hidden', {
+          correlationId: this.options.correlationId,
+          sessionId: this.sessionId,
+          reason,
+        });
         return;
       }
       if (this.reconnectPromise || this.connectPromise) {

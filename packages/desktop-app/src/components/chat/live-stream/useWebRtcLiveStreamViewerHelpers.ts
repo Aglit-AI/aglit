@@ -145,6 +145,25 @@ export const shouldReconnectWebRtcOnForegroundDespiteConnectedVideo = ({
   inputReadyState: RTCDataChannelState | null | undefined;
 }): boolean => inputReadyState !== 'open';
 
+export const shouldRebuildWebRtcViewerOnForeground = ({
+  brokenViewer,
+  disconnectedAfterBackground,
+  hasUnavailableState,
+  inputDeadDespiteVideo,
+  missingViewer,
+}: {
+  brokenViewer: boolean;
+  disconnectedAfterBackground: boolean;
+  hasUnavailableState: boolean;
+  inputDeadDespiteVideo: boolean;
+  missingViewer: boolean;
+}): boolean =>
+  missingViewer ||
+  brokenViewer ||
+  inputDeadDespiteVideo ||
+  disconnectedAfterBackground ||
+  hasUnavailableState;
+
 export const WEBRTC_CONNECTED_INPUT_STALL_GRACE_MS = 5_000;
 
 export const shouldReconnectWebRtcAfterConnectedInputStall = ({

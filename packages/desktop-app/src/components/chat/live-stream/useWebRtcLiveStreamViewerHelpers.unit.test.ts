@@ -10,6 +10,7 @@ import {
   shouldPrimeRemoteSessionAuth,
   shouldReconnectWebRtcAfterConnectedInputStall,
   shouldReconnectWebRtcOnForegroundDespiteConnectedVideo,
+  shouldRebuildWebRtcViewerOnForeground,
   shouldReconnectWebRtcAfterInputChannelLoss,
   shouldReconnectWebRtcAfterMediaStall,
   shouldRunWebRtcViewerReconnect,
@@ -126,6 +127,27 @@ describe('WebRTC input-channel recovery', () => {
         peerConnectionState: 'closed',
         reliableChannelState: 'closed',
         volatileChannelState: 'closed',
+      })
+    ).toBe(false);
+  });
+
+  it('rebuilds on return from background when ICE dropped or input never opened', () => {
+    expect(
+      shouldRebuildWebRtcViewerOnForeground({
+        missingViewer: false,
+        brokenViewer: false,
+        inputDeadDespiteVideo: false,
+        disconnectedAfterBackground: true,
+        hasUnavailableState: false,
+      })
+    ).toBe(true);
+    expect(
+      shouldRebuildWebRtcViewerOnForeground({
+        missingViewer: false,
+        brokenViewer: false,
+        inputDeadDespiteVideo: false,
+        disconnectedAfterBackground: false,
+        hasUnavailableState: false,
       })
     ).toBe(false);
   });

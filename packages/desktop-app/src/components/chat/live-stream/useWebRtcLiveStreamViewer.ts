@@ -27,6 +27,7 @@ import {
   shouldReconnectWebRtcAfterConnectedInputStall,
   shouldReconnectWebRtcAfterInputChannelLoss,
   shouldReconnectWebRtcOnForegroundDespiteConnectedVideo,
+  shouldRebuildWebRtcViewerOnForeground,
   shouldReconnectWebRtcAfterMediaStall,
   shouldRunWebRtcViewerReconnect,
   shouldUseCloudflareRealtimeDesktopFanout,
@@ -2741,30 +2742,6 @@ export const useWebRtcLiveStreamViewer = ({
       webRtcWasBackgroundedRef.current = true;
     };
 
-    const suspendHiddenViewer = () => {
-      markBackgrounded();
-      if (!webRtcPeerRef.current && !webRtcSessionIdRef.current && !webRtcStartingRef.current) {
-        return;
-      }
-      recordViewerDebugStep('viewer-suspended-hidden', {
-        hadPeer: Boolean(webRtcPeerRef.current),
-        hadWebRtcSessionId: Boolean(webRtcSessionIdRef.current),
-        wasStarting: webRtcStartingRef.current,
-      });
-      console.warn('[WebRTCLiveStreamWindow] Suspending WebRTC viewer because the tab is hidden', {
-        sessionId,
-        streamId,
-        hadPeer: Boolean(webRtcPeerRef.current),
-        hadWebRtcSessionId: Boolean(webRtcSessionIdRef.current),
-        inputReadyState: webRtcInputReliableChannelRef.current?.readyState ?? null,
-      });
-      stopWebRtcViewer({
-        reason: 'document-hidden',
-        preserveRemoteStream: true,
-        terminateRemoteSession: true,
-      });
-    };
-
     const requestForegroundReconnect = (reason: string) => {
       if (
         !webRtcClientActive ||
@@ -2795,7 +2772,16 @@ export const useWebRtcLiveStreamViewer = ({
         shouldReconnectWebRtcOnForegroundDespiteConnectedVideo({
           inputReadyState,
         });
-      if (connectedViewer && !inputDeadDespiteVideo) {
+      const returnedFromBackground = reason === 'visibilitychange' || reason === 'pageshow';
+      const disconnectedAfterBackground = returnedFromBackground && transientDisconnectedViewer;
+      const shouldRebuild = shouldRebuildWebRtcViewerOnForeground({
+        missingViewer,
+        brokenViewer,
+        inputDeadDespiteVideo,
+        disconnectedAfterBackground,
+        hasUnavailableState,
+      });
+      if (!shouldRebuild) {
         if (hasUnavailableState) {
           setWebRtcUnavailableMessage(null);
         }
@@ -2816,23 +2802,6 @@ export const useWebRtcLiveStreamViewer = ({
           connectionState: peer?.connectionState ?? null,
           iceConnectionState: peer?.iceConnectionState ?? null,
         });
-      }
-      if (transientDisconnectedViewer && !hasUnavailableState && !inputDeadDespiteVideo) {
-        recordViewerDebugStep('foreground-reconnect-deferred-transient-disconnect', {
-          reason,
-          connectionState: peer?.connectionState ?? null,
-          iceConnectionState: peer?.iceConnectionState ?? null,
-        });
-        requestWebRtcRetryForStream(webRtcStateKey);
-        return;
-      }
-      if (!inputDeadDespiteVideo && !missingViewer && !brokenViewer && !hasUnavailableState) {
-        recordViewerDebugStep('foreground-reconnect-skipped', {
-          reason,
-          connectionState: peer?.connectionState ?? null,
-          iceConnectionState: peer?.iceConnectionState ?? null,
-        });
-        return;
       }
       const now = Date.now();
       if (now - webRtcLastFocusRetryAtRef.current < WEBRTC_FOCUS_RETRY_COOLDOWN_MS) {
@@ -2883,7 +2852,17 @@ export const useWebRtcLiveStreamViewer = ({
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
-        suspendHiddenViewer();
+        markBackgrounded();
+        recordViewerDebugStep('viewer-backgrounded-hidden', {
+          hadPeer: Boolean(webRtcPeerRef.current),
+          inputReadyState: webRtcInputReliableChannelRef.current?.readyState ?? null,
+        });
+        console.info('[WebRTCLiveStreamWindow] Keeping WebRTC viewer across a hidden tab', {
+          sessionId,
+          streamId,
+          connectionState: webRtcPeerRef.current?.connectionState ?? null,
+          inputReadyState: webRtcInputReliableChannelRef.current?.readyState ?? null,
+        });
         return;
       }
       markForegrounded('visibilitychange');
