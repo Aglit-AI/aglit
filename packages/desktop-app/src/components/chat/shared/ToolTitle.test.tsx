@@ -1,7 +1,21 @@
 import { describe, expect, it } from '@jest/globals';
 import { render, screen } from '@testing-library/react';
 
-import { ToolTitle } from './ToolTitle';
+import { ToolTitle, formatToolPresentationCaption } from './ToolTitle';
+
+describe('formatToolPresentationCaption', () => {
+  it('joins backend tool name, action, and reason', () => {
+    expect(
+      formatToolPresentationCaption({
+        displayName: 'Browser',
+        operationLabel: 'Click',
+        actionTitle: 'Click',
+        label: 'Browser',
+        reason: 'Accept the cookie banner',
+      })
+    ).toBe('Browser (Click) Accept the cookie banner');
+  });
+});
 
 describe('ToolTitle', () => {
   it('renders action title without injecting an emoji prefix', () => {
@@ -15,7 +29,7 @@ describe('ToolTitle', () => {
       />
     );
 
-    expect(screen.getByText('Wait For Message')).toBeTruthy();
+    expect(screen.getByText('System (Wait)')).toBeTruthy();
   });
 
   it('truncates labels using maxLength', () => {
@@ -45,7 +59,7 @@ describe('ToolTitle', () => {
       />
     );
 
-    expect(screen.getByText('Add Todos')).toBeTruthy();
+    expect(screen.getByText('Todo (Add Todos)')).toBeTruthy();
 
     rerender(
       <ToolTitle
@@ -58,22 +72,24 @@ describe('ToolTitle', () => {
       />
     );
 
-    expect(screen.getByText('Searching files…')).toBeTruthy();
+    expect(screen.getByText('File (Searching files…)')).toBeTruthy();
   });
 
-  it('prefers the audited tool reason over generic get and view action labels', () => {
+  it('shows tool name, action, and reason together', () => {
     render(
       <ToolTitle
         presentation={{
+          displayName: 'Desktop',
           operationLabel: 'View',
           actionTitle: 'View',
           label: 'Desktop',
           reason: 'Inspecting restored frame',
         }}
+        maxLength={0}
       />
     );
 
-    expect(screen.getByText('Inspecting restored frame')).toBeTruthy();
+    expect(screen.getByText('Desktop (View) Inspecting restored frame')).toBeTruthy();
   });
 
   it('never renders an empty title', () => {

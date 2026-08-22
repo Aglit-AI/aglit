@@ -3,11 +3,36 @@ import { memo } from 'react';
 import type { ToolPresentationModel } from '../../../stores/toolPresentationStore';
 
 type ToolTitleProps = {
-  presentation: Pick<ToolPresentationModel, 'operationLabel' | 'actionTitle' | 'label'> &
-    Partial<Pick<ToolPresentationModel, 'reason'>>;
+  presentation: Partial<
+    Pick<ToolPresentationModel, 'displayName' | 'operationLabel' | 'actionTitle' | 'label' | 'reason'>
+  >;
   maxLength?: number;
   className?: string;
   isPending?: boolean;
+};
+
+const normalizeCaptionPart = (value: string | null | undefined): string =>
+  typeof value === 'string' ? value.trim() : '';
+
+const isSameCaptionPart = (left: string, right: string): boolean =>
+  left.length > 0 && left.toLowerCase() === right.toLowerCase();
+
+export const formatToolPresentationCaption = ({
+  displayName,
+  operationLabel,
+  actionTitle,
+  label,
+  reason,
+}: ToolTitleProps['presentation']): string => {
+  const name = normalizeCaptionPart(displayName) || normalizeCaptionPart(label) || 'Tool';
+  const action = normalizeCaptionPart(operationLabel) || normalizeCaptionPart(actionTitle);
+  const distinctAction = action && !isSameCaptionPart(action, name) ? action : '';
+  const distinctReason = normalizeCaptionPart(reason);
+  const head = distinctAction ? `${name} (${distinctAction})` : name;
+  if (!distinctReason || isSameCaptionPart(distinctReason, name) || isSameCaptionPart(distinctReason, distinctAction)) {
+    return head;
+  }
+  return `${head} ${distinctReason}`;
 };
 
 const PROGRESSIVE_VERBS: Record<string, string> = {
@@ -67,14 +92,22 @@ export const ToolTitle = memo(function ToolTitle({
   const canonicalOperation = /^(Add Todos|View Todos|Mark Todo Done)$/i.test(
     presentation.operationLabel ?? ''
   );
-  const rawLabelCandidate = canonicalOperation
-    ? presentation.actionTitle
-    : presentation.reason ||
-      (presentation.operationLabel ? presentation.actionTitle : presentation.label);
-  const fallbackLabel = presentation.actionTitle || presentation.label || 'Tool';
-  const rawLabel = rawLabelCandidate?.trim() || fallbackLabel.trim() || 'Tool';
-  const displayLabel =
-    isPending && !canonicalOperation ? formatPendingToolTitle(rawLabel) : rawLabel;
-  const label = maxLength > 0 ? truncate(displayLabel, maxLength) : displayLabel;
+  const pendingPresentation =
+    isPending && !canonicalOperation
+      ? {
+          ...presentation,
+          actionTitle: presentation.actionTitle
+            ? formatPendingToolTitle(presentation.actionTitle)
+            : presentation.actionTitle,
+          operationLabel: presentation.operationLabel
+            ? formatPendingToolTitle(presentation.operationLabel)
+            : presentation.operationLabel,
+          label: presentation.actionTitle || presentation.operationLabel
+            ? presentation.label
+            : formatPendingToolTitle(presentation.label || presentation.displayName || 'Tool'),
+        }
+      : presentation;
+  const rawLabel = formatToolPresentationCaption(pendingPresentation);
+  const label = maxLength > 0 ? truncate(rawLabel, maxLength) : rawLabel;
   return <span className={className}>{label}</span>;
 });

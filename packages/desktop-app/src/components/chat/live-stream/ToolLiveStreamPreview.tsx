@@ -13,6 +13,7 @@ import {
 } from '../../../stores/liveStreamStore';
 import { SecureImage, fetchTextWithSignedHeaders } from '../../shared/SecureMedia';
 import { StreamFooter } from '../../shared/StreamFooter';
+import { ToolPillIcon } from '../shared/ToolPillIcon';
 import { ToolPreviewHeader } from '../tools/components/ToolPreviewHeader';
 import { TerminalStreamView } from './TerminalStreamView';
 import { capTerminalContentForVariant } from './terminalContentLimits';
@@ -36,6 +37,8 @@ interface ToolLiveStreamPreviewProps {
   streamLabel?: string | null;
   streamSubLabel?: string | null;
   streamIcon?: string | null;
+  actionLabel?: string | null;
+  reason?: string | null;
   emptyLabel?: string | null;
   className?: string;
   footer?: ReactNode;
@@ -70,6 +73,9 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   overlay,
   streamLabel,
   streamSubLabel,
+  streamIcon,
+  actionLabel,
+  reason,
   emptyLabel: rawEmptyLabel,
   className = '',
   footer,
@@ -400,11 +406,13 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   const [archivedTerminalLoading, setArchivedTerminalLoading] = useState(false);
   const [isImageLoading, setIsImageLoading] = useState(false);
   const [hasLoadedImage, setHasLoadedImage] = useState(false);
+  const [failedFrameSrc, setFailedFrameSrc] = useState<string | null>(null);
   const lastDisplayedFrameSrcRef = useRef<string | null>(null);
 
   useEffect(() => {
     setHasLoadedImage(false);
     setIsImageLoading(false);
+    setFailedFrameSrc(null);
     lastDisplayedFrameSrcRef.current = null;
   }, [streamId, preferredSessionId]);
 
@@ -602,27 +610,58 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
     parsedStreamLabels.primary && parsedStreamLabels.primary !== title
       ? `${title} · ${parsedStreamLabels.primary}`
       : title;
+  const trimmedActionLabel = typeof actionLabel === 'string' ? actionLabel.trim() : '';
+  const trimmedReason = typeof reason === 'string' ? reason.trim() : '';
+  const headerIcon = streamIcon ? (
+    <ToolPillIcon
+      src={streamIcon}
+      sizeClassName="h-3.5 w-3.5"
+      fallback={<MonitorPlay size={12} />}
+    />
+  ) : (
+    <MonitorPlay size={12} />
+  );
+  const loadedFrameSrc =
+    displayFrameSrc && failedFrameSrc !== displayFrameSrc ? displayFrameSrc : null;
 
   return (
     <div className={`space-y-2 text-black ${className}`}>
       {!hideHeader ? (
         <div className={headerClassName}>
-          <ToolPreviewHeader icon={<MonitorPlay size={12} />} title={previewTitle} />
-          {parsedStreamLabels.secondary ? (
+          <ToolPreviewHeader
+            icon={headerIcon}
+            title={previewTitle}
+            status={
+              trimmedActionLabel ? (
+                <span className="text-[10px] font-normal text-neutral-400">
+                  ({trimmedActionLabel})
+                </span>
+              ) : undefined
+            }
+          />
+          {trimmedReason ? (
+            <div className={`mt-0.5 truncate text-black/60 italic ${streamSubLabelTextClass}`}>
+              {trimmedReason}
+            </div>
+          ) : parsedStreamLabels.secondary ? (
             <div className={`mt-0.5 truncate text-black/60 ${streamSubLabelTextClass}`}>
               {parsedStreamLabels.secondary}
             </div>
           ) : null}
         </div>
       ) : null}
-      <div className="relative h-40 overflow-hidden rounded-lg border border-black/10 bg-black">
-        {displayFrameSrc ? (
-          <div className="relative h-full w-full overflow-hidden bg-black">
+      <div
+        className={`relative h-40 overflow-hidden rounded-lg border border-black/10 ${
+          hasTerminalContent || iPhoneEmptyPreview ? 'bg-black' : 'bg-zinc-100'
+        }`}
+      >
+        {loadedFrameSrc ? (
+          <div className="relative h-full w-full overflow-hidden bg-zinc-100">
             <SecureImage
-              src={displayFrameSrc}
+              src={loadedFrameSrc}
               assetId={displayFrameAssetId ?? undefined}
               alt={t('liveStream.preview.imageAlt')}
-              className="h-full w-full select-none object-contain"
+              className="h-full w-full select-none object-cover object-top"
               style={maxHeight ? { maxHeight } : undefined}
               draggable={false}
               onLoad={() => {
@@ -630,15 +669,16 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
                 setIsImageLoading(false);
                 logPreview('image-loaded', {
                   streamId: streamId ?? null,
-                  src: displayFrameSrc,
+                  src: loadedFrameSrc,
                 });
               }}
               onError={() => {
-                setHasLoadedImage(true);
+                setFailedFrameSrc(loadedFrameSrc);
+                setHasLoadedImage(false);
                 setIsImageLoading(false);
                 logPreview('image-error', {
                   streamId: streamId ?? null,
-                  src: displayFrameSrc,
+                  src: loadedFrameSrc,
                 });
               }}
             />
@@ -733,7 +773,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
           <div className="px-4 py-6 text-center text-sm text-slate-400/80">{emptyLabel}</div>
         ) : null}
       </div>
-      {footer && !displayFrameSrc && !hasTerminalContent ? (
+      {footer && !loadedFrameSrc && !hasTerminalContent ? (
         <StreamFooter className="bg-white py-2 text-black">{footer}</StreamFooter>
       ) : null}
     </div>

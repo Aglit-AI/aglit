@@ -900,6 +900,8 @@ function FormattedToolRequestAndResponseComponent({
         ? (resolveSessionAssetSrc([previewFrame.path]) ?? previewFrame.path)
         : extractScreenshotUrl(result, previewMeta);
     const appIcon = toTrimmedString(previewMeta?.appIcon) ?? undefined;
+    const displayName = toTrimmedString(previewMeta?.displayName) ?? title;
+    const actionLabel = toTrimmedString(previewMeta?.actionLabel) ?? undefined;
     if (showResponse) {
       let stdout: string | null = null;
       let stderr: string | null = null;
@@ -941,7 +943,8 @@ function FormattedToolRequestAndResponseComponent({
           stderr={stderr}
           appIcon={appIcon}
           screenshotUrl={frameSrc}
-          title={title}
+          title={displayName}
+          actionLabel={actionLabel}
         />
       );
     }
@@ -951,7 +954,8 @@ function FormattedToolRequestAndResponseComponent({
         reason={args.x_aglit_ai_tool_reason}
         appIcon={appIcon}
         screenshotUrl={frameSrc}
-        title={title}
+        title={displayName}
+        actionLabel={actionLabel}
       />
     );
   };
@@ -1413,6 +1417,9 @@ function FormattedToolRequestAndResponseComponent({
               text={((args.text ?? args.value) as string | undefined) ?? ''}
               selector={args.selector as string | undefined}
               screenshotUrl={frameSrc}
+              displayName={toTrimmedString(previewMeta?.displayName) ?? undefined}
+              actionLabel={toTrimmedString(previewMeta?.actionLabel) ?? undefined}
+              appIcon={toTrimmedString(previewMeta?.appIcon) ?? undefined}
             />
           );
         }
@@ -1747,6 +1754,7 @@ function FormattedToolRequestAndResponseComponent({
               displayId={meta?.displayId as number | undefined}
               appName={appName}
               displayName={desktopDisplayName}
+              actionLabel={desktopActionLabel}
               windowTitle={windowTitle}
               appIcon={desktopAppIcon}
               streamId={previewStreamId}
@@ -1817,6 +1825,8 @@ function FormattedToolRequestAndResponseComponent({
               overlay={overlay ?? null}
               streamLabel={streamLabel}
               streamIcon={streamIcon}
+              displayName={desktopDisplayName}
+              actionLabel={desktopActionLabel}
               streamId={previewStreamId}
               streamSessionId={previewStreamSessionId}
               resolveStreamById={effectiveResolveStreamById}

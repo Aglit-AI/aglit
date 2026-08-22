@@ -157,12 +157,13 @@ export const BrowserClickPreview = memo(
           overlay={overlay ?? null}
           streamLabel={displayName ?? undefined}
           streamIcon={appIcon ?? undefined}
+          actionLabel={actionLabel}
+          reason={reason}
           streamId={streamId ?? undefined}
           streamSessionId={streamSessionId ?? undefined}
           resolveStreamById={resolveStreamById}
           resolveAssetUrl={resolveAssetUrl}
           preferLiveStreamFrames
-          emptyLabel={null}
           footer={
             x !== undefined && y !== undefined ? (
               <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-300">
@@ -230,15 +231,37 @@ interface BrowserTypePreviewProps {
   reason?: string;
   selector?: string;
   screenshotUrl?: string;
+  displayName?: string;
+  actionLabel?: string;
+  appIcon?: string;
 }
 
 export const BrowserTypePreview = memo(
-  ({ text, reason, selector, screenshotUrl }: BrowserTypePreviewProps) => {
+  ({
+    text,
+    reason,
+    selector,
+    screenshotUrl,
+    displayName,
+    actionLabel,
+    appIcon,
+  }: BrowserTypePreviewProps) => {
     const { t } = useTypedTranslation();
     return (
       <ScreenshotPreview
-        title={t('toolPreviews.browser.typeText')}
-        icon={<Type size={16} />}
+        title={displayName ?? t('toolPreviews.browser.typeText')}
+        icon={
+          appIcon ? (
+            <ToolPillIcon src={appIcon} sizeClassName="h-3.5 w-3.5" fallback={<Type size={12} />} />
+          ) : (
+            <Type size={16} />
+          )
+        }
+        status={
+          actionLabel ? (
+            <span className="text-[10px] font-normal text-neutral-400">({actionLabel})</span>
+          ) : undefined
+        }
         reason={reason}
         screenshotUrl={screenshotUrl}
       >
@@ -332,6 +355,7 @@ interface BrowserJavaScriptPreviewProps {
   appIcon?: string;
   screenshotUrl?: string;
   title?: string;
+  actionLabel?: string;
 }
 
 /** Request preview - shows only the code */
@@ -346,6 +370,7 @@ const JavaScriptPreviewInner = ({
   appIcon,
   screenshotUrl,
   title,
+  actionLabel,
 }: BrowserJavaScriptPreviewProps) => {
   const { t } = useTypedTranslation();
   return (
@@ -357,6 +382,11 @@ const JavaScriptPreviewInner = ({
         ) : (
           <Globe size={12} />
         )
+      }
+      status={
+        actionLabel ? (
+          <span className="text-[10px] font-normal text-neutral-400">({actionLabel})</span>
+        ) : undefined
       }
       reason={reason}
       screenshotUrl={screenshotUrl}
@@ -377,15 +407,28 @@ interface BrowserJavaScriptResponsePreviewProps {
   appIcon?: string;
   screenshotUrl?: string;
   title?: string;
+  actionLabel?: string;
 }
 
 /** Response preview - shows stdout/stderr from JS execution */
 export const BrowserJavaScriptResponsePreview = memo(
-  ({ stdout, stderr, appIcon, screenshotUrl, title }: BrowserJavaScriptResponsePreviewProps) => {
+  ({
+    stdout,
+    stderr,
+    appIcon,
+    screenshotUrl,
+    title,
+    actionLabel,
+  }: BrowserJavaScriptResponsePreviewProps) => {
     const { t } = useTypedTranslation();
     return (
       <ScreenshotPreview
         title={title ?? t('toolPreviews.browser.executeJavaScript')}
+        status={
+          actionLabel ? (
+            <span className="text-[10px] font-normal text-neutral-400">({actionLabel})</span>
+          ) : undefined
+        }
         icon={
           appIcon ? (
             <ToolPillIcon

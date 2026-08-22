@@ -32,7 +32,22 @@ export const BrowserNavigateResponse = memo(
       typeof _meta?.appIcon === 'string' && _meta.appIcon.trim().length > 0
         ? _meta.appIcon.trim()
         : null;
-    const actionLabel = args.action === 'open_tab' ? 'Open tab' : 'Navigate';
+    const displayName =
+      typeof _meta?.displayName === 'string' && _meta.displayName.trim().length > 0
+        ? _meta.displayName.trim()
+        : null;
+    const actionLabel =
+      typeof _meta?.actionLabel === 'string' && _meta.actionLabel.trim().length > 0
+        ? _meta.actionLabel.trim()
+        : args.action === 'open_tab'
+          ? 'Open tab'
+          : 'Navigate';
+    const toolReason =
+      typeof _meta?.toolReason === 'string' && _meta.toolReason.trim().length > 0
+        ? _meta.toolReason.trim()
+        : typeof args.x_aglit_ai_tool_reason === 'string'
+          ? args.x_aglit_ai_tool_reason.trim()
+          : null;
 
     return (
       <ScreenshotPreview
@@ -40,11 +55,15 @@ export const BrowserNavigateResponse = memo(
         icon={<BrowserToolIcon appIcon={appIcon} />}
         title={
           success
-            ? title
-              ? `${actionLabel} · ${title}`
-              : actionLabel
+            ? displayName ?? (title ? `${actionLabel} · ${title}` : actionLabel)
             : t('toolResponse.navigationFailed')
         }
+        status={
+          success && actionLabel ? (
+            <span className="text-[10px] font-normal text-neutral-400">({actionLabel})</span>
+          ) : undefined
+        }
+        reason={toolReason}
       >
         <div className="text-[10px] text-muted-foreground">
           <a

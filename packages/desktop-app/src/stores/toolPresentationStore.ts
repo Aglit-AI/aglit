@@ -326,7 +326,6 @@ export const resolveToolPresentationModel = ({
   const presentation = ensuredExecution?.presentation ?? basePresentation;
   const presentedDisplayName = normalizeOptionalString(presentation.displayName);
   const displayName =
-    todoActionLabel ??
     customToolName ??
     (pendingApproval && isGenericApprovalLabel(presentedDisplayName)
       ? null

@@ -14,6 +14,7 @@ interface DesktopViewPreviewProps {
   displayId?: number;
   appName?: string;
   displayName?: string;
+  actionLabel?: string;
   windowTitle?: string;
   appIcon?: string;
   streamId?: string | null;
@@ -30,6 +31,7 @@ export const DesktopViewPreview = memo(
     displayId,
     appName,
     displayName,
+    actionLabel,
     windowTitle,
     appIcon,
     streamId,
@@ -50,15 +52,15 @@ export const DesktopViewPreview = memo(
         title={title}
         frameSrc={screenshotUrl}
         streamLabel={windowTitle ?? appName ?? title}
-        streamSubLabel={reason}
         streamIcon={appIcon}
+        actionLabel={actionLabel}
+        reason={reason}
         streamId={streamId}
         streamSessionId={streamSessionId}
         fallbackFrame={fallbackFrame}
         resolveStreamById={resolveStreamById}
         resolveAssetUrl={resolveAssetUrl}
         preferLiveStreamFrames
-        emptyLabel={null}
       />
     );
   }
@@ -94,6 +96,8 @@ interface DesktopClickPreviewProps {
   overlay?: { xPercent: number; yPercent: number } | null;
   streamLabel?: string | null;
   streamIcon?: string | null;
+  displayName?: string;
+  actionLabel?: string;
   streamId?: string | null;
   streamSessionId?: string | null;
   resolveStreamById?: (streamId: string) => LiveStream | null;
@@ -111,6 +115,8 @@ export const DesktopClickPreview = memo(
     overlay,
     streamLabel,
     streamIcon,
+    displayName,
+    actionLabel,
     streamId,
     streamSessionId,
     resolveStreamById,
@@ -121,17 +127,18 @@ export const DesktopClickPreview = memo(
       return (
         <div className="space-y-2">
           <ToolLiveStreamPreview
-            title={t('toolPreviews.desktop.click')}
+            title={displayName ?? t('toolPreviews.desktop.click')}
             frameSrc={frameSrc}
             overlay={overlay ?? null}
             streamLabel={streamLabel ?? undefined}
             streamIcon={streamIcon ?? undefined}
+            actionLabel={actionLabel}
+            reason={reason}
             streamId={streamId ?? undefined}
             streamSessionId={streamSessionId ?? undefined}
             resolveStreamById={resolveStreamById}
             resolveAssetUrl={resolveAssetUrl}
             preferLiveStreamFrames
-            emptyLabel={null}
             footer={
               <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-300">
                 <span>
