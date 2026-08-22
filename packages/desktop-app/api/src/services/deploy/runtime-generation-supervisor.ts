@@ -1925,7 +1925,27 @@ export class RuntimeGenerationSupervisor {
         : undefined;
     const seq =
       typeof packet.seq === 'number' && Number.isFinite(packet.seq) ? packet.seq : undefined;
+    const timing = {
+      generationId: generation.id,
+      remotePort: generation.remotePort,
+      sessionId: request.sessionId,
+      inputType,
+      inputDebugId,
+      seq,
+    };
     await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const settle = (error?: Error): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        if (error) {
+          reject(error);
+          return;
+        }
+        resolve();
+      };
       const upstream = http.request(
         {
           host: '127.0.0.1',
@@ -1941,37 +1961,54 @@ export class RuntimeGenerationSupervisor {
         response => {
           response.resume();
           response.on('end', () => {
+            const acceptMs = Date.now() - startedAt;
             const status = response.statusCode ?? 500;
             if (status >= 200 && status < 300) {
-              const elapsedMs = Date.now() - startedAt;
-              if (elapsedMs >= PERSISTENT_PUBLISHER_SLOW_INPUT_MS) {
-                console.warn('[DeploySupervisor] Slow desktop input dispatch', {
-                  generationId: generation.id,
-                  remotePort: generation.remotePort,
-                  sessionId: request.sessionId,
-                  inputType,
-                  inputDebugId,
-                  seq,
-                  elapsedMs,
+              if (acceptMs >= PERSISTENT_PUBLISHER_SLOW_INPUT_MS) {
+                console.warn('[DeploySupervisor] Slow desktop input accept', {
+                  ...timing,
+                  acceptMs,
                 });
               }
-              resolve();
               return;
             }
-            reject(new Error(`Desktop input dispatch returned HTTP ${status}`));
+            console.warn('[DeploySupervisor] Desktop input dispatch returned HTTP error', {
+              ...timing,
+              status,
+              acceptMs,
+            });
           });
         }
       );
       upstream.setTimeout(timeoutMs, () => {
+        if (settled) {
+          // The localhost write already completed. Do not RST a generation that
+          // is just slow to accept — that used to drop clicks and keystrokes.
+          return;
+        }
         const elapsedMs = Date.now() - startedAt;
-        upstream.destroy(
-          new Error(
-            `Desktop input dispatch timed out (type=${inputType}, inputDebugId=${inputDebugId ?? 'missing'}, seq=${seq ?? 'missing'}, elapsedMs=${elapsedMs}, timeoutMs=${timeoutMs})`
-          )
+        const error = new Error(
+          `Desktop input dispatch timed out (type=${inputType}, inputDebugId=${inputDebugId ?? 'missing'}, seq=${seq ?? 'missing'}, elapsedMs=${elapsedMs}, timeoutMs=${timeoutMs})`
         );
+        upstream.destroy(error);
+        settle(error);
       });
-      upstream.on('error', reject);
-      upstream.end(body);
+      upstream.on('error', error => {
+        settle(error instanceof Error ? error : new Error(String(error)));
+      });
+      // Time-to-relay is the localhost write, not generation accept. Waiting for
+      // the HTTP 200 serialized every later click/key behind a stalled event loop
+      // (250ms-3s in production logs).
+      upstream.end(body, () => {
+        const writeMs = Date.now() - startedAt;
+        if (writeMs >= PERSISTENT_PUBLISHER_SLOW_INPUT_MS) {
+          console.warn('[DeploySupervisor] Slow desktop input relay write', {
+            ...timing,
+            writeMs,
+          });
+        }
+        settle();
+      });
     });
   }
 

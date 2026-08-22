@@ -155,7 +155,18 @@ describe('RuntimeGenerationSupervisor managed app paths', () => {
         const request = new PassThrough() as any;
         request.setTimeout = jest.fn();
         request.destroy = jest.fn();
-        request.end = jest.fn(() => {
+        request.end = jest.fn((chunk?: unknown, encodingOrCb?: unknown, maybeCb?: unknown) => {
+          const cb =
+            typeof maybeCb === 'function'
+              ? maybeCb
+              : typeof encodingOrCb === 'function'
+                ? encodingOrCb
+                : typeof chunk === 'function'
+                  ? chunk
+                  : null;
+          if (typeof cb === 'function') {
+            cb();
+          }
           callback(response);
           response.end();
         });
@@ -171,6 +182,64 @@ describe('RuntimeGenerationSupervisor managed app paths', () => {
       expect.objectContaining({ port: 49218 }),
       expect.any(Function)
     );
+  });
+
+  it('relays persistent publisher input without waiting for generation HTTP accept', async () => {
+    const supervisor = new RuntimeGenerationSupervisor({
+      autostartGeneration: false,
+      startTunnel: false,
+    }) as any;
+    supervisor.state = {
+      activeGenerationId: 'next',
+      updatedAt: Date.now(),
+      sessionPins: { 'sessionId:viewer-session': 'next' },
+      generations: {
+        next: {
+          id: 'next',
+          appPath: '/Applications/Aglit AI.app',
+          mainPort: 49237,
+          remotePort: 49238,
+          status: 'ready',
+          startedAt: Date.now(),
+        },
+      },
+    };
+
+    let respond: (() => void) | null = null;
+    jest.spyOn(require('http'), 'request').mockImplementation((_options: any, callback: any) => {
+      const response = new PassThrough() as any;
+      response.statusCode = 204;
+      const request = new PassThrough() as any;
+      request.setTimeout = jest.fn();
+      request.destroy = jest.fn();
+      request.end = jest.fn((chunk?: unknown, encodingOrCb?: unknown, maybeCb?: unknown) => {
+        const cb =
+          typeof maybeCb === 'function'
+            ? maybeCb
+            : typeof encodingOrCb === 'function'
+              ? encodingOrCb
+              : typeof chunk === 'function'
+                ? chunk
+                : null;
+        if (typeof cb === 'function') {
+          cb();
+        }
+        respond = () => {
+          callback(response);
+          response.end();
+        };
+      });
+      return request;
+    });
+
+    const startedAt = Date.now();
+    await supervisor.dispatchPersistentPublisherInput(
+      { agentId: 'root-agent', sessionId: 'viewer-session' },
+      { type: 'type', text: 'a', inputDebugId: 'type-relay' }
+    );
+    expect(Date.now() - startedAt).toBeLessThan(50);
+    expect(respond).toEqual(expect.any(Function));
+    respond?.();
   });
 
   it('skips an externally occupied recovery port pair', () => {

@@ -60,6 +60,11 @@ const getPacketMaxAgeMs = (packet: RemoteDesktopInputPacket): number =>
     ? VOLATILE_INPUT_MAX_AGE_MS
     : RELIABLE_INPUT_MAX_AGE_MS;
 
+const isVolatileRemoteDesktopInput = (type: unknown): boolean =>
+  type === 'move' || type === 'mouseDrag' || type === 'scroll';
+
+const SLOW_INPUT_RELAY_LOG_MS = 250;
+
 export type CloudflareRealtimePublisherOptions = {
   api: CloudflareRealtimeSessionApi;
   correlationId: string;
@@ -556,25 +561,34 @@ export class CloudflareRealtimePublisher {
           }
           return;
         }
-        // RTCDataChannel preserves message order, but invoking the async HID dispatcher
-        // concurrently destroys that guarantee. Mobile keyboards commonly emit one `type`
-        // packet per character, so overlapping dispatches can drop/reorder a fast phrase and
-        // race Backspace/Return behind printable text. Keep one promise tail per viewer so
-        // reliable input reaches the OS in wire order. Volatile pointer work resolves without
-        // waiting for the native helper and therefore does not accumulate behind movement.
-        const dispatch = transport.dispatchTail
-          .catch(() => {
-            // A failed action must not poison later input for this viewer.
-          })
-          .then(() => {
-            // Closing/superseding a viewer is also a cancellation boundary for packets that were
-            // accepted but had not started native delivery yet.
-            if (!transport.active) return;
-            return this.options.onInput(packet, viewerSessionId);
+        // Reliable keyboard/clicks must stay in DataChannel order. Volatile
+        // move/scroll/mouseDrag used to share that same tail, so a slow
+        // supervisor HTTP accept (250ms-3s in production logs) delayed typing.
+        const relayInput = (): Promise<void> => {
+          if (!transport.active) return Promise.resolve();
+          const relayStartedAt = Date.now();
+          return Promise.resolve(this.options.onInput(packet, viewerSessionId)).finally(() => {
+            const relayMs = Date.now() - relayStartedAt;
+            if (relayMs >= SLOW_INPUT_RELAY_LOG_MS && !isVolatileRemoteDesktopInput(packet.type)) {
+              console.warn('[CloudflareRealtimePublisher] Slow desktop input relay', {
+                viewerSessionId,
+                type: packet.type,
+                seq: packet.seq,
+                inputDebugId: packet.inputDebugId,
+                packetAgeMs,
+                relayMs,
+              });
+            }
           });
-        transport.dispatchTail = dispatch.catch(() => {
-          // Keep the serialized tail fulfilled while handling the original rejection below.
-        });
+        };
+        const dispatch = isVolatileRemoteDesktopInput(packet.type)
+          ? relayInput()
+          : transport.dispatchTail.catch(() => undefined).then(relayInput);
+        if (!isVolatileRemoteDesktopInput(packet.type)) {
+          transport.dispatchTail = dispatch.catch(() => {
+            // Keep the serialized tail fulfilled while handling the original rejection below.
+          });
+        }
         // This acknowledgement is the transport acceptance boundary, not completion of a
         // potentially slow native HID side effect. Waiting for OS delivery here made healthy
         // fast-typing bursts exceed the viewer's liveness timer and reconnect mid-input.
