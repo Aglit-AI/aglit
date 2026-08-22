@@ -39,7 +39,25 @@ describe('resolvePersistentPublisherPublicApiBaseUrl', () => {
     await expect(
       resolvePersistentPublisherPublicApiBaseUrl(
         'https://app.aglit.ai',
-        async () => new Response('ok', { status: 200 })
+        async () =>
+          new Response(JSON.stringify({ status: 'healthy' }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })
+      )
+    ).resolves.toBe('http://127.0.0.1:8787');
+  });
+
+  it('prefers an orchestration-provided origin over the production fallback', async () => {
+    delete process.env.AGLIT_PERSISTENT_PUBLISHER_PUBLIC_API_BASE_URL;
+    process.env.AGLIT_PUBLIC_API_BASE_URL = 'https://app.aglit.ai';
+    await expect(
+      resolvePersistentPublisherPublicApiBaseUrl(
+        'https://app.aglit.ai',
+        async () => {
+          throw new Error('should not probe when orchestration provides an origin');
+        },
+        'http://127.0.0.1:8787/'
       )
     ).resolves.toBe('http://127.0.0.1:8787');
   });

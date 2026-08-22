@@ -73,9 +73,24 @@ packaged runtime. In that mode the local Public API must proxy device tunnels to
 `AGLIT_LOCAL_REMOTE_ACCESS_PORT` (49118, the packaged deploy supervisor), not the unused 55218
 Electron port. `https://app.aglit.dev` is a local-dev surface: the worker uses
 `DEV_REMOTE_ACCESS_ORIGIN` instead of `https://{deviceId}-api.aglit.dev`.
-The packaged persistent publisher probes `http://127.0.0.1:8787/health` before each signed
-Realtime registration. When local `pnpm run dev` is serving that worker, publisher sessions are
-written to the same local KV that `viewer-source` reads; otherwise it keeps `https://app.aglit.ai`.
+The local Public API worker executes locally so `/remote-access/api/auth` can reach the
+packaged supervisor at `DEV_REMOTE_ACCESS_ORIGIN` (`127.0.0.1:49118`). Wrangler `--remote`
+would run that worker on Cloudflare's edge, where localhost device proxying returns
+Cloudflare 1003 and leaves remote bootstrap frozen. Default local-dev KV is isolated
+(persisted under `.wrangler/state/dev`), including users and Realtime publisher records.
+Sign in on `app.aglit.dev` creates that local account through the normal public auth flow.
+The packaged publisher probes `http://127.0.0.1:8787/health` and, when that worker is up,
+registers new sessions through the same local worker instead of production. Local-dev
+orchestration also includes `publicApiBaseUrl: http://127.0.0.1:8787` so a host whose
+env still points at production writes source-active records into the isolated local KV
+the web viewer reads. An empty local source list must not `forceRestart` the host
+publisher; that tears down a healthy session registered in a different store.
+
+Production uses the same auth bootstrap path: the public API worker proxies
+`POST /remote-access/api/auth` to the device alias. Cloudflare origin pages such as
+`error code: 1003`, 1033, and 5xx tunnel statuses are retryable `tunnel_unreachable`
+failures, not login/verification failures. Bootstrap must keep the scoped chat route and
+show a device-unavailable retry instead of remounting `needs_email`.
 
 ## Browser route canonicalization
 

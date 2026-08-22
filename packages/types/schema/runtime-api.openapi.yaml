@@ -564,6 +564,9 @@ paths:
                 forceRestart:
                   type: boolean
                   description: Replace an already-ready publisher after its provider source was invalidated.
+                publicApiBaseUrl:
+                  type: string
+                  description: Optional Public API origin the host publisher should use to store source records. Local-dev sends http://127.0.0.1:8787 so viewer-source reads the same store the host writes.
       responses:
         '202':
           description: Publisher orchestration accepted by the persistent supervisor.

@@ -140,6 +140,9 @@ export const createRemoteDesktopRealtimeHandlers = (
       streamType: 'desktop' as const,
       ...(input.viewerSessionId ? { viewerSessionId: input.viewerSessionId } : {}),
       ...(input.forceRestart ? { forceRestart: true } : {}),
+      ...((env.ENVIRONMENT ?? '').trim().toLowerCase() === 'development'
+        ? { publicApiBaseUrl: 'http://127.0.0.1:8787' }
+        : {}),
     };
     const orchestrationBody = JSON.stringify(orchestrationInput);
     const orchestrationRuntimeClient = createRuntimeApiClient({
@@ -176,6 +179,63 @@ export const createRemoteDesktopRealtimeHandlers = (
     const errorCode =
       trimOptionalString(payload?.code) || trimOptionalString(payload?.error) || 'unknown_error';
     throw new Error(`Persistent publisher orchestration failed (${response.status}: ${errorCode})`);
+  };
+
+  const scheduleBackgroundWork = (c: HonoRequestContext, promise: Promise<unknown>): void => {
+    const executionCtx = (() => {
+      try {
+        return (c.executionCtx as { waitUntil?: (next: Promise<unknown>) => void }) || null;
+      } catch {
+        return null;
+      }
+    })();
+    if (executionCtx?.waitUntil) {
+      executionCtx.waitUntil(promise);
+      return;
+    }
+    void promise;
+  };
+
+  const wakePersistentPublisher = async (input: {
+    c: HonoRequestContext;
+    authenticatedUser: AuthenticatedUser;
+    registeredUserId: string;
+    record: CloudflareRealtimeSessionRecord;
+    forceRestart?: boolean;
+    targetOrigin?: string;
+    viewerSessionId?: string;
+  }): Promise<void> => {
+    let targetOrigin = input.targetOrigin;
+    if (!targetOrigin) {
+      const resolved = await resolveWorkspaceTunnelBaseUrl(
+        input.c,
+        input.record.workspaceId,
+        input.registeredUserId,
+        input.record.deviceId,
+        'query',
+        generateNonce(),
+        input.authenticatedUser.email
+      );
+      if (typeof resolved !== 'string') return;
+      targetOrigin = resolved;
+    }
+    const promise = orchestratePersistentRemoteDesktopPublisher({
+      authenticatedUser: input.authenticatedUser,
+      env: getRemoteEnv(input.c),
+      forceRestart: input.forceRestart,
+      record: input.record,
+      registeredUserId: input.registeredUserId,
+      targetOrigin,
+      viewerSessionId: input.viewerSessionId,
+    }).catch(error => {
+      console.warn('[RemoteDesktopRealtime] Persistent publisher wake failed', {
+        deviceId: input.record.deviceId,
+        streamId: input.record.streamId,
+        forceRestart: Boolean(input.forceRestart),
+        message: error instanceof Error ? error.message : String(error),
+      });
+    });
+    scheduleBackgroundWork(input.c, promise);
   };
 
   const handleCreateRemoteDesktopRealtimeSession = async (c: HonoRequestContext) => {
@@ -343,14 +403,6 @@ export const createRemoteDesktopRealtimeHandlers = (
       participantSubject,
     });
     try {
-      const forcePublisherRestart =
-        participantRole === 'viewer' &&
-        (
-          await listCloudflareRealtimeSessionsForSourceScope(env, {
-            deviceId,
-            streamId,
-          })
-        ).length === 0;
       const providerPayload = await callCloudflareRealtime(env, {
         action: 'create-session',
         // The nonce prevents a reconnect from aliasing the previous peer onto the same provider
@@ -388,7 +440,6 @@ export const createRemoteDesktopRealtimeHandlers = (
         const orchestrationPromise = orchestratePersistentRemoteDesktopPublisher({
           authenticatedUser,
           env,
-          forceRestart: forcePublisherRestart,
           record: {
             realtimeSessionId,
             participantId,
@@ -826,6 +877,15 @@ export const createRemoteDesktopRealtimeHandlers = (
           deviceId: authorized.record.deviceId,
           streamId: authorized.record.streamId,
         });
+        if (authorized.authenticatedUser && authorized.registeredUserId) {
+          await wakePersistentPublisher({
+            c,
+            authenticatedUser: authorized.authenticatedUser,
+            registeredUserId: authorized.registeredUserId,
+            record: authorized.record,
+            forceRestart: true,
+          });
+        }
       }
       if (Array.isArray(responsePayload.tracks)) {
         await storeCloudflareRealtimeSession(getRemoteEnv(c), {
@@ -853,6 +913,15 @@ export const createRemoteDesktopRealtimeHandlers = (
           deviceId: authorized.record.deviceId,
           streamId: authorized.record.streamId,
         });
+        if (authorized.authenticatedUser && authorized.registeredUserId) {
+          await wakePersistentPublisher({
+            c,
+            authenticatedUser: authorized.authenticatedUser,
+            registeredUserId: authorized.registeredUserId,
+            record: authorized.record,
+            forceRestart: true,
+          });
+        }
       }
       return handleCloudflareRealtimeError(error, respond);
     }
@@ -1319,6 +1388,23 @@ export const createRemoteDesktopRealtimeHandlers = (
         200
       );
     }
+    await wakePersistentPublisher({
+      c,
+      authenticatedUser,
+      registeredUserId,
+      record: {
+        realtimeSessionId: '',
+        participantId: '',
+        participantRole: 'viewer',
+        participantSubject: registeredUserId,
+        deviceId,
+        workspaceId,
+        chatSessionId,
+        agentId,
+        streamId,
+        createdAt: new Date().toISOString(),
+      },
+    });
     return respond(
       { error: 'publisher_not_ready', message: 'No ready publisher exists for this stream scope.' },
       404

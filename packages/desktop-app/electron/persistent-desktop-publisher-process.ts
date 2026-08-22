@@ -127,6 +127,9 @@ class ElectronPublisherProcess implements PersistentDesktopPublisherProcess {
   isReady() {
     return this.published;
   }
+  get desiredPublicApiBaseUrl() {
+    return this.desired?.publicApiBaseUrl;
+  }
   updateRelease() {}
   private requestKey(request: PersistentDesktopPublisherOrchestration): string {
     return request.viewerSessionId
@@ -270,8 +273,8 @@ export const createElectronPersistentDesktopPublisherLifecycle = (options: {
   const processes = new Map<number, ElectronPublisherProcess>();
   const identity = readManagedDeviceIdentity(options.userDataPath, options.deviceId);
   const fallbackPublicApiBaseUrl = options.publicApiBaseUrl || 'https://app.aglit.ai';
-  const resolveSignedRequestBaseUrl = () =>
-    resolvePersistentPublisherPublicApiBaseUrl(fallbackPublicApiBaseUrl);
+  const resolveSignedRequestBaseUrl = (requestOrigin?: string | null) =>
+    resolvePersistentPublisherPublicApiBaseUrl(fallbackPublicApiBaseUrl, fetch, requestOrigin);
   const current = (event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) => {
     const process = processes.get(event.sender.id);
     if (!process) throw new Error('Untrusted persistent publisher IPC sender');
@@ -289,15 +292,21 @@ export const createElectronPersistentDesktopPublisherLifecycle = (options: {
     return { deviceId: identity.deviceId, keyFingerprint: identity.keyFingerprint };
   });
   options.ipcMain.handle(channels.invokeManagedDevice, async (event, request) => {
-    current(event);
+    const process = current(event);
     if (
       request.deviceId !== identity.deviceId ||
       request.keyFingerprint !== identity.keyFingerprint
     ) {
       throw new Error('Managed-device publisher signature scope mismatch');
     }
+    const baseUrl = await resolveSignedRequestBaseUrl(process.desiredPublicApiBaseUrl);
+    console.info('[PersistentDesktopPublisher] invoke-managed-device', {
+      deviceId: identity.deviceId,
+      publicApiOrigin: baseUrl,
+      path: request.path,
+    });
     return signedManagedDeviceRequest({
-      baseUrl: await resolveSignedRequestBaseUrl(),
+      baseUrl,
       body: request.body,
       deviceId: identity.deviceId,
       method: request.method,
@@ -306,10 +315,10 @@ export const createElectronPersistentDesktopPublisherLifecycle = (options: {
     });
   });
   options.ipcMain.handle(channels.discoverOrchestration, async (event, request) => {
-    current(event);
+    const process = current(event);
     const scopePath = `/remote-access/api/devices/${encodeURIComponent(request.deviceId)}/workspaces/${encodeURIComponent(request.workspaceId)}/chats/${encodeURIComponent(request.sessionId)}/remote-desktop/realtime/agents/${encodeURIComponent(request.agentId)}/orchestration?streamId=${encodeURIComponent(request.streamId)}`;
     return signedManagedDeviceRequest({
-      baseUrl: await resolveSignedRequestBaseUrl(),
+      baseUrl: await resolveSignedRequestBaseUrl(process.desiredPublicApiBaseUrl),
       deviceId: identity.deviceId,
       method: 'GET',
       path: scopePath,

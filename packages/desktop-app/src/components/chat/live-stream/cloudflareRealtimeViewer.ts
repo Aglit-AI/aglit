@@ -211,9 +211,11 @@ export class CloudflareRealtimeViewer {
     try {
       await this.connectInternal(reconnecting);
     } catch (error) {
-      this.emitDisconnectDiagnostic(reconnecting ? 'reconnect-attempt-failed' : 'connect-failed', {
-        error,
-      });
+      if (!isMissingPublisherTrackError(error)) {
+        this.emitDisconnectDiagnostic(reconnecting ? 'reconnect-attempt-failed' : 'connect-failed', {
+          error,
+        });
+      }
       const failedSessionId = this.sessionId;
       this.sessionId = null;
       this.disposePeer();

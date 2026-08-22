@@ -5261,10 +5261,17 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           ? { viewerSessionId: body.viewerSessionId.trim() }
           : {}),
         ...(body.forceRestart === true ? { forceRestart: true } : {}),
+        ...(typeof body.publicApiBaseUrl === 'string' &&
+        /^https?:\/\//i.test(body.publicApiBaseUrl.trim())
+          ? { publicApiBaseUrl: body.publicApiBaseUrl.trim().replace(/\/+$/, '') }
+          : {}),
       };
-      await this.options.persistentPublisherLifecycle.orchestrate(orchestration);
+      void this.options.persistentPublisherLifecycle.orchestrate(orchestration).catch(error => {
+        console.warn('[DeploySupervisor] Persistent publisher orchestration failed:', error);
+      });
       jsonResponse(res, 202, {
         success: true,
+        accepted: true,
         persistentPublisher: this.options.persistentPublisherLifecycle.getStatus(),
       });
       return;

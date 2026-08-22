@@ -291,7 +291,6 @@ describe('remote desktop Cloudflare Realtime routes', () => {
           workspaceId: 'workspace-1',
           sessionId: 'chat-1',
           streamType: 'desktop',
-          forceRestart: true,
         });
         if (orchestrationAttempts === 1) {
           return new Response(JSON.stringify({ error: 'generation_promoting' }), {

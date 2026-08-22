@@ -12,6 +12,7 @@ export type PersistentPublisherOrchestrationRequest = {
   windowTitle?: string;
   viewerSessionId?: string;
   forceRestart?: boolean;
+  publicApiBaseUrl?: string;
 };
 
 type PersistentPublisherOrchestrator = (

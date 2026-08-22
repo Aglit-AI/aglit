@@ -33,7 +33,11 @@ export const probeLocalPublicApiOrigin = async (
   const timeout = setTimeout(() => controller.abort(), LOCAL_PUBLIC_API_PROBE_TIMEOUT_MS);
   try {
     const response = await fetchImpl(`${origin}/health`, { signal: controller.signal });
-    const ready = response.ok;
+    const payload = (await response.json().catch(() => null)) as { status?: unknown } | null;
+    const ready =
+      response.ok &&
+      typeof payload?.status === 'string' &&
+      (payload.status === 'ok' || payload.status === 'healthy');
     localPublicApiProbe = { origin: ready ? origin : null, checkedAt: Date.now() };
     return localPublicApiProbe.origin;
   } catch {
@@ -55,9 +59,12 @@ export const resetPersistentPublisherPublicApiProbe = (): void => {
  */
 export const resolvePersistentPublisherPublicApiBaseUrl = async (
   fallback = PRODUCTION_PUBLIC_API_ORIGIN,
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  requestOrigin?: string | null
 ): Promise<string> => {
   const configured = configuredPersistentPublisherPublicApiOrigin();
   if (configured) return configured;
+  const requested = trimOrigin(requestOrigin);
+  if (requested) return requested;
   return (await probeLocalPublicApiOrigin(fetchImpl)) ?? trimOrigin(fallback) ?? PRODUCTION_PUBLIC_API_ORIGIN;
 };

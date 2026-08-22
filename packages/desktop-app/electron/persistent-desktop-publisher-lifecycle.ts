@@ -17,6 +17,7 @@ export type PersistentDesktopPublisherOrchestration = {
   windowTitle?: string;
   viewerSessionId?: string;
   forceRestart?: boolean;
+  publicApiBaseUrl?: string;
 };
 
 export type PersistentDesktopPublisherProcess = {

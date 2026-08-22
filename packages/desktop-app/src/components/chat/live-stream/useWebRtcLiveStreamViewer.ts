@@ -2615,7 +2615,7 @@ export const useWebRtcLiveStreamViewer = ({
         stopWebRtcViewer({
           reason: 'startup-transient-failure',
           preserveRemoteStream: true,
-          terminateRemoteSession: true,
+          terminateRemoteSession: false,
         });
         // A transient first subscription is part of normal publisher recovery.
         // Keep the surface in its connecting state instead of flashing an error
