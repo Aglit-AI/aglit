@@ -2263,11 +2263,74 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
       });
 
       payloads.length = 0;
+      fireEvent.mouseMove(stream, { buttons: 0, clientX: 80, clientY: 15 });
       fireEvent.mouseDown(stream, { button: 0, buttons: 1, clientX: 70, clientY: 20 });
 
       expect(payloads.filter(payload => payload.type === 'mouseUp')).toEqual([
         expect.objectContaining({
           type: 'mouseUp',
+          x: 40,
+          y: 45,
+          clickType: 'left',
+        }),
+      ]);
+      expect(payloads.filter(payload => payload.type === 'mouseUp')).not.toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: 'mouseUp',
+            x: 70,
+            y: 20,
+          }),
+        ])
+      );
+    } finally {
+      window.requestAnimationFrame = originalRequestAnimationFrame;
+      window.cancelAnimationFrame = originalCancelAnimationFrame;
+    }
+  });
+
+  it('does not finish a completed resize at the next click after hover', () => {
+    const payloads: SentInputPayload[] = [];
+    const originalRequestAnimationFrame = window.requestAnimationFrame;
+    const originalCancelAnimationFrame = window.cancelAnimationFrame;
+    const frameCallbacks = new Map<number, FrameRequestCallback>();
+    let nextFrameId = 1;
+    window.requestAnimationFrame = jest.fn(callback => {
+      const id = nextFrameId;
+      nextFrameId += 1;
+      frameCallbacks.set(id, callback);
+      return id;
+    });
+    window.cancelAnimationFrame = jest.fn(id => {
+      frameCallbacks.delete(id);
+    });
+
+    try {
+      render(createElement(InteractionHarness, { payloads }));
+      const stream = screen.getByTestId('stream');
+
+      fireEvent.mouseDown(stream, { button: 0, buttons: 1, clientX: 10, clientY: 10 });
+      fireEvent.mouseMove(stream, { buttons: 1, clientX: 50, clientY: 55 });
+      const [[frameId, callback]] = Array.from(frameCallbacks.entries());
+      frameCallbacks.delete(frameId);
+      act(() => {
+        callback(16);
+      });
+      fireEvent.mouseUp(stream, { button: 0, buttons: 0, clientX: 50, clientY: 55 });
+      fireEvent.click(stream, { button: 0, clientX: 50, clientY: 55 });
+
+      payloads.length = 0;
+      fireEvent.mouseMove(stream, { buttons: 0, clientX: 80, clientY: 15 });
+      fireEvent.mouseDown(stream, { button: 0, buttons: 1, clientX: 80, clientY: 15 });
+      fireEvent.mouseUp(stream, { button: 0, buttons: 0, clientX: 80, clientY: 15 });
+      fireEvent.click(stream, { button: 0, clientX: 80, clientY: 15 });
+
+      expect(payloads.filter(payload => payload.type === 'mouseUp')).toEqual([]);
+      expect(payloads.filter(payload => payload.type === 'click')).toEqual([
+        expect.objectContaining({
+          type: 'click',
+          x: 80,
+          y: 15,
           clickType: 'left',
         }),
       ]);

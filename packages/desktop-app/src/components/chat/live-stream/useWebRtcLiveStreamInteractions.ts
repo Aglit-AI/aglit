@@ -503,6 +503,13 @@ export const useWebRtcLiveStreamInteractions = ({
     y: number;
     coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
   } | null>(null);
+  // Hover updates lastTarget. Button recovery must use the last mouseDown/drag
+  // point or a later click will finish the old resize at the new cursor.
+  const remoteButtonDownPointRef = useRef<{
+    x: number;
+    y: number;
+    coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
+  } | null>(null);
   const pendingClickDragRef = useRef<{
     startX: number;
     startY: number;
@@ -1824,6 +1831,11 @@ export const useWebRtcLiveStreamInteractions = ({
       clickType?: 'left' | 'right';
       coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
     }) => {
+      remoteButtonDownPointRef.current = {
+        x: event.x,
+        y: event.y,
+        coordinateSystem: event.coordinateSystem,
+      };
       pendingMouseDragEventRef.current = {
         x: event.x,
         y: event.y,
@@ -1975,15 +1987,16 @@ export const useWebRtcLiveStreamInteractions = ({
       focusKeyboardCapture();
       lastPointerActivityRef.current = Date.now();
       if (mouseFallbackButtonDownRef.current) {
-        const lastTarget = pointerDragLastTargetRef.current;
+        const releasePoint = remoteButtonDownPointRef.current;
         flushPendingMouseDragReliably();
         mouseFallbackButtonDownRef.current = false;
-        if (lastTarget && interactionRef.current.isReady) {
+        remoteButtonDownPointRef.current = null;
+        if (releasePoint && interactionRef.current.isReady) {
           void interactionRef.current.mouseUp({
-            x: lastTarget.x,
-            y: lastTarget.y,
+            x: releasePoint.x,
+            y: releasePoint.y,
             clickType: 'left',
-            coordinateSystem: lastTarget.coordinateSystem,
+            coordinateSystem: releasePoint.coordinateSystem,
           });
         }
       }
@@ -2037,22 +2050,23 @@ export const useWebRtcLiveStreamInteractions = ({
         source: 'mouse',
       });
       if (mouseFallbackButtonDownRef.current && event.buttons !== 1) {
-        const lastTarget = pointerDragLastTargetRef.current;
+        const releasePoint = remoteButtonDownPointRef.current;
         flushPendingMouseDragReliably();
         mouseFallbackButtonDownRef.current = false;
         mouseDragStartRef.current = null;
         pointerDragMovedRef.current = false;
-        if (lastTarget && interactionRef.current.isReady) {
+        remoteButtonDownPointRef.current = null;
+        if (releasePoint && interactionRef.current.isReady) {
           logInputDebug('mouseMove.releaseMissedMouseUp', {
-            x: lastTarget.x,
-            y: lastTarget.y,
-            coordinateSystem: lastTarget.coordinateSystem,
+            x: releasePoint.x,
+            y: releasePoint.y,
+            coordinateSystem: releasePoint.coordinateSystem,
           });
           void interactionRef.current.mouseUp({
-            x: lastTarget.x,
-            y: lastTarget.y,
+            x: releasePoint.x,
+            y: releasePoint.y,
             clickType: 'left',
-            coordinateSystem: lastTarget.coordinateSystem,
+            coordinateSystem: releasePoint.coordinateSystem,
           });
         }
         pointerDragLastTargetRef.current = null;
@@ -2106,6 +2120,11 @@ export const useWebRtcLiveStreamInteractions = ({
             coordinateSystem: startCoordinateSystem,
           };
           mouseFallbackButtonDownRef.current = true;
+          remoteButtonDownPointRef.current = {
+            x: startTarget.x,
+            y: startTarget.y,
+            coordinateSystem: startCoordinateSystem,
+          };
           void interaction.mouseDown({
             x: startTarget.x,
             y: startTarget.y,
@@ -2158,12 +2177,12 @@ export const useWebRtcLiveStreamInteractions = ({
         return false;
       }
 
-      // Prefer the last in-stream point. Let-go often happens outside the video;
-      // converting those client coordinates can miss and leave the remote button down.
-      const lastTarget = pointerDragLastTargetRef.current;
+      // Never use hover lastTarget. That is the current cursor and would finish
+      // a leftover resize at the next click instead of the last drag point.
+      const lastButtonPoint = remoteButtonDownPointRef.current;
       const releaseTarget =
-        lastTarget && typeof lastTarget.x === 'number' && typeof lastTarget.y === 'number'
-          ? lastTarget
+        lastButtonPoint && typeof lastButtonPoint.x === 'number'
+          ? lastButtonPoint
           : touchDragStart && typeof touchDragStart.x === 'number'
             ? {
                 x: touchDragStart.x,
@@ -2199,6 +2218,7 @@ export const useWebRtcLiveStreamInteractions = ({
         pointerDragStartRef.current = null;
         pointerDragStartClientRef.current = null;
         pointerDragLastTargetRef.current = null;
+        remoteButtonDownPointRef.current = null;
         pointerCaptureRef.current = null;
         pointerDragMovedRef.current = false;
         touchDragStartRef.current = null;
@@ -2959,6 +2979,11 @@ export const useWebRtcLiveStreamInteractions = ({
             touchDragStart.active = true;
             pointerMouseButtonDownRef.current = true;
             pointerDragLastTargetRef.current = {
+              x: touchDragStart.x,
+              y: touchDragStart.y,
+              coordinateSystem: touchDragStart.coordinateSystem,
+            };
+            remoteButtonDownPointRef.current = {
               x: touchDragStart.x,
               y: touchDragStart.y,
               coordinateSystem: touchDragStart.coordinateSystem,

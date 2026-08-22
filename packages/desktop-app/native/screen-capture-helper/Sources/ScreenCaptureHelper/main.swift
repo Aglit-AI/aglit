@@ -442,6 +442,60 @@ private struct ProcessWindowKey: Hashable {
 
 private let processInputElementLock = NSLock()
 private var processInputElements: [ProcessWindowKey: AXUIElement] = [:]
+
+private struct PointerButtonLatch {
+    var point: CGPoint
+    var clickType: String
+    var pid: Int32?
+}
+
+private let pointerButtonLatchLock = NSLock()
+private var pointerButtonLatch: PointerButtonLatch?
+
+private func isRightClickType(_ clickType: String?) -> Bool {
+    (clickType ?? "").lowercased() == "right"
+}
+
+private func normalizedPointerClickType(_ clickType: String?) -> String {
+    isRightClickType(clickType) ? "right" : "left"
+}
+
+private func notePointerButtonLatch(point: CGPoint, clickType: String?, pid: Int32?) {
+    pointerButtonLatchLock.lock()
+    pointerButtonLatch = PointerButtonLatch(
+        point: point,
+        clickType: normalizedPointerClickType(clickType),
+        pid: pid
+    )
+    pointerButtonLatchLock.unlock()
+}
+
+private func takePointerButtonLatch() -> PointerButtonLatch? {
+    pointerButtonLatchLock.lock()
+    let latch = pointerButtonLatch
+    pointerButtonLatch = nil
+    pointerButtonLatchLock.unlock()
+    return latch
+}
+
+private func currentPointerButtonLatch() -> PointerButtonLatch? {
+    pointerButtonLatchLock.lock()
+    let latch = pointerButtonLatch
+    pointerButtonLatchLock.unlock()
+    return latch
+}
+
+private func releasePointerButtonLatchIfNeeded() throws {
+    guard let latch = takePointerButtonLatch() else { return }
+    try postMouseButton(
+        latch.point,
+        clickType: latch.clickType,
+        down: false,
+        pid: latch.pid,
+        moveFirst: false
+    )
+    usleep(8_000)
+}
 private struct InputAuthorization {
     let pid: Int32
     let windowNumber: UInt32
@@ -878,14 +932,25 @@ private func dragMouse(from start: CGPoint, to end: CGPoint, pid: Int32? = nil) 
     postMouseEvent(up, pid: pid)
 }
 
-private func postMouseButton(_ point: CGPoint, clickType: String?, down: Bool, pid: Int32? = nil) throws {
+private func postMouseButton(
+    _ point: CGPoint,
+    clickType: String?,
+    down: Bool,
+    pid: Int32? = nil,
+    moveFirst: Bool? = nil
+) throws {
     let source = try inputEventSource()
-    if let pid = pid, pid > 0 {
-        try postMouseMove(point, source, pid: pid)
-    } else {
-        try moveMouse(point, source)
+    // Never warp the cursor before a leftover mouseUp. A recovery let-go from a
+    // later click would move the still-held resize to the new cursor and shrink it.
+    let shouldMoveFirst = moveFirst ?? down
+    if shouldMoveFirst {
+        if let pid = pid, pid > 0 {
+            try postMouseMove(point, source, pid: pid)
+        } else {
+            try moveMouse(point, source)
+        }
     }
-    let rightClick = clickType == "right"
+    let rightClick = isRightClickType(clickType)
     let button: CGMouseButton = rightClick ? .right : .left
     let eventType: CGEventType
     if rightClick {
@@ -1687,6 +1752,7 @@ private func dispatchInput(_ command: InputCommand) throws {
     try ensureInputTrusted()
     switch command.action {
     case "move":
+        try releasePointerButtonLatchIfNeeded()
         let point = try requiredInputPoint(command.x, command.y)
         let source = try inputEventSource()
         if let pid = command.pid, pid > 0 {
@@ -1695,12 +1761,47 @@ private func dispatchInput(_ command: InputCommand) throws {
             try moveMouse(point, source)
         }
     case "mouseDown":
-        try postMouseButton(requiredInputPoint(command.x, command.y), clickType: command.clickType, down: true, pid: command.pid)
+        try releasePointerButtonLatchIfNeeded()
+        let point = try requiredInputPoint(command.x, command.y)
+        try postMouseButton(point, clickType: command.clickType, down: true, pid: command.pid)
+        notePointerButtonLatch(point: point, clickType: command.clickType, pid: command.pid)
     case "mouseDrag":
-        try postMouseDragMove(requiredInputPoint(command.x, command.y), clickType: command.clickType, pid: command.pid)
+        let point = try requiredInputPoint(command.x, command.y)
+        if currentPointerButtonLatch() == nil {
+            // A coalesced mouseDrag can outrun mouseUp. Keep the cursor following
+            // as a plain move instead of dragging a button that is already up.
+            let source = try inputEventSource()
+            if let pid = command.pid, pid > 0 {
+                try postMouseMove(point, source, pid: command.pid)
+            } else {
+                try moveMouse(point, source)
+            }
+            break
+        }
+        try postMouseDragMove(point, clickType: command.clickType, pid: command.pid)
+        notePointerButtonLatch(point: point, clickType: command.clickType, pid: command.pid)
     case "mouseUp":
-        try postMouseButton(requiredInputPoint(command.x, command.y), clickType: command.clickType, down: false, pid: command.pid)
+        if let latch = takePointerButtonLatch() {
+            // Ignore the incoming let-go point. A later click/hover recovery uses
+            // the current cursor and would shrink a completed resize into it.
+            try postMouseButton(
+                latch.point,
+                clickType: latch.clickType,
+                down: false,
+                pid: latch.pid,
+                moveFirst: false
+            )
+        } else {
+            try postMouseButton(
+                requiredInputPoint(command.x, command.y),
+                clickType: command.clickType,
+                down: false,
+                pid: command.pid,
+                moveFirst: false
+            )
+        }
     case "click":
+        try releasePointerButtonLatchIfNeeded()
         try clickMouse(
             requiredInputPoint(command.x, command.y),
             clickType: command.clickType,
@@ -1709,6 +1810,7 @@ private func dispatchInput(_ command: InputCommand) throws {
             forceHid: command.forceHid == true
         )
     case "drag":
+        try releasePointerButtonLatchIfNeeded()
         try dragMouse(from: requiredInputPoint(command.fromX, command.fromY), to: requiredInputPoint(command.toX, command.toY), pid: command.pid)
     case "scroll":
         try scrollInput(command)

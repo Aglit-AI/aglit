@@ -1121,7 +1121,20 @@ const dispatchWebRtcInputOnceUnarbitrated = async (
       }
     }
 
-    await dispatchWebRtcInputOnceUnarbitratedBody(agentId, sessionId, dispatchMessage);
+    let toDispatch = dispatchMessage;
+    if (message.type === 'mouseUp' && existingLatch) {
+      // A recovery mouseUp from a later click/hover uses the current cursor.
+      // Finish the latched drag where it actually ended.
+      toDispatch = {
+        ...dispatchMessage,
+        x: existingLatch.x,
+        y: existingLatch.y,
+        clickType: existingLatch.clickType,
+        coordinateSystem: existingLatch.coordinateSystem,
+      };
+    }
+
+    await dispatchWebRtcInputOnceUnarbitratedBody(agentId, sessionId, toDispatch);
   } finally {
     if (message.type === 'mouseUp' || message.type === 'click' || message.type === 'drag') {
       pointerButtonLatches.delete(pointerButtonKey);
