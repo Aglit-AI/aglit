@@ -15,12 +15,15 @@ export const viewerHasRemoteDesktopControl = (input: {
   viewerEmail?: string | null;
   viewerSessionId: string;
 }): boolean => {
+  if (input.ownerViewerSessionId && input.ownerViewerSessionId === input.viewerSessionId) {
+    return true;
+  }
   const viewerEmail = normalizeRemoteDesktopViewerEmail(input.viewerEmail);
   const ownerEmail = normalizeRemoteDesktopViewerEmail(input.ownerEmail);
   if (ownerEmail && viewerEmail) {
     return ownerEmail.toLowerCase() === viewerEmail.toLowerCase();
   }
-  return Boolean(input.ownerViewerSessionId) && input.ownerViewerSessionId === input.viewerSessionId;
+  return false;
 };
 
 export const nextRemoteDesktopControlOwner = (input: {

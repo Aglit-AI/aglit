@@ -524,4 +524,141 @@ describe('CloudflareRealtimePublisher', () => {
       })
     ).toBe(true);
   });
+
+  it('transfers exclusive control even when Take control omits email', async () => {
+    const offer = { type: 'offer' as const, sdp: 'offer-sdp' };
+    const answer = { type: 'answer' as const, sdp: 'answer-sdp' };
+    let nextChannelId = 20;
+    const channels: Array<{
+      readyState: string;
+      send: jest.Mock;
+      close: jest.Mock;
+      listeners: Map<string, Array<(event: { data: string }) => void>>;
+      addEventListener: jest.Mock;
+      emit: (type: string, event?: { data: string }) => void;
+    }> = [];
+    const peer = {
+      iceGatheringState: 'complete',
+      connectionState: 'connected',
+      localDescription: offer,
+      addEventListener: jest.fn(),
+      addTransceiver: jest.fn(() => ({ mid: '0' })),
+      createOffer: jest.fn(async () => offer),
+      createAnswer: jest.fn(async () => answer),
+      setLocalDescription: jest.fn(async () => undefined),
+      setRemoteDescription: jest.fn(async () => undefined),
+      createDataChannel: jest.fn(() => {
+        const channel = {
+          id: nextChannelId++,
+          readyState: 'open',
+          send: jest.fn(),
+          close: jest.fn(),
+          listeners: new Map<string, Array<(event: { data: string }) => void>>(),
+          addEventListener: jest.fn(
+            (type: string, listener: (event: { data: string }) => void) => {
+              channel.listeners.set(type, [...(channel.listeners.get(type) ?? []), listener]);
+            }
+          ),
+          emit(type: string, event: { data: string } = { data: '' }) {
+            for (const listener of channel.listeners.get(type) ?? []) {
+              listener(event);
+            }
+          },
+        };
+        channels.push(channel);
+        return channel;
+      }),
+      close: jest.fn(),
+      getSenders: jest.fn(() => []),
+    };
+    const api = {
+      createSession: jest.fn(async () => ({ sessionId: 'publisher-session' })),
+      addTracks: jest.fn(async () => ({
+        requiresImmediateRenegotiation: false,
+        sessionDescription: answer,
+        tracks: [],
+      })),
+      establishDataChannelTransport: jest.fn(async () => ({
+        requiresImmediateRenegotiation: false,
+        sessionDescription: answer,
+      })),
+      addDataChannels: jest.fn(async () => ({
+        dataChannels: [
+          {
+            dataChannelName: 'aglit-remote-desktop-input-v1',
+            id: nextChannelId,
+            location: 'remote',
+          },
+        ],
+      })),
+      renegotiate: jest.fn(async () => undefined),
+      closeSession: jest.fn(async () => undefined),
+    };
+    const onInput = jest.fn(async () => undefined);
+    const publisher = new CloudflareRealtimePublisher({
+      api: api as any,
+      correlationId: 'publisher:device-1:display-1',
+      createPeer: jest.fn(() => peer as any),
+      onInput,
+    });
+    const videoTrack = { kind: 'video' };
+    await publisher.connect({
+      getVideoTracks: () => [videoTrack],
+      getTracks: () => [videoTrack],
+    } as any);
+    await publisher.attachViewerInput('viewer-a');
+    await publisher.attachViewerInput('viewer-b');
+    const ownerChannel = channels[channels.length - 2]!;
+    const otherChannel = channels[channels.length - 1]!;
+    ownerChannel.emit('message', {
+      data: JSON.stringify({
+        type: 'inputControlHello',
+        protocolVersion: 2,
+        sentAt: Date.now(),
+        email: 'allen@aglit.ai',
+      }),
+    });
+    otherChannel.emit('message', {
+      data: JSON.stringify({
+        type: 'inputControlHello',
+        protocolVersion: 2,
+        sentAt: Date.now(),
+        email: 'maya@aglit.ai',
+      }),
+    });
+    otherChannel.emit('message', {
+      data: JSON.stringify({ type: 'takeControl', sentAt: Date.now() }),
+    });
+    otherChannel.emit('message', { data: JSON.stringify({ type: 'move', x: 11, y: 12 }) });
+    ownerChannel.emit('message', { data: JSON.stringify({ type: 'move', x: 21, y: 22 }) });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(onInput).toHaveBeenCalledWith({ type: 'move', x: 11, y: 12 }, 'viewer-b');
+    expect(onInput).not.toHaveBeenCalledWith({ type: 'move', x: 21, y: 22 }, 'viewer-a');
+    expect(
+      otherChannel.send.mock.calls.some(([value]) => {
+        try {
+          const parsed = JSON.parse(String(value));
+          return parsed.type === 'inputControlState' && parsed.hasControl === true;
+        } catch {
+          return false;
+        }
+      })
+    ).toBe(true);
+    expect(
+      ownerChannel.send.mock.calls.some(([value]) => {
+        try {
+          const parsed = JSON.parse(String(value));
+          return (
+            parsed.type === 'inputControlState' &&
+            parsed.hasControl === false &&
+            parsed.ownerEmail === 'maya@aglit.ai'
+          );
+        } catch {
+          return false;
+        }
+      })
+    ).toBe(true);
+  });
 });

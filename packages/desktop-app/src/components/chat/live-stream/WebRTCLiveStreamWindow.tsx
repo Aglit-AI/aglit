@@ -1174,6 +1174,10 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         onTakeDesktopControl={
           streamType === 'desktop'
             ? () => {
+                setDesktopInputControl(previous => ({
+                  ...previous,
+                  hasControl: true,
+                }));
                 takeDesktopInputControlRef.current?.();
               }
             : undefined

@@ -367,7 +367,9 @@ export class CloudflareRealtimePublisher {
   private assignInputOwner(viewerSessionId: string, email?: unknown): void {
     this.rememberViewerEmail(viewerSessionId, email);
     this.inputOwnerViewerSessionId = viewerSessionId;
-    this.inputOwnerEmail = this.viewerEmails.get(viewerSessionId) ?? this.inputOwnerEmail;
+    // Never keep the previous account's email. A stale ownerEmail made Take control
+    // leave the old employee in charge while the new session could not move or type.
+    this.inputOwnerEmail = this.viewerEmails.get(viewerSessionId) ?? null;
     this.broadcastInputControlState();
   }
 

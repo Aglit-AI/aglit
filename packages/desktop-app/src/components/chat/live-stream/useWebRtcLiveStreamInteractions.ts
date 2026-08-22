@@ -848,6 +848,16 @@ export const useWebRtcLiveStreamInteractions = ({
       focusKeyboardCapture();
     }
   }, [focusKeyboardCapture, interaction.isReady]);
+  useEffect(() => {
+    if (
+      !isInteractive ||
+      !remoteKeyboardTargetIdentity ||
+      remoteKeyboardOwnershipTargetRef.current !== remoteKeyboardTargetIdentity
+    ) {
+      return;
+    }
+    focusKeyboardCapture();
+  }, [focusKeyboardCapture, isInteractive, remoteKeyboardTargetIdentity]);
   const acquireRemoteKeyboardOwnership = useCallback((): boolean => {
     if (!remoteKeyboardTargetIdentity) {
       logInputDebug('keyboard-ownership-rejected', {
@@ -5045,7 +5055,8 @@ export const useWebRtcLiveStreamInteractions = ({
   useEffect(() => {
     if (!isInteractive) {
       fnProxyActiveRef.current = false;
-      remoteKeyboardOwnershipTargetRef.current = null;
+      // Keep the keyboard seat across Take control / exclusive-input flips.
+      // Clearing it here forced another click after swapping employees.
       return undefined;
     }
 

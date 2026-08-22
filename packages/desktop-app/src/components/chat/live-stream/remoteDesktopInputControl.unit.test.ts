@@ -16,6 +16,17 @@ describe('remote desktop input control', () => {
     ).toBe(true);
   });
 
+  it('gives the take-control session input even if ownerEmail is still the previous account', () => {
+    expect(
+      viewerHasRemoteDesktopControl({
+        ownerEmail: 'allen@aglit.ai',
+        ownerViewerSessionId: 'viewer-b',
+        viewerEmail: 'maya@aglit.ai',
+        viewerSessionId: 'viewer-b',
+      })
+    ).toBe(true);
+  });
+
   it('blocks a different account until it takes control', () => {
     expect(
       viewerHasRemoteDesktopControl({
