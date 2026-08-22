@@ -5,6 +5,7 @@ import {
   WEBRTC_IDLE_STOP_GRACE_MS,
   getWebRtcViewerStopDelay,
   isWebRtcViewerTransportAuthReady,
+  shouldBypassWebRtcActiveReconnectCooldown,
   shouldKeepWebRtcViewerActive,
   shouldPrimeRemoteSessionAuth,
   shouldReconnectWebRtcAfterInputChannelLoss,
@@ -47,6 +48,15 @@ describe('WebRTC viewer visibility lifecycle', () => {
 
   it('allows the foreground lifecycle to recover only when needed', () => {
     expect(shouldRunWebRtcViewerReconnect({ visibilityState: 'visible' })).toBe(true);
+  });
+
+  it('never bypasses reconnect cooldown from the one-second Cloudflare poll', () => {
+    expect(
+      shouldBypassWebRtcActiveReconnectCooldown({ hasPeer: false, hasSessionId: false })
+    ).toBe(false);
+    expect(
+      shouldBypassWebRtcActiveReconnectCooldown({ hasPeer: true, hasSessionId: true })
+    ).toBe(false);
   });
 });
 

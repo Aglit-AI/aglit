@@ -15,16 +15,24 @@ import {
   type RemoteDesktopInputControlReady,
   type RemoteDesktopInputAck,
   type RemoteDesktopInputControlHello,
+  type RemoteDesktopInputControlState,
+  type RemoteDesktopInputTakeControl,
 } from './cloudflareRealtimeProtocol';
 import {
   collectCloudflareRealtimePeerStats,
   createCloudflareRealtimeDisconnectDiagnostic,
 } from './cloudflareRealtimeDiagnostics';
+import {
+  CLOUDFLARE_ICE_DISCONNECTED_RECONNECT_GRACE_MS,
+  pruneTimedOutReliableInputAcks,
+  shouldDisposeCloudflareRealtimeInputOnControlFailure,
+  shouldReplaceCloudflareRealtimeMediaSession,
+} from './cloudflareRealtimeReconnectPolicy';
 
 const RECONNECT_DELAY_MS = 1_500;
 const RECONNECT_MAX_DELAY_MS = 15_000;
-const SOURCE_RETRY_DELAYS_MS = [0, 300, 750, 1_500, 3_000] as const;
-const MISSING_TRACK_RETRY_DELAYS_MS = [250, 750, 1_500, 3_000] as const;
+const SOURCE_RETRY_DELAYS_MS = [0, 400, 800, 1_600, 3_000, 5_000, 8_000, 12_000] as const;
+const MISSING_TRACK_RETRY_DELAYS_MS = [250, 750, 1_500, 3_000, 6_000, 10_000] as const;
 const INPUT_HEARTBEAT_INTERVAL_MS = 1_000;
 const INPUT_HEARTBEAT_TIMEOUT_MS = 3_000;
 const INPUT_CONTROL_HELLO_RETRY_MS = 1_000;
@@ -40,7 +48,16 @@ const NEGOTIATION_PHASE_TIMEOUT_MS = 15_000;
 const isMissingPublisherTrackError = (error: unknown): boolean => {
   const message = error instanceof Error ? error.message : String(error ?? '');
   const normalized = message.toLowerCase();
-  return normalized.includes('not_found_track') || normalized.includes('track not found');
+  const code =
+    error && typeof error === 'object' && 'code' in error
+      ? String((error as { code?: unknown }).code ?? '')
+      : '';
+  return (
+    code === 'publisher_not_ready' ||
+    normalized.includes('not_found_track') ||
+    normalized.includes('track not found') ||
+    normalized.includes('no ready publisher')
+  );
 };
 
 export type CloudflareRealtimeViewerOptions = {
@@ -51,10 +68,12 @@ export type CloudflareRealtimeViewerOptions = {
   onCursor?: (cursor: unknown) => void;
   onDisconnectDiagnostic?: (diagnostic: CloudflareRealtimeDisconnectDiagnostic) => void;
   onInputStateChange?: (ready: boolean) => void;
+  onInputControlState?: (state: RemoteDesktopInputControlState) => void;
   onPeer?: (peer: RTCPeerConnection | null) => void;
   onSession?: (sessionId: string) => void;
   onStateChange?: (state: CloudflareRealtimeState) => void;
   onStream?: (stream: MediaStream | null) => void;
+  viewerEmail?: string | null;
 };
 
 export class CloudflareRealtimeViewer {
@@ -119,11 +138,16 @@ export class CloudflareRealtimeViewer {
         return viewer.inputChannel?.bufferedAmount ?? 0;
       },
       get readyState() {
-        return viewer.closed
-          ? 'closed'
-          : viewer.inputChannel?.readyState === 'open' && viewer.inputControlProtocolEnabled
-            ? 'open'
-            : 'connecting';
+        if (viewer.closed) {
+          return 'closed';
+        }
+        if (viewer.inputChannel?.readyState === 'open') {
+          return 'open';
+        }
+        if (viewer.inputChannel && viewer.inputChannel.readyState !== 'closed') {
+          return 'connecting';
+        }
+        return 'closed';
       },
       send(payload: string) {
         if (viewer.inputChannel?.readyState !== 'open') {
@@ -319,7 +343,9 @@ export class CloudflareRealtimeViewer {
     this.options.onStateChange?.('connected');
     this.reconnectAttempt = 0;
 
-    // Input and video now share one peer/session. A later control failure reconnects that unit.
+    // Input and video share one Cloudflare peer because SCTP can be established
+    // only once per session. Control-plane loss must not replace that peer:
+    // clicks fall back to the runtime API while the decoded desktop stream stays up.
   }
 
   private ensureControlPlane(): Promise<void> {
@@ -389,6 +415,7 @@ export class CloudflareRealtimeViewer {
           type: 'inputControlHello',
           protocolVersion: 2,
           sentAt: Date.now(),
+          ...(this.options.viewerEmail ? { email: this.options.viewerEmail } : {}),
         };
         inputChannel.send(JSON.stringify(hello));
         this.inputControlHelloTimer = globalThis.setTimeout(
@@ -397,6 +424,7 @@ export class CloudflareRealtimeViewer {
         );
       };
       const startControlHandshake = () => {
+        this.options.onInputStateChange?.(true);
         sendControlHello();
         this.inputControlReadyTimer = globalThis.setTimeout(() => {
           if (
@@ -405,7 +433,9 @@ export class CloudflareRealtimeViewer {
             inputChannel.readyState === 'open' &&
             !this.inputControlProtocolEnabled
           ) {
-            void this.restartControlPlane('input-control-ready-timeout');
+            this.emitDisconnectDiagnostic('input-control-ready-timeout', { peer });
+            // Keep the open DataChannel. Disposing it made the mouse go dead
+            // while video stayed up, and replacing the peer froze the stream.
           }
         }, INPUT_CONTROL_READY_TIMEOUT_MS);
       };
@@ -483,20 +513,19 @@ export class CloudflareRealtimeViewer {
       }
       const now = Date.now();
       const pending = this.pendingInputHeartbeat;
-      const oldestPendingInputAckAt = Math.min(...this.pendingReliableInputAcks.values());
-      if (
-        Number.isFinite(oldestPendingInputAckAt) &&
-        now - oldestPendingInputAckAt >= INPUT_HEARTBEAT_TIMEOUT_MS
-      ) {
+      const droppedAckIds = pruneTimedOutReliableInputAcks(
+        this.pendingReliableInputAcks,
+        now,
+        INPUT_HEARTBEAT_TIMEOUT_MS
+      );
+      if (droppedAckIds.length > 0) {
         console.warn('[CloudflareRealtimeViewer] Reliable input acknowledgement timed out', {
           correlationId: this.options.correlationId,
           sessionId: this.sessionId,
-          oldestAckAgeMs: now - oldestPendingInputAckAt,
+          droppedAckCount: droppedAckIds.length,
           pendingAckCount: this.pendingReliableInputAcks.size,
           bufferedAmount: channel.bufferedAmount,
         });
-        void this.restartControlPlane('input-ack-timeout');
-        return;
       }
       if (pending && now - pending.sentAt >= INPUT_HEARTBEAT_TIMEOUT_MS) {
         console.warn('[CloudflareRealtimeViewer] Input heartbeat timed out', {
@@ -505,8 +534,7 @@ export class CloudflareRealtimeViewer {
           heartbeatAgeMs: now - pending.sentAt,
           bufferedAmount: channel.bufferedAmount,
         });
-        void this.restartControlPlane('input-heartbeat-timeout');
-        return;
+        this.pendingInputHeartbeat = null;
       }
       if (!pending) {
         const heartbeat = {
@@ -519,8 +547,7 @@ export class CloudflareRealtimeViewer {
           this.pendingInputHeartbeat = heartbeat;
         } catch (error) {
           console.warn('[CloudflareRealtimeViewer] Input heartbeat send failed', error);
-          void this.restartControlPlane('input-heartbeat-send-failed');
-          return;
+          this.pendingInputHeartbeat = null;
         }
       }
       this.inputHeartbeatTimer = globalThis.setTimeout(tick, INPUT_HEARTBEAT_INTERVAL_MS);
@@ -590,7 +617,23 @@ export class CloudflareRealtimeViewer {
       this.pendingInputHeartbeat?.nonce === (message as RemoteDesktopInputHeartbeatReply).nonce
     ) {
       this.pendingInputHeartbeat = null;
+      return;
     }
+    if (message.type === 'inputControlState') {
+      this.options.onInputControlState?.(message as RemoteDesktopInputControlState);
+    }
+  }
+
+  takeControl(): void {
+    if (this.closed || this.inputChannel?.readyState !== 'open') {
+      return;
+    }
+    const packet: RemoteDesktopInputTakeControl = {
+      type: 'takeControl',
+      sentAt: Date.now(),
+      ...(this.options.viewerEmail ? { email: this.options.viewerEmail } : {}),
+    };
+    this.inputChannel.send(JSON.stringify(packet));
   }
 
   private restartControlPlane(reason: string): Promise<void> {
@@ -600,8 +643,10 @@ export class CloudflareRealtimeViewer {
     this.controlRestartPromise = (async () => {
       this.clearInputHeartbeat();
       this.emitDisconnectDiagnostic(reason, { peer: this.peer });
-      this.disposeControlPlane();
-      if (!this.closed) {
+      if (shouldDisposeCloudflareRealtimeInputOnControlFailure(reason)) {
+        this.disposeControlPlane();
+      }
+      if (!this.closed && shouldReplaceCloudflareRealtimeMediaSession(reason)) {
         this.scheduleReconnect(0, reason);
       }
     })().finally(() => {
@@ -616,22 +661,43 @@ export class CloudflareRealtimeViewer {
         return;
       }
       if (peer.connectionState === 'connected') {
+        this.clearReconnectTimer();
         this.options.onStateChange?.('connected');
       } else if (peer.connectionState === 'failed') {
+        this.clearReconnectTimer();
         this.emitDisconnectDiagnostic('peer-connection-failed', { delayMs: 0, peer });
         this.scheduleReconnect(0, 'peer-connection-failed');
       } else if (peer.connectionState === 'disconnected') {
         this.emitDisconnectDiagnostic('peer-connection-disconnected', {
-          delayMs: RECONNECT_DELAY_MS,
+          delayMs: CLOUDFLARE_ICE_DISCONNECTED_RECONNECT_GRACE_MS,
           peer,
         });
-        this.scheduleReconnect(RECONNECT_DELAY_MS, 'peer-connection-disconnected');
+        this.scheduleReconnect(
+          CLOUDFLARE_ICE_DISCONNECTED_RECONNECT_GRACE_MS,
+          'peer-connection-disconnected'
+        );
       }
     });
   }
 
+  private clearReconnectTimer(): void {
+    if (this.reconnectTimer != null) {
+      globalThis.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
   private scheduleReconnect(delayMs?: number, reason = 'reconnect-retry'): void {
-    if (this.reconnectTimer != null || this.closed) {
+    if (this.closed) {
+      return;
+    }
+    if (reason === 'peer-connection-failed') {
+      this.clearReconnectTimer();
+    }
+    if (this.reconnectTimer != null) {
+      return;
+    }
+    if (!shouldReplaceCloudflareRealtimeMediaSession(reason)) {
       return;
     }
     this.options.onStateChange?.('reconnecting');

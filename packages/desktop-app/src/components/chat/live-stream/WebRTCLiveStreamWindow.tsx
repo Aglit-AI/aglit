@@ -38,6 +38,8 @@ import {
   type LocalCursorOverlayState,
   useWebRtcLiveStreamInteractions,
 } from './useWebRtcLiveStreamInteractions';
+import type { RemoteDesktopInputControlUiState } from './remoteDesktopInputControl';
+import { uniqueRemoteDesktopViewerEmails } from './remoteDesktopConnectedAccounts';
 import { useWebRtcLiveStreamViewer } from './useWebRtcLiveStreamViewer';
 import { useWebRtcViewerState } from './useWebRtcViewerState';
 import {
@@ -448,6 +450,12 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   const automaticRepairAttemptRef = useRef(0);
   const [webRtcViewerClaimed, setWebRtcViewerClaimed] = useState(false);
   const [webRtcInputReady, setWebRtcInputReady] = useState(false);
+  const [desktopInputControl, setDesktopInputControl] = useState<RemoteDesktopInputControlUiState>({
+    connectedEmails: [],
+    hasControl: true,
+    ownerEmail: null,
+  });
+  const takeDesktopInputControlRef = useRef<(() => void) | null>(null);
   const handleToggleSpeakerAudio = useCallback(() => {
     setSpeakerAudioEnabled(value => {
       const nextValue = !value;
@@ -508,12 +516,20 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     };
   }, [sessionId, shouldAttachDedicatedWebRtc, streamId, webRtcStateKey]);
   const shouldAttachOwnedDedicatedWebRtc = shouldAttachDedicatedWebRtc && webRtcViewerClaimed;
+  const connectedDesktopAccounts = uniqueRemoteDesktopViewerEmails(
+    desktopInputControl.connectedEmails
+  );
+  const canDispatchDesktopInput =
+    streamType !== 'desktop' ||
+    desktopInputControl.hasControl ||
+    connectedDesktopAccounts.length < 2;
   const isRtcInteractive =
     shouldAttachOwnedDedicatedWebRtc &&
     !interactionBlocked &&
     !isPreview &&
     hasInteractionContext &&
-    webRtcConnected;
+    webRtcConnected &&
+    canDispatchDesktopInput;
 
   const {
     handleClick,
@@ -644,6 +660,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     setWebRtcBootstrapping,
     setWebRtcConnected,
     setWebRtcInputReady,
+    setDesktopInputControl,
+    takeDesktopInputControlRef,
     setRemoteCursorOverlay,
     setWebRtcRemoteStream,
     setWebRtcUnavailableMessage,
@@ -1152,6 +1170,14 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         previewBodyHeight={previewBodyHeight}
         isPreview={isPreview}
         isInteractive={isRtcInteractive && !appControlPickerOpen}
+        desktopInputControl={streamType === 'desktop' ? desktopInputControl : undefined}
+        onTakeDesktopControl={
+          streamType === 'desktop'
+            ? () => {
+                takeDesktopInputControlRef.current?.();
+              }
+            : undefined
+        }
         interactionBlocked={interactionBlocked || appControlPickerOpen}
         suppressInteractionBlockedNotice={suppressInteractionBlockedNotice}
         localCursorOverlay={cursorOverlay}

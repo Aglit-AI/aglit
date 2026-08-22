@@ -137,6 +137,22 @@ export type RemoteDesktopInputControlHello = {
   type: 'inputControlHello';
   protocolVersion: 2;
   sentAt: number;
+  email?: string;
+};
+
+export type RemoteDesktopInputTakeControl = {
+  type: 'takeControl';
+  sentAt: number;
+  email?: string;
+};
+
+export type RemoteDesktopInputControlState = {
+  type: 'inputControlState';
+  protocolVersion: 2;
+  connectedEmails: string[];
+  hasControl: boolean;
+  ownerEmail?: string;
+  ownerViewerSessionId: string | null;
 };
 
 export type RemoteDesktopInputControlReady = {
@@ -157,7 +173,7 @@ export type RemoteDesktopInputAck = {
   type: 'inputAck';
   inputDebugId?: string;
   seq?: number;
-  status: 'accepted' | 'dropped-stale' | 'failed';
+  status: 'accepted' | 'dropped-stale' | 'failed' | 'not-controller';
   hostReceivedAt: number;
 };
 

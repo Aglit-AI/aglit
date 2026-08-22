@@ -39,6 +39,7 @@ export const canReusePersistentDesktopPublisher = (
     current.appId === next.appId &&
     current.windowId === next.windowId
   );
+import { resolvePersistentPublisherPublicApiBaseUrl } from './persistent-desktop-publisher-public-api';
 import {
   readManagedDeviceIdentity,
   signedManagedDeviceRequest,
@@ -268,7 +269,9 @@ export const createElectronPersistentDesktopPublisherLifecycle = (options: {
 }): PersistentDesktopPublisherLifecycle => {
   const processes = new Map<number, ElectronPublisherProcess>();
   const identity = readManagedDeviceIdentity(options.userDataPath, options.deviceId);
-  const baseUrl = options.publicApiBaseUrl || 'https://app.aglit.ai';
+  const fallbackPublicApiBaseUrl = options.publicApiBaseUrl || 'https://app.aglit.ai';
+  const resolveSignedRequestBaseUrl = () =>
+    resolvePersistentPublisherPublicApiBaseUrl(fallbackPublicApiBaseUrl);
   const current = (event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) => {
     const process = processes.get(event.sender.id);
     if (!process) throw new Error('Untrusted persistent publisher IPC sender');
@@ -294,7 +297,7 @@ export const createElectronPersistentDesktopPublisherLifecycle = (options: {
       throw new Error('Managed-device publisher signature scope mismatch');
     }
     return signedManagedDeviceRequest({
-      baseUrl,
+      baseUrl: await resolveSignedRequestBaseUrl(),
       body: request.body,
       deviceId: identity.deviceId,
       method: request.method,
@@ -306,7 +309,7 @@ export const createElectronPersistentDesktopPublisherLifecycle = (options: {
     current(event);
     const scopePath = `/remote-access/api/devices/${encodeURIComponent(request.deviceId)}/workspaces/${encodeURIComponent(request.workspaceId)}/chats/${encodeURIComponent(request.sessionId)}/remote-desktop/realtime/agents/${encodeURIComponent(request.agentId)}/orchestration?streamId=${encodeURIComponent(request.streamId)}`;
     return signedManagedDeviceRequest({
-      baseUrl,
+      baseUrl: await resolveSignedRequestBaseUrl(),
       deviceId: identity.deviceId,
       method: 'GET',
       path: scopePath,

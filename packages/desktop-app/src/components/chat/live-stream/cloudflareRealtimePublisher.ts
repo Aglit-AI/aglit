@@ -18,11 +18,19 @@ import {
   type RemoteDesktopInputHeartbeatReply,
   type RemoteDesktopInputControlReady,
   type RemoteDesktopInputControlHello,
+  type RemoteDesktopInputControlState,
+  type RemoteDesktopInputTakeControl,
 } from './cloudflareRealtimeProtocol';
+import { uniqueRemoteDesktopViewerEmails } from './remoteDesktopConnectedAccounts';
+import {
+  nextRemoteDesktopControlOwner,
+  viewerHasRemoteDesktopControl,
+} from './remoteDesktopInputControl';
 import {
   collectCloudflareRealtimePeerStats,
   createCloudflareRealtimeDisconnectDiagnostic,
 } from './cloudflareRealtimeDiagnostics';
+import { CLOUDFLARE_ICE_DISCONNECTED_RECONNECT_GRACE_MS } from './cloudflareRealtimeReconnectPolicy';
 
 const RECONNECT_DELAY_MS = 1_500;
 const VOLATILE_INPUT_MAX_AGE_MS = 2_000;
@@ -72,6 +80,9 @@ export class CloudflareRealtimePublisher {
   private inputTransports = new Map<string, ViewerInputTransport>();
   private inputChannelAttachments = new Map<string, Promise<void>>();
   private inputAttachmentTail: Promise<void> = Promise.resolve();
+  private viewerEmails = new Map<string, string>();
+  private inputOwnerViewerSessionId: string | null = null;
+  private inputOwnerEmail: string | null = null;
   private controlPlanePromise: Promise<void> | null = null;
   private connectPromise: Promise<CloudflareRealtimeSource> | null = null;
   private reconnectTimer: number | null = null;
@@ -262,8 +273,68 @@ export class CloudflareRealtimePublisher {
       return;
     }
     this.inputTransports.delete(viewerSessionId);
+    this.viewerEmails.delete(viewerSessionId);
     transport.active = false;
     transport.channel.close();
+    if (this.inputOwnerViewerSessionId === viewerSessionId) {
+      const nextOwner = nextRemoteDesktopControlOwner({
+        previousOwnerEmail: this.inputOwnerEmail,
+        previousOwnerViewerSessionId: viewerSessionId,
+        remainingViewerSessionIds: [...this.inputTransports.keys()],
+        viewerEmails: this.viewerEmails,
+      });
+      this.inputOwnerViewerSessionId = nextOwner.ownerViewerSessionId;
+      this.inputOwnerEmail = nextOwner.ownerEmail;
+    }
+    this.broadcastInputControlState();
+  }
+
+  private rememberViewerEmail(viewerSessionId: string, email: unknown): void {
+    const normalized =
+      typeof email === 'string' && email.includes('@') ? email.trim().toLowerCase() : null;
+    if (normalized) {
+      this.viewerEmails.set(viewerSessionId, normalized);
+    }
+  }
+
+  private viewerHasControl(viewerSessionId: string): boolean {
+    return viewerHasRemoteDesktopControl({
+      ownerEmail: this.inputOwnerEmail,
+      ownerViewerSessionId: this.inputOwnerViewerSessionId,
+      viewerEmail: this.viewerEmails.get(viewerSessionId) ?? null,
+      viewerSessionId,
+    });
+  }
+
+  private assignInputOwner(viewerSessionId: string, email?: unknown): void {
+    this.rememberViewerEmail(viewerSessionId, email);
+    this.inputOwnerViewerSessionId = viewerSessionId;
+    this.inputOwnerEmail = this.viewerEmails.get(viewerSessionId) ?? this.inputOwnerEmail;
+    this.broadcastInputControlState();
+  }
+
+  private ensureInputOwner(viewerSessionId: string): void {
+    if (!this.inputOwnerViewerSessionId) {
+      this.assignInputOwner(viewerSessionId);
+      return;
+    }
+    this.broadcastInputControlState();
+  }
+
+  private broadcastInputControlState(): void {
+    const connectedEmails = uniqueRemoteDesktopViewerEmails([...this.viewerEmails.values()]);
+    for (const [viewerSessionId, transport] of this.inputTransports) {
+      if (transport.channel.readyState !== 'open') continue;
+      const state: RemoteDesktopInputControlState = {
+        type: 'inputControlState',
+        protocolVersion: 2,
+        connectedEmails,
+        hasControl: this.viewerHasControl(viewerSessionId),
+        ownerViewerSessionId: this.inputOwnerViewerSessionId,
+        ...(this.inputOwnerEmail ? { ownerEmail: this.inputOwnerEmail } : {}),
+      };
+      transport.channel.send(JSON.stringify(state));
+    }
   }
 
   private async attachViewerInputInternal(
@@ -277,7 +348,13 @@ export class CloudflareRealtimePublisher {
     }
     const existingTransport = this.inputTransports.get(viewerSessionId);
     if (existingTransport?.channel.readyState === 'open') {
-      return;
+      if (
+        typeof sourceDataChannelId !== 'number' ||
+        existingTransport.channel.id === sourceDataChannelId
+      ) {
+        return;
+      }
+      this.disposeViewerInput(viewerSessionId, existingTransport);
     }
     if (existingTransport) {
       this.disposeViewerInput(viewerSessionId, existingTransport);
@@ -378,6 +455,7 @@ export class CloudflareRealtimePublisher {
           heartbeatTimeoutMs: 3_000,
         };
         channel.send(JSON.stringify(ready));
+        this.ensureInputOwner(viewerSessionId);
       }
     };
     if (channel.readyState === 'open') {
@@ -392,6 +470,10 @@ export class CloudflareRealtimePublisher {
           packet.type === 'inputControlHello' &&
           (packet as RemoteDesktopInputControlHello).protocolVersion >= 2
         ) {
+          this.rememberViewerEmail(
+            viewerSessionId,
+            (packet as RemoteDesktopInputControlHello).email
+          );
           const ready: RemoteDesktopInputControlReady = {
             type: 'inputControlReady',
             protocolVersion: 2,
@@ -401,6 +483,21 @@ export class CloudflareRealtimePublisher {
           if (channel.readyState === 'open') {
             channel.send(JSON.stringify(ready));
           }
+          if (
+            this.inputOwnerViewerSessionId === viewerSessionId ||
+            !this.inputOwnerViewerSessionId
+          ) {
+            this.assignInputOwner(viewerSessionId, (packet as RemoteDesktopInputControlHello).email);
+          } else {
+            this.broadcastInputControlState();
+          }
+          return;
+        }
+        if (packet.type === 'takeControl') {
+          this.assignInputOwner(
+            viewerSessionId,
+            (packet as RemoteDesktopInputTakeControl).email ?? this.viewerEmails.get(viewerSessionId)
+          );
           return;
         }
         if (
@@ -433,6 +530,21 @@ export class CloudflareRealtimePublisher {
           const ack: RemoteDesktopInputAck = {
             type: 'inputAck',
             status: 'dropped-stale',
+            hostReceivedAt,
+            ...(typeof packet.inputDebugId === 'string'
+              ? { inputDebugId: packet.inputDebugId }
+              : {}),
+            ...(typeof packet.seq === 'number' ? { seq: packet.seq } : {}),
+          };
+          if (channel.readyState === 'open') {
+            channel.send(JSON.stringify(ack));
+          }
+          return;
+        }
+        if (!this.viewerHasControl(viewerSessionId)) {
+          const ack: RemoteDesktopInputAck = {
+            type: 'inputAck',
+            status: 'not-controller',
             hostReceivedAt,
             ...(typeof packet.inputDebugId === 'string'
               ? { inputDebugId: packet.inputDebugId }
@@ -564,22 +676,40 @@ export class CloudflareRealtimePublisher {
         return;
       }
       if (peer.connectionState === 'connected') {
+        this.clearReconnectTimer();
         this.options.onStateChange?.('connected');
       } else if (peer.connectionState === 'failed') {
+        this.clearReconnectTimer();
         this.emitDisconnectDiagnostic('peer-connection-failed', { delayMs: 0, peer });
         this.scheduleReconnect(0, 'peer-connection-failed');
       } else if (peer.connectionState === 'disconnected') {
         this.emitDisconnectDiagnostic('peer-connection-disconnected', {
-          delayMs: RECONNECT_DELAY_MS,
+          delayMs: CLOUDFLARE_ICE_DISCONNECTED_RECONNECT_GRACE_MS,
           peer,
         });
-        this.scheduleReconnect(RECONNECT_DELAY_MS, 'peer-connection-disconnected');
+        this.scheduleReconnect(
+          CLOUDFLARE_ICE_DISCONNECTED_RECONNECT_GRACE_MS,
+          'peer-connection-disconnected'
+        );
       }
     });
   }
 
+  private clearReconnectTimer(): void {
+    if (this.reconnectTimer != null) {
+      globalThis.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
   private scheduleReconnect(delayMs: number, reason = 'reconnect-retry'): void {
-    if (this.reconnectTimer != null || this.closed) {
+    if (this.closed) {
+      return;
+    }
+    if (reason === 'peer-connection-failed') {
+      this.clearReconnectTimer();
+    }
+    if (this.reconnectTimer != null) {
       return;
     }
     this.options.onStateChange?.('reconnecting');

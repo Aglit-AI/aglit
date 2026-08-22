@@ -158,19 +158,77 @@ describe('Cloudflare Realtime remote desktop client', () => {
       })
     );
 
-    const viewerOneChannel = peer.channels.find(channel => channel.label.endsWith('viewer-1'))!;
+    const inputChannels = peer.channels.filter(
+      channel => channel.label === 'aglit-remote-desktop-input-v1'
+    );
+    const viewerOneChannel = inputChannels[0]!;
+    const viewerTwoChannel = inputChannels[1]!;
     viewerOneChannel.emit('open');
     viewerOneChannel.emit('message', { data: JSON.stringify({ type: 'click', x: 10, y: 20 }) });
-    expect(viewerOneChannel.sent).toEqual([
-      'ack',
-      JSON.stringify({
-        type: 'inputControlReady',
-        protocolVersion: 2,
-        heartbeatIntervalMs: 1_000,
-        heartbeatTimeoutMs: 3_000,
-      }),
-    ]);
+    expect(viewerOneChannel.sent).toEqual(
+      expect.arrayContaining([
+        'ack',
+        JSON.stringify({
+          type: 'inputControlReady',
+          protocolVersion: 2,
+          heartbeatIntervalMs: 1_000,
+          heartbeatTimeoutMs: 3_000,
+        }),
+      ])
+    );
     expect(onInput).toHaveBeenCalledWith({ type: 'click', x: 10, y: 20 }, 'viewer-1');
+
+    viewerOneChannel.emit('message', {
+      data: JSON.stringify({
+        type: 'inputControlHello',
+        protocolVersion: 2,
+        sentAt: Date.now(),
+        email: 'allen@aglit.ai',
+      }),
+    });
+    viewerTwoChannel.emit('message', {
+      data: JSON.stringify({
+        type: 'inputControlHello',
+        protocolVersion: 2,
+        sentAt: Date.now(),
+        email: 'maya@aglit.ai',
+      }),
+    });
+    viewerTwoChannel.emit('message', { data: JSON.stringify({ type: 'click', x: 40, y: 50 }) });
+    expect(onInput).not.toHaveBeenCalledWith({ type: 'click', x: 40, y: 50 }, 'viewer-2');
+    expect(
+      viewerTwoChannel.sent
+        .map(value => {
+          try {
+            return JSON.parse(value);
+          } catch {
+            return null;
+          }
+        })
+        .some(value => value?.type === 'inputAck' && value.status === 'not-controller')
+    ).toBe(true);
+
+    viewerTwoChannel.emit('message', {
+      data: JSON.stringify({ type: 'takeControl', sentAt: Date.now(), email: 'maya@aglit.ai' }),
+    });
+    viewerTwoChannel.emit('message', { data: JSON.stringify({ type: 'click', x: 60, y: 70 }) });
+    expect(onInput).toHaveBeenCalledWith({ type: 'click', x: 60, y: 70 }, 'viewer-2');
+    expect(
+      viewerOneChannel.sent
+        .map(value => {
+          try {
+            return JSON.parse(value);
+          } catch {
+            return null;
+          }
+        })
+        .some(
+          value =>
+            value?.type === 'inputControlState' &&
+            value.hasControl === false &&
+            value.ownerEmail === 'maya@aglit.ai'
+        )
+    ).toBe(true);
   });
 
   it('answers control heartbeats and drops stale input before dispatch', async () => {

@@ -1,0 +1,87 @@
+import {
+  normalizeRemoteDesktopViewerEmail,
+  uniqueRemoteDesktopViewerEmails,
+} from './remoteDesktopConnectedAccounts';
+
+export type RemoteDesktopInputControlUiState = {
+  connectedEmails: string[];
+  hasControl: boolean;
+  ownerEmail: string | null;
+};
+
+export const viewerHasRemoteDesktopControl = (input: {
+  ownerEmail: string | null;
+  ownerViewerSessionId: string | null;
+  viewerEmail?: string | null;
+  viewerSessionId: string;
+}): boolean => {
+  const viewerEmail = normalizeRemoteDesktopViewerEmail(input.viewerEmail);
+  const ownerEmail = normalizeRemoteDesktopViewerEmail(input.ownerEmail);
+  if (ownerEmail && viewerEmail) {
+    return ownerEmail.toLowerCase() === viewerEmail.toLowerCase();
+  }
+  return Boolean(input.ownerViewerSessionId) && input.ownerViewerSessionId === input.viewerSessionId;
+};
+
+export const nextRemoteDesktopControlOwner = (input: {
+  previousOwnerEmail: string | null;
+  previousOwnerViewerSessionId: string | null;
+  remainingViewerSessionIds: readonly string[];
+  viewerEmails: ReadonlyMap<string, string>;
+}): { ownerEmail: string | null; ownerViewerSessionId: string | null } => {
+  const remaining = input.remainingViewerSessionIds.filter(id => id.length > 0);
+  if (remaining.length === 0) {
+    return { ownerEmail: null, ownerViewerSessionId: null };
+  }
+  const previousOwnerEmail = normalizeRemoteDesktopViewerEmail(input.previousOwnerEmail);
+  if (previousOwnerEmail) {
+    const sameAccount = remaining.find(viewerSessionId => {
+      const email = normalizeRemoteDesktopViewerEmail(input.viewerEmails.get(viewerSessionId));
+      return email?.toLowerCase() === previousOwnerEmail.toLowerCase();
+    });
+    if (sameAccount) {
+      return { ownerEmail: previousOwnerEmail, ownerViewerSessionId: sameAccount };
+    }
+  }
+  if (
+    input.previousOwnerViewerSessionId &&
+    remaining.includes(input.previousOwnerViewerSessionId)
+  ) {
+    return {
+      ownerEmail:
+        normalizeRemoteDesktopViewerEmail(
+          input.viewerEmails.get(input.previousOwnerViewerSessionId)
+        ) ?? previousOwnerEmail,
+      ownerViewerSessionId: input.previousOwnerViewerSessionId,
+    };
+  }
+  const ownerViewerSessionId = remaining[0] ?? null;
+  return {
+    ownerEmail: ownerViewerSessionId
+      ? (normalizeRemoteDesktopViewerEmail(input.viewerEmails.get(ownerViewerSessionId)) ?? null)
+      : null,
+    ownerViewerSessionId,
+  };
+};
+
+export const formatRemoteDesktopControlBanner = (
+  state: RemoteDesktopInputControlUiState
+): { showTakeControl: boolean; warning: string | null } => {
+  const connectedEmails = uniqueRemoteDesktopViewerEmails(state.connectedEmails);
+  if (connectedEmails.length < 2) {
+    return { showTakeControl: false, warning: null };
+  }
+  if (state.hasControl) {
+    return {
+      showTakeControl: false,
+      warning: `Multiple accounts are connected: ${connectedEmails.join(', ')}`,
+    };
+  }
+  const owner = normalizeRemoteDesktopViewerEmail(state.ownerEmail);
+  return {
+    showTakeControl: true,
+    warning: owner
+      ? `${owner} is controlling this desktop`
+      : `Multiple accounts are connected: ${connectedEmails.join(', ')}`,
+  };
+};

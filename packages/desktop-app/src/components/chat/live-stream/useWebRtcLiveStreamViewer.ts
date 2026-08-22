@@ -23,6 +23,7 @@ import {
   buildWebRtcViewerTargetKey,
   isWebRtcViewerTransportAuthReady,
   shouldPrimeRemoteSessionAuth,
+  shouldBypassWebRtcActiveReconnectCooldown,
   shouldReconnectWebRtcAfterInputChannelLoss,
   shouldReconnectWebRtcAfterMediaStall,
   shouldRunWebRtcViewerReconnect,
@@ -64,6 +65,7 @@ import {
 import { getContainedMediaContentRect } from './mediaContentRect';
 import { publishWebRtcQualityDebugState } from './webRtcQualityDebugState';
 import { createDefaultCloudflareRealtimeViewerBindings } from './cloudflareRealtimePublicApi';
+import { getRemoteUserEmail } from '../../../config/api-auth-storage';
 import { CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED } from './cloudflareRealtimeProtocol';
 import { CloudflareRealtimeViewer } from './cloudflareRealtimeViewer';
 
@@ -83,7 +85,7 @@ const WEBRTC_FOCUSED_DISCONNECTED_RESTART_GRACE_MS = 40_000;
 const MOBILE_WEBRTC_STARTUP_DISCONNECTED_RESTART_GRACE_MS = 8_000;
 const WEBRTC_FOCUS_RETRY_COOLDOWN_MS = 1_000;
 const WEBRTC_ACTIVE_RECONNECT_INTERVAL_MS = 10_000;
-const CLOUDFLARE_REALTIME_ACTIVE_RECONNECT_INTERVAL_MS = 1_000;
+const CLOUDFLARE_REALTIME_ACTIVE_RECONNECT_INTERVAL_MS = 10_000;
 const WEBRTC_RECONNECT_REQUEST_COOLDOWN_MS = 30_000;
 const WEBRTC_TRANSIENT_STARTUP_RETRY_MS = 12_000;
 const WEBRTC_TRANSIENT_STARTUP_RETRY_MIN_MS = 1_500;
@@ -581,6 +583,8 @@ export const useWebRtcLiveStreamViewer = ({
   setWebRtcBootstrapping,
   setWebRtcConnected,
   setWebRtcInputReady,
+  setDesktopInputControl,
+  takeDesktopInputControlRef,
   setRemoteCursorOverlay,
   setWebRtcRemoteStream,
   setWebRtcUnavailableMessage,
@@ -777,6 +781,14 @@ export const useWebRtcLiveStreamViewer = ({
       const cloudflareRealtimeViewer = cloudflareRealtimeViewerRef.current;
       const isCloudflareRealtimeViewer = Boolean(cloudflareRealtimeViewer);
       cloudflareRealtimeViewerRef.current = null;
+      if (takeDesktopInputControlRef) {
+        takeDesktopInputControlRef.current = null;
+      }
+      setDesktopInputControl?.({
+        connectedEmails: [],
+        hasControl: true,
+        ownerEmail: null,
+      });
       const stopReason = options?.reason ?? 'unspecified';
       const shouldTerminateRemoteSession = shouldTerminateWebRtcSessionOnStop(
         stopReason,
@@ -920,9 +932,11 @@ export const useWebRtcLiveStreamViewer = ({
       }
     },
     [
+      setDesktopInputControl,
       setWebRtcBootstrapping,
       setWebRtcConnected,
       setWebRtcRemoteStream,
+      takeDesktopInputControlRef,
       cloudflareRealtimeViewerRef,
       webRtcConnectTimeoutRef,
       webRtcConnectedRef,
@@ -1183,6 +1197,17 @@ export const useWebRtcLiveStreamViewer = ({
               setWebRtcInputReady(ready);
             }
           },
+          onInputControlState: state => {
+            if (instanceToken !== webRtcInstanceTokenRef.current) {
+              return;
+            }
+            setDesktopInputControl?.({
+              connectedEmails: Array.isArray(state.connectedEmails) ? state.connectedEmails : [],
+              hasControl: state.hasControl === true,
+              ownerEmail: typeof state.ownerEmail === 'string' ? state.ownerEmail : null,
+            });
+          },
+          viewerEmail: getRemoteUserEmail(),
           onSession: realtimeSessionId => {
             if (instanceToken === webRtcInstanceTokenRef.current) {
               webRtcSessionIdRef.current = realtimeSessionId;
@@ -1225,6 +1250,9 @@ export const useWebRtcLiveStreamViewer = ({
           },
         });
         cloudflareRealtimeViewerRef.current = viewer;
+        if (takeDesktopInputControlRef) {
+          takeDesktopInputControlRef.current = () => viewer.takeControl();
+        }
         webRtcResolvedAgentIdRef.current = resolvedAgentId;
         webRtcResolvedChatSessionIdRef.current = sessionId;
         const realtimeInputTransport = shouldUseCloudflareRealtimeInputTransport({
@@ -3473,11 +3501,10 @@ export const useWebRtcLiveStreamViewer = ({
       requestRateLimitedWebRtcReconnect('active-reconnect', {
         bootstrapping: true,
         clearUnavailable: true,
-        // A fully torn-down viewer has no in-flight peer or provider session to
-        // protect from duplicate recovery. Waiting for the normal cooldown in
-        // this state makes a dropped input channel look disconnected until the
-        // user refreshes the page.
-        ignoreCooldown: !peer && !webRtcSessionIdRef.current,
+        ignoreCooldown: shouldBypassWebRtcActiveReconnectCooldown({
+          hasPeer: Boolean(peer),
+          hasSessionId: Boolean(webRtcSessionIdRef.current),
+        }),
       });
     }, activeReconnectIntervalMs);
 

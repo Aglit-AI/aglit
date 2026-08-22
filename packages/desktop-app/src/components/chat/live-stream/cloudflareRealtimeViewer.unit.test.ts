@@ -67,7 +67,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
     }
   });
 
-  it('replaces a viewer after ten seconds when input never becomes protocol-ready', async () => {
+  it('keeps decoded video after ten seconds when input never becomes protocol-ready', async () => {
     jest.useFakeTimers();
     try {
       const firstPeer = makePeer();
@@ -128,17 +128,19 @@ describe('CloudflareRealtimeViewer control plane', () => {
         await Promise.resolve();
       }
 
-      expect(firstPeer.close).toHaveBeenCalled();
-      expect(api.closeSession).toHaveBeenCalledWith('viewer-1');
-      expect(api.createSession).toHaveBeenCalledTimes(2);
-      expect(getInputChannel(replacementPeer)).toBeDefined();
+      expect(firstPeer.close).not.toHaveBeenCalled();
+      expect(api.closeSession).not.toHaveBeenCalled();
+      expect(api.createSession).toHaveBeenCalledTimes(1);
+      expect(replacementPeer.channels).toHaveLength(0);
+      expect(viewer.inputTransport.readyState).toBe('open');
+      expect(getInputChannel(firstPeer)?.send.mock.calls.length).toBeGreaterThan(0);
       await viewer.close();
     } finally {
       jest.useRealTimers();
     }
   });
 
-  it('defers rather than loses an input reconnect while visual negotiation is still active', async () => {
+  it('keeps the in-flight video session when input closes during visual negotiation', async () => {
     jest.useFakeTimers();
     try {
       const firstPeer = makePeer();
@@ -222,10 +224,11 @@ describe('CloudflareRealtimeViewer control plane', () => {
         await Promise.resolve();
       }
 
-      expect(api.closeSession).toHaveBeenCalledWith('viewer-in-flight-1');
-      expect(firstPeer.close).toHaveBeenCalled();
-      expect(api.createSession).toHaveBeenCalledTimes(2);
-      expect(getInputChannel(replacementPeer)).toBeDefined();
+      expect(api.closeSession).not.toHaveBeenCalled();
+      expect(firstPeer.close).not.toHaveBeenCalled();
+      expect(api.createSession).toHaveBeenCalledTimes(1);
+      expect(replacementPeer.channels).toHaveLength(0);
+      expect(viewer.inputTransport.readyState).toBe('closed');
       await viewer.close();
     } finally {
       jest.useRealTimers();
@@ -301,6 +304,73 @@ describe('CloudflareRealtimeViewer control plane', () => {
       expect(firstPeer.close).toHaveBeenCalled();
       expect(api.createSession).toHaveBeenCalledTimes(2);
       expect(getInputChannel(replacementPeer)).toBeDefined();
+      await viewer.close();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('does not replace the media session when ICE briefly disconnects', async () => {
+    jest.useFakeTimers();
+    try {
+      const mediaPeer = makePeer();
+      const replacementPeer = makePeer();
+      const api = {
+        createSession: jest
+          .fn()
+          .mockResolvedValueOnce({ sessionId: 'viewer-ice' })
+          .mockResolvedValueOnce({ sessionId: 'viewer-ice-2' }),
+        addTracks: jest.fn(async () => ({
+          requiresImmediateRenegotiation: true,
+          sessionDescription: { type: 'offer' as const, sdp: 'video-offer' },
+          tracks: [{ location: 'remote' as const, trackName: 'desktop-video' }],
+        })),
+        renegotiate: jest.fn(async () => ({})),
+        establishDataChannelTransport: jest.fn(async () => ({
+          dataChannel: {
+            dataChannelName: 'aglit-remote-desktop-input-v1',
+            id: 7,
+            location: 'local' as const,
+          },
+          requiresImmediateRenegotiation: true,
+          sessionDescription: { type: 'offer' as const, sdp: 'control-offer' },
+        })),
+        addDataChannels: jest.fn(async () => ({
+          dataChannels: [
+            {
+              dataChannelName: 'aglit-remote-desktop-input-v1',
+              id: 7,
+              location: 'local' as const,
+            },
+          ],
+        })),
+        closeSession: jest.fn(async () => undefined),
+      };
+      const viewer = new CloudflareRealtimeViewer({
+        api,
+        correlationId: 'viewer:ice-disconnected',
+        createPeer: jest
+          .fn()
+          .mockReturnValueOnce(mediaPeer as unknown as RTCPeerConnection)
+          .mockReturnValueOnce(replacementPeer as unknown as RTCPeerConnection),
+        getSource: async () => ({
+          publisherSessionId: 'publisher-media',
+          videoTrackName: 'desktop-video',
+        }),
+      });
+
+      await viewer.connect();
+      (mediaPeer as any).connectionState = 'disconnected';
+      getPeerListener(mediaPeer, 'connectionstatechange')?.({});
+      await jest.advanceTimersByTimeAsync(7_999);
+      expect(api.createSession).toHaveBeenCalledTimes(1);
+      expect(mediaPeer.close).not.toHaveBeenCalled();
+
+      await jest.advanceTimersByTimeAsync(1);
+      for (let attempt = 0; attempt < 30 && api.createSession.mock.calls.length < 2; attempt += 1) {
+        await Promise.resolve();
+      }
+      expect(api.createSession).toHaveBeenCalledTimes(2);
       await viewer.close();
     } finally {
       jest.useRealTimers();
@@ -463,7 +533,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
     expect(api.closeSession).toHaveBeenCalledWith('viewer-media');
   });
 
-  it('rebuilds the shared media and control peer when reliable input acknowledgements stop', async () => {
+  it('keeps decoded video and the input channel when reliable acknowledgements lag', async () => {
     jest.useFakeTimers();
     try {
       const firstPeer = makePeer();
@@ -586,18 +656,11 @@ describe('CloudflareRealtimeViewer control plane', () => {
       ) {
         await Promise.resolve();
       }
-      getInputChannel(replacementPeer)?.emit('message', {
-        data: JSON.stringify({
-          type: 'inputControlReady',
-          protocolVersion: 2,
-          heartbeatIntervalMs: 1_000,
-          heartbeatTimeoutMs: 3_000,
-        }),
-      });
 
-      expect(api.closeSession).toHaveBeenCalledWith('viewer-1');
-      expect(firstPeer.close).toHaveBeenCalled();
-      expect(replacementPeer.channels).toHaveLength(1);
+      expect(api.closeSession).not.toHaveBeenCalled();
+      expect(firstPeer.close).not.toHaveBeenCalled();
+      expect(api.createSession).toHaveBeenCalledTimes(1);
+      expect(replacementPeer.channels).toHaveLength(0);
       expect(viewer.inputTransport.readyState).toBe('open');
       await viewer.close();
     } finally {

@@ -749,6 +749,40 @@ export const getRemoteUserToken = (): string | null => {
   return token || null;
 };
 
+export const getRemoteUserEmail = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+
+  const explicit = sanitizeToken(
+    (window as any).__AGLIT_REMOTE_USER_EMAIL__ ??
+      readMetaContent('aglit-remote-user-email') ??
+      (() => {
+        try {
+          return window.localStorage.getItem(REMOTE_USER_EMAIL_STORAGE_KEY);
+        } catch {
+          return null;
+        }
+      })()
+  );
+
+  if (explicit) {
+    return explicit.toLowerCase();
+  }
+
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const paramEmail = params.get('email')?.trim();
+    if (paramEmail) {
+      return paramEmail.toLowerCase();
+    }
+  } catch {
+    // Ignore URL parsing errors
+  }
+
+  return null;
+};
+
 export const getRemoteUserAuthHeaders = (): Record<string, string> => {
   if (typeof window === 'undefined') {
     return {};
@@ -777,37 +811,7 @@ export const getRemoteUserAuthHeaders = (): Record<string, string> => {
     headers['X-Aglit-Authorization'] = bearerToken;
   }
 
-  const resolveRemoteUserEmail = (): string | null => {
-    const explicit = sanitizeToken(
-      (window as any).__AGLIT_REMOTE_USER_EMAIL__ ??
-        readMetaContent('aglit-remote-user-email') ??
-        (() => {
-          try {
-            return window.localStorage.getItem(REMOTE_USER_EMAIL_STORAGE_KEY);
-          } catch {
-            return null;
-          }
-        })()
-    );
-
-    if (explicit) {
-      return explicit.toLowerCase();
-    }
-
-    try {
-      const params = new URLSearchParams(window.location.search);
-      const paramEmail = params.get('email')?.trim();
-      if (paramEmail) {
-        return paramEmail.toLowerCase();
-      }
-    } catch {
-      // Ignore URL parsing errors
-    }
-
-    return null;
-  };
-
-  const email = resolveRemoteUserEmail();
+  const email = getRemoteUserEmail();
   if (email && (isUserRemoteSurface || isWorkspaceOrPublicRemoteSurface || Boolean(token))) {
     headers['X-Aglit-User-Email'] = email;
   }

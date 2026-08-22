@@ -1,6 +1,7 @@
 import type { VisualStreamType } from './useVisualStreamInteraction';
 import type { LocalCursorOverlayState } from './useWebRtcLiveStreamInteractions';
 import type { RemoteDesktopInputTransport } from './cloudflareRealtimeProtocol';
+import type { RemoteDesktopInputControlUiState } from './remoteDesktopInputControl';
 
 export const WEBRTC_IDLE_STOP_GRACE_MS = 90_000;
 
@@ -21,6 +22,8 @@ export type UseWebRtcLiveStreamViewerOptions = {
   setWebRtcBootstrapping: React.Dispatch<React.SetStateAction<boolean>>;
   setWebRtcConnected: React.Dispatch<React.SetStateAction<boolean>>;
   setWebRtcInputReady: React.Dispatch<React.SetStateAction<boolean>>;
+  setDesktopInputControl?: React.Dispatch<React.SetStateAction<RemoteDesktopInputControlUiState>>;
+  takeDesktopInputControlRef?: React.MutableRefObject<(() => void) | null>;
   setRemoteCursorOverlay?: React.Dispatch<React.SetStateAction<LocalCursorOverlayState>>;
   setWebRtcRemoteStream: React.Dispatch<React.SetStateAction<MediaStream | null>>;
   setWebRtcUnavailableMessage: React.Dispatch<React.SetStateAction<string | null>>;
@@ -92,6 +95,16 @@ export const shouldRunWebRtcViewerReconnect = ({
 }: {
   visibilityState: DocumentVisibilityState | undefined;
 }): boolean => visibilityState !== 'hidden';
+
+/**
+ * The Cloudflare Realtime poll can run every second. Skipping the 30s cooldown
+ * when the peer is already gone reconnects web/mobile viewers in a visible loop.
+ * Torn-down viewers still recover on the next allowed tick.
+ */
+export const shouldBypassWebRtcActiveReconnectCooldown = (_state: {
+  hasPeer: boolean;
+  hasSessionId: boolean;
+}): boolean => false;
 
 export const shouldKeepWebRtcViewerActive = ({
   mobileState,

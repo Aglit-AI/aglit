@@ -14,6 +14,7 @@ import {
 import type { PersistentDesktopPublisherBridge } from './persistent-desktop-publisher-contract';
 import { capturePersistentDesktopWithRetry } from './persistent-desktop-publisher-capture';
 import type { PersistentDesktopPublisherOrchestration } from './persistent-desktop-publisher-lifecycle';
+import { selectPersistentPublisherViewersToKeep } from './persistent-desktop-publisher-viewers';
 
 declare global {
   interface Window {
@@ -32,7 +33,7 @@ const orchestrationScopes = new Map<string, PersistentDesktopPublisherOrchestrat
 const attachedViewers = new Set<string>();
 const pendingExactViewers = new Map<string, PersistentDesktopPublisherOrchestration>();
 const attachedViewerScopes = new Map<string, PersistentDesktopPublisherOrchestration>();
-const latestExactViewerByScope = new Map<string, string>();
+const requestedViewers = new Map<string, PersistentDesktopPublisherOrchestration>();
 const exactViewerWaits = new Map<string, Promise<void>>();
 const orchestrationScopeSeenAt = new Map<string, number>();
 // ScreenCaptureKit source discovery can take 15–20 seconds on a cold or busy
@@ -57,11 +58,19 @@ const orchestrationScopeKey = (value: PersistentDesktopPublisherOrchestration): 
 const captureKey = (value: PersistentDesktopPublisherOrchestration): string =>
   [value.streamId, value.streamType, value.displayId, value.appId, value.windowId].join('\u001f');
 
-class SupersededExactViewerInputError extends Error {}
+const rememberRequestedViewer = (request: PersistentDesktopPublisherOrchestration): void => {
+  if (!request.viewerSessionId) return;
+  requestedViewers.set(request.viewerSessionId, request);
+};
 
-const isLatestExactViewerRequest = (request: PersistentDesktopPublisherOrchestration): boolean =>
-  !request.viewerSessionId ||
-  latestExactViewerByScope.get(orchestrationScopeKey(request)) === request.viewerSessionId;
+const forgetRequestedViewer = (viewerSessionId: string): void => {
+  detachPersistentCloudflareRealtimeViewerInput(viewerSessionId);
+  requestedViewers.delete(viewerSessionId);
+  pendingExactViewers.delete(viewerSessionId);
+  attachedViewers.delete(viewerSessionId);
+  attachedViewerScopes.delete(viewerSessionId);
+  exactViewerWaits.delete(viewerSessionId);
+};
 
 const logPublisherEvent = (
   event: string,
@@ -157,16 +166,15 @@ const runExactViewerInputWait = async (
     return;
   }
   pendingExactViewers.set(viewerSessionId, request);
+  rememberRequestedViewer(request);
   const deadline = Date.now() + EXACT_VIEWER_INPUT_READY_TIMEOUT_MS;
   let lastError: unknown = null;
   let retryDelayMs = EXACT_VIEWER_INPUT_RETRY_DELAY_MS;
   let lastStatusAt = 0;
   do {
-    if (!isLatestExactViewerRequest(request)) {
+    if (requestedViewers.get(viewerSessionId) !== request) {
       pendingExactViewers.delete(viewerSessionId);
-      throw new SupersededExactViewerInputError(
-        `Exact viewer input ${viewerSessionId} was superseded by a newer control session`
-      );
+      return;
     }
     try {
       // The scoped orchestration request already supplies the exact viewer session. Attach it
@@ -174,12 +182,9 @@ const runExactViewerInputWait = async (
       // while the publisher-side addDataChannels response is the source of truth for the SCTP id
       // on this peer connection. Blocking here on discovery leaves video connected but input dead.
       await attachPersistentCloudflareRealtimeViewerInput(viewerSessionId);
-      if (!isLatestExactViewerRequest(request)) {
-        detachPersistentCloudflareRealtimeViewerInput(viewerSessionId);
+      if (requestedViewers.get(viewerSessionId) !== request) {
         pendingExactViewers.delete(viewerSessionId);
-        throw new SupersededExactViewerInputError(
-          `Exact viewer input ${viewerSessionId} was superseded while attaching`
-        );
+        return;
       }
       pendingExactViewers.delete(viewerSessionId);
       attachedViewers.add(viewerSessionId);
@@ -190,11 +195,9 @@ const runExactViewerInputWait = async (
       });
       return;
     } catch (error) {
-      if (!isLatestExactViewerRequest(request)) {
+      if (requestedViewers.get(viewerSessionId) !== request) {
         pendingExactViewers.delete(viewerSessionId);
-        throw new SupersededExactViewerInputError(
-          `Exact viewer input ${viewerSessionId} was superseded by a newer control session`
-        );
+        return;
       }
       lastError = error;
       const message = error instanceof Error ? error.message : String(error);
@@ -244,20 +247,26 @@ const pollOrchestration = async () => {
   pollTimer = null;
   if (pollInFlight) return;
   if (!CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED) return;
-  if (orchestrationScopes.size === 0) return;
+  if (orchestrationScopes.size === 0 && requestedViewers.size === 0) return;
   pollInFlight = true;
   try {
     const discoveredViewerSessionIds = new Set<string>();
     const scopeExpiry = Date.now() - ORCHESTRATION_SCOPE_TTL_MS;
     for (const scopeKey of [...orchestrationScopes.keys()]) {
-      if ((orchestrationScopeSeenAt.get(scopeKey) ?? 0) >= scopeExpiry) continue;
-      orchestrationScopes.delete(scopeKey);
-      orchestrationScopeSeenAt.delete(scopeKey);
+      if ((orchestrationScopeSeenAt.get(scopeKey) ?? 0) >= scopeExpiry) {
+        const stillRequested = [...requestedViewers.values()].some(
+          request => orchestrationScopeKey(request) === scopeKey
+        );
+        if (stillRequested) continue;
+        orchestrationScopes.delete(scopeKey);
+        orchestrationScopeSeenAt.delete(scopeKey);
+      }
     }
     for (const viewerSessionId of [...attachedViewers]) {
       if (hasPersistentCloudflareRealtimeViewerInput(viewerSessionId)) continue;
       attachedViewers.delete(viewerSessionId);
-      const viewerScope = attachedViewerScopes.get(viewerSessionId);
+      const viewerScope =
+        attachedViewerScopes.get(viewerSessionId) ?? requestedViewers.get(viewerSessionId);
       attachedViewerScopes.delete(viewerSessionId);
       if (viewerScope) {
         pendingExactViewers.set(viewerSessionId, viewerScope);
@@ -265,9 +274,22 @@ const pollOrchestration = async () => {
       }
       logPublisherEvent('viewer-input-detached', { viewerSessionId });
     }
-    for (const request of orchestrationScopes.values()) {
+    const requestsByScope = new Map<string, PersistentDesktopPublisherOrchestration[]>();
+    for (const request of requestedViewers.values()) {
+      const scopeKey = orchestrationScopeKey(request);
+      const requests = requestsByScope.get(scopeKey) ?? [];
+      requests.push(request);
+      requestsByScope.set(scopeKey, requests);
+    }
+    for (const requests of requestsByScope.values()) {
+      const request = requests[0];
+      if (!request) continue;
+      const requestedIds = new Set(
+        requests
+          .map(candidate => candidate.viewerSessionId)
+          .filter((viewerSessionId): viewerSessionId is string => Boolean(viewerSessionId))
+      );
       const state = await window.persistentDesktopPublisher.discoverOrchestration(request);
-      const exactViewerSessionId = request.viewerSessionId;
       logPublisherEvent('source-discovery', {
         agentId: request.agentId,
         deviceId: request.deviceId,
@@ -278,17 +300,13 @@ const pollOrchestration = async () => {
         sourceScopeKey: publisherSourceKey(request),
         sessions: state.sessions.length,
         attachedViewers: attachedViewers.size,
+        requestedViewers: requestedIds.size,
       });
       for (const session of state.sessions) {
-        // Viewer discovery reconciles the exact control generation supplied after the viewer's
-        // local channel renegotiation. Never attach arbitrary historical viewers from the same
-        // device/stream scope: their provider sessions can outlive a tab briefly, and mutating
-        // the shared publisher for each stale record causes reconnect storms and input bursts.
-        if (
-          session.participantRole !== 'viewer' ||
-          !exactViewerSessionId ||
-          session.sessionId !== exactViewerSessionId
-        ) {
+        // Only attach viewers this publisher was asked to serve. Historical sessions from the
+        // same device/stream can outlive a tab; mutating the shared peer for each leftover
+        // record caused reconnect storms. Concurrent requested viewers must all stay attached.
+        if (session.participantRole !== 'viewer' || !requestedIds.has(session.sessionId)) {
           continue;
         }
         discoveredViewerSessionIds.add(session.sessionId);
@@ -301,7 +319,10 @@ const pollOrchestration = async () => {
           continue;
         await attachPersistentCloudflareRealtimeViewerInput(session.sessionId, inputDescriptor.id);
         attachedViewers.add(session.sessionId);
-        attachedViewerScopes.set(session.sessionId, request);
+        attachedViewerScopes.set(
+          session.sessionId,
+          requestedViewers.get(session.sessionId) ?? request
+        );
         logPublisherEvent('viewer-input-attached', {
           ...publisherScopeDetails(request),
           sessionId: request.sessionId,
@@ -309,22 +330,28 @@ const pollOrchestration = async () => {
         });
       }
     }
-    // Exact viewer orchestration is the control-channel source of truth. Provider discovery can
-    // omit a healthy viewer while its DataChannel is still open, including after the orchestration
-    // scope's polling TTL expires. Keep that exact channel until it closes or a newer exact viewer
-    // supersedes it; discovery remains authoritative only for viewers found by polling.
-    for (const [viewerSessionId, request] of attachedViewerScopes) {
-      if (request.viewerSessionId === viewerSessionId && isLatestExactViewerRequest(request)) {
-        discoveredViewerSessionIds.add(viewerSessionId);
-      }
-    }
-    prunePersistentCloudflareRealtimeViewerInputs(discoveredViewerSessionIds);
+    const viewersToKeep = selectPersistentPublisherViewersToKeep({
+      requestedViewerSessionIds: requestedViewers.keys(),
+      discoveredViewerSessionIds,
+      openInputViewerSessionIds: [...requestedViewers.keys()].filter(viewerSessionId =>
+        hasPersistentCloudflareRealtimeViewerInput(viewerSessionId)
+      ),
+      pendingViewerSessionIds: [...pendingExactViewers.keys(), ...exactViewerWaits.keys()],
+    });
+    prunePersistentCloudflareRealtimeViewerInputs(viewersToKeep);
     for (const viewerSessionId of [...attachedViewers]) {
-      if (discoveredViewerSessionIds.has(viewerSessionId)) continue;
-      attachedViewers.delete(viewerSessionId);
-      attachedViewerScopes.delete(viewerSessionId);
-      pendingExactViewers.delete(viewerSessionId);
+      if (viewersToKeep.has(viewerSessionId)) continue;
+      forgetRequestedViewer(viewerSessionId);
       logPublisherEvent('viewer-input-pruned', { viewerSessionId });
+    }
+    for (const viewerSessionId of [...requestedViewers.keys()]) {
+      if (viewersToKeep.has(viewerSessionId)) continue;
+      forgetRequestedViewer(viewerSessionId);
+      logPublisherEvent('viewer-input-forgotten', { viewerSessionId });
+    }
+    for (const [viewerSessionId, request] of requestedViewers) {
+      if (hasPersistentCloudflareRealtimeViewerInput(viewerSessionId)) continue;
+      void waitForExactViewerInput(request).catch(() => undefined);
     }
   } catch (error) {
     console.warn('[PersistentDesktopPublisher] orchestration poll failed', error);
@@ -333,7 +360,7 @@ const pollOrchestration = async () => {
     if (
       CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED &&
       active != null &&
-      orchestrationScopes.size > 0
+      (orchestrationScopes.size > 0 || requestedViewers.size > 0)
     ) {
       pollTimer = window.setTimeout(pollOrchestration, ORCHESTRATION_POLL_INTERVAL_MS);
     }
@@ -341,7 +368,7 @@ const pollOrchestration = async () => {
 };
 
 const applyOrchestration = async (request: PersistentDesktopPublisherOrchestration) => {
-  if (!isLatestExactViewerRequest(request)) return;
+  rememberRequestedViewer(request);
   orchestrationScopeSeenAt.set(orchestrationScopeKey(request), Date.now());
   if (request.viewerSessionId && !attachedViewers.has(request.viewerSessionId)) {
     pendingExactViewers.set(request.viewerSessionId, request);
@@ -381,6 +408,9 @@ const applyOrchestration = async (request: PersistentDesktopPublisherOrchestrati
   attachedViewers.clear();
   attachedViewerScopes.clear();
   pendingExactViewers.clear();
+  requestedViewers.clear();
+  exactViewerWaits.clear();
+  rememberRequestedViewer(request);
   if (request.viewerSessionId) pendingExactViewers.set(request.viewerSessionId, request);
   active = request;
   orchestrationScopes.set(orchestrationScopeKey(request), request);
@@ -474,35 +504,23 @@ const applyOrchestration = async (request: PersistentDesktopPublisherOrchestrati
 };
 
 window.persistentDesktopPublisher.onOrchestrate(request => {
-  if (request.viewerSessionId) {
-    const scopeKey = orchestrationScopeKey(request);
-    const previousViewerSessionId = latestExactViewerByScope.get(scopeKey);
-    latestExactViewerByScope.set(scopeKey, request.viewerSessionId);
-    if (previousViewerSessionId && previousViewerSessionId !== request.viewerSessionId) {
-      // Viewer replacement is a control-generation boundary. Close the predecessor immediately
-      // so it cannot continue dispatching queued keyboard input while its retry loop notices the
-      // newer orchestration request.
-      detachPersistentCloudflareRealtimeViewerInput(previousViewerSessionId);
-      attachedViewers.delete(previousViewerSessionId);
-      attachedViewerScopes.delete(previousViewerSessionId);
-      pendingExactViewers.delete(previousViewerSessionId);
-      exactViewerWaits.delete(previousViewerSessionId);
-      logPublisherEvent('viewer-input-superseded', {
-        previousViewerSessionId,
-        viewerSessionId: request.viewerSessionId,
-      });
-    }
-  }
+  rememberRequestedViewer(request);
   const publisherReady = (operationTail = operationTail
     .catch(() => undefined)
     .then(() => applyOrchestration(request)));
-  // Capture bootstrap/replacement stays serialized, but exact viewer channels
-  // attach independently. A stale Cloudflare viewer in one chat must not block
-  // another chat from reaching its own protocol-ready acknowledgement.
+  // Capture bootstrap/replacement stays serialized, but viewer channels attach
+  // independently. A second account on the same desktop stream must not detach
+  // the first viewer's mouse, and a stale chat must not block another chat.
   void publisherReady
     .then(() => waitForExactViewerInput(request))
     .then(() => {
-      if (!isLatestExactViewerRequest(request)) return;
+      if (
+        request.viewerSessionId &&
+        requestedViewers.get(request.viewerSessionId) !== request &&
+        !hasPersistentCloudflareRealtimeViewerInput(request.viewerSessionId)
+      ) {
+        return;
+      }
       window.persistentDesktopPublisher.reportStatus({
         state: 'ready',
         publisherSessionId: publisherSessionId ?? undefined,
@@ -511,7 +529,6 @@ window.persistentDesktopPublisher.onOrchestrate(request => {
       });
     })
     .catch(error => {
-      if (error instanceof SupersededExactViewerInputError) return;
       window.persistentDesktopPublisher.reportStatus({
         state: 'failed',
         sessionId: request.sessionId,
@@ -538,8 +555,8 @@ window.persistentDesktopPublisher.onSuspend(() => {
       attachedViewers.clear();
       attachedViewerScopes.clear();
       pendingExactViewers.clear();
+      requestedViewers.clear();
       exactViewerWaits.clear();
-      latestExactViewerByScope.clear();
       window.persistentDesktopPublisher.reportStatus({ state: 'booted' });
     });
 });

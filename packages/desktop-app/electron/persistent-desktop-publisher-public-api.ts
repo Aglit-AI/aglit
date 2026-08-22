@@ -1,0 +1,63 @@
+const PRODUCTION_PUBLIC_API_ORIGIN = 'https://app.aglit.ai';
+const LOCAL_PUBLIC_API_PROBE_TTL_MS = 5_000;
+const LOCAL_PUBLIC_API_PROBE_TIMEOUT_MS = 400;
+
+let localPublicApiProbe: { origin: string | null; checkedAt: number } | null = null;
+
+const trimOrigin = (value: string | undefined | null): string | null => {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim().replace(/\/+$/, '');
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+const localPublicApiOrigin = (): string => {
+  const port =
+    trimOrigin(process.env.AGLIT_LOCAL_PUBLIC_API_PORT) ||
+    trimOrigin(process.env.PUBLIC_API_PORT) ||
+    '8787';
+  return `http://127.0.0.1:${port}`;
+};
+
+export const configuredPersistentPublisherPublicApiOrigin = (): string | null =>
+  trimOrigin(process.env.AGLIT_PERSISTENT_PUBLISHER_PUBLIC_API_BASE_URL);
+
+export const probeLocalPublicApiOrigin = async (
+  fetchImpl: typeof fetch = fetch
+): Promise<string | null> => {
+  const now = Date.now();
+  if (localPublicApiProbe && now - localPublicApiProbe.checkedAt < LOCAL_PUBLIC_API_PROBE_TTL_MS) {
+    return localPublicApiProbe.origin;
+  }
+  const origin = localPublicApiOrigin();
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), LOCAL_PUBLIC_API_PROBE_TIMEOUT_MS);
+  try {
+    const response = await fetchImpl(`${origin}/health`, { signal: controller.signal });
+    const ready = response.ok;
+    localPublicApiProbe = { origin: ready ? origin : null, checkedAt: Date.now() };
+    return localPublicApiProbe.origin;
+  } catch {
+    localPublicApiProbe = { origin: null, checkedAt: Date.now() };
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+};
+
+export const resetPersistentPublisherPublicApiProbe = (): void => {
+  localPublicApiProbe = null;
+};
+
+/**
+ * Packaged supervisors default to production. When local `pnpm run dev` is serving
+ * the Public API on this machine, register publisher sessions there so
+ * https://app.aglit.dev viewer-source reads the same KV the host writes.
+ */
+export const resolvePersistentPublisherPublicApiBaseUrl = async (
+  fallback = PRODUCTION_PUBLIC_API_ORIGIN,
+  fetchImpl: typeof fetch = fetch
+): Promise<string> => {
+  const configured = configuredPersistentPublisherPublicApiOrigin();
+  if (configured) return configured;
+  return (await probeLocalPublicApiOrigin(fetchImpl)) ?? trimOrigin(fallback) ?? PRODUCTION_PUBLIC_API_ORIGIN;
+};

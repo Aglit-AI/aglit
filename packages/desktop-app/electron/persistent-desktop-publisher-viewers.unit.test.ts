@@ -1,0 +1,54 @@
+import { selectPersistentPublisherViewersToKeep } from './persistent-desktop-publisher-viewers';
+
+describe('selectPersistentPublisherViewersToKeep', () => {
+  it('keeps every requested viewer that discovery still lists', () => {
+    expect(
+      selectPersistentPublisherViewersToKeep({
+        requestedViewerSessionIds: ['viewer-a', 'viewer-b'],
+        discoveredViewerSessionIds: ['viewer-a', 'viewer-b', 'stale-historical'],
+        openInputViewerSessionIds: ['viewer-a'],
+      })
+    ).toEqual(new Set(['viewer-a', 'viewer-b']));
+  });
+
+  it('keeps a requested viewer whose DataChannel is still open when discovery omits it', () => {
+    expect(
+      selectPersistentPublisherViewersToKeep({
+        requestedViewerSessionIds: ['viewer-a', 'viewer-b'],
+        discoveredViewerSessionIds: ['viewer-b'],
+        openInputViewerSessionIds: ['viewer-a'],
+      })
+    ).toEqual(new Set(['viewer-a', 'viewer-b']));
+  });
+
+  it('drops a requested viewer that is neither discovered nor open', () => {
+    expect(
+      selectPersistentPublisherViewersToKeep({
+        requestedViewerSessionIds: ['viewer-a', 'viewer-gone'],
+        discoveredViewerSessionIds: ['viewer-a'],
+        openInputViewerSessionIds: ['viewer-a'],
+      })
+    ).toEqual(new Set(['viewer-a']));
+  });
+
+  it('keeps a requested viewer that is still attaching', () => {
+    expect(
+      selectPersistentPublisherViewersToKeep({
+        requestedViewerSessionIds: ['viewer-a', 'viewer-b'],
+        discoveredViewerSessionIds: ['viewer-a'],
+        openInputViewerSessionIds: ['viewer-a'],
+        pendingViewerSessionIds: ['viewer-b'],
+      })
+    ).toEqual(new Set(['viewer-a', 'viewer-b']));
+  });
+
+  it('never attaches historical viewers that were not orchestrated', () => {
+    expect(
+      selectPersistentPublisherViewersToKeep({
+        requestedViewerSessionIds: ['viewer-a'],
+        discoveredViewerSessionIds: ['viewer-a', 'historical-b'],
+        openInputViewerSessionIds: [],
+      })
+    ).toEqual(new Set(['viewer-a']));
+  });
+});

@@ -127,6 +127,7 @@ export type CloudflareRealtimeSessionRecord = {
   participantId: string;
   participantRole: CloudflareRealtimeParticipantRole;
   participantSubject: string;
+  participantEmail?: string;
   deviceId: string;
   workspaceId: string;
   chatSessionId: string;

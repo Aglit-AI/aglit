@@ -33,6 +33,8 @@ import { resolveTinyLandscapeContentGeometry } from './streamViewportGeometry';
 import { shouldUseTinyLandscapeVisualStreamLayout } from './tinyLandscapeVisualStreamLayout';
 import type { VisualStreamType } from './useVisualStreamInteraction';
 import type { LocalCursorOverlayState } from './useWebRtcLiveStreamInteractions';
+import { formatRemoteDesktopControlBanner } from './remoteDesktopInputControl';
+import type { RemoteDesktopInputControlUiState } from './remoteDesktopInputControl';
 import {
   resolveContainedDesktopVideoGeometry,
   resolveStableDesktopSurfaceAspectRatio,
@@ -65,6 +67,8 @@ type WebRTCLiveStreamPlayerProps = {
   previewBodyHeight: number;
   isPreview: boolean;
   isInteractive: boolean;
+  desktopInputControl?: RemoteDesktopInputControlUiState;
+  onTakeDesktopControl?: () => void;
   localCursorOverlay?: LocalCursorOverlayState;
   interactionBlocked?: boolean;
   suppressInteractionBlockedNotice?: boolean;
@@ -286,6 +290,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   previewBodyHeight,
   isPreview,
   isInteractive,
+  desktopInputControl,
+  onTakeDesktopControl,
   localCursorOverlay,
   interactionBlocked = false,
   suppressInteractionBlockedNotice = false,
@@ -363,7 +369,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const [mobileLandscapeActionRailSide, setMobileLandscapeActionRailSide] = useState<
     'left' | 'right'
   >(resolveMobileLandscapeActionRailSide);
-  const desktopStreamPeerCount = 0;
+  const desktopControlBanner =
+    streamType === 'desktop' && desktopInputControl
+      ? formatRemoteDesktopControlBanner(desktopInputControl)
+      : { showTakeControl: false, warning: null };
   const [webRtcVideoElement, setWebRtcVideoElement] = useState<HTMLVideoElement | null>(null);
   const [lastDecodedFrameDataUrl, setLastDecodedFrameDataUrl] = useState<string | null>(null);
 
@@ -1496,16 +1505,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         : hideWindowChrome || isFullscreen || isFullscreenOverride
           ? 'rounded-none'
           : 'rounded-[24px]';
-  const otherDesktopConnectionCount =
-    streamType === 'desktop' && webRtcRemoteStream
-      ? Math.max(0, desktopStreamPeerCount - 1)
-      : streamType === 'desktop'
-        ? Math.max(0, desktopStreamPeerCount)
-        : 0;
-  const desktopConnectionMessage =
-    otherDesktopConnectionCount === 1
-      ? '1 other stream connection is active'
-      : `${otherDesktopConnectionCount} other stream connections are active`;
+  const showDesktopControlBanner = Boolean(desktopControlBanner.warning);
   const stableDesktopSurfaceStyle = useStableDesktopMediaSurface
     ? mobileClient && isFullscreenLike
       ? {
@@ -1741,17 +1741,33 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
             }}
           />
         ) : null}
-        {otherDesktopConnectionCount > 0 && !mobileClient ? (
+        {showDesktopControlBanner ? (
           <div className="pointer-events-none absolute inset-x-4 top-4 z-40 flex justify-center">
-            <div className="max-w-[min(28rem,calc(100vw-2rem))] rounded-full border border-white/35 bg-slate-950/88 px-3 py-1.5 text-center text-[11px] font-medium text-white shadow-lg backdrop-blur">
-              {desktopConnectionMessage}
+            <div className="flex max-w-[min(32rem,calc(100vw-2rem))] items-center gap-2 rounded-full border border-white/15 bg-black/25 px-3 py-1 text-center text-[11px] font-medium text-white/70 shadow-none backdrop-blur-sm">
+              <span>{desktopControlBanner.warning}</span>
+              {desktopControlBanner.showTakeControl && onTakeDesktopControl ? (
+                <button
+                  type="button"
+                  className="pointer-events-auto rounded-full border border-white/25 bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-white/90 transition hover:bg-white/20"
+                  onClick={event => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    onTakeDesktopControl();
+                  }}
+                  onPointerDown={event => {
+                    event.stopPropagation();
+                  }}
+                >
+                  Take control
+                </button>
+              ) : null}
             </div>
           </div>
         ) : null}
         {interactionBlocked && !suppressInteractionBlockedNotice ? (
           <div
             className={`pointer-events-none absolute inset-x-4 z-20 flex justify-center ${
-              otherDesktopConnectionCount > 0 ? 'top-12' : 'top-4'
+              showDesktopControlBanner ? 'top-12' : 'top-4'
             }`}
           >
             <div className="rounded-full border border-amber-400/40 bg-slate-950/88 px-3 py-1 text-[11px] font-medium text-amber-200 shadow-lg backdrop-blur">

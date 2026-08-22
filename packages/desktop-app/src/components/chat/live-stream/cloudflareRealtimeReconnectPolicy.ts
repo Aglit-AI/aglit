@@ -1,0 +1,58 @@
+export const CLOUDFLARE_ICE_DISCONNECTED_RECONNECT_GRACE_MS = 8_000;
+
+const MEDIA_SESSION_REPLACE_REASONS = new Set([
+  'peer-connection-failed',
+  'peer-connection-disconnected',
+  'remote-video-track-ended',
+  'reconnect-retry',
+  'reconnect-attempt-failed',
+]);
+
+const CONTROL_PLANE_FAILURE_REASONS = new Set([
+  'input-channel-closed',
+  'input-channel-error',
+  'input-control-ready-timeout',
+  'input-ack-timeout',
+  'input-heartbeat-timeout',
+  'input-heartbeat-send-failed',
+]);
+
+const INPUT_CHANNEL_DEAD_REASONS = new Set(['input-channel-closed', 'input-channel-error']);
+
+/**
+ * Control-plane and brief ICE drops must not replace a healthy Cloudflare
+ * Realtime video session. Web and mobile viewers were reconnecting the
+ * decoded desktop stream every few seconds whenever input hello, heartbeat,
+ * or ICE disconnected.
+ */
+export const shouldReplaceCloudflareRealtimeMediaSession = (reason: string): boolean =>
+  MEDIA_SESSION_REPLACE_REASONS.has(reason);
+
+export const isCloudflareRealtimeControlPlaneFailure = (reason: string): boolean =>
+  CONTROL_PLANE_FAILURE_REASONS.has(reason);
+
+export const shouldReconnectCloudflareRealtimeOnIceDisconnected = (
+  disconnectedForMs: number
+): boolean => disconnectedForMs >= CLOUDFLARE_ICE_DISCONNECTED_RECONNECT_GRACE_MS;
+
+export const shouldDisposeCloudflareRealtimeInputOnControlFailure = (reason: string): boolean =>
+  INPUT_CHANNEL_DEAD_REASONS.has(reason);
+
+/**
+ * Burst typing can leave several reliable packets waiting on host acks.
+ * Drop only the stale entries; do not tear down the DataChannel or video.
+ */
+export const pruneTimedOutReliableInputAcks = (
+  pending: Map<string, number>,
+  now: number,
+  timeoutMs: number
+): string[] => {
+  const dropped: string[] = [];
+  for (const [id, sentAt] of pending) {
+    if (now - sentAt >= timeoutMs) {
+      pending.delete(id);
+      dropped.push(id);
+    }
+  }
+  return dropped;
+};
