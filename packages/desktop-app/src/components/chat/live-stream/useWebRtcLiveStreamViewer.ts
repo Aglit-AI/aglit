@@ -26,6 +26,7 @@ import {
   shouldBypassWebRtcActiveReconnectCooldown,
   shouldReconnectWebRtcAfterConnectedInputStall,
   shouldReconnectWebRtcAfterInputChannelLoss,
+  shouldReconnectWebRtcOnForegroundDespiteConnectedVideo,
   shouldReconnectWebRtcAfterMediaStall,
   shouldRunWebRtcViewerReconnect,
   shouldUseCloudflareRealtimeDesktopFanout,
@@ -2788,19 +2789,35 @@ export const useWebRtcLiveStreamViewer = ({
         peer?.connectionState === 'connected' ||
         peer?.iceConnectionState === 'connected' ||
         peer?.iceConnectionState === 'completed';
-      if (connectedViewer) {
+      const inputReadyState = webRtcInputReliableChannelRef.current?.readyState ?? null;
+      const inputDeadDespiteVideo =
+        connectedViewer &&
+        shouldReconnectWebRtcOnForegroundDespiteConnectedVideo({
+          inputReadyState,
+        });
+      if (connectedViewer && !inputDeadDespiteVideo) {
         if (hasUnavailableState) {
           setWebRtcUnavailableMessage(null);
         }
+        cloudflareRealtimeViewerRef.current?.nudgeInputHandshake();
         recordViewerDebugStep('foreground-reconnect-skipped', {
           reason,
           hasUnavailableState,
+          inputReadyState,
           connectionState: peer?.connectionState ?? null,
           iceConnectionState: peer?.iceConnectionState ?? null,
         });
         return;
       }
-      if (transientDisconnectedViewer && !hasUnavailableState) {
+      if (inputDeadDespiteVideo) {
+        recordViewerDebugStep('foreground-reconnect-input-dead', {
+          reason,
+          inputReadyState,
+          connectionState: peer?.connectionState ?? null,
+          iceConnectionState: peer?.iceConnectionState ?? null,
+        });
+      }
+      if (transientDisconnectedViewer && !hasUnavailableState && !inputDeadDespiteVideo) {
         recordViewerDebugStep('foreground-reconnect-deferred-transient-disconnect', {
           reason,
           connectionState: peer?.connectionState ?? null,
@@ -2809,7 +2826,7 @@ export const useWebRtcLiveStreamViewer = ({
         requestWebRtcRetryForStream(webRtcStateKey);
         return;
       }
-      if (!missingViewer && !brokenViewer && !hasUnavailableState) {
+      if (!inputDeadDespiteVideo && !missingViewer && !brokenViewer && !hasUnavailableState) {
         recordViewerDebugStep('foreground-reconnect-skipped', {
           reason,
           connectionState: peer?.connectionState ?? null,
@@ -2899,6 +2916,7 @@ export const useWebRtcLiveStreamViewer = ({
     webRtcStateKey,
     webRtcUnavailableMessage,
     recordViewerDebugStep,
+    webRtcInputReliableChannelRef,
   ]);
 
   useEffect(() => {

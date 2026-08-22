@@ -9,6 +9,7 @@ import {
   shouldKeepWebRtcViewerActive,
   shouldPrimeRemoteSessionAuth,
   shouldReconnectWebRtcAfterConnectedInputStall,
+  shouldReconnectWebRtcOnForegroundDespiteConnectedVideo,
   shouldReconnectWebRtcAfterInputChannelLoss,
   shouldReconnectWebRtcAfterMediaStall,
   shouldRunWebRtcViewerReconnect,
@@ -125,6 +126,19 @@ describe('WebRTC input-channel recovery', () => {
         peerConnectionState: 'closed',
         reliableChannelState: 'closed',
         volatileChannelState: 'closed',
+      })
+    ).toBe(false);
+  });
+
+  it('reconnects on tab focus when video is connected but input is not open', () => {
+    expect(
+      shouldReconnectWebRtcOnForegroundDespiteConnectedVideo({
+        inputReadyState: 'connecting',
+      })
+    ).toBe(true);
+    expect(
+      shouldReconnectWebRtcOnForegroundDespiteConnectedVideo({
+        inputReadyState: 'open',
       })
     ).toBe(false);
   });

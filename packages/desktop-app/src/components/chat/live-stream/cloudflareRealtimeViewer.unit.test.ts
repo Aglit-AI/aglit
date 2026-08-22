@@ -67,7 +67,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
     }
   });
 
-  it('replaces the viewer after ten seconds when input never becomes protocol-ready', async () => {
+  it('replaces the viewer after five seconds when input never becomes protocol-ready', async () => {
     jest.useFakeTimers();
     try {
       const firstPeer = makePeer();
@@ -119,7 +119,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
       await viewer.connect();
       expect(getInputChannel(firstPeer)).toBeDefined();
 
-      await jest.advanceTimersByTimeAsync(9_999);
+      await jest.advanceTimersByTimeAsync(4_999);
       expect(api.createSession).toHaveBeenCalledTimes(1);
 
       await jest.advanceTimersByTimeAsync(1);

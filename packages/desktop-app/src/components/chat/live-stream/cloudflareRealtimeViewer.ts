@@ -38,7 +38,7 @@ const INPUT_HEARTBEAT_TIMEOUT_MS = 3_000;
 const INPUT_CONTROL_HELLO_RETRY_MS = 1_000;
 // The publisher gives each channel five seconds to open. If no protocol-ready reply follows,
 // replace this viewer promptly instead of leaving keyboard and pointer input dead for a minute.
-const INPUT_CONTROL_READY_TIMEOUT_MS = 10_000;
+const INPUT_CONTROL_READY_TIMEOUT_MS = 5_000;
 const INPUT_CHANNEL_OPEN_TIMEOUT_MS = 5_000;
 // A browser fetch can remain pending indefinitely when the local tunnel, worker, or SFU drops
 // while a tab is backgrounded. The reconnect loop must never wait forever on that abandoned
@@ -713,6 +713,34 @@ export class CloudflareRealtimeViewer {
       channelState: this.inputChannel?.readyState ?? null,
       protocolEnabled: this.inputControlProtocolEnabled,
     });
+    this.flushTakeControl();
+  }
+
+  nudgeInputHandshake(): void {
+    if (this.closed) {
+      return;
+    }
+    const channel = this.inputChannel;
+    console.info('[CloudflareRealtimeViewer] Nudging input handshake', {
+      correlationId: this.options.correlationId,
+      sessionId: this.sessionId,
+      channelState: channel?.readyState ?? null,
+      protocolEnabled: this.inputControlProtocolEnabled,
+      pendingTakeControl: this.pendingTakeControl,
+    });
+    if (!channel || channel.readyState !== 'open') {
+      void this.restartControlPlane(channel ? 'input-never-opened' : 'input-channel-closed');
+      return;
+    }
+    if (!this.inputControlProtocolEnabled) {
+      const hello: RemoteDesktopInputControlHello = {
+        type: 'inputControlHello',
+        protocolVersion: 2,
+        sentAt: Date.now(),
+        ...(this.options.viewerEmail ? { email: this.options.viewerEmail } : {}),
+      };
+      channel.send(JSON.stringify(hello));
+    }
     this.flushTakeControl();
   }
 

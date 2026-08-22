@@ -139,6 +139,12 @@ export const shouldReconnectWebRtcAfterInputChannelLoss = ({
   peerConnectionState !== 'closed' &&
   (reliableChannelState !== 'open' || volatileChannelState !== 'open');
 
+export const shouldReconnectWebRtcOnForegroundDespiteConnectedVideo = ({
+  inputReadyState,
+}: {
+  inputReadyState: RTCDataChannelState | null | undefined;
+}): boolean => inputReadyState !== 'open';
+
 export const WEBRTC_CONNECTED_INPUT_STALL_GRACE_MS = 5_000;
 
 export const shouldReconnectWebRtcAfterConnectedInputStall = ({
