@@ -98,6 +98,7 @@ export class CloudflareRealtimePublisher {
   private viewerEmails = new Map<string, string>();
   private inputOwnerViewerSessionId: string | null = null;
   private inputOwnerEmail: string | null = null;
+  private lastNotControllerLogAt = new Map<string, number>();
   private controlPlanePromise: Promise<void> | null = null;
   private connectPromise: Promise<CloudflareRealtimeSource> | null = null;
   private reconnectTimer: number | null = null;
@@ -290,6 +291,29 @@ export class CloudflareRealtimePublisher {
     }
   }
 
+  private inputControlSnapshot(viewerSessionId?: string): Record<string, unknown> {
+    const liveOwnerViewerSessionId =
+      this.inputOwnerViewerSessionId && this.inputTransports.has(this.inputOwnerViewerSessionId)
+        ? this.inputOwnerViewerSessionId
+        : null;
+    return {
+      correlationId: this.options.correlationId,
+      sessionId: this.sessionId,
+      liveViewers: this.inputTransports.size,
+      ownerEmail: this.inputOwnerEmail,
+      ownerViewerSessionId: this.inputOwnerViewerSessionId,
+      liveOwnerViewerSessionId,
+      connectedEmails: uniqueRemoteDesktopViewerEmails([...this.viewerEmails.values()]),
+      ...(viewerSessionId
+        ? {
+            viewerSessionId,
+            viewerEmail: this.viewerEmails.get(viewerSessionId) ?? null,
+            channelState: this.inputTransports.get(viewerSessionId)?.channel.readyState ?? null,
+          }
+        : {}),
+    };
+  }
+
   private liveOwnerViewerSessionId(): string | null {
     if (
       this.inputOwnerViewerSessionId &&
@@ -298,6 +322,10 @@ export class CloudflareRealtimePublisher {
       return this.inputOwnerViewerSessionId;
     }
     if (this.inputOwnerViewerSessionId) {
+      console.warn('[CloudflareRealtimePublisher] Clearing stale input owner session', {
+        ...this.inputControlSnapshot(),
+        staleOwnerViewerSessionId: this.inputOwnerViewerSessionId,
+      });
       this.inputOwnerViewerSessionId = null;
     }
     return null;
@@ -308,12 +336,14 @@ export class CloudflareRealtimePublisher {
     if (!transport || (expected && transport !== expected)) {
       return;
     }
+    const wasOwner = this.inputOwnerViewerSessionId === viewerSessionId;
     this.inputTransports.delete(viewerSessionId);
     this.viewerEmails.delete(viewerSessionId);
     this.clearVolatileInputCoalesce(viewerSessionId);
+    this.lastNotControllerLogAt.delete(viewerSessionId);
     transport.active = false;
     transport.channel.close();
-    if (this.inputOwnerViewerSessionId === viewerSessionId) {
+    if (wasOwner) {
       const nextOwner = nextRemoteDesktopControlOwner({
         previousOwnerEmail: this.inputOwnerEmail,
         previousOwnerViewerSessionId: viewerSessionId,
@@ -323,6 +353,11 @@ export class CloudflareRealtimePublisher {
       this.inputOwnerViewerSessionId = nextOwner.ownerViewerSessionId;
       this.inputOwnerEmail = nextOwner.ownerEmail;
     }
+    console.info('[CloudflareRealtimePublisher] Viewer input detached', {
+      ...this.inputControlSnapshot(),
+      detachedViewerSessionId: viewerSessionId,
+      wasOwner,
+    });
     this.broadcastInputControlState();
   }
 
@@ -399,6 +434,11 @@ export class CloudflareRealtimePublisher {
     // should keep the reserved owner email so the other employee cannot steal
     // the mouse during the gap.
     this.inputOwnerEmail = knownEmail ?? (options?.keepReservedEmail ? this.inputOwnerEmail : null);
+    console.info('[CloudflareRealtimePublisher] Input owner assigned', {
+      ...this.inputControlSnapshot(viewerSessionId),
+      keepReservedEmail: options?.keepReservedEmail === true,
+      hasControl: this.viewerHasControl(viewerSessionId),
+    });
     this.broadcastInputControlState();
   }
 
@@ -533,6 +573,9 @@ export class CloudflareRealtimePublisher {
     const { channel } = transport;
     const acknowledgeChannel = (): void => {
       if (channel.readyState === 'open') {
+        console.info('[CloudflareRealtimePublisher] Viewer input channel open', {
+          ...this.inputControlSnapshot(viewerSessionId),
+        });
         channel.send('ack');
         const ready: RemoteDesktopInputControlReady = {
           type: 'inputControlReady',
@@ -570,14 +613,18 @@ export class CloudflareRealtimePublisher {
           if (channel.readyState === 'open') {
             channel.send(JSON.stringify(ready));
           }
-          if (
-            viewerReclaimsRemoteDesktopControlOnHello({
-              ownerEmail: this.inputOwnerEmail,
-              ownerViewerSessionId: this.liveOwnerViewerSessionId(),
-              viewerEmail: this.viewerEmails.get(viewerSessionId) ?? null,
-              viewerSessionId,
-            })
-          ) {
+          const reclaim = viewerReclaimsRemoteDesktopControlOnHello({
+            ownerEmail: this.inputOwnerEmail,
+            ownerViewerSessionId: this.liveOwnerViewerSessionId(),
+            viewerEmail: this.viewerEmails.get(viewerSessionId) ?? null,
+            viewerSessionId,
+          });
+          console.info('[CloudflareRealtimePublisher] Viewer input hello', {
+            ...this.inputControlSnapshot(viewerSessionId),
+            reclaim,
+            hasControl: this.viewerHasControl(viewerSessionId),
+          });
+          if (reclaim) {
             this.assignInputOwner(
               viewerSessionId,
               (packet as RemoteDesktopInputControlHello).email
@@ -588,6 +635,9 @@ export class CloudflareRealtimePublisher {
           return;
         }
         if (packet.type === 'takeControl') {
+          console.info('[CloudflareRealtimePublisher] Take control', {
+            ...this.inputControlSnapshot(viewerSessionId),
+          });
           this.assignInputOwner(
             viewerSessionId,
             (packet as RemoteDesktopInputTakeControl).email ??
@@ -637,6 +687,18 @@ export class CloudflareRealtimePublisher {
           return;
         }
         if (!this.viewerHasControl(viewerSessionId)) {
+          const now = Date.now();
+          const lastLogAt = this.lastNotControllerLogAt.get(viewerSessionId) ?? 0;
+          if (now - lastLogAt >= 2_000) {
+            this.lastNotControllerLogAt.set(viewerSessionId, now);
+            console.warn('[CloudflareRealtimePublisher] Dropping input from non-controller', {
+              ...this.inputControlSnapshot(viewerSessionId),
+              type: packet.type,
+              seq: packet.seq,
+              inputDebugId: packet.inputDebugId,
+              hasControl: false,
+            });
+          }
           const ack: RemoteDesktopInputAck = {
             type: 'inputAck',
             status: 'not-controller',

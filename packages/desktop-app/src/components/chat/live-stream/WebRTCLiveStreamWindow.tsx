@@ -530,6 +530,38 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     hasInteractionContext &&
     webRtcConnected &&
     canDispatchDesktopInput;
+  useEffect(() => {
+    if (streamType !== 'desktop' || !shouldAttachOwnedDedicatedWebRtc) {
+      return;
+    }
+    console.info('[WebRTCLiveStreamWindow] Desktop input surface', {
+      sessionId,
+      streamId,
+      webRtcConnected,
+      webRtcInputReady,
+      hasControl: desktopInputControl.hasControl,
+      ownerEmail: desktopInputControl.ownerEmail,
+      connectedEmails: desktopInputControl.connectedEmails,
+      canDispatchDesktopInput,
+      isRtcInteractive,
+      interactionBlocked,
+      hasInteractionContext,
+    });
+  }, [
+    canDispatchDesktopInput,
+    desktopInputControl.connectedEmails,
+    desktopInputControl.hasControl,
+    desktopInputControl.ownerEmail,
+    hasInteractionContext,
+    interactionBlocked,
+    isRtcInteractive,
+    sessionId,
+    shouldAttachOwnedDedicatedWebRtc,
+    streamId,
+    streamType,
+    webRtcConnected,
+    webRtcInputReady,
+  ]);
 
   const {
     handleClick,

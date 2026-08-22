@@ -289,6 +289,16 @@ const logInputDebug = (event: string, details: Record<string, unknown>): void =>
   console.log('[WebRtcInputDebug]', event, details);
 };
 
+let lastInputTransportUnavailableLogAt = 0;
+const logInputTransportUnavailable = (details: Record<string, unknown>): void => {
+  const now = Date.now();
+  if (now - lastInputTransportUnavailableLogAt < 2_000) {
+    return;
+  }
+  lastInputTransportUnavailableLogAt = now;
+  console.warn('[WebRTCLiveStreamInteractions] Direct input channel is not open', details);
+};
+
 const INPUT_COORDINATE_DEBUG_INTERVAL_MS = 250;
 
 const roundDebugNumber = (value: number): number => Math.round(value * 100) / 100;
@@ -744,6 +754,13 @@ export const useWebRtcLiveStreamInteractions = ({
       sendReliable: payload => {
         const channel = webRtcInputReliableChannelRef.current;
         if (!channel || channel.readyState !== 'open') {
+          logInputTransportUnavailable({
+            transport: 'reliable',
+            type: payload.type,
+            seq: payload.seq,
+            handshakeReady: webRtcInputReady,
+            reliableReadyState: channel?.readyState ?? null,
+          });
           return false;
         }
         const payloadType = typeof payload.type === 'string' ? payload.type : '';
@@ -782,6 +799,14 @@ export const useWebRtcLiveStreamInteractions = ({
         const volatileChannel = webRtcInputVolatileChannelRef.current;
         const reliableChannel = webRtcInputReliableChannelRef.current;
         if (!volatileChannel || volatileChannel.readyState !== 'open') {
+          logInputTransportUnavailable({
+            transport: 'volatile',
+            type: payload.type,
+            seq: payload.seq,
+            handshakeReady: webRtcInputReady,
+            reliableReadyState: reliableChannel?.readyState ?? null,
+            volatileReadyState: volatileChannel?.readyState ?? null,
+          });
           logInputDebug('transport-state', {
             transport: 'volatile',
             outcome: 'unavailable',

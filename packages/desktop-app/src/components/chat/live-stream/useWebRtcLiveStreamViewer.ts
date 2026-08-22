@@ -1256,7 +1256,18 @@ export const useWebRtcLiveStreamViewer = ({
             setWebRtcUnavailableMessage(null);
             enableWebRtcForStream(webRtcStateKey);
             clearWebRtcAttemptForStream(webRtcStateKey);
-            recordViewerDebugStep('cloudflare-realtime-video-track');
+            recordViewerDebugStep('cloudflare-realtime-video-track', {
+              inputReadyState: webRtcInputReliableChannelRef.current?.readyState ?? null,
+              videoTrackCount: remoteStream.getVideoTracks().length,
+            });
+            console.info('[WebRTCLiveStreamWindow] Cloudflare video connected', {
+              sessionId,
+              streamId,
+              realtimeSessionId: webRtcSessionIdRef.current,
+              inputReadyState: webRtcInputReliableChannelRef.current?.readyState ?? null,
+              visibilityState:
+                typeof document === 'undefined' ? null : document.visibilityState,
+            });
           },
         });
         cloudflareRealtimeViewerRef.current = viewer;
@@ -2739,6 +2750,13 @@ export const useWebRtcLiveStreamViewer = ({
         hadWebRtcSessionId: Boolean(webRtcSessionIdRef.current),
         wasStarting: webRtcStartingRef.current,
       });
+      console.warn('[WebRTCLiveStreamWindow] Suspending WebRTC viewer because the tab is hidden', {
+        sessionId,
+        streamId,
+        hadPeer: Boolean(webRtcPeerRef.current),
+        hadWebRtcSessionId: Boolean(webRtcSessionIdRef.current),
+        inputReadyState: webRtcInputReliableChannelRef.current?.readyState ?? null,
+      });
       stopWebRtcViewer({
         reason: 'document-hidden',
         preserveRemoteStream: true,
@@ -3511,6 +3529,14 @@ export const useWebRtcLiveStreamViewer = ({
           inputReadyState: webRtcInputReliableChannelRef.current?.readyState ?? null,
           connectedForMs:
             webRtcSinceRef.current > 0 ? Date.now() - webRtcSinceRef.current : 0,
+        });
+        console.warn('[WebRTCLiveStreamWindow] Video is up but input never opened; reconnecting', {
+          sessionId,
+          streamId,
+          inputReadyState: webRtcInputReliableChannelRef.current?.readyState ?? null,
+          connectedForMs:
+            webRtcSinceRef.current > 0 ? Date.now() - webRtcSinceRef.current : 0,
+          visibilityState: document.visibilityState,
         });
         stopWebRtcViewer({
           reason: 'active-reconnect-input-dead',

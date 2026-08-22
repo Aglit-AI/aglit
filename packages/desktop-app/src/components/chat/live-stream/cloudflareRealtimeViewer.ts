@@ -98,6 +98,8 @@ export class CloudflareRealtimeViewer {
   private inputHeartbeatSequence = 0;
   private inputControlProtocolEnabled = false;
   private pendingTakeControl = false;
+  private helloSendCount = 0;
+  private lastNotControllerAckLogAt = 0;
   private pendingReliableInputAcks = new Map<string, number>();
 
   private emitDisconnectDiagnostic(
@@ -422,6 +424,17 @@ export class CloudflareRealtimeViewer {
           sentAt: Date.now(),
           ...(this.options.viewerEmail ? { email: this.options.viewerEmail } : {}),
         };
+        this.helloSendCount += 1;
+        if (this.helloSendCount === 1 || this.helloSendCount % 5 === 0) {
+          console.info('[CloudflareRealtimeViewer] Sending input hello', {
+            correlationId: this.options.correlationId,
+            sessionId: this.sessionId,
+            attempt: this.helloSendCount,
+            hasViewerEmail: Boolean(this.options.viewerEmail),
+            pendingTakeControl: this.pendingTakeControl,
+            protocolEnabled: this.inputControlProtocolEnabled,
+          });
+        }
         inputChannel.send(JSON.stringify(hello));
         this.inputControlHelloTimer = globalThis.setTimeout(
           sendControlHello,
@@ -433,6 +446,13 @@ export class CloudflareRealtimeViewer {
           globalThis.clearTimeout(this.inputChannelOpenTimer);
           this.inputChannelOpenTimer = null;
         }
+        console.info('[CloudflareRealtimeViewer] Input channel open, starting handshake', {
+          correlationId: this.options.correlationId,
+          sessionId: this.sessionId,
+          channelState: inputChannel.readyState,
+          hasViewerEmail: Boolean(this.options.viewerEmail),
+          pendingTakeControl: this.pendingTakeControl,
+        });
         this.options.onInputStateChange?.(true);
         sendControlHello();
         this.flushTakeControl();
@@ -443,6 +463,14 @@ export class CloudflareRealtimeViewer {
             inputChannel.readyState === 'open' &&
             !this.inputControlProtocolEnabled
           ) {
+            console.warn('[CloudflareRealtimeViewer] Input control ready timed out', {
+              correlationId: this.options.correlationId,
+              sessionId: this.sessionId,
+              helloSendCount: this.helloSendCount,
+              channelState: inputChannel.readyState,
+              visibilityState:
+                typeof document === 'undefined' ? null : document.visibilityState,
+            });
             void this.restartControlPlane('input-control-ready-timeout');
           }
         }, INPUT_CONTROL_READY_TIMEOUT_MS);
@@ -457,6 +485,13 @@ export class CloudflareRealtimeViewer {
             inputChannel === this.inputChannel &&
             inputChannel.readyState !== 'open'
           ) {
+            console.warn('[CloudflareRealtimeViewer] Input channel never opened', {
+              correlationId: this.options.correlationId,
+              sessionId: this.sessionId,
+              channelState: inputChannel.readyState,
+              visibilityState:
+                typeof document === 'undefined' ? null : document.visibilityState,
+            });
             void this.restartControlPlane('input-never-opened');
           }
         }, INPUT_CHANNEL_OPEN_TIMEOUT_MS);
@@ -626,6 +661,19 @@ export class CloudflareRealtimeViewer {
           hostReceivedAt: ack.hostReceivedAt,
         });
       }
+      if (ack.status === 'not-controller') {
+        const now = Date.now();
+        if (now - this.lastNotControllerAckLogAt >= 2_000) {
+          this.lastNotControllerAckLogAt = now;
+          console.warn('[CloudflareRealtimeViewer] Host rejected input; this viewer is not controller', {
+            correlationId: this.options.correlationId,
+            sessionId: this.sessionId,
+            inputDebugId: ack.inputDebugId,
+            seq: ack.seq,
+            pendingTakeControl: this.pendingTakeControl,
+          });
+        }
+      }
       return;
     }
     if (
@@ -638,6 +686,15 @@ export class CloudflareRealtimeViewer {
     }
     if (message.type === 'inputControlState') {
       const state = message as RemoteDesktopInputControlState;
+      console.info('[CloudflareRealtimeViewer] Input control state', {
+        correlationId: this.options.correlationId,
+        sessionId: this.sessionId,
+        hasControl: state.hasControl,
+        ownerEmail: state.ownerEmail ?? null,
+        ownerViewerSessionId: state.ownerViewerSessionId,
+        connectedEmails: state.connectedEmails,
+        pendingTakeControl: this.pendingTakeControl,
+      });
       if (state.hasControl) {
         this.pendingTakeControl = false;
       }
@@ -650,12 +707,25 @@ export class CloudflareRealtimeViewer {
       return;
     }
     this.pendingTakeControl = true;
+    console.info('[CloudflareRealtimeViewer] Take control requested', {
+      correlationId: this.options.correlationId,
+      sessionId: this.sessionId,
+      channelState: this.inputChannel?.readyState ?? null,
+      protocolEnabled: this.inputControlProtocolEnabled,
+    });
     this.flushTakeControl();
   }
 
   private flushTakeControl(): void {
     const channel = this.inputChannel;
     if (!this.pendingTakeControl || !channel || channel.readyState !== 'open') {
+      if (this.pendingTakeControl) {
+        console.info('[CloudflareRealtimeViewer] Take control queued until input channel opens', {
+          correlationId: this.options.correlationId,
+          sessionId: this.sessionId,
+          channelState: channel?.readyState ?? null,
+        });
+      }
       return;
     }
     const packet: RemoteDesktopInputTakeControl = {
@@ -786,6 +856,7 @@ export class CloudflareRealtimeViewer {
     }
     this.clearInputHeartbeat();
     this.inputControlProtocolEnabled = false;
+    this.helloSendCount = 0;
     this.options.onInputStateChange?.(false);
     this.pendingReliableInputAcks.clear();
     this.inputChannel?.close();
