@@ -524,6 +524,8 @@ export const useWebRtcLiveStreamInteractions = ({
   const mouseDragActiveRef = useRef(false);
   const pointerDragMovedRef = useRef(false);
   const pendingMoveTimeoutRef = useRef<number | null>(null);
+  const pendingVolatilePayloadRef = useRef<Record<string, unknown> | null>(null);
+  const pendingVolatileFlushTimerRef = useRef<number | null>(null);
   const lastPointerMoveSentAtRef = useRef(0);
   const lastCoordinateDebugLoggedAtRef = useRef(0);
   const pendingMoveEventRef = useRef<{
@@ -638,6 +640,62 @@ export const useWebRtcLiveStreamInteractions = ({
         .filter(key => key !== 'escape')
     );
   }, [remoteDesktopPlatform]);
+  const schedulePendingVolatileFlush = useCallback(() => {
+    if (pendingVolatileFlushTimerRef.current != null) {
+      return;
+    }
+    const flush = () => {
+      pendingVolatileFlushTimerRef.current = null;
+      const pending = pendingVolatilePayloadRef.current;
+      const channel = webRtcInputVolatileChannelRef.current;
+      if (!pending) {
+        return;
+      }
+      if (!channel || channel.readyState !== 'open') {
+        pendingVolatilePayloadRef.current = null;
+        return;
+      }
+      if (channel.bufferedAmount > WEBRTC_VOLATILE_INPUT_MAX_BUFFERED_AMOUNT) {
+        schedulePendingVolatileFlush();
+        return;
+      }
+      pendingVolatilePayloadRef.current = null;
+      try {
+        channel.send(JSON.stringify(pending));
+        logInputDebug('transport-dispatch', {
+          transport: 'volatile',
+          outcome: 'flushed',
+          type: pending.type,
+          seq: pending.seq,
+          inputDebugId: pending.inputDebugId,
+          bufferedAmount: channel.bufferedAmount,
+        });
+      } catch {
+        pendingVolatilePayloadRef.current = pending;
+        schedulePendingVolatileFlush();
+      }
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      pendingVolatileFlushTimerRef.current = requestAnimationFrame(flush);
+      return;
+    }
+    pendingVolatileFlushTimerRef.current = window.setTimeout(flush, 16);
+  }, [webRtcInputVolatileChannelRef]);
+
+  useEffect(
+    () => () => {
+      if (pendingVolatileFlushTimerRef.current != null) {
+        if (typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(pendingVolatileFlushTimerRef.current);
+        }
+        window.clearTimeout(pendingVolatileFlushTimerRef.current);
+        pendingVolatileFlushTimerRef.current = null;
+      }
+      pendingVolatilePayloadRef.current = null;
+    },
+    []
+  );
+
   const keyPanelRows = useMemo(() => {
     const platform = remoteDesktopPlatform === 'mac' ? 'mac' : 'windows';
     return fixedDesktopModifierKeyRows(platform);
@@ -738,16 +796,15 @@ export const useWebRtcLiveStreamInteractions = ({
           return false;
         }
         // A shared reliable channel is the only direct control path provided by
-        // Cloudflare Realtime today. The interaction layer already coalesces
-        // pointer samples, and the buffered-amount guard below drops stale
-        // state, so using the alias remains bounded without an HTTP round trip.
+        // Cloudflare Realtime today. Keep the latest hover/drag/scroll even when
+        // the channel is over-buffered — dropping it froze the remote cursor
+        // until the next mousemove after drain, which often never came.
         if (volatileChannel.bufferedAmount > WEBRTC_VOLATILE_INPUT_MAX_BUFFERED_AMOUNT) {
-          // Volatile motion/scroll input is state, not history. Treat an over-buffered sample as
-          // handled and drop it so callers do not replay stale gestures over HTTP. The next
-          // animation-frame sample carries the current state.
+          pendingVolatilePayloadRef.current = payload;
+          schedulePendingVolatileFlush();
           logInputDebug('transport-backpressure', {
             transport: 'volatile',
-            outcome: 'dropped',
+            outcome: 'coalesced',
             type: payload.type,
             seq: payload.seq,
             inputDebugId: payload.inputDebugId,
@@ -756,6 +813,7 @@ export const useWebRtcLiveStreamInteractions = ({
           });
           return true;
         }
+        pendingVolatilePayloadRef.current = null;
         try {
           volatileChannel.send(JSON.stringify(payload));
           logInputDebug('transport-dispatch', {
@@ -768,7 +826,9 @@ export const useWebRtcLiveStreamInteractions = ({
           });
           return true;
         } catch {
-          return false;
+          pendingVolatilePayloadRef.current = payload;
+          schedulePendingVolatileFlush();
+          return true;
         }
       },
     },
@@ -3073,11 +3133,7 @@ export const useWebRtcLiveStreamInteractions = ({
         pointerCaptureRef.current = null;
         pointerDragStartRef.current = null;
       }
-      if (
-        pointerCaptureRef.current != null &&
-        pointerDragStartRef.current &&
-        event.buttons === 1
-      ) {
+      if (pointerCaptureRef.current != null && pointerDragStartRef.current && event.buttons === 1) {
         const clientStart = pointerDragStartClientRef.current;
         const deltaX =
           clientStart?.pointerId === event.pointerId

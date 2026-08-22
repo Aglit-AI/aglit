@@ -88,14 +88,22 @@ const defineRect = (element: Element, rect: TestRect): void => {
   });
 };
 
-const makeDataChannel = (payloads: SentInputPayload[]): RTCDataChannel =>
-  ({
-    readyState: 'open',
-    bufferedAmount: 0,
+const makeDataChannel = (
+  payloads: SentInputPayload[],
+  backpressure?: { bufferedAmount: number }
+): RTCDataChannel => {
+  const channel = {
+    readyState: 'open' as const,
     send: jest.fn((raw: string) => {
       payloads.push(JSON.parse(raw) as SentInputPayload);
     }),
-  }) as unknown as RTCDataChannel;
+  };
+  Object.defineProperty(channel, 'bufferedAmount', {
+    configurable: true,
+    get: () => backpressure?.bufferedAmount ?? 0,
+  });
+  return channel as unknown as RTCDataChannel;
+};
 
 const readBlobText = (blob: Blob): Promise<string> => {
   if (typeof blob.text === 'function') {
@@ -125,6 +133,7 @@ const InteractionHarness = ({
   streamId = 'stream-1',
   webrtcSessionId = 'webrtc-1',
   workspaceId,
+  volatileBackpressure,
 }: {
   payloads: SentInputPayload[];
   remotePlatform?: string;
@@ -141,6 +150,7 @@ const InteractionHarness = ({
   streamId?: string;
   webrtcSessionId?: string;
   workspaceId?: string;
+  volatileBackpressure?: { bufferedAmount: number };
 }) => {
   const reliableChannelRef = useRef<RTCDataChannel | null>(
     directInputReady ? makeDataChannel(payloads) : null
@@ -150,7 +160,7 @@ const InteractionHarness = ({
       ? null
       : volatileInputMode === 'aliased'
         ? reliableChannelRef.current
-        : makeDataChannel(payloads)
+        : makeDataChannel(payloads, volatileBackpressure)
   );
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
@@ -2078,6 +2088,37 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         }),
       ])
     );
+  });
+
+  it('flushes the latest hover move after volatile backpressure drains', async () => {
+    const payloads: SentInputPayload[] = [];
+    const volatileBackpressure = { bufferedAmount: 3 * 1024 };
+    render(createElement(InteractionHarness, { payloads, volatileBackpressure }));
+    const stream = screen.getByTestId('stream');
+
+    fireEvent.mouseMove(stream, { buttons: 0, clientX: 70, clientY: 80 });
+
+    expect(payloads.filter(payload => payload.type === 'move')).toEqual([]);
+
+    volatileBackpressure.bufferedAmount = 0;
+    await act(async () => {
+      await new Promise<void>(resolve => {
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(() => resolve());
+          return;
+        }
+        setTimeout(() => resolve(), 20);
+      });
+    });
+
+    expect(payloads.filter(payload => payload.type === 'move')).toEqual([
+      expect.objectContaining({
+        type: 'move',
+        x: 70,
+        y: 80,
+        coordinateSystem: 'display',
+      }),
+    ]);
   });
 
   it('sends coalesced motion over the aliased Cloudflare input channel', () => {

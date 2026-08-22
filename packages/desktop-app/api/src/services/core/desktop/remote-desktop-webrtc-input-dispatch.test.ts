@@ -282,6 +282,111 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
     expect(desktopService.getFrontmostWindow).not.toHaveBeenCalled();
   });
 
+  it('still applies a late desktop hover move instead of dropping it as stale', async () => {
+    setProcessPlatform('darwin');
+    const desktopService = {
+      getDisplays: jest.fn(async () => [
+        { id: '1', bounds: { x: 100, y: 50, width: 1440, height: 900 } },
+      ]),
+    };
+    (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
+      if (token === BrowserService) return {};
+      if (token === DesktopService) return desktopService;
+      throw new Error(`Unexpected resolve token: ${String(token)}`);
+    });
+
+    await dispatchWebRtcInput('agent-1', 'session-1', {
+      type: 'move',
+      target: {
+        ...defaultWebRtcTargetIdentity,
+        streamType: 'desktop',
+        displayId: 1,
+      },
+      x: 10,
+      y: 20,
+      coordinateSystem: 'display',
+      clientSentAtEpochMs: Date.now() - 5_000,
+      inputDebugId: 'late-hover-move',
+    } as any);
+
+    expect(dispatchMacWebRtcInput).toHaveBeenCalledWith(
+      { type: 'move', x: 110, y: 70 },
+      undefined,
+      { waitForResponse: false }
+    );
+  });
+
+  it('coalesces in-flight desktop pointer moves to the latest sample', async () => {
+    setProcessPlatform('darwin');
+    let releaseDisplays!: () => void;
+    const displaysGate = new Promise<void>(resolve => {
+      releaseDisplays = resolve;
+    });
+    const desktopService = {
+      getDisplays: jest.fn(async () => {
+        await displaysGate;
+        return [{ id: '1', bounds: { x: 100, y: 50, width: 1440, height: 900 } }];
+      }),
+    };
+    (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
+      if (token === BrowserService) return {};
+      if (token === DesktopService) return desktopService;
+      throw new Error(`Unexpected resolve token: ${String(token)}`);
+    });
+
+    const target = {
+      ...defaultWebRtcTargetIdentity,
+      streamType: 'desktop' as const,
+      displayId: 1,
+    };
+    const first = dispatchWebRtcInput('agent-1', 'session-1', {
+      type: 'move',
+      target,
+      x: 10,
+      y: 20,
+      coordinateSystem: 'display',
+    } as any);
+    for (
+      let attempt = 0;
+      attempt < 20 && desktopService.getDisplays.mock.calls.length === 0;
+      attempt += 1
+    ) {
+      await Promise.resolve();
+    }
+    expect(desktopService.getDisplays).toHaveBeenCalled();
+    const second = dispatchWebRtcInput('agent-1', 'session-1', {
+      type: 'move',
+      target,
+      x: 30,
+      y: 40,
+      coordinateSystem: 'display',
+    } as any);
+    const third = dispatchWebRtcInput('agent-1', 'session-1', {
+      type: 'move',
+      target,
+      x: 50,
+      y: 60,
+      coordinateSystem: 'display',
+    } as any);
+
+    releaseDisplays();
+    await Promise.all([first, second, third]);
+
+    expect(dispatchMacWebRtcInput).toHaveBeenCalledTimes(2);
+    expect(dispatchMacWebRtcInput).toHaveBeenNthCalledWith(
+      1,
+      { type: 'move', x: 110, y: 70 },
+      undefined,
+      { waitForResponse: false }
+    );
+    expect(dispatchMacWebRtcInput).toHaveBeenNthCalledWith(
+      2,
+      { type: 'move', x: 150, y: 110 },
+      undefined,
+      { waitForResponse: false }
+    );
+  });
+
   it('routes macOS desktop WebRTC drags through the direct worker during dispatch', async () => {
     setProcessPlatform('darwin');
     const browserService = {};

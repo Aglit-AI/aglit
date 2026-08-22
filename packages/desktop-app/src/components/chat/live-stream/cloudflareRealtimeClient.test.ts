@@ -243,7 +243,9 @@ describe('Cloudflare Realtime remote desktop client', () => {
     });
     await publisher.connect(makeMediaStream());
     await publisher.attachViewerInput('viewer-stale');
-    const channel = peer.channels.find(item => item.label.endsWith('viewer-stale'))!;
+    const channel = peer.channels
+      .filter(item => item.label === 'aglit-remote-desktop-input-v1')
+      .at(-1)!;
 
     channel.emit('message', {
       data: JSON.stringify({ type: 'inputPing', nonce: 'heartbeat-1', sentAt: Date.now() }),
@@ -273,6 +275,111 @@ describe('Cloudflare Realtime remote desktop client', () => {
       ])
     );
     expect(onInput).not.toHaveBeenCalled();
+  });
+
+  it('relays a late hover move instead of dropping it as stale', async () => {
+    const api = makeApi();
+    const peer = new FakePeer();
+    const onInput = jest.fn().mockResolvedValue(undefined);
+    const publisher = new CloudflareRealtimePublisher({
+      api,
+      correlationId: 'publisher-device-1',
+      createPeer: () => peer as unknown as RTCPeerConnection,
+      onInput,
+    });
+    await publisher.connect(makeMediaStream());
+    await publisher.attachViewerInput('viewer-late-move');
+    const channel = peer.channels
+      .filter(item => item.label === 'aglit-remote-desktop-input-v1')
+      .at(-1)!;
+
+    channel.emit('message', {
+      data: JSON.stringify({
+        type: 'move',
+        seq: 11,
+        inputDebugId: 'late-move-11',
+        sentAt: Date.now() - 5_000,
+        x: 40,
+        y: 80,
+      }),
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(onInput).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'move',
+        seq: 11,
+        inputDebugId: 'late-move-11',
+      }),
+      'viewer-late-move'
+    );
+    const messages = channel.sent.filter(value => value !== 'ack').map(value => JSON.parse(value));
+    expect(messages).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'inputAck',
+          status: 'accepted',
+          inputDebugId: 'late-move-11',
+          seq: 11,
+        }),
+      ])
+    );
+  });
+
+  it('coalesces in-flight hover moves to the latest sample', async () => {
+    const api = makeApi();
+    const peer = new FakePeer();
+    let releaseFirst: (() => void) | null = null;
+    const firstGate = new Promise<void>(resolve => {
+      releaseFirst = resolve;
+    });
+    const onInput = jest.fn().mockImplementation((packet: { seq?: number }) => {
+      if (packet.seq === 1) {
+        return firstGate;
+      }
+      return Promise.resolve();
+    });
+    const publisher = new CloudflareRealtimePublisher({
+      api,
+      correlationId: 'publisher-device-1',
+      createPeer: () => peer as unknown as RTCPeerConnection,
+      onInput,
+    });
+    await publisher.connect(makeMediaStream());
+    await publisher.attachViewerInput('viewer-coalesce-move');
+    const channel = peer.channels
+      .filter(item => item.label === 'aglit-remote-desktop-input-v1')
+      .at(-1)!;
+
+    channel.emit('message', {
+      data: JSON.stringify({ type: 'move', seq: 1, x: 10, y: 10 }),
+    });
+    await Promise.resolve();
+    channel.emit('message', {
+      data: JSON.stringify({ type: 'move', seq: 2, x: 20, y: 20 }),
+    });
+    channel.emit('message', {
+      data: JSON.stringify({ type: 'move', seq: 3, x: 30, y: 30 }),
+    });
+    await Promise.resolve();
+
+    expect(onInput).toHaveBeenCalledTimes(1);
+    expect(onInput).toHaveBeenCalledWith(
+      expect.objectContaining({ seq: 1 }),
+      'viewer-coalesce-move'
+    );
+
+    releaseFirst?.();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(onInput).toHaveBeenCalledTimes(2);
+    expect(onInput).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ seq: 3, x: 30, y: 30 }),
+      'viewer-coalesce-move'
+    );
   });
 
   it('keeps media independent while the Cloudflare control plane connects', async () => {

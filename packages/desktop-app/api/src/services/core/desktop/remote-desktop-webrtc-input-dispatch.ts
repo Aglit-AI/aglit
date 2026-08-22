@@ -52,7 +52,6 @@ const desktopInputBindingCaptures = new Map<string, Promise<void>>();
 const desktopInputSeatAuthorizations = new Set<string>();
 const DESKTOP_INPUT_BINDING_WARN_MS = 250;
 const DESKTOP_INPUT_BINDING_WAIT_MS = 1_500;
-const VOLATILE_WEBRTC_INPUT_MAX_AGE_MS = 2_000;
 const RELIABLE_WEBRTC_INPUT_MAX_AGE_MS = 3_000;
 const recentInputDispatches = new Map<
   string,
@@ -392,8 +391,11 @@ const getWebRtcInputAgeMs = (
 };
 
 const getWebRtcInputMaxAgeMs = (message: WebRtcInputMessage): number => {
+  // Hover/drag/scroll are the latest pointer state, not history. A 2s wall-clock
+  // cap froze the remote cursor whenever generation lag or viewer/host clock skew
+  // aged a still-valid latest sample. Keep the newest sample and coalesce instead.
   if (message.type === 'move' || message.type === 'mouseDrag' || message.type === 'scroll') {
-    return VOLATILE_WEBRTC_INPUT_MAX_AGE_MS;
+    return Number.POSITIVE_INFINITY;
   }
   // Dropping a queued key or mouse button after a Ctrl+C mash / click-hold makes
   // typing appear to stop and leaves the remote pointer stuck. Keep those events.
@@ -1087,9 +1089,7 @@ const dispatchWebRtcInputOnceUnarbitrated = async (
     };
   }
 
-  const pointFromMessage = (
-    input: WebRtcInputMessage
-  ): PointerButtonLatch | null => {
+  const pointFromMessage = (input: WebRtcInputMessage): PointerButtonLatch | null => {
     if (
       (input.type === 'mouseDown' ||
         input.type === 'mouseDrag' ||
@@ -1113,9 +1113,7 @@ const dispatchWebRtcInputOnceUnarbitrated = async (
     const existingLatch = pointerButtonLatches.get(pointerButtonKey);
     const shouldReleaseAtLatch =
       existingLatch != null &&
-      (dispatchMessage.type === 'move' ||
-        message.type === 'mouseDown' ||
-        message.type === 'click');
+      (dispatchMessage.type === 'move' || message.type === 'mouseDown' || message.type === 'click');
     if (shouldReleaseAtLatch && existingLatch) {
       // mouseUp was dropped, but the OS still has the button down. Finish the
       // old drag at its last known point, never at the new click/hover — that
@@ -1144,7 +1142,8 @@ const dispatchWebRtcInputOnceUnarbitrated = async (
       // A recovery mouseUp from a later click/hover uses the current cursor.
       // Finish the latched drag where it actually ended.
       toDispatch = {
-        ...dispatchMessage,
+        type: 'mouseUp',
+        target: message.target,
         x: existingLatch.x,
         y: existingLatch.y,
         clickType: existingLatch.clickType,
@@ -1678,6 +1677,18 @@ const UNORDERED_WEBRTC_INPUT_TYPES = new Set<WebRtcInputMessage['type']>([
   'scroll',
 ]);
 
+type UnorderedInputCoalesceLane = {
+  inFlight: boolean;
+  pending: {
+    agentId: string | null | undefined;
+    sessionId: string;
+    message: WebRtcInputMessage;
+  } | null;
+  tail: Promise<void>;
+};
+
+const unorderedInputCoalesceLanes = new Map<string, UnorderedInputCoalesceLane>();
+
 const getOrderedInputLane = (
   type: WebRtcInputMessage['type']
 ): 'keyboard' | 'pointer' | 'control' => {
@@ -1722,13 +1733,53 @@ const getOrderedInputDispatchKey = (sessionId: string, target: WebRtcInputTarget
   ].join('\u0000');
 };
 
+const getUnorderedInputCoalesceKey = (sessionId: string, message: WebRtcInputMessage): string =>
+  `${getOrderedInputDispatchKey(sessionId, message.target)}\u0000${message.type}`;
+
+const enqueueUnorderedWebRtcInput = (
+  agentId: string | null | undefined,
+  sessionId: string,
+  message: WebRtcInputMessage
+): Promise<void> => {
+  const key = getUnorderedInputCoalesceKey(sessionId, message);
+  const existing = unorderedInputCoalesceLanes.get(key);
+  const lane = existing ?? { inFlight: false, pending: null, tail: Promise.resolve() };
+  if (!existing) {
+    unorderedInputCoalesceLanes.set(key, lane);
+  }
+  if (lane.inFlight) {
+    lane.pending = { agentId, sessionId, message };
+    return lane.tail;
+  }
+  lane.inFlight = true;
+  const dispatch = dispatchWebRtcInputOnce(agentId, sessionId, message);
+  const tail = dispatch
+    .catch(() => {
+      // Keep the coalesced tail fulfilled while returning the original rejection.
+    })
+    .then(() => {
+      lane.inFlight = false;
+      const pending = lane.pending;
+      lane.pending = null;
+      if (!pending) {
+        if (unorderedInputCoalesceLanes.get(key) === lane) {
+          unorderedInputCoalesceLanes.delete(key);
+        }
+        return;
+      }
+      return enqueueUnorderedWebRtcInput(pending.agentId, pending.sessionId, pending.message);
+    });
+  lane.tail = tail;
+  return dispatch;
+};
+
 const dispatchWebRtcInputSerialized = (
   agentId: string | null | undefined,
   sessionId: string,
   message: WebRtcInputMessage
 ): Promise<void> => {
   if (UNORDERED_WEBRTC_INPUT_TYPES.has(message.type)) {
-    return dispatchWebRtcInputOnce(agentId, sessionId, message);
+    return enqueueUnorderedWebRtcInput(agentId, sessionId, message);
   }
 
   const queueKey = `${getOrderedInputDispatchKey(sessionId, message.target)}\u0000${getOrderedInputLane(message.type)}`;
@@ -1852,6 +1903,7 @@ export const resetRemoteDesktopWebRtcInputDispatchForTests = (): void => {
   desktopInputSeatAuthorizations.clear();
   recentInputDispatches.clear();
   orderedInputDispatchQueues.clear();
+  unorderedInputCoalesceLanes.clear();
   pointerButtonLatches.clear();
 };
 

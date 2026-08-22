@@ -33,7 +33,6 @@ import {
 import { CLOUDFLARE_ICE_DISCONNECTED_RECONNECT_GRACE_MS } from './cloudflareRealtimeReconnectPolicy';
 
 const RECONNECT_DELAY_MS = 1_500;
-const VOLATILE_INPUT_MAX_AGE_MS = 2_000;
 const RELIABLE_INPUT_MAX_AGE_MS = 3_000;
 // Keep enough independent input channels for real concurrent viewers without allowing abandoned
 // viewer ids to accumulate forever on the durable publisher peer.
@@ -43,6 +42,11 @@ type ViewerInputTransport = {
   active: boolean;
   channel: RTCDataChannel;
   dispatchTail: Promise<void>;
+};
+
+type PendingVolatileInput = {
+  packet: RemoteDesktopInputPacket;
+  viewerSessionId: string;
 };
 
 const getPacketAgeMs = (packet: RemoteDesktopInputPacket, now = Date.now()): number | null => {
@@ -55,13 +59,16 @@ const getPacketAgeMs = (packet: RemoteDesktopInputPacket, now = Date.now()): num
   return sentAt === null || !Number.isFinite(sentAt) ? null : Math.max(0, now - sentAt);
 };
 
-const getPacketMaxAgeMs = (packet: RemoteDesktopInputPacket): number =>
-  packet.type === 'move' || packet.type === 'mouseDrag' || packet.type === 'scroll'
-    ? VOLATILE_INPUT_MAX_AGE_MS
-    : RELIABLE_INPUT_MAX_AGE_MS;
-
 const isVolatileRemoteDesktopInput = (type: unknown): boolean =>
   type === 'move' || type === 'mouseDrag' || type === 'scroll';
+
+const getPacketMaxAgeMs = (packet: RemoteDesktopInputPacket): number =>
+  isVolatileRemoteDesktopInput(packet.type) ? Number.POSITIVE_INFINITY : RELIABLE_INPUT_MAX_AGE_MS;
+
+const getVolatileInputCoalesceKey = (
+  viewerSessionId: string,
+  type: RemoteDesktopInputPacket['type']
+): string => `${viewerSessionId}\0${type}`;
 
 const SLOW_INPUT_RELAY_LOG_MS = 250;
 
@@ -85,6 +92,8 @@ export class CloudflareRealtimePublisher {
   private inputTransports = new Map<string, ViewerInputTransport>();
   private inputChannelAttachments = new Map<string, Promise<void>>();
   private inputAttachmentTail: Promise<void> = Promise.resolve();
+  private volatileInputInFlight = new Set<string>();
+  private volatileInputPending = new Map<string, PendingVolatileInput>();
   private viewerEmails = new Map<string, string>();
   private inputOwnerViewerSessionId: string | null = null;
   private inputOwnerEmail: string | null = null;
@@ -279,6 +288,7 @@ export class CloudflareRealtimePublisher {
     }
     this.inputTransports.delete(viewerSessionId);
     this.viewerEmails.delete(viewerSessionId);
+    this.clearVolatileInputCoalesce(viewerSessionId);
     transport.active = false;
     transport.channel.close();
     if (this.inputOwnerViewerSessionId === viewerSessionId) {
@@ -300,6 +310,49 @@ export class CloudflareRealtimePublisher {
     if (normalized) {
       this.viewerEmails.set(viewerSessionId, normalized);
     }
+  }
+
+  private clearVolatileInputCoalesce(viewerSessionId: string): void {
+    for (const key of [...this.volatileInputPending.keys()]) {
+      if (key === viewerSessionId || key.startsWith(`${viewerSessionId}\0`)) {
+        this.volatileInputPending.delete(key);
+      }
+    }
+    for (const key of [...this.volatileInputInFlight]) {
+      if (key === viewerSessionId || key.startsWith(`${viewerSessionId}\0`)) {
+        this.volatileInputInFlight.delete(key);
+      }
+    }
+  }
+
+  private flushVolatileInput(coalesceKey: string): Promise<void> {
+    if (this.volatileInputInFlight.has(coalesceKey)) {
+      return Promise.resolve();
+    }
+    const pending = this.volatileInputPending.get(coalesceKey);
+    if (!pending || this.closed) {
+      this.volatileInputPending.delete(coalesceKey);
+      return Promise.resolve();
+    }
+    this.volatileInputPending.delete(coalesceKey);
+    this.volatileInputInFlight.add(coalesceKey);
+    const { packet, viewerSessionId } = pending;
+    return Promise.resolve(this.options.onInput(packet, viewerSessionId))
+      .catch(error => {
+        console.warn('[CloudflareRealtimePublisher] Input dispatch failed', {
+          viewerSessionId,
+          type: packet.type,
+          seq: packet.seq,
+          inputDebugId: packet.inputDebugId,
+          error,
+        });
+      })
+      .finally(() => {
+        this.volatileInputInFlight.delete(coalesceKey);
+        if (this.volatileInputPending.has(coalesceKey)) {
+          void this.flushVolatileInput(coalesceKey);
+        }
+      });
   }
 
   private viewerHasControl(viewerSessionId: string): boolean {
@@ -492,7 +545,10 @@ export class CloudflareRealtimePublisher {
             this.inputOwnerViewerSessionId === viewerSessionId ||
             !this.inputOwnerViewerSessionId
           ) {
-            this.assignInputOwner(viewerSessionId, (packet as RemoteDesktopInputControlHello).email);
+            this.assignInputOwner(
+              viewerSessionId,
+              (packet as RemoteDesktopInputControlHello).email
+            );
           } else {
             this.broadcastInputControlState();
           }
@@ -501,7 +557,8 @@ export class CloudflareRealtimePublisher {
         if (packet.type === 'takeControl') {
           this.assignInputOwner(
             viewerSessionId,
-            (packet as RemoteDesktopInputTakeControl).email ?? this.viewerEmails.get(viewerSessionId)
+            (packet as RemoteDesktopInputTakeControl).email ??
+              this.viewerEmails.get(viewerSessionId)
           );
           return;
         }
@@ -564,29 +621,42 @@ export class CloudflareRealtimePublisher {
         // Reliable keyboard/clicks must stay in DataChannel order. Volatile
         // move/scroll/mouseDrag used to share that same tail, so a slow
         // supervisor HTTP accept (250ms-3s in production logs) delayed typing.
-        const relayInput = (): Promise<void> => {
-          if (!transport.active) return Promise.resolve();
-          const relayStartedAt = Date.now();
-          return Promise.resolve(this.options.onInput(packet, viewerSessionId)).finally(() => {
-            const relayMs = Date.now() - relayStartedAt;
-            if (relayMs >= SLOW_INPUT_RELAY_LOG_MS && !isVolatileRemoteDesktopInput(packet.type)) {
-              console.warn('[CloudflareRealtimePublisher] Slow desktop input relay', {
-                viewerSessionId,
-                type: packet.type,
-                seq: packet.seq,
-                inputDebugId: packet.inputDebugId,
-                packetAgeMs,
-                relayMs,
-              });
-            }
-          });
-        };
-        const dispatch = isVolatileRemoteDesktopInput(packet.type)
-          ? relayInput()
-          : transport.dispatchTail.catch(() => undefined).then(relayInput);
-        if (!isVolatileRemoteDesktopInput(packet.type)) {
+        // Keep only the latest in-flight sample per viewer+type so a hover flood
+        // cannot stall generation long enough to freeze the remote cursor.
+        if (isVolatileRemoteDesktopInput(packet.type)) {
+          const coalesceKey = getVolatileInputCoalesceKey(viewerSessionId, packet.type);
+          this.volatileInputPending.set(coalesceKey, { packet, viewerSessionId });
+          void this.flushVolatileInput(coalesceKey);
+        } else {
+          const relayInput = (): Promise<void> => {
+            if (!transport.active) return Promise.resolve();
+            const relayStartedAt = Date.now();
+            return Promise.resolve(this.options.onInput(packet, viewerSessionId)).finally(() => {
+              const relayMs = Date.now() - relayStartedAt;
+              if (relayMs >= SLOW_INPUT_RELAY_LOG_MS) {
+                console.warn('[CloudflareRealtimePublisher] Slow desktop input relay', {
+                  viewerSessionId,
+                  type: packet.type,
+                  seq: packet.seq,
+                  inputDebugId: packet.inputDebugId,
+                  packetAgeMs,
+                  relayMs,
+                });
+              }
+            });
+          };
+          const dispatch = transport.dispatchTail.catch(() => undefined).then(relayInput);
           transport.dispatchTail = dispatch.catch(() => {
             // Keep the serialized tail fulfilled while handling the original rejection below.
+          });
+          void dispatch.catch(error => {
+            console.warn('[CloudflareRealtimePublisher] Input dispatch failed', {
+              viewerSessionId,
+              type: packet.type,
+              seq: packet.seq,
+              inputDebugId: packet.inputDebugId,
+              error,
+            });
           });
         }
         // This acknowledgement is the transport acceptance boundary, not completion of a
@@ -602,15 +672,6 @@ export class CloudflareRealtimePublisher {
         if (channel.readyState === 'open') {
           channel.send(JSON.stringify(ack));
         }
-        void dispatch.catch(error => {
-          console.warn('[CloudflareRealtimePublisher] Input dispatch failed', {
-            viewerSessionId,
-            type: packet.type,
-            seq: packet.seq,
-            inputDebugId: packet.inputDebugId,
-            error,
-          });
-        });
       } catch (error) {
         console.warn('[CloudflareRealtimePublisher] Invalid input packet', error);
       }
@@ -760,6 +821,8 @@ export class CloudflareRealtimePublisher {
 
   async close(): Promise<void> {
     this.closed = true;
+    this.volatileInputPending.clear();
+    this.volatileInputInFlight.clear();
     if (this.reconnectTimer != null) {
       window.clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
