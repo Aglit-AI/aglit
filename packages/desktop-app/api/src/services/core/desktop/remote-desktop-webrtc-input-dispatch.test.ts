@@ -926,7 +926,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
     expect(dispatchMacWebRtcInput).not.toHaveBeenCalled();
   });
 
-  it('does not reuse a desktop keyboard binding across stream or WebRTC session identities', async () => {
+  it('does not reuse a desktop keyboard binding across stream identities', async () => {
     setProcessPlatform('darwin');
     const desktopService = {
       getDisplays: jest.fn(async () => [
@@ -974,14 +974,120 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
         text: 'wrong stream',
       })
     ).rejects.toThrow('requires a click from this stream session');
-    await expect(
-      dispatchWebRtcInput('agent-1', 'session-1', {
+    await dispatchWebRtcInput('agent-1', 'session-1', {
+      type: 'key',
+      target: { ...boundTarget, webrtcSessionId: 'webrtc-reconnected' },
+      key: 'enter',
+    });
+    expect(dispatchMacWebRtcInput).toHaveBeenCalledWith(
+      {
         type: 'key',
-        target: { ...boundTarget, webrtcSessionId: 'webrtc-other' },
         key: 'enter',
-      })
-    ).rejects.toThrow('requires a click from this stream session');
-    expect(dispatchMacWebRtcInput).not.toHaveBeenCalled();
+        modifiers: undefined,
+      },
+      undefined,
+      { waitForResponse: false }
+    );
+  });
+
+  it('keeps desktop typing authorized after a WebRTC reconnect on the same stream', async () => {
+    setProcessPlatform('darwin');
+    const desktopService = {
+      getDisplays: jest.fn(async () => [
+        { id: '1', bounds: { x: 0, y: 0, width: 1440, height: 900 } },
+      ]),
+      getWindows: jest.fn(async () => [
+        {
+          id: 81,
+          title: 'Reconnect target',
+          appId: 'com.apple.TextEdit',
+          ownerName: 'TextEdit',
+          ownerProcessId: 4747,
+          bounds: { x: 0, y: 0, width: 800, height: 600 },
+          isFrontmost: true,
+        },
+      ]),
+    };
+    (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
+      if (token === BrowserService) return {};
+      if (token === DesktopService) return desktopService;
+      throw new Error(`Unexpected resolve token: ${String(token)}`);
+    });
+
+    const originalTarget = {
+      streamType: 'desktop' as const,
+      chatSessionId: 'session-1',
+      streamId: 'display-1',
+      webrtcSessionId: 'webrtc-before-disconnect',
+      displayId: 1,
+    };
+    await dispatchWebRtcInput('agent-1', 'session-1', {
+      type: 'click',
+      target: originalTarget,
+      x: 10,
+      y: 20,
+      clickType: 'left',
+      coordinateSystem: 'display',
+    });
+    (dispatchMacWebRtcInput as jest.Mock).mockClear();
+
+    await dispatchWebRtcInput('agent-1', 'session-1', {
+      type: 'type',
+      target: { ...originalTarget, webrtcSessionId: 'webrtc-after-reconnect' },
+      text: 'still typing',
+    });
+    expect(dispatchMacWebRtcInput).toHaveBeenCalledWith(
+      {
+        type: 'type',
+        text: 'still typing',
+      },
+      undefined,
+      { waitForResponse: false }
+    );
+  });
+
+  it('authorizes desktop typing from a streaming mouseDown without a later click', async () => {
+    setProcessPlatform('darwin');
+    const desktopService = {
+      getDisplays: jest.fn(async () => [
+        { id: '1', bounds: { x: 0, y: 0, width: 1440, height: 900 } },
+      ]),
+    };
+    (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
+      if (token === BrowserService) return {};
+      if (token === DesktopService) return desktopService;
+      throw new Error(`Unexpected resolve token: ${String(token)}`);
+    });
+
+    const target = {
+      streamType: 'desktop' as const,
+      chatSessionId: 'session-1',
+      streamId: 'display-1',
+      webrtcSessionId: 'webrtc-hold',
+      displayId: 1,
+    };
+    await dispatchWebRtcInput('agent-1', 'session-1', {
+      type: 'mouseDown',
+      target,
+      x: 10,
+      y: 20,
+      clickType: 'left',
+      coordinateSystem: 'display',
+    });
+    (dispatchMacWebRtcInput as jest.Mock).mockClear();
+    await dispatchWebRtcInput('agent-1', 'session-1', {
+      type: 'type',
+      target,
+      text: 'after hold',
+    });
+    expect(dispatchMacWebRtcInput).toHaveBeenCalledWith(
+      {
+        type: 'type',
+        text: 'after hold',
+      },
+      undefined,
+      { waitForResponse: false }
+    );
   });
 
   it('keeps desktop seat input authorized when optional window discovery fails', async () => {

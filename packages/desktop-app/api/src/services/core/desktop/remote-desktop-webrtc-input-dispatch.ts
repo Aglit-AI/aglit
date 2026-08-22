@@ -111,10 +111,28 @@ const getDesktopInputBindingKey = (sessionId: string, target: WebRtcInputTarget)
   if (chatSessionId !== sessionId.trim()) {
     throw new Error('WebRTC input chatSessionId does not match the dispatch session');
   }
-  // A click authorizes keyboard ownership for one explicit remote target.
-  // Reconnects must click again so a stale WebRTC session cannot reuse the PID
-  // selected by a newer controller on the same chat stream.
+  // Window/PID binding stays tied to the live WebRTC transport session so a
+  // replacement viewer cannot inherit another controller's exact window.
   return `${chatSessionId}\u0000${streamId}\u0000${webrtcSessionId}`;
+};
+
+const getDesktopInputSeatKey = (sessionId: string, target: WebRtcInputTarget): string => {
+  const chatSessionId = target.chatSessionId?.trim();
+  const streamId = target.streamId?.trim();
+  if (!chatSessionId || !streamId) {
+    throw new Error('WebRTC input requires explicit chatSessionId and streamId');
+  }
+  if (chatSessionId !== sessionId.trim()) {
+    throw new Error('WebRTC input chatSessionId does not match the dispatch session');
+  }
+  // Keyboard seat is the chat stream, not the transport session. Video reconnects
+  // mint a new webrtcSessionId; requiring another click made typing die while the
+  // desktop picture came back.
+  return `${chatSessionId}\u0000${streamId}`;
+};
+
+const authorizeDesktopInputSeat = (sessionId: string, target: WebRtcInputTarget): void => {
+  desktopInputSeatAuthorizations.add(getDesktopInputSeatKey(sessionId, target));
 };
 
 const isAglitDesktopWindow = (appId: string): boolean =>
@@ -137,7 +155,7 @@ const requireDesktopInputSeatAuthorization = (
   sessionId: string,
   target: WebRtcInputTarget
 ): void => {
-  const key = getDesktopInputBindingKey(sessionId, target);
+  const key = getDesktopInputSeatKey(sessionId, target);
   if (!desktopInputSeatAuthorizations.has(key)) {
     throw new Error('Desktop keyboard input requires a click from this stream session');
   }
@@ -1331,7 +1349,7 @@ const dispatchWebRtcInputOnceUnarbitratedBody = async (
     }
     await desktopService.click(point.x, point.y, message.clickType ?? 'left');
     if (bindingInvalidation) {
-      desktopInputSeatAuthorizations.add(bindingInvalidation.key);
+      authorizeDesktopInputSeat(sessionId, message.target);
     }
     persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
       directDesktop: false,
@@ -1343,6 +1361,7 @@ const dispatchWebRtcInputOnceUnarbitratedBody = async (
     const point = await toScreenPoint(message.target, message, message.coordinateSystem);
     // Avoid hot-path logging for input dispatch.
     await desktopService.mouseDown(point.x, point.y, message.clickType ?? 'left');
+    authorizeDesktopInputSeat(sessionId, message.target);
     persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
       directDesktop: false,
     });
@@ -1914,6 +1933,9 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
           undefined,
           MAC_POINTER_BUTTON_DISPATCH_OPTIONS
         );
+        if (message.type === 'mouseDown') {
+          authorizeDesktopInputSeat(sessionId, message.target);
+        }
         return true;
       }
       case 'drag': {
@@ -2076,7 +2098,7 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
         // Full-desktop WebRTC control follows the global macOS input seat: the click changes
         // focus and all subsequent keyboard input follows that focus in wire order. Keep the
         // exact-window capture only for targeted/fallback delivery; it is not the keyboard route.
-        desktopInputSeatAuthorizations.add(bindingInvalidation.key);
+        authorizeDesktopInputSeat(sessionId, message.target);
         startDesktopInputBindingCapture(sessionId, message.target, bindingInvalidation, point);
       }
       return true;
@@ -2110,6 +2132,9 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
         undefined,
         MAC_POINTER_BUTTON_DISPATCH_OPTIONS
       );
+      if (message.type === 'mouseDown') {
+        authorizeDesktopInputSeat(sessionId, message.target);
+      }
       return true;
     } catch (error) {
       console.warn(

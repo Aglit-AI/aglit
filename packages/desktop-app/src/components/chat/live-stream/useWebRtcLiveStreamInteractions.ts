@@ -579,8 +579,7 @@ export const useWebRtcLiveStreamInteractions = ({
   const remoteKeyboardTargetIdentity = useMemo(() => {
     const normalizedSessionId = sessionId?.trim() ?? '';
     const normalizedStreamId = streamId?.trim() ?? '';
-    const normalizedWebRtcSessionId = webrtcSessionId?.trim() ?? '';
-    if (!normalizedSessionId || !normalizedStreamId || !normalizedWebRtcSessionId) {
+    if (!normalizedSessionId || !normalizedStreamId) {
       return null;
     }
     if (
@@ -614,7 +613,6 @@ export const useWebRtcLiveStreamInteractions = ({
     return JSON.stringify({
       chatSessionId: normalizedSessionId,
       streamId: normalizedStreamId,
-      webrtcSessionId: normalizedWebRtcSessionId,
       streamType,
       displayId: streamType === 'desktop' ? desktopDisplayId : null,
       appId: appId?.trim() || null,
@@ -630,7 +628,6 @@ export const useWebRtcLiveStreamInteractions = ({
     sessionId,
     streamId,
     streamType,
-    webrtcSessionId,
   ]);
 
   const platformModifierKeys = useMemo(() => {
@@ -783,8 +780,16 @@ export const useWebRtcLiveStreamInteractions = ({
   useEffect(() => {
     remoteKeyboardOwnershipTargetRef.current = null;
   }, [remoteKeyboardTargetIdentity]);
+  const previousInteractionReadyRef = useRef(false);
+  useEffect(() => {
+    const becameReady = interaction.isReady && !previousInteractionReadyRef.current;
+    previousInteractionReadyRef.current = interaction.isReady;
+    if (becameReady && remoteKeyboardOwnershipTargetRef.current) {
+      focusKeyboardCapture();
+    }
+  }, [focusKeyboardCapture, interaction.isReady]);
   const acquireRemoteKeyboardOwnership = useCallback((): boolean => {
-    if (!interaction.isReady || !remoteKeyboardTargetIdentity) {
+    if (!remoteKeyboardTargetIdentity) {
       logInputDebug('keyboard-ownership-rejected', {
         reason: 'ambiguous-target',
         interactionReady: interaction.isReady,
@@ -792,6 +797,11 @@ export const useWebRtcLiveStreamInteractions = ({
       });
       remoteKeyboardOwnershipTargetRef.current = null;
       return false;
+    }
+    if (!interaction.isReady) {
+      // Keep the existing seat while video/input is reconnecting. Clearing it here
+      // made typing die even after the desktop picture came back.
+      return Boolean(remoteKeyboardOwnershipTargetRef.current);
     }
     remoteKeyboardOwnershipTargetRef.current = remoteKeyboardTargetIdentity;
     return true;
@@ -1985,6 +1995,7 @@ export const useWebRtcLiveStreamInteractions = ({
         return;
       }
       focusKeyboardCapture();
+      acquireRemoteKeyboardOwnership();
       lastPointerActivityRef.current = Date.now();
       if (mouseFallbackButtonDownRef.current) {
         const releasePoint = remoteButtonDownPointRef.current;
@@ -2028,6 +2039,7 @@ export const useWebRtcLiveStreamInteractions = ({
       };
     },
     [
+      acquireRemoteKeyboardOwnership,
       convertToVideoCoordinates,
       flushPendingMouseDragReliably,
       focusKeyboardCapture,
