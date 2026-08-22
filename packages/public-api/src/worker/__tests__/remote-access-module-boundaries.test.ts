@@ -12,7 +12,10 @@ import {
   getRemoteDeviceIdAliases,
   remoteDeviceIdsMatch,
 } from '../remote-access/device-registry';
-import { shouldRetryProxyRequest } from '../remote-access/proxy-transport';
+import {
+  shouldRetryAuthProxyFailure,
+  shouldRetryProxyRequest,
+} from '../remote-access/proxy-transport';
 import {
   REMOTE_DESKTOP_REALTIME_BASE_PATH,
   matchManagedDeviceRealtimeAuthRoute,
@@ -82,7 +85,10 @@ describe('remote access module boundaries', () => {
   it('treats local HTTPS app hosts as the local-dev remote-access surface', () => {
     const env = asRemoteEnv({ ENVIRONMENT: 'development' });
     expect(
-      isLocalDevRemoteSurfaceRequest(new Request('https://app.aglit.dev/remote-access/api/auth'), env)
+      isLocalDevRemoteSurfaceRequest(
+        new Request('https://app.aglit.dev/remote-access/api/auth'),
+        env
+      )
     ).toBe(true);
     expect(
       isLocalDevRemoteSurfaceRequest(
@@ -145,6 +151,9 @@ describe('remote access module boundaries', () => {
     expect(shouldRetryProxyRequest('HEAD', 524)).toBe(true);
     expect(shouldRetryProxyRequest('POST', 503)).toBe(false);
     expect(shouldRetryProxyRequest('GET', 401)).toBe(false);
+    expect(shouldRetryAuthProxyFailure(403, 'error code: 1003\n')).toBe(true);
+    expect(shouldRetryAuthProxyFailure(403, '{"error":"device_forbidden"}')).toBe(false);
+    expect(shouldRetryAuthProxyFailure(502, '')).toBe(true);
   });
 
   it('registers the complete Realtime route boundary', async () => {

@@ -61,6 +61,7 @@ import {
   buildRuntimeApiPath,
   createRuntimeApiClient,
   isBrowserHostedAppHostname,
+  isCloudflareTunnelTransportText,
   type GetAgentOutput,
   type ListAgentsOutput,
   type ProviderStreamPublicInput,
@@ -785,7 +786,9 @@ const isRetryableRemoteTunnelPath = (method: string, path: string): boolean => {
     method === 'POST' &&
     (routePath === '/chats/remote-desktop/webrtc/connect' ||
       routePath.endsWith('/remote-desktop/webrtc/sessions') ||
-      routePath.endsWith('/remote-desktop/webrtc/ice'))
+      routePath.endsWith('/remote-desktop/webrtc/ice') ||
+      routePath === '/auth' ||
+      routePath.endsWith('/auth'))
   ) {
     return true;
   }
@@ -806,7 +809,8 @@ const isRemoteTunnelFailureText = (value: unknown): boolean => {
     failureText.includes('selected desktop device') ||
     failureText.includes('offline or unreachable') ||
     failureText.includes('bad gateway') ||
-    failureText.includes('gateway timeout')
+    failureText.includes('gateway timeout') ||
+    isCloudflareTunnelTransportText(failureText)
   );
 };
 
@@ -828,11 +832,10 @@ const shouldRetryRemoteTunnelFailure = (
   if (retryAttempt >= retryLimit) {
     return false;
   }
-  if (!REMOTE_TRANSIENT_TUNNEL_STATUS_CODES.has(response.status)) {
-    return false;
+  if (REMOTE_TRANSIENT_TUNNEL_STATUS_CODES.has(response.status)) {
+    return isRemoteTunnelFailureText(parsedBody);
   }
-
-  return isRemoteTunnelFailureText(parsedBody);
+  return response.status === 403 && isRemoteTunnelFailureText(parsedBody);
 };
 
 const isTransientRemoteTunnelErrorValue = (error: unknown): boolean => {
@@ -841,14 +844,13 @@ const isTransientRemoteTunnelErrorValue = (error: unknown): boolean => {
   }
   const record = typeof error === 'object' ? (error as Record<string, unknown>) : null;
   const status = typeof record?.status === 'number' ? record.status : null;
-  if (status !== null && !REMOTE_TRANSIENT_TUNNEL_STATUS_CODES.has(status)) {
-    return false;
-  }
   const body = record?.body ?? record;
-  if (isRemoteTunnelFailureText(body)) {
-    return true;
+  if (isRemoteTunnelFailureText(body) || isRemoteTunnelFailureText(error)) {
+    if (status === null || REMOTE_TRANSIENT_TUNNEL_STATUS_CODES.has(status) || status === 403) {
+      return true;
+    }
   }
-  return isRemoteTunnelFailureText(error);
+  return false;
 };
 
 // ============================================================================

@@ -103,3 +103,50 @@ export function formatDesktopUnreachableError(): string {
   const err = REMOTE_ACCESS_ERRORS.DESKTOP_UNREACHABLE;
   return `${err.title} ${err.message} ${err.hint}`;
 }
+
+const CLOUDFLARE_TUNNEL_TRANSPORT_TEXT_RE =
+  /error(?:\s+code)?[:\s]+(?:1003|1016|1033|52[0-6]|530)\b|direct ip access not allowed|cloudflare tunnel error/i;
+
+const collectTransportFailureText = (value: unknown, depth = 0): string => {
+  if (depth > 3 || value == null) {
+    return '';
+  }
+  if (typeof value === 'string') {
+    return value;
+  }
+  if (typeof value === 'number' || typeof value === 'boolean') {
+    return String(value);
+  }
+  if (typeof value !== 'object') {
+    return '';
+  }
+  const record = value as Record<string, unknown>;
+  return [record.error, record.reason, record.message, record.code, record.title, record.hint]
+    .map(part => collectTransportFailureText(part, depth + 1))
+    .filter(Boolean)
+    .join(' ');
+};
+
+/**
+ * Cloudflare origin/tunnel HTML and plain-text pages (for example `error code: 1003`)
+ * are transport failures, not authentication failures.
+ */
+export const isCloudflareTunnelTransportText = (value: unknown): boolean =>
+  CLOUDFLARE_TUNNEL_TRANSPORT_TEXT_RE.test(collectTransportFailureText(value));
+
+export const isCloudflareTunnelTransportFailure = (
+  status: number,
+  bodyText?: string | null
+): boolean => {
+  if (
+    status === 502 ||
+    status === 503 ||
+    status === 504 ||
+    status === 524 ||
+    status === 530 ||
+    (status >= 520 && status <= 527)
+  ) {
+    return true;
+  }
+  return isCloudflareTunnelTransportText(bodyText);
+};

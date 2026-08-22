@@ -46,9 +46,9 @@ import {
   AUTH_PROXY_RETRY_DELAYS_MS,
   REMOTE_ACCESS_REQUEST_HEADER,
   REMOTE_PROXY_IDEMPOTENT_RETRY_DELAYS_MS,
-  TRANSIENT_TUNNEL_STATUS_CODES,
   delay,
   fetchAuthProxyRequest,
+  shouldRetryAuthProxyFailure,
 } from './proxy-transport';
 import {
   buildDeterministicDeviceApiOrigin,
@@ -7233,6 +7233,20 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       contentType,
       bodyPreview: bodyText.slice(0, 200),
     });
+    if (shouldRetryAuthProxyFailure(response.status, bodyText)) {
+      return respondWithError(
+        c,
+        {
+          status: 502,
+          code: 'tunnel_unreachable',
+          title: 'Connecting to desktop agent…',
+          message: getWorkspaceTunnelUnreachableMessage(requestedDeviceId),
+          hint: getWorkspaceTunnelUnreachableHint(requestedDeviceId),
+          actions: [{ label: 'Retry', href: c.req.url, primary: true }],
+        },
+        nonce
+      );
+    }
     const message =
       bodyText && bodyText.trim().length > 0
         ? bodyText.slice(0, 300)
@@ -7846,7 +7860,11 @@ const handleChatRequest = async (c: HonoRequestContext) => {
               availableWorkspaceDevices ?? enabledDevices
             );
           }
-          if (!TRANSIENT_TUNNEL_STATUS_CODES.has(response.status)) {
+          const failureBody = await response
+            .clone()
+            .text()
+            .catch(() => '');
+          if (!shouldRetryAuthProxyFailure(response.status, failureBody)) {
             return await normalizeAuthProxyResponse(
               response,
               device,

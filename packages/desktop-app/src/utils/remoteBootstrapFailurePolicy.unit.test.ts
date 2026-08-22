@@ -20,4 +20,13 @@ describe('classifyRemoteBootstrapFailure', () => {
     );
     expect(classifyRemoteBootstrapFailure(403, { error: 'device_forbidden' })).toBe('authenticate');
   });
+
+  it('treats Cloudflare origin pages as a retryable device failure', () => {
+    expect(
+      classifyRemoteBootstrapFailure(403, {
+        error: 'verification_failed',
+        message: 'error code: 1003\n',
+      })
+    ).toBe('device-unavailable');
+  });
 });

@@ -1,6 +1,10 @@
+import { isCloudflareTunnelTransportText } from '@aglit-ai/types';
+
 export type RemoteBootstrapFailurePayload = {
   error?: unknown;
   reason?: unknown;
+  message?: unknown;
+  code?: unknown;
 };
 
 export type RemoteBootstrapFailureDisposition = 'authenticate' | 'device-unavailable' | 'fatal';
@@ -20,7 +24,9 @@ const normalizedPayloadCode = (
       ? payload.error
       : typeof payload?.reason === 'string'
         ? payload.reason
-        : '';
+        : typeof payload?.code === 'string'
+          ? payload.code
+          : '';
   return value.trim().toLowerCase();
 };
 
@@ -34,7 +40,11 @@ export const classifyRemoteBootstrapFailure = (
   payload: RemoteBootstrapFailurePayload | null | undefined
 ): RemoteBootstrapFailureDisposition => {
   const code = normalizedPayloadCode(payload);
-  if (TRANSIENT_DEVICE_CODES.has(code) || TRANSIENT_DEVICE_STATUSES.has(status)) {
+  if (
+    TRANSIENT_DEVICE_CODES.has(code) ||
+    TRANSIENT_DEVICE_STATUSES.has(status) ||
+    isCloudflareTunnelTransportText(payload)
+  ) {
     return 'device-unavailable';
   }
   if (status === 401 || status === 403) {

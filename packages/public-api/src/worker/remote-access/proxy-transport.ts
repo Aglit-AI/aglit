@@ -1,3 +1,5 @@
+import { isCloudflareTunnelTransportFailure } from '@aglit-ai/types';
+
 export const TRANSIENT_TUNNEL_STATUS_CODES = new Set([502, 503, 504, 524, 530]);
 export const AUTH_PROXY_RETRY_DELAYS_MS = [500, 1000, 1500, 2000] as const;
 export const AUTH_PROXY_FETCH_TIMEOUT_MS = 10_000;
@@ -28,3 +30,6 @@ export const shouldRetryProxyRequest = (method: string, status: number): boolean
     TRANSIENT_TUNNEL_STATUS_CODES.has(status)
   );
 };
+
+export const shouldRetryAuthProxyFailure = (status: number, bodyText?: string | null): boolean =>
+  TRANSIENT_TUNNEL_STATUS_CODES.has(status) || isCloudflareTunnelTransportFailure(status, bodyText);

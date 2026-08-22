@@ -11,6 +11,7 @@ import {
   buildWorkspacePackageReferencesPath,
   getLocalPublicApiOrigin,
   getProductionAppOrigin,
+  isCloudflareTunnelTransportText,
 } from '@aglit-ai/types';
 import { Smartphone } from 'lucide-react';
 
@@ -306,7 +307,8 @@ const isTunnelUnreachablePayload = (
     error === 'tunnel_unreachable' ||
     reason === 'tunnel_unreachable' ||
     error === 'device_not_found' ||
-    reason === 'device_not_found'
+    reason === 'device_not_found' ||
+    isCloudflareTunnelTransportText(payload)
   );
 };
 
@@ -326,7 +328,8 @@ export const isSelectedDeviceUnavailableError = (value: string | null | undefine
     normalized.includes('unable to reach the selected desktop device') ||
     normalized.includes('tunnel_unreachable') ||
     normalized.includes('tunnel not ready') ||
-    normalized.includes('device_not_found')
+    normalized.includes('device_not_found') ||
+    isCloudflareTunnelTransportText(normalized)
   );
 };
 
@@ -2610,7 +2613,11 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         if (!finalRemoteSessionId || !finalRemoteSessionToken) {
           const lastAuthenticationPayload =
             freshAuthenticationPayload as RemoteSurfaceAuthPayload | null;
-          const tunnelUnreachable = isTunnelUnreachablePayload(payload);
+          const tunnelUnreachable =
+            isTunnelUnreachablePayload(payload) ||
+            isTunnelUnreachablePayload(lastAuthenticationPayload) ||
+            isTransientRemoteDeviceTransportFailure(status, lastAuthenticationPayload) ||
+            isTransientRemoteDeviceTransportFailure(status, payload);
           if (tunnelUnreachable) {
             await renderShellForUnavailableSelectedDevice(
               payload,
