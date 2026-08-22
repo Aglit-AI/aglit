@@ -5,15 +5,24 @@ import {
   type MiniChatParticipant,
 } from '../../../stores/webChatDockStore';
 
-function ParticipantStack({ participants }: { participants: MiniChatParticipant[] }) {
+function ParticipantStack({
+  participants,
+  density,
+}: {
+  participants: MiniChatParticipant[];
+  density: CompactChatHeaderDensity;
+}) {
   const visibleParticipants = participants.slice(0, 3);
+  const isMini = density === 'mini';
 
   return (
     <div className="flex shrink-0 items-center -space-x-2" aria-label="Chat participants">
       {visibleParticipants.map(participant => (
         <span
           key={participant.id}
-          className="relative flex h-8 w-8 items-center justify-center overflow-hidden rounded-full border-2 border-white bg-neutral-900 text-[11px] font-semibold uppercase text-white"
+          className={`relative flex items-center justify-center overflow-hidden rounded-full border-2 border-white bg-neutral-900 font-semibold uppercase text-white ${
+            isMini ? 'h-6 w-6 text-[9px]' : 'h-8 w-8 text-[11px]'
+          }`}
           title={participant.name}
         >
           {participant.imageUrl ? (
@@ -25,7 +34,7 @@ function ParticipantStack({ participants }: { participants: MiniChatParticipant[
           ) : participant.name.trim() ? (
             participant.name.trim().slice(0, 2)
           ) : (
-            <User className="h-4 w-4" aria-hidden="true" />
+            <User className={isMini ? 'h-3 w-3' : 'h-4 w-4'} aria-hidden="true" />
           )}
         </span>
       ))}
@@ -33,29 +42,53 @@ function ParticipantStack({ participants }: { participants: MiniChatParticipant[
   );
 }
 
+type CompactChatHeaderDensity = 'default' | 'mini';
+
 type CompactChatHeaderProps = {
   chat: MiniChatDescriptor;
+  density?: CompactChatHeaderDensity;
   onExpand?: (chat: MiniChatDescriptor) => void;
   onMinimize?: (chat: MiniChatDescriptor) => void;
   onClose: (chat: MiniChatDescriptor) => void;
 };
 
-export function CompactChatHeader({ chat, onExpand, onMinimize, onClose }: CompactChatHeaderProps) {
+export function CompactChatHeader({
+  chat,
+  density = 'default',
+  onExpand,
+  onMinimize,
+  onClose,
+}: CompactChatHeaderProps) {
   const title = chat.title.trim();
   const ticketLabel = chat.ticketLabel?.trim() || chat.taskId?.trim() || '';
+  const isMini = density === 'mini';
+  const buttonClassName = isMini
+    ? 'inline-flex h-6 w-6 items-center justify-center rounded-full text-neutral-600 transition hover:bg-neutral-100 hover:text-neutral-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20'
+    : 'inline-flex h-8 w-8 items-center justify-center rounded-full text-neutral-600 transition hover:bg-neutral-100 hover:text-neutral-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20';
+  const iconClassName = isMini ? 'h-3.5 w-3.5' : 'h-4 w-4';
 
   return (
-    <header className="flex h-14 shrink-0 items-center gap-3 border-b border-neutral-200 bg-white px-3">
-      <ParticipantStack participants={chat.participants} />
+    <header
+      className={`flex shrink-0 items-center border-b border-neutral-200 bg-white ${
+        isMini ? 'h-10 gap-2 px-2' : 'h-14 gap-3 px-3'
+      }`}
+    >
+      <ParticipantStack participants={chat.participants} density={density} />
       <div className="min-w-0 flex-1 text-left">
         <span
-          className="block truncate text-sm font-semibold text-neutral-950"
+          className={`block truncate font-semibold text-neutral-950 ${
+            isMini ? 'text-[12px] leading-tight' : 'text-sm'
+          }`}
           title={title || undefined}
         >
           {title}
         </span>
         {ticketLabel ? (
-          <span className="block truncate text-[11px] font-medium text-neutral-500">
+          <span
+            className={`block truncate font-medium text-neutral-500 ${
+              isMini ? 'text-[10px] leading-tight' : 'text-[11px]'
+            }`}
+          >
             Task {ticketLabel}
           </span>
         ) : null}
@@ -64,32 +97,32 @@ export function CompactChatHeader({ chat, onExpand, onMinimize, onClose }: Compa
         <button
           type="button"
           onClick={() => onExpand(chat)}
-          className="inline-flex h-8 w-8 items-center justify-center rounded-full text-neutral-600 transition hover:bg-neutral-100 hover:text-neutral-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20"
+          className={buttonClassName}
           aria-label={title ? `Expand ${title}` : 'Expand chat'}
           title="Expand chat"
         >
-          <Maximize2 className="h-4 w-4" aria-hidden="true" />
+          <Maximize2 className={iconClassName} aria-hidden="true" />
         </button>
       ) : null}
       {onMinimize ? (
         <button
           type="button"
           onClick={() => onMinimize(chat)}
-          className="inline-flex h-8 w-8 items-center justify-center rounded-full text-neutral-600 transition hover:bg-neutral-100 hover:text-neutral-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20"
+          className={buttonClassName}
           aria-label={title ? `Minimize ${title}` : 'Minimize chat'}
           title="Minimize chat"
         >
-          <Minimize2 className="h-4 w-4" aria-hidden="true" />
+          <Minimize2 className={iconClassName} aria-hidden="true" />
         </button>
       ) : null}
       <button
         type="button"
         onClick={() => onClose(chat)}
-        className="inline-flex h-8 w-8 items-center justify-center rounded-full text-neutral-600 transition hover:bg-neutral-100 hover:text-neutral-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20"
+        className={buttonClassName}
         aria-label={title ? `Close ${title}` : 'Close chat'}
         title="Close chat"
       >
-        <X className="h-4 w-4" aria-hidden="true" />
+        <X className={iconClassName} aria-hidden="true" />
       </button>
     </header>
   );

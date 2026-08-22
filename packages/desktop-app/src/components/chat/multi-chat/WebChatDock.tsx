@@ -96,10 +96,10 @@ function MiniChat({
 
   return (
     <article
-      className="aglit-web-mini-chat aglit-remote-chat-light-theme pointer-events-auto flex h-[min(560px,calc(100dvh-88px))] w-[380px] shrink-0 flex-col overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-[0_20px_64px_rgba(15,23,42,0.22)]"
+      className="aglit-web-mini-chat aglit-remote-chat-light-theme pointer-events-auto flex h-[min(400px,calc(100dvh-96px))] w-[300px] shrink-0 flex-col overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-[0_12px_40px_rgba(15,23,42,0.18)]"
       aria-label={chat.title || 'Open chat'}
     >
-      <CompactChatHeader chat={chat} onExpand={onExpand} onClose={onClose} />
+      <CompactChatHeader chat={chat} density="mini" onExpand={onExpand} onClose={onClose} />
       <div className="min-h-0 flex-1 bg-white">
         <ChatDialog
           isOpen={true}
@@ -131,7 +131,7 @@ export function WebChatDock({ chats, onClose, onExpand }: WebChatDockProps) {
 
   return (
     <section
-      className="aglit-web-chat-dock pointer-events-none fixed inset-x-0 bottom-0 z-40 hidden max-w-full items-end justify-end gap-3 overflow-x-auto p-3 min-[900px]:flex"
+      className="aglit-web-chat-dock pointer-events-none fixed inset-x-0 bottom-0 z-40 hidden max-w-full items-end justify-end gap-2 overflow-x-auto p-2 min-[900px]:flex"
       aria-label="Open chats"
     >
       {chats.map(chat => (

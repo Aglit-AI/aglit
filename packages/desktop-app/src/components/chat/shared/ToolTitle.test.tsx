@@ -29,7 +29,7 @@ describe('ToolTitle', () => {
       />
     );
 
-    expect(screen.getByText('System (Wait)')).toBeTruthy();
+    expect(screen.getByText('Wait For Message')).toBeTruthy();
   });
 
   it('truncates labels using maxLength', () => {
@@ -59,7 +59,7 @@ describe('ToolTitle', () => {
       />
     );
 
-    expect(screen.getByText('Todo (Add Todos)')).toBeTruthy();
+    expect(screen.getByText('Add Todos')).toBeTruthy();
 
     rerender(
       <ToolTitle
@@ -72,10 +72,10 @@ describe('ToolTitle', () => {
       />
     );
 
-    expect(screen.getByText('File (Searching files…)')).toBeTruthy();
+    expect(screen.getByText('Searching files…')).toBeTruthy();
   });
 
-  it('shows tool name, action, and reason together', () => {
+  it('defaults the pill title to the tool reason', () => {
     render(
       <ToolTitle
         presentation={{
@@ -85,11 +85,10 @@ describe('ToolTitle', () => {
           label: 'Desktop',
           reason: 'Inspecting restored frame',
         }}
-        maxLength={0}
       />
     );
 
-    expect(screen.getByText('Desktop (View) Inspecting restored frame')).toBeTruthy();
+    expect(screen.getByText('Inspecting restored frame')).toBeTruthy();
   });
 
   it('never renders an empty title', () => {

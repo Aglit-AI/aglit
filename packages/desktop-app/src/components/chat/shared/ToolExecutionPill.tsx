@@ -132,7 +132,7 @@ export const ToolExecutionPill = memo(function ToolExecutionPill({
   executeToolsChildren = [],
   onToolClick,
   visualState,
-  maxLabelLength = 80,
+  maxLabelLength = 32,
   presentationOverride,
 }: ToolExecutionPillProps) {
   const visibleExecuteToolsChildren = React.useMemo(

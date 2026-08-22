@@ -92,22 +92,14 @@ export const ToolTitle = memo(function ToolTitle({
   const canonicalOperation = /^(Add Todos|View Todos|Mark Todo Done)$/i.test(
     presentation.operationLabel ?? ''
   );
-  const pendingPresentation =
-    isPending && !canonicalOperation
-      ? {
-          ...presentation,
-          actionTitle: presentation.actionTitle
-            ? formatPendingToolTitle(presentation.actionTitle)
-            : presentation.actionTitle,
-          operationLabel: presentation.operationLabel
-            ? formatPendingToolTitle(presentation.operationLabel)
-            : presentation.operationLabel,
-          label: presentation.actionTitle || presentation.operationLabel
-            ? presentation.label
-            : formatPendingToolTitle(presentation.label || presentation.displayName || 'Tool'),
-        }
-      : presentation;
-  const rawLabel = formatToolPresentationCaption(pendingPresentation);
-  const label = maxLength > 0 ? truncate(rawLabel, maxLength) : rawLabel;
+  const rawLabelCandidate = canonicalOperation
+    ? presentation.actionTitle
+    : presentation.reason ||
+      (presentation.operationLabel ? presentation.actionTitle : presentation.label);
+  const fallbackLabel = presentation.actionTitle || presentation.label || 'Tool';
+  const rawLabel = rawLabelCandidate?.trim() || fallbackLabel.trim() || 'Tool';
+  const displayLabel =
+    isPending && !canonicalOperation ? formatPendingToolTitle(rawLabel) : rawLabel;
+  const label = maxLength > 0 ? truncate(displayLabel, maxLength) : displayLabel;
   return <span className={className}>{label}</span>;
 });
