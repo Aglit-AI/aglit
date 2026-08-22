@@ -10,6 +10,7 @@ import { PathManager } from '../../../utils/path-manager';
 import { dispatchMacWebRtcInput } from './macos-webrtc-input-worker';
 import {
   withGlobalPointerLease,
+  releaseGlobalPointerLease,
   type GlobalPointerAction,
 } from './remote-desktop-global-pointer-arbiter';
 
@@ -1066,6 +1067,27 @@ const dispatchWebRtcInputOnceUnarbitrated = async (
   }
 
   try {
+    if (
+      dispatchMessage.type === 'move' &&
+      pointerButtonsDownByTarget.has(pointerButtonKey) &&
+      'x' in dispatchMessage &&
+      typeof dispatchMessage.x === 'number' &&
+      typeof dispatchMessage.y === 'number'
+    ) {
+      // Hover move while the host still thinks the button is down means mouseUp
+      // was dropped (tunnel/DataChannel blip). Release before moving so a resize
+      // cannot stay latched after the user already let go.
+      await dispatchWebRtcInputOnceUnarbitratedBody(agentId, sessionId, {
+        type: 'mouseUp',
+        target: dispatchMessage.target,
+        x: dispatchMessage.x,
+        y: dispatchMessage.y,
+        clickType: 'left',
+        coordinateSystem: dispatchMessage.coordinateSystem,
+      });
+      pointerButtonsDownByTarget.delete(pointerButtonKey);
+      releaseGlobalPointerLease(dispatchMessage.target);
+    }
     await dispatchWebRtcInputOnceUnarbitratedBody(agentId, sessionId, dispatchMessage);
   } finally {
     if (message.type === 'mouseUp' || message.type === 'click' || message.type === 'drag') {

@@ -77,6 +77,13 @@ export const withGlobalPointerLease = async <T>(
   }
 };
 
+export const releaseGlobalPointerLease = (target: GlobalPointerTarget): void => {
+  const ownerKey = getOwnerKey(target);
+  if (pointerLease?.ownerKey === ownerKey) {
+    pointerLease = null;
+  }
+};
+
 export const resetGlobalPointerLeaseForTests = (): void => {
   pointerLease = null;
 };
