@@ -2011,6 +2011,45 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     ]);
   });
 
+  it('keeps sending remote cursor moves after a click does not leave a stuck drag capture', () => {
+    const payloads: SentInputPayload[] = [];
+    render(createElement(InteractionHarness, { payloads }));
+    const stream = screen.getByTestId('stream');
+
+    fireEvent.pointerDown(stream, {
+      pointerId: 8,
+      pointerType: 'mouse',
+      button: 0,
+      buttons: 1,
+      clientX: 20,
+      clientY: 20,
+    });
+    fireEvent.mouseDown(stream, { button: 0, buttons: 1, clientX: 20, clientY: 20 });
+    fireEvent.mouseUp(stream, { button: 0, buttons: 0, clientX: 20, clientY: 20 });
+    payloads.length = 0;
+
+    fireEvent.mouseMove(stream, { buttons: 0, clientX: 48, clientY: 52 });
+    fireEvent.pointerMove(stream, {
+      pointerId: 8,
+      pointerType: 'mouse',
+      buttons: 0,
+      clientX: 48,
+      clientY: 52,
+    });
+
+    expect(payloads.filter(payload => payload.type === 'move')).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'move',
+          x: 48,
+          y: 52,
+          coordinateSystem: 'display',
+        }),
+      ])
+    );
+    expect(payloads.filter(payload => payload.type === 'mouseDrag')).toEqual([]);
+  });
+
   it('updates passthrough cursor and sends remote move on mousemove fallback hover', () => {
     const payloads: SentInputPayload[] = [];
     render(createElement(InteractionHarness, { payloads }));

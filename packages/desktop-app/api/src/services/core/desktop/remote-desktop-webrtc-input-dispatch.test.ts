@@ -1272,7 +1272,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
     );
   });
 
-  it('ignores desktop mouseDrag samples after mouseUp so click-and-hold cannot keep dragging', async () => {
+  it('turns leftover desktop mouseDrag samples after mouseUp into plain cursor moves', async () => {
     setProcessPlatform('darwin');
     const desktopService = {
       getDisplays: jest.fn(async () => [
@@ -1334,7 +1334,11 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       coordinateSystem: 'display',
     });
 
-    expect(dispatchMacWebRtcInput).not.toHaveBeenCalled();
+    expect(dispatchMacWebRtcInput).toHaveBeenCalledWith(
+      { type: 'move', x: 180, y: 140 },
+      undefined,
+      { waitForResponse: false }
+    );
   });
 
   it('resolves macOS desktop WebRTC scroll origins before direct dispatch', async () => {

@@ -1052,17 +1052,21 @@ const dispatchWebRtcInputOnceUnarbitrated = async (
   }
 
   const pointerButtonKey = getOrderedInputDispatchKey(sessionId, message.target);
+  let dispatchMessage = message;
   if (message.type === 'mouseDrag' && !pointerButtonsDownByTarget.has(pointerButtonKey)) {
-    // A coalesced mouseDrag can outrun mouseUp when it travels unordered. Ignore
-    // samples after the button is already up so the cursor cannot keep dragging.
-    return;
+    // A coalesced mouseDrag can outrun mouseUp. Keep the cursor following as a
+    // plain move instead of dropping the sample (which froze the remote pointer).
+    dispatchMessage = {
+      ...message,
+      type: 'move',
+    };
   }
   if (message.type === 'mouseDown') {
     pointerButtonsDownByTarget.add(pointerButtonKey);
   }
 
   try {
-    await dispatchWebRtcInputOnceUnarbitratedBody(agentId, sessionId, message);
+    await dispatchWebRtcInputOnceUnarbitratedBody(agentId, sessionId, dispatchMessage);
   } finally {
     if (message.type === 'mouseUp' || message.type === 'click' || message.type === 'drag') {
       pointerButtonsDownByTarget.delete(pointerButtonKey);
@@ -1581,7 +1585,11 @@ const dispatchWebRtcInputOnce = async (
   return dispatchWebRtcInputOnceUnarbitrated(agentId, sessionId, message);
 };
 
-const UNORDERED_WEBRTC_INPUT_TYPES = new Set<WebRtcInputMessage['type']>(['move', 'scroll']);
+const UNORDERED_WEBRTC_INPUT_TYPES = new Set<WebRtcInputMessage['type']>([
+  'move',
+  'mouseDrag',
+  'scroll',
+]);
 
 const getOrderedInputLane = (
   type: WebRtcInputMessage['type']

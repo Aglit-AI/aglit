@@ -2204,6 +2204,7 @@ export const useWebRtcLiveStreamInteractions = ({
         pointerDragStartRef.current = null;
         pointerDragStartClientRef.current = null;
         pointerDragLastTargetRef.current = null;
+        pointerCaptureRef.current = null;
         pointerDragMovedRef.current = false;
         touchDragStartRef.current = null;
         if (touchDragHoldTimerRef.current != null) {
@@ -3036,7 +3037,15 @@ export const useWebRtcLiveStreamInteractions = ({
           coordinateSystem,
         };
       }
-      if (pointerCaptureRef.current != null && pointerDragStartRef.current) {
+      if (event.buttons !== 1 && pointerCaptureRef.current != null) {
+        pointerCaptureRef.current = null;
+        pointerDragStartRef.current = null;
+      }
+      if (
+        pointerCaptureRef.current != null &&
+        pointerDragStartRef.current &&
+        event.buttons === 1
+      ) {
         const clientStart = pointerDragStartClientRef.current;
         const deltaX =
           clientStart?.pointerId === event.pointerId
@@ -3057,15 +3066,19 @@ export const useWebRtcLiveStreamInteractions = ({
             deltaY,
           });
         }
-        if (pointerMouseButtonDownRef.current && interaction.isReady) {
+        if (
+          (pointerMouseButtonDownRef.current || mouseFallbackButtonDownRef.current) &&
+          interaction.isReady
+        ) {
           queueMouseDrag({
             x: target.x,
             y: target.y,
             clickType: 'left',
             coordinateSystem,
           });
+          return;
         }
-        return;
+        // Capture can outlive a missed mouseup. Still move the remote cursor.
       }
       if (!interaction.isReady) {
         return;
