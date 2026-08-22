@@ -19,6 +19,7 @@ import {
   summarizeWebRtcSelectedCandidatePairs,
   waitForIceGatheringComplete,
 } from './live-stream/webRtcLiveStreamShared';
+import { getRemoteDesktopInputMaxAgeMs } from './live-stream/cloudflareRealtimeReconnectPolicy';
 import { publishWebRtcQualityDebugState } from './live-stream/webRtcQualityDebugState';
 import {
   REMOTE_DESKTOP_HOST_DEFAULT_SESSION_ID,
@@ -265,7 +266,6 @@ const WEBRTC_MOVE_INPUT_DISPATCH_DELAY_MS = 8;
 const WEBRTC_SLOW_INPUT_LOG_THRESHOLD_MS = 250;
 const WEBRTC_RELIABLE_INPUT_DISPATCH_TIMEOUT_MS = 3_000;
 const WEBRTC_RELIABLE_INPUT_MAX_PENDING = 32;
-const WEBRTC_RELIABLE_INPUT_MAX_AGE_MS = 3_000;
 const WEBRTC_HOST_ANSWER_ICE_GATHERING_TIMEOUT_MS = 1_000;
 const WEBRTC_HOST_ANSWER_TIMEOUT_MS = 20_000;
 const WEBRTC_FANOUT_PUBLISHER_IDLE_TTL_MS = 10 * 60 * 1000;
@@ -2365,7 +2365,7 @@ export function RemoteDesktopWebRtcHostProvider({
       const initialAgeMs = getInputAgeMs(message, queuedAt);
       if (
         connection.inputQueueClosed ||
-        (initialAgeMs != null && initialAgeMs > WEBRTC_RELIABLE_INPUT_MAX_AGE_MS)
+        (initialAgeMs != null && initialAgeMs > getRemoteDesktopInputMaxAgeMs(message.type))
       ) {
         return Promise.resolve();
       }
@@ -2393,7 +2393,7 @@ export function RemoteDesktopWebRtcHostProvider({
           }
           const dispatchStartedAt = Date.now();
           const inputAgeMs = getInputAgeMs(message, dispatchStartedAt);
-          if (inputAgeMs != null && inputAgeMs > WEBRTC_RELIABLE_INPUT_MAX_AGE_MS) {
+          if (inputAgeMs != null && inputAgeMs > getRemoteDesktopInputMaxAgeMs(message.type)) {
             return;
           }
           let slowDispatchTimer: number | null = null;

@@ -47,6 +47,8 @@ export const shouldDisposeCloudflareRealtimeInputOnControlFailure = (reason: str
   INPUT_CHANNEL_DEAD_REASONS.has(reason);
 
 export const INPUT_HOST_SILENCE_GRACE_MS = 6_000;
+export const RELIABLE_INPUT_MAX_AGE_MS = 3_000;
+export const KEYBOARD_INPUT_MAX_AGE_MS = 30_000;
 
 export const shouldReconnectOnInputHostSilence = ({
   hostSilentForMs,
@@ -55,6 +57,19 @@ export const shouldReconnectOnInputHostSilence = ({
   hostSilentForMs: number | null | undefined;
   graceMs?: number;
 }): boolean => hostSilentForMs != null && hostSilentForMs >= graceMs;
+
+export const getRemoteDesktopInputMaxAgeMs = (type: unknown): number => {
+  if (type === 'move' || type === 'mouseDrag' || type === 'scroll') {
+    return Number.POSITIVE_INFINITY;
+  }
+  // Burst typing shares the ordered DataChannel with hover. A 3s click-staleness
+  // window drops keystrokes that are still in flight, which looks like a dead
+  // keyboard even though heartbeats still land.
+  if (type === 'type' || type === 'key') {
+    return KEYBOARD_INPUT_MAX_AGE_MS;
+  }
+  return RELIABLE_INPUT_MAX_AGE_MS;
+};
 
 /**
  * Burst typing can leave several reliable packets waiting on host acks.

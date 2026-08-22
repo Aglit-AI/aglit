@@ -31,10 +31,12 @@ import {
   collectCloudflareRealtimePeerStats,
   createCloudflareRealtimeDisconnectDiagnostic,
 } from './cloudflareRealtimeDiagnostics';
-import { CLOUDFLARE_ICE_DISCONNECTED_RECONNECT_GRACE_MS } from './cloudflareRealtimeReconnectPolicy';
+import {
+  CLOUDFLARE_ICE_DISCONNECTED_RECONNECT_GRACE_MS,
+  getRemoteDesktopInputMaxAgeMs,
+} from './cloudflareRealtimeReconnectPolicy';
 
 const RECONNECT_DELAY_MS = 1_500;
-const RELIABLE_INPUT_MAX_AGE_MS = 3_000;
 // Keep enough independent input channels for real concurrent viewers without allowing abandoned
 // viewer ids to accumulate forever on the durable publisher peer.
 const MAX_VIEWER_INPUT_TRANSPORTS = 8;
@@ -64,7 +66,7 @@ const isVolatileRemoteDesktopInput = (type: unknown): boolean =>
   type === 'move' || type === 'mouseDrag' || type === 'scroll';
 
 const getPacketMaxAgeMs = (packet: RemoteDesktopInputPacket): number =>
-  isVolatileRemoteDesktopInput(packet.type) ? Number.POSITIVE_INFINITY : RELIABLE_INPUT_MAX_AGE_MS;
+  getRemoteDesktopInputMaxAgeMs(packet.type);
 
 const getVolatileInputCoalesceKey = (
   viewerSessionId: string,

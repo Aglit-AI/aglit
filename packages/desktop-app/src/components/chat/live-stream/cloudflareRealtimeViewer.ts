@@ -612,13 +612,15 @@ export class CloudflareRealtimeViewer {
             }
             this.pendingInputHeartbeat = null;
             this.missedHeartbeats += 1;
+            const idleChannel = channel.bufferedAmount === 0;
             console.warn('[CloudflareRealtimeViewer] Input heartbeat timed out', {
               correlationId: this.options.correlationId,
               sessionId: this.sessionId,
               missedHeartbeats: this.missedHeartbeats,
               bufferedAmount: channel.bufferedAmount,
+              idleChannel,
             });
-            if (this.missedHeartbeats >= 2) {
+            if (this.missedHeartbeats >= 2 || idleChannel) {
               void this.restartControlPlane('input-heartbeat-timeout');
             }
           }, INPUT_HEARTBEAT_TIMEOUT_MS);
@@ -841,13 +843,6 @@ export class CloudflareRealtimeViewer {
         this.emitDisconnectDiagnostic('peer-connection-failed', { delayMs: 0, peer });
         this.scheduleReconnect(0, 'peer-connection-failed');
       } else if (peer.connectionState === 'disconnected') {
-        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-          console.info('[CloudflareRealtimeViewer] Deferring ICE reconnect until the tab is visible', {
-            correlationId: this.options.correlationId,
-            sessionId: this.sessionId,
-          });
-          return;
-        }
         this.emitDisconnectDiagnostic('peer-connection-disconnected', {
           delayMs: CLOUDFLARE_ICE_DISCONNECTED_RECONNECT_GRACE_MS,
           peer,
@@ -892,11 +887,12 @@ export class CloudflareRealtimeViewer {
         return;
       }
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-        console.info('[CloudflareRealtimeViewer] Skipping scheduled reconnect while the tab is hidden', {
+        console.info('[CloudflareRealtimeViewer] Deferring reconnect until the tab is visible', {
           correlationId: this.options.correlationId,
           sessionId: this.sessionId,
           reason,
         });
+        this.scheduleReconnect(1_000, reason);
         return;
       }
       if (this.reconnectPromise || this.connectPromise) {

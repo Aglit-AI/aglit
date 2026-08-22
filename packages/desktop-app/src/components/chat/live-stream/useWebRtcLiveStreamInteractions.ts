@@ -74,6 +74,7 @@ const TOUCH_DRAG_THRESHOLD_PX = 4;
 const TOUCH_HOLD_DRAG_DELAY_MS = 180;
 // Keep a tiny coalescing window so adjacent browser key events share one packet without making
 // the remote field visibly trail the user's keyboard. Host-side input remains ordered.
+const KEYBOARD_HOVER_SUPPRESS_MS = 200;
 const KEYBOARD_TYPE_BATCH_DELAY_MS = 1;
 const KEYBOARD_TYPE_BATCH_MAX_DELAY_MS = 2;
 const KEYBOARD_TYPE_BATCH_MAX_CHARS = 256;
@@ -83,6 +84,9 @@ const WEBRTC_RELIABLE_INPUT_MAX_BUFFERED_AMOUNT = 64 * 1024;
 const WEBRTC_RELIABLE_INPUT_DRAIN_BUFFERED_AMOUNT = 8 * 1024;
 const WEBRTC_RELIABLE_INPUT_DRAIN_TIMEOUT_MS = 1_500;
 const WEBRTC_VOLATILE_INPUT_MAX_BUFFERED_AMOUNT = 2 * 1024;
+
+const shouldSuppressHoverAfterRecentKeyboard = (lastKeyboardInputAt: number, now = Date.now()) =>
+  lastKeyboardInputAt > 0 && now - lastKeyboardInputAt < KEYBOARD_HOVER_SUPPRESS_MS;
 const WEBRTC_CRITICAL_RELIABLE_INPUT_TYPES = new Set([
   'key',
   'type',
@@ -663,6 +667,13 @@ export const useWebRtcLiveStreamInteractions = ({
       if (!pending) {
         return;
       }
+      if (
+        pending.type === 'move' &&
+        shouldSuppressHoverAfterRecentKeyboard(lastKeyboardInputForwardedAtRef.current)
+      ) {
+        pendingVolatilePayloadRef.current = null;
+        return;
+      }
       if (!channel || channel.readyState !== 'open') {
         pendingVolatilePayloadRef.current = null;
         return;
@@ -826,6 +837,12 @@ export const useWebRtcLiveStreamInteractions = ({
         // Cloudflare Realtime today. Keep the latest hover/drag/scroll even when
         // the channel is over-buffered — dropping it froze the remote cursor
         // until the next mousemove after drain, which often never came.
+        if (
+          payload.type === 'move' &&
+          shouldSuppressHoverAfterRecentKeyboard(lastKeyboardInputForwardedAtRef.current)
+        ) {
+          return true;
+        }
         if (volatileChannel.bufferedAmount > WEBRTC_VOLATILE_INPUT_MAX_BUFFERED_AMOUNT) {
           pendingVolatilePayloadRef.current = payload;
           schedulePendingVolatileFlush();
@@ -1885,7 +1902,12 @@ export const useWebRtcLiveStreamInteractions = ({
       const nextX = Math.min(Math.max(originX + delta.x, 0), containerRect.width);
       const nextY = Math.min(Math.max(originY + delta.y, 0), containerRect.height);
       const { target, coordinateSystem } = convertContainerPointToTarget(nextX, nextY);
-      if (target && isInteractive && interaction.isReady) {
+      if (
+        target &&
+        isInteractive &&
+        interaction.isReady &&
+        !shouldSuppressHoverAfterRecentKeyboard(lastKeyboardInputForwardedAtRef.current)
+      ) {
         // Send the latest position; the host coalesces high-rate move input before dispatch.
         void interaction.move({
           x: target.x,
@@ -2205,6 +2227,9 @@ export const useWebRtcLiveStreamInteractions = ({
         return;
       }
       if (!mouseDragStartRef.current || event.buttons !== 1) {
+        if (shouldSuppressHoverAfterRecentKeyboard(lastKeyboardInputForwardedAtRef.current)) {
+          return;
+        }
         if (interaction.isReady) {
           const coords = convertToVideoCoordinates(event.clientX, event.clientY);
           const { target, coordinateSystem } = resolveInteractionPoints(coords);
@@ -3057,6 +3082,9 @@ export const useWebRtcLiveStreamInteractions = ({
     const pending = pendingMoveEventRef.current;
     pendingMoveEventRef.current = null;
     if (!pending || !isInteractive || !interaction.isReady) {
+      return;
+    }
+    if (shouldSuppressHoverAfterRecentKeyboard(lastKeyboardInputForwardedAtRef.current)) {
       return;
     }
     lastPointerMoveSentAtRef.current =

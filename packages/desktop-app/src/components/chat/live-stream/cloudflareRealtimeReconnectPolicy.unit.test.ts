@@ -1,9 +1,13 @@
 import {
   CLOUDFLARE_ICE_DISCONNECTED_RECONNECT_GRACE_MS,
+  KEYBOARD_INPUT_MAX_AGE_MS,
+  RELIABLE_INPUT_MAX_AGE_MS,
+  getRemoteDesktopInputMaxAgeMs,
   isCloudflareRealtimeControlPlaneFailure,
   pruneTimedOutReliableInputAcks,
   shouldDisposeCloudflareRealtimeInputOnControlFailure,
   shouldReconnectCloudflareRealtimeOnIceDisconnected,
+  shouldReconnectOnInputHostSilence,
   shouldReplaceCloudflareRealtimeMediaSession,
 } from './cloudflareRealtimeReconnectPolicy';
 
@@ -26,6 +30,19 @@ describe('Cloudflare Realtime media reconnect policy', () => {
 
   it.each(['input-ack-timeout'])('keeps decoded video when %s', reason => {
     expect(shouldReplaceCloudflareRealtimeMediaSession(reason)).toBe(false);
+  });
+
+  it('reconnects when the host has been silent even if the DataChannel still says open', () => {
+    expect(shouldReconnectOnInputHostSilence({ hostSilentForMs: 5_999 })).toBe(false);
+    expect(shouldReconnectOnInputHostSilence({ hostSilentForMs: 6_000 })).toBe(true);
+    expect(shouldReconnectOnInputHostSilence({ hostSilentForMs: null })).toBe(false);
+  });
+
+  it('keeps keystrokes long enough to drain behind hover on the shared DataChannel', () => {
+    expect(getRemoteDesktopInputMaxAgeMs('click')).toBe(RELIABLE_INPUT_MAX_AGE_MS);
+    expect(getRemoteDesktopInputMaxAgeMs('type')).toBe(KEYBOARD_INPUT_MAX_AGE_MS);
+    expect(getRemoteDesktopInputMaxAgeMs('key')).toBe(KEYBOARD_INPUT_MAX_AGE_MS);
+    expect(getRemoteDesktopInputMaxAgeMs('move')).toBe(Number.POSITIVE_INFINITY);
   });
 
   it('classifies input protocol failures as control-plane only', () => {

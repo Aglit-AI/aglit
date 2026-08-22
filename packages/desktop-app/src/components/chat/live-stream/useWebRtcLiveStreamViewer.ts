@@ -1234,7 +1234,12 @@ export const useWebRtcLiveStreamViewer = ({
             recordViewerDebugStep('cloudflare-realtime-state', { state });
             if (state === 'reconnecting') {
               webRtcStartingRef.current = true;
+              webRtcStartAttemptStartedAtRef.current = Date.now();
               setWebRtcBootstrapping(true);
+            }
+            if (state === 'connected') {
+              webRtcStartingRef.current = false;
+              setWebRtcBootstrapping(false);
             }
           },
           onStream: remoteStream => {
@@ -3520,7 +3525,6 @@ export const useWebRtcLiveStreamViewer = ({
       }
       if (
         connectedViewer &&
-        !webRtcStartingRef.current &&
         shouldReconnectWebRtcAfterConnectedInputStall({
           connected: true,
           inputReadyState: webRtcInputReliableChannelRef.current?.readyState ?? null,
