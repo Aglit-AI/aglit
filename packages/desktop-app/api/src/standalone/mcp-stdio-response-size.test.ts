@@ -5,6 +5,7 @@ import * as path from 'path';
 import sharp from 'sharp';
 
 import {
+  compactToolResultForModel,
   materializeLocalImageResourceLinks,
   McpStdioResponseSizeLimiter,
 } from './mcp-stdio-response-size';
@@ -13,6 +14,70 @@ const getResultContent = (result: unknown): Array<Record<string, unknown>> => {
   const content = (result as { content?: unknown })?.content;
   return Array.isArray(content) ? content : [];
 };
+
+describe('compactToolResultForModel', () => {
+  it('keeps model routing data and drops UI-only blobs', () => {
+    const stdout = 'total 8\n-rw-r--r--  1 admin  staff  100 file.txt\n';
+    const frame = { path: '/session-assets/frame.ansi', timestamp: 1, streamId: 'term-1' };
+    const apps = [{ name: 'Terminal', appId: 'com.apple.Terminal', windows: [{ id: '1' }] }];
+    const compacted = compactToolResultForModel({
+      content: [{ type: 'text', text: `**Output**\n\`\`\`\n${stdout}\`\`\`` }],
+      isError: false,
+      metadata: { giantPreview: 'Y'.repeat(1000) },
+      _meta: {
+        windowId: 'term-1',
+        command: 'ls',
+        processStatus: 'idle',
+        commandForExecution: 'env PAGER=cat ls',
+        displayName: 'Terminal',
+        actionLabel: 'Listing files',
+        toolReason: 'Listing files',
+        result: { windowId: 'term-1', output: stdout, apps, processStatus: 'idle' },
+        apps,
+        data: { applications: apps, apps, timestamp: 'now' },
+        afterFrame: frame,
+        latestFrame: frame,
+        assetEvent: {
+          title: 'Viewed file',
+          metadata: { snapshotText: stdout, filePath: '/tmp/file.txt' },
+        },
+        x_aglit_ai_hint: 'keep-this-hint',
+      },
+    } as any);
+
+    expect(compacted._meta?.windowId).toBe('term-1');
+    expect(compacted._meta?.command).toBe('ls');
+    expect(compacted._meta?.processStatus).toBe('idle');
+    expect(compacted._meta?.apps).toEqual(apps);
+    expect(compacted._meta?.x_aglit_ai_hint).toBe('keep-this-hint');
+    expect(compacted._meta?.latestFrame).toEqual(frame);
+    expect(compacted._meta?.result).toBeUndefined();
+    expect(compacted._meta?.data).toBeUndefined();
+    expect(compacted._meta?.assetEvent).toBeUndefined();
+    expect(compacted._meta?.afterFrame).toBeUndefined();
+    expect(compacted._meta?.commandForExecution).toBeUndefined();
+    expect(compacted._meta?.displayName).toBeUndefined();
+    expect(compacted._meta?.actionLabel).toBeUndefined();
+    expect((compacted as { metadata?: unknown }).metadata).toBeUndefined();
+    expect(compacted.content?.[0]).toMatchObject({ type: 'text' });
+  });
+
+  it('keeps structured _meta.result when that is the model payload', () => {
+    const compacted = compactToolResultForModel({
+      content: [{ type: 'text', text: 'OK' }],
+      isError: false,
+      _meta: {
+        result: {
+          messages: [{ role: 'user', text: 'hello' }],
+        },
+      },
+    } as any);
+
+    expect(compacted._meta?.result).toEqual({
+      messages: [{ role: 'user', text: 'hello' }],
+    });
+  });
+});
 
 describe('McpStdioResponseSizeLimiter', () => {
   let limiter: McpStdioResponseSizeLimiter;
@@ -78,7 +143,9 @@ describe('McpStdioResponseSizeLimiter', () => {
       maxToolResponseSize: null,
     });
 
-    expect(result).toStrictEqual(original);
+    expect(result.content).toEqual(original.content);
+    expect(result._meta).toEqual({ executionId: 'exec-456' });
+    expect((result as { metadata?: unknown }).metadata).toBeUndefined();
     expect(fs.existsSync(path.join(tempDir, 'tool-use', 'full-response'))).toBe(false);
   });
 });

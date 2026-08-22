@@ -190,7 +190,7 @@ describe('trimQueryOutputForResponse', () => {
     expect(result.output.length).toBeLessThanOrEqual(16_000);
     expect(result.output).toContain('HEADER');
     expect(result.output).toContain('TRAILER');
-    expect(result.output).toContain('open terminal history for the complete output');
+    expect(result.output).toContain('use p1_terminal action="view" for the complete output');
   });
 });
 
@@ -1028,14 +1028,10 @@ describe('QueryTool backlog fallback', () => {
       ],
     });
 
-    const result = await tool.execute(
-      terminalService,
-      { command },
-      {
-        sessionId: 'session-truncated-wrapper',
-        agentId: 'agent-1',
-      } as any
-    );
+    const result = await tool.execute(terminalService, { command }, {
+      sessionId: 'session-truncated-wrapper',
+      agentId: 'agent-1',
+    } as any);
 
     const text = (result.content?.[0] as { type: 'text'; text: string } | undefined)?.text ?? '';
     expect(text).toContain('71143 mcp-stdio-server --agent-id aglit-agle-agent');

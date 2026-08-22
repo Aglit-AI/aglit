@@ -36,8 +36,10 @@ import {
 import { areCustomToolsEnabled, isCustomToolIdentifier } from './custom-tools-feature-flag';
 import {
   appendTodoProgressHint,
+  shouldAttachCompletionHints,
   shouldRequireTodoStateCheck,
   TODO_STATE_CHECK_REQUIRED_HINT,
+  toolResultHasUnresolvedTodos,
 } from './todo-progress-hint';
 const RECOMMENDED_TOOL_STOPWORDS = new Set([
   'about',
@@ -713,24 +715,41 @@ export class ToolsProviderService {
         const taskProgressCheckpoint = this.durableTaskRuntimeStore
           ? await resolveTaskProgressCheckpoint(this.durableTaskRuntimeStore, enrichedContext)
           : null;
+        const action = typeof args?.action === 'string' ? args.action.trim() : undefined;
+        const existingHint =
+          typeof finalResult._meta?.x_aglit_ai_hint === 'string' &&
+          finalResult._meta.x_aglit_ai_hint.trim().length > 0
+            ? finalResult._meta.x_aglit_ai_hint.trim()
+            : undefined;
+        const completionHint = shouldAttachCompletionHints({
+          toolId,
+          action,
+          hasUnresolvedTodos: toolId === 'p1_todo' && toolResultHasUnresolvedTodos(finalResult),
+        })
+          ? appendTodoProgressHint(existingHint)
+          : existingHint;
         const todoProgressHint = [
-          appendTodoProgressHint(finalResult._meta?.x_aglit_ai_hint),
-          requiredTodoStateHint,
+          completionHint,
           taskProgressCheckpoint ? buildTaskProgressHint(taskProgressCheckpoint) : null,
         ]
           .filter((hint): hint is string => Boolean(hint))
           .join('\n\n');
-        if (todoProgressHint !== finalResult._meta?.x_aglit_ai_hint) {
+        if (
+          requiredTodoStateHint ||
+          todoProgressHint !== (finalResult._meta?.x_aglit_ai_hint as string | undefined)
+        ) {
           const existingContent = Array.isArray(finalResult.content) ? finalResult.content : [];
           finalResult = {
             ...finalResult,
             content: requiredTodoStateHint
               ? [...existingContent, { type: 'text', text: requiredTodoStateHint }]
               : existingContent,
-            _meta: {
-              ...finalResult._meta,
-              x_aglit_ai_hint: todoProgressHint,
-            },
+            _meta: todoProgressHint
+              ? {
+                  ...finalResult._meta,
+                  x_aglit_ai_hint: todoProgressHint,
+                }
+              : finalResult._meta,
           };
         }
       }

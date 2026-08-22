@@ -8,7 +8,7 @@ import { TerminalService } from '../../../../core/terminal/terminal-automation-s
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import type { TerminalEvent } from '../terminal-events';
 import { augmentResultWithTerminalHistory } from '../terminal-history-service';
-import { sanitizeTerminalPreview } from '../terminal-output-service';
+import { sanitizeTerminalPreview, trimTerminalTextForModel } from '../terminal-output-service';
 import {
   annotateTerminalToolResult,
   applyTerminalReasonMetadata,
@@ -473,7 +473,8 @@ The headless stream remains the source of truth. Please recreate the session wit
         (sanitizedBacklog.includes('\n') || sanitizedBacklog.length > 120);
 
       if (backlogHasMeaningfulOutput) {
-        const terminalBuffer = sanitizedBacklog;
+        const trimmedBacklog = trimTerminalTextForModel(sanitizedBacklog);
+        const terminalBuffer = trimmedBacklog.text;
 
         session.lastDeliveredEventIndex = events.length;
         session.lastDeliveredCommandIndex = history.length;
@@ -494,7 +495,7 @@ The live command history was unavailable, so the persisted backlog has been repl
 ${terminalBuffer || '(terminal is empty)'}
 \`\`\`
 
-_Source: persisted backlog_
+_Source: persisted backlog_${trimmedBacklog.truncated ? '\n_Output truncated; use p1_terminal action="view" for later slices._' : ''}
 `,
             },
           ],
@@ -510,6 +511,8 @@ _Source: persisted backlog_
             bufferSource: 'backlog',
             delta: false,
             newBytes: terminalBuffer.length,
+            outputTruncatedForChat: trimmedBacklog.truncated,
+            originalOutputLength: trimmedBacklog.originalLength,
           },
         };
 
@@ -645,6 +648,7 @@ Run another command or wait for more output before calling \`p1_terminal\` with 
     session.lastViewTimestamp = viewTimestamp;
 
     const fullTerminalBuffer = terminalBuffer;
+    const trimmedOutput = trimTerminalTextForModel(terminalBuffer);
 
     // Build structured response
     const terminalState = {
@@ -660,7 +664,9 @@ Run another command or wait for more output before calling \`p1_terminal\` with 
       alternateScreenActive: session.alternateScreenActive || false,
       terminalTitle: session.terminalTitle || null,
       // Output info
-      output: terminalBuffer || '',
+      output: trimmedOutput.text || '',
+      outputTruncatedForChat: trimmedOutput.truncated,
+      originalOutputLength: trimmedOutput.originalLength,
       outputSource: bufferSource,
       isDelta: !isFirstView,
       bufferEntries: history.length,

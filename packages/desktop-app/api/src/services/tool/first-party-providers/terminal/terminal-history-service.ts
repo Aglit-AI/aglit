@@ -105,11 +105,7 @@ export function augmentResultWithTerminalHistory(
         } as const);
 
   if (includeInstructions) {
-    const terminalPathLabel = shellTerminalJsonPath ?? paths.terminalJsonPath;
-    const quotedTerminalPath = terminalPathLabel.includes(' ')
-      ? `"${terminalPathLabel}"`
-      : terminalPathLabel;
-    const tipText = `\n\n**Explore Terminal History**\nTerminal log: \`${terminalPathLabel}\`\n- View full output: \`jq '.terminalBacklog.content' ${quotedTerminalPath}\`\n- View command history: \`jq '."command-history"' ${quotedTerminalPath}\`\n- Surface failures: \`jq '."command-history"[] | select(.exitCode != 0)' ${quotedTerminalPath}\``;
+    const tipText = `\n\n**Explore Terminal History**\nUse p1_terminal action="view" with windowId="${paths.windowId}" for the full buffer.`;
 
     const firstTextEntryIndex = content.findIndex(entry => entry?.type === 'text');
     if (firstTextEntryIndex >= 0) {
@@ -123,7 +119,7 @@ export function augmentResultWithTerminalHistory(
     } else {
       content.push({
         type: 'text',
-        text: `**Explore Terminal History**\nTerminal log: \`${terminalPathLabel}\`\n- View full output: \`jq '.terminalBacklog.content' ${quotedTerminalPath}\`\n- View command history: \`jq '."command-history"' ${quotedTerminalPath}\`\n- Surface failures: \`jq '."command-history"[] | select(.exitCode != 0)' ${quotedTerminalPath}\``,
+        text: `**Explore Terminal History**\nUse p1_terminal action="view" with windowId="${paths.windowId}" for the full buffer.`,
       });
     }
   }

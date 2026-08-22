@@ -22,6 +22,7 @@ import {
   cleanForComparison,
   sanitizeTerminalOutput,
   sanitizeTerminalPreview,
+  trimTerminalTextForModel,
 } from '../terminal-output-service';
 import {
   annotateTerminalToolResult,
@@ -188,7 +189,6 @@ const DANGEROUS_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
 
 const BACKLOG_FALLBACK_MAX_LINES = 180;
 const BACKLOG_FALLBACK_MAX_CHARS = 8000;
-const QUERY_RESPONSE_MAX_CHARS = 16_000;
 const BACKLOG_FALLBACK_RETRY_ATTEMPTS = 12;
 const BACKLOG_FALLBACK_RETRY_DELAY_MS = 250;
 const SEND_INPUT_STALL_TIMEOUT_MS = 4000;
@@ -473,20 +473,11 @@ export function trimQueryOutputForResponse(value: string): {
   truncated: boolean;
   originalLength: number;
 } {
-  if (value.length <= QUERY_RESPONSE_MAX_CHARS) {
-    return { output: value, truncated: false, originalLength: value.length };
-  }
-
-  // Preserve context at the beginning and summaries/errors at the end. The complete
-  // output remains in terminal history/backlog instead of being duplicated into chat.
-  const marker = `\n\n… [${(value.length - QUERY_RESPONSE_MAX_CHARS).toLocaleString()} characters omitted from chat; open terminal history for the complete output] …\n\n`;
-  const available = Math.max(0, QUERY_RESPONSE_MAX_CHARS - marker.length);
-  const headLength = Math.ceil(available * 0.6);
-  const tailLength = available - headLength;
+  const trimmed = trimTerminalTextForModel(value);
   return {
-    output: `${value.slice(0, headLength)}${marker}${value.slice(-tailLength)}`,
-    truncated: true,
-    originalLength: value.length,
+    output: trimmed.text,
+    truncated: trimmed.truncated,
+    originalLength: trimmed.originalLength,
   };
 }
 

@@ -167,3 +167,25 @@ export const sanitizeTerminalPreview = (bufferTail: string): string => {
 
   return stripControlSequences(trimmed.join('\n')).trimEnd();
 };
+
+export const TERMINAL_MODEL_OUTPUT_MAX_CHARS = 16_000;
+
+export function trimTerminalTextForModel(
+  value: string,
+  maxChars: number = TERMINAL_MODEL_OUTPUT_MAX_CHARS
+): { text: string; truncated: boolean; originalLength: number } {
+  if (value.length <= maxChars) {
+    return { text: value, truncated: false, originalLength: value.length };
+  }
+
+  const omitted = value.length - maxChars;
+  const marker = `\n\n… [${omitted.toLocaleString()} characters omitted from chat; use p1_terminal action="view" for the complete output] …\n\n`;
+  const available = Math.max(0, maxChars - marker.length);
+  const headLength = Math.ceil(available * 0.6);
+  const tailLength = available - headLength;
+  return {
+    text: `${value.slice(0, headLength)}${marker}${value.slice(-tailLength)}`,
+    truncated: true,
+    originalLength: value.length,
+  };
+}

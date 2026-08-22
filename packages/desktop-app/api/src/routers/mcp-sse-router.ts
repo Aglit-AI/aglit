@@ -36,6 +36,7 @@ import {
 } from '../utils/tool-action-allowlist';
 import { shouldDisableMcpDescriptorApprovalForTool } from '../utils/mcp-descriptor-approval';
 import { listToolIdentifierCandidates } from '../utils/tool-identifier-candidates';
+import { compactToolResultForModel } from '../standalone/mcp-stdio-response-size';
 
 const router = Router();
 
@@ -267,11 +268,7 @@ function setupMCPHandlers(
                 : undefined,
           includeApprovalRequest: effectiveRequiresApproval,
           requiredParams: effectiveRequiresApproval
-            ? [
-                'x_aglit_ai_tool_reason',
-                'x_aglit_ai_risk_score',
-                'x_aglit_ai_approval_request',
-              ]
+            ? ['x_aglit_ai_tool_reason', 'x_aglit_ai_risk_score', 'x_aglit_ai_approval_request']
             : ['x_aglit_ai_tool_reason', 'x_aglit_ai_risk_score'],
         });
 
@@ -383,7 +380,7 @@ function setupMCPHandlers(
       });
 
       console.log(`[MCP-SSE] Tool execution completed: ${toolId}`);
-      return normalizeToolResult(response as ToolExecutionResponse);
+      return compactToolResultForModel(normalizeToolResult(response as ToolExecutionResponse));
     } catch (error) {
       const errorMsg = error instanceof Error ? error.message : String(error);
       console.error(`[MCP-SSE] Tool execution failed: ${errorMsg}`);

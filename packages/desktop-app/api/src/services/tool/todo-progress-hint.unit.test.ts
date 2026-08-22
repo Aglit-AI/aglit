@@ -4,7 +4,62 @@ import {
   REAL_E2E_COMPLETION_GATE_HINT,
   TODO_PROGRESS_HINT,
   appendTodoProgressHint,
+  shouldAttachCompletionHints,
+  toolResultHasUnresolvedTodos,
 } from './todo-progress-hint';
+
+describe('shouldAttachCompletionHints', () => {
+  it('attaches the long hint only on completion-adjacent tools', () => {
+    expect(shouldAttachCompletionHints({ toolId: 'p1_todo', action: 'mark_done' })).toBe(true);
+    expect(
+      shouldAttachCompletionHints({
+        toolId: 'p1_todo',
+        action: 'view',
+        hasUnresolvedTodos: true,
+      })
+    ).toBe(true);
+    expect(shouldAttachCompletionHints({ toolId: 'p1_system', action: 'respond_to_user' })).toBe(
+      true
+    );
+  });
+
+  it('does not attach the long hint to ordinary tool results', () => {
+    expect(shouldAttachCompletionHints({ toolId: 'p1_terminal', action: 'query' })).toBe(false);
+    expect(shouldAttachCompletionHints({ toolId: 'p1_file', action: 'view' })).toBe(false);
+    expect(shouldAttachCompletionHints({ toolId: 'p1_system', action: 'wait' })).toBe(false);
+    expect(
+      shouldAttachCompletionHints({
+        toolId: 'p1_todo',
+        action: 'view',
+        hasUnresolvedTodos: false,
+      })
+    ).toBe(false);
+  });
+});
+
+describe('toolResultHasUnresolvedTodos', () => {
+  it('reads unresolved items from the structured todo result', () => {
+    expect(
+      toolResultHasUnresolvedTodos({
+        _meta: {
+          result: {
+            summary: { allResolved: false, unresolvedItems: [{ id: 'todo-1' }] },
+          },
+        },
+      })
+    ).toBe(true);
+    expect(
+      toolResultHasUnresolvedTodos({
+        _meta: {
+          result: {
+            items: [],
+            summary: { allResolved: true, unresolvedItems: [] },
+          },
+        },
+      })
+    ).toBe(false);
+  });
+});
 
 describe('appendTodoProgressHint', () => {
   it('adds the todo progress reminder for the 20 percent branch', () => {

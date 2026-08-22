@@ -31,6 +31,114 @@ const FULL_RESPONSE_SINGLE_FILE_MAX_BYTES = 8 * 1024 * 1024;
 const FULL_RESPONSE_RETENTION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const FULL_RESPONSE_RETENTION_SWEEP_INTERVAL_MS = 60 * 1000;
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+const jsonEqual = (left: unknown, right: unknown): boolean => {
+  try {
+    return JSON.stringify(left) === JSON.stringify(right);
+  } catch {
+    return false;
+  }
+};
+
+const collectContentText = (result: CallToolResult): string =>
+  Array.isArray(result.content)
+    ? result.content
+        .map(item =>
+          item && item.type === 'text' && typeof item.text === 'string' ? item.text : ''
+        )
+        .join('\n')
+    : '';
+
+const RESULT_KEYS_ALREADY_ON_META = new Set([
+  'windowId',
+  'sessionId',
+  'processStatus',
+  'isProcessRunning',
+  'outputTruncatedForChat',
+  'originalOutputLength',
+  'success',
+  'operation',
+  'count',
+]);
+
+// Presentation, audit, and card payloads stay on the persisted executeTool record.
+// The MCP return is model-facing and should not replay those blobs into Codex context.
+const UI_ONLY_META_KEYS = [
+  'assetEvent',
+  'assetEvents',
+  'displayName',
+  'actionLabel',
+  'toolReason',
+  'reason',
+  'terminal',
+  'terminalSessionId',
+  'terminalAgentId',
+  'data',
+  'commandForExecution',
+  'rawWorkingDirectory',
+  'appIcon',
+  'proof',
+  'finalMessage',
+  'followUpSuggestions',
+  'suggestedPhrasesUpdated',
+  'x_aglit_ai_autopilot',
+  'thumbnailPath',
+  'sessionRelativeScreenshotPath',
+  'latestFrameHostPath',
+  'sessionAssetUri',
+  'imageAssetUri',
+  'capture',
+] as const;
+
+export const compactToolResultForModel = (result: CallToolResult): CallToolResult => {
+  const contentText = collectContentText(result);
+  const meta = isRecord(result._meta) ? { ...result._meta } : undefined;
+  const next: CallToolResult & { metadata?: unknown } = { ...result };
+  delete next.metadata;
+  if (!meta) {
+    return next;
+  }
+
+  for (const key of UI_ONLY_META_KEYS) {
+    delete meta[key];
+  }
+
+  if (isRecord(meta.result)) {
+    const typedResult = { ...meta.result };
+    if (
+      typeof typedResult.output === 'string' &&
+      typedResult.output.length > 0 &&
+      contentText.includes(typedResult.output.slice(0, Math.min(80, typedResult.output.length)))
+    ) {
+      delete typedResult.output;
+    }
+    if (meta.apps != null && jsonEqual(typedResult.apps, meta.apps)) {
+      delete typedResult.apps;
+    }
+    const leftoverKeys = Object.keys(typedResult).filter(
+      key => !RESULT_KEYS_ALREADY_ON_META.has(key)
+    );
+    if (leftoverKeys.length === 0) {
+      delete meta.result;
+    } else {
+      meta.result = typedResult;
+    }
+  }
+
+  if (
+    meta.afterFrame != null &&
+    meta.latestFrame != null &&
+    jsonEqual(meta.afterFrame, meta.latestFrame)
+  ) {
+    delete meta.afterFrame;
+  }
+
+  next._meta = meta;
+  return next;
+};
+
 export type McpStdioResponseLimitContext = {
   agentId?: string;
   sessionId?: string;
@@ -219,35 +327,38 @@ export class McpStdioResponseSizeLimiter {
     result: CallToolResult,
     context: McpStdioResponseLimitContext = {}
   ): Promise<CallToolResult> {
-    const safeResult = sanitizeToolResponseForStorage(result);
+    const storedResult = sanitizeToolResponseForStorage(result);
+    const modelResult = compactToolResultForModel(storedResult);
     if (context.maxToolResponseSize === null) {
-      return safeResult;
+      return modelResult;
     }
 
-    if (!safeResult.content || !Array.isArray(safeResult.content)) {
-      return safeResult;
+    if (!modelResult.content || !Array.isArray(modelResult.content)) {
+      return modelResult;
     }
 
     const maxSize = context.maxToolResponseSize ?? DEFAULT_MAX_TOOL_RESPONSE_SIZE;
     let totalSize = 0;
-    for (const item of safeResult.content) {
+    for (const item of modelResult.content) {
       if (item.type === 'text' && typeof item.text === 'string') {
         totalSize += Buffer.byteLength(item.text, 'utf8');
       }
     }
 
-    const serializedSize = this.getSerializedResultSize(safeResult);
+    const serializedSize = this.getSerializedResultSize(modelResult);
     if (totalSize <= maxSize && serializedSize <= maxSize) {
-      return safeResult;
+      return modelResult;
     }
 
     let fullResponsePath: string | null = null;
     const executionId =
       context.executionId ||
-      this.getExecutionIdFromMeta(safeResult._meta) ||
+      this.getExecutionIdFromMeta(storedResult._meta) ||
+      this.getExecutionIdFromMeta(modelResult._meta) ||
       `mcp-stdio-${Date.now()}`;
 
-    if (context.sessionPath && serializedSize <= FULL_RESPONSE_SINGLE_FILE_MAX_BYTES) {
+    const storedSerializedSize = this.getSerializedResultSize(storedResult);
+    if (context.sessionPath && storedSerializedSize <= FULL_RESPONSE_SINGLE_FILE_MAX_BYTES) {
       try {
         const fullResponseDir = path.join(context.sessionPath, 'tool-use', 'full-response');
         const fileName = `${this.sanitizeFileToken(executionId)}.full-response.json`;
@@ -262,7 +373,7 @@ export class McpStdioResponseSizeLimiter {
               sessionId: context.sessionId,
               agentId: context.agentId,
               toolId: context.toolId,
-              result: safeResult,
+              result: storedResult,
             },
             null,
             2
@@ -284,7 +395,7 @@ export class McpStdioResponseSizeLimiter {
     }
     if (fullResponsePath) {
       hintLines.push(`Full response file: ${fullResponsePath}`);
-    } else if (serializedSize > FULL_RESPONSE_SINGLE_FILE_MAX_BYTES) {
+    } else if (storedSerializedSize > FULL_RESPONSE_SINGLE_FILE_MAX_BYTES) {
       hintLines.push(
         `Full response copy omitted because it exceeded the ${FULL_RESPONSE_SINGLE_FILE_MAX_BYTES} byte per-file retention limit; inspect the primary artifact paths in the preview instead.`
       );
@@ -294,7 +405,7 @@ export class McpStdioResponseSizeLimiter {
         ? `\n\nUse p1_file action="search_content" on the full response file for keywords, or action="view" with line ranges to inspect a specific section.\n${hintLines.join('\n')}`
         : '';
 
-    const textContent = safeResult.content
+    const textContent = modelResult.content
       .filter(
         (
           item
@@ -305,8 +416,8 @@ export class McpStdioResponseSizeLimiter {
       )
       .map(item => item.text)
       .join('\n\n');
-    const nonTextContent = safeResult.content.filter(item => item.type !== 'text').slice(0, 2);
-    const compactMeta = this.buildCompactTruncationMeta(safeResult._meta, {
+    const nonTextContent = modelResult.content.filter(item => item.type !== 'text').slice(0, 2);
+    const compactMeta = this.buildCompactTruncationMeta(modelResult._meta, {
       totalContentBytes: totalSize,
       totalSerializedBytes: serializedSize,
       maxSize,
@@ -333,7 +444,7 @@ export class McpStdioResponseSizeLimiter {
         },
         ...nonTextContent,
       ],
-      isError: safeResult.isError,
+      isError: modelResult.isError,
       _meta: compactMeta,
     };
 
@@ -356,7 +467,7 @@ export class McpStdioResponseSizeLimiter {
       );
       compactResult = {
         content: [{ type: 'text', text: minimalNotice }],
-        isError: safeResult.isError,
+        isError: modelResult.isError,
         _meta: compactMeta,
       };
     }

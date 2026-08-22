@@ -24,6 +24,54 @@ export const DOCUMENTATION_PROGRESS_HINT =
 export const PROOF_QUALITY_HINT =
   'Proof reminder: Match proof to the todo outcome. BEFORE mark_done, open the exact proof asset with the available image viewer and inspect its pixels yourself; do not trust only its filename, caption, metadata, or a successful capture response. For UI, mobile, browser, stream, document, image, or other visible work, primary proof MUST be a fresh screenshot, live frame, rendered preview, or product artifact captured after completion that clearly shows the actual finished result, not the work in progress or merely a completed status badge. The backend rejects terminal screenshots and test output for visible product-outcome todos such as fullscreen/UI fixes. Judge proof as a notification and Tasks-page thumbnail: the relevant result must be prominent, unobscured, and readable when reduced. Do not use a black, blank, stale, ambiguous, or unrelated frame. Also reject poorly framed or zoomed-out images, including excessive empty/black space, unrelated windows or chrome, and tiny nested screens. Recapture a clearer finished-state image when needed; do not use a random terminal snapshot as primary proof. Terminal snapshots are primary proof only when terminal output itself is the outcome, and otherwise are supporting evidence. Completion calls require the exact agent/session-scoped proof.imageAssetUri; when only part of the image proves the result, crop to that result with proof.boundingBox using normalized x, y, width, and height values (each from 0 to 1).';
 
+export const shouldAttachCompletionHints = (options: {
+  toolId: string;
+  action?: string;
+  hasUnresolvedTodos?: boolean;
+}): boolean => {
+  const action = typeof options.action === 'string' ? options.action.trim() : '';
+  if (options.toolId === 'p1_todo' && action === 'mark_done') {
+    return true;
+  }
+  if (options.toolId === 'p1_todo' && action === 'view' && options.hasUnresolvedTodos === true) {
+    return true;
+  }
+  if (options.toolId === 'p1_system' && action === 'respond_to_user') {
+    return true;
+  }
+  return false;
+};
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+const UNRESOLVED_TODO_STATUSES = new Set(['pending', 'in_progress', 'processing']);
+
+export const toolResultHasUnresolvedTodos = (result: {
+  _meta?: Record<string, unknown>;
+}): boolean => {
+  const typed = isRecord(result._meta) ? result._meta.result : undefined;
+  if (!isRecord(typed)) {
+    return false;
+  }
+  const summary = isRecord(typed.summary) ? typed.summary : undefined;
+  if (summary?.allResolved === false) {
+    return true;
+  }
+  if (Array.isArray(summary?.unresolvedItems) && summary.unresolvedItems.length > 0) {
+    return true;
+  }
+  if (
+    Array.isArray(typed.items) &&
+    typed.items.some(
+      item => isRecord(item) && UNRESOLVED_TODO_STATUSES.has(String(item.status ?? ''))
+    )
+  ) {
+    return true;
+  }
+  return false;
+};
+
 export const appendTodoProgressHint = (
   existingHint: unknown,
   todoRandomValue = Math.random(),
