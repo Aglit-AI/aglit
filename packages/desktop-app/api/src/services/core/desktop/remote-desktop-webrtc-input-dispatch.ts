@@ -31,6 +31,10 @@ const INPUT_DEBUG_ID_DEDUP_MAX_ENTRIES = 4096;
 const shouldLogWebRtcInputDebug = (): boolean => process.env.AGLIT_WEBRTC_INPUT_DEBUG === '1';
 const AGLIT_DESKTOP_APP_ID = 'ai.aglit.desktop';
 
+// Helper stdin is already ordered. Waiting for each key ACK serializes every
+// keystroke behind a helper round-trip and makes rapid input feel broken.
+const MAC_KEY_DISPATCH_OPTIONS = { waitForResponse: false } as const;
+
 type DesktopInputBinding = {
   appId: string;
   windowId: number;
@@ -1446,12 +1450,17 @@ const dispatchWebRtcInputOnceUnarbitrated = async (
       requireDesktopInputSeatAuthorization(sessionId, message.target);
       if (process.platform === 'darwin') {
         for (let index = 0; index < repeat; index += 1) {
-          await dispatchMacWebRtcInput({
-            type: 'key',
-            key: message.key.trim().toLowerCase(),
-            keyEvent: 'press',
-            modifiers: message.modifiers,
-          });
+          const key = message.key.trim().toLowerCase();
+          await dispatchMacWebRtcInput(
+            {
+              type: 'key',
+              key,
+              keyEvent: 'press',
+              modifiers: message.modifiers,
+            },
+            undefined,
+            MAC_KEY_DISPATCH_OPTIONS
+          );
         }
       } else {
         for (let index = 0; index < repeat; index += 1) {
@@ -1469,13 +1478,17 @@ const dispatchWebRtcInputOnceUnarbitrated = async (
       }
       if (process.platform === 'darwin') {
         for (let index = 0; index < repeat; index += 1) {
-          await dispatchMacWebRtcInput({
-            type: 'key',
-            key: message.key.trim().toLowerCase(),
-            keyEvent: 'press',
-            modifiers: message.modifiers,
-            pid: target.processId,
-          });
+          await dispatchMacWebRtcInput(
+            {
+              type: 'key',
+              key: message.key.trim().toLowerCase(),
+              keyEvent: 'press',
+              modifiers: message.modifiers,
+              pid: target.processId,
+            },
+            undefined,
+            MAC_KEY_DISPATCH_OPTIONS
+          );
         }
       } else {
         await desktopService.focusWindow(target.appId, target.windowId, target.ownerName);
@@ -1816,11 +1829,7 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
             windowNumber: target.windowId,
             forceHid: true,
           };
-          if (message.key === 'backspace') {
-            await dispatchMacWebRtcInput(command, undefined, { waitForResponse: false });
-          } else {
-            await dispatchMacWebRtcInput(command);
-          }
+          await dispatchMacWebRtcInput(command, undefined, MAC_KEY_DISPATCH_OPTIONS);
         }
         return true;
       case 'clipboard':
@@ -2050,14 +2059,7 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
           key: message.key,
           modifiers: message.modifiers,
         };
-        if (message.key === 'backspace') {
-          // Backspace is commonly repeated and has no dependent result. The helper's single stdin
-          // stream preserves its position relative to text while avoiding one response round-trip
-          // for every deleted character. Keep acknowledged delivery for shortcuts and other keys.
-          await dispatchMacWebRtcInput(command, undefined, { waitForResponse: false });
-        } else {
-          await dispatchMacWebRtcInput(command);
-        }
+        await dispatchMacWebRtcInput(command, undefined, MAC_KEY_DISPATCH_OPTIONS);
       }
       return true;
     } catch (error) {

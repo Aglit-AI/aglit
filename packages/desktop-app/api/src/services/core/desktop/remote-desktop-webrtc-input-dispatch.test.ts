@@ -548,11 +548,15 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       modifiers: { shift: true },
     });
 
-    expect(dispatchMacWebRtcInput).toHaveBeenLastCalledWith({
-      type: 'key',
-      key: 'enter',
-      modifiers: { shift: true },
-    });
+    expect(dispatchMacWebRtcInput).toHaveBeenLastCalledWith(
+      {
+        type: 'key',
+        key: 'enter',
+        modifiers: { shift: true },
+      },
+      undefined,
+      { waitForResponse: false }
+    );
     expect(desktopService.getWindows).toHaveBeenCalledTimes(1);
   });
 
@@ -610,6 +614,70 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
         type: 'key',
         key: 'backspace',
         modifiers: undefined,
+      },
+      undefined,
+      { waitForResponse: false },
+    ]);
+  });
+
+  it('dispatches macOS keys without waiting for helper acknowledgements', async () => {
+    setProcessPlatform('darwin');
+    const selectedWindow = {
+      id: 73,
+      title: 'Routing target',
+      appId: 'com.apple.Terminal',
+      ownerName: 'Terminal',
+      ownerProcessId: 4343,
+      bounds: { x: 0, y: 0, width: 800, height: 600 },
+      isFrontmost: true,
+    };
+    const desktopService = {
+      getDisplays: jest.fn(async () => [
+        { id: '1', bounds: { x: 0, y: 0, width: 1440, height: 900 } },
+      ]),
+      getWindows: jest.fn(async () => [selectedWindow]),
+    };
+    (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
+      if (token === BrowserService) return {};
+      if (token === DesktopService) return desktopService;
+      throw new Error(`Unexpected resolve token: ${String(token)}`);
+    });
+
+    const target = {
+      streamType: 'desktop' as const,
+      chatSessionId: 'session-1',
+      streamId: 'display-1',
+      webrtcSessionId: 'webrtc-sigint',
+      displayId: 1,
+    };
+    await dispatchWebRtcInput('agent-1', 'session-1', {
+      type: 'click',
+      target,
+      x: 10,
+      y: 20,
+      clickType: 'left',
+      coordinateSystem: 'display',
+    });
+    await Promise.all(
+      Array.from({ length: 4 }, () =>
+        dispatchWebRtcInput('agent-1', 'session-1', {
+          type: 'key',
+          target,
+          key: 'c',
+          modifiers: { control: true },
+        })
+      )
+    );
+
+    const interruptCalls = (dispatchMacWebRtcInput as jest.Mock).mock.calls.filter(
+      ([command]) => command.type === 'key' && command.key === 'c'
+    );
+    expect(interruptCalls).toHaveLength(4);
+    expect(interruptCalls[3]).toEqual([
+      {
+        type: 'key',
+        key: 'c',
+        modifiers: { control: true },
       },
       undefined,
       { waitForResponse: false },
@@ -821,11 +889,15 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       undefined,
       { waitForResponse: false }
     );
-    expect(dispatchMacWebRtcInput).toHaveBeenCalledWith({
-      type: 'key',
-      key: 'ArrowUp',
-      modifiers: undefined,
-    });
+    expect(dispatchMacWebRtcInput).toHaveBeenCalledWith(
+      {
+        type: 'key',
+        key: 'ArrowUp',
+        modifiers: undefined,
+      },
+      undefined,
+      { waitForResponse: false }
+    );
   });
 
   it('rejects desktop typing from a different chat session without emitting keys', async () => {
