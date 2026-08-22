@@ -103,7 +103,10 @@ describe('NewChatPage stream and composer layout', () => {
     );
     expect(chatDialogSource).not.toContain('hasExplicitStreamSelection: Boolean(activeStreamId)');
     expect(chatDialogSource).toContain(
-      'setHasExplicitPublicStreamExpansion(false);\n  }, [publicStreamExpansionSessionKey]);'
+      'readPreferredRemoteChatDesktopSnapshot(publicStreamExpansionSessionKey)'
+    );
+    expect(chatDialogSource).toContain(
+      'setHasExplicitPublicStreamExpansion(hasHandoffSnapshot);\n  }, [publicStreamExpansionSessionKey, publicStreamOnlySessionId]);'
     );
   });
 

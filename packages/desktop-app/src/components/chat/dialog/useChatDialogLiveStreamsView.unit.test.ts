@@ -29,6 +29,22 @@ describe('filterPublicStreamsForSession', () => {
     ).toEqual(['display-1']);
   });
 
+  it('keeps the stream-only desktop through a new-chat send handoff', () => {
+    const streamOnlyDesktop = {
+      streamId: 'display-1',
+      sessionId: 'stream-only-ws-device-agent',
+      appId: 'desktop',
+    } as any;
+
+    expect(
+      filterPublicStreamsForSession(
+        [streamOnlyDesktop],
+        'chat-session-1',
+        'stream-only-ws-device-agent'
+      ).map(stream => stream.streamId)
+    ).toEqual(['display-1']);
+  });
+
   it('keeps sessionless streams only before the scoped session resolves', () => {
     const sessionlessStream = {
       streamId: 'display-shared',

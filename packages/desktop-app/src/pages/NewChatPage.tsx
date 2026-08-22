@@ -4366,6 +4366,14 @@ export const NewChatPage = React.memo(function NewChatPage() {
           if (desktopLiveStream?.streamId) {
             setPreferredRemoteChatSurface(trimmedSessionId, 'desktop');
             setPreferredRemoteChatDesktopSnapshot(trimmedSessionId, desktopLiveStream);
+            const liveStreamSessionId = desktopLiveStream.sessionId?.trim();
+            if (liveStreamSessionId && liveStreamSessionId !== trimmedSessionId) {
+              setPreferredRemoteChatDesktopSnapshot(liveStreamSessionId, desktopLiveStream);
+            }
+            useLiveStreamStore.getState().ingestEvent(trimmedSessionId, {
+              ...desktopLiveStream,
+              sessionId: trimmedSessionId,
+            });
           }
           console.log('[NewChatPage] openChatViewForSession:navigateRemoteScoped', {
             sessionId: trimmedSessionId,

@@ -28,18 +28,31 @@ const isResolvedChatSessionId = (value: string | null | undefined): value is str
 
 export const publicStreamMatchesSession = (
   stream: LiveStream,
-  sessionId: string | null | undefined
+  sessionId: string | null | undefined,
+  handoffSessionId?: string | null
 ): boolean => {
   if (!sessionId) {
     return true;
   }
-  return stream.sessionId === sessionId;
+  if (stream.sessionId === sessionId) {
+    return true;
+  }
+  const normalizedHandoff =
+    typeof handoffSessionId === 'string' && handoffSessionId.trim().length > 0
+      ? handoffSessionId.trim()
+      : '';
+  if (normalizedHandoff && stream.sessionId === normalizedHandoff) {
+    return true;
+  }
+  return false;
 };
 
 export const filterPublicStreamsForSession = (
   streams: LiveStream[],
-  sessionId: string | null | undefined
-): LiveStream[] => streams.filter(stream => publicStreamMatchesSession(stream, sessionId));
+  sessionId: string | null | undefined,
+  handoffSessionId?: string | null
+): LiveStream[] =>
+  streams.filter(stream => publicStreamMatchesSession(stream, sessionId, handoffSessionId));
 
 export const mergeLiveStreamsWithRetainedVisuals = (
   currentStreams: LiveStream[],
@@ -69,6 +82,7 @@ export const mergeLiveStreamsWithRetainedVisuals = (
 export type UseChatDialogLiveStreamsViewParams = {
   liveStreamMap: Record<string, LiveStream> | null | undefined;
   sessionId: string | null;
+  handoffStreamSessionId?: string | null;
   currentSession: SessionConversation | null;
   agentId: string | null | undefined;
   workspaceId?: string | null | undefined;
@@ -89,6 +103,7 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
   const {
     liveStreamMap,
     sessionId,
+    handoffStreamSessionId = null,
     currentSession,
     agentId,
     workspaceId,
@@ -105,8 +120,8 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
 
   const matchesRetainedPublicStreamSession = useCallback(
     (stream: LiveStream): boolean =>
-      publicStreamMatchesSession(stream, retainedPublicStreamSessionId),
-    [retainedPublicStreamSessionId]
+      publicStreamMatchesSession(stream, retainedPublicStreamSessionId, handoffStreamSessionId),
+    [handoffStreamSessionId, retainedPublicStreamSessionId]
   );
 
   const resolveActivityTimestamp = useCallback((entry: LiveStream): number => {
@@ -167,11 +182,16 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
 
   const liveStreams = useMemo<LiveStream[]>(() => {
     const currentStreams = isPublicLayout
-      ? filterPublicStreamsForSession(storeLiveStreams, retainedPublicStreamSessionId)
+      ? filterPublicStreamsForSession(
+          storeLiveStreams,
+          retainedPublicStreamSessionId,
+          handoffStreamSessionId
+        )
       : storeLiveStreams;
     const retainedVisualStreams = filterPublicStreamsForSession(
       retainedPublicStreams,
-      retainedPublicStreamSessionId
+      retainedPublicStreamSessionId,
+      handoffStreamSessionId
     );
     const explicitlyInactive =
       storeSessionEnded ||
@@ -186,6 +206,7 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
       retainDuringTransition
     );
   }, [
+    handoffStreamSessionId,
     isPublicLayout,
     retainedPublicStreamSessionId,
     retainedPublicStreams,

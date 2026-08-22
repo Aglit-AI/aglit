@@ -1192,8 +1192,24 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     forkSessionId ??
     currentSession?.id ??
     null;
+  const publicStreamOnlySessionId = normalizeSessionId(publicStreamSessionId)?.startsWith(
+    'stream-only-'
+  )
+    ? normalizeSessionId(publicStreamSessionId)
+    : null;
   const liveStreamMapRaw = useLiveStreamStore(state =>
     effectiveLiveMapSessionId ? (state.streams[effectiveLiveMapSessionId] ?? null) : null
+  );
+  const streamOnlyLiveStreamMapRaw = useLiveStreamStore(state =>
+    publicStreamOnlySessionId && publicStreamOnlySessionId !== effectiveLiveMapSessionId
+      ? (state.streams[publicStreamOnlySessionId] ?? null)
+      : null
+  );
+  const streamOnlyHasRunningDesktop = Boolean(
+    streamOnlyLiveStreamMapRaw &&
+    Object.values(streamOnlyLiveStreamMapRaw).some(
+      stream => stream.appId === 'desktop' && stream.status === 'running'
+    )
   );
 
   const initialSessionId = initialSession?.id ?? null;
@@ -1242,18 +1258,34 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     map: null,
   });
   const liveStreamMap = useMemo(() => {
-    if (liveStreamMapRaw) {
+    const merged: SessionStreamMap = { ...(liveStreamMapRaw ?? {}) };
+    if (streamOnlyLiveStreamMapRaw) {
+      for (const [streamId, stream] of Object.entries(streamOnlyLiveStreamMapRaw)) {
+        const existing = merged[streamId];
+        if (!existing || (stream.status === 'running' && existing.status !== 'running')) {
+          merged[streamId] = stream;
+        }
+      }
+    }
+    if (Object.keys(merged).length > 0) {
       lastLiveStreamMapRef.current = {
         sessionId: effectiveLiveMapSessionId,
-        map: liveStreamMapRaw,
+        map: merged,
       };
-      return liveStreamMapRaw;
+      return merged;
+    }
+    const previousMap = lastLiveStreamMapRef.current.map;
+    if (
+      previousMap &&
+      Object.values(previousMap).some(stream => stream.status === 'running')
+    ) {
+      return previousMap;
     }
     if (lastLiveStreamMapRef.current.sessionId !== effectiveLiveMapSessionId) {
       return null;
     }
-    return lastLiveStreamMapRef.current.map ?? null;
-  }, [effectiveLiveMapSessionId, liveStreamMapRaw]);
+    return previousMap ?? null;
+  }, [effectiveLiveMapSessionId, liveStreamMapRaw, streamOnlyLiveStreamMapRaw]);
   const sessionStateReconcileAttemptAtRef = useRef<Record<string, number>>({});
 
   const updateStreamingOutput = useCallback(
@@ -2715,6 +2747,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     useChatDialogLiveStreamsView({
       liveStreamMap,
       sessionId,
+      handoffStreamSessionId: publicStreamOnlySessionId,
       currentSession,
       agentId,
       workspaceId,
@@ -3526,6 +3559,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         isRemoteScopedWorkspaceChatSurface &&
         isSyntheticStreamOnlySessionId(normalizedPublicStreamSessionId)
       ) {
+        if (streamOnlyHasRunningDesktop) {
+          previousPublicStreamSessionIdRef.current = normalizedPublicStreamSessionId;
+          return normalizedPublicStreamSessionId;
+        }
         return concreteChatSessionId;
       }
       previousPublicStreamSessionIdRef.current = normalizedPublicStreamSessionId;
@@ -3553,6 +3590,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     routeHasExistingChatSession,
     sessionId,
     shouldDecoupleScopedChatStreamSession,
+    streamOnlyHasRunningDesktop,
     voiceServiceActiveSessionId,
   ]);
 
@@ -5519,8 +5557,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? null;
   const [hasExplicitPublicStreamExpansion, setHasExplicitPublicStreamExpansion] = useState(false);
   useEffect(() => {
-    setHasExplicitPublicStreamExpansion(false);
-  }, [publicStreamExpansionSessionKey]);
+    const hasHandoffSnapshot = Boolean(
+      readPreferredRemoteChatDesktopSnapshot(publicStreamExpansionSessionKey) ||
+      readPreferredRemoteChatDesktopSnapshot(publicStreamOnlySessionId)
+    );
+    setHasExplicitPublicStreamExpansion(hasHandoffSnapshot);
+  }, [publicStreamExpansionSessionKey, publicStreamOnlySessionId]);
   const openLiveStreamWithTracking = useCallback(
     (targetSessionId: string, streamId: string, source: string) => {
       setHasExplicitPublicStreamExpansion(true);

@@ -35,6 +35,7 @@ import { useFocusedLiveStreamStore } from '../../../stores/focusedLiveStreamStor
 import { useVoiceSessionStore } from '../../../stores/voiceSessionStore';
 import { isRemoteScopedLocation } from '../../../utils/remoteScopedNavigation';
 import {
+  canRenderDesktopFramePreview,
   canRenderInLiveStreamSurface,
   isRunningDesktopLiveStream,
 } from '../live-stream/liveStreamSurfaceEligibility';
@@ -271,7 +272,12 @@ export function useLiveStreamUI({
       if (!streamSelectionSessionId) {
         return true;
       }
-      return !stream.sessionId || stream.sessionId === streamSelectionSessionId;
+      if (!stream.sessionId || stream.sessionId === streamSelectionSessionId) {
+        return true;
+      }
+      return (
+        stream.sessionId.startsWith('stream-only-') && isDesktopStream(stream)
+      );
     },
     [streamSelectionSessionId]
   );
@@ -291,7 +297,10 @@ export function useLiveStreamUI({
     if (!isDesktopStream(preferredTransitionDesktopStream)) {
       return null;
     }
-    if (!isReadyDesktopStream(preferredTransitionDesktopStream)) {
+    if (
+      !isReadyDesktopStream(preferredTransitionDesktopStream) &&
+      !canRenderDesktopFramePreview(preferredTransitionDesktopStream)
+    ) {
       return null;
     }
     if (!streamMatchesSelectionSession(preferredTransitionDesktopStream)) {
@@ -390,7 +399,10 @@ export function useLiveStreamUI({
     if (!isDesktopStream(preferredTransitionDesktopStream)) {
       return;
     }
-    if (!isReadyDesktopStream(preferredTransitionDesktopStream)) {
+    if (
+      !isReadyDesktopStream(preferredTransitionDesktopStream) &&
+      !canRenderDesktopFramePreview(preferredTransitionDesktopStream)
+    ) {
       return;
     }
     if (!streamMatchesSelectionSession(preferredTransitionDesktopStream)) {
