@@ -14,16 +14,20 @@ export const viewerHasRemoteDesktopControl = (input: {
   ownerViewerSessionId: string | null;
   viewerEmail?: string | null;
   viewerSessionId: string;
+  liveViewerCount?: number;
 }): boolean => {
   if (input.ownerViewerSessionId && input.ownerViewerSessionId === input.viewerSessionId) {
     return true;
   }
   const viewerEmail = normalizeRemoteDesktopViewerEmail(input.viewerEmail);
   const ownerEmail = normalizeRemoteDesktopViewerEmail(input.ownerEmail);
-  if (ownerEmail && viewerEmail) {
-    return ownerEmail.toLowerCase() === viewerEmail.toLowerCase();
+  if (ownerEmail && viewerEmail && ownerEmail.toLowerCase() === viewerEmail.toLowerCase()) {
+    return true;
   }
-  return false;
+  // A remount reserves the previous account with no live owner session. The
+  // only remaining viewer must still be able to move and type until that
+  // account reconnects or someone clicks Take control.
+  return !input.ownerViewerSessionId && input.liveViewerCount === 1;
 };
 
 export const nextRemoteDesktopControlOwner = (input: {

@@ -765,6 +765,11 @@ describe('CloudflareRealtimePublisher', () => {
     });
     ownerChannel.readyState = 'closed';
     ownerChannel.emit('close');
+    otherChannel.emit('message', { data: JSON.stringify({ type: 'move', x: 5, y: 6 }) });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(onInput).toHaveBeenCalledWith({ type: 'move', x: 5, y: 6 }, 'viewer-b');
+
     await publisher.attachViewerInput('viewer-a-reconnect');
     const reconnectChannel = channels[channels.length - 1]!;
     reconnectChannel.emit('message', {

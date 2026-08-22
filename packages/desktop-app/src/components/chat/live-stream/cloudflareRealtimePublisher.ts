@@ -282,6 +282,27 @@ export class CloudflareRealtimePublisher {
     return attachment;
   }
 
+  private pruneClosedViewerInputs(): void {
+    for (const [candidateSessionId, candidate] of [...this.inputTransports]) {
+      if (candidate.channel.readyState === 'closed') {
+        this.disposeViewerInput(candidateSessionId, candidate);
+      }
+    }
+  }
+
+  private liveOwnerViewerSessionId(): string | null {
+    if (
+      this.inputOwnerViewerSessionId &&
+      this.inputTransports.has(this.inputOwnerViewerSessionId)
+    ) {
+      return this.inputOwnerViewerSessionId;
+    }
+    if (this.inputOwnerViewerSessionId) {
+      this.inputOwnerViewerSessionId = null;
+    }
+    return null;
+  }
+
   private disposeViewerInput(viewerSessionId: string, expected?: ViewerInputTransport): void {
     const transport = this.inputTransports.get(viewerSessionId);
     if (!transport || (expected && transport !== expected)) {
@@ -359,9 +380,10 @@ export class CloudflareRealtimePublisher {
   private viewerHasControl(viewerSessionId: string): boolean {
     return viewerHasRemoteDesktopControl({
       ownerEmail: this.inputOwnerEmail,
-      ownerViewerSessionId: this.inputOwnerViewerSessionId,
+      ownerViewerSessionId: this.liveOwnerViewerSessionId(),
       viewerEmail: this.viewerEmails.get(viewerSessionId) ?? null,
       viewerSessionId,
+      liveViewerCount: this.inputTransports.size,
     });
   }
 
@@ -408,11 +430,7 @@ export class CloudflareRealtimePublisher {
     viewerSessionId: string,
     sourceDataChannelId?: number
   ): Promise<void> {
-    for (const [candidateSessionId, candidate] of [...this.inputTransports]) {
-      if (candidate.channel.readyState === 'closed') {
-        this.disposeViewerInput(candidateSessionId, candidate);
-      }
-    }
+    this.pruneClosedViewerInputs();
     const existingTransport = this.inputTransports.get(viewerSessionId);
     if (existingTransport?.channel.readyState === 'open') {
       if (
@@ -504,6 +522,7 @@ export class CloudflareRealtimePublisher {
         dispatchTail: Promise.resolve(),
       };
       this.inputTransports.set(viewerSessionId, transport);
+      this.ensureInputOwner(viewerSessionId);
     } catch (error) {
       createdChannel?.close();
       throw error;
@@ -532,6 +551,7 @@ export class CloudflareRealtimePublisher {
     }
     channel.addEventListener('message', event => {
       try {
+        this.pruneClosedViewerInputs();
         const packet = JSON.parse(String(event.data)) as RemoteDesktopInputPacket;
         if (
           packet.type === 'inputControlHello' &&
@@ -553,7 +573,7 @@ export class CloudflareRealtimePublisher {
           if (
             viewerReclaimsRemoteDesktopControlOnHello({
               ownerEmail: this.inputOwnerEmail,
-              ownerViewerSessionId: this.inputOwnerViewerSessionId,
+              ownerViewerSessionId: this.liveOwnerViewerSessionId(),
               viewerEmail: this.viewerEmails.get(viewerSessionId) ?? null,
               viewerSessionId,
             })

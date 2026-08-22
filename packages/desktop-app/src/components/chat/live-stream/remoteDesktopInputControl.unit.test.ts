@@ -40,6 +40,27 @@ describe('remote desktop input control', () => {
     ).toBe(false);
   });
 
+  it('lets the only live viewer keep input while the owner account remounts', () => {
+    expect(
+      viewerHasRemoteDesktopControl({
+        ownerEmail: 'allen@aglit.ai',
+        ownerViewerSessionId: null,
+        viewerEmail: 'maya@aglit.ai',
+        viewerSessionId: 'viewer-b',
+        liveViewerCount: 1,
+      })
+    ).toBe(true);
+    expect(
+      viewerHasRemoteDesktopControl({
+        ownerEmail: 'allen@aglit.ai',
+        ownerViewerSessionId: null,
+        viewerEmail: 'maya@aglit.ai',
+        viewerSessionId: 'viewer-b',
+        liveViewerCount: 2,
+      })
+    ).toBe(false);
+  });
+
   it('falls back to the exact viewer session when emails are unknown', () => {
     expect(
       viewerHasRemoteDesktopControl({
