@@ -1,5 +1,6 @@
 import { infoLog } from '../../core/info-logging';
 import type { RemoteChatEnv } from './contracts';
+import { resolveDeviceTunnelOrigin } from './device-registry';
 import {
   applySecurityHeaders,
   getAppBaseUrl,
@@ -77,7 +78,6 @@ export const shouldUseAbsoluteViteDevUrls = (
   const normalized = normalizeHostname(requestHostname);
   return (
     normalized === 'localhost' ||
-    normalized === 'app.localhost' ||
     normalized === '127.0.0.1' ||
     normalized === '0.0.0.0'
   );
@@ -429,6 +429,20 @@ export const isLoopbackHostname = (hostname: string): boolean => {
   );
 };
 
+export const isLocalDevSurfaceHostname = (hostname: string): boolean => {
+  const normalized = normalizeHostname(hostnameWithoutPort(hostname));
+  if (!normalized) {
+    return false;
+  }
+  return (
+    isLoopbackHostname(normalized) ||
+    normalized === 'app.aglit.dev' ||
+    normalized.endsWith('.aglit.dev') ||
+    normalized === 'app.aglit.test' ||
+    normalized.endsWith('.aglit.test')
+  );
+};
+
 export const isLocalDevRemoteSurfaceRequest = (request: Request, env: RemoteChatEnv): boolean => {
   if (env.ENVIRONMENT === 'production') {
     return false;
@@ -436,11 +450,11 @@ export const isLocalDevRemoteSurfaceRequest = (request: Request, env: RemoteChat
   if (request.headers.get('x-aglit-local-dev-surface') === '1') {
     return true;
   }
-  if (isLoopbackHostname(new URL(request.url).hostname)) {
+  if (isLocalDevSurfaceHostname(new URL(request.url).hostname)) {
     return true;
   }
   const host = hostnameWithoutPort(request.headers.get('host') ?? '');
-  if (host && isLoopbackHostname(host)) {
+  if (host && isLocalDevSurfaceHostname(host)) {
     return true;
   }
   const forwardedHost = hostnameWithoutPort(
@@ -449,7 +463,7 @@ export const isLocalDevRemoteSurfaceRequest = (request: Request, env: RemoteChat
       request.headers.get('x-aglit-original-host') ??
       ''
   );
-  return Boolean(forwardedHost) && isLoopbackHostname(forwardedHost);
+  return Boolean(forwardedHost) && isLocalDevSurfaceHostname(forwardedHost);
 };
 
 export const getLocalDevRemoteAccessOrigin = (env: RemoteChatEnv): string =>
@@ -457,6 +471,17 @@ export const getLocalDevRemoteAccessOrigin = (env: RemoteChatEnv): string =>
     env.DEV_REMOTE_ACCESS_ORIGIN?.trim() ||
       `http://127.0.0.1:${env.REMOTE_ACCESS_SERVER_PORT?.trim() || '49218'}`
   );
+
+export const resolveAuthProxyTunnelOrigin = (
+  device: { deviceId: string },
+  env: RemoteChatEnv,
+  request: Request
+): string | null => {
+  if (isLocalDevRemoteSurfaceRequest(request, env)) {
+    return getLocalDevRemoteAccessOrigin(env);
+  }
+  return resolveDeviceTunnelOrigin(device, env).origin;
+};
 
 export const getLocalDevMainApiOrigin = (env: RemoteChatEnv): string => {
   const configuredServerPort = env.SERVER_PORT?.trim();

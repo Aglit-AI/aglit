@@ -13,17 +13,29 @@ set -e
 SESSION_NAME="aglit-dev"
 PROJECT_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 export TERM="${TERM:-xterm-256color}"
-# Keep local dev outside the managed runtime generation pool (49217 + n*20).
-# Packaged managed Aglit intentionally stays alive on dev VMs, so sharing that
-# pool makes a dev restart nondeterministically collide with the active/draining
-# production generation.
-export SERVER_PORT="${SERVER_PORT:-55217}"
-export REMOTE_ACCESS_SERVER_PORT="${REMOTE_ACCESS_SERVER_PORT:-55218}"
-export REMOTE_CHAT_PORT="${REMOTE_CHAT_PORT:-55219}"
-export REMOTE_WEBHOOK_PORT="${REMOTE_WEBHOOK_PORT:-55220}"
-export ELECTRON_BRIDGE_PORT="${ELECTRON_BRIDGE_PORT:-55221}"
-export MODEL_PROXY_PORT="${MODEL_PROXY_PORT:-55280}"
-export VITE_REMOTE_ACCESS_SERVER_PORT="${VITE_REMOTE_ACCESS_SERVER_PORT:-55218}"
+# Keep a local Electron runtime outside the managed generation pool (49217 + n*20).
+# Packaged managed Aglit stays alive on those ports. When Electron is disabled,
+# the local web/public-api stack must use the packaged remote-access server or
+# device bootstrap fails with tunnel_unreachable.
+export AGLIT_DEV_WITH_ELECTRON="${AGLIT_DEV_WITH_ELECTRON:-1}"
+if [[ "$AGLIT_DEV_WITH_ELECTRON" == "0" ]]; then
+  export AGLIT_LOCAL_REMOTE_ACCESS_PORT="${AGLIT_LOCAL_REMOTE_ACCESS_PORT:-49118}"
+  export REMOTE_ACCESS_SERVER_PORT="${AGLIT_LOCAL_REMOTE_ACCESS_PORT}"
+  export VITE_REMOTE_ACCESS_SERVER_PORT="${VITE_REMOTE_ACCESS_SERVER_PORT:-$REMOTE_ACCESS_SERVER_PORT}"
+  export SERVER_PORT="${AGLIT_LOCAL_DESKTOP_RUNTIME_PORT:-${SERVER_PORT:-49217}}"
+  export REMOTE_CHAT_PORT="${REMOTE_CHAT_PORT:-49219}"
+  export REMOTE_WEBHOOK_PORT="${REMOTE_WEBHOOK_PORT:-49220}"
+  export ELECTRON_BRIDGE_PORT="${ELECTRON_BRIDGE_PORT:-49221}"
+  export MODEL_PROXY_PORT="${MODEL_PROXY_PORT:-55280}"
+else
+  export SERVER_PORT="${SERVER_PORT:-55217}"
+  export REMOTE_ACCESS_SERVER_PORT="${REMOTE_ACCESS_SERVER_PORT:-55218}"
+  export REMOTE_CHAT_PORT="${REMOTE_CHAT_PORT:-55219}"
+  export REMOTE_WEBHOOK_PORT="${REMOTE_WEBHOOK_PORT:-55220}"
+  export ELECTRON_BRIDGE_PORT="${ELECTRON_BRIDGE_PORT:-55221}"
+  export MODEL_PROXY_PORT="${MODEL_PROXY_PORT:-55280}"
+  export VITE_REMOTE_ACCESS_SERVER_PORT="${VITE_REMOTE_ACCESS_SERVER_PORT:-55218}"
+fi
 export AGLIT_DEV_WITH_WEB="${AGLIT_DEV_WITH_WEB:-0}"
 export AGLIT_DEV_WITH_PUBLIC_API="${AGLIT_DEV_WITH_PUBLIC_API:-1}"
 export AGLIT_DEV_WITH_MOBILE="${AGLIT_DEV_WITH_MOBILE:-0}"
@@ -66,9 +78,107 @@ if [[ -n "$managed_dev_policy" ]]; then
   fi
 fi
 
+is_port_listening() {
+  lsof -tiTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1
+}
+
+desktop_pane_command() {
+  printf '%s' "cd '$PROJECT_ROOT' && echo '=== DESKTOP ===' && AGLIT_LEAN_VM_PREFLIGHT_DONE=1 AGLIT_DEV_WITH_PUBLIC_API=0 node '$PROJECT_ROOT/scripts/dev/low-resource-run.js' -- pnpm --dir '$PROJECT_ROOT/packages/desktop-app' run dev"
+}
+
+public_api_pane_command() {
+  printf '%s' "cd '$PROJECT_ROOT' && echo '=== PUBLIC API + MODEL PROXY ===' && AGLIT_LOCAL_REMOTE_ACCESS_PORT='$REMOTE_ACCESS_SERVER_PORT' REMOTE_ACCESS_SERVER_PORT='$REMOTE_ACCESS_SERVER_PORT' DEV_REMOTE_ACCESS_ORIGIN='http://127.0.0.1:${REMOTE_ACCESS_SERVER_PORT}' node '$PROJECT_ROOT/scripts/dev/low-resource-run.js' -- bash '$PROJECT_ROOT/scripts/dev/run-public-api-stack.sh'"
+}
+
+web_app_pane_command() {
+  printf '%s' "cd '$PROJECT_ROOT' && echo '=== WEB APP ===' && node '$PROJECT_ROOT/scripts/dev/low-resource-run.js' -- pnpm --filter @aglit-ai/web-app run dev:app:local"
+}
+
+ensure_local_https_dev() {
+  if [[ "$AGLIT_DEV_WITH_PUBLIC_API" != "1" ]]; then
+    return 0
+  fi
+  node "$PROJECT_ROOT/scripts/dev/ensure-local-aglit-dev.js" || true
+}
+
+start_recovery_window() {
+  local name="$1"
+  local cmd="$2"
+  echo "Starting $name in a recovery tmux window..."
+  tmux new-window -t "$SESSION_NAME" -n "$name" -c "$PROJECT_ROOT" "$cmd"
+}
+
+local_remote_access_origin_matches() {
+  local expected="DEV_REMOTE_ACCESS_ORIGIN:http://127.0.0.1:${REMOTE_ACCESS_SERVER_PORT}"
+  if ! pgrep -fl 'infra/scripts/dev-local.js' >/dev/null 2>&1; then
+    return 0
+  fi
+  pgrep -fl "$expected" >/dev/null 2>&1
+}
+
+is_requested_dev_stack_healthy() {
+  is_port_listening 5174 || return 1
+  if [[ "${AGLIT_DEV_WITH_ELECTRON:-1}" != "0" ]]; then
+    is_port_listening "$SERVER_PORT" || return 1
+  fi
+  if [[ "$AGLIT_DEV_WITH_PUBLIC_API" == "1" ]]; then
+    is_port_listening 8787 || return 1
+    is_port_listening 8788 || return 1
+    is_port_listening 8789 || return 1
+    is_port_listening "$REMOTE_ACCESS_SERVER_PORT" || return 1
+    local_remote_access_origin_matches || return 1
+    if [[ "$OSTYPE" == darwin* ]]; then
+      is_port_listening 443 || return 1
+    fi
+  fi
+  if [[ "$AGLIT_DEV_WITH_WEB" == "1" ]]; then
+    is_port_listening 6173 || return 1
+  fi
+  return 0
+}
+
+recover_dev_session_services() {
+  ensure_local_https_dev
+  if ! is_port_listening 5174; then
+    start_recovery_window "desktop-vite" "$(desktop_pane_command)"
+  fi
+  if [[ "$AGLIT_DEV_WITH_PUBLIC_API" == "1" ]] && {
+    ! is_port_listening 8787 ||
+      ! is_port_listening 8788 ||
+      ! is_port_listening 8789 ||
+      ! is_port_listening "$REMOTE_ACCESS_SERVER_PORT" ||
+      ! local_remote_access_origin_matches;
+  }; then
+    tmux set-environment -g REMOTE_ACCESS_SERVER_PORT "$REMOTE_ACCESS_SERVER_PORT" 2>/dev/null || true
+    tmux set-environment -g AGLIT_LOCAL_REMOTE_ACCESS_PORT "$REMOTE_ACCESS_SERVER_PORT" 2>/dev/null || true
+    tmux set-environment -g VITE_REMOTE_ACCESS_SERVER_PORT "$REMOTE_ACCESS_SERVER_PORT" 2>/dev/null || true
+    start_recovery_window "public-api" "$(public_api_pane_command)"
+  fi
+  if [[ "$AGLIT_DEV_WITH_WEB" == "1" ]] && ! is_port_listening 6173; then
+    start_recovery_window "web-app" "$(web_app_pane_command)"
+  fi
+}
+
 reuse_or_wait_for_dev_session() {
   if ! tmux has-session -t "$SESSION_NAME" 2>/dev/null; then
     return 1
+  fi
+
+  ensure_local_https_dev
+  if ! is_requested_dev_stack_healthy; then
+    echo "Existing tmux dev session is missing services; recovering in place..."
+    recover_dev_session_services
+    local second=0
+    while (( second < 25 )); do
+      if is_requested_dev_stack_healthy; then
+        break
+      fi
+      sleep 1
+      second=$((second + 1))
+    done
+    if ! is_requested_dev_stack_healthy; then
+      echo "Existing session is still starting; attaching without replacing it."
+    fi
   fi
 
   echo "Existing tmux dev session owns the workspace: $SESSION_NAME"
@@ -80,23 +190,6 @@ reuse_or_wait_for_dev_session() {
     exec tmux attach-session -t "$SESSION_NAME"
   else
     echo "Attach with: tmux attach -t $SESSION_NAME"
-  fi
-  return 0
-}
-
-is_port_listening() {
-  lsof -tiTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1
-}
-
-is_requested_dev_stack_healthy() {
-  is_port_listening "$SERVER_PORT" || return 1
-  if [[ "$AGLIT_DEV_WITH_PUBLIC_API" == "1" ]]; then
-    is_port_listening 8787 || return 1
-    is_port_listening 8788 || return 1
-    is_port_listening 8789 || return 1
-  fi
-  if [[ "$AGLIT_DEV_WITH_WEB" == "1" ]]; then
-    is_port_listening 6173 || return 1
   fi
   return 0
 }
@@ -403,18 +496,19 @@ fi
 # Send commands to each pane
 # Pane 0 (top-left): Desktop (Electron + API + UI). The dedicated pane below is the sole
 # Public API owner; starting it again inside desktop dev makes both workers kill/restart each other.
-tmux send-keys -t "$SESSION_NAME:0.0" "cd '$PROJECT_ROOT' && echo '=== DESKTOP ===' && AGLIT_LEAN_VM_PREFLIGHT_DONE=1 AGLIT_DEV_WITH_PUBLIC_API=0 node '$PROJECT_ROOT/scripts/dev/low-resource-run.js' -- pnpm --dir '$PROJECT_ROOT/packages/desktop-app' run dev" C-m
+ensure_local_https_dev
+tmux send-keys -t "$SESSION_NAME:0.0" "$(desktop_pane_command)" C-m
 
 # Pane 1 (top-right): Public API + Model Proxy (opt-in)
 if [[ "$AGLIT_DEV_WITH_PUBLIC_API" == "1" ]]; then
-  tmux send-keys -t "$SESSION_NAME:0.1" "cd '$PROJECT_ROOT' && echo '=== PUBLIC API + MODEL PROXY ===' && node '$PROJECT_ROOT/scripts/dev/low-resource-run.js' -- bash '$PROJECT_ROOT/scripts/dev/run-public-api-stack.sh'" C-m
+  tmux send-keys -t "$SESSION_NAME:0.1" "$(public_api_pane_command)" C-m
 else
   tmux send-keys -t "$SESSION_NAME:0.1" "cd '$PROJECT_ROOT' && echo '=== PUBLIC API DISABLED (set AGLIT_DEV_WITH_PUBLIC_API=1 to enable) ==='" C-m
 fi
 
 # Pane 2 (bottom-left): Web App
 if [[ "$AGLIT_DEV_WITH_WEB" == "1" ]]; then
-  tmux send-keys -t "$SESSION_NAME:0.2" "cd '$PROJECT_ROOT' && echo '=== WEB APP ===' && node '$PROJECT_ROOT/scripts/dev/low-resource-run.js' -- pnpm --filter @aglit-ai/web-app run dev:app:local" C-m
+  tmux send-keys -t "$SESSION_NAME:0.2" "$(web_app_pane_command)" C-m
 else
   tmux send-keys -t "$SESSION_NAME:0.2" "cd '$PROJECT_ROOT' && echo '=== WEB APP DISABLED (set AGLIT_DEV_WITH_WEB=1 to enable) ==='" C-m
 fi

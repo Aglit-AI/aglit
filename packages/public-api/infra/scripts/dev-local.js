@@ -16,10 +16,12 @@
 
 const { spawn, spawnSync, execSync } = require('child_process');
 const http = require('http');
+const https = require('https');
 const net = require('net');
 const path = require('path');
 const fs = require('fs');
 const { LocalViteImporterTracker } = require('./local-vite-importer-tracker');
+const { assertLocalDevTlsCerts } = require('../../../../scripts/dev/local-aglit-dev-certs');
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..', '..');
 const DEV_LOCK_DIR = path.join(REPO_ROOT, '.dev-locks');
 const PUBLIC_API_DEV_LOCK_PATH = path.join(DEV_LOCK_DIR, 'public-api-dev.lock.json');
@@ -185,7 +187,7 @@ const LOCAL_OVERRIDES = {
   ENVIRONMENT: 'development',
   AGLIT_DEV_WITH_PUBLIC_API: isProdMode ? process.env.AGLIT_DEV_WITH_PUBLIC_API || '0' : '1',
   DOMAIN_NAME: 'aglit.ai',
-  REMOTE_DEMO_DOMAIN_ROOT: process.env.REMOTE_DEMO_DOMAIN_ROOT || 'localhost',
+  REMOTE_DEMO_DOMAIN_ROOT: process.env.REMOTE_DEMO_DOMAIN_ROOT || 'aglit.dev',
   MODEL_WORKER_BASE_URL: process.env.MODEL_WORKER_BASE_URL || 'https://mike.tailnet.ts.net',
   DEV_APP_HOST: `localhost:${process.env.AGLIT_LOCAL_PUBLIC_API_PORT || process.env.PUBLIC_API_PORT || '8787'}`,
   DEV_ALLOWED_ORIGINS:
@@ -194,8 +196,12 @@ const LOCAL_OVERRIDES = {
       `http://localhost:${process.env.AGLIT_LOCAL_PUBLIC_API_PORT || process.env.PUBLIC_API_PORT || '8787'}`,
       `http://localhost:${process.env.AGLIT_LOCAL_WEB_VITE_PORT || process.env.VITE_WEB_APP_PORT || '5173'}`,
       `http://localhost:${process.env.AGLIT_LOCAL_APP_VITE_PORT || process.env.VITE_APP_PORT || '6173'}`,
-      `http://${process.env.AGLIT_LOCAL_APP_HOSTNAME || 'localhost'}:${process.env.AGLIT_LOCAL_APP_VITE_PORT || process.env.VITE_APP_PORT || '6173'}`,
-      `http://${process.env.AGLIT_LOCAL_APP_HOSTNAME || 'localhost'}:${process.env.AGLIT_LOCAL_SUBDOMAIN_PROXY_PORT || '8788'}`,
+      `http://${process.env.AGLIT_LOCAL_APP_HOSTNAME || 'app.aglit.dev'}:${process.env.AGLIT_LOCAL_APP_VITE_PORT || process.env.VITE_APP_PORT || '6173'}`,
+      `https://${process.env.AGLIT_LOCAL_APP_HOSTNAME || 'app.aglit.dev'}`,
+      `https://${process.env.AGLIT_LOCAL_APP_HOSTNAME || 'app.aglit.dev'}:${process.env.AGLIT_LOCAL_SUBDOMAIN_PROXY_PORT || '8788'}`,
+      'https://app.aglit.test',
+      `http://app.localhost:${process.env.AGLIT_LOCAL_SUBDOMAIN_PROXY_PORT || '8788'}`,
+      `https://app.localhost:${process.env.AGLIT_LOCAL_SUBDOMAIN_PROXY_PORT || '8788'}`,
       'http://localhost:5173',
       `http://localhost:${process.env.VITE_DESKTOP_APP_PORT || process.env.AGLIT_LOCAL_DESKTOP_VITE_PORT || '5174'}`,
       'http://localhost:8081',
@@ -279,7 +285,14 @@ function warnIfEmailDeliveryUnavailable() {
 }
 const STABLE_REMOTE_ACCESS_DIST_DIR = 'remote-access-dist';
 const DEV_REMOTE_ACCESS_DIST_DIR = 'remote-access-dev-dist';
-const DEFAULT_LOCAL_APP_HOST = process.env.AGLIT_LOCAL_APP_HOSTNAME || 'localhost';
+const DEFAULT_LOCAL_APP_HOST = process.env.AGLIT_LOCAL_APP_HOSTNAME || 'app.aglit.dev';
+const LOCAL_APP_PUBLIC_PROTOCOL =
+  DEFAULT_LOCAL_APP_HOST.endsWith('.aglit.test') ||
+  DEFAULT_LOCAL_APP_HOST === 'aglit.test' ||
+  DEFAULT_LOCAL_APP_HOST.endsWith('.aglit.dev') ||
+  DEFAULT_LOCAL_APP_HOST === 'aglit.dev'
+    ? 'https'
+    : 'http';
 
 function isLoopbackHost(hostname) {
   const normalized = String(hostname || '')
@@ -312,7 +325,11 @@ function isLocalDeviceApiHostname(hostname) {
   const normalized = String(hostname || '')
     .trim()
     .toLowerCase();
-  return normalized.endsWith('-api.localhost');
+  return (
+    normalized.endsWith('-api.localhost') ||
+    normalized.endsWith('-api.aglit.test') ||
+    normalized.endsWith('-api.aglit.dev')
+  );
 }
 
 function isLocalAppProxyHostname(hostname) {
@@ -322,7 +339,12 @@ function isLocalAppProxyHostname(hostname) {
   const configured = String(DEFAULT_LOCAL_APP_HOST || '')
     .trim()
     .toLowerCase();
-  return normalized === configured || normalized === 'app.localhost';
+  return (
+    normalized === configured ||
+    normalized === 'app.localhost' ||
+    normalized === 'app.aglit.test' ||
+    normalized === 'app.aglit.dev'
+  );
 }
 
 const LOCAL_DEVICE_API_CORS_ALLOW_HEADERS = [
@@ -355,7 +377,11 @@ function isAllowedLocalDeviceApiCorsOrigin(origin) {
       hostname === '127.0.0.1' ||
       hostname.endsWith('.localhost') ||
       hostname === 'app.aglit.ai' ||
-      hostname.endsWith('.aglit.ai')
+      hostname.endsWith('.aglit.ai') ||
+      hostname === 'app.aglit.test' ||
+      hostname.endsWith('.aglit.test') ||
+      hostname === 'app.aglit.dev' ||
+      hostname.endsWith('.aglit.dev')
     );
   } catch {
     return false;
@@ -420,6 +446,24 @@ const LOCAL_APP_VITE_PREFIXES = [
   '/node_modules',
   '/assets',
 ];
+const LOCAL_APP_VITE_HMR_PATH = '/__vite_hmr_app';
+const LOCAL_DESKTOP_VITE_HMR_PATH = '/__vite_hmr_desktop';
+
+function isAppViteHmrPath(pathname) {
+  const normalizedPathname = normalizeProxyPathname(pathname);
+  return (
+    normalizedPathname === LOCAL_APP_VITE_HMR_PATH ||
+    normalizedPathname.startsWith(`${LOCAL_APP_VITE_HMR_PATH}/`)
+  );
+}
+
+function isDesktopViteHmrPath(pathname) {
+  const normalizedPathname = normalizeProxyPathname(pathname);
+  return (
+    normalizedPathname === LOCAL_DESKTOP_VITE_HMR_PATH ||
+    normalizedPathname.startsWith(`${LOCAL_DESKTOP_VITE_HMR_PATH}/`)
+  );
+}
 const LOCAL_REMOTE_SURFACE_ROOT_ASSET_PATHS = new Set([
   '/favicon.png',
   '/logo-icon.png',
@@ -588,8 +632,20 @@ function rememberLocalDesktopViteImporter(urlLike) {
   localDesktopViteImporters.remember(urlLike);
 }
 
+function forgetLocalDesktopViteImporter(urlLike) {
+  localDesktopViteImporters.forget(urlLike);
+}
+
 function isKnownLocalDesktopViteImporter(urlLike) {
   return localDesktopViteImporters.has(urlLike);
+}
+
+function isWebAppViteDepPath(pathname) {
+  return normalizeProxyPathname(pathname).startsWith('/node_modules/.vite-web-app/');
+}
+
+function isDesktopViteDepPath(pathname) {
+  return normalizeProxyPathname(pathname).startsWith('/node_modules/.vite-desktop/');
 }
 
 function isRemoteSurfaceReferrer(referrer) {
@@ -609,7 +665,7 @@ function isRemoteSurfaceReferrer(referrer) {
   }
 }
 
-function resolveLocalAppHostUpstream(pathname, headers = {}, rawUrl = pathname) {
+function resolveLocalAppHostUpstream(pathname, headers = {}, rawUrl = pathname, method = 'GET') {
   const normalizedPathname = normalizeProxyPathname(pathname);
   const referrer =
     typeof headers.referer === 'string'
@@ -623,16 +679,40 @@ function resolveLocalAppHostUpstream(pathname, headers = {}, rawUrl = pathname) 
     rememberLocalDesktopViteImporter(rawUrl);
     return { host: '127.0.0.1', port: LOCAL_DESKTOP_VITE_PORT };
   };
+  const appViteTarget = () => {
+    // `/src/main.tsx` is the entry for both the public app and the remote desktop
+    // UI on app.aglit.dev. Remembering it after a /devices/ visit would otherwise
+    // send the login page's child modules (react, fetchWithAuth.ts) to desktop Vite.
+    forgetLocalDesktopViteImporter(rawUrl);
+    return { host: '127.0.0.1', port: LOCAL_APP_VITE_PORT };
+  };
   const acceptsHtml = String(headers.accept || '')
     .toLowerCase()
     .includes('text/html');
   const isDocumentNavigation =
     String(headers['sec-fetch-dest'] || '').toLowerCase() === 'document' || acceptsHtml;
 
-  // OAuth providers return the browser to the web shell. Keep these exact callback pages on
-  // the canonical app UI while leaving the remaining /oauth/* runtime API surface untouched.
+  // Google returns GET /oauth/callback to the app UI. Apple form_posts to
+  // /auth/apple/callback, which the Public API worker converts into a GET redirect.
+  if (normalizedPathname === '/auth/apple/callback' && String(method || 'GET').toUpperCase() === 'POST') {
+    return { host: '127.0.0.1', port: LOCAL_PUBLIC_API_PORT };
+  }
   if (normalizedPathname === '/oauth/callback' || normalizedPathname === '/auth/apple/callback') {
-    return { host: '127.0.0.1', port: LOCAL_APP_VITE_PORT };
+    return appViteTarget();
+  }
+
+  if (isDesktopViteHmrPath(normalizedPathname)) {
+    return desktopViteTarget();
+  }
+  if (isAppViteHmrPath(normalizedPathname)) {
+    return appViteTarget();
+  }
+
+  if (isWebAppViteDepPath(normalizedPathname) || isWebAppViteDepPath(remotePrefixedViteAssetPath || '')) {
+    return appViteTarget();
+  }
+  if (isDesktopViteDepPath(normalizedPathname) || isDesktopViteDepPath(remotePrefixedViteAssetPath || '')) {
+    return desktopViteTarget();
   }
 
   if (remotePrefixedViteAssetPath) {
@@ -653,9 +733,7 @@ function resolveLocalAppHostUpstream(pathname, headers = {}, rawUrl = pathname) 
   }
 
   if (isExplicitDesktopViteRequest(normalizedPathname)) {
-    return remoteSurfaceReferrer
-      ? desktopViteTarget()
-      : { host: '127.0.0.1', port: LOCAL_APP_VITE_PORT };
+    return remoteSurfaceReferrer ? desktopViteTarget() : appViteTarget();
   }
 
   if (normalizedPathname.startsWith('/remote-access/api/')) {
@@ -684,9 +762,7 @@ function resolveLocalAppHostUpstream(pathname, headers = {}, rawUrl = pathname) 
     pathMatchesPrefix(normalizedPathname, LOCAL_APP_VITE_PREFIXES) ||
     isRemoteSurfaceRootAssetPath(normalizedPathname)
   ) {
-    return remoteSurfaceReferrer
-      ? desktopViteTarget()
-      : { host: '127.0.0.1', port: LOCAL_APP_VITE_PORT };
+    return remoteSurfaceReferrer ? desktopViteTarget() : appViteTarget();
   }
 
   if (
@@ -696,10 +772,10 @@ function resolveLocalAppHostUpstream(pathname, headers = {}, rawUrl = pathname) 
       prefix => normalizedPathname === prefix || normalizedPathname.startsWith(`${prefix}/`)
     )
   ) {
-    return { host: '127.0.0.1', port: LOCAL_APP_VITE_PORT };
+    return appViteTarget();
   }
 
-  return { host: '127.0.0.1', port: LOCAL_APP_VITE_PORT };
+  return appViteTarget();
 }
 
 function resolveLocalProxyRequestPath(rawUrl) {
@@ -1598,12 +1674,31 @@ function verifyRemoteWranglerAuthentication() {
   );
 }
 
+function applyLocalProxyForwardedProto(headers) {
+  const nextHeaders = { ...headers };
+  nextHeaders['x-forwarded-proto'] = LOCAL_APP_PUBLIC_PROTOCOL;
+  nextHeaders['x-forwarded-ssl'] = LOCAL_APP_PUBLIC_PROTOCOL === 'https' ? 'on' : 'off';
+  nextHeaders['x-aglit-local-dev-surface'] = '1';
+  return nextHeaders;
+}
+
 function startLocalSubdomainHostProxy() {
-  const server = http.createServer((req, res) => {
-    const originalHost = req.headers.host || `localhost:${LOCAL_SUBDOMAIN_PROXY_PORT}`;
+  const tlsCerts =
+    LOCAL_APP_PUBLIC_PROTOCOL === 'https' ? assertLocalDevTlsCerts() : null;
+  const requestListener = (req, res) => {
+    const originalHost = req.headers.host || `${DEFAULT_LOCAL_APP_HOST}:${LOCAL_SUBDOMAIN_PROXY_PORT}`;
     const originalHostname = originalHost.replace(/:\d+$/, '').trim().toLowerCase();
-    if (originalHostname === '127.0.0.1' && DEFAULT_LOCAL_APP_HOST === 'localhost') {
-      const redirectLocation = `http://localhost:${LOCAL_SUBDOMAIN_PROXY_PORT}${req.url || '/'}`;
+    const canonicalAppOrigin = `${LOCAL_APP_PUBLIC_PROTOCOL}://${DEFAULT_LOCAL_APP_HOST}`;
+    if (
+      originalHostname === '127.0.0.1' ||
+      originalHostname === 'localhost' ||
+      originalHostname === 'aglit.dev' ||
+      originalHostname === 'www.aglit.dev' ||
+      originalHostname === 'aglit.test' ||
+      originalHostname === 'www.aglit.test' ||
+      originalHostname === 'app.aglit.test'
+    ) {
+      const redirectLocation = `${canonicalAppOrigin}${req.url || '/'}`;
       res.writeHead(307, {
         Location: redirectLocation,
         'Cache-Control': 'no-store',
@@ -1624,7 +1719,7 @@ function startLocalSubdomainHostProxy() {
         res.end();
         return;
       }
-      const upstreamHeaders = { ...req.headers };
+      const upstreamHeaders = applyLocalProxyForwardedProto(req.headers);
       upstreamHeaders.host = `127.0.0.1:${LOCAL_REMOTE_ACCESS_PORT}`;
       upstreamHeaders['x-forwarded-host'] = forwardedHost;
       upstreamHeaders['x-original-host'] = originalHost;
@@ -1709,7 +1804,7 @@ function startLocalSubdomainHostProxy() {
           `[subdomain-host-proxy] forcing desktop vite for ${requestPathname} host=${originalHost} forwarded=${forwardedHost}`
         );
         const upstreamPath = resolveLocalProxyRequestPath(req.url);
-        const upstreamHeaders = { ...req.headers };
+        const upstreamHeaders = applyLocalProxyForwardedProto(req.headers);
         upstreamHeaders.host = `127.0.0.1:${LOCAL_DESKTOP_VITE_PORT}`;
         upstreamHeaders['x-forwarded-host'] = forwardedHost;
         upstreamHeaders['x-original-host'] = originalHost;
@@ -1753,14 +1848,18 @@ function startLocalSubdomainHostProxy() {
       !isLocalAppProxyHost;
     const upstreamTarget = prefersBundledMobileShell
       ? { host: '127.0.0.1', port: LOCAL_PUBLIC_API_PORT }
-      : forceDesktopRemoteSurface && !requestPathname.startsWith('/remote-access/api/')
+      : isDesktopViteHmrPath(requestPathname)
         ? { host: '127.0.0.1', port: LOCAL_DESKTOP_VITE_PORT }
-        : isLocalAppProxyHost
-          ? resolveLocalAppHostUpstream(requestPathname, req.headers, req.url)
-          : explicitDesktopViteRequest || remotePrefixedViteAssetPath
+        : isAppViteHmrPath(requestPathname)
+          ? { host: '127.0.0.1', port: LOCAL_APP_VITE_PORT }
+          : forceDesktopRemoteSurface && !requestPathname.startsWith('/remote-access/api/')
             ? { host: '127.0.0.1', port: LOCAL_DESKTOP_VITE_PORT }
-            : { host: '127.0.0.1', port: LOCAL_SUBDOMAIN_UPSTREAM_PORT };
-    const upstreamHeaders = { ...req.headers };
+            : isLocalAppProxyHost
+              ? resolveLocalAppHostUpstream(requestPathname, req.headers, req.url, req.method)
+              : explicitDesktopViteRequest || remotePrefixedViteAssetPath
+                ? { host: '127.0.0.1', port: LOCAL_DESKTOP_VITE_PORT }
+                : { host: '127.0.0.1', port: LOCAL_SUBDOMAIN_UPSTREAM_PORT };
+    const upstreamHeaders = applyLocalProxyForwardedProto(req.headers);
     upstreamHeaders.host = `${upstreamTarget.host}:${upstreamTarget.port}`;
     upstreamHeaders['x-forwarded-host'] = forwardedHost;
     upstreamHeaders['x-original-host'] = originalHost;
@@ -1864,7 +1963,12 @@ function startLocalSubdomainHostProxy() {
     });
 
     req.pipe(upstreamRequest);
-  });
+  };
+
+  const server =
+    tlsCerts != null
+      ? https.createServer({ cert: tlsCerts.cert, key: tlsCerts.key }, requestListener)
+      : http.createServer(requestListener);
 
   server.on('upgrade', (req, socket, head) => {
     const originalHost = req.headers.host || `localhost:${LOCAL_SUBDOMAIN_PROXY_PORT}`;
@@ -1965,13 +2069,17 @@ function startLocalSubdomainHostProxy() {
       !isLocalAppProxyHost;
     const upstreamTarget = prefersBundledMobileShell
       ? { host: '127.0.0.1', port: LOCAL_PUBLIC_API_PORT }
-      : forceDesktopRemoteSurface && !requestPathname.startsWith('/remote-access/api/')
+      : isDesktopViteHmrPath(requestPathname)
         ? { host: '127.0.0.1', port: LOCAL_DESKTOP_VITE_PORT }
-        : isLocalAppProxyHost
-          ? resolveLocalAppHostUpstream(requestPathname, req.headers, req.url)
-          : explicitDesktopViteRequest || remotePrefixedViteAssetPath
+        : isAppViteHmrPath(requestPathname)
+          ? { host: '127.0.0.1', port: LOCAL_APP_VITE_PORT }
+          : forceDesktopRemoteSurface && !requestPathname.startsWith('/remote-access/api/')
             ? { host: '127.0.0.1', port: LOCAL_DESKTOP_VITE_PORT }
-            : { host: '127.0.0.1', port: LOCAL_SUBDOMAIN_UPSTREAM_PORT };
+            : isLocalAppProxyHost
+              ? resolveLocalAppHostUpstream(requestPathname, req.headers, req.url, req.method)
+              : explicitDesktopViteRequest || remotePrefixedViteAssetPath
+                ? { host: '127.0.0.1', port: LOCAL_DESKTOP_VITE_PORT }
+                : { host: '127.0.0.1', port: LOCAL_SUBDOMAIN_UPSTREAM_PORT };
     const upstreamSocket = net.connect(upstreamTarget.port, upstreamTarget.host, () => {
       const upstreamPath = resolveLocalProxyRequestPath(req.url);
       const lines = [`GET ${upstreamPath} HTTP/1.1`];
@@ -2009,7 +2117,7 @@ function startLocalSubdomainHostProxy() {
     server.listen(LOCAL_SUBDOMAIN_PROXY_PORT, LOCAL_DEV_BIND_HOST, () => {
       server.off('error', reject);
       console.log(
-        `${GREEN}✓ Local subdomain host proxy listening on http://${LOCAL_DEV_BIND_HOST}:${LOCAL_SUBDOMAIN_PROXY_PORT} -> ${LOCAL_SUBDOMAIN_UPSTREAM_PORT}${RESET}`
+        `${GREEN}✓ Local subdomain host proxy listening on ${LOCAL_APP_PUBLIC_PROTOCOL}://${DEFAULT_LOCAL_APP_HOST} (${LOCAL_DEV_BIND_HOST}:${LOCAL_SUBDOMAIN_PROXY_PORT}) -> ${LOCAL_SUBDOMAIN_UPSTREAM_PORT}${RESET}`
       );
       resolve(server);
     });
@@ -2056,7 +2164,7 @@ async function main() {
   });
   if (!isProdMode) {
     console.log(
-      `  ${CYAN}subdomain-host-proxy${RESET}: http://localhost:${LOCAL_SUBDOMAIN_PROXY_PORT}`
+      `  ${CYAN}subdomain-host-proxy${RESET}: ${LOCAL_APP_PUBLIC_PROTOCOL}://${DEFAULT_LOCAL_APP_HOST}`
     );
   }
   console.log('');

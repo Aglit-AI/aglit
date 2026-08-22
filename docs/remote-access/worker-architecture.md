@@ -57,7 +57,7 @@ local remote-access runtime -- verify signature + authorize scope
 ```
 
 The acceptance surface is the authenticated web application: `https://app.aglit.ai` in production
-and `http://app.localhost:8788` for the equivalent local stack. Electron supplies the local device,
+and `https://app.aglit.dev` for the equivalent local stack. Electron supplies the local device,
 capture, and control bridge only; its renderer is not acceptance proof for chat or stream behavior.
 The local Public API proxies the authenticated shell to the web-app Vite server on port `6173`, not
 the desktop renderer on `5174`, so Google OAuth and remote chat use the production-owned surface.
@@ -67,6 +67,15 @@ desktop-only launcher runs Electron as the bridge plus the local authenticated w
 the duplicate local model proxy while retaining the Public API signer.
 `pnpm run dev:lean` remains an explicit reduced-stack option and cannot validate remote-scoped
 desktop streams.
+
+On managed VMs the default `pnpm run dev` leaves Electron off so it does not collide with the
+packaged runtime. In that mode the local Public API must proxy device tunnels to
+`AGLIT_LOCAL_REMOTE_ACCESS_PORT` (49118, the packaged deploy supervisor), not the unused 55218
+Electron port. `https://app.aglit.dev` is a local-dev surface: the worker uses
+`DEV_REMOTE_ACCESS_ORIGIN` instead of `https://{deviceId}-api.aglit.dev`.
+The packaged persistent publisher probes `http://127.0.0.1:8787/health` before each signed
+Realtime registration. When local `pnpm run dev` is serving that worker, publisher sessions are
+written to the same local KV that `viewer-source` reads; otherwise it keeps `https://app.aglit.ai`.
 
 ## Browser route canonicalization
 

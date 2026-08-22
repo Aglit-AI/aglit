@@ -3,7 +3,7 @@ import { callLocalSdkIpc } from '@aglit-ai/sdk';
 import react from '@vitejs/plugin-react-swc';
 import * as dotenv from 'dotenv';
 import * as fs from 'fs';
-import type { ProxyOptions } from 'vite';
+import type { Plugin, ProxyOptions } from 'vite';
 import path from 'path';
 import { defineConfig, loadEnv } from 'vite';
 
@@ -38,6 +38,79 @@ const isEnabledFlag = (value: string | undefined): boolean => {
       .toLowerCase()
   );
 };
+
+const LOCAL_DESKTOP_VITE_HMR_PATH = '/__vite_hmr_desktop';
+const LOCAL_PUBLIC_HMR_CLIENT_PORT = 443;
+
+const isBrowserPublicDevHostname = (hostname: string): boolean => {
+  const normalized = hostname.trim().toLowerCase();
+  return (
+    normalized === 'app.aglit.dev' ||
+    normalized.endsWith('.aglit.dev') ||
+    normalized === 'app.aglit.test' ||
+    normalized.endsWith('.aglit.test') ||
+    normalized === 'app.localhost' ||
+    (normalized.endsWith('.localhost') && normalized !== 'localhost')
+  );
+};
+
+const rewriteViteClientHmrForPublicHttpsOrigin = (): Plugin => ({
+  name: 'aglit-rewrite-vite-client-hmr-for-public-https',
+  apply: 'serve',
+  configureServer(server) {
+    server.middlewares.use((req, res, next) => {
+      const pathname = String(req.url || '').split('?')[0];
+      if (pathname !== '/@vite/client') {
+        next();
+        return;
+      }
+      const forwardedHost = String(
+        req.headers['x-forwarded-host'] ||
+          req.headers['x-original-host'] ||
+          req.headers.host ||
+          ''
+      );
+      const hostname = forwardedHost.split(':')[0].toLowerCase();
+      if (!isBrowserPublicDevHostname(hostname)) {
+        next();
+        return;
+      }
+
+      const chunks: Buffer[] = [];
+      const originalEnd = res.end.bind(res);
+      res.write = ((chunk: unknown, encoding?: BufferEncoding | ((error?: Error | null) => void), cb?: (error?: Error | null) => void) => {
+        if (typeof encoding === 'function') {
+          cb = encoding;
+          encoding = undefined;
+        }
+        if (chunk) {
+          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), encoding));
+        }
+        cb?.(null);
+        return true;
+      }) as typeof res.write;
+      res.end = ((chunk?: unknown, encoding?: BufferEncoding | ((error?: Error | null) => void), cb?: (error?: Error | null) => void) => {
+        if (typeof encoding === 'function') {
+          cb = encoding;
+          encoding = undefined;
+        }
+        if (chunk) {
+          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), encoding));
+        }
+        let body = Buffer.concat(chunks).toString('utf8');
+        body = body
+          .replace(/const hmrPort = [^;]+;/, `const hmrPort = ${LOCAL_PUBLIC_HMR_CLIENT_PORT};`)
+          .replace(/const socketProtocol = null \|\|/, 'const socketProtocol = "wss" ||');
+        if (!res.headersSent) {
+          res.setHeader('Content-Length', Buffer.byteLength(body));
+          res.removeHeader('Content-Encoding');
+        }
+        return originalEnd(body, 'utf8', cb);
+      }) as typeof res.end;
+      next();
+    });
+  },
+});
 
 const localToolExecutePathPattern =
   /^\/api\/agents\/[^/]+(?:\/(?:v[^/]+|latest))?\/tools\/execute$/;
@@ -143,7 +216,6 @@ export default defineConfig(async ({ mode, command }) => {
     : env.VITE_PUBLIC_API_BASE_URL ||
       (isBundledBuild ? DEFAULT_PRODUCTION_PUBLIC_API_BASE_URL : localPublicApiTarget);
   const desktopHost = env.VITE_DESKTOP_APP_HOST || '127.0.0.1';
-  const desktopHmrHost = env.VITE_DESKTOP_APP_HMR_HOST || desktopHost;
   const desktopPort = isLocalDevBuild
     ? '5174'
     : env.VITE_DESKTOP_APP_PORT || (isBundledBuild ? '5274' : '5174');
@@ -200,7 +272,9 @@ export default defineConfig(async ({ mode, command }) => {
     logLevel: 'warn', // Only show warnings and errors, hide transformation logs
     clearScreen: false, // Don't clear console on rebuild - preserve logs
     plugins: [
-      ...(command === 'serve' ? [localSdkToolExecutionBridge()] : []),
+      ...(command === 'serve'
+        ? [rewriteViteClientHmrForPublicHttpsOrigin(), localSdkToolExecutionBridge()]
+        : []),
       react(),
       // Type-check in dev mode only (vite-plugin-checker is ESM-only, breaks prod builds)
       // Production builds should run tsc separately for type checking
@@ -240,11 +314,11 @@ export default defineConfig(async ({ mode, command }) => {
       host: desktopHost,
       port: parseInt(desktopPort),
       strictPort: true,
+      allowedHosts: true,
       open: false, // Prevent auto-opening browser since we use Electron
       hmr: {
-        host: desktopHmrHost,
-        port: parseInt(desktopPort),
         overlay: true,
+        path: LOCAL_DESKTOP_VITE_HMR_PATH,
       },
       watch: {
         // Native file watching (FSEvents/inotify) is fast on macOS/Linux but unreliable on Windows

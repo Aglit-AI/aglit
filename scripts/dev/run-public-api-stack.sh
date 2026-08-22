@@ -126,7 +126,7 @@ elif [[ "$public_api_healthy" != "1" && "$model_proxy_healthy" == "1" ]]; then
   "${NICE_PREFIX[@]}" pnpm --filter @aglit-ai/public-api run dev
 else
   # Wrangler can be selected as the memory-pressure victim while Vite and Electron are all
-  # warming up together. Keep the dev stack self-healing instead of leaving app.localhost's
+  # warming up together. Keep the dev stack self-healing instead of leaving app.aglit.dev's
   # host proxy alive in front of a dead Public API worker.
   "${NICE_PREFIX[@]}" pnpm exec concurrently -k --restart-tries 3 --restart-after 2000 \
     -n model-proxy,public-api -c yellow,cyan \

@@ -992,7 +992,7 @@ async function main() {
   log('Starting Development Watch with Dependency Management', colors.bright);
   if (DESKTOP_ONLY_MODE) {
     log(
-      'Desktop-only mode enabled: skipping heavyweight workspace/mobile watchers while still starting the remote browser surfaces required by app.localhost.',
+      'Desktop-only mode enabled: skipping heavyweight workspace/mobile watchers while still starting the remote browser surfaces required by app.aglit.dev.',
       colors.dim
     );
   }

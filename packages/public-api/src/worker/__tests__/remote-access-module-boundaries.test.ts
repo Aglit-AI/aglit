@@ -18,11 +18,16 @@ import {
   matchManagedDeviceRealtimeAuthRoute,
   registerRemoteDesktopRealtimeRoutes,
 } from '../remote-access/realtime-handlers';
+import type { RemoteChatEnv } from '../remote-access/contracts';
 import {
   getRemoteAssetCacheControl,
+  isLocalDevRemoteSurfaceRequest,
+  resolveAuthProxyTunnelOrigin,
   resolveDevelopmentRemoteApiBaseUrl,
   shouldUseAbsoluteViteDevUrls,
 } from '../remote-access/static-shell';
+
+const asRemoteEnv = (env: Record<string, string>): RemoteChatEnv => env as unknown as RemoteChatEnv;
 
 describe('remote access module boundaries', () => {
   it('resolves only valid deterministic device origins', () => {
@@ -74,10 +79,49 @@ describe('remote access module boundaries', () => {
     expect(combined).toContain('Max-Age=0');
   });
 
+  it('treats local HTTPS app hosts as the local-dev remote-access surface', () => {
+    const env = asRemoteEnv({ ENVIRONMENT: 'development' });
+    expect(
+      isLocalDevRemoteSurfaceRequest(new Request('https://app.aglit.dev/remote-access/api/auth'), env)
+    ).toBe(true);
+    expect(
+      isLocalDevRemoteSurfaceRequest(
+        new Request('http://127.0.0.1:8787/remote-access/api/auth', {
+          headers: { 'x-forwarded-host': 'app.aglit.dev' },
+        }),
+        env
+      )
+    ).toBe(true);
+    expect(
+      isLocalDevRemoteSurfaceRequest(
+        new Request('https://app.aglit.ai/remote-access/api/auth'),
+        asRemoteEnv({ ENVIRONMENT: 'production' })
+      )
+    ).toBe(false);
+    expect(
+      resolveAuthProxyTunnelOrigin(
+        { deviceId: '6274c588cc041450' },
+        asRemoteEnv({
+          ENVIRONMENT: 'development',
+          DEV_REMOTE_ACCESS_ORIGIN: 'http://127.0.0.1:49118',
+        }),
+        new Request('https://app.aglit.dev/remote-access/api/auth')
+      )
+    ).toBe('http://127.0.0.1:49118');
+    expect(
+      resolveAuthProxyTunnelOrigin(
+        { deviceId: '6274c588cc041450' },
+        asRemoteEnv({ ENVIRONMENT: 'production', DOMAIN_NAME: 'aglit.ai' }),
+        new Request('https://app.aglit.ai/remote-access/api/auth')
+      )
+    ).toBe('https://6274c588cc041450-api.aglit.ai');
+  });
+
   it('keeps static shell URL and cache policy deterministic', () => {
     expect(shouldUseAbsoluteViteDevUrls('localhost', null)).toBe(true);
     expect(shouldUseAbsoluteViteDevUrls('fd81:ab67:d21b::2', null)).toBe(false);
-    expect(shouldUseAbsoluteViteDevUrls('app.localhost', null)).toBe(true);
+    expect(shouldUseAbsoluteViteDevUrls('app.localhost', null)).toBe(false);
+    expect(shouldUseAbsoluteViteDevUrls('app.aglit.dev', null)).toBe(false);
     expect(shouldUseAbsoluteViteDevUrls('localhost', 'mobile')).toBe(false);
     expect(shouldUseAbsoluteViteDevUrls('app.localhost', 'mobile')).toBe(false);
     expect(

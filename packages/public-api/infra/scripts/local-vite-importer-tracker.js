@@ -13,7 +13,7 @@ class LocalViteImporterTracker {
       return null;
     }
     try {
-      const url = new URL(urlLike, 'http://app.localhost');
+      const url = new URL(urlLike, 'https://app.aglit.dev');
       return url.pathname || '/';
     } catch {
       return null;
@@ -51,6 +51,14 @@ class LocalViteImporterTracker {
       return false;
     }
     return true;
+  }
+
+  forget(urlLike) {
+    const key = this.getKey(urlLike);
+    if (!key) {
+      return;
+    }
+    this.importers.delete(key);
   }
 }
 

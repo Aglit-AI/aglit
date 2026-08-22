@@ -84,6 +84,7 @@ export default defineConfig(({ mode, command }) => ({
     host: process.env.VITE_WEB_HOST || '127.0.0.1',
     port: parseInt(process.env.VITE_WEB_APP_PORT || process.env.AGLIT_LOCAL_WEB_VITE_PORT || LOCAL_WEB_VITE_PORT),
     strictPort: true,
+    allowedHosts: true,
     proxy: {
       // Proxy API routes to local public-api worker (port 8787) in dev
       // Set PUBLIC_API_URL env var to override (e.g., https://aglit.ai for prod testing)

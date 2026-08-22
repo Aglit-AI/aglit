@@ -5,7 +5,12 @@ import { fileURLToPath } from 'node:url';
 import fs from 'node:fs';
 import type { Plugin } from 'vite';
 import type { ProxyOptions } from 'vite';
-import { LOCAL_APP_HOSTNAME, LOCAL_APP_VITE_PORT } from '@aglit-ai/types';
+import {
+  LOCAL_APP_HOSTNAME,
+  LOCAL_APP_PUBLIC_PORT,
+  LOCAL_APP_VITE_PORT,
+  getLocalAppPublicOrigin,
+} from '@aglit-ai/types';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -43,7 +48,7 @@ const localDesktopRuntimeTarget =
   `http://127.0.0.1:${process.env.SERVER_PORT || process.env.PORT || '49217'}`;
 const localAppPublicOrigin =
   process.env.AGLIT_LOCAL_APP_PUBLIC_ORIGIN ||
-  `http://${process.env.AGLIT_LOCAL_APP_HOSTNAME || LOCAL_APP_HOSTNAME}:${process.env.AGLIT_LOCAL_SUBDOMAIN_PROXY_PORT || '8788'}`;
+  getLocalAppPublicOrigin(process.env.AGLIT_LOCAL_APP_HOSTNAME || LOCAL_APP_HOSTNAME);
 const localAppBindHost =
   process.env.VITE_APP_BIND_HOST || process.env.AGLIT_LOCAL_APP_BIND_HOST || '127.0.0.1';
 
@@ -184,16 +189,18 @@ export default defineConfig(({ mode, command }) => ({
       process.env.VITE_APP_PORT || process.env.AGLIT_LOCAL_APP_VITE_PORT || LOCAL_APP_VITE_PORT
     ),
     strictPort: true,
+    origin: localAppPublicOrigin,
+    allowedHosts: true,
     hmr: {
       host:
         process.env.VITE_APP_HMR_HOST || process.env.AGLIT_LOCAL_APP_HOSTNAME || LOCAL_APP_HOSTNAME,
       clientPort: parseInt(
         process.env.VITE_APP_HMR_PORT ||
-          process.env.VITE_APP_PORT ||
-          process.env.AGLIT_LOCAL_APP_VITE_PORT ||
-          LOCAL_APP_VITE_PORT
+          process.env.AGLIT_LOCAL_APP_PUBLIC_PORT ||
+          LOCAL_APP_PUBLIC_PORT
       ),
-      protocol: 'ws',
+      protocol: localAppPublicOrigin.startsWith('https://') ? 'wss' : 'ws',
+      path: '/__vite_hmr_app',
       overlay: true,
     },
     proxy: {

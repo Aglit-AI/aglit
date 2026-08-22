@@ -197,6 +197,9 @@ test('shared dev ports do not overlap the managed generation pool', () => {
   );
   assert.match(tmuxScript, /SERVER_PORT="\$\{SERVER_PORT:-55217\}"/);
   assert.match(tmuxScript, /REMOTE_ACCESS_SERVER_PORT="\$\{REMOTE_ACCESS_SERVER_PORT:-55218\}"/);
+  assert.match(tmuxScript, /AGLIT_DEV_WITH_ELECTRON" == "0"/);
+  assert.match(tmuxScript, /AGLIT_LOCAL_REMOTE_ACCESS_PORT:-49118/);
+  assert.match(tmuxScript, /local_remote_access_origin_matches/);
   assert.match(desktopOnlyScript, /devEnv\.SERVER_PORT \|\|= '55217'/);
   assert.match(desktopOnlyScript, /devEnv\.REMOTE_ACCESS_SERVER_PORT \|\|= '55218'/);
   assert.match(desktopOnlyScript, /devEnv\.REMOTE_CHAT_PORT \|\|= '55219'/);
@@ -217,6 +220,9 @@ test('shared dev ports do not overlap the managed generation pool', () => {
   assert.doesNotMatch(tmuxScript, /Replacing stale tmux dev session/);
   assert.doesNotMatch(tmuxScript, /tmux kill-session/);
   assert.match(tmuxScript, /is_port_listening "\$SERVER_PORT"/);
+  assert.match(tmuxScript, /is_port_listening 5174/);
+  assert.match(tmuxScript, /recover_dev_session_services/);
+  assert.match(tmuxScript, /ensure-local-aglit-dev\.js/);
 });
 
 test('existing tmux always wins before preflight and native helper builds', () => {
@@ -291,6 +297,22 @@ test('public API stack retries transient worker exits during concurrent startup'
   assert.match(publicApiDev, /leaving it running/);
 });
 
+test('local HTTPS Vite HMR is demuxed for app vs desktop', () => {
+  const desktopViteConfig = fs.readFileSync(
+    path.join(__dirname, '..', '..', 'packages', 'desktop-app', 'vite.config.ts'),
+    'utf8'
+  );
+  const webAppViteConfig = fs.readFileSync(
+    path.join(__dirname, '..', '..', 'packages', 'web-app', 'vite.config.app.ts'),
+    'utf8'
+  );
+  assert.match(desktopViteConfig, /LOCAL_DESKTOP_VITE_HMR_PATH = '\/__vite_hmr_desktop'/);
+  assert.match(desktopViteConfig, /rewriteViteClientHmrForPublicHttpsOrigin/);
+  assert.match(desktopViteConfig, /x-forwarded-host/);
+  assert.match(desktopViteConfig, /const hmrPort = \$\{LOCAL_PUBLIC_HMR_CLIENT_PORT\}/);
+  assert.match(webAppViteConfig, /path: '\/__vite_hmr_app'/);
+});
+
 test('concurrent dev callers serialize shared tmux startup', () => {
   const tmuxScript = fs.readFileSync(path.join(__dirname, 'dev-tmux.sh'), 'utf8');
   assert.match(tmuxScript, /aglit-ai-dev-start\.lock/);
@@ -308,10 +330,10 @@ test('local OAuth callbacks bridge to the canonical public app host', () => {
     'utf8'
   );
 
-  assert.match(bridgeScript, /const LOCAL_APP_HOSTNAME = 'app\.localhost'/);
-  assert.match(bridgeScript, /window\.location\.port === LOCAL_APP_HOST_PORT/);
+  assert.match(bridgeScript, /const LOCAL_APP_HOSTNAME = 'app\.aglit\.dev'/);
+  assert.match(bridgeScript, /window\.location\.port === '' \|\| window\.location\.port === '443'/);
   assert.doesNotMatch(bridgeScript, /href: window\.location\.href/);
-  assert.match(homePageSource, /getLocalAppPublicOrigin\('app\.localhost'\)/);
+  assert.match(homePageSource, /getLocalAppPublicOrigin\(\)/);
   assert.doesNotMatch(homePageSource, /window\.location\.hostname}:6173/);
 
   const desktopApiConfigSource = fs.readFileSync(
@@ -356,10 +378,17 @@ test('local OAuth callbacks bridge to the canonical public app host', () => {
   assert.ok(desktopRuntimeRoute > callbackRoute);
   assert.match(publicApiDevProxySource, /localDesktopViteImporters/);
   assert.match(publicApiDevProxySource, /isKnownLocalDesktopViteImporter\(url\.href\)/);
+  assert.match(publicApiDevProxySource, /forgetLocalDesktopViteImporter\(rawUrl\)/);
+  assert.match(publicApiDevProxySource, /isWebAppViteDepPath\(normalizedPathname\)/);
+  assert.match(publicApiDevProxySource, /isDesktopViteDepPath\(normalizedPathname\)/);
+  assert.match(publicApiDevProxySource, /LOCAL_DESKTOP_VITE_HMR_PATH = '\/__vite_hmr_desktop'/);
+  assert.match(publicApiDevProxySource, /LOCAL_APP_VITE_HMR_PATH = '\/__vite_hmr_app'/);
+  assert.match(publicApiDevProxySource, /isDesktopViteHmrPath\(requestPathname\)/);
+  assert.match(publicApiDevProxySource, /x-aglit-local-dev-surface/);
   assert.match(publicApiDevProxySource, /Restarting local worker in/);
   assert.match(publicApiDevProxySource, /Exhausted local recovery attempts/);
   assert.match(
     publicApiDevProxySource,
-    /resolveLocalAppHostUpstream\(requestPathname, req\.headers, req\.url\)/
+    /resolveLocalAppHostUpstream\(requestPathname, req\.headers, req\.url, req\.method\)/
   );
 });

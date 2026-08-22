@@ -9,7 +9,7 @@ test('matches a Vite importer when its cache-busting query is omitted from the r
 
   tracker.remember('/src/main.tsx?aglitRemoteDevBust=123');
 
-  assert.equal(tracker.has('http://app.localhost:8788/src/main.tsx'), true);
+  assert.equal(tracker.has('https://app.aglit.dev/src/main.tsx'), true);
 });
 
 test('keeps different module paths isolated', () => {
@@ -26,6 +26,15 @@ test('expires old importer entries', () => {
   tracker.remember('/src/main.tsx');
 
   now = 1_051;
+
+  assert.equal(tracker.has('/src/main.tsx'), false);
+});
+
+test('forgets a shared Vite entry so public-app module graphs can reclaim it', () => {
+  const tracker = new LocalViteImporterTracker();
+  tracker.remember('/src/main.tsx?aglitRemoteDevBust=123');
+
+  tracker.forget('https://app.aglit.dev/src/main.tsx');
 
   assert.equal(tracker.has('/src/main.tsx'), false);
 });

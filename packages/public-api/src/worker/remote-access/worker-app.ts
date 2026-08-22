@@ -63,6 +63,7 @@ import {
   getLocalDevMainApiOrigin,
   getLocalDevRemoteAccessOrigin,
   isLocalDevRemoteSurfaceRequest,
+  resolveAuthProxyTunnelOrigin,
   isLoopbackHostname,
   isRemoteRuntimeApiPath,
   loadStaticChatTemplate,
@@ -3791,7 +3792,11 @@ const handleSessionSync = async (c: HonoRequestContext) => {
           env.ENVIRONMENT !== 'production' &&
           (redirectUrl.hostname === 'localhost' ||
             redirectUrl.hostname.endsWith('.localhost') ||
-            redirectUrl.hostname === '127.0.0.1');
+            redirectUrl.hostname === '127.0.0.1' ||
+            redirectUrl.hostname === 'aglit.test' ||
+            redirectUrl.hostname.endsWith('.aglit.test') ||
+            redirectUrl.hostname === 'aglit.dev' ||
+            redirectUrl.hostname.endsWith('.aglit.dev'));
         if (
           redirectUrl.origin === requestUrl.origin ||
           redirectUrl.origin === expectedOrigin ||
@@ -5813,6 +5818,8 @@ const serveRemoteAccessPageEntry = async (
     Boolean(trimOptionalString(resolvedVanitySubdomain)) ||
     (!isBrowserHostedAppHostname(normalizedRequestHostname) &&
       (normalizedRequestHostname.endsWith('.aglit.ai') ||
+        normalizedRequestHostname.endsWith('.aglit.test') ||
+        normalizedRequestHostname.endsWith('.aglit.dev') ||
         normalizedRequestHostname.endsWith('.localhost')));
   const localPublicApiHostname = isLoopbackHostname(normalizedRequestHostname)
     ? normalizedRequestHostname
@@ -7739,7 +7746,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         let lastBootstrapResponse: Response | null = null;
 
         for (const device of devicesToTry) {
-          const tunnelOrigin = resolveDeviceTunnelOrigin(device, env).origin;
+          const tunnelOrigin = resolveAuthProxyTunnelOrigin(device, env, c.req.raw);
           if (!tunnelOrigin) {
             continue;
           }
@@ -7801,10 +7808,15 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     }
 
     for (const device of devicesToTry) {
-      const tunnelOrigin = resolveDeviceTunnelOrigin(device, env).origin;
+      const tunnelOrigin = resolveAuthProxyTunnelOrigin(device, env, c.req.raw);
       if (!tunnelOrigin) {
         continue;
       }
+      infoLog('[RemoteChatProxy] Auth proxy tunnel origin', {
+        deviceId: device.deviceId,
+        tunnelOrigin,
+        localDev: isLocalDevRemoteSurfaceRequest(c.req.raw, env),
+      });
       const targetUrl = buildAuthTargetUrl(`${tunnelOrigin}${forwardedPath}`, device.deviceId);
       for (let attempt = 0; attempt <= AUTH_PROXY_RETRY_DELAYS_MS.length; attempt += 1) {
         try {

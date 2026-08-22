@@ -396,6 +396,25 @@ describe('subdomain proxy worker', () => {
     expect((request as Request).headers.get('x-aglit-resolved-device-id')).toBeNull();
   });
 
+  it('routes app.aglit.dev root requests to the local app vite server in development', async () => {
+    const env = createEnv();
+    env.ENVIRONMENT = 'development';
+
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('<!doctype html><title>app</title>', {
+        status: 200,
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+      })
+    );
+
+    const response = await app.request('https://app.aglit.dev/', { method: 'GET' }, env);
+
+    expect(response.status).toBe(200);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [request] = fetchSpy.mock.calls[0] ?? [];
+    expect((request as Request).url).toBe('http://127.0.0.1:6173/');
+  });
+
   it('routes app.localhost root requests to the local app vite server in development', async () => {
     const env = createEnv();
     env.ENVIRONMENT = 'development';
