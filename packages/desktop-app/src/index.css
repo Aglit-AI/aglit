@@ -7,6 +7,10 @@
 @tailwind components;
 @tailwind utilities;
 
+.aglit-web-mini-chat {
+  zoom: 0.9;
+}
+
 /* Eliminate 300ms tap delay on mobile WebViews */
 button,
 [role='button'],
@@ -3278,9 +3282,9 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
 }
 
 .aglit-header-chat-panel [data-testid='recent-conversation-row'] {
-  border-bottom: 1px solid rgba(226, 232, 240, 0.8);
+  border-bottom: 0;
   border-radius: 10px;
-  padding: 9px 8px;
+  padding: 8px;
 }
 
 .aglit-header-chat-panel [data-testid='recent-conversation-row']:hover {

@@ -1976,7 +1976,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       )}
 
       {/* Search Bar */}
-      <div className="px-2 pb-2 flex-shrink-0">
+      <div className="flex-shrink-0 px-3 pb-2 pt-3">
         <div className="relative">
           <Search
             size={14}
@@ -2008,45 +2008,49 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
 
       {/* Search Results */}
       {showSearchResults && searchResults.length > 0 && (
-        <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3 scrollbar-hide">
-          <div className="text-[10px] text-slate-500 px-2 pb-1">
+        <div className="min-h-0 flex-1 overflow-y-auto px-1 pb-3 scrollbar-hide">
+          <div className="px-3 pb-1 text-[11px] font-medium text-neutral-500">
             {t('common.sessionHistory.searchResultsFor', {
               count: searchResults.length,
               query: searchQuery,
             })}
           </div>
-          <div className="space-y-1">
+          <div>
             {searchResults.map(result => (
               <button
                 key={`${result.sessionId}-${result.score}`}
+                type="button"
+                data-testid="recent-conversation-row"
                 onClick={() => handleSearchResultClick(result)}
-                className="group relative w-full rounded-lg p-2 text-left transition-all hover:bg-slate-900/40"
+                className="group relative w-full rounded-xl px-2 py-1.5 text-left no-underline transition-all hover:bg-neutral-100"
               >
-                <div className="flex flex-col gap-1">
-                  <div className="flex items-start gap-2">
-                    <Search size={12} className="mt-0.5 flex-shrink-0 text-slate-400" />
-                    <div className="min-w-0 flex-1 truncate text-xs font-medium text-slate-200">
+                <div className="flex items-center gap-3">
+                  <div className="relative flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-white bg-neutral-100 text-neutral-600 shadow-sm">
+                    <Search size={16} className="text-neutral-500" />
+                  </div>
+                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <div className="truncate text-sm font-semibold text-neutral-950">
                       {sanitizeTitle(result.title, t('common.sessionHistory.session'))}
                     </div>
-                  </div>
-                  <div className="text-[10px] text-slate-400/80 line-clamp-2 pl-5">
-                    {buildSearchSnippetSegments(result.snippet).map((segment, index) =>
-                      segment.highlighted ? (
-                        <span
-                          key={`highlight-${index}`}
-                          className="bg-yellow-500/30 text-yellow-200 rounded px-0.5"
-                        >
-                          {segment.text}
-                        </span>
-                      ) : (
-                        <React.Fragment key={`text-${index}`}>{segment.text}</React.Fragment>
-                      )
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2 text-[10px] text-slate-500 pl-5">
-                    <span>{result.agentId}</span>
-                    <span>•</span>
-                    <span>{formatRelativeTime(result.lastActivity)}</span>
+                    <div className="flex items-center gap-2 text-[11px] text-neutral-500">
+                      <span className="flex-shrink-0">
+                        {formatRelativeTime(result.lastActivity)}
+                      </span>
+                    </div>
+                    <div className="line-clamp-1 text-xs text-neutral-600">
+                      {buildSearchSnippetSegments(result.snippet).map((segment, index) =>
+                        segment.highlighted ? (
+                          <span
+                            key={`highlight-${index}`}
+                            className="rounded bg-yellow-100 px-0.5 text-neutral-900"
+                          >
+                            {segment.text}
+                          </span>
+                        ) : (
+                          <React.Fragment key={`text-${index}`}>{segment.text}</React.Fragment>
+                        )
+                      )}
+                    </div>
                   </div>
                 </div>
               </button>
@@ -2057,8 +2061,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
 
       {/* No Search Results */}
       {showSearchResults && searchResults.length === 0 && !isSearching && searchQuery && (
-        <div className="flex-1 flex items-center justify-center">
-          <div className="text-center text-xs text-slate-500">
+        <div className="flex flex-1 items-center justify-center px-4">
+          <div className="text-center text-xs text-neutral-500">
             <Search size={24} className="mx-auto mb-2 opacity-50" />
             <div>{t('chat.noResultsFor', { query: searchQuery })}</div>
           </div>
@@ -2080,7 +2084,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
               {resolvedEmptyStateMessage}
             </div>
           ) : (
-            <div className="space-y-1">
+            <div>
               {displaySummaries.map(entry => {
                 const {
                   summary,
@@ -2153,7 +2157,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                       : { type: 'button' as const, disabled }),
                     onClick: (event: React.MouseEvent<HTMLAnchorElement | HTMLButtonElement>) =>
                       handleConversationLinkClick(event, summary, context),
-                    className: `group relative w-full rounded-xl px-2 py-2.5 text-left no-underline transition-all hover:bg-neutral-100 ${
+                    className: `group relative w-full rounded-xl px-2 py-1.5 text-left no-underline transition-all hover:bg-neutral-100 ${
                       isSelectedConversation ? 'bg-blue-50 ring-1 ring-blue-200' : ''
                     } ${disabled ? 'cursor-not-allowed opacity-60 hover:bg-transparent' : ''}`,
                   },
@@ -2184,7 +2188,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                           <span className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-white bg-emerald-500" />
                         ) : null}
                       </div>
-                      <div className="min-w-0 flex-1 flex flex-col gap-1">
+                      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                         <div className="flex items-start gap-2">
                           <div className="min-w-0 flex-1 truncate text-sm font-semibold text-neutral-950">
                             {displayTitle}
@@ -2249,7 +2253,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
 
       {/* Bottom fade effect to indicate scrollable content */}
       {!showSearchResults && displaySummaries.length > 0 && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 rounded-b-[18px] bg-gradient-to-t from-slate-900/40 via-slate-900/10 to-transparent dark:from-slate-900/45 dark:via-slate-900/18" />
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-8 rounded-b-[18px] bg-gradient-to-t from-white via-white/70 to-transparent" />
       )}
 
       {/*
