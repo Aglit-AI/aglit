@@ -194,12 +194,17 @@ const resolveConversationChannel = (
   return 'local';
 };
 
+const collapseDisplayText = (value?: string | null): string =>
+  stripPastedTags(value ?? '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
 const sanitizeTitle = (title?: string | null, fallback?: string): string => {
-  const cleaned = stripPastedTags(title ?? '').trim();
+  const cleaned = collapseDisplayText(title);
   if (cleaned) {
     return cleaned;
   }
-  const cleanedFallback = stripPastedTags(fallback ?? '').trim();
+  const cleanedFallback = collapseDisplayText(fallback);
   return cleanedFallback || fallback || '';
 };
 
@@ -209,10 +214,11 @@ const resolveRowTitle = (summary: P1ChatConversationSummary, fallback?: string):
     sessionContext: summary.sessionContext,
     fallback,
   });
-  if (resolved.title) {
-    return resolved.title;
+  const title = collapseDisplayText(resolved.title);
+  if (title && !isGenericConversationTitle(title)) {
+    return title;
   }
-  const cleanedFallback = stripPastedTags(fallback ?? '').trim();
+  const cleanedFallback = collapseDisplayText(fallback);
   if (cleanedFallback && !isGenericConversationTitle(cleanedFallback)) {
     return cleanedFallback;
   }
@@ -1401,9 +1407,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           entry.summary,
           conversations[entry.summary.id]
         );
-        const previewText = stripPastedTags(
+        const previewText = collapseDisplayText(
           previewParts.latestMessage ?? previewParts.fallbackText ?? previewParts.firstMessage ?? ''
-        ).trim();
+        );
         return Boolean(previewText);
       }),
     [conversations, displaySummaries]
@@ -1538,11 +1544,15 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
 
     const { scrollTop, scrollHeight, clientHeight } = element;
     const remaining = scrollHeight - scrollTop - clientHeight;
-    const notScrollableYet = scrollHeight <= clientHeight + 16;
+    const canScroll = scrollHeight > clientHeight + 16;
+    if (!canScroll && hideHeader) {
+      return;
+    }
+    const notScrollableYet = !canScroll;
     if (notScrollableYet || remaining <= 160) {
       void handleLoadMoreHistory();
     }
-  }, [handleLoadMoreHistory, showSearchResults]);
+  }, [handleLoadMoreHistory, hideHeader, showSearchResults]);
 
   React.useEffect(() => {
     const element = conversationListRef.current;
@@ -2149,7 +2159,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
               {resolvedEmptyStateMessage}
             </div>
           ) : (
-            <div>
+            <div className="flex flex-col">
               {visibleDisplaySummaries.map(entry => {
                 const {
                   summary,
@@ -2183,9 +2193,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   summary,
                   sessionConversation
                 );
-                const assistantPreviewText = stripPastedTags(
+                const assistantPreviewText = collapseDisplayText(
                   previewParts.latestMessage ?? previewParts.fallbackText ?? ''
-                ).trim();
+                );
                 const hasPreviewText = Boolean(assistantPreviewText);
                 const isHighlightedConversation =
                   isConversationHighlighted?.(summary, context) === true;
@@ -2220,12 +2230,12 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                       : { type: 'button' as const, disabled }),
                     onClick: (event: React.MouseEvent<HTMLAnchorElement | HTMLButtonElement>) =>
                       handleConversationLinkClick(event, summary, context),
-                    className: `group relative w-full rounded-lg px-2 py-0.5 text-left no-underline transition-all hover:bg-neutral-100 ${
+                    className: `group relative flex w-full items-center rounded-lg px-2 py-1.5 text-left no-underline transition-all hover:bg-neutral-100 ${
                       isSelectedConversation ? 'bg-blue-50 ring-1 ring-blue-200' : ''
                     } ${disabled ? 'cursor-not-allowed opacity-60 hover:bg-transparent' : ''}`,
                   },
                   <>
-                    <div className="flex items-center gap-2.5">
+                    <div className="flex min-h-0 w-full min-w-0 items-center gap-2.5 overflow-hidden">
                       <div
                         className={`relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 bg-neutral-100 text-neutral-600 ${
                           isSelectedConversation ? 'border-blue-400' : 'border-white shadow-sm'
@@ -2251,8 +2261,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                           <span className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-white bg-emerald-500" />
                         ) : null}
                       </div>
-                      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                        <div className="flex items-start gap-2">
+                      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-0.5 overflow-hidden">
+                        <div className="flex min-w-0 items-center gap-2">
                           {displayTitle ? (
                             <div className="min-w-0 flex-1 truncate text-sm font-medium normal-case tracking-normal text-neutral-950">
                               {displayTitle}
@@ -2291,11 +2301,11 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                             ) : null}
                             {assistantPreviewText ? (
                               <div
-                                className={`flex items-start gap-1 text-xs text-neutral-600 ${previewParts.latestIsReasoning ? 'italic' : ''}`}
+                                className={`flex min-w-0 items-center gap-1 text-xs text-neutral-600 ${previewParts.latestIsReasoning ? 'italic' : ''}`}
                               >
-                                <Bot size={11} className="mt-[1px] flex-shrink-0 text-sky-300/90" />
-                                <span className="line-clamp-1">
-                                  {stripPastedTags(assistantPreviewText)}
+                                <Bot size={11} className="shrink-0 text-sky-300/90" />
+                                <span className="min-w-0 flex-1 truncate">
+                                  {assistantPreviewText}
                                 </span>
                               </div>
                             ) : null}
