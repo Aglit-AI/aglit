@@ -27,6 +27,7 @@
     "vm:guardian:once": "AGLIT_VM_GUARDIAN_ONCE=1 node scripts/dev/vm-resource-guardian.js",
     "vm:guardian:install": "bash scripts/dev/install-vm-resource-guardian-launch-agent.sh",
     "vm:guardian:uninstall": "bash scripts/dev/install-vm-resource-guardian-launch-agent.sh --uninstall",
+    "dev:setup-aglit-dev": "node scripts/dev/setup-local-aglit-dev.js",
     "dev:web": "AGLIT_DEV_WITH_PUBLIC_API=1 AGLIT_DEV_WITH_WEB=1 AGLIT_DEV_WITH_MOBILE=0 AGLIT_DEV_BOOT_MOBILE_SIMULATOR=0 node scripts/dev/dev.js",
     "dev:full": "AGLIT_DEV_WITH_PUBLIC_API=1 AGLIT_DEV_WITH_WEB=1 AGLIT_DEV_WITH_MOBILE=0 AGLIT_DEV_BOOT_MOBILE_SIMULATOR=0 node scripts/dev/dev.js"
   },

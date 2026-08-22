@@ -4,8 +4,10 @@ const DEFAULT_LOCAL_WEB_VITE_PORT = '5173';
 const DEFAULT_LOCAL_APP_VITE_PORT = '6173';
 const DEFAULT_LOCAL_DESKTOP_VITE_PORT = '5174';
 const DEFAULT_LOCAL_DESKTOP_RUNTIME_PORT = '49217';
-const DEFAULT_LOCAL_APP_HOSTNAME = 'localhost';
-const LEGACY_LOCAL_APP_HOSTNAME = 'app.localhost';
+const DEFAULT_LOCAL_DEV_DOMAIN_ROOT = 'aglit.dev';
+const DEFAULT_LOCAL_APP_HOSTNAME = `app.${DEFAULT_LOCAL_DEV_DOMAIN_ROOT}`;
+export const LEGACY_LOCAL_APP_HOSTNAME = 'app.localhost';
+const LEGACY_LOCAL_DEV_DOMAIN_ROOT = 'aglit.test';
 const DEFAULT_PRODUCTION_APP_HOST = 'app.aglit.ai';
 const DEFAULT_REMOTE_ACCESS_SESSION_SYNC_PATH = '/remote-access/api/session/sync';
 
@@ -93,65 +95,180 @@ export const LOCAL_DESKTOP_RUNTIME_PORT = readPortValue(
   DEFAULT_LOCAL_DESKTOP_RUNTIME_PORT
 );
 
+export const LOCAL_DEV_DOMAIN_ROOT = readHostnameValue(
+  ['AGLIT_LOCAL_DEV_DOMAIN_ROOT', 'VITE_LOCAL_DEV_DOMAIN_ROOT'],
+  DEFAULT_LOCAL_DEV_DOMAIN_ROOT
+);
+
 export const LOCAL_APP_HOSTNAME = readHostnameValue(
   ['AGLIT_LOCAL_APP_HOSTNAME', 'VITE_LOCAL_APP_HOSTNAME'],
   DEFAULT_LOCAL_APP_HOSTNAME
 );
 
-export const APP_HOSTNAME = readHostnameValue(['APP_HOST'], DEFAULT_PRODUCTION_APP_HOST);
+export const APP_HOSTNAME = readHostnameValue(
+  ['APP_HOST', 'VITE_APP_HOST', 'AGLIT_APP_HOST', 'PUBLIC_APP_HOST'],
+  DEFAULT_PRODUCTION_APP_HOST
+);
 export const REMOTE_ACCESS_SESSION_SYNC_PATH = readEnvValue(
   ['AGLIT_REMOTE_ACCESS_SESSION_SYNC_PATH'],
   DEFAULT_REMOTE_ACCESS_SESSION_SYNC_PATH
 );
 
+const normalizeHostname = (hostname: string): string =>
+  hostname
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '');
+
 export const isLoopbackHostname = (hostname: string): boolean => {
-  const normalized = hostname.trim().toLowerCase();
-  return normalized === 'localhost' || normalized === '127.0.0.1' || normalized === '0.0.0.0';
+  const normalized = normalizeHostname(hostname);
+  return (
+    normalized === 'localhost' ||
+    normalized === '127.0.0.1' ||
+    normalized === '0.0.0.0' ||
+    normalized === '::1' ||
+    normalized === '[::1]'
+  );
+};
+
+export const isLocalDevDomainHostname = (hostname: string): boolean => {
+  const normalized = normalizeHostname(hostname);
+  const domainRoot = LOCAL_DEV_DOMAIN_ROOT.trim().toLowerCase();
+  return (
+    normalized === domainRoot ||
+    normalized.endsWith(`.${domainRoot}`) ||
+    normalized === LEGACY_LOCAL_DEV_DOMAIN_ROOT ||
+    normalized.endsWith(`.${LEGACY_LOCAL_DEV_DOMAIN_ROOT}`)
+  );
+};
+
+export const isLegacyLocalDevHostname = (hostname: string): boolean => {
+  const normalized = normalizeHostname(hostname);
+  return isLoopbackHostname(normalized) || normalized.endsWith('.localhost');
 };
 
 export const isLocalAppHostname = (hostname: string): boolean => {
-  const normalized = hostname.trim().toLowerCase();
-  return normalized === LOCAL_APP_HOSTNAME || normalized === LEGACY_LOCAL_APP_HOSTNAME;
+  const normalized = normalizeHostname(hostname);
+  return (
+    normalized === LOCAL_APP_HOSTNAME ||
+    normalized === LEGACY_LOCAL_APP_HOSTNAME ||
+    normalized === DEFAULT_LOCAL_APP_HOSTNAME
+  );
 };
 
-export const isProductionAppHostname = (hostname: string): boolean =>
-  hostname.trim().toLowerCase() === APP_HOSTNAME;
+export const isLocalDevHostname = (hostname: string): boolean => {
+  const normalized = normalizeHostname(hostname);
+  return (
+    isLegacyLocalDevHostname(normalized) ||
+    isLocalDevDomainHostname(normalized) ||
+    isLocalAppHostname(normalized)
+  );
+};
+
+export const isProductionAppHostname = (hostname: string): boolean => {
+  const normalized = normalizeHostname(hostname);
+  return normalized === APP_HOSTNAME || normalized === DEFAULT_PRODUCTION_APP_HOST;
+};
 
 export const isBrowserHostedAppHostname = (hostname: string): boolean =>
   isLocalAppHostname(hostname) || isProductionAppHostname(hostname);
 
 export const isVanityWorkspaceHostname = (hostname: string): boolean => {
-  const normalized = hostname.trim().toLowerCase();
+  const normalized = normalizeHostname(hostname);
   if (isLoopbackHostname(normalized) || isBrowserHostedAppHostname(normalized)) {
     return false;
   }
-  return normalized.endsWith('.localhost') || normalized.endsWith('.aglit.ai');
+  if (
+    normalized === LOCAL_DEV_DOMAIN_ROOT ||
+    normalized === `www.${LOCAL_DEV_DOMAIN_ROOT}` ||
+    normalized === LEGACY_LOCAL_DEV_DOMAIN_ROOT ||
+    normalized === `www.${LEGACY_LOCAL_DEV_DOMAIN_ROOT}` ||
+    normalized === 'aglit.ai' ||
+    normalized === 'www.aglit.ai'
+  ) {
+    return false;
+  }
+  return (
+    normalized.endsWith('.localhost') ||
+    isLocalDevDomainHostname(normalized) ||
+    normalized.endsWith('.aglit.ai')
+  );
 };
 
-const buildLocalHttpOrigin = (hostname: string, port: string): string =>
-  `http://${hostname.trim()}:${port}`;
+export const isLocalDeviceApiHostname = (hostname: string): boolean => {
+  const normalized = normalizeHostname(hostname);
+  return (
+    normalized.endsWith('-api.localhost') || normalized.endsWith(`-api.${LOCAL_DEV_DOMAIN_ROOT}`)
+  );
+};
+
+const usesHttpsLocalOrigin = (hostname: string): boolean => isLocalDevDomainHostname(hostname);
+
+const isDefaultPortForProtocol = (protocol: 'http' | 'https', port: string): boolean =>
+  (protocol === 'https' && port === '443') || (protocol === 'http' && port === '80');
+
+const buildLocalOrigin = (hostname: string, port: string): string => {
+  const normalizedHost = hostname.trim() || LOCAL_APP_HOSTNAME;
+  const protocol = usesHttpsLocalOrigin(normalizedHost) ? 'https' : 'http';
+  if (isDefaultPortForProtocol(protocol, port)) {
+    return `${protocol}://${normalizedHost}`;
+  }
+  return `${protocol}://${normalizedHost}:${port}`;
+};
 
 export const getLocalPublicApiOrigin = (hostname = 'localhost'): string =>
-  buildLocalHttpOrigin(hostname, LOCAL_PUBLIC_API_PORT);
+  buildLocalOrigin(hostname, LOCAL_PUBLIC_API_PORT);
+
+export const LOCAL_APP_PUBLIC_PORT = '443';
 
 export const getLocalAppPublicOrigin = (hostname = LOCAL_APP_HOSTNAME): string =>
-  buildLocalHttpOrigin(hostname, LOCAL_SUBDOMAIN_PROXY_PORT);
+  buildLocalOrigin(
+    hostname,
+    usesHttpsLocalOrigin(hostname) ? LOCAL_APP_PUBLIC_PORT : LOCAL_SUBDOMAIN_PROXY_PORT
+  );
 
 export const getProductionAppOrigin = (): string => `https://${APP_HOSTNAME}`;
 
+export const getAppOrigin = (hostname?: string): string => {
+  let targetHost = hostname;
+  if (
+    !targetHost &&
+    typeof globalThis !== 'undefined' &&
+    (globalThis as { location?: { hostname?: string } }).location?.hostname
+  ) {
+    targetHost = String(
+      (globalThis as { location?: { hostname?: string } }).location?.hostname || ''
+    );
+  }
+  const normalized = normalizeHostname(targetHost || '');
+  if (!normalized) {
+    return getProductionAppOrigin();
+  }
+  if (isLocalAppHostname(normalized)) {
+    return getLocalAppPublicOrigin(normalized);
+  }
+  if (isLegacyLocalDevHostname(normalized)) {
+    return getLocalAppPublicOrigin(LEGACY_LOCAL_APP_HOSTNAME);
+  }
+  if (isLocalDevDomainHostname(normalized)) {
+    return getLocalAppPublicOrigin(LOCAL_APP_HOSTNAME);
+  }
+  return getProductionAppOrigin();
+};
+
 export const getLocalAppViteOrigin = (hostname = 'localhost'): string =>
-  buildLocalHttpOrigin(hostname, LOCAL_APP_VITE_PORT);
+  buildLocalOrigin(hostname, LOCAL_APP_VITE_PORT);
 
 export const getLocalWebViteOrigin = (hostname = 'localhost'): string =>
-  buildLocalHttpOrigin(hostname, LOCAL_WEB_VITE_PORT);
+  buildLocalOrigin(hostname, LOCAL_WEB_VITE_PORT);
 
-export const getLocalOAuthCallbackOrigin = (): string => getLocalAppViteOrigin('localhost');
+export const getLocalOAuthCallbackOrigin = (): string => getLocalAppPublicOrigin();
 
 export const getLocalDesktopViteOrigin = (hostname = 'localhost'): string =>
-  buildLocalHttpOrigin(hostname, LOCAL_DESKTOP_VITE_PORT);
+  buildLocalOrigin(hostname, LOCAL_DESKTOP_VITE_PORT);
 
 export const getLocalDesktopRuntimeOrigin = (hostname = '127.0.0.1'): string =>
-  buildLocalHttpOrigin(hostname, LOCAL_DESKTOP_RUNTIME_PORT);
+  buildLocalOrigin(hostname, LOCAL_DESKTOP_RUNTIME_PORT);
 
 export const getAllowedLocalPublicApiOrigins = (): string[] => [
   getLocalPublicApiOrigin('localhost'),
@@ -164,6 +281,10 @@ export const getAllowedLocalAppOrigins = (): string[] => [
     new Set([
       getLocalAppViteOrigin('localhost'),
       getLocalAppPublicOrigin(),
+      `https://${LOCAL_APP_HOSTNAME}:${LOCAL_SUBDOMAIN_PROXY_PORT}`,
+      'https://app.aglit.dev',
+      'https://app.aglit.test',
+      getLocalAppPublicOrigin(LEGACY_LOCAL_APP_HOSTNAME),
       getLocalAppViteOrigin('127.0.0.1'),
       getLocalWebViteOrigin('localhost'),
       getLocalWebViteOrigin('127.0.0.1'),
