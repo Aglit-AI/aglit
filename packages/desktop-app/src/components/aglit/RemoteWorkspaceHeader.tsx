@@ -1,8 +1,9 @@
+import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 import { useAgentConfigStore } from '@/stores/agentConfigStore';
 import { useRemoteBootstrapStore } from '@/stores/remoteBootstrapStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 
-import React from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 
 import { ListTodo, MessageCircle, Plus, SquarePen, User } from 'lucide-react';
 
@@ -56,6 +57,32 @@ export function RemoteWorkspaceHeader({
   const showSettingsDialog = useSettingsStore(state => state.isOpen && state.defaultTab !== 'menu');
   const remoteAccountLabel = useRemoteBootstrapStore(state => state.remoteAccountLabel);
   const onRemoteAccountLogout = useRemoteBootstrapStore(state => state.onRemoteAccountLogout);
+  const chatsMenuRef = useRef<HTMLDivElement | null>(null);
+  const closeChatsMenu = useCallback(() => {
+    if (chatsOpen) {
+      onToggleChats?.();
+    }
+  }, [chatsOpen, onToggleChats]);
+
+  useEscapeToClose(Boolean(chatsOpen && chatsPanel), closeChatsMenu, 1050);
+
+  useEffect(() => {
+    if (!chatsOpen || !chatsPanel || typeof document === 'undefined') {
+      return;
+    }
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) {
+        return;
+      }
+      if (chatsMenuRef.current?.contains(target)) {
+        return;
+      }
+      closeChatsMenu();
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    return () => document.removeEventListener('pointerdown', handlePointerDown);
+  }, [chatsOpen, chatsPanel, closeChatsMenu]);
 
   return (
     <>
@@ -134,7 +161,7 @@ export function RemoteWorkspaceHeader({
             </a>
           ) : null}
           {showChatToggle && onToggleChats ? (
-            <div className="relative">
+            <div ref={chatsMenuRef} className="relative">
               <button
                 type="button"
                 onClick={onToggleChats}
