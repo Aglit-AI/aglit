@@ -2767,10 +2767,18 @@ export const useWebRtcLiveStreamViewer = ({
         peer?.iceConnectionState === 'connected' ||
         peer?.iceConnectionState === 'completed';
       const inputReadyState = webRtcInputReliableChannelRef.current?.readyState ?? null;
+      const lastHostMessageAt = cloudflareRealtimeViewerRef.current?.lastHostMessageAtMs ?? 0;
+      const hostSilentForMs =
+        lastHostMessageAt > 0
+          ? Date.now() - lastHostMessageAt
+          : webRtcSinceRef.current > 0
+            ? Date.now() - webRtcSinceRef.current
+            : null;
       const inputDeadDespiteVideo =
         connectedViewer &&
         shouldReconnectWebRtcOnForegroundDespiteConnectedVideo({
           inputReadyState,
+          hostSilentForMs,
         });
       const returnedFromBackground = reason === 'visibilitychange' || reason === 'pageshow';
       const disconnectedAfterBackground = returnedFromBackground && transientDisconnectedViewer;
@@ -3518,6 +3526,14 @@ export const useWebRtcLiveStreamViewer = ({
           inputReadyState: webRtcInputReliableChannelRef.current?.readyState ?? null,
           connectedForMs:
             webRtcSinceRef.current > 0 ? Date.now() - webRtcSinceRef.current : 0,
+          hostSilentForMs: (() => {
+            const lastHostMessageAt =
+              cloudflareRealtimeViewerRef.current?.lastHostMessageAtMs ?? 0;
+            if (lastHostMessageAt > 0) {
+              return Date.now() - lastHostMessageAt;
+            }
+            return webRtcSinceRef.current > 0 ? Date.now() - webRtcSinceRef.current : null;
+          })(),
         })
       ) {
         recordViewerDebugStep('active-reconnect-input-dead', {

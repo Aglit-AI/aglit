@@ -660,4 +660,83 @@ describe('CloudflareRealtimeViewer control plane', () => {
       jest.useRealTimers();
     }
   });
+
+  it('replaces the viewer when heartbeats go unanswered and the host is silent', async () => {
+    jest.useFakeTimers({ now: 1_700_000_000_000 });
+    try {
+      const firstPeer = makePeer();
+      const replacementPeer = makePeer();
+      const api = {
+        createSession: jest
+          .fn()
+          .mockResolvedValueOnce({ sessionId: 'viewer-silent-1' })
+          .mockResolvedValueOnce({ sessionId: 'viewer-silent-2' }),
+        addTracks: jest.fn(async () => ({
+          requiresImmediateRenegotiation: true,
+          sessionDescription: { type: 'offer' as const, sdp: 'video-offer' },
+          tracks: [{ location: 'remote' as const, trackName: 'desktop-video' }],
+        })),
+        renegotiate: jest.fn(async () => ({})),
+        establishDataChannelTransport: jest.fn(async () => ({
+          dataChannel: {
+            dataChannelName: 'aglit-remote-desktop-input-v1',
+            id: 7,
+            location: 'local' as const,
+          },
+          requiresImmediateRenegotiation: true,
+          sessionDescription: { type: 'offer' as const, sdp: 'control-offer' },
+        })),
+        addDataChannels: jest.fn(async () => ({
+          dataChannels: [
+            {
+              dataChannelName: 'aglit-remote-desktop-input-v1',
+              id: 7,
+              location: 'local' as const,
+            },
+          ],
+        })),
+        closeSession: jest.fn(async () => undefined),
+      };
+      const viewer = new CloudflareRealtimeViewer({
+        api,
+        correlationId: 'viewer:host-silence',
+        createPeer: jest
+          .fn()
+          .mockReturnValueOnce(firstPeer as unknown as RTCPeerConnection)
+          .mockReturnValueOnce(replacementPeer as unknown as RTCPeerConnection),
+        getSource: async () => ({
+          publisherSessionId: 'publisher-media',
+          videoTrackName: 'desktop-video',
+        }),
+      });
+
+      await viewer.connect();
+      getInputChannel(firstPeer)?.emit('message', {
+        data: JSON.stringify({
+          type: 'inputControlReady',
+          protocolVersion: 2,
+          heartbeatIntervalMs: 1_000,
+          heartbeatTimeoutMs: 3_000,
+        }),
+      });
+      expect(getInputChannel(firstPeer)?.send).toHaveBeenCalledWith(
+        expect.stringContaining('"type":"inputPing"')
+      );
+
+      await jest.advanceTimersByTimeAsync(3_000);
+      expect(api.createSession).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(4_000);
+      await Promise.resolve();
+      await Promise.resolve();
+      for (let attempt = 0; attempt < 30 && api.createSession.mock.calls.length < 2; attempt += 1) {
+        await Promise.resolve();
+      }
+
+      expect(api.createSession).toHaveBeenCalledTimes(2);
+      expect(firstPeer.close).toHaveBeenCalled();
+      await viewer.close();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

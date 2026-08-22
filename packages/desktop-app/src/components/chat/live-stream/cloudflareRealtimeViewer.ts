@@ -100,7 +100,14 @@ export class CloudflareRealtimeViewer {
   private pendingTakeControl = false;
   private helloSendCount = 0;
   private lastNotControllerAckLogAt = 0;
+  private lastHostMessageAt = 0;
+  private missedHeartbeats = 0;
+  private heartbeatWatchdog: ReturnType<typeof setTimeout> | null = null;
   private pendingReliableInputAcks = new Map<string, number>();
+
+  get lastHostMessageAtMs(): number {
+    return this.lastHostMessageAt;
+  }
 
   private emitDisconnectDiagnostic(
     reason: string,
@@ -554,7 +561,16 @@ export class CloudflareRealtimeViewer {
       globalThis.clearTimeout(this.inputHeartbeatTimer);
       this.inputHeartbeatTimer = null;
     }
+    if (this.heartbeatWatchdog != null) {
+      globalThis.clearTimeout(this.heartbeatWatchdog);
+      this.heartbeatWatchdog = null;
+    }
     this.pendingInputHeartbeat = null;
+  }
+
+  private noteHostMessage(): void {
+    this.lastHostMessageAt = Date.now();
+    this.missedHeartbeats = 0;
   }
 
   private startInputHeartbeat(channel: RTCDataChannel): void {
@@ -564,7 +580,6 @@ export class CloudflareRealtimeViewer {
         return;
       }
       const now = Date.now();
-      const pending = this.pendingInputHeartbeat;
       const droppedAckIds = pruneTimedOutReliableInputAcks(
         this.pendingReliableInputAcks,
         now,
@@ -579,16 +594,7 @@ export class CloudflareRealtimeViewer {
           bufferedAmount: channel.bufferedAmount,
         });
       }
-      if (pending && now - pending.sentAt >= INPUT_HEARTBEAT_TIMEOUT_MS) {
-        console.warn('[CloudflareRealtimeViewer] Input heartbeat timed out', {
-          correlationId: this.options.correlationId,
-          sessionId: this.sessionId,
-          heartbeatAgeMs: now - pending.sentAt,
-          bufferedAmount: channel.bufferedAmount,
-        });
-        this.pendingInputHeartbeat = null;
-      }
-      if (!pending) {
+      if (!this.pendingInputHeartbeat) {
         const heartbeat = {
           type: 'inputPing' as const,
           nonce: `${now.toString(36)}-${++this.inputHeartbeatSequence}`,
@@ -597,9 +603,35 @@ export class CloudflareRealtimeViewer {
         try {
           channel.send(JSON.stringify(heartbeat));
           this.pendingInputHeartbeat = heartbeat;
+          if (this.heartbeatWatchdog != null) {
+            globalThis.clearTimeout(this.heartbeatWatchdog);
+          }
+          this.heartbeatWatchdog = globalThis.setTimeout(() => {
+            if (this.pendingInputHeartbeat?.nonce !== heartbeat.nonce) {
+              return;
+            }
+            this.pendingInputHeartbeat = null;
+            this.missedHeartbeats += 1;
+            console.warn('[CloudflareRealtimeViewer] Input heartbeat timed out', {
+              correlationId: this.options.correlationId,
+              sessionId: this.sessionId,
+              missedHeartbeats: this.missedHeartbeats,
+              bufferedAmount: channel.bufferedAmount,
+            });
+            if (this.missedHeartbeats >= 2) {
+              void this.restartControlPlane('input-heartbeat-timeout');
+            }
+          }, INPUT_HEARTBEAT_TIMEOUT_MS);
         } catch (error) {
-          console.warn('[CloudflareRealtimeViewer] Input heartbeat send failed', error);
+          console.warn('[CloudflareRealtimeViewer] Input heartbeat send failed', {
+            correlationId: this.options.correlationId,
+            sessionId: this.sessionId,
+            error,
+            bufferedAmount: channel.bufferedAmount,
+          });
           this.pendingInputHeartbeat = null;
+          void this.restartControlPlane('input-heartbeat-send-failed');
+          return;
         }
       }
       this.inputHeartbeatTimer = globalThis.setTimeout(tick, INPUT_HEARTBEAT_INTERVAL_MS);
@@ -639,6 +671,7 @@ export class CloudflareRealtimeViewer {
         this.inputControlHelloTimer = null;
       }
       this.inputControlProtocolEnabled = true;
+      this.noteHostMessage();
       this.options.onInputStateChange?.(true);
       console.info('[CloudflareRealtimeViewer] Input heartbeat protocol enabled', {
         correlationId: this.options.correlationId,
@@ -649,6 +682,7 @@ export class CloudflareRealtimeViewer {
       return;
     }
     if (message.type === 'inputAck') {
+      this.noteHostMessage();
       const ack = message as RemoteDesktopInputAck;
       if (typeof ack.inputDebugId === 'string') {
         this.pendingReliableInputAcks.delete(ack.inputDebugId);
@@ -681,10 +715,12 @@ export class CloudflareRealtimeViewer {
       typeof (message as RemoteDesktopInputHeartbeatReply).nonce === 'string' &&
       this.pendingInputHeartbeat?.nonce === (message as RemoteDesktopInputHeartbeatReply).nonce
     ) {
+      this.noteHostMessage();
       this.pendingInputHeartbeat = null;
       return;
     }
     if (message.type === 'inputControlState') {
+      this.noteHostMessage();
       const state = message as RemoteDesktopInputControlState;
       console.info('[CloudflareRealtimeViewer] Input control state', {
         correlationId: this.options.correlationId,

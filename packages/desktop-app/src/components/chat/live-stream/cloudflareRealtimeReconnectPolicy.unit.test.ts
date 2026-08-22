@@ -18,16 +18,15 @@ describe('Cloudflare Realtime media reconnect policy', () => {
     'input-channel-closed',
     'input-channel-error',
     'input-control-ready-timeout',
+    'input-heartbeat-timeout',
+    'input-heartbeat-send-failed',
   ])('replaces the media session when %s', reason => {
     expect(shouldReplaceCloudflareRealtimeMediaSession(reason)).toBe(true);
   });
 
-  it.each(['input-ack-timeout', 'input-heartbeat-timeout', 'input-heartbeat-send-failed'])(
-    'keeps decoded video when %s',
-    reason => {
-      expect(shouldReplaceCloudflareRealtimeMediaSession(reason)).toBe(false);
-    }
-  );
+  it.each(['input-ack-timeout'])('keeps decoded video when %s', reason => {
+    expect(shouldReplaceCloudflareRealtimeMediaSession(reason)).toBe(false);
+  });
 
   it('classifies input protocol failures as control-plane only', () => {
     expect(isCloudflareRealtimeControlPlaneFailure('input-heartbeat-timeout')).toBe(true);

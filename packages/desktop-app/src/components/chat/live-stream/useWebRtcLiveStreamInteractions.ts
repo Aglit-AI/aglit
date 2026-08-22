@@ -80,6 +80,8 @@ const KEYBOARD_TYPE_BATCH_MAX_CHARS = 256;
 const KEYBOARD_TYPE_MAX_PENDING_CHARACTERS = 16 * 1024;
 const KEYBOARD_INPUT_FOCUS_LEASE_MS = 10 * 60_000;
 const WEBRTC_RELIABLE_INPUT_MAX_BUFFERED_AMOUNT = 64 * 1024;
+const WEBRTC_RELIABLE_INPUT_DRAIN_BUFFERED_AMOUNT = 8 * 1024;
+const WEBRTC_RELIABLE_INPUT_DRAIN_TIMEOUT_MS = 1_500;
 const WEBRTC_VOLATILE_INPUT_MAX_BUFFERED_AMOUNT = 2 * 1024;
 const WEBRTC_CRITICAL_RELIABLE_INPUT_TYPES = new Set([
   'key',
@@ -986,6 +988,24 @@ export const useWebRtcLiveStreamInteractions = ({
               continue;
             }
             try {
+              const channel = webRtcInputReliableChannelRef.current;
+              if (
+                channel &&
+                channel.readyState === 'open' &&
+                channel.bufferedAmount > WEBRTC_RELIABLE_INPUT_DRAIN_BUFFERED_AMOUNT
+              ) {
+                const startedAt = Date.now();
+                while (
+                  Date.now() - startedAt < WEBRTC_RELIABLE_INPUT_DRAIN_TIMEOUT_MS &&
+                  webRtcInputReliableChannelRef.current?.readyState === 'open' &&
+                  (webRtcInputReliableChannelRef.current.bufferedAmount ?? 0) >
+                    WEBRTC_RELIABLE_INPUT_DRAIN_BUFFERED_AMOUNT
+                ) {
+                  await new Promise<void>(resolve => {
+                    window.setTimeout(resolve, 50);
+                  });
+                }
+              }
               await job.dispatch(job.text);
             } catch (error) {
               console.warn('[WebRtcLiveStreamInteractions] Keyboard type dispatch failed', {

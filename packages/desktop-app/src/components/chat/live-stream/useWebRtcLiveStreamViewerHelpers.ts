@@ -139,11 +139,18 @@ export const shouldReconnectWebRtcAfterInputChannelLoss = ({
   peerConnectionState !== 'closed' &&
   (reliableChannelState !== 'open' || volatileChannelState !== 'open');
 
+export const WEBRTC_CONNECTED_INPUT_STALL_GRACE_MS = 5_000;
+export const WEBRTC_INPUT_HOST_SILENCE_GRACE_MS = 6_000;
+
 export const shouldReconnectWebRtcOnForegroundDespiteConnectedVideo = ({
   inputReadyState,
+  hostSilentForMs = null,
 }: {
   inputReadyState: RTCDataChannelState | null | undefined;
-}): boolean => inputReadyState !== 'open';
+  hostSilentForMs?: number | null;
+}): boolean =>
+  inputReadyState !== 'open' ||
+  (hostSilentForMs != null && hostSilentForMs >= WEBRTC_INPUT_HOST_SILENCE_GRACE_MS);
 
 export const shouldRebuildWebRtcViewerOnForeground = ({
   brokenViewer,
@@ -164,19 +171,29 @@ export const shouldRebuildWebRtcViewerOnForeground = ({
   disconnectedAfterBackground ||
   hasUnavailableState;
 
-export const WEBRTC_CONNECTED_INPUT_STALL_GRACE_MS = 5_000;
-
 export const shouldReconnectWebRtcAfterConnectedInputStall = ({
   connected,
   inputReadyState,
   connectedForMs,
+  hostSilentForMs = null,
   graceMs = WEBRTC_CONNECTED_INPUT_STALL_GRACE_MS,
+  hostSilenceGraceMs = WEBRTC_INPUT_HOST_SILENCE_GRACE_MS,
 }: {
   connected: boolean;
   inputReadyState: RTCDataChannelState | null | undefined;
   connectedForMs: number;
+  hostSilentForMs?: number | null;
   graceMs?: number;
-}): boolean => connected && inputReadyState !== 'open' && connectedForMs >= graceMs;
+  hostSilenceGraceMs?: number;
+}): boolean => {
+  if (!connected) {
+    return false;
+  }
+  if (inputReadyState !== 'open') {
+    return connectedForMs >= graceMs;
+  }
+  return hostSilentForMs != null && hostSilentForMs >= hostSilenceGraceMs;
+};
 
 export const shouldUseCloudflareRealtimeDesktopFanout = ({
   captureSpeakerAudio,

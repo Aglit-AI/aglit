@@ -12,6 +12,8 @@ const MEDIA_SESSION_REPLACE_REASONS = new Set([
   'input-channel-closed',
   'input-channel-error',
   'input-control-ready-timeout',
+  'input-heartbeat-timeout',
+  'input-heartbeat-send-failed',
 ]);
 
 const CONTROL_PLANE_FAILURE_REASONS = new Set([
@@ -43,6 +45,16 @@ export const shouldReconnectCloudflareRealtimeOnIceDisconnected = (
 
 export const shouldDisposeCloudflareRealtimeInputOnControlFailure = (reason: string): boolean =>
   INPUT_CHANNEL_DEAD_REASONS.has(reason);
+
+export const INPUT_HOST_SILENCE_GRACE_MS = 6_000;
+
+export const shouldReconnectOnInputHostSilence = ({
+  hostSilentForMs,
+  graceMs = INPUT_HOST_SILENCE_GRACE_MS,
+}: {
+  hostSilentForMs: number | null | undefined;
+  graceMs?: number;
+}): boolean => hostSilentForMs != null && hostSilentForMs >= graceMs;
 
 /**
  * Burst typing can leave several reliable packets waiting on host acks.

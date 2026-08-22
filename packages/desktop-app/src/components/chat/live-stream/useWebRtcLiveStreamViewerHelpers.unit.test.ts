@@ -163,6 +163,12 @@ describe('WebRTC input-channel recovery', () => {
         inputReadyState: 'open',
       })
     ).toBe(false);
+    expect(
+      shouldReconnectWebRtcOnForegroundDespiteConnectedVideo({
+        inputReadyState: 'open',
+        hostSilentForMs: 6_000,
+      })
+    ).toBe(true);
   });
 
   it('reconnects a live picture that never got an open input channel', () => {
@@ -185,8 +191,17 @@ describe('WebRTC input-channel recovery', () => {
         connected: true,
         inputReadyState: 'open',
         connectedForMs: 8_000,
+        hostSilentForMs: 1_000,
       })
     ).toBe(false);
+    expect(
+      shouldReconnectWebRtcAfterConnectedInputStall({
+        connected: true,
+        inputReadyState: 'open',
+        connectedForMs: 1_000,
+        hostSilentForMs: 6_000,
+      })
+    ).toBe(true);
   });
 });
 
