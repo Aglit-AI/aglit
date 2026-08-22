@@ -9,6 +9,7 @@ import {
 } from '../config/api';
 import { getRemoteRuntime } from '../config/remote-runtime';
 import { INITIAL_SESSION_HISTORY_PAGE_SIZE } from '../constants/sessionHistoryPagination';
+import { resolveConversationDisplayTitle } from '../utils/conversationDisplayTitle';
 import { getRemoteScopedReferenceIdFromUrl } from '../utils/remoteScopedNavigation';
 import { useProviderSettingsStore } from './providerSettingsStore';
 import { useRemoteScopeStore } from './remoteScopeStore';
@@ -281,10 +282,10 @@ const normalizeSummary = (summary: RemoteSummaryLike): P1ChatConversationSummary
     id,
     agentId: typeof summary.agentId === 'string' ? summary.agentId : 'root-agent',
     agentName: typeof summary.agentName === 'string' ? summary.agentName : 'Assistant',
-    title:
-      typeof summary.title === 'string' && summary.title.trim().length > 0
-        ? summary.title.trim()
-        : `Session ${id}`,
+    title: resolveConversationDisplayTitle({
+      title: typeof summary.title === 'string' ? summary.title : '',
+      sessionContext: normalizedSessionContext,
+    }).title,
     lastActivity,
     messageCount: typeof summary.messageCount === 'number' ? summary.messageCount : 0,
     toolExecutionCount:

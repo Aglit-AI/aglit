@@ -2293,15 +2293,12 @@ export class ChatHistoryService {
         : {}),
       ...(options.toolExecutionLimit !== undefined
         ? {
-            toolExecutionLimit:
-              toolExecutionOffset + Math.max(0, options.toolExecutionLimit) + 1,
+            toolExecutionLimit: toolExecutionOffset + Math.max(0, options.toolExecutionLimit) + 1,
           }
         : {}),
     };
     const conversations = await Promise.all(
-      metadataGroup.map(metadata =>
-        this.reconstructConversation(metadata, groupedHydrationOptions)
-      )
+      metadataGroup.map(metadata => this.reconstructConversation(metadata, groupedHydrationOptions))
     );
     const mergedConversation = this.mergeConversationsAcrossAgents(
       requestedAgentId,
@@ -2999,18 +2996,27 @@ export class ChatHistoryService {
       const fallbackTitleFromFirstUserMessage = this.buildTitleFromUserMessage(
         logScan.firstUserMessage
       );
-      const baseTitle =
+      const extractedConfigTitle =
         typeof extractedInfo.title === 'string' && extractedInfo.title.trim().length > 0
           ? extractedInfo.title.trim()
-          : fallbackTitleFromFirstUserMessage || `Session ${sessionId.split('-').pop()}`;
+          : '';
+      const preferredTitle =
+        (extractedConfigTitle && !this.isGenericConversationTitle(extractedConfigTitle)
+          ? extractedConfigTitle
+          : '') ||
+        logScan.taskTitle ||
+        fallbackTitleFromFirstUserMessage ||
+        extractedConfigTitle;
+      const baseTitle = preferredTitle || `Session ${sessionId.split('-').pop()}`;
       const titleSource: SessionConversation['sessionContext']['titleSource'] =
-        typeof extractedInfo.title === 'string' && extractedInfo.title.trim().length > 0
+        extractedConfigTitle && !this.isGenericConversationTitle(extractedConfigTitle)
           ? 'explicit'
-          : fallbackTitleFromFirstUserMessage
+          : logScan.taskTitle || fallbackTitleFromFirstUserMessage
             ? 'first_message'
             : 'session_id';
       const title =
         stripPastedTags(baseTitle).trim() ||
+        logScan.taskTitle ||
         fallbackTitleFromFirstUserMessage ||
         `Session ${sessionId.split('-').pop()}`;
       const agentName = await this.loadAgentName(sessionPath, agentId);
@@ -4999,8 +5005,10 @@ ${toolsList}
       resolved.sessionPath
     );
     const title =
-      titleOverride ??
+      (titleOverride && !this.isGenericConversationTitle(titleOverride) ? titleOverride : null) ??
+      scan.taskTitle ??
       (scan.firstUserMessage ? this.normalizePreviewSnippet(scan.firstUserMessage, 80) : null) ??
+      titleOverride ??
       `${agentName || 'Subtask'} ${params.childSessionId.split('-').pop()}`;
     const status: SubsessionSummary['status'] = isSessionActive(params.childSessionId)
       ? 'active'
@@ -5191,6 +5199,16 @@ ${toolsList}
     sessionId: string,
     providerSettings?: ProviderModelSettings
   ): { title: string; source: 'first_message' | 'external_mcp' | 'tool' | 'session_id' } {
+    for (const message of messages) {
+      if (message.role !== 'user') {
+        continue;
+      }
+      const taskTitle = this.extractTaskTitleFromMessage(message.content);
+      if (taskTitle) {
+        return { title: taskTitle, source: 'first_message' };
+      }
+    }
+
     // Try to get title from first user message
     const firstUserMessage = messages.find(m => m.role === 'user');
     if (firstUserMessage) {
@@ -5225,9 +5243,64 @@ ${toolsList}
     return { title: `Session ${sessionId.split('-').pop()}`, source: 'session_id' };
   }
 
+  private isGenericConversationTitle(title?: string | null): boolean {
+    const normalized = title?.trim() ?? '';
+    if (!normalized) {
+      return true;
+    }
+    const lower = normalized.toLowerCase();
+    if (
+      lower === 'session' ||
+      lower === 'untitled' ||
+      lower === 'untitled task' ||
+      lower === 'untitled chat' ||
+      lower === 'chat session task' ||
+      lower.startsWith('chat with ')
+    ) {
+      return true;
+    }
+    return (
+      /^session\s+[0-9a-f]{6,}(?:-[0-9a-f]+)*$/i.test(normalized) ||
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(normalized)
+    );
+  }
+
+  private extractTaskTitleFromMessage(content: string | null | undefined): string | null {
+    if (!content) {
+      return null;
+    }
+    const trimmed = stripPastedTags(content).trim();
+    if (!trimmed) {
+      return null;
+    }
+    const taskTitleMatch = trimmed.match(/^Task title:\s*(.+)$/im);
+    const explicitTaskMatch = trimmed.match(/^Task:\s*(.+)$/im);
+    const userRequestMatch = trimmed.match(
+      /(?:^|\n)User Request:\s*\n([\s\S]+?)(?:\n\n(?:Respond with|Task title:|Continue the conversation|Use a clear title)|$)/i
+    );
+    const candidate = (
+      taskTitleMatch?.[1]?.trim() ||
+      explicitTaskMatch?.[1]?.trim() ||
+      userRequestMatch?.[1]?.trim() ||
+      ''
+    )
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .find(Boolean);
+    if (!candidate) {
+      return null;
+    }
+    return candidate.length > 96 ? `${candidate.slice(0, 93).trim()}...` : candidate;
+  }
+
   private buildTitleFromUserMessage(content: string | null | undefined): string | null {
     if (!content) {
       return null;
+    }
+
+    const taskTitle = this.extractTaskTitleFromMessage(content);
+    if (taskTitle) {
+      return taskTitle;
     }
 
     const askPrefixPattern = /^ask\s+[^,]+,\s*/i;
@@ -5328,6 +5401,7 @@ ${toolsList}
 
   private async scanConversationLogLight(sessionPath: string): Promise<{
     firstUserMessage: string | null;
+    taskTitle: string | null;
     hasUserMessage: boolean;
     hasHiddenPrewarmGreeting: boolean;
     messageCount: number;
@@ -5342,6 +5416,7 @@ ${toolsList}
     if (timelineEntries.length === 0) {
       return {
         firstUserMessage: null,
+        taskTitle: null,
         hasUserMessage: false,
         hasHiddenPrewarmGreeting: false,
         messageCount: 0,
@@ -5355,6 +5430,7 @@ ${toolsList}
     }
     try {
       let firstUserMessage: string | null = null;
+      let taskTitle: string | null = null;
       let hasUserMessage = false;
       let hasHiddenPrewarmGreeting = false;
       let messageCount = 0;
@@ -5391,6 +5467,9 @@ ${toolsList}
             }
           }
           if (entry.role === 'user') {
+            if (!taskTitle) {
+              taskTitle = this.extractTaskTitleFromMessage(entry.content);
+            }
             if (entryHidden) {
               continue;
             }
@@ -5538,6 +5617,7 @@ ${toolsList}
       const latestPreviewCandidate = latestAssistantResponse ?? latestAssistantThought;
       return {
         firstUserMessage,
+        taskTitle,
         hasUserMessage,
         hasHiddenPrewarmGreeting,
         messageCount,
@@ -5555,6 +5635,7 @@ ${toolsList}
     }
     return {
       firstUserMessage: null,
+      taskTitle: null,
       hasUserMessage: false,
       hasHiddenPrewarmGreeting: false,
       messageCount: 0,

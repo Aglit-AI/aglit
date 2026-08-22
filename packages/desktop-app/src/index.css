@@ -9,6 +9,12 @@
 
 .aglit-web-mini-chat {
   zoom: 0.9;
+  border-radius: 4px !important;
+}
+
+.aglit-web-mini-chat .aglit-web-mini-chat-dialog,
+.aglit-web-mini-chat footer {
+  border-radius: 0 0 4px 4px !important;
 }
 
 /* Eliminate 300ms tap delay on mobile WebViews */
@@ -3283,8 +3289,7 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
 
 .aglit-header-chat-panel [data-testid='recent-conversation-row'] {
   border-bottom: 0;
-  border-radius: 10px;
-  padding: 8px;
+  border-radius: 8px;
 }
 
 .aglit-header-chat-panel [data-testid='recent-conversation-row']:hover {
@@ -3531,6 +3536,10 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
   background: #ffffff;
   color: #171717;
   border-radius: 28px;
+}
+
+.aglit-web-mini-chat.aglit-remote-chat-light-theme {
+  border-radius: 4px !important;
 }
 
 .aglit-new-chat-embedded-panel .aglit-new-chat-embedded-chat,

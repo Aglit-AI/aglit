@@ -59,7 +59,7 @@ export function CompactChatHeader({
   onMinimize,
   onClose,
 }: CompactChatHeaderProps) {
-  const title = chat.title.trim();
+  const title = chat.title.trim() || 'Chat';
   const ticketLabel = chat.ticketLabel?.trim() || chat.taskId?.trim() || '';
   const isMini = density === 'mini';
   const buttonClassName = isMini

@@ -1,5 +1,7 @@
 import { create } from 'zustand';
 
+import { resolveConversationDisplayTitle } from '../utils/conversationDisplayTitle';
+
 export const MAX_MINI_CHATS = 5;
 export const MIN_FLOATING_CHAT_VIEWPORT_WIDTH = 900;
 const STORAGE_KEY = 'aglit:web-chat-dock:v1';
@@ -43,13 +45,17 @@ export const resolveMiniChatTitle = (
   sessionContext: unknown,
   options?: { taskId?: string | null }
 ): { title: string; hasExplicitTitle: boolean } => {
+  const resolved = resolveConversationDisplayTitle({
+    title,
+    sessionContext,
+    taskId: options?.taskId,
+  });
+  if (resolved.title) {
+    return resolved;
+  }
   const explicitTitle = resolveExplicitMiniChatTitle(title, sessionContext);
   if (explicitTitle) {
     return { title: explicitTitle, hasExplicitTitle: true };
-  }
-  const trimmed = title?.trim() || '';
-  if (options?.taskId?.trim() && trimmed) {
-    return { title: trimmed, hasExplicitTitle: true };
   }
   return { title: '', hasExplicitTitle: false };
 };

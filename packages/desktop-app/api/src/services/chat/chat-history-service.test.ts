@@ -796,6 +796,57 @@ describe('ChatHistoryService', () => {
     expect(result.conversations[0]?.messageCount).toBe(4);
   });
 
+  it('uses a hidden task title instead of a session id for recent chats', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const agentId = 'workspace-agent';
+    const sessionId = '34cf1652-59b9-4a81-9205-131c6ded828b';
+    const sessionPath = path.join(tmpRoot, 'sessions', sessionId);
+
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify(
+        {
+          agentId,
+          providerSettings: { chatProvider: 'codex', chatModel: 'test' },
+          taskId: 'task-create-rl-prd',
+        },
+        null,
+        2
+      ),
+      'utf-8'
+    );
+
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
+    ensureSessionTimeline(sessionPath);
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'user',
+      content: 'Task title: Create RL Environment PRD\n\nYou are being invoked via p1_task.',
+      timestamp: '2026-03-21T02:00:00.000Z',
+      hiddenFromConversation: true,
+      metadata: { hiddenFromConversation: true },
+    } as any);
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'assistant',
+      content: 'I will draft the PRD next.',
+      timestamp: '2026-03-21T02:00:01.000Z',
+      metadata: { messageType: 'message' },
+    });
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'user',
+      content: 'Looks good, continue.',
+      timestamp: '2026-03-21T02:00:02.000Z',
+    });
+
+    const service = await createService(tmpRoot);
+    const result = await service.getRecentConversations({ agentId, limit: 10 });
+
+    expect(result.conversations).toHaveLength(1);
+    expect(result.conversations[0]?.title).toBe('Create RL Environment PRD');
+    expect(result.conversations[0]?.title).not.toMatch(/Session /);
+  });
+
   it('surfaces completed hidden respond_to_user tool output as the final assistant message', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
     const agentId = 'workspace-agent';

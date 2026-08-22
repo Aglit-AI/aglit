@@ -34,6 +34,11 @@ import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import { ActiveSessionEntry, useSessionStreamingStore } from '../stores/sessionStreamingStore';
+import {
+  extractTaskTitleFromMessage,
+  isGenericConversationTitle,
+  resolveConversationDisplayTitle,
+} from '../utils/conversationDisplayTitle';
 import { scheduleForegroundResume } from '../utils/foregroundResume';
 import { isTaskBackedSessionId } from '../utils/sessionStreaming';
 import { stripPastedTags } from './chat/PastedContentInput';
@@ -196,6 +201,22 @@ const sanitizeTitle = (title?: string | null, fallback?: string): string => {
   }
   const cleanedFallback = stripPastedTags(fallback ?? '').trim();
   return cleanedFallback || fallback || '';
+};
+
+const resolveRowTitle = (summary: P1ChatConversationSummary, fallback?: string): string => {
+  const resolved = resolveConversationDisplayTitle({
+    title: summary.title,
+    sessionContext: summary.sessionContext,
+    fallback,
+  });
+  if (resolved.title) {
+    return resolved.title;
+  }
+  const cleanedFallback = stripPastedTags(fallback ?? '').trim();
+  if (cleanedFallback && !isGenericConversationTitle(cleanedFallback)) {
+    return cleanedFallback;
+  }
+  return '';
 };
 
 const toTimestampMs = (value: unknown): number | null => {
@@ -1218,7 +1239,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     for (const summary of sourceSummaries) {
       const normalizedSummary: P1ChatConversationSummary = {
         ...summary,
-        title: sanitizeTitle(summary.title, t('common.sessionHistory.session')),
+        title: resolveRowTitle(summary, summary.title),
       };
       // Backend now provides status in conversation summaries - use it as a fallback
       // when SSE stream hasn't delivered the session yet (timing issue)
@@ -1259,7 +1280,20 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           agentId: activeEntry.agentId || 'unknown-agent',
           agentName:
             activeEntry.agentName || activeEntry.agentId || t('common.sidebar.activeSession'),
-          title: sanitizeTitle(activeEntry.title, t('common.sidebar.activeSession')),
+          title: resolveRowTitle(
+            {
+              id: sessionId,
+              agentId: activeEntry.agentId || 'unknown-agent',
+              agentName: activeEntry.agentName || activeEntry.agentId || '',
+              title: activeEntry.title,
+              lastActivity: coerceToISOString(lastActivity),
+              messageCount: 0,
+              toolExecutionCount: 0,
+              hasErrors: false,
+              sessionContext: existing?.summary.sessionContext,
+            } as P1ChatConversationSummary,
+            t('common.sidebar.activeSession')
+          ),
           lastActivity: coerceToISOString(lastActivity),
           messageCount: 0,
           toolExecutionCount: 0,
@@ -1353,6 +1387,21 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     visibleStreamingSessionEntries,
     summaries,
   ]);
+  const visibleDisplaySummaries = React.useMemo(
+    () =>
+      displaySummaries.filter(entry => {
+        const previewParts = resolveRecentConversationPreviewParts(
+          entry.summary,
+          conversations[entry.summary.id]
+        );
+        const previewText = stripPastedTags(
+          previewParts.latestMessage ?? previewParts.fallbackText ?? previewParts.firstMessage ?? ''
+        ).trim();
+        const title = resolveRowTitle(entry.summary);
+        return Boolean(title || previewText || entry.isActive);
+      }),
+    [conversations, displaySummaries]
+  );
   const [failedPreviewFrameSrcBySessionId, setFailedPreviewFrameSrcBySessionId] = React.useState<
     Record<string, string>
   >({});
@@ -1777,11 +1826,11 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     return (
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden px-1 pb-2">
         <div ref={conversationListRef} className="min-h-0 flex-1 overflow-y-auto scrollbar-hide">
-          {loading && displaySummaries.length === 0 ? (
+          {loading && visibleDisplaySummaries.length === 0 ? (
             <div className="flex justify-center py-2">
               <div className="h-4 w-4 rounded-full border border-slate-500 border-t-transparent animate-spin" />
             </div>
-          ) : displaySummaries.length === 0 ? (
+          ) : visibleDisplaySummaries.length === 0 ? (
             <div className="flex justify-center py-2">
               <div
                 className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/10 bg-slate-900/60 text-slate-500"
@@ -1792,7 +1841,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
             </div>
           ) : (
             <div className="space-y-1.5">
-              {displaySummaries.map(entry => {
+              {visibleDisplaySummaries.map(entry => {
                 const {
                   summary,
                   isActive,
@@ -1817,12 +1866,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   activeEntry
                 );
                 const defaultIcon = renderChannelIcon(channelType, 'text-slate-400');
-                const displayTitle = sanitizeTitle(
-                  summary.title,
-                  isActive
-                    ? t('common.sessionHistory.activeSession')
-                    : t('common.sessionHistory.session')
-                );
+                const displayTitle =
+                  resolveRowTitle(summary) ||
+                  (isActive ? sanitizeTitle(summary.agentName, 'Active chat') : '');
                 const previewFrameSrc = resolveRenderablePreviewFrameSrc(summary.id);
                 const sessionConversation = conversations[summary.id];
                 const previewParts = resolveRecentConversationPreviewParts(
@@ -1917,7 +1963,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           )}
         </div>
 
-        {displaySummaries.length > 0 ? (
+        {visibleDisplaySummaries.length > 0 ? (
           <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-10 bg-gradient-to-t from-slate-950 via-slate-950/72 to-transparent" />
         ) : null}
       </div>
@@ -2022,15 +2068,18 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 type="button"
                 data-testid="recent-conversation-row"
                 onClick={() => handleSearchResultClick(result)}
-                className="group relative w-full rounded-xl px-2 py-1.5 text-left no-underline transition-all hover:bg-neutral-100"
+                className="group relative w-full rounded-lg px-2 py-1 text-left no-underline transition-all hover:bg-neutral-100"
               >
-                <div className="flex items-center gap-3">
-                  <div className="relative flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-white bg-neutral-100 text-neutral-600 shadow-sm">
+                <div className="flex items-center gap-2.5">
+                  <div className="relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-white bg-neutral-100 text-neutral-600 shadow-sm">
                     <Search size={16} className="text-neutral-500" />
                   </div>
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <div className="truncate text-sm font-semibold text-neutral-950">
-                      {sanitizeTitle(result.title, t('common.sessionHistory.session'))}
+                      {resolveConversationDisplayTitle({
+                        title: result.title,
+                        fallback: extractTaskTitleFromMessage(result.snippet),
+                      }).title || sanitizeTitle(result.title, t('common.sessionHistory.session'))}
                     </div>
                     <div className="flex items-center gap-2 text-[11px] text-neutral-500">
                       <span className="flex-shrink-0">
@@ -2075,17 +2124,17 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           ref={conversationListRef}
           className="min-h-0 flex-1 overflow-y-auto px-1 pb-3 scrollbar-hide"
         >
-          {loading && displaySummaries.length === 0 ? (
+          {loading && visibleDisplaySummaries.length === 0 ? (
             <div className="py-2 text-center text-xs text-slate-400">
               {t('common.status.loading')}
             </div>
-          ) : displaySummaries.length === 0 ? (
+          ) : visibleDisplaySummaries.length === 0 ? (
             <div className="py-2 text-center text-xs text-slate-400">
               {resolvedEmptyStateMessage}
             </div>
           ) : (
             <div>
-              {displaySummaries.map(entry => {
+              {visibleDisplaySummaries.map(entry => {
                 const {
                   summary,
                   isActive,
@@ -2109,20 +2158,18 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   summary.sessionContext as SessionContext | undefined,
                   activeEntry
                 );
-                const displayTitle = sanitizeTitle(
-                  summary.title,
-                  isActive
-                    ? t('common.sessionHistory.activeSession')
-                    : t('common.sessionHistory.session')
-                );
+                const displayTitle =
+                  resolveRowTitle(summary) ||
+                  (isActive ? sanitizeTitle(summary.agentName, 'Active chat') : '');
                 const previewFrameSrc = resolveRenderablePreviewFrameSrc(summary.id);
                 const sessionConversation = conversations[summary.id];
                 const previewParts = resolveRecentConversationPreviewParts(
                   summary,
                   sessionConversation
                 );
-                const assistantPreviewText =
-                  previewParts.latestMessage ?? previewParts.fallbackText;
+                const assistantPreviewText = stripPastedTags(
+                  previewParts.latestMessage ?? previewParts.fallbackText ?? ''
+                ).trim();
                 const hasPreviewText = Boolean(assistantPreviewText);
                 const isHighlightedConversation =
                   isConversationHighlighted?.(summary, context) === true;
@@ -2157,14 +2204,14 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                       : { type: 'button' as const, disabled }),
                     onClick: (event: React.MouseEvent<HTMLAnchorElement | HTMLButtonElement>) =>
                       handleConversationLinkClick(event, summary, context),
-                    className: `group relative w-full rounded-xl px-2 py-1.5 text-left no-underline transition-all hover:bg-neutral-100 ${
+                    className: `group relative w-full rounded-lg px-2 py-1 text-left no-underline transition-all hover:bg-neutral-100 ${
                       isSelectedConversation ? 'bg-blue-50 ring-1 ring-blue-200' : ''
                     } ${disabled ? 'cursor-not-allowed opacity-60 hover:bg-transparent' : ''}`,
                   },
                   <>
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-2.5">
                       <div
-                        className={`relative flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 bg-neutral-100 text-neutral-600 ${
+                        className={`relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 bg-neutral-100 text-neutral-600 ${
                           isSelectedConversation ? 'border-blue-400' : 'border-white shadow-sm'
                         }`}
                       >
@@ -2252,7 +2299,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       )}
 
       {/* Bottom fade effect to indicate scrollable content */}
-      {!showSearchResults && displaySummaries.length > 0 && (
+      {!showSearchResults && visibleDisplaySummaries.length > 0 && (
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-8 rounded-b-[18px] bg-gradient-to-t from-white via-white/70 to-transparent" />
       )}
 
