@@ -6,6 +6,12 @@ const MEDIA_SESSION_REPLACE_REASONS = new Set([
   'remote-video-track-ended',
   'reconnect-retry',
   'reconnect-attempt-failed',
+  // First-connect and dead DataChannels leave video up with no mouse/keyboard
+  // until the user swaps tabs. Replace the shared peer so input can recover.
+  'input-never-opened',
+  'input-channel-closed',
+  'input-channel-error',
+  'input-control-ready-timeout',
 ]);
 
 const CONTROL_PLANE_FAILURE_REASONS = new Set([

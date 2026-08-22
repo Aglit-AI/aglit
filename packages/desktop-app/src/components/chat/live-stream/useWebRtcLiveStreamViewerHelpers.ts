@@ -139,6 +139,20 @@ export const shouldReconnectWebRtcAfterInputChannelLoss = ({
   peerConnectionState !== 'closed' &&
   (reliableChannelState !== 'open' || volatileChannelState !== 'open');
 
+export const WEBRTC_CONNECTED_INPUT_STALL_GRACE_MS = 5_000;
+
+export const shouldReconnectWebRtcAfterConnectedInputStall = ({
+  connected,
+  inputReadyState,
+  connectedForMs,
+  graceMs = WEBRTC_CONNECTED_INPUT_STALL_GRACE_MS,
+}: {
+  connected: boolean;
+  inputReadyState: RTCDataChannelState | null | undefined;
+  connectedForMs: number;
+  graceMs?: number;
+}): boolean => connected && inputReadyState !== 'open' && connectedForMs >= graceMs;
+
 export const shouldUseCloudflareRealtimeDesktopFanout = ({
   captureSpeakerAudio,
   deviceId,

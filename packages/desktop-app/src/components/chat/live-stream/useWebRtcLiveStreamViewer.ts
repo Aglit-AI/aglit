@@ -24,6 +24,7 @@ import {
   isWebRtcViewerTransportAuthReady,
   shouldPrimeRemoteSessionAuth,
   shouldBypassWebRtcActiveReconnectCooldown,
+  shouldReconnectWebRtcAfterConnectedInputStall,
   shouldReconnectWebRtcAfterInputChannelLoss,
   shouldReconnectWebRtcAfterMediaStall,
   shouldRunWebRtcViewerReconnect,
@@ -1230,6 +1231,7 @@ export const useWebRtcLiveStreamViewer = ({
             }
             recordViewerDebugStep('cloudflare-realtime-state', { state });
             if (state === 'reconnecting') {
+              webRtcStartingRef.current = true;
               setWebRtcBootstrapping(true);
             }
           },
@@ -3494,6 +3496,35 @@ export const useWebRtcLiveStreamViewer = ({
         return;
       }
       if (
+        connectedViewer &&
+        !webRtcStartingRef.current &&
+        shouldReconnectWebRtcAfterConnectedInputStall({
+          connected: true,
+          inputReadyState: webRtcInputReliableChannelRef.current?.readyState ?? null,
+          connectedForMs:
+            webRtcSinceRef.current > 0 ? Date.now() - webRtcSinceRef.current : 0,
+        })
+      ) {
+        recordViewerDebugStep('active-reconnect-input-dead', {
+          hasPeer: Boolean(peer),
+          hasWebRtcSessionId: Boolean(webRtcSessionIdRef.current),
+          inputReadyState: webRtcInputReliableChannelRef.current?.readyState ?? null,
+          connectedForMs:
+            webRtcSinceRef.current > 0 ? Date.now() - webRtcSinceRef.current : 0,
+        });
+        stopWebRtcViewer({
+          reason: 'active-reconnect-input-dead',
+          terminateRemoteSession: false,
+          preserveRemoteStream: true,
+        });
+        requestRateLimitedWebRtcReconnect('active-reconnect-input-dead', {
+          bootstrapping: true,
+          clearUnavailable: true,
+          ignoreCooldown: true,
+        });
+        return;
+      }
+      if (
         connectedViewer ||
         webRtcStartingRef.current ||
         webRtcRestartTimerRef.current != null ||
@@ -3528,12 +3559,15 @@ export const useWebRtcLiveStreamViewer = ({
     recordViewerDebugStep,
     requestRateLimitedWebRtcReconnect,
     shouldUseDedicatedWebRtc,
+    stopWebRtcViewer,
     webRtcClientActive,
     webRtcConnectTimeoutRef,
     webRtcConnectedRef,
+    webRtcInputReliableChannelRef,
     webRtcPeerRef,
     webRtcRestartTimerRef,
     webRtcSessionIdRef,
+    webRtcSinceRef,
     webRtcStartingRef,
     webRtcUnavailableMessage,
   ]);

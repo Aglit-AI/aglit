@@ -39,6 +39,7 @@ const INPUT_CONTROL_HELLO_RETRY_MS = 1_000;
 // The publisher gives each channel five seconds to open. If no protocol-ready reply follows,
 // replace this viewer promptly instead of leaving keyboard and pointer input dead for a minute.
 const INPUT_CONTROL_READY_TIMEOUT_MS = 10_000;
+const INPUT_CHANNEL_OPEN_TIMEOUT_MS = 5_000;
 // A browser fetch can remain pending indefinitely when the local tunnel, worker, or SFU drops
 // while a tab is backgrounded. The reconnect loop must never wait forever on that abandoned
 // generation: bound cleanup tightly, then give each new negotiation phase a larger budget.
@@ -91,6 +92,7 @@ export class CloudflareRealtimeViewer {
   private inputHeartbeatTimer: ReturnType<typeof setTimeout> | null = null;
   private inputControlHelloTimer: ReturnType<typeof setTimeout> | null = null;
   private inputControlReadyTimer: ReturnType<typeof setTimeout> | null = null;
+  private inputChannelOpenTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingInputHeartbeat: { nonce: string; sentAt: number } | null = null;
   private controlRestartPromise: Promise<void> | null = null;
   private inputHeartbeatSequence = 0;
@@ -427,6 +429,10 @@ export class CloudflareRealtimeViewer {
         );
       };
       const startControlHandshake = () => {
+        if (this.inputChannelOpenTimer != null) {
+          globalThis.clearTimeout(this.inputChannelOpenTimer);
+          this.inputChannelOpenTimer = null;
+        }
         this.options.onInputStateChange?.(true);
         sendControlHello();
         this.flushTakeControl();
@@ -437,9 +443,7 @@ export class CloudflareRealtimeViewer {
             inputChannel.readyState === 'open' &&
             !this.inputControlProtocolEnabled
           ) {
-            this.emitDisconnectDiagnostic('input-control-ready-timeout', { peer });
-            // Keep the open DataChannel. Disposing it made the mouse go dead
-            // while video stayed up, and replacing the peer froze the stream.
+            void this.restartControlPlane('input-control-ready-timeout');
           }
         }, INPUT_CONTROL_READY_TIMEOUT_MS);
       };
@@ -447,6 +451,15 @@ export class CloudflareRealtimeViewer {
         startControlHandshake();
       } else {
         inputChannel.addEventListener('open', startControlHandshake, { once: true });
+        this.inputChannelOpenTimer = globalThis.setTimeout(() => {
+          if (
+            !this.closed &&
+            inputChannel === this.inputChannel &&
+            inputChannel.readyState !== 'open'
+          ) {
+            void this.restartControlPlane('input-never-opened');
+          }
+        }, INPUT_CHANNEL_OPEN_TIMEOUT_MS);
       }
     } catch (error) {
       this.disposeControlPlane();
@@ -766,6 +779,10 @@ export class CloudflareRealtimeViewer {
     if (this.inputControlReadyTimer != null) {
       globalThis.clearTimeout(this.inputControlReadyTimer);
       this.inputControlReadyTimer = null;
+    }
+    if (this.inputChannelOpenTimer != null) {
+      globalThis.clearTimeout(this.inputChannelOpenTimer);
+      this.inputChannelOpenTimer = null;
     }
     this.clearInputHeartbeat();
     this.inputControlProtocolEnabled = false;

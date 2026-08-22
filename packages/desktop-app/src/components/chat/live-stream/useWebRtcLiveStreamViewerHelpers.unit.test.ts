@@ -8,6 +8,7 @@ import {
   shouldBypassWebRtcActiveReconnectCooldown,
   shouldKeepWebRtcViewerActive,
   shouldPrimeRemoteSessionAuth,
+  shouldReconnectWebRtcAfterConnectedInputStall,
   shouldReconnectWebRtcAfterInputChannelLoss,
   shouldReconnectWebRtcAfterMediaStall,
   shouldRunWebRtcViewerReconnect,
@@ -124,6 +125,30 @@ describe('WebRTC input-channel recovery', () => {
         peerConnectionState: 'closed',
         reliableChannelState: 'closed',
         volatileChannelState: 'closed',
+      })
+    ).toBe(false);
+  });
+
+  it('reconnects a live picture that never got an open input channel', () => {
+    expect(
+      shouldReconnectWebRtcAfterConnectedInputStall({
+        connected: true,
+        inputReadyState: 'connecting',
+        connectedForMs: 5_000,
+      })
+    ).toBe(true);
+    expect(
+      shouldReconnectWebRtcAfterConnectedInputStall({
+        connected: true,
+        inputReadyState: 'connecting',
+        connectedForMs: 4_999,
+      })
+    ).toBe(false);
+    expect(
+      shouldReconnectWebRtcAfterConnectedInputStall({
+        connected: true,
+        inputReadyState: 'open',
+        connectedForMs: 8_000,
       })
     ).toBe(false);
   });
