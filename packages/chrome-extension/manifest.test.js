@@ -112,6 +112,8 @@ describe('Chrome extension manifest', () => {
     );
     expect(captureHandler).toContain('screenshotCommandTimeoutMs');
     expect(captureHandler).toContain('captureBeyondViewport: false');
+    expect(captureHandler).toContain("typeof message?.fromSurface === 'boolean' ? message.fromSurface : false");
+    expect(captureHandler).not.toContain('isLikelyBlackJpegBase64');
     expect(captureHandler).toContain("format: 'jpeg'");
     expect(captureHandler).toContain('debuggerActiveOperationCounts.delete(tab.id)');
     expect(captureHandler).toContain('state.attachedTabIds.delete(tab.id)');

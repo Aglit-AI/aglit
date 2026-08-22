@@ -1440,6 +1440,7 @@ function handleMessage(message) {
         type: 'captureScreenshot',
         tabId: message.tabId,
         allowFocus: message.allowFocus,
+        fromSurface: message.fromSurface,
         requestId: message.requestId,
         auth: createMessageAuth('captureScreenshot'),
       });

@@ -6992,7 +6992,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
         const { data } = await client.send('Page.captureScreenshot', {
           format: 'png',
           quality: undefined,
-          fromSurface: true,
+          fromSurface: false,
           captureBeyondViewport: Boolean(options.fullPage),
         });
         return Buffer.from(data, 'base64');

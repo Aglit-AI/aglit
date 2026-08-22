@@ -3077,6 +3077,7 @@ export class ChromeExtensionService {
     tabId?: number;
     skipAvailabilityCheck?: boolean;
     allowFocus?: boolean;
+    fromSurface?: boolean;
     agentId?: string;
     agentName?: string;
     agentDisplayName?: string;
@@ -3102,6 +3103,9 @@ export class ChromeExtensionService {
               ...controllerMetadata,
               tabId: options?.tabId,
               allowFocus: options?.allowFocus === true,
+              ...(typeof options?.fromSurface === 'boolean'
+                ? { fromSurface: options.fromSurface }
+                : {}),
             },
             5000
           )

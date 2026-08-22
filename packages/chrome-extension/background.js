@@ -1367,7 +1367,7 @@ async function captureActionRecordingScreenshotDataUrl(tabId) {
         const captureParams = {
           format: 'jpeg',
           quality: ACTION_RECORDING_SCREENSHOT_JPEG_QUALITY,
-          fromSurface: true,
+          fromSurface: false,
         };
 
         const viewportWidth = Number(viewport?.clientWidth);
@@ -3504,6 +3504,9 @@ async function handleCaptureScreenshot(message) {
 
   const allowFocus = message?.allowFocus === true;
   const screenshotCommandTimeoutMs = Math.max(1000, Math.min(screenshotWaitTimeoutMs, 6000));
+  // Agent tabs run in the background. CDP `fromSurface: true` reads the GPU
+  // compositor, which is empty for non-visible tabs and yields a black image.
+  const fromSurface = typeof message?.fromSurface === 'boolean' ? message.fromSurface : false;
 
   try {
     const result = await withTabDebuggerActionLock(tab.id, () =>
@@ -3515,7 +3518,7 @@ async function handleCaptureScreenshot(message) {
           {
             format: 'jpeg',
             quality: 82,
-            fromSurface: true,
+            fromSurface,
             captureBeyondViewport: false,
           },
           screenshotCommandTimeoutMs
