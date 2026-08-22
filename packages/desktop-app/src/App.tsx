@@ -23,6 +23,7 @@ import { ToastContainer } from './components/ToastNotification';
 import { UpdateDialogContainer } from './components/UpdateDialog';
 import { UpgradePlanDialog } from './components/UpgradePlanDialog';
 import { WebChatDock } from './components/chat/multi-chat/WebChatDock';
+import { closeMiniChat, expandMiniChat } from './components/chat/multi-chat/miniChatNavigation';
 import {
   ProviderSetupDialog,
   VisionProviderSetupDialog,
@@ -82,10 +83,7 @@ import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
 import { useVoiceServiceStore } from './stores/voiceServiceStore';
 import { type MiniChatDescriptor, useWebChatDockStore } from './stores/webChatDockStore';
 import './utils/debugHelpers';
-import {
-  navigateToRemoteScopedChatSession,
-  syncRemoteScopedUrlForView,
-} from './utils/remoteScopedNavigation';
+import { syncRemoteScopedUrlForView } from './utils/remoteScopedNavigation';
 import { buildRemoteWorkspaceLoginUrl } from './utils/remoteWorkspaceAuthRedirect';
 import { type SetupStepKey } from './utils/setupChecks';
 import { getUserTierFromPlan, isPaidPlan } from './utils/subscriptionPlans';
@@ -420,27 +418,14 @@ function AppShell({
   const currentView = usePageStore(state => state.currentView);
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const dockChats = useWebChatDockStore(state => state.chats);
-  const closeDockChat = useWebChatDockStore(state => state.closeChat);
-  const handleCloseDockChat = useCallback(
-    (chat: MiniChatDescriptor) => {
-      closeDockChat(chat.sessionId);
-    },
-    [closeDockChat]
-  );
-  const handleExpandDockChat = useCallback(
-    (chat: MiniChatDescriptor) => {
-      closeDockChat(chat.sessionId);
-      navigateToRemoteScopedChatSession(chat.sessionId, {
-        mode: 'text',
-        agentId: chat.agentId,
-        workspaceId: chat.workspaceId,
-        deviceId: chat.deviceId,
-      });
-      setCurrentView('new-chat');
-    },
-    [closeDockChat, setCurrentView]
-  );
+  const handleCloseDockChat = useCallback((chat: MiniChatDescriptor) => {
+    closeMiniChat(chat);
+  }, []);
+  const handleExpandDockChat = useCallback((chat: MiniChatDescriptor) => {
+    expandMiniChat(chat);
+  }, []);
   const remoteRouteView = useRemoteRouteStore(state => state.view);
+  const remoteRouteSessionId = useRemoteRouteStore(state => state.sessionId);
   const remoteRouteWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
   const hydrateRemoteRouteFromLocation = useRemoteRouteStore(state => state.hydrateFromLocation);
   const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
@@ -721,10 +706,7 @@ function AppShell({
   const isDesktop = isElectronDesktopContext();
   const isBrowserHostedAppShell = !isDesktop && isBrowserHostedAppContext();
   const shouldRedirectBrowserHostedLogin =
-    isBrowserHostedAppShell &&
-    !remoteScoped &&
-    isAuthResolved &&
-    !isAuthenticated;
+    isBrowserHostedAppShell && !remoteScoped && isAuthResolved && !isAuthenticated;
   const remoteRuntime = typeof window !== 'undefined' ? getRemoteRuntime() : null;
   const isWorkspaceRemoteContext =
     typeof window !== 'undefined' &&
@@ -3112,7 +3094,9 @@ function AppShell({
       </div>
 
       <WebChatDock
-        chats={dockChats}
+        chats={dockChats.filter(
+          chat => !remoteRouteSessionId || chat.sessionId !== remoteRouteSessionId
+        )}
         onClose={handleCloseDockChat}
         onExpand={handleExpandDockChat}
       />

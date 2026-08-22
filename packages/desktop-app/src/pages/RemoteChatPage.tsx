@@ -37,6 +37,8 @@ import {
 } from '../components/aglit/aglitWorkspaceModel';
 import { ChatDialog } from '../components/chat/dialog/ChatDialog';
 import type { ChatDialogWorkspaceBrandingScope } from '../components/chat/dialog/types';
+import { CompactChatHeader } from '../components/chat/multi-chat/CompactChatHeader';
+import { leaveMiniChatSession } from '../components/chat/multi-chat/miniChatNavigation';
 import { OneTimeCodeField } from '../components/shared/OneTimeCodeField';
 import { resolveScopedSecureMediaUrl } from '../components/shared/SecureMedia';
 import {
@@ -81,6 +83,12 @@ import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
+import {
+  MIN_FLOATING_CHAT_VIEWPORT_WIDTH,
+  type MiniChatDescriptor,
+  resolveMiniChatTitle,
+  useWebChatDockStore,
+} from '../stores/webChatDockStore';
 import type { ApiAgent } from '../types/api';
 import { hasMobileRemoteAuthMaterial } from '../utils/mobileEmbed';
 import {
@@ -1328,6 +1336,79 @@ export function RemoteChatPage({
     });
   })();
   const [sessionIdParam, setSessionIdParam] = useState<string | null>(initialRouteSessionId);
+  const dockChats = useWebChatDockStore(state => state.chats);
+  const openDockChat = useWebChatDockStore(state => state.openChat);
+  const sessionConversation = useSessionConversationStore(state =>
+    sessionIdParam ? state.conversations[sessionIdParam] : undefined
+  );
+  const [wideEnoughForMiniChats, setWideEnoughForMiniChats] = useState(
+    () => typeof window !== 'undefined' && window.innerWidth >= MIN_FLOATING_CHAT_VIEWPORT_WIDTH
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const updateWidth = () => {
+      setWideEnoughForMiniChats(window.innerWidth >= MIN_FLOATING_CHAT_VIEWPORT_WIDTH);
+    };
+    updateWidth();
+    window.addEventListener('resize', updateWidth);
+    return () => window.removeEventListener('resize', updateWidth);
+  }, []);
+  const compactDockChat = useMemo<MiniChatDescriptor | null>(() => {
+    const sessionId = sessionIdParam?.trim();
+    if (!sessionId || embeddedPanel || !wideEnoughForMiniChats) {
+      return null;
+    }
+    const existing = dockChats.find(chat => chat.sessionId === sessionId);
+    if (existing) {
+      return existing;
+    }
+    const agentId = (agent?.id ?? remoteRouteAgentId ?? 'assistant').trim();
+    const participantName = agent?.name?.trim() || 'Assistant';
+    const conversationRecord = sessionConversation as
+      | (SessionConversation & { taskId?: string | null })
+      | undefined;
+    const taskId =
+      (typeof conversationRecord?.taskId === 'string' && conversationRecord.taskId.trim()) || null;
+    const title = resolveMiniChatTitle(
+      conversationRecord?.title,
+      conversationRecord?.sessionContext,
+      { taskId }
+    );
+    return {
+      sessionId,
+      agentId,
+      title: title.title,
+      hasExplicitTitle: title.hasExplicitTitle,
+      participants: [{ id: agentId, name: participantName }],
+      taskId,
+      workspaceId: effectiveWorkspaceId,
+      deviceId: remoteRouteDeviceId,
+      returnView: 'new-chat',
+    };
+  }, [
+    agent?.id,
+    agent?.name,
+    dockChats,
+    effectiveWorkspaceId,
+    embeddedPanel,
+    remoteRouteAgentId,
+    remoteRouteDeviceId,
+    sessionConversation,
+    sessionIdParam,
+    wideEnoughForMiniChats,
+  ]);
+  const handleMinimizeCompactChat = useCallback(
+    (chat: MiniChatDescriptor) => {
+      openDockChat(chat);
+      leaveMiniChatSession(chat);
+    },
+    [openDockChat]
+  );
+  const handleCloseCompactChat = useCallback((chat: MiniChatDescriptor) => {
+    leaveMiniChatSession(chat, { close: true });
+  }, []);
   const [sessionContextParam, setSessionContextParam] = useState<string | null>(null);
   const [chatModeParam, setChatModeParam] = useState<ChatUIMode>('text');
   const [sessionExampleFilterParam, setSessionExampleFilterParam] = useState<
@@ -6140,6 +6221,13 @@ export function RemoteChatPage({
       />
       {hasMainContent ? (
         <main className="flex flex-1 min-h-0 max-h-full flex-col overflow-hidden">
+          {compactDockChat ? (
+            <CompactChatHeader
+              chat={compactDockChat}
+              onMinimize={handleMinimizeCompactChat}
+              onClose={handleCloseCompactChat}
+            />
+          ) : null}
           <ChatDialog
             key={remoteChatDialogKey}
             isOpen={true}

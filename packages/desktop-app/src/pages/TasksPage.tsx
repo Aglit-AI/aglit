@@ -86,7 +86,7 @@ import { useTasksSurfaceStore } from '../stores/tasksSurfaceStore';
 import type { TasksSurfaceView } from '../stores/tasksSurfaceStore';
 import {
   type MiniChatDescriptor,
-  resolveExplicitMiniChatTitle,
+  resolveMiniChatTitle,
   useWebChatDockStore,
 } from '../stores/webChatDockStore';
 import { matchesWorkspace, resolveManagedTaskSource } from '../utils/aglitWorkspace';
@@ -2505,10 +2505,12 @@ export const TasksPage = React.memo(function TasksPage() {
       }
       const resolvedAgentId = summary.agentId?.trim() || taskAgentId;
       if (typeof window !== 'undefined' && window.innerWidth >= MIN_FLOATING_CHAT_VIEWPORT_WIDTH) {
+        const nextTitle = resolveMiniChatTitle(summary.title, summary.sessionContext, { taskId });
         openMiniChat({
           sessionId,
           agentId: resolvedAgentId,
-          title: summary.title?.trim() || 'Task chat',
+          title: nextTitle.title,
+          hasExplicitTitle: nextTitle.hasExplicitTitle,
           participants: [
             {
               id: resolvedAgentId,
@@ -2518,6 +2520,7 @@ export const TasksPage = React.memo(function TasksPage() {
           taskId,
           workspaceId: selectedWorkspaceTaskScopeId,
           deviceId: taskDeviceId,
+          returnView: 'tasks',
         });
         return;
       }
@@ -2547,17 +2550,20 @@ export const TasksPage = React.memo(function TasksPage() {
         handleTaskClick(summary);
         return;
       }
+      const taskId = getSummaryTaskId(summary);
+      const nextTitle = resolveMiniChatTitle(summary.title, summary.sessionContext, { taskId });
       const nextChat: MiniChatDescriptor = {
         sessionId,
         agentId: resolvedAgentId,
-        title: resolveExplicitMiniChatTitle(summary.title, summary.sessionContext),
-        hasExplicitTitle: summary.sessionContext?.titleSource === 'explicit',
+        title: nextTitle.title,
+        hasExplicitTitle: nextTitle.hasExplicitTitle,
         participants: [
           { id: resolvedAgentId, name: summary.agentName?.trim() || tasksAgentName || 'Assistant' },
         ],
-        taskId: getSummaryTaskId(summary),
+        taskId,
         workspaceId: selectedWorkspaceTaskScopeId,
         deviceId: taskDeviceId,
+        returnView: 'tasks',
       };
       openMiniChat(nextChat);
     },

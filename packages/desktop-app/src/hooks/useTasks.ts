@@ -1,15 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import type { components } from '@aglit-ai/types/generated/desktop-api-types';
 import { runtimeAPI } from '../api/runtime-api';
 import { getRemoteDeviceId } from '../config/api';
 import { getRemoteRuntime, hasRemoteWorkspaceContext } from '../config/remote-runtime';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { executeTool } from './useToolsAPI';
-import {
-  normalizeCreateTaskPayload,
-  type CreateTaskMutationPayload,
-} from './taskMutationPayload';
+import { normalizeCreateTaskPayload, type CreateTaskMutationPayload } from './taskMutationPayload';
 import { buildManagedSourceStableKey, resolveManagedTaskSource } from '../utils/aglitWorkspace';
 import {
   getTaskRunAgentIdFromRunResponse,
@@ -19,6 +16,7 @@ import { requireTouchId, shouldRequireTouchId } from '../utils/touchId';
 
 const taskKeys = {
   all: ['tasks'] as const,
+  listPrefix: () => [...taskKeys.all, 'list'] as const,
   list: (workspaceId?: string | null, agentId?: string | null, deviceId?: string | null) =>
     workspaceId && workspaceId.trim().length > 0
       ? ([
@@ -126,6 +124,17 @@ const sortTasksByActivity = (tasks: Task[]): Task[] =>
     }
     return a.id.localeCompare(b.id);
   });
+
+const syncTaskListCaches = (queryClient: QueryClient, task?: Task): void => {
+  queryClient.invalidateQueries({ queryKey: taskKeys.listPrefix() });
+  if (!task) {
+    return;
+  }
+  queryClient.setQueriesData<Task[]>({ queryKey: taskKeys.listPrefix() }, current =>
+    mergeTaskIntoTaskList(current, task)
+  );
+  queryClient.setQueryData(taskKeys.detail(task.id), task);
+};
 
 const mergeTaskIntoTaskList = (tasks: readonly Task[] | undefined, nextTask: Task): Task[] => {
   const currentTasks = tasks ? [...tasks] : [];
@@ -469,21 +478,7 @@ export function useCreateTask() {
       return normalizeTask(result.data.task as ApiTask);
     },
     onSuccess: task => {
-      queryClient.invalidateQueries({ queryKey: taskKeys.all });
-      queryClient.setQueryData<Task[]>(taskKeys.list(), current =>
-        mergeTaskIntoTaskList(current, task)
-      );
-      const workspaceId =
-        typeof (task as { workspaceId?: unknown }).workspaceId === 'string'
-          ? (task as { workspaceId: string }).workspaceId.trim()
-          : '';
-      if (workspaceId) {
-        queryClient.setQueriesData<Task[]>(
-          { queryKey: [...taskKeys.all, 'list', workspaceId] },
-          current => mergeTaskIntoTaskList(current, task)
-        );
-      }
-      queryClient.setQueryData(taskKeys.detail(task.id), task);
+      syncTaskListCaches(queryClient, task);
     },
   });
 }
@@ -538,11 +533,7 @@ export function useUpdateTask() {
       return normalizeTask(updateData.task);
     },
     onSuccess: task => {
-      queryClient.invalidateQueries({ queryKey: taskKeys.list() });
-      queryClient.setQueryData<Task[]>(taskKeys.list(), current =>
-        mergeTaskIntoTaskList(current, task)
-      );
-      queryClient.setQueryData(taskKeys.detail(task.id), task);
+      syncTaskListCaches(queryClient, task);
     },
   });
 }
@@ -563,7 +554,7 @@ export function useDeleteTask() {
       }
     },
     onSuccess: (_data, taskId) => {
-      queryClient.invalidateQueries({ queryKey: taskKeys.list() });
+      syncTaskListCaches(queryClient);
       queryClient.removeQueries({ queryKey: taskKeys.detail(taskId) });
       queryClient.invalidateQueries({ queryKey: taskKeys.runs(taskId) });
     },
@@ -593,6 +584,7 @@ export function useCancelTask() {
     },
     onSuccess: (_response, taskId) => {
       queryClient.invalidateQueries({ queryKey: taskKeys.runs(taskId) });
+      syncTaskListCaches(queryClient);
     },
   });
 }
@@ -670,7 +662,7 @@ export function useRunTask() {
     onSuccess: (_response, variables) => {
       queryClient.invalidateQueries({ queryKey: taskKeys.runs(variables.taskId) });
       queryClient.invalidateQueries({ queryKey: taskKeys.detail(variables.taskId) });
-      queryClient.invalidateQueries({ queryKey: taskKeys.list() });
+      syncTaskListCaches(queryClient);
     },
   });
 }
@@ -732,7 +724,6 @@ export function useRecordTaskRun() {
     },
   });
 }
-
 
 // --- Remote workspace tasks caching (localStorage) ---
 // Mirrors the recents pattern: persist successful task lists per (device,workspace) so that

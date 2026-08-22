@@ -146,7 +146,7 @@ import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import {
   type MiniChatDescriptor,
-  resolveExplicitMiniChatTitle,
+  resolveMiniChatTitle,
   useWebChatDockStore,
 } from '../stores/webChatDockStore';
 import type { ApiAgent } from '../types/api';
@@ -4411,14 +4411,16 @@ export const NewChatPage = React.memo(function NewChatPage() {
         return;
       }
       const participantName = summary.agentName?.trim() || 'Assistant';
+      const nextTitle = resolveMiniChatTitle(summary.title, summary.sessionContext);
       const nextChat: MiniChatDescriptor = {
         sessionId,
         agentId: resolvedAgentId,
-        title: resolveExplicitMiniChatTitle(summary.title, summary.sessionContext),
-        hasExplicitTitle: summary.sessionContext?.titleSource === 'explicit',
+        title: nextTitle.title,
+        hasExplicitTitle: nextTitle.hasExplicitTitle,
         participants: [{ id: resolvedAgentId, name: participantName }],
         workspaceId: effectiveRemoteWorkspaceTaskScopeId,
         deviceId: effectiveRemoteDeviceId,
+        returnView: 'new-chat',
       };
       openMiniChat(nextChat);
     },

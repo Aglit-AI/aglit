@@ -1048,10 +1048,11 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       });
       return;
     }
+    lastIdentityFetchKeyRef.current = recentConversationsIdentityKey;
     setRequestedLimit(RECENT_CONVERSATIONS_PAGE_SIZE);
     void fetchSummaries(RECENT_CONVERSATIONS_PAGE_SIZE, 0).then(success => {
-      if (success) {
-        lastIdentityFetchKeyRef.current = recentConversationsIdentityKey;
+      if (!success && lastIdentityFetchKeyRef.current === recentConversationsIdentityKey) {
+        lastIdentityFetchKeyRef.current = null;
       }
     });
   }, [
@@ -1061,8 +1062,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     isSharedRemoteWorkspaceContext,
     recentConversationsIdentityKey,
     remoteWorkspaceAuthReady,
-    requestedLimit,
-    summaries.length,
   ]);
 
   // Fallback polling only when SSE is disconnected
@@ -1275,10 +1274,15 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
               ?.sessionContext as P1ChatConversationSummary['sessionContext']),
         };
 
+        const historyTitleIsExplicit =
+          existing?.summary.sessionContext?.titleSource === 'explicit' &&
+          Boolean(existing.summary.title?.trim());
         const mergedSummary = existing
           ? {
               ...existing.summary,
-              title: sanitizeTitle(activeEntry.title, existing.summary.title),
+              title: historyTitleIsExplicit
+                ? existing.summary.title
+                : sanitizeTitle(activeEntry.title, existing.summary.title),
               agentName:
                 existing.summary.agentName || activeEntry.agentName || existing.summary.agentId,
               lastActivity: activeEntry.lastActivity

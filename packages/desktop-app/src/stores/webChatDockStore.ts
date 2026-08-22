@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 
 export const MAX_MINI_CHATS = 5;
+export const MIN_FLOATING_CHAT_VIEWPORT_WIDTH = 900;
 const STORAGE_KEY = 'aglit:web-chat-dock:v1';
 
 export type MiniChatParticipant = {
@@ -9,27 +10,52 @@ export type MiniChatParticipant = {
   imageUrl?: string | null;
 };
 
+export type MiniChatReturnView = 'tasks' | 'new-chat';
+
 export type MiniChatDescriptor = {
   sessionId: string;
   agentId: string;
   title: string;
   participants: MiniChatParticipant[];
   taskId?: string | null;
+  ticketLabel?: string | null;
   workspaceId?: string | null;
   deviceId?: string | null;
   hasExplicitTitle?: boolean;
+  returnView?: MiniChatReturnView;
 };
+
+const readContextRecord = (sessionContext: unknown): Record<string, unknown> | null =>
+  sessionContext && typeof sessionContext === 'object'
+    ? (sessionContext as Record<string, unknown>)
+    : null;
 
 export const resolveExplicitMiniChatTitle = (
   title: string | null | undefined,
   sessionContext: unknown
 ): string => {
-  const context =
-    sessionContext && typeof sessionContext === 'object'
-      ? (sessionContext as Record<string, unknown>)
-      : null;
+  const context = readContextRecord(sessionContext);
   return context?.titleSource === 'explicit' ? title?.trim() || '' : '';
 };
+
+export const resolveMiniChatTitle = (
+  title: string | null | undefined,
+  sessionContext: unknown,
+  options?: { taskId?: string | null }
+): { title: string; hasExplicitTitle: boolean } => {
+  const explicitTitle = resolveExplicitMiniChatTitle(title, sessionContext);
+  if (explicitTitle) {
+    return { title: explicitTitle, hasExplicitTitle: true };
+  }
+  const trimmed = title?.trim() || '';
+  if (options?.taskId?.trim() && trimmed) {
+    return { title: trimmed, hasExplicitTitle: true };
+  }
+  return { title: '', hasExplicitTitle: false };
+};
+
+const resolveReturnView = (value: unknown): MiniChatReturnView | undefined =>
+  value === 'tasks' || value === 'new-chat' ? value : undefined;
 
 type WebChatDockState = {
   chats: MiniChatDescriptor[];
@@ -66,9 +92,11 @@ const normalizeChat = (value: unknown): MiniChatDescriptor | null => {
     participants:
       participants.length > 0 ? participants : [{ id: agentId, name: 'Assistant', imageUrl: null }],
     taskId: candidate.taskId?.trim() || null,
+    ticketLabel: candidate.ticketLabel?.trim() || null,
     workspaceId: candidate.workspaceId?.trim() || null,
     deviceId: candidate.deviceId?.trim() || null,
     hasExplicitTitle: candidate.hasExplicitTitle === true,
+    returnView: resolveReturnView(candidate.returnView),
   };
 };
 
@@ -110,10 +138,15 @@ export const useWebChatDockStore = create<WebChatDockState>(set => ({
         return state;
       }
       const existing = state.chats.find(item => item.sessionId === normalized.sessionId);
-      const next =
-        existing?.hasExplicitTitle === true
-          ? { ...normalized, title: existing.title, hasExplicitTitle: true }
-          : normalized;
+      const next = {
+        ...normalized,
+        ...(existing?.hasExplicitTitle === true
+          ? { title: existing.title, hasExplicitTitle: true }
+          : {}),
+        returnView: normalized.returnView ?? existing?.returnView,
+        ticketLabel: normalized.ticketLabel || existing?.ticketLabel || null,
+        taskId: normalized.taskId || existing?.taskId || null,
+      };
       const chats = [
         ...state.chats.filter(existing => existing.sessionId !== normalized.sessionId),
         next,
