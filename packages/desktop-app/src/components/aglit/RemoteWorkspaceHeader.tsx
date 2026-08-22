@@ -175,7 +175,7 @@ export function RemoteWorkspaceHeader({
               </button>
               {chatsOpen && chatsPanel ? (
                 <div
-                  className="aglit-header-chat-panel absolute right-0 top-[calc(100%+0.55rem)] z-50 flex h-[min(480px,calc(100vh-6rem))] w-[min(340px,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-[0_20px_55px_rgba(15,23,42,0.18)]"
+                  className="aglit-header-chat-panel absolute right-0 top-[calc(100%+0.55rem)] z-50 flex max-h-[min(480px,calc(100vh-6rem))] w-[min(340px,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-[0_20px_55px_rgba(15,23,42,0.18)]"
                   role="dialog"
                   aria-label="Recent chats"
                 >

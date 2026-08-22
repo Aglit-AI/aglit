@@ -1391,9 +1391,22 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     () =>
       displaySummaries.filter(entry => {
         const title = resolveRowTitle(entry.summary);
-        return Boolean(title || entry.isActive);
+        if (title) {
+          return true;
+        }
+        if (!entry.isActive || entry.isSynthetic) {
+          return false;
+        }
+        const previewParts = resolveRecentConversationPreviewParts(
+          entry.summary,
+          conversations[entry.summary.id]
+        );
+        const previewText = stripPastedTags(
+          previewParts.latestMessage ?? previewParts.fallbackText ?? previewParts.firstMessage ?? ''
+        ).trim();
+        return Boolean(previewText);
       }),
-    [displaySummaries]
+    [conversations, displaySummaries]
   );
   const [failedPreviewFrameSrcBySessionId, setFailedPreviewFrameSrcBySessionId] = React.useState<
     Record<string, string>
@@ -1964,7 +1977,11 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   }
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-b-[18px] bg-white text-neutral-950">
+    <div
+      className={`relative flex min-h-0 flex-col overflow-hidden bg-white text-neutral-950 ${
+        hideHeader ? 'h-auto' : 'min-h-0 flex-1 rounded-b-[18px]'
+      }`}
+    >
       {!hideHeader && (
         <div className="relative px-3 py-2 pb-1 flex-shrink-0 min-h-[44px] flex items-center justify-end">
           <div className="text-xs font-semibold text-slate-400 mr-auto">{resolvedTitle}</div>
@@ -2047,7 +2064,11 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
 
       {/* Search Results */}
       {showSearchResults && searchResults.length > 0 && (
-        <div className="min-h-0 flex-1 overflow-y-auto px-1 pb-3 scrollbar-hide">
+        <div
+          className={`min-h-0 overflow-y-auto px-1 pb-2 scrollbar-hide ${
+            hideHeader ? '' : 'flex-1 pb-3'
+          }`}
+        >
           <div className="px-3 pb-1 text-[11px] font-medium text-neutral-500">
             {t('common.sessionHistory.searchResultsFor', {
               count: searchResults.length,
@@ -2115,7 +2136,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       {!showSearchResults && (
         <div
           ref={conversationListRef}
-          className="min-h-0 flex-1 overflow-y-auto px-1 pb-3 scrollbar-hide"
+          className={`min-h-0 overflow-y-auto px-1 pb-2 scrollbar-hide ${
+            hideHeader ? '' : 'flex-1 pb-3'
+          }`}
         >
           {loading && visibleDisplaySummaries.length === 0 ? (
             <div className="py-2 text-center text-xs text-slate-400">
@@ -2293,10 +2316,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         </div>
       )}
 
-      {/* Bottom fade effect to indicate scrollable content */}
-      {!showSearchResults && visibleDisplaySummaries.length > 0 && (
+      {!hideHeader && !showSearchResults && visibleDisplaySummaries.length > 0 ? (
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-8 rounded-b-[18px] bg-gradient-to-t from-white via-white/70 to-transparent" />
-      )}
+      ) : null}
 
       {/*
       <Dialog

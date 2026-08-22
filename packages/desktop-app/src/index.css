@@ -3295,8 +3295,15 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
 }
 
 .aglit-header-chat-panel {
+  height: auto;
+  max-height: min(480px, calc(100vh - 6rem));
   text-transform: none;
   letter-spacing: 0;
+}
+
+.aglit-header-chat-panel > * {
+  flex: 0 1 auto;
+  min-height: 0;
 }
 
 .aglit-header-chat-panel [data-testid='recent-conversation-row'] {
