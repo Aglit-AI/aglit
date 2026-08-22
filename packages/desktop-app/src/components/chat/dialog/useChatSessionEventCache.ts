@@ -131,7 +131,7 @@ export const useChatSessionEventCache = ({
             return !nextToolIds.has(toolId);
           });
           if (preservedTools.length === 0) {
-            return conversation;
+            return mergedConversation;
           }
           const normalizedPreservedTools = conversationHasFinalAssistant
             ? normalizeConversationToolExecutions({

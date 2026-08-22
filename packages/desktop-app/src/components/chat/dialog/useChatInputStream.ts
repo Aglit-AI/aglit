@@ -89,6 +89,7 @@ export const useChatInputStream = (
       recordUserMessage?: boolean;
       attachments?: any[] | null;
       voiceMode?: boolean;
+      clientMessageId?: string;
     }) => {
       const feTimingStart = performance.now();
       console.log(`⏱️ [FE:TIMING] handleStream started at ${new Date().toISOString()}`);
@@ -99,6 +100,7 @@ export const useChatInputStream = (
         recordUserMessage = true,
         attachments,
         voiceMode = false,
+        clientMessageId: requestedClientMessageId,
       } = payload;
       const trimmed = userMessage.trim();
       if (!trimmed) {
@@ -523,11 +525,16 @@ export const useChatInputStream = (
             }))
           : null;
 
+      const normalizedClientMessageId =
+        typeof requestedClientMessageId === 'string' && requestedClientMessageId.trim().length > 0
+          ? requestedClientMessageId.trim()
+          : '';
       const userMessageRecord: SessionMessage | null = shouldRecordUser
         ? ({
             role: 'user',
             content: trimmed,
             timestamp: new Date(),
+            ...(normalizedClientMessageId ? { clientMessageId: normalizedClientMessageId } : {}),
             ...(uiAttachments && uiAttachments.length > 0 ? { attachments: uiAttachments } : {}),
           } as SessionMessage)
         : null;

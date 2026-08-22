@@ -71,7 +71,6 @@ const appendRemoteScopedLaunchMessage = (sessionId: string, message: string): st
 
   const clientMessageId = `remote-new-chat-${sessionId}`;
   const optimisticMessage: SessionMessage = {
-    id: clientMessageId,
     clientMessageId,
     role: 'user',
     content: trimmed,
@@ -254,7 +253,10 @@ export const useNewChatLaunchHandlers = ({
           refreshRecentConversations();
           void ensureDraftSession();
         } catch (error) {
-          removeRemoteScopedLaunchMessage(optimisticLaunchSessionId ?? '', optimisticLaunchMessageId);
+          removeRemoteScopedLaunchMessage(
+            optimisticLaunchSessionId ?? '',
+            optimisticLaunchMessageId
+          );
           console.error('[NewChatPage] Failed to launch scoped remote phrase:', error);
           showError('Failed to start a new chat session.');
         } finally {

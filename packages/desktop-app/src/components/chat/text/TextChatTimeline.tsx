@@ -725,8 +725,34 @@ export function buildTimelineItems(
         if (stableMessageId && seenUserMessageIds.has(stableMessageId)) {
           return;
         }
+        const metadata =
+          displayMessage.metadata && typeof displayMessage.metadata === 'object'
+            ? (displayMessage.metadata as Record<string, unknown>)
+            : null;
+        const source = typeof metadata?.source === 'string' ? metadata.source : '';
+        const isEchoPlaceholder =
+          displayMessage.status === 'queued' ||
+          source === 'local_optimistic_text_send' ||
+          source === 'remote_new_chat_handoff' ||
+          source === 'remote_scoped_launch' ||
+          source === 'queued_user_message' ||
+          clientMessageId.startsWith('local-optimistic-') ||
+          clientMessageId.startsWith('remote-new-chat-') ||
+          explicitMessageId.startsWith('local-optimistic-') ||
+          explicitMessageId.startsWith('remote-new-chat-');
+        const normalizedUserText = messageText.replace(/\s+/g, ' ').trim();
+        if (
+          isEchoPlaceholder &&
+          normalizedUserText &&
+          seenUserMessageIds.has(`text:${normalizedUserText}`)
+        ) {
+          return;
+        }
         if (stableMessageId) {
           seenUserMessageIds.add(stableMessageId);
+        }
+        if (normalizedUserText) {
+          seenUserMessageIds.add(`text:${normalizedUserText}`);
         }
       }
       if (displayMessage.role === 'assistant' && messageText.length === 0) {

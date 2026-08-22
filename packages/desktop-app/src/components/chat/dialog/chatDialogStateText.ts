@@ -218,7 +218,15 @@ export const stripSystemPromptPrefix = (content: string): string => {
 const CLIENT_MESSAGE_ID_KEY = '__clientMessageId';
 const CLIENT_MESSAGE_ID_PREFIX = 'client-msg:';
 const LOCAL_OPTIMISTIC_ID_PREFIX = 'local-optimistic-';
+const REMOTE_NEW_CHAT_ID_PREFIX = 'remote-new-chat-';
 const LOCAL_OPTIMISTIC_SOURCE = 'local_optimistic_text_send';
+const CLIENT_ECHO_SOURCE_VALUES = new Set([
+  LOCAL_OPTIMISTIC_SOURCE,
+  'queued_user_message',
+  'remote_new_chat_handoff',
+  'remote_scoped_launch',
+  'hidden_queued_user_message',
+]);
 const CLIENT_ECHO_DEDUPE_WINDOW_MS = 5 * 60 * 1000;
 
 type ConversationMessage = SessionConversation['messages'][number];
@@ -241,13 +249,35 @@ const hasClientSideMessageEvidence = (message: ConversationMessage): boolean => 
   const messageId = getMessageStringField(message, 'id');
   if (
     messageId?.startsWith(CLIENT_MESSAGE_ID_PREFIX) ||
-    messageId?.startsWith(LOCAL_OPTIMISTIC_ID_PREFIX)
+    messageId?.startsWith(LOCAL_OPTIMISTIC_ID_PREFIX) ||
+    messageId?.startsWith(REMOTE_NEW_CHAT_ID_PREFIX)
   ) {
     return true;
   }
 
   const metadata = asRecord(asRecord(message)?.metadata);
-  return metadata?.source === LOCAL_OPTIMISTIC_SOURCE;
+  return typeof metadata?.source === 'string' && CLIENT_ECHO_SOURCE_VALUES.has(metadata.source);
+};
+
+const isClientEchoPlaceholder = (message: ConversationMessage): boolean => {
+  if (message.role !== 'user') {
+    return false;
+  }
+  if (asRecord(message)?.status === 'queued') {
+    return true;
+  }
+  const metadata = asRecord(asRecord(message)?.metadata);
+  if (typeof metadata?.source === 'string' && CLIENT_ECHO_SOURCE_VALUES.has(metadata.source)) {
+    return true;
+  }
+  const messageId = getMessageStringField(message, 'id') ?? '';
+  const clientMessageId = getClientMessageId(message) ?? '';
+  return (
+    messageId.startsWith(LOCAL_OPTIMISTIC_ID_PREFIX) ||
+    messageId.startsWith(REMOTE_NEW_CHAT_ID_PREFIX) ||
+    clientMessageId.startsWith(LOCAL_OPTIMISTIC_ID_PREFIX) ||
+    clientMessageId.startsWith(REMOTE_NEW_CHAT_ID_PREFIX)
+  );
 };
 
 const normalizeUserMessageContent = (message: ConversationMessage): string | null => {
@@ -325,11 +355,15 @@ const shouldDedupeUserMessageEcho = (
 
   const previousClientId = getClientMessageId(previous);
   const nextClientId = getClientMessageId(next);
-  if (previousClientId && nextClientId) {
-    return previousClientId === nextClientId;
+  if (previousClientId && nextClientId && previousClientId === nextClientId) {
+    return true;
+  }
+  const echo = isClientEchoPlaceholder(previous) || isClientEchoPlaceholder(next);
+  if (previousClientId && nextClientId && previousClientId !== nextClientId && !echo) {
+    return false;
   }
 
-  if (!hasClientSideMessageEvidence(previous) && !hasClientSideMessageEvidence(next)) {
+  if (!echo && !hasClientSideMessageEvidence(previous) && !hasClientSideMessageEvidence(next)) {
     return false;
   }
 

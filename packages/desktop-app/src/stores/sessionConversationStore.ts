@@ -274,14 +274,61 @@ const preferMessageForDuplicate = (
   };
 };
 
-const isWeakUserDelivery = (message: SessionMessage): boolean => {
+const USER_ECHO_COLLAPSE_WINDOW_MS = 5 * 60 * 1000;
+const CLIENT_ECHO_SOURCE_VALUES = new Set([
+  'queued_user_message',
+  'local_optimistic_text_send',
+  'remote_new_chat_handoff',
+  'remote_scoped_launch',
+  'hidden_queued_user_message',
+]);
+
+const getUserMessageSource = (message: SessionMessage): string => {
+  const metadata =
+    message.metadata && typeof message.metadata === 'object'
+      ? (message.metadata as Record<string, unknown>)
+      : null;
+  return typeof metadata?.source === 'string' ? metadata.source.trim() : '';
+};
+
+const looksLikeClientEchoId = (value: string): boolean =>
+  value.startsWith('local-optimistic-') || value.startsWith('remote-new-chat-');
+
+const isClientEchoPlaceholder = (message: SessionMessage): boolean => {
   if (message.role !== 'user') {
     return false;
   }
   if (message.status === 'queued') {
     return true;
   }
+  if (CLIENT_ECHO_SOURCE_VALUES.has(getUserMessageSource(message))) {
+    return true;
+  }
+  return (
+    looksLikeClientEchoId(getExplicitMessageId(message)) ||
+    looksLikeClientEchoId(
+      typeof message.clientMessageId === 'string' ? message.clientMessageId.trim() : ''
+    )
+  );
+};
+
+const isWeakUserDelivery = (message: SessionMessage): boolean => {
+  if (message.role !== 'user') {
+    return false;
+  }
+  if (isClientEchoPlaceholder(message)) {
+    return true;
+  }
   return !getExplicitMessageId(message);
+};
+
+const userMessagesAreClose = (left: SessionMessage, right: SessionMessage): boolean => {
+  const leftTimestamp = normalizeDialogTimestamp(left.timestamp);
+  const rightTimestamp = normalizeDialogTimestamp(right.timestamp);
+  if (!Number.isFinite(leftTimestamp) || !Number.isFinite(rightTimestamp)) {
+    return true;
+  }
+  return Math.abs(leftTimestamp - rightTimestamp) <= USER_ECHO_COLLAPSE_WINDOW_MS;
 };
 
 const collapseEquivalentUserDeliveries = (messages: SessionMessage[]): SessionMessage[] => {
@@ -303,15 +350,22 @@ const collapseEquivalentUserDeliveries = (messages: SessionMessage[]): SessionMe
         return false;
       }
       const existingId = getExplicitMessageId(existing);
-      if (existingId && incomingId && existingId !== incomingId) {
-        return false;
-      }
       const existingClient =
         typeof existing.clientMessageId === 'string' ? existing.clientMessageId.trim() : '';
-      if (existingClient && incomingClient && existingClient !== incomingClient) {
+      const echo = isClientEchoPlaceholder(existing) || isClientEchoPlaceholder(message);
+      const closeEnough = echo ? userMessagesAreClose(existing, message) : true;
+      if (existingId && incomingId && existingId !== incomingId && !(echo && closeEnough)) {
         return false;
       }
-      return isWeakUserDelivery(existing) || isWeakUserDelivery(message);
+      if (
+        existingClient &&
+        incomingClient &&
+        existingClient !== incomingClient &&
+        !(echo && closeEnough)
+      ) {
+        return false;
+      }
+      return echo || isWeakUserDelivery(existing) || isWeakUserDelivery(message);
     });
     if (matchIndex === -1) {
       collapsed.push(message);

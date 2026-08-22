@@ -4774,7 +4774,6 @@ export function RemoteChatPage({
 
       if (shouldAppendOptimisticLaunchMessage && clientMessageId) {
         appendConversationMessage(normalizedSessionId, {
-          id: clientMessageId,
           clientMessageId,
           role: 'user',
           content: trimmedMessage,

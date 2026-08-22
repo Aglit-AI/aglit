@@ -404,6 +404,40 @@ describe('sanitizeConversationUserMessages', () => {
     expect(sanitized.messages[0].id).toBe('server-copy');
   });
 
+  it('dedupes launch, local optimistic, and server copies with distinct ids', () => {
+    const conversation = buildConversation([
+      {
+        id: 'remote-new-chat-session-1',
+        clientMessageId: 'remote-new-chat-session-1',
+        role: 'user',
+        content: 'hi there',
+        timestamp: new Date('2026-08-22T22:49:11.000Z'),
+        status: 'queued',
+        metadata: { source: 'remote_new_chat_handoff' },
+      },
+      {
+        id: 'local-optimistic-session-1-abc',
+        clientMessageId: 'local-optimistic-session-1-abc',
+        role: 'user',
+        content: 'hi there',
+        timestamp: new Date('2026-08-22T22:49:11.050Z'),
+        status: 'sent',
+        metadata: { source: 'local_optimistic_text_send' },
+      },
+      {
+        id: 'session-1:aglit-agle-agent:message:5',
+        role: 'user',
+        content: 'hi there',
+        timestamp: new Date('2026-08-22T22:49:11.109Z'),
+      },
+    ]);
+
+    const sanitized = sanitizeConversationUserMessages(conversation);
+
+    expect(sanitized.messages).toHaveLength(1);
+    expect(sanitized.messages[0].id).toBe('session-1:aglit-agle-agent:message:5');
+  });
+
   it('keeps repeated user messages when neither copy has client-side evidence', () => {
     const conversation = buildConversation([
       {

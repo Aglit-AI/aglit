@@ -11,6 +11,7 @@ type HandleStreamPayload = {
   recordUserMessage?: boolean;
   attachments?: ChatAttachmentPayload[] | null;
   voiceMode?: boolean;
+  clientMessageId?: string;
 };
 
 export type UseChatInputActionsParams = {
@@ -114,7 +115,10 @@ export const useChatInputActions = ({
   queueMessageToSession,
 }: UseChatInputActionsParams) => {
   const handleSendMessage = useCallback(
-    async (options?: { attachments?: ChatAttachmentPayload[] | null }) => {
+    async (options?: {
+      attachments?: ChatAttachmentPayload[] | null;
+      clientMessageId?: string;
+    }) => {
       const trimmed = message.trim();
       if (!trimmed) return;
 
@@ -122,11 +126,13 @@ export const useChatInputActions = ({
         Array.isArray(options?.attachments) && options.attachments.length > 0
           ? options.attachments
           : undefined;
+      const clientMessageId = options?.clientMessageId?.trim() || undefined;
 
       setMessage('');
       await handleStream({
         message: ensureAskPrefix(resolvedAgentName ?? agentId ?? undefined, trimmed),
         attachments,
+        ...(clientMessageId ? { clientMessageId } : {}),
       });
     },
     [resolvedAgentName, agentId, handleStream, message, setMessage]

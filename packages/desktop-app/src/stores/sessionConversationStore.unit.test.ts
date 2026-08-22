@@ -123,6 +123,49 @@ describe('mergeConversationPreservingLocalState user messages', () => {
     expect(userMessages[0]?.content).toBe(content);
   });
 
+  it('collapses launch, local optimistic, and history copies with distinct ids', () => {
+    const content = 'hi there';
+    const existing = buildConversation([], {
+      messages: [
+        {
+          id: 'remote-new-chat-session-1',
+          clientMessageId: 'remote-new-chat-session-1',
+          role: 'user',
+          content,
+          timestamp: new Date('2026-08-22T22:49:11.000Z'),
+          status: 'queued',
+          metadata: { source: 'remote_new_chat_handoff' },
+        },
+        {
+          id: 'local-optimistic-session-1-abc',
+          clientMessageId: 'local-optimistic-session-1-abc',
+          role: 'user',
+          content,
+          timestamp: new Date('2026-08-22T22:49:11.050Z'),
+          status: 'sent',
+          metadata: { source: 'local_optimistic_text_send' },
+        },
+      ],
+    });
+    const incoming = buildConversation([], {
+      messages: [
+        {
+          id: 'session-1:aglit-agle-agent:message:5',
+          role: 'user',
+          content,
+          timestamp: new Date('2026-08-22T22:49:11.109Z'),
+        },
+      ],
+    });
+
+    const merged = mergeConversationPreservingLocalState(existing, incoming);
+    const userMessages = (merged.messages ?? []).filter(message => message.role === 'user');
+
+    expect(userMessages).toHaveLength(1);
+    expect(userMessages[0]?.id).toBe('session-1:aglit-agle-agent:message:5');
+    expect(userMessages[0]?.content).toBe(content);
+  });
+
   it('keeps two intentional user sends with distinct client message ids', () => {
     const content = 'retry this';
     const existing = buildConversation([], {

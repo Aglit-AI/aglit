@@ -2009,7 +2009,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
       if (trimmedMessage && clientMessageId) {
         appendConversationMessage(input.sessionId, {
-          id: clientMessageId,
           clientMessageId,
           role: 'user',
           content: trimmedMessage,
@@ -4123,8 +4122,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           currentWorkspaceId !== normalizedWorkspaceId);
       const openSessionId = concreteRouteSessionId?.trim() || null;
       if (isEmployeeSwap && openSessionId) {
-        const stashAgentId =
-          routeChatAgentId || sessionLaunchAgentId || agentId || ROOT_AGENT_ID;
+        const stashAgentId = routeChatAgentId || sessionLaunchAgentId || agentId || ROOT_AGENT_ID;
         openMiniChat({
           sessionId: openSessionId,
           agentId: stashAgentId,

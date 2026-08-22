@@ -3234,47 +3234,53 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
     return stripPastedTags(stripSystemPromptPrefix(content)).replace(/\s+/g, ' ').trim();
   }, []);
-  const addLocalOptimisticTextMessage = useCallback((sessionId: string, text: string) => {
-    const trimmed = text.trim();
-    if (!sessionId || !trimmed) {
-      return;
-    }
-    const clientMessageId = `local-optimistic-${sessionId}-${Date.now().toString(36)}`;
-    const message: SessionMessage = {
-      id: clientMessageId,
-      clientMessageId,
-      role: 'user',
-      content: trimmed,
-      timestamp: new Date(),
-      status: 'sent',
-      metadata: {
-        source: 'local_optimistic_text_send',
-      },
-    };
-    setLocalOptimisticTextMessages(prev => {
-      if (
-        prev.some(
-          entry =>
-            entry.sessionId === sessionId &&
-            entry.message.role === 'user' &&
-            entry.message.content.trim() === trimmed
-        )
-      ) {
-        return prev;
+  const addLocalOptimisticTextMessage = useCallback(
+    (sessionId: string, text: string, existingClientMessageId?: string | null): string | null => {
+      const trimmed = text.trim();
+      if (!sessionId || !trimmed) {
+        return null;
       }
-      return [...prev, { sessionId, message }];
-    });
-    const existingTimer = localOptimisticTextMessageTimersRef.current[clientMessageId];
-    if (existingTimer) {
-      clearTimeout(existingTimer);
-    }
-    localOptimisticTextMessageTimersRef.current[clientMessageId] = setTimeout(() => {
-      delete localOptimisticTextMessageTimersRef.current[clientMessageId];
-      setLocalOptimisticTextMessages(prev =>
-        prev.filter(entry => entry.message.clientMessageId !== clientMessageId)
-      );
-    }, 120_000);
-  }, []);
+      const clientMessageId =
+        typeof existingClientMessageId === 'string' && existingClientMessageId.trim().length > 0
+          ? existingClientMessageId.trim()
+          : `local-optimistic-${sessionId}-${Date.now().toString(36)}`;
+      const message: SessionMessage = {
+        clientMessageId,
+        role: 'user',
+        content: trimmed,
+        timestamp: new Date(),
+        status: 'queued',
+        metadata: {
+          source: 'local_optimistic_text_send',
+        },
+      };
+      setLocalOptimisticTextMessages(prev => {
+        if (
+          prev.some(
+            entry =>
+              entry.sessionId === sessionId &&
+              entry.message.role === 'user' &&
+              entry.message.content.trim() === trimmed
+          )
+        ) {
+          return prev;
+        }
+        return [...prev, { sessionId, message }];
+      });
+      const existingTimer = localOptimisticTextMessageTimersRef.current[clientMessageId];
+      if (existingTimer) {
+        clearTimeout(existingTimer);
+      }
+      localOptimisticTextMessageTimersRef.current[clientMessageId] = setTimeout(() => {
+        delete localOptimisticTextMessageTimersRef.current[clientMessageId];
+        setLocalOptimisticTextMessages(prev =>
+          prev.filter(entry => entry.message.clientMessageId !== clientMessageId)
+        );
+      }, 120_000);
+      return clientMessageId;
+    },
+    []
+  );
   useEffect(
     () => () => {
       Object.values(localOptimisticTextMessageTimersRef.current).forEach(timer => {
@@ -6402,6 +6408,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setUserMessageSentCounter(prev => prev + 1);
     clearPendingAttachment(attachmentSessionId);
 
+    let sendClientMessageId: string | null = null;
     if (
       !isVoiceMode &&
       !shouldShowTransientVoiceUserMessage &&
@@ -6411,7 +6418,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       const optimisticSessionId =
         sessionIdForStreams ?? currentSession?.id ?? sessionId ?? sessionForTimeline.id ?? null;
       if (optimisticSessionId) {
-        addLocalOptimisticTextMessage(optimisticSessionId, trimmedMessage);
+        sendClientMessageId = addLocalOptimisticTextMessage(optimisticSessionId, trimmedMessage);
       }
     }
 
@@ -6446,9 +6453,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           await sendVoiceMessage(trimmedMessage);
         }
       } else {
-        await handleSendMessage(
-          attachmentPayloads.length > 0 ? { attachments: attachmentPayloads } : undefined
-        );
+        await handleSendMessage({
+          ...(attachmentPayloads.length > 0 ? { attachments: attachmentPayloads } : {}),
+          ...(sendClientMessageId ? { clientMessageId: sendClientMessageId } : {}),
+        });
       }
     } finally {
       setLocalSendPending(false);
