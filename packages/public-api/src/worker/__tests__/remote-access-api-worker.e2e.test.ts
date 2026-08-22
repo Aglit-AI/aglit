@@ -1,5 +1,5 @@
 /// <reference types="jest" />
-import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { Hono } from 'hono';
 import {
   applyRemoteAccessApiRoutes,
@@ -206,6 +206,10 @@ describe('Remote chat proxy session sync security', () => {
     authState.session = null;
     authState.csrfValid = true;
     jest.clearAllMocks();
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
   });
 
   it('blocks session sync from unapproved origins', async () => {
@@ -506,7 +510,7 @@ describe('Remote chat proxy session sync security', () => {
   });
 
   it('rewrites aglit_remote_session cookies to drop upstream Domain', async () => {
-    const env = createEnv();
+    const env = await createEnvWithRemoteWorkerIdentity();
     await env.USER_REGISTRY.put(
       'user:google_123',
       JSON.stringify({
@@ -579,7 +583,7 @@ describe('Remote chat proxy session sync security', () => {
   });
 
   it('rewrites aglit_public_chat_session cookies to drop upstream Domain', async () => {
-    const env = createEnv();
+    const env = await createEnvWithRemoteWorkerIdentity();
     await env.USER_REGISTRY.put(
       'user:google_123',
       JSON.stringify({
@@ -651,7 +655,7 @@ describe('Remote chat proxy session sync security', () => {
   });
 
   it('preserves collapsed set-cookie headers that include Expires commas', async () => {
-    const env = createEnv();
+    const env = await createEnvWithRemoteWorkerIdentity();
     await env.USER_REGISTRY.put(
       'user:google_123',
       JSON.stringify({
@@ -744,6 +748,14 @@ describe('Remote chat proxy session sync security', () => {
         userId: 'google_123',
         tunnelUrl: 'https://tunnel.example.com',
         enabled: true,
+        devices: [
+          {
+            deviceId: 'device-rejected-host',
+            deviceName: 'Rejected host',
+            tunnelUrl: 'https://tunnel.example.com/',
+            enabled: true,
+          },
+        ],
       })
     );
 

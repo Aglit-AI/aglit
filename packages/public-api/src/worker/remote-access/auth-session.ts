@@ -1,6 +1,7 @@
 export const REMOTE_SESSION_COOKIE_NAMES = new Set([
   'aglit_remote_session',
   'aglit_remote_session_token',
+  'aglit_public_chat_session',
 ]);
 
 export const extractCookieName = (setCookieValue: string): string | null => {
@@ -36,7 +37,7 @@ export const rewriteRemoteSessionSetCookie = (
     const name = (separatorIndex < 0 ? segment : segment.slice(0, separatorIndex)).toLowerCase();
     return name !== 'domain' && name !== 'path' && name !== 'samesite';
   });
-  attributes.push('Path=/', 'SameSite=Strict');
+  attributes.push('Path=/remote-access', 'SameSite=Strict');
   if (
     requestUrl.startsWith('https://') &&
     !attributes.some(attribute => attribute.toLowerCase() === 'secure')

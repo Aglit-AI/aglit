@@ -6,7 +6,7 @@ import app from '../public-api-worker';
 import { createInMemoryKV } from './helpers/in-memory-kv';
 
 const managedDeviceId = '6ff440cb793a8849';
-const managedWorkspaceId = '5f8c08585cbc4ba986391f82d2c78a07';
+const managedWorkspaceId = '5c380cb04542b8c3a1d56ae108cd7c7d';
 
 const createSignedManagedDeviceHeaders = (requestUrl: string): Record<string, string> => {
   const privateKey = fs.readFileSync(
@@ -107,6 +107,10 @@ describe('Public API worker security and CORS', () => {
       env
     );
 
+    const responseBody = await response.clone().text();
+    if (response.status !== 200) {
+      throw new Error(`Expected managed-device orchestration success, received ${response.status}: ${responseBody}`);
+    }
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toMatchObject({
       deviceId: managedDeviceId,

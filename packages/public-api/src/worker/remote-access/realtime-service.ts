@@ -403,6 +403,43 @@ export const createRemoteDesktopRealtimeHandlers = (
       participantSubject,
     });
     try {
+      const replicaRealtimeSessionId =
+        signedDeviceAuth?.ok && participantRole === 'publisher'
+          ? trimOptionalString(body.realtimeSessionId)
+          : null;
+      if (replicaRealtimeSessionId) {
+        const replicaTracks = Array.isArray(body.tracks)
+          ? body.tracks.filter(
+              (track): track is Record<string, unknown> =>
+                Boolean(track) && typeof track === 'object' && !Array.isArray(track)
+            )
+          : [];
+        const replicaRecord: CloudflareRealtimeSessionRecord = {
+          realtimeSessionId: replicaRealtimeSessionId,
+          participantId,
+          participantRole,
+          participantSubject,
+          deviceId,
+          workspaceId,
+          chatSessionId: sessionId,
+          agentId,
+          streamId,
+          createdAt: new Date().toISOString(),
+          ...(replicaTracks.length > 0 ? { tracks: replicaTracks } : {}),
+        };
+        await createCloudflareRealtimeSession(env, replicaRecord);
+        if (replicaTracks.length > 0) {
+          await storeCloudflareRealtimeSession(env, replicaRecord);
+        }
+        return respond(
+          {
+            sessionId: replicaRealtimeSessionId,
+            participantId,
+            participantRole,
+          },
+          201
+        );
+      }
       const providerPayload = await callCloudflareRealtime(env, {
         action: 'create-session',
         // The nonce prevents a reconnect from aliasing the previous peer onto the same provider
