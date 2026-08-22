@@ -1390,17 +1390,10 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const visibleDisplaySummaries = React.useMemo(
     () =>
       displaySummaries.filter(entry => {
-        const previewParts = resolveRecentConversationPreviewParts(
-          entry.summary,
-          conversations[entry.summary.id]
-        );
-        const previewText = stripPastedTags(
-          previewParts.latestMessage ?? previewParts.fallbackText ?? previewParts.firstMessage ?? ''
-        ).trim();
         const title = resolveRowTitle(entry.summary);
-        return Boolean(title || previewText || entry.isActive);
+        return Boolean(title || entry.isActive);
       }),
-    [conversations, displaySummaries]
+    [displaySummaries]
   );
   const [failedPreviewFrameSrcBySessionId, setFailedPreviewFrameSrcBySessionId] = React.useState<
     Record<string, string>
@@ -2075,7 +2068,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                     <Search size={16} className="text-neutral-500" />
                   </div>
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <div className="truncate text-sm font-semibold text-neutral-950">
+                    <div className="truncate text-sm font-medium normal-case tracking-normal text-neutral-950">
                       {resolveConversationDisplayTitle({
                         title: result.title,
                         fallback: extractTaskTitleFromMessage(result.snippet),
@@ -2204,7 +2197,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                       : { type: 'button' as const, disabled }),
                     onClick: (event: React.MouseEvent<HTMLAnchorElement | HTMLButtonElement>) =>
                       handleConversationLinkClick(event, summary, context),
-                    className: `group relative w-full rounded-lg px-2 py-1 text-left no-underline transition-all hover:bg-neutral-100 ${
+                    className: `group relative w-full rounded-lg px-2 py-0.5 text-left no-underline transition-all hover:bg-neutral-100 ${
                       isSelectedConversation ? 'bg-blue-50 ring-1 ring-blue-200' : ''
                     } ${disabled ? 'cursor-not-allowed opacity-60 hover:bg-transparent' : ''}`,
                   },
@@ -2237,9 +2230,11 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                       </div>
                       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                         <div className="flex items-start gap-2">
-                          <div className="min-w-0 flex-1 truncate text-sm font-semibold text-neutral-950">
-                            {displayTitle}
-                          </div>
+                          {displayTitle ? (
+                            <div className="min-w-0 flex-1 truncate text-sm font-medium normal-case tracking-normal text-neutral-950">
+                              {displayTitle}
+                            </div>
+                          ) : null}
                           {summary.hasPendingApproval &&
                           summary.sessionContext?.autoApproveTools === false ? (
                             <AlertTriangle size={14} className="shrink-0 text-amber-500" />

@@ -19,6 +19,45 @@ const asRecord = (value: unknown): Record<string, unknown> | null =>
 const readTrimmedString = (value: unknown): string =>
   typeof value === 'string' ? value.trim() : '';
 
+const TICKET_ID_PATTERN = /^[A-Z]{2,10}-\d+[A-Z0-9-]*$/;
+const SHORT_ACRONYM_PATTERN = /^[A-Z]{2,5}$/;
+
+const isPreservedTitleToken = (word: string): boolean =>
+  TICKET_ID_PATTERN.test(word) || SHORT_ACRONYM_PATTERN.test(word);
+
+const isTitleCasedWord = (word: string): boolean => {
+  if (!/[A-Za-z]/.test(word) || isPreservedTitleToken(word)) {
+    return true;
+  }
+  return /^[A-Z](?:[a-z]+(?:'[a-z]+)?)?$/.test(word);
+};
+
+export const softenConversationTitleCaps = (title?: string | null): string => {
+  const trimmed = title?.trim() ?? '';
+  if (!trimmed) {
+    return '';
+  }
+  const words = trimmed.split(/\s+/);
+  const letters = trimmed.replace(/[^A-Za-z]/g, '');
+  const isAllCaps = letters.length >= 8 && letters === letters.toUpperCase();
+  const isTitleCase = words.length >= 3 && words.every(isTitleCasedWord);
+  if (!isAllCaps && !isTitleCase) {
+    return trimmed;
+  }
+  return words
+    .map((word, index) => {
+      if (TICKET_ID_PATTERN.test(word) || (!isAllCaps && SHORT_ACRONYM_PATTERN.test(word))) {
+        return word;
+      }
+      const lower = word.toLowerCase();
+      if (index === 0) {
+        return lower.charAt(0).toUpperCase() + lower.slice(1);
+      }
+      return lower;
+    })
+    .join(' ');
+};
+
 export const isGenericConversationTitle = (title?: string | null): boolean => {
   const normalized = title?.trim() ?? '';
   if (!normalized) {
@@ -171,21 +210,27 @@ export const resolveConversationDisplayTitle = (
   const explicitTitle =
     context?.titleSource === 'explicit' && !isGenericConversationTitle(rawTitle) ? rawTitle : '';
   if (explicitTitle) {
-    return { title: explicitTitle, hasExplicitTitle: true };
+    return { title: softenConversationTitleCaps(explicitTitle), hasExplicitTitle: true };
   }
 
   const contextTitle = readContextTitleCandidate(input.sessionContext);
   if (contextTitle && !isGenericConversationTitle(contextTitle)) {
-    return { title: contextTitle, hasExplicitTitle: Boolean(input.taskId?.trim()) };
+    return {
+      title: softenConversationTitleCaps(contextTitle),
+      hasExplicitTitle: Boolean(input.taskId?.trim()),
+    };
   }
 
   if (rawTitle && !isGenericConversationTitle(rawTitle)) {
-    return { title: rawTitle, hasExplicitTitle: Boolean(input.taskId?.trim()) };
+    return {
+      title: softenConversationTitleCaps(rawTitle),
+      hasExplicitTitle: Boolean(input.taskId?.trim()),
+    };
   }
 
   const fallback = readTrimmedString(input.fallback);
   if (fallback && !isGenericConversationTitle(fallback)) {
-    return { title: fallback, hasExplicitTitle: false };
+    return { title: softenConversationTitleCaps(fallback), hasExplicitTitle: false };
   }
 
   return { title: '', hasExplicitTitle: false };

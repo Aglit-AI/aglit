@@ -3294,9 +3294,15 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
   opacity: 0.45;
 }
 
+.aglit-header-chat-panel {
+  text-transform: none;
+  letter-spacing: 0;
+}
+
 .aglit-header-chat-panel [data-testid='recent-conversation-row'] {
   border-bottom: 0;
   border-radius: 8px;
+  margin: 0;
 }
 
 .aglit-header-chat-panel [data-testid='recent-conversation-row']:hover {
