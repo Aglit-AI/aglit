@@ -201,7 +201,9 @@ const resolveRemoteSurfaceHostUrl = (remoteAccessApiUrl: string, appHostUrl: str
         parsed.hostname === '127.0.0.1' ||
         parsed.hostname === '10.0.2.2' ||
         parsed.hostname === '::1' ||
-        parsed.hostname.endsWith('.localhost');
+        parsed.hostname.endsWith('.localhost') ||
+        parsed.hostname === 'aglit.dev' ||
+        parsed.hostname.endsWith('.aglit.dev');
       if (isLocalHost && (!parsed.port || parsed.port === '8787')) {
         const localAppPublicOrigin =
           resolvePlatformEnv('REMOTE_SURFACE_HOST_URL') || localAppPublicOriginOverride;

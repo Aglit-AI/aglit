@@ -30,9 +30,11 @@ export const buildDeterministicDeviceApiOrigin = (
     return null;
   }
   if (env.ENVIRONMENT !== 'production') {
-    const devRoot = env.REMOTE_DEMO_DOMAIN_ROOT?.trim().toLowerCase() || 'localhost';
+    const devRoot = env.REMOTE_DEMO_DOMAIN_ROOT?.trim().toLowerCase() || 'aglit.dev';
     const devPort = env.DEV_SUBDOMAIN_PROXY_PORT?.trim() || '8788';
-    return `http://${publicDeviceId}-api.${devRoot}:${devPort}`;
+    const protocol = devRoot === 'localhost' || devRoot.endsWith('.localhost') ? 'http' : 'https';
+    const portSuffix = protocol === 'https' ? '' : `:${devPort}`;
+    return `${protocol}://${publicDeviceId}-api.${devRoot}${portSuffix}`;
   }
   const domain = env.DOMAIN_NAME?.trim().toLowerCase() || 'aglit.ai';
   return `https://${publicDeviceId}-api.${domain}`;

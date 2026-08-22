@@ -65,7 +65,7 @@ export const clearAglitCookies = (): void => {
 
 /**
  * Determine whether we should automatically redirect on 401 responses.
- * Only the authenticated app host (app.aglit.ai or localhost:6173) should force redirects.
+ * Only the authenticated app host (app.aglit.ai or app.aglit.dev) should force redirects.
  */
 const shouldAutoRedirectOn401 = (): boolean => {
   if (typeof window === 'undefined') {

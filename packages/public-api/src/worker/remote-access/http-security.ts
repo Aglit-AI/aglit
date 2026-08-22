@@ -1,4 +1,7 @@
-import { getLocalAppPublicOrigin } from '@aglit-ai/types';
+import {
+  getLocalAppPublicOrigin,
+  isLocalDevHostname as isSharedLocalDevHostname,
+} from '@aglit-ai/types';
 import type { Context } from 'hono';
 
 import type { RemoteChatEnv } from './contracts';
@@ -58,18 +61,15 @@ export const parseAllowedOrigins = (env: RemoteChatEnv): string[] => {
  * Check if any of the allowed origins are localhost/development origins.
  */
 export const hasDevOrigins = (allowedOrigins: string[]): boolean =>
-  allowedOrigins.some(o => o.includes('localhost') || o.includes('127.0.0.1'));
-
-export const isLocalDevHostname = (hostname: string): boolean => {
-  const normalizedHostname = hostname.trim().toLowerCase();
-  return (
-    normalizedHostname === 'localhost' ||
-    normalizedHostname.endsWith('.localhost') ||
-    normalizedHostname === '127.0.0.1' ||
-    normalizedHostname === '::1' ||
-    normalizedHostname === '[::1]'
+  allowedOrigins.some(
+    o =>
+      o.includes('localhost') ||
+      o.includes('127.0.0.1') ||
+      o.includes('aglit.test') ||
+      o.includes('aglit.dev')
   );
-};
+
+export const isLocalDevHostname = (hostname: string): boolean => isSharedLocalDevHostname(hostname);
 
 /**
  * Get the app base URL for error action buttons.
@@ -83,6 +83,8 @@ export const getAppBaseUrl = (env: RemoteChatEnv): string => {
     // The direct Vite origin is only a fallback for older local configurations.
     const allowedOrigins = parseAllowedOrigins(env);
     const webAppOrigin =
+      allowedOrigins.find(o => o.includes('app.aglit.test')) ??
+      allowedOrigins.find(o => o.includes('app.aglit.dev')) ??
       allowedOrigins.find(o => o.includes('app.localhost:8788')) ??
       allowedOrigins.find(o => o.includes(':6173'));
     return webAppOrigin || getLocalAppPublicOrigin();
@@ -97,14 +99,27 @@ export const buildSecurityHeaders = (
   const isDev = hasDevOrigins(allowedOrigins);
 
   // Build extra CSP sources from allowed dev origins
-  const devOrigins = allowedOrigins.filter(
-    o => o.startsWith('http://localhost') || o.startsWith('http://127.0.0.1')
-  );
+  const devOrigins = allowedOrigins.filter(o => {
+    try {
+      const parsed = new URL(o);
+      return isSharedLocalDevHostname(parsed.hostname);
+    } catch {
+      return (
+        o.includes('localhost') ||
+        o.includes('127.0.0.1') ||
+        o.includes('aglit.test') ||
+        o.includes('aglit.dev')
+      );
+    }
+  });
 
-  // For connect-src: add both http and ws versions
+  // For connect-src: add both http/ws and https/wss versions of local origins
   const extraConnectSrc =
     devOrigins.length > 0
-      ? ' ' + devOrigins.flatMap(o => [o, o.replace('http://', 'ws://')]).join(' ')
+      ? ' ' +
+        devOrigins
+          .flatMap(o => [o, o.replace('http://', 'ws://').replace('https://', 'wss://')])
+          .join(' ')
       : '';
 
   // For script-src: add dev origins so Vite HMR scripts can load cross-origin
@@ -121,7 +136,7 @@ export const buildSecurityHeaders = (
     'Content-Security-Policy': [
       "default-src 'self'",
       `script-src 'self' blob: 'nonce-${nonce}' https://accounts.google.com https://apis.google.com https://static.cloudflareinsights.com https://www.googletagmanager.com${extraScriptSrc}`,
-      `connect-src 'self' blob: https://app.aglit.ai https://api.github.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://*.aglit.ai https://*.trycloudflare.com https://cloudflareinsights.com https://www.google-analytics.com https://region1.google-analytics.com https://stats.g.doubleclick.net https://www.googletagmanager.com wss://*.aglit.ai wss://*.trycloudflare.com${extraConnectSrc}`,
+      `connect-src 'self' blob: https://app.aglit.ai https://app.aglit.test https://*.aglit.test https://app.aglit.dev:* https://*.aglit.dev:* https://api.github.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://*.aglit.ai https://*.aglit.dev https://*.trycloudflare.com https://cloudflareinsights.com https://www.google-analytics.com https://region1.google-analytics.com https://stats.g.doubleclick.net https://www.googletagmanager.com wss://*.aglit.ai wss://*.aglit.test wss://app.aglit.test wss://*.aglit.dev wss://app.aglit.dev:* wss://*.trycloudflare.com${extraConnectSrc}`,
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
       "font-src 'self' https://fonts.gstatic.com data:",
       // Allow https images so markdown/rendered content can load external assets

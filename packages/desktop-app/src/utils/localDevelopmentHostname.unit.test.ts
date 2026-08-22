@@ -9,6 +9,8 @@ describe('isLocalDevelopmentHostname', () => {
   it('always accepts loopback and localhost aliases', () => {
     expect(isLocalDevelopmentHostname('localhost', false)).toBe(true);
     expect(isLocalDevelopmentHostname('app.localhost', false)).toBe(true);
+    expect(isLocalDevelopmentHostname('app.aglit.test', false)).toBe(true);
+    expect(isLocalDevelopmentHostname('anthropic.aglit.test', false)).toBe(true);
   });
 
   it('does not accept public or production hosts', () => {

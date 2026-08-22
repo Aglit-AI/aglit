@@ -65,7 +65,11 @@ if (
   typeof window !== 'undefined' &&
   (window.location.hostname === 'localhost' ||
     window.location.hostname === '127.0.0.1' ||
-    window.location.hostname.endsWith('.localhost'))
+    window.location.hostname.endsWith('.localhost') ||
+    window.location.hostname === 'aglit.test' ||
+    window.location.hostname.endsWith('.aglit.test') ||
+    window.location.hostname === 'aglit.dev' ||
+    window.location.hostname.endsWith('.aglit.dev'))
 ) {
   const existingErrors = Array.isArray((window as any).__AGLIT_ERROR_LOG__)
     ? ((window as any).__AGLIT_ERROR_LOG__ as unknown[])

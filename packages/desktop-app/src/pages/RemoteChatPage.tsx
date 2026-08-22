@@ -242,7 +242,13 @@ const shouldBypassWorkspaceSessionValidation = (): boolean => {
 
   const hostname = window.location.hostname.trim().toLowerCase();
   const isLoopbackHost =
-    hostname === 'localhost' || hostname === '127.0.0.1' || hostname.endsWith('.localhost');
+    hostname === 'localhost' ||
+    hostname === '127.0.0.1' ||
+    hostname.endsWith('.localhost') ||
+    hostname === 'aglit.test' ||
+    hostname.endsWith('.aglit.test') ||
+    hostname === 'aglit.dev' ||
+    hostname.endsWith('.aglit.dev');
   const localRoute = useRemoteRouteStore.getState();
   if (
     isElectronDesktopContext() &&
@@ -2141,7 +2147,15 @@ export function RemoteChatPage({
       );
     }
     const hostname = (window.location.hostname || '').trim().toLowerCase();
-    if (hostname === 'localhost' || hostname === '127.0.0.1' || hostname.endsWith('.localhost')) {
+    if (
+      hostname === 'localhost' ||
+      hostname === '127.0.0.1' ||
+      hostname.endsWith('.localhost') ||
+      hostname === 'aglit.test' ||
+      hostname.endsWith('.aglit.test') ||
+      hostname === 'aglit.dev' ||
+      hostname.endsWith('.aglit.dev')
+    ) {
       return getDesktopLocalApiBaseUrl();
     }
     return getRemoteRuntime().apiBasePath?.replace(/\/$/, '') || defaultApiBase;
@@ -2837,7 +2851,9 @@ export function RemoteChatPage({
           Boolean(sessionIdParam && sessionIdParam.trim().length > 0) && isScopedRemoteChatRoute();
         const isLocalVanityRemoteRoute =
           typeof window !== 'undefined' &&
-          window.location.hostname.trim().toLowerCase().endsWith('.localhost') &&
+          (window.location.hostname.trim().toLowerCase().endsWith('.localhost') ||
+            window.location.hostname.trim().toLowerCase().endsWith('.aglit.test') ||
+            window.location.hostname.trim().toLowerCase().endsWith('.aglit.dev')) &&
           isScopedSessionRoute;
 
         const canPreserveScopedRemoteSession =
@@ -3750,7 +3766,9 @@ export function RemoteChatPage({
           (validationError instanceof TypeError && /fetch|network/i.test(validationError.message));
         const isLocalVanityRemoteRoute =
           typeof window !== 'undefined' &&
-          window.location.hostname.trim().toLowerCase().endsWith('.localhost') &&
+          (window.location.hostname.trim().toLowerCase().endsWith('.localhost') ||
+            window.location.hostname.trim().toLowerCase().endsWith('.aglit.test') ||
+            window.location.hostname.trim().toLowerCase().endsWith('.aglit.dev')) &&
           isScopedRemoteChatRoute();
 
         if (isNetworkError && isLocalVanityRemoteRoute) {

@@ -10,7 +10,7 @@ import {
   getLocalAppPublicOrigin,
   getLocalOAuthCallbackOrigin,
   getProductionAppOrigin,
-  isLoopbackHostname,
+  isLocalDevHostname,
   type User as UserType,
 } from '@aglit-ai/types';
 import { create } from 'zustand';
@@ -136,10 +136,7 @@ const resolveRedirectBase = (): string => {
     return getProductionAppOrigin();
   }
 
-  if (
-    isLoopbackHostname(window.location.hostname) ||
-    window.location.hostname.endsWith('.localhost')
-  ) {
+  if (isLocalDevHostname(window.location.hostname)) {
     return getLocalOAuthCallbackOrigin();
   }
 
@@ -166,7 +163,7 @@ const buildBrowserHostedLoginUrl = (
   }
 
   const hostname = window.location.hostname.trim().toLowerCase();
-  const isLocalBrowserShell = isLoopbackHostname(hostname) || hostname.endsWith('.localhost');
+  const isLocalBrowserShell = isLocalDevHostname(hostname);
   const loginBaseUrl = isLocalBrowserShell ? getLocalAppPublicOrigin() : getProductionAppOrigin();
   const loginUrl = new URL('/', loginBaseUrl);
   if (isRemoteBrowserContext()) {

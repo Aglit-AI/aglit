@@ -7,6 +7,10 @@ const WEB_BACK_HOSTS = (() => {
     'www.aglit.ai',
     'localhost',
     'app.localhost',
+    'aglit.test',
+    'app.aglit.test',
+    'aglit.dev',
+    'app.aglit.dev',
     '127.0.0.1',
   ]);
   try {

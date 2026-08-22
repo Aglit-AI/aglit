@@ -82,7 +82,6 @@ import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
 import { useVoiceServiceStore } from './stores/voiceServiceStore';
 import { type MiniChatDescriptor, useWebChatDockStore } from './stores/webChatDockStore';
 import './utils/debugHelpers';
-import { isLocalDevelopmentHostname } from './utils/localDevelopmentHostname';
 import {
   navigateToRemoteScopedChatSession,
   syncRemoteScopedUrlForView,
@@ -292,7 +291,6 @@ function RemoteScopedApp() {
     !isElectronDesktopContext() &&
     typeof window !== 'undefined' &&
     isBrowserHostedAppHostname(window.location.hostname) &&
-    !isLocalDevelopmentHostname(window.location.hostname, import.meta.env.DEV) &&
     remote.status === 'needs_email' &&
     remote.showLoginDialog;
 
@@ -726,8 +724,7 @@ function AppShell({
     isBrowserHostedAppShell &&
     !remoteScoped &&
     isAuthResolved &&
-    !isAuthenticated &&
-    !isLocalDevelopmentHostname(window.location.hostname, import.meta.env.DEV);
+    !isAuthenticated;
   const remoteRuntime = typeof window !== 'undefined' ? getRemoteRuntime() : null;
   const isWorkspaceRemoteContext =
     typeof window !== 'undefined' &&
@@ -2638,10 +2635,7 @@ function AppShell({
     if (!shouldRedirectBrowserHostedLogin || typeof window === 'undefined') {
       return;
     }
-    const loginUrl = new URL('/', 'https://aglit.ai');
-    loginUrl.searchParams.set('login', '1');
-    loginUrl.searchParams.set('redirectTo', window.location.href);
-    window.location.replace(loginUrl.toString());
+    window.location.replace(buildRemoteWorkspaceLoginUrl(window.location.href));
   }, [shouldRedirectBrowserHostedLogin]);
 
   // Handle sidebar navigation

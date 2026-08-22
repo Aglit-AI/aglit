@@ -896,7 +896,7 @@ const detectContext = (locationOverride?: {
     return 'remote';
   }
 
-  // app.aglit.ai (and its app.localhost development equivalent) always serves
+  // app.aglit.ai (and its app.aglit.dev development equivalent) always serves
   // browser traffic through the protected remote-access proxy. The hosted home
   // route can render before a device/workspace scope hydrates, so hostname is
   // the only stable signal preventing chat mutations from falling through to
@@ -952,7 +952,11 @@ const shouldUseDesktopLocalApiBaseForBrowserRuntime = (context: ChatContext): bo
     hasExplicitDesktopDirectUrl ||
     hostname === 'localhost' ||
     hostname === '127.0.0.1' ||
-    hostname.endsWith('.localhost')
+    hostname.endsWith('.localhost') ||
+    hostname === 'aglit.test' ||
+    hostname.endsWith('.aglit.test') ||
+    hostname === 'aglit.dev' ||
+    hostname.endsWith('.aglit.dev')
   );
 };
 

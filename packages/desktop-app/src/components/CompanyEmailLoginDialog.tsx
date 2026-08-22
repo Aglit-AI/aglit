@@ -149,13 +149,23 @@ const resolveCanonicalPublicAppOrigin = (): string => {
   }
 
   const hostname = window.location.hostname.trim().toLowerCase();
-  if (hostname === 'app.aglit.ai' || hostname === 'app.localhost') {
+  if (
+    hostname === 'app.aglit.ai' ||
+    hostname === 'app.aglit.test' ||
+    hostname === 'app.aglit.dev' ||
+    hostname === 'app.localhost'
+  ) {
     return window.location.origin;
   }
   if (hostname === 'localhost' || hostname === '127.0.0.1') {
     return getLocalPublicApiOrigin(hostname);
   }
-  if (hostname.endsWith('.localhost') || hostname.endsWith('.aglit.ai')) {
+  if (
+    hostname.endsWith('.localhost') ||
+    hostname.endsWith('.aglit.test') ||
+    hostname.endsWith('.aglit.dev') ||
+    hostname.endsWith('.aglit.ai')
+  ) {
     return window.location.origin;
   }
   return window.location.origin;

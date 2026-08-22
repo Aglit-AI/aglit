@@ -285,7 +285,7 @@ const getAppEntryUrl = (): string => {
 
   const hostname = window.location.hostname.trim().toLowerCase();
   if (isLocalWebDevHost(hostname)) {
-    return `${getLocalAppPublicOrigin('app.localhost')}/`;
+    return `${getLocalAppPublicOrigin()}/`;
   }
 
   return APP_CHAT_BASE_URL || 'https://app.aglit.ai/';

@@ -1950,7 +1950,15 @@ export const NewChatPage = React.memo(function NewChatPage() {
       return;
     }
     const hostname = window.location.hostname || '';
-    if (hostname !== 'localhost' && hostname !== '127.0.0.1' && !hostname.endsWith('.localhost')) {
+    if (
+      hostname !== 'localhost' &&
+      hostname !== '127.0.0.1' &&
+      !hostname.endsWith('.localhost') &&
+      hostname !== 'aglit.test' &&
+      !hostname.endsWith('.aglit.test') &&
+      hostname !== 'aglit.dev' &&
+      !hostname.endsWith('.aglit.dev')
+    ) {
       return;
     }
     try {

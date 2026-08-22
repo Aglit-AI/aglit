@@ -1,4 +1,4 @@
-import { isLocalAppHostname, isLoopbackHostname } from '@aglit-ai/types';
+import { isLocalDevHostname } from '@aglit-ai/types';
 import { matchesConfiguredLocalAppHostname } from './utils/localAppHostname';
 
 export { matchesConfiguredLocalAppHostname } from './utils/localAppHostname';
@@ -23,9 +23,7 @@ export const LOCAL_DEV_APP_HOSTNAME =
  */
 /** Check if the hostname is a local development address */
 export const isLocalWebDevHost = (hostname: string): boolean =>
-  isLoopbackHostname(hostname) ||
-  isLocalAppHostname(hostname) ||
-  hostname.trim().toLowerCase().endsWith('.localhost') ||
+  isLocalDevHostname(hostname) ||
   matchesConfiguredLocalAppHostname(hostname, LOCAL_DEV_APP_HOSTNAME);
 
 export const isLocalWebAppHost = (hostname: string): boolean =>
@@ -33,7 +31,11 @@ export const isLocalWebAppHost = (hostname: string): boolean =>
 
 const isVanityWorkspaceHost = (hostname: string): boolean => {
   const normalized = hostname.trim().toLowerCase();
-  return normalized.endsWith('.aglit.ai') && normalized !== 'app.aglit.ai';
+  return (
+    (normalized.endsWith('.aglit.ai') && normalized !== 'app.aglit.ai') ||
+    (normalized.endsWith('.aglit.test') && normalized !== 'app.aglit.test') ||
+    (normalized.endsWith('.aglit.dev') && normalized !== 'app.aglit.dev')
+  );
 };
 
 const getDefaultApiBaseUrl = (): string => {

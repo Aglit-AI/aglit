@@ -175,7 +175,7 @@ const resolveRedirectBase = (): string => {
     return DEFAULT_REDIRECT_BASE;
   }
 
-  if (isLoopbackHostname(window.location.hostname) || isLocalWebDevHost(window.location.hostname)) {
+  if (isLocalWebDevHost(window.location.hostname)) {
     return getLocalOAuthCallbackOrigin();
   }
 

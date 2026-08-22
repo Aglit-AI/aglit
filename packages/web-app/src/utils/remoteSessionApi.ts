@@ -52,7 +52,12 @@ const isRemoteWorkspaceHostname = (hostname: string): boolean => {
   if (isLocalAppHostname(normalized) || isLoopbackHostname(normalized)) {
     return false;
   }
-  return normalized.endsWith('.localhost') || normalized.endsWith('.aglit.ai');
+  return (
+    normalized.endsWith('.localhost') ||
+    normalized.endsWith('.aglit.test') ||
+    normalized.endsWith('.aglit.dev') ||
+    normalized.endsWith('.aglit.ai')
+  );
 };
 
 export const resolveRemoteSessionBaseUrl = (deviceId?: string | null): string => {
@@ -70,7 +75,7 @@ export const resolveRemoteSessionBaseUrl = (deviceId?: string | null): string =>
 
   if (normalizedDeviceId) {
     if (isLocalAppHostname(currentHostname) || isLoopbackHostname(currentHostname)) {
-      return getLocalAppPublicOrigin('app.localhost');
+      return getLocalAppPublicOrigin();
     }
     return APP_CHAT_BASE_URL;
   }

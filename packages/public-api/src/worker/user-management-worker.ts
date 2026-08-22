@@ -77,10 +77,17 @@ const isLocalDevHost = (hostname: string): boolean =>
   hostname === 'localhost' ||
   hostname.endsWith('.localhost') ||
   hostname === '127.0.0.1' ||
-  hostname === '10.0.2.2';
+  hostname === '10.0.2.2' ||
+  hostname === 'aglit.test' ||
+  hostname.endsWith('.aglit.test') ||
+  hostname === 'aglit.dev' ||
+  hostname.endsWith('.aglit.dev');
 
 const isSecureRequest = (requestUrl: string): boolean => {
   const url = new URL(requestUrl);
+  if (url.protocol === 'https:') {
+    return true;
+  }
   if (isLocalDevHost(url.hostname)) {
     return false;
   }
@@ -207,7 +214,7 @@ const SAFE_HTTP_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 const SECURITY_HEADERS: Record<string, string> = {
   'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
   'Content-Security-Policy':
-    "default-src 'self'; script-src 'self' blob: https://accounts.google.com https://apis.google.com; connect-src 'self' blob: https://app.aglit.ai https://api.github.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://*.aglit.ai https://*.trycloudflare.com wss://*.aglit.ai wss://*.trycloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://lh3.googleusercontent.com https://lh4.googleusercontent.com https://lh5.googleusercontent.com https://lh6.googleusercontent.com; frame-src 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com; object-src 'none'; upgrade-insecure-requests",
+    "default-src 'self'; script-src 'self' blob: https://accounts.google.com https://apis.google.com; connect-src 'self' blob: https://app.aglit.ai https://app.aglit.test https://*.aglit.test https://app.aglit.dev:* https://*.aglit.dev:* https://api.github.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://*.aglit.ai https://*.aglit.dev https://*.trycloudflare.com wss://*.aglit.ai wss://*.aglit.test wss://app.aglit.test wss://*.aglit.dev wss://app.aglit.dev:* wss://*.trycloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://lh3.googleusercontent.com https://lh4.googleusercontent.com https://lh5.googleusercontent.com https://lh6.googleusercontent.com; frame-src 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com; object-src 'none'; upgrade-insecure-requests",
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
@@ -3560,10 +3567,18 @@ const resolveAppReviewLoginEmails = (env: Env): string[] =>
     .map(entry => normalizeEmailAddress(entry))
     .filter((entry): entry is string => Boolean(entry));
 
+const isProductionEmailLoginEnv = (env: Env): boolean =>
+  (env.ENVIRONMENT || '').trim().toLowerCase() === 'production';
+
 const isAppReviewLoginEmail = (env: Env, email: string): boolean =>
-  Boolean(resolveAppReviewLoginCode(env)) && resolveAppReviewLoginEmails(env).includes(email);
+  isProductionEmailLoginEnv(env) &&
+  Boolean(resolveAppReviewLoginCode(env)) &&
+  resolveAppReviewLoginEmails(env).includes(email);
 
 const isAppReviewLoginCode = (env: Env, email: string, code: string): boolean => {
+  if (!isProductionEmailLoginEnv(env)) {
+    return false;
+  }
   const reviewCode = resolveAppReviewLoginCode(env);
   return (
     Boolean(reviewCode) &&

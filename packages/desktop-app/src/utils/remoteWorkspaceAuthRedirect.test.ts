@@ -24,6 +24,16 @@ describe('remoteWorkspaceAuthRedirect', () => {
     );
   });
 
+  it('builds a local app login redirect for aglit.dev vanity hosts', () => {
+    expect(
+      buildRemoteWorkspaceLoginUrl(
+        'https://anthropic.aglit.dev/remote-access?workspaceId=workspace123&deviceId=device123'
+      )
+    ).toBe(
+      'https://app.aglit.dev/?redirectTo=https%3A%2F%2Fanthropic.aglit.dev%2Fdevices%2Fdevice123%2Fworkspaces%2Fworkspace123%2Fchats&login=1'
+    );
+  });
+
   it('builds a local app login redirect for localhost vanity hosts', () => {
     expect(
       buildRemoteWorkspaceLoginUrl(

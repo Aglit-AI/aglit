@@ -1,16 +1,11 @@
 import {
   buildRemoteBrowserRoutePath,
+  getAppOrigin,
   getLocalAppPublicOrigin,
-  isLoopbackHostname,
+  isLocalAppHostname,
+  isLocalDevHostname,
   isVanityWorkspaceHostname,
 } from '@aglit-ai/types';
-
-const isLocalDevHostname = (hostname: string): boolean => {
-  const normalized = hostname.trim().toLowerCase();
-  return isLoopbackHostname(normalized) || normalized.endsWith('.localhost');
-};
-
-const PRODUCTION_LOGIN_ORIGIN = 'https://app.aglit.ai';
 
 const readTrimmedSearchParam = (url: URL, key: string): string | null => {
   const value = url.searchParams.get(key);
@@ -114,8 +109,11 @@ export const buildRemoteWorkspaceLoginUrl = (
     try {
       const normalizedRedirect = normalizeUserFacingRemoteRedirectTarget(existingRedirect);
       const loginOrigin = isLocalDevHostname(workspaceUrl.hostname)
-        ? (options?.localAppOrigin ?? workspaceUrl.origin)
-        : (options?.productionAppOrigin ?? PRODUCTION_LOGIN_ORIGIN);
+        ? (options?.localAppOrigin ??
+          (isLocalAppHostname(workspaceUrl.hostname)
+            ? workspaceUrl.origin
+            : getAppOrigin(workspaceUrl.hostname)))
+        : (options?.productionAppOrigin ?? getAppOrigin(workspaceUrl.hostname));
       const loginUrl = new URL('/', loginOrigin);
       loginUrl.searchParams.set('redirectTo', normalizedRedirect);
       loginUrl.searchParams.set('login', '1');
@@ -125,8 +123,12 @@ export const buildRemoteWorkspaceLoginUrl = (
     }
   }
   const loginOrigin = isLocalDevHostname(workspaceUrl.hostname)
-    ? (options?.localAppOrigin ?? workspaceUrl.origin ?? getLocalAppPublicOrigin())
-    : (options?.productionAppOrigin ?? PRODUCTION_LOGIN_ORIGIN);
+    ? (options?.localAppOrigin ??
+      (isLocalAppHostname(workspaceUrl.hostname)
+        ? workspaceUrl.origin
+        : getAppOrigin(workspaceUrl.hostname)) ??
+      getLocalAppPublicOrigin())
+    : (options?.productionAppOrigin ?? getAppOrigin(workspaceUrl.hostname));
   const loginUrl = new URL('/', loginOrigin);
   loginUrl.searchParams.set('redirectTo', normalizeUserFacingRemoteRedirectTarget(currentUrl));
   loginUrl.searchParams.set('login', '1');

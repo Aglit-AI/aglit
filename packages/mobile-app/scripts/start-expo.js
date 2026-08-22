@@ -1103,7 +1103,7 @@ function syncDesktopDevEndpointsFromRootEnv({ useProductionEnv }) {
   const remoteSurfaceHostUrl =
     process.env.AGLIT_LOCAL_APP_PUBLIC_ORIGIN?.trim() ||
     rootEnv.AGLIT_LOCAL_APP_PUBLIC_ORIGIN?.trim() ||
-    `http://app.localhost:${rootEnv.AGLIT_LOCAL_SUBDOMAIN_PROXY_PORT || '8788'}`;
+    `https://app.aglit.dev`;
 
   const publicApiUrlKeys = [
     'EXPO_PUBLIC_API_BASE_URL',

@@ -12,6 +12,7 @@ import {
   getAllowedLocalPublicApiOrigins,
   getLocalAppPublicOrigin,
   getLocalDesktopRuntimeOrigin,
+  isLocalDevHostname,
 } from '@aglit-ai/types';
 import { Hono, type Context } from 'hono';
 import userManagementApp, {
@@ -940,8 +941,18 @@ app.post('/auth/apple/callback', async c => {
     // IMPORTANT: Redirect to root path (/), NOT /auth/apple/callback
     // The /auth/apple/callback route is handled by this Worker (for Apple's POST)
     // so we need to redirect to a path served by Cloudflare Pages (the SPA)
+    const forwardedHost =
+      c.req.header('x-forwarded-host') || c.req.header('x-original-host') || c.req.header('host') || '';
+    const callbackHostname = forwardedHost.split(':')[0]?.trim().toLowerCase() || '';
     const origin = c.req.header('Origin') || c.req.header('Referer') || '';
-    const isLocalDev = origin.includes('localhost');
+    let originHostname = '';
+    try {
+      originHostname = origin ? new URL(origin).hostname.trim().toLowerCase() : '';
+    } catch {
+      originHostname = '';
+    }
+    const isLocalDev =
+      isLocalDevHostname(callbackHostname) || isLocalDevHostname(originHostname);
     const redirectBase = isLocalDev ? getLocalAppPublicOrigin() : 'https://app.aglit.ai';
 
     return c.redirect(`${redirectBase}/?${redirectParams.toString()}`);

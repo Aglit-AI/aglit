@@ -61,9 +61,10 @@ const deterministicDeviceOrigin = (deviceId: string, env: NotificationWorkerEnv)
   const label = deviceId.trim().toLowerCase();
   if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) return '';
   if (env.ENVIRONMENT !== 'production') {
-    return `http://${label}-api.${env.REMOTE_DEMO_DOMAIN_ROOT?.trim() || 'localhost'}:${
-      env.DEV_SUBDOMAIN_PROXY_PORT?.trim() || '8788'
-    }`;
+    const devRoot = env.REMOTE_DEMO_DOMAIN_ROOT?.trim() || 'aglit.dev';
+    const protocol = devRoot === 'localhost' || devRoot.endsWith('.localhost') ? 'http' : 'https';
+    const portSuffix = protocol === 'https' ? '' : `:${env.DEV_SUBDOMAIN_PROXY_PORT?.trim() || '8788'}`;
+    return `${protocol}://${label}-api.${devRoot}${portSuffix}`;
   }
   return `https://${label}-api.${env.DOMAIN_NAME?.trim() || 'aglit.ai'}`;
 };

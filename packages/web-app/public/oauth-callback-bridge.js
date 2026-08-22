@@ -1,6 +1,6 @@
 (function () {
-  const LOCAL_APP_HOSTNAME = 'app.localhost';
-  const LOCAL_APP_HOST_PORT = '8788';
+  const LOCAL_APP_HOSTNAME = 'app.aglit.dev';
+  const LOCAL_APP_PROTOCOL = 'https';
   const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '0.0.0.0']);
 
   const log = function () {
@@ -30,7 +30,8 @@
   const hostname = (window.location.hostname || '').trim().toLowerCase();
   const isLoopbackHost = LOOPBACK_HOSTS.has(hostname);
   const isLocalAppHost =
-    hostname === LOCAL_APP_HOSTNAME && window.location.port === LOCAL_APP_HOST_PORT;
+    hostname === LOCAL_APP_HOSTNAME &&
+    (window.location.port === '' || window.location.port === '443');
   const shouldBridgeToLocalAppHost =
     isLoopbackHost && !isLocalAppHost && (params.toString().length > 0 || pathname !== '/');
 
@@ -46,10 +47,9 @@
 
   if (shouldBridgeToLocalAppHost) {
     const target =
-      'http://' +
+      LOCAL_APP_PROTOCOL +
+      '://' +
       LOCAL_APP_HOSTNAME +
-      ':' +
-      LOCAL_APP_HOST_PORT +
       pathname +
       window.location.search +
       window.location.hash;

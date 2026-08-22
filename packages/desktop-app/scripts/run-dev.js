@@ -285,7 +285,7 @@ if (enableWebAppWatch) {
   );
 } else {
   console.log(
-    '[run-dev] Authenticated web-app watcher disabled. Set AGLIT_DEV_WATCH_WEB_APP=1 to restore app.localhost HMR.'
+    '[run-dev] Authenticated web-app watcher disabled. Set AGLIT_DEV_WATCH_WEB_APP=1 to restore app.aglit.dev HMR.'
   );
 }
 

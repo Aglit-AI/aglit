@@ -27,6 +27,14 @@ describe('postLoginRedirect', () => {
     ).toBe(
       'http://anthropic.localhost:8788/remote-access?workspaceId=workspace123&deviceId=device123'
     );
+
+    expect(
+      normalizePostLoginRedirect(
+        'https://anthropic.aglit.dev/remote-access?workspaceId=workspace123&deviceId=device123'
+      )
+    ).toBe(
+      'https://anthropic.aglit.dev/remote-access?workspaceId=workspace123&deviceId=device123'
+    );
   });
 
   it('rejects external redirect targets', () => {

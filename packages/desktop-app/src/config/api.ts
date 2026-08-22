@@ -161,9 +161,9 @@ export const resolveRemoteRuntimeApiBaseUrl = (remoteRuntimeApiBasePath: string)
   }
 
   const normalizedPath = remoteRuntimeApiBasePath.trim().replace(/\/$/, '');
-  // app.localhost is the canonical local public-app origin. Keep scoped API requests on that
+  // app.aglit.dev is the canonical local public-app origin. Keep scoped API requests on that
   // origin so its auth cookies and the Public API host proxy remain in the request path. Vanity
-  // *.localhost development hosts still use the direct loopback Public API origin.
+  // local development hosts still use the direct loopback Public API origin.
   if (
     isRemoteDevHostLocation(window.location) &&
     !isBrowserHostedAppHostname(window.location.hostname)
@@ -397,7 +397,10 @@ const getRemoteRuntimeApiBase = (): RemoteRuntimeApiBase | null => {
     const currentHostname = (window.location?.hostname || '').trim().toLowerCase();
     if (
       matchRemoteRoute(pathname).matched &&
-      (isBrowserHostedAppHostname(currentHostname) || currentHostname.endsWith('.localhost'))
+      (isBrowserHostedAppHostname(currentHostname) ||
+        currentHostname.endsWith('.localhost') ||
+        currentHostname.endsWith('.aglit.test') ||
+        currentHostname.endsWith('.aglit.dev'))
     ) {
       return REMOTE_API_PREFIX;
     }
@@ -704,7 +707,12 @@ const getDesktopLocalApiBaseUrlInternal = (): string => {
 
   const rawRendererHost = window.location.hostname?.trim() || '127.0.0.1';
   const rendererHost =
-    rawRendererHost === 'localhost' || rawRendererHost.endsWith('.localhost')
+    rawRendererHost === 'localhost' ||
+    rawRendererHost.endsWith('.localhost') ||
+    rawRendererHost === 'aglit.test' ||
+    rawRendererHost.endsWith('.aglit.test') ||
+    rawRendererHost === 'aglit.dev' ||
+    rawRendererHost.endsWith('.aglit.dev')
       ? '127.0.0.1'
       : rawRendererHost;
   const protocol = window.location.protocol === 'https:' ? 'https:' : 'http:';
@@ -858,7 +866,11 @@ export const resolveWorkspaceBrandingUrl = (
   if (isCompanyAssetPath) {
     if (typeof window !== 'undefined') {
       const currentHostname = window.location?.hostname?.trim().toLowerCase() || '';
-      if (currentHostname.endsWith('.localhost')) {
+      if (
+        currentHostname.endsWith('.localhost') ||
+        currentHostname.endsWith('.aglit.test') ||
+        currentHostname.endsWith('.aglit.dev')
+      ) {
         return `${window.location.origin}${normalizedPath}`;
       }
     }

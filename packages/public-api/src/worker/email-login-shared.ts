@@ -132,7 +132,13 @@ const resolveAppReviewLoginEmails = (env: EmailLoginEnv): string[] =>
     .map(entry => normalizeEmailAddress(entry))
     .filter((entry): entry is string => Boolean(entry));
 
+const isProductionEmailLoginEnv = (env: EmailLoginEnv): boolean =>
+  (env.ENVIRONMENT || '').trim().toLowerCase() === 'production';
+
 const isAppReviewLoginCode = (env: EmailLoginEnv, email: string, code: string): boolean => {
+  if (!isProductionEmailLoginEnv(env)) {
+    return false;
+  }
   const reviewCode = resolveAppReviewLoginCode(env);
   return (
     Boolean(reviewCode) &&

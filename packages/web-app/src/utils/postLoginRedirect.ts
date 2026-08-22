@@ -51,6 +51,10 @@ const normalizeRedirectUrl = (
   if (
     LOCAL_DEV_HOSTNAMES.has(normalized) ||
     normalized.endsWith('.localhost') ||
+    normalized === 'aglit.test' ||
+    normalized.endsWith('.aglit.test') ||
+    normalized === 'aglit.dev' ||
+    normalized.endsWith('.aglit.dev') ||
     normalizedAllowedLocalDevHostnames.has(normalizeHostname(normalized))
   ) {
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {

@@ -8,6 +8,7 @@
 import { SubdomainRegistration } from '@aglit-ai/types';
 import {
   REMOTE_ACCESS_CORS_ALLOWED_HEADERS_VALUE,
+  getLocalAppPublicOrigin,
   getLocalAppViteOrigin,
   getLocalDesktopRuntimeOrigin,
   getLocalDesktopViteOrigin,
@@ -82,8 +83,10 @@ const VANITY_STATIC_ASSET_PREFIXES = [
 const VANITY_STATIC_ASSET_EXTENSION_PATTERN =
   /\.(?:css|js|mjs|map|png|jpe?g|webp|gif|svg|ico|woff2?|ttf|otf|mp4|webm)$/i;
 
+const LOCAL_DEV_FALLBACK_ROOT = 'aglit.dev';
+
 const getDefaultDemoDomainRoot = (env: Env): string =>
-  env.ENVIRONMENT === 'production' ? 'aglit.ai' : 'localhost';
+  env.ENVIRONMENT === 'production' ? 'aglit.ai' : LOCAL_DEV_FALLBACK_ROOT;
 
 const getHostedPublicApiOrigin = (): string => 'https://app.aglit.ai';
 const isLocalAppHost = (hostname: string, env: Env): boolean =>
@@ -169,6 +172,14 @@ const isAllowedDeviceApiCorsOrigin = (origin: string | null, env: Env): origin i
     if (hostname === 'app.aglit.ai' || hostname.endsWith('.aglit.ai')) {
       return true;
     }
+    if (
+      hostname === 'app.aglit.test' ||
+      hostname.endsWith('.aglit.test') ||
+      hostname === 'app.aglit.dev' ||
+      hostname.endsWith('.aglit.dev')
+    ) {
+      return true;
+    }
     if (env.ENVIRONMENT !== 'production') {
       return (
         hostname === 'localhost' ||
@@ -223,16 +234,26 @@ const resolveSubdomainHash = (hostname: string, env: Env): SubdomainResolutionRe
   const normalizedHost = hostname.trim().toLowerCase();
   const localHostSuffix = `.${localDomainRoot}`;
 
-  if (normalizedHost.endsWith(localHostSuffix)) {
-    const extracted = normalizedHost.slice(0, -localHostSuffix.length);
+  const localSuffixes = Array.from(
+    new Set([localHostSuffix, '.localhost', `.${LOCAL_DEV_FALLBACK_ROOT}`])
+  );
+  for (const suffix of localSuffixes) {
+    if (!normalizedHost.endsWith(suffix) || normalizedHost === suffix.slice(1)) {
+      continue;
+    }
+    const extracted = normalizedHost.slice(0, -suffix.length);
     const normalized = normalizeSubdomainHash(extracted);
     return normalized
       ? { subdomainHash: normalized, source: 'hostname' }
       : { subdomainHash: null, source: 'hostname', reason: 'invalid_subdomain_hash' };
   }
 
-  if (normalizedHost.endsWith('.aglit.ai')) {
-    const extracted = normalizedHost.replace('.aglit.ai', '');
+  if (
+    normalizedHost.endsWith('.aglit.ai') ||
+    normalizedHost.endsWith('.aglit.test') ||
+    normalizedHost.endsWith('.aglit.dev')
+  ) {
+    const extracted = normalizedHost.replace(/\.aglit\.(ai|test|dev)$/, '');
     const normalized = normalizeSubdomainHash(extracted);
     return normalized
       ? { subdomainHash: normalized, source: 'hostname' }
@@ -299,7 +320,7 @@ const extractWorkspaceSubdomainCandidate = (hostname: string, env: Env): string 
   const normalizedHost = hostname.trim().toLowerCase();
   const candidateHosts = ['.aglit.ai'];
   if (env.ENVIRONMENT !== 'production') {
-    candidateHosts.push(`.${getDemoDomainRoot(env)}`);
+    candidateHosts.push(`.${getDemoDomainRoot(env)}`, '.aglit.test', '.aglit.dev', '.localhost');
   }
 
   for (const suffix of candidateHosts) {
@@ -767,6 +788,17 @@ app.all('*', async c => {
     referer: c.req.header('referer'),
     ip: c.req.header('cf-connecting-ip'),
   });
+
+  if (
+    (c.env as Env).ENVIRONMENT !== 'production' &&
+    (hostname === 'aglit.dev' ||
+      hostname === 'www.aglit.dev' ||
+      hostname === 'aglit.test' ||
+      hostname === 'www.aglit.test' ||
+      hostname === 'app.aglit.test')
+  ) {
+    return Response.redirect(`${getLocalAppPublicOrigin()}${url.pathname}${url.search}`, 307);
+  }
 
   if (isLocalAppHost(hostname, c.env as Env)) {
     if (url.pathname.startsWith('/remote-access/api/')) {

@@ -1,5 +1,6 @@
 import {
   REMOTE_ROUTE_PATTERNS as GENERATED_REMOTE_ROUTE_PATTERNS,
+  isLocalDevHostname,
   matchRemoteBrowserRoute,
   type RemoteBrowserRouteId,
   type RemoteBrowserRoutePage,
@@ -17,15 +18,7 @@ const readConfiguredRemoteDevPort = (): string => {
   return configuredPort || DEFAULT_REMOTE_DEV_PORT;
 };
 
-const isLoopbackLikeHostname = (hostname: string): boolean => {
-  const normalized = hostname.trim().toLowerCase();
-  return (
-    normalized === 'localhost' ||
-    normalized === '127.0.0.1' ||
-    normalized === '::1' ||
-    normalized.endsWith('.localhost')
-  );
-};
+const isLoopbackLikeHostname = (hostname: string): boolean => isLocalDevHostname(hostname);
 
 export type RemoteRoutePage = RemoteBrowserRoutePage;
 export type RemoteRouteMatch = {
