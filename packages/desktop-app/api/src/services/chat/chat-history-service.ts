@@ -614,10 +614,21 @@ const sanitizeRecoveryScaffoldContent = (value: string): string => {
 };
 
 const INTERNAL_TASK_INSTRUCTION_LINE =
-  /^\s*(?:BACKGROUND TASK EXECUTION|PROOF RECOVERY|CLARIFICATION POLICY):[^\r\n]*(?:\r?\n|$)/gim;
+  /^\s*(?:BACKGROUND TASK EXECUTION|PROOF RECOVERY|CLARIFICATION POLICY|IMPORTANT TASK EXECUTION INSTRUCTION):[^\r\n]*(?:\r?\n|$)/gim;
+
+const TASK_LAUNCH_BOILERPLATE_LINE =
+  /^(?:you are being invoked(?: via)?|you are continuing an existing chat|answer the request below|respond with the best possible answer|continue the conversation naturally|use this task title, description|please complete this task end to end|this message is the actual user task|do not merely acknowledge readiness|attached context files:|task tags:|use a clear title)/i;
 
 const sanitizeInternalTaskUserMessage = (value: string): string =>
   value.replace(INTERNAL_TASK_INSTRUCTION_LINE, '').replace(/^\s+/, '').trimEnd();
+
+const truncateDisplayUserRequestText = (value: string, maxLength = 800): string => {
+  const cleaned = value.replace(/\s+/g, ' ').trim();
+  if (!cleaned) {
+    return '';
+  }
+  return cleaned.length > maxLength ? `${cleaned.slice(0, maxLength - 3).trim()}...` : cleaned;
+};
 
 type ExtractedLLMInfo = {
   providerSettings: ProviderModelSettings;
@@ -4539,9 +4550,17 @@ ${toolsList}
       'unknown-agent';
     const timelineRoleCounts = getSessionTimelineRoleCounts(sessionPath);
 
+    const isDisplayableHiddenUserEntry = (entry: ConversationLogEntry): boolean =>
+      entry.role === 'user' &&
+      this.isConversationEntryHidden(entry) &&
+      this.resolveDisplayUserRequestText(entry.content ?? '').trim().length > 0;
+
     const isVisibleProjectedMessageEntry = (entry: ConversationLogEntry): boolean => {
-      if (this.isConversationEntryHidden(entry) || isSyntheticChatHistoryReplay(entry)) {
+      if (isSyntheticChatHistoryReplay(entry)) {
         return false;
+      }
+      if (this.isConversationEntryHidden(entry)) {
+        return isDisplayableHiddenUserEntry(entry);
       }
       if (this.extractCompletedRespondToUserText(entry) !== null) {
         return true;
@@ -4574,7 +4593,9 @@ ${toolsList}
       options.readLimit !== undefined
         ? timelineRoleCounts.user > 0
         : timelineEntries.some(
-            entry => entry.role === 'user' && !this.isConversationEntryHidden(entry)
+            entry =>
+              entry.role === 'user' &&
+              (!this.isConversationEntryHidden(entry) || isDisplayableHiddenUserEntry(entry))
           );
 
     for (const entry of timelineEntries) {
@@ -4612,6 +4633,24 @@ ${toolsList}
               source: 'respond_to_user',
               toolName: 'p1_system',
               ...(timelineSequence !== null ? { timelineSequence } : {}),
+            },
+          });
+          continue;
+        }
+        if (this.isConversationEntryHidden(entry) && entry.role === 'user') {
+          const displayContent = this.resolveDisplayUserRequestText(entry.content ?? '');
+          if (!displayContent) {
+            continue;
+          }
+          messages.push({
+            id: this.buildMessageId(sessionId, agentId, entry),
+            sessionId,
+            role: 'user',
+            content: displayContent,
+            timestamp: new Date(entry.timestamp),
+            hidden: false,
+            metadata: {
+              source: 'display_user_request',
             },
           });
           continue;
@@ -5301,6 +5340,52 @@ ${toolsList}
     return candidate.length > 96 ? `${candidate.slice(0, 93).trim()}...` : candidate;
   }
 
+  private resolveDisplayUserRequestText(content: string | null | undefined): string {
+    const raw = typeof content === 'string' ? content.trim() : '';
+    if (!raw) {
+      return '';
+    }
+    const userRequestMatch = raw.match(
+      /(?:^|\n)User Request:\s*\n([\s\S]+?)(?:\n\n(?:Respond with|Task title:|Continue the conversation|Use a clear title)|$)/i
+    );
+    const requestFromSection = truncateDisplayUserRequestText(userRequestMatch?.[1] ?? '');
+    const taskTitle = this.extractTaskTitleFromMessage(raw) ?? '';
+    const looksLikeTaskLaunch = /(?:^|\n)(?:Task title:|User Request:)/i.test(raw);
+    const leading = truncateDisplayUserRequestText(
+      (
+        raw
+          .replace(INTERNAL_TASK_INSTRUCTION_LINE, '')
+          .split(/\n(?:Task title:|Task tags:|User Request:)/i)[0] ?? ''
+      )
+        .split(/\r?\n/)
+        .map(line => line.trim())
+        .filter(line => line && !TASK_LAUNCH_BOILERPLATE_LINE.test(line))
+        .join('\n')
+    );
+    const request = requestFromSection || leading;
+    if (request && /^ui:/i.test(request) && !looksLikeTaskLaunch) {
+      return '';
+    }
+    if (request && taskTitle && !request.toLowerCase().includes(taskTitle.toLowerCase())) {
+      return truncateDisplayUserRequestText(`${taskTitle}\n\n${request}`);
+    }
+    if (request) {
+      return request;
+    }
+    if (taskTitle) {
+      return taskTitle;
+    }
+    if (
+      /^you are being invoked/i.test(raw) ||
+      /^background task execution/i.test(raw) ||
+      /^you are continuing an existing chat/i.test(raw) ||
+      /^ui:/i.test(raw)
+    ) {
+      return '';
+    }
+    return truncateDisplayUserRequestText(raw);
+  }
+
   private buildTitleFromUserMessage(content: string | null | undefined): string | null {
     if (!content) {
       return null;
@@ -5479,6 +5564,12 @@ ${toolsList}
               taskTitle = this.extractTaskTitleFromMessage(entry.content);
             }
             if (entryHidden) {
+              if (!firstUserMessage) {
+                const displayText = this.resolveDisplayUserRequestText(entry.content);
+                if (displayText) {
+                  firstUserMessage = this.normalizePreviewSnippet(displayText);
+                }
+              }
               continue;
             }
             messageCount += 1;

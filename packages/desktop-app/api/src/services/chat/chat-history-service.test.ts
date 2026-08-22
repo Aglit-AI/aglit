@@ -847,6 +847,74 @@ describe('ChatHistoryService', () => {
     expect(result.conversations[0]?.title).not.toMatch(/Session /);
   });
 
+  it('projects a sanitized hidden task launch as a visible user message', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const agentId = 'workspace-agent';
+    const sessionId = 'agle-1863-mini-chat';
+    const sessionPath = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify(
+        {
+          agentId,
+          providerSettings: { chatProvider: 'codex', chatModel: 'test' },
+          taskId: 'AGLE-1863',
+        },
+        null,
+        2
+      ),
+      'utf-8'
+    );
+
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
+    ensureSessionTimeline(sessionPath);
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'user',
+      content: [
+        'Show the original user request in mini chat.',
+        '',
+        'Task title: AGLE-1863 Mini chat user message',
+        'You are being invoked via p1_task.',
+        'Please complete this task end to end, verify the result whenever possible, and include proof such as screenshots, file paths, or URLs in the final response.',
+      ].join('\n'),
+      timestamp: '2026-03-21T02:00:00.000Z',
+      hiddenFromConversation: true,
+      metadata: { hiddenFromConversation: true },
+    } as any);
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'assistant',
+      content: 'Working on the mini chat user bubble.',
+      timestamp: '2026-03-21T02:00:01.000Z',
+      metadata: { messageType: 'message' },
+    });
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'user',
+      content: 'UI: Focus app selected from stream picker',
+      timestamp: '2026-03-21T02:00:02.000Z',
+      hiddenFromConversation: true,
+      metadata: { hiddenFromConversation: true },
+    } as any);
+
+    const service = await createService(tmpRoot);
+    const conversation = await service.getConversationById(sessionId, agentId, {
+      includeMessages: true,
+      includeToolExecutions: false,
+      messageLimit: 40,
+      messageOffset: 0,
+    });
+
+    const userMessages = conversation?.messages?.filter(message => message.role === 'user') ?? [];
+    expect(userMessages).toHaveLength(1);
+    expect(userMessages[0]?.hidden).not.toBe(true);
+    expect(userMessages[0]?.content).toContain('AGLE-1863 Mini chat user message');
+    expect(userMessages[0]?.content).toContain('Show the original user request in mini chat.');
+    expect(userMessages[0]?.content).not.toMatch(/You are being invoked/i);
+    expect(conversation?.messages?.some(message => message.role === 'assistant')).toBe(true);
+  });
+
   it('persists invited participant emails on a chat session', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
     const agentId = 'workspace-agent';

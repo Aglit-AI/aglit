@@ -458,6 +458,45 @@ describe('ChatTimeline', () => {
     ]);
   });
 
+  it('surfaces a sanitized hidden task request when no visible user message exists', () => {
+    const session = {
+      id: 'agle-1863',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      sessionPath: '',
+      startTime: new Date('2026-03-21T02:00:00.000Z'),
+      lastActivity: new Date('2026-03-21T02:00:10.000Z'),
+      title: 'AGLE-1863 Mini chat user message',
+      messages: [
+        {
+          role: 'user',
+          content:
+            'Show the original user request in mini chat.\n\nTask title: AGLE-1863 Mini chat user message\nYou are being invoked via p1_task.',
+          timestamp: new Date('2026-03-21T02:00:00.000Z'),
+          hidden: true,
+        },
+        {
+          role: 'assistant',
+          content: 'Working on the mini chat user bubble.',
+          timestamp: new Date('2026-03-21T02:00:01.000Z'),
+        },
+      ],
+      toolExecutions: [],
+      sessionContext: {},
+    };
+
+    const items = buildTimelineItems(session as any);
+    const userMessages = items.filter(item => item.data?.role === 'user');
+    const assistantMessages = items.filter(item => item.data?.role === 'assistant');
+
+    expect(userMessages).toHaveLength(1);
+    expect(userMessages[0]?.data?.content).toContain(
+      'Show the original user request in mini chat.'
+    );
+    expect(userMessages[0]?.data?.content).not.toMatch(/You are being invoked/i);
+    expect(assistantMessages).toHaveLength(1);
+  });
+
   it('interleaves user interruptions with assistant updates by timestamp before collapse', () => {
     const session = {
       id: 'session-1',

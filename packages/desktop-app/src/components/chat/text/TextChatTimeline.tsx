@@ -37,6 +37,10 @@ import { useSessionConversationStore } from '../../../stores/sessionConversation
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { resolveToolPresentationModel } from '../../../stores/toolPresentationStore';
 import { useVoiceSessionStore } from '../../../stores/voiceSessionStore';
+import {
+  isGenericConversationTitle,
+  resolveDisplayUserRequestText,
+} from '../../../utils/conversationDisplayTitle';
 import { ENABLE_TOOL_APPROVAL_DEBUG_LOGS } from '../../../utils/debugFlags';
 import { Dialog } from '../../Dialog';
 import AssistantReasoningDialog from '../AssistantReasoningDialog';
@@ -350,7 +354,52 @@ export function buildTimelineItems(
     .map((message, index) => (message.role === 'user' ? index : -1))
     .filter(index => index >= 0);
   const displayMessages: typeof orderedVisibleMessages = [];
+  const resolveFallbackUserRequest = (): SessionMessage | null => {
+    const context =
+      session.sessionContext && typeof session.sessionContext === 'object'
+        ? (session.sessionContext as Record<string, unknown>)
+        : null;
+    const hiddenUsers = allMessages.filter(
+      message => message.role === 'user' && message.hidden === true
+    );
+    let hiddenUser: SessionMessage | undefined;
+    let hiddenContent = '';
+    for (const candidate of hiddenUsers) {
+      const displayText = resolveDisplayUserRequestText(candidate.content);
+      if (displayText) {
+        hiddenUser = candidate;
+        hiddenContent = displayText;
+        break;
+      }
+    }
+    const content =
+      hiddenContent ||
+      resolveDisplayUserRequestText(
+        typeof context?.firstUserMessage === 'string' ? context.firstUserMessage : ''
+      ) ||
+      resolveDisplayUserRequestText(
+        typeof context?.recentPreviewFirstMessage === 'string'
+          ? context.recentPreviewFirstMessage
+          : ''
+      ) ||
+      (!isGenericConversationTitle(session.title) ? session.title.trim() : '');
+    if (!content) {
+      return null;
+    }
+    return {
+      id: `${session.id}:display-user-request`,
+      sessionId: session.id,
+      role: 'user',
+      content,
+      timestamp: hiddenUser?.timestamp ?? session.startTime ?? new Date(0),
+      hidden: false,
+    };
+  };
   if (userIndices.length === 0) {
+    const fallbackUserRequest = resolveFallbackUserRequest();
+    if (fallbackUserRequest) {
+      displayMessages.push(fallbackUserRequest);
+    }
     displayMessages.push(
       ...(includeHiddenMessages
         ? orderedVisibleMessages
@@ -636,8 +685,11 @@ export function buildTimelineItems(
       if (typeof message.content === 'string') {
         const { text, stripped } = stripPrependedSystemPrompt(message.content);
         const sanitized = stripTruncationNotice(text);
-        if (stripped || sanitized !== message.content) {
-          displayMessage = { ...message, content: sanitized };
+        const displayUserRequest =
+          displayMessage.role === 'user' ? resolveDisplayUserRequestText(sanitized) : '';
+        const nextContent = displayUserRequest || sanitized;
+        if (stripped || nextContent !== message.content) {
+          displayMessage = { ...message, content: nextContent };
         }
       }
       if (displayMessage.role === 'assistant' && !includeHiddenMessages) {
