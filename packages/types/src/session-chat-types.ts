@@ -300,6 +300,8 @@ export interface SessionContext {
   participantAgentIds?: string[];
   /** Display names for the agents that contributed entries to this shared session. */
   participantAgentNames?: string[];
+  /** Emails invited to send messages in this chat. */
+  participantEmails?: string[];
   /** UI-only marker for placeholder session snapshots while explicit session hydration is pending. */
   __aglitPlaceholderSnapshot?: boolean;
 }

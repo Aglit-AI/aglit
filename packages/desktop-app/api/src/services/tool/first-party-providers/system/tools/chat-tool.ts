@@ -30,7 +30,19 @@ type SetVoiceModeInput = Extract<P1ChatInput, { action: 'set_voice_mode' }>;
 type SetProviderSettingsInput = Extract<P1ChatInput, { action: 'set_provider_settings' }>;
 type ChatHistoryInput = Extract<
   P1ChatInput,
-  { action: 'list' | 'get' | 'search' | 'rename' | 'delete' | 'delete_all' | 'refresh' | 'errors' }
+  {
+    action:
+      | 'list'
+      | 'get'
+      | 'search'
+      | 'rename'
+      | 'add_participant'
+      | 'remove_participant'
+      | 'delete'
+      | 'delete_all'
+      | 'refresh'
+      | 'errors';
+  }
 >;
 type SetAgentModeArgs = SetAgentModeInput;
 type FinalMessagePartial = { type: string; text?: string; timestamp: string };
@@ -142,6 +154,8 @@ type ChatAction =
   | 'get'
   | 'search'
   | 'rename'
+  | 'add_participant'
+  | 'remove_participant'
   | 'delete'
   | 'delete_all'
   | 'refresh'
@@ -156,6 +170,8 @@ type HistoryAction =
   | 'get'
   | 'search'
   | 'rename'
+  | 'add_participant'
+  | 'remove_participant'
   | 'delete'
   | 'delete_all'
   | 'refresh'
@@ -169,6 +185,8 @@ const VALID_CHAT_ACTIONS: readonly ChatAction[] = [
   'get',
   'search',
   'rename',
+  'add_participant',
+  'remove_participant',
   'delete',
   'delete_all',
   'refresh',
@@ -379,6 +397,8 @@ export class ChatTool extends ChatInvocationTool {
       case 'get':
       case 'search':
       case 'rename':
+      case 'add_participant':
+      case 'remove_participant':
       case 'delete':
       case 'delete_all':
       case 'refresh':

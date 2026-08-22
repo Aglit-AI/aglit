@@ -23,6 +23,8 @@ type ChatHistoryAction =
   | 'get'
   | 'search'
   | 'rename'
+  | 'add_participant'
+  | 'remove_participant'
   | 'delete'
   | 'delete_all'
   | 'refresh'
@@ -32,6 +34,8 @@ type ChatListInput = Extract<P1ChatInput, { action: 'list' }>;
 type ChatGetInput = Extract<P1ChatInput, { action: 'get' }>;
 type ChatSearchInput = Extract<P1ChatInput, { action: 'search' }>;
 type ChatRenameInput = Extract<P1ChatInput, { action: 'rename' }>;
+type ChatAddParticipantInput = Extract<P1ChatInput, { action: 'add_participant' }>;
+type ChatRemoveParticipantInput = Extract<P1ChatInput, { action: 'remove_participant' }>;
 type ChatDeleteInput = Extract<P1ChatInput, { action: 'delete' }>;
 type ChatRefreshInput = Extract<P1ChatInput, { action: 'refresh' }>;
 type ChatErrorsInput = Extract<P1ChatInput, { action: 'errors' }>;
@@ -773,6 +777,10 @@ export class ChatHistoryTool extends BaseTool {
         return this.searchSessions(args);
       case 'rename':
         return this.renameSession(args);
+      case 'add_participant':
+        return this.addParticipant(args);
+      case 'remove_participant':
+        return this.removeParticipant(args);
       case 'delete':
         return this.deleteSession(args);
       case 'delete_all':
@@ -1138,6 +1146,67 @@ export class ChatHistoryTool extends BaseTool {
       'system',
       `Updated title for ${sessionId}.`
     );
+  }
+
+  private async addParticipant(args: ChatAddParticipantInput): Promise<CallToolResult> {
+    const sessionId = args.session_id?.trim();
+    const agentId = args.agent_id?.trim();
+    const email = args.email?.trim();
+    if (!sessionId || !agentId) {
+      return this.createErrorResult('session_id and agent_id are required for add_participant.');
+    }
+    if (!email) {
+      return this.createErrorResult('email is required for add_participant.');
+    }
+    try {
+      const participantEmails = await this.chatHistoryService.addSessionParticipantEmail(
+        agentId,
+        sessionId,
+        email
+      );
+      return this.createSuccessResult(
+        { success: true, action: 'add_participant', email: email.toLowerCase(), participant_emails: participantEmails },
+        'system',
+        `Added ${email} to ${sessionId}.`
+      );
+    } catch (error) {
+      return this.createErrorResult(
+        error instanceof Error ? error.message : 'Failed to add chat participant.'
+      );
+    }
+  }
+
+  private async removeParticipant(args: ChatRemoveParticipantInput): Promise<CallToolResult> {
+    const sessionId = args.session_id?.trim();
+    const agentId = args.agent_id?.trim();
+    const email = args.email?.trim();
+    if (!sessionId || !agentId) {
+      return this.createErrorResult('session_id and agent_id are required for remove_participant.');
+    }
+    if (!email) {
+      return this.createErrorResult('email is required for remove_participant.');
+    }
+    try {
+      const participantEmails = await this.chatHistoryService.removeSessionParticipantEmail(
+        agentId,
+        sessionId,
+        email
+      );
+      return this.createSuccessResult(
+        {
+          success: true,
+          action: 'remove_participant',
+          email: email.toLowerCase(),
+          participant_emails: participantEmails,
+        },
+        'system',
+        `Removed ${email} from ${sessionId}.`
+      );
+    } catch (error) {
+      return this.createErrorResult(
+        error instanceof Error ? error.message : 'Failed to remove chat participant.'
+      );
+    }
   }
 
   private async deleteSession(args: ChatDeleteInput): Promise<CallToolResult> {

@@ -1,0 +1,47 @@
+$defs:
+  P1ChatAddParticipantInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - session_id
+      - agent_id
+      - email
+    properties:
+      action:
+        type: string
+        const: add_participant
+        description: Action to perform.
+      session_id:
+        type: string
+        description: Session ID.
+      agent_id:
+        type: string
+        description: Agent ID.
+      email:
+        type: string
+        description: Email address to invite to this chat.
+  P1ChatAddParticipantOutput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - success
+      - email
+      - participant_emails
+    properties:
+      action:
+        type: string
+        const: add_participant
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      email:
+        type: string
+        description: Invited email address.
+      participant_emails:
+        type: array
+        items:
+          type: string
+        description: Emails that can participate in this chat.

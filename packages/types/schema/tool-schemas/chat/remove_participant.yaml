@@ -1,0 +1,47 @@
+$defs:
+  P1ChatRemoveParticipantInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - session_id
+      - agent_id
+      - email
+    properties:
+      action:
+        type: string
+        const: remove_participant
+        description: Action to perform.
+      session_id:
+        type: string
+        description: Session ID.
+      agent_id:
+        type: string
+        description: Agent ID.
+      email:
+        type: string
+        description: Email address to remove from this chat.
+  P1ChatRemoveParticipantOutput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - success
+      - email
+      - participant_emails
+    properties:
+      action:
+        type: string
+        const: remove_participant
+        description: Action to perform.
+      success:
+        type: boolean
+        description: Success.
+      email:
+        type: string
+        description: Removed email address.
+      participant_emails:
+        type: array
+        items:
+          type: string
+        description: Emails that can participate in this chat.

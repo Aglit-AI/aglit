@@ -847,6 +847,61 @@ describe('ChatHistoryService', () => {
     expect(result.conversations[0]?.title).not.toMatch(/Session /);
   });
 
+  it('persists invited participant emails on a chat session', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const agentId = 'workspace-agent';
+    const sessionId = 'session-invite-participants';
+    const sessionPath = path.join(tmpRoot, 'sessions', sessionId);
+
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify(
+        {
+          agentId,
+          providerSettings: { chatProvider: 'codex', chatModel: 'test' },
+        },
+        null,
+        2
+      ),
+      'utf-8'
+    );
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
+    ensureSessionTimeline(sessionPath);
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'user',
+      content: 'Hello teammates',
+      timestamp: '2026-03-21T02:00:00.000Z',
+    });
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'assistant',
+      content: 'Ready when you are.',
+      timestamp: '2026-03-21T02:00:01.000Z',
+      metadata: { messageType: 'message' },
+    });
+
+    const service = await createService(tmpRoot);
+    expect(typeof service.addSessionParticipantEmail).toBe('function');
+    const emails = await service.addSessionParticipantEmail(
+      agentId,
+      sessionId,
+      'teammate@aglit.ai'
+    );
+    const written = JSON.parse(
+      fs.readFileSync(path.join(sessionPath, 'session-config.json'), 'utf-8')
+    ) as { participantEmails?: unknown };
+    expect({ emails, written: written.participantEmails }).toEqual({
+      emails: ['teammate@aglit.ai'],
+      written: ['teammate@aglit.ai'],
+    });
+
+    const recent = await service.getRecentConversations({ agentId, limit: 10 });
+    expect(recent.conversations[0]?.sessionContext?.participantEmails).toEqual([
+      'teammate@aglit.ai',
+    ]);
+  });
+
   it('surfaces completed hidden respond_to_user tool output as the final assistant message', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
     const agentId = 'workspace-agent';

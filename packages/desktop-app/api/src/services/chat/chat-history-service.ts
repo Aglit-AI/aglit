@@ -20,6 +20,7 @@ import {
   createToolPresentation,
   getToolSchema,
   mergeToolPresentation,
+  normalizeParticipantEmails,
   normalizeProviderInput,
   sanitizeBugReports,
 } from '@aglit-ai/types';
@@ -651,6 +652,7 @@ type ExtractedLLMInfo = {
   prewarmStateUpdatedAtMs?: number;
   prewarmGreeting?: string | null;
   prewarmExamplePhrases?: string[];
+  participantEmails?: string[];
 };
 
 type ConversationHydrationOptions = {
@@ -3056,6 +3058,9 @@ export class ChatHistoryService {
         ...(extractedInfo.blockedByTaskIds && extractedInfo.blockedByTaskIds.length > 0
           ? { blockedByTaskIds: extractedInfo.blockedByTaskIds }
           : {}),
+        ...(extractedInfo.participantEmails && extractedInfo.participantEmails.length > 0
+          ? { participantEmails: extractedInfo.participantEmails }
+          : {}),
         ...(profiles ? { profiles } : {}),
         ...(toolIds ? { toolIds } : {}),
         ...(securitySnapshot ? { securitySnapshot } : {}),
@@ -3747,6 +3752,9 @@ ${toolsList}
       ...(toolIds ? { toolIds } : {}),
       ...(securitySnapshot ? { securitySnapshot } : {}),
       ...(extractedInfo.remoteAuth ? { remoteAuth: extractedInfo.remoteAuth } : {}),
+      ...(extractedInfo.participantEmails && extractedInfo.participantEmails.length > 0
+        ? { participantEmails: extractedInfo.participantEmails }
+        : {}),
       ...(channel ? { channel } : {}),
       ...(autoApproveTools !== undefined ? { autoApproveTools } : {}),
       ...(voiceMode !== undefined ? { voiceMode } : {}),
@@ -5842,6 +5850,7 @@ ${toolsList}
           )
         )
       : undefined;
+    const participantEmails = normalizeParticipantEmails(sessionConfig?.participantEmails);
     const configTitle =
       typeof sessionConfig?.title === 'string' && sessionConfig.title.trim().length > 0
         ? stripPastedTags(sessionConfig.title).trim()
@@ -5923,6 +5932,7 @@ ${toolsList}
           ...(parentTaskId ? { parentTaskId } : {}),
           ...(blockedByTaskIds && blockedByTaskIds.length > 0 ? { blockedByTaskIds } : {}),
           ...(configTitle ? { title: configTitle } : {}),
+          ...(participantEmails.length > 0 ? { participantEmails } : {}),
           ...(configProfiles ? { profiles: configProfiles } : {}),
           ...(configToolIds ? { toolIds: configToolIds } : {}),
           ...(configSecuritySnapshot ? { securitySnapshot: configSecuritySnapshot } : {}),
@@ -5992,6 +6002,7 @@ ${toolsList}
                 ...(parentTaskId ? { parentTaskId } : {}),
                 ...(blockedByTaskIds && blockedByTaskIds.length > 0 ? { blockedByTaskIds } : {}),
                 ...(configTitle ? { title: configTitle } : {}),
+                ...(participantEmails.length > 0 ? { participantEmails } : {}),
                 ...(configProfiles ? { profiles: configProfiles } : {}),
                 ...(configToolIds ? { toolIds: configToolIds } : {}),
                 ...(configSecuritySnapshot ? { securitySnapshot: configSecuritySnapshot } : {}),
@@ -6075,6 +6086,8 @@ ${toolsList}
       ...(blockedByTaskIds && blockedByTaskIds.length > 0 ? { blockedByTaskIds } : {}),
       ...(sessionSource ? { source: sessionSource } : {}),
       ...(remoteAuth ? { remoteAuth } : {}),
+      ...(configTitle ? { title: configTitle } : {}),
+      ...(participantEmails.length > 0 ? { participantEmails } : {}),
       ...(configProfiles ? { profiles: configProfiles } : {}),
       ...(configToolIds ? { toolIds: configToolIds } : {}),
       ...(configSecuritySnapshot ? { securitySnapshot: configSecuritySnapshot } : {}),
@@ -6214,6 +6227,69 @@ ${toolsList}
       });
     verboseLog(`✏️  [SessionHistoryService] Updated session title for ${agentId}/${sessionId}`);
     return trimmedTitle;
+  }
+
+  async updateSessionParticipantEmails(
+    agentId: string,
+    sessionId: string,
+    emails: string[]
+  ): Promise<string[]> {
+    const participantEmails = normalizeParticipantEmails(emails);
+    const sessionPath = resolveSessionPath(this.storageManager, { sessionId });
+    if (!fs.existsSync(sessionPath)) {
+      throw new Error(`Session not found: ${agentId}/${sessionId}`);
+    }
+
+    const now = new Date().toISOString();
+    const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
+    let config: SessionConfigPayload = {};
+    try {
+      const raw = await fs.promises.readFile(configPath, 'utf-8');
+      config = JSON.parse(raw) as SessionConfigPayload;
+    } catch {
+      config = {};
+    }
+
+    config.participantEmails = participantEmails;
+    config.agentId =
+      typeof config.agentId === 'string' && config.agentId.trim().length > 0
+        ? config.agentId.trim()
+        : agentId;
+    config.updatedAt = now;
+    if (!config.createdAt) {
+      config.createdAt = now;
+    }
+
+    await fs.promises.mkdir(sessionPath, { recursive: true });
+    await writeSessionConfigFile(configPath, config);
+    await this.invalidateRecentConversationResponses();
+    this.clearCache();
+    return participantEmails;
+  }
+
+  async addSessionParticipantEmail(
+    agentId: string,
+    sessionId: string,
+    email: string
+  ): Promise<string[]> {
+    const sessionPath = resolveSessionPath(this.storageManager, { sessionId });
+    const existing = normalizeParticipantEmails(readSessionConfig(sessionPath)?.participantEmails);
+    return this.updateSessionParticipantEmails(agentId, sessionId, [...existing, email]);
+  }
+
+  async removeSessionParticipantEmail(
+    agentId: string,
+    sessionId: string,
+    email: string
+  ): Promise<string[]> {
+    const sessionPath = resolveSessionPath(this.storageManager, { sessionId });
+    const normalized = normalizeParticipantEmails([email])[0];
+    const existing = normalizeParticipantEmails(readSessionConfig(sessionPath)?.participantEmails);
+    return this.updateSessionParticipantEmails(
+      agentId,
+      sessionId,
+      existing.filter(value => value !== normalized)
+    );
   }
 
   /**

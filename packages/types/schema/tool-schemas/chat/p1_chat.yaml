@@ -78,6 +78,11 @@ $defs:
         description: Suggested example phrases while awaiting first user message.
         items:
           type: string
+      participantEmails:
+        type: array
+        description: Emails invited to send messages in this chat.
+        items:
+          type: string
   ToolInfo:
     type: object
     additionalProperties: false
@@ -489,6 +494,8 @@ p1_chat:
       - $ref: ./get.yaml#/$defs/P1ChatGetInput
       - $ref: ./search.yaml#/$defs/P1ChatSearchInput
       - $ref: ./rename.yaml#/$defs/P1ChatRenameInput
+      - $ref: ./add_participant.yaml#/$defs/P1ChatAddParticipantInput
+      - $ref: ./remove_participant.yaml#/$defs/P1ChatRemoveParticipantInput
       - $ref: ./delete.yaml#/$defs/P1ChatDeleteInput
       - $ref: ./delete_all.yaml#/$defs/P1ChatDeleteAllInput
       - $ref: ./refresh.yaml#/$defs/P1ChatRefreshInput
@@ -510,6 +517,8 @@ p1_chat:
         get: ./get.yaml#/$defs/P1ChatGetInput
         search: ./search.yaml#/$defs/P1ChatSearchInput
         rename: ./rename.yaml#/$defs/P1ChatRenameInput
+        add_participant: ./add_participant.yaml#/$defs/P1ChatAddParticipantInput
+        remove_participant: ./remove_participant.yaml#/$defs/P1ChatRemoveParticipantInput
         delete: ./delete.yaml#/$defs/P1ChatDeleteInput
         delete_all: ./delete_all.yaml#/$defs/P1ChatDeleteAllInput
         refresh: ./refresh.yaml#/$defs/P1ChatRefreshInput
@@ -530,6 +539,8 @@ p1_chat:
       - $ref: ./get.yaml#/$defs/P1ChatGetOutput
       - $ref: ./search.yaml#/$defs/P1ChatSearchOutput
       - $ref: ./rename.yaml#/$defs/P1ChatRenameOutput
+      - $ref: ./add_participant.yaml#/$defs/P1ChatAddParticipantOutput
+      - $ref: ./remove_participant.yaml#/$defs/P1ChatRemoveParticipantOutput
       - $ref: ./delete.yaml#/$defs/P1ChatDeleteOutput
       - $ref: ./delete_all.yaml#/$defs/P1ChatDeleteAllOutput
       - $ref: ./refresh.yaml#/$defs/P1ChatRefreshOutput

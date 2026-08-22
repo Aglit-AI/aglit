@@ -11,6 +11,7 @@ import {
   resolveMiniChatTitle,
   useWebChatDockStore,
 } from '../../../stores/webChatDockStore';
+import { participantsFromSession } from '../../../utils/sessionParticipants';
 import { ChatDialog } from '../dialog/ChatDialog';
 import { CompactChatHeader } from './CompactChatHeader';
 
@@ -80,6 +81,12 @@ function MiniChat({
           hasExplicitTitle: nextTitle.hasExplicitTitle,
           taskId,
           ticketLabel,
+          participants: participantsFromSession({
+            agentId: hydrated.agentId?.trim() || chat.agentId,
+            agentName: hydrated.agentName?.trim() || chat.participants[0]?.name,
+            sessionContext: hydrated.sessionContext,
+            existing: chat.participants,
+          }),
         });
       })
       .catch(error => {

@@ -298,7 +298,7 @@ export const buildRemoteAccessViewPath = (
   deviceId: string,
   workspaceId: string,
   options?: {
-    page?: RemoteRoutePage | 'home' | 'container' | 'computer' | 'terminal';
+    page?: RemoteRoutePage | 'home' | 'container' | 'computer' | 'terminal' | 'chat';
     sessionId?: string | null;
   }
 ): string => {

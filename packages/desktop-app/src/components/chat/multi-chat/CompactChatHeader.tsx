@@ -4,6 +4,7 @@ import {
   type MiniChatDescriptor,
   type MiniChatParticipant,
 } from '../../../stores/webChatDockStore';
+import { MiniChatSettingsPopover } from './MiniChatSettingsPopover';
 
 function ParticipantStack({
   participants,
@@ -70,14 +71,14 @@ export function CompactChatHeader({
   return (
     <header
       className={`flex shrink-0 items-center border-b border-neutral-200 bg-white ${
-        isMini ? 'h-10 gap-2 px-2' : 'h-14 gap-3 px-3'
+        isMini ? 'h-11 gap-2 px-2' : 'h-14 gap-3 px-3'
       }`}
     >
       <ParticipantStack participants={chat.participants} density={density} />
       <div className="min-w-0 flex-1 text-left">
         <span
           className={`block truncate font-semibold text-neutral-950 ${
-            isMini ? 'text-[12px] leading-tight' : 'text-sm'
+            isMini ? 'text-sm leading-tight' : 'text-sm'
           }`}
           title={title || undefined}
         >
@@ -86,13 +87,19 @@ export function CompactChatHeader({
         {ticketLabel ? (
           <span
             className={`block truncate font-medium text-neutral-500 ${
-              isMini ? 'text-[10px] leading-tight' : 'text-[11px]'
+              isMini ? 'text-[11px] leading-tight' : 'text-[11px]'
             }`}
           >
             Task {ticketLabel}
           </span>
         ) : null}
       </div>
+      <MiniChatSettingsPopover
+        chat={chat}
+        isMini={isMini}
+        buttonClassName={buttonClassName}
+        iconClassName={iconClassName}
+      />
       {onExpand ? (
         <button
           type="button"
