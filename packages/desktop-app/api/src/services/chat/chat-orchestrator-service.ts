@@ -164,7 +164,7 @@ import {
   resolveProviderFinalizationRecoveryStrategy,
 } from './provider-finalization-policy';
 import { GeminiAdapter } from '../provider/adapters/gemini-adapter';
-import { GrokAdapter } from '../provider/adapters/grok-adapter';
+import { applyGrokAglitProxyProcessEnv, GrokAdapter } from '../provider/adapters/grok-adapter';
 import { MockAdapter } from '../provider/adapters/mock-adapter';
 import { OllamaAdapter } from '../provider/adapters/ollama-adapter';
 import { QwenAdapter } from '../provider/adapters/qwen-adapter';
@@ -6230,6 +6230,9 @@ export class ChatOrchestratorService {
     providerEnv.AGLIT_SDK_ALLOW_SOCKET_FALLBACK = '0';
     providerEnv.AGLIT_SDK_HTTP_BASE_URL = `http://127.0.0.1:${stableSupervisorPort}`;
     Object.assign(hostEnv, providerEnv);
+    if (provider === 'grok') {
+      applyGrokAglitProxyProcessEnv(hostEnv as Record<string, string>);
+    }
     endBuildEnv();
 
     let codexHomeOverride: { homeDir: string; codexDir: string; codexConfigDir: string } | null =
@@ -6304,6 +6307,9 @@ export class ChatOrchestratorService {
     }
     if (request.disableTools && provider === 'grok') {
       configEnv.AGLIT_GROK_DISABLE_TOOLS = '1';
+    }
+    if (provider === 'grok') {
+      applyGrokAglitProxyProcessEnv(configEnv);
     }
     if (provider === 'codex') {
       configEnv.AGLIT_CODEX_COMPUTER_USE_ENABLED = codexComputerUseEnabled ? '1' : '0';

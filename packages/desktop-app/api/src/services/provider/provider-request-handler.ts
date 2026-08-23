@@ -88,6 +88,7 @@ import {
 import type { LiveStreamEventStore } from '../live-stream/live-stream-event-store';
 import type { StreamStateRepository } from '../live-stream/stream-state-repository';
 import type { AdapterInvocationContext, ProviderEventPayload } from './adapters/base-adapter';
+import { applyGrokAglitProxyProcessEnv } from './adapters/grok-adapter';
 import { normalizeCodexCompatibleModel } from './codex-model-compat';
 import { handleReconnection } from './handlers/reconnect-handler';
 import { stripAnsi } from './support/ansi-service';
@@ -3490,6 +3491,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           modelProviderEnvForAttempt
         ) {
           Object.assign(additionalEnv, modelProviderEnvForAttempt);
+          if (invocationProvider === 'grok') {
+            applyGrokAglitProxyProcessEnv(additionalEnv);
+          }
         }
         return Object.keys(additionalEnv).length > 0 ? additionalEnv : undefined;
       };

@@ -5,7 +5,7 @@ import * as os from 'os';
 import * as path from 'path';
 
 import { PathManager } from '../../../utils/path-manager';
-import { GrokAdapter } from './grok-adapter';
+import { applyGrokAglitProxyProcessEnv, GrokAdapter } from './grok-adapter';
 
 const makeTempDir = (prefix: string): string => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 
@@ -87,10 +87,23 @@ describe('GrokAdapter', () => {
       },
     }) as string;
 
+    expect(config).toContain('[endpoints]');
+    expect(config).toContain('models_base_url = "https://app.aglit.ai/api/models/v1"');
     expect(config).toContain('[model."grok-4.6"]');
     expect(config).toContain('base_url = "https://app.aglit.ai/api/models/v1"');
-    expect(config).toContain('env_key = "AGLIT_PUBLIC_API_ACCESS_TOKEN"');
+    expect(config).toContain('env_key = ["XAI_API_KEY", "AGLIT_PUBLIC_API_ACCESS_TOKEN"]');
     expect(config).toContain('api_backend = "responses"');
+  });
+
+  it('aliases the public proxy token onto XAI_API_KEY for Grok CLI auth', () => {
+    const env = applyGrokAglitProxyProcessEnv({
+      AGLIT_PUBLIC_API_ACCESS_TOKEN: 'token',
+      AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: 'https://app.aglit.ai/api/models/v1',
+    });
+
+    expect(env.XAI_API_KEY).toBe('token');
+    expect(env.GROK_CODE_XAI_API_KEY).toBe('token');
+    expect(env.GROK_MODELS_BASE_URL).toBe('https://app.aglit.ai/api/models/v1');
   });
 
   it('omits MCP servers when tools are disabled', () => {
@@ -129,6 +142,23 @@ describe('GrokAdapter', () => {
       if (!hadHostAuth && fs.existsSync(hostAuthPath)) {
         fs.rmSync(hostAuthPath, { force: true });
       }
+      fs.rmSync(sessionPath, { recursive: true, force: true });
+    }
+  });
+
+  it('clears session auth.json when the Aglit model proxy token is present', () => {
+    const adapter = new GrokAdapter();
+    const sessionPath = makeTempDir('grok-adapter-proxy-');
+    const sessionAuth = path.join(sessionPath, '.grok-home', 'auth.json');
+    fs.mkdirSync(path.dirname(sessionAuth), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(sessionAuth, '{"https://auth.x.ai":{"key":"stale"}}', 'utf8');
+
+    try {
+      adapter.prepareSession('agent-test', 'session-test', sessionPath, sessionPath, {
+        env: { AGLIT_PUBLIC_API_ACCESS_TOKEN: 'token' },
+      });
+      expect(fs.existsSync(sessionAuth)).toBe(false);
+    } finally {
       fs.rmSync(sessionPath, { recursive: true, force: true });
     }
   });

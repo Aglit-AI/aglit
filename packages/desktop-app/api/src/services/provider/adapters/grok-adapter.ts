@@ -102,6 +102,57 @@ function resolveSessionGrokHome(sessionPath: string): string {
   return path.join(sessionPath, '.grok-home');
 }
 
+type GrokAglitProxyConfig = {
+  token: string;
+  envKey: 'AGLIT_PUBLIC_API_ACCESS_TOKEN' | 'AGLIT_PROXY_DUMMY_TOKEN';
+  baseUrl: string;
+};
+
+const DEFAULT_PUBLIC_GROK_PROXY_BASE_URL = 'https://app.aglit.ai/api/models/v1';
+const DEFAULT_LOCAL_GROK_PROXY_BASE_URL = 'http://127.0.0.1:49280/v1';
+
+export const resolveGrokAglitProxyConfig = (
+  env?: Record<string, string | undefined> | NodeJS.ProcessEnv | null
+): GrokAglitProxyConfig | null => {
+  if (!env) {
+    return null;
+  }
+  const publicToken = env.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim();
+  if (publicToken) {
+    return {
+      token: publicToken,
+      envKey: 'AGLIT_PUBLIC_API_ACCESS_TOKEN',
+      baseUrl: (env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL || DEFAULT_PUBLIC_GROK_PROXY_BASE_URL)
+        .trim()
+        .replace(/\/+$/, ''),
+    };
+  }
+  const localToken = env.AGLIT_PROXY_DUMMY_TOKEN?.trim();
+  if (localToken) {
+    return {
+      token: localToken,
+      envKey: 'AGLIT_PROXY_DUMMY_TOKEN',
+      baseUrl: (env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL || DEFAULT_LOCAL_GROK_PROXY_BASE_URL)
+        .trim()
+        .replace(/\/+$/, ''),
+    };
+  }
+  return null;
+};
+
+export const applyGrokAglitProxyProcessEnv = (
+  env: Record<string, string>
+): Record<string, string> => {
+  const proxy = resolveGrokAglitProxyConfig(env);
+  if (!proxy) {
+    return env;
+  }
+  env.XAI_API_KEY = proxy.token;
+  env.GROK_CODE_XAI_API_KEY = proxy.token;
+  env.GROK_MODELS_BASE_URL = proxy.baseUrl;
+  return env;
+};
+
 export class GrokAdapter implements ProviderAdapter {
   readonly provider: ProviderIdentifier = 'grok';
   readonly displayName = 'Grok';
@@ -261,19 +312,7 @@ export class GrokAdapter implements ProviderAdapter {
     const envSection = envEntries
       .map(([key, value]) => `${key} = ${JSON.stringify(String(value))}`)
       .join('\n');
-    const publicModelProxyToken = env.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim();
-    const localProxyDummyToken = env.AGLIT_PROXY_DUMMY_TOKEN?.trim();
-    const useAglitModelProvider = Boolean(publicModelProxyToken || localProxyDummyToken);
-    const aglitModelProviderEnvKey = publicModelProxyToken
-      ? 'AGLIT_PUBLIC_API_ACCESS_TOKEN'
-      : 'AGLIT_PROXY_DUMMY_TOKEN';
-    const aglitModelProviderBaseUrl = (
-      publicModelProxyToken
-        ? env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL || 'https://app.aglit.ai/api/models/v1'
-        : env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL || 'http://127.0.0.1:49280/v1'
-    )
-      .trim()
-      .replace(/\/+$/, '');
+    const grokProxy = resolveGrokAglitProxyConfig(env);
     const requestedModel = (
       env.GROK_MODEL ||
       env.XAI_MODEL ||
@@ -283,12 +322,15 @@ export class GrokAdapter implements ProviderAdapter {
     const grokProxyModel = requestedModel.toLowerCase().startsWith('grok-')
       ? requestedModel
       : 'grok-4.6';
-    const aglitModelProviderConfig = useAglitModelProvider
-      ? `[model."${escapeTomlString(grokProxyModel)}"]
+    const aglitModelProviderConfig = grokProxy
+      ? `[endpoints]
+models_base_url = "${escapeTomlString(grokProxy.baseUrl)}"
+
+[model."${escapeTomlString(grokProxyModel)}"]
 model = "${escapeTomlString(grokProxyModel)}"
-base_url = "${escapeTomlString(aglitModelProviderBaseUrl)}"
+base_url = "${escapeTomlString(grokProxy.baseUrl)}"
 name = "Aglit Grok"
-env_key = "${escapeTomlString(aglitModelProviderEnvKey)}"
+env_key = ["XAI_API_KEY", "${escapeTomlString(grokProxy.envKey)}"]
 api_backend = "responses"
 
 [models]
@@ -412,7 +454,7 @@ ${mcpServers}`.trimStart();
     sessionId: string,
     sessionPath: string,
     workingDirectory: string,
-    _context?: PrepareSessionContext
+    context?: PrepareSessionContext
   ): void {
     console.log(
       `[GrokAdapter] Preparing session for agent ${agentId} (${sessionId}) at ${workingDirectory}`
@@ -425,19 +467,32 @@ ${mcpServers}`.trimStart();
       return;
     }
 
-    const hostGrokHome = path.join(os.homedir(), '.grok');
-    const appGrokHome = PathManager.getGrokHomeDir();
-    const seedSources = [appGrokHome, hostGrokHome];
     const destAuth = path.join(sessionHome, 'auth.json');
-    for (const sourceDir of seedSources) {
-      const sourceAuth = path.join(sourceDir, 'auth.json');
+    const useAglitModelProvider = Boolean(resolveGrokAglitProxyConfig(context?.env));
+    if (useAglitModelProvider) {
+      // Grok prefers a grok.com session JWT over env_key when auth.json exists.
+      // That JWT is not valid on the Aglit public model proxy and returns 403.
       try {
-        if (copyFileIfMissing(sourceAuth, destAuth)) {
-          console.log(`✅ [GrokAdapter] Seeded Grok auth from ${sourceAuth}`);
-          break;
+        if (fs.existsSync(destAuth)) {
+          fs.rmSync(destAuth, { force: true });
         }
       } catch (error) {
-        console.warn(`⚠️ [GrokAdapter] Failed to seed auth from ${sourceAuth}:`, error);
+        console.warn(`⚠️ [GrokAdapter] Failed to clear session Grok auth at ${destAuth}:`, error);
+      }
+    } else {
+      const hostGrokHome = path.join(os.homedir(), '.grok');
+      const appGrokHome = PathManager.getGrokHomeDir();
+      const seedSources = [appGrokHome, hostGrokHome];
+      for (const sourceDir of seedSources) {
+        const sourceAuth = path.join(sourceDir, 'auth.json');
+        try {
+          if (copyFileIfMissing(sourceAuth, destAuth)) {
+            console.log(`✅ [GrokAdapter] Seeded Grok auth from ${sourceAuth}`);
+            break;
+          }
+        } catch (error) {
+          console.warn(`⚠️ [GrokAdapter] Failed to seed auth from ${sourceAuth}:`, error);
+        }
       }
     }
 
