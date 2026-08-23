@@ -1,19 +1,16 @@
 import { useTypedTranslation } from '@/i18n';
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 
 import type { InferToolOutput, ToolInput, TypedToolId } from '@aglit-ai/types';
+
 import type { ExecuteToolOptions, ToolExecutionResult } from '../../../hooks/useToolsAPI';
 import { isTerminalStream, useLiveStreamStore } from '../../../stores/liveStreamStore';
 import {
   setPreferredRemoteChatSurface,
   setPreferredRemoteChatTerminalSession,
 } from '../../../utils/remoteScopedNavigation';
-import { AnchoredDialog } from '../../AnchoredDialog';
-import { shouldFillParentTerminalOverlay } from './terminalOverlayLayout';
-import { TerminalStreamView } from '../live-stream/TerminalStreamView';
-import { useTerminalStream } from '../live-stream/useTerminalStream';
+import { Dialog } from '../../Dialog';
 import {
   type TerminalSessionDescriptor,
   type TerminalStreamStatus,
@@ -23,6 +20,9 @@ import {
   type TerminalSessionOption,
 } from '../../terminal/TerminalSessionHeader';
 import { useStandaloneTerminalStream } from '../../terminal/useStandaloneTerminalStream';
+import { TerminalStreamView } from '../live-stream/TerminalStreamView';
+import { useTerminalStream } from '../live-stream/useTerminalStream';
+import { shouldFillParentTerminalOverlay } from './terminalOverlayLayout';
 
 type TerminalMirroringDialogProps = {
   isOpen: boolean;
@@ -72,9 +72,7 @@ const formatTerminalLabel = (index: number, streamName?: string | null): string 
   return trimmed && trimmed.length > 0 ? trimmed : `Terminal ${index + 1}`;
 };
 
-const disambiguateTerminalLabels = (
-  sessions: TerminalSessionOption[]
-): TerminalSessionOption[] => {
+const disambiguateTerminalLabels = (sessions: TerminalSessionOption[]): TerminalSessionOption[] => {
   const totalCounts = new Map<string, number>();
   for (const session of sessions) {
     const baseLabel = normalizeTerminalLabelCandidate(session.label);
@@ -498,6 +496,7 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
       onBack={onBack}
       compact
       tone={shouldFillParentTerminalOverlay({ embedded }) ? 'dark' : 'light'}
+      flush={!embedded}
     />
   );
 
@@ -526,53 +525,42 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
     );
   }
 
-  const overlay = (
-    <div
-      className="fixed inset-0 z-[200] flex items-center justify-center bg-black/40 backdrop-blur-[3px] pointer-events-auto"
-      onClick={handleClose}
-      onMouseDown={handleClose}
+  return (
+    <Dialog
+      isOpen={true}
+      onClose={handleClose}
+      title={dialogTitle}
+      showHeaderIcon={false}
+      maxWidth="5xl"
+      fullScreenOnCompact
+      contentScrollable={false}
+      contentClassName="flex min-h-0 flex-1 flex-col p-0"
+      className="min-h-[min(70vh,640px)]"
+      headerContent={
+        <div className="flex flex-shrink-0 items-center gap-3 border-b border-neutral-200 bg-white py-4 pl-4 pr-14 sm:py-5 sm:pl-6">
+          <h2 className="min-w-0 flex-1 truncate text-base font-semibold leading-tight text-neutral-950 sm:text-lg">
+            {dialogTitle}
+          </h2>
+          <div className="min-w-0 flex-none">{terminalHeader}</div>
+        </div>
+      }
     >
-      <div
-        className="pointer-events-auto"
-        onClick={event => event.stopPropagation()}
-        onMouseDown={event => event.stopPropagation()}
-        onPointerDown={event => event.stopPropagation()}
-        role="dialog"
-        aria-modal="true"
-        aria-label={dialogTitle}
-      >
-        <AnchoredDialog
-          isOpen={true}
-          onClose={handleClose}
+      <div className="flex h-full min-h-0 flex-col bg-[#1c1e23]">
+        <TerminalPtySurface
+          key={`remote-terminal-${terminalLaunchKey}`}
+          launchTerminal={launchTerminal}
+          selectedSession={fallbackTerminalSession}
+          onSessionChange={handleTerminalSessionChange}
           title={dialogTitle}
-          widthClassName="w-[min(1040px,94vw)]"
-          compact
-          headerExtra={terminalHeader}
-          bodyClassName="relative h-[min(70vh,640px)] overflow-hidden p-0"
-        >
-          <div className="flex h-full min-h-0 flex-col bg-[#1c1e23]">
-            <TerminalPtySurface
-              key={`remote-terminal-${terminalLaunchKey}`}
-              launchTerminal={launchTerminal}
-              selectedSession={fallbackTerminalSession}
-              onSessionChange={handleTerminalSessionChange}
-              title={dialogTitle}
-              onStatusChange={handleTerminalStatusChange}
-              metadata={{
-                surface: 'remote-device-terminal',
-                userInitiated: true,
-                agentId: agentId ?? undefined,
-              }}
-              agentId={agentId}
-            />
-          </div>
-        </AnchoredDialog>
+          onStatusChange={handleTerminalStatusChange}
+          metadata={{
+            surface: 'remote-device-terminal',
+            userInitiated: true,
+            agentId: agentId ?? undefined,
+          }}
+          agentId={agentId}
+        />
       </div>
-    </div>
+    </Dialog>
   );
-
-  if (typeof document === 'undefined') {
-    return overlay;
-  }
-  return createPortal(overlay, document.body);
 });

@@ -17,6 +17,8 @@ interface TerminalSessionHeaderProps {
   onBack?: () => void;
   compact?: boolean;
   tone?: 'dark' | 'light';
+  /** Skip overlay safe-area padding so the picker can sit in a shared Dialog header. */
+  flush?: boolean;
 }
 
 export const TerminalSessionHeader = memo(function TerminalSessionHeader({
@@ -27,6 +29,7 @@ export const TerminalSessionHeader = memo(function TerminalSessionHeader({
   onBack,
   compact = false,
   tone = 'dark',
+  flush = false,
 }: TerminalSessionHeaderProps) {
   const hasSessions = sessions.length > 0;
   const isLight = tone === 'light';
@@ -37,13 +40,19 @@ export const TerminalSessionHeader = memo(function TerminalSessionHeader({
   return (
     <div
       className={`flex w-full min-w-0 flex-none items-center overflow-hidden text-xs ${
-        isLight
-          ? 'border-b border-neutral-200 bg-white text-neutral-700'
-          : 'border-b border-slate-800/80 bg-slate-950/95 text-slate-300'
+        flush
+          ? isLight
+            ? 'bg-transparent text-neutral-700'
+            : 'bg-transparent text-slate-300'
+          : isLight
+            ? 'border-b border-neutral-200 bg-white text-neutral-700'
+            : 'border-b border-slate-800/80 bg-slate-950/95 text-slate-300'
       } ${
-        compact
-          ? 'pb-2 pl-[max(env(safe-area-inset-left),0.75rem)] pr-[max(env(safe-area-inset-right),0.75rem)] pt-[calc(env(safe-area-inset-top)+0.5rem)]'
-          : 'pb-2.5 pl-[max(env(safe-area-inset-left),1rem)] pr-[max(env(safe-area-inset-right),1rem)] pt-[calc(env(safe-area-inset-top)+0.75rem)] sm:px-4'
+        flush
+          ? 'p-0'
+          : compact
+            ? 'pb-2 pl-[max(env(safe-area-inset-left),0.75rem)] pr-[max(env(safe-area-inset-right),0.75rem)] pt-[calc(env(safe-area-inset-top)+0.5rem)]'
+            : 'pb-2.5 pl-[max(env(safe-area-inset-left),1rem)] pr-[max(env(safe-area-inset-right),1rem)] pt-[calc(env(safe-area-inset-top)+0.75rem)] sm:px-4'
       }`}
     >
       <div

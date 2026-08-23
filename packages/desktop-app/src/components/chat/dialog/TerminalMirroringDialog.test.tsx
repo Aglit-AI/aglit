@@ -1,5 +1,5 @@
 import { describe, expect, it, jest } from '@jest/globals';
-import { act, fireEvent, render, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { TerminalMirroringDialog } from './TerminalMirroringDialog';
@@ -378,5 +378,37 @@ describe('TerminalMirroringDialog', () => {
       )
     ).map(option => option.textContent);
     expect(options).toEqual(['Terminal 1 - Running', 'Terminal 2 - Running']);
+  });
+
+  it('uses the shared Dialog card for overlay terminals instead of a full-window pane', async () => {
+    const executeTool = jest.fn<any>();
+    const terminalSession = {
+      sessionId: 'chat-session-7',
+      streamId: 'terminal-7',
+      terminalSessionId: 'terminal-7',
+      agentId: 'root-agent',
+    };
+
+    await act(async () => {
+      render(
+        <TerminalMirroringDialog
+          {...baseProps}
+          embedded={false}
+          targetSessionId="chat-session-7"
+          agentId="root-agent"
+          workspaceId={null}
+          executeTool={executeTool}
+          initialTerminalSession={terminalSession}
+        />
+      );
+    });
+
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog.getAttribute('data-dialog-layout')).toBe('modal');
+    expect(dialog.className).toContain('max-w-5xl');
+    expect(dialog.className).not.toContain('rounded-none');
+    expect(dialog.className).toContain('min-h-[min(70vh,640px)]');
+    expect(screen.getByRole('heading', { name: 'Terminal' })).toBeTruthy();
+    expect(screen.getByTestId('terminal-stream-view')).toBeTruthy();
   });
 });
