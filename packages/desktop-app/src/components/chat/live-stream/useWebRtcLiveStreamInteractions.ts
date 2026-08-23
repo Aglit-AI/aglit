@@ -751,9 +751,6 @@ export const useWebRtcLiveStreamInteractions = ({
     requireDirectInputTransport: true,
     directInputTransport: {
       isReady: transport => {
-        if (!webRtcInputReady) {
-          return false;
-        }
         if (transport === 'volatile') {
           const volatileChannel = webRtcInputVolatileChannelRef.current;
           // Cloudflare Realtime exposes one ordered input DataChannel for the

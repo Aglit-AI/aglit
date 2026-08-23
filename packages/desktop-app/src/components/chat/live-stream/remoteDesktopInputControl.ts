@@ -24,13 +24,14 @@ export const viewerHasRemoteDesktopControl = (input: {
   }
   const viewerEmail = normalizeRemoteDesktopViewerEmail(input.viewerEmail);
   const ownerEmail = normalizeRemoteDesktopViewerEmail(input.ownerEmail);
+  const liveViewerCount = input.liveViewerCount ?? 1;
+  if (ownerEmail && viewerEmail && ownerEmail.toLowerCase() === viewerEmail.toLowerCase()) {
+    return liveViewerCount <= 1;
+  }
   if (input.ownerViewerSessionId) {
     return false;
   }
-  if (ownerEmail && viewerEmail && ownerEmail.toLowerCase() === viewerEmail.toLowerCase()) {
-    return true;
-  }
-  return !ownerEmail && input.liveViewerCount === 1;
+  return !ownerEmail && liveViewerCount === 1;
 };
 
 export const nextRemoteDesktopControlOwner = (input: {

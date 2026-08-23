@@ -363,7 +363,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     expect(payloads).toHaveLength(0);
   });
 
-  it('falls back while an open input channel is waiting for its control handshake', async () => {
+  it('sends on the open DataChannel without waiting for a control handshake', async () => {
     const payloads: SentInputPayload[] = [];
     render(
       createElement(InteractionHarness, {
@@ -378,23 +378,9 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     fireEvent.click(screen.getByTestId('stream'), { button: 0, clientX: 50, clientY: 60 });
 
     await waitFor(() => {
-      expect(runtimeAPI.requestEndpoint).toHaveBeenCalledWith(
-        RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT,
-        expect.objectContaining({
-          input: {
-            sessionId: 'session-1',
-            body: expect.objectContaining({
-              agentId: 'agent-1',
-              type: 'click',
-              x: 50,
-              y: 60,
-            }),
-          },
-          transport: 'http',
-        })
-      );
+      expect(payloads.some(payload => payload.type === 'click')).toBe(true);
     });
-    expect(payloads).toHaveLength(0);
+    expect(runtimeAPI.requestEndpoint).not.toHaveBeenCalled();
   });
 
   it('keeps a printable keyboard batch intact across interaction rerenders', () => {

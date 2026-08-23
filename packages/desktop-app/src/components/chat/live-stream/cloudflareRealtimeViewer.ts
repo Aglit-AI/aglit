@@ -40,9 +40,6 @@ const MISSING_TRACK_RETRY_DELAYS_MS = [250, 750, 1_500, 3_000, 6_000, 10_000] as
 const INPUT_HEARTBEAT_INTERVAL_MS = 1_000;
 const INPUT_HEARTBEAT_TIMEOUT_MS = 3_000;
 const INPUT_CONTROL_HELLO_RETRY_MS = 1_000;
-// The publisher gives each channel five seconds to open. If no protocol-ready reply follows,
-// replace this viewer promptly instead of leaving keyboard and pointer input dead for a minute.
-const INPUT_CONTROL_READY_TIMEOUT_MS = 5_000;
 const INPUT_CHANNEL_OPEN_TIMEOUT_MS = 5_000;
 // A browser fetch can remain pending indefinitely when the local tunnel, worker, or SFU drops
 // while a tab is backgrounded. The reconnect loop must never wait forever on that abandoned
@@ -526,23 +523,6 @@ export class CloudflareRealtimeViewer {
         this.options.onInputStateChange?.(true);
         sendControlHello();
         this.flushTakeControl();
-        this.inputControlReadyTimer = globalThis.setTimeout(() => {
-          if (
-            !this.closed &&
-            inputChannel === this.inputChannel &&
-            inputChannel.readyState === 'open' &&
-            !this.inputControlProtocolEnabled
-          ) {
-            console.warn('[CloudflareRealtimeViewer] Input control ready timed out', {
-              correlationId: this.options.correlationId,
-              sessionId: this.sessionId,
-              helloSendCount: this.helloSendCount,
-              channelState: inputChannel.readyState,
-              visibilityState: typeof document === 'undefined' ? null : document.visibilityState,
-            });
-            void this.restartControlPlane('input-control-ready-timeout');
-          }
-        }, INPUT_CONTROL_READY_TIMEOUT_MS);
       };
       if (inputChannel.readyState === 'open') {
         startControlHandshake();
@@ -811,7 +791,11 @@ export class CloudflareRealtimeViewer {
         ownerViewerSessionId: state.ownerViewerSessionId,
         viewerEmail: this.options.viewerEmail,
         viewerSessionId: this.sessionId ?? '',
-        liveViewerCount: Math.max(1, state.connectedEmails.length),
+        liveViewerCount: Math.max(
+          1,
+          typeof state.connectedViewerCount === 'number' ? state.connectedViewerCount : 0,
+          state.connectedEmails.length
+        ),
       });
       if (hasControl) this.pendingTakeControl = false;
       this.options.onInputControlState?.({ ...state, hasControl });

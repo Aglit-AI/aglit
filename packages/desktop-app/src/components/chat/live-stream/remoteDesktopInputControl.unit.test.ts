@@ -14,6 +14,7 @@ describe('remote desktop input control', () => {
         ownerViewerSessionId: 'viewer-web',
         viewerEmail: 'allen@aglit.ai',
         viewerSessionId: 'viewer-phone',
+        liveViewerCount: 2,
       })
     ).toBe(false);
     expect(
@@ -58,6 +59,18 @@ describe('remote desktop input control', () => {
         liveViewerCount: 1,
       })
     ).toBe(false);
+  });
+
+  it('keeps the only remaining tab in control when the previous session id is stale', () => {
+    expect(
+      viewerHasRemoteDesktopControl({
+        ownerEmail: 'allen@aglit.ai',
+        ownerViewerSessionId: 'viewer-old',
+        viewerEmail: 'allen@aglit.ai',
+        viewerSessionId: 'viewer-new',
+        liveViewerCount: 1,
+      })
+    ).toBe(true);
   });
 
   it('falls back to the exact viewer session when emails are unknown', () => {

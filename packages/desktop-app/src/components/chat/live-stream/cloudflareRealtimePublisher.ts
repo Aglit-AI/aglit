@@ -380,17 +380,24 @@ export class CloudflareRealtimePublisher {
           return;
         }
         if (!this.viewerHasControl(viewerSessionId)) {
-          const ack: RemoteDesktopInputAck = {
-            type: 'inputAck',
-            status: 'not-controller',
-            hostReceivedAt,
-            ...(typeof packet.inputDebugId === 'string'
-              ? { inputDebugId: packet.inputDebugId }
-              : {}),
-            ...(typeof packet.seq === 'number' ? { seq: packet.seq } : {}),
-          };
-          if (channel.readyState === 'open') channel.send(JSON.stringify(ack));
-          return;
+          if (!this.liveOwnerViewerSessionId()) {
+            this.assignInputOwner(
+              viewerSessionId,
+              (packet as { email?: string }).email ?? this.viewerEmails.get(viewerSessionId)
+            );
+          } else {
+            const ack: RemoteDesktopInputAck = {
+              type: 'inputAck',
+              status: 'not-controller',
+              hostReceivedAt,
+              ...(typeof packet.inputDebugId === 'string'
+                ? { inputDebugId: packet.inputDebugId }
+                : {}),
+              ...(typeof packet.seq === 'number' ? { seq: packet.seq } : {}),
+            };
+            if (channel.readyState === 'open') channel.send(JSON.stringify(ack));
+            return;
+          }
         }
         if (isVolatileRemoteDesktopInput(packet.type)) {
           const coalesceKey = getVolatileInputCoalesceKey(viewerSessionId, packet.type);
@@ -614,13 +621,14 @@ export class CloudflareRealtimePublisher {
     const channel = this.inputChannel;
     if (!channel || channel.readyState !== 'open') return;
     const connectedEmails = uniqueRemoteDesktopViewerEmails([...this.viewerEmails.values()]);
+    const liveOwnerViewerSessionId = this.liveOwnerViewerSessionId();
     const state: RemoteDesktopInputControlState = {
       type: 'inputControlState',
       protocolVersion: 2,
       connectedEmails,
       connectedViewerCount: this.attachedViewers.size,
-      hasControl: Boolean(this.inputOwnerViewerSessionId || this.inputOwnerEmail),
-      ownerViewerSessionId: this.inputOwnerViewerSessionId,
+      hasControl: Boolean(liveOwnerViewerSessionId || this.inputOwnerEmail),
+      ownerViewerSessionId: liveOwnerViewerSessionId,
       ...(this.inputOwnerEmail ? { ownerEmail: this.inputOwnerEmail } : {}),
     };
     channel.send(JSON.stringify(state));
