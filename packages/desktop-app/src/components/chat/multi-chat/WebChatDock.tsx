@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { SessionConversation } from '@aglit-ai/types';
 
@@ -6,6 +6,7 @@ import { getRuntimeAPI } from '../../../api/runtime-api';
 import { INITIAL_SESSION_HISTORY_PAGE_SIZE } from '../../../constants/sessionHistoryPagination';
 import { useRemoteNewChatLaunchStore } from '../../../stores/remoteNewChatLaunchStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
+import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import {
   MIN_FLOATING_CHAT_VIEWPORT_WIDTH,
   type MiniChatDescriptor,
@@ -14,7 +15,7 @@ import {
 } from '../../../stores/webChatDockStore';
 import { participantsFromSession } from '../../../utils/sessionParticipants';
 import { ChatDialog } from '../dialog/ChatDialog';
-import { CompactChatHeader } from './CompactChatHeader';
+import { CompactChatHeader, type MiniChatAttention } from './CompactChatHeader';
 
 export { MIN_FLOATING_CHAT_VIEWPORT_WIDTH };
 
@@ -41,10 +42,53 @@ function MiniChat({
 }) {
   const updateChat = useWebChatDockStore(state => state.updateChat);
   const conversation = useSessionConversationStore(state => state.conversations[chat.sessionId]);
+  const activeSession = useSessionStreamingStore(state => state.activeSessions[chat.sessionId]);
+  const [hasUnreadReply, setHasUnreadReply] = useState(false);
+  const lastObservedMessageCountRef = useRef<number | null>(null);
   const pendingLaunch = useMemo(
     () => useRemoteNewChatLaunchStore.getState().peekLaunch(chat.sessionId),
     [chat.sessionId]
   );
+
+  const attention = useMemo<MiniChatAttention>(() => {
+    if (!minimized) return null;
+    if (
+      activeSession?.hasPendingApproval === true ||
+      activeSession?.pausedAction?.status === 'pending'
+    ) {
+      return 'approval';
+    }
+    if (activeSession?.awaitingUserMessage === true) {
+      return 'input';
+    }
+    return hasUnreadReply ? 'reply' : null;
+  }, [activeSession, hasUnreadReply, minimized]);
+
+  useEffect(() => {
+    if (!conversation) return;
+
+    const messageCount = conversation.messages?.length ?? 0;
+    const previousMessageCount = lastObservedMessageCountRef.current;
+    const latestMessage = messageCount > 0 ? conversation.messages?.[messageCount - 1] : null;
+
+    if (
+      minimized &&
+      previousMessageCount !== null &&
+      messageCount > previousMessageCount &&
+      latestMessage?.role === 'assistant'
+    ) {
+      setHasUnreadReply(true);
+    }
+
+    lastObservedMessageCountRef.current = messageCount;
+  }, [conversation, minimized]);
+
+  useEffect(() => {
+    if (!minimized) {
+      setHasUnreadReply(false);
+      lastObservedMessageCountRef.current = conversation?.messages?.length ?? null;
+    }
+  }, [conversation?.messages?.length, minimized]);
 
   useEffect(() => {
     let cancelled = false;
@@ -133,12 +177,13 @@ function MiniChat({
         minimized
           ? 'aglit-web-mini-chat-minimized h-11 w-[280px]'
           : 'h-[min(480px,calc(100dvh-96px))] w-[360px]'
-      }`}
+      } ${attention ? 'border-neutral-950 shadow-[0_12px_40px_rgba(0,0,0,0.3)]' : ''}`}
       aria-label={chat.title || 'Open chat'}
     >
       <CompactChatHeader
         chat={chat}
         density="mini"
+        attention={attention}
         onExpand={minimized ? undefined : onExpand}
         onMinimize={minimized ? undefined : onMinimize}
         onRestore={minimized ? onRestore : undefined}

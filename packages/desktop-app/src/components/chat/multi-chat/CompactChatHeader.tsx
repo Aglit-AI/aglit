@@ -1,4 +1,5 @@
 import type { KeyboardEvent } from 'react';
+
 import { Maximize2, Minimize2, User, X } from 'lucide-react';
 
 import {
@@ -10,9 +11,11 @@ import { MiniChatSettingsPopover } from './MiniChatSettingsPopover';
 function ParticipantStack({
   participants,
   density,
+  inverted = false,
 }: {
   participants: MiniChatParticipant[];
   density: CompactChatHeaderDensity;
+  inverted?: boolean;
 }) {
   const visibleParticipants = participants.slice(0, 3);
   const isMini = density === 'mini';
@@ -22,9 +25,9 @@ function ParticipantStack({
       {visibleParticipants.map(participant => (
         <span
           key={participant.id}
-          className={`relative flex items-center justify-center overflow-hidden rounded-full border-2 border-white bg-neutral-900 font-semibold uppercase text-white ${
+          className={`relative flex items-center justify-center overflow-hidden rounded-full border-2 bg-neutral-900 font-semibold uppercase text-white ${
             isMini ? 'h-6 w-6 text-[9px]' : 'h-8 w-8 text-[11px]'
-          }`}
+          } ${inverted ? 'border-neutral-700' : 'border-white'}`}
           title={participant.name}
         >
           {participant.imageUrl ? (
@@ -45,10 +48,18 @@ function ParticipantStack({
 }
 
 type CompactChatHeaderDensity = 'default' | 'mini';
+export type MiniChatAttention = 'approval' | 'input' | 'reply' | null;
+
+const ATTENTION_LABELS: Record<Exclude<MiniChatAttention, null>, string> = {
+  approval: 'Approval needed',
+  input: 'Input needed',
+  reply: 'New reply',
+};
 
 type CompactChatHeaderProps = {
   chat: MiniChatDescriptor;
   density?: CompactChatHeaderDensity;
+  attention?: MiniChatAttention;
   onExpand?: (chat: MiniChatDescriptor) => void;
   onMinimize?: (chat: MiniChatDescriptor) => void;
   onRestore?: (chat: MiniChatDescriptor) => void;
@@ -58,6 +69,7 @@ type CompactChatHeaderProps = {
 export function CompactChatHeader({
   chat,
   density = 'default',
+  attention = null,
   onExpand,
   onMinimize,
   onRestore,
@@ -67,16 +79,25 @@ export function CompactChatHeader({
   const ticketLabel = chat.ticketLabel?.trim() || chat.taskId?.trim() || '';
   const isMini = density === 'mini';
   const isMinimizedBar = Boolean(onRestore) && !onExpand && !onMinimize;
+  const showAttention = isMinimizedBar && attention !== null;
   const buttonClassName = isMini
-    ? 'inline-flex h-6 w-6 items-center justify-center rounded-full text-neutral-600 transition hover:bg-neutral-100 hover:text-neutral-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20'
+    ? `inline-flex h-6 w-6 items-center justify-center rounded-full transition focus-visible:outline-none focus-visible:ring-2 ${
+        showAttention
+          ? 'text-neutral-300 hover:bg-white/10 hover:text-white focus-visible:ring-white/40'
+          : 'text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950 focus-visible:ring-neutral-900/20'
+      }`
     : 'inline-flex h-8 w-8 items-center justify-center rounded-full text-neutral-600 transition hover:bg-neutral-100 hover:text-neutral-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20';
   const iconClassName = isMini ? 'h-3.5 w-3.5' : 'h-4 w-4';
 
   return (
     <header
-      className={`flex shrink-0 items-center border-b border-neutral-200 bg-white ${
+      className={`flex shrink-0 items-center border-b transition-colors ${
         isMini ? 'h-11 gap-2 px-2' : 'h-14 gap-3 px-3'
-      } ${isMinimizedBar ? 'cursor-pointer' : ''}`}
+      } ${isMinimizedBar ? 'cursor-pointer' : ''} ${
+        showAttention
+          ? 'border-neutral-950 bg-neutral-950 text-white'
+          : 'border-neutral-200 bg-white'
+      }`}
       {...(isMinimizedBar
         ? {
             role: 'button' as const,
@@ -92,16 +113,31 @@ export function CompactChatHeader({
           }
         : {})}
     >
-      <ParticipantStack participants={chat.participants} density={density} />
+      <ParticipantStack
+        participants={chat.participants}
+        density={density}
+        inverted={showAttention}
+      />
       <div className="min-w-0 flex-1 text-left">
-        <span
-          className={`block truncate font-semibold text-neutral-950 ${
-            isMini ? 'text-sm leading-tight' : 'text-sm'
-          }`}
-          title={title || undefined}
-        >
-          {title}
-        </span>
+        {showAttention ? (
+          <>
+            <span className="block truncate text-xs font-semibold leading-tight text-white">
+              {ATTENTION_LABELS[attention]}
+            </span>
+            <span className="block truncate text-[10px] font-medium leading-tight text-neutral-300">
+              {title}
+            </span>
+          </>
+        ) : (
+          <span
+            className={`block truncate font-semibold text-neutral-950 ${
+              isMini ? 'text-sm leading-tight' : 'text-sm'
+            }`}
+            title={title || undefined}
+          >
+            {title}
+          </span>
+        )}
         {ticketLabel && !isMinimizedBar ? (
           <span
             className={`block truncate font-medium text-neutral-500 ${
