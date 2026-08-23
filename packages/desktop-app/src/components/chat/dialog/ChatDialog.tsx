@@ -90,10 +90,7 @@ import {
   SKETCH_WINDOW_NAME,
 } from '../sketch/sketchConstants';
 import { TextChatTimeline } from '../text/TextChatTimeline';
-import {
-  focusToolPreviewTarget,
-  resolveToolPreviewFocusTarget,
-} from '../tool-previews/preview-focus';
+import { focusLiveStreamPreviewTarget } from '../tool-previews/preview-focus';
 import { resolvePendingApprovalRequest, resolvePendingToolReason } from '../utils/toolReason';
 import { ChatAutopilotConfirmDialog } from './ChatAutopilotConfirmDialog';
 import { ChatDeleteDialog } from './ChatDeleteDialog';
@@ -6733,21 +6730,23 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       if (clickAction !== 'focus-target') {
         return;
       }
-      const focusTarget = resolveToolPreviewFocusTarget({
-        metadata: stream as unknown as Record<string, unknown>,
-      });
-      if (!focusTarget) {
-        return;
-      }
-      void focusToolPreviewTarget({
-        target: focusTarget,
+      void focusLiveStreamPreviewTarget({
+        stream,
         agentId: stream.agentId ?? agentId,
         sessionId: previewSessionId,
+        workspaceId,
       }).catch(error => {
         console.warn('[ChatDialog] Failed to focus collapsed stream target:', error);
       });
     },
-    [agentId, handleOpenTerminal, isDesktopSplitLayout, isMiniChatDialog, openLiveStreamWithTracking]
+    [
+      agentId,
+      handleOpenTerminal,
+      isDesktopSplitLayout,
+      isMiniChatDialog,
+      openLiveStreamWithTracking,
+      workspaceId,
+    ]
   );
   const visibleCollapsedStreams = useMemo(() => {
     if (

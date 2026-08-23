@@ -1,28 +1,58 @@
 import { memo } from 'react';
 
+import type { LiveStream } from '@aglit-ai/types';
+
 import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client';
+import { getVisualStreamType } from '../live-stream/useVisualStreamInteraction';
+import {
+  extractNumericId,
+  resolveBrowserStreamTarget,
+} from '../live-stream/visualStreamIdentity';
 import type { ToolPreviewFocusTarget } from './preview-focus-target';
 
 export { type ToolPreviewFocusTarget, resolveToolPreviewFocusTarget } from './preview-focus-target';
+
+type LiveStreamFocusContext = {
+  agentId?: string | null;
+  sessionId?: string | null;
+  workspaceId?: string | null;
+};
+
+const buildFocusContext = ({
+  agentId,
+  sessionId,
+  workspaceId,
+}: LiveStreamFocusContext): Record<string, unknown> => ({
+  agentId: agentId ?? undefined,
+  sessionId: sessionId ?? undefined,
+  ...(workspaceId ? { workspaceId } : {}),
+  source: 'user' as const,
+  userInitiated: true,
+  hiddenFromConversation: true,
+  userHidden: true,
+});
+
+const assertToolSucceeded = (result: { success?: boolean; error?: string } | void): void => {
+  if (result && result.success === false) {
+    throw new Error(result.error || 'Focus tool failed');
+  }
+};
 
 export const focusToolPreviewTarget = async ({
   target,
   agentId,
   sessionId,
+  workspaceId,
 }: {
   target: ToolPreviewFocusTarget;
   agentId?: string;
   sessionId?: string;
+  workspaceId?: string | null;
 }): Promise<void> => {
-  const context = {
-    agentId,
-    sessionId,
-    source: 'user' as const,
-    userInitiated: true,
-  };
+  const context = buildFocusContext({ agentId, sessionId, workspaceId });
 
   if (target.kind === 'browser-tab') {
-    await p1_browserTools.browser(
+    const result = await p1_browserTools.browser(
       {
         action: 'switch_tab',
         tabId: target.tabId,
@@ -31,11 +61,12 @@ export const focusToolPreviewTarget = async ({
       'UI: Focus exact browser tab from tool preview',
       context
     );
+    assertToolSucceeded(result);
     return;
   }
 
   if (target.display != null) {
-    await p1_desktopTools.desktop(
+    const result = await p1_desktopTools.desktop(
       {
         action: 'view',
         ...(target.appId ? { appId: target.appId } : {}),
@@ -46,6 +77,7 @@ export const focusToolPreviewTarget = async ({
       'UI: Focus exact desktop display from tool preview',
       context
     );
+    assertToolSucceeded(result);
     return;
   }
 
@@ -53,15 +85,84 @@ export const focusToolPreviewTarget = async ({
     return;
   }
 
-  await p1_desktopTools.desktop(
+  const numericWindowId =
+    typeof target.windowId === 'number'
+      ? target.windowId
+      : extractNumericId(String(target.windowId), { prefix: 'window' });
+  if (numericWindowId == null) {
+    return;
+  }
+
+  const result = await p1_desktopTools.desktop(
     {
       action: 'focus',
       ...(target.appId ? { appId: target.appId } : {}),
-      windowId: target.windowId,
+      windowId: numericWindowId,
     },
     'UI: Focus exact app or window from tool preview',
     context
   );
+  assertToolSucceeded(result);
+};
+
+export const focusLiveStreamPreviewTarget = async ({
+  stream,
+  agentId,
+  sessionId,
+  workspaceId,
+}: {
+  stream: LiveStream;
+  agentId?: string | null;
+  sessionId?: string | null;
+  workspaceId?: string | null;
+}): Promise<boolean> => {
+  const streamType = getVisualStreamType(stream.appId ?? '', stream.type);
+  const { isExtensionBrowserStream, browserTabId, browserInteractionWindowId } =
+    resolveBrowserStreamTarget({
+      appId: stream.appId,
+      streamId: stream.streamId,
+      windowId: stream.windowId,
+      tabId: stream.tabId,
+      streamType,
+    });
+  const context = buildFocusContext({
+    agentId: stream.agentId ?? agentId,
+    sessionId: stream.sessionId ?? sessionId,
+    workspaceId,
+  });
+
+  if (isExtensionBrowserStream) {
+    if (browserTabId == null) {
+      return false;
+    }
+    const result = await p1_browserTools.browser(
+      {
+        action: 'switch_tab',
+        tabId: browserTabId,
+        ...(browserInteractionWindowId ? { windowId: browserInteractionWindowId } : {}),
+      },
+      'UI: Focus exact browser tab from live stream thumbnail',
+      context
+    );
+    assertToolSucceeded(result);
+    return true;
+  }
+
+  const numericWindowId = extractNumericId(stream.windowId, { prefix: 'window' });
+  if (numericWindowId == null) {
+    return false;
+  }
+  const result = await p1_desktopTools.desktop(
+    {
+      action: 'focus',
+      windowId: numericWindowId,
+      ...(stream.appId ? { appId: stream.appId } : {}),
+    },
+    'UI: Focus exact app or window from live stream thumbnail',
+    context
+  );
+  assertToolSucceeded(result);
+  return true;
 };
 
 export const ToolPreviewFocusProvider = memo(

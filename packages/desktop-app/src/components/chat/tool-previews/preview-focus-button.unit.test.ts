@@ -3,7 +3,11 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server.node';
 
 import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client';
-import { focusToolPreviewTarget, ToolPreviewFocusProvider } from './preview-focus';
+import {
+  focusLiveStreamPreviewTarget,
+  focusToolPreviewTarget,
+  ToolPreviewFocusProvider,
+} from './preview-focus';
 
 jest.mock('../../../generated/tool-client', () => ({
   p1_browserTools: { browser: jest.fn() },
@@ -11,6 +15,12 @@ jest.mock('../../../generated/tool-client', () => ({
 }));
 
 describe('tool preview focus', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (p1_browserTools.browser as jest.Mock).mockResolvedValue({ success: true });
+    (p1_desktopTools.desktop as jest.Mock).mockResolvedValue({ success: true });
+  });
+
   it('does not render a dedicated focus control', () => {
     const markup = renderToStaticMarkup(
       createElement(
@@ -41,6 +51,8 @@ describe('tool preview focus', () => {
         sessionId: 'session-1',
         source: 'user',
         userInitiated: true,
+        hiddenFromConversation: true,
+        userHidden: true,
       }
     );
     expect(p1_desktopTools.desktop).not.toHaveBeenCalled();
@@ -59,6 +71,69 @@ describe('tool preview focus', () => {
         sessionId: undefined,
         source: 'user',
         userInitiated: true,
+        hiddenFromConversation: true,
+        userHidden: true,
+      }
+    );
+  });
+
+  it('switches a live browser thumbnail using the stream tab and workspace', async () => {
+    await expect(
+      focusLiveStreamPreviewTarget({
+        stream: {
+          streamId: '41',
+          appId: 'com.google.Chrome',
+          type: 'browser',
+          tabId: '41',
+          windowId: '1973',
+          sessionId: 'session-1',
+          agentId: 'agent-1',
+        } as any,
+        workspaceId: 'workspace-1',
+      })
+    ).resolves.toBe(true);
+
+    expect(p1_browserTools.browser).toHaveBeenCalledWith(
+      { action: 'switch_tab', tabId: 41, windowId: '1973' },
+      'UI: Focus exact browser tab from live stream thumbnail',
+      {
+        agentId: 'agent-1',
+        sessionId: 'session-1',
+        workspaceId: 'workspace-1',
+        source: 'user',
+        userInitiated: true,
+        hiddenFromConversation: true,
+        userHidden: true,
+      }
+    );
+  });
+
+  it('focuses a live app thumbnail using the numeric window id', async () => {
+    await expect(
+      focusLiveStreamPreviewTarget({
+        stream: {
+          streamId: 'finder-1',
+          appId: 'com.apple.finder',
+          type: 'app',
+          windowId: 'window:1736',
+          sessionId: 'session-1',
+          agentId: 'agent-1',
+        } as any,
+        workspaceId: 'workspace-1',
+      })
+    ).resolves.toBe(true);
+
+    expect(p1_desktopTools.desktop).toHaveBeenCalledWith(
+      { action: 'focus', windowId: 1736, appId: 'com.apple.finder' },
+      'UI: Focus exact app or window from live stream thumbnail',
+      {
+        agentId: 'agent-1',
+        sessionId: 'session-1',
+        workspaceId: 'workspace-1',
+        source: 'user',
+        userInitiated: true,
+        hiddenFromConversation: true,
+        userHidden: true,
       }
     );
   });
