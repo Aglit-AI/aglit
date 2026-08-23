@@ -40,18 +40,14 @@ export const shouldShowWebRtcFallbackFrame = ({
 export const shouldSuppressSnapshotFallbackStatus = ({
   showFallbackFrame,
   hasConnectedRemoteVideoTrack,
-  webRtcBootstrapping,
   webRtcUnavailableMessage,
 }: {
   showFallbackFrame: boolean;
   hasConnectedRemoteVideoTrack: boolean;
-  webRtcBootstrapping: boolean;
+  webRtcBootstrapping?: boolean;
   webRtcUnavailableMessage: string | null | undefined;
 }): boolean =>
-  showFallbackFrame &&
-  !hasConnectedRemoteVideoTrack &&
-  !webRtcBootstrapping &&
-  !webRtcUnavailableMessage;
+  showFallbackFrame && !hasConnectedRemoteVideoTrack && !webRtcUnavailableMessage;
 
 export const shouldRevealWebRtcVideoSurface = ({
   webRtcConnected,

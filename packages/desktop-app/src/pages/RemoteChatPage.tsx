@@ -1428,7 +1428,17 @@ export function RemoteChatPage({
   const [initialSessionSnapshot, setInitialSessionSnapshot] = useState<SessionConversation | null>(
     () => {
       const snapshot = readEmbeddedInitialSessionSnapshot();
-      return initialRouteSessionId && snapshot?.id !== initialRouteSessionId ? null : snapshot;
+      if (!initialRouteSessionId) {
+        return snapshot;
+      }
+      if (snapshot?.id === initialRouteSessionId) {
+        return snapshot;
+      }
+      const cached = useSessionConversationStore.getState().getConversation(initialRouteSessionId);
+      if (cached?.id === initialRouteSessionId) {
+        return cached;
+      }
+      return null;
     }
   );
   const [isInitialSessionSnapshotLoading, setIsInitialSessionSnapshotLoading] = useState(false);

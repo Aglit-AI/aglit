@@ -226,8 +226,9 @@ A browser tab owns a local WebRTC media peer only while it is visible. When the 
 hidden, the viewer closes its peer and remote provider session but preserves the last decoded
 frame. Returning to the tab performs one foreground reconnect. While that last decoded frame is
 still on screen, the connecting overlay stays hidden so reconnect does not flash a spinner over
-the desktop. The overlay returns only when there is no last frame to paint, or once live video is
-decoded again.
+the desktop. The same rule applies to a last audit snapshot while WebRTC is bootstrapping: paint
+the last known desktop immediately and connect in the background. The overlay returns only when
+there is no last frame to paint, or once live video is decoded again.
 
 Reconnect timers, startup loops, and focus retries must remain idle while the document is hidden.
 

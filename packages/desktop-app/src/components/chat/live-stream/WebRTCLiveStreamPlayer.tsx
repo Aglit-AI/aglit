@@ -1262,7 +1262,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const suppressSnapshotFallbackStatus = shouldSuppressSnapshotFallbackStatus({
     showFallbackFrame,
     hasConnectedRemoteVideoTrack,
-    webRtcBootstrapping,
     webRtcUnavailableMessage,
   });
   const suppressContinuityStatusOverlay = shouldSuppressWebRtcStatusOverlayForContinuity({

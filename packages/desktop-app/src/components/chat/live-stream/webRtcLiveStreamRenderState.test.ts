@@ -113,7 +113,7 @@ describe('snapshot fallback status visibility', () => {
     ).toBe(false);
   });
 
-  it('keeps connecting status visible while WebRTC bootstraps', () => {
+  it('hides connecting status when a snapshot is already on screen during bootstrap', () => {
     expect(
       shouldSuppressSnapshotFallbackStatus({
         showFallbackFrame: true,
@@ -121,7 +121,7 @@ describe('snapshot fallback status visibility', () => {
         webRtcBootstrapping: true,
         webRtcUnavailableMessage: null,
       })
-    ).toBe(false);
+    ).toBe(true);
   });
 });
 

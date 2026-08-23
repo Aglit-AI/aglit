@@ -5685,7 +5685,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const effectiveTerminalButtonActive = terminalDialogOpen || preferTerminalStreamOpen;
   const livePublicPaneStream = canRenderInLiveStreamSurface(publicPaneStream)
     ? publicPaneStream
-    : null;
+    : canRenderInLiveStreamSurface(preferredTransitionDesktopStream)
+      ? preferredTransitionDesktopStream
+      : null;
   const livePublicPaneMatchesRequestedSurface = livePublicPaneStream
     ? (isRemoteScopedWorkspaceComputerSurface && livePublicPaneStream.appId === 'desktop') ||
       (isRemoteScopedWorkspaceTerminalSurface && livePublicPaneStream.appId === 'terminal') ||
