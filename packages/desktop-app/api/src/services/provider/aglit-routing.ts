@@ -34,8 +34,8 @@ type ResolveAglitProviderCandidatesWithProxyOptions = ResolveAglitProviderCandid
 };
 
 const CHAT_PRIORITY_PAID: AglitRouteTarget[] = [
-  'grok',
   'codex',
+  'grok',
   'claude',
   'gemini',
   'copilot',
@@ -48,14 +48,14 @@ const CHAT_PRIORITY_FREE: AglitRouteTarget[] = [
   'copilot',
   'ollama',
   'qwen',
-  'grok',
   'codex',
+  'grok',
   'claude',
 ];
 
 const VISION_PRIORITY_PAID: AglitRouteTarget[] = [
-  'grok',
   'codex',
+  'grok',
   'claude',
   'gemini',
   'ollama',
@@ -65,8 +65,8 @@ const VISION_PRIORITY_FREE: AglitRouteTarget[] = [
   'gemini',
   'ollama',
   'qwen',
-  'grok',
   'codex',
+  'grok',
   'claude',
 ];
 
@@ -182,7 +182,7 @@ export const resolveAglitProviderCandidatesWithPublicModelProxyFirst = (
   }
 
   const routeTargets = getAglitRouteTargets(options.providerSettings);
-  const proxyProviders: AglitRouteTarget[] = ['grok', 'codex'];
+  const proxyProviders: AglitRouteTarget[] = ['codex', 'grok'];
   const proxyCandidates: AglitResolvedCandidate[] = [];
   for (const provider of proxyProviders) {
     if (!routeTargets.includes(provider)) {

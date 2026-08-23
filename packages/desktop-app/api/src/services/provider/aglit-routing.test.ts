@@ -35,11 +35,11 @@ describe('Aglit provider routing', () => {
     });
 
     expect(candidates[0]).toMatchObject({
-      provider: 'grok',
+      provider: 'codex',
       transport: 'public-model-proxy',
     });
     expect(candidates[1]).toMatchObject({
-      provider: 'codex',
+      provider: 'grok',
       transport: 'public-model-proxy',
     });
     expect(candidates.slice(2).every(candidate => candidate.transport === 'local')).toBe(true);
@@ -50,7 +50,7 @@ describe('Aglit provider routing', () => {
     ]);
   });
 
-  it('places Grok public model proxy first when Grok is an available route target', () => {
+  it('places Codex public model proxy before Grok when both are available', () => {
     const candidates = resolveAglitProviderCandidatesWithPublicModelProxyFirst({
       availableProviders: new Set<AglitRouteTarget>([
         'grok',
@@ -63,11 +63,11 @@ describe('Aglit provider routing', () => {
     });
 
     expect(candidates[0]).toMatchObject({
-      provider: 'grok',
+      provider: 'codex',
       transport: 'public-model-proxy',
     });
     expect(candidates[1]).toMatchObject({
-      provider: 'codex',
+      provider: 'grok',
       transport: 'public-model-proxy',
     });
   });
@@ -96,7 +96,7 @@ describe('Aglit provider routing', () => {
       publicModelProxyOnly: true,
     });
 
-    expect(candidates.map(candidate => candidate.provider)).toEqual(['grok', 'codex']);
+    expect(candidates.map(candidate => candidate.provider)).toEqual(['codex', 'grok']);
     expect(candidates.every(candidate => candidate.transport === 'public-model-proxy')).toBe(true);
   });
 

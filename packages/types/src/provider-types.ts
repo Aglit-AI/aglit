@@ -46,9 +46,9 @@ export const AGLIT_ROUTABLE_PROVIDERS: AglitRouteTarget[] = [
 ];
 
 export const DEFAULT_AGLIT_ROUTE_TARGETS: AglitRouteTarget[] = [
+  'codex',
   'grok',
   'claude',
-  'codex',
   'gemini',
   'copilot',
 ];
