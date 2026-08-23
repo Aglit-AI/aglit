@@ -91,7 +91,7 @@ const WEBRTC_FOCUS_RETRY_COOLDOWN_MS = 1_000;
 const WEBRTC_ACTIVE_RECONNECT_INTERVAL_MS = 10_000;
 const CLOUDFLARE_REALTIME_ACTIVE_RECONNECT_INTERVAL_MS = 10_000;
 const WEBRTC_RECONNECT_REQUEST_COOLDOWN_MS = 30_000;
-const WEBRTC_TRANSIENT_STARTUP_RETRY_MS = 1_500;
+const WEBRTC_TRANSIENT_STARTUP_RETRY_MS = 12_000;
 const WEBRTC_TRANSIENT_STARTUP_RETRY_MIN_MS = 1_500;
 const WEBRTC_STALE_CONNECTING_RESTART_GRACE_MS = 25_000;
 const MOBILE_WEBRTC_STALE_CONNECTING_RESTART_GRACE_MS = 45_000;
@@ -1414,7 +1414,7 @@ export const useWebRtcLiveStreamViewer = ({
         const offer = await createLocalWebRtcOffer(peer, WEBRTC_CREATE_OFFER_TIMEOUT_MS);
         await peer.setLocalDescription(offer);
         await waitForIceGatheringComplete(peer, {
-          timeoutMs: 150,
+          timeoutMs: 1_000,
           sessionId,
           streamId: normalizedStreamId,
           webrtcSessionId,
@@ -2184,7 +2184,7 @@ export const useWebRtcLiveStreamViewer = ({
         hasLocalDescription: Boolean(peer.localDescription?.sdp),
       });
       await waitForIceGatheringComplete(peer, {
-        timeoutMs: isMobileWebRtcClient() ? MOBILE_WEBRTC_INITIAL_ICE_GATHERING_TIMEOUT_MS : 150,
+        timeoutMs: isMobileWebRtcClient() ? MOBILE_WEBRTC_INITIAL_ICE_GATHERING_TIMEOUT_MS : 350,
         sessionId,
         streamId,
         webrtcSessionId,

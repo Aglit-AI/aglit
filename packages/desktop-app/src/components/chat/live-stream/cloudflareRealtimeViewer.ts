@@ -452,6 +452,25 @@ export class CloudflareRealtimeViewer {
         if (inputChannel !== this.inputChannel || inputChannel.readyState !== 'open') {
           return;
         }
+        if (this.inputControlHelloTimer != null) {
+          globalThis.clearTimeout(this.inputControlHelloTimer);
+          this.inputControlHelloTimer = null;
+        }
+        if (!this.canReplyGranted) {
+          if (!this.shouldGrantInputReply(this.lastControlState)) {
+            return;
+          }
+          void this.maybeGrantInputReply(this.lastControlState).then(() => {
+            if (this.canReplyGranted && inputChannel === this.inputChannel) {
+              sendControlHello();
+            }
+          });
+          this.inputControlHelloTimer = globalThis.setTimeout(
+            sendControlHello,
+            INPUT_CONTROL_HELLO_RETRY_MS
+          );
+          return;
+        }
         const hello: RemoteDesktopInputControlHello = {
           type: 'inputControlHello',
           protocolVersion: 2,
@@ -602,7 +621,12 @@ export class CloudflareRealtimeViewer {
   private startInputHeartbeat(channel: RTCDataChannel): void {
     this.clearInputHeartbeat();
     const tick = () => {
-      if (this.closed || channel !== this.inputChannel || channel.readyState !== 'open') {
+      if (
+        this.closed ||
+        !this.canReplyGranted ||
+        channel !== this.inputChannel ||
+        channel.readyState !== 'open'
+      ) {
         return;
       }
       const now = Date.now();
@@ -705,8 +729,11 @@ export class CloudflareRealtimeViewer {
         correlationId: this.options.correlationId,
         sessionId: this.sessionId,
         protocolVersion: (message as RemoteDesktopInputControlReady).protocolVersion,
+        canReplyGranted: this.canReplyGranted,
       });
-      this.startInputHeartbeat(channel);
+      if (this.canReplyGranted) {
+        this.startInputHeartbeat(channel);
+      }
       return;
     }
     if (message.type === 'inputAck') {
@@ -772,7 +799,11 @@ export class CloudflareRealtimeViewer {
       });
       if (hasControl) this.pendingTakeControl = false;
       this.options.onInputControlState?.({ ...state, hasControl });
-      void this.maybeGrantInputReply(state);
+      void this.maybeGrantInputReply(state).then(() => {
+        if (this.canReplyGranted && this.inputControlProtocolEnabled && this.inputChannel) {
+          this.startInputHeartbeat(this.inputChannel);
+        }
+      });
     }
   }
 
@@ -787,7 +818,12 @@ export class CloudflareRealtimeViewer {
       channelState: this.inputChannel?.readyState ?? null,
       protocolEnabled: this.inputControlProtocolEnabled,
     });
-    void this.maybeGrantInputReply(this.lastControlState).then(() => this.flushTakeControl());
+    void this.maybeGrantInputReply(this.lastControlState).then(() => {
+      this.flushTakeControl();
+      if (this.canReplyGranted && this.inputControlProtocolEnabled && this.inputChannel) {
+        this.startInputHeartbeat(this.inputChannel);
+      }
+    });
   }
 
   nudgeInputHandshake(): void {
@@ -864,7 +900,12 @@ export class CloudflareRealtimeViewer {
 
   private shouldGrantInputReply(state: RemoteDesktopInputControlState | null): boolean {
     if (this.pendingTakeControl) return true;
-    if (!state) return false;
+    if (!state) {
+      // First handshake has to claim reply access so hello/heartbeats can leave
+      // this subscriber. Later state from the publisher revokes that if another
+      // viewer already owns the mouse.
+      return true;
+    }
     return viewerReclaimsRemoteDesktopControlOnHello({
       ownerEmail: state.ownerEmail ?? null,
       ownerViewerSessionId: state.ownerViewerSessionId,

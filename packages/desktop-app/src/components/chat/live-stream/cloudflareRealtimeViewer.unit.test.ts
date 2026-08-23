@@ -67,7 +67,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
     }
   });
 
-  it('replaces the viewer after five seconds when input never becomes protocol-ready', async () => {
+  it('keeps decoded video when input never becomes protocol-ready', async () => {
     jest.useFakeTimers();
     try {
       const firstPeer = makePeer();
@@ -123,13 +123,13 @@ describe('CloudflareRealtimeViewer control plane', () => {
       expect(api.createSession).toHaveBeenCalledTimes(1);
 
       await jest.advanceTimersByTimeAsync(1);
-      await jest.advanceTimersByTimeAsync(1);
+      await jest.advanceTimersByTimeAsync(5_000);
       for (let attempt = 0; attempt < 30 && api.createSession.mock.calls.length < 2; attempt += 1) {
         await Promise.resolve();
       }
 
-      expect(api.createSession).toHaveBeenCalledTimes(2);
-      expect(firstPeer.close).toHaveBeenCalled();
+      expect(api.createSession).toHaveBeenCalledTimes(1);
+      expect(firstPeer.close).not.toHaveBeenCalled();
       await viewer.close();
     } finally {
       jest.useRealTimers();
@@ -764,7 +764,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
     }
   };
 
-  it('replaces the viewer after one missed heartbeat when the DataChannel is idle', async () => {
+  it('keeps decoded video after a missed input heartbeat', async () => {
     jest.useFakeTimers({ now: 1_700_000_000_000 });
     try {
       const firstPeer = makePeer();
@@ -799,15 +799,15 @@ describe('CloudflareRealtimeViewer control plane', () => {
       await jest.advanceTimersByTimeAsync(3_000);
       await waitForReplacementSession(api);
 
-      expect(api.createSession).toHaveBeenCalledTimes(2);
-      expect(firstPeer.close).toHaveBeenCalled();
+      expect(api.createSession).toHaveBeenCalledTimes(1);
+      expect(firstPeer.close).not.toHaveBeenCalled();
       await viewer.close();
     } finally {
       jest.useRealTimers();
     }
   });
 
-  it('waits for a second missed heartbeat when the DataChannel is still buffered', async () => {
+  it('does not replace video after a second missed heartbeat on a buffered channel', async () => {
     jest.useFakeTimers({ now: 1_700_000_000_000 });
     try {
       const firstPeer = makePeer();
@@ -845,8 +845,8 @@ describe('CloudflareRealtimeViewer control plane', () => {
       await jest.advanceTimersByTimeAsync(3_000);
       await waitForReplacementSession(api);
 
-      expect(api.createSession).toHaveBeenCalledTimes(2);
-      expect(firstPeer.close).toHaveBeenCalled();
+      expect(api.createSession).toHaveBeenCalledTimes(1);
+      expect(firstPeer.close).not.toHaveBeenCalled();
       await viewer.close();
     } finally {
       jest.useRealTimers();
@@ -881,17 +881,9 @@ describe('CloudflareRealtimeViewer control plane', () => {
       });
 
       await viewer.connect();
-      getInputChannel(firstPeer)?.emit('message', {
-        data: JSON.stringify({
-          type: 'inputControlReady',
-          protocolVersion: 2,
-          heartbeatIntervalMs: 1_000,
-          heartbeatTimeoutMs: 3_000,
-        }),
-      });
-
-      await jest.advanceTimersByTimeAsync(3_000);
-      await jest.advanceTimersByTimeAsync(1);
+      (firstPeer as { connectionState: RTCPeerConnectionState }).connectionState = 'failed';
+      getPeerListener(firstPeer, 'connectionstatechange')?.({});
+      await jest.advanceTimersByTimeAsync(0);
       expect(api.createSession).toHaveBeenCalledTimes(1);
 
       hiddenDocument.visibilityState = 'visible';

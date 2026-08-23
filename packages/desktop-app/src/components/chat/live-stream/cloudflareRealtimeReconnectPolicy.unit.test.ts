@@ -23,14 +23,16 @@ describe('Cloudflare Realtime media reconnect policy', () => {
     'input-never-opened',
     'input-channel-closed',
     'input-channel-error',
-    'input-control-ready-timeout',
-    'input-heartbeat-timeout',
-    'input-heartbeat-send-failed',
   ])('replaces the media session when %s', reason => {
     expect(shouldReplaceCloudflareRealtimeMediaSession(reason)).toBe(true);
   });
 
-  it.each(['input-ack-timeout'])('keeps decoded video when %s', reason => {
+  it.each([
+    'input-ack-timeout',
+    'input-control-ready-timeout',
+    'input-heartbeat-timeout',
+    'input-heartbeat-send-failed',
+  ])('keeps decoded video when %s', reason => {
     expect(shouldReplaceCloudflareRealtimeMediaSession(reason)).toBe(false);
   });
 
@@ -44,7 +46,7 @@ describe('Cloudflare Realtime media reconnect policy', () => {
     expect(
       shouldReplacePersistentPublisherSessionOnInputAttachFailure(
         new Error(
-          "Managed-device Realtime request failed (502): Cloudflare Realtime SFU rejected the operation."
+          'Managed-device Realtime request failed (502): Cloudflare Realtime SFU rejected the operation.'
         )
       )
     ).toBe(true);
@@ -107,9 +109,9 @@ describe('Cloudflare Realtime media reconnect policy', () => {
   });
 
   it('only disposes the input DataChannel when that channel is actually dead', () => {
-    expect(shouldDisposeCloudflareRealtimeInputOnControlFailure('input-control-ready-timeout')).toBe(
-      false
-    );
+    expect(
+      shouldDisposeCloudflareRealtimeInputOnControlFailure('input-control-ready-timeout')
+    ).toBe(false);
     expect(shouldDisposeCloudflareRealtimeInputOnControlFailure('input-heartbeat-timeout')).toBe(
       false
     );

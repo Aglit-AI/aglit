@@ -6,14 +6,10 @@ const MEDIA_SESSION_REPLACE_REASONS = new Set([
   'remote-video-track-ended',
   'reconnect-retry',
   'reconnect-attempt-failed',
-  // First-connect and dead DataChannels leave video up with no mouse/keyboard
-  // until the user swaps tabs. Replace the shared peer so input can recover.
+  // The DataChannel itself is gone, so SCTP/input cannot recover on this peer.
   'input-never-opened',
   'input-channel-closed',
   'input-channel-error',
-  'input-control-ready-timeout',
-  'input-heartbeat-timeout',
-  'input-heartbeat-send-failed',
 ]);
 
 const CONTROL_PLANE_FAILURE_REASONS = new Set([
@@ -80,8 +76,7 @@ export const shouldReplacePersistentPublisherSessionOnInputAttachFailure = (
     message.includes('did not return a valid numeric id') ||
     message.includes('cloudflare_realtime_datachannel_descriptor_missing') ||
     message.includes('cloudflare_realtime_rejected') ||
-    (message.includes('(502)') &&
-      (message.includes('datachannel') || message.includes('realtime')))
+    (message.includes('(502)') && (message.includes('datachannel') || message.includes('realtime')))
   );
 };
 

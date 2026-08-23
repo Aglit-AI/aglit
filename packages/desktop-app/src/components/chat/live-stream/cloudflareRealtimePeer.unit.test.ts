@@ -1,5 +1,4 @@
 import {
-  CLOUDFLARE_ICE_FIRST_CANDIDATE_GRACE_MS,
   CLOUDFLARE_ICE_GATHERING_TIMEOUT_MS,
   waitForCloudflareIceGathering,
 } from './cloudflareRealtimePeer';
@@ -35,30 +34,35 @@ describe('waitForCloudflareIceGathering', () => {
     ).resolves.toBeUndefined();
   });
 
-  it('continues as soon as the first ICE candidate arrives instead of waiting for every candidate', async () => {
+  it('waits until gathering completes instead of sending after the first candidate', async () => {
     jest.useFakeTimers();
     try {
       const peer = new GatheringPeer();
-      const pending = waitForCloudflareIceGathering(peer as unknown as RTCPeerConnection);
-      peer.emit(
-        'icecandidate',
-        { candidate: { candidate: 'host' } } as unknown as RTCPeerConnectionIceEvent
+      let settled = false;
+      const pending = waitForCloudflareIceGathering(peer as unknown as RTCPeerConnection).then(
+        () => {
+          settled = true;
+        }
       );
-      await jest.advanceTimersByTimeAsync(CLOUDFLARE_ICE_FIRST_CANDIDATE_GRACE_MS);
+      await jest.advanceTimersByTimeAsync(150);
+      expect(settled).toBe(false);
+      peer.iceGatheringState = 'complete';
+      peer.emit('icegatheringstatechange');
       await pending;
+      expect(settled).toBe(true);
     } finally {
       jest.useRealTimers();
     }
   });
 
-  it('does not wait the full gathering timeout when candidates never complete', async () => {
+  it('gives ICE enough time to finish before sending an incomplete offer', async () => {
     jest.useFakeTimers();
     try {
       const peer = new GatheringPeer();
       const pending = waitForCloudflareIceGathering(peer as unknown as RTCPeerConnection);
       await jest.advanceTimersByTimeAsync(CLOUDFLARE_ICE_GATHERING_TIMEOUT_MS);
       await pending;
-      expect(CLOUDFLARE_ICE_GATHERING_TIMEOUT_MS).toBeLessThan(2_000);
+      expect(CLOUDFLARE_ICE_GATHERING_TIMEOUT_MS).toBeGreaterThanOrEqual(8_000);
     } finally {
       jest.useRealTimers();
     }
