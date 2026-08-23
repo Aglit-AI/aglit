@@ -75,7 +75,7 @@ const toTimestampValue = (value: Date | string | number | undefined): number | n
 };
 
 const TOOL_PREVIEW_MIN_VISIBLE_MS = 3000;
-const COMPACT_TOOL_PREVIEW_HEIGHT_CLASS = 'max-h-48';
+const COMPACT_TOOL_PREVIEW_HEIGHT_CLASS = 'h-48';
 
 const FILE_VIEW_TOOL_IDS = new Set(['p1_file_view', 'p1_file_read']);
 
@@ -1445,15 +1445,26 @@ export const MessageItem = memo(function MessageItem({
                 {formattedPreviewTool ? (
                   <div
                     data-prevent-assistant-dialog
-                    data-tool-preview-scroll
-                    className={`relative mt-3 w-full max-w-[56rem] overflow-y-auto overscroll-contain rounded-[14px] border border-neutral-200 bg-white p-3 text-neutral-900 shadow-sm ${COMPACT_TOOL_PREVIEW_HEIGHT_CLASS}`}
+                    role="button"
+                    tabIndex={0}
+                    aria-label="Open tool details"
+                    onClick={() => onToolBadgeClick?.(formattedPreviewTool)}
+                    onKeyDown={event => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        onToolBadgeClick?.(formattedPreviewTool);
+                      }
+                    }}
+                    className={`relative mt-3 w-full max-w-[56rem] cursor-pointer overflow-hidden rounded-[14px] border border-neutral-200 bg-white p-3 text-neutral-900 shadow-sm transition hover:border-neutral-300 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-sky-400/40 ${COMPACT_TOOL_PREVIEW_HEIGHT_CLASS}`}
                   >
-                    <FormattedToolRequestAndResponse
-                      execution={formattedPreviewTool}
-                      showResponse={true}
-                      sessionId={session.id}
-                      preferImageOnly={preferFormattedPreviewImageOnly}
-                    />
+                    <div className="pointer-events-none h-full overflow-hidden" aria-hidden="true">
+                      <FormattedToolRequestAndResponse
+                        execution={formattedPreviewTool}
+                        showResponse={true}
+                        sessionId={session.id}
+                        preferImageOnly={preferFormattedPreviewImageOnly}
+                      />
+                    </div>
                   </div>
                 ) : null}
               </>
