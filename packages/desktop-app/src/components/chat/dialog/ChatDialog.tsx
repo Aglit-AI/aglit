@@ -70,7 +70,9 @@ import {
   isRemoteScopedLocation,
   readPreferredRemoteChatDesktopSnapshot,
   readPreferredRemoteChatTerminalSession,
+  setPreferredRemoteChatTerminalSession,
 } from '../../../utils/remoteScopedNavigation';
+import type { TerminalSessionDescriptor } from '../../terminal/InteractiveTerminal';
 import { requireTouchId, shouldRequireTouchId } from '../../../utils/touchId';
 import { fetchArrayBufferWithSignedHeaders } from '../../shared/SecureMedia';
 import { stripPastedTags } from '../PastedContentInput';
@@ -662,6 +664,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
   const [isSplitStreamPaneCollapsed, setIsSplitStreamPaneCollapsed] = useState(false);
   const [filePreviewStream, setFilePreviewStream] = useState<LiveStream | null>(null);
+  const [thumbnailTerminalSession, setThumbnailTerminalSession] =
+    useState<TerminalSessionDescriptor | null>(null);
   const remoteRouteDeviceId = useRemoteRouteStore(state => state.deviceId);
   const remoteRouteWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
   const pushRemoteRoute = useRemoteRouteStore(state => state.pushRoute);
@@ -6710,6 +6714,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     (previewSessionId: string, stream: LiveStream) => {
       const clickAction = resolveCollapsedPreviewClickAction(stream);
       if (clickAction === 'open-terminal-dialog') {
+        const descriptor: TerminalSessionDescriptor = {
+          sessionId: stream.sessionId || previewSessionId,
+          streamId: stream.streamId,
+          terminalSessionId: stream.windowId || stream.streamId,
+          agentId: stream.agentId || agentId,
+        };
+        setThumbnailTerminalSession(descriptor);
+        setPreferredRemoteChatTerminalSession(descriptor.sessionId, descriptor);
         void handleOpenTerminal();
         return;
       }
@@ -7384,8 +7396,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       showInfo={showInfo}
       executeTool={executeTool}
       ensureSessionId={ensureSessionForVoice}
-      initialTerminalSession={preferredTerminalSession}
-      onClose={() => setTerminalDialogOpen(false)}
+      initialTerminalSession={thumbnailTerminalSession ?? preferredTerminalSession}
+      onClose={() => {
+        setThumbnailTerminalSession(null);
+        setTerminalDialogOpen(false);
+      }}
       useUniversalWindowedSizing={useUniversalWindowedSizing}
     />
   ) : null;

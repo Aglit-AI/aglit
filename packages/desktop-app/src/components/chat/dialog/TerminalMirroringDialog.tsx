@@ -4,8 +4,6 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import type { InferToolOutput, ToolInput, TypedToolId } from '@aglit-ai/types';
-import { X } from 'lucide-react';
-
 import type { ExecuteToolOptions, ToolExecutionResult } from '../../../hooks/useToolsAPI';
 import { isTerminalStream, useLiveStreamStore } from '../../../stores/liveStreamStore';
 import {
@@ -13,6 +11,7 @@ import {
   setPreferredRemoteChatTerminalSession,
 } from '../../../utils/remoteScopedNavigation';
 import { AnchoredDialog } from '../../AnchoredDialog';
+import { shouldFillParentTerminalOverlay } from './terminalOverlayLayout';
 import { TerminalStreamView } from '../live-stream/TerminalStreamView';
 import { useTerminalStream } from '../live-stream/useTerminalStream';
 import {
@@ -242,7 +241,7 @@ const TerminalPtySurface = memo(function TerminalPtySurface({
 
 export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
   isOpen,
-  isPublicLayout,
+  isPublicLayout: _isPublicLayout,
   embedded = false,
   targetSessionId,
   ensureSessionId,
@@ -254,7 +253,7 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
   initialTerminalSession = null,
   onBack,
   onClose,
-  useUniversalWindowedSizing,
+  useUniversalWindowedSizing: _useUniversalWindowedSizing,
 }: TerminalMirroringDialogProps) {
   const { t } = useTypedTranslation();
   const [resolvedSessionId, setResolvedSessionId] = useState<string | null>(
@@ -498,6 +497,7 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
       onSelectSession={handleTerminalSessionKeyChange}
       onBack={onBack}
       compact
+      tone={shouldFillParentTerminalOverlay({ embedded }) ? 'dark' : 'light'}
     />
   );
 
@@ -528,20 +528,12 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
 
   const overlay = (
     <div
-      className={`${
-        useUniversalWindowedSizing && isPublicLayout ? 'absolute inset-0 z-50' : 'fixed inset-0 z-[200]'
-      } flex items-center justify-center bg-slate-950/78 backdrop-blur-[6px] pointer-events-auto`}
+      className="fixed inset-0 z-[200] flex items-center justify-center bg-black/40 backdrop-blur-[3px] pointer-events-auto"
       onClick={handleClose}
       onMouseDown={handleClose}
     >
       <div
-        className={`relative w-full ${
-          useUniversalWindowedSizing
-            ? isPublicLayout
-              ? 'h-full max-h-full m-0 rounded-none'
-              : 'h-full max-h-full m-0 rounded-none'
-            : 'w-full h-full m-0'
-        } pointer-events-auto`}
+        className="pointer-events-auto"
         onClick={event => event.stopPropagation()}
         onMouseDown={event => event.stopPropagation()}
         onPointerDown={event => event.stopPropagation()}
@@ -552,30 +544,13 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
         <AnchoredDialog
           isOpen={true}
           onClose={handleClose}
-          title=""
-          widthClassName="w-full"
-          hideHeader
-          bodyClassName="relative h-full overflow-hidden p-0"
-          className={`h-full border-slate-800 bg-[radial-gradient(circle_at_top,rgba(16,185,129,0.08),transparent_36%),linear-gradient(180deg,rgba(2,6,23,0.92),rgba(2,6,23,0.98))] shadow-[0_36px_100px_-40px_rgba(0,0,0,0.92)] ${
-            useUniversalWindowedSizing && !isPublicLayout ? 'rounded-none border-0 shadow-none' : ''
-          }`}
+          title={dialogTitle}
+          widthClassName="w-[min(1040px,94vw)]"
+          compact
+          headerExtra={terminalHeader}
+          bodyClassName="relative h-[min(70vh,640px)] overflow-hidden p-0"
         >
-          <button
-            type="button"
-            onClick={event => {
-              event.stopPropagation();
-              handleClose();
-            }}
-            onMouseDown={event => event.stopPropagation()}
-            onPointerDown={event => event.stopPropagation()}
-            className="absolute right-3 top-3 z-50 inline-flex h-9 w-9 items-center justify-center rounded-full border border-white/12 bg-slate-950/72 text-slate-200 shadow-lg backdrop-blur transition hover:border-white/25 hover:bg-slate-900 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/70"
-            title="Close terminal"
-            aria-label="Close terminal"
-          >
-            <X className="h-4 w-4" />
-          </button>
-          <div className="flex h-full min-h-0 flex-col">
-            {terminalHeader}
+          <div className="flex h-full min-h-0 flex-col bg-[#1c1e23]">
             <TerminalPtySurface
               key={`remote-terminal-${terminalLaunchKey}`}
               launchTerminal={launchTerminal}
@@ -596,9 +571,6 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
     </div>
   );
 
-  if (useUniversalWindowedSizing && isPublicLayout) {
-    return overlay;
-  }
   if (typeof document === 'undefined') {
     return overlay;
   }

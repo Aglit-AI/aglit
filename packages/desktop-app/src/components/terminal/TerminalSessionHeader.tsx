@@ -16,6 +16,7 @@ interface TerminalSessionHeaderProps {
   onSelectSession: (key: string) => void;
   onBack?: () => void;
   compact?: boolean;
+  tone?: 'dark' | 'light';
 }
 
 export const TerminalSessionHeader = memo(function TerminalSessionHeader({
@@ -25,15 +26,21 @@ export const TerminalSessionHeader = memo(function TerminalSessionHeader({
   onSelectSession,
   onBack,
   compact = false,
+  tone = 'dark',
 }: TerminalSessionHeaderProps) {
   const hasSessions = sessions.length > 0;
+  const isLight = tone === 'light';
   const selectWidthClass = compact
     ? 'w-[min(14rem,calc(100vw-6.5rem))] min-w-[7rem] max-w-[16rem]'
     : 'w-[min(18rem,64vw)] min-w-[11rem] max-w-[22rem]';
 
   return (
     <div
-      className={`flex w-full min-w-0 flex-none items-center overflow-hidden border-b border-slate-800/80 bg-slate-950/95 text-xs text-slate-300 ${
+      className={`flex w-full min-w-0 flex-none items-center overflow-hidden text-xs ${
+        isLight
+          ? 'border-b border-neutral-200 bg-white text-neutral-700'
+          : 'border-b border-slate-800/80 bg-slate-950/95 text-slate-300'
+      } ${
         compact
           ? 'pb-2 pl-[max(env(safe-area-inset-left),0.75rem)] pr-[max(env(safe-area-inset-right),0.75rem)] pt-[calc(env(safe-area-inset-top)+0.5rem)]'
           : 'pb-2.5 pl-[max(env(safe-area-inset-left),1rem)] pr-[max(env(safe-area-inset-right),1rem)] pt-[calc(env(safe-area-inset-top)+0.75rem)] sm:px-4'
@@ -48,14 +55,24 @@ export const TerminalSessionHeader = memo(function TerminalSessionHeader({
           <button
             type="button"
             onClick={onBack}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-slate-700/80 bg-slate-900/90 text-xl leading-none text-slate-100 outline-none transition hover:border-slate-500 hover:bg-slate-800 focus:ring-2 focus:ring-sky-400/20"
+            className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-xl leading-none outline-none transition ${
+              isLight
+                ? 'border border-neutral-300 bg-white text-neutral-800 hover:bg-neutral-50 focus:ring-2 focus:ring-neutral-400/30'
+                : 'border border-slate-700/80 bg-slate-900/90 text-slate-100 hover:border-slate-500 hover:bg-slate-800 focus:ring-2 focus:ring-sky-400/20'
+            }`}
             aria-label="Go back"
             title="Go back"
           >
             ‹
           </button>
         ) : null}
-        <span className="shrink-0 whitespace-nowrap rounded border border-slate-800/90 bg-slate-900/70 px-2 py-1 font-semibold uppercase tracking-[0.12em] text-slate-400">
+        <span
+          className={`shrink-0 whitespace-nowrap rounded px-2 py-1 font-semibold uppercase tracking-[0.12em] ${
+            isLight
+              ? 'border border-neutral-200 bg-neutral-100 text-neutral-600'
+              : 'border border-slate-800/90 bg-slate-900/70 text-slate-400'
+          }`}
+        >
           PTY
         </span>
         <label className="sr-only" htmlFor="remote-terminal-session-select">
@@ -66,7 +83,11 @@ export const TerminalSessionHeader = memo(function TerminalSessionHeader({
           value={hasSessions ? selectedKey : ''}
           onChange={event => onSelectSession(event.target.value)}
           disabled={!hasSessions}
-          className={`h-8 ${selectWidthClass} flex-none truncate whitespace-nowrap rounded-md border border-slate-700/80 bg-slate-900/95 px-2 text-xs font-medium text-slate-100 outline-none transition focus:border-sky-400/80 focus:ring-2 focus:ring-sky-400/20 disabled:cursor-default disabled:text-slate-500 sm:px-2.5`}
+          className={`h-8 ${selectWidthClass} flex-none truncate whitespace-nowrap rounded-md px-2 text-xs font-medium outline-none transition disabled:cursor-default sm:px-2.5 ${
+            isLight
+              ? 'border border-neutral-300 bg-white text-neutral-950 focus:border-neutral-500 focus:ring-2 focus:ring-neutral-400/20 disabled:text-neutral-400'
+              : 'border border-slate-700/80 bg-slate-900/95 text-slate-100 focus:border-sky-400/80 focus:ring-2 focus:ring-sky-400/20 disabled:text-slate-500'
+          }`}
         >
           {hasSessions ? (
             sessions.map(({ label, descriptor, status }) => {
