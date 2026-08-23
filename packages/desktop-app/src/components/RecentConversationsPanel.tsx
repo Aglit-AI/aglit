@@ -1504,10 +1504,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       return;
     }
 
-    if (isSharedRemoteWorkspaceContext) {
-      return;
-    }
-
     if (!hasMore) {
       return;
     }
@@ -1527,14 +1523,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     } finally {
       setIsLoadingMoreHistory(false);
     }
-  }, [
-    fetchSummaries,
-    hasMore,
-    includeRecentHistory,
-    isLoadingMoreHistory,
-    isSharedRemoteWorkspaceContext,
-    summaries.length,
-  ]);
+  }, [fetchSummaries, hasMore, includeRecentHistory, isLoadingMoreHistory, summaries.length]);
 
   const runHistoryScrollChecks = React.useCallback(() => {
     const element = conversationListRef.current;
@@ -1581,7 +1570,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   }, [runHistoryScrollChecks]);
 
   React.useEffect(() => {
-    if (showSearchResults || !hasMore || isLoadingMoreHistory || isSharedRemoteWorkspaceContext) {
+    if (showSearchResults || !hasMore || isLoadingMoreHistory) {
       return;
     }
 
@@ -1595,7 +1584,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   }, [
     displaySummaries.length,
     hasMore,
-    isSharedRemoteWorkspaceContext,
     isLoadingMoreHistory,
     runHistoryScrollChecks,
     showSearchResults,
