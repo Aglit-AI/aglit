@@ -12,3 +12,28 @@ export const isDefaultSelfViewerSessionId = (sessionId?: string | null): boolean
       normalizedSessionId.endsWith('-root-agent'))
   );
 };
+
+export const liveStreamSessionBelongsToRemoteDevice = ({
+  sessionId,
+  deviceId,
+  currentSessionIds = [],
+}: {
+  sessionId?: string | null;
+  deviceId?: string | null;
+  currentSessionIds?: Array<string | null | undefined>;
+}): boolean => {
+  const normalizedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+  if (!normalizedSessionId) {
+    return false;
+  }
+  const normalizedDeviceId = typeof deviceId === 'string' ? deviceId.trim() : '';
+  if (!normalizedDeviceId) {
+    return true;
+  }
+  if (normalizedSessionId.includes(normalizedDeviceId)) {
+    return true;
+  }
+  return currentSessionIds.some(
+    candidate => typeof candidate === 'string' && candidate.trim() === normalizedSessionId
+  );
+};
