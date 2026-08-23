@@ -7881,6 +7881,30 @@ export const NewChatPage = React.memo(function NewChatPage() {
   ]);
   const handleOpenNewChatPage = React.useCallback(() => {
     if (activeChatSessionId) {
+      if (typeof window !== 'undefined' && window.innerWidth >= MIN_FLOATING_CHAT_VIEWPORT_WIDTH) {
+        const conversationRecord = useSessionConversationStore.getState().conversations[
+          activeChatSessionId
+        ] as (SessionConversation & { taskId?: string | null }) | undefined;
+        const taskId =
+          (typeof conversationRecord?.taskId === 'string' && conversationRecord.taskId.trim()) ||
+          null;
+        const title = resolveMiniChatTitle(
+          conversationRecord?.title,
+          conversationRecord?.sessionContext,
+          { taskId }
+        );
+        openMiniChat({
+          sessionId: activeChatSessionId,
+          agentId: activeChatAgentId,
+          title: title.title,
+          hasExplicitTitle: title.hasExplicitTitle,
+          participants: [{ id: activeChatAgentId, name: agentDisplayName }],
+          taskId,
+          workspaceId: effectiveRemoteWorkspaceTaskScopeId,
+          deviceId: effectiveRemoteDeviceId,
+          returnView: 'new-chat',
+        });
+      }
       closeActiveChatPanel();
       return;
     }
@@ -7892,9 +7916,14 @@ export const NewChatPage = React.memo(function NewChatPage() {
     });
     setCurrentView('new-chat');
   }, [
+    activeChatAgentId,
     activeChatSessionId,
     agentId,
+    agentDisplayName,
     closeActiveChatPanel,
+    effectiveRemoteDeviceId,
+    effectiveRemoteWorkspaceTaskScopeId,
+    openMiniChat,
     pushRemoteRoute,
     routeChatAgentId,
     setCurrentView,

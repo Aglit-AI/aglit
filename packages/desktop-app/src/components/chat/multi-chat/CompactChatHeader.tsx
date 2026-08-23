@@ -50,6 +50,7 @@ type CompactChatHeaderProps = {
   density?: CompactChatHeaderDensity;
   onExpand?: (chat: MiniChatDescriptor) => void;
   onMinimize?: (chat: MiniChatDescriptor) => void;
+  onRestore?: (chat: MiniChatDescriptor) => void;
   onClose: (chat: MiniChatDescriptor) => void;
 };
 
@@ -58,6 +59,7 @@ export function CompactChatHeader({
   density = 'default',
   onExpand,
   onMinimize,
+  onRestore,
   onClose,
 }: CompactChatHeaderProps) {
   const title = chat.title.trim() || 'Chat';
@@ -100,6 +102,17 @@ export function CompactChatHeader({
         buttonClassName={buttonClassName}
         iconClassName={iconClassName}
       />
+      {onRestore ? (
+        <button
+          type="button"
+          onClick={() => onRestore(chat)}
+          className={buttonClassName}
+          aria-label={title ? `Restore ${title}` : 'Restore chat'}
+          title="Restore chat"
+        >
+          <Maximize2 className={iconClassName} aria-hidden="true" />
+        </button>
+      ) : null}
       {onExpand ? (
         <button
           type="button"

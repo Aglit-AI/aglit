@@ -2,7 +2,7 @@
 'use strict';
 
 /**
- * One-time local machine setup for https://app.aglit.dev local development.
+ * One-time local machine setup for https://app.aglit.dev/ local development (`agile.dev` is not an Aglit hostname).
  *
  * This script:
  *   1. Installs mkcert (and nss) via Homebrew when needed
