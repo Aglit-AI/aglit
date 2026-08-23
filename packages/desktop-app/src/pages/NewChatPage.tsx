@@ -1086,6 +1086,7 @@ const useCompactStreamViewport = (targetRef: React.RefObject<HTMLElement | null>
 type NewChatFocusedStreamStageProps = {
   primaryStream: LiveStream | null;
   streamControlSessionId: string | null;
+  agentId?: string | null;
   primaryConfiguredStream: WorkspaceConfiguredStream | null;
   primaryLaunchState?: 'starting' | 'error' | null;
   primaryLaunchMessage?: string | null;
@@ -1107,6 +1108,7 @@ type NewChatFocusedStreamStageProps = {
 const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage({
   primaryStream,
   streamControlSessionId,
+  agentId,
   primaryConfiguredStream,
   primaryLaunchState,
   primaryLaunchMessage,
@@ -1128,12 +1130,29 @@ const NewChatFocusedStreamStage = React.memo(function NewChatFocusedStreamStage(
     typeof streamControlSessionId === 'string' && streamControlSessionId.trim().length > 0
       ? streamControlSessionId.trim()
       : null;
-  const interactivePrimaryStream =
-    primaryStream &&
-    normalizedStreamControlSessionId &&
-    primaryStream.sessionId !== normalizedStreamControlSessionId
-      ? { ...primaryStream, sessionId: normalizedStreamControlSessionId }
-      : primaryStream;
+  const normalizedViewerAgentId =
+    typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
+  const interactivePrimaryStream = React.useMemo(() => {
+    if (!primaryStream) {
+      return null;
+    }
+    const needsSessionOverride = Boolean(
+      normalizedStreamControlSessionId &&
+      primaryStream.sessionId !== normalizedStreamControlSessionId
+    );
+    const needsAgentOverride = Boolean(
+      normalizedViewerAgentId &&
+      !(typeof primaryStream.agentId === 'string' && primaryStream.agentId.trim().length > 0)
+    );
+    if (!needsSessionOverride && !needsAgentOverride) {
+      return primaryStream;
+    }
+    return {
+      ...primaryStream,
+      ...(needsSessionOverride ? { sessionId: normalizedStreamControlSessionId! } : {}),
+      ...(needsAgentOverride ? { agentId: normalizedViewerAgentId! } : {}),
+    };
+  }, [normalizedStreamControlSessionId, normalizedViewerAgentId, primaryStream]);
   const hasPrimarySurface = Boolean(primaryStream || primaryConfiguredStream);
   React.useEffect(() => {
     debugNewChatStreams('focused-stage-render', {
@@ -5505,7 +5524,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
       autostartAgentId,
       autostartDeviceId || 'device',
       autostartWorkspaceId || 'workspace',
-      isRemoteScopedLocation() ? streamOnlySessionId || 'stream-only' : concreteRouteSessionId || 'draft',
+      isRemoteScopedLocation()
+        ? streamOnlySessionId || 'stream-only'
+        : concreteRouteSessionId || 'draft',
     ].join(':');
     const autostartLeaseKey = getDesktopAutostartLeaseKey({
       agentId: autostartAgentId,
@@ -8374,6 +8395,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
               >
                 <NewChatFocusedStreamStage
                   primaryStream={streamStagePrimaryStream}
+                  agentId={agentId}
                   streamControlSessionId={
                     isRemoteScopedRoute
                       ? streamOnlySessionId

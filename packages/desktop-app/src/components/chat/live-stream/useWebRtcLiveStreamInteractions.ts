@@ -746,11 +746,7 @@ export const useWebRtcLiveStreamInteractions = ({
     enabled: isInteractive && hasInteractionContext,
     requireDirectInputTransport: false,
     directInputFallback: async payload => {
-      const resolvedAgentId =
-        (agentId ?? '').trim() ||
-        (typeof sessionId === 'string' && sessionId.startsWith('stream-only-')
-          ? sessionId.split('-').pop()?.trim() || ''
-          : '');
+      const resolvedAgentId = (agentId ?? '').trim();
       if (!sessionId || !resolvedAgentId) {
         throw new Error('Remote desktop input fallback requires a chat session and agent');
       }
