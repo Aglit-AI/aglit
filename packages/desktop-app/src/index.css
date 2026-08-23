@@ -16,12 +16,8 @@
   z-index: 120;
 }
 
-body.aglit-stream-fullscreen-active .aglit-web-chat-dock {
-  z-index: 120;
-}
-
-body.aglit-stream-fullscreen-active .aglit-web-mini-chat-minimized,
-html:has(.aglit-new-chat-desktop-frame.is-stream-fullscreen) .aglit-web-mini-chat-minimized {
+body.aglit-stream-fullscreen-active .aglit-web-chat-dock,
+html:has(.aglit-new-chat-desktop-frame.is-stream-fullscreen) .aglit-web-chat-dock {
   display: none;
 }
 
