@@ -2020,7 +2020,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
       expect(payloads.filter(payload => payload.type === 'type')).toHaveLength(0);
 
       act(() => {
-        jest.advanceTimersByTime(12);
+        jest.advanceTimersByTime(50);
       });
 
       expect(payloads).toEqual(

@@ -35,6 +35,7 @@ const AGLIT_DESKTOP_APP_ID = 'ai.aglit.desktop';
 // Helper stdin is already ordered. Waiting for each key ACK serializes every
 // keystroke behind a helper round-trip and makes rapid input feel broken.
 const MAC_KEY_DISPATCH_OPTIONS = { waitForResponse: false } as const;
+const MAC_TYPE_DISPATCH_OPTIONS = { waitForResponse: false } as const;
 // Same for mouse buttons: an ACK-waited mouseUp can land after later mouseDrag
 // samples, which leaves the remote button held and makes click-and-hold overshoot.
 const MAC_POINTER_BUTTON_DISPATCH_OPTIONS = { waitForResponse: false } as const;
@@ -1587,7 +1588,11 @@ const dispatchWebRtcInputOnceUnarbitratedBody = async (
     if (message.target.streamType === 'desktop') {
       requireDesktopInputSeatAuthorization(sessionId, message.target);
       if (process.platform === 'darwin') {
-        await dispatchMacWebRtcInput({ type: 'type', text: message.text });
+        await dispatchMacWebRtcInput(
+          { type: 'type', text: message.text },
+          undefined,
+          MAC_TYPE_DISPATCH_OPTIONS
+        );
       } else {
         await desktopService.type(message.text);
       }
@@ -1597,7 +1602,11 @@ const dispatchWebRtcInputOnceUnarbitratedBody = async (
         throw new Error('Keyboard input requires an explicit live app window and process');
       }
       if (process.platform === 'darwin') {
-        await dispatchMacWebRtcInput({ type: 'type', text: message.text, pid: target.processId });
+        await dispatchMacWebRtcInput(
+          { type: 'type', text: message.text, pid: target.processId },
+          undefined,
+          MAC_TYPE_DISPATCH_OPTIONS
+        );
       } else {
         await desktopService.focusWindow(target.appId, target.windowId, target.ownerName);
         await desktopService.type(message.text);
@@ -2068,10 +2077,7 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
             forceHid: true,
           },
           undefined,
-          // The helper consumes newline-delimited commands from one stdin stream, so write order
-          // already preserves text/key sequencing. Do not hold the host input queue until the
-          // helper echoes completion for every small browser-side text batch.
-          { waitForResponse: false }
+          MAC_TYPE_DISPATCH_OPTIONS
         );
         return true;
       case 'key':
@@ -2287,7 +2293,7 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
           text: message.text,
         },
         undefined,
-        { waitForResponse: false }
+        MAC_TYPE_DISPATCH_OPTIONS
       );
       return true;
     } catch (error) {

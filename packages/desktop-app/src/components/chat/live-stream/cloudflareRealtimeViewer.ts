@@ -640,7 +640,7 @@ export class CloudflareRealtimeViewer {
           bufferedAmount: channel.bufferedAmount,
         });
       }
-      if (!this.pendingInputHeartbeat) {
+      if (!this.pendingInputHeartbeat && channel.bufferedAmount === 0) {
         const heartbeat = {
           type: 'inputPing' as const,
           nonce: `${now.toString(36)}-${++this.inputHeartbeatSequence}`,

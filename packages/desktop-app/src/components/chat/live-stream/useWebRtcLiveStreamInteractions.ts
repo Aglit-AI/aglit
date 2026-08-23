@@ -74,15 +74,13 @@ const TOUCH_DRAG_THRESHOLD_PX = 4;
 const TOUCH_HOLD_DRAG_DELAY_MS = 180;
 // Keep a tiny coalescing window so adjacent browser key events share one packet without making
 // the remote field visibly trail the user's keyboard. Host-side input remains ordered.
-const KEYBOARD_HOVER_SUPPRESS_MS = 200;
-const KEYBOARD_TYPE_BATCH_DELAY_MS = 1;
-const KEYBOARD_TYPE_BATCH_MAX_DELAY_MS = 2;
+const KEYBOARD_HOVER_SUPPRESS_MS = 600;
+const KEYBOARD_TYPE_BATCH_DELAY_MS = 16;
+const KEYBOARD_TYPE_BATCH_MAX_DELAY_MS = 48;
 const KEYBOARD_TYPE_BATCH_MAX_CHARS = 256;
 const KEYBOARD_TYPE_MAX_PENDING_CHARACTERS = 16 * 1024;
 const KEYBOARD_INPUT_FOCUS_LEASE_MS = 10 * 60_000;
 const WEBRTC_RELIABLE_INPUT_MAX_BUFFERED_AMOUNT = 64 * 1024;
-const WEBRTC_RELIABLE_INPUT_DRAIN_BUFFERED_AMOUNT = 8 * 1024;
-const WEBRTC_RELIABLE_INPUT_DRAIN_TIMEOUT_MS = 1_500;
 const WEBRTC_VOLATILE_INPUT_MAX_BUFFERED_AMOUNT = 2 * 1024;
 
 const shouldSuppressHoverAfterRecentKeyboard = (lastKeyboardInputAt: number, now = Date.now()) =>
@@ -1002,24 +1000,6 @@ export const useWebRtcLiveStreamInteractions = ({
               continue;
             }
             try {
-              const channel = webRtcInputReliableChannelRef.current;
-              if (
-                channel &&
-                channel.readyState === 'open' &&
-                channel.bufferedAmount > WEBRTC_RELIABLE_INPUT_DRAIN_BUFFERED_AMOUNT
-              ) {
-                const startedAt = Date.now();
-                while (
-                  Date.now() - startedAt < WEBRTC_RELIABLE_INPUT_DRAIN_TIMEOUT_MS &&
-                  webRtcInputReliableChannelRef.current?.readyState === 'open' &&
-                  (webRtcInputReliableChannelRef.current.bufferedAmount ?? 0) >
-                    WEBRTC_RELIABLE_INPUT_DRAIN_BUFFERED_AMOUNT
-                ) {
-                  await new Promise<void>(resolve => {
-                    window.setTimeout(resolve, 50);
-                  });
-                }
-              }
               await job.dispatch(job.text);
             } catch (error) {
               console.warn('[WebRtcLiveStreamInteractions] Keyboard type dispatch failed', {
