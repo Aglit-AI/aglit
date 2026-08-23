@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import type { SessionConversation } from '@aglit-ai/types';
 
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { INITIAL_SESSION_HISTORY_PAGE_SIZE } from '../../../constants/sessionHistoryPagination';
+import { useRemoteNewChatLaunchStore } from '../../../stores/remoteNewChatLaunchStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import {
   MIN_FLOATING_CHAT_VIEWPORT_WIDTH,
@@ -40,6 +41,10 @@ function MiniChat({
 }) {
   const updateChat = useWebChatDockStore(state => state.updateChat);
   const conversation = useSessionConversationStore(state => state.conversations[chat.sessionId]);
+  const pendingLaunch = useMemo(
+    () => useRemoteNewChatLaunchStore.getState().peekLaunch(chat.sessionId),
+    [chat.sessionId]
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -140,6 +145,12 @@ function MiniChat({
             sessionId={chat.sessionId}
             mode="text"
             windowed={true}
+            autoLaunch={Boolean(pendingLaunch?.message?.trim())}
+            initialMessage={pendingLaunch?.message ?? ''}
+            initialAttachments={pendingLaunch?.attachments ?? null}
+            onAutoLaunchComplete={() => {
+              useRemoteNewChatLaunchStore.getState().clearLaunch(chat.sessionId);
+            }}
             allowSessionActions={true}
             hideHeader={true}
             useOverlayChrome={false}

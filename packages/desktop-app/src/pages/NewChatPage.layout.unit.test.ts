@@ -7,6 +7,10 @@ const webRtcPlayerSource = fs.readFileSync(
   'utf8'
 );
 const newChatPageSource = fs.readFileSync(path.resolve(__dirname, './NewChatPage.tsx'), 'utf8');
+const webChatDockSource = fs.readFileSync(
+  path.resolve(__dirname, '../components/chat/multi-chat/WebChatDock.tsx'),
+  'utf8'
+);
 const remoteChatPageSource = fs.readFileSync(
   path.resolve(__dirname, './RemoteChatPage.tsx'),
   'utf8'
@@ -73,6 +77,20 @@ describe('NewChatPage stream and composer layout', () => {
     expect(newChatPageSource).toContain('if (isConcreteRouteDeviceUnavailable)');
     expect(newChatPageSource).toContain('Retry device');
     expect(newChatPageSource).toContain('Choose another device');
+  });
+
+  it('opens a mini chat instead of the exclusive chat page when sending from new chat on a wide screen', () => {
+    expect(newChatPageSource).toContain('const shouldOpenNewChatAsMiniChat = React.useCallback(');
+    expect(newChatPageSource).toContain(
+      'window.innerWidth >= MIN_FLOATING_CHAT_VIEWPORT_WIDTH'
+    );
+    expect(newChatPageSource).toContain('const openLaunchedTextChat = React.useCallback(');
+    expect(newChatPageSource).toContain('if (shouldOpenNewChatAsMiniChat())');
+    expect(newChatPageSource).toContain('openLaunchedTextChat(resolvedSessionId, launchAgentId)');
+    expect(newChatPageSource).toContain(
+      "openChatViewForSession(trimmedSessionId, {\n        mode: 'text',\n        agentId: trimmedAgentId,\n      });"
+    );
+    expect(webChatDockSource).toContain('autoLaunch={Boolean(pendingLaunch?.message?.trim())}');
   });
 
   it('keeps existing chats in the established chat-owned stream layout', () => {
