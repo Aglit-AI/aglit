@@ -3,6 +3,7 @@ import {
   getResolvedPublicAuthContext,
   readMetaContent,
 } from './api-auth-storage';
+import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import {
   REMOTE_DEVICE_PATH_PREFIX,
@@ -473,14 +474,12 @@ const getRemoteAgentId = (): string | null => {
 };
 
 export const getRemoteDeviceId = (): string | null => {
-  const deviceId = normalizeDeviceId(useRemoteScopeStore.getState().deviceId);
-  if (deviceId) {
-    return getPublicRemoteDeviceId(deviceId);
-  }
   if (typeof window !== 'undefined') {
-    const injectedDeviceId = normalizeDeviceId((window as any).__AGLIT_REMOTE_DEVICE_ID__);
-    if (injectedDeviceId) {
-      return getPublicRemoteDeviceId(injectedDeviceId);
+    const headerDeviceId = normalizeDeviceId(
+      useRemoteBootstrapStore.getState().remoteHeaderSelectedDeviceId
+    );
+    if (headerDeviceId) {
+      return getPublicRemoteDeviceId(headerDeviceId);
     }
     const routeDeviceId = normalizeDeviceId(
       matchRemoteRoute(window.location?.pathname || '').deviceId
@@ -488,6 +487,14 @@ export const getRemoteDeviceId = (): string | null => {
     if (routeDeviceId) {
       return getPublicRemoteDeviceId(routeDeviceId);
     }
+    const injectedDeviceId = normalizeDeviceId((window as any).__AGLIT_REMOTE_DEVICE_ID__);
+    if (injectedDeviceId) {
+      return getPublicRemoteDeviceId(injectedDeviceId);
+    }
+  }
+  const deviceId = normalizeDeviceId(useRemoteScopeStore.getState().deviceId);
+  if (deviceId) {
+    return getPublicRemoteDeviceId(deviceId);
   }
   return null;
 };

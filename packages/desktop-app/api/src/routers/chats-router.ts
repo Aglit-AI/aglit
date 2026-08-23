@@ -475,17 +475,28 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     return importMatch?.id ?? null;
   };
 
+  const isPlaceholderInitAgentId = (agentId: string): boolean => {
+    const normalized = agentId.trim().toLowerCase();
+    return normalized === 'root-agent' || normalized === 'assistant';
+  };
+
   const resolveInitSessionAgentId = async (
     explicitAgentId: string | null,
     workspaceId: string | null
   ): Promise<string | null> => {
-    if (explicitAgentId?.trim()) {
-      const trimmedAgentId = explicitAgentId.trim();
-      return (await resolveInstalledAgentId(trimmedAgentId)) ?? trimmedAgentId;
+    const trimmedExplicitAgentId = explicitAgentId?.trim() || '';
+    const shouldUseWorkspacePrimary =
+      Boolean(workspaceId?.trim()) &&
+      (!trimmedExplicitAgentId || isPlaceholderInitAgentId(trimmedExplicitAgentId));
+
+    if (trimmedExplicitAgentId && !shouldUseWorkspacePrimary) {
+      return (await resolveInstalledAgentId(trimmedExplicitAgentId)) ?? trimmedExplicitAgentId;
     }
 
     if (!workspaceId?.trim()) {
-      return null;
+      return trimmedExplicitAgentId
+        ? ((await resolveInstalledAgentId(trimmedExplicitAgentId)) ?? trimmedExplicitAgentId)
+        : null;
     }
 
     const workspacePrimaryAgentId = await resolveManagedWorkspacePrimaryAgentId(
@@ -740,9 +751,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       // Find the active session
       const findActiveSession = () =>
         getActiveProviderInvocations().find(
-          s =>
-            s.sessionId === sessionId &&
-            (!explicitAgentId || s.agentId === explicitAgentId)
+          s => s.sessionId === sessionId && (!explicitAgentId || s.agentId === explicitAgentId)
         ) ?? null;
 
       let session = findActiveSession();

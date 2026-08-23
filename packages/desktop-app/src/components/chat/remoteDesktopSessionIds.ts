@@ -13,27 +13,40 @@ export const isDefaultSelfViewerSessionId = (sessionId?: string | null): boolean
   );
 };
 
+const readTrimmedId = (value?: string | null): string =>
+  typeof value === 'string' ? value.trim() : '';
+
+export const resolveSelectedRemoteDesktopDeviceId = ({
+  headerDeviceId,
+  routeDeviceId,
+  scopeDeviceId,
+}: {
+  headerDeviceId?: string | null;
+  routeDeviceId?: string | null;
+  scopeDeviceId?: string | null;
+}): string | null => {
+  return (
+    readTrimmedId(headerDeviceId) ||
+    readTrimmedId(routeDeviceId) ||
+    readTrimmedId(scopeDeviceId) ||
+    null
+  );
+};
+
 export const liveStreamSessionBelongsToRemoteDevice = ({
   sessionId,
   deviceId,
-  currentSessionIds = [],
 }: {
   sessionId?: string | null;
   deviceId?: string | null;
-  currentSessionIds?: Array<string | null | undefined>;
 }): boolean => {
-  const normalizedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+  const normalizedSessionId = readTrimmedId(sessionId);
   if (!normalizedSessionId) {
     return false;
   }
-  const normalizedDeviceId = typeof deviceId === 'string' ? deviceId.trim() : '';
+  const normalizedDeviceId = readTrimmedId(deviceId);
   if (!normalizedDeviceId) {
     return true;
   }
-  if (normalizedSessionId.includes(normalizedDeviceId)) {
-    return true;
-  }
-  return currentSessionIds.some(
-    candidate => typeof candidate === 'string' && candidate.trim() === normalizedSessionId
-  );
+  return normalizedSessionId.includes(normalizedDeviceId);
 };

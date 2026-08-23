@@ -111,4 +111,11 @@ describe('useRemoteAppBootstrap authorization request lifecycle', () => {
     expect(source).toContain("reason !== 'remote_session_forbidden'");
     expect(source).toContain('void runAuthCheck()');
   });
+
+  it('snaps the header device to the URL only when the URL device actually changes', () => {
+    expect(source).toContain('const lastLiveRouteDeviceIdRef = useRef<string | null>(null)');
+    expect(source).toContain('const urlDeviceChanged =');
+    expect(source).toContain('liveRouteDeviceId !== lastLiveRouteDeviceIdRef.current');
+    expect(source).toContain('urlDeviceChanged');
+  });
 });

@@ -75,6 +75,34 @@ describe('mergeConversationPreservingLocalState tool executions', () => {
   });
 });
 
+describe('mergeConversationPreservingLocalState agent identity', () => {
+  it('fills an empty optimistic agentId from a hydrated conversation', () => {
+    const existing = buildConversation([], { agentId: '', agentName: '' });
+    const incoming = buildConversation([], {
+      agentId: 'aglit-agle-agent',
+      agentName: 'Agle',
+    });
+
+    const merged = mergeConversationPreservingLocalState(existing, incoming);
+
+    expect(merged.agentId).toBe('aglit-agle-agent');
+    expect(merged.agentName).toBe('Agle');
+  });
+
+  it('does not let an empty incoming agentId clobber a known session agent', () => {
+    const existing = buildConversation([], {
+      agentId: 'aglit-agle-agent',
+      agentName: 'Agle',
+    });
+    const incoming = buildConversation([], { agentId: '', agentName: '' });
+
+    const merged = mergeConversationPreservingLocalState(existing, incoming);
+
+    expect(merged.agentId).toBe('aglit-agle-agent');
+    expect(merged.agentName).toBe('Agle');
+  });
+});
+
 describe('mergeConversationPreservingLocalState user messages', () => {
   it('collapses launch, live, and history copies of the same user turn', () => {
     const content =

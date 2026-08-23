@@ -202,7 +202,10 @@ function getTrustedWorkspaceEmailSessionIdentity(input: {
       : '';
   if (
     requestedWorkspaceId &&
-    !workspaceReferenceIdMatches(getWorkspaceReferenceIdAliases(requestedWorkspaceId), sessionWorkspaceId)
+    !workspaceReferenceIdMatches(
+      getWorkspaceReferenceIdAliases(requestedWorkspaceId),
+      sessionWorkspaceId
+    )
   ) {
     return null;
   }
@@ -237,6 +240,22 @@ function normalizeAgentId(value: string): string {
 const isInvalidAgentIdCandidate = (agentId: string): boolean => {
   const trimmed = agentId.trim();
   return INVALID_AGENT_ID_PREFIXES.some(prefix => trimmed.startsWith(prefix));
+};
+
+const PLACEHOLDER_REMOTE_AGENT_IDS = new Set(['root-agent', 'assistant']);
+
+const isPlaceholderRemoteAgentId = (value: string | null | undefined): boolean => {
+  if (typeof value !== 'string') {
+    return true;
+  }
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) {
+    return true;
+  }
+  return (
+    PLACEHOLDER_REMOTE_AGENT_IDS.has(normalized) ||
+    normalized === DEFAULT_REMOTE_AGENT_ID.toLowerCase()
+  );
 };
 
 const sanitizeAgentIdCandidate = (value: unknown): string | null => {
@@ -1256,17 +1275,21 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       if (
         mode === 'remote' &&
         requestedWorkspaceId &&
-        !explicitBodyAgentId &&
-        !explicitQueryAgentId &&
-        !explicitParamAgentId
+        requestedWorkspaceId !== DEFAULT_REMOTE_WORKSPACE_ID
       ) {
-        const workspaceAgentId =
-          resolvedWorkspaceAgentId ??
-          (await resolveWorkspaceReferenceAgentId(requestedWorkspaceId));
-        resolvedWorkspaceAgentId = workspaceAgentId;
-        if (workspaceAgentId && agentId !== workspaceAgentId) {
-          agentId = workspaceAgentId;
-          if (VERBOSE_REMOTE_AUTH_LOGS) {
+        const shouldPreferWorkspaceAgent =
+          isPlaceholderRemoteAgentId(agentId) ||
+          (!explicitBodyAgentId && !explicitQueryAgentId && !explicitParamAgentId);
+        if (shouldPreferWorkspaceAgent) {
+          const workspaceAgentId =
+            resolvedWorkspaceAgentId ??
+            (await resolveWorkspaceReferenceAgentId(requestedWorkspaceId));
+          resolvedWorkspaceAgentId = workspaceAgentId;
+          if (workspaceAgentId && agentId !== workspaceAgentId) {
+            agentId = workspaceAgentId;
+            if (req.body && typeof req.body === 'object' && !Array.isArray(req.body)) {
+              (req.body as { agentId?: string }).agentId = workspaceAgentId;
+            }
             console.log(
               `✅ [RemoteAccessSec] [${requestId}] Preferring workspace-scoped agentId: ${workspaceAgentId}`
             );
@@ -2034,6 +2057,7 @@ export const __testOnly__ = {
   extractExplicitBodyAgentId,
   extractScopedRemoteBrowserRouteIds,
   getTrustedWorkspaceEmailSessionIdentity,
+  isPlaceholderRemoteAgentId,
 };
 
 /**

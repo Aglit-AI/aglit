@@ -9,7 +9,9 @@ import analyticsService from '../../../analytics';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
 import { streamProviderInvocation } from '../../../hooks/useProviderInvocationStream';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
+import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
+import { resolveInvocationAgentId } from './resolveInvocationAgentId';
 
 export const useChatInputStream = (
   runtime: any,
@@ -435,24 +437,18 @@ export const useChatInputStream = (
         sourceSession = storedConversation;
       }
       const sessionContextAgentId = sessionContextRef.current[resolvedSessionId]?.agentId ?? null;
-      const invocationAgentId =
-        sourceSession?.agentId ??
-        storedConversation?.agentId ??
-        sessionContextAgentId ??
-        currentSession?.agentId ??
-        resolvedAgent?.id ??
-        agentId;
-      const invocationAgentName =
-        sourceSession?.agentName ??
-        storedConversation?.agentName ??
-        sessionContextRef.current[resolvedSessionId]?.agentName ??
-        currentSession?.agentName ??
-        resolvedAgent?.name ??
-        invocationAgentId;
-      const normalizedInvocationAgentId =
-        typeof invocationAgentId === 'string' && invocationAgentId.trim().length > 0
-          ? invocationAgentId.trim()
-          : null;
+      const streamingSession =
+        useSessionStreamingStore.getState().activeSessions[resolvedSessionId];
+      const normalizedInvocationAgentId = resolveInvocationAgentId(
+        sourceSession?.agentId,
+        storedConversation?.agentId,
+        sessionContextAgentId,
+        currentSession?.agentId,
+        initialSession?.agentId,
+        resolvedAgent?.id,
+        agentId,
+        streamingSession?.agentId
+      );
       if (!normalizedInvocationAgentId) {
         setLoading(false);
         isSendingRef.current = false;
@@ -460,9 +456,15 @@ export const useChatInputStream = (
         return;
       }
       const normalizedInvocationAgentName =
-        typeof invocationAgentName === 'string' && invocationAgentName.trim().length > 0
-          ? invocationAgentName.trim()
-          : normalizedInvocationAgentId;
+        resolveInvocationAgentId(
+          sourceSession?.agentName,
+          storedConversation?.agentName,
+          sessionContextRef.current[resolvedSessionId]?.agentName,
+          currentSession?.agentName,
+          initialSession?.agentName,
+          resolvedAgent?.name,
+          streamingSession?.agentName
+        ) ?? normalizedInvocationAgentId;
       const subscriptionAgentId = normalizedInvocationAgentId;
       if (
         subscriptionAgentId &&
@@ -920,6 +922,8 @@ export const useChatInputStream = (
       sessionId,
       forkedFromSessionId,
       initialSession?.id,
+      initialSession?.agentId,
+      initialSession?.agentName,
       normalizeSessionId,
       showError,
       queueMessageToSession,

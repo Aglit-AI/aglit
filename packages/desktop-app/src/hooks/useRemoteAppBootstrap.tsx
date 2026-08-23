@@ -1571,6 +1571,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   const rootPublicDevicesAuthMissingRef = useRef(false);
   const latestAuthCheckIdRef = useRef(0);
   const authCheckInFlightScopeRef = useRef<string | null>(null);
+  const lastLiveRouteDeviceIdRef = useRef<string | null>(null);
 
   const getCurrentRouteDeviceId = useCallback((): string | null => {
     if (typeof window !== 'undefined') {
@@ -1752,17 +1753,24 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       sessionId: requestedSessionId,
     });
     const liveRoute = matchRemoteRoute(window.location.pathname ?? '');
+    const liveRouteDeviceId = liveRoute.deviceId?.trim() || null;
+    const urlDeviceChanged =
+      Boolean(liveRouteDeviceId) && liveRouteDeviceId !== lastLiveRouteDeviceIdRef.current;
+    if (liveRouteDeviceId) {
+      lastLiveRouteDeviceIdRef.current = liveRouteDeviceId;
+    }
     if (
       liveRoute.matched &&
-      liveRoute.deviceId &&
+      liveRouteDeviceId &&
       liveRoute.workspaceId &&
       effectiveRouteDeviceId &&
       effectiveRouteWorkspaceId &&
-      liveRoute.deviceId === effectiveRouteDeviceId &&
+      liveRouteDeviceId === effectiveRouteDeviceId &&
       liveRoute.workspaceId === effectiveRouteWorkspaceId &&
-      liveRoute.deviceId !== remoteHeaderSelectedDeviceId
+      liveRouteDeviceId !== remoteHeaderSelectedDeviceId &&
+      urlDeviceChanged
     ) {
-      setRemoteHeaderSelectedDeviceId(liveRoute.deviceId);
+      setRemoteHeaderSelectedDeviceId(liveRouteDeviceId);
       return;
     }
     const nextPath = buildRemoteAccessViewPath(remoteHeaderSelectedDeviceId, workspaceReferenceId, {

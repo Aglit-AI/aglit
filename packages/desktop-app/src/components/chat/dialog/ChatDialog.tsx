@@ -72,9 +72,9 @@ import {
   readPreferredRemoteChatTerminalSession,
   setPreferredRemoteChatTerminalSession,
 } from '../../../utils/remoteScopedNavigation';
-import type { TerminalSessionDescriptor } from '../../terminal/InteractiveTerminal';
 import { requireTouchId, shouldRequireTouchId } from '../../../utils/touchId';
 import { fetchArrayBufferWithSignedHeaders } from '../../shared/SecureMedia';
+import type { TerminalSessionDescriptor } from '../../terminal/InteractiveTerminal';
 import { stripPastedTags } from '../PastedContentInput';
 import {
   type RemoteCameraApprovalControls,
@@ -101,8 +101,8 @@ import { ChatRenameDialog } from './ChatRenameDialog';
 import { ChatSettingsDialogPortal } from './ChatSettingsDialogPortal';
 import { ChatToolApprovalDialog } from './ChatToolApprovalDialog';
 import { DesktopChatHeader } from './DesktopChatHeader';
-import { ProviderQuotaDialog } from './ProviderQuotaDialog';
 import { FilePreviewDialog } from './FilePreviewDialog';
+import { ProviderQuotaDialog } from './ProviderQuotaDialog';
 import { TerminalMirroringDialog } from './TerminalMirroringDialog';
 import {
   LIVE_STREAM_HYDRATION_TAIL,
@@ -1276,10 +1276,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return merged;
     }
     const previousMap = lastLiveStreamMapRef.current.map;
-    if (
-      previousMap &&
-      Object.values(previousMap).some(stream => stream.status === 'running')
-    ) {
+    if (previousMap && Object.values(previousMap).some(stream => stream.status === 'running')) {
       return previousMap;
     }
     if (lastLiveStreamMapRef.current.sessionId !== effectiveLiveMapSessionId) {
@@ -3112,6 +3109,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (!initial) {
       return;
     }
+    const launchAgentId =
+      typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
+    if (!launchAgentId) {
+      return;
+    }
     autoLaunchTriggeredRef.current = true;
     const launchPromise = handleStream({
       message: initial,
@@ -3123,6 +3125,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     props.onAutoLaunchComplete?.();
     void launchPromise;
   }, [
+    agentId,
     handleStream,
     initialMessageRef,
     isOpen,
@@ -6866,11 +6869,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               ? 'px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]'
               : 'px-2 py-2'
             : 'px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 sm:px-5 sm:pb-[max(1rem,env(safe-area-inset-bottom))] sm:pt-4'
-        } ${
-          windowed && !isMiniChatDialog
-            ? 'chat-chrome-main-gradient rounded-b-[16px]'
-            : ''
-        }`}
+        } ${windowed && !isMiniChatDialog ? 'chat-chrome-main-gradient rounded-b-[16px]' : ''}`}
       >
         <ChatInputPanel
           sessionId={sessionIdForStreams ?? voiceSessionId}
@@ -7378,9 +7377,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setShowAvatarApprovalDialog(false);
   }, [clearStickyApproval, dismissApproval, setShowAvatarApprovalDialog]);
 
-  const shouldRenderTerminalDialog = Boolean(
-    terminalDialogOpen && !isTerminalVisibleInPublicPane
-  );
+  const shouldRenderTerminalDialog = Boolean(terminalDialogOpen && !isTerminalVisibleInPublicPane);
   const terminalStreamDialog = shouldRenderTerminalDialog ? (
     <TerminalMirroringDialog
       isOpen={true}

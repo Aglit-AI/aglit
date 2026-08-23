@@ -42,6 +42,14 @@ jest.mock('../services/workspace/workspace-service', () => ({
 const { __testOnly__ } = require('./remote-api-access-security-middleware');
 
 describe('remote-api-access-security-middleware workspace email session identity', () => {
+  it('treats root-agent and assistant as placeholders for workspace-scoped remote chats', () => {
+    expect(__testOnly__.isPlaceholderRemoteAgentId('root-agent')).toBe(true);
+    expect(__testOnly__.isPlaceholderRemoteAgentId(' assistant ')).toBe(true);
+    expect(__testOnly__.isPlaceholderRemoteAgentId('aglit-agle-agent')).toBe(false);
+    expect(__testOnly__.isPlaceholderRemoteAgentId('')).toBe(true);
+    expect(__testOnly__.isPlaceholderRemoteAgentId(null)).toBe(true);
+  });
+
   it('extracts an explicit agentId from the request body metadata', () => {
     expect(
       __testOnly__.extractExplicitBodyAgentId({

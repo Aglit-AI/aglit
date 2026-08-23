@@ -51,7 +51,11 @@ type UseNewChatLaunchHandlersResult = {
   showChatDialog: boolean;
 };
 
-const appendRemoteScopedLaunchMessage = (sessionId: string, message: string): string | null => {
+const appendRemoteScopedLaunchMessage = (
+  sessionId: string,
+  message: string,
+  agentId?: string | null
+): string | null => {
   const trimmed = message.trim();
   if (!sessionId || !trimmed) {
     return null;
@@ -80,7 +84,7 @@ const appendRemoteScopedLaunchMessage = (sessionId: string, message: string): st
       source: 'remote_scoped_launch',
     },
   };
-  store.appendMessage(sessionId, optimisticMessage);
+  store.appendMessage(sessionId, optimisticMessage, { agentId });
   return clientMessageId;
 };
 
@@ -233,7 +237,8 @@ export const useNewChatLaunchHandlers = ({
           optimisticLaunchSessionId = resolvedSessionId;
           optimisticLaunchMessageId = appendRemoteScopedLaunchMessage(
             resolvedSessionId,
-            trimmedPhrase
+            trimmedPhrase,
+            agentId
           );
           const sendResult = await runtimeAPI.sendMessage(
             trimmedPhrase,
@@ -329,7 +334,8 @@ export const useNewChatLaunchHandlers = ({
           optimisticLaunchSessionId = resolvedSessionId;
           optimisticLaunchMessageId = appendRemoteScopedLaunchMessage(
             resolvedSessionId,
-            trimmedDraft
+            trimmedDraft,
+            agentId
           );
           const sendResult = await runtimeAPI.sendMessage(
             trimmedDraft,

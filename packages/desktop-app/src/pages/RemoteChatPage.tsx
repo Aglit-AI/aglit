@@ -4783,21 +4783,25 @@ export function RemoteChatPage({
       );
 
       if (shouldAppendOptimisticLaunchMessage && clientMessageId) {
-        appendConversationMessage(normalizedSessionId, {
-          clientMessageId,
-          role: 'user',
-          content: trimmedMessage,
-          timestamp: new Date(),
-          status: 'queued',
-          ...(Array.isArray(launch.attachments) && launch.attachments.length > 0
-            ? {
-                attachments: launch.attachments as any,
-              }
-            : {}),
-          metadata: {
-            source: 'remote_new_chat_handoff',
+        appendConversationMessage(
+          normalizedSessionId,
+          {
+            clientMessageId,
+            role: 'user',
+            content: trimmedMessage,
+            timestamp: new Date(),
+            status: 'queued',
+            ...(Array.isArray(launch.attachments) && launch.attachments.length > 0
+              ? {
+                  attachments: launch.attachments as any,
+                }
+              : {}),
+            metadata: {
+              source: 'remote_new_chat_handoff',
+            },
           },
-        });
+          { agentId: pendingLaunchAgentId }
+        );
       }
 
       try {
