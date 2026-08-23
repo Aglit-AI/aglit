@@ -3573,6 +3573,11 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
   border-radius: 4px !important;
 }
 
+.aglit-web-mini-chat .stream-preview-frame {
+  width: 148px !important;
+  height: 86px !important;
+}
+
 .aglit-new-chat-embedded-panel .aglit-new-chat-embedded-chat,
 .aglit-remote-chat-light-theme .workspace-chat-theme-active,
 .aglit-remote-chat-light-theme .chat-dialog-footer-theme,

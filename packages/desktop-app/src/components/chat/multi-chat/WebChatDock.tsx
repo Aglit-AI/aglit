@@ -126,6 +126,7 @@ function MiniChat({
           allowAgentNavigation={false}
           suppressHeaderBorder={true}
           suppressPublicStreamPane={true}
+          onRequestExpand={() => onExpand(chat)}
         />
       </div>
     </article>

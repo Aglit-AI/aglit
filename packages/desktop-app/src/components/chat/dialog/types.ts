@@ -164,6 +164,11 @@ export type ChatDialogProps = {
    */
   suppressPublicStreamPane?: boolean;
   /**
+   * Expand this chat to the full conversation surface. Mini chats use this when
+   * a live-stream thumbnail is opened so the stream does not launch inside the dock.
+   */
+  onRequestExpand?: () => void;
+  /**
    * Opens the shared remote chat dialog with a remote surface already selected.
    * This is used by `/computer` and `/terminal` compatibility routes so those
    * routes do not maintain separate stream page implementations.

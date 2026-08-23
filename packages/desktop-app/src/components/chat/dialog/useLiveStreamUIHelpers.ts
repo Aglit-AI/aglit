@@ -438,14 +438,22 @@ export function shouldShowCollapsedStreamPreviews({
   isExistingRouteChatSession,
   hasVisibleChatMessages: _hasVisibleChatMessages,
   windowed = false,
+  isMiniChat = false,
 }: {
   isVoiceMode: boolean;
   isPublicLayout: boolean;
   isExistingRouteChatSession: boolean;
   hasVisibleChatMessages: boolean;
   windowed?: boolean;
+  isMiniChat?: boolean;
 }): boolean {
-  if (isVoiceMode || !isPublicLayout || windowed) {
+  if (isVoiceMode) {
+    return false;
+  }
+  if (isMiniChat) {
+    return isExistingRouteChatSession;
+  }
+  if (!isPublicLayout || windowed) {
     return false;
   }
   return isExistingRouteChatSession;

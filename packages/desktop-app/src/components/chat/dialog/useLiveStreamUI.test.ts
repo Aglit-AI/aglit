@@ -757,6 +757,19 @@ describe('useLiveStreamUI helper logic', () => {
     ).toBe(true);
   });
 
+  it('shows collapsed stream previews in mini chats for an existing session', () => {
+    expect(
+      shouldShowCollapsedStreamPreviews({
+        isVoiceMode: false,
+        isPublicLayout: false,
+        isExistingRouteChatSession: true,
+        hasVisibleChatMessages: true,
+        windowed: true,
+        isMiniChat: true,
+      })
+    ).toBe(true);
+  });
+
   it('hides collapsed stream previews on empty public new chat pages', () => {
     expect(
       shouldShowCollapsedStreamPreviews({

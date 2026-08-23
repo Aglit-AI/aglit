@@ -574,6 +574,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     initialActiveStreamId = null,
     publicStreamSessionId = null,
     suppressPublicStreamPane = false,
+    onRequestExpand,
     voiceInputModeOverride,
     allowAppCapture,
     allowCameraCapture,
@@ -584,10 +585,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   } = props;
   const isPublicLayout = layout === 'public';
   const isRemoteScopedPublicLayout = isPublicLayout && isRemoteScopedLocation();
+  const isMiniChatDialog = containerClassName.includes('aglit-web-mini-chat-dialog');
   const suppressPublicStreamPaneResolved =
     suppressPublicStreamPane ||
     containerClassName.includes('aglit-new-chat-embedded-chat') ||
-    containerClassName.includes('aglit-web-mini-chat-dialog');
+    isMiniChatDialog;
   const routeRemoteScopedState =
     typeof window !== 'undefined' ? getRemoteRouteState(window.location.pathname) : null;
   const routeRemoteScopedSurface = routeRemoteScopedState?.page ?? null;
@@ -6735,6 +6737,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       if (isDesktopSplitLayout) {
         setIsSplitStreamPaneCollapsed(false);
       }
+      if (isMiniChatDialog) {
+        openLiveStreamWithTracking(previewSessionId, stream.streamId, 'mini_chat_preview');
+        onRequestExpand?.();
+        return;
+      }
       if (windowed || isPublicLayout || !hasElectronOverlay) {
         openLiveStreamWithTracking(previewSessionId, stream.streamId, 'collapsed_preview');
         return;
@@ -6751,7 +6758,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       agentId,
       hasElectronOverlay,
       isDesktopSplitLayout,
+      isMiniChatDialog,
       isPublicLayout,
+      onRequestExpand,
       openLiveStreamWithTracking,
       openOverlay,
       windowed,
@@ -6765,6 +6774,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         isExistingRouteChatSession,
         hasVisibleChatMessages,
         windowed,
+        isMiniChat: isMiniChatDialog,
       })
     ) {
       return [];
@@ -6780,6 +6790,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [
     hasVisibleChatMessages,
     isExistingRouteChatSession,
+    isMiniChatDialog,
     isPublicLayout,
     isVoiceMode,
     livePublicPaneStream,
@@ -6820,7 +6831,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                       }
                       workspaceId={workspaceId}
                       deviceId={remoteRouteDeviceId}
-                      emphasized={useUniversalWindowedSizing}
+                      emphasized={useUniversalWindowedSizing && !isMiniChatDialog}
                       selected={stream.streamId === livePublicPaneStream?.streamId}
                       onExpand={() => handleCollapsedPreviewExpand(previewSessionId, stream)}
                     />
@@ -6860,7 +6871,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               : 'px-2 py-2'
             : 'px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 sm:px-5 sm:pb-[max(1rem,env(safe-area-inset-bottom))] sm:pt-4'
         } ${
-          windowed && !containerClassName.includes('aglit-web-mini-chat-dialog')
+          windowed && !isMiniChatDialog
             ? 'chat-chrome-main-gradient rounded-b-[16px]'
             : ''
         }`}
