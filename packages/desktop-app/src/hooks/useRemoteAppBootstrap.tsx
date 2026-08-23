@@ -2421,6 +2421,31 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           });
         }
 
+        // The global device list is a cookie-authenticated KV-backed read. Start it as soon as
+        // public auth succeeds so the selector is not limited to the scoped bootstrap device
+        // while runtime key binding and account-label hydration finish.
+        const userDevicesStartedAt = getTimingNow();
+        const userDevicesRequest = loadRemoteUserDeviceList(publicApiClient, {
+          workspaceId: resolvedWorkspaceId || workspaceReferenceId,
+          deviceId: payloadDeviceId || effectiveDeviceId,
+        })
+          .then(devicesResponse => {
+            console.info('[RemoteSurface] user device list loaded', {
+              elapsedMs: getElapsedMs(userDevicesStartedAt),
+              deviceCount: Array.isArray(devicesResponse?.devices)
+                ? devicesResponse.devices.length
+                : 0,
+            });
+            return devicesResponse;
+          })
+          .catch((error: unknown) => {
+            console.warn('[RemoteSurface] Failed to load authenticated user device list', {
+              elapsedMs: getElapsedMs(userDevicesStartedAt),
+              error,
+            });
+            return null;
+          });
+
         const [signingReady, encryptionReady] = await Promise.all([
           runtimeAPI.hasSecuritySigningKey().catch(() => false),
           runtimeAPI.hasSecurityEncryptionKey().catch(() => false),
@@ -2526,39 +2551,30 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
             fetchedUserEmail,
           });
           if (fetchedUserEmail) {
-            await loadRemoteUserDeviceList(publicApiClient, {
-              workspaceId: resolvedWorkspaceId || workspaceReferenceId,
-              deviceId: payloadDeviceId || effectiveDeviceId,
-            })
-              .then(devicesResponse => {
-                const userDevices = normalizeRemoteHeaderDevicesFromUserDeviceList(devicesResponse);
-                if (userDevices.length === 0) {
-                  return;
+            await userDevicesRequest.then(devicesResponse => {
+              if (!devicesResponse) {
+                return;
+              }
+              const userDevices = normalizeRemoteHeaderDevicesFromUserDeviceList(devicesResponse);
+              if (userDevices.length === 0) {
+                return;
+              }
+              setRemoteHeaderDevices(userDevices);
+              const authenticatedDeviceId = payloadDeviceId || effectiveDeviceId || null;
+              const selectedUserDevice = authenticatedDeviceId
+                ? userDevices.find(device => device.deviceId === authenticatedDeviceId)
+                : null;
+              setRemoteHeaderSelectedDeviceId(current => {
+                const currentDeviceId = readTrimmedString(current);
+                if (
+                  currentDeviceId &&
+                  userDevices.some(device => device.deviceId === currentDeviceId)
+                ) {
+                  return currentDeviceId;
                 }
-                setRemoteHeaderDevices(userDevices);
-                const authenticatedDeviceId = payloadDeviceId || effectiveDeviceId || null;
-                const selectedUserDevice = authenticatedDeviceId
-                  ? userDevices.find(device => device.deviceId === authenticatedDeviceId)
-                  : null;
-                setRemoteHeaderSelectedDeviceId(current => {
-                  const currentDeviceId = readTrimmedString(current);
-                  if (
-                    currentDeviceId &&
-                    userDevices.some(device => device.deviceId === currentDeviceId)
-                  ) {
-                    return currentDeviceId;
-                  }
-                  return (
-                    selectedUserDevice?.deviceId ?? payloadDeviceId ?? userDevices[0]!.deviceId
-                  );
-                });
-              })
-              .catch((error: unknown) => {
-                console.warn(
-                  '[RemoteSurface] Failed to refresh fallback-authenticated user device list',
-                  error
-                );
+                return selectedUserDevice?.deviceId ?? payloadDeviceId ?? userDevices[0]!.deviceId;
               });
+            });
             await refreshRemoteUserDeviceNames();
           }
           setAuthenticatedAccountUsesUserOauth(accountState.includeUserOauth);
@@ -2718,7 +2734,10 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         void (async () => {
           const metadataStartedAt = getTimingNow();
           try {
-            const fetchedUserEmail = await fetchRemoteAuthenticatedAccountEmail();
+            const [fetchedUserEmail, devicesResponse] = await Promise.all([
+              fetchRemoteAuthenticatedAccountEmail(),
+              userDevicesRequest,
+            ]);
             const accountState = buildRemoteAuthenticatedAccountState({
               authenticatedEmail: payload?.authenticatedEmail,
               fetchedUserEmail,
@@ -2726,41 +2745,29 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
             setAuthenticatedAccountUsesUserOauth(accountState.includeUserOauth);
             setAuthenticatedAccountLabel(accountState.label);
             setAuthenticatedAccountSecondaryLabel(accountState.secondaryLabel);
-            if (accountState.email) {
-              await loadRemoteUserDeviceList(publicApiClient, {
-                workspaceId: resolvedWorkspaceId || workspaceReferenceId,
-                deviceId: payloadDeviceId || effectiveDeviceId,
-              })
-                .then(devicesResponse => {
-                  const userDevices =
-                    normalizeRemoteHeaderDevicesFromUserDeviceList(devicesResponse);
-                  if (userDevices.length === 0) {
-                    return;
+            if (devicesResponse) {
+              const userDevices = normalizeRemoteHeaderDevicesFromUserDeviceList(devicesResponse);
+              if (userDevices.length > 0) {
+                setRemoteHeaderDevices(userDevices);
+                const authenticatedDeviceId = payloadDeviceId || effectiveDeviceId || null;
+                const selectedUserDevice = authenticatedDeviceId
+                  ? userDevices.find(device => device.deviceId === authenticatedDeviceId)
+                  : null;
+                setRemoteHeaderSelectedDeviceId(current => {
+                  const currentDeviceId = readTrimmedString(current);
+                  if (
+                    currentDeviceId &&
+                    userDevices.some(device => device.deviceId === currentDeviceId)
+                  ) {
+                    return currentDeviceId;
                   }
-                  setRemoteHeaderDevices(userDevices);
-                  const authenticatedDeviceId = payloadDeviceId || effectiveDeviceId || null;
-                  const selectedUserDevice = authenticatedDeviceId
-                    ? userDevices.find(device => device.deviceId === authenticatedDeviceId)
-                    : null;
-                  setRemoteHeaderSelectedDeviceId(current => {
-                    const currentDeviceId = readTrimmedString(current);
-                    if (
-                      currentDeviceId &&
-                      userDevices.some(device => device.deviceId === currentDeviceId)
-                    ) {
-                      return currentDeviceId;
-                    }
-                    return (
-                      selectedUserDevice?.deviceId ?? payloadDeviceId ?? userDevices[0]!.deviceId
-                    );
-                  });
-                })
-                .catch((error: unknown) => {
-                  console.warn(
-                    '[RemoteSurface] Failed to refresh authenticated user device list',
-                    error
+                  return (
+                    selectedUserDevice?.deviceId ?? payloadDeviceId ?? userDevices[0]!.deviceId
                   );
                 });
+              }
+            }
+            if (accountState.email) {
               await refreshRemoteUserDeviceNames();
             }
             console.info('[RemoteSurface] hydration metadata refresh complete', {
