@@ -505,6 +505,10 @@ export const hasFormattedView = (execution: ToolExecutionRecord): boolean => {
 };
 
 function getExecutionPreviewMeta(execution: ToolExecutionRecord): Record<string, any> | undefined {
+  const presentation =
+    execution.presentation && typeof execution.presentation === 'object'
+      ? (execution.presentation as Record<string, any>)
+      : undefined;
   const metadata =
     execution.metadata && typeof execution.metadata === 'object'
       ? (execution.metadata as Record<string, any>)
@@ -533,12 +537,16 @@ function getExecutionPreviewMeta(execution: ToolExecutionRecord): Record<string,
     responseMeta && typeof responseMeta === 'object'
       ? (responseMeta as Record<string, any>)
       : undefined;
-  if (metadata || resultMeta || normalizedResponseMeta || normalizedDirectMeta) {
+  if (presentation || metadata || resultMeta || normalizedResponseMeta || normalizedDirectMeta) {
     return {
       ...(metadata ?? {}),
       ...(resultMeta ?? {}),
       ...(normalizedResponseMeta ?? {}),
       ...(normalizedDirectMeta ?? {}),
+      // The backend presentation contract is the canonical source for labels and branding.
+      // Keep it last so transient stream/result metadata cannot replace (for example) the
+      // Google Chrome icon used by the matching tool pill with a Chromium runtime icon.
+      ...(presentation ?? {}),
     };
   }
   return undefined;

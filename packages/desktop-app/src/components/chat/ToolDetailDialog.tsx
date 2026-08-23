@@ -879,7 +879,6 @@ function ToolDetailDialogComponent({
                             execution={detailExecution}
                             showResponse={false}
                             sessionId={derivedSessionId}
-                            hideStreamPreview
                           />
                         ) : detailHasRenderableRequestContent && detailExecution ? (
                           <div className="text-[10px] text-neutral-500">
@@ -940,7 +939,6 @@ function ToolDetailDialogComponent({
                             execution={responseExecution}
                             showResponse={true}
                             sessionId={derivedSessionId}
-                            hideStreamPreview
                           />
                         ) : showFormattedResponse && responseExecution ? (
                           <div className="text-[10px] text-neutral-500">
