@@ -28,6 +28,10 @@ import {
   shouldDisposeCloudflareRealtimeInputOnControlFailure,
   shouldReplaceCloudflareRealtimeMediaSession,
 } from './cloudflareRealtimeReconnectPolicy';
+import {
+  viewerHasRemoteDesktopControl,
+  viewerReclaimsRemoteDesktopControlOnHello,
+} from './remoteDesktopInputControl';
 
 const RECONNECT_DELAY_MS = 1_500;
 const RECONNECT_MAX_DELAY_MS = 15_000;
@@ -83,6 +87,10 @@ export class CloudflareRealtimeViewer {
   private peer: RTCPeerConnection | null = null;
   private inputChannel: RTCDataChannel | null = null;
   private sessionId: string | null = null;
+  private publisherSessionId: string | null = null;
+  private canReplyGranted = false;
+  private grantReplyPromise: Promise<void> | null = null;
+  private lastControlState: RemoteDesktopInputControlState | null = null;
   private controlPlanePromise: Promise<void> | null = null;
   private reconnectTimer: number | null = null;
   private reconnectPromise: Promise<void> | null = null;
@@ -165,10 +173,11 @@ export class CloudflareRealtimeViewer {
         if (viewer.inputChannel?.readyState !== 'open') {
           throw new Error('Cloudflare Realtime input channel is not open');
         }
-        viewer.inputChannel.send(payload);
+        const stamped = viewer.stampViewerIdentity(payload);
+        viewer.inputChannel.send(stamped);
         if (viewer.inputControlProtocolEnabled) {
           try {
-            const packet = JSON.parse(payload) as Record<string, unknown>;
+            const packet = JSON.parse(stamped) as Record<string, unknown>;
             if (
               typeof packet.inputDebugId === 'string' &&
               packet.type !== 'move' &&
@@ -224,9 +233,12 @@ export class CloudflareRealtimeViewer {
       await this.connectInternal(reconnecting);
     } catch (error) {
       if (!isMissingPublisherTrackError(error)) {
-        this.emitDisconnectDiagnostic(reconnecting ? 'reconnect-attempt-failed' : 'connect-failed', {
-          error,
-        });
+        this.emitDisconnectDiagnostic(
+          reconnecting ? 'reconnect-attempt-failed' : 'connect-failed',
+          {
+            error,
+          }
+        );
       }
       const failedSessionId = this.sessionId;
       this.sessionId = null;
@@ -289,6 +301,7 @@ export class CloudflareRealtimeViewer {
       bundlePolicy: 'max-bundle',
       iceServers: session.iceServers ?? [{ urls: 'stun:stun.cloudflare.com:3478' }],
     });
+    this.publisherSessionId = source.publisherSessionId;
     this.peer = peer;
     this.options.onPeer?.(peer);
     this.watchConnection(peer);
@@ -383,16 +396,28 @@ export class CloudflareRealtimeViewer {
         providerOffer: true,
       });
       if (peer !== this.peer || sessionId !== this.sessionId || this.closed) return;
+      const publisherSessionId = this.publisherSessionId;
+      if (!publisherSessionId) {
+        throw new Error('Cloudflare Realtime publisher source is not ready');
+      }
       const channelResponse = await this.options.api.addDataChannels({
         sessionId,
         dataChannels: [
-          { location: 'local', dataChannelName: CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL },
+          {
+            location: 'remote',
+            sessionId: publisherSessionId,
+            dataChannelName: CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL,
+            canReply: false,
+          },
         ],
       });
       if (peer !== this.peer || sessionId !== this.sessionId || this.closed) return;
-      const input = channelResponse.dataChannels.find(channel => channel.location === 'local');
+      const input =
+        channelResponse.dataChannels.find(
+          channel => channel.dataChannelName === CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL
+        ) ?? channelResponse.dataChannels[0];
       if (!input) {
-        throw new Error('Cloudflare Realtime did not create the remote desktop input channel');
+        throw new Error('Cloudflare Realtime did not attach the remote desktop input channel');
       }
       const inputChannel = peer.createDataChannel(CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL, {
         negotiated: true,
@@ -429,6 +454,7 @@ export class CloudflareRealtimeViewer {
           type: 'inputControlHello',
           protocolVersion: 2,
           sentAt: Date.now(),
+          ...(this.sessionId ? { viewerSessionId: this.sessionId } : {}),
           ...(this.options.viewerEmail ? { email: this.options.viewerEmail } : {}),
         };
         this.helloSendCount += 1;
@@ -475,8 +501,7 @@ export class CloudflareRealtimeViewer {
               sessionId: this.sessionId,
               helloSendCount: this.helloSendCount,
               channelState: inputChannel.readyState,
-              visibilityState:
-                typeof document === 'undefined' ? null : document.visibilityState,
+              visibilityState: typeof document === 'undefined' ? null : document.visibilityState,
             });
             void this.restartControlPlane('input-control-ready-timeout');
           }
@@ -496,8 +521,7 @@ export class CloudflareRealtimeViewer {
               correlationId: this.options.correlationId,
               sessionId: this.sessionId,
               channelState: inputChannel.readyState,
-              visibilityState:
-                typeof document === 'undefined' ? null : document.visibilityState,
+              visibilityState: typeof document === 'undefined' ? null : document.visibilityState,
             });
             void this.restartControlPlane('input-never-opened');
           }
@@ -701,13 +725,16 @@ export class CloudflareRealtimeViewer {
         const now = Date.now();
         if (now - this.lastNotControllerAckLogAt >= 2_000) {
           this.lastNotControllerAckLogAt = now;
-          console.warn('[CloudflareRealtimeViewer] Host rejected input; this viewer is not controller', {
-            correlationId: this.options.correlationId,
-            sessionId: this.sessionId,
-            inputDebugId: ack.inputDebugId,
-            seq: ack.seq,
-            pendingTakeControl: this.pendingTakeControl,
-          });
+          console.warn(
+            '[CloudflareRealtimeViewer] Host rejected input; this viewer is not controller',
+            {
+              correlationId: this.options.correlationId,
+              sessionId: this.sessionId,
+              inputDebugId: ack.inputDebugId,
+              seq: ack.seq,
+              pendingTakeControl: this.pendingTakeControl,
+            }
+          );
         }
       }
       return;
@@ -733,10 +760,17 @@ export class CloudflareRealtimeViewer {
         connectedEmails: state.connectedEmails,
         pendingTakeControl: this.pendingTakeControl,
       });
-      if (state.hasControl) {
-        this.pendingTakeControl = false;
-      }
-      this.options.onInputControlState?.(state);
+      this.lastControlState = state;
+      const hasControl = viewerHasRemoteDesktopControl({
+        ownerEmail: state.ownerEmail ?? null,
+        ownerViewerSessionId: state.ownerViewerSessionId,
+        viewerEmail: this.options.viewerEmail,
+        viewerSessionId: this.sessionId ?? '',
+        liveViewerCount: Math.max(1, state.connectedEmails.length),
+      });
+      if (hasControl) this.pendingTakeControl = false;
+      this.options.onInputControlState?.({ ...state, hasControl });
+      void this.maybeGrantInputReply(state);
     }
   }
 
@@ -751,7 +785,7 @@ export class CloudflareRealtimeViewer {
       channelState: this.inputChannel?.readyState ?? null,
       protocolEnabled: this.inputControlProtocolEnabled,
     });
-    this.flushTakeControl();
+    void this.maybeGrantInputReply(this.lastControlState).then(() => this.flushTakeControl());
   }
 
   nudgeInputHandshake(): void {
@@ -806,9 +840,71 @@ export class CloudflareRealtimeViewer {
     const packet: RemoteDesktopInputTakeControl = {
       type: 'takeControl',
       sentAt: Date.now(),
+      ...(this.sessionId ? { viewerSessionId: this.sessionId } : {}),
       ...(this.options.viewerEmail ? { email: this.options.viewerEmail } : {}),
     };
     channel.send(JSON.stringify(packet));
+  }
+
+  private stampViewerIdentity(payload: string): string {
+    if (!this.sessionId || payload === 'ack') return payload;
+    try {
+      const packet = JSON.parse(payload) as Record<string, unknown>;
+      if (!packet || typeof packet !== 'object' || Array.isArray(packet)) return payload;
+      if (typeof packet.viewerSessionId !== 'string' || !packet.viewerSessionId.trim()) {
+        packet.viewerSessionId = this.sessionId;
+      }
+      return JSON.stringify(packet);
+    } catch {
+      return payload;
+    }
+  }
+
+  private shouldGrantInputReply(state: RemoteDesktopInputControlState | null): boolean {
+    if (this.pendingTakeControl) return true;
+    if (!state) return false;
+    return viewerReclaimsRemoteDesktopControlOnHello({
+      ownerEmail: state.ownerEmail ?? null,
+      ownerViewerSessionId: state.ownerViewerSessionId,
+      viewerEmail: this.options.viewerEmail,
+      viewerSessionId: this.sessionId ?? '',
+    });
+  }
+
+  private async maybeGrantInputReply(state: RemoteDesktopInputControlState | null): Promise<void> {
+    if (this.closed || this.canReplyGranted || !this.shouldGrantInputReply(state)) return;
+    if (this.grantReplyPromise) {
+      await this.grantReplyPromise;
+      return;
+    }
+    const update = this.options.api.updateDataChannels;
+    const publisherSessionId = this.publisherSessionId;
+    const sessionId = this.sessionId;
+    if (!update || !publisherSessionId || !sessionId) {
+      this.canReplyGranted = true;
+      return;
+    }
+    this.grantReplyPromise = (async () => {
+      await update({
+        sessionId,
+        dataChannels: [
+          {
+            location: 'remote',
+            sessionId: publisherSessionId,
+            dataChannelName: CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL,
+            canReply: true,
+          },
+        ],
+      });
+      this.canReplyGranted = true;
+    })()
+      .catch(error => {
+        console.warn('[CloudflareRealtimeViewer] Failed to grant input channel reply', error);
+      })
+      .finally(() => {
+        this.grantReplyPromise = null;
+      });
+    await this.grantReplyPromise;
   }
 
   private restartControlPlane(reason: string): Promise<void> {
@@ -941,6 +1037,9 @@ export class CloudflareRealtimeViewer {
     this.clearInputHeartbeat();
     this.inputControlProtocolEnabled = false;
     this.helloSendCount = 0;
+    this.canReplyGranted = false;
+    this.grantReplyPromise = null;
+    this.lastControlState = null;
     this.options.onInputStateChange?.(false);
     this.pendingReliableInputAcks.clear();
     this.inputChannel?.close();

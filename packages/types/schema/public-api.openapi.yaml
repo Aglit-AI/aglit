@@ -410,6 +410,59 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PublicApiErrorResponse'
+  /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/sessions/{realtimeSessionId}/datachannels/update:
+    put:
+      operationId: update_remote_desktop_realtime_datachannels
+      summary: Update Cloudflare Realtime DataChannel reply access
+      description: Grants or revokes canReply on an existing remote DataChannel. At most one subscriber may reply on the publisher input channel; granting access replaces the previous controller.
+      parameters:
+        - $ref: '#/components/parameters/RemoteDesktopDeviceId'
+        - $ref: '#/components/parameters/RemoteDesktopWorkspaceId'
+        - $ref: '#/components/parameters/RemoteDesktopChatSessionId'
+        - $ref: '#/components/parameters/CloudflareRealtimeSessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoteDesktopRealtimeDataChannelsRequest'
+      responses:
+        '200':
+          description: DataChannel reply access updated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RemoteDesktopRealtimeDataChannelsResponse'
+        '400':
+          description: Invalid DataChannel request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '401':
+          description: Authentication is required.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '403':
+          description: DataChannel source scope is not authorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '404':
+          description: Scoped SFU session not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '502':
+          description: Cloudflare Realtime SFU rejected the operation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
   /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/sessions/{realtimeSessionId}/datachannels/close:
     put:
       operationId: close_remote_desktop_realtime_datachannels

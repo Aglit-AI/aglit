@@ -111,6 +111,15 @@ export interface CloudflareRealtimeSessionApi {
     }>;
     sessionId: string;
   }): Promise<{ dataChannels: CloudflareRealtimeDataChannel[] }>;
+  updateDataChannels?(input: {
+    dataChannels: Array<{
+      dataChannelName: string;
+      location: 'local' | 'remote';
+      sessionId?: string;
+      canReply?: boolean;
+    }>;
+    sessionId: string;
+  }): Promise<{ dataChannels?: CloudflareRealtimeDataChannel[] }>;
   closeSession?(sessionId: string): Promise<void>;
 }
 
@@ -138,18 +147,21 @@ export type RemoteDesktopInputControlHello = {
   protocolVersion: 2;
   sentAt: number;
   email?: string;
+  viewerSessionId?: string;
 };
 
 export type RemoteDesktopInputTakeControl = {
   type: 'takeControl';
   sentAt: number;
   email?: string;
+  viewerSessionId?: string;
 };
 
 export type RemoteDesktopInputControlState = {
   type: 'inputControlState';
   protocolVersion: 2;
   connectedEmails: string[];
+  connectedViewerCount?: number;
   hasControl: boolean;
   ownerEmail?: string;
   ownerViewerSessionId: string | null;

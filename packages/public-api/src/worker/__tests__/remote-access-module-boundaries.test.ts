@@ -167,6 +167,7 @@ describe('remote access module boundaries', () => {
       closeTracks: respond('close-tracks'),
       establishDataChannel: respond('establish-data'),
       addDataChannels: respond('add-data'),
+      updateDataChannels: respond('update-data'),
       closeDataChannels: respond('close-data'),
       getViewerSource: respond('viewer-source'),
       getOrchestration: respond('orchestration'),
@@ -175,6 +176,11 @@ describe('remote access module boundaries', () => {
       .replace(':workspaceId', 'workspace-1')
       .replace(':sessionId', 'chat-1');
     expect((await app.request(`${path}/sessions`, { method: 'POST' })).status).toBe(200);
+    expect(
+      await (
+        await app.request(`${path}/sessions/realtime-1/datachannels/update`, { method: 'PUT' })
+      ).text()
+    ).toBe('update-data');
     expect(
       await (await app.request(`${path}/sessions/realtime-1`, { method: 'DELETE' })).text()
     ).toBe('close-session');

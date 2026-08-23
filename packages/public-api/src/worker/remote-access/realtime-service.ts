@@ -1262,8 +1262,7 @@ export const createRemoteDesktopRealtimeHandlers = (
             error: 'cloudflare_realtime_datachannel_descriptor_missing',
             message:
               'Cloudflare Realtime did not return a valid numeric ID for every requested DataChannel.',
-            providerErrorCode:
-              trimOptionalString(asRecord(providerChannels[0])?.errorCode) || null,
+            providerErrorCode: trimOptionalString(asRecord(providerChannels[0])?.errorCode) || null,
             providerErrorDescription:
               trimOptionalString(asRecord(providerChannels[0])?.errorDescription) || null,
           },
@@ -1279,6 +1278,35 @@ export const createRemoteDesktopRealtimeHandlers = (
         ),
       });
       return respond(responsePayload, 200);
+    } catch (error) {
+      return handleCloudflareRealtimeError(error, respond);
+    }
+  };
+
+  const handleUpdateRemoteDesktopRealtimeDataChannels = async (c: HonoRequestContext) => {
+    const respond = createRealtimeResponse(c);
+    const authorized = await authorizeRealtimeSessionOperation(c);
+    if (authorized instanceof Response) return authorized;
+    const rawChannels = Array.isArray(authorized.body.dataChannels)
+      ? authorized.body.dataChannels
+      : [];
+    const channels = rawChannels.map(normalizeRealtimeDataChannel);
+    if (channels.length === 0 || channels.length > 16 || channels.some(channel => !channel)) {
+      return respond(
+        {
+          error: 'invalid_datachannels',
+          message: 'One to sixteen valid DataChannels are required.',
+        },
+        400
+      );
+    }
+    try {
+      const payload = await callCloudflareRealtime(getRemoteEnv(c), {
+        action: 'update-datachannels',
+        realtimeSessionId: authorized.record.realtimeSessionId,
+        body: { dataChannels: channels },
+      });
+      return respond(payload, 200);
     } catch (error) {
       return handleCloudflareRealtimeError(error, respond);
     }
@@ -1529,6 +1557,7 @@ export const createRemoteDesktopRealtimeHandlers = (
     closeTracks: handleCloseRemoteDesktopRealtimeTracks,
     establishDataChannel: handleEstablishRemoteDesktopRealtimeDataChannel,
     addDataChannels: handleAddRemoteDesktopRealtimeDataChannels,
+    updateDataChannels: handleUpdateRemoteDesktopRealtimeDataChannels,
     closeDataChannels: handleCloseRemoteDesktopRealtimeDataChannels,
     getViewerSource: handleGetRemoteDesktopRealtimeViewerSource,
     getOrchestration: handleGetRemoteDesktopRealtimeOrchestration,

@@ -1210,8 +1210,19 @@ export const useWebRtcLiveStreamViewer = ({
             const next = nextRemoteDesktopInputControlUiState({
               incoming: {
                 connectedEmails: Array.isArray(state.connectedEmails) ? state.connectedEmails : [],
+                connectedViewerCount:
+                  typeof state.connectedViewerCount === 'number'
+                    ? state.connectedViewerCount
+                    : undefined,
                 hasControl: state.hasControl === true,
                 ownerEmail: typeof state.ownerEmail === 'string' ? state.ownerEmail : null,
+                ownerViewerSessionId:
+                  typeof state.ownerViewerSessionId === 'string'
+                    ? state.ownerViewerSessionId
+                    : state.ownerViewerSessionId === null
+                      ? null
+                      : undefined,
+                viewerEmail: getRemoteUserEmail(),
               },
               takeControlRequestedAt: takeControlRequestedAtRef.current,
             });
@@ -1272,8 +1283,7 @@ export const useWebRtcLiveStreamViewer = ({
               streamId,
               realtimeSessionId: webRtcSessionIdRef.current,
               inputReadyState: webRtcInputReliableChannelRef.current?.readyState ?? null,
-              visibilityState:
-                typeof document === 'undefined' ? null : document.visibilityState,
+              visibilityState: typeof document === 'undefined' ? null : document.visibilityState,
             });
           },
         });
@@ -3528,11 +3538,9 @@ export const useWebRtcLiveStreamViewer = ({
         shouldReconnectWebRtcAfterConnectedInputStall({
           connected: true,
           inputReadyState: webRtcInputReliableChannelRef.current?.readyState ?? null,
-          connectedForMs:
-            webRtcSinceRef.current > 0 ? Date.now() - webRtcSinceRef.current : 0,
+          connectedForMs: webRtcSinceRef.current > 0 ? Date.now() - webRtcSinceRef.current : 0,
           hostSilentForMs: (() => {
-            const lastHostMessageAt =
-              cloudflareRealtimeViewerRef.current?.lastHostMessageAtMs ?? 0;
+            const lastHostMessageAt = cloudflareRealtimeViewerRef.current?.lastHostMessageAtMs ?? 0;
             if (lastHostMessageAt > 0) {
               return Date.now() - lastHostMessageAt;
             }
@@ -3544,15 +3552,13 @@ export const useWebRtcLiveStreamViewer = ({
           hasPeer: Boolean(peer),
           hasWebRtcSessionId: Boolean(webRtcSessionIdRef.current),
           inputReadyState: webRtcInputReliableChannelRef.current?.readyState ?? null,
-          connectedForMs:
-            webRtcSinceRef.current > 0 ? Date.now() - webRtcSinceRef.current : 0,
+          connectedForMs: webRtcSinceRef.current > 0 ? Date.now() - webRtcSinceRef.current : 0,
         });
         console.warn('[WebRTCLiveStreamWindow] Video is up but input never opened; reconnecting', {
           sessionId,
           streamId,
           inputReadyState: webRtcInputReliableChannelRef.current?.readyState ?? null,
-          connectedForMs:
-            webRtcSinceRef.current > 0 ? Date.now() - webRtcSinceRef.current : 0,
+          connectedForMs: webRtcSinceRef.current > 0 ? Date.now() - webRtcSinceRef.current : 0,
           visibilityState: document.visibilityState,
         });
         stopWebRtcViewer({

@@ -23,7 +23,8 @@ describe('CloudflareRealtimePublisher', () => {
       createSession: jest.fn(async () => ({ sessionId: 'publisher-input-session' })),
       addDataChannels: jest.fn(async () => ({
         dataChannels: [
-          { dataChannelName: 'aglit-remote-desktop-input-v1', id: 7, location: 'remote' },
+          { dataChannelName: 'aglit-remote-desktop-cursor-v1', id: 1, location: 'local' },
+          { dataChannelName: 'aglit-remote-desktop-input-v1', id: 2, location: 'local' },
         ],
       })),
       establishDataChannelTransport: jest.fn(async () => ({
@@ -117,11 +118,8 @@ describe('CloudflareRealtimePublisher', () => {
       })),
       addDataChannels: jest.fn(async () => ({
         dataChannels: [
-          {
-            dataChannelName: 'aglit-remote-desktop-input-v1',
-            id: 7,
-            location: 'remote',
-          },
+          { dataChannelName: 'aglit-remote-desktop-cursor-v1', id: 1, location: 'local' },
+          { dataChannelName: 'aglit-remote-desktop-input-v1', id: 2, location: 'local' },
         ],
       })),
       establishDataChannelTransport: jest.fn(async () => ({
@@ -180,7 +178,8 @@ describe('CloudflareRealtimePublisher', () => {
       createSession: jest.fn(async () => ({ sessionId: 'publisher-input-session' })),
       addDataChannels: jest.fn(async () => ({
         dataChannels: [
-          { dataChannelName: 'aglit-remote-desktop-input-v1', id: 7, location: 'remote' },
+          { dataChannelName: 'aglit-remote-desktop-cursor-v1', id: 1, location: 'local' },
+          { dataChannelName: 'aglit-remote-desktop-input-v1', id: 2, location: 'local' },
         ],
       })),
       establishDataChannelTransport: jest.fn(async () => ({
@@ -281,6 +280,7 @@ describe('CloudflareRealtimePublisher', () => {
       addDataChannels: jest.fn(async () => ({
         dataChannels: [
           { dataChannelName: 'aglit-remote-desktop-cursor-v1', id: 1, location: 'local' },
+          { dataChannelName: 'aglit-remote-desktop-input-v1', id: 2, location: 'local' },
         ],
       })),
       renegotiate: jest.fn(async () => undefined),
@@ -365,7 +365,12 @@ describe('CloudflareRealtimePublisher', () => {
         requiresImmediateRenegotiation: true,
         sessionDescription: offer,
       })),
-      addDataChannels: jest.fn(async () => ({ dataChannels: [] })),
+      addDataChannels: jest.fn(async () => ({
+        dataChannels: [
+          { dataChannelName: 'aglit-remote-desktop-cursor-v1', id: 1, location: 'local' },
+          { dataChannelName: 'aglit-remote-desktop-input-v1', id: 2, location: 'local' },
+        ],
+      })),
       renegotiate: jest.fn(async () => undefined),
     };
     const publisher = new CloudflareRealtimePublisher({
@@ -419,11 +424,9 @@ describe('CloudflareRealtimePublisher', () => {
           send: jest.fn(),
           close: jest.fn(),
           listeners: new Map<string, Array<(event: { data: string }) => void>>(),
-          addEventListener: jest.fn(
-            (type: string, listener: (event: { data: string }) => void) => {
-              channel.listeners.set(type, [...(channel.listeners.get(type) ?? []), listener]);
-            }
-          ),
+          addEventListener: jest.fn((type: string, listener: (event: { data: string }) => void) => {
+            channel.listeners.set(type, [...(channel.listeners.get(type) ?? []), listener]);
+          }),
           emit(type: string, event: { data: string } = { data: '' }) {
             for (const listener of channel.listeners.get(type) ?? []) {
               listener(event);
@@ -449,11 +452,8 @@ describe('CloudflareRealtimePublisher', () => {
       })),
       addDataChannels: jest.fn(async () => ({
         dataChannels: [
-          {
-            dataChannelName: 'aglit-remote-desktop-input-v1',
-            id: nextChannelId,
-            location: 'remote',
-          },
+          { dataChannelName: 'aglit-remote-desktop-cursor-v1', id: 1, location: 'local' },
+          { dataChannelName: 'aglit-remote-desktop-input-v1', id: 2, location: 'local' },
         ],
       })),
       renegotiate: jest.fn(async () => undefined),
@@ -554,11 +554,9 @@ describe('CloudflareRealtimePublisher', () => {
           send: jest.fn(),
           close: jest.fn(),
           listeners: new Map<string, Array<(event: { data: string }) => void>>(),
-          addEventListener: jest.fn(
-            (type: string, listener: (event: { data: string }) => void) => {
-              channel.listeners.set(type, [...(channel.listeners.get(type) ?? []), listener]);
-            }
-          ),
+          addEventListener: jest.fn((type: string, listener: (event: { data: string }) => void) => {
+            channel.listeners.set(type, [...(channel.listeners.get(type) ?? []), listener]);
+          }),
           emit(type: string, event: { data: string } = { data: '' }) {
             for (const listener of channel.listeners.get(type) ?? []) {
               listener(event);
@@ -584,11 +582,8 @@ describe('CloudflareRealtimePublisher', () => {
       })),
       addDataChannels: jest.fn(async () => ({
         dataChannels: [
-          {
-            dataChannelName: 'aglit-remote-desktop-input-v1',
-            id: nextChannelId,
-            location: 'remote',
-          },
+          { dataChannelName: 'aglit-remote-desktop-cursor-v1', id: 1, location: 'local' },
+          { dataChannelName: 'aglit-remote-desktop-input-v1', id: 2, location: 'local' },
         ],
       })),
       renegotiate: jest.fn(async () => undefined),
@@ -691,11 +686,9 @@ describe('CloudflareRealtimePublisher', () => {
           send: jest.fn(),
           close: jest.fn(),
           listeners: new Map<string, Array<(event: { data: string }) => void>>(),
-          addEventListener: jest.fn(
-            (type: string, listener: (event: { data: string }) => void) => {
-              channel.listeners.set(type, [...(channel.listeners.get(type) ?? []), listener]);
-            }
-          ),
+          addEventListener: jest.fn((type: string, listener: (event: { data: string }) => void) => {
+            channel.listeners.set(type, [...(channel.listeners.get(type) ?? []), listener]);
+          }),
           emit(type: string, event: { data: string } = { data: '' }) {
             for (const listener of channel.listeners.get(type) ?? []) {
               listener(event);
@@ -721,11 +714,8 @@ describe('CloudflareRealtimePublisher', () => {
       })),
       addDataChannels: jest.fn(async () => ({
         dataChannels: [
-          {
-            dataChannelName: 'aglit-remote-desktop-input-v1',
-            id: nextChannelId,
-            location: 'remote',
-          },
+          { dataChannelName: 'aglit-remote-desktop-cursor-v1', id: 1, location: 'local' },
+          { dataChannelName: 'aglit-remote-desktop-input-v1', id: 2, location: 'local' },
         ],
       })),
       renegotiate: jest.fn(async () => undefined),

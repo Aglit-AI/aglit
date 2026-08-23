@@ -30,6 +30,8 @@ const ROUTES = {
     '/remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels/establish',
   dataChannels:
     '/remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels',
+  updateDataChannels:
+    '/remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime/sessions/:realtimeSessionId/datachannels/update',
   viewerSource:
     '/remote-access/api/devices/:deviceId/workspaces/:workspaceId/chats/:sessionId/remote-desktop/realtime/agents/:agentId/viewer-source',
 } as const;
@@ -157,8 +159,9 @@ type BrowserLocationLike = Pick<Location, 'hostname' | 'origin' | 'port' | 'prot
 
 export const resolveCloudflareRealtimePublicApiTransportBaseUrl = (
   baseUrl: string,
-  browserLocation: BrowserLocationLike | undefined =
-    typeof window !== 'undefined' ? window.location : undefined
+  browserLocation: BrowserLocationLike | undefined = typeof window !== 'undefined'
+    ? window.location
+    : undefined
 ): string => {
   const normalizedBaseUrl = normalizeCloudflareRealtimePublicApiBaseUrl(baseUrl);
   if (
@@ -356,6 +359,17 @@ export const createCloudflareRealtimeViewerInvoker =
         } satisfies PublicApiRouteInput<typeof ROUTES.dataChannels>;
         const response = await invokeWithPublicAuthRecovery(() =>
           client.invoke(ROUTES.dataChannels, input)
+        );
+        return { dataChannels: normalizeDataChannels(response.dataChannels) };
+      }
+      case 'update-data-channels': {
+        const input = {
+          ...scopedSession,
+          realtimeSessionId: request.realtimeSessionId,
+          dataChannels: request.dataChannels,
+        } satisfies PublicApiRouteInput<typeof ROUTES.updateDataChannels>;
+        const response = await invokeWithPublicAuthRecovery(() =>
+          client.invoke(ROUTES.updateDataChannels, input)
         );
         return { dataChannels: normalizeDataChannels(response.dataChannels) };
       }

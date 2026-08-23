@@ -599,6 +599,7 @@ type RealtimeOperation =
   | { action: 'close-tracks'; realtimeSessionId: string; body: Record<string, unknown> }
   | { action: 'establish-datachannels'; realtimeSessionId: string; body: Record<string, unknown> }
   | { action: 'add-datachannels'; realtimeSessionId: string; body: Record<string, unknown> }
+  | { action: 'update-datachannels'; realtimeSessionId: string; body: Record<string, unknown> }
   | { action: 'close-datachannels'; realtimeSessionId: string; body: Record<string, unknown> };
 
 export const callCloudflareRealtime = async (
@@ -634,6 +635,9 @@ export const callCloudflareRealtime = async (
   } else if (operation.action === 'add-datachannels') {
     method = 'POST';
     path = `${appPath}/sessions/${encodeURIComponent(operation.realtimeSessionId)}/datachannels/new`;
+  } else if (operation.action === 'update-datachannels') {
+    method = 'PUT';
+    path = `${appPath}/sessions/${encodeURIComponent(operation.realtimeSessionId)}/datachannels/update`;
   } else {
     method = 'PUT';
     path = `${appPath}/sessions/${encodeURIComponent(operation.realtimeSessionId)}/datachannels/close`;

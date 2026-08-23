@@ -64,6 +64,16 @@ export type CloudflareRealtimeOrchestrationRequest = ScopedRequestBase &
         }>;
         realtimeSessionId: string;
       }
+    | {
+        action: 'update-data-channels';
+        dataChannels: Array<{
+          dataChannelName: string;
+          location: 'local' | 'remote';
+          sessionId?: string;
+          canReply?: boolean;
+        }>;
+        realtimeSessionId: string;
+      }
   );
 
 export type CloudflareRealtimeOrchestrationResponse = {
@@ -150,6 +160,12 @@ export const buildCloudflareRealtimePublicApiRequest = (
       return {
         method: 'POST',
         path: `${sessionPath}/datachannels`,
+        body: { dataChannels: request.dataChannels },
+      };
+    case 'update-data-channels':
+      return {
+        method: 'PUT',
+        path: `${sessionPath}/datachannels/update`,
         body: { dataChannels: request.dataChannels },
       };
   }
@@ -247,6 +263,15 @@ export const createCloudflareRealtimeSessionApi = (
       const response = await options.invoke({
         ...base,
         action: 'add-data-channels',
+        realtimeSessionId: input.sessionId,
+        dataChannels: input.dataChannels,
+      });
+      return { dataChannels: response.dataChannels ?? [] };
+    },
+    async updateDataChannels(input) {
+      const response = await options.invoke({
+        ...base,
+        action: 'update-data-channels',
         realtimeSessionId: input.sessionId,
         dataChannels: input.dataChannels,
       });

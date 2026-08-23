@@ -33,13 +33,13 @@ import {
   PREVIEW_HEIGHT_SIDE_COMPACT,
   type VisualStreamWindowProps,
 } from './live-stream-props';
+import { uniqueRemoteDesktopViewerEmails } from './remoteDesktopConnectedAccounts';
+import type { RemoteDesktopInputControlUiState } from './remoteDesktopInputControl';
 import { getVisualStreamType } from './useVisualStreamInteraction';
 import {
   type LocalCursorOverlayState,
   useWebRtcLiveStreamInteractions,
 } from './useWebRtcLiveStreamInteractions';
-import type { RemoteDesktopInputControlUiState } from './remoteDesktopInputControl';
-import { uniqueRemoteDesktopViewerEmails } from './remoteDesktopConnectedAccounts';
 import { useWebRtcLiveStreamViewer } from './useWebRtcLiveStreamViewer';
 import { useWebRtcViewerState } from './useWebRtcViewerState';
 import {
@@ -522,7 +522,9 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   const canDispatchDesktopInput =
     streamType !== 'desktop' ||
     desktopInputControl.hasControl ||
-    connectedDesktopAccounts.length < 2;
+    (!desktopInputControl.ownerEmail &&
+      !desktopInputControl.ownerViewerSessionId &&
+      connectedDesktopAccounts.length < 2);
   const isRtcInteractive =
     shouldAttachOwnedDedicatedWebRtc &&
     !interactionBlocked &&

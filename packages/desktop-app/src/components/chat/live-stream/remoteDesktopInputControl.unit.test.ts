@@ -7,13 +7,21 @@ import {
 } from './remoteDesktopInputControl';
 
 describe('remote desktop input control', () => {
-  it('lets every session of the controlling account dispatch', () => {
+  it('does not let another tab of the same account dispatch while one tab has exclusive input', () => {
     expect(
       viewerHasRemoteDesktopControl({
         ownerEmail: 'Allen@aglit.ai',
         ownerViewerSessionId: 'viewer-web',
         viewerEmail: 'allen@aglit.ai',
         viewerSessionId: 'viewer-phone',
+      })
+    ).toBe(false);
+    expect(
+      viewerHasRemoteDesktopControl({
+        ownerEmail: 'Allen@aglit.ai',
+        ownerViewerSessionId: 'viewer-web',
+        viewerEmail: 'allen@aglit.ai',
+        viewerSessionId: 'viewer-web',
       })
     ).toBe(true);
   });
@@ -40,7 +48,7 @@ describe('remote desktop input control', () => {
     ).toBe(false);
   });
 
-  it('lets the only live viewer keep input while the owner account remounts', () => {
+  it('does not hand a reserved desktop to another employee', () => {
     expect(
       viewerHasRemoteDesktopControl({
         ownerEmail: 'allen@aglit.ai',
@@ -48,15 +56,6 @@ describe('remote desktop input control', () => {
         viewerEmail: 'maya@aglit.ai',
         viewerSessionId: 'viewer-b',
         liveViewerCount: 1,
-      })
-    ).toBe(true);
-    expect(
-      viewerHasRemoteDesktopControl({
-        ownerEmail: 'allen@aglit.ai',
-        ownerViewerSessionId: null,
-        viewerEmail: 'maya@aglit.ai',
-        viewerSessionId: 'viewer-b',
-        liveViewerCount: 2,
       })
     ).toBe(false);
   });

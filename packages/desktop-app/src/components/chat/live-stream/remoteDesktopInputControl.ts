@@ -5,8 +5,11 @@ import {
 
 export type RemoteDesktopInputControlUiState = {
   connectedEmails: string[];
+  connectedViewerCount?: number;
   hasControl: boolean;
   ownerEmail: string | null;
+  ownerViewerSessionId?: string | null;
+  viewerEmail?: string | null;
 };
 
 export const viewerHasRemoteDesktopControl = (input: {
@@ -21,13 +24,13 @@ export const viewerHasRemoteDesktopControl = (input: {
   }
   const viewerEmail = normalizeRemoteDesktopViewerEmail(input.viewerEmail);
   const ownerEmail = normalizeRemoteDesktopViewerEmail(input.ownerEmail);
+  if (input.ownerViewerSessionId) {
+    return false;
+  }
   if (ownerEmail && viewerEmail && ownerEmail.toLowerCase() === viewerEmail.toLowerCase()) {
     return true;
   }
-  // A remount reserves the previous account with no live owner session. The
-  // only remaining viewer must still be able to move and type until that
-  // account reconnects or someone clicks Take control.
-  return !input.ownerViewerSessionId && input.liveViewerCount === 1;
+  return !ownerEmail && input.liveViewerCount === 1;
 };
 
 export const nextRemoteDesktopControlOwner = (input: {
@@ -90,14 +93,11 @@ export const viewerReclaimsRemoteDesktopControlOnHello = (input: {
   }
   const viewerEmail = normalizeRemoteDesktopViewerEmail(input.viewerEmail);
   const ownerEmail = normalizeRemoteDesktopViewerEmail(input.ownerEmail);
-  if (!input.ownerViewerSessionId) {
-    return (
-      !ownerEmail ||
-      Boolean(viewerEmail && ownerEmail.toLowerCase() === viewerEmail.toLowerCase())
-    );
+  if (input.ownerViewerSessionId) {
+    return false;
   }
-  return Boolean(
-    ownerEmail && viewerEmail && ownerEmail.toLowerCase() === viewerEmail.toLowerCase()
+  return (
+    !ownerEmail || Boolean(viewerEmail && ownerEmail.toLowerCase() === viewerEmail.toLowerCase())
   );
 };
 
@@ -132,20 +132,41 @@ export const formatRemoteDesktopControlBanner = (
   state: RemoteDesktopInputControlUiState
 ): { showTakeControl: boolean; warning: string | null } => {
   const connectedEmails = uniqueRemoteDesktopViewerEmails(state.connectedEmails);
-  if (connectedEmails.length < 2) {
-    return { showTakeControl: false, warning: null };
+  const owner = normalizeRemoteDesktopViewerEmail(state.ownerEmail);
+  const viewer = normalizeRemoteDesktopViewerEmail(state.viewerEmail);
+  const connectedViewerCount = Math.max(
+    state.connectedViewerCount ?? 0,
+    connectedEmails.length,
+    owner ? 1 : 0
+  );
+  const sameAccountController = Boolean(
+    owner && viewer && owner.toLowerCase() === viewer.toLowerCase()
+  );
+  if (!state.hasControl) {
+    if (sameAccountController || (!owner && connectedViewerCount > 1)) {
+      return {
+        showTakeControl: true,
+        warning: 'This desktop is being controlled from another tab',
+      };
+    }
+    if (owner) {
+      return {
+        showTakeControl: true,
+        warning: `${owner} is controlling this desktop`,
+      };
+    }
   }
-  if (state.hasControl) {
+  if (state.hasControl && connectedEmails.length >= 2) {
     return {
       showTakeControl: false,
       warning: `Multiple accounts are connected: ${connectedEmails.join(', ')}`,
     };
   }
-  const owner = normalizeRemoteDesktopViewerEmail(state.ownerEmail);
-  return {
-    showTakeControl: true,
-    warning: owner
-      ? `${owner} is controlling this desktop`
-      : `Multiple accounts are connected: ${connectedEmails.join(', ')}`,
-  };
+  if (state.hasControl && connectedViewerCount > 1 && connectedEmails.length <= 1) {
+    return {
+      showTakeControl: false,
+      warning: 'This desktop is also open in another tab',
+    };
+  }
+  return { showTakeControl: false, warning: null };
 };

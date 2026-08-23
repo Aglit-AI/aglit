@@ -49,7 +49,7 @@ export const matchManagedDeviceRealtimeAuthRoute = (
       ((suffix.length === 3 && suffix[2] === 'renegotiate') ||
         (suffix.length === 4 &&
           (suffix[2] === 'tracks' || suffix[2] === 'datachannels') &&
-          suffix[3] === 'close')));
+          (suffix[3] === 'close' || suffix[3] === 'update'))));
   if (!methodMatches) return null;
 
   try {
@@ -67,6 +67,7 @@ export type RemoteDesktopRealtimeHandlers = {
   closeTracks: RealtimeHandler;
   establishDataChannel: RealtimeHandler;
   addDataChannels: RealtimeHandler;
+  updateDataChannels: RealtimeHandler;
   closeDataChannels: RealtimeHandler;
   getViewerSource: RealtimeHandler;
   getOrchestration: RealtimeHandler;
@@ -86,6 +87,10 @@ export const registerRemoteDesktopRealtimeRoutes = (
     handlers.establishDataChannel
   );
   app.post(`${REMOTE_DESKTOP_REALTIME_SESSION_PATH}/datachannels`, handlers.addDataChannels);
+  app.put(
+    `${REMOTE_DESKTOP_REALTIME_SESSION_PATH}/datachannels/update`,
+    handlers.updateDataChannels
+  );
   app.put(`${REMOTE_DESKTOP_REALTIME_SESSION_PATH}/datachannels/close`, handlers.closeDataChannels);
   app.get(
     `${REMOTE_DESKTOP_REALTIME_BASE_PATH}/agents/:agentId/viewer-source`,
