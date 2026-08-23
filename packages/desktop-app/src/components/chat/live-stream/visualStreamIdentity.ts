@@ -3,9 +3,12 @@ import type { LiveStream } from '@aglit-ai/types';
 import type { LiveStreamWindowVariant } from './live-stream-props';
 import type { VisualStreamType } from './useVisualStreamInteraction';
 export const extractNumericId = (
-  id: string | null | undefined,
+  id: string | number | null | undefined,
   options?: { prefix?: string }
 ): number | null => {
+  if (typeof id === 'number' && Number.isFinite(id)) {
+    return Math.trunc(id);
+  }
   if (typeof id !== 'string') return null;
   const trimmed = id.trim();
   if (!trimmed) return null;

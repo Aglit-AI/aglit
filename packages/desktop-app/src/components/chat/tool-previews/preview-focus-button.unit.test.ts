@@ -94,8 +94,46 @@ describe('tool preview focus', () => {
     ).resolves.toBe(true);
 
     expect(p1_browserTools.browser).toHaveBeenCalledWith(
-      { action: 'switch_tab', tabId: 41, windowId: '1973' },
+      { action: 'switch_tab', tabId: 41, focus_window: true, windowId: '1973' },
       'UI: Focus exact browser tab from live stream thumbnail',
+      {
+        agentId: 'agent-1',
+        sessionId: 'session-1',
+        workspaceId: 'workspace-1',
+        source: 'user',
+        userInitiated: true,
+        hiddenFromConversation: true,
+        userHidden: true,
+      }
+    );
+    expect(p1_desktopTools.desktop).not.toHaveBeenCalled();
+  });
+
+  it('also raises a native browser window id after switching the tab', async () => {
+    await expect(
+      focusLiveStreamPreviewTarget({
+        stream: {
+          streamId: '41',
+          appId: 'com.google.Chrome',
+          type: 'browser',
+          tabId: '41',
+          windowId: 'window:1736',
+          windowName: 'Inbox',
+          sessionId: 'session-1',
+          agentId: 'agent-1',
+        } as any,
+        workspaceId: 'workspace-1',
+      })
+    ).resolves.toBe(true);
+
+    expect(p1_desktopTools.desktop).toHaveBeenCalledWith(
+      {
+        action: 'focus',
+        windowId: 1736,
+        appId: 'com.google.Chrome',
+        windowTitle: 'Inbox',
+      },
+      'UI: Bring browser window to the front from live stream thumbnail',
       {
         agentId: 'agent-1',
         sessionId: 'session-1',
@@ -125,6 +163,42 @@ describe('tool preview focus', () => {
 
     expect(p1_desktopTools.desktop).toHaveBeenCalledWith(
       { action: 'focus', windowId: 1736, appId: 'com.apple.finder' },
+      'UI: Focus exact app or window from live stream thumbnail',
+      {
+        agentId: 'agent-1',
+        sessionId: 'session-1',
+        workspaceId: 'workspace-1',
+        source: 'user',
+        userInitiated: true,
+        hiddenFromConversation: true,
+        userHidden: true,
+      }
+    );
+  });
+
+  it('focuses a live app thumbnail when the window id is a number', async () => {
+    await expect(
+      focusLiveStreamPreviewTarget({
+        stream: {
+          streamId: 'notes-1',
+          appId: 'com.apple.Notes',
+          type: 'app',
+          windowId: 2211,
+          windowName: 'Meeting notes',
+          sessionId: 'session-1',
+          agentId: 'agent-1',
+        } as any,
+        workspaceId: 'workspace-1',
+      })
+    ).resolves.toBe(true);
+
+    expect(p1_desktopTools.desktop).toHaveBeenCalledWith(
+      {
+        action: 'focus',
+        windowId: 2211,
+        appId: 'com.apple.Notes',
+        windowTitle: 'Meeting notes',
+      },
       'UI: Focus exact app or window from live stream thumbnail',
       {
         agentId: 'agent-1',

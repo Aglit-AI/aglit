@@ -99,7 +99,14 @@ export class SwitchTabTool extends BaseBrowserTool {
         );
       }
 
-      const result = await this.browserService.switchToPage(sessionId, tabIndex, { tabId });
+      const focusWindow =
+        args.focus_window === true ||
+        args.focusWindow === true ||
+        args.__userInitiated === true;
+      const result = await this.browserService.switchToPage(sessionId, tabIndex, {
+        tabId,
+        focusWindow,
+      });
 
       // Get updated tab list to show current state
       const tabs = await this.browserService.getAllPages(sessionId);

@@ -1578,6 +1578,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
           {
             action: 'switch_tab',
             tabId: browserTabId,
+            focus_window: true,
             ...(browserInteractionWindowId ? { windowId: browserInteractionWindowId } : {}),
           },
           'UI: Focus browser tab from live stream',

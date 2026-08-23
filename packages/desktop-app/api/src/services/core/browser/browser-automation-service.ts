@@ -3087,7 +3087,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
   async switchToPage(
     sessionId: string,
     pageIndex: number,
-    options?: { tabId?: number }
+    options?: { tabId?: number; focusWindow?: boolean }
   ): Promise<{ success: boolean; url: string; title: string; tabId?: number }> {
     const runtime = this.resolveRuntime(sessionId);
     switch (runtime) {
@@ -3112,7 +3112,11 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         );
         const switchResult = await (extensionBrowserType === 'safari'
           ? (() => {
-              return this.executeSafariBridgeCommand('switchTab', { tabId: target.id }, 5000).then(
+              return this.executeSafariBridgeCommand(
+                'switchTab',
+                { tabId: target.id, focusWindow: options?.focusWindow === true },
+                5000
+              ).then(
                 response => {
                   const payload = response.result as { ok?: boolean } | undefined;
                   return { success: response.ok && payload?.ok !== false };
@@ -3123,6 +3127,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
               target.id,
               this.withExtensionAvailability({
                 ...controllerMetadata,
+                focusWindow: options?.focusWindow === true,
               })
             ));
         if (switchResult.success) {

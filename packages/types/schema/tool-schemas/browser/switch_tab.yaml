@@ -11,6 +11,9 @@ $defs:
         oneOf:
           - type: integer
           - type: string
+      focus_window:
+        type: boolean
+        description: Bring the browser window to the front. User-initiated focus should set this true.
     required:
       - action
     additionalProperties: true

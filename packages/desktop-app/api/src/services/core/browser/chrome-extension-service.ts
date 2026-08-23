@@ -210,6 +210,7 @@ interface ExtensionControllerMetadataOptions {
   agentName?: string;
   agentDisplayName?: string;
   controllerName?: string;
+  focusWindow?: boolean;
 }
 
 @singleton()
@@ -2878,6 +2879,7 @@ export class ChromeExtensionService {
       {
         type: 'switchTab',
         tabId,
+        ...(options?.focusWindow === true ? { focusWindow: true } : {}),
         ...this.buildControllerMetadata(options),
       },
       5000

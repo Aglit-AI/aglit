@@ -899,6 +899,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
             {
               action: 'switch_tab',
               tabId: target.tab.tabId,
+              focus_window: true,
               ...(target.tab.windowId ? { windowId: target.tab.windowId } : {}),
             } as any,
             'UI: Focus browser tab from live stream app picker',

@@ -354,6 +354,9 @@ async function switchTab(payload) {
   const updated = await callApi(extensionApi.tabs, 'update', tabId, {
     active: true,
   });
+  if (payload?.focusWindow === true && updated?.windowId) {
+    await callApi(extensionApi.windows, 'update', updated.windowId, { focused: true });
+  }
   state.bridgeTabId = updated?.id ?? tabId;
   state.lastTabInfo = summarizeTab(updated);
   return {

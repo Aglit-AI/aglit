@@ -139,24 +139,46 @@ export const focusLiveStreamPreviewTarget = async ({
       {
         action: 'switch_tab',
         tabId: browserTabId,
+        focus_window: true,
         ...(browserInteractionWindowId ? { windowId: browserInteractionWindowId } : {}),
       },
       'UI: Focus exact browser tab from live stream thumbnail',
       context
     );
     assertToolSucceeded(result);
+
+    const nativeWindowId = /^window:\d+/i.test(String(stream.windowId ?? '').trim())
+      ? extractNumericId(stream.windowId, { prefix: 'window' })
+      : null;
+    if (nativeWindowId != null) {
+      try {
+        await p1_desktopTools.desktop(
+          {
+            action: 'focus',
+            windowId: nativeWindowId,
+            ...(stream.appId ? { appId: stream.appId } : {}),
+            ...(stream.windowName ? { windowTitle: stream.windowName } : {}),
+          },
+          'UI: Bring browser window to the front from live stream thumbnail',
+          context
+        );
+      } catch {
+        // switch_tab already activated the tab; OS raise is best-effort.
+      }
+    }
     return true;
   }
 
   const numericWindowId = extractNumericId(stream.windowId, { prefix: 'window' });
-  if (numericWindowId == null) {
+  if (numericWindowId == null && !stream.appId && !stream.windowName) {
     return false;
   }
   const result = await p1_desktopTools.desktop(
     {
       action: 'focus',
-      windowId: numericWindowId,
+      ...(numericWindowId != null ? { windowId: numericWindowId } : {}),
       ...(stream.appId ? { appId: stream.appId } : {}),
+      ...(stream.windowName ? { windowTitle: stream.windowName } : {}),
     },
     'UI: Focus exact app or window from live stream thumbnail',
     context
