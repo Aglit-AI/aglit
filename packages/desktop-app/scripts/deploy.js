@@ -2845,7 +2845,7 @@ function syncWithOrigin(branch) {
     const [behind, ahead] = counts.split(/\s+/).map(Number);
     if (Number.isFinite(behind) && behind > 0) {
       log(`Local ${branch} is behind origin/${branch} by ${behind} commit(s). Rebasing...`);
-      run(`git pull --rebase --autostash origin ${branch}`);
+      run(`git pull --rebase origin ${branch}`);
     } else if (Number.isFinite(ahead) && ahead > 0) {
       log(`Local ${branch} is ahead of origin/${branch} by ${ahead} commit(s).`);
     } else {
@@ -3701,7 +3701,7 @@ async function runChecks({ managedRollout = false, changedFiles = null } = {}) {
         if (modifiedFiles.length > 5) {
           logLine(`    ... and ${modifiedFiles.length - 5} more`);
         }
-        log('Consider committing or stashing changes before deploying.');
+        log('Commit only the files you own. Do not stash concurrent working-tree work.');
       }
     }
   } catch {

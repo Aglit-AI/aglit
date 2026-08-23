@@ -96,9 +96,9 @@ node scripts/git/check-no-js-source-twins.js
 node scripts/source/normalize-relative-source-imports.js
 
 if command -v pnpm >/dev/null 2>&1; then
-  run_pnpm exec lint-staged --cwd "$repo_root"
+  run_pnpm exec lint-staged --no-stash --cwd "$repo_root"
   node scripts/dev/low-resource-run.js -- node scripts/git/run-commit-typecheck.js
 else
-  npx lint-staged --cwd "$repo_root"
+  npx lint-staged --no-stash --cwd "$repo_root"
   node scripts/dev/low-resource-run.js -- node scripts/git/run-commit-typecheck.js
 fi
