@@ -32,17 +32,34 @@ const isRemoteApprovalContext = (): boolean => {
   return runtimeAPI.getContext() !== 'desktop';
 };
 
+const executeIdempotentRemoteApproval = async <T>(request: () => Promise<T>): Promise<T> => {
+  try {
+    return await request();
+  } catch (firstError) {
+    try {
+      return await request();
+    } catch {
+      throw firstError;
+    }
+  }
+};
+
 export async function approvePendingToolRequest(
   options: ApprovePendingToolOptions
 ): Promise<ToolExecutionResult> {
   const { toolExecutionId, sessionId, manualActionId, reason } = options;
 
   if (isRemoteApprovalContext()) {
-    await runtimeAPI.approvePendingTool(toolExecutionId, {
-      sessionId,
-      manualActionId,
-      reason,
-    });
+    // Approval endpoints are idempotent: once consumed, the same ID returns
+    // alreadyResolved. Retry once so a lost/decryption-failed success response
+    // does not leave the UI showing a false failure for an approved tool.
+    await executeIdempotentRemoteApproval(() =>
+      runtimeAPI.approvePendingTool(toolExecutionId, {
+        sessionId,
+        manualActionId,
+        reason,
+      })
+    );
     return { success: true };
   }
 
@@ -66,7 +83,9 @@ export async function rejectPendingToolRequest(
   const { toolExecutionId, sessionId, reason } = options;
 
   if (isRemoteApprovalContext()) {
-    await runtimeAPI.rejectPendingTool(toolExecutionId, { sessionId, reason });
+    await executeIdempotentRemoteApproval(() =>
+      runtimeAPI.rejectPendingTool(toolExecutionId, { sessionId, reason })
+    );
     return { success: true };
   }
 

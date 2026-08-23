@@ -165,6 +165,7 @@ export const useToolApprovals = ({
       if (!approval) {
         return;
       }
+      const approvalSessionId = resolveApprovalSessionId(approval);
       const silent = options?.silent ?? false;
       const clearResolvedApprovalState = () => {
         rememberResolvedApproval(toolExecutionId);
@@ -233,7 +234,7 @@ export const useToolApprovals = ({
 
         const approveResult = (await approvePendingToolRequest({
           toolExecutionId,
-          sessionId: approval.sessionId ?? currentSessionId ?? undefined,
+          sessionId: approvalSessionId ?? undefined,
           ...(options?.manualActionId ? { manualActionId: options.manualActionId } : {}),
         })) as ExecuteToolResult;
 
@@ -324,6 +325,7 @@ export const useToolApprovals = ({
       if (!approval) {
         return false;
       }
+      const approvalSessionId = resolveApprovalSessionId(approval);
 
       if (approval.type === 'manual') {
         const targetActionId =
@@ -361,7 +363,7 @@ export const useToolApprovals = ({
       try {
         const rejectResult = (await rejectPendingToolRequest({
           toolExecutionId,
-          sessionId: approval.sessionId ?? currentSessionId ?? undefined,
+          sessionId: approvalSessionId ?? undefined,
           reason: reason?.trim() || 'Rejected by user',
         })) as ExecuteToolResult;
 
