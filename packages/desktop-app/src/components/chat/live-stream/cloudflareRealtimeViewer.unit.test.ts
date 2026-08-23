@@ -421,9 +421,13 @@ describe('CloudflareRealtimeViewer control plane', () => {
       expect(api.createSession).toHaveBeenCalledTimes(1);
       expect(mediaPeer.close).not.toHaveBeenCalled();
 
-      await jest.advanceTimersByTimeAsync(8_000);
-      expect(api.createSession).toHaveBeenCalledTimes(1);
-      expect(mediaPeer.close).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+      await jest.advanceTimersByTimeAsync(0);
+      await jest.advanceTimersByTimeAsync(750);
+      for (let attempt = 0; attempt < 30 && api.createSession.mock.calls.length < 2; attempt += 1) {
+        await Promise.resolve();
+      }
+      expect(api.createSession).toHaveBeenCalledTimes(2);
       await viewer.close();
     } finally {
       jest.useRealTimers();

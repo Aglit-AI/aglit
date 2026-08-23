@@ -744,32 +744,9 @@ export const useWebRtcLiveStreamInteractions = ({
       currentFrame?.captureHeight ??
       (frameImageNaturalSize.height > 0 ? frameImageNaturalSize.height : undefined),
     enabled: isInteractive && hasInteractionContext,
-    requireDirectInputTransport: false,
-    directInputFallback: async payload => {
-      const resolvedAgentId =
-        (agentId ?? '').trim() ||
-        (typeof sessionId === 'string' && sessionId.startsWith('stream-only-')
-          ? sessionId.split('-').pop()?.trim() || ''
-          : '');
-      if (!sessionId || !resolvedAgentId) {
-        throw new Error('Remote desktop input fallback requires a chat session and agent');
-      }
-      await runtimeAPI.requestEndpoint(RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT, {
-        input: {
-          sessionId,
-          body: {
-            ...payload,
-            agentId: resolvedAgentId,
-          },
-        },
-        query: {
-          agentId: resolvedAgentId,
-          ...(workspaceId ? { workspaceId } : {}),
-          ...(deviceId ? { deviceId } : {}),
-        },
-        transport: 'http',
-      });
-    },
+    // WebRTC stream input is direct-only. HTTP replay adds user-visible latency and can reorder
+    // keystrokes against pointer events, so fail closed until the data channel is ready.
+    requireDirectInputTransport: true,
     directInputTransport: {
       isReady: transport => {
         if (transport === 'volatile') {

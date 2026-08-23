@@ -99,12 +99,12 @@ describe('Cloudflare Realtime media reconnect policy', () => {
     expect(shouldReconnectCloudflareRealtimeOnIceDisconnected(1_500)).toBe(false);
   });
 
-  it('does not replace decoded video because ICE stays disconnected', () => {
+  it('reconnects after ICE stays disconnected past the grace period', () => {
     expect(
       shouldReconnectCloudflareRealtimeOnIceDisconnected(
         CLOUDFLARE_ICE_DISCONNECTED_RECONNECT_GRACE_MS
       )
-    ).toBe(false);
+    ).toBe(true);
     expect(shouldReplaceCloudflareRealtimeMediaSession('peer-connection-disconnected')).toBe(false);
   });
 

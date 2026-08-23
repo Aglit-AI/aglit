@@ -325,7 +325,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     jest.mocked(runtimeAPI.requestEndpoint).mockResolvedValue({} as never);
   });
 
-  it('falls back to the authenticated runtime input route when the media input channel is unavailable', async () => {
+  it('does not replay clicks over HTTP when the media input channel is unavailable', async () => {
     const payloads: SentInputPayload[] = [];
     render(
       createElement(InteractionHarness, {
@@ -338,28 +338,10 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
 
     fireEvent.click(screen.getByTestId('stream'), { button: 0, clientX: 50, clientY: 60 });
 
-    await waitFor(() => {
-      expect(runtimeAPI.requestEndpoint).toHaveBeenCalledWith(
-        RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT,
-        expect.objectContaining({
-          input: {
-            sessionId: 'session-1',
-            body: expect.objectContaining({
-              agentId: 'agent-1',
-              type: 'click',
-              x: 50,
-              y: 60,
-            }),
-          },
-          query: {
-            agentId: 'agent-1',
-            workspaceId: 'workspace-1',
-            deviceId: 'device-1',
-          },
-          transport: 'http',
-        })
-      );
+    await act(async () => {
+      await Promise.resolve();
     });
+    expect(runtimeAPI.requestEndpoint).not.toHaveBeenCalled();
     expect(payloads).toHaveLength(0);
   });
 
@@ -432,14 +414,14 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     }
   });
 
-  it('falls back a printable batch over HTTP when the input channel drops mid-batch', async () => {
+  it('does not replay a printable batch over HTTP when the input channel is down', async () => {
     jest.useFakeTimers();
     try {
       const payloads: SentInputPayload[] = [];
-      const { rerender } = render(
+      render(
         createElement(InteractionHarness, {
           payloads,
-          inputHandshakeReady: true,
+          directInputReady: false,
         })
       );
       const stream = screen.getByTestId('stream');
@@ -448,12 +430,6 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         fireEvent.keyDown(stream, { key, bubbles: true, cancelable: true });
       }
 
-      rerender(
-        createElement(InteractionHarness, {
-          payloads,
-          inputHandshakeReady: false,
-        })
-      );
       await act(async () => {
         jest.runOnlyPendingTimers();
         await Promise.resolve();
@@ -461,34 +437,13 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
       });
 
       expect(payloads.filter(payload => payload.type === 'type')).toHaveLength(0);
-      expect(runtimeAPI.requestEndpoint).toHaveBeenCalledWith(
-        RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT,
-        expect.objectContaining({
-          input: expect.objectContaining({
-            body: expect.objectContaining({ type: 'type', text: 'keep' }),
-          }),
-          transport: 'http',
-        })
-      );
+      expect(runtimeAPI.requestEndpoint).not.toHaveBeenCalled();
     } finally {
       jest.useRealTimers();
     }
   });
 
-  it('waits for queued text dispatch before sending Enter to the same remote target', async () => {
-    let resolveTypeRequest: ((value: unknown) => void) | null = null;
-    jest.mocked(runtimeAPI.requestEndpoint).mockImplementation((endpoint, options: any) => {
-      if (
-        endpoint === RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT &&
-        options?.input?.body?.type === 'type'
-      ) {
-        return new Promise(resolve => {
-          resolveTypeRequest = resolve;
-        }) as never;
-      }
-      return Promise.resolve({}) as never;
-    });
-
+  it('does not replay typed text or Enter over HTTP when the input channel is down', async () => {
     const payloads: SentInputPayload[] = [];
     render(
       createElement(InteractionHarness, {
@@ -504,32 +459,15 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     fireEvent.keyDown(stream, { key: 'a', bubbles: true, cancelable: true });
     fireEvent.keyDown(stream, { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true });
 
-    await waitFor(() => {
-      expect(runtimeAPI.requestEndpoint).toHaveBeenCalledTimes(1);
-      expect(runtimeAPI.requestEndpoint).toHaveBeenCalledWith(
-        RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT,
-        expect.objectContaining({
-          input: expect.objectContaining({
-            body: expect.objectContaining({ type: 'type', text: 'a' }),
-          }),
-        })
-      );
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
     });
 
-    resolveTypeRequest?.({});
-
-    await waitFor(() => {
-      expect(runtimeAPI.requestEndpoint).toHaveBeenCalledTimes(2);
-      expect(runtimeAPI.requestEndpoint).toHaveBeenNthCalledWith(
-        2,
-        RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT,
-        expect.objectContaining({
-          input: expect.objectContaining({
-            body: expect.objectContaining({ type: 'key', key: 'enter' }),
-          }),
-        })
-      );
-    });
+    expect(runtimeAPI.requestEndpoint).not.toHaveBeenCalled();
+    expect(payloads.filter(payload => payload.type === 'type' || payload.type === 'key')).toEqual(
+      []
+    );
   });
 
   it('forwards special keys from the hidden keyboard capture without duplicating text', async () => {

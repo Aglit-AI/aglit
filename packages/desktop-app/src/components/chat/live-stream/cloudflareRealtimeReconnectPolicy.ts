@@ -19,10 +19,9 @@ const CONTROL_PLANE_FAILURE_REASONS = new Set([
 const INPUT_CHANNEL_DEAD_REASONS = new Set(['input-channel-closed', 'input-channel-error']);
 
 /**
- * Control-plane and brief ICE drops must not replace a healthy Cloudflare
- * Realtime video session. Web and mobile viewers were reconnecting the
- * decoded desktop stream every few seconds whenever input hello, heartbeat,
- * or ICE disconnected.
+ * Control-plane failures must not replace a healthy Cloudflare Realtime
+ * video session. Brief ICE drops also stay on the current peer; a freeze
+ * that remains disconnected past the grace period is recovered separately.
  */
 export const shouldReplaceCloudflareRealtimeMediaSession = (reason: string): boolean =>
   MEDIA_SESSION_REPLACE_REASONS.has(reason);
@@ -31,8 +30,8 @@ export const isCloudflareRealtimeControlPlaneFailure = (reason: string): boolean
   CONTROL_PLANE_FAILURE_REASONS.has(reason);
 
 export const shouldReconnectCloudflareRealtimeOnIceDisconnected = (
-  _disconnectedForMs: number
-): boolean => false;
+  disconnectedForMs: number
+): boolean => disconnectedForMs >= CLOUDFLARE_ICE_DISCONNECTED_RECONNECT_GRACE_MS;
 
 export const shouldDisposeCloudflareRealtimeInputOnControlFailure = (reason: string): boolean =>
   INPUT_CHANNEL_DEAD_REASONS.has(reason);

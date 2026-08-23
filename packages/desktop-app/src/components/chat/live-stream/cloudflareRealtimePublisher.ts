@@ -31,7 +31,11 @@ import {
   collectCloudflareRealtimePeerStats,
   createCloudflareRealtimeDisconnectDiagnostic,
 } from './cloudflareRealtimeDiagnostics';
-import { getRemoteDesktopInputMaxAgeMs } from './cloudflareRealtimeReconnectPolicy';
+import {
+  CLOUDFLARE_ICE_DISCONNECTED_RECONNECT_GRACE_MS,
+  getRemoteDesktopInputMaxAgeMs,
+  shouldReconnectCloudflareRealtimeOnIceDisconnected,
+} from './cloudflareRealtimeReconnectPolicy';
 
 const RECONNECT_DELAY_MS = 1_500;
 
@@ -685,6 +689,16 @@ export class CloudflareRealtimePublisher {
         this.scheduleReconnect(0, 'peer-connection-failed');
       } else if (peer.connectionState === 'disconnected') {
         this.emitDisconnectDiagnostic('peer-connection-disconnected', { peer });
+        if (
+          shouldReconnectCloudflareRealtimeOnIceDisconnected(
+            CLOUDFLARE_ICE_DISCONNECTED_RECONNECT_GRACE_MS
+          )
+        ) {
+          this.scheduleReconnect(
+            CLOUDFLARE_ICE_DISCONNECTED_RECONNECT_GRACE_MS,
+            'reconnect-retry'
+          );
+        }
       }
     });
   }
