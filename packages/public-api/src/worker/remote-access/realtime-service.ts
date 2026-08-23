@@ -1099,34 +1099,6 @@ export const createRemoteDesktopRealtimeHandlers = (
     };
   };
 
-  const mergeRealtimeDataChannelDescriptors = (
-    requestedChannels: Record<string, unknown>[],
-    providerChannels: unknown[]
-  ): Record<string, unknown>[] =>
-    providerChannels.flatMap((value, index) => {
-      const providerChannel = asRecord(value);
-      const requestedChannel = requestedChannels[index];
-      if (!providerChannel || !requestedChannel) return [];
-      const rawId = providerChannel.id;
-      const id =
-        typeof rawId === 'number'
-          ? rawId
-          : typeof rawId === 'string' && rawId.trim() !== ''
-            ? Number(rawId)
-            : Number.NaN;
-      if (!Number.isInteger(id) || id < 0 || id > 65_534) return [];
-      return [
-        {
-          ...providerChannel,
-          // Cloudflare commonly returns only the negotiated id. Restore the
-          // authenticated request fields so the OpenAPI response and persisted
-          // orchestration record remain complete and independently verifiable.
-          ...requestedChannel,
-          id,
-        },
-      ];
-    });
-
   const handleEstablishRemoteDesktopRealtimeDataChannel = async (c: HonoRequestContext) => {
     const respond = createRealtimeResponse(c);
     const authorized = await authorizeRealtimeSessionOperation(c);
