@@ -11,7 +11,10 @@ import { create } from 'zustand';
 type SessionContext = SessionConversation['sessionContext'];
 type LastDialogKind = SessionContext['lastDialogKind'];
 
-const MAX_CACHED_CONVERSATIONS = 8;
+const MAX_CACHED_CONVERSATIONS = 24;
+const MAX_PERSISTED_CONVERSATIONS = 12;
+const MAX_PERSISTED_MESSAGES = 40;
+const CONVERSATION_CACHE_STORAGE_KEY = 'aglit:session-conversation-cache:v1';
 
 const stripConversationSnapshots = (conversation: SessionConversation): SessionConversation => {
   const { liveStreamSnapshots: _liveStreamSnapshots, ...rest } = conversation;
@@ -83,6 +86,171 @@ const getConversationActivityTimestamp = (
     return lastDialogTimestamp;
   }
   return normalizeDialogTimestamp(conversation.lastActivity);
+};
+
+const reviveDate = (value: unknown, fallback = new Date()): Date => {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    return value;
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return new Date(value);
+  }
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value);
+    if (!Number.isNaN(parsed)) {
+      return new Date(parsed);
+    }
+  }
+  return fallback;
+};
+
+const reviveConversation = (value: unknown): SessionConversation | null => {
+  if (!value || typeof value !== 'object') {
+    return null;
+  }
+  const record = value as SessionConversation;
+  const sessionId = typeof record.id === 'string' ? record.id.trim() : '';
+  if (!sessionId) {
+    return null;
+  }
+  const messages = Array.isArray(record.messages)
+    ? record.messages
+        .filter(message => message && typeof message === 'object')
+        .map(message => ({
+          ...message,
+          timestamp: reviveDate(message.timestamp),
+        }))
+        .slice(-MAX_PERSISTED_MESSAGES)
+    : [];
+  const toolExecutions = Array.isArray(record.toolExecutions)
+    ? record.toolExecutions
+        .filter(execution => execution && typeof execution === 'object')
+        .map(execution => stripToolExecutionFullData({
+          ...execution,
+          timestamp: reviveDate(execution.timestamp),
+        }))
+        .slice(-MAX_PERSISTED_MESSAGES)
+    : [];
+  return {
+    ...record,
+    id: sessionId,
+    startTime: reviveDate(record.startTime),
+    lastActivity: reviveDate(record.lastActivity),
+    messages,
+    toolExecutions,
+  };
+};
+
+type PersistedConversationCache = {
+  conversations: Record<string, SessionConversation>;
+  hydratedAtBySessionId: Record<string, number>;
+};
+
+const readPersistedConversationCache = (): PersistedConversationCache => {
+  if (typeof window === 'undefined') {
+    return { conversations: {}, hydratedAtBySessionId: {} };
+  }
+  try {
+    const raw = window.sessionStorage.getItem(CONVERSATION_CACHE_STORAGE_KEY);
+    if (!raw) {
+      return { conversations: {}, hydratedAtBySessionId: {} };
+    }
+    const parsed = JSON.parse(raw) as PersistedConversationCache;
+    const conversations: Record<string, SessionConversation> = {};
+    Object.entries(parsed.conversations ?? {}).forEach(([sessionId, conversation]) => {
+      const revived = reviveConversation(conversation);
+      if (revived) {
+        conversations[sessionId] = revived;
+      }
+    });
+    const hydratedAtBySessionId: Record<string, number> = {};
+    Object.entries(parsed.hydratedAtBySessionId ?? {}).forEach(([sessionId, timestamp]) => {
+      if (typeof timestamp === 'number' && Number.isFinite(timestamp) && conversations[sessionId]) {
+        hydratedAtBySessionId[sessionId] = timestamp;
+      }
+    });
+    return { conversations, hydratedAtBySessionId };
+  } catch {
+    return { conversations: {}, hydratedAtBySessionId: {} };
+  }
+};
+
+let persistConversationCacheTimer: ReturnType<typeof setTimeout> | null = null;
+
+const persistConversationCache = (
+  conversations: Record<string, SessionConversation>,
+  hydratedAtBySessionId: Record<string, number>
+): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  const rankedSessionIds = Object.keys(conversations)
+    .filter(sessionId => (conversations[sessionId]?.messages?.length ?? 0) > 0)
+    .sort(
+      (left, right) =>
+        getConversationActivityTimestamp(conversations[right]) -
+        getConversationActivityTimestamp(conversations[left])
+    )
+    .slice(0, MAX_PERSISTED_CONVERSATIONS);
+  const persistedConversations: Record<string, SessionConversation> = {};
+  const persistedHydratedAt: Record<string, number> = {};
+  rankedSessionIds.forEach(sessionId => {
+    const conversation = conversations[sessionId];
+    if (!conversation) {
+      return;
+    }
+    persistedConversations[sessionId] = {
+      ...conversation,
+      messages: (conversation.messages ?? []).slice(-MAX_PERSISTED_MESSAGES),
+      toolExecutions: (conversation.toolExecutions ?? [])
+        .map(execution => stripToolExecutionFullData(execution))
+        .slice(-MAX_PERSISTED_MESSAGES),
+    };
+    const hydratedAt = hydratedAtBySessionId[sessionId];
+    if (typeof hydratedAt === 'number' && Number.isFinite(hydratedAt)) {
+      persistedHydratedAt[sessionId] = hydratedAt;
+    }
+  });
+  try {
+    window.sessionStorage.setItem(
+      CONVERSATION_CACHE_STORAGE_KEY,
+      JSON.stringify({
+        conversations: persistedConversations,
+        hydratedAtBySessionId: persistedHydratedAt,
+      })
+    );
+  } catch {
+    // Session persistence is best-effort; in-memory cache remains usable.
+  }
+};
+
+const schedulePersistConversationCache = (
+  conversations: Record<string, SessionConversation>,
+  hydratedAtBySessionId: Record<string, number>
+): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  if (persistConversationCacheTimer) {
+    clearTimeout(persistConversationCacheTimer);
+  }
+  persistConversationCacheTimer = setTimeout(() => {
+    persistConversationCacheTimer = null;
+    persistConversationCache(conversations, hydratedAtBySessionId);
+  }, 250);
+};
+
+const pruneHydratedAt = (
+  conversations: Record<string, SessionConversation>,
+  hydratedAtBySessionId: Record<string, number>
+): Record<string, number> => {
+  const next: Record<string, number> = {};
+  Object.entries(hydratedAtBySessionId).forEach(([sessionId, timestamp]) => {
+    if (conversations[sessionId] && typeof timestamp === 'number' && Number.isFinite(timestamp)) {
+      next[sessionId] = timestamp;
+    }
+  });
+  return next;
 };
 
 const upsertConversationWithLru = (
@@ -623,18 +791,39 @@ export const mergeConversationPreservingLocalState = (
     sanitizedConversation.toolExecutions ?? []
   );
 
+  const incomingAgentId =
+    typeof sanitizedConversation.agentId === 'string' ? sanitizedConversation.agentId.trim() : '';
+  const existingAgentId = typeof existing.agentId === 'string' ? existing.agentId.trim() : '';
+  const incomingAgentName =
+    typeof sanitizedConversation.agentName === 'string'
+      ? sanitizedConversation.agentName.trim()
+      : '';
+  const existingAgentName = typeof existing.agentName === 'string' ? existing.agentName.trim() : '';
+
   return {
     ...sanitizedConversation,
+    agentId: incomingAgentId || existingAgentId,
+    agentName: incomingAgentName || existingAgentName,
     messages: mergedMessages,
     toolExecutions: mergedToolExecutions,
     ...(mergedSessionContext ? { sessionContext: mergedSessionContext } : {}),
   };
 };
 
+export type SessionConversationIdentity = {
+  agentId?: string | null;
+  agentName?: string | null;
+};
+
 interface SessionConversationState {
   conversations: Record<string, SessionConversation>;
+  hydratedAtBySessionId: Record<string, number>;
   updateConversation: (sessionId: string, conversation: SessionConversation) => void;
-  appendMessage: (sessionId: string, message: SessionMessage) => void;
+  appendMessage: (
+    sessionId: string,
+    message: SessionMessage,
+    identity?: SessionConversationIdentity
+  ) => void;
   updateLastAssistantMessage: (sessionId: string, content: string) => void;
   setLastDialogContent: (
     sessionId: string,
@@ -643,6 +832,7 @@ interface SessionConversationState {
   ) => void;
   clearConversation: (sessionId: string) => void;
   getConversation: (sessionId: string) => SessionConversation | null;
+  markConversationHydrated: (sessionId: string, hydratedAt?: number) => void;
   markMessageAsSent: (sessionId: string, clientMessageId: string) => void;
   hasQueuedMessages: (sessionId: string) => boolean;
   getQueuedMessageCount: (sessionId: string) => number;
@@ -652,11 +842,12 @@ interface SessionConversationState {
 const buildMinimalConversation = (
   sessionId: string,
   messages: SessionMessage[],
-  sessionContext?: SessionContext
+  sessionContext?: SessionContext,
+  identity?: SessionConversationIdentity
 ): SessionConversation => ({
   id: sessionId,
-  agentId: '',
-  agentName: '',
+  agentId: identity?.agentId?.trim() || '',
+  agentName: identity?.agentName?.trim() || '',
   sessionPath: '',
   startTime: new Date(),
   lastActivity: new Date(),
@@ -666,18 +857,26 @@ const buildMinimalConversation = (
   sessionContext: sessionContext ?? {},
 });
 
+const persistedConversationCache = readPersistedConversationCache();
+
 export const useSessionConversationStore = create<SessionConversationState>()((set, get) => ({
-  conversations: {},
+  conversations: persistedConversationCache.conversations,
+  hydratedAtBySessionId: persistedConversationCache.hydratedAtBySessionId,
   updateConversation: (sessionId, conversation) => {
     set(state => {
       const existing = state.conversations[sessionId];
       const nextConversation = mergeConversationPreservingLocalState(existing, conversation);
-      return {
-        conversations: upsertConversationWithLru(state.conversations, sessionId, nextConversation),
-      };
+      const conversations = upsertConversationWithLru(
+        state.conversations,
+        sessionId,
+        nextConversation
+      );
+      const hydratedAtBySessionId = pruneHydratedAt(conversations, state.hydratedAtBySessionId);
+      schedulePersistConversationCache(conversations, hydratedAtBySessionId);
+      return { conversations, hydratedAtBySessionId };
     });
   },
-  appendMessage: (sessionId, message) => {
+  appendMessage: (sessionId, message, identity) => {
     set(state => {
       const existing = state.conversations[sessionId];
       const normalizedMessage: SessionMessage = {
@@ -696,12 +895,15 @@ export const useSessionConversationStore = create<SessionConversationState>()((s
             lastDialogUpdatedAt: normalizeDialogTimestamp(normalizedMessage.timestamp),
           }
         : null;
+      const nextAgentId = identity?.agentId?.trim() || '';
+      const nextAgentName = identity?.agentName?.trim() || '';
 
       if (!existing) {
         const nextConversation = buildMinimalConversation(
           sessionId,
           [normalizedMessage],
-          mergeSessionContext({}, dialogPatch) ?? {}
+          mergeSessionContext({}, dialogPatch) ?? {},
+          identity
         );
         return {
           conversations: upsertConversationWithLru(
@@ -738,6 +940,8 @@ export const useSessionConversationStore = create<SessionConversationState>()((s
       }
       const nextConversation = {
         ...existing,
+        ...(nextAgentId && !existing.agentId?.trim() ? { agentId: nextAgentId } : {}),
+        ...(nextAgentName && !existing.agentName?.trim() ? { agentName: nextAgentName } : {}),
         messages: dedupeSessionMessages(nextMessages),
         lastActivity: new Date(),
         ...(mergedSessionContext ? { sessionContext: mergedSessionContext } : {}),
@@ -854,12 +1058,28 @@ export const useSessionConversationStore = create<SessionConversationState>()((s
   },
   clearConversation: sessionId => {
     set(state => {
-      const { [sessionId]: _, ...rest } = state.conversations;
-      return { conversations: rest };
+      const { [sessionId]: _removed, ...conversations } = state.conversations;
+      const { [sessionId]: _hydrated, ...hydratedAtBySessionId } = state.hydratedAtBySessionId;
+      schedulePersistConversationCache(conversations, hydratedAtBySessionId);
+      return { conversations, hydratedAtBySessionId };
     });
   },
   getConversation: sessionId => {
     return get().conversations[sessionId] ?? null;
+  },
+  markConversationHydrated: (sessionId, hydratedAt = Date.now()) => {
+    const normalizedSessionId = sessionId.trim();
+    if (!normalizedSessionId) {
+      return;
+    }
+    set(state => {
+      const hydratedAtBySessionId = {
+        ...state.hydratedAtBySessionId,
+        [normalizedSessionId]: hydratedAt,
+      };
+      schedulePersistConversationCache(state.conversations, hydratedAtBySessionId);
+      return { hydratedAtBySessionId };
+    });
   },
   markMessageAsSent: (sessionId, clientMessageId) => {
     set(state => {

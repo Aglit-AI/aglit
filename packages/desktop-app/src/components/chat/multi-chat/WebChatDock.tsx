@@ -48,6 +48,10 @@ function MiniChat({
 
   useEffect(() => {
     let cancelled = false;
+    const cachedConversation = useSessionConversationStore.getState().getConversation(chat.sessionId);
+    if ((cachedConversation?.messages?.length ?? 0) > 0) {
+      return;
+    }
 
     void getRuntimeAPI()
       .getChat(
@@ -72,7 +76,9 @@ function MiniChat({
         if (!hydrated) {
           return;
         }
-        useSessionConversationStore.getState().updateConversation(chat.sessionId, hydrated);
+        const store = useSessionConversationStore.getState();
+        store.updateConversation(chat.sessionId, hydrated);
+        store.markConversationHydrated(chat.sessionId);
       })
       .catch(error => {
         console.warn('[WebChatDock] Failed to hydrate mini chat', {

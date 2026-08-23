@@ -171,6 +171,28 @@ const BORDER_DRAWING_TOOLS = new Set([
   'p1_browser_navigate',
 ]);
 export const SESSION_HYDRATION_FORCE_COOLDOWN_MS = 1200;
+export const SESSION_CONVERSATION_CACHE_TTL_MS = 20_000;
+
+export const shouldSkipSessionHydrationFetch = ({
+  cachedMessageCount,
+  lastHydratedAt,
+  now = Date.now(),
+  ttlMs = SESSION_CONVERSATION_CACHE_TTL_MS,
+}: {
+  cachedMessageCount: number;
+  lastHydratedAt?: number | null;
+  now?: number;
+  ttlMs?: number;
+}): boolean => {
+  if (cachedMessageCount <= 0) {
+    return false;
+  }
+  const hydratedAt = typeof lastHydratedAt === 'number' ? lastHydratedAt : 0;
+  if (!Number.isFinite(hydratedAt) || hydratedAt <= 0) {
+    return false;
+  }
+  return now - hydratedAt < ttlMs;
+};
 export const RECENT_TOOL_HYDRATION_FORCE_COOLDOWN_MS = 1200;
 export const STREAM_STALE_BASE_MS = 15000;
 export const STREAM_STALE_WITH_TEXT_MS = 20000;

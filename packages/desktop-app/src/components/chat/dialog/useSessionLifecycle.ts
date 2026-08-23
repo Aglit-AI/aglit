@@ -18,6 +18,7 @@ import {
   INITIAL_SESSION_HISTORY_PAGE_SIZE,
   RECENT_TOOL_HYDRATION_FORCE_COOLDOWN_MS,
   SESSION_HYDRATION_FORCE_COOLDOWN_MS,
+  shouldSkipSessionHydrationFetch,
   asRecord,
   buildConversationFromEvents,
   conversationToEvents,
@@ -553,9 +554,10 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       const useRuntimeChatHistory = shouldUseRuntimeChatHistory();
       const shouldHydrateToolsInBackground = true;
 
-      const existingConversation = useSessionConversationStore
-        .getState()
-        .getConversation(targetSessionId);
+      const conversationStore = useSessionConversationStore.getState();
+      const existingConversation = conversationStore.getConversation(targetSessionId);
+      const cachedMessageCount = existingConversation?.messages?.length ?? 0;
+      const lastStoreHydratedAt = conversationStore.hydratedAtBySessionId[targetSessionId] ?? 0;
       const targetAgentId =
         existingConversation?.agentId ||
         currentSession?.agentId ||
@@ -577,6 +579,9 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         hydratedSessionsRef.current.add(targetSessionId);
         hydrationCompletedAtRef.current[targetSessionId] = Date.now();
         initializeSessionFromConversation(matchingInitialSession, { fromServer: true });
+        useSessionConversationStore
+          .getState()
+          .markConversationHydrated(targetSessionId, Date.now());
         if ((matchingInitialSession.toolExecutions?.length ?? 0) > 0) {
           recentToolHydratedSessionsRef.current.add(targetSessionId);
           recentToolHydrationCompletedAtRef.current[targetSessionId] = Date.now();
@@ -585,10 +590,23 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         }
         return;
       }
+      if (cachedMessageCount > 0 && existingConversation) {
+        hydratedSessionsRef.current.add(targetSessionId);
+        initializeSessionFromConversation(existingConversation, { fromServer: false });
+        if (
+          shouldSkipSessionHydrationFetch({
+            cachedMessageCount,
+            lastHydratedAt: lastStoreHydratedAt || hydrationCompletedAtRef.current[targetSessionId],
+          })
+        ) {
+          return;
+        }
+      }
       if (
         force &&
         existingConversation &&
-        Date.now() - (hydrationCompletedAtRef.current[targetSessionId] ?? 0) <
+        Date.now() -
+          (hydrationCompletedAtRef.current[targetSessionId] ?? lastStoreHydratedAt ?? 0) <
           SESSION_HYDRATION_FORCE_COOLDOWN_MS
       ) {
         return;
@@ -608,7 +626,9 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
 
       // Mark as inflight
       hydrationInflightRef.current[targetSessionId] = true;
-      setHydratingSession(true);
+      if (cachedMessageCount === 0) {
+        setHydratingSession(true);
+      }
       // Note: Don't activate stop latch here. Historical sessions don't need a stop button,
       // and active sessions will get stopAvailable=true from isChatActive or SSE state.
       // Calling activateStopLatch() here caused a momentary flash of the stop button when
@@ -702,6 +722,9 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
             hydrationRetryAttemptsRef.current[targetSessionId] = 0;
             hydrationCompletedAtRef.current[targetSessionId] = Date.now();
             initializeSessionFromConversation(conversation, { fromServer: true });
+            useSessionConversationStore
+              .getState()
+              .markConversationHydrated(targetSessionId, Date.now());
             setHistoryPaginationBySession((prev: any) => ({
               ...prev,
               [targetSessionId]: deriveHistoryPaginationState(

@@ -33,6 +33,7 @@ const {
   shouldSuppressSlowTextFillers,
   snapshotToLiveStreamEvent,
   toAgentSummary,
+  shouldSkipSessionHydrationFetch,
 } = require('./chatDialogStateHelpers');
 const {
   shouldQueueTextInputForPendingApproval,
@@ -520,5 +521,43 @@ describe('assistant text detection', () => {
     ];
     expect(hasAnyAssistantMessage(messages)).toBe(true);
     expect(hasAssistantThoughtAfterLastUser(messages)).toBe(true);
+  });
+});
+
+describe('shouldSkipSessionHydrationFetch', () => {
+  it('reuses a recently hydrated timeline instead of refetching', () => {
+    expect(
+      shouldSkipSessionHydrationFetch({
+        cachedMessageCount: 4,
+        lastHydratedAt: 20_000,
+        now: 30_000,
+        ttlMs: 20_000,
+      })
+    ).toBe(true);
+  });
+
+  it('refetches when the cached timeline is empty or stale', () => {
+    expect(
+      shouldSkipSessionHydrationFetch({
+        cachedMessageCount: 0,
+        lastHydratedAt: 20_000,
+        now: 21_000,
+      })
+    ).toBe(false);
+    expect(
+      shouldSkipSessionHydrationFetch({
+        cachedMessageCount: 4,
+        lastHydratedAt: 0,
+        now: 21_000,
+      })
+    ).toBe(false);
+    expect(
+      shouldSkipSessionHydrationFetch({
+        cachedMessageCount: 4,
+        lastHydratedAt: 1_000,
+        now: 30_000,
+        ttlMs: 20_000,
+      })
+    ).toBe(false);
   });
 });
