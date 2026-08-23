@@ -2,6 +2,7 @@ import { describe, expect, it, jest } from '@jest/globals';
 
 import {
   resolveBrowserStreamTarget,
+  resolveDesktopDisplayId,
   shouldUseDedicatedWebRtcVisualStream,
 } from './visualStreamIdentity';
 
@@ -221,5 +222,27 @@ describe('resolveBrowserStreamTarget', () => {
       browserTabId: null,
       browserInteractionWindowId: '2085',
     });
+  });
+});
+
+describe('resolveDesktopDisplayId', () => {
+  it('uses the structured stream id when an employee stream omits window metadata', () => {
+    expect(
+      resolveDesktopDisplayId({
+        streamType: 'desktop',
+        streamId: 'display-1',
+        windowId: null,
+      })
+    ).toBe(1);
+  });
+
+  it('prefers explicit window metadata over the stream id', () => {
+    expect(
+      resolveDesktopDisplayId({
+        streamType: 'desktop',
+        streamId: 'display-1',
+        windowId: 'display:2',
+      })
+    ).toBe(2);
   });
 });

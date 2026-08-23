@@ -330,10 +330,11 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   const desktopDisplayId = useMemo(
     () =>
       resolveDesktopDisplayId({
+        streamId,
         streamType,
         windowId,
       }),
-    [streamType, windowId]
+    [streamId, streamType, windowId]
   );
   const hasInteractionContext = useMemo(
     () =>
@@ -360,6 +361,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       component: 'WebRTCLiveStreamWindow',
       sessionId: sessionId ?? null,
       streamId: streamId ?? null,
+      desktopDisplayId: desktopDisplayId ?? null,
       appId: appId ?? null,
       streamType,
       status,
@@ -394,6 +396,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   }, [
     appId,
     allowPreviewWebRtc,
+    desktopDisplayId,
     isDeadStreamStatus,
     canAttachDedicatedWebRtcViewer,
     shouldReconnectScopedRemoteDesktop,

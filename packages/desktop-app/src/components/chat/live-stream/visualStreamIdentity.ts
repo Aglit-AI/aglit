@@ -146,16 +146,20 @@ export const resolveBrowserStreamTarget = ({
 };
 
 export const resolveDesktopDisplayId = ({
+  streamId,
   streamType,
   windowId,
 }: {
+  streamId?: string | null;
   streamType: VisualStreamType;
   windowId?: string | null;
 }): number | undefined => {
   if (streamType !== 'desktop') {
     return undefined;
   }
-  const parsed = extractNumericId(windowId, { prefix: 'display' });
+  const parsed =
+    extractNumericId(windowId, { prefix: 'display' }) ??
+    extractNumericId(streamId, { prefix: 'display' });
   return parsed == null ? undefined : parsed;
 };
 
