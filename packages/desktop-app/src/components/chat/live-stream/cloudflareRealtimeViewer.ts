@@ -402,6 +402,11 @@ export class CloudflareRealtimeViewer {
       if (!publisherSessionId) {
         throw new Error('Cloudflare Realtime publisher source is not ready');
       }
+      // Cloudflare only delivers subscriber messages when canReply is true.
+      // Attach already claiming reply so mouse/keyboard work without a second
+      // PUT. Take control still uses updateDataChannels to steal from another
+      // live subscriber.
+      const claimReply = this.shouldGrantInputReply(this.lastControlState);
       const channelResponse = await this.options.api.addDataChannels({
         sessionId,
         dataChannels: [
@@ -409,7 +414,7 @@ export class CloudflareRealtimeViewer {
             location: 'remote',
             sessionId: publisherSessionId,
             dataChannelName: CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL,
-            canReply: false,
+            canReply: claimReply,
           },
         ],
       });
@@ -420,6 +425,9 @@ export class CloudflareRealtimeViewer {
         ) ?? channelResponse.dataChannels[0];
       if (!input) {
         throw new Error('Cloudflare Realtime did not attach the remote desktop input channel');
+      }
+      if (claimReply) {
+        this.canReplyGranted = true;
       }
       const inputChannel = peer.createDataChannel(CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL, {
         negotiated: true,
@@ -489,7 +497,15 @@ export class CloudflareRealtimeViewer {
             protocolEnabled: this.inputControlProtocolEnabled,
           });
         }
-        inputChannel.send(JSON.stringify(hello));
+        try {
+          inputChannel.send(JSON.stringify(hello));
+        } catch (error) {
+          console.warn('[CloudflareRealtimeViewer] Input hello send failed', {
+            correlationId: this.options.correlationId,
+            sessionId: this.sessionId,
+            error,
+          });
+        }
         this.inputControlHelloTimer = globalThis.setTimeout(
           sendControlHello,
           INPUT_CONTROL_HELLO_RETRY_MS
