@@ -552,13 +552,18 @@ describe('Cloudflare Realtime remote desktop client', () => {
     }
   });
 
-  it('creates the viewer session before resolving the publisher source', async () => {
+  it('resolves the publisher source while creating the viewer session', async () => {
     const api = makeApi();
     const peer = new FakePeer();
     const calls: string[] = [];
+    let releaseCreate: (() => void) | null = null;
     const createSession = api.createSession;
     createSession.mockImplementation(async request => {
-      calls.push(`create:${request.role}`);
+      calls.push(`create-start:${request.role}`);
+      await new Promise<void>(resolve => {
+        releaseCreate = resolve;
+      });
+      calls.push(`create-done:${request.role}`);
       return { sessionId: 'viewer-session' };
     });
     const viewer = new CloudflareRealtimeViewer({
@@ -574,9 +579,13 @@ describe('Cloudflare Realtime remote desktop client', () => {
       },
     });
 
-    await viewer.connect();
-
-    expect(calls.slice(0, 2)).toEqual(['create:viewer', 'source']);
+    const connecting = viewer.connect();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(calls).toEqual(['source', 'create-start:viewer']);
+    releaseCreate?.();
+    await connecting;
+    expect(calls).toEqual(['source', 'create-start:viewer', 'create-done:viewer']);
   });
 
   it('creates a fresh viewer session after a failed peer connection', async () => {

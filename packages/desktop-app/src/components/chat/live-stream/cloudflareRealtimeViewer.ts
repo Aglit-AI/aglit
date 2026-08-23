@@ -35,7 +35,7 @@ import {
 
 const RECONNECT_DELAY_MS = 1_500;
 const RECONNECT_MAX_DELAY_MS = 15_000;
-const SOURCE_RETRY_DELAYS_MS = [0, 400, 800, 1_600, 3_000, 5_000, 8_000, 12_000] as const;
+const SOURCE_RETRY_DELAYS_MS = [0, 150, 350, 700, 1_400, 2_800, 5_000, 8_000] as const;
 const MISSING_TRACK_RETRY_DELAYS_MS = [250, 750, 1_500, 3_000, 6_000, 10_000] as const;
 const INPUT_HEARTBEAT_INTERVAL_MS = 1_000;
 const INPUT_HEARTBEAT_TIMEOUT_MS = 3_000;
@@ -48,6 +48,7 @@ const INPUT_CHANNEL_OPEN_TIMEOUT_MS = 5_000;
 // while a tab is backgrounded. The reconnect loop must never wait forever on that abandoned
 // generation: bound cleanup tightly, then give each new negotiation phase a larger budget.
 const SESSION_CLEANUP_TIMEOUT_MS = 5_000;
+const RECONNECT_SESSION_CLEANUP_TIMEOUT_MS = 750;
 const NEGOTIATION_PHASE_TIMEOUT_MS = 15_000;
 
 const isMissingPublisherTrackError = (error: unknown): boolean => {
@@ -263,7 +264,7 @@ export class CloudflareRealtimeViewer {
     if (previousSessionId) {
       await this.withTimeout(
         this.options.api.closeSession?.(previousSessionId) ?? Promise.resolve(),
-        SESSION_CLEANUP_TIMEOUT_MS,
+        RECONNECT_SESSION_CLEANUP_TIMEOUT_MS,
         'close previous viewer session'
       ).catch(error => {
         console.warn(
@@ -272,6 +273,7 @@ export class CloudflareRealtimeViewer {
         );
       });
     }
+    const sourcePromise = this.resolveSourceAfterSession();
     const session = await this.withTimeout(
       this.options.api.createSession({
         correlationId: this.options.correlationId,
@@ -284,7 +286,7 @@ export class CloudflareRealtimeViewer {
     this.options.onSession?.(session.sessionId);
     let source: CloudflareRealtimeSource;
     try {
-      source = await this.resolveSourceAfterSession();
+      source = await sourcePromise;
     } catch (error) {
       await this.options.api.closeSession?.(session.sessionId).catch(closeError => {
         console.warn(

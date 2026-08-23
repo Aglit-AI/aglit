@@ -287,7 +287,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
       expect(api.closeSession).toHaveBeenCalledWith('viewer-stuck-cleanup-1');
       expect(api.createSession).toHaveBeenCalledTimes(1);
 
-      await jest.advanceTimersByTimeAsync(4_999);
+      await jest.advanceTimersByTimeAsync(749);
       expect(api.createSession).toHaveBeenCalledTimes(1);
       await jest.advanceTimersByTimeAsync(1);
       for (let attempt = 0; attempt < 30 && api.createSession.mock.calls.length < 2; attempt += 1) {
@@ -301,6 +301,68 @@ describe('CloudflareRealtimeViewer control plane', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('resolves the publisher source while creating the viewer session', async () => {
+    const calls: string[] = [];
+    let releaseCreate: (() => void) | null = null;
+    const peer = makePeer();
+    const api = {
+      createSession: jest.fn(async () => {
+        calls.push('create-start');
+        await new Promise<void>(resolve => {
+          releaseCreate = resolve;
+        });
+        calls.push('create-done');
+        return { sessionId: 'viewer-overlap' };
+      }),
+      addTracks: jest.fn(async () => ({
+        requiresImmediateRenegotiation: true,
+        sessionDescription: { type: 'offer' as const, sdp: 'video-offer' },
+        tracks: [{ location: 'remote' as const, trackName: 'desktop-video' }],
+      })),
+      renegotiate: jest.fn(async () => ({})),
+      establishDataChannelTransport: jest.fn(async () => ({
+        dataChannel: {
+          dataChannelName: 'aglit-remote-desktop-input-v1',
+          id: 7,
+          location: 'local' as const,
+        },
+        requiresImmediateRenegotiation: true,
+        sessionDescription: { type: 'offer' as const, sdp: 'control-offer' },
+      })),
+      addDataChannels: jest.fn(async () => ({
+        dataChannels: [
+          {
+            dataChannelName: 'aglit-remote-desktop-input-v1',
+            id: 7,
+            location: 'local' as const,
+          },
+        ],
+      })),
+      closeSession: jest.fn(async () => undefined),
+    };
+    const viewer = new CloudflareRealtimeViewer({
+      api,
+      correlationId: 'viewer:overlap-source',
+      createPeer: () => peer as unknown as RTCPeerConnection,
+      getSource: async () => {
+        calls.push('source');
+        return {
+          publisherSessionId: 'publisher-media',
+          videoTrackName: 'desktop-video',
+        };
+      },
+    });
+
+    const connecting = viewer.connect();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(calls).toEqual(['source', 'create-start']);
+    releaseCreate?.();
+    await connecting;
+    expect(calls).toEqual(['source', 'create-start', 'create-done']);
+    await viewer.close();
   });
 
   it('does not replace the media session when ICE briefly disconnects', async () => {

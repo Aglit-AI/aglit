@@ -1,24 +1,53 @@
 import type { CloudflareRealtimeSessionApi } from './cloudflareRealtimeProtocol';
 
-const ICE_GATHERING_TIMEOUT_MS = 8_000;
+export const CLOUDFLARE_ICE_GATHERING_TIMEOUT_MS = 800;
+export const CLOUDFLARE_ICE_FIRST_CANDIDATE_GRACE_MS = 150;
 
 export const waitForCloudflareIceGathering = async (peer: RTCPeerConnection): Promise<void> => {
   if (peer.iceGatheringState === 'complete') {
     return;
   }
   await new Promise<void>(resolve => {
-    const timeout = globalThis.setTimeout(finish, ICE_GATHERING_TIMEOUT_MS);
-    function finish() {
-      globalThis.clearTimeout(timeout);
-      peer.removeEventListener('icegatheringstatechange', handleChange);
+    let settled = false;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    let graceId: ReturnType<typeof setTimeout> | null = null;
+
+    const finish = () => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      peer.removeEventListener('icegatheringstatechange', handleGatheringState);
+      peer.removeEventListener('icecandidate', handleIceCandidate);
+      if (timeoutId != null) {
+        globalThis.clearTimeout(timeoutId);
+      }
+      if (graceId != null) {
+        globalThis.clearTimeout(graceId);
+      }
       resolve();
-    }
-    function handleChange() {
+    };
+
+    const handleGatheringState = () => {
       if (peer.iceGatheringState === 'complete') {
         finish();
       }
-    }
-    peer.addEventListener('icegatheringstatechange', handleChange);
+    };
+
+    const handleIceCandidate = (event: Event) => {
+      const candidate = (event as RTCPeerConnectionIceEvent).candidate;
+      if (!candidate) {
+        finish();
+        return;
+      }
+      if (graceId == null) {
+        graceId = globalThis.setTimeout(finish, CLOUDFLARE_ICE_FIRST_CANDIDATE_GRACE_MS);
+      }
+    };
+
+    peer.addEventListener('icegatheringstatechange', handleGatheringState);
+    peer.addEventListener('icecandidate', handleIceCandidate);
+    timeoutId = globalThis.setTimeout(finish, CLOUDFLARE_ICE_GATHERING_TIMEOUT_MS);
   });
 };
 
