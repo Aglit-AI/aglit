@@ -128,7 +128,9 @@ function MiniChat({
   return (
     <article
       className={`aglit-web-mini-chat aglit-remote-chat-light-theme pointer-events-auto flex shrink-0 flex-col overflow-hidden rounded-[4px] border border-neutral-200 bg-white shadow-[0_12px_40px_rgba(15,23,42,0.18)] ${
-        minimized ? 'h-11 w-[280px]' : 'h-[min(480px,calc(100dvh-96px))] w-[360px]'
+        minimized
+          ? 'aglit-web-mini-chat-minimized h-11 w-[280px]'
+          : 'h-[min(480px,calc(100dvh-96px))] w-[360px]'
       }`}
       aria-label={chat.title || 'Open chat'}
     >

@@ -20,6 +20,11 @@ body.aglit-stream-fullscreen-active .aglit-web-chat-dock {
   z-index: 120;
 }
 
+body.aglit-stream-fullscreen-active .aglit-web-mini-chat-minimized,
+html:has(.aglit-new-chat-desktop-frame.is-stream-fullscreen) .aglit-web-mini-chat-minimized {
+  display: none;
+}
+
 .aglit-web-mini-chat .aglit-web-mini-chat-dialog,
 .aglit-web-mini-chat footer {
   border-radius: 0 0 4px 4px !important;
