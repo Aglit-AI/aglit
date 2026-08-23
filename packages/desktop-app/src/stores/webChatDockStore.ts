@@ -26,6 +26,7 @@ export type MiniChatDescriptor = {
   deviceId?: string | null;
   hasExplicitTitle?: boolean;
   returnView?: MiniChatReturnView;
+  minimized?: boolean;
 };
 
 const readContextRecord = (sessionContext: unknown): Record<string, unknown> | null =>
@@ -162,6 +163,7 @@ const normalizeChat = (value: unknown): MiniChatDescriptor | null => {
     deviceId: candidate.deviceId?.trim() || null,
     hasExplicitTitle: candidate.hasExplicitTitle === true,
     returnView: resolveReturnView(candidate.returnView),
+    minimized: candidate.minimized === true,
   };
 };
 
@@ -176,8 +178,7 @@ const readPersistedChats = (): MiniChatDescriptor[] => {
     }
     return value
       .map(normalizeChat)
-      .filter((chat): chat is MiniChatDescriptor => Boolean(chat))
-      .slice(-MAX_MINI_CHATS);
+      .filter((chat): chat is MiniChatDescriptor => Boolean(chat));
   } catch {
     return [];
   }
@@ -213,6 +214,7 @@ export const useWebChatDockStore = create<WebChatDockState>(set => ({
         taskId: normalized.taskId || existing?.taskId || null,
         deviceId: normalized.deviceId || existing?.deviceId || null,
         workspaceId: normalized.workspaceId || existing?.workspaceId || null,
+        minimized: false,
       };
       const chats = mergeOpenedDockChat(state.chats, next);
       persistChats(chats);

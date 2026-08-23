@@ -1,10 +1,13 @@
-import { describe, expect, it } from '@jest/globals';
+import { describe, expect, it, beforeEach } from '@jest/globals';
 
 import {
   MAX_MINI_CHATS,
   type MiniChatDescriptor,
   filterDockChatsForEmployee,
+  useWebChatDockStore,
 } from './webChatDockStore';
+
+const DOCK_STORAGE_KEY = 'aglit:web-chat-dock:v1';
 
 const chat = (
   sessionId: string,
@@ -70,5 +73,62 @@ describe('filterDockChatsForEmployee', () => {
         workspaceId: 'workspace-1',
       }).map(item => item.sessionId)
     ).toEqual(['myra-1']);
+  });
+});
+
+describe('web chat dock persistence', () => {
+  const readDockStorage = (): string => window.localStorage.getItem(DOCK_STORAGE_KEY) || '[]';
+
+  beforeEach(() => {
+    if (typeof globalThis.window === 'undefined') {
+      const memory = new Map<string, string>();
+      (globalThis as { window: { localStorage: Storage } }).window = {
+        localStorage: {
+          getItem: (key: string) => memory.get(key) ?? null,
+          setItem: (key: string, value: string) => {
+            memory.set(key, value);
+          },
+          removeItem: (key: string) => {
+            memory.delete(key);
+          },
+          clear: () => memory.clear(),
+          key: (index: number) => [...memory.keys()][index] ?? null,
+          get length() {
+            return memory.size;
+          },
+        } as Storage,
+      };
+    } else {
+      window.localStorage.removeItem(DOCK_STORAGE_KEY);
+    }
+    useWebChatDockStore.setState({ chats: [] });
+  });
+
+  it('persists minimized mini chats so a refresh restores the bar state', () => {
+    const descriptor = chat('session-min', 'device-agle', 'workspace-1');
+    useWebChatDockStore.getState().openChat(descriptor);
+    useWebChatDockStore.getState().updateChat('session-min', { minimized: true });
+
+    const persisted = JSON.parse(readDockStorage()) as Array<{
+      sessionId?: string;
+      minimized?: boolean;
+    }>;
+    expect(persisted).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ sessionId: 'session-min', minimized: true }),
+      ])
+    );
+  });
+
+  it('expands a minimized mini chat when it is opened again', () => {
+    const descriptor = chat('session-open', 'device-agle', 'workspace-1');
+    useWebChatDockStore.getState().openChat(descriptor);
+    useWebChatDockStore.getState().updateChat('session-open', { minimized: true });
+    useWebChatDockStore.getState().openChat(descriptor);
+
+    const restored = useWebChatDockStore
+      .getState()
+      .chats.find(item => item.sessionId === 'session-open');
+    expect(restored?.minimized).toBe(false);
   });
 });

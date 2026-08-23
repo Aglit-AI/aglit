@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo } from 'react';
 
 import type { SessionConversation } from '@aglit-ai/types';
 
@@ -175,28 +175,7 @@ function MiniChat({
 }
 
 export function WebChatDock({ chats, onClose, onExpand }: WebChatDockProps) {
-  const [minimizedChatIds, setMinimizedChatIds] = useState<Set<string>>(() => new Set());
-
-  useEffect(() => {
-    setMinimizedChatIds(current => {
-      const visibleIds = new Set(chats.map(chat => chat.sessionId));
-      const next = new Set([...current].filter(sessionId => visibleIds.has(sessionId)));
-      return next.size === current.size ? current : next;
-    });
-  }, [chats]);
-
-  const handleClose = useCallback(
-    (chat: MiniChatDescriptor) => {
-      setMinimizedChatIds(current => {
-        if (!current.has(chat.sessionId)) return current;
-        const next = new Set(current);
-        next.delete(chat.sessionId);
-        return next;
-      });
-      onClose(chat);
-    },
-    [onClose]
-  );
+  const updateChat = useWebChatDockStore(state => state.updateChat);
 
   if (chats.length === 0) {
     return null;
@@ -211,17 +190,11 @@ export function WebChatDock({ chats, onClose, onExpand }: WebChatDockProps) {
         <MiniChat
           key={chat.sessionId}
           chat={chat}
-          minimized={minimizedChatIds.has(chat.sessionId)}
-          onClose={handleClose}
+          minimized={chat.minimized === true}
+          onClose={onClose}
           onExpand={onExpand}
-          onMinimize={item => setMinimizedChatIds(current => new Set(current).add(item.sessionId))}
-          onRestore={item =>
-            setMinimizedChatIds(current => {
-              const next = new Set(current);
-              next.delete(item.sessionId);
-              return next;
-            })
-          }
+          onMinimize={item => updateChat(item.sessionId, { minimized: true })}
+          onRestore={item => updateChat(item.sessionId, { minimized: false })}
         />
       ))}
     </section>
