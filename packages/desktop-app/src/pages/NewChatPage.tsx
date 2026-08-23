@@ -3241,11 +3241,31 @@ export const NewChatPage = React.memo(function NewChatPage() {
     return bestSessionId;
   }, [allLiveStreamMaps, isElectronDefaultStreamOnlySession]);
   const streamSessionIdsForDisplay = React.useMemo(() => {
-    const ids = [streamSessionId, latestDesktopStreamSessionId, preservedStreamSessionId].filter(
+    const ids = [
+      streamSessionId,
+      preferredStreamSessionId,
+      streamOnlySessionId,
+      concreteRouteSessionId,
+      activeRouteSessionId,
+      draftSessionId,
+      attachmentSessionId,
+      latestDesktopStreamSessionId,
+      preservedStreamSessionId,
+    ].filter(
       (sessionId): sessionId is string => typeof sessionId === 'string' && sessionId.length > 0
     );
     return [...new Set(ids)];
-  }, [latestDesktopStreamSessionId, preservedStreamSessionId, streamSessionId]);
+  }, [
+    activeRouteSessionId,
+    attachmentSessionId,
+    concreteRouteSessionId,
+    draftSessionId,
+    latestDesktopStreamSessionId,
+    preferredStreamSessionId,
+    preservedStreamSessionId,
+    streamOnlySessionId,
+    streamSessionId,
+  ]);
   const liveStreams = React.useMemo<LiveStream[]>(() => {
     const streams: LiveStream[] = [];
     const seen = new Set<string>();
