@@ -600,6 +600,14 @@ export function buildTimelineItems(
       if (speakText) {
         return { text: speakText, isReasoning: false };
       }
+      const respondToUserText = resolveRespondToUserText(tool);
+      if (respondToUserText) {
+        return { text: respondToUserText, isReasoning: false };
+      }
+      const requestClarificationText = resolveRequestClarificationText(tool);
+      if (requestClarificationText) {
+        return { text: requestClarificationText, isReasoning: false };
+      }
     }
     const reasonTools = sortedTools.filter(tool => {
       const rawToolId =
@@ -985,6 +993,39 @@ export function buildTimelineItems(
         toolCursor += 1;
       }
       if (bucketTools.length === 0) {
+        return;
+      }
+      const existingAssistantIndex = items.findIndex(item => {
+        if (item.type !== 'message' || item.data?.role !== 'assistant') {
+          return false;
+        }
+        const messageMs = item.timestamp instanceof Date ? item.timestamp.getTime() : 0;
+        return messageMs > startMs && messageMs < endMs;
+      });
+      if (existingAssistantIndex >= 0) {
+        const existing = items[existingAssistantIndex]!;
+        const existingMessage = existing.data as AssistantChainMessage;
+        const existingTools = Array.isArray(existingMessage.tools)
+          ? (existingMessage.tools as ToolExecutionRecord[])
+          : [];
+        const nextTools = [...existingTools, ...bucketTools];
+        let nextMessage: AssistantChainMessage = { ...existingMessage, tools: nextTools };
+        const existingText = resolveContentText(existingMessage.content).trim();
+        if (!existingText) {
+          const fallbackMessage = resolveFallbackToolMessage(nextTools);
+          if (fallbackMessage) {
+            nextMessage = {
+              ...nextMessage,
+              content: fallbackMessage.text,
+              messageType: fallbackMessage.isReasoning ? 'thought' : 'message',
+              metadata: fallbackMessage.isReasoning
+                ? { ...(existingMessage.metadata ?? {}), isReasoning: true }
+                : { ...(existingMessage.metadata ?? {}), messageType: 'message' },
+            };
+          }
+        }
+        items[existingAssistantIndex] = { ...existing, data: nextMessage };
+        addedSynthetic = true;
         return;
       }
       const fallbackThought = resolveFallbackToolThought(bucketTools);
@@ -1813,11 +1854,23 @@ export const collapseAssistantTimelineItems = (
     const chainSnapshots = cloneAssistantChainMessages(activeAssistant.chainEntries);
     const latestSnapshot = chainSnapshots[chainSnapshots.length - 1];
     let preferredDisplayIndex = chainSnapshots.length - 1;
+    let latestNonThoughtIndex = -1;
     for (let index = chainSnapshots.length - 1; index >= 0; index -= 1) {
-      if (isAssistantFinalMessage(chainSnapshots[index] as SessionMessage)) {
+      const snapshot = chainSnapshots[index] as SessionMessage;
+      if (isAssistantFinalMessage(snapshot)) {
         preferredDisplayIndex = index;
         break;
       }
+      if (latestNonThoughtIndex < 0 && !isAssistantThoughtMessage(snapshot)) {
+        latestNonThoughtIndex = index;
+      }
+    }
+    if (
+      preferredDisplayIndex === chainSnapshots.length - 1 &&
+      latestNonThoughtIndex >= 0 &&
+      isAssistantThoughtMessage(chainSnapshots[preferredDisplayIndex] as SessionMessage)
+    ) {
+      preferredDisplayIndex = latestNonThoughtIndex;
     }
     const preferredDisplaySnapshot = chainSnapshots[preferredDisplayIndex] ?? latestSnapshot;
     const preferredDisplayItem =
@@ -2181,17 +2234,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     [effectiveShowHiddenMessages, shouldHidePrewarmGreeting, timelineSession]
   );
 
-  // Derive latest assistant message from timeline items
-  const latestAssistantMessage = useMemo(() => {
-    for (let i = items.length - 1; i >= 0; i--) {
-      const item = items[i];
-      if (item.type === 'message' && item.data?.role === 'assistant') {
-        return item.data as SessionConversation['messages'][number];
-      }
-    }
-    return null;
-  }, [items]);
-
   // Use controller hook to get store values and local UI state
   const controller = useTextChatTimelineController({
     sessionId,
@@ -2269,6 +2311,15 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     }
     return collapseAssistantTimelineItems(items, stableToolExecutions);
   }, [items, stableToolExecutions]);
+  const latestAssistantMessage = useMemo(() => {
+    for (let i = displayItems.length - 1; i >= 0; i--) {
+      const item = displayItems[i];
+      if (item.type === 'message' && item.data?.role === 'assistant') {
+        return item.data as SessionConversation['messages'][number];
+      }
+    }
+    return null;
+  }, [displayItems]);
   useEffect(() => {
     if (
       typeof window === 'undefined' ||
@@ -3187,6 +3238,36 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     );
     const isFinalAnswer = isAssistantFinalMessage(messageData as SessionMessage);
     const isActivelyStreaming = isLatest && !isFinalAnswer && isAssistantTurnActive;
+    if (
+      isAssistant &&
+      !isFinalAnswer &&
+      isAssistantThoughtMessage(messageData as SessionMessage) &&
+      !isActivelyStreaming &&
+      !effectiveShowHiddenMessages
+    ) {
+      let lastUserBefore = -1;
+      for (let scanIndex = index - 1; scanIndex >= 0; scanIndex -= 1) {
+        const candidate = displayItems[scanIndex];
+        if (candidate?.type === 'message' && candidate.data?.role === 'user') {
+          lastUserBefore = scanIndex;
+          break;
+        }
+      }
+      let nextUserAfter = displayItems.length;
+      for (let scanIndex = index + 1; scanIndex < displayItems.length; scanIndex += 1) {
+        const candidate = displayItems[scanIndex];
+        if (candidate?.type === 'message' && candidate.data?.role === 'user') {
+          nextUserAfter = scanIndex;
+          break;
+        }
+      }
+      const turnHasFinal = displayItems
+        .slice(lastUserBefore + 1, nextUserAfter)
+        .some(candidate => isAssistantFinalMessage(candidate.data as SessionMessage));
+      if (turnHasFinal) {
+        return null;
+      }
+    }
     const shouldTruncate =
       isAssistant && !isFinalAnswer && !isActivelyStreaming && !effectiveShowHiddenMessages;
 

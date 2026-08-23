@@ -370,6 +370,45 @@ describe('ChatTimeline', () => {
     await cleanup();
   });
 
+  it('prefers an untyped assistant reply over a leftover thought in the same turn', () => {
+    const greetingTimestamp = new Date('2026-08-22T22:49:26.408Z');
+    const thoughtTimestamp = new Date('2026-08-22T22:49:30.488Z');
+    const collapsed = collapseAssistantTimelineItems([
+      {
+        type: 'message',
+        timestamp: new Date('2026-08-22T22:49:11.109Z'),
+        data: {
+          role: 'user',
+          content: 'hi there',
+          timestamp: new Date('2026-08-22T22:49:11.109Z'),
+        },
+      },
+      {
+        type: 'message',
+        timestamp: greetingTimestamp,
+        data: {
+          role: 'assistant',
+          content: 'Hi Allen! What can I help you with today?',
+          timestamp: greetingTimestamp,
+        },
+      },
+      {
+        type: 'message',
+        timestamp: thoughtTimestamp,
+        data: {
+          role: 'assistant',
+          content: 'Hi Allen — good to see you.',
+          timestamp: thoughtTimestamp,
+          messageType: 'thought',
+        },
+      },
+    ]);
+
+    expect(collapsed).toHaveLength(2);
+    expect(collapsed[1].data.content).toBe('Hi Allen! What can I help you with today?');
+    expect(collapsed[1].data.messageType).not.toBe('thought');
+  });
+
   it('keeps the collapsed assistant card anchored to the final response before the next user turn', () => {
     const finalTimestamp = new Date('2026-02-25T16:52:29.771Z');
     const placeholderTimestamp = new Date('2026-02-25T16:52:30.488Z');
@@ -1123,6 +1162,71 @@ describe('ChatTimeline', () => {
 
     expect(host.textContent).toContain('Completed the sheet and attached proof.');
     expect(host.textContent).not.toContain('Waiting for the Sheets creation call to finish');
+
+    await cleanup();
+  });
+
+  it('shows the respond_to_user final instead of the Codex thought in mini-chat history', async () => {
+    const session = {
+      id: 'session-1c44315e',
+      agentId: 'aglit-agle-agent',
+      agentName: 'Agle',
+      sessionPath: '',
+      startTime: new Date('2026-08-22T22:49:09.000Z'),
+      lastActivity: new Date('2026-08-22T22:49:34.165Z'),
+      title: 'Greet Allen',
+      messages: [
+        {
+          role: 'user',
+          content: 'hi there',
+          timestamp: new Date('2026-08-22T22:49:11.109Z'),
+        },
+        {
+          role: 'assistant',
+          content: 'Hi Allen — good to see you.',
+          timestamp: new Date('2026-08-22T22:49:26.408Z'),
+          messageType: 'thought',
+          metadata: { messageType: 'thought', providerItemType: 'agent_message' },
+        },
+      ],
+      toolExecutions: [
+        {
+          id: 'set-title',
+          toolName: 'p1_system',
+          toolId: 'p1_system',
+          arguments: {
+            action: 'set_chat_title',
+            title: 'Greet Allen',
+            x_aglit_ai_tool_reason: 'Set a concise chat title',
+          },
+          timestamp: new Date('2026-08-22T22:49:29.977Z'),
+          metadata: { resolvedToolId: 'p1_system', isExecuting: false },
+        },
+        {
+          id: 'respond-to-user',
+          toolName: 'p1_system',
+          toolId: 'p1_system',
+          arguments: {
+            action: 'respond_to_user',
+            summary: 'Greeted Allen and invited the next request.',
+            finalMessage: 'Hi Allen! What can I help you with today?',
+            x_aglit_ai_tool_reason: "Reply to Allen's greeting",
+          },
+          timestamp: new Date('2026-08-22T22:49:34.165Z'),
+          metadata: { resolvedToolId: 'p1_system', isExecuting: false },
+        },
+      ],
+      sessionContext: {},
+    };
+
+    const { host, cleanup } = await renderTimeline(
+      <ChatTimeline {...baseProps()} sessionProp={session as any} compactSizing={true} />
+    );
+
+    expect(host.textContent).toContain('Hi Allen! What can I help you with today?');
+    expect(host.textContent).not.toContain('Hi Allen — good to see you.');
+    expect(host.textContent).not.toContain("Reply to Allen's greeting");
+    expect(host.textContent).not.toContain('Set a concise chat title');
 
     await cleanup();
   });
