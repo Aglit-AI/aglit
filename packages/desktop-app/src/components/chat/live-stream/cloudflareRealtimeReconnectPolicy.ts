@@ -71,6 +71,37 @@ export const getRemoteDesktopInputMaxAgeMs = (type: unknown): number => {
   return RELIABLE_INPUT_MAX_AGE_MS;
 };
 
+export const shouldReplacePersistentPublisherSessionOnInputAttachFailure = (
+  error: unknown
+): boolean => {
+  const message = (error instanceof Error ? error.message : String(error ?? '')).toLowerCase();
+  return (
+    message.includes('sfu rejected') ||
+    message.includes('did not return a valid numeric id') ||
+    message.includes('cloudflare_realtime_datachannel_descriptor_missing') ||
+    message.includes('cloudflare_realtime_rejected') ||
+    (message.includes('(502)') &&
+      (message.includes('datachannel') || message.includes('realtime')))
+  );
+};
+
+export const nextExactViewerInputAttachAction = ({
+  error,
+  publisherReplacementsUsed,
+  maxPublisherReplacements = 2,
+}: {
+  error: unknown;
+  publisherReplacementsUsed: number;
+  maxPublisherReplacements?: number;
+}): 'replace-publisher-session' | 'retry-attach' | 'fail' => {
+  if (!shouldReplacePersistentPublisherSessionOnInputAttachFailure(error)) {
+    return 'retry-attach';
+  }
+  return publisherReplacementsUsed < maxPublisherReplacements
+    ? 'replace-publisher-session'
+    : 'fail';
+};
+
 /**
  * Burst typing can leave several reliable packets waiting on host acks.
  * Drop only the stale entries; do not tear down the DataChannel or video.

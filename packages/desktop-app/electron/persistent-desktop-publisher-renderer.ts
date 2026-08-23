@@ -7,6 +7,7 @@ import {
   replacePersistentCloudflareRealtimeCapture,
   stopPersistentCloudflareRealtimePublisher,
 } from '../src/components/chat/live-stream/persistentCloudflareRealtimePublisher';
+import { nextExactViewerInputAttachAction } from '../src/components/chat/live-stream/cloudflareRealtimeReconnectPolicy';
 import {
   CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED,
   CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL,
@@ -36,6 +37,7 @@ const attachedViewerScopes = new Map<string, PersistentDesktopPublisherOrchestra
 const requestedViewers = new Map<string, PersistentDesktopPublisherOrchestration>();
 const exactViewerWaits = new Map<string, Promise<void>>();
 const orchestrationScopeSeenAt = new Map<string, number>();
+let publisherSessionReplacePromise: Promise<void> | null = null;
 // ScreenCaptureKit source discovery can take 15–20 seconds on a cold or busy
 // managed macOS VM. Do not abort a healthy first capture and trigger a retry
 // loop just before the native picker resolves.
@@ -122,6 +124,121 @@ const startHeartbeat = (
   heartbeatTimer = window.setInterval(emit, 5_000);
 };
 
+const publishCurrentCapture = async (
+  request: PersistentDesktopPublisherOrchestration
+): Promise<void> => {
+  if (!capture) {
+    throw new Error('Persistent publisher has no capture to publish');
+  }
+  const identity = await window.persistentDesktopPublisher.getManagedDeviceIdentity();
+  logPublisherEvent('publisher-bootstrap-started', {
+    ...publisherScopeDetails(request),
+    sessionId: request.sessionId,
+    streamId: request.streamId,
+    streamType: request.streamType,
+  });
+  const ready = await bootstrapPersistentCloudflareRealtimePublisher({
+    capture: async () => capture!,
+    launch: {
+      managedDeviceIdentity: {
+        deviceId: request.deviceId,
+        keyFingerprint: identity.keyFingerprint,
+      },
+      scope: request,
+    },
+    managedDeviceTransport: requestPayload =>
+      window.persistentDesktopPublisher.invokeManagedDevice(requestPayload),
+    onInput: (packet, viewerSessionId) =>
+      window.persistentDesktopPublisher.dispatchInput(
+        attachedViewerScopes.get(viewerSessionId) ?? active ?? request,
+        packet
+      ),
+    onDisconnectDiagnostic: diagnostic => {
+      const currentRequest = active ?? request;
+      logPublisherEvent('disconnect-diagnostic', {
+        ...publisherScopeDetails(currentRequest),
+        reason: diagnostic.reason,
+        reconnectAttempt: diagnostic.reconnectAttempt,
+      });
+      window.persistentDesktopPublisher.reportStatus({
+        state: 'reconnecting',
+        sessionId: currentRequest.sessionId,
+        disconnectDiagnostic: diagnostic,
+      });
+    },
+    onPublished: source => {
+      const currentRequest = active ?? request;
+      startHeartbeat(currentRequest, source.publisherSessionId);
+      window.persistentDesktopPublisher.reportStatus({
+        state:
+          currentRequest.viewerSessionId &&
+          !hasPersistentCloudflareRealtimeViewerInput(currentRequest.viewerSessionId)
+            ? 'publishing'
+            : 'ready',
+        publisherSessionId: source.publisherSessionId,
+        sessionId: currentRequest.sessionId,
+        viewerSessionId: currentRequest.viewerSessionId,
+        message:
+          currentRequest.viewerSessionId &&
+          !hasPersistentCloudflareRealtimeViewerInput(currentRequest.viewerSessionId)
+            ? `Waiting for exact viewer input ${currentRequest.viewerSessionId}`
+            : undefined,
+      });
+      logPublisherEvent('publisher-ready', {
+        ...publisherScopeDetails(currentRequest),
+        publisherSessionId: source.publisherSessionId,
+        sessionId: currentRequest.sessionId,
+      });
+    },
+    onStateChange: state => {
+      const currentRequest = active ?? request;
+      logPublisherEvent('publisher-state', { ...publisherScopeDetails(currentRequest), state });
+      if (state === 'connected') {
+        return;
+      }
+      if (state === 'reconnecting') {
+        stopHeartbeat('publisher-reconnecting');
+      }
+      window.persistentDesktopPublisher.reportStatus({
+        state: state === 'reconnecting' ? 'reconnecting' : 'publishing',
+        sessionId: currentRequest.sessionId,
+      });
+    },
+  });
+  if (!ready.publisherSessionId || publisherSessionId !== ready.publisherSessionId) {
+    throw new Error('Persistent publisher bootstrap completed without publishing its session');
+  }
+};
+
+const replaceActivePublisherSession = (reason: string): Promise<void> => {
+  if (publisherSessionReplacePromise) {
+    return publisherSessionReplacePromise;
+  }
+  const work = (async () => {
+    await operationTail.catch(() => undefined);
+    const request = active;
+    if (!request || !capture) {
+      throw new Error('Cannot replace publisher session without an active capture');
+    }
+    logPublisherEvent('publisher-session-replace', {
+      ...publisherScopeDetails(request),
+      reason,
+    });
+    stopHeartbeat(reason);
+    await stopPersistentCloudflareRealtimePublisher();
+    attachedViewers.clear();
+    attachedViewerScopes.clear();
+    await publishCurrentCapture(request);
+  })();
+  publisherSessionReplacePromise = work;
+  operationTail = work.catch(() => undefined);
+  return work.finally(() => {
+    if (publisherSessionReplacePromise === work) {
+      publisherSessionReplacePromise = null;
+    }
+  });
+};
+
 const captureTargetOnce = async (request: PersistentDesktopPublisherOrchestration) => {
   await window.persistentDesktopPublisher.prepareCapture(request);
   const capturePromise = navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
@@ -171,6 +288,7 @@ const runExactViewerInputWait = async (
   let lastError: unknown = null;
   let retryDelayMs = EXACT_VIEWER_INPUT_RETRY_DELAY_MS;
   let lastStatusAt = 0;
+  let publisherReplacementsUsed = 0;
   do {
     if (requestedViewers.get(viewerSessionId) !== request) {
       pendingExactViewers.delete(viewerSessionId);
@@ -201,10 +319,12 @@ const runExactViewerInputWait = async (
       }
       lastError = error;
       const message = error instanceof Error ? error.message : String(error);
-      if (Date.now() - lastStatusAt >= EXACT_VIEWER_STATUS_INTERVAL_MS) {
+      const action = nextExactViewerInputAttachAction({
+        error,
+        publisherReplacementsUsed,
+      });
+      if (Date.now() - lastStatusAt >= EXACT_VIEWER_STATUS_INTERVAL_MS || action !== 'retry-attach') {
         lastStatusAt = Date.now();
-        // The publisher renderer is intentionally hidden. Rate-limit this diagnostic so one
-        // unavailable viewer cannot amplify status events and logs under load.
         window.persistentDesktopPublisher.reportStatus({
           state: 'publishing',
           publisherSessionId: publisherSessionId ?? undefined,
@@ -212,9 +332,22 @@ const runExactViewerInputWait = async (
           viewerSessionId,
           message: `Waiting for exact viewer input ${viewerSessionId}: ${message}`,
         });
-        logPublisherEvent('viewer-input-attach-pending', { viewerSessionId, message });
+        logPublisherEvent('viewer-input-attach-pending', {
+          viewerSessionId,
+          message,
+          action,
+          publisherReplacementsUsed,
+        });
       }
-      if (Date.now() >= deadline) break;
+      if (action === 'fail' || Date.now() >= deadline) {
+        break;
+      }
+      if (action === 'replace-publisher-session') {
+        publisherReplacementsUsed += 1;
+        await replaceActivePublisherSession('input-attach-sfu-rejected');
+        retryDelayMs = EXACT_VIEWER_INPUT_RETRY_DELAY_MS;
+        continue;
+      }
       await new Promise<void>(resolve => window.setTimeout(resolve, retryDelayMs));
       retryDelayMs = Math.min(4_000, retryDelayMs * 2);
     }
@@ -317,7 +450,28 @@ const pollOrchestration = async () => {
         );
         if (typeof inputDescriptor?.id !== 'number' || attachedViewers.has(session.sessionId))
           continue;
-        await attachPersistentCloudflareRealtimeViewerInput(session.sessionId, inputDescriptor.id);
+        try {
+          await attachPersistentCloudflareRealtimeViewerInput(
+            session.sessionId,
+            inputDescriptor.id
+          );
+        } catch (error) {
+          if (
+            nextExactViewerInputAttachAction({
+              error,
+              publisherReplacementsUsed: 0,
+            }) !== 'replace-publisher-session'
+          ) {
+            throw error;
+          }
+          logPublisherEvent('viewer-input-attach-pending', {
+            viewerSessionId: session.sessionId,
+            message: error instanceof Error ? error.message : String(error),
+            action: 'replace-publisher-session',
+          });
+          await replaceActivePublisherSession('orchestration-attach-sfu-rejected');
+          await attachPersistentCloudflareRealtimeViewerInput(session.sessionId);
+        }
         attachedViewers.add(session.sessionId);
         attachedViewerScopes.set(
           session.sessionId,
@@ -415,91 +569,7 @@ const applyOrchestration = async (request: PersistentDesktopPublisherOrchestrati
   active = request;
   orchestrationScopes.set(orchestrationScopeKey(request), request);
   capture = await captureTarget(request);
-  const identity = await window.persistentDesktopPublisher.getManagedDeviceIdentity();
-  logPublisherEvent('publisher-bootstrap-started', {
-    ...publisherScopeDetails(request),
-    sessionId: request.sessionId,
-    streamId: request.streamId,
-    streamType: request.streamType,
-  });
-  const ready = await bootstrapPersistentCloudflareRealtimePublisher({
-    capture: async () => capture!,
-    launch: {
-      managedDeviceIdentity: {
-        deviceId: request.deviceId,
-        keyFingerprint: identity.keyFingerprint,
-      },
-      scope: request,
-    },
-    managedDeviceTransport: requestPayload =>
-      window.persistentDesktopPublisher.invokeManagedDevice(requestPayload),
-    onInput: (packet, viewerSessionId) =>
-      window.persistentDesktopPublisher.dispatchInput(
-        attachedViewerScopes.get(viewerSessionId) ?? active ?? request,
-        packet
-      ),
-    onDisconnectDiagnostic: diagnostic => {
-      logPublisherEvent('disconnect-diagnostic', {
-        ...publisherScopeDetails(request),
-        reason: diagnostic.reason,
-        reconnectAttempt: diagnostic.reconnectAttempt,
-      });
-      window.persistentDesktopPublisher.reportStatus({
-        state: 'reconnecting',
-        sessionId: request.sessionId,
-        disconnectDiagnostic: diagnostic,
-      });
-    },
-    onPublished: source => {
-      // connectInternal() also runs after an ICE/peer failure. The original
-      // bootstrap result is therefore not a durable publisher identity: every
-      // successful republish must replace the session advertised to the
-      // supervisor and viewer-source discovery.
-      const currentRequest = active ?? request;
-      startHeartbeat(currentRequest, source.publisherSessionId);
-      window.persistentDesktopPublisher.reportStatus({
-        state:
-          currentRequest.viewerSessionId &&
-          !hasPersistentCloudflareRealtimeViewerInput(currentRequest.viewerSessionId)
-            ? 'publishing'
-            : 'ready',
-        publisherSessionId: source.publisherSessionId,
-        sessionId: currentRequest.sessionId,
-        viewerSessionId: currentRequest.viewerSessionId,
-        message:
-          currentRequest.viewerSessionId &&
-          !hasPersistentCloudflareRealtimeViewerInput(currentRequest.viewerSessionId)
-            ? `Waiting for exact viewer input ${currentRequest.viewerSessionId}`
-            : undefined,
-      });
-      logPublisherEvent('publisher-ready', {
-        ...publisherScopeDetails(currentRequest),
-        publisherSessionId: source.publisherSessionId,
-        sessionId: currentRequest.sessionId,
-      });
-    },
-    onStateChange: state => {
-      logPublisherEvent('publisher-state', { ...publisherScopeDetails(request), state });
-      if (state === 'connected') {
-        // onPublished is the stronger readiness boundary and runs before the
-        // connected notification. Do not downgrade the newly published session.
-        return;
-      }
-      if (state === 'reconnecting') {
-        stopHeartbeat('publisher-reconnecting');
-      }
-      window.persistentDesktopPublisher.reportStatus({
-        state: state === 'reconnecting' ? 'reconnecting' : 'publishing',
-        sessionId: request.sessionId,
-      });
-    },
-  });
-  // onPublished owns the ready transition for both initial publication and all
-  // later reconnects. Keep the bootstrap result referenced so a malformed
-  // implementation cannot silently complete without a publisher identity.
-  if (!ready.publisherSessionId || publisherSessionId !== ready.publisherSessionId) {
-    throw new Error('Persistent publisher bootstrap completed without publishing its session');
-  }
+  await publishCurrentCapture(request);
   void pollOrchestration();
 };
 
@@ -557,6 +627,7 @@ window.persistentDesktopPublisher.onSuspend(() => {
       pendingExactViewers.clear();
       requestedViewers.clear();
       exactViewerWaits.clear();
+      publisherSessionReplacePromise = null;
       window.persistentDesktopPublisher.reportStatus({ state: 'booted' });
     });
 });
