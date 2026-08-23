@@ -110,6 +110,8 @@ describe('ChatFollowUpPanel', () => {
       button.textContent?.includes('"Run tests"')
     );
     expect(suggestion).not.toBeNull();
+    expect(suggestion?.className).toContain('chat-follow-up-suggestion-chip');
+    expect(suggestion?.className).not.toContain('text-white');
 
     await act(async () => {
       suggestion?.dispatchEvent(new MouseEvent('click', { bubbles: true }));

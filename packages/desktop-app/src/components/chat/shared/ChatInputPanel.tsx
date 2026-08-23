@@ -634,7 +634,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                   });
                   suggestions.onSuggestionClick!(suggestion);
                 }}
-                className="shrink-0 rounded-full border border-sky-500/40 bg-sky-500/10 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:border-sky-400/70 hover:bg-sky-500/20"
+                className="chat-follow-up-suggestion-chip shrink-0 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors"
               >
                 {`"${suggestion}"`}
               </button>
