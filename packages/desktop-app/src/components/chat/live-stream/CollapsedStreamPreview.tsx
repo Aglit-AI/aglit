@@ -20,6 +20,7 @@ import { TerminalStreamView } from './TerminalStreamView';
 import { WebRTCLiveStreamWindow } from './WebRTCLiveStreamWindow';
 import { isRenderableVisualFrameSrc } from './frameSrcSelection';
 import { isDesktopLiveStream } from './liveStreamSurfaceEligibility';
+import { readPreservedWebRtcFrame } from './webRtcPreservedFrameCache';
 import {
   type SessionFileActivityItem,
   getSessionFileActivityItems,
@@ -187,8 +188,12 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     });
   }, [stableCacheKey]);
 
+  const preservedWebRtcFrame = readPreservedWebRtcFrame(stableCacheKey);
   const displayFrameSrc =
-    stablePreviewFrameSrc ?? (failedPreviewFrameSrc === previewFrameSrc ? null : previewFrameSrc);
+    stablePreviewFrameSrc ??
+    (failedPreviewFrameSrc === previewFrameSrc ? null : previewFrameSrc) ??
+    preservedWebRtcFrame?.dataUrl ??
+    null;
   const displayFrameAssetId = stablePreviewFrameSrc ? stablePreviewFramePath : latestFramePath;
   const displayTerminalFramePath = terminalFrame?.path ?? stableTerminalFramePath;
   useEffect(() => {

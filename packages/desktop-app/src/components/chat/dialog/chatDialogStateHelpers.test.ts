@@ -536,6 +536,23 @@ describe('shouldSkipSessionHydrationFetch', () => {
     ).toBe(true);
   });
 
+  it('keeps a cached timeline for two minutes before refetching', () => {
+    expect(
+      shouldSkipSessionHydrationFetch({
+        cachedMessageCount: 4,
+        lastHydratedAt: 1_000,
+        now: 60_000,
+      })
+    ).toBe(true);
+    expect(
+      shouldSkipSessionHydrationFetch({
+        cachedMessageCount: 4,
+        lastHydratedAt: 1_000,
+        now: 130_000,
+      })
+    ).toBe(false);
+  });
+
   it('refetches when the cached timeline is empty or stale', () => {
     expect(
       shouldSkipSessionHydrationFetch({

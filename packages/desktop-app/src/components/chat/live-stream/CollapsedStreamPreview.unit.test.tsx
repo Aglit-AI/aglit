@@ -5,6 +5,10 @@ import { createRoot } from 'react-dom/client';
 import type { LiveStream } from '@aglit-ai/types';
 
 import { CollapsedStreamPreview } from './CollapsedStreamPreview';
+import {
+  rememberPreservedWebRtcFrame,
+  resetPreservedWebRtcFrameCacheForTests,
+} from './webRtcPreservedFrameCache';
 
 let mockLiveStreamState: {
   streams: Record<string, Record<string, LiveStream>>;
@@ -212,6 +216,7 @@ describe('CollapsedStreamPreview', () => {
   const originalImage = global.Image;
 
   beforeEach(() => {
+    resetPreservedWebRtcFrameCacheForTests();
     mockTerminalStreamContent = '';
     mockLiveStreamState = {
       streams: {
@@ -412,6 +417,32 @@ describe('CollapsedStreamPreview', () => {
     expect(queryByTestId('collapsed-terminal-pty')).toBeNull();
     expect(container.textContent).toContain('Connecting');
     expect(container.textContent).not.toContain('Terminal output that should not appear');
+    await cleanup();
+  });
+
+  it('paints the last decoded WebRTC frame instead of Connecting during reconnect', async () => {
+    rememberPreservedWebRtcFrame('session-1:desktop-stream', {
+      dataUrl: 'data:image/jpeg;base64,lastframe',
+      width: 1280,
+      height: 800,
+    });
+    mockLiveStreamState = {
+      streams: {
+        'session-1': {},
+      },
+    };
+
+    const { container, getByTestId, cleanup } = await renderCollapsedStreamPreview({
+      sessionId: 'session-1',
+      streamId: 'desktop-stream',
+      displayName: 'Desktop',
+    });
+
+    await flushEffects();
+    expect(getByTestId('collapsed-preview-frame').getAttribute('src')).toBe(
+      'data:image/jpeg;base64,lastframe'
+    );
+    expect(container.textContent).not.toContain('Connecting');
     await cleanup();
   });
 

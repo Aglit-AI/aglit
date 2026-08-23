@@ -224,7 +224,11 @@ owners during promotion can make a healthy candidate fail with ScreenCaptureKit 
 
 A browser tab owns a local WebRTC media peer only while it is visible. When the document becomes
 hidden, the viewer closes its peer and remote provider session but preserves the last decoded
-frame. Returning to the tab performs one foreground reconnect.
+frame. Returning to the tab performs one foreground reconnect. While that last decoded frame is
+still on screen, the connecting overlay stays hidden so reconnect does not flash a spinner over
+the desktop. The overlay returns only when there is no last frame to paint, or once live video is
+decoded again.
+
 Reconnect timers, startup loops, and focus retries must remain idle while the document is hidden.
 
 Sending a chat message must not unmount or restart an already-open desktop viewer. Message dispatch

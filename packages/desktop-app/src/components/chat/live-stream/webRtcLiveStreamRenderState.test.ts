@@ -4,6 +4,7 @@ import {
   shouldRevealWebRtcVideoSurface,
   shouldShowPreservedWebRtcFrame,
   shouldSuppressSnapshotFallbackStatus,
+  shouldSuppressWebRtcStatusOverlayForContinuity,
 } from './webRtcLiveStreamRenderState';
 
 describe('WebRTC video source readiness', () => {
@@ -161,6 +162,24 @@ describe('preserved WebRTC frame visibility', () => {
         webRtcConnected: true,
         webRtcBootstrapping: false,
         hasRenderableVideo: true,
+      })
+    ).toBe(false);
+  });
+});
+
+describe('reconnect status overlay continuity', () => {
+  it('hides the connecting overlay while the last decoded frame is still on screen', () => {
+    expect(
+      shouldSuppressWebRtcStatusOverlayForContinuity({
+        showPreservedDecodedFrame: true,
+      })
+    ).toBe(true);
+  });
+
+  it('keeps the connecting overlay when there is no last decoded frame to paint', () => {
+    expect(
+      shouldSuppressWebRtcStatusOverlayForContinuity({
+        showPreservedDecodedFrame: false,
       })
     ).toBe(false);
   });

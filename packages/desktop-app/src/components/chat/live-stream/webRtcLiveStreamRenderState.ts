@@ -80,3 +80,9 @@ export const shouldShowPreservedWebRtcFrame = ({
     webRtcBootstrapping,
     hasRenderableVideo,
   });
+
+export const shouldSuppressWebRtcStatusOverlayForContinuity = ({
+  showPreservedDecodedFrame,
+}: {
+  showPreservedDecodedFrame: boolean;
+}): boolean => showPreservedDecodedFrame === true;

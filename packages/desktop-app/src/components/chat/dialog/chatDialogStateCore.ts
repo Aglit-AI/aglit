@@ -171,7 +171,7 @@ const BORDER_DRAWING_TOOLS = new Set([
   'p1_browser_navigate',
 ]);
 export const SESSION_HYDRATION_FORCE_COOLDOWN_MS = 1200;
-export const SESSION_CONVERSATION_CACHE_TTL_MS = 20_000;
+export const SESSION_CONVERSATION_CACHE_TTL_MS = 120_000;
 
 export const shouldSkipSessionHydrationFetch = ({
   cachedMessageCount,
