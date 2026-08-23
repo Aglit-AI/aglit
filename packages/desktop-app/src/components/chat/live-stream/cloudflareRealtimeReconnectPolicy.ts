@@ -46,13 +46,10 @@ export const INPUT_HOST_SILENCE_GRACE_MS = 6_000;
 export const RELIABLE_INPUT_MAX_AGE_MS = 3_000;
 export const KEYBOARD_INPUT_MAX_AGE_MS = 30_000;
 
-export const shouldReconnectOnInputHostSilence = ({
-  hostSilentForMs,
-  graceMs = INPUT_HOST_SILENCE_GRACE_MS,
-}: {
+export const shouldReconnectOnInputHostSilence = (_input: {
   hostSilentForMs: number | null | undefined;
   graceMs?: number;
-}): boolean => hostSilentForMs != null && hostSilentForMs >= graceMs;
+}): boolean => false;
 
 export const getRemoteDesktopInputMaxAgeMs = (type: unknown): number => {
   if (type === 'move' || type === 'mouseDrag' || type === 'scroll') {

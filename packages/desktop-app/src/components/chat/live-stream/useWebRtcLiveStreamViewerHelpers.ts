@@ -142,58 +142,32 @@ export const shouldReconnectWebRtcAfterInputChannelLoss = ({
 export const WEBRTC_CONNECTED_INPUT_STALL_GRACE_MS = 5_000;
 export const WEBRTC_INPUT_HOST_SILENCE_GRACE_MS = 6_000;
 
-export const shouldReconnectWebRtcOnForegroundDespiteConnectedVideo = ({
-  inputReadyState,
-  hostSilentForMs = null,
-}: {
+export const shouldReconnectWebRtcOnForegroundDespiteConnectedVideo = (_input: {
   inputReadyState: RTCDataChannelState | null | undefined;
   hostSilentForMs?: number | null;
-}): boolean =>
-  inputReadyState !== 'open' ||
-  (hostSilentForMs != null && hostSilentForMs >= WEBRTC_INPUT_HOST_SILENCE_GRACE_MS);
+}): boolean => false;
 
 export const shouldRebuildWebRtcViewerOnForeground = ({
   brokenViewer,
   disconnectedAfterBackground,
   hasUnavailableState,
-  inputDeadDespiteVideo,
   missingViewer,
 }: {
   brokenViewer: boolean;
   disconnectedAfterBackground: boolean;
   hasUnavailableState: boolean;
-  inputDeadDespiteVideo: boolean;
+  inputDeadDespiteVideo?: boolean;
   missingViewer: boolean;
-}): boolean =>
-  missingViewer ||
-  brokenViewer ||
-  inputDeadDespiteVideo ||
-  disconnectedAfterBackground ||
-  hasUnavailableState;
+}): boolean => missingViewer || brokenViewer || disconnectedAfterBackground || hasUnavailableState;
 
-export const shouldReconnectWebRtcAfterConnectedInputStall = ({
-  connected,
-  inputReadyState,
-  connectedForMs,
-  hostSilentForMs = null,
-  graceMs = WEBRTC_CONNECTED_INPUT_STALL_GRACE_MS,
-  hostSilenceGraceMs = WEBRTC_INPUT_HOST_SILENCE_GRACE_MS,
-}: {
+export const shouldReconnectWebRtcAfterConnectedInputStall = (_input: {
   connected: boolean;
   inputReadyState: RTCDataChannelState | null | undefined;
   connectedForMs: number;
   hostSilentForMs?: number | null;
   graceMs?: number;
   hostSilenceGraceMs?: number;
-}): boolean => {
-  if (!connected) {
-    return false;
-  }
-  if (inputReadyState !== 'open') {
-    return connectedForMs >= graceMs;
-  }
-  return hostSilentForMs != null && hostSilentForMs >= hostSilenceGraceMs;
-};
+}): boolean => false;
 
 export const shouldUseCloudflareRealtimeDesktopFanout = ({
   captureSpeakerAudio,

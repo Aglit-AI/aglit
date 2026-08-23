@@ -152,15 +152,10 @@ describe('WebRTC input-channel recovery', () => {
     ).toBe(false);
   });
 
-  it('reconnects on tab focus when video is connected but input is not open', () => {
+  it('does not rebuild a live desktop because input heartbeat or host pings go quiet', () => {
     expect(
       shouldReconnectWebRtcOnForegroundDespiteConnectedVideo({
         inputReadyState: 'connecting',
-      })
-    ).toBe(true);
-    expect(
-      shouldReconnectWebRtcOnForegroundDespiteConnectedVideo({
-        inputReadyState: 'open',
       })
     ).toBe(false);
     expect(
@@ -168,30 +163,12 @@ describe('WebRTC input-channel recovery', () => {
         inputReadyState: 'open',
         hostSilentForMs: 6_000,
       })
-    ).toBe(true);
-  });
-
-  it('reconnects a live picture that never got an open input channel', () => {
+    ).toBe(false);
     expect(
       shouldReconnectWebRtcAfterConnectedInputStall({
         connected: true,
         inputReadyState: 'connecting',
         connectedForMs: 5_000,
-      })
-    ).toBe(true);
-    expect(
-      shouldReconnectWebRtcAfterConnectedInputStall({
-        connected: true,
-        inputReadyState: 'connecting',
-        connectedForMs: 4_999,
-      })
-    ).toBe(false);
-    expect(
-      shouldReconnectWebRtcAfterConnectedInputStall({
-        connected: true,
-        inputReadyState: 'open',
-        connectedForMs: 8_000,
-        hostSilentForMs: 1_000,
       })
     ).toBe(false);
     expect(
@@ -201,7 +178,7 @@ describe('WebRTC input-channel recovery', () => {
         connectedForMs: 1_000,
         hostSilentForMs: 6_000,
       })
-    ).toBe(true);
+    ).toBe(false);
   });
 });
 

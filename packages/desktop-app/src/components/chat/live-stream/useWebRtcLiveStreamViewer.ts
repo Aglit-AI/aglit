@@ -24,9 +24,7 @@ import {
   isWebRtcViewerTransportAuthReady,
   shouldPrimeRemoteSessionAuth,
   shouldBypassWebRtcActiveReconnectCooldown,
-  shouldReconnectWebRtcAfterConnectedInputStall,
   shouldReconnectWebRtcAfterInputChannelLoss,
-  shouldReconnectWebRtcOnForegroundDespiteConnectedVideo,
   shouldRebuildWebRtcViewerOnForeground,
   shouldReconnectWebRtcAfterMediaStall,
   shouldRunWebRtcViewerReconnect,
@@ -2777,30 +2775,11 @@ export const useWebRtcLiveStreamViewer = ({
       const transientDisconnectedViewer =
         peer?.connectionState === 'disconnected' || peer?.iceConnectionState === 'disconnected';
       const hasUnavailableState = Boolean(webRtcUnavailableMessage);
-      const connectedViewer =
-        peer?.connectionState === 'connected' ||
-        peer?.iceConnectionState === 'connected' ||
-        peer?.iceConnectionState === 'completed';
-      const inputReadyState = webRtcInputReliableChannelRef.current?.readyState ?? null;
-      const lastHostMessageAt = cloudflareRealtimeViewerRef.current?.lastHostMessageAtMs ?? 0;
-      const hostSilentForMs =
-        lastHostMessageAt > 0
-          ? Date.now() - lastHostMessageAt
-          : webRtcSinceRef.current > 0
-            ? Date.now() - webRtcSinceRef.current
-            : null;
-      const inputDeadDespiteVideo =
-        connectedViewer &&
-        shouldReconnectWebRtcOnForegroundDespiteConnectedVideo({
-          inputReadyState,
-          hostSilentForMs,
-        });
       const returnedFromBackground = reason === 'visibilitychange' || reason === 'pageshow';
       const disconnectedAfterBackground = returnedFromBackground && transientDisconnectedViewer;
       const shouldRebuild = shouldRebuildWebRtcViewerOnForeground({
         missingViewer,
         brokenViewer,
-        inputDeadDespiteVideo,
         disconnectedAfterBackground,
         hasUnavailableState,
       });
@@ -2812,19 +2791,11 @@ export const useWebRtcLiveStreamViewer = ({
         recordViewerDebugStep('foreground-reconnect-skipped', {
           reason,
           hasUnavailableState,
-          inputReadyState,
+          inputReadyState: webRtcInputReliableChannelRef.current?.readyState ?? null,
           connectionState: peer?.connectionState ?? null,
           iceConnectionState: peer?.iceConnectionState ?? null,
         });
         return;
-      }
-      if (inputDeadDespiteVideo) {
-        recordViewerDebugStep('foreground-reconnect-input-dead', {
-          reason,
-          inputReadyState,
-          connectionState: peer?.connectionState ?? null,
-          iceConnectionState: peer?.iceConnectionState ?? null,
-        });
       }
       const now = Date.now();
       if (now - webRtcLastFocusRetryAtRef.current < WEBRTC_FOCUS_RETRY_COOLDOWN_MS) {
@@ -3527,46 +3498,6 @@ export const useWebRtcLiveStreamViewer = ({
           preserveRemoteStream: true,
         });
         requestRateLimitedWebRtcReconnect('active-reconnect-stale-connecting', {
-          bootstrapping: true,
-          clearUnavailable: true,
-          ignoreCooldown: true,
-        });
-        return;
-      }
-      if (
-        connectedViewer &&
-        shouldReconnectWebRtcAfterConnectedInputStall({
-          connected: true,
-          inputReadyState: webRtcInputReliableChannelRef.current?.readyState ?? null,
-          connectedForMs: webRtcSinceRef.current > 0 ? Date.now() - webRtcSinceRef.current : 0,
-          hostSilentForMs: (() => {
-            const lastHostMessageAt = cloudflareRealtimeViewerRef.current?.lastHostMessageAtMs ?? 0;
-            if (lastHostMessageAt > 0) {
-              return Date.now() - lastHostMessageAt;
-            }
-            return webRtcSinceRef.current > 0 ? Date.now() - webRtcSinceRef.current : null;
-          })(),
-        })
-      ) {
-        recordViewerDebugStep('active-reconnect-input-dead', {
-          hasPeer: Boolean(peer),
-          hasWebRtcSessionId: Boolean(webRtcSessionIdRef.current),
-          inputReadyState: webRtcInputReliableChannelRef.current?.readyState ?? null,
-          connectedForMs: webRtcSinceRef.current > 0 ? Date.now() - webRtcSinceRef.current : 0,
-        });
-        console.warn('[WebRTCLiveStreamWindow] Video is up but input never opened; reconnecting', {
-          sessionId,
-          streamId,
-          inputReadyState: webRtcInputReliableChannelRef.current?.readyState ?? null,
-          connectedForMs: webRtcSinceRef.current > 0 ? Date.now() - webRtcSinceRef.current : 0,
-          visibilityState: document.visibilityState,
-        });
-        stopWebRtcViewer({
-          reason: 'active-reconnect-input-dead',
-          terminateRemoteSession: false,
-          preserveRemoteStream: true,
-        });
-        requestRateLimitedWebRtcReconnect('active-reconnect-input-dead', {
           bootstrapping: true,
           clearUnavailable: true,
           ignoreCooldown: true,

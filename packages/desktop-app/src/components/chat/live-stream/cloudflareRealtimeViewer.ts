@@ -687,7 +687,7 @@ export class CloudflareRealtimeViewer {
               idleChannel,
             });
             if (this.missedHeartbeats >= 2 || idleChannel) {
-              void this.restartControlPlane('input-heartbeat-timeout');
+              this.pendingInputHeartbeat = null;
             }
           }, INPUT_HEARTBEAT_TIMEOUT_MS);
         } catch (error) {
@@ -698,7 +698,7 @@ export class CloudflareRealtimeViewer {
             bufferedAmount: channel.bufferedAmount,
           });
           this.pendingInputHeartbeat = null;
-          void this.restartControlPlane('input-heartbeat-send-failed');
+          this.inputHeartbeatTimer = globalThis.setTimeout(tick, INPUT_HEARTBEAT_INTERVAL_MS);
           return;
         }
       }

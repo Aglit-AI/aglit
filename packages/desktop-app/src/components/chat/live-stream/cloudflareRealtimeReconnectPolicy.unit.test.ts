@@ -36,9 +36,9 @@ describe('Cloudflare Realtime media reconnect policy', () => {
     expect(shouldReplaceCloudflareRealtimeMediaSession(reason)).toBe(false);
   });
 
-  it('reconnects when the host has been silent even if the DataChannel still says open', () => {
+  it('does not reconnect when the host is silent on an open DataChannel', () => {
     expect(shouldReconnectOnInputHostSilence({ hostSilentForMs: 5_999 })).toBe(false);
-    expect(shouldReconnectOnInputHostSilence({ hostSilentForMs: 6_000 })).toBe(true);
+    expect(shouldReconnectOnInputHostSilence({ hostSilentForMs: 6_000 })).toBe(false);
     expect(shouldReconnectOnInputHostSilence({ hostSilentForMs: null })).toBe(false);
   });
 
