@@ -48,6 +48,10 @@ import {
   getLanguageFromPath,
 } from './tool-previews';
 import {
+  StandardVisualActionPreview,
+  isStandardVisualAction,
+} from './tool-previews/StandardVisualActionPreview';
+import {
   ToolPreviewFocusProvider,
   resolveToolPreviewFocusTarget,
 } from './tool-previews/preview-focus';
@@ -1040,6 +1044,35 @@ function FormattedToolRequestAndResponseComponent({
       ? 'p1_file'
       : toolId
   ) as TypedToolId;
+  const standardVisualAction = argsRecord.action;
+  if (isStandardVisualAction(typedToolId, standardVisualAction)) {
+    const standardFrameSrc =
+      previewFrame && typeof previewFrame.path === 'string'
+        ? (resolveSessionAssetSrc([previewFrame.path]) ?? previewFrame.path)
+        : extractScreenshotUrl(result, previewMeta);
+    const standardOverlay =
+      standardVisualAction === 'click' && previewFrame
+        ? computeClickOverlay(argsRecord, previewFrame)
+        : null;
+    return (
+      <StandardVisualActionPreview
+        toolId={typedToolId}
+        action={standardVisualAction}
+        args={argsRecord}
+        presentation={previewMeta}
+        reason={toTrimmedString(argsRecord.x_aglit_ai_tool_reason) ?? undefined}
+        frameSrc={standardFrameSrc}
+        fallbackFrame={previewFrame}
+        overlay={standardOverlay}
+        streamId={previewStreamId}
+        streamSessionId={previewStreamSessionId}
+        streamLabel={previewStreamLabel}
+        streamIcon={previewStreamIcon}
+        resolveStreamById={effectiveResolveStreamById}
+        resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
+      />
+    );
+  }
   switch (typedToolId) {
     // Consolidated File Tool (p1_file with action parameter)
     case 'p1_file':
