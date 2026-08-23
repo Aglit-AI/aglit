@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import { RuntimeApiEndpoint } from '@aglit-ai/types';
 
 import { getRuntimeAPI } from '../../api/runtime-api';
+import { getRemoteDesktopInputMaxAgeMs } from './live-stream/cloudflareRealtimeReconnectPolicy';
 import {
   WEBRTC_HOST_CURSOR_CHANNEL_LABEL,
   WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL,
@@ -19,13 +20,13 @@ import {
   summarizeWebRtcSelectedCandidatePairs,
   waitForIceGatheringComplete,
 } from './live-stream/webRtcLiveStreamShared';
-import { getRemoteDesktopInputMaxAgeMs } from './live-stream/cloudflareRealtimeReconnectPolicy';
 import { publishWebRtcQualityDebugState } from './live-stream/webRtcQualityDebugState';
 import {
   REMOTE_DESKTOP_HOST_DEFAULT_SESSION_ID,
   isDefaultSelfViewerSessionId,
 } from './remoteDesktopSessionIds';
 import { resolveRemoteDesktopPeerPinReleaseState } from './remoteDesktopWebRtcHostLifecycle';
+import { shouldCollectRemoteDesktopHostStats } from './remoteDesktopWebRtcHostStats';
 
 type RemoteDesktopWebRtcRequest = {
   streamId: string;
@@ -150,6 +151,8 @@ type ActiveWebRtcHostConnection = {
   mediaCleanup: (() => void) | null;
   pollTimer: number | null;
   perfStatsTimer: number | null;
+  perfStatsInFlight: boolean;
+  lastInputReceivedAt: number;
   lastHostStatsSample: HostWebRtcPerfSample | null;
   lastHostQualityPayload: Record<string, unknown> | null;
   stalledCaptureSampleCount: number;
@@ -1753,6 +1756,36 @@ const logWebRtcHostPerfStats = async (connection: ActiveWebRtcHostConnection): P
   }
 };
 
+const collectWebRtcHostPerfStatsWhenIdle = (
+  connection: ActiveWebRtcHostConnection
+): Promise<void> | null => {
+  const captureTrack = connection.mediaStream.getVideoTracks()[0] ?? null;
+  if (
+    !shouldCollectRemoteDesktopHostStats({
+      now: Date.now(),
+      lastInputReceivedAt: connection.lastInputReceivedAt,
+      inputPending:
+        connection.reliableInputPendingCount > 0 ||
+        connection.moveInputInFlight ||
+        connection.typeInputDispatchesPending > 0 ||
+        connection.scrollInputDispatchesPending > 0 ||
+        connection.pendingMoveMessage != null ||
+        connection.pendingTypeInputBatch != null ||
+        connection.pendingScrollInputBatch != null,
+      sampleInFlight: connection.perfStatsInFlight,
+      captureTrackMuted: captureTrack?.muted === true,
+      debugEnabled: shouldLogWebRtcHostDebug(),
+    })
+  ) {
+    return null;
+  }
+
+  connection.perfStatsInFlight = true;
+  return logWebRtcHostPerfStats(connection).finally(() => {
+    connection.perfStatsInFlight = false;
+  });
+};
+
 const getElectronInvoke = (): ((channel: string, ...args: any[]) => Promise<unknown>) | null => {
   if (typeof window === 'undefined') {
     return null;
@@ -3334,6 +3367,8 @@ export function RemoteDesktopWebRtcHostProvider({
           mediaCleanup,
           pollTimer: null,
           perfStatsTimer: null,
+          perfStatsInFlight: false,
+          lastInputReceivedAt: Date.now(),
           lastHostStatsSample: null,
           lastHostQualityPayload: null,
           stalledCaptureSampleCount: 0,
@@ -3413,9 +3448,8 @@ export function RemoteDesktopWebRtcHostProvider({
         }
         startingHostSessionIdsRef.current.delete(request.webrtcSessionId);
         connection.perfStatsTimer = window.setInterval(() => {
-          void logWebRtcHostPerfStats(connection);
+          void collectWebRtcHostPerfStatsWhenIdle(connection);
         }, WEBRTC_HOST_PERF_LOG_INTERVAL_MS);
-        void logWebRtcHostPerfStats(connection);
         const reportPeerState = (
           connectionState: 'connected' | 'disconnected' | 'failed' | 'closed'
         ): void => {
@@ -3834,6 +3868,7 @@ export function RemoteDesktopWebRtcHostProvider({
             // (incl. object serialization) adds latency and makes mouse/typing feel laggy.
             // Re-enable only behind a debug flag for diagnostics.
             const receivedAt = Date.now();
+            connection.lastInputReceivedAt = receivedAt;
             if (parsed.type === 'move' || parsed.type === 'mouseDrag') {
               connection.pendingMoveMessage = {
                 message: parsed,
