@@ -392,7 +392,84 @@ const dedupeSessionMessages = (messages: SessionMessage[]): SessionMessage[] => 
     deduped.push(message);
   }
 
-  return collapseEquivalentUserDeliveries(deduped);
+  return collapseEquivalentAssistantDeliveries(collapseEquivalentUserDeliveries(deduped));
+};
+
+const normalizeComparableMessageText = (message: SessionMessage): string =>
+  extractMessageText(message).replace(/\s+/g, ' ').trim();
+
+const assistantTextsOverlap = (left: string, right: string): boolean => {
+  if (!left || !right) {
+    return false;
+  }
+  if (left === right) {
+    return true;
+  }
+  const shorter = left.length <= right.length ? left : right;
+  const longer = left.length > right.length ? left : right;
+  if (shorter.length < 24) {
+    return false;
+  }
+  return longer.startsWith(shorter);
+};
+
+const assistantDeliveryRank = (message: SessionMessage): number => {
+  if (message.messageType === 'message') {
+    return 2;
+  }
+  if (message.messageType === 'thought') {
+    return 0;
+  }
+  return 1;
+};
+
+const collapseEquivalentAssistantDeliveries = (messages: SessionMessage[]): SessionMessage[] => {
+  const collapsed: SessionMessage[] = [];
+  for (const message of messages) {
+    if (message.role !== 'assistant') {
+      collapsed.push(message);
+      continue;
+    }
+    const content = normalizeComparableMessageText(message);
+    if (!content) {
+      collapsed.push(message);
+      continue;
+    }
+    const matchIndex = collapsed.findIndex(existing => {
+      if (existing.role !== 'assistant') {
+        return false;
+      }
+      const existingContent = normalizeComparableMessageText(existing);
+      if (!assistantTextsOverlap(existingContent, content)) {
+        return false;
+      }
+      return userMessagesAreClose(existing, message);
+    });
+    if (matchIndex === -1) {
+      collapsed.push(message);
+      continue;
+    }
+    const existing = collapsed[matchIndex]!;
+    const preferred =
+      assistantDeliveryRank(message) === assistantDeliveryRank(existing)
+        ? content.length >= normalizeComparableMessageText(existing).length
+          ? message
+          : existing
+        : assistantDeliveryRank(message) > assistantDeliveryRank(existing)
+          ? message
+          : existing;
+    const merged = preferMessageForDuplicate(
+      preferred === existing ? existing : message,
+      preferred === existing ? message : existing
+    );
+    const preferredId = getExplicitMessageId(preferred);
+    collapsed[matchIndex] = {
+      ...merged,
+      ...preferred,
+      ...(preferredId ? { id: preferredId } : {}),
+    };
+  }
+  return collapsed;
 };
 
 const buildToolExecutionMergeKey = (execution: ToolExecutionRecord): string => {

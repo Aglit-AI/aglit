@@ -666,8 +666,14 @@ export function buildTimelineItems(
 
   // Helper to check if two assistant messages have substantially overlapping content
   const hasOverlappingContent = (existingText: string, newText: string): boolean => {
-    if (!existingText || !newText) return false;
-    return existingText.trim() === newText.trim();
+    const existing = existingText.replace(/\s+/g, ' ').trim();
+    const incoming = newText.replace(/\s+/g, ' ').trim();
+    if (!existing || !incoming) return false;
+    if (existing === incoming) return true;
+    const shorter = existing.length <= incoming.length ? existing : incoming;
+    const longer = existing.length > incoming.length ? existing : incoming;
+    if (shorter.length < 24) return false;
+    return longer.startsWith(shorter);
   };
 
   // Track assistant message content for deduplication
@@ -1848,6 +1854,7 @@ export const collapseAssistantTimelineItems = (
       // boundary it is merged into the previous assistant card until the user event catches up.
       if (
         activeAssistant &&
+        isAssistantFinalMessage(message as SessionMessage) &&
         activeAssistant.chainEntries.some(entry => isAssistantFinalMessage(entry as SessionMessage))
       ) {
         flushAssistantChain();

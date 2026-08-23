@@ -6738,7 +6738,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         setIsSplitStreamPaneCollapsed(false);
       }
       if (isMiniChatDialog) {
+        const streamOwnerSessionId = stream.sessionId?.trim() || previewSessionId;
         openLiveStreamWithTracking(previewSessionId, stream.streamId, 'mini_chat_preview');
+        if (streamOwnerSessionId !== previewSessionId) {
+          useFocusedLiveStreamStore.getState().setSelectedStream({
+            sessionId: streamOwnerSessionId,
+            streamId: stream.streamId,
+          });
+        }
         onRequestExpand?.();
         return;
       }

@@ -166,6 +166,46 @@ describe('mergeConversationPreservingLocalState user messages', () => {
     expect(userMessages[0]?.content).toBe(content);
   });
 
+  it('collapses live and history copies of the same assistant turn', () => {
+    const content = 'Hi Allen — good to see you.';
+    const existing = buildConversation([], {
+      messages: [
+        {
+          role: 'assistant',
+          content,
+          timestamp: new Date('2026-08-22T22:49:12.000Z'),
+          messageType: 'thought',
+        },
+        {
+          id: 'client-asst-1',
+          role: 'assistant',
+          content,
+          timestamp: new Date('2026-08-22T22:49:12.200Z'),
+        },
+      ],
+    });
+    const incoming = buildConversation([], {
+      messages: [
+        {
+          id: 'session-1:aglit-agle-agent:respond-to-user:tool-1',
+          role: 'assistant',
+          content: `${content} What can I help with?`,
+          timestamp: new Date('2026-08-22T22:49:12.400Z'),
+          messageType: 'message',
+        },
+      ],
+    });
+
+    const merged = mergeConversationPreservingLocalState(existing, incoming);
+    const assistantMessages = (merged.messages ?? []).filter(
+      message => message.role === 'assistant'
+    );
+
+    expect(assistantMessages).toHaveLength(1);
+    expect(assistantMessages[0]?.id).toBe('session-1:aglit-agle-agent:respond-to-user:tool-1');
+    expect(assistantMessages[0]?.content).toBe(`${content} What can I help with?`);
+  });
+
   it('keeps two intentional user sends with distinct client message ids', () => {
     const content = 'retry this';
     const existing = buildConversation([], {

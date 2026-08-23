@@ -295,8 +295,14 @@ describe('ChatTimeline', () => {
         {
           role: 'assistant',
           content: 'Thinking about your request…',
-          timestamp: now,
+          timestamp: new Date(now.getTime() - 500),
           messageType: 'thought',
+        },
+        {
+          role: 'assistant',
+          content: 'Here is the answer.',
+          timestamp: now,
+          messageType: 'message',
         },
       ],
       toolExecutions: [],

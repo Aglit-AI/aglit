@@ -3295,9 +3295,25 @@ export const NewChatPage = React.memo(function NewChatPage() {
     liveStreamHydrationTail: NEW_CHAT_LIVE_STREAM_HYDRATION_TAIL,
   });
   const focusedLiveStreamRequest = useFocusedLiveStreamStore(state => state.request);
-  const selectedLiveStreamId = useFocusedLiveStreamStore(state =>
-    streamSessionId ? (state.selectedStreamIds[streamSessionId] ?? null) : null
-  );
+  const selectedLiveStreamId = useFocusedLiveStreamStore(state => {
+    const sessionIds = [
+      streamSessionId,
+      preferredStreamSessionId,
+      streamOnlySessionId,
+      concreteRouteSessionId,
+      activeRouteSessionId,
+    ];
+    for (const sessionId of sessionIds) {
+      const selectedId =
+        typeof sessionId === 'string' && sessionId.trim()
+          ? state.selectedStreamIds[sessionId.trim()]
+          : null;
+      if (selectedId) {
+        return selectedId;
+      }
+    }
+    return null;
+  });
   const setSelectedLiveStream = useFocusedLiveStreamStore(state => state.setSelectedStream);
   const clearFocusedLiveStreamRequest = useFocusedLiveStreamStore(state => state.clearRequest);
   const focusedLiveStream = React.useMemo(
@@ -3357,12 +3373,32 @@ export const NewChatPage = React.memo(function NewChatPage() {
     streamSessionId,
   ]);
   React.useEffect(() => {
-    if (!focusedLiveStreamRequest || focusedLiveStreamRequest.sessionId !== streamSessionId) {
+    if (!focusedLiveStreamRequest) {
+      return;
+    }
+    const requestSessionId = focusedLiveStreamRequest.sessionId.trim();
+    const requestMatchesSurface =
+      requestSessionId === streamSessionId ||
+      requestSessionId === preferredStreamSessionId ||
+      requestSessionId === streamOnlySessionId ||
+      requestSessionId === concreteRouteSessionId ||
+      requestSessionId === activeRouteSessionId ||
+      liveStreams.some(stream => stream.streamId === focusedLiveStreamRequest.streamId);
+    if (!requestMatchesSurface) {
       return;
     }
     setFocusedLiveStreamId(focusedLiveStreamRequest.streamId);
     clearFocusedLiveStreamRequest(focusedLiveStreamRequest.nonce);
-  }, [clearFocusedLiveStreamRequest, focusedLiveStreamRequest, streamSessionId]);
+  }, [
+    activeRouteSessionId,
+    clearFocusedLiveStreamRequest,
+    concreteRouteSessionId,
+    focusedLiveStreamRequest,
+    liveStreams,
+    preferredStreamSessionId,
+    streamOnlySessionId,
+    streamSessionId,
+  ]);
   React.useEffect(() => {
     if (
       !selectedLiveStreamId ||
