@@ -559,16 +559,21 @@ const copyWorkspaceCompanyAssets = (workspaceEntry, assetSourceDir) => {
     workspaceEntry.vanitySubdomains.length === 0 ||
     !existsSync(assetSourceDir)
   ) {
-    return;
+    return false;
   }
   const destinationDir = path.join(staticCompanyAssetsDir, workspaceEntry.vanitySubdomains[0]);
   mkdirSync(destinationDir, { recursive: true });
+  let copied = false;
   for (const entry of readdirSync(assetSourceDir, { withFileTypes: true })) {
     if (!entry.isFile()) {
       continue;
     }
-    cpSync(path.join(assetSourceDir, entry.name), path.join(destinationDir, entry.name));
+    cpSync(path.join(assetSourceDir, entry.name), path.join(destinationDir, entry.name), {
+      force: true,
+    });
+    copied = true;
   }
+  return copied;
 };
 
 for (const workspaceEntry of generatedWorkspaces.workspaces || []) {
@@ -583,13 +588,13 @@ for (const workspaceEntry of generatedWorkspaces.workspaces || []) {
     );
     continue;
   }
-  if (workspaceKey) {
-    copyWorkspaceCompanyAssets(
-      workspaceEntry,
-      path.join(enterpriseWorkspaceAssetsRoot, workspaceKey, 'assets')
-    );
-  }
-  if (workspaceSlug) {
+  const copiedFromKey = workspaceKey
+    ? copyWorkspaceCompanyAssets(
+        workspaceEntry,
+        path.join(enterpriseWorkspaceAssetsRoot, workspaceKey, 'assets')
+      )
+    : false;
+  if (workspaceSlug && !copiedFromKey) {
     copyWorkspaceCompanyAssets(
       workspaceEntry,
       path.resolve(__dirname, '../../enterprise-workspace/dist/defaults/assets', workspaceSlug)
@@ -609,7 +614,9 @@ if (existsSync(publicApiCompanyAssetsRoot)) {
       if (!assetEntry.isFile() || !assetEntry.name.startsWith('company-logo.')) {
         continue;
       }
-      cpSync(path.join(sourceDir, assetEntry.name), path.join(destinationDir, assetEntry.name));
+      cpSync(path.join(sourceDir, assetEntry.name), path.join(destinationDir, assetEntry.name), {
+        force: true,
+      });
     }
   }
 }
