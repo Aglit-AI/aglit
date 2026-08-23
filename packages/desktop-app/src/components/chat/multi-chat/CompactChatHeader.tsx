@@ -98,6 +98,8 @@ export function CompactChatHeader({
           ? 'border-neutral-950 bg-neutral-950 text-white'
           : 'border-neutral-200 bg-white'
       }`}
+      aria-live={showAttention ? 'polite' : undefined}
+      aria-atomic={showAttention ? true : undefined}
       {...(isMinimizedBar
         ? {
             role: 'button' as const,

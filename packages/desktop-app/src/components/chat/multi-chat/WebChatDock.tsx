@@ -52,10 +52,7 @@ function MiniChat({
 
   const attention = useMemo<MiniChatAttention>(() => {
     if (!minimized) return null;
-    if (
-      activeSession?.hasPendingApproval === true ||
-      activeSession?.pausedAction?.status === 'pending'
-    ) {
+    if (activeSession?.hasPendingApproval === true) {
       return 'approval';
     }
     if (activeSession?.awaitingUserMessage === true) {
