@@ -137,7 +137,7 @@ import {
   useAttachmentStore,
 } from '../stores/attachmentStore';
 import { useFocusedLiveStreamStore } from '../stores/focusedLiveStreamStore';
-import { getLatestVisualPath, useLiveStreamStore } from '../stores/liveStreamStore';
+import { useLiveStreamStore } from '../stores/liveStreamStore';
 import { usePageStore } from '../stores/pageStore';
 import { useProviderSettingsStore } from '../stores/providerSettingsStore';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
@@ -4148,32 +4148,21 @@ export const NewChatPage = React.memo(function NewChatPage() {
     remoteScopeDeviceId?.trim() ||
     headerSelectorDevices[0]?.deviceId ||
     fallbackHeaderDeviceId;
-  const devicePreviewSrcs = React.useMemo(() => {
-    const previewByDeviceId = Object.fromEntries(
-      headerSelectorDevices
-        .map(device => {
-          const previewUrl =
-            typeof device.lastDesktopFrameUrl === 'string' ? device.lastDesktopFrameUrl.trim() : '';
-          return previewUrl ? [device.deviceId, previewUrl] : null;
-        })
-        .filter((entry): entry is [string, string] => entry !== null)
-    );
-    const latestDesktopFramePath =
-      embeddedLiveStream &&
-      (embeddedLiveStream.appId === WELL_KNOWN_APP_IDS.DESKTOP ||
-        embeddedLiveStream.type === 'desktop')
-        ? getLatestVisualPath(embeddedLiveStream)
-        : null;
-    if (!latestDesktopFramePath) {
-      return previewByDeviceId;
-    }
-    const resolvedFrameSrc =
-      resolveSessionAssetSrc([latestDesktopFramePath]) ?? latestDesktopFramePath;
-    return {
-      ...previewByDeviceId,
-      [headerSelectorSelectedDeviceId]: resolvedFrameSrc,
-    };
-  }, [embeddedLiveStream, headerSelectorDevices, headerSelectorSelectedDeviceId]);
+  const devicePreviewSrcs = React.useMemo(
+    () =>
+      Object.fromEntries(
+        headerSelectorDevices
+          .map(device => {
+            const previewUrl =
+              typeof device.lastDesktopFrameUrl === 'string'
+                ? device.lastDesktopFrameUrl.trim()
+                : '';
+            return previewUrl ? [device.deviceId, previewUrl] : null;
+          })
+          .filter((entry): entry is [string, string] => entry !== null)
+      ),
+    [headerSelectorDevices]
+  );
   const headerSelectorSelectedWorkspaceId =
     (resolvedRemoteWorkspaceId &&
     headerSelectorWorkspaces.some(workspace => workspace.id === resolvedRemoteWorkspaceId)

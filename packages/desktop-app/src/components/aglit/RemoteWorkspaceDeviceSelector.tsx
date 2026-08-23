@@ -1227,7 +1227,7 @@ export function RemoteWorkspaceDeviceSelector({
                 Employees
               </div>
             </div>
-            <div className="min-h-0 overflow-y-auto overscroll-contain pr-1">
+            <div className="min-h-0 overflow-y-auto overscroll-contain pb-1 pr-1">
               <div className="space-y-1">
                 {visibleFlattenedWorkspaceOptions.map(option => {
                   const workspace = option.workspace;
