@@ -132,7 +132,13 @@ export function CompactChatHeader({
           aria-label={title ? `Minimize ${title}` : 'Minimize chat'}
           title="Minimize chat"
         >
-          <Minimize2 className={iconClassName} aria-hidden="true" />
+          {isMini ? (
+            <span className="text-base font-semibold leading-none" aria-hidden="true">
+              _
+            </span>
+          ) : (
+            <Minimize2 className={iconClassName} aria-hidden="true" />
+          )}
         </button>
       ) : null}
       <button
