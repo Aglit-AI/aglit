@@ -2935,8 +2935,12 @@ def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=
                 f'direct guest shell failed for {vm_name} via {ssh_target}; refusing concurrent '
                 f'Tart fallback: {exc}'
             ) from exc
+    tart_exec_args = [tart, 'exec']
+    if input_bytes is not None:
+        tart_exec_args.append('-i')
+    tart_exec_args.extend([vm_name, '/bin/sh', '-lc', shell_command])
     return run(
-        [tart, 'exec', vm_name, '/bin/sh', '-lc', shell_command],
+        tart_exec_args,
         input_bytes=input_bytes,
         timeout=timeout,
         check=check,
@@ -7430,8 +7434,12 @@ def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=
                 f'direct guest shell failed for {vm_name} via {ssh_target}; refusing concurrent '
                 f'Tart fallback: {exc}'
             ) from exc
+    tart_exec_args = [tart, 'exec']
+    if input_bytes is not None:
+        tart_exec_args.append('-i')
+    tart_exec_args.extend([vm_name, '/bin/sh', '-lc', shell_command])
     return run(
-        [tart, 'exec', vm_name, '/bin/sh', '-lc', shell_command],
+        tart_exec_args,
         input_bytes=input_bytes,
         timeout=timeout,
         check=check,
