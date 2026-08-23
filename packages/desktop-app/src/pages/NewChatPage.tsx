@@ -3092,6 +3092,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     };
   }, [agentId, homePersonalization, isDefaultSelectedWorkspace, myraPersonalization]);
   const draftSessionPromiseRef = React.useRef<Promise<string | null> | null>(null);
+  const newMiniChatPromiseRef = React.useRef<Promise<void> | null>(null);
   const createdSessionAgentIdsRef = React.useRef<Record<string, string>>({});
   const suggestionBatchCounterRef = React.useRef(0);
   const suggestionRefreshRequestIdRef = React.useRef(0);
@@ -7979,6 +7980,29 @@ export const NewChatPage = React.memo(function NewChatPage() {
       closeActiveChatPanel();
       return;
     }
+    if (shouldOpenNewChatAsMiniChat()) {
+      if (newMiniChatPromiseRef.current) {
+        return;
+      }
+      const promise = createSession()
+        .then(nextSessionId => {
+          const nextAgentId =
+            createdSessionAgentIdsRef.current[nextSessionId] ||
+            workspaceLaunchAgentId ||
+            sessionLaunchAgentId ||
+            agentId;
+          openLaunchedTextChat(nextSessionId, nextAgentId);
+        })
+        .catch(error => {
+          console.error('[NewChatPage] Failed to open empty mini chat:', error);
+          showError('Failed to start a new mini chat.');
+        })
+        .finally(() => {
+          newMiniChatPromiseRef.current = null;
+        });
+      newMiniChatPromiseRef.current = promise;
+      return;
+    }
     pushRemoteRoute({
       view: 'new-chat',
       sessionId: null,
@@ -7992,12 +8016,18 @@ export const NewChatPage = React.memo(function NewChatPage() {
     agentId,
     agentDisplayName,
     closeActiveChatPanel,
+    createSession,
     effectiveRemoteDeviceId,
     effectiveRemoteWorkspaceTaskScopeId,
+    openLaunchedTextChat,
     openMiniChat,
     pushRemoteRoute,
     routeChatAgentId,
+    sessionLaunchAgentId,
     setCurrentView,
+    shouldOpenNewChatAsMiniChat,
+    showError,
+    workspaceLaunchAgentId,
   ]);
   const handleOpenTasksPage = React.useCallback(() => {
     setChatsDrawerOpen(false);
