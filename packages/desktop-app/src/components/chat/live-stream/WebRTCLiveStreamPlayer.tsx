@@ -1777,12 +1777,12 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         ) : null}
         {showDesktopControlBanner ? (
           <div className="pointer-events-none absolute inset-x-4 top-4 z-40 flex justify-center">
-            <div className="flex max-w-[min(32rem,calc(100vw-2rem))] items-center gap-2 rounded-full border border-white/15 bg-black/25 px-3 py-1 text-center text-[11px] font-medium text-white/70 shadow-none backdrop-blur-sm">
-              <span>{desktopControlBanner.warning}</span>
+            <div className="flex max-w-[min(36rem,calc(100vw-2rem))] items-center gap-3 rounded-full border border-white/20 bg-black/70 px-3 py-1.5 text-center text-[12px] font-medium text-white shadow-lg backdrop-blur-sm">
+              <span className="truncate">{desktopControlBanner.warning}</span>
               {desktopControlBanner.showTakeControl && onTakeDesktopControl ? (
                 <button
                   type="button"
-                  className="pointer-events-auto rounded-full border border-white/25 bg-white/10 px-2 py-0.5 text-[11px] font-semibold text-white/90 transition hover:bg-white/20"
+                  className="pointer-events-auto shrink-0 rounded-full border border-white/30 bg-white/15 px-2.5 py-0.5 text-[12px] font-semibold text-white transition hover:bg-white/25"
                   onClick={event => {
                     event.preventDefault();
                     event.stopPropagation();

@@ -206,10 +206,24 @@ describe('remote desktop input control', () => {
         connectedEmails: ['maya@aglit.ai', 'allen@aglit.ai'],
         hasControl: false,
         ownerEmail: 'maya@aglit.ai',
+        viewerEmail: 'allen@aglit.ai',
       })
     ).toEqual({
       showTakeControl: true,
       warning: 'maya@aglit.ai is controlling this desktop',
+    });
+    expect(
+      formatRemoteDesktopControlBanner({
+        connectedEmails: ['allen@aglit.ai'],
+        connectedViewerCount: 2,
+        hasControl: false,
+        ownerEmail: 'allen@aglit.ai',
+        ownerViewerSessionId: 'viewer-web',
+        viewerEmail: 'allen@aglit.ai',
+      })
+    ).toEqual({
+      showTakeControl: true,
+      warning: 'allen@aglit.ai is controlling this desktop',
     });
   });
 });

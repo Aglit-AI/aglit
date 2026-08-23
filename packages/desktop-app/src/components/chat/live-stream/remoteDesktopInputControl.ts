@@ -143,16 +143,16 @@ export const formatRemoteDesktopControlBanner = (
     owner && viewer && owner.toLowerCase() === viewer.toLowerCase()
   );
   if (!state.hasControl) {
-    if (sameAccountController || (!owner && connectedViewerCount > 1)) {
-      return {
-        showTakeControl: true,
-        warning: 'This desktop is being controlled from another tab',
-      };
-    }
     if (owner) {
       return {
         showTakeControl: true,
         warning: `${owner} is controlling this desktop`,
+      };
+    }
+    if (sameAccountController || connectedViewerCount > 1) {
+      return {
+        showTakeControl: true,
+        warning: 'This desktop is being controlled from another session',
       };
     }
   }
