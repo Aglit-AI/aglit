@@ -10,7 +10,6 @@ import {
   setPreferredRemoteChatSurface,
   setPreferredRemoteChatTerminalSession,
 } from '../../../utils/remoteScopedNavigation';
-import { Dialog } from '../../Dialog';
 import {
   type TerminalSessionDescriptor,
   type TerminalStreamStatus,
@@ -22,6 +21,7 @@ import {
 import { useStandaloneTerminalStream } from '../../terminal/useStandaloneTerminalStream';
 import { TerminalStreamView } from '../live-stream/TerminalStreamView';
 import { useTerminalStream } from '../live-stream/useTerminalStream';
+import { ChatSurfaceDialog } from './ChatSurfaceDialog';
 import { shouldFillParentTerminalOverlay } from './terminalOverlayLayout';
 
 type TerminalMirroringDialogProps = {
@@ -526,24 +526,11 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
   }
 
   return (
-    <Dialog
+    <ChatSurfaceDialog
       isOpen={true}
       onClose={handleClose}
       title={dialogTitle}
-      showHeaderIcon={false}
-      maxWidth="5xl"
-      fullScreenOnCompact
-      contentScrollable={false}
-      contentClassName="flex min-h-0 flex-1 flex-col p-0"
-      className="min-h-[min(70vh,640px)]"
-      headerContent={
-        <div className="flex flex-shrink-0 items-center gap-3 border-b border-neutral-200 bg-white py-4 pl-4 pr-14 sm:py-5 sm:pl-6">
-          <h2 className="min-w-0 flex-1 truncate text-base font-semibold leading-tight text-neutral-950 sm:text-lg">
-            {dialogTitle}
-          </h2>
-          <div className="min-w-0 flex-none">{terminalHeader}</div>
-        </div>
-      }
+      headerExtra={terminalHeader}
     >
       <div className="flex h-full min-h-0 flex-col bg-[#1c1e23]">
         <TerminalPtySurface
@@ -561,6 +548,6 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
           agentId={agentId}
         />
       </div>
-    </Dialog>
+    </ChatSurfaceDialog>
   );
 });

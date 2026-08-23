@@ -100,6 +100,8 @@ export interface LiveStreamWindowBaseProps {
   onClose?: () => void;
   /** Whether to show window control buttons */
   showControls?: boolean;
+  /** Hide the nested stream window header when an outer Dialog already owns chrome. */
+  hideWindowHeader?: boolean;
   /** Additional CSS classes */
   className?: string;
   /**

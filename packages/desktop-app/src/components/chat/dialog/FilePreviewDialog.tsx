@@ -2,7 +2,7 @@ import { memo } from 'react';
 
 import type { LiveStream } from '@aglit-ai/types';
 
-import { Dialog } from '../../Dialog';
+import { ChatSurfaceDialog } from './ChatSurfaceDialog';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
 
 type FilePreviewDialogProps = {
@@ -28,17 +28,7 @@ export const FilePreviewDialog = memo(function FilePreviewDialog({
 
   const title = stream.windowName || stream.appName || 'File';
   return (
-    <Dialog
-      isOpen={isOpen}
-      onClose={onClose}
-      title={title}
-      showHeaderIcon={false}
-      maxWidth="5xl"
-      fullScreenOnCompact
-      contentScrollable={false}
-      contentClassName="flex min-h-0 flex-1 flex-col p-0"
-      className="min-h-[min(70vh,640px)]"
-    >
+    <ChatSurfaceDialog isOpen={isOpen} onClose={onClose} title={title}>
       <LiveStreamWindow
         event={stream}
         variant="full"
@@ -47,8 +37,9 @@ export const FilePreviewDialog = memo(function FilePreviewDialog({
         deviceId={deviceId}
         onClose={onClose}
         showControls={false}
-        className="h-full min-h-0 w-full overflow-hidden border-0 bg-white shadow-none"
+        hideWindowHeader
+        className="h-full min-h-0 w-full overflow-hidden"
       />
-    </Dialog>
+    </ChatSurfaceDialog>
   );
 });

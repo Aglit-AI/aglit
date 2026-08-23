@@ -144,6 +144,7 @@ export const SessionFileActivityStreamWindow = memo(function SessionFileActivity
   variant = 'full',
   onClose,
   showControls = true,
+  hideWindowHeader = false,
   className,
   borderless = false,
 }: FileStreamWindowProps) {
@@ -160,9 +161,13 @@ export const SessionFileActivityStreamWindow = memo(function SessionFileActivity
 
   return (
     <div
-      className={`stream-window-theme flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-black/10 bg-white/55 text-black shadow-2xl ${className ?? ''}`}
+      className={`stream-window-theme flex h-full min-h-0 flex-col overflow-hidden ${
+        hideWindowHeader
+          ? ''
+          : 'rounded-xl border border-black/10 bg-white/55 text-black shadow-2xl'
+      } ${className ?? ''}`}
     >
-      {!borderless ? (
+      {!borderless && !hideWindowHeader ? (
         <LiveStreamWindowHeader
           title="Files"
           appId="Files"

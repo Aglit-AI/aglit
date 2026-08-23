@@ -757,6 +757,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
   variant = 'full',
   onClose,
   showControls = true,
+  hideWindowHeader = false,
   className,
   deviceId,
   fitPreviewToContent = false,
@@ -1354,7 +1355,9 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
   // Preview: rounded-xl, Full: rounded-xl to align with dialog container radius
   const containerClasses = isPreview
     ? `relative rounded-xl border border-slate-800/70 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl overflow-hidden flex flex-col ${className ?? ''}`
-    : `flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-slate-800/70 ${className ?? ''}`;
+    : hideWindowHeader
+      ? `flex h-full min-h-0 flex-col overflow-hidden ${className ?? ''}`
+      : `flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-slate-800/70 ${className ?? ''}`;
 
   const previewTextSize = isPreview ? 'xs' : 'xs';
   const shouldFitPreviewToContent = fitPreviewToContent && isPreview && fileCategory !== 'model3d';
@@ -1371,8 +1374,8 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
         ...(zIndex !== undefined ? { zIndex, position: 'relative' as const } : {}),
       }}
     >
-      {/* Header - hidden in borderless mode */}
-      {!borderless && (
+      {/* Header - hidden in borderless mode or when an outer Dialog owns chrome */}
+      {!borderless && !hideWindowHeader && (
         <LiveStreamWindowHeader
           title={title}
           variant={variant}
@@ -1859,8 +1862,10 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
         </div>
       )}
 
-      {/* Footer with annotation - hidden in borderless mode */}
-      {!borderless && <LiveStreamWindowFooter text={footerText} variant={variant} />}
+      {/* Footer with annotation - hidden in borderless mode or outer Dialog chrome */}
+      {!borderless && !hideWindowHeader && (
+        <LiveStreamWindowFooter text={footerText} variant={variant} />
+      )}
     </div>
   );
 });

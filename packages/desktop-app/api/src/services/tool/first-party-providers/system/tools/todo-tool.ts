@@ -260,7 +260,6 @@ export class TodoTool extends BaseTool {
   ): Promise<CallToolResult> {
     const {
       todoId,
-      userCompleted,
       proof: explicitProofInput,
       windowId,
       cancelledType,
@@ -282,12 +281,6 @@ export class TodoTool extends BaseTool {
     const trimmedCancellationReason = cancelledReason?.trim();
     const trimmedCompletionSummary = completionSummary?.trim();
 
-    if (userCompleted === true) {
-      return this.createErrorResult(
-        'Todo completion requires proof.imageAssetUri and completionSummary. Manual completion without image proof is not accepted.',
-        { windowId: 'system' }
-      );
-    }
     if (explicitProof && explicitProof.boundingBox !== undefined && !proofBoundingBox) {
       return this.createErrorResult(
         'proof.boundingBox must define a positive normalized area fully inside the image.',

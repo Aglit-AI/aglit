@@ -81,7 +81,7 @@ describe('TodoTool', () => {
     ]);
   });
 
-  it('rejects manual completion without explicit image proof', async () => {
+  it('rejects completion without explicit image proof', async () => {
     const agentId = 'agent-test';
     const sessionId = 'session-test';
     const todoId = 'todo-1';
@@ -119,17 +119,15 @@ describe('TodoTool', () => {
     const tool = new TodoTool(todoService, chatHistoryService);
     const result = await tool.execute(
       {
-        action: 'complete',
+        action: 'mark_done',
         todoId,
-        userCompleted: true,
-        notes: 'done',
       } as any,
       { agentId, sessionId, id: 'exec-1' } as any
     );
 
     expect(result.isError).toBe(true);
     expect(String((result.content as any[])?.[0]?.text)).toMatch(
-      /requires proof\.imageAssetUri and completionSummary/i
+      /must provide proof with an explicit completed image execution/i
     );
     expect(todoService.markTodoDone).not.toHaveBeenCalled();
   });
