@@ -7,9 +7,13 @@ import 'reflect-metadata';
  */
 
 import {
+  DurablePendingUserMessageStore,
   PendingUserMessageService,
   unwrapInternalFollowUpEnvelope,
 } from './pending-user-message-service';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 
 describe('PendingUserMessageService', () => {
   afterEach(() => {
@@ -79,6 +83,30 @@ describe('PendingUserMessageService', () => {
       })
     ).toBe(true);
     expect(service.consumeAll(sessionId)).toEqual([]);
+  });
+
+  it('delivers a follow-up written by another process mailbox', async () => {
+    const previousDir = process.env.AGLIT_PENDING_USER_MESSAGE_DIR;
+    const durableDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-pending-message-'));
+    process.env.AGLIT_PENDING_USER_MESSAGE_DIR = durableDir;
+    try {
+      const service = new PendingUserMessageService();
+      const externalStore = new DurablePendingUserMessageStore(durableDir);
+      const waiting = service.waitForMessage('cross-generation-session', 2_000);
+
+      externalStore.queue('cross-generation-session', {
+        message: 'Please respond now',
+        queuedAt: Date.now(),
+        idempotencyKey: 'cross-generation-message',
+      });
+
+      await expect(waiting).resolves.toBe('Please respond now');
+      expect(externalStore.hasPending('cross-generation-session')).toBe(false);
+    } finally {
+      if (previousDir === undefined) delete process.env.AGLIT_PENDING_USER_MESSAGE_DIR;
+      else process.env.AGLIT_PENDING_USER_MESSAGE_DIR = previousDir;
+      fs.rmSync(durableDir, { recursive: true, force: true });
+    }
   });
 
   it('unwraps only the outer internal follow-up envelope', () => {

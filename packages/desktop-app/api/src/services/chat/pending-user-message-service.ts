@@ -1,3 +1,8 @@
+import crypto from 'crypto';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+
 import { singleton } from 'tsyringe';
 
 // ============================================================================
@@ -8,13 +13,231 @@ import { singleton } from 'tsyringe';
 // registered waiters and pending messages. By storing on globalThis, we
 // preserve state across reloads so prewarm sessions keep their waiters.
 // ============================================================================
-interface PendingUserMessageEntry {
+export interface PendingUserMessageEntry {
   message: string;
   displayMessage?: string;
   hiddenFromConversation?: boolean;
   source?: string;
   idempotencyKey?: string;
   queuedAt?: number;
+}
+
+const DURABLE_POLL_INTERVAL_MS = 100;
+const DURABLE_CLAIM_STALE_MS = 60_000;
+
+const resolveDurableQueueRoot = (): string | null => {
+  const configured = process.env.AGLIT_PENDING_USER_MESSAGE_DIR?.trim();
+  if (configured) return configured;
+  if (process.env.NODE_ENV === 'test') return null;
+  return path.join(os.homedir(), '.aglit-ai', 'runtime', 'pending-user-messages');
+};
+
+const safeReadJson = <T>(filePath: string): T | null => {
+  try {
+    return JSON.parse(fs.readFileSync(filePath, 'utf8')) as T;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Cross-process mailbox for follow-ups. Provider generations overlap during managed deploys, so
+ * an in-memory queue alone can strand a user message in the process that received the UI request
+ * while the active provider continues executing tools in an older process.
+ */
+export class DurablePendingUserMessageStore {
+  readonly rootDir: string | null;
+
+  constructor(rootDir: string | null = resolveDurableQueueRoot()) {
+    this.rootDir = rootDir;
+  }
+
+  get enabled(): boolean {
+    return Boolean(this.rootDir);
+  }
+
+  private sessionDir(sessionId: string): string {
+    const sessionKey = crypto.createHash('sha256').update(sessionId).digest('hex');
+    return path.join(this.rootDir!, sessionKey);
+  }
+
+  private queueDir(sessionId: string): string {
+    return path.join(this.sessionDir(sessionId), 'queue');
+  }
+
+  private deliveredDir(sessionId: string): string {
+    return path.join(this.sessionDir(sessionId), 'delivered');
+  }
+
+  private idempotencyHash(key: string): string {
+    return crypto.createHash('sha256').update(key).digest('hex');
+  }
+
+  private ensureDirs(sessionId: string): void {
+    fs.mkdirSync(this.queueDir(sessionId), { recursive: true });
+    fs.mkdirSync(this.deliveredDir(sessionId), { recursive: true });
+  }
+
+  private deliveredMarkerPath(sessionId: string, idempotencyKey: string): string {
+    return path.join(this.deliveredDir(sessionId), `${this.idempotencyHash(idempotencyKey)}.json`);
+  }
+
+  private hasDeliveredKey(sessionId: string, idempotencyKey?: string): boolean {
+    if (!idempotencyKey || !this.enabled) return false;
+    const markerPath = this.deliveredMarkerPath(sessionId, idempotencyKey);
+    const marker = safeReadJson<{ expiresAt?: number }>(markerPath);
+    if ((marker?.expiresAt ?? 0) > Date.now()) return true;
+    try {
+      fs.unlinkSync(markerPath);
+    } catch {
+      // Missing/contended marker is already clear.
+    }
+    return false;
+  }
+
+  private readQueuedEntries(
+    sessionId: string
+  ): Array<{ filePath: string; entry: PendingUserMessageEntry }> {
+    if (!this.enabled) return [];
+    const queueDir = this.queueDir(sessionId);
+    let names: string[] = [];
+    try {
+      names = fs.readdirSync(queueDir);
+    } catch {
+      return [];
+    }
+    const now = Date.now();
+    for (const name of names) {
+      if (!name.includes('.claim-')) continue;
+      const claimPath = path.join(queueDir, name);
+      try {
+        if (now - fs.statSync(claimPath).mtimeMs < DURABLE_CLAIM_STALE_MS) continue;
+        const originalPath = claimPath.slice(0, claimPath.indexOf('.claim-'));
+        if (!fs.existsSync(originalPath)) fs.renameSync(claimPath, originalPath);
+      } catch {
+        // Another process recovered or consumed the claim.
+      }
+    }
+    try {
+      names = fs.readdirSync(queueDir);
+    } catch {
+      return [];
+    }
+    return names
+      .filter(name => name.endsWith('.json'))
+      .map(name => {
+        const filePath = path.join(queueDir, name);
+        return { filePath, entry: safeReadJson<PendingUserMessageEntry>(filePath) };
+      })
+      .filter((candidate): candidate is { filePath: string; entry: PendingUserMessageEntry } =>
+        Boolean(candidate.entry?.message)
+      )
+      .sort(
+        (left, right) =>
+          (left.entry.queuedAt ?? 0) - (right.entry.queuedAt ?? 0) ||
+          left.filePath.localeCompare(right.filePath)
+      );
+  }
+
+  queue(sessionId: string, entry: PendingUserMessageEntry): boolean {
+    if (!this.enabled || !sessionId || !entry.message.trim()) return false;
+    this.ensureDirs(sessionId);
+    if (this.hasDeliveredKey(sessionId, entry.idempotencyKey)) return false;
+    const normalizedMessage = normalizePendingMessage(entry.message);
+    const duplicate = this.readQueuedEntries(sessionId).some(candidate => {
+      if (entry.idempotencyKey && candidate.entry.idempotencyKey === entry.idempotencyKey)
+        return true;
+      return (
+        normalizePendingMessage(candidate.entry.message) === normalizedMessage &&
+        (candidate.entry.source ?? '') === (entry.source ?? '') &&
+        (candidate.entry.displayMessage ?? '') === (entry.displayMessage ?? '') &&
+        Boolean(candidate.entry.hiddenFromConversation) === Boolean(entry.hiddenFromConversation)
+      );
+    });
+    if (duplicate) return false;
+    const fileName = entry.idempotencyKey
+      ? `key-${this.idempotencyHash(entry.idempotencyKey)}.json`
+      : `${String(entry.queuedAt ?? Date.now()).padStart(13, '0')}-${process.pid}-${crypto.randomUUID()}.json`;
+    const targetPath = path.join(this.queueDir(sessionId), fileName);
+    const tempPath = `${targetPath}.tmp-${process.pid}-${crypto.randomUUID()}`;
+    try {
+      fs.writeFileSync(tempPath, JSON.stringify(entry), { encoding: 'utf8', flag: 'wx' });
+      if (entry.idempotencyKey && fs.existsSync(targetPath)) {
+        fs.unlinkSync(tempPath);
+        return false;
+      }
+      fs.renameSync(tempPath, targetPath);
+      return true;
+    } catch (error) {
+      try {
+        fs.unlinkSync(tempPath);
+      } catch {
+        // Best-effort temp cleanup.
+      }
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
+      console.warn('[PendingUserMessageStore] Failed to persist follow-up:', error);
+      return false;
+    }
+  }
+
+  consumePendingEntry(sessionId: string): PendingUserMessageEntry | null {
+    for (const candidate of this.readQueuedEntries(sessionId)) {
+      const claimPath = `${candidate.filePath}.claim-${process.pid}-${crypto.randomUUID()}`;
+      try {
+        fs.renameSync(candidate.filePath, claimPath);
+      } catch {
+        continue;
+      }
+      const entry = safeReadJson<PendingUserMessageEntry>(claimPath);
+      if (entry?.idempotencyKey) {
+        this.ensureDirs(sessionId);
+        const markerPath = this.deliveredMarkerPath(sessionId, entry.idempotencyKey);
+        const tempMarker = `${markerPath}.tmp-${process.pid}-${crypto.randomUUID()}`;
+        try {
+          fs.writeFileSync(
+            tempMarker,
+            JSON.stringify({ expiresAt: Date.now() + DELIVERED_IDEMPOTENCY_TTL_MS }),
+            'utf8'
+          );
+          fs.renameSync(tempMarker, markerPath);
+        } catch {
+          try {
+            fs.unlinkSync(tempMarker);
+          } catch {
+            // Best-effort marker cleanup.
+          }
+        }
+      }
+      try {
+        fs.unlinkSync(claimPath);
+      } catch {
+        // A stale claim is ignored after the entry has been read.
+      }
+      if (entry?.message) return entry;
+    }
+    return null;
+  }
+
+  consumeAll(sessionId: string): PendingUserMessageEntry[] {
+    const entries: PendingUserMessageEntry[] = [];
+    let entry: PendingUserMessageEntry | null;
+    while ((entry = this.consumePendingEntry(sessionId))) entries.push(entry);
+    return entries;
+  }
+
+  hasPending(sessionId: string): boolean {
+    return this.readQueuedEntries(sessionId).length > 0;
+  }
+
+  clear(sessionId: string): void {
+    if (!this.enabled) return;
+    fs.rmSync(this.sessionDir(sessionId), { recursive: true, force: true });
+  }
+
+  clearAll(): void {
+    if (!this.enabled) return;
+    fs.rmSync(this.rootDir!, { recursive: true, force: true });
+  }
 }
 
 interface PendingUserMessageOptions {
@@ -113,6 +336,7 @@ export class PendingUserMessageService {
   private lastDeliveredDisplayMessage = hmrState.lastDeliveredDisplayMessage;
   private lastDeliveredHiddenFromConversation = hmrState.lastDeliveredHiddenFromConversation;
   private deliveredIdempotencyKeys = hmrState.deliveredIdempotencyKeys;
+  private readonly durableStore = new DurablePendingUserMessageStore();
 
   private hasDeliveredIdempotencyKey(sessionId: string, idempotencyKey?: string): boolean {
     if (!idempotencyKey) return false;
@@ -210,15 +434,20 @@ export class PendingUserMessageService {
       return;
     }
     this.lastQueuedAt.set(sessionId, queuedAt);
-    queued.push({
+    const entry = {
       message: trimmed,
       displayMessage: options?.displayMessage,
       hiddenFromConversation: options?.hiddenFromConversation,
       source: options?.source,
       idempotencyKey: options?.idempotencyKey,
       queuedAt,
-    });
-    this.pendingMessages.set(sessionId, queued);
+    } satisfies PendingUserMessageEntry;
+    if (this.durableStore.enabled) {
+      this.durableStore.queue(sessionId, entry);
+    } else {
+      queued.push(entry);
+      this.pendingMessages.set(sessionId, queued);
+    }
     console.log(`⏱️ [WaitForMessage] Queued session=${sessionId} messageChars=${trimmed.length}`);
     if (DEBUG_REJECTION_REASON && options?.source === 'tool_rejection_reason') {
       console.log('🔎 [RejectionReason] Queued pending user message', {
@@ -283,6 +512,11 @@ export class PendingUserMessageService {
     if (!sessionId) {
       return null;
     }
+    if (this.durableStore.enabled) {
+      const durableEntry = this.durableStore.consumePendingEntry(sessionId);
+      if (durableEntry) this.recordDeliveredMeta(sessionId, durableEntry);
+      return durableEntry;
+    }
     const queued = this.pendingMessages.get(sessionId);
     if (queued && queued.length > 0) {
       const entry = queued.shift() ?? null;
@@ -313,6 +547,11 @@ export class PendingUserMessageService {
     if (!sessionId) {
       return [];
     }
+    if (this.durableStore.enabled) {
+      const durableEntries = this.durableStore.consumeAll(sessionId);
+      durableEntries.forEach(entry => this.recordDeliveredMeta(sessionId, entry));
+      return durableEntries.map(entry => entry.message);
+    }
     const queued = this.pendingMessages.get(sessionId);
     if (!queued || queued.length === 0) {
       return [];
@@ -336,6 +575,7 @@ export class PendingUserMessageService {
    * Check if a session has a pending message without consuming it
    */
   hasPending(sessionId: string): boolean {
+    if (this.durableStore.enabled) return this.durableStore.hasPending(sessionId);
     const queued = this.pendingMessages.get(sessionId);
     return Boolean(queued && queued.length > 0);
   }
@@ -359,6 +599,7 @@ export class PendingUserMessageService {
    * Clear the pending message for a session without returning it
    */
   clear(sessionId: string): void {
+    this.durableStore.clear(sessionId);
     this.pendingMessages.delete(sessionId);
     this.lastQueuedAt.delete(sessionId);
     this.lastDeliveredAt.delete(sessionId);
@@ -409,6 +650,7 @@ export class PendingUserMessageService {
    * Clear all pending messages (for cleanup)
    */
   clearAll(): void {
+    this.durableStore.clearAll();
     this.pendingMessages.clear();
     this.pendingWaiters.clear();
     this.lastQueuedAt.clear();
@@ -431,6 +673,7 @@ export class PendingUserMessageService {
       waiters.forEach(resolve => resolve(''));
     }
     this.pendingMessages.delete(sessionId);
+    this.durableStore.clear(sessionId);
     this.lastQueuedAt.delete(sessionId);
     this.lastDeliveredAt.delete(sessionId);
     this.lastDeliveredMessageChars.delete(sessionId);
@@ -524,9 +767,9 @@ export class PendingUserMessageService {
 
     return await new Promise<string | null>(resolve => {
       let timeoutHandle: NodeJS.Timeout | null = null;
+      let pollHandle: NodeJS.Timeout | null = null;
       let settled = false;
       const waiters = this.pendingWaiters.get(sessionId) ?? new Set<(message: string) => void>();
-      let resolver: (message: string) => void;
 
       const finalize = (value: string | null) => {
         if (settled) {
@@ -535,6 +778,9 @@ export class PendingUserMessageService {
         settled = true;
         if (timeoutHandle) {
           clearTimeout(timeoutHandle);
+        }
+        if (pollHandle) {
+          clearInterval(pollHandle);
         }
         const activeWaiters = this.pendingWaiters.get(sessionId);
         if (activeWaiters) {
@@ -548,7 +794,7 @@ export class PendingUserMessageService {
       };
 
       const handleAbort = () => finalize(null);
-      resolver = (message: string) => finalize(message);
+      const resolver = (message: string) => finalize(message);
       waiters.add(resolver);
       this.pendingWaiters.set(sessionId, waiters);
 
@@ -557,6 +803,14 @@ export class PendingUserMessageService {
         return;
       }
       options?.signal?.addEventListener('abort', handleAbort, { once: true });
+
+      if (this.durableStore.enabled) {
+        pollHandle = setInterval(() => {
+          const pending = this.consumePending(sessionId);
+          if (pending) finalize(pending);
+        }, DURABLE_POLL_INTERVAL_MS);
+        pollHandle.unref?.();
+      }
 
       timeoutHandle = setTimeout(() => finalize(null), Math.max(0, timeoutMs));
     });
