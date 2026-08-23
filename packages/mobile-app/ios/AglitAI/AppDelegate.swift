@@ -206,8 +206,13 @@ private final class AglitNotificationActionExecutor: NotificationDelegate {
     request.setValue(idempotencyKey, forHTTPHeaderField: "Idempotency-Key")
     request.httpBody = try? JSONSerialization.data(withJSONObject: payload)
 
-    let taskIdentifier = UIApplication.shared.beginBackgroundTask(withName: "notification-action")
-    URLSession.shared.dataTask(with: request) { [weak self] _, response, error in
+    let completionGate = NotificationActionCompletionGate(completion: completion)
+    let taskIdentifier = UIApplication.shared.beginBackgroundTask(
+      withName: "notification-action",
+      expirationHandler: { completionGate.finish() })
+    completionGate.setBackgroundTaskIdentifier(taskIdentifier)
+
+    let requestTask = URLSession.shared.dataTask(with: request) { [weak self] _, response, error in
       let status = (response as? HTTPURLResponse)?.statusCode ?? 0
       let succeeded = error == nil && (200..<300).contains(status)
       if let error {
@@ -218,11 +223,16 @@ private final class AglitNotificationActionExecutor: NotificationDelegate {
       if succeeded {
         self?.removeResolvedNotification(notification)
       }
-      if taskIdentifier != .invalid {
-        UIApplication.shared.endBackgroundTask(taskIdentifier)
-      }
-    }.resume()
-    completion()
+      completionGate.finish()
+    }
+    requestTask.resume()
+
+    // Notification actions have a short OS execution budget. Keep the action alive until the
+    // scoped request is acknowledged, but always release it before iOS terminates the process.
+    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 25) {
+      requestTask.cancel()
+      completionGate.finish()
+    }
     return true
   }
 
@@ -236,6 +246,46 @@ private final class AglitNotificationActionExecutor: NotificationDelegate {
     guard let string = value as? String else { return nil }
     let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
     return trimmed.isEmpty ? nil : trimmed
+  }
+}
+
+private final class NotificationActionCompletionGate {
+  private let lock = NSLock()
+  private let completion: () -> Void
+  private var backgroundTaskIdentifier = UIBackgroundTaskIdentifier.invalid
+  private var finished = false
+
+  init(completion: @escaping () -> Void) {
+    self.completion = completion
+  }
+
+  func setBackgroundTaskIdentifier(_ identifier: UIBackgroundTaskIdentifier) {
+    lock.lock()
+    if finished {
+      lock.unlock()
+      if identifier != .invalid {
+        UIApplication.shared.endBackgroundTask(identifier)
+      }
+      return
+    }
+    backgroundTaskIdentifier = identifier
+    lock.unlock()
+  }
+
+  func finish() {
+    lock.lock()
+    guard !finished else {
+      lock.unlock()
+      return
+    }
+    finished = true
+    let taskIdentifier = backgroundTaskIdentifier
+    lock.unlock()
+
+    if taskIdentifier != .invalid {
+      UIApplication.shared.endBackgroundTask(taskIdentifier)
+    }
+    completion()
   }
 }
 

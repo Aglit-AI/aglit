@@ -270,6 +270,52 @@ export interface TerminalExecutionResult {
 @singleton()
 export class TerminalService {
   private sessions: Map<string, TerminalSession> = new Map();
+
+  /**
+   * Wait until the exact PTY command submitted to a terminal reaches its next prompt.
+   * The terminal tool uses this to keep the owning tool execution alive after its
+   * initial output snapshot, so deferred completion can resume the agent reliably.
+   */
+  async waitForCommandCompletion(
+    windowId: string,
+    commandEntryId: string,
+    options?: { abortSignal?: AbortSignal; pollIntervalMs?: number }
+  ): Promise<CommandHistoryEntry | undefined> {
+    const pollIntervalMs = Math.max(25, options?.pollIntervalMs ?? 100);
+
+    while (true) {
+      if (options?.abortSignal?.aborted) {
+        const reason = options.abortSignal.reason;
+        throw reason instanceof Error ? reason : new Error('Terminal command wait aborted');
+      }
+
+      const session = this.sessions.get(windowId);
+      const commandEntry = session?.commandHistory.find(entry => entry.id === commandEntryId);
+      if (!session || session.activeCommandEntryId !== commandEntryId) {
+        return commandEntry;
+      }
+
+      await new Promise<void>((resolve, reject) => {
+        const abortSignal = options?.abortSignal;
+        if (!abortSignal) {
+          setTimeout(resolve, pollIntervalMs);
+          return;
+        }
+
+        const abortHandler = () => {
+          clearTimeout(timeout);
+          abortSignal.removeEventListener('abort', abortHandler);
+          const reason = abortSignal.reason;
+          reject(reason instanceof Error ? reason : new Error('Terminal command wait aborted'));
+        };
+        const timeout = setTimeout(() => {
+          abortSignal.removeEventListener('abort', abortHandler);
+          resolve();
+        }, pollIntervalMs);
+        abortSignal.addEventListener('abort', abortHandler, { once: true });
+      });
+    }
+  }
   private storageManager: FileStorageManager;
   private defaultSessionId = 'default';
   private sessionSandboxes: Map<string, string> = new Map(); // sessionId -> sandbox path
@@ -4293,11 +4339,26 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
           break;
         case 'prompt':
           const isExplicitCommandEnd = event.raw?.includes('\x1b]133;D;') === true;
+          const completedCommandId = session.activeCommandEntryId;
           if (
-            !session.activeCommandEntryId ||
+            !completedCommandId ||
             (session.activeCommandStarted &&
               (isExplicitCommandEnd || (event.raw?.trim().length ?? 0) > 0))
           ) {
+            if (completedCommandId) {
+              const completedEntry = session.commandHistory.find(
+                historyEntry => historyEntry.id === completedCommandId
+              );
+              if (completedEntry) {
+                const exitCodeMatch = event.raw?.match(/\x1b\]133;D;(-?\d+)/);
+                if (exitCodeMatch) {
+                  completedEntry.exitCode = Number.parseInt(exitCodeMatch[1]!, 10);
+                }
+                if (session.activeCommandCreatedAt) {
+                  completedEntry.duration = Date.now() - session.activeCommandCreatedAt;
+                }
+              }
+            }
             session.activeCommandEntryId = undefined;
             session.activeCommandStarted = false;
             session.activeCommandCreatedAt = undefined;

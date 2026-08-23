@@ -295,15 +295,52 @@ Use \`p1_terminal\` with \`{"action":"view","windowId":"${resolvedTerminalId}"}\
         resolvedSessionId,
         { clearPendingLine: clearedPendingInput }
       );
-      const normalizedOutput =
+      let normalizedOutput =
         waitForOutput && typeof sendResult.output === 'string'
           ? sanitizeTerminalOutput(sendResult.output, rawText)
           : '';
 
       // Re-fetch session to get updated state after command execution
-      const updatedSession = terminalService.getSession(resolvedTerminalId);
-      const isProcessRunning = !!updatedSession?.activeCommandEntryId;
-      const processStatus = isProcessRunning ? 'running' : 'idle';
+      let updatedSession = terminalService.getSession(resolvedTerminalId);
+      let isProcessRunning = !!updatedSession?.activeCommandEntryId;
+      let processStatus = isProcessRunning ? 'running' : 'idle';
+      let commandExitCode: number | null = null;
+
+      const uiStreamStartup = isUiStreamStartupTerminalInput({
+        reason,
+        terminalId: resolvedTerminalId,
+        rawText,
+      });
+
+      // A one-second PTY snapshot only proves that input was accepted, not that the submitted
+      // command completed. Keep the tool execution alive until this exact command returns to a
+      // prompt. AgentManagementService will soft-timeout long commands and automatically resume
+      // the owning session with the real terminal result when this promise settles.
+      const submittedCommandEntryId = updatedSession?.activeCommandEntryId;
+      if (
+        !uiStreamStartup &&
+        submitCommand &&
+        !userInitiated &&
+        isProcessRunning &&
+        submittedCommandEntryId
+      ) {
+        const completedEntry = await terminalService.waitForCommandCompletion(
+          resolvedTerminalId,
+          submittedCommandEntryId,
+          { abortSignal: context?.abortSignal }
+        );
+        updatedSession = terminalService.getSession(resolvedTerminalId);
+        isProcessRunning = updatedSession?.activeCommandEntryId === submittedCommandEntryId;
+        processStatus = isProcessRunning ? 'running' : 'idle';
+        if (completedEntry) {
+          const completedOutput = completedEntry.rawOutput ?? completedEntry.output;
+          if (typeof completedOutput === 'string' && completedOutput.trim().length > 0) {
+            normalizedOutput = sanitizeTerminalOutput(completedOutput, rawText);
+          }
+          commandExitCode =
+            typeof completedEntry.exitCode === 'number' ? completedEntry.exitCode : null;
+        }
+      }
 
       let outputSection = '';
       if (waitForOutput) {
@@ -335,13 +372,7 @@ Use \`p1_terminal\` with \`{"action":"view","windowId":"${resolvedTerminalId}"}\
           '\n\n**Execution Hint**: `submit_command` is set to `false`, so this input was typed without an explicit Enter key. For normal command execution, set `submit_command` to `true`.';
       }
 
-      if (
-        isUiStreamStartupTerminalInput({
-          reason,
-          terminalId: resolvedTerminalId,
-          rawText,
-        })
-      ) {
+      if (uiStreamStartup) {
         return {
           content: [
             {
@@ -385,15 +416,22 @@ Use \`p1_terminal\` with \`{"action":"view","windowId":"${resolvedTerminalId}"}\
         };
       }
 
+      const commandCompletionSection =
+        !isProcessRunning && submitCommand
+          ? `\nCommand Status: completed${commandExitCode !== null ? ` (exit ${commandExitCode})` : ''}`
+          : '';
+      const outputHint = isProcessRunning
+        ? 'Live output continues in the terminal stream. Use `p1_terminal` with `{"action":"list"}` if you need the latest buffer.'
+        : 'The submitted command has returned to the terminal prompt.';
       const message = `**Input Sent to Terminal**
 
 Session: \`${resolvedSessionId}\`
 Terminal: \`${resolvedTerminalId}\`
 Input: \`${rawText}\`
 Reason: ${reason}
-Duration: ${sendResult.duration}ms${outputSection}${processStatusSection}
+Duration: ${sendResult.duration}ms${commandCompletionSection}${outputSection}${processStatusSection}
 
-Live output continues in the terminal stream. Use \`p1_terminal\` with \`{"action":"list"}\` if you need the latest buffer.`;
+${outputHint}`;
 
       const response: CallToolResult = {
         content: [
@@ -402,7 +440,7 @@ Live output continues in the terminal stream. Use \`p1_terminal\` with \`{"actio
             text: message,
           },
         ],
-        isError: false,
+        isError: commandExitCode !== null && commandExitCode !== 0,
         _meta: {
           sessionId: resolvedSessionId,
           windowId: resolvedTerminalId,
@@ -418,6 +456,7 @@ Live output continues in the terminal stream. Use \`p1_terminal\` with \`{"actio
           toolId: TERMINAL_SESSION_TOOL_ID,
           processStatus,
           isProcessRunning,
+          commandExitCode,
           submitCommand,
           submitCommandExplicitlyDisabled,
           // Flag when input was sent while another command was already running
@@ -432,6 +471,7 @@ Live output continues in the terminal stream. Use \`p1_terminal\` with \`{"actio
         appId: 'terminal',
         windowId: resolvedTerminalId,
         processStatus,
+        commandExitCode,
         toolId: TERMINAL_SESSION_TOOL_ID,
       };
 
@@ -458,6 +498,7 @@ Live output continues in the terminal stream. Use \`p1_terminal\` with \`{"actio
         interpretEscapeSequences,
         processStatus,
         isProcessRunning,
+        commandExitCode,
         submitCommand,
         submitCommandExplicitlyDisabled,
         commandAlreadyRunning,
@@ -478,6 +519,7 @@ Live output continues in the terminal stream. Use \`p1_terminal\` with \`{"actio
         output: normalizedOutput || undefined,
         processStatus,
         isProcessRunning,
+        commandExitCode,
         submitCommand,
         submitCommandExplicitlyDisabled,
         commandAlreadyRunning,

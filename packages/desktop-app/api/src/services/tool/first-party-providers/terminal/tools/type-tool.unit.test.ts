@@ -93,6 +93,55 @@ describe('TypeTool atomic command input', () => {
     );
   });
 
+  it('waits for a submitted command and reports its nonzero exit', async () => {
+    const idleSession = {
+      isActive: true,
+      activeCommandEntryId: undefined,
+      agentId: 'root-agent',
+    };
+    const runningSession = {
+      ...idleSession,
+      activeCommandEntryId: 'command-1',
+    };
+    const terminalService = {
+      getSession: jest
+        .fn()
+        .mockReturnValueOnce(idleSession)
+        .mockReturnValueOnce(runningSession)
+        .mockReturnValueOnce(idleSession),
+      sendInput: jest.fn().mockResolvedValue({ output: 'starting', duration: 1 }),
+      waitForCommandCompletion: jest.fn().mockResolvedValue({
+        id: 'command-1',
+        command: 'run failing command',
+        output: 'finished with failure',
+        exitCode: 7,
+      }),
+    };
+
+    const result = await new TypeTool().execute(
+      terminalService as any,
+      {
+        text: 'run failing command',
+        windowId: 'terminal-1',
+        submit_command: true,
+        x_aglit_ai_tool_reason: 'Verify command completion',
+      },
+      { sessionId: 'session-1' } as any
+    );
+
+    expect(terminalService.waitForCommandCompletion).toHaveBeenCalledWith(
+      'terminal-1',
+      'command-1',
+      { abortSignal: undefined }
+    );
+    expect(result.isError).toBe(true);
+    expect(result._meta?.commandExitCode).toBe(7);
+    expect(result.content[0]).toMatchObject({
+      type: 'text',
+      text: expect.stringContaining('Command Status: completed (exit 7)'),
+    });
+  });
+
   it('suppresses a PTY command echo with only its first byte duplicated', () => {
     const parser = new TerminalStreamParser();
     parser.setLastCommand('echo AGLE_1817_ATOMIC_MARKER_CLEAN');

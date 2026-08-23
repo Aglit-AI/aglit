@@ -6172,7 +6172,7 @@ export class AgentManagementService {
           displayName: resolvedDisplayName,
           arguments: args,
           result: deferredResult,
-          isError: false,
+          isError: deferredResult?.isError === true,
           timestamp: new Date().toISOString(),
           metadata: {
             ...baseMetadata,
@@ -6727,7 +6727,7 @@ export class AgentManagementService {
         displayName: resolvedDisplayName,
         arguments: args,
         result,
-        isError: false,
+        isError: result?.isError === true,
         timestamp: new Date().toISOString(),
         metadata: {
           ...baseMetadata,
@@ -9829,6 +9829,63 @@ export class AgentManagementService {
     }
   }
 
+  private async logApprovedToolExecutionStart(
+    agentId: string,
+    entry: PendingApprovalEntry
+  ): Promise<void> {
+    const sessionPath = entry.sessionPath;
+    if (!sessionPath || sessionPath.endsWith('/hidden') || sessionPath.includes('/hidden/')) {
+      return;
+    }
+
+    try {
+      const existingPath =
+        this.toolExecutionFileMap.get(entry.id) ??
+        (await this.findExistingToolExecutionFilePath(sessionPath, entry.id));
+      if (existingPath) {
+        const existingRaw = await fs.promises.readFile(existingPath, 'utf8');
+        const existing = JSON.parse(existingRaw) as Record<string, any>;
+        existing.response = {
+          status: 'pending_execution',
+          approvalRequired: true,
+          approvalStatus: 'approved',
+        };
+        existing.isError = false;
+        existing.approvalRequired = true;
+        existing.metadata = {
+          ...(isRecord(existing.metadata) ? existing.metadata : {}),
+          status: 'approved',
+          approvalStatus: 'approved',
+          isExecuting: true,
+          resolvedAt: new Date().toISOString(),
+        };
+        await writeSessionConfigFile(existingPath, existing);
+        this.toolExecutionFileMap.set(entry.id, existingPath);
+      }
+
+      const resolvedToolId = entry.presentation.resolvedToolId || entry.toolName;
+      appendSessionTimelineEntry(sessionPath, {
+        role: 'tool',
+        tool_name: resolvedToolId,
+        tool_use_id: entry.id,
+        content: 'PENDING_EXECUTION',
+        arguments: sanitizeToolResponseForStorage(entry.arguments),
+        is_error: false,
+        timestamp: new Date().toISOString(),
+        metadata: {
+          provider: 'mcp',
+          agentId,
+          approvalStatus: 'approved',
+          isExecuting: true,
+          displayName: entry.presentation.displayName,
+          resolvedToolId,
+        },
+      });
+    } catch (error) {
+      console.warn('⚠️ [AgentManagementService] Failed to persist approved tool start:', error);
+    }
+  }
+
   private async logPendingApproval(
     agentId: string,
     toolName: string,
@@ -10615,6 +10672,11 @@ export class AgentManagementService {
       throw new Error(`Pending approval entry not found for toolExecutionId ${toolExecutionId}`);
     }
 
+    // Persist the approved/executing transition before returning from the approval endpoint.
+    // Without this write, a refresh can rehydrate the old PENDING_APPROVAL tool-use record and
+    // present the same approval again while its command is already running.
+    await this.logApprovedToolExecutionStart(agentId, entry);
+
     void this.maybeResumeDeferredAutoContinue(entry.sessionId);
 
     const { arguments: toolArgs, sessionId, sessionPath } = entry;
@@ -10846,7 +10908,7 @@ export class AgentManagementService {
             displayName: approvedToolDisplayName,
             arguments: toolArgs,
             result,
-            isError: false,
+            isError: result?.isError === true,
             timestamp: new Date().toISOString(),
             metadata: {
               provider: 'mcp',
@@ -11022,7 +11084,7 @@ export class AgentManagementService {
               ...(typeof entry.riskScore === 'number' ? { riskScore: entry.riskScore } : {}),
               requiresApprovalConfigured: true,
               requiresApproval: true,
-              approvalStatus: 'rejected',
+              approvalStatus: 'approved',
             },
           },
         };
