@@ -37,6 +37,10 @@ const PRIVATE_IPV4_PREFIXES = ['10.', '127.', '169.254.', '192.168.'];
 
 type StoredSession = RemoteClientSession & {
   tokenHash: string;
+  previousTokenHashes?: Array<{
+    tokenHash: string;
+    expiresAt: string;
+  }>;
   location?: RemoteSessionLocation | null;
   signingPublicKey?: string | null;
   signingKeyAlgorithm?: SigningKeyAlgorithm | null;
@@ -84,6 +88,11 @@ const STORAGE_DB = 'security/remoteAccess';
 const STORAGE_KEY = 'twoFactorState';
 const SESSION_LIFETIME_MS = 100 * 365.25 * 24 * 60 * 60 * 1000; // 100 years
 const SESSION_ACTIVITY_PERSIST_INTERVAL_MS = 15 * 1000; // 15 seconds
+// Silent browser auth repair rotates the session token. Keep a small overlap so requests and
+// signed media URLs created immediately before the repair are not rejected mid-stream while
+// other tabs converge on the new credential.
+const SESSION_TOKEN_ROTATION_GRACE_MS = 60 * 1000;
+const MAX_PREVIOUS_SESSION_TOKEN_HASHES = 8;
 const CHALLENGE_LIFETIME_MS = 5 * 60 * 1000; // 5 minutes
 const MAX_CHALLENGE_ATTEMPTS = 6;
 const NONCE_LIFETIME_MS = 5 * 60 * 1000; // 5 minutes - nonces expire after this time
@@ -200,6 +209,35 @@ export class RemoteSessionService {
   private encryptionKeyCache = new Map<string, EncryptionKeyCacheEntry>();
   /** Device-based E2E key material (primary; keyed by deviceFingerprint, loaded from shared FS). */
   private deviceKeys = new Map<string, DeviceEncryptionMaterial>();
+
+  private rotateStoredSessionToken(session: StoredSession, nowIso = this.now()): string {
+    const nowMs = Date.parse(nowIso);
+    const previousTokenHashes = (session.previousTokenHashes ?? []).filter(
+      entry => Date.parse(entry.expiresAt) > nowMs
+    );
+    previousTokenHashes.push({
+      tokenHash: session.tokenHash,
+      expiresAt: new Date(nowMs + SESSION_TOKEN_ROTATION_GRACE_MS).toISOString(),
+    });
+    session.previousTokenHashes = previousTokenHashes.slice(-MAX_PREVIOUS_SESSION_TOKEN_HASHES);
+
+    const token = this.generateSessionToken();
+    session.tokenHash = this.hash(token);
+    return token;
+  }
+
+  private sessionAcceptsTokenHash(
+    session: StoredSession,
+    tokenHash: string,
+    nowMs: number
+  ): boolean {
+    if (session.tokenHash === tokenHash) {
+      return true;
+    }
+    return (session.previousTokenHashes ?? []).some(
+      entry => entry.tokenHash === tokenHash && Date.parse(entry.expiresAt) > nowMs
+    );
+  }
 
   constructor(@inject('StorageManager') private readonly storageManager: FileStorageManager) {
     // Start periodic nonce cleanup
@@ -326,8 +364,7 @@ export class RemoteSessionService {
           session.signingKeyAlgorithm = validatedKeyAlgorithm;
         }
 
-        const reusedToken = this.generateSessionToken();
-        session.tokenHash = this.hash(reusedToken);
+        const reusedToken = this.rotateStoredSessionToken(session, nowIso);
         session.lastAccessedAt = nowIso;
         session.expiresAt = this.calculateSessionExpiry();
         this.markDirty();
@@ -595,7 +632,7 @@ export class RemoteSessionService {
     let matched: StoredSession | null = null;
 
     for (const session of this.sessions.values()) {
-      if (session.tokenHash !== tokenHash) {
+      if (!this.sessionAcceptsTokenHash(session, tokenHash, nowMs)) {
         continue;
       }
       if (session.userEmail !== normalizedEmail) {
@@ -603,6 +640,21 @@ export class RemoteSessionService {
       }
       matched = session;
       break;
+    }
+
+    if (!matched) {
+      // Auth repair can be handled by another supervisor generation sharing the same durable
+      // session store. Refresh once before rejecting the newly rotated token from that peer.
+      await this.refreshSessionsFromStorage();
+      for (const session of this.sessions.values()) {
+        if (
+          session.userEmail === normalizedEmail &&
+          this.sessionAcceptsTokenHash(session, tokenHash, nowMs)
+        ) {
+          matched = session;
+          break;
+        }
+      }
     }
 
     if (!matched) {
@@ -672,7 +724,7 @@ export class RemoteSessionService {
     let matched: StoredSession | null = null;
 
     for (const session of this.sessions.values()) {
-      if (session.tokenHash !== tokenHash) {
+      if (!this.sessionAcceptsTokenHash(session, tokenHash, nowMs)) {
         continue;
       }
       matched = session;
@@ -684,7 +736,7 @@ export class RemoteSessionService {
       // that shares our storage file (via AGLIT_USER_DATA_PATH). Pull it in.
       await this.refreshSessionsFromStorage();
       for (const session of this.sessions.values()) {
-        if (session.tokenHash === tokenHash) {
+        if (this.sessionAcceptsTokenHash(session, tokenHash, nowMs)) {
           matched = session;
           break;
         }
@@ -1234,8 +1286,7 @@ export class RemoteSessionService {
       return null;
     }
 
-    const newToken = this.generateSessionToken();
-    session.tokenHash = this.hash(newToken);
+    const newToken = this.rotateStoredSessionToken(session);
 
     this.markDirty();
     await this.persistState();
