@@ -29,6 +29,7 @@ import {
   authorizeRealtimeDataChannelSource,
   sameRealtimeTransportScope,
 } from './realtime-source-authorization';
+import { resolveCloudflareRealtimeAddedDataChannels } from './realtime-datachannel-ids';
 import type { AuthenticatedUser, ProxiedRequestOptions, RemoteChatEnv } from './contracts';
 
 type HonoRequestContext = Context;
@@ -1278,16 +1279,21 @@ export const createRemoteDesktopRealtimeHandlers = (
           trimOptionalString(asRecord(providerChannels[0])?.errorDescription) || null,
         singularDataChannelKeys: Object.keys(asRecord(payload.dataChannel) ?? {}).sort(),
       });
-      const responseChannels = mergeRealtimeDataChannelDescriptors(
-        normalizedChannels,
-        providerChannels
-      );
+      const responseChannels = resolveCloudflareRealtimeAddedDataChannels({
+        requestedChannels: normalizedChannels,
+        providerChannels,
+        existingChannels: authorized.record.dataChannels,
+      });
       if (responseChannels.length !== normalizedChannels.length) {
         return respond(
           {
             error: 'cloudflare_realtime_datachannel_descriptor_missing',
             message:
               'Cloudflare Realtime did not return a valid numeric ID for every requested DataChannel.',
+            providerErrorCode:
+              trimOptionalString(asRecord(providerChannels[0])?.errorCode) || null,
+            providerErrorDescription:
+              trimOptionalString(asRecord(providerChannels[0])?.errorDescription) || null,
           },
           502
         );

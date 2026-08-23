@@ -38,6 +38,7 @@ const requestedViewers = new Map<string, PersistentDesktopPublisherOrchestration
 const exactViewerWaits = new Map<string, Promise<void>>();
 const orchestrationScopeSeenAt = new Map<string, number>();
 let publisherSessionReplacePromise: Promise<void> | null = null;
+let lastPublisherSessionReplaceAt = 0;
 // ScreenCaptureKit source discovery can take 15–20 seconds on a cold or busy
 // managed macOS VM. Do not abort a healthy first capture and trigger a retry
 // loop just before the native picker resolves.
@@ -50,6 +51,7 @@ const EXACT_VIEWER_INPUT_RETRY_DELAY_MS = 500;
 const ORCHESTRATION_POLL_INTERVAL_MS = 5_000;
 const ORCHESTRATION_SCOPE_TTL_MS = 2 * 60_000;
 const EXACT_VIEWER_STATUS_INTERVAL_MS = 5_000;
+const PUBLISHER_SESSION_REPLACE_COALESCE_MS = 15_000;
 
 const publisherSourceKey = (value: PersistentDesktopPublisherOrchestration): string =>
   [value.deviceId, value.streamId].join('\u001f');
@@ -214,12 +216,23 @@ const replaceActivePublisherSession = (reason: string): Promise<void> => {
   if (publisherSessionReplacePromise) {
     return publisherSessionReplacePromise;
   }
+  if (
+    lastPublisherSessionReplaceAt > 0 &&
+    Date.now() - lastPublisherSessionReplaceAt < PUBLISHER_SESSION_REPLACE_COALESCE_MS
+  ) {
+    logPublisherEvent('publisher-session-replace-coalesced', {
+      reason,
+      coalescedForMs: Date.now() - lastPublisherSessionReplaceAt,
+    });
+    return Promise.resolve();
+  }
   const work = (async () => {
     await operationTail.catch(() => undefined);
     const request = active;
     if (!request || !capture) {
       throw new Error('Cannot replace publisher session without an active capture');
     }
+    lastPublisherSessionReplaceAt = Date.now();
     logPublisherEvent('publisher-session-replace', {
       ...publisherScopeDetails(request),
       reason,
@@ -628,6 +641,7 @@ window.persistentDesktopPublisher.onSuspend(() => {
       requestedViewers.clear();
       exactViewerWaits.clear();
       publisherSessionReplacePromise = null;
+      lastPublisherSessionReplaceAt = 0;
       window.persistentDesktopPublisher.reportStatus({ state: 'booted' });
     });
 });
