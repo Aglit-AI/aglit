@@ -1,8 +1,9 @@
-import { describe, expect, it, jest } from '@jest/globals';
+import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server.node';
 
+import { describe, expect, it, jest } from '@jest/globals';
+
 import { MarkTodoDoneResponse } from './MarkTodoDoneResponse';
-import type { ReactElement } from 'react';
 
 jest.mock('@/components/shared/SecureMedia', () => ({
   resolveSessionAssetSrc: (paths: Array<string | null | undefined>) => paths.find(Boolean) ?? null,
@@ -47,11 +48,30 @@ describe('MarkTodoDoneResponse', () => {
 
     expect(markup).toContain('✓ Capture final layout proof');
     expect(markup).toContain('Capture final layout proof');
-    expect(markup).toContain('Todo:');
-    expect(markup).toContain('Captured and inspected the finished layout.');
-    expect(markup).toContain('Proof:');
-    expect(markup).toContain('Workspace screenshot');
+    expect(markup).not.toContain('Todo:');
+    expect(markup).not.toContain('Captured and inspected the finished layout.');
+    expect(markup).not.toContain('Proof:');
+    expect(markup).not.toContain('bg-emerald-50');
     expect(markup).toContain('alt="✓ Capture final layout proof"');
     expect(markup).toContain('src="/session-assets/sessions/test/frame.png"');
+  });
+
+  it('uses a neutral text fallback when image proof is unavailable', () => {
+    const markup = renderResponse(
+      <MarkTodoDoneResponse
+        args={{ todoId: 'todo-1' }}
+        result={{
+          todoId: 'todo-1',
+          content: 'Capture final layout proof',
+          status: 'completed',
+          completionSummary: 'Captured and inspected the finished layout.',
+        }}
+      />
+    );
+
+    expect(markup).toContain('Todo:');
+    expect(markup).toContain('Captured and inspected the finished layout.');
+    expect(markup).toContain('bg-muted/40');
+    expect(markup).not.toContain('bg-emerald-50');
   });
 });

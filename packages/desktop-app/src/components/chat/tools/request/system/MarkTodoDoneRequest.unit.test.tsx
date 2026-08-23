@@ -1,0 +1,52 @@
+import type { ReactElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server.node';
+
+import { describe, expect, it, jest } from '@jest/globals';
+
+import { MarkTodoDoneRequest } from './MarkTodoDoneRequest';
+
+jest.mock('@/components/shared/SecureMedia', () => ({
+  resolveSessionAssetSrc: (paths: Array<string | null | undefined>) => paths.find(Boolean) ?? null,
+  SecureImage: ({ alt, className, src }: Record<string, string>) => (
+    <img alt={alt} className={className} src={src} />
+  ),
+}));
+
+jest.mock('@/i18n', () => ({
+  useTypedTranslation: () => ({ t: (key: string) => key }),
+}));
+
+const renderRequest = (element: ReactElement) => renderToStaticMarkup(element);
+
+describe('MarkTodoDoneRequest', () => {
+  it('renders image proof as the primary request preview', () => {
+    const markup = renderRequest(
+      <MarkTodoDoneRequest
+        args={{
+          todoId: 'todo-1',
+          proof: {
+            imageAssetUri: '/session-assets/sessions/test/proof.png',
+            caption: 'Finished result',
+          },
+        }}
+      />
+    );
+
+    expect(markup).toContain('src="/session-assets/sessions/test/proof.png"');
+    expect(markup).toContain('alt="chat.markTodoDone"');
+    expect(markup).not.toContain('todo-1');
+    expect(markup).not.toContain('Finished result');
+    expect(markup).not.toContain('emerald');
+  });
+
+  it('uses neutral metadata when image proof is unavailable', () => {
+    const markup = renderRequest(
+      <MarkTodoDoneRequest args={{ todoId: 'todo-1', proof: { caption: 'Finished result' } }} />
+    );
+
+    expect(markup).toContain('todo-1');
+    expect(markup).toContain('Finished result');
+    expect(markup).toContain('bg-slate-900/60');
+    expect(markup).not.toContain('bg-emerald-50');
+  });
+});

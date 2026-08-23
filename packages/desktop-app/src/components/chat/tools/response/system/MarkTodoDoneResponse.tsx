@@ -80,24 +80,23 @@ export const MarkTodoDoneResponse = memo(({ args, result, isError, _meta }: Tool
               : t('toolResponse.todoCompleted')
           : t('toolResponse.failedToUpdateTodo')
       }
-      description={
-        todoLabel || completionSummary || proofLabel ? (
-          <div className="space-y-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1.5 text-[10px] text-emerald-900">
-            {todoLabel ? (
-              <div className="leading-relaxed">
-                <span className="font-semibold">Todo:</span> {todoLabel}
-              </div>
-            ) : null}
-            {completionSummary ? <div className="leading-relaxed">{completionSummary}</div> : null}
-            {proofLabel ? (
-              <div className="leading-relaxed">
-                <span className="font-semibold">Proof:</span> {proofLabel}
-              </div>
-            ) : null}
-          </div>
-        ) : undefined
-      }
-    />
+    >
+      {todoLabel || completionSummary || proofLabel ? (
+        <div className="space-y-1 rounded-md border border-border bg-muted/40 px-2 py-1.5 text-[10px] text-foreground">
+          {todoLabel ? (
+            <div className="leading-relaxed">
+              <span className="font-semibold">Todo:</span> {todoLabel}
+            </div>
+          ) : null}
+          {completionSummary ? <div className="leading-relaxed">{completionSummary}</div> : null}
+          {proofLabel ? (
+            <div className="leading-relaxed">
+              <span className="font-semibold">Proof:</span> {proofLabel}
+            </div>
+          ) : null}
+        </div>
+      ) : undefined}
+    </ScreenshotPreview>
   );
 });
 MarkTodoDoneResponse.displayName = 'MarkTodoDoneResponse';

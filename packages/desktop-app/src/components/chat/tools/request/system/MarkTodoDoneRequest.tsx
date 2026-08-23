@@ -1,8 +1,11 @@
+import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
 
-import { RequestHeader } from '../../components/BaseToolPreview';
+import { CheckCircle2, XCircle } from 'lucide-react';
+
+import { ScreenshotPreview } from '../../../tool-previews/screenshot-preview';
 import { ToolRequestProps } from '../../shared';
 
 /** Request preview for p1_todo action=mark_done */
@@ -14,15 +17,24 @@ export const MarkTodoDoneRequest = memo(({ args }: ToolRequestProps) => {
   const cancelledReason = args.cancelledReason;
   const notes = args.notes;
   const reason = args.x_aglit_ai_tool_reason;
+  const argsProof =
+    args.proof && typeof args.proof === 'object' && !Array.isArray(args.proof)
+      ? (args.proof as Record<string, unknown>)
+      : null;
+  const proofImageAssetUri =
+    typeof argsProof?.imageAssetUri === 'string' ? argsProof.imageAssetUri : undefined;
+  const proofFrameUrl = proofImageAssetUri ? resolveSessionAssetSrc([proofImageAssetUri]) : null;
+  const proofCaption = typeof argsProof?.caption === 'string' ? argsProof.caption : undefined;
 
   const isCancelling = Boolean(cancelledType);
 
   return (
-    <div className="space-y-1.5">
-      <RequestHeader
-        title={isCancelling ? t('chat.cancelTask') : t('chat.markTodoDone')}
-        reason={reason as string | undefined}
-      />
+    <ScreenshotPreview
+      screenshotUrl={proofFrameUrl ?? undefined}
+      icon={isCancelling ? <XCircle size={12} /> : <CheckCircle2 size={12} />}
+      title={isCancelling ? t('chat.cancelTask') : t('chat.markTodoDone')}
+      reason={reason as string | undefined}
+    >
       <div className="rounded border border-slate-700/60 bg-slate-900/60 px-2 py-1.5 space-y-1">
         <div className="flex items-center gap-1.5 text-[10px]">
           <span className="text-slate-500">{t('toolRequest.labels.todoId')}:</span>
@@ -66,8 +78,14 @@ export const MarkTodoDoneRequest = memo(({ args }: ToolRequestProps) => {
             <span className="text-slate-300 text-[9px]">{notes}</span>
           </div>
         )}
+        {proofCaption && (
+          <div className="flex items-start gap-1.5 text-[10px]">
+            <span className="text-slate-500 shrink-0">{t('toolRequest.labels.proofTool')}:</span>
+            <span className="text-slate-300 text-[9px]">{proofCaption}</span>
+          </div>
+        )}
       </div>
-    </div>
+    </ScreenshotPreview>
   );
 });
 MarkTodoDoneRequest.displayName = 'MarkTodoDoneRequest';
