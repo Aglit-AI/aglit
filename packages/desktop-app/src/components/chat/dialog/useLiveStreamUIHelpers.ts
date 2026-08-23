@@ -4,9 +4,11 @@ import type { LiveStream } from '@aglit-ai/types';
 import {
   getVisualFrames,
   isDesktopStream,
+  isFileStream,
   isStreamRunning,
   isTerminalStream,
 } from '../../../stores/liveStreamStore';
+import { isSessionFileActivityStream } from '../live-stream/sessionFileActivityStream';
 import {
   canRenderInLiveStreamSurface,
   isRunningDesktopLiveStream,
@@ -324,6 +326,7 @@ export function resolvePendingStreamActivation(
 export type CollapsedPreviewClickAction =
   | 'focus-target'
   | 'open-terminal-dialog'
+  | 'open-file-dialog'
   | 'open-desktop-fullscreen'
   | 'none';
 
@@ -335,6 +338,9 @@ export function resolveCollapsedPreviewClickAction(
   }
   if (isTerminalStream(stream)) {
     return 'open-terminal-dialog';
+  }
+  if (isFileStream(stream) || isSessionFileActivityStream(stream)) {
+    return 'open-file-dialog';
   }
   if (isDesktopStream(stream)) {
     return 'open-desktop-fullscreen';

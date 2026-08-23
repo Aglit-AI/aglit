@@ -247,7 +247,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
           ) : null}
         </div>
         <div
-          className={`stream-preview-frame relative flex-shrink-0 overflow-hidden rounded-lg border ${
+          className={`stream-preview-frame pointer-events-none relative flex-shrink-0 overflow-hidden rounded-lg border ${
             selected ? 'border-sky-400/90' : 'border-slate-700/70'
           }`}
           style={aggregateFrameStyle}
@@ -283,7 +283,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
           </span>
         </div>
         <div
-          className={`stream-preview-frame relative flex flex-shrink-0 items-center justify-center overflow-hidden rounded-lg border bg-neutral-950 text-white ${
+          className={`stream-preview-frame pointer-events-none relative flex flex-shrink-0 items-center justify-center overflow-hidden rounded-lg border bg-neutral-950 text-white ${
             selected ? 'border-sky-400/90' : 'border-slate-700/70'
           }`}
           style={frameStyle}
@@ -338,7 +338,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
           ) : null}
         </div>
         <div
-          className={`stream-preview-frame relative flex-shrink-0 overflow-hidden rounded-lg border ${
+          className={`stream-preview-frame pointer-events-none relative flex-shrink-0 overflow-hidden rounded-lg border ${
             selected ? 'border-sky-400/90' : 'border-slate-700/70'
           }`}
           style={frameStyle}
@@ -409,7 +409,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
         ) : null}
       </div>
       <div
-        className={`stream-preview-frame relative flex-shrink-0 overflow-hidden rounded-lg border ${
+        className={`stream-preview-frame pointer-events-none relative flex-shrink-0 overflow-hidden rounded-lg border ${
           selected ? 'border-sky-400/90' : 'border-slate-700/70'
         }`}
         style={frameStyle}
@@ -525,7 +525,7 @@ function CollapsedStreamLoadingPreview({
         </span>
       </div>
       <div
-        className={`stream-preview-frame relative flex flex-shrink-0 items-center justify-center overflow-hidden rounded-lg border bg-neutral-950 text-white ${
+        className={`stream-preview-frame pointer-events-none relative flex flex-shrink-0 items-center justify-center overflow-hidden rounded-lg border bg-neutral-950 text-white ${
           selected ? 'border-sky-400/90' : 'border-slate-700/70'
         }`}
         style={frameStyle}

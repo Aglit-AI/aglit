@@ -103,6 +103,7 @@ import { ChatSettingsDialogPortal } from './ChatSettingsDialogPortal';
 import { ChatToolApprovalDialog } from './ChatToolApprovalDialog';
 import { DesktopChatHeader } from './DesktopChatHeader';
 import { ProviderQuotaDialog } from './ProviderQuotaDialog';
+import { FilePreviewDialog } from './FilePreviewDialog';
 import { TerminalMirroringDialog } from './TerminalMirroringDialog';
 import {
   LIVE_STREAM_HYDRATION_TAIL,
@@ -663,6 +664,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     () => !isExistingRouteChatSession && isMobileLandscapeViewport()
   );
   const [isSplitStreamPaneCollapsed, setIsSplitStreamPaneCollapsed] = useState(false);
+  const [filePreviewStream, setFilePreviewStream] = useState<LiveStream | null>(null);
   const remoteRouteDeviceId = useRemoteRouteStore(state => state.deviceId);
   const remoteRouteWorkspaceId = useRemoteRouteStore(state => state.workspaceId);
   const pushRemoteRoute = useRemoteRouteStore(state => state.pushRoute);
@@ -6714,6 +6716,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         void handleOpenTerminal();
         return;
       }
+      if (clickAction === 'open-file-dialog') {
+        setFilePreviewStream(stream);
+        return;
+      }
       if (clickAction === 'open-desktop-fullscreen') {
         if (isMiniChatDialog) {
           return;
@@ -7519,7 +7525,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           />
         ) : null}
         {!hideOverlayDialogs ? rejectReasonDialog : null}
-        {isSplitLayoutEnabled ? terminalStreamDialog : null}
+        {terminalStreamDialog}
+        <FilePreviewDialog
+          isOpen={Boolean(filePreviewStream)}
+          stream={filePreviewStream}
+          sessionId={sessionIdForStreams ?? sessionForTimeline.id ?? sessionId}
+          workspaceId={workspaceId}
+          deviceId={remoteRouteDeviceId}
+          onClose={() => setFilePreviewStream(null)}
+        />
       </>
     </RemoteCameraProvider>
   );

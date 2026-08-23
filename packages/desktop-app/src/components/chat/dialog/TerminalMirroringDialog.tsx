@@ -1,6 +1,7 @@
 import { useTypedTranslation } from '@/i18n';
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 import type { InferToolOutput, ToolInput, TypedToolId } from '@aglit-ai/types';
 import { X } from 'lucide-react';
@@ -485,7 +486,7 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
     showInfo(t('chat.terminalMirroring.terminalSessionEndedRestart'));
   }, [showInfo, t, terminalStatus]);
 
-  if (!isOpen || !isPublicLayout) {
+  if (!isOpen) {
     return null;
   }
 
@@ -525,11 +526,11 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
     );
   }
 
-  return (
+  const overlay = (
     <div
       className={`${
-        useUniversalWindowedSizing ? 'absolute inset-0' : 'fixed inset-0'
-      } z-50 flex items-center justify-center bg-slate-950/78 backdrop-blur-[6px] pointer-events-auto`}
+        useUniversalWindowedSizing && isPublicLayout ? 'absolute inset-0 z-50' : 'fixed inset-0 z-[200]'
+      } flex items-center justify-center bg-slate-950/78 backdrop-blur-[6px] pointer-events-auto`}
       onClick={handleClose}
       onMouseDown={handleClose}
     >
@@ -594,4 +595,12 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
       </div>
     </div>
   );
+
+  if (useUniversalWindowedSizing && isPublicLayout) {
+    return overlay;
+  }
+  if (typeof document === 'undefined') {
+    return overlay;
+  }
+  return createPortal(overlay, document.body);
 });

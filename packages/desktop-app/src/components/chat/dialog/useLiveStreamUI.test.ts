@@ -831,6 +831,20 @@ describe('useLiveStreamUI helper logic', () => {
         appName: 'Desktop',
       } as any)
     ).toBe('open-desktop-fullscreen');
+    expect(
+      resolveCollapsedPreviewClickAction({
+        streamId: 'file-1',
+        appId: 'file',
+        appName: 'File',
+      } as any)
+    ).toBe('open-file-dialog');
+    expect(
+      resolveCollapsedPreviewClickAction({
+        streamId: 'session-file-activity:session-1',
+        appId: 'file',
+        appName: 'Files',
+      } as any)
+    ).toBe('open-file-dialog');
   });
 
   it('shows collapsed stream previews in mini chats for an existing session', () => {
