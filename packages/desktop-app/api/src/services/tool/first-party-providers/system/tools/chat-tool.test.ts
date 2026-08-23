@@ -2913,6 +2913,46 @@ describe('ChatTool', () => {
       existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
     });
 
+    it('fails an interactive mini-chat follow-up when inactive resume dispatch fails', async () => {
+      const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
+      (invokeSession as jest.Mock).mockResolvedValueOnce(false);
+
+      const fsModule = jest.requireMock('fs') as typeof import('fs');
+      const existsSyncMock = fsModule.existsSync as jest.Mock;
+      const previousExistsSyncImpl = existsSyncMock.getMockImplementation();
+      existsSyncMock.mockImplementation((target: string) => {
+        if (target.includes('mini-chat-session')) {
+          return true;
+        }
+        return previousExistsSyncImpl ? previousExistsSyncImpl(target) : false;
+      });
+      mockHasSessionTimelineEntries.mockImplementation((sessionPath: string) =>
+        sessionPath.includes('mini-chat-session')
+      );
+
+      const result: CallToolResult = await chatTool.execute(
+        {
+          action: 'queue_message',
+          agent_id: 'test-agent',
+          session_id: 'mini-chat-session',
+          message: 'Continue from the mini chat.',
+          client_message_id: 'client-message-1',
+          resume_inactive_session: true,
+        } as any,
+        { agentId: 'root-agent', sessionId: 'mini-chat-session' }
+      );
+
+      expect(result.isError).toBe(true);
+      expect(result.content[0]).toMatchObject({
+        type: 'text',
+        text: expect.stringContaining('provider invocation did not start'),
+      });
+      expect(mockPendingUserMessageService.queue).not.toHaveBeenCalled();
+      expect(mockLogUserMessage).not.toHaveBeenCalled();
+
+      existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
+    });
+
     it('keeps provider recovery continuations hidden in pending delivery and timeline history', async () => {
       const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
       (invokeSession as jest.Mock).mockResolvedValueOnce(false);

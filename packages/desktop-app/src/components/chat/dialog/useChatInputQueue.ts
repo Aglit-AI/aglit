@@ -285,6 +285,12 @@ export const useChatInputQueue = (runtime: any) => {
 
       const removeQueuedMessage = () => {
         removeMessageFromSessionEvents(activeSessionId, clientMessageId);
+        pendingClientMessagesRef.current[activeSessionId] = (
+          pendingClientMessagesRef.current[activeSessionId] ?? []
+        ).filter((message: SessionMessage) => message.clientMessageId !== clientMessageId);
+        if (pendingClientMessagesRef.current[activeSessionId]?.length === 0) {
+          delete pendingClientMessagesRef.current[activeSessionId];
+        }
         const existingConversation = storeState.getConversation(activeSessionId);
         if (existingConversation?.messages) {
           const filteredMessages = existingConversation.messages.filter(
@@ -306,6 +312,27 @@ export const useChatInputQueue = (runtime: any) => {
           }
           return { ...prev, messages: filtered, lastActivity: new Date() };
         });
+      };
+
+      const failQueuedMessage = (error: unknown) => {
+        removeQueuedMessage();
+        delete queuedMessageStartRef.current[activeSessionId];
+        if (
+          lastQueuedMessageRef.current[activeSessionId]?.message === trimmed &&
+          lastQueuedMessageRef.current[activeSessionId]?.timestamp === now
+        ) {
+          delete lastQueuedMessageRef.current[activeSessionId];
+        }
+        if (options.clearInput) {
+          setMessage((current: string) => (current.trim().length > 0 ? current : trimmed));
+        }
+        markSessionActive(activeSessionId, {
+          lastActivity: Date.now(),
+          isStreaming: false,
+          awaitingUserMessage: false,
+        });
+        console.error('❌ [ChatDialog] Queued message retry exhausted:', error);
+        showError('Failed to send follow-up message. Please try again.');
       };
 
       const markQueuedMessageDelivered = (toast?: string) => {
@@ -359,6 +386,7 @@ export const useChatInputQueue = (runtime: any) => {
             arguments: {
               ...queuePayload,
               x_aglit_ai_tool_reason: options.toolReason,
+              x_aglit_ai_risk_score: 20,
               __userInitiated: true,
             },
           },
@@ -424,7 +452,7 @@ export const useChatInputQueue = (runtime: any) => {
               });
             }
           }
-          console.error('❌ [ChatDialog] Queued message retry failed:', lastError);
+          failQueuedMessage(lastError);
         })();
       };
 
@@ -447,13 +475,7 @@ export const useChatInputQueue = (runtime: any) => {
           return true;
         }
         console.error('❌ [ChatDialog] Failed to queue message:', error);
-        showError('Failed to queue message. Please try again.');
-        removeQueuedMessage();
-        markSessionActive(activeSessionId, {
-          lastActivity: Date.now(),
-          isStreaming: false,
-          awaitingUserMessage: false,
-        });
+        failQueuedMessage(error);
         return false;
       } finally {
         queueSubmittingRef.current[activeSessionId] = false;
