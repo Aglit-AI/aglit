@@ -68,7 +68,16 @@ import { publishWebRtcQualityDebugState } from './webRtcQualityDebugState';
 import { createDefaultCloudflareRealtimeViewerBindings } from './cloudflareRealtimePublicApi';
 import { getRemoteUserEmail } from '../../../config/api-auth-storage';
 import { CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED } from './cloudflareRealtimeProtocol';
-import { CloudflareRealtimeViewer } from './cloudflareRealtimeViewer';
+import {
+  CloudflareRealtimeViewer,
+  type CloudflareRealtimeViewerEventHandlers,
+} from './cloudflareRealtimeViewer';
+import {
+  buildCloudflareRealtimeViewerHandoffKey,
+  claimCloudflareRealtimeViewer,
+  consumeCloudflareRealtimeViewerHandoffRequest,
+  parkCloudflareRealtimeViewer,
+} from './cloudflareRealtimeViewerHandoff';
 import { nextRemoteDesktopInputControlUiState } from './remoteDesktopInputControl';
 
 const WEBRTC_CREATE_SESSION_TIMEOUT_MS = 20_000;
@@ -657,6 +666,7 @@ export const useWebRtcLiveStreamViewer = ({
   const viewerQualityLastSampleRef = useRef<ViewerQualityStatsSample | null>(null);
   const viewerQualityLastProgressAtRef = useRef(0);
   const cloudflareRealtimeViewerRef = useRef<CloudflareRealtimeViewer | null>(null);
+  const cloudflareRealtimeViewerHandoffKeyRef = useRef<string | null>(null);
   const isTerminalWebRtcHostError = useCallback(
     (payload: { message?: string; code?: string } | null): boolean => {
       const code = typeof payload?.code === 'string' ? payload.code.toLowerCase() : '';
@@ -783,7 +793,14 @@ export const useWebRtcLiveStreamViewer = ({
       const nextSessionId = webRtcSessionIdRef.current;
       const cloudflareRealtimeViewer = cloudflareRealtimeViewerRef.current;
       const isCloudflareRealtimeViewer = Boolean(cloudflareRealtimeViewer);
+      const stopReason = options?.reason ?? 'unspecified';
+      const handoffKey = cloudflareRealtimeViewerHandoffKeyRef.current;
+      const shouldHandoffCloudflareRealtimeViewer =
+        stopReason === 'viewer-unmount' &&
+        Boolean(cloudflareRealtimeViewer && handoffKey) &&
+        consumeCloudflareRealtimeViewerHandoffRequest(sessionId);
       cloudflareRealtimeViewerRef.current = null;
+      cloudflareRealtimeViewerHandoffKeyRef.current = null;
       if (takeDesktopInputControlRef) {
         takeDesktopInputControlRef.current = null;
       }
@@ -793,7 +810,6 @@ export const useWebRtcLiveStreamViewer = ({
         hasControl: true,
         ownerEmail: null,
       });
-      const stopReason = options?.reason ?? 'unspecified';
       const shouldTerminateRemoteSession = shouldTerminateWebRtcSessionOnStop(
         stopReason,
         options?.terminateRemoteSession
@@ -853,12 +869,16 @@ export const useWebRtcLiveStreamViewer = ({
         webRtcStartupRetryTimerRef.current = null;
       }
       if (cloudflareRealtimeViewer) {
-        void cloudflareRealtimeViewer.close().catch(error => {
-          console.warn(
-            '[WebRTCLiveStreamWindow] Failed to close Cloudflare Realtime viewer',
-            error
-          );
-        });
+        if (shouldHandoffCloudflareRealtimeViewer && handoffKey) {
+          parkCloudflareRealtimeViewer(handoffKey, cloudflareRealtimeViewer);
+        } else {
+          void cloudflareRealtimeViewer.close().catch(error => {
+            console.warn(
+              '[WebRTCLiveStreamWindow] Failed to close Cloudflare Realtime viewer',
+              error
+            );
+          });
+        }
       } else {
         try {
           webRtcInputReliableChannelRef.current?.close();
@@ -922,10 +942,12 @@ export const useWebRtcLiveStreamViewer = ({
             );
           });
       }
-      try {
-        webRtcPeerRef.current?.close();
-      } catch {
-        // ignore
+      if (!shouldHandoffCloudflareRealtimeViewer) {
+        try {
+          webRtcPeerRef.current?.close();
+        } catch {
+          // ignore
+        }
       }
       webRtcPeerRef.current = null;
       webRtcConnectedRef.current = false;
@@ -1162,10 +1184,7 @@ export const useWebRtcLiveStreamViewer = ({
           workspaceId: workspaceId.trim(),
         };
         const bindings = createDefaultCloudflareRealtimeViewerBindings(scope);
-        const viewer = new CloudflareRealtimeViewer({
-          api: bindings.api,
-          correlationId: `viewer:${scope.deviceId}:${scope.streamId}:${Date.now()}`,
-          getSource: () => bindings.getViewerSource(scope),
+        const viewerEventHandlers: CloudflareRealtimeViewerEventHandlers = {
           onDisconnectDiagnostic: diagnostic => {
             if (instanceToken === webRtcInstanceTokenRef.current) {
               recordViewerDebugStep('cloudflare-realtime-disconnect-diagnostic', {
@@ -1227,7 +1246,6 @@ export const useWebRtcLiveStreamViewer = ({
             takeControlRequestedAtRef.current = next.takeControlRequestedAt;
             setDesktopInputControl?.(next.state);
           },
-          viewerEmail: getRemoteUserEmail(),
           onSession: realtimeSessionId => {
             if (instanceToken === webRtcInstanceTokenRef.current) {
               webRtcSessionIdRef.current = realtimeSessionId;
@@ -1284,8 +1302,21 @@ export const useWebRtcLiveStreamViewer = ({
               visibilityState: typeof document === 'undefined' ? null : document.visibilityState,
             });
           },
-        });
+        };
+        const handoffKey = buildCloudflareRealtimeViewerHandoffKey(scope);
+        const handedOffViewer = claimCloudflareRealtimeViewer(handoffKey);
+        const viewer =
+          handedOffViewer ??
+          new CloudflareRealtimeViewer({
+            api: bindings.api,
+            correlationId: `viewer:${scope.deviceId}:${scope.streamId}:${Date.now()}`,
+            getSource: () => bindings.getViewerSource(scope),
+            viewerEmail: getRemoteUserEmail(),
+            ...viewerEventHandlers,
+          });
+        viewer.replaceEventHandlers(viewerEventHandlers);
         cloudflareRealtimeViewerRef.current = viewer;
+        cloudflareRealtimeViewerHandoffKeyRef.current = handoffKey;
         if (takeDesktopInputControlRef) {
           takeDesktopInputControlRef.current = () => {
             takeControlRequestedAtRef.current = Date.now();
@@ -1302,7 +1333,13 @@ export const useWebRtcLiveStreamViewer = ({
         webRtcInputReliableChannelRef.current = realtimeInputTransport;
         webRtcInputVolatileChannelRef.current = realtimeInputTransport;
         setWebRtcInputReady(realtimeInputTransport?.readyState === 'open');
-        await viewer.connect();
+        if (handedOffViewer) {
+          recordViewerDebugStep('cloudflare-realtime-viewer-handoff-claimed', {
+            realtimeSessionId: webRtcSessionIdRef.current,
+          });
+        } else {
+          await viewer.connect();
+        }
         return;
       }
       const createBody = await withWebRtcTimeout(

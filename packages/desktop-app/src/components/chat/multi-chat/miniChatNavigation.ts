@@ -6,11 +6,13 @@ import {
   useWebChatDockStore,
 } from '../../../stores/webChatDockStore';
 import { navigateToRemoteScopedChatSession } from '../../../utils/remoteScopedNavigation';
+import { requestCloudflareRealtimeViewerHandoff } from '../live-stream/cloudflareRealtimeViewerHandoff';
 
 const resolveReturnView = (chat: Pick<MiniChatDescriptor, 'returnView'>): MiniChatReturnView =>
   chat.returnView === 'tasks' ? 'tasks' : 'new-chat';
 
 export function expandMiniChat(chat: MiniChatDescriptor): void {
+  requestCloudflareRealtimeViewerHandoff(chat.sessionId);
   navigateToRemoteScopedChatSession(chat.sessionId, {
     mode: 'text',
     agentId: chat.agentId,
@@ -18,6 +20,10 @@ export function expandMiniChat(chat: MiniChatDescriptor): void {
     deviceId: chat.deviceId,
   });
   usePageStore.getState().setCurrentView('new-chat');
+}
+
+export function requestMiniChatStreamHandoff(sessionId: string): void {
+  requestCloudflareRealtimeViewerHandoff(sessionId);
 }
 
 export function leaveMiniChatSession(

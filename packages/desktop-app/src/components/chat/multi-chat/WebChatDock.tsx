@@ -48,7 +48,9 @@ function MiniChat({
 
   useEffect(() => {
     let cancelled = false;
-    const cachedConversation = useSessionConversationStore.getState().getConversation(chat.sessionId);
+    const cachedConversation = useSessionConversationStore
+      .getState()
+      .getConversation(chat.sessionId);
     if ((cachedConversation?.messages?.length ?? 0) > 0) {
       return;
     }
@@ -142,36 +144,37 @@ function MiniChat({
         onRestore={minimized ? onRestore : undefined}
         onClose={onClose}
       />
-      {minimized ? null : (
-        <div className="min-h-0 flex-1 bg-white">
-          <ChatDialog
-            isOpen={true}
-            onClose={() => onClose(chat)}
-            agentId={chat.agentId}
-            workspaceId={chat.workspaceId}
-            deviceId={chat.deviceId}
-            sessionId={chat.sessionId}
-            mode="text"
-            windowed={true}
-            autoLaunch={Boolean(pendingLaunch?.message?.trim())}
-            initialMessage={pendingLaunch?.message ?? ''}
-            initialAttachments={pendingLaunch?.attachments ?? null}
-            onAutoLaunchComplete={() => {
-              useRemoteNewChatLaunchStore.getState().clearLaunch(chat.sessionId);
-            }}
-            allowSessionActions={true}
-            hideHeader={true}
-            useOverlayChrome={false}
-            useCardChrome={false}
-            containerClassName="aglit-web-mini-chat-dialog h-full max-h-none bg-white"
-            layout="desktop"
-            allowAgentNavigation={false}
-            suppressHeaderBorder={true}
-            suppressPublicStreamPane={true}
-            onRequestExpand={() => onExpand(chat)}
-          />
-        </div>
-      )}
+      <div
+        className={`min-h-0 flex-1 bg-white ${minimized ? 'invisible h-0 overflow-hidden' : ''}`}
+        aria-hidden={minimized}
+      >
+        <ChatDialog
+          isOpen={true}
+          onClose={() => onClose(chat)}
+          agentId={chat.agentId}
+          workspaceId={chat.workspaceId}
+          deviceId={chat.deviceId}
+          sessionId={chat.sessionId}
+          mode="text"
+          windowed={true}
+          autoLaunch={Boolean(pendingLaunch?.message?.trim())}
+          initialMessage={pendingLaunch?.message ?? ''}
+          initialAttachments={pendingLaunch?.attachments ?? null}
+          onAutoLaunchComplete={() => {
+            useRemoteNewChatLaunchStore.getState().clearLaunch(chat.sessionId);
+          }}
+          allowSessionActions={true}
+          hideHeader={true}
+          useOverlayChrome={false}
+          useCardChrome={false}
+          containerClassName="aglit-web-mini-chat-dialog h-full max-h-none bg-white"
+          layout="desktop"
+          allowAgentNavigation={false}
+          suppressHeaderBorder={true}
+          suppressPublicStreamPane={true}
+          onRequestExpand={() => onExpand(chat)}
+        />
+      </div>
     </article>
   );
 }

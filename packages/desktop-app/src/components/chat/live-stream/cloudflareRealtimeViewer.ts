@@ -80,10 +80,23 @@ export type CloudflareRealtimeViewerOptions = {
   viewerEmail?: string | null;
 };
 
+export type CloudflareRealtimeViewerEventHandlers = Pick<
+  CloudflareRealtimeViewerOptions,
+  | 'onCursor'
+  | 'onDisconnectDiagnostic'
+  | 'onInputStateChange'
+  | 'onInputControlState'
+  | 'onPeer'
+  | 'onSession'
+  | 'onStateChange'
+  | 'onStream'
+>;
+
 export class CloudflareRealtimeViewer {
   private readonly options: CloudflareRealtimeViewerOptions;
   private readonly createPeer: (configuration: RTCConfiguration) => RTCPeerConnection;
   private peer: RTCPeerConnection | null = null;
+  private remoteStream: MediaStream | null = null;
   private inputChannel: RTCDataChannel | null = null;
   private sessionId: string | null = null;
   private publisherSessionId: string | null = null;
@@ -196,6 +209,51 @@ export class CloudflareRealtimeViewer {
         void viewer.close();
       },
     };
+  }
+
+  get isReusable(): boolean {
+    return !this.closed && this.peer?.signalingState !== 'closed';
+  }
+
+  replaceEventHandlers(handlers: CloudflareRealtimeViewerEventHandlers): void {
+    this.options.onCursor = handlers.onCursor;
+    this.options.onDisconnectDiagnostic = handlers.onDisconnectDiagnostic;
+    this.options.onInputStateChange = handlers.onInputStateChange;
+    this.options.onInputControlState = handlers.onInputControlState;
+    this.options.onPeer = handlers.onPeer;
+    this.options.onSession = handlers.onSession;
+    this.options.onStateChange = handlers.onStateChange;
+    this.options.onStream = handlers.onStream;
+
+    handlers.onPeer?.(this.peer);
+    if (this.sessionId) {
+      handlers.onSession?.(this.sessionId);
+    }
+    handlers.onStream?.(this.remoteStream);
+    handlers.onInputStateChange?.(this.inputChannel?.readyState === 'open');
+    if (this.lastControlState) {
+      handlers.onInputControlState?.(this.lastControlState);
+    }
+    handlers.onStateChange?.(
+      this.closed
+        ? 'closed'
+        : this.peer?.connectionState === 'connected'
+          ? 'connected'
+          : this.peer
+            ? 'connecting'
+            : 'reconnecting'
+    );
+  }
+
+  detachEventHandlers(): void {
+    this.options.onCursor = undefined;
+    this.options.onDisconnectDiagnostic = undefined;
+    this.options.onInputStateChange = undefined;
+    this.options.onInputControlState = undefined;
+    this.options.onPeer = undefined;
+    this.options.onSession = undefined;
+    this.options.onStateChange = undefined;
+    this.options.onStream = undefined;
   }
 
   async connect(): Promise<void> {
@@ -322,7 +380,8 @@ export class CloudflareRealtimeViewer {
           },
           { once: true }
         );
-        this.options.onStream?.(event.streams[0] ?? new MediaStream([event.track]));
+        this.remoteStream = event.streams[0] ?? new MediaStream([event.track]);
+        this.options.onStream?.(this.remoteStream);
       }
     });
     // Cloudflare permits the DataChannel transport to be established once per provider session.
@@ -992,10 +1051,7 @@ export class CloudflareRealtimeViewer {
             CLOUDFLARE_ICE_DISCONNECTED_RECONNECT_GRACE_MS
           )
         ) {
-          this.scheduleReconnect(
-            CLOUDFLARE_ICE_DISCONNECTED_RECONNECT_GRACE_MS,
-            'reconnect-retry'
-          );
+          this.scheduleReconnect(CLOUDFLARE_ICE_DISCONNECTED_RECONNECT_GRACE_MS, 'reconnect-retry');
         }
       }
     });
@@ -1066,6 +1122,7 @@ export class CloudflareRealtimeViewer {
     const peer = this.peer;
     this.disposeControlPlane();
     this.peer = null;
+    this.remoteStream = null;
     peer?.close();
     this.options.onPeer?.(null);
     this.options.onStream?.(null);

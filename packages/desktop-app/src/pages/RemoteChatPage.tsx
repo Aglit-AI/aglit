@@ -38,7 +38,10 @@ import {
 import { ChatDialog } from '../components/chat/dialog/ChatDialog';
 import type { ChatDialogWorkspaceBrandingScope } from '../components/chat/dialog/types';
 import { CompactChatHeader } from '../components/chat/multi-chat/CompactChatHeader';
-import { leaveMiniChatSession } from '../components/chat/multi-chat/miniChatNavigation';
+import {
+  leaveMiniChatSession,
+  requestMiniChatStreamHandoff,
+} from '../components/chat/multi-chat/miniChatNavigation';
 import { OneTimeCodeField } from '../components/shared/OneTimeCodeField';
 import { resolveScopedSecureMediaUrl } from '../components/shared/SecureMedia';
 import {
@@ -1401,6 +1404,7 @@ export function RemoteChatPage({
   ]);
   const handleMinimizeCompactChat = useCallback(
     (chat: MiniChatDescriptor) => {
+      requestMiniChatStreamHandoff(chat.sessionId);
       openDockChat(chat);
       leaveMiniChatSession(chat);
     },

@@ -71,7 +71,7 @@ desktop streams.
 On managed VMs the default `pnpm run dev` leaves Electron off so it does not collide with the
 packaged runtime. In that mode the local Public API must proxy device tunnels to
 `AGLIT_LOCAL_REMOTE_ACCESS_PORT` (49118, the packaged deploy supervisor), not the unused 55218
-Electron port. `https://app.aglit.dev` is a local-dev surface: the worker uses
+Electron port. `https://app.aglit.dev` is the canonical local-dev surface: the worker uses
 `DEV_REMOTE_ACCESS_ORIGIN` instead of `https://{deviceId}-api.aglit.dev`.
 The local Public API worker executes locally so `/remote-access/api/auth` can reach the
 packaged supervisor at `DEV_REMOTE_ACCESS_ORIGIN` (`127.0.0.1:49118`). Wrangler `--remote`
@@ -87,6 +87,31 @@ can both find the live stream. Unpackaged desktop-dev may still probe `8787` as
 its primary store.
 An empty local source list must not `forceRestart` the host publisher; that tears
 down a healthy session registered in a different store.
+
+## Mini-chat stream continuity
+
+Mini-chat minimize is a layout-only state change. The chat dialog and its active media viewer stay
+mounted while the body is hidden, so minimizing and restoring cannot tear down WebRTC.
+
+Expanding a mini chat into the main chat panel, or minimizing the main panel back into the dock,
+changes React ownership. Those explicit navigation actions request a short viewer handoff. The old
+surface parks the Cloudflare Realtime viewer, detaches its UI callbacks, and the new surface claims
+the same viewer by agent, device, workspace, chat session, and stream identity. Claiming replays the
+current peer, media stream, input state, and control state into the new UI without renegotiation.
+If no matching surface claims it within five seconds, the parked viewer closes normally.
+
+```text
+mini chat --expand--> main chat panel
+    |                     ^
+    +-- park viewer ------+ claim same viewer
+
+main chat panel --minimize--> mini chat
+    |                         ^
+    +-- park viewer ----------+ claim same viewer
+```
+
+Closing a chat or navigating away without one of these explicit transitions does not request a
+handoff and closes the viewer immediately.
 
 Production uses the same auth bootstrap path: the public API worker proxies
 `POST /remote-access/api/auth` to the device alias. Cloudflare origin pages such as
