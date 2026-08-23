@@ -198,7 +198,7 @@ export function WebChatDock({ chats, onClose, onExpand }: WebChatDockProps) {
 
   return (
     <section
-      className="aglit-web-chat-dock pointer-events-none fixed inset-x-0 bottom-0 z-40 hidden max-w-full items-end justify-end gap-2 overflow-x-auto p-2 min-[900px]:flex"
+      className="aglit-web-chat-dock pointer-events-none fixed inset-x-0 bottom-0 z-[120] hidden max-w-full items-end justify-end gap-2 overflow-x-auto p-2 min-[900px]:flex"
       aria-label="Open chats"
     >
       {chats.map(chat => (

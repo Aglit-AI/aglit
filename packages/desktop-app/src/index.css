@@ -12,6 +12,14 @@
   border-radius: 4px !important;
 }
 
+.aglit-web-chat-dock {
+  z-index: 120;
+}
+
+body.aglit-stream-fullscreen-active .aglit-web-chat-dock {
+  z-index: 120;
+}
+
 .aglit-web-mini-chat .aglit-web-mini-chat-dialog,
 .aglit-web-mini-chat footer {
   border-radius: 0 0 4px 4px !important;

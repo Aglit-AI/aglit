@@ -1,3 +1,4 @@
+import type { KeyboardEvent } from 'react';
 import { Maximize2, Minimize2, User, X } from 'lucide-react';
 
 import {
@@ -65,6 +66,7 @@ export function CompactChatHeader({
   const title = chat.title.trim() || 'Chat';
   const ticketLabel = chat.ticketLabel?.trim() || chat.taskId?.trim() || '';
   const isMini = density === 'mini';
+  const isMinimizedBar = Boolean(onRestore) && !onExpand && !onMinimize;
   const buttonClassName = isMini
     ? 'inline-flex h-6 w-6 items-center justify-center rounded-full text-neutral-600 transition hover:bg-neutral-100 hover:text-neutral-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20'
     : 'inline-flex h-8 w-8 items-center justify-center rounded-full text-neutral-600 transition hover:bg-neutral-100 hover:text-neutral-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20';
@@ -74,7 +76,21 @@ export function CompactChatHeader({
     <header
       className={`flex shrink-0 items-center border-b border-neutral-200 bg-white ${
         isMini ? 'h-11 gap-2 px-2' : 'h-14 gap-3 px-3'
-      }`}
+      } ${isMinimizedBar ? 'cursor-pointer' : ''}`}
+      {...(isMinimizedBar
+        ? {
+            role: 'button' as const,
+            tabIndex: 0,
+            'aria-label': title ? `Restore ${title}` : 'Restore chat',
+            onClick: () => onRestore?.(chat),
+            onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                onRestore?.(chat);
+              }
+            },
+          }
+        : {})}
     >
       <ParticipantStack participants={chat.participants} density={density} />
       <div className="min-w-0 flex-1 text-left">
@@ -86,7 +102,7 @@ export function CompactChatHeader({
         >
           {title}
         </span>
-        {ticketLabel ? (
+        {ticketLabel && !isMinimizedBar ? (
           <span
             className={`block truncate font-medium text-neutral-500 ${
               isMini ? 'text-[11px] leading-tight' : 'text-[11px]'
@@ -96,23 +112,14 @@ export function CompactChatHeader({
           </span>
         ) : null}
       </div>
-      <MiniChatSettingsPopover
-        chat={chat}
-        isMini={isMini}
-        buttonClassName={buttonClassName}
-        iconClassName={iconClassName}
-      />
-      {onRestore ? (
-        <button
-          type="button"
-          onClick={() => onRestore(chat)}
-          className={buttonClassName}
-          aria-label={title ? `Restore ${title}` : 'Restore chat'}
-          title="Restore chat"
-        >
-          <Maximize2 className={iconClassName} aria-hidden="true" />
-        </button>
-      ) : null}
+      {isMinimizedBar ? null : (
+        <MiniChatSettingsPopover
+          chat={chat}
+          isMini={isMini}
+          buttonClassName={buttonClassName}
+          iconClassName={iconClassName}
+        />
+      )}
       {onExpand ? (
         <button
           type="button"
@@ -143,7 +150,10 @@ export function CompactChatHeader({
       ) : null}
       <button
         type="button"
-        onClick={() => onClose(chat)}
+        onClick={event => {
+          event.stopPropagation();
+          onClose(chat);
+        }}
         className={buttonClassName}
         aria-label={title ? `Close ${title}` : 'Close chat'}
         title="Close chat"
