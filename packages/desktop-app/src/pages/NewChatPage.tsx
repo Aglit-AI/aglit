@@ -5500,7 +5500,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       (canUseWindowedOverlay && !isElectronDefaultStreamOnlySession(streamOnlySessionId));
     if (
       !shouldAutostartDesktopStream ||
-      concreteRouteSessionId ||
+      (!isRemoteScopedLocation() && concreteRouteSessionId) ||
       !agentId ||
       !remoteScopedChatAgentReady ||
       (isRemoteScopedRoute && !remoteScopedAgentReady)
@@ -5516,7 +5516,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       autostartAgentId,
       autostartDeviceId || 'device',
       autostartWorkspaceId || 'workspace',
-      concreteRouteSessionId || 'draft',
+      isRemoteScopedLocation() ? streamOnlySessionId || 'stream-only' : concreteRouteSessionId || 'draft',
     ].join(':');
     const autostartLeaseKey = getDesktopAutostartLeaseKey({
       agentId: autostartAgentId,
@@ -5859,7 +5859,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
       const workspaceId =
         effectiveRemoteWorkspaceTaskScopeId ||
         (!isDefaultSelectedWorkspace ? selectedWorkspace.id : undefined);
-      const shouldUseAutostartLease = shouldSuppressErrorToast && !concreteRouteSessionId;
+      const shouldUseAutostartLease =
+        shouldSuppressErrorToast && (!concreteRouteSessionId || isRemoteScopedRoute);
       const autostartLeaseKey = shouldUseAutostartLease
         ? getDesktopAutostartLeaseKey({
             agentId,
@@ -6061,11 +6062,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
       getCreatedSessionAgentId,
       isDefaultSelectedWorkspace,
       preservedStreamSessionId,
-      remoteHeaderSelectedDeviceId,
-      remoteScopeDeviceId,
+      effectiveRemoteDeviceId,
       effectiveRemoteWorkspaceTaskScopeId,
+      isRemoteScopedRoute,
       routeChatAgentId,
-      routeDeviceId,
       selectedWorkspace.id,
       setSelectedLiveStream,
       sessionLaunchAgentId,
@@ -6086,7 +6086,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
       isElectronDesktopContext() ||
       !remoteScopedAgentReady ||
       !remoteScopedDesktopStreamAuthReady ||
-      concreteRouteSessionId ||
       desktopLiveStream?.status === 'running' ||
       desktopStreamStartPromiseRef.current
     ) {
