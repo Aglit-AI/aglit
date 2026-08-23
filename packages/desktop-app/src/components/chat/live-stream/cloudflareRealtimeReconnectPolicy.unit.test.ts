@@ -16,18 +16,18 @@ import {
 describe('Cloudflare Realtime media reconnect policy', () => {
   it.each([
     'peer-connection-failed',
-    'peer-connection-disconnected',
     'remote-video-track-ended',
     'reconnect-retry',
     'reconnect-attempt-failed',
-    'input-never-opened',
-    'input-channel-closed',
-    'input-channel-error',
   ])('replaces the media session when %s', reason => {
     expect(shouldReplaceCloudflareRealtimeMediaSession(reason)).toBe(true);
   });
 
   it.each([
+    'peer-connection-disconnected',
+    'input-never-opened',
+    'input-channel-closed',
+    'input-channel-error',
     'input-ack-timeout',
     'input-control-ready-timeout',
     'input-heartbeat-timeout',
@@ -99,13 +99,13 @@ describe('Cloudflare Realtime media reconnect policy', () => {
     expect(shouldReconnectCloudflareRealtimeOnIceDisconnected(1_500)).toBe(false);
   });
 
-  it('recovers frozen media after ICE stays disconnected past the grace period', () => {
+  it('does not replace decoded video because ICE stays disconnected', () => {
     expect(
       shouldReconnectCloudflareRealtimeOnIceDisconnected(
         CLOUDFLARE_ICE_DISCONNECTED_RECONNECT_GRACE_MS
       )
-    ).toBe(true);
-    expect(shouldReplaceCloudflareRealtimeMediaSession('peer-connection-disconnected')).toBe(true);
+    ).toBe(false);
+    expect(shouldReplaceCloudflareRealtimeMediaSession('peer-connection-disconnected')).toBe(false);
   });
 
   it('only disposes the input DataChannel when that channel is actually dead', () => {

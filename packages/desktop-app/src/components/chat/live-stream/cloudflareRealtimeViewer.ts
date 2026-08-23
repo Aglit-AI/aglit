@@ -23,7 +23,6 @@ import {
   createCloudflareRealtimeDisconnectDiagnostic,
 } from './cloudflareRealtimeDiagnostics';
 import {
-  CLOUDFLARE_ICE_DISCONNECTED_RECONNECT_GRACE_MS,
   pruneTimedOutReliableInputAcks,
   shouldDisposeCloudflareRealtimeInputOnControlFailure,
   shouldReplaceCloudflareRealtimeMediaSession,
@@ -846,11 +845,8 @@ export class CloudflareRealtimeViewer {
       protocolEnabled: this.inputControlProtocolEnabled,
       pendingTakeControl: this.pendingTakeControl,
     });
-    if (peerState === 'failed' || peerState === 'disconnected') {
-      this.scheduleReconnect(
-        0,
-        peerState === 'failed' ? 'peer-connection-failed' : 'peer-connection-disconnected'
-      );
+    if (peerState === 'failed') {
+      this.scheduleReconnect(0, 'peer-connection-failed');
       return;
     }
     if (!channel || channel.readyState !== 'open') {
@@ -988,14 +984,7 @@ export class CloudflareRealtimeViewer {
         this.emitDisconnectDiagnostic('peer-connection-failed', { delayMs: 0, peer });
         this.scheduleReconnect(0, 'peer-connection-failed');
       } else if (peer.connectionState === 'disconnected') {
-        this.emitDisconnectDiagnostic('peer-connection-disconnected', {
-          delayMs: CLOUDFLARE_ICE_DISCONNECTED_RECONNECT_GRACE_MS,
-          peer,
-        });
-        this.scheduleReconnect(
-          CLOUDFLARE_ICE_DISCONNECTED_RECONNECT_GRACE_MS,
-          'peer-connection-disconnected'
-        );
+        this.emitDisconnectDiagnostic('peer-connection-disconnected', { peer });
       }
     });
   }

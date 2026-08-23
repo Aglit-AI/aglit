@@ -136,7 +136,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
     }
   });
 
-  it('replaces the viewer after connect when input closes during visual negotiation', async () => {
+  it('keeps decoded video when input closes during visual negotiation', async () => {
     jest.useFakeTimers();
     try {
       const firstPeer = makePeer();
@@ -220,8 +220,8 @@ describe('CloudflareRealtimeViewer control plane', () => {
         await Promise.resolve();
       }
 
-      expect(api.createSession).toHaveBeenCalledTimes(2);
-      expect(firstPeer.close).toHaveBeenCalled();
+      expect(api.createSession).toHaveBeenCalledTimes(1);
+      expect(firstPeer.close).not.toHaveBeenCalled();
       await viewer.close();
     } finally {
       jest.useRealTimers();
@@ -421,11 +421,9 @@ describe('CloudflareRealtimeViewer control plane', () => {
       expect(api.createSession).toHaveBeenCalledTimes(1);
       expect(mediaPeer.close).not.toHaveBeenCalled();
 
-      await jest.advanceTimersByTimeAsync(1);
-      for (let attempt = 0; attempt < 30 && api.createSession.mock.calls.length < 2; attempt += 1) {
-        await Promise.resolve();
-      }
-      expect(api.createSession).toHaveBeenCalledTimes(2);
+      await jest.advanceTimersByTimeAsync(8_000);
+      expect(api.createSession).toHaveBeenCalledTimes(1);
+      expect(mediaPeer.close).not.toHaveBeenCalled();
       await viewer.close();
     } finally {
       jest.useRealTimers();

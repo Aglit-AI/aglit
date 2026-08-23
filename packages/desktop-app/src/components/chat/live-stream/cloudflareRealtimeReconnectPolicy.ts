@@ -2,14 +2,9 @@ export const CLOUDFLARE_ICE_DISCONNECTED_RECONNECT_GRACE_MS = 8_000;
 
 const MEDIA_SESSION_REPLACE_REASONS = new Set([
   'peer-connection-failed',
-  'peer-connection-disconnected',
   'remote-video-track-ended',
   'reconnect-retry',
   'reconnect-attempt-failed',
-  // The DataChannel itself is gone, so SCTP/input cannot recover on this peer.
-  'input-never-opened',
-  'input-channel-closed',
-  'input-channel-error',
 ]);
 
 const CONTROL_PLANE_FAILURE_REASONS = new Set([
@@ -36,8 +31,8 @@ export const isCloudflareRealtimeControlPlaneFailure = (reason: string): boolean
   CONTROL_PLANE_FAILURE_REASONS.has(reason);
 
 export const shouldReconnectCloudflareRealtimeOnIceDisconnected = (
-  disconnectedForMs: number
-): boolean => disconnectedForMs >= CLOUDFLARE_ICE_DISCONNECTED_RECONNECT_GRACE_MS;
+  _disconnectedForMs: number
+): boolean => false;
 
 export const shouldDisposeCloudflareRealtimeInputOnControlFailure = (reason: string): boolean =>
   INPUT_CHANNEL_DEAD_REASONS.has(reason);
