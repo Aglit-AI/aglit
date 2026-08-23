@@ -43,7 +43,6 @@ import { useFocusedLiveStreamStore } from '../../../stores/focusedLiveStreamStor
 import {
   type SessionStreamMap,
   isStreamRunning,
-  isTerminalStream,
   useLiveStreamStore,
 } from '../../../stores/liveStreamStore';
 import { usePageStore } from '../../../stores/pageStore';
@@ -82,11 +81,7 @@ import {
 } from '../RemoteCameraCapture';
 import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
-import {
-  canRenderInLiveStreamSurface,
-  isDesktopLiveStream,
-} from '../live-stream/liveStreamSurfaceEligibility';
-import { isSessionFileActivityStream } from '../live-stream/sessionFileActivityStream';
+import { canRenderInLiveStreamSurface } from '../live-stream/liveStreamSurfaceEligibility';
 import { ChatInputPanel } from '../shared/ChatInputPanel';
 import {
   SKETCH_APP_ICON,
@@ -180,6 +175,7 @@ import { useLiveStreamUI } from './useLiveStreamUI';
 import {
   getVisibleCollapsedStreams,
   isFreshPublicVisualStream,
+  resolveCollapsedPreviewClickAction,
   shouldAllowPublicSidebarStreamPane,
   shouldShowCollapsedStreamPreviews,
   shouldUseMobileFullscreenStreamLayout,
@@ -574,7 +570,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     initialActiveStreamId = null,
     publicStreamSessionId = null,
     suppressPublicStreamPane = false,
-    onRequestExpand,
+    onRequestExpand: _onRequestExpand,
     voiceInputModeOverride,
     allowAppCapture,
     allowCameraCapture,
@@ -5681,13 +5677,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
   const effectivePublicComputerButtonActive =
     isPublicComputerButtonActive || isExpandedDesktopStreamActive;
-  const terminalPaneRequested = terminalDialogOpen || preferTerminalStreamOpen;
   const isTerminalVisibleInPublicPane = Boolean(
-    terminalPaneRequested &&
+    preferTerminalStreamOpen &&
     (shouldUseDesktopSplitLayout ||
       (isRemoteScopedWorkspaceTerminalSurface && enableInlineRemoteStreamLayout))
   );
-  const effectiveTerminalButtonActive = terminalPaneRequested;
+  const effectiveTerminalButtonActive = terminalDialogOpen || preferTerminalStreamOpen;
   const livePublicPaneStream = canRenderInLiveStreamSurface(publicPaneStream)
     ? publicPaneStream
     : null;
@@ -6712,66 +6707,39 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const handleCollapsedPreviewExpand = useCallback(
     (previewSessionId: string, stream: LiveStream) => {
-      const focusTarget = resolveToolPreviewFocusTarget({
-        metadata: stream as unknown as Record<string, unknown>,
-      });
-      const opensInStreamPane: boolean =
-        isDesktopLiveStream(stream) ||
-        isTerminalStream(stream) ||
-        isSessionFileActivityStream(stream);
-      if (focusTarget && !opensInStreamPane) {
-        void focusToolPreviewTarget({
-          target: focusTarget,
-          agentId: stream.agentId ?? agentId,
-          sessionId: previewSessionId,
-        }).catch(error => {
-          console.warn('[ChatDialog] Failed to focus collapsed stream target:', error);
-          openLiveStreamWithTracking(
-            previewSessionId,
-            stream.streamId,
-            'collapsed_preview_fallback'
-          );
-        });
+      const clickAction = resolveCollapsedPreviewClickAction(stream);
+      if (clickAction === 'open-terminal-dialog') {
+        void handleOpenTerminal();
         return;
       }
-      if (isDesktopSplitLayout) {
-        setIsSplitStreamPaneCollapsed(false);
-      }
-      if (isMiniChatDialog) {
-        const streamOwnerSessionId = stream.sessionId?.trim() || previewSessionId;
-        openLiveStreamWithTracking(previewSessionId, stream.streamId, 'mini_chat_preview');
-        if (streamOwnerSessionId !== previewSessionId) {
-          useFocusedLiveStreamStore.getState().setSelectedStream({
-            sessionId: streamOwnerSessionId,
-            streamId: stream.streamId,
-          });
+      if (clickAction === 'open-desktop-fullscreen') {
+        if (isMiniChatDialog) {
+          return;
         }
-        onRequestExpand?.();
-        return;
-      }
-      if (windowed || isPublicLayout || !hasElectronOverlay) {
+        if (isDesktopSplitLayout) {
+          setIsSplitStreamPaneCollapsed(false);
+        }
         openLiveStreamWithTracking(previewSessionId, stream.streamId, 'collapsed_preview');
         return;
       }
-      openOverlay({
+      if (clickAction !== 'focus-target') {
+        return;
+      }
+      const focusTarget = resolveToolPreviewFocusTarget({
+        metadata: stream as unknown as Record<string, unknown>,
+      });
+      if (!focusTarget) {
+        return;
+      }
+      void focusToolPreviewTarget({
+        target: focusTarget,
+        agentId: stream.agentId ?? agentId,
         sessionId: previewSessionId,
-        skipMinimize: true,
-        onFailure: () => {
-          openLiveStreamWithTracking(previewSessionId, stream.streamId, 'collapsed_preview');
-        },
+      }).catch(error => {
+        console.warn('[ChatDialog] Failed to focus collapsed stream target:', error);
       });
     },
-    [
-      agentId,
-      hasElectronOverlay,
-      isDesktopSplitLayout,
-      isMiniChatDialog,
-      isPublicLayout,
-      onRequestExpand,
-      openLiveStreamWithTracking,
-      openOverlay,
-      windowed,
-    ]
+    [agentId, handleOpenTerminal, isDesktopSplitLayout, isMiniChatDialog, openLiveStreamWithTracking]
   );
   const visibleCollapsedStreams = useMemo(() => {
     if (
@@ -6793,9 +6761,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       shouldRenderPublicSplitLayout,
       livePublicPaneStream,
       intendedPublicPaneStream: publicPaneStream,
+      includeDesktopStream: isCompactPublicViewport && !isMiniChatDialog,
     });
   }, [
     hasVisibleChatMessages,
+    isCompactPublicViewport,
     isExistingRouteChatSession,
     isMiniChatDialog,
     isPublicLayout,
@@ -7389,9 +7359,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setShowAvatarApprovalDialog(false);
   }, [clearStickyApproval, dismissApproval, setShowAvatarApprovalDialog]);
 
-  const shouldRenderTerminalDialog =
-    terminalDialogOpen &&
-    (!isPublicLayout || (!shouldRenderPublicSplitLayout && !shouldRenderPublicStreamOnlyLayout));
+  const shouldRenderTerminalDialog = Boolean(
+    terminalDialogOpen && !isTerminalVisibleInPublicPane
+  );
   const terminalStreamDialog = shouldRenderTerminalDialog ? (
     <TerminalMirroringDialog
       isOpen={true}

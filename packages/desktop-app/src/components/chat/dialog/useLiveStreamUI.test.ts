@@ -4,6 +4,7 @@ import {
   getMostRecentStream,
   getVisibleCollapsedStreams,
   isPublicLiveStreamHoldActive,
+  resolveCollapsedPreviewClickAction,
   getPersistedLastLiveStreamId,
   persistLastLiveStreamId,
   PUBLIC_LIVE_STREAM_TOOL_HOLD_MS,
@@ -460,7 +461,7 @@ describe('useLiveStreamUI helper logic', () => {
     expect(result.map(stream => stream.streamId)).toEqual([]);
   });
 
-  it('keeps public thumbnails visible when the public stream pane is suppressed', () => {
+  it('keeps non-desktop thumbnails visible when the public stream pane is suppressed', () => {
     const desktopStream = {
       streamId: 'display-1',
       appId: 'desktop',
@@ -468,16 +469,60 @@ describe('useLiveStreamUI helper logic', () => {
       status: 'running',
       frames: [{ type: 'visual', path: 'desktop.jpg', timestamp: 1 }],
     } as any;
+    const browserStream = {
+      streamId: 'browser-1',
+      appId: 'com.google.Chrome',
+      type: 'browser',
+      status: 'running',
+      frames: [{ type: 'visual', path: 'browser.jpg', timestamp: 2 }],
+    } as any;
 
     const result = getVisibleCollapsedStreams({
-      orderedStreams: [desktopStream],
+      orderedStreams: [desktopStream, browserStream],
       isPublicLayout: true,
       suppressPublicStreamPane: true,
       shouldRenderPublicSplitLayout: true,
       livePublicPaneStream: desktopStream,
+      includeDesktopStream: false,
     });
 
-    expect(result.map(stream => stream.streamId)).toEqual(['display-1']);
+    expect(result.map(stream => stream.streamId)).toEqual(['browser-1']);
+  });
+
+  it('hides desktop stream thumbnails unless compact fullscreen control is enabled', () => {
+    const desktopStream = {
+      streamId: 'display-1',
+      appId: 'desktop',
+      type: 'visual',
+      status: 'running',
+      frames: [{ type: 'visual', path: 'desktop.jpg', timestamp: 1 }],
+    } as any;
+    const browserStream = {
+      streamId: 'browser-1',
+      appId: 'com.google.Chrome',
+      type: 'browser',
+      status: 'running',
+      frames: [{ type: 'visual', path: 'browser.jpg', timestamp: 2 }],
+    } as any;
+
+    const withoutDesktop = getVisibleCollapsedStreams({
+      orderedStreams: [desktopStream, browserStream],
+      isPublicLayout: false,
+      shouldRenderPublicSplitLayout: false,
+      livePublicPaneStream: null,
+      includeDesktopStream: false,
+    });
+    const withDesktop = getVisibleCollapsedStreams({
+      orderedStreams: [browserStream, desktopStream],
+      isPublicLayout: true,
+      suppressPublicStreamPane: true,
+      shouldRenderPublicSplitLayout: false,
+      livePublicPaneStream: null,
+      includeDesktopStream: true,
+    });
+
+    expect(withoutDesktop.map(stream => stream.streamId)).toEqual(['browser-1']);
+    expect(withDesktop.map(stream => stream.streamId)).toEqual(['display-1', 'browser-1']);
   });
 
   it('uses a full-screen stream layout after a compact public thumbnail selection', () => {
@@ -755,6 +800,37 @@ describe('useLiveStreamUI helper logic', () => {
         hasVisibleChatMessages: true,
       })
     ).toBe(true);
+  });
+
+  it('routes collapsed preview clicks to focus, terminal dialog, or compact desktop control', () => {
+    expect(
+      resolveCollapsedPreviewClickAction({
+        streamId: 'browser-1',
+        appId: 'com.google.Chrome',
+        appName: 'Chrome',
+      } as any)
+    ).toBe('focus-target');
+    expect(
+      resolveCollapsedPreviewClickAction({
+        streamId: 'app-1',
+        appId: 'com.apple.finder',
+        appName: 'Finder',
+      } as any)
+    ).toBe('focus-target');
+    expect(
+      resolveCollapsedPreviewClickAction({
+        streamId: 'term-1',
+        appId: 'terminal',
+        appName: 'Terminal',
+      } as any)
+    ).toBe('open-terminal-dialog');
+    expect(
+      resolveCollapsedPreviewClickAction({
+        streamId: 'display-1',
+        appId: 'desktop',
+        appName: 'Desktop',
+      } as any)
+    ).toBe('open-desktop-fullscreen');
   });
 
   it('shows collapsed stream previews in mini chats for an existing session', () => {

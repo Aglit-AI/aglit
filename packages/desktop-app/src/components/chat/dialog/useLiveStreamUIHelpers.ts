@@ -1,7 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { LiveStream } from '@aglit-ai/types';
-import { getVisualFrames, isDesktopStream, isStreamRunning } from '../../../stores/liveStreamStore';
+import {
+  getVisualFrames,
+  isDesktopStream,
+  isStreamRunning,
+  isTerminalStream,
+} from '../../../stores/liveStreamStore';
 import {
   canRenderInLiveStreamSurface,
   isRunningDesktopLiveStream,
@@ -316,6 +321,27 @@ export function resolvePendingStreamActivation(
   return streamExists ? pendingStreamId : null;
 }
 
+export type CollapsedPreviewClickAction =
+  | 'focus-target'
+  | 'open-terminal-dialog'
+  | 'open-desktop-fullscreen'
+  | 'none';
+
+export function resolveCollapsedPreviewClickAction(
+  stream: LiveStream | null | undefined
+): CollapsedPreviewClickAction {
+  if (!stream) {
+    return 'none';
+  }
+  if (isTerminalStream(stream)) {
+    return 'open-terminal-dialog';
+  }
+  if (isDesktopStream(stream)) {
+    return 'open-desktop-fullscreen';
+  }
+  return 'focus-target';
+}
+
 export function getVisibleCollapsedStreams({
   orderedStreams,
   isPublicLayout,
@@ -323,6 +349,7 @@ export function getVisibleCollapsedStreams({
   shouldRenderPublicSplitLayout,
   livePublicPaneStream,
   intendedPublicPaneStream,
+  includeDesktopStream = true,
 }: {
   orderedStreams: LiveStream[];
   isPublicLayout: boolean;
@@ -330,8 +357,17 @@ export function getVisibleCollapsedStreams({
   shouldRenderPublicSplitLayout: boolean;
   livePublicPaneStream: LiveStream | null;
   intendedPublicPaneStream?: LiveStream | null;
+  includeDesktopStream?: boolean;
 }): LiveStream[] {
-  const renderableStreams = orderedStreams.filter(stream => canRenderInLiveStreamSurface(stream));
+  const renderableStreams = orderedStreams.filter(stream => {
+    if (!canRenderInLiveStreamSurface(stream)) {
+      return false;
+    }
+    if (!includeDesktopStream && isDesktopStream(stream)) {
+      return false;
+    }
+    return true;
+  });
   if (!isPublicLayout) {
     return renderableStreams;
   }
