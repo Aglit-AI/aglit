@@ -180,7 +180,9 @@ export class CloudflareRealtimeViewer {
               typeof packet.inputDebugId === 'string' &&
               packet.type !== 'move' &&
               packet.type !== 'mouseDrag' &&
-              packet.type !== 'scroll'
+              packet.type !== 'scroll' &&
+              packet.type !== 'type' &&
+              packet.type !== 'key'
             ) {
               viewer.pendingReliableInputAcks.set(packet.inputDebugId, Date.now());
             }
@@ -640,7 +642,11 @@ export class CloudflareRealtimeViewer {
           bufferedAmount: channel.bufferedAmount,
         });
       }
-      if (!this.pendingInputHeartbeat && channel.bufferedAmount === 0) {
+      if (
+        !this.pendingInputHeartbeat &&
+        channel.bufferedAmount === 0 &&
+        this.pendingReliableInputAcks.size === 0
+      ) {
         const heartbeat = {
           type: 'inputPing' as const,
           nonce: `${now.toString(36)}-${++this.inputHeartbeatSequence}`,

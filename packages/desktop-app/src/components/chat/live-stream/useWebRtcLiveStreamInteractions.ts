@@ -74,9 +74,9 @@ const TOUCH_DRAG_THRESHOLD_PX = 4;
 const TOUCH_HOLD_DRAG_DELAY_MS = 180;
 // Keep a tiny coalescing window so adjacent browser key events share one packet without making
 // the remote field visibly trail the user's keyboard. Host-side input remains ordered.
-const KEYBOARD_HOVER_SUPPRESS_MS = 600;
-const KEYBOARD_TYPE_BATCH_DELAY_MS = 16;
-const KEYBOARD_TYPE_BATCH_MAX_DELAY_MS = 48;
+const KEYBOARD_HOVER_SUPPRESS_MS = 2_000;
+const KEYBOARD_TYPE_BATCH_DELAY_MS = 24;
+const KEYBOARD_TYPE_BATCH_MAX_DELAY_MS = 64;
 const KEYBOARD_TYPE_BATCH_MAX_CHARS = 256;
 const KEYBOARD_TYPE_MAX_PENDING_CHARACTERS = 16 * 1024;
 const KEYBOARD_INPUT_FOCUS_LEASE_MS = 10 * 60_000;

@@ -225,7 +225,7 @@ describe('CloudflareRealtimePublisher', () => {
         }
       })
       .filter(payload => payload?.type === 'inputAck' && payload.status === 'accepted');
-    expect(acceptedAcks).toHaveLength(3);
+    expect(acceptedAcks).toHaveLength(0);
 
     expect(started).toEqual(['a']);
     releases.shift()?.();

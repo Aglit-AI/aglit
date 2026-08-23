@@ -416,14 +416,22 @@ export class CloudflareRealtimePublisher {
             });
           });
         }
-        const ack: RemoteDesktopInputAck = {
-          type: 'inputAck',
-          status: 'accepted',
-          hostReceivedAt,
-          ...(typeof packet.inputDebugId === 'string' ? { inputDebugId: packet.inputDebugId } : {}),
-          ...(typeof packet.seq === 'number' ? { seq: packet.seq } : {}),
-        };
-        if (channel.readyState === 'open') channel.send(JSON.stringify(ack));
+        if (
+          packet.type !== 'type' &&
+          packet.type !== 'key' &&
+          packet.type !== 'move' &&
+          packet.type !== 'mouseDrag' &&
+          packet.type !== 'scroll'
+        ) {
+          const ack: RemoteDesktopInputAck = {
+            type: 'inputAck',
+            status: 'accepted',
+            hostReceivedAt,
+            ...(typeof packet.inputDebugId === 'string' ? { inputDebugId: packet.inputDebugId } : {}),
+            ...(typeof packet.seq === 'number' ? { seq: packet.seq } : {}),
+          };
+          if (channel.readyState === 'open') channel.send(JSON.stringify(ack));
+        }
       } catch (error) {
         console.warn('[CloudflareRealtimePublisher] Invalid input packet', error);
       }
