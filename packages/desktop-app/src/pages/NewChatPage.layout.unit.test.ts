@@ -499,6 +499,10 @@ describe('NewChatPage stream and composer layout', () => {
     );
   });
 
+  it('keeps the fullscreen stream mounted when chat opens', () => {
+    expect(newChatPageSource).toContain('activeChatSessionId && !fullscreenLiveStreamId ? (');
+  });
+
   it('opens stream thumbnail selections in true fullscreen on compact screens', () => {
     expect(newChatPageSource).toContain('if (isCompactStreamViewport) {');
     expect(newChatPageSource).toContain('setFullscreenLiveStreamId(streamId);');
