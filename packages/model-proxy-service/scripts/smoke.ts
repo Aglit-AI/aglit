@@ -194,6 +194,7 @@ const modelCompatibilityRootA = mkdtempSync(
 const modelCompatibilityRootB = mkdtempSync(
   join(tmpdir(), 'aglit-model-proxy-codex-model-compat-b-')
 );
+const disabledGrokHome = join(tmpdir(), `aglit-model-proxy-disabled-grok-${crypto.randomUUID()}`);
 let codexBackendAttempts = 0;
 let codexModelsUrl = '';
 const codexBackendResponseBodies: string[] = [];
@@ -573,6 +574,7 @@ const codexProxy = createModelProxyServer({
   codexExtraPath: null,
   codexBackendBaseUrl: `http://127.0.0.1:${codexBackendPort}/backend-api/codex`,
   codexClientVersion: '9.8.7-test',
+  grokHome: disabledGrokHome,
   codexRefreshTokenUrl: `http://127.0.0.1:${refreshEndpointPort}/oauth/token`,
   codexRefreshTimeoutMs: 5000,
   allowUnsignedRequests: false,
