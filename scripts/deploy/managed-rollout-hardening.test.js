@@ -37,10 +37,7 @@ test('managed rollouts keep memory admission as an explicit opt-in guard', () =>
 });
 
 test('resource-governed UI builds do not expire on wall-clock time', () => {
-  assert.match(
-    deployScript,
-    /AGLIT_DEPLOY_MANAGED_UI_BUILD_TIMEOUT_MS, 0/
-  );
+  assert.match(deployScript, /AGLIT_DEPLOY_MANAGED_UI_BUILD_TIMEOUT_MS, 0/);
 });
 
 test('managed deploy priority refresh is absolute instead of cumulative', () => {
@@ -82,6 +79,19 @@ test('managed fleet rollout parallelizes independent hosts by default with a ser
   assert.match(concurrency, /AGLIT_MANAGED_ROLLOUT_CONCURRENCY/);
   assert.match(concurrency, /return Math\.max\(1, Math\.min\(raw, hostCount\)\)/);
   assert.doesNotMatch(concurrency, /\|\| '1'/);
+});
+
+test('managed fleet retry reuses an exact signed bundle before a rollout is fully completed', () => {
+  const handoff = deployScript.match(
+    /async function runManagedRolloutFromCommittedSource[\s\S]*?(?=\nasync function main)/
+  )?.[0];
+  assert.ok(handoff, 'committed-source rollout handoff must exist');
+  assert.match(handoff, /packagedBundleCommit === sourceCommit/);
+  assert.match(handoff, /fs\.existsSync\(packagedBundlePath\)/);
+  assert.match(
+    handoff,
+    /!hasReusablePackagedBundleForSource &&[\s\S]*?!canUseScopedRuntimeOnlyBuild/
+  );
 });
 
 test('committed-source public deploy rebuilds omitted chat assets under the parent lease', () => {

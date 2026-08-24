@@ -80,6 +80,9 @@ Operational invariants:
   Set `AGLIT_MANAGED_ROLLOUT_CONCURRENCY=1` for a bandwidth-constrained serial rollout, or raise it
   deliberately when the deploy source and target links can sustain more parallel full-bundle
   transfers. Each host retains its own supervisor health gates and rollback boundary.
+- If a fleet rollout is interrupted after packaging, retrying the same source commit reuses the
+  existing signed bundle even when not every host was promoted. Resumable host transfers continue
+  from their partial archives instead of rebuilding or retransmitting completed bytes.
 - Canary continuity validation samples the stable `/health` listener throughout build and
   promotion; deploy completion alone is not continuity proof.
 - If guest promotion succeeds but the nested Public API publish fails, rerun the managed command

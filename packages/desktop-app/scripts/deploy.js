@@ -9662,14 +9662,22 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
     committedSourceRoot,
     sourceCommit
   );
+  const packagedBundleCommit = normalizeOptionalString(managedBundleMetadata?.commitSha);
+  const packagedBundlePath = normalizeOptionalString(managedBundleMetadata?.appPath);
+  const hasReusablePackagedBundleForSource =
+    packagedBundleCommit === sourceCommit &&
+    Boolean(packagedBundlePath) &&
+    fs.existsSync(packagedBundlePath);
   const baseCommit =
     requestedBaseCommit ||
+    (hasReusablePackagedBundleForSource ? sourceCommit : null) ||
     latestCompletedSourceCommit ||
-    normalizeOptionalString(managedBundleMetadata?.commitSha);
+    packagedBundleCommit;
   if (
     !requestedBaseCommit &&
+    !hasReusablePackagedBundleForSource &&
     latestCompletedSourceCommit &&
-    latestCompletedSourceCommit !== normalizeOptionalString(managedBundleMetadata?.commitSha)
+    latestCompletedSourceCommit !== packagedBundleCommit
   ) {
     log(
       `Using last successful committed-source rollout ${latestCompletedSourceCommit} as the managed delta base.`
@@ -9901,6 +9909,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
 
     const needsFullCommittedSourceBuild =
       !changedFilesOverride &&
+      !hasReusablePackagedBundleForSource &&
       !canUseScopedRuntimeOnlyBuild &&
       !args.includes('--force-rebuild-managed');
     const innerArgs = needsFullCommittedSourceBuild
