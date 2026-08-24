@@ -84,11 +84,10 @@ orchestration context and never grant access.
 ## Desktop stream ownership
 
 Desktop capture has one persistent publisher per physical `deviceId + streamId`. Chat routes are
-presentation context and must not create independent publishers. Within a browser origin, exactly
-one tab owns the media-consuming viewer lease for that physical stream; a focused tab may take the
-lease, hidden tabs release it, and an abandoned lease expires. Browser storage is origin-scoped, so
-`app.aglit.ai` and `app.aglit.dev` coordinate independently and development cannot displace the
-production viewer.
+presentation context and must not create independent publishers. Any number of viewers may attach
+through independent downstream SFU sessions; they all consume the same published source, so adding
+a viewer never creates another device capture or publisher connection. Production and development
+share neither publisher discovery nor control-plane state.
 
 ```mermaid
 flowchart LR

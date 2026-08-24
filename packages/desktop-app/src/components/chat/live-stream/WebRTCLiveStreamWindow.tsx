@@ -35,7 +35,6 @@ import {
 } from './live-stream-props';
 import { uniqueRemoteDesktopViewerEmails } from './remoteDesktopConnectedAccounts';
 import type { RemoteDesktopInputControlUiState } from './remoteDesktopInputControl';
-import { useCrossTabWebRtcViewerLease } from './useCrossTabWebRtcViewerLease';
 import { getVisualStreamType } from './useVisualStreamInteraction';
 import {
   type LocalCursorOverlayState,
@@ -519,17 +518,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       releaseWebRtcViewerForStream(webRtcStateKey, ownerToken);
     };
   }, [sessionId, shouldAttachDedicatedWebRtc, streamId, webRtcStateKey]);
-  const ownsCrossTabWebRtcViewerLease = useCrossTabWebRtcViewerLease({
-    enabled: shouldAttachDedicatedWebRtc && webRtcViewerClaimed,
-    // The persistent publisher is shared by physical target, not by chat. Keep exactly one
-    // media-consuming viewer for the same device/display within this product origin even when
-    // several chat routes remain open. Dev and prod remain independent because browser storage
-    // is origin-scoped.
-    streamKey:
-      streamType === 'desktop' && deviceId && streamId ? `${deviceId}:${streamId}` : webRtcStateKey,
-  });
-  const shouldAttachOwnedDedicatedWebRtc =
-    shouldAttachDedicatedWebRtc && webRtcViewerClaimed && ownsCrossTabWebRtcViewerLease;
+  const shouldAttachOwnedDedicatedWebRtc = shouldAttachDedicatedWebRtc && webRtcViewerClaimed;
   const connectedDesktopAccounts = uniqueRemoteDesktopViewerEmails(
     desktopInputControl.connectedEmails
   );

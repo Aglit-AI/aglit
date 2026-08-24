@@ -300,9 +300,9 @@ export const createElectronPersistentDesktopPublisherLifecycle = (options: {
     ) {
       throw new Error('Managed-device publisher signature scope mismatch');
     }
-    // The orchestration origin owns both the viewer record and its provider session. Packaged
-    // runtimes must honor the validated local-dev origin here; forcing production splits the two
-    // participants across isolated stores and makes exact-viewer attachment impossible.
+    // Origin selection is centralized: packaged production always uses app.aglit.ai and the
+    // separate development runtime always uses app.aglit.dev. Localhost is never a publisher
+    // control plane.
     const baseUrl = await resolveSignedRequestBaseUrl(publisherProcess.desiredPublicApiBaseUrl);
     console.info('[PersistentDesktopPublisher] invoke-managed-device', {
       deviceId: identity.deviceId,
