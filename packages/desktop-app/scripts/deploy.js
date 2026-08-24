@@ -8234,14 +8234,29 @@ async function deployManagedHosts({ hosts, payloadsByPlatform, isDryRun = false 
     return results;
   }
 
-  const concurrency = parseManagedRolloutConcurrency(hosts.length);
-  log(`Deploying ${hosts.length} managed host(s) with host-level concurrency=${concurrency}`);
+  // Registry targets may share one physical transport host (for example a host runtime plus a
+  // guest VM). Those targets share a deploy lock and staging cache, so serialize them within one
+  // host queue while allowing queues for distinct hosts to progress independently.
+  const hostQueuesByKey = new Map();
+  hosts.forEach((host, index) => {
+    const hostKey = `${host.platform}:${host.hostId || host.endpoint}`;
+    const queue = hostQueuesByKey.get(hostKey) || [];
+    queue.push({ host, index });
+    hostQueuesByKey.set(hostKey, queue);
+  });
+  const hostQueues = [...hostQueuesByKey.values()];
+  const concurrency = parseManagedRolloutConcurrency(hostQueues.length);
+  log(
+    `Deploying ${hosts.length} managed target(s) across ${hostQueues.length} host(s) with host-level concurrency=${concurrency}`
+  );
   let cursor = 0;
   const workers = Array.from({ length: concurrency }, async () => {
-    while (cursor < hosts.length) {
+    while (cursor < hostQueues.length) {
       const index = cursor;
       cursor += 1;
-      results[index] = await deployOneHost(hosts[index]);
+      for (const target of hostQueues[index]) {
+        results[target.index] = await deployOneHost(target.host);
+      }
     }
   });
   await Promise.all(workers);

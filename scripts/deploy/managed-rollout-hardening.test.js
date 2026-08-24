@@ -81,6 +81,19 @@ test('managed fleet rollout parallelizes independent hosts by default with a ser
   assert.doesNotMatch(concurrency, /\|\| '1'/);
 });
 
+test('managed fleet rollout serializes targets that share one transport host', () => {
+  const scheduler = deployScript.match(
+    /const hostQueuesByKey = new Map\(\)[\s\S]*?await Promise\.all\(workers\)/
+  )?.[0];
+  assert.ok(scheduler, 'managed rollout host queue scheduler must exist');
+  assert.match(scheduler, /host\.hostId \|\| host\.endpoint/);
+  assert.match(scheduler, /parseManagedRolloutConcurrency\(hostQueues\.length\)/);
+  assert.match(
+    scheduler,
+    /for \(const target of hostQueues\[index\]\) \{[\s\S]*?await deployOneHost\(target\.host\)/
+  );
+});
+
 test('managed fleet retry reuses an exact signed bundle before a rollout is fully completed', () => {
   const handoff = deployScript.match(
     /async function runManagedRolloutFromCommittedSource[\s\S]*?(?=\nasync function main)/
