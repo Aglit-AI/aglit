@@ -9,6 +9,7 @@ import {
   deriveChromeExtensionId,
   ensureManagedChromeExtensionArtifacts,
   getManagedChromeExtensionPaths,
+  installManagedChromeExtensionMacPolicy,
   MANAGED_CHROME_EXTENSION_CRX_PATH,
   MANAGED_CHROME_EXTENSION_METADATA_PATH,
   getManagedChromeExtensionMacPolicyPath,
@@ -160,5 +161,24 @@ describe('managed Chrome extension deployment', () => {
     expect(output).toContain('bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb');
     expect(output).toContain('force_installed');
     expect(output).toContain('override_update_url');
+  });
+
+  it('keeps the updater available when macOS policy installation lacks elevation', async () => {
+    const installed = await installManagedChromeExtensionMacPolicy({
+      policyPath: path.join(tempRoot, 'managed-policy.plist'),
+      metadata: {
+        extensionId: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+        version: '1.2.40',
+        sourceHash: 'source-hash',
+        updateUrl: 'http://127.0.0.1:49119/chrome-extension/update.xml',
+        crxUrl: 'http://127.0.0.1:49119/chrome-extension/aglit-ai-managed.crx',
+        generatedAt: new Date(0).toISOString(),
+      },
+      runCommand: async () => {
+        throw new Error('sudo unavailable');
+      },
+    });
+
+    expect(installed).toBe(false);
   });
 });

@@ -315,21 +315,24 @@ export const createManagedChromeExtensionUpdateServer = (
 export const installManagedChromeExtensionMacPolicy = async (options: {
   metadata: ManagedChromeExtensionMetadata;
   policyPath?: string;
-}): Promise<void> => {
-  if (process.platform !== 'darwin') return;
+  runCommand?: (command: string, args: string[]) => Promise<void>;
+}): Promise<boolean> => {
+  if (process.platform !== 'darwin') return true;
   const policyPath = options.policyPath || getManagedChromeExtensionMacPolicyPath();
   const temporaryPath = path.join(
     os.tmpdir(),
     `com.google.Chrome.aglit-managed-${process.pid}-${crypto.randomUUID()}.plist`
   );
-  const run = (command: string, args: string[]) =>
-    new Promise<void>((resolve, reject) => {
-      const child = spawn(command, args, { stdio: 'ignore', windowsHide: true });
-      child.once('error', reject);
-      child.once('exit', code =>
-        code === 0 ? resolve() : reject(new Error(`${command} exited with ${code}`))
-      );
-    });
+  const run =
+    options.runCommand ||
+    ((command: string, args: string[]) =>
+      new Promise<void>((resolve, reject) => {
+        const child = spawn(command, args, { stdio: 'ignore', windowsHide: true });
+        child.once('error', reject);
+        child.once('exit', code =>
+          code === 0 ? resolve() : reject(new Error(`${command} exited with ${code}`))
+        );
+      }));
   try {
     await writeManagedChromeExtensionPolicyFile({
       existingPolicyPath: policyPath,
@@ -340,6 +343,14 @@ export const installManagedChromeExtensionMacPolicy = async (options: {
     await run('/usr/bin/sudo', ['-n', 'cp', temporaryPath, policyPath]);
     await run('/usr/bin/sudo', ['-n', 'chmod', '644', policyPath]);
     await run('/usr/bin/sudo', ['-n', 'chown', 'root:wheel', policyPath]);
+    return true;
+  } catch (error) {
+    console.warn(
+      `[ManagedChromeExtension] Policy install unavailable; continuing without force-install policy: ${
+        error instanceof Error ? error.message : String(error)
+      }`
+    );
+    return false;
   } finally {
     await fs.promises.rm(temporaryPath, { force: true });
   }
