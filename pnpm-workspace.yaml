@@ -20,6 +20,7 @@ allowBuilds:
   classic-level: true
   cloudflared: true
   electron: true
+  electron-winstaller: false
   esbuild: true
   gl: true
   keytar: true
