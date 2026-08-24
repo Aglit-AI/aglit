@@ -98,7 +98,11 @@ function main() {
   const moduleDir = PROJECT_ROOT;
   // Rebuild Electron-sensitive native modules here and validate sharp separately below.
   // Sharp ships prebuilt platform packages and must not be rebuilt against Electron.
-  const whichModules = 'better-sqlite3,node-pty,@hurdlegroup/robotjs';
+  // node-pty 1.1+ and better-sqlite3 13+ ship N-API prebuilds. Rebuilding every
+  // package named node-pty also finds Gemini CLI's optional legacy 1.0 copy,
+  // which cannot compile against Electron 43's V8 headers. Keep supported
+  // prebuilds and rebuild only ABI-bound addons.
+  const whichModules = '@hurdlegroup/robotjs';
 
   console.log(`[rebuild-native] Electron version: ${electronVersion}`);
   console.log(`[rebuild-native] Module dir: ${moduleDir}`);

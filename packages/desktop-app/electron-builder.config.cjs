@@ -1,6 +1,8 @@
 const path = require('path');
 const baseConfig = require('./package.json').build || {};
-const { collectProviderRuntimeDependencyClosure } = require('./scripts/utils/provider-runtime-deps');
+const {
+  collectProviderRuntimeDependencyClosure,
+} = require('./scripts/utils/provider-runtime-deps');
 const EXTERNAL_RUNTIME_PROVIDER_PACKAGES = [
   '@google/gemini-cli',
   '@google/gemini-cli-core',
@@ -18,11 +20,7 @@ const EXTERNAL_RUNTIME_VISION_PACKAGES = [
   '@mediapipe/drawing_utils',
   '@mediapipe/holistic',
 ];
-const EXTERNAL_RUNTIME_BROWSER_PACKAGES = [
-  'playwright',
-  'playwright-core',
-  'playwright-extra',
-];
+const EXTERNAL_RUNTIME_BROWSER_PACKAGES = ['playwright', 'playwright-core', 'playwright-extra'];
 const NATIVE_IMAGE_RUNTIME_UNPACK_PATTERNS = ['node_modules/sharp/**', 'node_modules/@img/**'];
 const EXTERNAL_RUNTIME_TOOL_PACKAGES = [
   ...EXTERNAL_RUNTIME_PROVIDER_PACKAGES,
@@ -38,6 +36,9 @@ const config = {
   ...baseConfig,
   win: {
     ...(baseConfig.win || {}),
+    signtoolOptions: {
+      ...(baseConfig.win?.signtoolOptions || {}),
+    },
   },
 };
 
@@ -248,7 +249,9 @@ if (Array.isArray(config.files) && process.platform === 'win32') {
   config.files = config.files.filter(
     pattern => pattern !== '!node_modules/**/vendor/ripgrep/*-win32/**'
   );
-  config.files = config.files.filter(pattern => pattern !== '!node_modules/**/prebuilds/win32-*/**');
+  config.files = config.files.filter(
+    pattern => pattern !== '!node_modules/**/prebuilds/win32-*/**'
+  );
 }
 
 const releaseDirOverride = (process.env.AGLIT_RELEASE_DIR || '').trim();
@@ -269,7 +272,7 @@ const gcpSigningCertPath = process.env.GCP_SIGNING_CERT_PATH;
 
 if (gcpKmsKeyUri && gcpSigningCertPath) {
   // Use custom GCP signing script
-  config.win.sign = './scripts/gcp-sign-windows.js';
+  config.win.signtoolOptions.sign = './scripts/gcp-sign-windows.js';
   console.log('[electron-builder] Using GCP Cloud KMS for Windows code signing');
 } else {
   // Fall back to local certificate store signing
@@ -283,11 +286,11 @@ if (gcpKmsKeyUri && gcpSigningCertPath) {
     process.env.AGLIT_WIN_CERT_SHA1;
 
   if (winCertSubject) {
-    config.win.certificateSubjectName = winCertSubject;
+    config.win.signtoolOptions.certificateSubjectName = winCertSubject;
   }
 
   if (winCertSha1) {
-    config.win.certificateSha1 = winCertSha1;
+    config.win.signtoolOptions.certificateSha1 = winCertSha1;
   }
 }
 

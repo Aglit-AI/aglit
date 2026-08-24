@@ -16,8 +16,11 @@ async function main() {
   const rawVersion =
     process.env.ELECTRON_VERSION ||
     desktopPkg.devDependencies?.electron ||
-    desktopPkg.dependencies?.electron ||
-    '30.0.9';
+    desktopPkg.dependencies?.electron;
+
+  if (!rawVersion) {
+    throw new Error('Electron version is missing from packages/desktop-app/package.json');
+  }
 
   const electronVersion = String(rawVersion).replace(/^[^0-9]+/, '');
 
@@ -25,7 +28,10 @@ async function main() {
   console.log(`   • electron version: ${electronVersion}`);
   console.log(`   • architecture: ${process.arch}`);
 
-  const onlyModules = ['better-sqlite3', 'node-pty', 'sharp'];
+  // node-pty 1.1+, better-sqlite3 13+, and sharp ship N-API prebuilds.
+  // Rebuilding node-pty would also pick up provider CLIs' optional legacy
+  // copies, which do not compile against Electron 43's V8 headers.
+  const onlyModules = ['@hurdlegroup/robotjs'];
 
   await rebuild({
     buildPath: projectRoot,

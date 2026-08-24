@@ -339,8 +339,8 @@ module.exports = async function beforePack(context) {
     { name: '@img/colour', required: true },
     { name: '@img/sharp-libvips-win32-x64', required: process.platform === 'win32' },
     { name: '@img/sharp-win32-x64', required: process.platform === 'win32' },
-    { name: 'better-sqlite3', required: process.platform === 'win32' },
-    { name: 'node-pty', required: process.platform === 'win32' },
+    { name: 'better-sqlite3', required: true },
+    { name: 'node-pty', required: true },
     { name: 'ws', required: process.platform === 'win32' },
     { name: '@google/gemini-cli', required: true },
     { name: '@google/gemini-cli-core', required: true },
@@ -365,6 +365,7 @@ module.exports = async function beforePack(context) {
   }
 
   const rootNodeModules = path.join(projectRoot, 'node_modules');
+  const directRuntimePackageNames = new Set(requiredRuntimePackages.map(pkg => pkg.name));
   const providerClosure = collectProviderRuntimeDependencyClosure({
     nodeModulesRoot: rootNodeModules,
   });
@@ -377,6 +378,13 @@ module.exports = async function beforePack(context) {
   }
   log(`  Resolving provider runtime closure (${providerClosure.packages.length} packages)...`);
   for (const resolvedPackage of providerClosure.resolved) {
+    // A provider can depend on a different version of an app-level runtime
+    // package (Gemini currently has an optional node-pty 1.0 dependency).
+    // Its nested copy is preserved with the provider package; never flatten it
+    // over the explicitly selected top-level runtime version.
+    if (directRuntimePackageNames.has(resolvedPackage.name)) {
+      continue;
+    }
     ensureLocalPackageFromRoot({
       projectRoot,
       packageNodeModules,

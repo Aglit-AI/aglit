@@ -99,12 +99,10 @@ async function main() {
   const start = Date.now();
   const oldStat = fs.statSync(asarPath);
   const headerInfo = asar.getRawHeader(asarPath);
-  const filesystem = new (require('@electron/asar/lib/filesystem').Filesystem)(asarPath);
-  filesystem.setHeader(headerInfo.header, headerInfo.headerSize);
 
   let replacementInfo = null;
   try {
-    replacementInfo = filesystem.getFile(archivePath);
+    replacementInfo = asar.statFile(asarPath, archivePath, false);
   } catch (error) {
     if (!String(error?.message || '').includes('was not found in this archive')) {
       throw error;
