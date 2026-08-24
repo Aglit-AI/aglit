@@ -1,11 +1,7 @@
-import {
-  useCallback,
-  type Dispatch,
-  type MutableRefObject,
-  type SetStateAction,
-} from 'react';
+import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
 
 import type { JsonValue, SessionConversation, SessionTodoItem } from '@aglit-ai/types';
+import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
 import { deriveQueuedTodoPendingCount, isTodoPendingLikeStatus } from './todoPendingCount';
 import type { SessionHistoryPaginationState } from './useSessionHistory';
@@ -76,7 +72,11 @@ export const useSessionPreludeEvents = (params: UseSessionPreludeEventsParams) =
   } = params;
 
   const handleSessionPreludeEvent = useCallback(
-    (event: SessionPreludeEvent, normalizedEventType: string, trackedSessionId: string): boolean => {
+    (
+      event: SessionPreludeEvent,
+      normalizedEventType: string,
+      trackedSessionId: string
+    ): boolean => {
       if (event.type === 'follow_up_received') {
         const now = performance.now();
         followUpReceivedAtRef.current[trackedSessionId] = now;
@@ -134,9 +134,31 @@ export const useSessionPreludeEvents = (params: UseSessionPreludeEventsParams) =
       if (event.type === 'session_title_updated') {
         const newTitle = event.title;
         if (typeof newTitle === 'string' && newTitle.trim().length > 0) {
+          const title = newTitle.trim();
+          const conversationStore = useSessionConversationStore.getState();
+          const cachedConversation = conversationStore.getConversation(trackedSessionId);
+          const conversation =
+            cachedConversation ?? (currentSession?.id === trackedSessionId ? currentSession : null);
+          if (conversation) {
+            conversationStore.updateConversation(trackedSessionId, {
+              ...conversation,
+              title,
+              sessionContext: {
+                ...(conversation.sessionContext ?? {}),
+                titleSource: 'explicit',
+              },
+            });
+          }
           setCurrentSession(prev => {
             if (!prev || prev.id !== trackedSessionId) return prev;
-            return { ...prev, title: newTitle.trim() };
+            return {
+              ...prev,
+              title,
+              sessionContext: {
+                ...(prev.sessionContext ?? {}),
+                titleSource: 'explicit',
+              },
+            };
           });
         }
         return true;
@@ -200,7 +222,9 @@ export const useSessionPreludeEvents = (params: UseSessionPreludeEventsParams) =
 
       if (event.type === 'message_stream_end') {
         if (ENABLE_SESSION_DEBUG_LOGS) {
-          sessionDebugLog('✅ [ChatDialogController] Message stream ended - awaiting completion event');
+          sessionDebugLog(
+            '✅ [ChatDialogController] Message stream ended - awaiting completion event'
+          );
         }
         const pendingApprovals = event.pendingApprovals;
         if (Array.isArray(pendingApprovals) && pendingApprovals.length > 0) {
@@ -213,13 +237,7 @@ export const useSessionPreludeEvents = (params: UseSessionPreludeEventsParams) =
 
       return false;
     },
-    [
-      agentId,
-      currentSession?.id,
-      sessionId,
-      markSessionActive,
-      updateAwaitingUserMessageState,
-    ]
+    [agentId, currentSession?.id, sessionId, markSessionActive, updateAwaitingUserMessageState]
   );
 
   return { handleSessionPreludeEvent };
