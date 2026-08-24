@@ -83,6 +83,10 @@ test('managed fast deploys use low priority without enabling the SIGSTOP guard b
   );
   assert.match(
     deployScript,
+    /AGLIT_DESKTOP_RELEASE_R2_UPLOAD_CONCURRENCY,\s*4\s*\)/
+  );
+  assert.match(
+    deployScript,
     /if \(process\.platform === 'darwin'\) \{[\s\S]*?do not starve the deploy's disk operations[\s\S]*?return command;/
   );
   assert.match(vmResourceGuardian, /AGLIT_VM_GUARDIAN_MANAGED_DEPLOY_NICE \|\| '20'/);

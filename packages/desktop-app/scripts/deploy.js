@@ -5068,7 +5068,7 @@ async function uploadR2AssetObject({ bucket, key, filePath, contentType }) {
   );
   const uploadConcurrency = parseOptionalInt(
     process.env.AGLIT_DESKTOP_RELEASE_R2_UPLOAD_CONCURRENCY,
-    1
+    4
   );
   log(
     `Uploading large R2 asset as ${partPaths.length} parts with concurrency ${uploadConcurrency} (${(
