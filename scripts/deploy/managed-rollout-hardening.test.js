@@ -73,6 +73,17 @@ test('continuous stable health sampling spans build and managed promotion', () =
   assert.match(deployScript, /observed \$\{failures\.length\} unapproved outage sample/);
 });
 
+test('managed fleet rollout parallelizes independent hosts by default with a serial override', () => {
+  const concurrency = deployScript.match(
+    /function parseManagedRolloutConcurrency[\s\S]*?(?=\nfunction sleepMs)/
+  )?.[0];
+  assert.ok(concurrency, 'managed rollout concurrency parser must exist');
+  assert.match(concurrency, /Math\.min\(hostCount, 3\)/);
+  assert.match(concurrency, /AGLIT_MANAGED_ROLLOUT_CONCURRENCY/);
+  assert.match(concurrency, /return Math\.max\(1, Math\.min\(raw, hostCount\)\)/);
+  assert.doesNotMatch(concurrency, /\|\| '1'/);
+});
+
 test('committed-source public deploy rebuilds omitted chat assets under the parent lease', () => {
   const deployment = deployScript.match(
     /function deployPublicApiRemoteAccessBundle[\s\S]*?(?=\nfunction ensurePublicApiRemoteAccessBuildDependencies)/

@@ -7659,9 +7659,18 @@ function buildManagedDeployCommand({
 }
 
 function parseManagedRolloutConcurrency(hostCount) {
-  const raw = Number.parseInt((process.env.AGLIT_MANAGED_ROLLOUT_CONCURRENCY || '1').trim(), 10);
+  // Distinct managed hosts have independent staging areas and supervisor promotion gates. Run a
+  // small fleet in parallel by default so one slow full-bundle transfer does not serialize every
+  // other device. Keep the environment override for bandwidth-constrained operators, including
+  // AGLIT_MANAGED_ROLLOUT_CONCURRENCY=1 for the historical serial behavior.
+  const defaultConcurrency = Math.max(1, Math.min(hostCount, 3));
+  const configured = (process.env.AGLIT_MANAGED_ROLLOUT_CONCURRENCY || '').trim();
+  if (!configured) {
+    return defaultConcurrency;
+  }
+  const raw = Number.parseInt(configured, 10);
   if (!Number.isFinite(raw) || raw < 1) {
-    return 1;
+    return defaultConcurrency;
   }
   return Math.max(1, Math.min(raw, hostCount));
 }

@@ -76,6 +76,10 @@ Operational invariants:
   0.75 per logical CPU waits rather than competing with a serving canary runtime.
 - Managed UI builds allow 20 minutes by default so governor pause time cannot turn a protected,
   throttled build into an avoidable eight-minute timeout.
+- Fleet rollouts stage and promote up to three independent managed hosts concurrently by default.
+  Set `AGLIT_MANAGED_ROLLOUT_CONCURRENCY=1` for a bandwidth-constrained serial rollout, or raise it
+  deliberately when the deploy source and target links can sustain more parallel full-bundle
+  transfers. Each host retains its own supervisor health gates and rollback boundary.
 - Canary continuity validation samples the stable `/health` listener throughout build and
   promotion; deploy completion alone is not continuity proof.
 - If guest promotion succeeds but the nested Public API publish fails, rerun the managed command
