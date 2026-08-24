@@ -65,8 +65,6 @@ const getVolatileInputCoalesceKey = (
   type: RemoteDesktopInputPacket['type']
 ): string => `${viewerSessionId}\0${type}`;
 
-const SLOW_INPUT_RELAY_LOG_MS = 250;
-
 export type CloudflareRealtimePublisherOptions = {
   api: CloudflareRealtimeSessionApi;
   correlationId: string;
@@ -428,7 +426,9 @@ export class CloudflareRealtimePublisher {
             type: 'inputAck',
             status: 'accepted',
             hostReceivedAt,
-            ...(typeof packet.inputDebugId === 'string' ? { inputDebugId: packet.inputDebugId } : {}),
+            ...(typeof packet.inputDebugId === 'string'
+              ? { inputDebugId: packet.inputDebugId }
+              : {}),
             ...(typeof packet.seq === 'number' ? { seq: packet.seq } : {}),
           };
           if (channel.readyState === 'open') channel.send(JSON.stringify(ack));
@@ -694,10 +694,7 @@ export class CloudflareRealtimePublisher {
             CLOUDFLARE_ICE_DISCONNECTED_RECONNECT_GRACE_MS
           )
         ) {
-          this.scheduleReconnect(
-            CLOUDFLARE_ICE_DISCONNECTED_RECONNECT_GRACE_MS,
-            'reconnect-retry'
-          );
+          this.scheduleReconnect(CLOUDFLARE_ICE_DISCONNECTED_RECONNECT_GRACE_MS, 'reconnect-retry');
         }
       }
     });

@@ -797,7 +797,9 @@ export const useWebRtcLiveStreamViewer = ({
       const handoffKey = cloudflareRealtimeViewerHandoffKeyRef.current;
       const shouldHandoffCloudflareRealtimeViewer =
         stopReason === 'viewer-unmount' &&
-        Boolean(cloudflareRealtimeViewer && handoffKey) &&
+        cloudflareRealtimeViewer !== null &&
+        handoffKey !== null &&
+        typeof sessionId === 'string' &&
         consumeCloudflareRealtimeViewerHandoffRequest(sessionId);
       cloudflareRealtimeViewerRef.current = null;
       cloudflareRealtimeViewerHandoffKeyRef.current = null;

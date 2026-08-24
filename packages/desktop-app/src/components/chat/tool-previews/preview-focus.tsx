@@ -4,10 +4,7 @@ import type { LiveStream } from '@aglit-ai/types';
 
 import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client';
 import { getVisualStreamType } from '../live-stream/useVisualStreamInteraction';
-import {
-  extractNumericId,
-  resolveBrowserStreamTarget,
-} from '../live-stream/visualStreamIdentity';
+import { extractNumericId, resolveBrowserStreamTarget } from '../live-stream/visualStreamIdentity';
 import type { ToolPreviewFocusTarget } from './preview-focus-target';
 
 export { type ToolPreviewFocusTarget, resolveToolPreviewFocusTarget } from './preview-focus-target';
@@ -170,13 +167,13 @@ export const focusLiveStreamPreviewTarget = async ({
   }
 
   const numericWindowId = extractNumericId(stream.windowId, { prefix: 'window' });
-  if (numericWindowId == null && !stream.appId && !stream.windowName) {
+  if (numericWindowId == null) {
     return false;
   }
   const result = await p1_desktopTools.desktop(
     {
       action: 'focus',
-      ...(numericWindowId != null ? { windowId: numericWindowId } : {}),
+      windowId: numericWindowId,
       ...(stream.appId ? { appId: stream.appId } : {}),
       ...(stream.windowName ? { windowTitle: stream.windowName } : {}),
     },
