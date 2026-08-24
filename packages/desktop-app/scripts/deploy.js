@@ -8165,7 +8165,12 @@ function ensureNoPhysicalMacInstallForManagedRollout({ sourceApps = [] } = {}) {
   }
 }
 
-async function deployManagedHosts({ hosts, payloadsByPlatform, isDryRun = false }) {
+async function deployManagedHosts({
+  hosts,
+  payloadsByPlatform,
+  isDryRun = false,
+  consolidateSharedHosts = false,
+}) {
   const results = [];
   if (!isDryRun) {
     ensureNoPhysicalMacInstallForManagedRollout({
@@ -8254,7 +8259,23 @@ async function deployManagedHosts({ hosts, payloadsByPlatform, isDryRun = false 
     while (cursor < hostQueues.length) {
       const index = cursor;
       cursor += 1;
-      for (const target of hostQueues[index]) {
+      const hostQueue = hostQueues[index];
+      if (consolidateSharedHosts && hostQueue.length > 1) {
+        const representative = hostQueue[0].host;
+        const sharedResult = await deployOneHost({
+          ...representative,
+          targetDeviceId: null,
+          deviceName: hostQueue.map(target => target.host.deviceName).join(', '),
+        });
+        for (const target of hostQueue) {
+          results[target.index] = {
+            ...sharedResult,
+            targetDeviceId: target.host.targetDeviceId,
+          };
+        }
+        continue;
+      }
+      for (const target of hostQueue) {
         results[target.index] = await deployOneHost(target.host);
       }
     }
@@ -10499,6 +10520,7 @@ async function main() {
         hosts: rolloutHosts,
         payloadsByPlatform,
         isDryRun: false,
+        consolidateSharedHosts: managedAll,
       });
       const shouldPublishManagedMacSecureFeed =
         !managedUnpackedRuntimeOnly ||

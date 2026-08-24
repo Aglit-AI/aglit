@@ -81,6 +81,9 @@ Operational invariants:
   deliberately when the deploy source and target links can sustain more parallel full-bundle
   transfers. Targets sharing one physical host remain serialized behind that host's deploy lock;
   each host retains its own supervisor health gates and rollback boundary.
+- A full-fleet rollout uploads a full bundle only once per physical host. That host fans the same
+  staged payload out to every rollout-enabled guest or host-runtime target registered behind it;
+  device-specific and tag-scoped rollouts retain their narrower target selection.
 - If a fleet rollout is interrupted after packaging, retrying the same source commit reuses the
   existing signed bundle even when not every host was promoted. Resumable host transfers continue
   from their partial archives instead of rebuilding or retransmitting completed bytes.

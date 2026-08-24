@@ -90,8 +90,19 @@ test('managed fleet rollout serializes targets that share one transport host', (
   assert.match(scheduler, /parseManagedRolloutConcurrency\(hostQueues\.length\)/);
   assert.match(
     scheduler,
-    /for \(const target of hostQueues\[index\]\) \{[\s\S]*?await deployOneHost\(target\.host\)/
+    /for \(const target of hostQueue\) \{[\s\S]*?await deployOneHost\(target\.host\)/
   );
+});
+
+test('full-fleet rollout uploads one bundle per shared physical host', () => {
+  const deployment = deployScript.match(
+    /async function deployManagedHosts[\s\S]*?(?=\nfunction syncManagedDeviceRegistryToKv)/
+  )?.[0];
+  assert.ok(deployment, 'managed host deployment function must exist');
+  assert.match(deployment, /consolidateSharedHosts && hostQueue\.length > 1/);
+  assert.match(deployment, /targetDeviceId: null/);
+  assert.match(deployment, /const sharedResult = await deployOneHost/);
+  assert.match(deployScript, /consolidateSharedHosts: managedAll/);
 });
 
 test('managed fleet retry reuses an exact signed bundle before a rollout is fully completed', () => {
