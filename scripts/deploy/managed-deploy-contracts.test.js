@@ -1085,6 +1085,19 @@ test('managed mac private R2 fan-out keeps credentials off argv and verifies eve
   );
 });
 
+test('managed mac host runtime disables the legacy production launch owner', () => {
+  assert.equal(
+    macDeployScript.match(/legacy_label = 'ai\.aglit\.desktop\.prod'/g)?.length,
+    2
+  );
+  assert.equal(
+    macDeployScript.match(
+      /run\(\['launchctl', 'disable', f'gui\/\{os\.getuid\(\)\}\/\{legacy_label\}'\]\)/g
+    )?.length,
+    2
+  );
+});
+
 test('private R2 descriptor is metadata-only and restricted on local disk', () => {
   const prepare = deployScript.match(
     /async function prepareManagedMacSecureReleaseArtifact[\s\S]*?(?=\nfunction publishManagedMacSecureReleasePointers)/

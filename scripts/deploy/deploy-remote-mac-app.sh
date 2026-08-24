@@ -1751,6 +1751,9 @@ smoke_wait = int(os.environ.get('HOST_RUNTIME_SMOKE_WAIT_SECONDS') or '90')
 target_app = choose_target_app(requested_target_app)
 label = 'ai.aglit.desktop.managed'
 stop_label(label)
+legacy_label = 'ai.aglit.desktop.prod'
+stop_label(legacy_label)
+run(['launchctl', 'disable', f'gui/{os.getuid()}/{legacy_label}'])
 run(['pkill', '-f', f'{target_app}/Contents/MacOS/Aglit AI'])
 run(['pkill', '-f', 'Aglit AI.app/Contents/Resources/app.asar.unpacked/node_modules/cloudflared'])
 stop_source_vm_runtime(target)
@@ -2050,6 +2053,9 @@ smoke_wait = int(os.environ.get('HOST_RUNTIME_SMOKE_WAIT_SECONDS') or '90')
 target_app = choose_target_app(requested_target_app)
 label = 'ai.aglit.desktop.managed'
 stop_label(label)
+legacy_label = 'ai.aglit.desktop.prod'
+stop_label(legacy_label)
+run(['launchctl', 'disable', f'gui/{os.getuid()}/{legacy_label}'])
 run(['pkill', '-f', f'{target_app}/Contents/MacOS/Aglit AI'])
 run(['pkill', '-f', 'Aglit AI.app/Contents/Resources/app.asar.unpacked/node_modules/cloudflared'])
 stop_source_vm_runtime(target)
