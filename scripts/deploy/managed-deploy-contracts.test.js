@@ -1069,7 +1069,11 @@ test('managed mac private R2 fan-out keeps credentials off argv and verifies eve
     macDeployScript,
     /printf 'r2_token=%s\\n'[\s\S]*ssh "\$TAILSCALE_HOST" \/bin\/sh -s/
   );
-  assert.match(macDeployScript, /\/usr\/bin\/curl[\s\S]*Authorization: Bearer \$r2_token/);
+  assert.match(
+    macDeployScript,
+    /printf 'header = "Authorization: Bearer %s"\\n' "\$r2_token" \|[\s\S]*\/usr\/bin\/curl --config -/
+  );
+  assert.doesNotMatch(macDeployScript, /curl[^\n]*-H "Authorization: Bearer \$r2_token"/);
   assert.match(macDeployScript, /\/usr\/bin\/openssl dgst -sha512 -binary/);
   assert.match(macDeployScript, /AGLIT_MANAGED_R2_DOWNLOAD_PYTHON_BEGIN/);
   assert.match(macDeployScript, /managed R2 part \{\} failed integrity verification/);

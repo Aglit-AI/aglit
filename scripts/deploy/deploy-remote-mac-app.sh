@@ -982,10 +982,12 @@ download_and_verify() {
   download_sha512="$4"
   partial_path="$download_path.download"
   rm -f "$partial_path"
-  /usr/bin/curl --fail --silent --show-error --location --retry 3 --retry-all-errors \
-    --connect-timeout 30 --max-time 900 \
-    -H "Authorization: Bearer $r2_token" \
-    "$download_url" -o "$partial_path"
+  # Feed the authorization header through curl's stdin-backed config so the
+  # bearer token never appears in the remote process argument list.
+  printf 'header = "Authorization: Bearer %s"\n' "$r2_token" | \
+    /usr/bin/curl --config - --fail --silent --show-error --location --retry 3 --retry-all-errors \
+      --connect-timeout 30 --max-time 900 \
+      "$download_url" -o "$partial_path"
   if ! verify_file "$partial_path" "$download_size" "$download_sha512"; then
     rm -f "$partial_path"
     echo "managed R2 part failed integrity verification" >&2
