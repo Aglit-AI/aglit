@@ -11,8 +11,12 @@ const path = require('path');
 const packageJsonPath = path.join(__dirname, '../package.json');
 const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
 
-// Read sharp's package.json to get its dependencies
-const sharpPackageJsonPath = require.resolve('sharp/package.json');
+// Sharp 0.35 no longer exports package.json, so resolve its public entrypoint.
+const sharpPackageJsonPath = path.join(
+  path.dirname(require.resolve('sharp')),
+  '..',
+  'package.json'
+);
 const sharpPackageJson = JSON.parse(fs.readFileSync(sharpPackageJsonPath, 'utf8'));
 
 const sharpDeps = {

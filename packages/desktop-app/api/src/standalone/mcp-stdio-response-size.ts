@@ -182,7 +182,7 @@ const fitImageForModelContext = async (filePath: string): Promise<ModelVisibleIm
   const sourceByteLength = source.byteLength;
 
   try {
-    const metadata = await sharp(source, { failOnError: false }).metadata();
+    const metadata = await sharp(source, { failOn: 'none' }).metadata();
     const sourceWidth = metadata.width;
     const sourceHeight = metadata.height;
     const exceedsDimensions =
@@ -203,7 +203,7 @@ const fitImageForModelContext = async (filePath: string): Promise<ModelVisibleIm
     const dimensions = [MAX_MCP_INLINE_IMAGE_DIMENSION, 1024, 896, 768, 640] as const;
     for (const dimension of dimensions) {
       for (const quality of MCP_INLINE_IMAGE_QUALITY_STEPS) {
-        const candidate = await sharp(source, { failOnError: false })
+        const candidate = await sharp(source, { failOn: 'none' })
           .rotate()
           .resize({
             width: dimension,

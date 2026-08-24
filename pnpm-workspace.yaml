@@ -50,6 +50,7 @@ overrides:
   '@google/gemini-cli-core>simple-git': 3.36.0
   '@google/gemini-cli-core>systeminformation': 5.33.1
   '@google/gemini-cli-core>undici': 7.29.0
+  '@xenova/transformers>sharp': 0.35.3
   'onnx-proto>protobufjs': 7.6.1
   brace-expansion@1.1.14: 1.1.18
   brace-expansion@2.0.1: 2.0.2

@@ -191,6 +191,35 @@ async function main() {
     fail(`bundled node runtime missing at ${nodePath}`);
   }
 
+  // Sharp is loaded from the packaged-like runtime so this exercises the native @img binding
+  // and libvips layout, not the workspace process that assembled the runtime.
+  let sharpResult;
+  try {
+    sharpResult = JSON.parse(
+      runNode({
+        nodePath,
+        cwd: runtimeRoot,
+        args: [
+          '-e',
+          `const sharp=require('sharp');(async()=>{const source=Buffer.alloc(12*8*3,127);const png=await sharp(source,{raw:{width:12,height:8,channels:3}}).resize(6,4).png().toBuffer();const metadata=await sharp(png).metadata();process.stdout.write(JSON.stringify({version:sharp.versions.sharp,vips:sharp.versions.vips,width:metadata.width,height:metadata.height,format:metadata.format}))})().catch(error=>{console.error(error);process.exit(1)})`,
+        ],
+      })
+    );
+  } catch (error) {
+    fail(
+      `sharp native transform failed: ${error instanceof Error ? error.message : String(error)}`
+    );
+  }
+  if (
+    sharpResult.version !== '0.35.3' ||
+    sharpResult.width !== 6 ||
+    sharpResult.height !== 4 ||
+    sharpResult.format !== 'png'
+  ) {
+    fail(`sharp native transform returned unexpected metadata: ${JSON.stringify(sharpResult)}`);
+  }
+  ok(`sharp ${sharpResult.version} native transform (libvips ${sharpResult.vips})`);
+
   const geminiCliCandidates = [
     path.join(runtimeRoot, 'node_modules', '@google', 'gemini-cli', 'dist', 'index.js'),
     path.join(runtimeRoot, 'node_modules', '@google', 'gemini-cli', 'bundle', 'gemini.js'),

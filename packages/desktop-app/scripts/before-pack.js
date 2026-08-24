@@ -296,10 +296,6 @@ module.exports = async function beforePack(context) {
   }
   endTimer('copy @img packages');
 
-  if (process.platform === 'win32') {
-    syncTransformersSharpDlls({ packageNodeModules, projectRoot });
-  }
-
   // Copy cloudflared package from root node_modules
   // pnpm hoists this to root, but electron-builder expects it in local node_modules
   startTimer('copy cloudflared');
@@ -393,7 +389,6 @@ module.exports = async function beforePack(context) {
 
   startTimer('validate critical bundled deps');
   validateCriticalBundledDeps({ packageNodeModules });
-  ensureTransformersSharpVendor({ packageNodeModules, platform: context.electronPlatformName });
   endTimer('validate critical bundled deps');
 
   const platform = context.electronPlatformName; // darwin, win32, linux
@@ -456,49 +451,6 @@ module.exports = async function beforePack(context) {
   log('✅ beforePack completed');
   endTimer('beforePack');
 };
-
-function syncTransformersSharpDlls({ packageNodeModules, projectRoot }) {
-  const roots = [packageNodeModules, path.join(projectRoot, 'node_modules')];
-  const platformDir = process.arch === 'arm64' ? 'win32-arm64' : 'win32-x64';
-
-  for (const root of roots) {
-    const sharpDir = path.join(root, '@xenova', 'transformers', 'node_modules', 'sharp');
-    const vendorDir = path.join(sharpDir, 'vendor');
-    const releaseDir = path.join(sharpDir, 'build', 'Release');
-
-    if (!fs.existsSync(vendorDir) || !fs.existsSync(releaseDir)) {
-      continue;
-    }
-
-    const versions = fs
-      .readdirSync(vendorDir, { withFileTypes: true })
-      .filter(entry => entry.isDirectory());
-    let copied = 0;
-
-    for (const version of versions) {
-      const libDir = path.join(vendorDir, version.name, platformDir, 'lib');
-      if (!fs.existsSync(libDir)) {
-        continue;
-      }
-
-      const dlls = fs.readdirSync(libDir).filter(file => file.toLowerCase().endsWith('.dll'));
-      for (const dll of dlls) {
-        const src = path.join(libDir, dll);
-        const dest = path.join(releaseDir, dll);
-        if (!fs.existsSync(dest)) {
-          fs.copyFileSync(src, dest);
-          copied += 1;
-        }
-      }
-    }
-
-    if (copied > 0) {
-      log(`  ✅ Copied ${copied} libvips DLLs for transformers sharp`);
-    }
-
-    return;
-  }
-}
 
 function ensureLocalPackageFromRoot({
   projectRoot,
@@ -605,10 +557,12 @@ function getPackageContentIssues(packageName, packageDir) {
       issues.push(`missing libvips runtime in ${libDir} (${platformRuntimePattern})`);
     }
   } else if (packageName.startsWith('@img/sharp-')) {
-    const binaryName = `${packageName.slice('@img/'.length)}.node`;
-    const binaryPath = path.join(packageDir, 'lib', binaryName);
-    if (!fs.existsSync(binaryPath)) {
-      issues.push(`missing sharp native binary ${binaryPath}`);
+    const binaryBaseName = packageName.slice('@img/'.length);
+    const binaryPattern = new RegExp(`^${binaryBaseName}(?:-[0-9.]+)?\\.node$`);
+    const libDir = path.join(packageDir, 'lib');
+    const libEntries = fs.existsSync(libDir) ? fs.readdirSync(libDir) : [];
+    if (!libEntries.some(entry => binaryPattern.test(entry))) {
+      issues.push(`missing sharp native binary in ${libDir} (${binaryPattern})`);
     }
   }
 
@@ -960,72 +914,36 @@ function validateCriticalBundledDeps({ packageNodeModules }) {
   const sharpHostRuntimeByPlatformArch = {
     darwin: {
       arm64: {
-        nodeBinary: path.join(
-          packageNodeModules,
-          '@img',
-          'sharp-darwin-arm64',
-          'lib',
-          'sharp-darwin-arm64.node'
-        ),
+        nodePackageName: '@img/sharp-darwin-arm64',
         libDir: path.join(packageNodeModules, '@img', 'sharp-libvips-darwin-arm64', 'lib'),
         libPattern: /\.dylib$/i,
       },
       x64: {
-        nodeBinary: path.join(
-          packageNodeModules,
-          '@img',
-          'sharp-darwin-x64',
-          'lib',
-          'sharp-darwin-x64.node'
-        ),
+        nodePackageName: '@img/sharp-darwin-x64',
         libDir: path.join(packageNodeModules, '@img', 'sharp-libvips-darwin-x64', 'lib'),
         libPattern: /\.dylib$/i,
       },
     },
     linux: {
       arm64: {
-        nodeBinary: path.join(
-          packageNodeModules,
-          '@img',
-          'sharp-linux-arm64',
-          'lib',
-          'sharp-linux-arm64.node'
-        ),
+        nodePackageName: '@img/sharp-linux-arm64',
         libDir: path.join(packageNodeModules, '@img', 'sharp-libvips-linux-arm64', 'lib'),
         libPattern: /\.so(\.|$)/i,
       },
       x64: {
-        nodeBinary: path.join(
-          packageNodeModules,
-          '@img',
-          'sharp-linux-x64',
-          'lib',
-          'sharp-linux-x64.node'
-        ),
+        nodePackageName: '@img/sharp-linux-x64',
         libDir: path.join(packageNodeModules, '@img', 'sharp-libvips-linux-x64', 'lib'),
         libPattern: /\.so(\.|$)/i,
       },
     },
     win32: {
       arm64: {
-        nodeBinary: path.join(
-          packageNodeModules,
-          '@img',
-          'sharp-win32-arm64',
-          'lib',
-          'sharp-win32-arm64.node'
-        ),
+        nodePackageName: '@img/sharp-win32-arm64',
         libDir: path.join(packageNodeModules, '@img', 'sharp-libvips-win32-arm64', 'lib'),
         libPattern: /\.dll$/i,
       },
       x64: {
-        nodeBinary: path.join(
-          packageNodeModules,
-          '@img',
-          'sharp-win32-x64',
-          'lib',
-          'sharp-win32-x64.node'
-        ),
+        nodePackageName: '@img/sharp-win32-x64',
         libDir: path.join(packageNodeModules, '@img', 'sharp-libvips-win32-x64', 'lib'),
         libPattern: /\.dll$/i,
       },
@@ -1035,8 +953,16 @@ function validateCriticalBundledDeps({ packageNodeModules }) {
   const hostSharpRuntime = sharpHostRuntimeByPlatformArch[process.platform]?.[process.arch] || null;
   const missingSharpRuntimePaths = [];
   if (hostSharpRuntime) {
-    if (!fs.existsSync(hostSharpRuntime.nodeBinary)) {
-      missingSharpRuntimePaths.push(hostSharpRuntime.nodeBinary);
+    const nodePackageDir = path.join(
+      packageNodeModules,
+      ...hostSharpRuntime.nodePackageName.split('/')
+    );
+    const nodeLibDir = path.join(nodePackageDir, 'lib');
+    const nodeBinaryBaseName = hostSharpRuntime.nodePackageName.slice('@img/'.length);
+    const nodeBinaryPattern = new RegExp(`^${nodeBinaryBaseName}(?:-[0-9.]+)?\\.node$`);
+    const nodeLibEntries = fs.existsSync(nodeLibDir) ? fs.readdirSync(nodeLibDir) : [];
+    if (!nodeLibEntries.some(entry => nodeBinaryPattern.test(entry))) {
+      missingSharpRuntimePaths.push(`${nodeLibDir} (${nodeBinaryPattern})`);
     }
 
     const libDirEntries = fs.existsSync(hostSharpRuntime.libDir)
@@ -1068,53 +994,6 @@ function codexNativeBinaryCandidates({
     path.join(packageRoot, 'vendor', targetTriple, 'bin', binaryName),
     path.join(packageRoot, 'vendor', targetTriple, 'codex', binaryName),
   ];
-}
-
-function ensureTransformersSharpVendor({ packageNodeModules, platform }) {
-  // @xenova/transformers unconditionally imports `sharp` in its image utilities.
-  // If sharp@0.32.x install scripts are blocked, libvips isn't downloaded and
-  // packaged apps log failures like "libvips-cpp.42.dylib not found".
-  //
-  // Fix at packaging time by downloading the vendor libs when missing.
-  // electron-builder must unpack this vendor directory (see build.asarUnpack).
-  if (platform !== 'darwin') return;
-
-  const sharpRoot = path.join(
-    packageNodeModules,
-    '@xenova',
-    'transformers',
-    'node_modules',
-    'sharp'
-  );
-  const libvipsScript = path.join(sharpRoot, 'install', 'libvips.js');
-  const vendorDir = path.join(sharpRoot, 'vendor');
-
-  if (!fs.existsSync(libvipsScript)) {
-    return;
-  }
-
-  if (fs.existsSync(vendorDir)) {
-    const findResult = spawnSync('find', [vendorDir, '-name', '*.dylib', '-print', '-quit'], {
-      encoding: 'utf8',
-    });
-    if (findResult.status === 0 && String(findResult.stdout || '').trim()) {
-      return;
-    }
-  }
-
-  log('📦 Ensuring @xenova/transformers sharp vendor (libvips) is present...');
-  const result = spawnSync('node', [libvipsScript], {
-    stdio: 'inherit',
-    cwd: sharpRoot,
-    env: process.env,
-  });
-  if (result.status !== 0) {
-    throw new Error(
-      `Failed to prepare sharp vendor libs for @xenova/transformers.\n` +
-        `Expected vendor libs under: ${vendorDir}\n` +
-        `Try running: node ${libvipsScript}`
-    );
-  }
 }
 
 function validateBundledVenvs({ platform }) {

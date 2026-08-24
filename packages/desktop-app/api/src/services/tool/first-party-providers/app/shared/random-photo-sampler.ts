@@ -705,7 +705,7 @@ const toJpegDataUrl = async (
   }
 ): Promise<string | null> => {
   try {
-    const jpegBuffer = await sharp(filePath, { failOnError: false })
+    const jpegBuffer = await sharp(filePath, { failOn: 'none' })
       .rotate()
       .resize({
         width: options.maxSize,

@@ -175,7 +175,7 @@ const transcodeHeicToJpeg = async (assetPath: string): Promise<Buffer | null> =>
   try {
     const sharpModule = await import('sharp');
     const sharp = sharpModule.default;
-    const jpegBuffer = await sharp(assetPath, { failOnError: false })
+    const jpegBuffer = await sharp(assetPath, { failOn: 'none' })
       .rotate()
       .jpeg({
         quality: 90,

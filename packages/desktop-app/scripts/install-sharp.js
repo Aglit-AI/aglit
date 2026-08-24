@@ -26,7 +26,8 @@ function resolveSharpInstaller() {
   ];
 
   try {
-    const pkgPath = require.resolve('sharp/package.json', { paths: searchRoots });
+    const sharpEntryPath = require.resolve('sharp', { paths: searchRoots });
+    const pkgPath = path.join(path.dirname(sharpEntryPath), '..', 'package.json');
     const installerPath = path.join(path.dirname(pkgPath), 'install', 'libvips.js');
     if (fs.existsSync(installerPath)) {
       return installerPath;

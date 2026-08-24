@@ -547,7 +547,7 @@ export const createTerminalSnapshotProofImage = async (options: {
     windowId: options.windowId,
     previewLines,
   });
-  const sharp = require('sharp') as typeof import('sharp');
+  const sharp = require('sharp') as typeof import('sharp').default;
   await sharp(Buffer.from(svg)).png({ compressionLevel: 9 }).toFile(localPath);
   await writeTerminalProofQualityMetadata(localPath, getTerminalProofQualityWarnings(previewLines));
   return {
@@ -637,7 +637,7 @@ export const ensureSyntheticPtyProofImage = async ({
     await fsPromises.mkdir(path.dirname(outputPath), { recursive: true });
     const previewLines = await getTerminalPreviewLines(sessionPath, agentId, sessionId);
     const svg = buildPtyProofSvg(agentId, sessionId, previewLines);
-    const sharp = require('sharp') as typeof import('sharp');
+    const sharp = require('sharp') as typeof import('sharp').default;
     const png = await sharp(Buffer.from(svg)).png({ compressionLevel: 9 }).toBuffer();
     await fsPromises.writeFile(outputPath, png);
     if (fs.existsSync(outputPath)) {
@@ -719,7 +719,7 @@ export const ensureSyntheticNonImageProofImage = async ({
       stats.size,
       previewLines
     );
-    const sharp = require('sharp') as typeof import('sharp');
+    const sharp = require('sharp') as typeof import('sharp').default;
     const png = await sharp(Buffer.from(svg)).png({ compressionLevel: 9 }).toBuffer();
     await fsPromises.writeFile(outputPath, png);
     if (fs.existsSync(outputPath)) {

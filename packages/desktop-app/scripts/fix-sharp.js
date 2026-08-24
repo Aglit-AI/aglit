@@ -164,69 +164,6 @@ function createLibvipsSymlink() {
   }
 }
 
-function syncSharpVendorDlls(sharpPkgPath) {
-  if (process.platform !== 'win32') {
-    return false;
-  }
-
-  const vendorDir = path.join(sharpPkgPath, 'vendor');
-  const releaseDir = path.join(sharpPkgPath, 'build', 'Release');
-  if (!fs.existsSync(vendorDir) || !fs.existsSync(releaseDir)) {
-    return false;
-  }
-
-  const platformDir = process.arch === 'arm64' ? 'win32-arm64' : 'win32-x64';
-  let copied = 0;
-
-  const versions = fs
-    .readdirSync(vendorDir, { withFileTypes: true })
-    .filter(entry => entry.isDirectory());
-  for (const version of versions) {
-    const libDir = path.join(vendorDir, version.name, platformDir, 'lib');
-    if (!fs.existsSync(libDir)) {
-      continue;
-    }
-
-    const dlls = fs.readdirSync(libDir).filter(file => file.toLowerCase().endsWith('.dll'));
-    for (const dll of dlls) {
-      const src = path.join(libDir, dll);
-      const dest = path.join(releaseDir, dll);
-      if (!fs.existsSync(dest)) {
-        fs.copyFileSync(src, dest);
-        copied += 1;
-      }
-    }
-  }
-
-  if (copied > 0) {
-    log(`Copied ${copied} vendored libvips DLLs into ${releaseDir}`);
-    return true;
-  }
-
-  return false;
-}
-
-function syncNestedSharpVendorDlls() {
-  if (process.platform !== 'win32') {
-    return;
-  }
-
-  const desktopAppDir = path.join(__dirname, '..');
-  const workspaceRoot = path.join(__dirname, '..', '..', '..');
-  const searchRoots = [
-    path.join(desktopAppDir, 'node_modules'),
-    path.join(workspaceRoot, 'node_modules'),
-  ];
-
-  for (const root of searchRoots) {
-    const nestedSharpPath = path.join(root, '@xenova', 'transformers', 'node_modules', 'sharp');
-    if (fs.existsSync(nestedSharpPath)) {
-      syncSharpVendorDlls(nestedSharpPath);
-      return;
-    }
-  }
-}
-
 function reinstallSharp() {
   log('Attempting to reinstall sharp...');
   try {
@@ -243,8 +180,6 @@ function reinstallSharp() {
 }
 
 function main() {
-  syncNestedSharpVendorDlls();
-
   // First, try loading sharp
   const initialResult = tryLoadSharp();
   if (initialResult.success) {
