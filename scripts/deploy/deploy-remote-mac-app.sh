@@ -17,6 +17,7 @@ Options:
   --device-id <vm-device-id>      Managed VM device ID; resolves to the owning host
   --source-app <path>             Local packaged app bundle
                                   Default: release/mac-arm64/Aglit AI.app
+  --r2-artifact-descriptor <path> Private R2 latest payload descriptor; hosts download it directly
   --target-app <path>             Canonical app path inside each guest VM
                                   Default: /Applications/Aglit AI.app
   --deploy-root <path>            Shared deploy root on host and guest
@@ -82,6 +83,11 @@ keys = (
     'AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY',
     'AGLIT_CLOUDFLARE_TURN_KEY_ID',
     'AGLIT_CLOUDFLARE_TURN_KEY_API_TOKEN',
+    'CLOUDFLARE_API_TOKEN',
+    'AGLIT_MANAGED_R2_DESCRIPTOR_B64',
+    'AGLIT_MANAGED_R2_HOST_CACHE_ROOT',
+    'AGLIT_MANAGED_R2_SOURCE_NAME',
+    'AGLIT_MANAGED_R2_DEPLOY_ID',
     'HOST_RUNTIME_TARGETS_B64',
     'HOST_FANOUT_GUEST_TARGETS_B64',
 )
@@ -94,6 +100,7 @@ MANAGED_DEVICE_REGISTRY_PATH="$ROOT_DIR/packages/public-api/src/worker/managed-d
 HOST_ID=""
 TARGET_DEVICE_ID=""
 SOURCE_APP="$ROOT_DIR/release/mac-arm64/Aglit AI.app"
+R2_ARTIFACT_DESCRIPTOR=""
 TARGET_APP="/Applications/Aglit AI.app"
 DEPLOY_ROOT="/Applications/.aglit-deploys"
 SMOKE_WAIT_SECONDS=90
@@ -131,6 +138,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --source-app)
       SOURCE_APP="${2:-}"
+      shift 2
+      ;;
+    --r2-artifact-descriptor)
+      R2_ARTIFACT_DESCRIPTOR="${2:-}"
       shift 2
       ;;
     --target-app)
@@ -201,6 +212,15 @@ fi
 
 if [[ -n "$SOURCE_APP" && "$SOURCE_APP" != /* ]]; then
   SOURCE_APP="$ROOT_DIR/$SOURCE_APP"
+fi
+
+if [[ -n "$R2_ARTIFACT_DESCRIPTOR" && "$R2_ARTIFACT_DESCRIPTOR" != /* ]]; then
+  R2_ARTIFACT_DESCRIPTOR="$ROOT_DIR/$R2_ARTIFACT_DESCRIPTOR"
+fi
+
+if [[ -n "$R2_ARTIFACT_DESCRIPTOR" && ! -f "$R2_ARTIFACT_DESCRIPTOR" ]]; then
+  echo "R2 artifact descriptor not found: $R2_ARTIFACT_DESCRIPTOR" >&2
+  exit 1
 fi
 
 if [[ ! -d "$SOURCE_APP" ]]; then
@@ -805,6 +825,137 @@ fi
   run_host_shell "PATH=\"\$HOME/.local/bin:\$PATH\" tart exec $quoted_vm /bin/sh -lc $quoted_command"
 }
 
+download_r2_latest_to_host_cache() {
+  local source_name="$1"
+  if [[ -z "${CLOUDFLARE_API_TOKEN:-}" ]]; then
+    echo "Private R2 host fan-out requires CLOUDFLARE_API_TOKEN." >&2
+    return 1
+  fi
+  AGLIT_MANAGED_R2_DESCRIPTOR_B64="$(base64 < "$R2_ARTIFACT_DESCRIPTOR" | tr -d '\n')"
+  AGLIT_MANAGED_R2_HOST_CACHE_ROOT="$host_payload_cache_root"
+  AGLIT_MANAGED_R2_SOURCE_NAME="$source_name"
+  AGLIT_MANAGED_R2_DEPLOY_ID="$deploy_id"
+  export AGLIT_MANAGED_R2_DESCRIPTOR_B64 AGLIT_MANAGED_R2_HOST_CACHE_ROOT
+  export AGLIT_MANAGED_R2_SOURCE_NAME AGLIT_MANAGED_R2_DEPLOY_ID
+
+  local remote_python_command
+  remote_python_command="python3 -c $(shell_quote "$PYTHON_STDIN_ENV_BOOTSTRAP")"
+  if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
+    python3 -c "$PYTHON_FD_ENV_BOOTSTRAP" 3< <(emit_managed_secret_env_preamble) <<'PY'
+# AGLIT_MANAGED_R2_DOWNLOAD_PYTHON_BEGIN
+import base64
+import hashlib
+import http.client
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+from urllib.parse import quote
+
+descriptor = json.loads(base64.b64decode(os.environ['AGLIT_MANAGED_R2_DESCRIPTOR_B64']))
+token = os.environ.get('CLOUDFLARE_API_TOKEN', '').strip()
+cache_root = Path(os.environ['AGLIT_MANAGED_R2_HOST_CACHE_ROOT'])
+source_name = os.environ['AGLIT_MANAGED_R2_SOURCE_NAME']
+deploy_id = os.environ['AGLIT_MANAGED_R2_DEPLOY_ID']
+
+def download_object(key, destination):
+    encoded = '/'.join(quote(segment, safe='') for segment in key.split('/'))
+    path = '/client/v4/accounts/{}/r2/buckets/{}/objects/{}'.format(
+        descriptor['accountId'], quote(descriptor['bucket'], safe=''), encoded)
+    connection = http.client.HTTPSConnection('api.cloudflare.com', timeout=120)
+    connection.request('GET', path, headers={'Authorization': 'Bearer ' + token})
+    response = connection.getresponse()
+    if response.status >= 300:
+        body = response.read(500)
+        raise RuntimeError('private R2 download failed with HTTP {}: {!r}'.format(response.status, body))
+    digest = hashlib.sha512()
+    size = 0
+    with open(destination, 'wb') as handle:
+        while True:
+            chunk = response.read(4 * 1024 * 1024)
+            if not chunk:
+                break
+            handle.write(chunk)
+            digest.update(chunk)
+            size += len(chunk)
+    connection.close()
+    return size, base64.b64encode(digest.digest()).decode('ascii')
+
+def verify_file(path, expected_size, expected_sha512):
+    if not path.is_file() or path.stat().st_size != int(expected_size):
+        return False
+    digest = hashlib.sha512()
+    with open(path, 'rb') as handle:
+        for chunk in iter(lambda: handle.read(4 * 1024 * 1024), b''):
+            digest.update(chunk)
+    return base64.b64encode(digest.digest()).decode('ascii') == expected_sha512
+
+if descriptor.get('format') != 'aglit-managed-mac-r2-v1':
+    raise RuntimeError('unsupported managed R2 descriptor format')
+if not token or not descriptor.get('accountId') or not descriptor.get('bucket'):
+    raise RuntimeError('private R2 credentials or scope are missing')
+cache_root.mkdir(parents=True, exist_ok=True)
+archive = cache_root / '.latest.zip.download'
+parts_root = cache_root / '.latest.zip.parts'
+parts_root.mkdir(parents=True, exist_ok=True)
+
+if descriptor.get('multipart'):
+    parts = descriptor.get('parts') or []
+    if not parts:
+        raise RuntimeError('multipart managed R2 descriptor has no parts')
+    verified_parts = []
+    for index, part in enumerate(parts):
+        part_path = parts_root / ('{:06d}'.format(index))
+        if not verify_file(part_path, part['size'], part['sha512']):
+            partial_path = part_path.with_suffix('.download')
+            partial_path.unlink(missing_ok=True)
+            actual_size, actual_sha512 = download_object(part['key'], partial_path)
+            if actual_size != int(part['size']) or actual_sha512 != part['sha512']:
+                partial_path.unlink(missing_ok=True)
+                raise RuntimeError('managed R2 part {} failed integrity verification'.format(index))
+            partial_path.replace(part_path)
+        verified_parts.append(part_path)
+    with open(archive, 'wb') as output:
+        for part_path in verified_parts:
+            with open(part_path, 'rb') as source:
+                shutil.copyfileobj(source, output, 4 * 1024 * 1024)
+else:
+    partial_path = archive.with_suffix('.partial')
+    partial_path.unlink(missing_ok=True)
+    download_object(descriptor['key'], partial_path)
+    partial_path.replace(archive)
+
+if not verify_file(archive, descriptor['size'], descriptor['sha512']):
+    archive.unlink(missing_ok=True)
+    raise RuntimeError('managed R2 latest payload failed final integrity verification')
+
+extract_root = cache_root / ('.bundle-extract-' + deploy_id)
+incoming = cache_root / ('.' + source_name + '.incoming')
+target = cache_root / source_name
+shutil.rmtree(extract_root, ignore_errors=True)
+shutil.rmtree(incoming, ignore_errors=True)
+extract_root.mkdir(parents=True)
+subprocess.run(['ditto', '-x', '-k', str(archive), str(extract_root)], check=True)
+extracted_app = extract_root / source_name
+if not (extracted_app / 'Contents' / 'MacOS' / 'Aglit AI').is_file():
+    raise RuntimeError('managed R2 archive is missing the signed app executable')
+extracted_app.replace(incoming)
+extract_root.rmdir()
+shutil.rmtree(target, ignore_errors=True)
+incoming.replace(target)
+archive.unlink(missing_ok=True)
+shutil.rmtree(parts_root, ignore_errors=True)
+# AGLIT_MANAGED_R2_DOWNLOAD_PYTHON_END
+PY
+  else
+    {
+      emit_managed_secret_env_preamble
+      sed -n '/^# AGLIT_MANAGED_R2_DOWNLOAD_PYTHON_BEGIN$/,/^# AGLIT_MANAGED_R2_DOWNLOAD_PYTHON_END$/p' "$0"
+    } | ssh "$TAILSCALE_HOST" "$remote_python_command"
+  fi
+}
+
 copy_full_bundle_to_host_cache() {
   local reason="${1:-full bundle}"
   local source_parent
@@ -838,6 +989,12 @@ copy_full_bundle_to_host_cache() {
   local_archive="${TMPDIR:-/tmp}/aglit-managed-${HOST_IDENTIFIER//[^A-Za-z0-9._-]/-}.tar.gz"
   extract_root="$host_payload_cache_root/.bundle-extract-$deploy_id"
   extract_root_q="$(shell_quote "$extract_root")"
+
+  if [[ -n "$R2_ARTIFACT_DESCRIPTOR" && "$HOST_LOCAL_MODE" != "1" ]]; then
+    echo "Downloading private R2 latest payload directly on the managed host..."
+    download_r2_latest_to_host_cache "$source_name"
+    return 0
+  fi
 
   echo "Preparing deterministic compressed archive for $reason..."
   COPYFILE_DISABLE=1 tar -C "$source_parent" -cf - "$source_name" | gzip -1n > "$local_archive"

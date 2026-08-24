@@ -105,6 +105,31 @@ test('full-fleet rollout uploads one bundle per shared physical host', () => {
   assert.match(deployScript, /consolidateSharedHosts: managedAll/);
 });
 
+test('full mac fleet rollout uploads one private latest payload before parallel host queues', () => {
+  const prepareIndex = deployScript.indexOf(
+    'preparedManagedMacSecureArtifact = await prepareManagedMacSecureReleaseArtifact'
+  );
+  const deployIndex = deployScript.indexOf('const rolloutResults = await deployManagedHosts', prepareIndex);
+  const publishIndex = deployScript.indexOf(
+    'publishManagedMacSecureReleasePointers(preparedManagedMacSecureArtifact)',
+    deployIndex
+  );
+  assert.ok(prepareIndex > 0, 'private latest payload must be prepared');
+  assert.ok(deployIndex > prepareIndex, 'private payload upload must finish before host queues start');
+  assert.ok(publishIndex > deployIndex, 'latest updater pointers must wait for fleet promotion');
+  assert.match(deployScript, /const assetName = 'latest\.zip'/);
+  assert.match(
+    deployScript,
+    /payloadsByPlatform\.mac\.r2ArtifactDescriptor =\s*preparedManagedMacSecureArtifact\.descriptorPath/
+  );
+});
+
+test('private latest payload replacement prunes stale multipart storage', () => {
+  assert.match(deployScript, /previousMultipartManifest\?\.partKeys \|\| \[\]/);
+  assert.match(deployScript, /if \(!currentPartKeys\.has\(stalePartKey\)\)/);
+  assert.match(deployScript, /deleteR2ObjectIfPresent\(\{ bucket, key: stalePartKey \}\)/);
+});
+
 test('managed fleet retry reuses an exact signed bundle before a rollout is fully completed', () => {
   const handoff = deployScript.match(
     /async function runManagedRolloutFromCommittedSource[\s\S]*?(?=\nasync function main)/

@@ -1061,3 +1061,30 @@ test('managed mac rollout persists the public-worker trust grant on every guest 
     assert.match(repair, /'AGLIT_REMOTE_WORKER_IDENTITY_PUBLIC_KEY': expected_worker_public_key/);
   }
 });
+
+test('managed mac private R2 fan-out keeps credentials off argv and verifies every byte', () => {
+  assert.match(macDeployScript, /--r2-artifact-descriptor/);
+  assert.match(macDeployScript, /'CLOUDFLARE_API_TOKEN'/);
+  assert.match(
+    macDeployScript,
+    /emit_managed_secret_env_preamble[\s\S]*ssh "\$TAILSCALE_HOST" "\$remote_python_command"/
+  );
+  assert.match(macDeployScript, /AGLIT_MANAGED_R2_DOWNLOAD_PYTHON_BEGIN/);
+  assert.match(macDeployScript, /managed R2 part \{\} failed integrity verification/);
+  assert.match(macDeployScript, /managed R2 latest payload failed final integrity verification/);
+  assert.match(macDeployScript, /descriptor\['sha512'\]/);
+  assert.doesNotMatch(
+    deployScript.match(/function buildManagedDeployCommand[\s\S]*?(?=\nfunction parseManagedRolloutConcurrency)/)?.[0] || '',
+    /CLOUDFLARE_API_TOKEN/
+  );
+});
+
+test('private R2 descriptor is metadata-only and restricted on local disk', () => {
+  const prepare = deployScript.match(
+    /async function prepareManagedMacSecureReleaseArtifact[\s\S]*?(?=\nfunction publishManagedMacSecureReleasePointers)/
+  )?.[0];
+  assert.ok(prepare, 'managed R2 artifact preparation must exist');
+  assert.match(prepare, /format: 'aglit-managed-mac-r2-v1'/);
+  assert.match(prepare, /mode: 0o600/);
+  assert.doesNotMatch(prepare, /CLOUDFLARE_API_TOKEN/);
+});

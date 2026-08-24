@@ -319,6 +319,10 @@ const RUNTIME_TOOL_MANIFEST_NAME = 'runtime-tools-manifest.json';
 const DEFAULT_RUNTIME_MODELS_ARCHIVE_NAME = 'dist-models.tar.gz';
 const DEFAULT_DESKTOP_RELEASE_R2_BUCKET = 'aglit-package-artifacts';
 const DEFAULT_DESKTOP_RELEASE_R2_PREFIX = 'desktop/releases';
+const DEFAULT_DESKTOP_RELEASE_R2_ACCOUNT_ID = '8ccd8a0c0c37fbe50594937c55680004';
+const DEFAULT_CLOUDFLARE_TOKEN_SECRET_PROJECT = 'peak-tide-473203-f4';
+const DEFAULT_CLOUDFLARE_TOKEN_SECRET_NAME =
+  'cloudflare-api-token-aglit-managed-device-orchestrator-prod';
 const MAX_WRANGLER_R2_OBJECT_UPLOAD_BYTES = 290 * 1024 * 1024;
 const DEFAULT_DESKTOP_RELEASE_R2_PART_BYTES = 256 * 1024 * 1024;
 const RUNTIME_TOOL_EXTRA_ENTRY_PACKAGES = [
@@ -4828,6 +4832,44 @@ function resolveDesktopReleaseR2Bucket() {
   );
 }
 
+function resolveDesktopReleaseR2AccountId() {
+  return (
+    normalizeOptionalString(process.env.CLOUDFLARE_ACCOUNT_ID) ||
+    normalizeOptionalString(process.env.AGLIT_DESKTOP_RELEASE_R2_ACCOUNT_ID) ||
+    DEFAULT_DESKTOP_RELEASE_R2_ACCOUNT_ID
+  );
+}
+
+function resolveCloudflareApiToken() {
+  const configured = normalizeOptionalString(process.env.CLOUDFLARE_API_TOKEN);
+  if (configured) {
+    return configured;
+  }
+  const secretName =
+    normalizeOptionalString(process.env.AGLIT_CLOUDFLARE_TOKEN_SECRET_NAME) ||
+    DEFAULT_CLOUDFLARE_TOKEN_SECRET_NAME;
+  const projectId =
+    normalizeOptionalString(process.env.AGLIT_CLOUDFLARE_TOKEN_SECRET_PROJECT) ||
+    normalizeOptionalString(process.env.GCP_PROJECT_ID) ||
+    DEFAULT_CLOUDFLARE_TOKEN_SECRET_PROJECT;
+  const token = execFileSync(
+    normalizeOptionalString(process.env.GCLOUD_BIN) || 'gcloud',
+    ['secrets', 'versions', 'access', 'latest', `--secret=${secretName}`, `--project=${projectId}`],
+    {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: {
+        ...process.env,
+        CLOUDSDK_CORE_DISABLE_PROMPTS: '1',
+      },
+    }
+  ).trim();
+  if (!token) {
+    throw new Error(`Cloudflare API token secret ${secretName} was empty.`);
+  }
+  return token;
+}
+
 function resolveDesktopReleaseR2Prefix(platform) {
   const raw =
     normalizeOptionalString(
@@ -4895,6 +4937,54 @@ async function uploadR2ObjectsWithConcurrency(items, concurrency) {
   await Promise.all(workers);
 }
 
+function tryReadR2JsonObject({ bucket, key }) {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-r2-read-'));
+  const outputPath = path.join(tempDir, 'object.json');
+  try {
+    const result = spawnSync(
+      'pnpm',
+      [
+        'exec',
+        'wrangler',
+        'r2',
+        'object',
+        'get',
+        `${bucket}/${key}`,
+        '--remote',
+        '--file',
+        outputPath,
+      ],
+      {
+        cwd: REPO_ROOT,
+        env: deployCommandEnv(process.env),
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }
+    );
+    if (result.status !== 0 || !fs.existsSync(outputPath)) {
+      return null;
+    }
+    const parsed = JSON.parse(fs.readFileSync(outputPath, 'utf8'));
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+}
+
+function deleteR2ObjectIfPresent({ bucket, key }) {
+  spawnSync(
+    'pnpm',
+    ['exec', 'wrangler', 'r2', 'object', 'delete', `${bucket}/${key}`, '--remote'],
+    {
+      cwd: REPO_ROOT,
+      env: deployCommandEnv(process.env),
+      stdio: 'ignore',
+    }
+  );
+}
+
 async function splitFileIntoParts({ filePath, partsDir, partSizeBytes }) {
   fs.rmSync(partsDir, { recursive: true, force: true });
   fs.mkdirSync(partsDir, { recursive: true });
@@ -4952,15 +5042,31 @@ async function splitFileIntoParts({ filePath, partsDir, partSizeBytes }) {
 
 async function uploadR2AssetObject({ bucket, key, filePath, contentType }) {
   const size = fs.statSync(filePath).size;
+  const assetSha512 = await sha512Base64(filePath);
+  const previousMultipartManifest = tryReadR2JsonObject({
+    bucket,
+    key: `${key}.parts/manifest.json`,
+  });
   if (size <= MAX_WRANGLER_R2_OBJECT_UPLOAD_BYTES) {
     uploadR2Object({ bucket, key, filePath, contentType });
-    return { multipart: false, size };
+    for (const stalePartKey of previousMultipartManifest?.partKeys || []) {
+      deleteR2ObjectIfPresent({ bucket, key: stalePartKey });
+    }
+    deleteR2ObjectIfPresent({ bucket, key: `${key}.parts/manifest.json` });
+    return { multipart: false, size, sha512: assetSha512, partKeys: [] };
   }
 
   const partSizeBytes = DEFAULT_DESKTOP_RELEASE_R2_PART_BYTES;
   const partsDir = path.join(path.dirname(filePath), `${path.basename(filePath)}.parts`);
   const partPaths = await splitFileIntoParts({ filePath, partsDir, partSizeBytes });
   const partKeys = partPaths.map(partPath => `${key}.parts/${path.basename(partPath)}`);
+  const parts = await Promise.all(
+    partPaths.map(async (partPath, index) => ({
+      key: partKeys[index],
+      size: fs.statSync(partPath).size,
+      sha512: await sha512Base64(partPath),
+    }))
+  );
   const uploadConcurrency = parseOptionalInt(
     process.env.AGLIT_DESKTOP_RELEASE_R2_UPLOAD_CONCURRENCY,
     1
@@ -4994,6 +5100,8 @@ async function uploadR2AssetObject({ bucket, key, filePath, contentType }) {
         partSizeBytes,
         partCount: partPaths.length,
         partKeys,
+        parts,
+        sha512: assetSha512,
       },
       null,
       2
@@ -5006,23 +5114,39 @@ async function uploadR2AssetObject({ bucket, key, filePath, contentType }) {
     filePath: manifestPath,
     contentType: 'application/json; charset=utf-8',
   });
-  return { multipart: true, size, partCount: partPaths.length };
+  const currentPartKeys = new Set(partKeys);
+  for (const stalePartKey of previousMultipartManifest?.partKeys || []) {
+    if (!currentPartKeys.has(stalePartKey)) {
+      deleteR2ObjectIfPresent({ bucket, key: stalePartKey });
+    }
+  }
+  deleteR2ObjectIfPresent({ bucket, key });
+  return {
+    multipart: true,
+    size,
+    sha512: assetSha512,
+    partCount: partPaths.length,
+    partKeys,
+    parts,
+    manifestKey: `${key}.parts/manifest.json`,
+  };
 }
 
-async function publishManagedMacSecureReleaseFeed({ appPath, releaseDir, version }) {
+async function prepareManagedMacSecureReleaseArtifact({ appPath, releaseDir, version }) {
   if ((process.env.AGLIT_SKIP_DESKTOP_RELEASE_R2_PUBLISH || '').trim() === '1') {
     log('Skipping secure desktop release feed publish (AGLIT_SKIP_DESKTOP_RELEASE_R2_PUBLISH=1).');
     return null;
   }
-  const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
   const stageDir = path.join(releaseDir, 'secure-release');
-  const assetName = `Aglit.AI-${version}-mac-${arch}.zip`;
+  // This private stable key is intentionally overwritten. Managed desktop rollouts need only the
+  // current signed payload, so versioned objects would add storage cost without rollout value.
+  const assetName = 'latest.zip';
   const manifestName = 'latest-mac.yml';
   const archivePath = path.join(stageDir, assetName);
   const manifestPath = path.join(stageDir, manifestName);
   const metadataPath = path.join(stageDir, 'latest.json');
 
-  log('Publishing managed macOS secure update feed to R2...');
+  log('Preparing the private managed macOS latest payload for R2 host fan-out...');
   createManagedMacZipArchive({ appPath, archivePath });
   const manifest = await writeManagedMacSecureReleaseManifest({
     archivePath,
@@ -5040,12 +5164,51 @@ async function publishManagedMacSecureReleaseFeed({ appPath, releaseDir, version
 
   const bucket = resolveDesktopReleaseR2Bucket();
   const prefix = resolveDesktopReleaseR2Prefix('mac');
-  await uploadR2AssetObject({
+  const key = `${prefix}/assets/${assetName}`;
+  const upload = await uploadR2AssetObject({
     bucket,
-    key: `${prefix}/assets/${assetName}`,
+    key,
     filePath: archivePath,
     contentType: 'application/zip',
   });
+  const descriptorPath = path.join(stageDir, 'managed-r2-latest.json');
+  fs.writeFileSync(
+    descriptorPath,
+    JSON.stringify(
+      {
+        format: 'aglit-managed-mac-r2-v1',
+        accountId: resolveDesktopReleaseR2AccountId(),
+        bucket,
+        key,
+        multipart: upload.multipart,
+        manifestKey: upload.manifestKey || null,
+        partKeys: upload.partKeys || [],
+        parts: upload.parts || [],
+        size: upload.size,
+        sha512: upload.sha512,
+      },
+      null,
+      2
+    ) + '\n',
+    { encoding: 'utf8', mode: 0o600 }
+  );
+  success(`Private managed macOS latest payload uploaded: r2://${bucket}/${key}`);
+  return {
+    bucket,
+    prefix,
+    assetName,
+    manifestName,
+    metadataPath,
+    manifestPath,
+    descriptorPath,
+  };
+}
+
+function publishManagedMacSecureReleasePointers(preparedArtifact) {
+  if (!preparedArtifact) {
+    return null;
+  }
+  const { bucket, prefix, manifestName, manifestPath, metadataPath } = preparedArtifact;
   uploadR2Object({
     bucket,
     key: `${prefix}/${manifestName}`,
@@ -5059,7 +5222,16 @@ async function publishManagedMacSecureReleaseFeed({ appPath, releaseDir, version
     contentType: 'application/json; charset=utf-8',
   });
   success(`Secure desktop update feed published: r2://${bucket}/${prefix}/latest.json`);
-  return { bucket, prefix, assetName, manifestName, metadataPath };
+  return preparedArtifact;
+}
+
+async function publishManagedMacSecureReleaseFeed({ appPath, releaseDir, version }) {
+  const preparedArtifact = await prepareManagedMacSecureReleaseArtifact({
+    appPath,
+    releaseDir,
+    version,
+  });
+  return publishManagedMacSecureReleasePointers(preparedArtifact);
 }
 
 function shouldRunManagedWorkspacePackageBuilds(changedFiles, { requireOutputs = true } = {}) {
@@ -7615,6 +7787,7 @@ function buildManagedDeployCommand({
   sourceApp,
   mode = 'full',
   extraArgs = [],
+  r2ArtifactDescriptor = null,
   deployScriptPathOverride = null,
 }) {
   const deployScriptPath =
@@ -7650,6 +7823,9 @@ function buildManagedDeployCommand({
     parts.push('--delta-archive', quote(sourceApp));
   } else {
     parts.push('--source-app', quote(sourceApp));
+  }
+  if (host.platform === 'mac' && r2ArtifactDescriptor) {
+    parts.push('--r2-artifact-descriptor', quote(r2ArtifactDescriptor));
   }
   if (Array.isArray(extraArgs) && extraArgs.length > 0) {
     parts.push(...extraArgs.map(quote));
@@ -8202,6 +8378,7 @@ async function deployManagedHosts({
       sourceApp: payload.sourceApp,
       mode: payload.mode || 'full',
       extraArgs: payload.extraArgs || [],
+      r2ArtifactDescriptor: payload.r2ArtifactDescriptor || null,
       deployScriptPathOverride,
     });
     if (isDryRun) {
@@ -10506,6 +10683,30 @@ async function main() {
         return;
       }
 
+      const shouldPublishManagedMacSecureFeed =
+        !managedUnpackedRuntimeOnly ||
+        (process.env.AGLIT_MANAGED_FAST_PUBLISH_SECURE_FEED || '').trim() === '1';
+      let preparedManagedMacSecureArtifact = null;
+      if (
+        shouldPublishManagedMacSecureFeed &&
+        payloadsByPlatform.mac?.sourceApp &&
+        fs.existsSync(payloadsByPlatform.mac.sourceApp)
+      ) {
+        // Upload the signed payload exactly once before starting host queues. Every physical host
+        // then downloads the same private object concurrently and fans it out to its own guests.
+        process.env.CLOUDFLARE_API_TOKEN = resolveCloudflareApiToken();
+        process.env.CLOUDFLARE_ACCOUNT_ID = resolveDesktopReleaseR2AccountId();
+        preparedManagedMacSecureArtifact = await prepareManagedMacSecureReleaseArtifact({
+          appPath: payloadsByPlatform.mac.sourceApp,
+          releaseDir: getReleaseDir(),
+          version: getCurrentVersion(),
+        });
+        if (preparedManagedMacSecureArtifact) {
+          payloadsByPlatform.mac.r2ArtifactDescriptor =
+            preparedManagedMacSecureArtifact.descriptorPath;
+        }
+      }
+
       if (
         !skipPublicApiRemoteAccessDeploy &&
         shouldDeployPublicApiRemoteAccessBundleForManagedRollout(managedRolloutChangedFiles)
@@ -10522,19 +10723,9 @@ async function main() {
         isDryRun: false,
         consolidateSharedHosts: managedAll,
       });
-      const shouldPublishManagedMacSecureFeed =
-        !managedUnpackedRuntimeOnly ||
-        (process.env.AGLIT_MANAGED_FAST_PUBLISH_SECURE_FEED || '').trim() === '1';
-      if (
-        shouldPublishManagedMacSecureFeed &&
-        payloadsByPlatform.mac?.sourceApp &&
-        fs.existsSync(payloadsByPlatform.mac.sourceApp)
-      ) {
-        await publishManagedMacSecureReleaseFeed({
-          appPath: payloadsByPlatform.mac.sourceApp,
-          releaseDir: getReleaseDir(),
-          version: getCurrentVersion(),
-        });
+      if (preparedManagedMacSecureArtifact) {
+        // Keep updater pointers on the last fully promoted build until every managed host passes.
+        publishManagedMacSecureReleasePointers(preparedManagedMacSecureArtifact);
       } else if (payloadsByPlatform.mac?.sourceApp && !shouldPublishManagedMacSecureFeed) {
         log(
           'Skipping managed macOS secure update feed publish for fast runtime-only rollout. Set AGLIT_MANAGED_FAST_PUBLISH_SECURE_FEED=1 to publish it.'
