@@ -380,7 +380,10 @@ export class DesktopKeyTool extends BaseDesktopTool {
           const result = await this.desktopService.sendKeyToProcess(
             targetPid!,
             resolveMacBackgroundKeyCode(backgroundInput.key),
-            backgroundInput.modifiers
+            {
+              ...backgroundInput.modifiers,
+              windowNumber: Number(windowId),
+            }
           );
           if (!result.success) {
             throw new Error(result.error || `Process-scoped key input failed for ${appName}.`);

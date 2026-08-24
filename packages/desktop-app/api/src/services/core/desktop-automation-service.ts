@@ -3781,7 +3781,7 @@ export class DesktopService {
   async sendKeyToProcess(
     pid: number,
     keyCode: number | DesktopKey,
-    modifiers?: KeyModifierState
+    options?: KeyModifierState & { windowNumber?: number }
   ): Promise<{ success: boolean; error?: string }> {
     if (!automationHasMethod(this.automation, 'sendKeyToProcess')) {
       return {
@@ -3790,7 +3790,7 @@ export class DesktopService {
       };
     }
     const resolvedKeyCode = typeof keyCode === 'number' ? keyCode : this.resolveKeyCode(keyCode);
-    return await this.automation.sendKeyToProcess(pid, resolvedKeyCode, modifiers);
+    return await this.automation.sendKeyToProcess(pid, resolvedKeyCode, options);
   }
 
   /**
@@ -3964,7 +3964,10 @@ export class DesktopService {
     }
 
     const keyCode = this.resolveKeyCode(options.key);
-    const result = await this.automation.sendKeyToProcess(targetPid, keyCode, options.modifiers);
+    const result = await this.automation.sendKeyToProcess(targetPid, keyCode, {
+      ...options.modifiers,
+      ...(options.windowId ? { windowNumber: options.windowId } : {}),
+    });
     return result?.success !== false;
   }
 

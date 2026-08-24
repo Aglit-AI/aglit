@@ -1277,7 +1277,7 @@ $Result | ConvertTo-Json -Compress
   async typeToProcess(
     pid: number,
     text: string,
-    options?: { charDelayMs?: number; pressEnter?: boolean }
+    options?: { charDelayMs?: number; pressEnter?: boolean; windowNumber?: number }
   ): Promise<{ success: boolean; error?: string }> {
     if (process.platform !== 'win32') {
       return { success: false, error: 'Windows background input not available on this platform.' };
@@ -1286,25 +1286,38 @@ $Result | ConvertTo-Json -Compress
     const sanitizedText = this.escapeForPowerShellLiteral(text ?? '');
     const charDelay = Math.max(0, Math.min(options?.charDelayMs ?? 0, 200));
     const pressEnter = options?.pressEnter ? '$true' : '$false';
+    const windowNumber = Number(options?.windowNumber);
+    if (!Number.isSafeInteger(windowNumber) || windowNumber <= 0) {
+      return {
+        success: false,
+        error: 'Windows background typing requires an exact window handle.',
+      };
+    }
     const script = String.raw`
 $Result = @{ success = $false; error = $null }
 try {
-  $proc = Get-Process -Id ${pid} -ErrorAction Stop
-  $handle = $proc.MainWindowHandle
-  if ($handle -eq 0) { throw "No main window handle for PID ${pid}" }
+  Get-Process -Id ${pid} -ErrorAction Stop | Out-Null
+  $handle = [IntPtr]${windowNumber}
+  $ownerPid = 0
+  [NativeAutomation.User32]::GetWindowThreadProcessId($handle, [ref]$ownerPid) | Out-Null
+  if ($ownerPid -ne ${pid}) {
+    throw "Window ${windowNumber} is not owned by PID ${pid}"
+  }
   $WM_CHAR = 0x0102
   $WM_KEYDOWN = 0x0100
   $WM_KEYUP = 0x0101
   $VK_RETURN = 0x0D
   $chars = [char[]]'${sanitizedText}'
   foreach ($ch in $chars) {
-    [NativeAutomation.User32]::PostMessage([IntPtr]$handle, $WM_CHAR, [IntPtr][int][char]$ch, [IntPtr]0) | Out-Null
+    if (-not [NativeAutomation.User32]::PostMessage($handle, $WM_CHAR, [IntPtr][int][char]$ch, [IntPtr]0)) {
+      throw "Window ${windowNumber} rejected background text input"
+    }
     if (${charDelay} -gt 0) { Start-Sleep -Milliseconds ${charDelay} }
   }
   if (${pressEnter}) {
-    [NativeAutomation.User32]::PostMessage([IntPtr]$handle, $WM_KEYDOWN, [IntPtr]$VK_RETURN, [IntPtr]0) | Out-Null
-    [NativeAutomation.User32]::PostMessage([IntPtr]$handle, $WM_CHAR, [IntPtr]$VK_RETURN, [IntPtr]0) | Out-Null
-    [NativeAutomation.User32]::PostMessage([IntPtr]$handle, $WM_KEYUP, [IntPtr]$VK_RETURN, [IntPtr]0) | Out-Null
+    if (-not [NativeAutomation.User32]::PostMessage($handle, $WM_KEYDOWN, [IntPtr]$VK_RETURN, [IntPtr]0)) { throw "Window ${windowNumber} rejected Enter key down" }
+    if (-not [NativeAutomation.User32]::PostMessage($handle, $WM_CHAR, [IntPtr]$VK_RETURN, [IntPtr]0)) { throw "Window ${windowNumber} rejected Enter character" }
+    if (-not [NativeAutomation.User32]::PostMessage($handle, $WM_KEYUP, [IntPtr]$VK_RETURN, [IntPtr]0)) { throw "Window ${windowNumber} rejected Enter key up" }
   }
   $Result.success = $true
 } catch {
@@ -1429,33 +1442,48 @@ $Result | ConvertTo-Json -Compress
   async sendKeyToProcess(
     pid: number,
     keyCode: number,
-    modifiers?: { shift?: boolean; control?: boolean; option?: boolean; command?: boolean }
+    options?: {
+      shift?: boolean;
+      control?: boolean;
+      option?: boolean;
+      command?: boolean;
+      windowNumber?: number;
+    }
   ): Promise<{ success: boolean; error?: string }> {
     if (process.platform !== 'win32') {
       return { success: false, error: 'Windows background input not available on this platform.' };
     }
 
     const vk = Math.max(0, Math.min(Number(keyCode) || 0, 255));
+    const windowNumber = Number(options?.windowNumber);
+    if (!Number.isSafeInteger(windowNumber) || windowNumber <= 0) {
+      return {
+        success: false,
+        error: 'Windows background key input requires an exact window handle.',
+      };
+    }
     const script = String.raw`
 $Result = @{ success = $false; error = $null }
 try {
-  $proc = Get-Process -Id ${pid} -ErrorAction Stop
-  $handle = $proc.MainWindowHandle
-  if ($handle -eq 0) { throw "No main window handle for PID ${pid}" }
+  Get-Process -Id ${pid} -ErrorAction Stop | Out-Null
+  $handle = [IntPtr]${windowNumber}
+  $ownerPid = 0
+  [NativeAutomation.User32]::GetWindowThreadProcessId($handle, [ref]$ownerPid) | Out-Null
+  if ($ownerPid -ne ${pid}) { throw "Window ${windowNumber} is not owned by PID ${pid}" }
   $WM_KEYDOWN = 0x0100
   $WM_KEYUP = 0x0101
   $modifiers = @()
-  if (${modifiers?.shift ? '$true' : '$false'}) { $modifiers += 0x10 }
-  if (${modifiers?.control ? '$true' : '$false'}) { $modifiers += 0x11 }
-  if (${modifiers?.option ? '$true' : '$false'}) { $modifiers += 0x12 }
-  if (${modifiers?.command ? '$true' : '$false'}) { $modifiers += 0x5B }
+  if (${options?.shift ? '$true' : '$false'}) { $modifiers += 0x10 }
+  if (${options?.control ? '$true' : '$false'}) { $modifiers += 0x11 }
+  if (${options?.option ? '$true' : '$false'}) { $modifiers += 0x12 }
+  if (${options?.command ? '$true' : '$false'}) { $modifiers += 0x5B }
   foreach ($mod in $modifiers) {
-    [NativeAutomation.User32]::PostMessage([IntPtr]$handle, $WM_KEYDOWN, [IntPtr]$mod, [IntPtr]0) | Out-Null
+    if (-not [NativeAutomation.User32]::PostMessage($handle, $WM_KEYDOWN, [IntPtr]$mod, [IntPtr]0)) { throw "Window ${windowNumber} rejected modifier key down" }
   }
-  [NativeAutomation.User32]::PostMessage([IntPtr]$handle, $WM_KEYDOWN, [IntPtr]${vk}, [IntPtr]0) | Out-Null
-  [NativeAutomation.User32]::PostMessage([IntPtr]$handle, $WM_KEYUP, [IntPtr]${vk}, [IntPtr]0) | Out-Null
+  if (-not [NativeAutomation.User32]::PostMessage($handle, $WM_KEYDOWN, [IntPtr]${vk}, [IntPtr]0)) { throw "Window ${windowNumber} rejected key down" }
+  if (-not [NativeAutomation.User32]::PostMessage($handle, $WM_KEYUP, [IntPtr]${vk}, [IntPtr]0)) { throw "Window ${windowNumber} rejected key up" }
   foreach ($mod in ($modifiers | Sort-Object -Descending)) {
-    [NativeAutomation.User32]::PostMessage([IntPtr]$handle, $WM_KEYUP, [IntPtr]$mod, [IntPtr]0) | Out-Null
+    if (-not [NativeAutomation.User32]::PostMessage($handle, $WM_KEYUP, [IntPtr]$mod, [IntPtr]0)) { throw "Window ${windowNumber} rejected modifier key up" }
   }
   $Result.success = $true
 } catch {

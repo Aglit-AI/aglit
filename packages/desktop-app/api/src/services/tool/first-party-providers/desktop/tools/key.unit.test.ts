@@ -39,7 +39,10 @@ describe('DesktopKeyTool background chords', () => {
     );
 
     expect(result.isError).toBe(false);
-    expect(desktopService.sendKeyToProcess).toHaveBeenCalledWith(4804, 6, { command: true });
+    expect(desktopService.sendKeyToProcess).toHaveBeenCalledWith(4804, 6, {
+      command: true,
+      windowNumber: 1305,
+    });
     expect(desktopService.sendKeyAction).not.toHaveBeenCalled();
   });
 

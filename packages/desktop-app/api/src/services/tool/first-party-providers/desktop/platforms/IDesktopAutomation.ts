@@ -207,12 +207,12 @@ export interface IDesktopAutomation {
   // -------------------------------------------------------------------------
 
   /**
-   * Optional: Type text into a background application by PID.
+   * Optional: Type text into an exact application window by PID and window number.
    * Does NOT bring the application to the foreground.
    *
    * @param pid - Process ID of the target application
    * @param text - Text to type
-   * @param options - Typing options (charDelayMs, pressEnter)
+   * @param options - Typing and exact-window targeting options
    */
   typeToProcess?(
     pid: number,
@@ -276,17 +276,17 @@ export interface IDesktopAutomation {
   ): Promise<{ success: boolean; error?: string }>;
 
   /**
-   * Optional: Send a key press to a background application by PID.
+   * Optional: Send a key press to an exact background application window.
    * Does NOT bring the application to the foreground.
    *
    * @param pid - Process ID of the target application
    * @param keyCode - macOS virtual key code
-   * @param modifiers - Modifier flags (shift, control, option, command)
+   * @param options - Modifier flags and exact window number
    */
   sendKeyToProcess?(
     pid: number,
     keyCode: number,
-    modifiers?: KeyModifierState
+    options?: ProcessKeyOptions
   ): Promise<{ success: boolean; error?: string }>;
 
   /**
@@ -323,6 +323,10 @@ export interface KeyModifierState {
   control?: boolean;
   option?: boolean;
   command?: boolean;
+}
+
+export interface ProcessKeyOptions extends KeyModifierState {
+  windowNumber?: number;
 }
 
 /**

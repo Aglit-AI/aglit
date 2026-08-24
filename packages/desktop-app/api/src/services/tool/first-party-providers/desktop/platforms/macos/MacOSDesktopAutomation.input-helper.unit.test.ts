@@ -76,7 +76,7 @@ describe('MacOSDesktopAutomation native input helper routing', () => {
 
     expect(dispatchMacWebRtcInput).toHaveBeenNthCalledWith(
       1,
-      { type: 'type', pid: 4242, text: 'hello', forceHid: true },
+      { type: 'type', pid: 4242, text: 'hello' },
       undefined,
       undefined
     );

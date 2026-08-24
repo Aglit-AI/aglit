@@ -32,7 +32,7 @@ export class DesktopTypeTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return `Type text into an explicitly identified app window. appId and windowId are required for app input. ${TYPING_TOOL_DESCRIPTION_TEMPLATE} Use replace_existing=true for verified exact-window replacement. Browser address bars additionally support focus_address_bar=true to explicitly activate that exact window, focus its omnibox, and replace in one operation. Use dismissAutocomplete=true for IDEs, submit_command=true to press Enter. An already-frontmost target follows current OS keyboard focus; non-frontmost app targets receive process-scoped input without activation unless focus_address_bar is explicitly requested.`;
+    return `Type text into an explicitly identified app window. appId and windowId are required for app input. ${TYPING_TOOL_DESCRIPTION_TEMPLATE} Use replace_existing=true for verified exact-window replacement. Browser address bars additionally support focus_address_bar=true to explicitly activate that exact window, focus its omnibox, and replace in one operation. Use dismissAutocomplete=true for IDEs, submit_command=true to press Enter. Targeted text always uses exact process/window delivery; if that cannot be verified, the action fails instead of typing globally.`;
   }
 
   get shortDescription(): string {
@@ -210,7 +210,7 @@ export class DesktopTypeTool extends BaseDesktopTool {
           `⌨️  [DesktopType] Sending Escape ${phase === 'before' ? 'before' : 'after'} typing to dismiss autocomplete`
         );
         try {
-          await this.sendEscapeKey({ appId, pid: targetPid });
+          await this.sendEscapeKey({ appId, pid: targetPid, windowId: Number(windowId) });
           await new Promise(resolve => setTimeout(resolve, 100));
         } catch (error: any) {
           console.warn(
@@ -308,13 +308,6 @@ export class DesktopTypeTool extends BaseDesktopTool {
         console.log(
           `✅ [DesktopType] Verified complete text replacement in exact window ${windowId}`
         );
-      } else if (targetIsFrontmost) {
-        await sendAutocompleteEscape('before');
-        await this.desktopService.type(processedText, delay);
-        await sendAutocompleteEscape('after');
-        method = this.desktopService.getAutomationMethod();
-        inputMode = 'global_event';
-        console.log('✅ [DesktopType] Text typed into already-frontmost target');
       } else if (canUseBackgroundTyping) {
         await this.executeWithoutFrontmostActivation('Background typing', async () => {
           await sendAutocompleteEscape('before');
@@ -328,7 +321,7 @@ export class DesktopTypeTool extends BaseDesktopTool {
         });
         method = 'background_process';
         inputMode = 'background';
-        console.log('✅ [DesktopType] Text typed using background CGEvent process targeting');
+        console.log('✅ [DesktopType] Text typed using verified process/window targeting');
       } else {
         throw new Error(
           `Background typing is required for ${appName}, but the current typing request cannot be delivered without foreground focus.`
@@ -741,6 +734,7 @@ export class DesktopTypeTool extends BaseDesktopTool {
           control: modifierSet.includes('control'),
           option: modifierSet.includes('option'),
           command: modifierSet.includes('command'),
+          windowNumber,
         });
         if (!sendResult.success) {
           throw new Error(sendResult.error || `Failed to send ${segment.value} key`);
@@ -758,12 +752,15 @@ export class DesktopTypeTool extends BaseDesktopTool {
   private async sendEscapeKey(options: {
     appId?: string | null;
     pid?: number | null;
+    windowId?: number | null;
   }): Promise<void> {
-    const { appId, pid } = options;
+    const { appId, pid, windowId } = options;
 
     if (pid) {
       try {
-        const result = await this.desktopService.sendKeyToProcess(pid, 53);
+        const result = await this.desktopService.sendKeyToProcess(pid, 53, {
+          ...(windowId ? { windowNumber: windowId } : {}),
+        });
         if (result.success) {
           return;
         }
@@ -781,7 +778,7 @@ export class DesktopTypeTool extends BaseDesktopTool {
     }
 
     try {
-      await this.desktopService.pressKey({ key: 'escape', appId });
+      await this.desktopService.pressKey({ key: 'escape', appId, windowId });
     } catch (error) {
       console.warn('⚠️  [DesktopType] Failed to send Escape key:', error);
     }

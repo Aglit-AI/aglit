@@ -1353,50 +1353,6 @@ private func replaceBrowserAddressUsingAccessibility(
     return verified
 }
 
-private func typeTextUsingProcessScopedEventsWhenAXMutationUnsupported(
-    _ text: String,
-    pid: Int32?,
-    windowNumber: UInt32?
-) -> Bool {
-    guard let pid = pid, pid > 0,
-          let windowNumber,
-          !text.isEmpty,
-          let window = exactAXWindow(pid: pid, windowNumber: windowNumber),
-          let focused = rememberedProcessInputElement(pid: pid, windowNumber: windowNumber)
-            ?? editableAXDescendant(from: window) else {
-        return false
-    }
-
-    // Do not retry an AX-capable field with key events after a failed verified
-    // mutation; that could duplicate text. Process-scoped Unicode events are
-    // reserved for exact editable targets (notably Terminal text areas) that do
-    // not expose either writable AX text attribute.
-    var selectedTextSettable = DarwinBoolean(false)
-    let selectedTextResult = AXUIElementIsAttributeSettable(
-        focused,
-        kAXSelectedTextAttribute as CFString,
-        &selectedTextSettable
-    )
-    var valueSettable = DarwinBoolean(false)
-    let valueResult = AXUIElementIsAttributeSettable(
-        focused,
-        kAXValueAttribute as CFString,
-        &valueSettable
-    )
-    if (selectedTextResult == .success && selectedTextSettable.boolValue)
-        || (valueResult == .success && valueSettable.boolValue) {
-        return false
-    }
-
-    rememberProcessInputElement(focused, pid: pid, windowNumber: windowNumber)
-    typeText(text, pid: pid)
-    sckLog(
-        "Delivered process-scoped text to AX-nonwritable window \(windowNumber) pid=\(pid)",
-        force: true
-    )
-    return true
-}
-
 private func keyCodeFor(_ rawKey: String) -> CGKeyCode? {
     let key = rawKey.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     let map: [String: CGKeyCode] = [
@@ -1865,15 +1821,9 @@ private func dispatchInput(_ command: InputCommand) throws {
             ) {
                 return
             }
-            guard typeTextUsingProcessScopedEventsWhenAXMutationUnsupported(
-                text,
-                pid: pid,
-                windowNumber: command.windowNumber
-            ) else {
-                throw HelperError.inputFailed(
-                    "Background text delivery was not verified for window \(command.windowNumber.map(String.init) ?? "unknown")"
-                )
-            }
+            throw HelperError.inputFailed(
+                "Background text delivery was not verified for window \(command.windowNumber.map(String.init) ?? "unknown")"
+            )
         } else {
             typeText(text)
         }

@@ -1911,7 +1911,6 @@ JSON.stringify(result);
             pid,
             ...(options?.windowNumber ? { windowNumber: options.windowNumber } : {}),
             text: character,
-            forceHid: true,
           });
           await new Promise(resolve => setTimeout(resolve, delayMs));
         }
@@ -1921,7 +1920,6 @@ JSON.stringify(result);
           pid,
           ...(options?.windowNumber ? { windowNumber: options.windowNumber } : {}),
           text,
-          forceHid: true,
         });
       }
       if (options?.pressEnter) {
@@ -2188,12 +2186,25 @@ $.CGEventPost($.kCGHIDEventTap, moveEvent);
   async sendKeyToProcess(
     pid: number,
     keyCode: number,
-    modifiers?: { shift?: boolean; control?: boolean; option?: boolean; command?: boolean }
+    options?: {
+      shift?: boolean;
+      control?: boolean;
+      option?: boolean;
+      command?: boolean;
+      windowNumber?: number;
+    }
   ): Promise<{ success: boolean; error?: string }> {
     this.ensureMacPlatform();
 
     try {
-      await this.dispatchNativeInput({ type: 'key', pid, keyCode, modifiers });
+      const { windowNumber, ...modifiers } = options ?? {};
+      await this.dispatchNativeInput({
+        type: 'key',
+        pid,
+        keyCode,
+        modifiers,
+        ...(windowNumber ? { windowNumber } : {}),
+      });
       return { success: true };
     } catch (error: any) {
       return {
