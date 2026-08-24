@@ -18,7 +18,8 @@ describe('resolvePersistentPublisherPublicApiBaseUrl', () => {
     resetPersistentPublisherPublicApiProbe();
     if (previousPublicApi == null) delete process.env.AGLIT_PUBLIC_API_BASE_URL;
     else process.env.AGLIT_PUBLIC_API_BASE_URL = previousPublicApi;
-    if (previousPublisherApi == null) delete process.env.AGLIT_PERSISTENT_PUBLISHER_PUBLIC_API_BASE_URL;
+    if (previousPublisherApi == null)
+      delete process.env.AGLIT_PERSISTENT_PUBLISHER_PUBLIC_API_BASE_URL;
     else process.env.AGLIT_PERSISTENT_PUBLISHER_PUBLIC_API_BASE_URL = previousPublisherApi;
     if (previousLocalPort == null) delete process.env.AGLIT_LOCAL_PUBLIC_API_PORT;
     else process.env.AGLIT_LOCAL_PUBLIC_API_PORT = previousLocalPort;
@@ -76,6 +77,8 @@ describe('resolvePersistentPublisherPublicApiBaseUrl', () => {
 
   it('prefers an orchestration-provided origin over the production fallback', async () => {
     delete process.env.AGLIT_PERSISTENT_PUBLISHER_PUBLIC_API_BASE_URL;
+    process.env.AGLIT_RUNTIME_MODE = 'production';
+    process.env.AGLIT_IS_PACKAGED = '1';
     process.env.AGLIT_PUBLIC_API_BASE_URL = 'https://app.aglit.ai';
     await expect(
       resolvePersistentPublisherPublicApiBaseUrl(
@@ -86,6 +89,22 @@ describe('resolvePersistentPublisherPublicApiBaseUrl', () => {
         'http://127.0.0.1:8787/'
       )
     ).resolves.toBe('http://127.0.0.1:8787');
+  });
+
+  it('rejects an arbitrary orchestration origin at the signed managed-device boundary', async () => {
+    delete process.env.AGLIT_PERSISTENT_PUBLISHER_PUBLIC_API_BASE_URL;
+    process.env.AGLIT_RUNTIME_MODE = 'production';
+    process.env.AGLIT_IS_PACKAGED = '1';
+
+    await expect(
+      resolvePersistentPublisherPublicApiBaseUrl(
+        'https://app.aglit.ai',
+        async () => {
+          throw new Error('packaged runtime must not probe');
+        },
+        'https://attacker.example'
+      )
+    ).resolves.toBe('https://app.aglit.ai');
   });
 
   it('keeps production when no local Public API is listening', async () => {

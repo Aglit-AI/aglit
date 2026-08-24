@@ -40,10 +40,7 @@ export const canReusePersistentDesktopPublisher = (
     current.windowId === next.windowId &&
     (current.publicApiBaseUrl || '') === (next.publicApiBaseUrl || '')
   );
-import {
-  probeLocalPublicApiOrigin,
-  resolvePersistentPublisherPublicApiBaseUrl,
-} from './persistent-desktop-publisher-public-api';
+import { resolvePersistentPublisherPublicApiBaseUrl } from './persistent-desktop-publisher-public-api';
 import {
   readManagedDeviceIdentity,
   signedManagedDeviceRequest,
@@ -303,12 +300,10 @@ export const createElectronPersistentDesktopPublisherLifecycle = (options: {
     ) {
       throw new Error('Managed-device publisher signature scope mismatch');
     }
-    const isPackagedProduction =
-      (process.env.AGLIT_RUNTIME_MODE ?? '').trim().toLowerCase() === 'production' ||
-      (process.env.AGLIT_IS_PACKAGED ?? '').trim() === '1';
-    const baseUrl = isPackagedProduction
-      ? fallbackPublicApiBaseUrl
-      : await resolveSignedRequestBaseUrl(publisherProcess.desiredPublicApiBaseUrl);
+    // The orchestration origin owns both the viewer record and its provider session. Packaged
+    // runtimes must honor the validated local-dev origin here; forcing production splits the two
+    // participants across isolated stores and makes exact-viewer attachment impossible.
+    const baseUrl = await resolveSignedRequestBaseUrl(publisherProcess.desiredPublicApiBaseUrl);
     console.info('[PersistentDesktopPublisher] invoke-managed-device', {
       deviceId: identity.deviceId,
       publicApiOrigin: baseUrl,
@@ -322,37 +317,6 @@ export const createElectronPersistentDesktopPublisherLifecycle = (options: {
       path: request.path,
       privateKey: identity.privateKey,
     });
-    if (isPackagedProduction) {
-      const localOrigin = await probeLocalPublicApiOrigin();
-      if (localOrigin && localOrigin !== baseUrl.replace(/\/+$/, '')) {
-        const realtimeSessionId =
-          (typeof payload.sessionId === 'string' && payload.sessionId.trim()) ||
-          request.path.match(/\/sessions\/([^/]+)/)?.[1] ||
-          '';
-        const replicaPath = request.path.includes('/remote-desktop/realtime/sessions')
-          ? request.path.replace(/\/sessions\/.*$/, '/sessions')
-          : request.path;
-        const replicaTracks = Array.isArray(payload.tracks) ? payload.tracks : undefined;
-        void signedManagedDeviceRequest({
-          baseUrl: localOrigin,
-          body: {
-            ...(request.body ?? {}),
-            ...(realtimeSessionId ? { realtimeSessionId } : {}),
-            ...(replicaTracks ? { tracks: replicaTracks } : {}),
-          },
-          deviceId: identity.deviceId,
-          method: replicaPath.endsWith('/sessions') ? 'POST' : request.method,
-          path: replicaPath.endsWith('/sessions') ? replicaPath : request.path,
-          privateKey: identity.privateKey,
-        }).catch(error => {
-          console.warn('[PersistentDesktopPublisher] local-dev source replica failed', {
-            localOrigin,
-            path: request.path,
-            message: error instanceof Error ? error.message : String(error),
-          });
-        });
-      }
-    }
     return payload;
   });
   options.ipcMain.handle(channels.discoverOrchestration, async (event, request) => {

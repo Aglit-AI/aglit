@@ -18,6 +18,9 @@ const localPublicApiOrigin = (): string => {
   return `http://127.0.0.1:${port}`;
 };
 
+const isAllowedOrchestrationOrigin = (origin: string): boolean =>
+  origin === PRODUCTION_PUBLIC_API_ORIGIN || origin === localPublicApiOrigin();
+
 export const configuredPersistentPublisherPublicApiOrigin = (): string | null =>
   trimOrigin(process.env.AGLIT_PERSISTENT_PUBLISHER_PUBLIC_API_BASE_URL);
 
@@ -74,7 +77,10 @@ export const resolvePersistentPublisherPublicApiBaseUrl = async (
   const configured = configuredPersistentPublisherPublicApiOrigin();
   if (configured) return configured;
   const requested = trimOrigin(requestOrigin);
-  if (requested) return requested;
+  // This origin crosses an authenticated managed-device boundary and receives signed requests.
+  // Accept only the canonical production control plane or this device's exact local-dev control
+  // plane; routing identifiers and arbitrary HTTP origins never grant signed-request authority.
+  if (requested && isAllowedOrchestrationOrigin(requested)) return requested;
   if (shouldProbeLocalPublicApiOrigin()) {
     const localOrigin = await probeLocalPublicApiOrigin(fetchImpl);
     if (localOrigin) return localOrigin;

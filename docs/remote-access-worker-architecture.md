@@ -81,6 +81,35 @@ orchestration context and never grant access.
 - Same device and stream with complementary publisher/viewer roles: allowed.
 - Cross-device, cross-stream, same-role, or self-reference: `403`, not retryable.
 
+## Desktop stream ownership
+
+Desktop capture has one persistent publisher per physical `deviceId + streamId`. Chat routes are
+presentation context and must not create independent publishers. Within a browser origin, exactly
+one tab owns the media-consuming viewer lease for that physical stream; a focused tab may take the
+lease, hidden tabs release it, and an abandoned lease expires. Browser storage is origin-scoped, so
+`app.aglit.ai` and `app.aglit.dev` coordinate independently and development cannot displace the
+production viewer.
+
+```mermaid
+flowchart LR
+    Capture[One device/display capture] --> Publisher[Persistent publisher]
+    Publisher --> SFU[Realtime transport]
+    SFU --> Prod[One active app.aglit.ai viewer]
+    SFU --> Dev[One independent app.aglit.dev viewer]
+    Prod -. focus handoff .-> ProdTabs[Other production tabs]
+    Dev -. focus handoff .-> DevTabs[Other development tabs]
+```
+
+## Connector lifecycle
+
+The supervisor owns process liveness; `cloudflared` owns reconnection of its edge sessions. A live
+connector is never rotated solely because an in-machine public-alias probe times out: hairpin access
+can be unavailable while the external alias remains healthy. Any HTTP response other than
+Cloudflare `530` proves the edge route is reachable, even when the origin returns `502`, `503`, or
+`504`. Repeated `530` responses remain actionable, and a dead connector process is repaired
+immediately. Startup promotion remains stricter and requires the stable public alias to return
+`200`.
+
 ## Deletion rules
 
 Delete, rather than relocate, code that does any of the following:

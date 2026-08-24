@@ -1163,8 +1163,11 @@ const fetchStatus = async (url: string, timeoutMs = HEALTH_TIMEOUT_MS): Promise<
   }
 };
 
+// Any HTTP response except Cloudflare's tunnel-specific 530 proves that the request reached the
+// public edge route. Gateway/origin errors describe runtime health, not connector health, and must
+// not cause a live cloudflared process to be rotated underneath active media/control sessions.
 const isPublicAliasTransportReachable = (status: number | null): boolean =>
-  status === 200 || status === 503;
+  status !== null && status !== 530;
 
 const withTimeout = async <T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> =>
   new Promise<T>((resolve, reject) => {
@@ -4468,6 +4471,15 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       return;
     }
     if (processAlive && (!publicAliasUrl || isPublicAliasTransportReachable(publicAliasStatus))) {
+      this.cloudflarePublicAliasFailures = null;
+      return;
+    }
+
+    // A public-alias probe from inside the machine can fail because hairpin routing is unavailable
+    // even while the externally reachable connector is healthy. cloudflared owns its edge-session
+    // reconnection; an ambiguous local timeout alone is never evidence that a live process should
+    // be replaced.
+    if (processAlive && publicAliasStatus === null) {
       this.cloudflarePublicAliasFailures = null;
       return;
     }

@@ -1188,9 +1188,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     supervisor.selectHealthyFallbackGeneration = jest.fn();
 
     await expect(
-      supervisor.selectGeneration(
-        request('/devices/demo/workspaces/root/chats/session-under-load')
-      )
+      supervisor.selectGeneration(request('/devices/demo/workspaces/root/chats/session-under-load'))
     ).resolves.toMatchObject({ id: 'active', remotePort: 49218 });
 
     expect(supervisor.refreshActiveGenerationHealthInBackground).toHaveBeenCalledWith(active);
@@ -2726,6 +2724,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     }) as any;
     try {
       const supervisor = makeSupervisor();
+      supervisor.options.startTunnel = true;
       supervisor.tunnelProcess = { pid: process.pid };
       supervisor.ensureCloudflareTunnel = jest.fn().mockResolvedValue(undefined);
 
@@ -2733,6 +2732,116 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
 
       expect(supervisor.ensureCloudflareTunnel).not.toHaveBeenCalled();
       expect(supervisor.cloudflarePublicAliasFailures).toBeNull();
+    } finally {
+      global.fetch = originalFetch;
+      if (previousAliasUrl === undefined) {
+        delete process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL;
+      } else {
+        process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL = previousAliasUrl;
+      }
+    }
+  });
+
+  it('does not restart a live Cloudflare connector when repeated in-machine alias probes time out', async () => {
+    const previousAliasUrl = process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL;
+    process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL =
+      'https://device-api.aglit.ai/remote-access/api/health';
+    const originalFetch = global.fetch;
+    global.fetch = jest.fn().mockRejectedValue(new Error('hairpin route unavailable')) as any;
+    try {
+      const supervisor = makeSupervisor();
+      supervisor.options.startTunnel = true;
+      supervisor.tunnelProcess = { pid: process.pid };
+      supervisor.ensureCloudflareTunnel = jest.fn().mockResolvedValue(undefined);
+
+      for (let attempt = 0; attempt < 12; attempt += 1) {
+        await supervisor.monitorCloudflareTunnel();
+      }
+
+      expect(supervisor.ensureCloudflareTunnel).not.toHaveBeenCalled();
+      expect(supervisor.cloudflarePublicAliasFailures).toBeNull();
+    } finally {
+      global.fetch = originalFetch;
+      if (previousAliasUrl === undefined) {
+        delete process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL;
+      } else {
+        process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL = previousAliasUrl;
+      }
+    }
+  });
+
+  it('does not restart a live Cloudflare connector when the edge returns an origin error', async () => {
+    const previousAliasUrl = process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL;
+    process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL =
+      'https://device-api.aglit.ai/remote-access/api/health';
+    const originalFetch = global.fetch;
+    global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 502 }) as any;
+    try {
+      const supervisor = makeSupervisor();
+      supervisor.options.startTunnel = true;
+      supervisor.tunnelProcess = { pid: process.pid };
+      supervisor.ensureCloudflareTunnel = jest.fn().mockResolvedValue(undefined);
+
+      await supervisor.monitorCloudflareTunnel();
+
+      expect(supervisor.ensureCloudflareTunnel).not.toHaveBeenCalled();
+      expect(supervisor.cloudflarePublicAliasFailures).toBeNull();
+    } finally {
+      global.fetch = originalFetch;
+      if (previousAliasUrl === undefined) {
+        delete process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL;
+      } else {
+        process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL = previousAliasUrl;
+      }
+    }
+  });
+
+  it('repairs a live Cloudflare connector after repeated tunnel-specific 530 responses', async () => {
+    const previousAliasUrl = process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL;
+    process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL =
+      'https://device-api.aglit.ai/remote-access/api/health';
+    const originalFetch = global.fetch;
+    global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 530 }) as any;
+    try {
+      const supervisor = makeSupervisor();
+      supervisor.options.startTunnel = true;
+      supervisor.tunnelProcess = { pid: process.pid };
+      supervisor.ensureCloudflareTunnel = jest.fn().mockResolvedValue(undefined);
+
+      for (let attempt = 0; attempt < 9; attempt += 1) {
+        await supervisor.monitorCloudflareTunnel();
+      }
+
+      expect(supervisor.ensureCloudflareTunnel).toHaveBeenCalledTimes(1);
+      expect(supervisor.ensureCloudflareTunnel).toHaveBeenCalledWith(
+        'public alias health returned 530 repeatedly'
+      );
+    } finally {
+      global.fetch = originalFetch;
+      if (previousAliasUrl === undefined) {
+        delete process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL;
+      } else {
+        process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL = previousAliasUrl;
+      }
+    }
+  });
+
+  it('repairs the Cloudflare connector immediately when its process is dead', async () => {
+    const previousAliasUrl = process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL;
+    process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL =
+      'https://device-api.aglit.ai/remote-access/api/health';
+    const originalFetch = global.fetch;
+    global.fetch = jest.fn().mockRejectedValue(new Error('alias unavailable')) as any;
+    try {
+      const supervisor = makeSupervisor();
+      supervisor.options.startTunnel = true;
+      supervisor.tunnelProcess = null;
+      supervisor.ensureCloudflareTunnel = jest.fn().mockResolvedValue(undefined);
+
+      await supervisor.monitorCloudflareTunnel();
+
+      expect(supervisor.ensureCloudflareTunnel).toHaveBeenCalledTimes(1);
+      expect(supervisor.ensureCloudflareTunnel).toHaveBeenCalledWith('connector process missing');
     } finally {
       global.fetch = originalFetch;
       if (previousAliasUrl === undefined) {
