@@ -143,6 +143,17 @@ test('managed fleet retry reuses an exact signed bundle before a rollout is full
   );
 });
 
+test('committed-source rollout overlays the matching managed mac launcher', () => {
+  const handoff = deployScript.match(
+    /async function runManagedRolloutFromCommittedSource[\s\S]*?(?=\nasync function main)/
+  )?.[0];
+  assert.ok(handoff, 'committed-source rollout handoff must exist');
+  assert.match(handoff, /remoteMacDeployScriptRepoPath/);
+  assert.match(handoff, /orchestratorRemoteMacDeployScriptSha256/);
+  assert.match(handoff, /fs\.writeFileSync\(sourceRemoteMacDeployScript/);
+  assert.match(handoff, /fs\.chmodSync\(sourceRemoteMacDeployScript, 0o755\)/);
+});
+
 test('committed-source public deploy rebuilds omitted chat assets under the parent lease', () => {
   const deployment = deployScript.match(
     /function deployPublicApiRemoteAccessBundle[\s\S]*?(?=\nfunction ensurePublicApiRemoteAccessBuildDependencies)/

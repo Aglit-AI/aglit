@@ -9620,6 +9620,7 @@ function isCommittedSourceCacheValid({
   orchestratorCommit,
   orchestratorDeployScriptSha256,
   orchestratorBuildInfoScriptSha256,
+  orchestratorRemoteMacDeployScriptSha256,
 }) {
   if (
     !manifest ||
@@ -9632,7 +9633,9 @@ function isCommittedSourceCacheValid({
     manifest.orchestratorCommit !== orchestratorCommit ||
     manifest.toolingOverlay?.deployScript?.orchestratorSha256 !== orchestratorDeployScriptSha256 ||
     manifest.toolingOverlay?.buildInfoScript?.orchestratorSha256 !==
-      orchestratorBuildInfoScriptSha256
+      orchestratorBuildInfoScriptSha256 ||
+    manifest.toolingOverlay?.remoteMacDeployScript?.orchestratorSha256 !==
+      orchestratorRemoteMacDeployScriptSha256
   ) {
     return false;
   }
@@ -9645,14 +9648,22 @@ function isCommittedSourceCacheValid({
     'scripts',
     'write-build-info.js'
   );
+  const remoteMacDeployScriptPath = path.join(
+    sourceRoot,
+    'scripts',
+    'deploy',
+    'deploy-remote-mac-app.sh'
+  );
   return (
     fs.existsSync(path.join(sourceRoot, 'node_modules')) &&
     fs.existsSync(lockfilePath) &&
     fs.existsSync(deployScriptPath) &&
     fs.existsSync(buildInfoScriptPath) &&
+    fs.existsSync(remoteMacDeployScriptPath) &&
     sha256Path(lockfilePath) === sourceLockfileSha256 &&
     sha256Path(deployScriptPath) === orchestratorDeployScriptSha256 &&
-    sha256Path(buildInfoScriptPath) === orchestratorBuildInfoScriptSha256
+    sha256Path(buildInfoScriptPath) === orchestratorBuildInfoScriptSha256 &&
+    sha256Path(remoteMacDeployScriptPath) === orchestratorRemoteMacDeployScriptSha256
   );
 }
 
@@ -9666,6 +9677,7 @@ function isCommittedSourceCacheResumable({
   orchestratorCommit,
   orchestratorDeployScriptSha256,
   orchestratorBuildInfoScriptSha256,
+  orchestratorRemoteMacDeployScriptSha256,
 }) {
   if (
     !manifest ||
@@ -9678,7 +9690,9 @@ function isCommittedSourceCacheResumable({
     manifest.orchestratorCommit !== orchestratorCommit ||
     manifest.toolingOverlay?.deployScript?.orchestratorSha256 !== orchestratorDeployScriptSha256 ||
     manifest.toolingOverlay?.buildInfoScript?.orchestratorSha256 !==
-      orchestratorBuildInfoScriptSha256
+      orchestratorBuildInfoScriptSha256 ||
+    manifest.toolingOverlay?.remoteMacDeployScript?.orchestratorSha256 !==
+      orchestratorRemoteMacDeployScriptSha256
   ) {
     return false;
   }
@@ -9691,14 +9705,22 @@ function isCommittedSourceCacheResumable({
     'scripts',
     'write-build-info.js'
   );
+  const remoteMacDeployScriptPath = path.join(
+    sourceRoot,
+    'scripts',
+    'deploy',
+    'deploy-remote-mac-app.sh'
+  );
   return (
     fs.existsSync(sourceRoot) &&
     fs.existsSync(lockfilePath) &&
     fs.existsSync(deployScriptPath) &&
     fs.existsSync(buildInfoScriptPath) &&
+    fs.existsSync(remoteMacDeployScriptPath) &&
     sha256Path(lockfilePath) === sourceLockfileSha256 &&
     sha256Path(deployScriptPath) === orchestratorDeployScriptSha256 &&
-    sha256Path(buildInfoScriptPath) === orchestratorBuildInfoScriptSha256
+    sha256Path(buildInfoScriptPath) === orchestratorBuildInfoScriptSha256 &&
+    sha256Path(remoteMacDeployScriptPath) === orchestratorRemoteMacDeployScriptSha256
   );
 }
 
@@ -9910,6 +9932,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
   const sourceLockfileSha256 = crypto.createHash('sha256').update(sourceLockfile).digest('hex');
   const deployScriptRepoPath = 'packages/desktop-app/scripts/deploy.js';
   const buildInfoScriptRepoPath = 'packages/desktop-app/scripts/write-build-info.js';
+  const remoteMacDeployScriptRepoPath = 'scripts/deploy/deploy-remote-mac-app.sh';
   const orchestratorDeployScript = execFileSync(
     'git',
     ['show', `${orchestratorCommit}:${deployScriptRepoPath}`],
@@ -9920,6 +9943,11 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
     ['show', `${orchestratorCommit}:${buildInfoScriptRepoPath}`],
     { cwd: REPO_ROOT, maxBuffer: 64 * 1024 * 1024 }
   );
+  const orchestratorRemoteMacDeployScript = execFileSync(
+    'git',
+    ['show', `${orchestratorCommit}:${remoteMacDeployScriptRepoPath}`],
+    { cwd: REPO_ROOT, maxBuffer: 64 * 1024 * 1024 }
+  );
   const orchestratorDeployScriptSha256 = crypto
     .createHash('sha256')
     .update(orchestratorDeployScript)
@@ -9927,6 +9955,10 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
   const orchestratorBuildInfoScriptSha256 = crypto
     .createHash('sha256')
     .update(orchestratorBuildInfoScript)
+    .digest('hex');
+  const orchestratorRemoteMacDeployScriptSha256 = crypto
+    .createHash('sha256')
+    .update(orchestratorRemoteMacDeployScript)
     .digest('hex');
   const provenanceHash = crypto
     .createHash('sha256')
@@ -9939,6 +9971,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
         orchestratorCommit,
         orchestratorDeployScriptSha256,
         orchestratorBuildInfoScriptSha256,
+        orchestratorRemoteMacDeployScriptSha256,
       })
     )
     .digest('hex');
@@ -9960,6 +9993,12 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
     'scripts',
     'write-build-info.js'
   );
+  const sourceRemoteMacDeployScript = path.join(
+    sourceRoot,
+    'scripts',
+    'deploy',
+    'deploy-remote-mac-app.sh'
+  );
   fs.mkdirSync(committedSourceRoot, { recursive: true });
   const releaseCacheLock = await acquireCommittedSourceCacheLock(`${stageRoot}.lock`);
   try {
@@ -9974,6 +10013,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
       orchestratorCommit,
       orchestratorDeployScriptSha256,
       orchestratorBuildInfoScriptSha256,
+      orchestratorRemoteMacDeployScriptSha256,
     });
     const resumableCache =
       !cacheHit &&
@@ -9987,9 +10027,12 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
         orchestratorCommit,
         orchestratorDeployScriptSha256,
         orchestratorBuildInfoScriptSha256,
+        orchestratorRemoteMacDeployScriptSha256,
       });
     let archivedDeployScriptSha256 = manifest?.toolingOverlay?.deployScript?.archivedSha256;
     let archivedBuildInfoScriptSha256 = manifest?.toolingOverlay?.buildInfoScript?.archivedSha256;
+    let archivedRemoteMacDeployScriptSha256 =
+      manifest?.toolingOverlay?.remoteMacDeployScript?.archivedSha256;
     let reusedDependencyTree = cacheHit;
 
     if (!cacheHit && !resumableCache) {
@@ -10018,8 +10061,13 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
       }
       archivedDeployScriptSha256 = sha256Path(sourceDeployScript);
       archivedBuildInfoScriptSha256 = sha256Path(sourceBuildInfoScript);
+      archivedRemoteMacDeployScriptSha256 = sha256Path(sourceRemoteMacDeployScript);
       fs.writeFileSync(sourceDeployScript, orchestratorDeployScript);
       fs.writeFileSync(sourceBuildInfoScript, orchestratorBuildInfoScript);
+      fs.writeFileSync(sourceRemoteMacDeployScript, orchestratorRemoteMacDeployScript, {
+        mode: 0o755,
+      });
+      fs.chmodSync(sourceRemoteMacDeployScript, 0o755);
     } else if (resumableCache) {
       log('Resuming the interrupted committed-source dependency install in place.');
       reusedDependencyTree =
@@ -10058,6 +10106,10 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
             .createHash('sha256')
             .update(orchestratorBuildInfoScript)
             .digest('hex'),
+        },
+        remoteMacDeployScript: {
+          archivedSha256: archivedRemoteMacDeployScriptSha256,
+          orchestratorSha256: orchestratorRemoteMacDeployScriptSha256,
         },
       },
     };
