@@ -199,13 +199,12 @@ function managedUiBuildEnv(env = process.env) {
     AGLIT_LOW_RESOURCE_EXTREME_PAUSE_MS: env.AGLIT_LOW_RESOURCE_EXTREME_PAUSE_MS || '1000',
   };
   const nodeOptions = String(nextEnv.NODE_OPTIONS || '');
-  if (!nodeOptions.includes('--max-old-space-size=')) {
-    const oldSpaceMb = Math.max(
-      512,
-      Number.parseInt(String(env.AGLIT_DEPLOY_UI_OLD_SPACE_MB || '2048'), 10) || 2048
-    );
-    nextEnv.NODE_OPTIONS = `${nodeOptions} --max-old-space-size=${oldSpaceMb}`.trim();
-  }
+  const oldSpaceMb = Math.max(
+    512,
+    Number.parseInt(String(env.AGLIT_DEPLOY_UI_OLD_SPACE_MB || '4096'), 10) || 4096
+  );
+  const uiNodeOptions = nodeOptions.replace(/(?:^|\s)--max-old-space-size=\d+/g, ' ').trim();
+  nextEnv.NODE_OPTIONS = `${uiNodeOptions} --max-old-space-size=${oldSpaceMb}`.trim();
   return nextEnv;
 }
 

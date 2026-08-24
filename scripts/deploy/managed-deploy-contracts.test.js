@@ -77,15 +77,22 @@ test('managed fast deploys use low priority without enabling the SIGSTOP guard b
     deployScript,
     /AGLIT_DEPLOY_NODE_OLD_SPACE_MB\s*=\s*(?:\n\s*)?process\.env\.AGLIT_DEPLOY_NODE_OLD_SPACE_MB \|\| '2048'/
   );
-  assert.match(deployScript, /return `taskpolicy -b nice -n 10 sh -c/);
+  assert.match(
+    deployScript,
+    /AGLIT_DEPLOY_UI_OLD_SPACE_MB \|\| '4096'[\s\S]*nodeOptions\.replace\(\/\(\?:\^\|\\s\)--max-old-space-size=\\d\+\/g/
+  );
+  assert.match(
+    deployScript,
+    /if \(process\.platform === 'darwin'\) \{[\s\S]*?do not starve the deploy's disk operations[\s\S]*?return command;/
+  );
   assert.match(vmResourceGuardian, /AGLIT_VM_GUARDIAN_MANAGED_DEPLOY_NICE \|\| '20'/);
   assert.match(vmResourceGuardian, /managedDeployPgids\.has\(proc\.pgid\)/);
   assert.match(
     heavyDeployLease,
-    /spawnSync\('\/usr\/bin\/renice', \['-n', String\(niceValue\), '-g', String\(rootPid\)\]/
+    /spawnSync\('\/usr\/bin\/renice', \[String\(niceValue\), '-g', String\(rootPid\)\]/
   );
   assert.match(heavyDeployLease, /setInterval\([\s\S]*enforceManagedDeployProcessGroupPriority/);
-  assert.match(heavyDeployLease, /const managedDeployNice = 20/);
+  assert.match(heavyDeployLease, /const managedDeployNice = 10/);
   const releaseFunction = heavyDeployLease.slice(
     heavyDeployLease.indexOf('function release()'),
     heavyDeployLease.indexOf('function stopPriorityRefresh()')
