@@ -74,7 +74,11 @@ async function build() {
         },
       ],
       external: [
-        // Bundle everything - no external dependencies needed
+        // Sharp 0.35 resolves its platform-native binding with
+        // createRequire(import.meta.url). Inlining that ESM loader into this CommonJS bundle
+        // erases import.meta.url and crashes the packaged MCP before initialization. Keep Sharp
+        // external so Node loads the signed, packaged native dependency through NODE_PATH.
+        'sharp',
       ],
     });
 
