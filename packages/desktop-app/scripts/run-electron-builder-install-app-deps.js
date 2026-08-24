@@ -9,6 +9,8 @@
 const { spawnSync } = require('child_process');
 const path = require('path');
 
+const desktopPackage = require('../package.json');
+
 function resolveElectronBuilderCli() {
   try {
     return require.resolve('electron-builder/cli.js', {
@@ -24,6 +26,19 @@ const env = { ...process.env };
 
 if (env.AGLIT_SKIP_ELECTRON_BUILDER_INSTALL_APP_DEPS === '1') {
   console.log('[install-app-deps] Skipping electron-builder install-app-deps.');
+  process.exit(0);
+}
+
+// electron-builder's standalone install-app-deps command does not honor the
+// package-level npmRebuild=false setting before it starts scanning native
+// dependencies. Electron 43 cannot compile legacy transitive NAN addons (for
+// example Gemini CLI's optional node-pty 1.0), while our runtime dependencies
+// ship compatible prebuilds and rebuild-native.js handles the one ABI-bound
+// addon explicitly. Keep installs aligned with the packaging configuration.
+if (desktopPackage.build?.npmRebuild === false) {
+  console.log(
+    '[install-app-deps] Skipping electron-builder install-app-deps because build.npmRebuild=false.'
+  );
   process.exit(0);
 }
 
