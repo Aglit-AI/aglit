@@ -838,8 +838,6 @@ download_r2_latest_to_host_cache() {
   export AGLIT_MANAGED_R2_DESCRIPTOR_B64 AGLIT_MANAGED_R2_HOST_CACHE_ROOT
   export AGLIT_MANAGED_R2_SOURCE_NAME AGLIT_MANAGED_R2_DEPLOY_ID
 
-  local remote_python_command
-  remote_python_command="python3 -c $(shell_quote "$PYTHON_STDIN_ENV_BOOTSTRAP")"
   if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
     python3 -c "$PYTHON_FD_ENV_BOOTSTRAP" 3< <(emit_managed_secret_env_preamble) <<'PY'
 # AGLIT_MANAGED_R2_DOWNLOAD_PYTHON_BEGIN
@@ -950,9 +948,98 @@ shutil.rmtree(parts_root, ignore_errors=True)
 PY
   else
     {
-      emit_managed_secret_env_preamble
-      sed -n '/^# AGLIT_MANAGED_R2_DOWNLOAD_PYTHON_BEGIN$/,/^# AGLIT_MANAGED_R2_DOWNLOAD_PYTHON_END$/p' "$0"
-    } | ssh "$TAILSCALE_HOST" "$remote_python_command"
+      printf 'r2_token=%s\n' "$(shell_quote "$CLOUDFLARE_API_TOKEN")"
+      printf 'cache_root=%s\n' "$(shell_quote "$host_payload_cache_root")"
+      printf 'source_name=%s\n' "$(shell_quote "$source_name")"
+      printf 'deploy_id=%s\n' "$(shell_quote "$deploy_id")"
+      printf 'expected_size=%s\n' "$(shell_quote "$(jq -r '.size' "$R2_ARTIFACT_DESCRIPTOR")")"
+      printf 'expected_sha512=%s\n' "$(shell_quote "$(jq -r '.sha512' "$R2_ARTIFACT_DESCRIPTOR")")"
+      cat <<'SH'
+set -eu
+archive="$cache_root/.latest.zip.download"
+parts_root="$cache_root/.latest.zip.parts"
+mkdir -p "$cache_root"
+rm -rf "$parts_root"
+mkdir -p "$parts_root"
+
+sha512_base64() {
+  /usr/bin/openssl dgst -sha512 -binary "$1" | /usr/bin/openssl base64 -A
+}
+
+verify_file() {
+  verify_path="$1"
+  verify_size="$2"
+  verify_sha512="$3"
+  test -f "$verify_path" || return 1
+  test "$(/usr/bin/stat -f '%z' "$verify_path")" = "$verify_size" || return 1
+  test "$(sha512_base64 "$verify_path")" = "$verify_sha512"
+}
+
+download_and_verify() {
+  download_url="$1"
+  download_path="$2"
+  download_size="$3"
+  download_sha512="$4"
+  partial_path="$download_path.download"
+  rm -f "$partial_path"
+  /usr/bin/curl --fail --silent --show-error --location --retry 3 --retry-all-errors \
+    --connect-timeout 30 --max-time 900 \
+    -H "Authorization: Bearer $r2_token" \
+    "$download_url" -o "$partial_path"
+  if ! verify_file "$partial_path" "$download_size" "$download_sha512"; then
+    rm -f "$partial_path"
+    echo "managed R2 part failed integrity verification" >&2
+    exit 1
+  fi
+  mv "$partial_path" "$download_path"
+}
+SH
+      if jq -e '.multipart == true' "$R2_ARTIFACT_DESCRIPTOR" >/dev/null; then
+        jq -r '.parts[] | [.key, (.size | tostring), .sha512] | @tsv' "$R2_ARTIFACT_DESCRIPTOR" |
+          while IFS=$'\t' read -r part_key part_size part_sha512; do
+            encoded_key="$(node -e 'process.stdout.write(process.argv[1].split("/").map(encodeURIComponent).join("/"))' "$part_key")"
+            account_id="$(jq -r '.accountId' "$R2_ARTIFACT_DESCRIPTOR")"
+            bucket="$(jq -r '.bucket' "$R2_ARTIFACT_DESCRIPTOR")"
+            part_url="https://api.cloudflare.com/client/v4/accounts/$account_id/r2/buckets/$bucket/objects/$encoded_key"
+            part_name="$(basename "$part_key")"
+            printf 'download_and_verify %s %s %s %s\n' \
+              "$(shell_quote "$part_url")" \
+              "$(shell_quote "$host_payload_cache_root/.latest.zip.parts/$part_name")" \
+              "$(shell_quote "$part_size")" \
+              "$(shell_quote "$part_sha512")"
+          done
+        printf '%s\n' 'cat "$parts_root"/[0-9][0-9][0-9][0-9][0-9][0-9] > "$archive"'
+      else
+        part_key="$(jq -r '.key' "$R2_ARTIFACT_DESCRIPTOR")"
+        encoded_key="$(node -e 'process.stdout.write(process.argv[1].split("/").map(encodeURIComponent).join("/"))' "$part_key")"
+        account_id="$(jq -r '.accountId' "$R2_ARTIFACT_DESCRIPTOR")"
+        bucket="$(jq -r '.bucket' "$R2_ARTIFACT_DESCRIPTOR")"
+        part_url="https://api.cloudflare.com/client/v4/accounts/$account_id/r2/buckets/$bucket/objects/$encoded_key"
+        printf 'download_and_verify %s "$archive" "$expected_size" "$expected_sha512"\n' \
+          "$(shell_quote "$part_url")"
+      fi
+      cat <<'SH'
+if ! verify_file "$archive" "$expected_size" "$expected_sha512"; then
+  rm -f "$archive"
+  echo "managed R2 latest payload failed final integrity verification" >&2
+  exit 1
+fi
+
+extract_root="$cache_root/.bundle-extract-$deploy_id"
+incoming="$cache_root/.$source_name.incoming"
+target="$cache_root/$source_name"
+rm -rf "$extract_root" "$incoming"
+mkdir -p "$extract_root"
+/usr/bin/ditto -x -k "$archive" "$extract_root"
+test -f "$extract_root/$source_name/Contents/MacOS/Aglit AI"
+mv "$extract_root/$source_name" "$incoming"
+rmdir "$extract_root"
+rm -rf "$target"
+mv "$incoming" "$target"
+rm -f "$archive"
+rm -rf "$parts_root"
+SH
+    } | ssh "$TAILSCALE_HOST" /bin/sh -s
   fi
 }
 

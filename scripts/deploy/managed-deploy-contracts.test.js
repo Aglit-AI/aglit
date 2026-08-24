@@ -1067,8 +1067,10 @@ test('managed mac private R2 fan-out keeps credentials off argv and verifies eve
   assert.match(macDeployScript, /'CLOUDFLARE_API_TOKEN'/);
   assert.match(
     macDeployScript,
-    /emit_managed_secret_env_preamble[\s\S]*ssh "\$TAILSCALE_HOST" "\$remote_python_command"/
+    /printf 'r2_token=%s\\n'[\s\S]*ssh "\$TAILSCALE_HOST" \/bin\/sh -s/
   );
+  assert.match(macDeployScript, /\/usr\/bin\/curl[\s\S]*Authorization: Bearer \$r2_token/);
+  assert.match(macDeployScript, /\/usr\/bin\/openssl dgst -sha512 -binary/);
   assert.match(macDeployScript, /AGLIT_MANAGED_R2_DOWNLOAD_PYTHON_BEGIN/);
   assert.match(macDeployScript, /managed R2 part \{\} failed integrity verification/);
   assert.match(macDeployScript, /managed R2 latest payload failed final integrity verification/);
