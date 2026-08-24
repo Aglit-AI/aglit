@@ -75,7 +75,7 @@ const toTimestampValue = (value: Date | string | number | undefined): number | n
 };
 
 const TOOL_PREVIEW_MIN_VISIBLE_MS = 3000;
-const COMPACT_TOOL_PREVIEW_HEIGHT_CLASS = 'h-48';
+const COMPACT_TOOL_PREVIEW_HEIGHT_CLASS = 'h-40';
 
 const FILE_VIEW_TOOL_IDS = new Set(['p1_file_view', 'p1_file_read']);
 

@@ -539,7 +539,6 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
         : t('liveStream.preview.noFrameYet');
 
   const headerClassName = headerVariant === 'compact' ? 'text-[10px]' : '';
-  const streamSubLabelTextClass = headerVariant === 'compact' ? 'text-[9px]' : 'text-[10px]';
   const parsedStreamLabels = useMemo(() => {
     const primary = typeof streamLabel === 'string' ? streamLabel.trim() : '';
     const explicitSecondary = typeof streamSubLabel === 'string' ? streamSubLabel.trim() : '';
@@ -631,6 +630,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
           <ToolPreviewHeader
             icon={headerIcon}
             title={previewTitle}
+            reason={trimmedReason || parsedStreamLabels.secondary}
             status={
               trimmedActionLabel ? (
                 <span className="text-[10px] font-normal text-neutral-400">
@@ -639,15 +639,6 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
               ) : undefined
             }
           />
-          {trimmedReason ? (
-            <div className={`mt-0.5 truncate text-black/60 italic ${streamSubLabelTextClass}`}>
-              {trimmedReason}
-            </div>
-          ) : parsedStreamLabels.secondary ? (
-            <div className={`mt-0.5 truncate text-black/60 ${streamSubLabelTextClass}`}>
-              {parsedStreamLabels.secondary}
-            </div>
-          ) : null}
         </div>
       ) : null}
       <div

@@ -1,5 +1,8 @@
 import { type ReactNode, createContext, memo, useContext } from 'react';
 
+import { ToolIcon } from '../../shared/ToolIcon';
+import { useToolPreviewPresentation } from '../../shared/ToolPreviewPresentation';
+
 export type ToolPreviewHeaderTone = 'default' | 'success' | 'error' | 'warning' | 'info';
 
 interface ToolPreviewHeaderProps {
@@ -8,6 +11,7 @@ interface ToolPreviewHeaderProps {
   tone?: ToolPreviewHeaderTone;
   status?: ReactNode;
   action?: ReactNode;
+  reason?: ReactNode;
 }
 
 const ToolPreviewHeaderActionContext = createContext<ReactNode>(null);
@@ -23,46 +27,70 @@ const TOOL_PREVIEW_HEADER_TONES: Record<ToolPreviewHeaderTone, string> = {
 };
 
 export const ToolPreviewHeader = memo(
-  ({ icon, title, tone = 'default', status, action }: ToolPreviewHeaderProps) => {
+  ({ icon, title, tone = 'default', status, action, reason }: ToolPreviewHeaderProps) => {
     const contextualAction = useContext(ToolPreviewHeaderActionContext);
+    const presentation = useToolPreviewPresentation();
     const resolvedAction = action ?? contextualAction;
+    const resolvedIcon = presentation ? (
+      <ToolIcon presentation={presentation} fallback={icon} />
+    ) : (
+      icon
+    );
+    const resolvedTitle = presentation?.displayName || title;
+    const resolvedOperationLabel = presentation?.operationLabel?.trim();
+    const resolvedStatus = resolvedOperationLabel ? (
+      <span className="text-[10px] font-normal text-neutral-400">({resolvedOperationLabel})</span>
+    ) : (
+      status
+    );
+    const resolvedReason = presentation?.reason?.trim() || reason;
 
     return (
       <div
-        className={`flex min-w-0 max-w-full items-center gap-1.5 ${TOOL_PREVIEW_HEADER_TONES[tone]}`}
+        className={`min-w-0 max-w-full ${TOOL_PREVIEW_HEADER_TONES[tone]}`}
         style={{
           paddingInlineStart: 'env(safe-area-inset-left, 0px)',
           paddingInlineEnd: 'env(safe-area-inset-right, 0px)',
         }}
         data-tool-preview-header
       >
-        {icon ? (
+        <div className="flex min-w-0 max-w-full items-center gap-1.5">
+          {resolvedIcon ? (
+            <span
+              className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center bg-transparent text-current [&>img]:h-3.5 [&>img]:w-3.5 [&>img]:object-contain [&>svg]:h-3 [&>svg]:w-3 [&>svg]:!text-neutral-950"
+              data-tool-preview-header-icon
+            >
+              {resolvedIcon}
+            </span>
+          ) : null}
           <span
-            className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center bg-transparent text-current [&>img]:h-3.5 [&>img]:w-3.5 [&>img]:object-contain [&>svg]:h-3 [&>svg]:w-3 [&>svg]:!text-neutral-950"
-            data-tool-preview-header-icon
+            className="min-w-0 truncate text-[11px] font-medium leading-tight"
+            title={resolvedTitle}
+            data-tool-preview-header-title
           >
-            {icon}
+            {resolvedTitle}
           </span>
-        ) : null}
-        <span
-          className="min-w-0 truncate text-[11px] font-medium leading-tight"
-          title={title}
-          data-tool-preview-header-title
-        >
-          {title}
-        </span>
-        {status ? (
-          <span className="inline-flex shrink-0 items-center" data-tool-preview-header-status>
-            {status}
-          </span>
-        ) : null}
-        {resolvedAction ? (
-          <span
-            className="ml-auto inline-flex shrink-0 items-center"
-            data-tool-preview-header-action
+          {resolvedStatus ? (
+            <span className="inline-flex shrink-0 items-center" data-tool-preview-header-status>
+              {resolvedStatus}
+            </span>
+          ) : null}
+          {resolvedAction ? (
+            <span
+              className="ml-auto inline-flex shrink-0 items-center"
+              data-tool-preview-header-action
+            >
+              {resolvedAction}
+            </span>
+          ) : null}
+        </div>
+        {resolvedReason ? (
+          <div
+            className="mt-0.5 truncate text-[10px] italic text-neutral-500"
+            data-tool-preview-header-reason
           >
-            {resolvedAction}
-          </span>
+            {resolvedReason}
+          </div>
         ) : null}
       </div>
     );

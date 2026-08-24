@@ -28,8 +28,7 @@ export const ScreenshotPreview = memo(
 
     return (
       <div className="space-y-2 text-foreground">
-        <ToolPreviewHeader icon={icon} title={title} status={status} />
-        {reason && <div className="text-[10px] text-muted-foreground italic">{reason}</div>}
+        <ToolPreviewHeader icon={icon} title={title} status={status} reason={reason} />
         {description && <div className="text-xs text-muted-foreground">{description}</div>}
         {screenshotUrl && !imageError && (
           <div className="h-40 overflow-hidden rounded-lg border border-border bg-background">

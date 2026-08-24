@@ -17,8 +17,11 @@ import {
 } from '@aglit-ai/types';
 
 import { isTerminalStream, useLiveStreamStore } from '../../stores/liveStreamStore';
+import { useToolPresentationStore } from '../../stores/toolPresentationStore';
+import { ApprovalRequestFallback } from './ApprovalRequestFallback';
 import { isToolExecutionHiddenFromPill } from './shared/ToolExecutionPill';
 import { ToolIcon } from './shared/ToolIcon';
+import { ToolPreviewPresentationProvider } from './shared/ToolPreviewPresentation';
 import { buildExecuteToolsChildren } from './shared/executeToolsModel';
 import { resolveTodoAction } from './shared/todoActions';
 import {
@@ -244,6 +247,8 @@ interface FormattedToolRequestAndResponseProps {
   preferImageOnly?: boolean;
   /** When true, hides live stream previews in tool-specific components (for use in dialogs with separate stream view) */
   hideStreamPreview?: boolean;
+  /** Show safe generic request fields when an approval has no specialized renderer. */
+  showApprovalFallback?: boolean;
 }
 
 const EMPTY_STREAMS: LiveStream[] = [];
@@ -588,6 +593,7 @@ function FormattedToolRequestAndResponseComponent({
   sessionId = null,
   preferImageOnly = false,
   hideStreamPreview = false,
+  showApprovalFallback = false,
 }: FormattedToolRequestAndResponseProps): React.ReactElement | null {
   const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
   const resolvedToolId = resolveExecutionToolId(execution);
@@ -866,9 +872,16 @@ function FormattedToolRequestAndResponseComponent({
     toolId ??
     execution.toolName ??
     'Tool';
-  const fallbackRequest = developerModeEnabled
-    ? renderFallbackGrid(`${fallbackTitle} Request`, argsRecord, execution.isError)
-    : renderFallbackSummary(fallbackTitle, execution.isError);
+  const fallbackRequest = developerModeEnabled ? (
+    renderFallbackGrid(`${fallbackTitle} Request`, argsRecord, execution.isError)
+  ) : showApprovalFallback ? (
+    <ApprovalRequestFallback
+      args={argsRecord}
+      reason={toTrimmedString(previewMeta?.toolReason) ?? toTrimmedString(previewMeta?.reason)}
+    />
+  ) : (
+    renderFallbackSummary(fallbackTitle, execution.isError)
+  );
   const fallbackResponse = developerModeEnabled
     ? renderFallbackGrid(
         `${fallbackTitle} Response`,
@@ -1083,7 +1096,7 @@ function FormattedToolRequestAndResponseComponent({
         fileAction !== 'search_content' &&
         fileAction !== 'patch'
       ) {
-        return null;
+        return showResponse ? fallbackResponse : fallbackRequest;
       }
       switch (fileAction) {
         case 'write':
@@ -1176,7 +1189,7 @@ function FormattedToolRequestAndResponseComponent({
           }
           return <FileOpenRequest args={args} />;
         default:
-          return null;
+          return showResponse ? fallbackResponse : fallbackRequest;
       }
 
     // Terminal Tools - unified session tool
@@ -2382,7 +2395,9 @@ function FormattedToolRequestAndResponseComponent({
         }
         return <PreviewAgentRequest args={args} />;
       }
-      return null;
+      // New agent actions can reach the UI before a dedicated preview is added. Approval
+      // dialogs must still show their safe request fields instead of mounting an empty pane.
+      return showResponse ? fallbackResponse : fallbackRequest;
     }
 
     // System - Profile (browser/terminal/desktop)
@@ -2512,7 +2527,7 @@ function FormattedToolRequestAndResponseComponent({
           },
         };
         const component = profileAction ? actionComponents[profileAction] : null;
-        if (!component) return null;
+        if (!component) return showResponse ? fallbackResponse : fallbackRequest;
         return (showResponse ? component.response : component.request) as React.ReactElement | null;
       }
 
@@ -2633,7 +2648,7 @@ function FormattedToolRequestAndResponseComponent({
           },
         };
         const component = profileAction ? actionComponents[profileAction] : null;
-        if (!component) return null;
+        if (!component) return showResponse ? fallbackResponse : fallbackRequest;
         return (showResponse ? component.response : component.request) as React.ReactElement | null;
       }
 
@@ -2743,11 +2758,11 @@ function FormattedToolRequestAndResponseComponent({
           },
         };
         const component = profileAction ? actionComponents[profileAction] : null;
-        if (!component) return null;
+        if (!component) return showResponse ? fallbackResponse : fallbackRequest;
         return (showResponse ? component.response : component.request) as React.ReactElement | null;
       }
 
-      return null;
+      return showResponse ? fallbackResponse : fallbackRequest;
     }
 
     // MCP Tools (unified: search, integrate, list, get, create, delete, status, etc.)
@@ -2983,6 +2998,11 @@ const FormattedToolRequestAndResponseContent = memo(FormattedToolRequestAndRespo
 
 export const FormattedToolRequestAndResponse = memo(
   (props: FormattedToolRequestAndResponseProps) => {
+    const resolvePresentation = useToolPresentationStore(state => state.resolvePresentation);
+    const presentation = useMemo(
+      () => resolvePresentation({ execution: props.execution }),
+      [props.execution, resolvePresentation]
+    );
     const previewMeta = getExecutionPreviewMeta(props.execution);
     const args =
       props.execution.arguments && typeof props.execution.arguments === 'object'
@@ -3008,7 +3028,9 @@ export const FormattedToolRequestAndResponse = memo(
         agentId={agentId}
         sessionId={executionSessionId ?? undefined}
       >
-        <FormattedToolRequestAndResponseContent {...props} />
+        <ToolPreviewPresentationProvider presentation={presentation}>
+          <FormattedToolRequestAndResponseContent {...props} />
+        </ToolPreviewPresentationProvider>
       </ToolPreviewFocusProvider>
     );
   }

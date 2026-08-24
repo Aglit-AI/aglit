@@ -19,7 +19,6 @@ import type {
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   AlertCircle,
-  Bot,
   ChevronLeft,
   ChevronRight,
   ListChecks,
@@ -2422,7 +2421,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const toolDetailOpenRef = useRef(false);
   const fullToolHydrationInflightRef = useRef<Record<string, boolean>>({});
   const lastRenderedAssistantKeyRef = useRef<string | null>(null);
-  const thinkingBannerVisibleRef = useRef(false);
   const streamingPreviewVisibleRef = useRef(false);
   useEffect(() => {
     isAtBottomRef.current = isAtBottom;
@@ -3528,22 +3526,16 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   );
 
   // Keep hook order stable across empty/non-empty timeline renders.
-  const showThinkingBanner =
-    showStreamingBanner &&
-    !shouldShowPendingApprovalBanner &&
-    (!streamingPreviewVisible || effectiveIsStreamingTextSyntheticFiller);
   useLayoutEffect(() => {
     if (!scrollContainerRef.current || !isAtBottom || effectiveLoadingOlderHistory) {
       return;
     }
-    if (!displayItems.length && !showThinkingBanner && !streamingPreviewVisible) {
+    if (!displayItems.length && !streamingPreviewVisible) {
       return;
     }
 
     const raf = requestAnimationFrame(() => {
-      scrollToTimelineEnd(
-        showThinkingBanner || streamingPreviewVisible || isStreaming ? 'auto' : 'smooth'
-      );
+      scrollToTimelineEnd(streamingPreviewVisible || isStreaming ? 'auto' : 'smooth');
     });
 
     return () => cancelAnimationFrame(raf);
@@ -3554,7 +3546,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     isStreaming,
     effectiveLoadingOlderHistory,
     scrollToTimelineEnd,
-    showThinkingBanner,
     streamingPreviewVisible,
   ]);
   useLayoutEffect(() => {
@@ -3585,9 +3576,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         ) {
           return;
         }
-        scrollToTimelineEnd(
-          showThinkingBanner || streamingPreviewVisible || isStreaming ? 'auto' : 'smooth'
-        );
+        scrollToTimelineEnd(streamingPreviewVisible || isStreaming ? 'auto' : 'smooth');
       });
     });
 
@@ -3599,13 +3588,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         contentResizeFrameRef.current = null;
       }
     };
-  }, [
-    effectiveLoadingOlderHistory,
-    isStreaming,
-    scrollToTimelineEnd,
-    showThinkingBanner,
-    streamingPreviewVisible,
-  ]);
+  }, [effectiveLoadingOlderHistory, isStreaming, scrollToTimelineEnd, streamingPreviewVisible]);
   const latestRenderedAssistantKey = useMemo(() => {
     if (!latestRenderedAssistantMessage) {
       return null;
@@ -3636,49 +3619,11 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   }, [latestRenderedAssistantKey, latestRenderedAssistantMessage, trackTimelineEvent]);
 
   useEffect(() => {
-    if (showThinkingBanner && !thinkingBannerVisibleRef.current) {
-      trackTimelineEvent('chat_response_thinking_visible', {
-        is_streaming: isStreaming ? 1 : 0,
-      });
-    }
-    thinkingBannerVisibleRef.current = showThinkingBanner;
-  }, [isStreaming, showThinkingBanner, trackTimelineEvent]);
-
-  useEffect(() => {
     if (streamingPreviewVisible && !streamingPreviewVisibleRef.current) {
       trackTimelineEvent('chat_response_streaming_preview_visible');
     }
     streamingPreviewVisibleRef.current = streamingPreviewVisible;
   }, [streamingPreviewVisible, trackTimelineEvent]);
-
-  const thinkingText = t('chat.thinking');
-  const thinkingBannerElement = showThinkingBanner ? (
-    <div className={`pb-2 last:pb-0 flex w-full justify-start ${timelineMessagePaddingClass}`}>
-      <div className="chat-message-assistant-plain chat-message-font w-full pl-4 pr-1 py-3">
-        <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-neutral-500">
-          <Bot size={14} className="aglit-accent-icon" />
-          <span className="aglit-accent-text text-xs font-semibold uppercase">
-            {derivedAgentName}
-          </span>
-          <span className="aglit-accent-text text-xs opacity-80">{thinkingText}</span>
-          <span className="ml-auto flex gap-1">
-            <span
-              className="aglit-accent-badge h-2 w-2 rounded-full animate-bounce"
-              style={{ animationDelay: '0ms' }}
-            />
-            <span
-              className="aglit-accent-badge h-2 w-2 rounded-full animate-bounce"
-              style={{ animationDelay: '150ms' }}
-            />
-            <span
-              className="aglit-accent-badge h-2 w-2 rounded-full animate-bounce"
-              style={{ animationDelay: '300ms' }}
-            />
-          </span>
-        </div>
-      </div>
-    </div>
-  ) : null;
 
   const pendingApprovalBannerElement =
     pendingApproval && canOpenApprovalDialog ? (
@@ -3714,40 +3659,11 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   if (displayItems.length === 0) {
     const shouldShowConversationLoadingState = conversationLoading;
 
-    const thinkingBanner =
-      showStreamingBanner && !shouldShowPendingApprovalBanner ? (
-        <div className={`mt-4 flex w-full justify-start ${timelineMessagePaddingClass}`}>
-          <div className="chat-message-assistant-plain chat-message-font w-full pl-4 pr-1 py-3">
-            <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-neutral-500">
-              <Bot size={14} className="aglit-accent-icon" />
-              <span className="aglit-accent-text text-xs font-semibold uppercase">
-                {derivedAgentName}
-              </span>
-              <span className="aglit-accent-text text-xs opacity-80">{thinkingText}</span>
-              <span className="ml-auto flex gap-1">
-                <span
-                  className="aglit-accent-badge h-2 w-2 rounded-full animate-bounce"
-                  style={{ animationDelay: '0ms' }}
-                />
-                <span
-                  className="aglit-accent-badge h-2 w-2 rounded-full animate-bounce"
-                  style={{ animationDelay: '150ms' }}
-                />
-                <span
-                  className="aglit-accent-badge h-2 w-2 rounded-full animate-bounce"
-                  style={{ animationDelay: '300ms' }}
-                />
-              </span>
-            </div>
-          </div>
-        </div>
-      ) : null;
     const awaitingReplyBanner =
       !shouldShowConversationLoadingState &&
       effectiveIsAwaitingUserMessage &&
       !prewarmGreeting &&
-      !pendingApprovalBannerElement &&
-      !thinkingBanner ? (
+      !pendingApprovalBannerElement ? (
         <div className={`w-full max-w-2xl mx-auto ${timelineEmptyStateInnerPaddingClass}`}>
           <div className="rounded-2xl border border-slate-800/70 bg-slate-900/80 px-4 py-3 text-sm text-slate-100 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
             Waiting for your reply.
@@ -3903,7 +3819,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
               )}
             </div>
           ) : null}
-          {pendingApprovalBannerElement || thinkingBanner}
+          {pendingApprovalBannerElement}
         </div>
       </div>
     );
@@ -3983,7 +3899,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
             renderedItems
           )}
           {streamingTextElement}
-          {thinkingBannerElement}
           {pendingApprovalBannerElement}
         </div>
       </div>

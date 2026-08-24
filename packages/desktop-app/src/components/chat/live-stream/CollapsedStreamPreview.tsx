@@ -1,4 +1,13 @@
-import { type ReactNode, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type ReactNode,
+  type RefCallback,
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import { type TerminalFrame, type VisualFrame, WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
 import { Apple, Files, Loader2, MonitorSmartphone, PanelsTopLeft } from 'lucide-react';
@@ -20,7 +29,6 @@ import { TerminalStreamView } from './TerminalStreamView';
 import { WebRTCLiveStreamWindow } from './WebRTCLiveStreamWindow';
 import { isRenderableVisualFrameSrc } from './frameSrcSelection';
 import { isDesktopLiveStream } from './liveStreamSurfaceEligibility';
-import { readPreservedWebRtcFrame } from './webRtcPreservedFrameCache';
 import {
   type SessionFileActivityItem,
   getSessionFileActivityItems,
@@ -31,6 +39,7 @@ import {
   hasVisibleTerminalText,
   loadTerminalContent,
 } from './terminalLiveStreamUtils';
+import { readPreservedWebRtcFrame } from './webRtcPreservedFrameCache';
 
 interface CollapsedStreamPreviewProps {
   sessionId: string;
@@ -42,6 +51,7 @@ interface CollapsedStreamPreviewProps {
   selected?: boolean;
   workspaceId?: string | null;
   deviceId?: string | null;
+  liveSurfaceTargetRef?: RefCallback<HTMLDivElement>;
 }
 
 const INNER_WIDTH = 260;
@@ -64,6 +74,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   selected = false,
   workspaceId,
   deviceId,
+  liveSurfaceTargetRef,
 }: CollapsedStreamPreviewProps) {
   const storedLiveEntry = useLiveStreamStore(
     useCallback(state => state.streams[sessionId]?.[streamId] ?? null, [sessionId, streamId])
@@ -306,7 +317,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   const previewWidth = Math.ceil(INNER_WIDTH * scale);
   const frameStyle = { width: previewWidth, height: COLLAPSED_PREVIEW_HEIGHT };
 
-  if (shouldRenderLiveWebRtcPreview && displayEntry) {
+  if ((shouldRenderLiveWebRtcPreview || liveSurfaceTargetRef) && displayEntry) {
     return (
       <button
         onClick={onExpand}
@@ -343,21 +354,25 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
           }`}
           style={frameStyle}
         >
-          <WebRTCLiveStreamWindow
-            event={displayEntry}
-            allowPreviewWebRtc={isDesktopPreviewStream && selected}
-            attachmentSessionId={displayEntry.sessionId ?? sessionId}
-            workspaceId={workspaceId}
-            deviceId={deviceId}
-            variant="preview"
-            compact
-            borderless
-            showControls={false}
-            showFooter={false}
-            suppressInteractionBlockedNotice
-            suppressStatusOverlay
-            className="h-full w-full overflow-hidden border-0 bg-transparent shadow-none"
-          />
+          {liveSurfaceTargetRef ? (
+            <div ref={liveSurfaceTargetRef} className="h-full w-full overflow-hidden" />
+          ) : (
+            <WebRTCLiveStreamWindow
+              event={displayEntry}
+              allowPreviewWebRtc={isDesktopPreviewStream && selected}
+              attachmentSessionId={displayEntry.sessionId ?? sessionId}
+              workspaceId={workspaceId}
+              deviceId={deviceId}
+              variant="preview"
+              compact
+              borderless
+              showControls={false}
+              showFooter={false}
+              suppressInteractionBlockedNotice
+              suppressStatusOverlay
+              className="h-full w-full overflow-hidden border-0 bg-transparent shadow-none"
+            />
+          )}
         </div>
       </button>
     );
@@ -604,11 +619,11 @@ function normalizeCollapsedPreviewDisplayName(candidate: unknown): string | null
 }
 
 function SessionFileActivityCollapsedPreview({ items }: { items: SessionFileActivityItem[] }) {
-  const visibleItems = items.slice(0, 7);
+  const visibleItems = items.slice(0, 9);
   const hiddenCount = Math.max(0, items.length - visibleItems.length);
   return (
-    <div className="flex h-full w-full flex-col overflow-hidden bg-slate-100 pt-5 text-slate-900">
-      <div className="flex items-center gap-2 border-b border-slate-300 px-2 pb-1 text-[9px] font-semibold uppercase tracking-normal text-slate-500">
+    <div className="flex h-full w-full flex-col overflow-hidden bg-slate-100 pt-3 text-slate-900">
+      <div className="flex items-center gap-1 border-b border-slate-300 px-1 pb-0 text-[8px] font-semibold uppercase tracking-normal text-slate-500">
         <Files className="h-3 w-3 text-slate-500" />
         <span>
           {items.length} file{items.length === 1 ? '' : 's'}
@@ -618,28 +633,30 @@ function SessionFileActivityCollapsedPreview({ items }: { items: SessionFileActi
         {visibleItems.map(item => (
           <div
             key={item.stream.streamId}
-            className="flex min-w-0 items-center gap-1.5 border-b border-slate-300 bg-white/80 px-2 py-1"
+            className="flex min-w-0 items-center gap-1 border-b border-slate-300 bg-white/80 px-1 py-0"
             title={item.filePath}
           >
             <span
-              className={`h-2 w-2 shrink-0 rounded-sm ${getCollapsedOperationClassName(
+              className={`h-1.5 w-1.5 shrink-0 rounded-sm ${getCollapsedOperationClassName(
                 item.operation
               )}`}
             />
-            <span className="truncate font-mono text-[10px] leading-4 text-slate-700">
-              {item.displayPath}
+            <span className="min-w-0 flex-1 overflow-hidden whitespace-nowrap text-right font-mono text-[8px] leading-3 text-slate-700">
+              {formatCollapsedPathSuffix(item.displayPath)}
             </span>
           </div>
         ))}
         {hiddenCount > 0 ? (
-          <div className="px-2 py-1 text-[10px] font-medium text-slate-500">
-            +{hiddenCount} more
-          </div>
+          <div className="px-1 py-0 text-[8px] font-medium text-slate-500">+{hiddenCount} more</div>
         ) : null}
       </div>
     </div>
   );
 }
+
+const formatCollapsedPathSuffix = (value: string, maxLength = 20): string =>
+  value.length <= maxLength ? value : `…${value.slice(-(maxLength - 1))}`;
+
 function getCollapsedOperationClassName(operation: SessionFileActivityItem['operation']): string {
   switch (operation) {
     case 'create':
