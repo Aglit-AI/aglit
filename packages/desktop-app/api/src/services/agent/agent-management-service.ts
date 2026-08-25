@@ -39,6 +39,7 @@ import {
 } from '../chat/session-agent-snapshot';
 import { writeSessionConfigFile } from '../chat/session-config-utils';
 import { stampDeferredToolSoftTimeout } from '../tool/deferred-tool-execution-hints';
+import { buildDeferredPendingReceipt } from '../tool/deferred-tool-result-contract';
 import { appendSessionTimelineEntry, ensureSessionTimeline } from '../chat/session-timeline-log';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
 import {
@@ -1810,7 +1811,12 @@ export class AgentManagementService {
       return null;
     }
 
-    return `/session-assets/sessions/${encodeURIComponent(sessionId)}/${encodedRelativePath}`;
+    const agentSessionSuffix = path.join('agents', agentId, 'sessions', sessionId);
+    const normalizedSessionPath = path.normalize(sessionPath);
+    const isAgentScopedSession = normalizedSessionPath.endsWith(agentSessionSuffix);
+    return isAgentScopedSession
+      ? `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}/${encodedRelativePath}`
+      : `/session-assets/sessions/${encodeURIComponent(sessionId)}/${encodedRelativePath}`;
   }
 
   private normalizeAgentAssets(assets?: AgentAsset[] | null): AgentAsset[] {
@@ -6582,25 +6588,19 @@ export class AgentManagementService {
             })
             .finally(clearDeferredRecoveryHandle);
 
-          const timeoutMessageLines = [
-            `Tool ${toolDisplayName} did not finish within ${softTimeoutSeconds}s and is still running in the background.`,
-            `Tool execution ID: ${toolExecutionId}.`,
-            'Next step: wait for this execution ID (do not immediately retry the same tool call).',
-          ];
-          if (deferredRecoveryHandle && deferredRecoverySeconds !== null) {
-            timeoutMessageLines.push(
-              `Automatic recovery: if the tool remains stuck, it will be cancelled after ${deferredRecoverySeconds}s.`
-            );
-          }
-          if (pendingToolUseFilePath) {
-            timeoutMessageLines.push(`Result file: ${pendingToolUseFilePath}`);
-          }
-          if (pendingSessionAssetPath) {
-            timeoutMessageLines.push(`Session asset path: ${pendingSessionAssetPath}`);
-          }
+          const pendingReceipt = buildDeferredPendingReceipt({
+            toolExecutionId,
+            toolName,
+            timeoutMs: responseSoftTimeoutMs,
+            recoveryTimeoutMs:
+              deferredRecoveryHandle && deferredRecoverySeconds !== null
+                ? deferredRecoverySeconds * 1000
+                : null,
+            sessionAssetPath: pendingSessionAssetPath,
+          });
 
           const timeoutResult: CallToolResult = {
-            content: [{ type: 'text', text: timeoutMessageLines.join('\n') }],
+            content: [{ type: 'text', text: JSON.stringify(pendingReceipt) }],
             isError: false,
             _meta: {
               executionId: toolExecutionId,
@@ -6608,7 +6608,6 @@ export class AgentManagementService {
               timedOut: true,
               timeoutMs: responseSoftTimeoutMs,
               isExecuting: true,
-              ...(pendingToolUseFilePath ? { toolUseFilePath: pendingToolUseFilePath } : {}),
               ...(pendingSessionAssetPath
                 ? { toolUseSessionAssetPath: pendingSessionAssetPath }
                 : {}),

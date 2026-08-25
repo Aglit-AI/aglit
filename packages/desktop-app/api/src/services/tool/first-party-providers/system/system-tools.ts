@@ -49,6 +49,10 @@ import {
   findDeferredToolExecutionHints,
 } from '../../deferred-tool-execution-hints';
 import {
+  buildDeferredActionAudit,
+  buildDeferredActionResult,
+} from '../../deferred-tool-result-contract';
+import {
   cropProofImage,
   isEffectivelyBlackProofImage,
   normalizeProofBoundingBox,
@@ -4440,7 +4444,21 @@ export class SystemToolsProvider {
     const agentIdRaw = args.agentId ?? args.agent_id ?? context?.agentId ?? 'root-agent';
     const agentId =
       typeof agentIdRaw === 'string' && agentIdRaw.trim() ? agentIdRaw.trim() : 'root-agent';
-    const sessionPath = path.join(PathManager.getUserDataPath(), 'sessions', sessionId);
+    const userDataPath = PathManager.getUserDataPath();
+    const topLevelSessionPath = path.join(userDataPath, 'sessions', sessionId);
+    const agentSessionPath = path.join(userDataPath, 'agents', agentId, 'sessions', sessionId);
+    const suffix = `_${toolExecutionId}.json`;
+    const candidateSessionPaths = [topLevelSessionPath, agentSessionPath];
+    const sessionPath =
+      candidateSessionPaths.find(candidatePath => {
+        try {
+          return fs
+            .readdirSync(path.join(candidatePath, 'tool-use'))
+            .some(name => name.endsWith(suffix));
+        } catch {
+          return false;
+        }
+      }) ?? (fs.existsSync(topLevelSessionPath) ? topLevelSessionPath : agentSessionPath);
     const toolUseDir = path.join(sessionPath, 'tool-use');
 
     let toolUseEntries: string[];
@@ -4469,7 +4487,6 @@ export class SystemToolsProvider {
       };
     }
 
-    const suffix = `_${toolExecutionId}.json`;
     const matchingPaths = await Promise.all(
       toolUseEntries
         .filter(name => name.endsWith(suffix))
@@ -4498,9 +4515,7 @@ export class SystemToolsProvider {
     if (latestMatch.size > MAX_TOOL_RESULT_READ_BYTES) {
       const resultPayload = {
         action: 'view_tool_result',
-        success: false,
-        agentId,
-        sessionId,
+        status: 'failed',
         toolExecutionId,
         toolName: 'unknown',
         isExecuting: false,
@@ -4508,16 +4523,22 @@ export class SystemToolsProvider {
         oversized: true,
         sizeBytes: latestMatch.size,
         maxReadableBytes: MAX_TOOL_RESULT_READ_BYTES,
-        toolUseFilePath,
-        responsePreview:
-          'The persisted tool result is too large to load safely. Use the originating tool with pagination, a narrower query, or an artifact/file path instead of materializing the full result.',
-        nextStepHint:
-          'Do not call view_tool_result again for this execution. Re-run the originating read with explicit limits or inspect a bounded artifact range.',
+        error:
+          'The persisted tool result is too large to load safely. Re-run the originating read with explicit limits or inspect a bounded artifact range.',
       };
       return {
         content: [{ type: 'text', text: JSON.stringify(resultPayload) }],
         isError: false,
-        _meta: { result: resultPayload },
+        _meta: {
+          result: {
+            action: 'view_tool_result',
+            status: 'failed',
+            toolExecutionId,
+            toolName: 'unknown',
+            isExecuting: false,
+            isError: true,
+          },
+        },
       };
     }
     let parsed: Record<string, unknown>;
@@ -4549,8 +4570,6 @@ export class SystemToolsProvider {
         ? (parsed.metadata as Record<string, unknown>)
         : {};
 
-    const { previewText, assistantMessage, parsedPayload } =
-      this.extractToolResultPreview(response);
     const isExecuting = metadata.isExecuting === true;
     const isError = parsed.isError === true || response.isError === true;
     const toolName =
@@ -4618,21 +4637,31 @@ export class SystemToolsProvider {
         ].join(' ')
       : null;
 
-    const resultPayload: Record<string, unknown> = {
-      action: 'view_tool_result',
-      success: true,
-      agentId,
-      sessionId,
+    const resolvedIsExecuting = orphanedExecutionDetected ? false : isExecuting;
+    const resolvedIsError = orphanedExecutionDetected ? true : isError;
+    const resolvedStatus = resolvedIsExecuting
+      ? 'pending'
+      : resolvedIsError
+        ? 'failed'
+        : 'completed';
+    const resolvedResponse: Record<string, unknown> = orphanedExecutionDetected
+      ? {
+          isError: true,
+          content: [
+            {
+              type: 'text',
+              text: `Execution appears orphaned and has been marked as failed. ${fallbackHint ?? ''}`.trim(),
+            },
+          ],
+        }
+      : response;
+    const modelResponse = this.sanitizeToolResultPayloadForModel(resolvedResponse);
+    const resultPayload = buildDeferredActionResult({
+      status: resolvedStatus,
       toolExecutionId,
       toolName,
-      isExecuting: orphanedExecutionDetected ? false : isExecuting,
-      isError: orphanedExecutionDetected ? true : isError,
-      toolUseFilePath,
-      responsePreview: orphanedExecutionDetected
-        ? `Execution appears orphaned and has been marked as failed. ${fallbackHint ?? ''}`.trim()
-        : isExecuting
-          ? stillRunningNotice
-          : previewText,
+      isExecuting: resolvedIsExecuting,
+      isError: resolvedIsError,
       ...(stillRunningNotice ? { nextStepHint: stillRunningNotice } : {}),
       ...(orphanedExecutionDetected
         ? {
@@ -4643,37 +4672,14 @@ export class SystemToolsProvider {
           }
         : {}),
       ...(fallbackHint ? { fallbackHint } : {}),
-      ...(assistantMessage ? { assistantMessage } : {}),
-      ...(parsedPayload ? { responsePayload: parsedPayload } : {}),
-    };
-    const uiResultPayload = parsedPayload
-      ? {
-          ...resultPayload,
-          responsePayload: this.sanitizeToolResultPayloadForModel(parsedPayload, {
-            redactPresentation: false,
-          }),
-        }
-      : resultPayload;
-    const modelResultPayload = parsedPayload
-      ? {
-          ...resultPayload,
-          responsePayload: this.sanitizeToolResultPayloadForModel(parsedPayload),
-        }
-      : resultPayload;
+      ...(!resolvedIsExecuting && modelResponse ? { response: modelResponse } : {}),
+    });
 
     return {
-      content: [{ type: 'text', text: JSON.stringify(modelResultPayload) }],
+      content: [{ type: 'text', text: JSON.stringify(resultPayload) }],
       isError: false,
       _meta: {
-        result: {
-          ...uiResultPayload,
-          request: this.sanitizeToolResultPayloadForModel(request, {
-            redactPresentation: false,
-          }),
-          metadata: this.sanitizeToolResultPayloadForModel(metadata, {
-            redactPresentation: false,
-          }),
-        },
+        result: buildDeferredActionAudit(resultPayload),
       },
     };
   }

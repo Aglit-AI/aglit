@@ -104,14 +104,32 @@ type ToolResultPayloadFixture = {
   }>;
   toolExecutionId?: string;
   toolName?: string;
-  assistantMessage?: string;
-  responsePreview?: string;
-  toolUseFilePath?: string;
+  status?: 'pending' | 'completed' | 'failed';
   isExecuting?: boolean;
   nextStepHint?: string;
   isError?: boolean;
   orphanedExecution?: boolean;
   fallbackHint?: string;
+  response?: {
+    content?: Array<{ type?: string; text?: string }>;
+    isError?: boolean;
+    _meta?: {
+      result?: {
+        action?: string;
+        terminalId?: string;
+        calls?: ToolResultCallFixture[];
+        results?: Array<{
+          result?: {
+            _meta?: {
+              result?: {
+                calls?: ToolResultCallFixture[];
+              };
+            };
+          };
+        }>;
+      };
+    };
+  };
   responsePayload?: {
     results?: Array<{
       result?: {
@@ -932,6 +950,7 @@ describe('SystemToolsProvider voice helpers', () => {
 
     const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tmpRoot);
     try {
+      fs.mkdirSync(path.join(tmpRoot, 'sessions', sessionId, 'tool-use'), { recursive: true });
       fs.mkdirSync(toolUseDir, { recursive: true });
       fs.writeFileSync(
         toolUseFilePath,
@@ -971,12 +990,15 @@ describe('SystemToolsProvider voice helpers', () => {
       expect(result.isError).toBe(false);
       const payload = parseToolJson(result);
       expect(payload.action).toBe('view_tool_result');
-      expect(payload.success).toBe(true);
+      expect(payload.status).toBe('completed');
       expect(payload.toolExecutionId).toBe(toolExecutionId);
       expect(payload.toolName).toBe('custom_web_google_analytics');
-      expect(payload.assistantMessage).toBe('Analytics answer from assistant');
-      expect(payload.responsePreview).toContain('Analytics answer from assistant');
-      expect(payload.toolUseFilePath).toBe(toolUseFilePath);
+      expect(payload.response?.content?.[0]?.text).toContain('Analytics answer from assistant');
+      expect(payload).not.toHaveProperty('assistantMessage');
+      expect(payload).not.toHaveProperty('responsePreview');
+      expect(payload).not.toHaveProperty('responsePayload');
+      expect(payload).not.toHaveProperty('toolUseFilePath');
+      expect(toolMetaResult<ToolResultPayloadFixture>(result)).not.toHaveProperty('response');
     } finally {
       userDataSpy.mockRestore();
       fs.rmSync(tmpRoot, { recursive: true, force: true });
@@ -1025,10 +1047,11 @@ describe('SystemToolsProvider voice helpers', () => {
       expect(result.isError).toBe(false);
       const payload = parseToolJson(result);
       expect(payload.action).toBe('view_tool_result');
+      expect(payload.status).toBe('pending');
       expect(payload.isExecuting).toBe(true);
       expect(payload.nextStepHint).toContain('p1_system action="wait"');
-      expect(payload.responsePreview).toContain('Tool is still executing');
-      expect(payload.toolUseFilePath).toBe(toolUseFilePath);
+      expect(payload).not.toHaveProperty('response');
+      expect(payload).not.toHaveProperty('toolUseFilePath');
     } finally {
       userDataSpy.mockRestore();
       fs.rmSync(tmpRoot, { recursive: true, force: true });
@@ -1090,14 +1113,15 @@ describe('SystemToolsProvider voice helpers', () => {
       expect(result.isError).toBe(false);
       const payload = parseToolJson(result);
       expect(payload.action).toBe('view_tool_result');
+      expect(payload.status).toBe('completed');
       expect(payload.toolName).toBe('p1_terminal');
-      expect(payload.responsePayload).toEqual(
+      expect(payload.response?._meta?.result).toEqual(
         expect.objectContaining({
           action: 'launch',
           terminalId: 'terminal-123',
         })
       );
-      expect(payload.responsePreview).toContain('terminal-123');
+      expect(payload).not.toHaveProperty('responsePayload');
     } finally {
       userDataSpy.mockRestore();
       fs.rmSync(tmpRoot, { recursive: true, force: true });
@@ -1182,7 +1206,7 @@ describe('SystemToolsProvider voice helpers', () => {
       expect(result.isError).toBe(false);
       const payload = parseToolJson(result);
       const modelCall =
-        payload.responsePayload?.results?.[0]?.result?._meta?.result?.calls?.[0] ?? null;
+        payload.response?._meta?.result?.results?.[0]?.result?._meta?.result?.calls?.[0] ?? null;
       expect(modelCall).not.toBeNull();
       if (!modelCall) {
         throw new Error('Expected model-visible tool call payload');
@@ -1197,16 +1221,9 @@ describe('SystemToolsProvider voice helpers', () => {
       expect(modelCall.requiresApproval).toBeUndefined();
       expect(modelCall.arguments?.x_aglit_ai_tool_reason).toBeUndefined();
 
-      const uiPayload = toolMetaResult<ToolResultPayloadFixture>(result);
-      const uiCall =
-        uiPayload?.responsePayload?.results?.[0]?.result?._meta?.result?.calls?.[0] ?? null;
-      expect(uiCall).not.toBeNull();
-      if (!uiCall) {
-        throw new Error('Expected UI-visible tool call payload');
-      }
-      expect(uiCall.displayName).toBe('Suno');
-      expect(uiCall.appIcon).toBe('https://cdn.example.com/suno.png');
-      expect(uiCall.arguments?.x_aglit_ai_tool_reason).toBe('Run Suno flow');
+      const auditPayload = toolMetaResult<ToolResultPayloadFixture>(result);
+      expect(auditPayload).not.toHaveProperty('response');
+      expect(auditPayload).not.toHaveProperty('responsePayload');
     } finally {
       userDataSpy.mockRestore();
       fs.rmSync(tmpRoot, { recursive: true, force: true });
