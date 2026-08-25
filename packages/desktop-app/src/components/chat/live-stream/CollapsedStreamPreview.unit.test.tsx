@@ -242,7 +242,7 @@ describe('CollapsedStreamPreview', () => {
           toolReason: 'Validating terminal previews',
         },
       ],
-    } as LiveStream;
+    } as unknown as LiveStream;
     mockTerminalStreamContent = 'terminal output';
     mockLiveStreamState = {
       streams: {
@@ -260,6 +260,68 @@ describe('CollapsedStreamPreview', () => {
 
     expect(container.textContent).toContain('Validating terminal previews');
     expect(container.textContent).not.toContain('/Users/admin/Projects/aglit-ai');
+    await cleanup();
+  });
+
+  it('prefers an explicit terminal name over a legacy open label', async () => {
+    const terminalStream = {
+      ...buildTerminalStreamWithVisualFrame(),
+      displayName: 'Local verification server',
+      windowName: 'open',
+      annotations: [
+        {
+          action: 'open',
+          displayName: 'open',
+          toolReason: 'Starting the local verification server',
+        },
+      ],
+    } as unknown as LiveStream;
+    mockLiveStreamState = {
+      streams: {
+        'session-1': {
+          'terminal-stream': terminalStream,
+        },
+      },
+    };
+
+    const { container, cleanup } = await renderCollapsedStreamPreview({
+      sessionId: 'session-1',
+      streamId: 'terminal-stream',
+    });
+
+    expect(container.textContent).toContain('Local verification server');
+    expect(container.textContent).not.toContain('open');
+    await cleanup();
+  });
+
+  it('prefers the terminal opening reason over a legacy open label', async () => {
+    const terminalStream = {
+      ...buildTerminalStreamWithVisualFrame(),
+      displayName: undefined,
+      windowName: 'open',
+      annotations: [
+        {
+          action: 'open',
+          displayName: 'open',
+          toolReason: 'Starting the local verification server',
+        },
+      ],
+    } as unknown as LiveStream;
+    mockLiveStreamState = {
+      streams: {
+        'session-1': {
+          'terminal-stream': terminalStream,
+        },
+      },
+    };
+
+    const { container, cleanup } = await renderCollapsedStreamPreview({
+      sessionId: 'session-1',
+      streamId: 'terminal-stream',
+    });
+
+    expect(container.textContent).toContain('Starting the local verification server');
+    expect(container.textContent).not.toContain('open');
     await cleanup();
   });
 

@@ -91,6 +91,14 @@ describe('TasksPage responsive controls', () => {
     );
   });
 
+  it('opens New Chat as a mini chat on wide screens and keeps page navigation for small screens', () => {
+    expect(tasksPageSource).toContain('window.innerWidth >= MIN_FLOATING_CHAT_VIEWPORT_WIDTH');
+    expect(tasksPageSource).toContain('runtimeAPI\n        .initSession({');
+    expect(tasksPageSource).toContain('focus: false,');
+    expect(tasksPageSource).toContain("returnView: 'tasks'");
+    expect(tasksPageSource).toContain("view: 'new-chat'");
+  });
+
   it('compacts only the attachment trigger, not attachment menu rows', () => {
     expect(attachmentControlsSource).toContain('data-chat-attachment-controls="true"');
     expect(attachmentControlsSource).toContain('data-chat-attachment-trigger="true"');

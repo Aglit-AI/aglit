@@ -1325,6 +1325,9 @@ export class LiveStreamControllerService implements LiveStreamController {
       meta.displayName,
       metadataRecord?.displayName
     );
+    const shouldPersistDisplayName = Boolean(
+      derivedDisplayName && fallbackStreamType === 'terminal' && actionTypeValue === 'open'
+    );
     const derivedAppName = pickFirstNonEmptyString(
       meta.appName,
       metadataRecord?.appName,
@@ -1352,7 +1355,12 @@ export class LiveStreamControllerService implements LiveStreamController {
       metadataRecord?.tabTitle
     );
     const hasMetadataUpdates = Boolean(
-      derivedAppIcon || derivedAppName || derivedWindowName || derivedTabId || derivedTabName
+      derivedAppIcon ||
+      shouldPersistDisplayName ||
+      derivedAppName ||
+      derivedWindowName ||
+      derivedTabId ||
+      derivedTabName
     );
 
     if (!hasAction && !hasMetadataUpdates) {
@@ -1480,6 +1488,9 @@ export class LiveStreamControllerService implements LiveStreamController {
     const updatePayload: any = {
       updatedAt: now,
     };
+    if (shouldPersistDisplayName) {
+      updatePayload.displayName = derivedDisplayName;
+    }
     if (derivedAppIcon) {
       updatePayload.appIcon = derivedAppIcon;
     }

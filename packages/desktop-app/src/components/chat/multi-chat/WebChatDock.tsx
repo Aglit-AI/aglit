@@ -54,9 +54,8 @@ function MiniChat({
   const activeSession = useSessionStreamingStore(state => state.activeSessions[chat.sessionId]);
   const [hasUnreadReply, setHasUnreadReply] = useState(false);
   const lastObservedMessageCountRef = useRef<number | null>(null);
-  const pendingLaunch = useMemo(
-    () => useRemoteNewChatLaunchStore.getState().peekLaunch(chat.sessionId),
-    [chat.sessionId]
+  const [pendingLaunch, setPendingLaunch] = useState(() =>
+    useRemoteNewChatLaunchStore.getState().consumeLaunch(chat.sessionId)
   );
 
   const attention = useMemo<MiniChatAttention>(() => {
@@ -231,7 +230,7 @@ function MiniChat({
             initialMessage={pendingLaunch?.message ?? ''}
             initialAttachments={pendingLaunch?.attachments ?? null}
             onAutoLaunchComplete={() => {
-              useRemoteNewChatLaunchStore.getState().clearLaunch(chat.sessionId);
+              setPendingLaunch(null);
             }}
             allowSessionActions={true}
             hideHeader={true}

@@ -1,5 +1,7 @@
 /// <reference types="jest" />
 
+import 'reflect-metadata';
+
 import { ReadableStream } from 'node:stream/web';
 import { MessageChannel, MessagePort } from 'node:worker_threads';
 
@@ -272,5 +274,77 @@ describe('LiveStreamControllerService metadata hint extraction', () => {
   it('extracts tabId from targetTabId metadata', () => {
     const hints = deriveHints(undefined, [{ targetTabId: 644950973 }]);
     expect(hints.tabId).toBe('644950973');
+  });
+});
+
+describe('LiveStreamControllerService action metadata persistence', () => {
+  it('keeps the terminal opening reason as the display name after later actions', async () => {
+    const existingStream = {
+      streamId: 'terminal-1',
+      streamType: 'terminal',
+      appId: 'terminal',
+      appName: 'Terminal',
+      windowId: 'terminal-1',
+      windowName: 'open',
+      createdAt: 1,
+      updatedAt: 1,
+      annotations: [],
+    };
+    const state: Record<string, any> = { 'terminal-1': existingStream };
+    const updateStream = jest.fn(
+      (_agentId: string, _sessionId: string, streamId: string, update: object) => {
+        state[streamId] = { ...state[streamId], ...update };
+      }
+    );
+    const service = Object.create(LiveStreamControllerService.prototype) as any;
+    service.streamStateRepository = {
+      loadState: jest.fn().mockReturnValue(state),
+      updateStream,
+    };
+    service.broadcastAnnotationEvent = jest.fn().mockResolvedValue(undefined);
+
+    await service.annotateLiveStreamWithAction(
+      'root-agent',
+      'session-1',
+      'terminal-1',
+      {
+        _meta: {
+          action: 'open',
+          appId: 'terminal',
+          displayName: 'Run the local verification server',
+          toolId: 'p1_terminal',
+          toolReason: 'Run the local verification server',
+          windowId: 'terminal-1',
+        },
+      },
+      'terminal'
+    );
+
+    await service.annotateLiveStreamWithAction(
+      'root-agent',
+      'session-1',
+      'terminal-1',
+      {
+        _meta: {
+          action: 'view',
+          appId: 'terminal',
+          displayName: 'Terminal',
+          toolId: 'p1_terminal',
+          toolReason: 'Check the server output',
+          windowId: 'terminal-1',
+        },
+      },
+      'terminal'
+    );
+
+    expect(updateStream).toHaveBeenCalledWith(
+      'root-agent',
+      'session-1',
+      'terminal-1',
+      expect.objectContaining({
+        displayName: 'Run the local verification server',
+      })
+    );
+    expect(state['terminal-1'].displayName).toBe('Run the local verification server');
   });
 });

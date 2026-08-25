@@ -28,13 +28,16 @@ describe('persisted chat hydration contract', () => {
     expect(runtimeApiSource).toContain('!shouldUseDesktopLocalApiBaseForBrowserRuntime(context)');
   });
 
-  it('keeps preload and polling message-only while tools hydrate in the bounded background path', () => {
-    const matches = remoteChatPageSource.match(/includeToolExecutions:\s*false/g) ?? [];
+  it('hydrates a bounded presentation-complete timeline for preload and polling', () => {
+    const matches = remoteChatPageSource.match(/includeToolExecutions:\s*true/g) ?? [];
     expect(matches).toHaveLength(2);
-    expect(remoteChatPageSource).not.toContain('includeToolExecutions: true');
-    expect(remoteChatPageSource).not.toContain(
-      'toolExecutionLimit: REMOTE_EXISTING_CHAT_INITIAL_MESSAGE_LIMIT'
-    );
+    expect(
+      remoteChatPageSource.match(
+        /toolExecutionLimit:\s*isAuditMode \? 50 : REMOTE_EXISTING_CHAT_INITIAL_MESSAGE_LIMIT/g
+      ) ?? []
+    ).toHaveLength(2);
+    expect(remoteChatPageSource.match(/toolExecutionOffset:\s*0/g) ?? []).toHaveLength(2);
+    expect(remoteChatPageSource).toContain('Hydrating messages without the matching tool');
   });
 
   it('coalesces identical in-flight chat reads across mounted surfaces', () => {

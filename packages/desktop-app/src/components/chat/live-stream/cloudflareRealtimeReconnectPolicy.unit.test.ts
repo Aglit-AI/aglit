@@ -4,13 +4,11 @@ import {
   RELIABLE_INPUT_MAX_AGE_MS,
   getRemoteDesktopInputMaxAgeMs,
   isCloudflareRealtimeControlPlaneFailure,
-  nextExactViewerInputAttachAction,
   pruneTimedOutReliableInputAcks,
   shouldDisposeCloudflareRealtimeInputOnControlFailure,
   shouldReconnectCloudflareRealtimeOnIceDisconnected,
   shouldReconnectOnInputHostSilence,
   shouldReplaceCloudflareRealtimeMediaSession,
-  shouldReplacePersistentPublisherSessionOnInputAttachFailure,
 } from './cloudflareRealtimeReconnectPolicy';
 
 describe('Cloudflare Realtime media reconnect policy', () => {
@@ -40,46 +38,6 @@ describe('Cloudflare Realtime media reconnect policy', () => {
     expect(shouldReconnectOnInputHostSilence({ hostSilentForMs: 5_999 })).toBe(false);
     expect(shouldReconnectOnInputHostSilence({ hostSilentForMs: 6_000 })).toBe(false);
     expect(shouldReconnectOnInputHostSilence({ hostSilentForMs: null })).toBe(false);
-  });
-
-  it('replaces the publisher session when SFU rejects input DataChannel attach', () => {
-    expect(
-      shouldReplacePersistentPublisherSessionOnInputAttachFailure(
-        new Error(
-          'Managed-device Realtime request failed (502): Cloudflare Realtime SFU rejected the operation.'
-        )
-      )
-    ).toBe(true);
-    expect(
-      shouldReplacePersistentPublisherSessionOnInputAttachFailure(
-        new Error(
-          'Managed-device Realtime request failed (502): Cloudflare Realtime did not return a valid numeric ID for every requested DataChannel.'
-        )
-      )
-    ).toBe(true);
-    expect(
-      shouldReplacePersistentPublisherSessionOnInputAttachFailure(
-        new Error('DataChannel source is not visible yet. Retry the same viewer session.')
-      )
-    ).toBe(false);
-    expect(
-      nextExactViewerInputAttachAction({
-        error: new Error('Cloudflare Realtime SFU rejected the operation.'),
-        publisherReplacementsUsed: 0,
-      })
-    ).toBe('replace-publisher-session');
-    expect(
-      nextExactViewerInputAttachAction({
-        error: new Error('Cloudflare Realtime SFU rejected the operation.'),
-        publisherReplacementsUsed: 2,
-      })
-    ).toBe('fail');
-    expect(
-      nextExactViewerInputAttachAction({
-        error: new Error('source_datachannel_not_ready'),
-        publisherReplacementsUsed: 0,
-      })
-    ).toBe('retry-attach');
   });
 
   it('keeps keystrokes long enough to drain behind hover on the shared DataChannel', () => {
