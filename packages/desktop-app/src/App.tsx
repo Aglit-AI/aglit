@@ -23,11 +23,7 @@ import { ToastContainer } from './components/ToastNotification';
 import { UpdateDialogContainer } from './components/UpdateDialog';
 import { UpgradePlanDialog } from './components/UpgradePlanDialog';
 import { WebChatDock } from './components/chat/multi-chat/WebChatDock';
-import {
-  closeMiniChat,
-  expandMiniChat,
-  leaveMiniChatSession,
-} from './components/chat/multi-chat/miniChatNavigation';
+import { closeMiniChat, expandMiniChat } from './components/chat/multi-chat/miniChatNavigation';
 import {
   ProviderSetupDialog,
   VisionProviderSetupDialog,
@@ -433,9 +429,6 @@ function AppShell({
   const handleExpandDockChat = useCallback((chat: MiniChatDescriptor) => {
     expandMiniChat(chat);
   }, []);
-  const handleCollapseDockChat = useCallback((chat: MiniChatDescriptor) => {
-    leaveMiniChatSession(chat);
-  }, []);
   const remoteRouteView = useRemoteRouteStore(state => state.view);
   const remoteRouteSessionId = useRemoteRouteStore(state => state.sessionId);
   const remoteRouteDeviceId = useRemoteRouteStore(state => state.deviceId);
@@ -452,8 +445,11 @@ function AppShell({
         ? filterDockChatsForEmployee(dockChats, {
             deviceId: dockEmployeeDeviceId,
             workspaceId: dockEmployeeWorkspaceId,
+            excludeSessionId: remoteRouteSessionId,
           })
-        : dockChats,
+        : dockChats.filter(
+            chat => !remoteRouteSessionId || chat.sessionId !== remoteRouteSessionId
+          ),
     [dockChats, dockEmployeeDeviceId, dockEmployeeWorkspaceId, remoteRouteSessionId, remoteScoped]
   );
   useEffect(() => {
@@ -3052,28 +3048,27 @@ function AppShell({
                       <TasksPage />
                     </div>
                   ) : null}
-                  {!isTasksSurface &&
-                    (effectiveView === 'new-chat' ||
-                      effectiveView === 'home' ||
-                      effectiveView === 'chat' ||
-                      isMockChatSurface) && (
-                      <div
-                        className={`absolute inset-0 ${
-                          remoteScoped ? '' : 'animate-page-transition'
-                        }`}
-                      >
-                        {!remoteScoped && !hasMountedNewChatOnce ? (
-                          <div className="flex h-full w-full items-center justify-center px-6">
-                            <div
-                              className="aglit-remote-loading-mark"
-                              aria-label="Preparing chat"
-                            />
-                          </div>
-                        ) : (
-                          <NewChatPage />
-                        )}
-                      </div>
-                    )}
+                  {(effectiveView === 'new-chat' ||
+                    effectiveView === 'home' ||
+                    effectiveView === 'chat' ||
+                    isMockChatSurface ||
+                    (remoteScoped && hasMountedNewChatOnce)) && (
+                    <div
+                      data-aglit-persistent-chat-spa-surface="true"
+                      aria-hidden={isTasksSurface || undefined}
+                      className={`absolute inset-0 ${
+                        isTasksSurface ? 'invisible pointer-events-none' : ''
+                      } ${remoteScoped ? '' : 'animate-page-transition'}`}
+                    >
+                      {!remoteScoped && !hasMountedNewChatOnce ? (
+                        <div className="flex h-full w-full items-center justify-center px-6">
+                          <div className="aglit-remote-loading-mark" aria-label="Preparing chat" />
+                        </div>
+                      ) : (
+                        <NewChatPage />
+                      )}
+                    </div>
+                  )}
                   {effectiveView === 'aglits' && (
                     <div className="absolute inset-0 animate-page-transition">
                       <WorkspacePage />
@@ -3131,10 +3126,8 @@ function AppShell({
 
       <WebChatDock
         chats={visibleDockChats}
-        expandedSessionId={remoteRouteSessionId}
         onClose={handleCloseDockChat}
         onExpand={handleExpandDockChat}
-        onCollapse={handleCollapseDockChat}
       />
 
       {/* Error Toast Container */}

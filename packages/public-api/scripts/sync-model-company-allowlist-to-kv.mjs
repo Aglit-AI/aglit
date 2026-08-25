@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 
-import fs from 'node:fs';
-import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -22,6 +23,8 @@ const COMPANY_KEY_PREFIX = 'company:';
 const DEMO_ACCOUNT_KEY_PREFIX = 'demo-account:';
 const DEVICE_KEY_PREFIX = 'device:';
 const DRY_RUN = process.argv.includes('--dry-run');
+const LOCAL = process.argv.includes('--local');
+const LOCAL_PERSIST_PATH = '.wrangler/state/dev';
 
 const shellQuote = value => `'${String(value).replace(/'/g, `'\\''`)}'`;
 const WRANGLER_MAX_ATTEMPTS = 4;
@@ -100,6 +103,8 @@ const parseJsonOutput = output => {
   return JSON.parse(trimmed.slice(startIndex));
 };
 
+const kvTargetArgs = () => (LOCAL ? ['--local', '--persist-to', LOCAL_PERSIST_PATH] : ['--remote']);
+
 const kvList = prefix =>
   parseJsonOutput(
     runWrangler([
@@ -108,7 +113,7 @@ const kvList = prefix =>
       'list',
       '--binding',
       KV_BINDING,
-      '--remote',
+      ...kvTargetArgs(),
       ...(prefix ? ['--prefix', prefix] : []),
     ])
   ) ?? [];
@@ -118,7 +123,7 @@ const kvPut = (key, value) => {
     console.log(`[dry-run] put ${KV_BINDING} ${key} ${value}`);
     return;
   }
-  runWrangler(['kv', 'key', 'put', '--binding', KV_BINDING, '--remote', key, value]);
+  runWrangler(['kv', 'key', 'put', '--binding', KV_BINDING, ...kvTargetArgs(), key, value]);
   console.log(`put ${KV_BINDING} ${key}`);
 };
 
@@ -127,8 +132,41 @@ const kvDelete = key => {
     console.log(`[dry-run] delete ${KV_BINDING} ${key}`);
     return;
   }
-  runWrangler(['kv', 'key', 'delete', '--binding', KV_BINDING, '--remote', key]);
+  runWrangler(['kv', 'key', 'delete', '--binding', KV_BINDING, ...kvTargetArgs(), key]);
   console.log(`delete ${KV_BINDING} ${key}`);
+};
+
+const syncLocalRecords = (desiredRecords, existingKeys) => {
+  const temporaryDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-model-allowlist-'));
+  try {
+    const putPath = path.join(temporaryDirectory, 'put.json');
+    fs.writeFileSync(
+      putPath,
+      JSON.stringify(
+        [...desiredRecords].map(([key, record]) => ({ key, value: JSON.stringify(record) }))
+      )
+    );
+    runWrangler(['kv', 'bulk', 'put', putPath, '--binding', KV_BINDING, ...kvTargetArgs()]);
+
+    const staleKeys = [...existingKeys].filter(key => !desiredRecords.has(key));
+    if (staleKeys.length > 0) {
+      const deletePath = path.join(temporaryDirectory, 'delete.json');
+      fs.writeFileSync(deletePath, JSON.stringify(staleKeys));
+      runWrangler([
+        'kv',
+        'bulk',
+        'delete',
+        deletePath,
+        '--force',
+        '--binding',
+        KV_BINDING,
+        ...kvTargetArgs(),
+      ]);
+    }
+  } finally {
+    fs.rmSync(temporaryDirectory, { force: true, recursive: true });
+  }
+  console.log(`synced ${desiredRecords.size} ${KV_BINDING} local record(s)`);
 };
 
 const normalizeCompanyId = value =>
@@ -328,13 +366,13 @@ const buildRecords = generated => {
       }
       const workspaceCompanyId = normalizeCompanyId(workspace.companyId);
       const workspaceCompany = workspaceCompanyId
-        ? workspaceCompanies.get(workspaceCompanyId) ?? {
+        ? (workspaceCompanies.get(workspaceCompanyId) ?? {
             id: workspaceCompanyId,
             name:
               typeof workspace.companyName === 'string' && workspace.companyName.trim().length > 0
                 ? workspace.companyName.trim()
                 : workspaceCompanyId,
-          }
+          })
         : null;
       for (const pattern of Array.isArray(workspace.remoteAccessAllowedEmailPatterns)
         ? workspace.remoteAccessAllowedEmailPatterns
@@ -399,7 +437,10 @@ const buildRecords = generated => {
             ? device.platform.trim()
             : undefined,
         tags: Array.isArray(device.tags)
-          ? device.tags.map(value => String(value).trim()).filter(Boolean).sort()
+          ? device.tags
+              .map(value => String(value).trim())
+              .filter(Boolean)
+              .sort()
           : [],
         companies: [...deviceCompanyIds]
           .sort()
@@ -439,6 +480,10 @@ const main = () => {
         .filter(Boolean)
     )
   );
+  if (LOCAL) {
+    syncLocalRecords(desiredRecords, existingKeys);
+    return;
+  }
   for (const [key, record] of desiredRecords) {
     kvPut(key, JSON.stringify(record));
     existingKeys.delete(key);

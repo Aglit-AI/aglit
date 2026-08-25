@@ -168,6 +168,50 @@ describe('CloudflareRealtimeViewer control plane', () => {
     }
   });
 
+  it('subscribes to video when the publisher input channel is still propagating', async () => {
+    const peer = makePeer();
+    const api = {
+      createSession: jest.fn(async () => ({ sessionId: 'viewer-propagating-input' })),
+      addTracks: jest.fn(async () => ({
+        requiresImmediateRenegotiation: true,
+        sessionDescription: { type: 'offer' as const, sdp: 'video-offer' },
+        tracks: [{ location: 'remote' as const, trackName: 'desktop-video' }],
+      })),
+      renegotiate: jest.fn(async () => ({})),
+      establishDataChannelTransport: jest.fn(async () => ({
+        dataChannel: {
+          dataChannelName: 'server-events',
+          id: 0,
+          location: 'local' as const,
+        },
+        requiresImmediateRenegotiation: true,
+        sessionDescription: { type: 'offer' as const, sdp: 'control-offer' },
+      })),
+      addDataChannels: jest.fn(async () => {
+        throw Object.assign(new Error('DataChannel source is not visible yet.'), {
+          code: 'source_datachannel_not_ready',
+          status: 409,
+        });
+      }),
+      closeSession: jest.fn(async () => undefined),
+    };
+    const viewer = new CloudflareRealtimeViewer({
+      api,
+      correlationId: 'viewer:propagating-input',
+      createPeer: () => peer as unknown as RTCPeerConnection,
+      getSource: async () => ({
+        publisherSessionId: 'publisher-media',
+        videoTrackName: 'desktop-video',
+      }),
+    });
+
+    await expect(viewer.connect()).resolves.toBeUndefined();
+    expect(api.addTracks).toHaveBeenCalledTimes(1);
+    expect(api.closeSession).not.toHaveBeenCalled();
+
+    await viewer.close();
+  });
+
   it('replaces only the viewer session when its input channel never opens', async () => {
     jest.useFakeTimers();
     try {

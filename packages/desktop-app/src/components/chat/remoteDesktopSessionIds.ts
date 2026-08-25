@@ -16,6 +16,30 @@ export const isDefaultSelfViewerSessionId = (sessionId?: string | null): boolean
 const readTrimmedId = (value?: string | null): string =>
   typeof value === 'string' ? value.trim() : '';
 
+export const buildRemoteDesktopStreamSessionId = ({
+  agentId,
+  deviceId,
+  remoteScoped,
+  workspaceId,
+}: {
+  agentId?: string | null;
+  deviceId?: string | null;
+  remoteScoped: boolean;
+  workspaceId?: string | null;
+}): string =>
+  [
+    'stream-only',
+    readTrimmedId(workspaceId) || 'workspace',
+    readTrimmedId(deviceId) || 'device',
+    // Remote desktop is a workspace/device source shared by chat presentations.
+    // Keep the local Electron suffix for its legacy self-viewer detection only.
+    ...(remoteScoped ? [] : [readTrimmedId(agentId) || 'agent']),
+  ]
+    .join('-')
+    .replace(/[^a-zA-Z0-9_-]+/g, '-')
+    .replace(/-+/g, '-')
+    .slice(0, 180);
+
 export const resolveSelectedRemoteDesktopDeviceId = ({
   headerDeviceId,
   routeDeviceId,

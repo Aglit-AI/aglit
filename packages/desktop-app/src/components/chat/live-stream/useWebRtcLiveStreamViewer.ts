@@ -799,8 +799,7 @@ export const useWebRtcLiveStreamViewer = ({
         stopReason === 'viewer-unmount' &&
         cloudflareRealtimeViewer !== null &&
         handoffKey !== null &&
-        typeof sessionId === 'string' &&
-        consumeCloudflareRealtimeViewerHandoffRequest(sessionId);
+        consumeCloudflareRealtimeViewerHandoffRequest(handoffKey);
       cloudflareRealtimeViewerRef.current = null;
       cloudflareRealtimeViewerHandoffKeyRef.current = null;
       if (takeDesktopInputControlRef) {
@@ -872,6 +871,9 @@ export const useWebRtcLiveStreamViewer = ({
       }
       if (cloudflareRealtimeViewer) {
         if (shouldHandoffCloudflareRealtimeViewer && handoffKey) {
+          recordViewerDebugStep('cloudflare-realtime-viewer-handoff-parked', {
+            realtimeSessionId: nextSessionId,
+          });
           parkCloudflareRealtimeViewer(handoffKey, cloudflareRealtimeViewer);
         } else {
           void cloudflareRealtimeViewer.close().catch(error => {
@@ -1305,7 +1307,15 @@ export const useWebRtcLiveStreamViewer = ({
             });
           },
         };
-        const handoffKey = buildCloudflareRealtimeViewerHandoffKey(scope);
+        // Presentation routes can use a concrete chat session while the compact
+        // dock uses the synthetic stream-only session. Both presentations point
+        // at the same authenticated media source, whose durable transport identity
+        // is device + stream. Keep the complete route scope in `bindings`; use only
+        // the source identity to move the already-connected viewer between hosts.
+        const handoffKey = buildCloudflareRealtimeViewerHandoffKey({
+          deviceId: scope.deviceId,
+          streamId: scope.streamId,
+        });
         const handedOffViewer = claimCloudflareRealtimeViewer(handoffKey);
         const viewer =
           handedOffViewer ??

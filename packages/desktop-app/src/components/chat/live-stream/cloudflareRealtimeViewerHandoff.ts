@@ -3,11 +3,8 @@ import { CloudflareRealtimeViewer } from './cloudflareRealtimeViewer';
 const VIEWER_HANDOFF_GRACE_MS = 5_000;
 
 type ViewerHandoffScope = {
-  agentId: string;
   deviceId: string;
-  sessionId: string;
   streamId: string;
-  workspaceId: string;
 };
 
 type ViewerHandoffEntry = {
@@ -16,20 +13,19 @@ type ViewerHandoffEntry = {
 };
 
 const parkedViewers = new Map<string, ViewerHandoffEntry>();
-const requestedSessionHandoffs = new Map<string, number>();
+const requestedSourceHandoffs = new Map<string, number>();
 
-export const requestCloudflareRealtimeViewerHandoff = (sessionId: string): void => {
-  const normalizedSessionId = sessionId.trim();
-  if (!normalizedSessionId) {
+export const requestCloudflareRealtimeViewerHandoff = (scope: ViewerHandoffScope): void => {
+  const key = buildCloudflareRealtimeViewerHandoffKey(scope);
+  if (!key) {
     return;
   }
-  requestedSessionHandoffs.set(normalizedSessionId, Date.now() + VIEWER_HANDOFF_GRACE_MS);
+  requestedSourceHandoffs.set(key, Date.now() + VIEWER_HANDOFF_GRACE_MS);
 };
 
-export const consumeCloudflareRealtimeViewerHandoffRequest = (sessionId: string): boolean => {
-  const normalizedSessionId = sessionId.trim();
-  const expiresAt = requestedSessionHandoffs.get(normalizedSessionId) ?? 0;
-  requestedSessionHandoffs.delete(normalizedSessionId);
+export const consumeCloudflareRealtimeViewerHandoffRequest = (key: string): boolean => {
+  const expiresAt = requestedSourceHandoffs.get(key) ?? 0;
+  requestedSourceHandoffs.delete(key);
   if (expiresAt < Date.now()) {
     return false;
   }
@@ -37,8 +33,9 @@ export const consumeCloudflareRealtimeViewerHandoffRequest = (sessionId: string)
 };
 
 export const buildCloudflareRealtimeViewerHandoffKey = (scope: ViewerHandoffScope): string =>
-  [scope.agentId, scope.deviceId, scope.sessionId, scope.streamId, scope.workspaceId]
+  [scope.deviceId, scope.streamId]
     .map(value => value.trim())
+    .filter(Boolean)
     .join(':');
 
 export const parkCloudflareRealtimeViewer = (

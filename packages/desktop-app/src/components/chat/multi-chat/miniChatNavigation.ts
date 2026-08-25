@@ -7,23 +7,34 @@ import {
 } from '../../../stores/webChatDockStore';
 import { navigateToRemoteScopedChatSession } from '../../../utils/remoteScopedNavigation';
 import { requestCloudflareRealtimeViewerHandoff } from '../live-stream/cloudflareRealtimeViewerHandoff';
+import { runChatPresentationTransition } from './chatPresentationTransition';
 
 const resolveReturnView = (chat: Pick<MiniChatDescriptor, 'returnView'>): MiniChatReturnView =>
   chat.returnView === 'tasks' ? 'tasks' : 'new-chat';
 
+const requestDesktopStreamHandoff = (chat: Pick<MiniChatDescriptor, 'deviceId'>): void => {
+  const deviceId = chat.deviceId?.trim();
+  if (!deviceId) {
+    return;
+  }
+  requestCloudflareRealtimeViewerHandoff({ deviceId, streamId: 'display-1' });
+};
+
 export function expandMiniChat(chat: MiniChatDescriptor): void {
-  requestCloudflareRealtimeViewerHandoff(chat.sessionId);
-  navigateToRemoteScopedChatSession(chat.sessionId, {
-    mode: 'text',
-    agentId: chat.agentId,
-    workspaceId: chat.workspaceId,
-    deviceId: chat.deviceId,
+  requestDesktopStreamHandoff(chat);
+  runChatPresentationTransition(() => {
+    navigateToRemoteScopedChatSession(chat.sessionId, {
+      mode: 'text',
+      agentId: chat.agentId,
+      workspaceId: chat.workspaceId,
+      deviceId: chat.deviceId,
+    });
+    usePageStore.getState().setCurrentView('new-chat');
   });
-  usePageStore.getState().setCurrentView('new-chat');
 }
 
-export function requestMiniChatStreamHandoff(sessionId: string): void {
-  requestCloudflareRealtimeViewerHandoff(sessionId);
+export function requestMiniChatStreamHandoff(chat: MiniChatDescriptor): void {
+  requestDesktopStreamHandoff(chat);
 }
 
 export function leaveMiniChatSession(
@@ -40,6 +51,14 @@ export function leaveMiniChatSession(
     agentId: chat.agentId || null,
   });
   usePageStore.getState().setCurrentView(returnView);
+}
+
+export function minimizeMiniChatSession(chat: MiniChatDescriptor): void {
+  requestDesktopStreamHandoff(chat);
+  runChatPresentationTransition(() => {
+    useWebChatDockStore.getState().openChat(chat);
+    leaveMiniChatSession(chat);
+  });
 }
 
 export function closeMiniChat(chat: MiniChatDescriptor): void {

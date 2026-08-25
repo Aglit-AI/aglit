@@ -40,7 +40,7 @@ import type { ChatDialogWorkspaceBrandingScope } from '../components/chat/dialog
 import { CompactChatHeader } from '../components/chat/multi-chat/CompactChatHeader';
 import {
   leaveMiniChatSession,
-  requestMiniChatStreamHandoff,
+  minimizeMiniChatSession,
 } from '../components/chat/multi-chat/miniChatNavigation';
 import { OneTimeCodeField } from '../components/shared/OneTimeCodeField';
 import { resolveScopedSecureMediaUrl } from '../components/shared/SecureMedia';
@@ -1340,7 +1340,6 @@ export function RemoteChatPage({
   })();
   const [sessionIdParam, setSessionIdParam] = useState<string | null>(initialRouteSessionId);
   const dockChats = useWebChatDockStore(state => state.chats);
-  const openDockChat = useWebChatDockStore(state => state.openChat);
   const sessionConversation = useSessionConversationStore(state =>
     sessionIdParam ? state.conversations[sessionIdParam] : undefined
   );
@@ -1360,7 +1359,7 @@ export function RemoteChatPage({
   }, []);
   const compactDockChat = useMemo<MiniChatDescriptor | null>(() => {
     const sessionId = sessionIdParam?.trim();
-    if (!sessionId || embeddedPanel || !wideEnoughForMiniChats) {
+    if (!sessionId || !wideEnoughForMiniChats) {
       return null;
     }
     const existing = dockChats.find(chat => chat.sessionId === sessionId);
@@ -1395,21 +1394,15 @@ export function RemoteChatPage({
     agent?.name,
     dockChats,
     effectiveWorkspaceId,
-    embeddedPanel,
     remoteRouteAgentId,
     remoteRouteDeviceId,
     sessionConversation,
     sessionIdParam,
     wideEnoughForMiniChats,
   ]);
-  const handleMinimizeCompactChat = useCallback(
-    (chat: MiniChatDescriptor) => {
-      requestMiniChatStreamHandoff(chat.sessionId);
-      openDockChat(chat);
-      leaveMiniChatSession(chat);
-    },
-    [openDockChat]
-  );
+  const handleMinimizeCompactChat = useCallback((chat: MiniChatDescriptor) => {
+    minimizeMiniChatSession(chat);
+  }, []);
   const handleCloseCompactChat = useCallback((chat: MiniChatDescriptor) => {
     leaveMiniChatSession(chat, { close: true });
   }, []);
@@ -5362,10 +5355,15 @@ export function RemoteChatPage({
             sessionAgentId ?? undefined,
             {
               includeMessages: true,
-              includeToolExecutions: isAuditMode,
+              // The text timeline synthesizes durable handoffs such as respond_to_user from
+              // completed system executions. Hydrating messages without the matching tool
+              // window gives the routed/full-screen chat a different transcript than the dock.
+              includeToolExecutions: true,
               includeFullToolData: includeFullToolDataForAudit,
               messageLimit: isAuditMode ? 50 : REMOTE_EXISTING_CHAT_INITIAL_MESSAGE_LIMIT,
               messageOffset: 0,
+              toolExecutionLimit: isAuditMode ? 50 : REMOTE_EXISTING_CHAT_INITIAL_MESSAGE_LIMIT,
+              toolExecutionOffset: 0,
             },
             effectiveWorkspaceId
           );
@@ -5496,10 +5494,14 @@ export function RemoteChatPage({
           sessionAgentId ?? undefined,
           {
             includeMessages: true,
-            includeToolExecutions: isAuditMode,
+            // Keep polling the same presentation-complete projection used by mini chat. An
+            // empty tool window would otherwise erase the evidence for a synthesized final reply.
+            includeToolExecutions: true,
             includeFullToolData: includeFullToolDataForAudit,
             messageLimit: isAuditMode ? 50 : REMOTE_EXISTING_CHAT_INITIAL_MESSAGE_LIMIT,
             messageOffset: 0,
+            toolExecutionLimit: isAuditMode ? 50 : REMOTE_EXISTING_CHAT_INITIAL_MESSAGE_LIMIT,
+            toolExecutionOffset: 0,
           },
           effectiveWorkspaceId
         );

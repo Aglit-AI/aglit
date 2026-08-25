@@ -1,4 +1,5 @@
 import {
+  buildRemoteDesktopStreamSessionId,
   liveStreamSessionBelongsToRemoteDevice,
   resolveSelectedRemoteDesktopDeviceId,
 } from './remoteDesktopSessionIds';
@@ -36,6 +37,32 @@ describe('resolveSelectedRemoteDesktopDeviceId', () => {
         scopeDeviceId: MILLY_DEVICE_ID,
       })
     ).toBe(MILLY_DEVICE_ID);
+  });
+});
+
+describe('buildRemoteDesktopStreamSessionId', () => {
+  it('keeps the remote desktop owner stable when the routed chat agent changes', () => {
+    const build = (agentId: string) =>
+      buildRemoteDesktopStreamSessionId({
+        agentId,
+        deviceId: AGLE_DEVICE_ID,
+        remoteScoped: true,
+        workspaceId: WORKSPACE_ID,
+      });
+
+    expect(build('root-agent')).toBe(build('aglit-agle-agent'));
+    expect(build('root-agent')).toBe(`stream-only-${WORKSPACE_ID}-${AGLE_DEVICE_ID}`);
+  });
+
+  it('retains the local Electron suffix used by self-viewer detection', () => {
+    expect(
+      buildRemoteDesktopStreamSessionId({
+        agentId: 'root-agent',
+        deviceId: 'default-device',
+        remoteScoped: false,
+        workspaceId: 'workspace',
+      })
+    ).toBe('stream-only-workspace-default-device-root-agent');
   });
 });
 

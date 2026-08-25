@@ -27,7 +27,6 @@ import {
 import {
   DEFAULT_REMOTE_DESKTOP_REALTIME_STREAM_ID,
   authorizeRealtimeDataChannelSource,
-  sameRealtimeTransportScope,
 } from './realtime-source-authorization';
 import { resolveCloudflareRealtimeAddedDataChannels } from './realtime-datachannel-ids';
 import type { AuthenticatedUser, ProxiedRequestOptions, RemoteChatEnv } from './contracts';
@@ -862,14 +861,37 @@ export const createRemoteDesktopRealtimeHandlers = (
           readOnlyCache: true,
           caller: 'realtime-source-track-validation',
         });
-        if (
-          !source ||
-          source.participantRole !== 'publisher' ||
-          !sameRealtimeTransportScope(source, authorized.record)
-        ) {
+        const sourceAuthorization = authorizeRealtimeDataChannelSource({
+          source,
+          subscriber: authorized.record,
+        });
+        if (!sourceAuthorization.allowed) {
+          console.warn('[RemoteDesktopRealtime] track-source-scope-mismatch', {
+            subscriberSessionId: authorized.record.realtimeSessionId,
+            subscriberDeviceId: authorized.record.deviceId,
+            subscriberStreamId:
+              authorized.record.streamId || DEFAULT_REMOTE_DESKTOP_REALTIME_STREAM_ID,
+            sourceSessionId,
+            sourceFound: Boolean(source),
+            sourceRole: source?.participantRole ?? null,
+            sourceDeviceId: source?.deviceId ?? null,
+            sourceStreamId:
+              source?.streamId || (source ? DEFAULT_REMOTE_DESKTOP_REALTIME_STREAM_ID : null),
+            disposition: sourceAuthorization.code,
+            retryable: sourceAuthorization.retryable,
+          });
           return respond(
-            { error: 'source_track_forbidden', message: 'Remote track source scope mismatch.' },
-            403
+            sourceAuthorization.retryable
+              ? {
+                  error: 'source_track_not_ready',
+                  message: 'Remote track source is not visible yet. Discover the source again.',
+                  retryable: true,
+                }
+              : {
+                  error: 'source_track_forbidden',
+                  message: 'Remote track source scope mismatch.',
+                },
+            sourceAuthorization.status
           );
         }
       }
@@ -985,8 +1007,23 @@ export const createRemoteDesktopRealtimeHandlers = (
           channel.location === 'local' &&
           channel.dataChannelName === REMOTE_DESKTOP_REALTIME_INPUT_CHANNEL
       );
+    const viewerVideoReady =
+      authorized.record.participantRole === 'viewer' &&
+      authorized.record.tracks?.some(
+        track => track.location === 'remote' && Boolean(trimOptionalString(track.trackName))
+      );
     const notifyPublisher = async (): Promise<void> => {
-      if (!viewerInputReady || !authorized.authenticatedUser || !authorized.registeredUserId)
+      // A viewer renegotiates once for its local DataChannel transport and again after
+      // subscribing to the publisher video. Attaching the publisher to the first negotiation
+      // mutates both SFU peers concurrently, which can fail the otherwise healthy publisher and
+      // rotate the shared media source before the viewer subscribes. Notify only after both
+      // capabilities are persisted; authorization remains device + stream scoped below.
+      if (
+        !viewerInputReady ||
+        !viewerVideoReady ||
+        !authorized.authenticatedUser ||
+        !authorized.registeredUserId
+      )
         return;
       const targetOrigin = await resolveWorkspaceTunnelBaseUrl(
         c,

@@ -394,11 +394,24 @@ export class CloudflareRealtimeViewer {
     // Do it while this shared visual peer is still fresh, before video negotiation. Re-establishing
     // SCTP after tracks are attached makes Cloudflare reject the combined SDP as decoding_error.
     if (CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED) {
-      await this.withTimeout(
-        this.ensureControlPlane(),
-        NEGOTIATION_PHASE_TIMEOUT_MS,
-        'establish viewer control plane'
-      );
+      try {
+        await this.withTimeout(
+          this.ensureControlPlane(),
+          NEGOTIATION_PHASE_TIMEOUT_MS,
+          'establish viewer control plane'
+        );
+      } catch (error) {
+        // Input is an optional capability of the visual session. A stale or exclusively-owned
+        // publisher DataChannel must not prevent the independently healthy desktop video track
+        // from attaching. Keep the peer/session and allow the normal control recovery path to
+        // retry later without replacing the publisher or capture.
+        console.warn('[CloudflareRealtimeViewer] Continuing without remote input control', {
+          correlationId: this.options.correlationId,
+          sessionId: session.sessionId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        this.options.onInputStateChange?.(false);
+      }
     }
     const tracksResponse = await this.withTimeout(
       this.options.api.addTracks({
@@ -468,11 +481,12 @@ export class CloudflareRealtimeViewer {
       if (!publisherSessionId) {
         throw new Error('Cloudflare Realtime publisher source is not ready');
       }
-      // Cloudflare only delivers subscriber messages when canReply is true.
-      // Attach already claiming reply so mouse/keyboard work without a second
-      // PUT. Take control still uses updateDataChannels to steal from another
-      // live subscriber.
-      const claimReply = this.shouldGrantInputReply(this.lastControlState);
+      // Attach without claiming the publisher channel's single reply slot. A different
+      // browser may already control this desktop, and Cloudflare rejects a second remote
+      // attachment that asks for canReply during creation. Once this negotiated channel is
+      // open, maybeGrantInputReply uses the existing ownership flow to claim or transfer
+      // control independently of the video subscription.
+      const claimReply = false;
       const channelResponse = await this.options.api.addDataChannels({
         sessionId,
         dataChannels: [

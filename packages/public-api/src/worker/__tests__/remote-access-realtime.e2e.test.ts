@@ -700,6 +700,48 @@ describe('remote desktop Cloudflare Realtime routes', () => {
     }
   });
 
+  it('keeps a same-scope viewer retryable while a newly published track source propagates', async () => {
+    const env = await createEnv();
+    await storeCloudflareRealtimeSession(env, {
+      realtimeSessionId: 'viewer-session',
+      participantId: 'viewer-id',
+      participantRole: 'viewer',
+      participantSubject: 'google_viewer',
+      deviceId: 'device-1',
+      workspaceId: 'workspace-1',
+      chatSessionId: 'chat-1',
+      agentId: 'agent-1',
+      streamId: 'display-1',
+      createdAt: new Date().toISOString(),
+    });
+    const fetchSpy = jest.spyOn(globalThis, 'fetch');
+    try {
+      const response = await createApp().request(
+        `https://app.aglit.ai${basePath}/viewer-session/tracks`,
+        viewerRequest({
+          agentId: 'agent-1',
+          tracks: [
+            {
+              location: 'remote',
+              sessionId: 'publisher-still-propagating',
+              trackName: 'desktop-video',
+            },
+          ],
+        }),
+        env
+      );
+
+      expect(response.status).toBe(409);
+      await expect(response.json()).resolves.toMatchObject({
+        error: 'source_track_not_ready',
+        retryable: true,
+      });
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it('orchestrates same-scope DataChannel establish, create, and close operations', async () => {
     const env = await createEnv();
     const now = new Date().toISOString();

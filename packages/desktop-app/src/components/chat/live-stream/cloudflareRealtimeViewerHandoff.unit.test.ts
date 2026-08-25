@@ -19,24 +19,26 @@ describe('cloudflareRealtimeViewerHandoff', () => {
     jest.useRealTimers();
   });
 
-  it('consumes a presentation handoff request exactly once', () => {
+  it('consumes a media-source handoff request exactly once across chat session owners', () => {
     jest.useFakeTimers({ now: 1_700_000_000_000 });
+    const key = buildCloudflareRealtimeViewerHandoffKey({
+      deviceId: ' device-1 ',
+      streamId: ' display-1 ',
+    });
 
-    requestCloudflareRealtimeViewerHandoff(' session-1 ');
+    requestCloudflareRealtimeViewerHandoff({ deviceId: 'device-1', streamId: 'display-1' });
 
-    expect(consumeCloudflareRealtimeViewerHandoffRequest('session-1')).toBe(true);
-    expect(consumeCloudflareRealtimeViewerHandoffRequest('session-1')).toBe(false);
+    expect(key).toBe('device-1:display-1');
+    expect(consumeCloudflareRealtimeViewerHandoffRequest(key)).toBe(true);
+    expect(consumeCloudflareRealtimeViewerHandoffRequest(key)).toBe(false);
   });
 
   it('reclaims the same reusable viewer without closing its media session', () => {
     jest.useFakeTimers();
     const viewer = createViewer();
     const key = buildCloudflareRealtimeViewerHandoffKey({
-      agentId: 'agent-1',
       deviceId: 'device-1',
-      sessionId: 'session-1',
       streamId: 'stream-1',
-      workspaceId: 'workspace-1',
     });
 
     parkCloudflareRealtimeViewer(key, viewer);

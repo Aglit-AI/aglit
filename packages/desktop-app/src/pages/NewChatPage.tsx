@@ -19,6 +19,7 @@ import {
   requestWebRtcRetryForStream,
 } from '@/components/chat/live-stream/webRtcLiveStreamState';
 import {
+  buildRemoteDesktopStreamSessionId,
   liveStreamSessionBelongsToRemoteDevice,
   resolveSelectedRemoteDesktopDeviceId,
 } from '@/components/chat/remoteDesktopSessionIds';
@@ -107,7 +108,6 @@ import { ChatDialog } from '../components/chat/dialog/ChatDialog';
 import { HomePersonalizationPanel } from '../components/chat/dialog/HomePersonalizationPanel';
 import { deriveQueuedTodoPendingCount } from '../components/chat/dialog/todoPendingCount';
 import { MIN_FLOATING_CHAT_VIEWPORT_WIDTH } from '../components/chat/multi-chat/WebChatDock';
-import { chatPresentationTransitionName } from '../components/chat/multi-chat/chatPresentationTransition';
 import { NewChatComposer } from '../components/chat/new-chat/NewChatComposer';
 import {
   type SampledLibraryPhoto,
@@ -3187,22 +3187,16 @@ export const NewChatPage = React.memo(function NewChatPage() {
   }, [bodyFontStyle, theme, workspaceBranding.backgroundLayer, workspaceBranding.fontFamily]);
 
   const streamOnlySessionId = React.useMemo(() => {
-    const rawParts = [
-      'stream-only',
-      effectiveRemoteWorkspaceTaskScopeId || selectedWorkspace.id || 'workspace',
-      effectiveRemoteDeviceId || 'device',
-      stableSessionLaunchAgentId || 'agent',
-    ];
-    return rawParts
-      .join('-')
-      .replace(/[^a-zA-Z0-9_-]+/g, '-')
-      .replace(/-+/g, '-')
-      .slice(0, 180);
+    return buildRemoteDesktopStreamSessionId({
+      agentId: stableSessionLaunchAgentId,
+      deviceId: effectiveRemoteDeviceId,
+      remoteScoped: isRemoteScopedRoute,
+      workspaceId: effectiveRemoteWorkspaceTaskScopeId || selectedWorkspace.id,
+    });
   }, [
-    agentId,
     effectiveRemoteDeviceId,
     effectiveRemoteWorkspaceTaskScopeId,
-    routeChatAgentId,
+    isRemoteScopedRoute,
     selectedWorkspace.id,
     stableSessionLaunchAgentId,
   ]);
@@ -3407,23 +3401,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
     [focusedLiveStreamId, liveStreams]
   );
   const desktopLiveStream = React.useMemo(() => {
-    const targetAgentId = stableSessionLaunchAgentId;
-    if (isRemoteScopedRoute && !targetAgentId) {
-      return null;
-    }
-    const allowedSessionIds = new Set(
-      (isRemoteScopedRoute
-        ? [streamOnlySessionId]
-        : [
-            streamSessionId,
-            preferredStreamSessionId,
-            streamOnlySessionId,
-            concreteRouteSessionId,
-            activeRouteSessionId,
-            draftSessionId,
-          ]
-      ).filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
-    );
     const scopedDesktopStreams = liveStreams.filter(stream => {
       if (!isDesktopLiveStream(stream)) {
         return false;
@@ -3434,33 +3411,18 @@ export const NewChatPage = React.memo(function NewChatPage() {
       if (!isRemoteScopedRoute) {
         return true;
       }
-      const streamSessionId = typeof stream.sessionId === 'string' ? stream.sessionId.trim() : '';
-      if (streamSessionId && !allowedSessionIds.has(streamSessionId)) {
-        return false;
-      }
-      const streamAgentId = typeof stream.agentId === 'string' ? stream.agentId.trim() : '';
-      return !streamAgentId || !targetAgentId || streamAgentId === targetAgentId;
+      // Agent identity routes chat execution; it does not own the device desktop.
+      // `liveStreams` has already been restricted to session IDs belonging to the
+      // selected device. The stage overrides signaling with the stable stream-only
+      // owner, so retain the same live event while route/session state changes.
+      return true;
     });
     return (
       scopedDesktopStreams.find(stream => stream.status === 'running') ??
       scopedDesktopStreams[0] ??
       null
     );
-  }, [
-    activeRouteSessionId,
-    agentId,
-    concreteRouteSessionId,
-    draftSessionId,
-    isElectronDefaultStreamOnlySession,
-    isRemoteScopedRoute,
-    liveStreams,
-    preferredStreamSessionId,
-    routeChatAgentId,
-    sessionLaunchAgentId,
-    stableSessionLaunchAgentId,
-    streamOnlySessionId,
-    streamSessionId,
-  ]);
+  }, [isElectronDefaultStreamOnlySession, isRemoteScopedRoute, liveStreams]);
   React.useEffect(() => {
     if (!focusedLiveStreamRequest) {
       return;
@@ -3633,6 +3595,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const isMobileEmbeddedNewChat = detectMobileEmbed();
   const embeddedLiveStream = React.useMemo(
     () =>
+      (isRemoteScopedRoute ? desktopLiveStream : null) ??
       (isAppLikeLiveStream(focusedLiveStream) ? null : focusedLiveStream) ??
       (isAppLikeLiveStream(configuredPrimaryLiveStream) ? null : configuredPrimaryLiveStream) ??
       configuredDesktopLiveStream ??
@@ -3649,9 +3612,25 @@ export const NewChatPage = React.memo(function NewChatPage() {
       focusedLiveStream,
       hasConfiguredWorkspaceStreams,
       isMobileEmbeddedNewChat,
+      isRemoteScopedRoute,
       liveStreams,
     ]
   );
+  const retainedRemoteDesktopStreamRef = React.useRef<LiveStream | null>(null);
+  if (isRemoteScopedRoute && embeddedLiveStream && isDesktopLiveStream(embeddedLiveStream)) {
+    retainedRemoteDesktopStreamRef.current = embeddedLiveStream;
+  }
+  const retainedRemoteDesktopStream = retainedRemoteDesktopStreamRef.current;
+  const stableEmbeddedLiveStream =
+    embeddedLiveStream ??
+    (isRemoteScopedRoute &&
+    retainedRemoteDesktopStream &&
+    liveStreamSessionBelongsToRemoteDevice({
+      sessionId: retainedRemoteDesktopStream.sessionId,
+      deviceId: selectedLiveStreamDeviceId,
+    })
+      ? retainedRemoteDesktopStream
+      : null);
   const startScriptsById = React.useMemo(() => {
     const scripts = new Map<string, NonNullable<AglitWorkspaceStartStream['startScript']>>();
     const runtimeScripts = selectedWorkspace.runtimeConfig?.startScripts;
@@ -3826,7 +3805,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const shouldUseCompactStreamStage = false;
   const streamStagePrimaryStream =
     (isAppLikeLiveStream(expandedLiveStream) ? desktopLiveStream : expandedLiveStream) ??
-    (shouldUseCompactStreamStage ? null : embeddedLiveStream);
+    (shouldUseCompactStreamStage ? null : stableEmbeddedLiveStream);
   const streamStagePrimaryConfiguredStream =
     !shouldUseCompactStreamStage && !expandedLiveStream && !streamStagePrimaryStream
       ? (configuredDesktopStream ?? configuredFocusedStreams[0] ?? initialDesktopPlaceholderStream)
@@ -8418,198 +8397,175 @@ export const NewChatPage = React.memo(function NewChatPage() {
             isRemoteLaunchedDesktopView || fullscreenLiveStreamId ? 'p-0' : 'pb-0 pt-3 sm:pt-4'
           }`}
         >
-          {activeChatSessionId && !fullscreenLiveStreamId ? (
-            <section
-              style={{
-                viewTransitionName: chatPresentationTransitionName(activeChatSessionId),
-              }}
-              className={`aglit-new-chat-conversation-surface relative h-full min-h-0 overflow-hidden rounded-[12px] border-0 bg-white sm:rounded-[20px] ${
-                isRemoteLaunchedDesktopView ? 'aglit-new-chat-remote-desktop-panel' : ''
-              }`}
+          <section
+            data-aglit-mobile-stream-surface="true"
+            className={`aglit-new-chat-desktop-frame relative flex h-full min-h-0 flex-col overflow-hidden rounded-[12px] border-0 bg-white sm:rounded-[20px] ${
+              rightChatPanelOpen ? 'is-chat-open' : ''
+            } ${
+              fullscreenLiveStreamId ? 'is-stream-fullscreen' : ''
+            } ${hasPrimaryStreamStageSurface ? 'has-stream-surface has-mobile-stream' : ''} ${
+              embeddedLiveStreamExpanded ? 'is-mobile-stream-expanded' : ''
+            } ${isRemoteLaunchedDesktopView ? 'is-remote-launched-desktop' : ''}`}
+            style={
+              {
+                '--aglit-new-chat-panel-width': `${chatPanelWidth}px`,
+              } as React.CSSProperties
+            }
+          >
+            <div
+              ref={streamStageElementRef}
+              className={`aglit-new-chat-stream-stage ${rightChatPanelOpen ? 'is-chat-open' : ''}`}
+              data-stream-count={streamStageStreams.length}
             >
-              <RemoteChatPage
-                key={`${activeChatAgentId}:${activeChatSessionId}:${routeMode}`}
-                initialSurface="desktop"
-                publicStreamSessionIdOverride={
-                  preservedStreamSessionId ?? latestDesktopStreamSessionId ?? streamOnlySessionId
+              <NewChatFocusedStreamStage
+                primaryStream={streamStagePrimaryStream}
+                agentId={agentId}
+                streamControlSessionId={
+                  isRemoteScopedRoute
+                    ? streamOnlySessionId
+                    : (streamStagePrimaryStream?.sessionId ??
+                      preservedStreamSessionId ??
+                      streamOnlySessionId)
                 }
-                embeddedPanel={false}
-                onEmbeddedClose={closeActiveChatPanel}
+                primaryConfiguredStream={streamStagePrimaryConfiguredStream}
+                primaryLaunchState={streamStagePrimaryLaunchState}
+                primaryLaunchMessage={desktopStreamStartMessage}
+                chatOpen={rightChatPanelOpen}
+                attachmentSessionId={attachmentSessionId}
+                fullscreenLiveStreamId={fullscreenLiveStreamId}
+                workspaceId={embeddedStreamWorkspaceId}
+                deviceId={headerSelectorSelectedDeviceId}
+                employeeName={selectedAssistant?.name ?? selectedAssistantId}
+                failureSessionId={
+                  concreteRouteSessionId ??
+                  draftSessionId ??
+                  streamOnlySessionId ??
+                  (attachmentSessionId !== PENDING_NEW_CHAT_SESSION_KEY
+                    ? attachmentSessionId
+                    : null)
+                }
+                allStreams={streamStageAvailableStreams}
+                onToggleFullscreen={handleToggleLiveStreamFullscreen}
+                onClose={handleCloseEmbeddedLiveStream}
+                onOpenStream={handleOpenStreamFromStage}
+                onOpenComputer={handleOpenComputerFromStreamStage}
+                onRetry={() => {
+                  if (!streamStagePrimaryConfiguredStream) {
+                    return;
+                  }
+                  void handleConfiguredStreamAction(streamStagePrimaryConfiguredStream, {
+                    focusStream: true,
+                    suppressErrorToast: true,
+                  });
+                }}
               />
-            </section>
-          ) : (
-            <section
-              data-aglit-mobile-stream-surface="true"
-              className={`aglit-new-chat-desktop-frame relative flex h-full min-h-0 flex-col overflow-hidden rounded-[12px] border-0 bg-white sm:rounded-[20px] ${
-                rightChatPanelOpen ? 'is-chat-open' : ''
-              } ${
-                fullscreenLiveStreamId ? 'is-stream-fullscreen' : ''
-              } ${hasPrimaryStreamStageSurface ? 'has-stream-surface has-mobile-stream' : ''} ${
-                embeddedLiveStreamExpanded ? 'is-mobile-stream-expanded' : ''
-              } ${isRemoteLaunchedDesktopView ? 'is-remote-launched-desktop' : ''}`}
-              style={
-                {
-                  '--aglit-new-chat-panel-width': `${chatPanelWidth}px`,
-                } as React.CSSProperties
-              }
-            >
-              <div
-                ref={streamStageElementRef}
-                className={`aglit-new-chat-stream-stage ${rightChatPanelOpen ? 'is-chat-open' : ''}`}
-                data-stream-count={streamStageStreams.length}
-              >
-                <NewChatFocusedStreamStage
-                  primaryStream={streamStagePrimaryStream}
-                  agentId={agentId}
-                  streamControlSessionId={
-                    isRemoteScopedRoute
-                      ? streamOnlySessionId
-                      : (streamStagePrimaryStream?.sessionId ??
-                        preservedStreamSessionId ??
-                        streamOnlySessionId)
-                  }
-                  primaryConfiguredStream={streamStagePrimaryConfiguredStream}
-                  primaryLaunchState={streamStagePrimaryLaunchState}
-                  primaryLaunchMessage={desktopStreamStartMessage}
-                  chatOpen={rightChatPanelOpen}
-                  attachmentSessionId={attachmentSessionId}
-                  fullscreenLiveStreamId={fullscreenLiveStreamId}
-                  workspaceId={embeddedStreamWorkspaceId}
-                  deviceId={headerSelectorSelectedDeviceId}
-                  employeeName={selectedAssistant?.name ?? selectedAssistantId}
-                  failureSessionId={
-                    concreteRouteSessionId ??
-                    draftSessionId ??
-                    streamOnlySessionId ??
-                    (attachmentSessionId !== PENDING_NEW_CHAT_SESSION_KEY
-                      ? attachmentSessionId
-                      : null)
-                  }
-                  allStreams={streamStageAvailableStreams}
-                  onToggleFullscreen={handleToggleLiveStreamFullscreen}
-                  onClose={handleCloseEmbeddedLiveStream}
-                  onOpenStream={handleOpenStreamFromStage}
-                  onOpenComputer={handleOpenComputerFromStreamStage}
-                  onRetry={() => {
-                    if (!streamStagePrimaryConfiguredStream) {
-                      return;
-                    }
-                    void handleConfiguredStreamAction(streamStagePrimaryConfiguredStream, {
-                      focusStream: true,
-                      suppressErrorToast: true,
-                    });
+              {streamStagePrimaryStream ? (
+                <button
+                  type="button"
+                  className="aglit-new-chat-mobile-stream-exit absolute left-3 top-3 z-[95] hidden h-10 w-10 items-center justify-center rounded-full border border-white/25 bg-black/70 text-white shadow-[0_12px_34px_-18px_rgba(0,0,0,0.9)] backdrop-blur transition hover:bg-black/82 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
+                  aria-label="Exit live stream"
+                  onClick={() => {
+                    setFocusedLiveStreamId(null);
+                    setFullscreenLiveStreamId(null);
                   }}
-                />
-                {streamStagePrimaryStream ? (
-                  <button
-                    type="button"
-                    className="aglit-new-chat-mobile-stream-exit absolute left-3 top-3 z-[95] hidden h-10 w-10 items-center justify-center rounded-full border border-white/25 bg-black/70 text-white shadow-[0_12px_34px_-18px_rgba(0,0,0,0.9)] backdrop-blur transition hover:bg-black/82 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
-                    aria-label="Exit live stream"
-                    onClick={() => {
-                      setFocusedLiveStreamId(null);
-                      setFullscreenLiveStreamId(null);
-                    }}
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                ) : null}
-
-                {demoDeviceHint || emailTriggerHint ? (
-                  <div className="absolute left-4 top-4 z-20 flex items-center gap-2">
-                    {demoDeviceHint ? (
-                      <span className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-amber-200 bg-white/70 text-amber-600 shadow-sm backdrop-blur">
-                        <AlertTriangle className="h-3.5 w-3.5" />
-                      </span>
-                    ) : null}
-                    {emailTriggerHint ? (
-                      <a
-                        href={`mailto:${emailTriggerMailboxes[0]}`}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-neutral-200 bg-white/70 text-neutral-700 shadow-sm backdrop-blur transition hover:bg-white"
-                        aria-label={`Email ${agentDisplayName}`}
-                      >
-                        <Mail className="h-3.5 w-3.5" />
-                      </a>
-                    ) : null}
-                  </div>
-                ) : null}
-              </div>
-
-              {!activeChatSessionId && !isRemoteLaunchedDesktopView && !fullscreenLiveStreamId ? (
-                <div className="aglit-new-chat-composer-dock pointer-events-none z-20 flex w-full flex-col items-center gap-2 px-4">
-                  {desktopBrowserShortcutKey && isPrimaryStreamStageLoading ? (
-                    <p className="aglit-new-chat-shortcut-hint text-center text-[12px] font-medium leading-5 text-neutral-500">
-                      For OS-level keyboard shortcuts, hold{' '}
-                      <kbd className="inline-flex items-center gap-1 rounded border border-neutral-300 bg-white px-1.5 py-0.5 font-semibold text-neutral-700 shadow-sm">
-                        {desktopBrowserShortcutKey.passthroughKey === 'fn' ? (
-                          <Globe2 className="h-3 w-3" aria-hidden="true" />
-                        ) : null}
-                        {desktopBrowserShortcutKey.passthroughKey}
-                      </kbd>{' '}
-                      while using the shortcut.
-                    </p>
-                  ) : null}
-                  <div className="aglit-new-chat-composer-surface pointer-events-auto mx-auto w-full max-w-[960px]">
-                    <NewChatComposer
-                      agentDisplayName={agentDisplayName}
-                      placeholderText={composerPlaceholder}
-                      attachmentSessionId={attachmentSessionId}
-                      draft={draft}
-                      onDraftChange={setDraft}
-                      onSubmit={(draftOverride?: string) => {
-                        void handleSubmit(draftOverride);
-                      }}
-                      onStartVoice={() => {
-                        void handleStartVoice();
-                      }}
-                      onOpenSketch={() => {
-                        void handleOpenSketch();
-                      }}
-                      launchingText={launchingText}
-                      launchingVoice={launchingVoice}
-                      initializingSession={initializingSession}
-                      activeSessionLaunch={draftSessionRunActive}
-                      canSend={canSend}
-                      theme={theme}
-                      autoFocus
-                    />
-                  </div>
-                </div>
+                >
+                  <X className="h-4 w-4" />
+                </button>
               ) : null}
 
-              <aside
-                className={`aglit-new-chat-drawer absolute inset-0 z-30 h-full w-full rounded-[12px] border-0 bg-white shadow-none transition-all duration-300 ease-out sm:rounded-[20px] ${
-                  rightChatPanelOpen
-                    ? 'translate-x-0 opacity-100'
-                    : 'pointer-events-none translate-x-[calc(100%+2rem)] opacity-0'
-                }`}
-                aria-hidden={!rightChatPanelOpen}
-              >
-                {rightChatPanelOpen ? (
-                  <button
-                    type="button"
-                    className="aglit-new-chat-panel-resize-handle absolute -left-2 top-5 z-40 h-[calc(100%-2.5rem)] w-4 cursor-col-resize rounded-full text-transparent outline-none transition focus-visible:ring-2 focus-visible:ring-neutral-900/20"
-                    aria-label="Resize chat panel"
-                    onPointerDown={handleChatPanelResizePointerDown}
-                  >
-                    Resize chat panel
-                  </button>
+              {demoDeviceHint || emailTriggerHint ? (
+                <div className="absolute left-4 top-4 z-20 flex items-center gap-2">
+                  {demoDeviceHint ? (
+                    <span className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-amber-200 bg-white/70 text-amber-600 shadow-sm backdrop-blur">
+                      <AlertTriangle className="h-3.5 w-3.5" />
+                    </span>
+                  ) : null}
+                  {emailTriggerHint ? (
+                    <a
+                      href={`mailto:${emailTriggerMailboxes[0]}`}
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-neutral-200 bg-white/70 text-neutral-700 shadow-sm backdrop-blur transition hover:bg-white"
+                      aria-label={`Email ${agentDisplayName}`}
+                    >
+                      <Mail className="h-3.5 w-3.5" />
+                    </a>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+
+            {!activeChatSessionId && !isRemoteLaunchedDesktopView && !fullscreenLiveStreamId ? (
+              <div className="aglit-new-chat-composer-dock pointer-events-none z-20 flex w-full flex-col items-center gap-2 px-4">
+                {desktopBrowserShortcutKey && isPrimaryStreamStageLoading ? (
+                  <p className="aglit-new-chat-shortcut-hint text-center text-[12px] font-medium leading-5 text-neutral-500">
+                    For OS-level keyboard shortcuts, hold{' '}
+                    <kbd className="inline-flex items-center gap-1 rounded border border-neutral-300 bg-white px-1.5 py-0.5 font-semibold text-neutral-700 shadow-sm">
+                      {desktopBrowserShortcutKey.passthroughKey === 'fn' ? (
+                        <Globe2 className="h-3 w-3" aria-hidden="true" />
+                      ) : null}
+                      {desktopBrowserShortcutKey.passthroughKey}
+                    </kbd>{' '}
+                    while using the shortcut.
+                  </p>
                 ) : null}
-                {activeChatSessionId ? (
-                  <RemoteChatPage
-                    key={`${activeChatAgentId}:${activeChatSessionId}:${routeMode}`}
-                    initialSurface="desktop"
-                    publicStreamSessionIdOverride={
-                      preservedStreamSessionId ??
-                      latestDesktopStreamSessionId ??
-                      streamOnlySessionId
-                    }
-                    embeddedPanel={true}
-                    onEmbeddedClose={closeActiveChatPanel}
+                <div className="aglit-new-chat-composer-surface pointer-events-auto mx-auto w-full max-w-[960px]">
+                  <NewChatComposer
+                    agentDisplayName={agentDisplayName}
+                    placeholderText={composerPlaceholder}
+                    attachmentSessionId={attachmentSessionId}
+                    draft={draft}
+                    onDraftChange={setDraft}
+                    onSubmit={(draftOverride?: string) => {
+                      void handleSubmit(draftOverride);
+                    }}
+                    onStartVoice={() => {
+                      void handleStartVoice();
+                    }}
+                    onOpenSketch={() => {
+                      void handleOpenSketch();
+                    }}
+                    launchingText={launchingText}
+                    launchingVoice={launchingVoice}
+                    initializingSession={initializingSession}
+                    activeSessionLaunch={draftSessionRunActive}
+                    canSend={canSend}
+                    theme={theme}
+                    autoFocus
                   />
-                ) : null}
-              </aside>
-            </section>
-          )}
+                </div>
+              </div>
+            ) : null}
+
+            <aside
+              className={`aglit-new-chat-drawer absolute inset-0 z-30 h-full w-full rounded-[12px] border-0 bg-white shadow-none transition-all duration-300 ease-out sm:rounded-[20px] ${
+                rightChatPanelOpen
+                  ? 'translate-x-0 opacity-100'
+                  : 'pointer-events-none translate-x-[calc(100%+2rem)] opacity-0'
+              }`}
+              aria-hidden={!rightChatPanelOpen}
+            >
+              {rightChatPanelOpen ? (
+                <button
+                  type="button"
+                  className="aglit-new-chat-panel-resize-handle absolute -left-2 top-5 z-40 h-[calc(100%-2.5rem)] w-4 cursor-col-resize rounded-full text-transparent outline-none transition focus-visible:ring-2 focus-visible:ring-neutral-900/20"
+                  aria-label="Resize chat panel"
+                  onPointerDown={handleChatPanelResizePointerDown}
+                >
+                  Resize chat panel
+                </button>
+              ) : null}
+              {activeChatSessionId ? (
+                <RemoteChatPage
+                  key={`${activeChatAgentId}:${activeChatSessionId}:${routeMode}`}
+                  initialSurface="desktop"
+                  publicStreamSessionIdOverride={
+                    preservedStreamSessionId ?? latestDesktopStreamSessionId ?? streamOnlySessionId
+                  }
+                  embeddedPanel={true}
+                  onEmbeddedClose={closeActiveChatPanel}
+                />
+              ) : null}
+            </aside>
+          </section>
         </main>
       </div>
       {inlineVoiceSession ? (

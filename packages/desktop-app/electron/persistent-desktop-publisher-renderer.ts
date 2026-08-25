@@ -7,7 +7,6 @@ import {
   replacePersistentCloudflareRealtimeCapture,
   stopPersistentCloudflareRealtimePublisher,
 } from '../src/components/chat/live-stream/persistentCloudflareRealtimePublisher';
-import { nextExactViewerInputAttachAction } from '../src/components/chat/live-stream/cloudflareRealtimeReconnectPolicy';
 import {
   CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED,
   CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL,
@@ -31,6 +30,8 @@ let active: PersistentDesktopPublisherOrchestration | null = null;
 let capture: MediaStream | null = null;
 let pollTimer: number | null = null;
 let pollInFlight = false;
+let orchestrationRevision = 0;
+let lastOrchestrationAt = 0;
 let heartbeatTimer: number | null = null;
 let publisherSessionId: string | null = null;
 let operationTail = Promise.resolve();
@@ -41,8 +42,6 @@ const attachedViewerScopes = new Map<string, PersistentDesktopPublisherOrchestra
 const requestedViewers = new Map<string, PersistentDesktopPublisherOrchestration>();
 const exactViewerWaits = new Map<string, Promise<void>>();
 const orchestrationScopeSeenAt = new Map<string, number>();
-let publisherSessionReplacePromise: Promise<void> | null = null;
-let lastPublisherSessionReplaceAt = 0;
 // ScreenCaptureKit source discovery can take 15–20 seconds on a cold or busy
 // managed macOS VM. Do not abort a healthy first capture and trigger a retry
 // loop just before the native picker resolves.
@@ -55,7 +54,6 @@ const EXACT_VIEWER_INPUT_RETRY_DELAY_MS = 500;
 const ORCHESTRATION_POLL_INTERVAL_MS = 5_000;
 const ORCHESTRATION_SCOPE_TTL_MS = 2 * 60_000;
 const EXACT_VIEWER_STATUS_INTERVAL_MS = 5_000;
-const PUBLISHER_SESSION_REPLACE_COALESCE_MS = 15_000;
 
 const publisherSourceKey = (value: PersistentDesktopPublisherOrchestration): string =>
   [value.deviceId, value.streamId].join('\u001f');
@@ -84,10 +82,11 @@ const logPublisherEvent = (
   event: string,
   details: Record<string, string | number | boolean | null | undefined> = {}
 ) => {
-  console.info('[PersistentDesktopPublisher]', event, {
-    ...details,
-    timestamp: new Date().toISOString(),
-  });
+  console.info(
+    '[PersistentDesktopPublisher]',
+    event,
+    JSON.stringify({ ...details, timestamp: new Date().toISOString() })
+  );
 };
 
 const publisherScopeDetails = (request: PersistentDesktopPublisherOrchestration) => ({
@@ -216,46 +215,6 @@ const publishCurrentCapture = async (
   }
 };
 
-const replaceActivePublisherSession = (reason: string): Promise<void> => {
-  if (publisherSessionReplacePromise) {
-    return publisherSessionReplacePromise;
-  }
-  if (
-    lastPublisherSessionReplaceAt > 0 &&
-    Date.now() - lastPublisherSessionReplaceAt < PUBLISHER_SESSION_REPLACE_COALESCE_MS
-  ) {
-    logPublisherEvent('publisher-session-replace-coalesced', {
-      reason,
-      coalescedForMs: Date.now() - lastPublisherSessionReplaceAt,
-    });
-    return Promise.resolve();
-  }
-  const work = (async () => {
-    await operationTail.catch(() => undefined);
-    const request = active;
-    if (!request || !capture) {
-      throw new Error('Cannot replace publisher session without an active capture');
-    }
-    lastPublisherSessionReplaceAt = Date.now();
-    logPublisherEvent('publisher-session-replace', {
-      ...publisherScopeDetails(request),
-      reason,
-    });
-    stopHeartbeat(reason);
-    await stopPersistentCloudflareRealtimePublisher();
-    attachedViewers.clear();
-    attachedViewerScopes.clear();
-    await publishCurrentCapture(request);
-  })();
-  publisherSessionReplacePromise = work;
-  operationTail = work.catch(() => undefined);
-  return work.finally(() => {
-    if (publisherSessionReplacePromise === work) {
-      publisherSessionReplacePromise = null;
-    }
-  });
-};
-
 const captureTargetOnce = async (request: PersistentDesktopPublisherOrchestration) => {
   await window.persistentDesktopPublisher.prepareCapture(request);
   const capturePromise = navigator.mediaDevices.getDisplayMedia(
@@ -307,7 +266,6 @@ const runExactViewerInputWait = async (
   let lastError: unknown = null;
   let retryDelayMs = EXACT_VIEWER_INPUT_RETRY_DELAY_MS;
   let lastStatusAt = 0;
-  let publisherReplacementsUsed = 0;
   do {
     if (requestedViewers.get(viewerSessionId) !== request) {
       pendingExactViewers.delete(viewerSessionId);
@@ -338,14 +296,7 @@ const runExactViewerInputWait = async (
       }
       lastError = error;
       const message = error instanceof Error ? error.message : String(error);
-      const action = nextExactViewerInputAttachAction({
-        error,
-        publisherReplacementsUsed,
-      });
-      if (
-        Date.now() - lastStatusAt >= EXACT_VIEWER_STATUS_INTERVAL_MS ||
-        action !== 'retry-attach'
-      ) {
+      if (Date.now() - lastStatusAt >= EXACT_VIEWER_STATUS_INTERVAL_MS) {
         lastStatusAt = Date.now();
         window.persistentDesktopPublisher.reportStatus({
           state: 'publishing',
@@ -357,19 +308,17 @@ const runExactViewerInputWait = async (
         logPublisherEvent('viewer-input-attach-pending', {
           viewerSessionId,
           message,
-          action,
-          publisherReplacementsUsed,
+          action: 'retry-input-attach',
+          publisherSessionId,
         });
       }
-      if (action === 'fail' || Date.now() >= deadline) {
+      if (Date.now() >= deadline) {
         break;
       }
-      if (action === 'replace-publisher-session') {
-        publisherReplacementsUsed += 1;
-        await replaceActivePublisherSession('input-attach-sfu-rejected');
-        retryDelayMs = EXACT_VIEWER_INPUT_RETRY_DELAY_MS;
-        continue;
-      }
+      // Input attachment is a control-plane concern. Rotating the shared publisher here
+      // invalidates the source session already discovered by every video viewer and turns a
+      // recoverable DataChannel failure into a black-screen reconnect storm. Keep the media
+      // publisher stable and retry input independently until this viewer's bounded deadline.
       await new Promise<void>(resolve => window.setTimeout(resolve, retryDelayMs));
       retryDelayMs = Math.min(4_000, retryDelayMs * 2);
     }
@@ -404,6 +353,7 @@ const pollOrchestration = async () => {
   if (!CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED) return;
   if (orchestrationScopes.size === 0 && requestedViewers.size === 0) return;
   pollInFlight = true;
+  const pollRevision = orchestrationRevision;
   try {
     const discoveredViewerSessionIds = new Set<string>();
     const scopeExpiry = Date.now() - ORCHESTRATION_SCOPE_TTL_MS;
@@ -478,21 +428,16 @@ const pollOrchestration = async () => {
             inputDescriptor.id
           );
         } catch (error) {
-          if (
-            nextExactViewerInputAttachAction({
-              error,
-              publisherReplacementsUsed: 0,
-            }) !== 'replace-publisher-session'
-          ) {
-            throw error;
-          }
           logPublisherEvent('viewer-input-attach-pending', {
             viewerSessionId: session.sessionId,
             message: error instanceof Error ? error.message : String(error),
-            action: 'replace-publisher-session',
+            action: 'retry-input-attach',
+            publisherSessionId,
           });
-          await replaceActivePublisherSession('orchestration-attach-sfu-rejected');
-          await attachPersistentCloudflareRealtimeViewerInput(session.sessionId);
+          const viewerRequest = requestedViewers.get(session.sessionId) ?? request;
+          pendingExactViewers.set(session.sessionId, viewerRequest);
+          void waitForExactViewerInput(viewerRequest).catch(() => undefined);
+          continue;
         }
         attachedViewers.add(session.sessionId);
         attachedViewerScopes.set(
@@ -529,13 +474,23 @@ const pollOrchestration = async () => {
       shouldStopIdlePersistentPublisher({
         orchestrationScopeCount: orchestrationScopes.size,
         requestedViewerCount: requestedViewers.size,
-      })
+      }) &&
+      lastOrchestrationAt > 0 &&
+      Date.now() - lastOrchestrationAt >= ORCHESTRATION_SCOPE_TTL_MS
     ) {
+      // Discovery is asynchronous. A new orchestration may have replaced an idle source while
+      // this older poll was awaiting the worker. Never let the stale poll tear down that new
+      // publisher or clear its freshly restored scope.
+      if (pollRevision !== orchestrationRevision) return;
       logPublisherEvent('publisher-idle-expired', {
         idleTtlMs: ORCHESTRATION_SCOPE_TTL_MS,
+        orchestrationRevision,
+        orchestrationScopeCount: orchestrationScopes.size,
+        requestedViewerCount: requestedViewers.size,
       });
       stopHeartbeat('publisher-idle-expired');
       await stopPersistentCloudflareRealtimePublisher();
+      if (pollRevision !== orchestrationRevision) return;
       capture?.getTracks().forEach(track => track.stop());
       capture = null;
       active = null;
@@ -543,8 +498,6 @@ const pollOrchestration = async () => {
       attachedViewerScopes.clear();
       pendingExactViewers.clear();
       exactViewerWaits.clear();
-      publisherSessionReplacePromise = null;
-      lastPublisherSessionReplaceAt = 0;
       window.persistentDesktopPublisher.reportStatus({ state: 'booted' });
       return;
     }
@@ -567,6 +520,8 @@ const pollOrchestration = async () => {
 };
 
 const applyOrchestration = async (request: PersistentDesktopPublisherOrchestration) => {
+  orchestrationRevision += 1;
+  lastOrchestrationAt = Date.now();
   rememberRequestedViewer(request);
   orchestrationScopeSeenAt.set(orchestrationScopeKey(request), Date.now());
   if (request.viewerSessionId && !attachedViewers.has(request.viewerSessionId)) {
@@ -612,7 +567,12 @@ const applyOrchestration = async (request: PersistentDesktopPublisherOrchestrati
   rememberRequestedViewer(request);
   if (request.viewerSessionId) pendingExactViewers.set(request.viewerSessionId, request);
   active = request;
-  orchestrationScopes.set(orchestrationScopeKey(request), request);
+  const nextScopeKey = orchestrationScopeKey(request);
+  orchestrationScopes.set(nextScopeKey, request);
+  // The source-reset path clears both maps above. Restore the matching freshness entry with the
+  // scope itself; otherwise the first five-second reconciliation poll reads a zero timestamp,
+  // expires this brand-new scope, and tears down the publisher as idle before a viewer can attach.
+  orchestrationScopeSeenAt.set(nextScopeKey, Date.now());
   capture = await captureTarget(request);
   await publishCurrentCapture(request);
   void pollOrchestration();
@@ -653,6 +613,8 @@ window.persistentDesktopPublisher.onOrchestrate(request => {
     });
 });
 window.persistentDesktopPublisher.onSuspend(() => {
+  orchestrationRevision += 1;
+  lastOrchestrationAt = 0;
   operationTail = operationTail
     .catch(() => undefined)
     .then(async () => {
@@ -672,8 +634,6 @@ window.persistentDesktopPublisher.onSuspend(() => {
       pendingExactViewers.clear();
       requestedViewers.clear();
       exactViewerWaits.clear();
-      publisherSessionReplacePromise = null;
-      lastPublisherSessionReplaceAt = 0;
       window.persistentDesktopPublisher.reportStatus({ state: 'booted' });
     });
 });

@@ -357,6 +357,16 @@ export const createElectronPersistentDesktopPublisherLifecycle = (options: {
       },
     });
     window.webContents.setBackgroundThrottling?.(false);
+    window.webContents.on('console-message', (_event, level, message) => {
+      if (
+        !message.includes('[PersistentDesktopPublisher]') &&
+        !message.includes('[CloudflareRealtimePublisher]')
+      ) {
+        return;
+      }
+      const write = level >= 3 ? console.error : level === 2 ? console.warn : console.info;
+      write('[PersistentDesktopPublisherRenderer]', message);
+    });
     const process = new ElectronPublisherProcess(window);
     const webContentsId = window.webContents.id;
     processes.set(webContentsId, process);

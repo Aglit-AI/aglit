@@ -750,8 +750,8 @@ function resolveLocalAppHostUpstream(pathname, headers = {}, rawUrl = pathname, 
       (normalizedPathname.startsWith('/remote-access/') &&
         !normalizedPathname.startsWith('/remote-access/api/')) ||
       /^\/devices\/[^/]+\/workspaces\/[^/]+(?:\/|$)/.test(normalizedPathname);
-    return isDocumentNavigation ||
-      (isRemoteUiRoute && (normalizedMethod === 'GET' || normalizedMethod === 'HEAD'))
+    return isRemoteUiRoute &&
+      (isDocumentNavigation || normalizedMethod === 'GET' || normalizedMethod === 'HEAD')
       ? desktopViteTarget()
       : { host: '127.0.0.1', port: LOCAL_PUBLIC_API_PORT };
   }
@@ -2256,6 +2256,34 @@ function deployBundledWorkspaceDefaults() {
   );
 }
 
+function seedLocalModelCompanyAllowlist() {
+  if (!isolateLocalKv) {
+    return;
+  }
+  const packageDirectory = path.resolve(__dirname, '..', '..');
+  const syncScript = path.join(
+    packageDirectory,
+    'scripts',
+    'sync-model-company-allowlist-to-kv.mjs'
+  );
+  console.log(`${GREEN}Seeding signed-device model proxy authorization into local KV...${RESET}`);
+  const result = spawnSync(process.execPath, [syncScript, '--local'], {
+    cwd: packageDirectory,
+    env: process.env,
+    encoding: 'utf8',
+  });
+  if (result.status !== 0) {
+    const details = String(result.stderr || result.stdout || '').trim();
+    throw new Error(
+      `Failed to seed local model proxy authorization${details ? `: ${details}` : ''}`
+    );
+  }
+  const summary = String(result.stdout || '').trim();
+  if (summary) {
+    console.log(summary);
+  }
+}
+
 async function main() {
   normalizeLocalStripeConfig();
   // Remote Wrangler startup can fail after an OAuth refresh expires. Check that before terminating
@@ -2304,6 +2332,7 @@ async function main() {
 
   // Kill existing processes only after every remote-mode preflight has passed.
   await killExistingProcesses();
+  seedLocalModelCompanyAllowlist();
 
   const children = new Set();
   const workerRestartAttempts = new Map();

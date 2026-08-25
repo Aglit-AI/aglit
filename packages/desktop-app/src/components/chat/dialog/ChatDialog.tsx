@@ -6795,7 +6795,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     return ensurePersistentMiniStreamDestination({
       streams: collapsedStreams,
       selectedStream: livePublicPaneStream,
-      enabled: isMiniChatDialog,
+      // The web SPA owns one persistent workspace/device stream stage outside
+      // compact chat cards. A dock card with an explicitly suppressed stream pane
+      // must not create a second viewer or steal the connected media during minimize.
+      enabled: isMiniChatDialog && !suppressPublicStreamPaneResolved,
     });
   }, [
     hasVisibleChatMessages,
@@ -7154,51 +7157,60 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       shouldRenderPublicSplitLayout ||
       shouldRenderPublicStackedStreamLayout)
   );
-  const persistentLiveStreamSurface = livePublicPaneStream ? (
-    <PersistentLiveStreamSurface
-      target={isPersistentLiveStreamExpanded ? expandedLiveStreamTarget : collapsedLiveStreamTarget}
-      surfaceRef={setPersistentLiveStreamHostRef}
-      passThroughPointerEvents={isMiniChatDialog && !isPersistentLiveStreamExpanded}
-      transitionName={desktopStreamTransitionName(
-        sessionId ?? sessionForTimeline.id ?? sessionIdForStreams ?? 'pending'
-      )}
-    >
-      <LiveStreamWindow
-        event={livePublicPaneStream}
-        attachmentSessionId={sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? undefined}
-        workspaceId={workspaceId}
-        signalingSessionId={sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? undefined}
-        deviceId={remoteRouteDeviceId ?? undefined}
-        variant={isPersistentLiveStreamExpanded ? 'full' : 'preview'}
-        allowPreviewWebRtc={!isPersistentLiveStreamExpanded}
-        compact={!isPersistentLiveStreamExpanded}
-        isFullscreenOverride={isPersistentLiveStreamExpanded && shouldRenderPublicStreamOnlyLayout}
-        showControls={isPersistentLiveStreamExpanded && !shouldRenderPublicSplitLayout}
-        showFooter={isPersistentLiveStreamExpanded}
-        borderless={true}
-        className="h-full w-full overflow-hidden border-0 bg-transparent shadow-none"
-        suppressInteractionBlockedNotice={!isPersistentLiveStreamExpanded}
-        suppressInternalLandscapeRotation={isMobileLandscapeSplitViewport}
-        suppressStatusOverlay={!isPersistentLiveStreamExpanded}
-        onToggleFullscreen={() => {
-          setHasExplicitPublicStreamExpansion(value => !value);
-        }}
-        onClose={handleClosePublicStreamPane}
-        onOpenStream={openLiveStreamWithTracking}
-        availableVisualStreams={orderedStreams}
-        allowOpenChatButton={isPersistentLiveStreamExpanded && allowRemoteSurfaceOpenChatButton}
-        onOpenChat={handleRemoteSurfaceOpenChat}
-        onOpenComputer={() => {
-          void handleOpenComputerWithSplitReveal();
-        }}
-        onOpenTerminal={handleOpenTerminal}
-        showDesktopActionControls={
-          isPersistentLiveStreamExpanded && shouldRenderPublicStreamOnlyLayout
+  const persistentLiveStreamSurface =
+    livePublicPaneStream && !suppressPublicStreamPaneResolved ? (
+      <PersistentLiveStreamSurface
+        target={
+          isPersistentLiveStreamExpanded ? expandedLiveStreamTarget : collapsedLiveStreamTarget
         }
-        showAppPickerControl={false}
-      />
-    </PersistentLiveStreamSurface>
-  ) : null;
+        surfaceRef={setPersistentLiveStreamHostRef}
+        passThroughPointerEvents={isMiniChatDialog && !isPersistentLiveStreamExpanded}
+        transitionName={desktopStreamTransitionName(
+          sessionId ?? sessionForTimeline.id ?? sessionIdForStreams ?? 'pending'
+        )}
+      >
+        <LiveStreamWindow
+          event={livePublicPaneStream}
+          attachmentSessionId={
+            sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? undefined
+          }
+          workspaceId={workspaceId}
+          signalingSessionId={
+            sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? undefined
+          }
+          deviceId={remoteRouteDeviceId ?? undefined}
+          variant={isPersistentLiveStreamExpanded ? 'full' : 'preview'}
+          allowPreviewWebRtc={!isPersistentLiveStreamExpanded}
+          compact={!isPersistentLiveStreamExpanded}
+          isFullscreenOverride={
+            isPersistentLiveStreamExpanded && shouldRenderPublicStreamOnlyLayout
+          }
+          showControls={isPersistentLiveStreamExpanded && !shouldRenderPublicSplitLayout}
+          showFooter={isPersistentLiveStreamExpanded}
+          borderless={true}
+          className="h-full w-full overflow-hidden border-0 bg-transparent shadow-none"
+          suppressInteractionBlockedNotice={!isPersistentLiveStreamExpanded}
+          suppressInternalLandscapeRotation={isMobileLandscapeSplitViewport}
+          suppressStatusOverlay={!isPersistentLiveStreamExpanded}
+          onToggleFullscreen={() => {
+            setHasExplicitPublicStreamExpansion(value => !value);
+          }}
+          onClose={handleClosePublicStreamPane}
+          onOpenStream={openLiveStreamWithTracking}
+          availableVisualStreams={orderedStreams}
+          allowOpenChatButton={isPersistentLiveStreamExpanded && allowRemoteSurfaceOpenChatButton}
+          onOpenChat={handleRemoteSurfaceOpenChat}
+          onOpenComputer={() => {
+            void handleOpenComputerWithSplitReveal();
+          }}
+          onOpenTerminal={handleOpenTerminal}
+          showDesktopActionControls={
+            isPersistentLiveStreamExpanded && shouldRenderPublicStreamOnlyLayout
+          }
+          showAppPickerControl={false}
+        />
+      </PersistentLiveStreamSurface>
+    ) : null;
 
   const chatHeader = headerOverride ? (
     headerOverride
