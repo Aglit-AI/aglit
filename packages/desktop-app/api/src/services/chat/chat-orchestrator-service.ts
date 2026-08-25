@@ -84,6 +84,19 @@ export const resolveProviderWorkingDirectoryForTest = (
   return resolved;
 };
 
+export const canEnableCodexNativeSearchForTest = (params: {
+  provider: string;
+  featureEnabled: boolean;
+  workspacePath: string | undefined;
+  hasSearchAccess: boolean;
+  nativeSearchBinaryPath: string | null;
+}): boolean =>
+  params.provider === 'codex' &&
+  params.featureEnabled &&
+  Boolean(params.workspacePath) &&
+  params.hasSearchAccess &&
+  Boolean(params.nativeSearchBinaryPath);
+
 const preferGeminiFlashPreviewModel = (
   provider: Provider | string | null | undefined,
   model: string | null | undefined
@@ -180,6 +193,7 @@ import type {
 import { ClaudeAdapter } from '../provider/adapters/claude-adapter';
 import { CopilotAdapter } from '../provider/adapters/copilot-adapter';
 import { CodexAdapter } from '../provider/adapters/codex-adapter';
+import { resolveCodexNativeSearchBinary } from '../provider/adapters/codex-native-search';
 import {
   hasAuditedSessionHandoff,
   resolveProviderFinalizationRecoveryStrategy,
@@ -5902,11 +5916,16 @@ export class ChatOrchestratorService {
         codexNativeSearchWorkspacePath = undefined;
       }
     }
-    const codexNativeSearchEnabled =
-      provider === 'codex' &&
-      process.env.AGLIT_ENABLE_CODEX_NATIVE_SEARCH_TOOLS !== '0' &&
-      Boolean(codexNativeSearchWorkspacePath) &&
-      this.hasP1FileSearchAccess(effectiveAgentConfig, request.disableTools === true);
+    const codexNativeSearchEnabled = canEnableCodexNativeSearchForTest({
+      provider,
+      featureEnabled: process.env.AGLIT_ENABLE_CODEX_NATIVE_SEARCH_TOOLS !== '0',
+      workspacePath: codexNativeSearchWorkspacePath,
+      hasSearchAccess: this.hasP1FileSearchAccess(
+        effectiveAgentConfig,
+        request.disableTools === true
+      ),
+      nativeSearchBinaryPath: resolveCodexNativeSearchBinary(),
+    });
     if (codexNativeSearchEnabled && typeof effectivePrompt === 'string') {
       effectivePrompt = this.appendPromptSection(
         effectivePrompt,

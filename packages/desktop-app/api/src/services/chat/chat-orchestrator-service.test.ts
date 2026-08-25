@@ -970,6 +970,27 @@ describe('ChatOrchestratorService Codex provider args', () => {
     expect(disabledArgs).not.toContain('features.computer_use=true');
   });
 
+  it('disables native Codex search when the guarded rg binary is unavailable', () => {
+    expect(
+      orchestrator.canEnableCodexNativeSearchForTest({
+        provider: 'codex',
+        featureEnabled: true,
+        workspacePath: '/workspace',
+        hasSearchAccess: true,
+        nativeSearchBinaryPath: null,
+      })
+    ).toBe(false);
+    expect(
+      orchestrator.canEnableCodexNativeSearchForTest({
+        provider: 'codex',
+        featureEnabled: true,
+        workspacePath: '/workspace',
+        hasSearchAccess: true,
+        nativeSearchBinaryPath: '/usr/local/bin/rg',
+      })
+    ).toBe(true);
+  });
+
   it('keeps background-task auto approval enabled when native search is available', () => {
     const service = new orchestrator.ChatOrchestratorService(
       {} as never,

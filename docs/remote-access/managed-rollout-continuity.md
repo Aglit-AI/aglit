@@ -61,6 +61,11 @@ Operational invariants:
   before consulting mutable profile storage. Legacy sessions without a snapshot may resolve their
   referenced profile, but a current session must not block launch on profile-store initialization
   or inherit a profile mutation made after the session boundary was captured.
+- Codex native repository search is a capability-selected optimization. It is enabled only when
+  the authorized workspace, `p1_file` search permission, and an executable `rg` binary are all
+  present. A packaged runtime without `rg` keeps native search disabled and uses the normal MCP
+  file-search path; config generation must never request a native hook that session preparation
+  could not materialize.
 - A connected desktop WebRTC session pins its signaling routes to the generation that owns its
   renderer peer. Promotion marks that generation as awaiting replacement and the reaper preserves
   it while the peer remains connected; a replacement connection moves the route pin atomically,
