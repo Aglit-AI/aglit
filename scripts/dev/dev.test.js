@@ -5,10 +5,11 @@ const path = require('node:path');
 const test = require('node:test');
 
 const { getLeanVmArgs, isManagedMacVm, selectDevCommands } = require('./dev');
+const { configureLocalDevNodeCa } = require('./local-dev-node-ca');
 const { resolveManagedDeviceDevPolicy } = require('./resolve-managed-device-dev-policy');
 const { scripts } = require('../../package.json');
-  const { scripts: desktopScripts } = require('../../packages/desktop-app/package.json');
-  const { scripts: webScripts } = require('../../packages/web-app/package.json');
+const { scripts: desktopScripts } = require('../../packages/desktop-app/package.json');
+const { scripts: webScripts } = require('../../packages/web-app/package.json');
 
 function withSettings(runInVirtualMachine, callback) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-dev-preflight-'));
@@ -20,6 +21,25 @@ function withSettings(runInVirtualMachine, callback) {
     fs.rmSync(directory, { recursive: true, force: true });
   }
 }
+
+test('dev Node clients trust the signed local HTTPS certificate', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-dev-ca-'));
+  const rootCaPath = path.join(directory, 'rootCA.pem');
+  fs.writeFileSync(rootCaPath, 'test root CA', 'utf8');
+  const env = {};
+  try {
+    assert.equal(
+      configureLocalDevNodeCa({
+        env,
+        runMkcert: () => ({ status: 0, stdout: `${directory}\n` }),
+      }),
+      rootCaPath
+    );
+    assert.equal(env.NODE_EXTRA_CA_CERTS, rootCaPath);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 test('selects one lean cleanup for normal dev in a managed macOS VM', () => {
   withSettings(true, settingsPath => {
@@ -196,12 +216,16 @@ test('shared dev ports do not overlap the managed generation pool', () => {
     'utf8'
   );
   assert.match(tmuxScript, /SERVER_PORT="\$\{SERVER_PORT:-55217\}"/);
-  assert.match(tmuxScript, /REMOTE_ACCESS_SERVER_PORT="\$\{REMOTE_ACCESS_SERVER_PORT:-55218\}"/);
+  assert.match(tmuxScript, /default_local_remote_access_origin="http:\/\/127\.0\.0\.1:55218"/);
   assert.match(tmuxScript, /AGLIT_DEV_WITH_ELECTRON" == "0"/);
-  assert.match(tmuxScript, /AGLIT_LOCAL_REMOTE_ACCESS_PORT:-49118/);
+  assert.match(tmuxScript, /default_local_remote_access_origin="http:\/\/127\.0\.0\.1:49118"/);
+  assert.match(tmuxScript, /AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN/);
   assert.match(tmuxScript, /local_remote_access_origin_matches/);
   assert.match(desktopOnlyScript, /devEnv\.SERVER_PORT \|\|= '55217'/);
-  assert.match(desktopOnlyScript, /devEnv\.REMOTE_ACCESS_SERVER_PORT \|\|= '55218'/);
+  assert.match(
+    desktopOnlyScript,
+    /devEnv\.AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN \|\|= 'http:\/\/127\.0\.0\.1:55218'/
+  );
   assert.match(desktopOnlyScript, /devEnv\.REMOTE_CHAT_PORT \|\|= '55219'/);
   assert.match(desktopOnlyScript, /devEnv\.REMOTE_WEBHOOK_PORT \|\|= '55220'/);
   assert.match(desktopOnlyScript, /devEnv\.ELECTRON_BRIDGE_PORT \|\|= '55221'/);
@@ -252,15 +276,7 @@ test('desktop and Electron launchers refuse live duplicate owners', () => {
     'utf8'
   );
   const electronLaunchScript = fs.readFileSync(
-    path.join(
-      __dirname,
-      '..',
-      '..',
-      'packages',
-      'desktop-app',
-      'scripts',
-      'launch-electron.js'
-    ),
+    path.join(__dirname, '..', '..', 'packages', 'desktop-app', 'scripts', 'launch-electron.js'),
     'utf8'
   );
 
@@ -281,16 +297,7 @@ test('public API stack retries transient worker exits during concurrent startup'
   assert.match(publicApiStack, /starting only the missing Public API workers/);
 
   const publicApiDev = fs.readFileSync(
-    path.join(
-      __dirname,
-      '..',
-      '..',
-      'packages',
-      'public-api',
-      'infra',
-      'scripts',
-      'dev-local.js'
-    ),
+    path.join(__dirname, '..', '..', 'packages', 'public-api', 'infra', 'scripts', 'dev-local.js'),
     'utf8'
   );
   assert.match(publicApiDev, /existingPriority > requestedPriority/);
@@ -342,16 +349,7 @@ test('local OAuth callbacks bridge to the canonical public app host', () => {
   assert.doesNotMatch(homePageSource, /window\.location\.hostname}:6173/);
 
   const desktopApiConfigSource = fs.readFileSync(
-    path.join(
-      __dirname,
-      '..',
-      '..',
-      'packages',
-      'desktop-app',
-      'src',
-      'config',
-      'api.ts'
-    ),
+    path.join(__dirname, '..', '..', 'packages', 'desktop-app', 'src', 'config', 'api.ts'),
     'utf8'
   );
   assert.match(
@@ -360,21 +358,10 @@ test('local OAuth callbacks bridge to the canonical public app host', () => {
   );
 
   const publicApiDevProxySource = fs.readFileSync(
-    path.join(
-      __dirname,
-      '..',
-      '..',
-      'packages',
-      'public-api',
-      'infra',
-      'scripts',
-      'dev-local.js'
-    ),
+    path.join(__dirname, '..', '..', 'packages', 'public-api', 'infra', 'scripts', 'dev-local.js'),
     'utf8'
   );
-  const callbackRoute = publicApiDevProxySource.indexOf(
-    "normalizedPathname === '/oauth/callback'"
-  );
+  const callbackRoute = publicApiDevProxySource.indexOf("normalizedPathname === '/oauth/callback'");
   const desktopRuntimeRoute = publicApiDevProxySource.indexOf(
     'LOCAL_DESKTOP_RUNTIME_EXACT_PATHS.has(normalizedPathname)',
     callbackRoute

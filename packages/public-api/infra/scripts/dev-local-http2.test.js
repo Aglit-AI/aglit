@@ -16,3 +16,15 @@ test('multiplexes the canonical local HTTPS app origin while preserving WebSocke
   assert.match(source, /sanitizeLocalProxyResponseHeaders\(upstreamResponse\.headers\)/);
   assert.match(source, /server\.on\('upgrade'/);
 });
+
+test('routes device UI requests to desktop Vite while keeping remote API requests on the worker', () => {
+  const source = fs.readFileSync(path.join(__dirname, 'dev-local.js'), 'utf8');
+
+  assert.match(source, /normalizedPathname === '\/devices'/);
+  assert.match(source, /normalizedPathname\.startsWith\('\/devices\/'\)/);
+  assert.match(
+    source,
+    /return isRemoteUiRoute &&\s*\(isDocumentNavigation \|\| normalizedMethod === 'GET' \|\| normalizedMethod === 'HEAD'\)/
+  );
+  assert.doesNotMatch(source, /return isDocumentNavigation \|\|\s*\(isRemoteUiRoute/);
+});

@@ -19,23 +19,37 @@ export TERM="${TERM:-xterm-256color}"
 # device bootstrap fails with tunnel_unreachable.
 export AGLIT_DEV_WITH_ELECTRON="${AGLIT_DEV_WITH_ELECTRON:-1}"
 if [[ "$AGLIT_DEV_WITH_ELECTRON" == "0" ]]; then
-  export AGLIT_LOCAL_REMOTE_ACCESS_PORT="${AGLIT_LOCAL_REMOTE_ACCESS_PORT:-49118}"
-  export REMOTE_ACCESS_SERVER_PORT="${AGLIT_LOCAL_REMOTE_ACCESS_PORT}"
-  export VITE_REMOTE_ACCESS_SERVER_PORT="${VITE_REMOTE_ACCESS_SERVER_PORT:-$REMOTE_ACCESS_SERVER_PORT}"
+  default_local_remote_access_origin="http://127.0.0.1:49118"
   export SERVER_PORT="${AGLIT_LOCAL_DESKTOP_RUNTIME_PORT:-${SERVER_PORT:-49217}}"
   export REMOTE_CHAT_PORT="${REMOTE_CHAT_PORT:-49219}"
   export REMOTE_WEBHOOK_PORT="${REMOTE_WEBHOOK_PORT:-49220}"
   export ELECTRON_BRIDGE_PORT="${ELECTRON_BRIDGE_PORT:-49221}"
   export MODEL_PROXY_PORT="${MODEL_PROXY_PORT:-55280}"
 else
+  default_local_remote_access_origin="http://127.0.0.1:55218"
   export SERVER_PORT="${SERVER_PORT:-55217}"
-  export REMOTE_ACCESS_SERVER_PORT="${REMOTE_ACCESS_SERVER_PORT:-55218}"
   export REMOTE_CHAT_PORT="${REMOTE_CHAT_PORT:-55219}"
   export REMOTE_WEBHOOK_PORT="${REMOTE_WEBHOOK_PORT:-55220}"
   export ELECTRON_BRIDGE_PORT="${ELECTRON_BRIDGE_PORT:-55221}"
   export MODEL_PROXY_PORT="${MODEL_PROXY_PORT:-55280}"
-  export VITE_REMOTE_ACCESS_SERVER_PORT="${VITE_REMOTE_ACCESS_SERVER_PORT:-55218}"
 fi
+local_remote_access_config="$({ node -e '
+  const value = process.argv[1];
+  const url = new URL(value);
+  if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.search || url.hash || url.pathname !== "/") {
+    throw new Error(`Expected an HTTP(S) origin, received: ${value}`);
+  }
+  const port = url.port || (url.protocol === "https:" ? "443" : "80");
+  process.stdout.write(`${url.origin}\t${port}`);
+' "${AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN:-$default_local_remote_access_origin}"; } 2>&1)" || {
+  echo "Invalid AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN: $local_remote_access_config" >&2
+  exit 1
+}
+IFS=$'\t' read -r AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN REMOTE_ACCESS_SERVER_PORT <<< "$local_remote_access_config"
+export AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN REMOTE_ACCESS_SERVER_PORT
+# Compatibility variables are derived from the canonical origin only at child-process boundaries.
+export AGLIT_LOCAL_REMOTE_ACCESS_PORT="$REMOTE_ACCESS_SERVER_PORT"
+export VITE_REMOTE_ACCESS_SERVER_PORT="$REMOTE_ACCESS_SERVER_PORT"
 export AGLIT_DEV_WITH_WEB="${AGLIT_DEV_WITH_WEB:-0}"
 export AGLIT_DEV_WITH_PUBLIC_API="${AGLIT_DEV_WITH_PUBLIC_API:-1}"
 export AGLIT_DEV_WITH_MOBILE="${AGLIT_DEV_WITH_MOBILE:-0}"
@@ -87,7 +101,7 @@ desktop_pane_command() {
 }
 
 public_api_pane_command() {
-  printf '%s' "cd '$PROJECT_ROOT' && echo '=== PUBLIC API + MODEL PROXY ===' && AGLIT_LOCAL_REMOTE_ACCESS_PORT='$REMOTE_ACCESS_SERVER_PORT' REMOTE_ACCESS_SERVER_PORT='$REMOTE_ACCESS_SERVER_PORT' DEV_REMOTE_ACCESS_ORIGIN='http://127.0.0.1:${REMOTE_ACCESS_SERVER_PORT}' node '$PROJECT_ROOT/scripts/dev/low-resource-run.js' -- bash '$PROJECT_ROOT/scripts/dev/run-public-api-stack.sh'"
+  printf '%s' "cd '$PROJECT_ROOT' && echo '=== PUBLIC API + MODEL PROXY ===' && AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN='$AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN' node '$PROJECT_ROOT/scripts/dev/low-resource-run.js' -- bash '$PROJECT_ROOT/scripts/dev/run-public-api-stack.sh'"
 }
 
 web_app_pane_command() {
@@ -109,7 +123,7 @@ start_recovery_window() {
 }
 
 local_remote_access_origin_matches() {
-  local expected="DEV_REMOTE_ACCESS_ORIGIN:http://127.0.0.1:${REMOTE_ACCESS_SERVER_PORT}"
+  local expected="AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN:$AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN"
   if ! pgrep -fl 'infra/scripts/dev-local.js' >/dev/null 2>&1; then
     return 0
   fi
@@ -149,9 +163,7 @@ recover_dev_session_services() {
       ! is_port_listening "$REMOTE_ACCESS_SERVER_PORT" ||
       ! local_remote_access_origin_matches;
   }; then
-    tmux set-environment -g REMOTE_ACCESS_SERVER_PORT "$REMOTE_ACCESS_SERVER_PORT" 2>/dev/null || true
-    tmux set-environment -g AGLIT_LOCAL_REMOTE_ACCESS_PORT "$REMOTE_ACCESS_SERVER_PORT" 2>/dev/null || true
-    tmux set-environment -g VITE_REMOTE_ACCESS_SERVER_PORT "$REMOTE_ACCESS_SERVER_PORT" 2>/dev/null || true
+    tmux set-environment -g AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN "$AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN" 2>/dev/null || true
     start_recovery_window "public-api" "$(public_api_pane_command)"
   fi
   if [[ "$AGLIT_DEV_WITH_WEB" == "1" ]] && ! is_port_listening 6173; then
@@ -448,7 +460,7 @@ fi
 # refresh dev routing variables so a recreated session cannot fall back to packaged production
 # ports and collide with the managed app.
 for env_name in \
-  SERVER_PORT REMOTE_ACCESS_SERVER_PORT REMOTE_CHAT_PORT REMOTE_WEBHOOK_PORT \
+  SERVER_PORT AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN REMOTE_ACCESS_SERVER_PORT REMOTE_CHAT_PORT REMOTE_WEBHOOK_PORT \
   ELECTRON_BRIDGE_PORT MODEL_PROXY_PORT VITE_REMOTE_ACCESS_SERVER_PORT \
   AGLIT_MANAGED_REQUIRE_TWO_FACTOR; do
   if [[ -z "${!env_name+x}" ]]; then

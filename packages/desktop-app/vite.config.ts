@@ -65,10 +65,7 @@ const rewriteViteClientHmrForPublicHttpsOrigin = (): Plugin => ({
         return;
       }
       const forwardedHost = String(
-        req.headers['x-forwarded-host'] ||
-          req.headers['x-original-host'] ||
-          req.headers.host ||
-          ''
+        req.headers['x-forwarded-host'] || req.headers['x-original-host'] || req.headers.host || ''
       );
       const hostname = forwardedHost.split(':')[0].toLowerCase();
       if (!isBrowserPublicDevHostname(hostname)) {
@@ -78,7 +75,11 @@ const rewriteViteClientHmrForPublicHttpsOrigin = (): Plugin => ({
 
       const chunks: Buffer[] = [];
       const originalEnd = res.end.bind(res);
-      res.write = ((chunk: unknown, encoding?: BufferEncoding | ((error?: Error | null) => void), cb?: (error?: Error | null) => void) => {
+      res.write = ((
+        chunk: unknown,
+        encoding?: BufferEncoding | ((error?: Error | null) => void),
+        cb?: (error?: Error | null) => void
+      ) => {
         if (typeof encoding === 'function') {
           cb = encoding;
           encoding = undefined;
@@ -89,7 +90,11 @@ const rewriteViteClientHmrForPublicHttpsOrigin = (): Plugin => ({
         cb?.(null);
         return true;
       }) as typeof res.write;
-      res.end = ((chunk?: unknown, encoding?: BufferEncoding | ((error?: Error | null) => void), cb?: (error?: Error | null) => void) => {
+      res.end = ((
+        chunk?: unknown,
+        encoding?: BufferEncoding | ((error?: Error | null) => void),
+        cb?: (error?: Error | null) => void
+      ) => {
         if (typeof encoding === 'function') {
           cb = encoding;
           encoding = undefined;
@@ -219,15 +224,12 @@ export default defineConfig(async ({ mode, command }) => {
   const desktopPort = isLocalDevBuild
     ? '5174'
     : env.VITE_DESKTOP_APP_PORT || (isBundledBuild ? '5274' : '5174');
-  const remoteAccessServerPort = isLocalDevBuild
-    ? env.VITE_REMOTE_ACCESS_SERVER_PORT || env.REMOTE_ACCESS_SERVER_PORT || '49218'
-    : env.VITE_REMOTE_ACCESS_SERVER_PORT ||
-      env.REMOTE_ACCESS_SERVER_PORT ||
-      (isBundledBuild ? '49118' : '49218');
+  const localRemoteAccessOrigin = new URL(
+    env.AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN ||
+      `http://${loopbackHost}:${isBundledBuild ? '49118' : '49218'}`
+  ).origin;
   const remoteAccessProxyTarget =
-    env.AGLIT_DEV_WITH_PUBLIC_API === '1'
-      ? localPublicApiTarget
-      : `http://${loopbackHost}:${remoteAccessServerPort}`;
+    env.AGLIT_DEV_WITH_PUBLIC_API === '1' ? localPublicApiTarget : localRemoteAccessOrigin;
   const maxParallelFileOps = parsePositiveInteger(
     env.AGLIT_VITE_MAX_PARALLEL_FILE_OPS || env.ROLLUP_MAX_PARALLEL_FILE_OPS
   );
@@ -237,7 +239,11 @@ export default defineConfig(async ({ mode, command }) => {
   // launch is especially expensive in the managed VM and should be an
   // explicit recovery/debug action only.
   const forceOptimizeDeps = isEnabledFlag(env.AGLIT_VITE_FORCE_OPTIMIZE_DEPS);
-  const enableChecker = !isDisabledFlag(env.AGLIT_VITE_ENABLE_CHECKER);
+  // The checker builds a second TypeScript program inside the Vite process and
+  // can add roughly a gigabyte to local-dev memory in this monorepo. Keep HMR
+  // lean by default; developers can opt into the overlay explicitly, while the
+  // normal modular type-check commands remain the correctness gate.
+  const enableChecker = isEnabledFlag(env.AGLIT_VITE_ENABLE_CHECKER);
 
   console.log(`📦 Vite config (mode: ${mode}):`);
   console.log(`   API Base URL: ${apiBaseUrl}`);
@@ -245,7 +251,7 @@ export default defineConfig(async ({ mode, command }) => {
   console.log(`   Server Port: ${serverPort}`);
   console.log(`   Desktop Host: ${desktopHost}`);
   console.log(`   Desktop Port: ${desktopPort}`);
-  console.log(`   Remote Access Port: ${remoteAccessServerPort}`);
+  console.log(`   Local Remote Access Origin: ${localRemoteAccessOrigin}`);
 
   const withOriginalHostHeaders = (options: ProxyOptions): ProxyOptions => ({
     ...options,
@@ -441,7 +447,7 @@ export default defineConfig(async ({ mode, command }) => {
           secure: false,
         }),
         '/remote-desktop-host': {
-          target: `http://${loopbackHost}:${remoteAccessServerPort}`,
+          target: localRemoteAccessOrigin,
           changeOrigin: true,
           secure: false,
           ws: true,

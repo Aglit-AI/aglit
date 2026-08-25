@@ -17,11 +17,27 @@ delete devEnv.AGLIT_MANAGED_GENERATION_NICE;
 // over dev-watch's fallback defaults and let dev/prod reuse the same sockets.
 devEnv.SERVER_PORT ||= '55217';
 devEnv.PORT ||= devEnv.SERVER_PORT;
-devEnv.REMOTE_ACCESS_SERVER_PORT ||= '55218';
+devEnv.AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN ||= 'http://127.0.0.1:55218';
+const localRemoteAccessUrl = new URL(devEnv.AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN);
+if (
+  !/^https?:$/.test(localRemoteAccessUrl.protocol) ||
+  localRemoteAccessUrl.username ||
+  localRemoteAccessUrl.password ||
+  localRemoteAccessUrl.search ||
+  localRemoteAccessUrl.hash ||
+  localRemoteAccessUrl.pathname !== '/'
+) {
+  throw new Error(
+    `AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN must be an HTTP(S) origin: ${devEnv.AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN}`
+  );
+}
+devEnv.AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN = localRemoteAccessUrl.origin;
+devEnv.REMOTE_ACCESS_SERVER_PORT =
+  localRemoteAccessUrl.port || (localRemoteAccessUrl.protocol === 'https:' ? '443' : '80');
 devEnv.REMOTE_CHAT_PORT ||= '55219';
 devEnv.REMOTE_WEBHOOK_PORT ||= '55220';
 devEnv.ELECTRON_BRIDGE_PORT ||= '55221';
-devEnv.VITE_REMOTE_ACCESS_SERVER_PORT ||= devEnv.REMOTE_ACCESS_SERVER_PORT;
+devEnv.VITE_REMOTE_ACCESS_SERVER_PORT = devEnv.REMOTE_ACCESS_SERVER_PORT;
 // Remote-scoped UI verification must traverse the local Public API so it receives the same
 // signed worker identity as production. Keep the desktop-only path lean by omitting the local
 // model proxy; Codex traffic continues through the supervised signed relay configured below.

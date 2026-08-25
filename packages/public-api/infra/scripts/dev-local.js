@@ -99,11 +99,24 @@ const LOCAL_DESKTOP_RUNTIME_PORT = Number.parseInt(
     '49217',
   10
 );
+const LOCAL_REMOTE_ACCESS_ORIGIN = (() => {
+  const value = process.env.AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN || 'http://127.0.0.1:49118';
+  const url = new URL(value);
+  if (
+    !/^https?:$/.test(url.protocol) ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
+    url.pathname !== '/'
+  ) {
+    throw new Error(`AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN must be an HTTP(S) origin: ${value}`);
+  }
+  return url.origin;
+})();
+const localRemoteAccessUrl = new URL(LOCAL_REMOTE_ACCESS_ORIGIN);
 const LOCAL_REMOTE_ACCESS_PORT = Number.parseInt(
-  process.env.AGLIT_LOCAL_REMOTE_ACCESS_PORT ||
-    process.env.REMOTE_ACCESS_SERVER_PORT ||
-    process.env.VITE_REMOTE_ACCESS_SERVER_PORT ||
-    '49118',
+  localRemoteAccessUrl.port || (localRemoteAccessUrl.protocol === 'https:' ? '443' : '80'),
   10
 );
 const LOCAL_DEV_BIND_HOST =
@@ -223,8 +236,7 @@ const LOCAL_OVERRIDES = {
     process.env.DEV_VITE_SERVER_URL ||
     `http://127.0.0.1:${process.env.VITE_DESKTOP_APP_PORT || process.env.AGLIT_LOCAL_DESKTOP_VITE_PORT || '5174'}`,
   DEV_SUBDOMAIN_PROXY_PORT: String(LOCAL_SUBDOMAIN_PROXY_PORT),
-  DEV_REMOTE_ACCESS_ORIGIN:
-    process.env.DEV_REMOTE_ACCESS_ORIGIN || `http://127.0.0.1:${LOCAL_REMOTE_ACCESS_PORT}`,
+  DEV_REMOTE_ACCESS_ORIGIN: LOCAL_REMOTE_ACCESS_ORIGIN,
   REMOTE_ACCESS_SERVER_PORT: String(LOCAL_REMOTE_ACCESS_PORT),
   APNS_USE_SANDBOX: 'true', // Use sandbox APNs for iOS simulator
 };
@@ -749,7 +761,8 @@ function resolveLocalAppHostUpstream(pathname, headers = {}, rawUrl = pathname, 
       normalizedPathname === '/remote-access' ||
       (normalizedPathname.startsWith('/remote-access/') &&
         !normalizedPathname.startsWith('/remote-access/api/')) ||
-      /^\/devices\/[^/]+\/workspaces\/[^/]+(?:\/|$)/.test(normalizedPathname);
+      normalizedPathname === '/devices' ||
+      normalizedPathname.startsWith('/devices/');
     return isRemoteUiRoute &&
       (isDocumentNavigation || normalizedMethod === 'GET' || normalizedMethod === 'HEAD')
       ? desktopViteTarget()

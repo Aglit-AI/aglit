@@ -4,6 +4,7 @@ const path = require('path');
 const { prepareDevElectronDist } = require('./prepare-dev-electron-dist');
 const { prepareDevRuntimeEmulationRoot } = require('./prepare-dev-runtime-emulation');
 const { resolveElectronMainEntry } = require('./utils/electron-dist-paths');
+const { configureLocalDevNodeCa } = require('../../../scripts/dev/local-dev-node-ca');
 
 const devLauncherLockDir = path.join(
   process.env.TMPDIR || '/tmp',
@@ -120,6 +121,12 @@ const args = [resolvedMainEntry, ...rawArgs.slice(1)];
 
 let electronBin = null;
 const isDevMode = env.NODE_ENV !== 'production';
+if (isDevMode) {
+  const localDevCaPath = configureLocalDevNodeCa({ env });
+  if (localDevCaPath) {
+    console.log(`[launch-electron] Node HTTPS trusts the local development CA: ${localDevCaPath}`);
+  }
+}
 if (isDevMode && !acquireDevLauncherLock()) {
   process.exit(0);
 }
