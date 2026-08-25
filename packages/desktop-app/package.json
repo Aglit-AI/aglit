@@ -13,6 +13,8 @@
     "prepare:runtime": "pnpm run bundle:node && node scripts/build-mcp-stdio-server.js && node scripts/sync-runtime-scripts.js",
     "codex:install-aglit-mcp": "node ../../scripts/codex/install-aglit-mcp-config.mjs",
     "patch:gemini-cli-core": "node scripts/patch-gemini-cli-core.js",
+    "smoke:electron-native": "node scripts/smoke-electron-native-deps.js",
+    "smoke:electron-native:audio": "node scripts/smoke-electron-native-deps.js --capture-audio",
     "smoke:prod-deps": "node scripts/smoke-prod-deps.js",
     "smoke:prod-release": "node scripts/smoke-prod-release.js",
     "smoke:sdk": "tsx --tsconfig api/tsconfig.json api/dev-server.ts",

@@ -101,8 +101,10 @@ function main() {
   // node-pty 1.1+ and better-sqlite3 13+ ship N-API prebuilds. Rebuilding every
   // package named node-pty also finds Gemini CLI's optional legacy 1.0 copy,
   // which cannot compile against Electron 43's V8 headers. Keep supported
-  // prebuilds and rebuild only ABI-bound addons.
-  const whichModules = '@hurdlegroup/robotjs';
+  // prebuilds and rebuild only ABI-bound addons. Gemini's keytar and
+  // OpenSheetMusicDisplay's optional headless-gl binding are transitive native
+  // packages, but both must still target the Electron ABI used by the app.
+  const whichModules = '@github/keytar,@hurdlegroup/robotjs,gl';
 
   console.log(`[rebuild-native] Electron version: ${electronVersion}`);
   console.log(`[rebuild-native] Module dir: ${moduleDir}`);

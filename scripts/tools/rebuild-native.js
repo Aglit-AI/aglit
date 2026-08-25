@@ -30,8 +30,9 @@ async function main() {
 
   // node-pty 1.1+, better-sqlite3 13+, and sharp ship N-API prebuilds.
   // Rebuilding node-pty would also pick up provider CLIs' optional legacy
-  // copies, which do not compile against Electron 43's V8 headers.
-  const onlyModules = ['@hurdlegroup/robotjs'];
+  // copies, which do not compile against Electron 43's V8 headers. Keytar and
+  // headless-gl remain ABI-bound and must be rebuilt for the selected Electron.
+  const onlyModules = ['@github/keytar', '@hurdlegroup/robotjs', 'gl'];
 
   await rebuild({
     buildPath: projectRoot,
