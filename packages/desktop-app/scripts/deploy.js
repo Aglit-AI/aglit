@@ -7093,7 +7093,10 @@ async function prepareManagedWindowsFastPayload({
       : null;
     fs.mkdirSync(stageDir, { recursive: true });
     fs.mkdirSync(unpackedRootDir, { recursive: true });
-    syncManagedWorkspaceResources(stageDir);
+    syncManagedWorkspaceResources(stageDir, {
+      changedFiles,
+      preserveUnchanged: true,
+    });
     syncManagedActionToolsResources(stageDir);
     syncManagedChromeExtensionResources(stageDir);
     if (seededRuntimeRoot && !fs.existsSync(seededRuntimeRoot)) {
