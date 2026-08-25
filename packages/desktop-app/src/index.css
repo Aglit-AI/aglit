@@ -7,6 +7,23 @@
 @tailwind components;
 @tailwind utilities;
 
+html.aglit-chat-view-transition::view-transition-old(root),
+html.aglit-chat-view-transition::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+html.aglit-chat-view-transition::view-transition-group(*) {
+  animation-duration: 320ms;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html.aglit-chat-view-transition::view-transition-group(*) {
+    animation-duration: 1ms;
+  }
+}
+
 .aglit-web-mini-chat {
   zoom: 0.9;
   border-radius: 4px !important;
@@ -817,6 +834,28 @@ body,
       transparent 9px
     );
   box-shadow: 0 10px 24px -18px rgb(15 23 42 / 0.46);
+}
+
+/*
+ * A collapsed live preview remains a non-interactive thumbnail, except for its explicit
+ * fullscreen control. Letting that control receive the pointer keeps the same mounted WebRTC
+ * player in the browser fullscreen lifecycle instead of bubbling the click to the card's routed
+ * expansion handler, which would replace the media element and reconnect the viewer.
+ */
+.stream-preview-live-controls {
+  pointer-events: none;
+}
+
+.stream-preview-live-controls [data-testid='webrtc-live-stream-expand-button'] {
+  pointer-events: auto;
+}
+
+.aglit-persistent-stream-pass-through {
+  pointer-events: none;
+}
+
+.aglit-persistent-stream-pass-through:fullscreen {
+  pointer-events: auto;
 }
 
 .stream-preview-card[aria-pressed='true'] .stream-preview-frame {

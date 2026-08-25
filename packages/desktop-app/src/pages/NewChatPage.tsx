@@ -107,6 +107,7 @@ import { ChatDialog } from '../components/chat/dialog/ChatDialog';
 import { HomePersonalizationPanel } from '../components/chat/dialog/HomePersonalizationPanel';
 import { deriveQueuedTodoPendingCount } from '../components/chat/dialog/todoPendingCount';
 import { MIN_FLOATING_CHAT_VIEWPORT_WIDTH } from '../components/chat/multi-chat/WebChatDock';
+import { chatPresentationTransitionName } from '../components/chat/multi-chat/chatPresentationTransition';
 import { NewChatComposer } from '../components/chat/new-chat/NewChatComposer';
 import {
   type SampledLibraryPhoto,
@@ -3011,7 +3012,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const lastStreamWorkspaceKeyRef = React.useRef<string | null>(null);
   const [chatsDrawerOpen, setChatsDrawerOpen] = React.useState(false);
   const openMiniChat = useWebChatDockStore(state => state.openChat);
-  const dockChats = useWebChatDockStore(state => state.chats);
   const personalizationReferenceId = isDefaultSelectedWorkspace ? null : selectedWorkspace.id;
   const personalizationEnabled = !isRemoteScopedLocation() && isDefaultSelectedWorkspace;
   const { personalization: homePersonalization, setPersonalization: setHomePersonalization } =
@@ -4208,7 +4208,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
     [headerSelectorWorkspaces]
   );
   const navigateHeaderSelectorDevice = React.useCallback(
-    (deviceId: string, workspaceId?: string | null) => {
+    (
+      deviceId: string,
+      workspaceId?: string | null,
+      options?: { routeManagedByBootstrap?: boolean }
+    ) => {
       const normalizedDeviceId = deviceId.trim();
       if (!normalizedDeviceId) {
         return;
@@ -4244,6 +4248,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
           deviceId: currentDeviceId,
           returnView: 'new-chat',
         });
+      }
+      if (options?.routeManagedByBootstrap) {
+        return;
       }
       const nextPrimaryAssistantId = getHeaderWorkspacePrimaryAssistantId(normalizedWorkspaceId);
       pushRemoteRoute({
@@ -7906,9 +7913,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
       sessionLaunchAgentId ||
       agentId
     : agentId;
-  const dockOwnsActiveChat = Boolean(
-    activeChatSessionId && dockChats.some(chat => chat.sessionId === activeChatSessionId)
-  );
   const rightChatPanelOpen = Boolean(activeChatSessionId);
   const handleChatPanelResizePointerDown = React.useCallback(
     (event: React.PointerEvent<HTMLButtonElement>) => {
@@ -8113,7 +8117,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
       selectedDeviceId={headerSelectorSelectedDeviceId}
       onRefreshDevices={onRefreshRemoteHeaderDevices ?? undefined}
       onSelectDevice={deviceId => {
-        onSelectRemoteHeaderDevice?.(deviceId);
+        if (onSelectRemoteHeaderDevice) {
+          navigateHeaderSelectorDevice(deviceId, null, { routeManagedByBootstrap: true });
+          onSelectRemoteHeaderDevice(deviceId);
+          return;
+        }
         navigateHeaderSelectorDevice(deviceId);
       }}
       onDeleteDevice={deviceId => {
@@ -8123,9 +8131,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
       selectedWorkspaceId={headerSelectorSelectedWorkspaceId}
       onSelectDeviceWorkspace={(deviceId, workspaceId) => {
         if (onSelectRemoteHeaderDeviceWorkspace) {
+          navigateHeaderSelectorDevice(deviceId, workspaceId, {
+            routeManagedByBootstrap: true,
+          });
           onSelectRemoteHeaderDeviceWorkspace(deviceId, workspaceId);
           setSelectedWorkspaceId(workspaceId, { selectionMode: 'auto' });
-          navigateHeaderSelectorDevice(deviceId, workspaceId);
           return;
         }
         onSelectRemoteHeaderDevice?.(deviceId);
@@ -8410,19 +8420,22 @@ export const NewChatPage = React.memo(function NewChatPage() {
         >
           {activeChatSessionId && !fullscreenLiveStreamId ? (
             <section
+              style={{
+                viewTransitionName: chatPresentationTransitionName(activeChatSessionId),
+              }}
               className={`aglit-new-chat-conversation-surface relative h-full min-h-0 overflow-hidden rounded-[12px] border-0 bg-white sm:rounded-[20px] ${
                 isRemoteLaunchedDesktopView ? 'aglit-new-chat-remote-desktop-panel' : ''
               }`}
             >
-              {!dockOwnsActiveChat ? (
-                <RemoteChatPage
-                  key={`${activeChatAgentId}:${activeChatSessionId}:${routeMode}`}
-                  initialSurface="desktop"
-                  publicStreamSessionIdOverride={streamOnlySessionId}
-                  embeddedPanel={false}
-                  onEmbeddedClose={closeActiveChatPanel}
-                />
-              ) : null}
+              <RemoteChatPage
+                key={`${activeChatAgentId}:${activeChatSessionId}:${routeMode}`}
+                initialSurface="desktop"
+                publicStreamSessionIdOverride={
+                  preservedStreamSessionId ?? latestDesktopStreamSessionId ?? streamOnlySessionId
+                }
+                embeddedPanel={false}
+                onEmbeddedClose={closeActiveChatPanel}
+              />
             </section>
           ) : (
             <section
@@ -8581,11 +8594,15 @@ export const NewChatPage = React.memo(function NewChatPage() {
                     Resize chat panel
                   </button>
                 ) : null}
-                {activeChatSessionId && !dockOwnsActiveChat ? (
+                {activeChatSessionId ? (
                   <RemoteChatPage
                     key={`${activeChatAgentId}:${activeChatSessionId}:${routeMode}`}
                     initialSurface="desktop"
-                    publicStreamSessionIdOverride={streamOnlySessionId}
+                    publicStreamSessionIdOverride={
+                      preservedStreamSessionId ??
+                      latestDesktopStreamSessionId ??
+                      streamOnlySessionId
+                    }
                     embeddedPanel={true}
                     onEmbeddedClose={closeActiveChatPanel}
                   />

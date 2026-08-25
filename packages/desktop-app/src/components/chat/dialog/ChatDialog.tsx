@@ -89,6 +89,7 @@ import {
   ensurePersistentMiniStreamDestination,
   resolvePersistentLiveStreamSelection,
 } from '../live-stream/persistentLiveStreamSelection';
+import { desktopStreamTransitionName } from '../multi-chat/chatPresentationTransition';
 import { ChatInputPanel } from '../shared/ChatInputPanel';
 import {
   SKETCH_APP_ICON,
@@ -1207,11 +1208,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     forkSessionId ??
     currentSession?.id ??
     null;
-  const publicStreamOnlySessionId = normalizeSessionId(publicStreamSessionId)?.startsWith(
-    'stream-only-'
-  )
-    ? normalizeSessionId(publicStreamSessionId)
-    : null;
+  // The SPA may preserve a live desktop source owned by the previous chat/new-chat presentation.
+  // The identifier remains routing context only; the normal authenticated, device-scoped stream
+  // APIs still authorize every state/frame/viewer request.
+  const publicStreamOnlySessionId = normalizeSessionId(publicStreamSessionId);
   const liveStreamMapRaw = useLiveStreamStore(state =>
     effectiveLiveMapSessionId ? (state.streams[effectiveLiveMapSessionId] ?? null) : null
   );
@@ -1277,7 +1277,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (streamOnlyLiveStreamMapRaw) {
       for (const [streamId, stream] of Object.entries(streamOnlyLiveStreamMapRaw)) {
         const existing = merged[streamId];
-        if (!existing || (stream.status === 'running' && existing.status !== 'running')) {
+        const existingUpdatedAt = existing?.updatedAt ?? existing?.timestamp ?? 0;
+        const candidateUpdatedAt = stream.updatedAt ?? stream.timestamp ?? 0;
+        if (
+          !existing ||
+          (stream.status === 'running' && existing.status !== 'running') ||
+          (stream.status === existing.status && candidateUpdatedAt > existingUpdatedAt)
+        ) {
           merged[streamId] = stream;
         }
       }
@@ -5644,6 +5650,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [expandedLiveStreamTarget, setExpandedLiveStreamTarget] = useState<HTMLDivElement | null>(
     null
   );
+  const persistentLiveStreamHostRef = useRef<HTMLDivElement | null>(null);
+  const setPersistentLiveStreamHostRef = useCallback((node: HTMLDivElement | null) => {
+    persistentLiveStreamHostRef.current = node;
+  }, []);
   const livePublicPaneMatchesRequestedSurface = livePublicPaneStream
     ? (isRemoteScopedWorkspaceComputerSurface && livePublicPaneStream.appId === 'desktop') ||
       (isRemoteScopedWorkspaceTerminalSurface && livePublicPaneStream.appId === 'terminal') ||
@@ -6712,14 +6722,24 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         return;
       }
       if (clickAction === 'open-desktop-fullscreen') {
-        // Keep the dock-owned ChatDialog mounted while promoting a mini-chat stream to the
-        // fullscreen route. The parent only changes this dialog's presentation, so selecting the
-        // stream before requesting expansion preserves its viewer and avoids a reconnect.
-        openLiveStreamWithTracking(previewSessionId, stream.streamId, 'collapsed_preview');
         if (isMiniChatDialog) {
+          const player = persistentLiveStreamHostRef.current?.querySelector<HTMLElement>(
+            '[data-testid="webrtc-live-stream-player"]'
+          );
+          if (player?.requestFullscreen) {
+            void player.requestFullscreen().catch(error => {
+              console.warn('[ChatDialog] Failed to fullscreen the persistent mini-chat stream:', {
+                streamId: stream.streamId,
+                error: error instanceof Error ? error.message : String(error),
+              });
+              _onRequestExpand?.();
+            });
+            return;
+          }
           _onRequestExpand?.();
           return;
         }
+        openLiveStreamWithTracking(previewSessionId, stream.streamId, 'collapsed_preview');
         if (isDesktopSplitLayout) {
           setIsSplitStreamPaneCollapsed(false);
         }
@@ -7137,6 +7157,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const persistentLiveStreamSurface = livePublicPaneStream ? (
     <PersistentLiveStreamSurface
       target={isPersistentLiveStreamExpanded ? expandedLiveStreamTarget : collapsedLiveStreamTarget}
+      surfaceRef={setPersistentLiveStreamHostRef}
+      passThroughPointerEvents={isMiniChatDialog && !isPersistentLiveStreamExpanded}
+      transitionName={desktopStreamTransitionName(
+        sessionId ?? sessionForTimeline.id ?? sessionIdForStreams ?? 'pending'
+      )}
     >
       <LiveStreamWindow
         event={livePublicPaneStream}

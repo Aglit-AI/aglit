@@ -1,9 +1,12 @@
-import { type ReactNode, useLayoutEffect, useRef } from 'react';
+import { type ReactNode, type RefCallback, useCallback, useLayoutEffect, useRef } from 'react';
 
 type PersistentLiveStreamSurfaceProps = {
   target: HTMLElement | null;
   children: ReactNode;
   animate?: boolean;
+  transitionName?: string;
+  surfaceRef?: RefCallback<HTMLDivElement>;
+  passThroughPointerEvents?: boolean;
 };
 
 const REPARENT_TRANSITION_MS = 260;
@@ -50,10 +53,20 @@ export function PersistentLiveStreamSurface({
   target,
   children,
   animate = true,
+  transitionName,
+  surfaceRef,
+  passThroughPointerEvents = false,
 }: PersistentLiveStreamSurfaceProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const activeAnimationRef = useRef<Animation | null>(null);
   const hasPositionRef = useRef(false);
+  const setHostRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      hostRef.current = node;
+      surfaceRef?.(node);
+    },
+    [surfaceRef]
+  );
 
   useLayoutEffect(() => {
     const host = hostRef.current;
@@ -141,9 +154,11 @@ export function PersistentLiveStreamSurface({
 
   return (
     <div
-      ref={hostRef}
+      ref={setHostRef}
       data-aglit-persistent-live-stream-surface="true"
-      className="pointer-events-auto absolute z-30 overflow-hidden"
+      className={`absolute z-30 overflow-hidden ${
+        passThroughPointerEvents ? 'aglit-persistent-stream-pass-through' : 'pointer-events-auto'
+      }`}
       style={{
         left: 0,
         top: 0,
@@ -152,6 +167,7 @@ export function PersistentLiveStreamSurface({
         minWidth: 0,
         minHeight: 0,
         visibility: 'hidden',
+        viewTransitionName: transitionName,
       }}
     >
       {children}

@@ -351,7 +351,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
           ) : null}
         </div>
         <div
-          className={`stream-preview-frame pointer-events-none relative flex-shrink-0 overflow-hidden rounded-lg border ${
+          className={`stream-preview-frame stream-preview-live-controls relative flex-shrink-0 overflow-hidden rounded-lg border ${
             selected ? 'border-sky-400/90' : 'border-slate-700/70'
           }`}
           style={frameStyle}
@@ -593,10 +593,10 @@ function getCollapsedPreviewDisplayName(
     ).annotations;
     const openAnnotation = terminalAnnotations?.find(annotation => annotation.action === 'open');
     const terminalCandidates = [
-      openAnnotation?.displayName,
-      openAnnotation?.toolReason,
-      entry.windowName,
       terminalRecord.displayName,
+      openAnnotation?.toolReason,
+      openAnnotation?.displayName,
+      entry.windowName,
       entry.appName,
     ];
     for (const candidate of terminalCandidates) {
