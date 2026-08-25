@@ -1878,10 +1878,11 @@ const listAvailablePublishedWorkspaceDevices = async (
 };
 
 const TRANSIENT_TUNNEL_STATUSES = new Set([502, 503, 504, 520, 521, 522, 523, 524, 525, 526]);
-// The desktop session-events route can wait up to five seconds for a just-starting provider
-// invocation before emitting its first event. Keep the proxy's header timeout beyond that grace
-// period so an otherwise healthy idle or activating session is not converted into a 502.
-const REMOTE_CHAT_PROXY_EVENT_STREAM_CONNECT_TIMEOUT_MS = 7_000;
+// Establishing a signed desktop stream includes remote-session validation before the route can
+// flush its first SSE comment. Keep this below the general proxy timeout, but leave enough room
+// for a busy desktop runtime; aborting an otherwise healthy streaming fetch tears down the local
+// Worker proxy and turns every concurrent app request into a transient 502.
+const REMOTE_CHAT_PROXY_EVENT_STREAM_CONNECT_TIMEOUT_MS = 30_000;
 const isTransientTunnelStatus = (status: number): boolean => TRANSIENT_TUNNEL_STATUSES.has(status);
 
 const isRetryableRemoteProxyFetchError = (error: unknown): boolean => {
@@ -5762,6 +5763,28 @@ const buildRemoteUserBootstrapHtml = (user: AuthenticatedUser | null, nonce: str
   return `${tokenMeta}${emailMeta}${script}`;
 };
 
+export const normalizeProxiedResponseHeaders = (source: Headers): Headers => {
+  const headers = new Headers(source);
+  const connectionTokens = (headers.get('connection') ?? '')
+    .split(',')
+    .map(value => value.trim().toLowerCase())
+    .filter(Boolean);
+  for (const header of [
+    ...connectionTokens,
+    'connection',
+    'keep-alive',
+    'proxy-authenticate',
+    'proxy-authorization',
+    'te',
+    'trailer',
+    'transfer-encoding',
+    'upgrade',
+  ]) {
+    headers.delete(header);
+  }
+  return headers;
+};
+
 const serveRemoteAccessPageEntry = async (
   c: HonoRequestContext,
   options: {
@@ -7064,7 +7087,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
             ),
           }
         );
-        const headers = new Headers(response.headers);
+        const headers = normalizeProxiedResponseHeaders(response.headers);
         normalizeRemoteSessionResponseCookies(headers, c.req.url);
         clearRemoteSessionCookies(headers, c.req.url);
         applySecurityHeaders(headers, nonce, allowedOrigins);
@@ -7178,7 +7201,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           );
         }
       }
-      const headers = new Headers(response.headers);
+      const headers = normalizeProxiedResponseHeaders(response.headers);
       normalizeRemoteSessionResponseCookies(headers, c.req.url);
       if (shouldStripCrossDeviceRemoteSession) {
         clearRemoteSessionCookies(headers, c.req.url);
@@ -8742,7 +8765,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       // Handle 304 Not Modified - pass through directly without body
       // HTTP 304 responses must not have a body per the spec
       if (response.status === 304) {
-        const headers = new Headers(response.headers);
+        const headers = normalizeProxiedResponseHeaders(response.headers);
         if (currentAgentBaseUrl) {
           headers.set('x-aglit-proxied-origin', currentAgentBaseUrl);
         }
@@ -8778,7 +8801,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
               undefined
             );
           }
-          const passthroughHeaders = new Headers(response.headers);
+          const passthroughHeaders = normalizeProxiedResponseHeaders(response.headers);
           if (currentAgentBaseUrl) {
             passthroughHeaders.set('x-aglit-proxied-origin', currentAgentBaseUrl);
           }
@@ -8954,7 +8977,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         );
       }
 
-      const mutableHeaders = new Headers(response.headers);
+      const mutableHeaders = normalizeProxiedResponseHeaders(response.headers);
       if (currentAgentBaseUrl) {
         mutableHeaders.set('x-aglit-proxied-origin', currentAgentBaseUrl);
       }
@@ -9082,7 +9105,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       if (contentType.includes('text/event-stream')) {
         mutableHeaders.set('cache-control', 'no-cache, no-transform');
         mutableHeaders.set('pragma', 'no-cache');
-        mutableHeaders.set('connection', 'keep-alive');
         mutableHeaders.set('x-accel-buffering', 'no');
         mutableHeaders.delete('content-length');
         mutableHeaders.set('content-type', 'text/event-stream');
