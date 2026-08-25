@@ -88,30 +88,69 @@ its primary store.
 An empty local source list must not `forceRestart` the host publisher; that tears
 down a healthy session registered in a different store.
 
+## Employee scope switching
+
+Device and employee selection is client-side navigation. The selector updates the canonical route
+with the remote route store and browser history; it does not navigate the document. If the current
+workspace shell is already authorized, that shell stays mounted while bootstrap fetches and binds
+the selected device/workspace runtime session. Target-scoped runtime calls remain paused until the
+new runtime authorization is ready.
+
+Client resource reuse and invalidation rules are defined in
+[Remote Client Cache Architecture](./client-cache-architecture.md).
+
+The transition still clears stale session material and resolved workspace context before changing
+scope. A direct URL or initial load does not receive this optimization and remains behind the
+metadata-free authentication gate. An authorization failure during a selection drops the retained
+shell and returns to the normal login/error boundary.
+
+```text
+authorized employee selector
+        |
+        v
+push remote SPA route + clear stale scoped context
+        |
+        +------ keep authorized shell mounted
+        |
+        v
+fetch target auth, workspace context, and runtime keys
+        |
+        +------ authorized --> render target scoped data
+        |
+        +------ denied ------> metadata-free login/error boundary
+```
+
 ## Mini-chat stream continuity
 
 Mini-chat minimize is a layout-only state change. The chat dialog and its active media viewer stay
 mounted while the body is hidden, so minimizing and restoring cannot tear down WebRTC.
 
-Expanding a mini chat into the main chat panel, or minimizing the main panel back into the dock,
-changes React ownership. Those explicit navigation actions request a short viewer handoff. The old
-surface parks the Cloudflare Realtime viewer, detaches its UI callbacks, and the new surface claims
-the same viewer by agent, device, workspace, chat session, and stream identity. Claiming replays the
-current peer, media stream, input state, and control state into the new UI without renegotiation.
-If no matching surface claims it within five seconds, the parked viewer closes normally.
+Expanding a mini chat into the main chat panel, returning it to the dock, or changing between
+thumbnail, split, stacked, and fullscreen layouts keeps the same `ChatDialog`, live-stream React
+subtree, media element, viewer peer, and input channel mounted. A portal host owns the subtree and
+reparents its stable DOM container between layout targets. The move may animate, but it never
+creates a competing viewer or renegotiates the stream.
 
 ```text
-mini chat --expand--> main chat panel
-    |                     ^
-    +-- park viewer ------+ claim same viewer
-
-main chat panel --minimize--> mini chat
-    |                         ^
-    +-- park viewer ----------+ claim same viewer
+one mounted ChatDialog + viewer + video + input channel
+                         |
+        +----------------+----------------+
+        |                |                |
+   mini target      split target    fullscreen target
+        ^                ^                ^
+        +-------- move the same portal host --------+
 ```
 
-Closing a chat or navigating away without one of these explicit transitions does not request a
-handoff and closes the viewer immediately.
+The viewer handoff cache remains a bounded recovery path for genuine React ownership changes. It is
+not the normal mini/fullscreen transition path. Closing a chat or navigating away without a
+matching owner closes the viewer normally.
+
+Cloudflare input and video share one viewer peer, while the device publisher remains persistent and
+shared across all viewers. If the negotiated input DataChannel never opens or later closes, SCTP
+cannot be re-established on that viewer session. Recovery replaces only that subscriber session
+and reconnects even while a browser tab is hidden; it does not restart device capture or the shared
+publisher. Take-control requests remain pending and are resent until the publisher acknowledges the
+new controller.
 
 Production uses the same auth bootstrap path: the public API worker proxies
 `POST /remote-access/api/auth` to the device alias. Cloudflare origin pages such as
