@@ -31,7 +31,7 @@ It also writes:
 
 The installer updates `~/.zprofile` and `~/.zshrc` so the local wrapper is first in `PATH`, sets `AGLIT_CODEX_SIGNED_PROXY_BIN`, and sets a dummy Codex API token value used only to satisfy Codex provider configuration.
 
-On macOS, the installer also writes and starts a LaunchAgent at `~/Library/LaunchAgents/ai.aglit.codex-signed-proxy.plist` so the local signed proxy stays available on `127.0.0.1:49281`. The proxy health endpoint reports the upstream model endpoint, normally `https://models.aglit.ai`.
+On macOS, the installer also writes and starts a LaunchAgent at `~/Library/LaunchAgents/ai.aglit.codex-signed-proxy.plist` so the local signed proxy stays available on `127.0.0.1:49281`. The proxy health endpoint reports the upstream model endpoint, normally Mike's certificate-backed `https://mike.tailnet.ts.net` endpoint. The internal plain-HTTP service port is not a supported client target.
 
 Configuration is read from the environment, then `~/.aglit-ai/codex-proxy.env`, then the durable secrets file referenced by that config. The signing key must be available as `AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY`. Re-run the installer after rotating package credentials to refresh the durable local secrets file.
 

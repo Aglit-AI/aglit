@@ -1,7 +1,9 @@
 const assert = require('node:assert/strict');
 const { generateKeyPairSync } = require('node:crypto');
+const fs = require('node:fs');
 const http = require('node:http');
 const { spawn } = require('node:child_process');
+const path = require('node:path');
 const test = require('node:test');
 
 const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -14,6 +16,19 @@ async function getFreePort() {
   await close(server);
   return address.port;
 }
+
+test('installer defaults the signed proxy to the certificate-backed Mike endpoint', () => {
+  const installer = fs.readFileSync(
+    path.join(process.cwd(), 'scripts/install/install-codex-proxy-wrapper.sh'),
+    'utf8'
+  );
+
+  assert.match(
+    installer,
+    /AGLIT_CODEX_MODEL_WORKER_BASE_URL:-https:\/\/mike\.tailnet\.ts\.net/
+  );
+  assert.doesNotMatch(installer, /http:\/\/mike\.tailnet\.ts\.net:49280/);
+});
 
 test('signed Codex proxy preserves fast service tier when forwarding responses requests', async () => {
   const received = [];
