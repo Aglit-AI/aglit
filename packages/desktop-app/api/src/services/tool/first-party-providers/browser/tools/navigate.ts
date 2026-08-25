@@ -8,6 +8,7 @@ import {
 import * as websiteMemoryService from '../../../../memory/website-memory-service';
 import { BrowserProfileService } from '../../../../profile/browser-profile-service';
 import {
+  getBrowserAppIcon,
   getBrowserBundleId,
   type SupportedBrowserType,
 } from '../../../../core/browser/desktop-automation-browser-provider';
@@ -561,6 +562,8 @@ export class NavigateTool extends BaseBrowserTool {
       // Get the browser's bundle ID for stream identification (headed browser only).
       const browserType = (args.browserType as SupportedBrowserType) || 'chrome';
       const appId = runtime === 'electron-automation' ? undefined : getBrowserBundleId(browserType);
+      const appIcon =
+        runtime === 'electron-automation' ? undefined : getBrowserAppIcon(browserType);
 
       const result: CallToolResult = {
         content: [
@@ -585,6 +588,7 @@ export class NavigateTool extends BaseBrowserTool {
         _meta: {
           action: 'navigate',
           appId,
+          appIcon,
           ...(resolvedBrowserId ? { windowId: resolvedBrowserId } : {}),
           ...(typeof resolvedTabId === 'number' ? { tabId: resolvedTabId } : {}),
           ...(typeof navigationResult.title === 'string' && navigationResult.title.trim().length > 0

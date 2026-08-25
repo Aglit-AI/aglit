@@ -1196,7 +1196,9 @@ export abstract class BaseBrowserTool extends BaseTool {
           ...(windowId ? { windowId } : {}),
           toolReason,
           displayName: context?.displayName,
-          ...(typeof context?.appIcon === 'string' && context.appIcon.trim().length > 0
+          ...(!(typeof baseMeta.appIcon === 'string' && baseMeta.appIcon.trim().length > 0) &&
+          typeof context?.appIcon === 'string' &&
+          context.appIcon.trim().length > 0
             ? { appIcon: context.appIcon.trim() }
             : {}),
           toolId: context?.toolId || this.id,

@@ -15,6 +15,7 @@ import { AgentManagementService } from '../../../agent/agent-management-service'
 import { updateSessionProfiles } from '../../../chat/chat-history-service';
 import { BackgroundExecutionManager } from '../../../core/background-execution-manager';
 import { BrowserService } from '../../../core/browser/browser-automation-service';
+import { getBrowserAppIcon } from '../../../core/browser/desktop-automation-browser-provider';
 import { ChromeExtensionService } from '../../../core/browser/chrome-extension-service';
 import { SessionManager } from '../../../core/session-manager';
 import { WindowManagementService, WindowRecordingService } from '../../../core/window';
@@ -32,8 +33,7 @@ export class BrowserProvider {
   name = 'browser';
   requiresAuth = false;
   private static readonly DEFAULT_BROWSER_APP_ID = 'com.google.Chrome';
-  private static readonly DEFAULT_BROWSER_ICON =
-    'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fwww.google.com%2Fchrome';
+  private static readonly DEFAULT_BROWSER_ICON = getBrowserAppIcon('chrome');
   private static readonly BROWSER_APP_IDS = new Set([
     'com.apple.safari',
     'com.google.chrome',
@@ -254,16 +254,7 @@ export class BrowserProvider {
           : browserType === 'edge'
             ? 'com.microsoft.edgemac'
             : BrowserProvider.DEFAULT_BROWSER_APP_ID;
-    const browserIconUrl =
-      browserType === 'safari'
-        ? 'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fwww.apple.com%2Fsafari'
-        : browserType === 'firefox'
-          ? 'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fwww.mozilla.org%2Ffirefox'
-          : browserType === 'edge'
-            ? 'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fwww.microsoft.com%2Fedge'
-            : browserType === 'chrome'
-              ? 'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fwww.google.com%2Fchrome'
-              : null;
+    const browserIconUrl = getBrowserAppIcon(browserType);
 
     if (!browserDisplayName && !browserIconUrl) {
       return null;

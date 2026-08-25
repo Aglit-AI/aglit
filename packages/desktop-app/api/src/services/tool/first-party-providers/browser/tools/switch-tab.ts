@@ -3,25 +3,20 @@ import { inject, singleton } from 'tsyringe';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 import { BrowserService } from '../../../../core/browser/browser-automation-service';
+import {
+  getBrowserAppIcon,
+  getBrowserBundleId,
+  type SupportedBrowserType,
+} from '../../../../core/browser/desktop-automation-browser-provider';
 
-const resolveWebsitePresentation = (
-  urlValue: string
-): { website: string; appIcon: string } | null => {
+const resolveWebsitePresentation = (urlValue: string): { website: string } | null => {
   try {
     const parsed = new URL(urlValue);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
       return null;
     }
     const website = parsed.hostname.trim().toLowerCase();
-    if (!website) {
-      return null;
-    }
-    return {
-      website,
-      appIcon: `https://www.google.com/s2/favicons?sz=64&domain_url=${encodeURIComponent(
-        `https://${website}`
-      )}`,
-    };
+    return website ? { website } : null;
   } catch {
     return null;
   }
@@ -100,9 +95,7 @@ export class SwitchTabTool extends BaseBrowserTool {
       }
 
       const focusWindow =
-        args.focus_window === true ||
-        args.focusWindow === true ||
-        args.__userInitiated === true;
+        args.focus_window === true || args.focusWindow === true || args.__userInitiated === true;
       const result = await this.browserService.switchToPage(sessionId, tabIndex, {
         tabId,
         focusWindow,
@@ -111,6 +104,9 @@ export class SwitchTabTool extends BaseBrowserTool {
       // Get updated tab list to show current state
       const tabs = await this.browserService.getAllPages(sessionId);
       const websitePresentation = resolveWebsitePresentation(result.url);
+      const browserType = (args.browserType as SupportedBrowserType) || 'chrome';
+      const appId = getBrowserBundleId(browserType);
+      const appIcon = getBrowserAppIcon(browserType);
 
       const tabLabel = typeof tabId === 'number' ? `tabId ${tabId}` : `tabIndex ${tabIndex}`;
       const response: CallToolResult = {
@@ -132,6 +128,8 @@ The tab is now active and ready for interaction. Use other browser tools to inte
         _meta: {
           sessionId,
           windowId,
+          appId,
+          appIcon,
           action: 'switch',
           tabIndex,
           tabId,
@@ -144,6 +142,8 @@ The tab is now active and ready for interaction. Use other browser tools to inte
         metadata: {
           url: result.url,
           title: result.title,
+          appId,
+          appIcon,
           ...(websitePresentation ?? {}),
         },
       };

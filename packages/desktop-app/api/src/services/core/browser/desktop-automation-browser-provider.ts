@@ -85,6 +85,19 @@ export function getBrowserAppName(browserType: SupportedBrowserType): string {
   return BROWSER_APP_NAMES[browserType];
 }
 
+export function getBrowserAppIcon(browserType: SupportedBrowserType): string {
+  const productUrl =
+    browserType === 'safari'
+      ? 'https://www.apple.com/safari'
+      : browserType === 'firefox'
+        ? 'https://www.mozilla.org/firefox'
+        : browserType === 'edge'
+          ? 'https://www.microsoft.com/edge'
+          : 'https://www.google.com/chrome';
+
+  return `https://www.google.com/s2/favicons?sz=64&domain_url=${encodeURIComponent(productUrl)}`;
+}
+
 interface DesktopTabEntry {
   index: number;
   url: string;
