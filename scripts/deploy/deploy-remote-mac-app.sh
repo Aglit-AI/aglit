@@ -1407,6 +1407,10 @@ else
     if [[ "${AGLIT_MANAGED_MAC_REUSE_HOST_PAYLOAD_CACHE:-0}" == "1" ]]; then
       local_build_info="$SOURCE_APP/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/build-info.json"
       host_build_info="$host_payload_app/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/build-info.json"
+      if [[ ! -f "$local_build_info" && -f "$SOURCE_APP/Contents/Resources/app/dist-electron/desktop-app/build-info.json" ]]; then
+        local_build_info="$SOURCE_APP/Contents/Resources/app/dist-electron/desktop-app/build-info.json"
+        host_build_info="$host_payload_app/Contents/Resources/app/dist-electron/desktop-app/build-info.json"
+      fi
       if [[ -f "$local_build_info" ]]; then
         local_build_sha="$(jq -r '.fingerprint // empty' "$local_build_info")"
         host_build_info_q="$(shell_quote "$host_build_info")"
