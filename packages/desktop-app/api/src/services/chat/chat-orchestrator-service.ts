@@ -30,6 +30,27 @@ function timeStart(label: string): () => void {
   };
 }
 
+function appendProviderStartupStage(
+  sessionPath: string,
+  stage: string,
+  details: Record<string, string | number | boolean | null> = {}
+): void {
+  try {
+    fs.appendFileSync(
+      path.join(sessionPath, 'provider-routing-debug.jsonl'),
+      `${JSON.stringify({
+        timestamp: new Date().toISOString(),
+        event: 'provider_startup_stage',
+        stage,
+        ...details,
+      })}\n`,
+      'utf8'
+    );
+  } catch {
+    // Startup diagnostics must never change provider execution behavior.
+  }
+}
+
 const normalizeScopedToken = (value: string | null | undefined): string | null => {
   const trimmed = typeof value === 'string' ? value.trim().replace(/^Bearer\s+/i, '') : '';
   return trimmed ? trimmed : null;
@@ -5645,6 +5666,10 @@ export class ChatOrchestratorService {
   async startInvocation(request: ProviderInvocationRequest): Promise<ProviderInvocationHandle> {
     const endTotalTiming = timeStart(`startInvocation (${request.provider})`);
     const { agentId, sessionId, sessionPath, workingDirectory, additionalEnv } = request;
+    appendProviderStartupStage(sessionPath, 'start_invocation_entered', {
+      provider: request.provider,
+      sessionId,
+    });
     const resourceDecision = container.resolve(ProviderDispatchResourceGuard).evaluate();
     if (resourceDecision.shouldAlert) {
       console.warn(
@@ -5693,20 +5718,33 @@ export class ChatOrchestratorService {
     endGetPaths();
 
     const endEnsureMCP = timeStart('ensureMCPStandalonePath');
+    appendProviderStartupStage(sessionPath, 'ensure_mcp_started');
     const mcpStandalonePath = await this.ensureMCPStandalonePath();
+    appendProviderStartupStage(sessionPath, 'ensure_mcp_finished');
     endEnsureMCP();
 
-    const result = await this.startHostInvocation({
-      request,
-      agentConfig,
-      cwd,
-      baseEnv,
-      nodeExecutable,
-      appPath,
-      mcpStandalonePath,
-    });
-    endTotalTiming();
-    return result;
+    try {
+      const result = await this.startHostInvocation({
+        request,
+        agentConfig,
+        cwd,
+        baseEnv,
+        nodeExecutable,
+        appPath,
+        mcpStandalonePath,
+      });
+      appendProviderStartupStage(sessionPath, 'start_invocation_finished', {
+        hasPid: typeof result.pid === 'number',
+      });
+      endTotalTiming();
+      return result;
+    } catch (error) {
+      appendProviderStartupStage(sessionPath, 'start_invocation_failed', {
+        errorName: error instanceof Error ? error.name : 'UnknownError',
+        errorMessage: error instanceof Error ? error.message : String(error),
+      });
+      throw error;
+    }
   }
 
   private async startHostInvocation(params: {
@@ -6146,7 +6184,9 @@ export class ChatOrchestratorService {
     hostEnv.CLAUDE_DISABLE_TUI = '1';
 
     const endPrepareSession = timeStart(`adapter.prepareSession (${provider})`);
+    appendProviderStartupStage(sessionPath, 'prepare_session_started', { provider });
     adapter.prepareSession(agentId, sessionId, sessionPath, cwd, { env: baseEnv });
+    appendProviderStartupStage(sessionPath, 'prepare_session_finished', { provider });
     endPrepareSession();
 
     const configEnv: Record<string, string> = {};
@@ -6260,6 +6300,10 @@ export class ChatOrchestratorService {
     const endWriteConfigLoop = timeStart(
       `adapter.writeConfigToHost loop (${provider}, ${configHomeDirs.size} dirs)`
     );
+    appendProviderStartupStage(sessionPath, 'write_config_started', {
+      provider,
+      configHomeCount: configHomeDirs.size,
+    });
     for (const homeDir of configHomeDirs) {
       if (!homeDir) {
         continue;
@@ -6274,6 +6318,7 @@ export class ChatOrchestratorService {
         env: configEnv,
       });
     }
+    appendProviderStartupStage(sessionPath, 'write_config_finished', { provider });
     endWriteConfigLoop();
 
     const debugSpawnPath =
@@ -6318,6 +6363,7 @@ export class ChatOrchestratorService {
     const closeStdinImmediately = keepStdinOpenForProvider ? false : !sanitized.isInteractive;
 
     const endSpawnInvocation = timeStart(`providerProcessManager.spawnInvocation (${provider})`);
+    appendProviderStartupStage(sessionPath, 'spawn_invocation_started', { provider });
     const handle = this.providerProcessManager.spawnInvocation({
       provider,
       command: commandExecutable,
@@ -6333,6 +6379,10 @@ export class ChatOrchestratorService {
           await terminateCallback(signal);
         }
       },
+    });
+    appendProviderStartupStage(sessionPath, 'spawn_invocation_finished', {
+      provider,
+      hasPid: typeof handle.pid === 'number',
     });
     endSpawnInvocation();
 
