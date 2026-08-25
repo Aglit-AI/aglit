@@ -100,7 +100,9 @@ const resolveRolloutHostDns = (device: ManagedRegistryDevice): string =>
 const resolveHostUser = (device: ManagedRegistryDevice): string =>
   device.platform === 'mac' && resolveRolloutHostDns(device).startsWith('allens-')
     ? 'allen'
-    : device.platform === 'win' && resolveRolloutHostDns(device).startsWith('allens-windows.')
+    : device.platform === 'win' &&
+        (resolveRolloutHostDns(device).startsWith('allens-windows.') ||
+          resolveRolloutHostDns(device).startsWith('eglit.'))
       ? 'shiki'
       : DEFAULT_HOST_USER;
 
