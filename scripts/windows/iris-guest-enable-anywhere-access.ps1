@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 
 $managedDeviceId = '7ff0961a4b103a28'
-$managedDeviceName = 'Demo Windows'
+$managedDeviceName = 'Iris'
 $password = ConvertTo-SecureString 'REDACTED_GUEST_PASSWORD' -AsPlainText -Force
 $credentialCandidates = @('User', 'aglit')
 $scriptBlock = {

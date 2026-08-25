@@ -35,6 +35,20 @@ const PUBLIC_API_REMOTE_AUTH_SESSION_COOKIE = 'aglit_public_chat_session';
 import { TryCloudflareTunnelProvider, TunnelProvider } from './tunnel-providers';
 import type { AglitReferenceAccess } from '../package/aglit-reference-api-key-service';
 
+const { signedManagedDeviceRequest } =
+  require('../../../../electron/persistent-desktop-publisher-signing') as {
+    signedManagedDeviceRequest: (options: {
+      baseUrl: string;
+      body?: Record<string, unknown>;
+      deviceId: string;
+      fetchImpl?: typeof fetch;
+      timeoutMs?: number;
+      method: 'GET' | 'POST' | 'PUT';
+      path: string;
+      privateKey: string;
+    }) => Promise<Record<string, unknown>>;
+  };
+
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
   ? console.log.bind(console)
@@ -8170,9 +8184,13 @@ export class RemoteAccessService extends EventEmitter {
     const appVersion =
       (process.env.AGLIT_APP_VERSION || process.env.npm_package_version || '').trim() || undefined;
 
-    const response = await this.callUnauthenticatedManagementService<DeviceTunnelTokenApiResponse>(
+    const targetUrl = new URL(
       'subdomains/register-device',
-      {
+      `${this.managementServiceUrl.replace(/\/+$/, '')}/`
+    );
+    const response = (await signedManagedDeviceRequest({
+      baseUrl: targetUrl.origin,
+      body: {
         publicKey: appRSAKeypair.publicKey,
         fingerprint: appRSAKeypair.fingerprint,
         allowedAgents: [],
@@ -8194,8 +8212,14 @@ export class RemoteAccessService extends EventEmitter {
           tunnelStartedAt: new Date().toISOString(),
           tunnelStatus: 'active',
         },
-      }
-    );
+      },
+      deviceId: registeredDevice.deviceId,
+      fetchImpl: (await getFetch()) as typeof fetch,
+      method: 'POST',
+      path: targetUrl.pathname,
+      privateKey: appRSAKeypair.privateKey,
+      timeoutMs: 30_000,
+    })) as DeviceTunnelTokenApiResponse;
 
     if (!response.success) {
       throw new RegistrationError(response.message || response.error, true);
