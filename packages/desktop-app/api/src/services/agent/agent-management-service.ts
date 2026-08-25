@@ -163,8 +163,6 @@ const customToolPreviewDebugLog = (...args: unknown[]): void => {
 };
 
 const MAX_UNKNOWN_TOOL_LOG_LENGTH = 2000;
-const WAIT_FOR_MESSAGE_TIMEOUT_MS = 24 * 24 * 60 * 60 * 1000;
-const WAIT_FOR_MESSAGE_ACTION = 'wait_for_message';
 const TOOL_ID_APPROVAL_PATTERN = /\b(p1_[a-z0-9_]+)\b/gi;
 const NEVER_APPROVAL_TOOL_IDS = new Set(['p1_todo']);
 const DISABLED_AGENT_TOOL_IDS = new Set<ToolId>();
@@ -186,7 +184,6 @@ function resolveCanonicalAgentName(
 const NEVER_APPROVAL_SYSTEM_ACTIONS = new Set([
   'speak',
   'wait',
-  'wait_for_message',
   'request_clarification',
   'respond_to_user',
   'request_user_input',
@@ -1655,11 +1652,6 @@ export class AgentManagementService {
     toolId?: string,
     toolArgs?: Record<string, any> | null
   ): number | null {
-    const toolAction = typeof toolArgs?.action === 'string' ? toolArgs.action : null;
-    if (toolAction === WAIT_FOR_MESSAGE_ACTION && toolId === 'p1_system') {
-      return WAIT_FOR_MESSAGE_TIMEOUT_MS;
-    }
-
     if (toolId && agentConfig?.toolIdToAgentSpecificToolContext) {
       const toolContext = agentConfig.toolIdToAgentSpecificToolContext[toolId] as
         | (AgentToolContext & { timeoutSeconds?: number | null })
@@ -1693,7 +1685,6 @@ export class AgentManagementService {
     const action = typeof toolArgs?.action === 'string' ? toolArgs.action : null;
     return (
       action === 'wait' ||
-      action === WAIT_FOR_MESSAGE_ACTION ||
       action === 'request_clarification' ||
       action === 'respond_to_user' ||
       action === 'request_user_input'
@@ -5788,38 +5779,6 @@ export class AgentManagementService {
           }
         }
 
-        // MCP stdio requests use a short-lived local SDK HTTP transport. The persisted
-        // approval must outlive that transport so a native action can execute it later.
-        if ((_meta as Record<string, unknown> | undefined)?.source === 'mcp_stdio') {
-          const pendingResult: CallToolResult = {
-            content: [
-              {
-                type: 'text',
-                text: `PENDING_APPROVAL: ${toolDisplayName} is awaiting user approval. Resolve approval ${pendingEntry.id} before running additional tools.`,
-              },
-            ],
-            isError: false,
-            _meta: {
-              approvalRequired: true,
-              approvalStatus: 'pending',
-              pendingApprovalId: pendingEntry.id,
-              pendingApprovalCount: 1,
-              result: {
-                status: 'pending_approval',
-                pendingApprovalId: pendingEntry.id,
-                pendingApprovalCount: 1,
-              },
-            },
-          };
-          const pendingResponse: JSONRPCResponse = {
-            jsonrpc: '2.0',
-            id: req.body.id || null,
-            result: pendingResult,
-          };
-          res.status(200).json(pendingResponse);
-          return;
-        }
-
         verboseLog('⏸️ [AgentManagementService] Tool execution paused pending approval:', {
           toolName,
           agentId,
@@ -9669,9 +9628,6 @@ export class AgentManagementService {
           : {}),
         toolUseFileName: toolFileName,
         toolUseFilePath: toolFilePath,
-        ...(toolName === 'p1_system' && args?.action === WAIT_FOR_MESSAGE_ACTION
-          ? { includeInLlm: true }
-          : {}),
         ...hiddenFlags,
       };
 
@@ -9833,11 +9789,19 @@ export class AgentManagementService {
     agentId: string,
     entry: PendingApprovalEntry
   ): Promise<void> {
-    const sessionPath = entry.sessionPath;
+    let sessionPath = entry.sessionPath ?? null;
+    if (!sessionPath && entry.sessionId) {
+      try {
+        sessionPath = resolveSessionPath(this.storageManager, { sessionId: entry.sessionId });
+      } catch {
+        sessionPath = null;
+      }
+    }
     if (!sessionPath || sessionPath.endsWith('/hidden') || sessionPath.includes('/hidden/')) {
       return;
     }
 
+    const resolvedAt = new Date().toISOString();
     try {
       const existingPath =
         this.toolExecutionFileMap.get(entry.id) ??
@@ -9857,12 +9821,22 @@ export class AgentManagementService {
           status: 'approved',
           approvalStatus: 'approved',
           isExecuting: true,
-          resolvedAt: new Date().toISOString(),
+          resolvedAt,
         };
         await writeSessionConfigFile(existingPath, existing);
         this.toolExecutionFileMap.set(entry.id, existingPath);
       }
+    } catch (error) {
+      // The timeline transition below is an independent durable resolution signal. Keep writing
+      // it even when an old/corrupt tool-use snapshot cannot be updated, otherwise a refresh can
+      // reconstruct the stale PENDING_APPROVAL record after the in-memory entry was consumed.
+      console.warn(
+        '⚠️ [AgentManagementService] Failed to update approved tool-use snapshot:',
+        error
+      );
+    }
 
+    try {
       const resolvedToolId = entry.presentation.resolvedToolId || entry.toolName;
       appendSessionTimelineEntry(sessionPath, {
         role: 'tool',
@@ -9871,7 +9845,7 @@ export class AgentManagementService {
         content: 'PENDING_EXECUTION',
         arguments: sanitizeToolResponseForStorage(entry.arguments),
         is_error: false,
-        timestamp: new Date().toISOString(),
+        timestamp: resolvedAt,
         metadata: {
           provider: 'mcp',
           agentId,
@@ -9882,7 +9856,7 @@ export class AgentManagementService {
         },
       });
     } catch (error) {
-      console.warn('⚠️ [AgentManagementService] Failed to persist approved tool start:', error);
+      console.warn('⚠️ [AgentManagementService] Failed to append approved tool start:', error);
     }
   }
 
@@ -10635,8 +10609,7 @@ export class AgentManagementService {
     const isManualPendingAction =
       pendingApproval?.pausedType === 'manual' ||
       (pendingApproval?.toolName === 'p1_system' &&
-        (pendingApproval.arguments?.action === 'wait_for_message' ||
-          pendingApproval.arguments?.action === 'request_clarification'));
+        pendingApproval.arguments?.action === 'request_clarification');
 
     // Check if this tool execution is already in progress (prevents double execution from rapid clicks)
     // Manual input tools are expected to remain active while awaiting the user's choice. They
@@ -12361,9 +12334,6 @@ export class AgentManagementService {
     }
 
     if (meta?.hiddenFromConversation === true) {
-      return true;
-    }
-    if (action === WAIT_FOR_MESSAGE_ACTION && toolName === 'p1_system') {
       return true;
     }
     if (toolName === 'p1_system' && action === 'view_action_input_schema') {

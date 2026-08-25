@@ -2913,7 +2913,7 @@ describe('ChatTool', () => {
       existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
     });
 
-    it('fails an interactive mini-chat follow-up when inactive resume dispatch fails', async () => {
+    it('durably queues an interactive mini-chat follow-up when inactive resume dispatch fails', async () => {
       const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
       (invokeSession as jest.Mock).mockResolvedValueOnce(false);
 
@@ -2942,13 +2942,19 @@ describe('ChatTool', () => {
         { agentId: 'root-agent', sessionId: 'mini-chat-session' }
       );
 
-      expect(result.isError).toBe(true);
-      expect(result.content[0]).toMatchObject({
-        type: 'text',
-        text: expect.stringContaining('provider invocation did not start'),
-      });
-      expect(mockPendingUserMessageService.queue).not.toHaveBeenCalled();
-      expect(mockLogUserMessage).not.toHaveBeenCalled();
+      expect(result.isError).toBe(false);
+      expect(mockPendingUserMessageService.queue).toHaveBeenCalledTimes(1);
+      expect(mockPendingUserMessageService.queue).toHaveBeenCalledWith(
+        'mini-chat-session',
+        'Continue from the mini chat.',
+        {
+          hiddenFromConversation: false,
+          source: 'queued_user_message',
+          idempotencyKey: 'client-message-1',
+        }
+      );
+      expect(mockLogUserMessage).toHaveBeenCalledTimes(1);
+      expect(result._meta?.resumedInactiveSession).toBe(false);
 
       existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
     });

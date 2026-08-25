@@ -12,6 +12,8 @@ import { useVoiceSessionStore } from '../../../stores/voiceSessionStore';
 import { ensureClientMessageId } from './chatDialogStateHistory';
 
 const QUEUED_MESSAGE_DEDUPE_WINDOW_MS = 3000;
+const QUEUED_MESSAGE_DELIVERY_TIMEOUT_MS = 15000;
+const QUEUED_MESSAGE_LATCH_STALE_AFTER_MS = QUEUED_MESSAGE_DELIVERY_TIMEOUT_MS + 5000;
 const REMOTE_QUEUE_RETRY_DELAYS_MS = [2000, 5000, 10000, 20000, 30000];
 const DEFAULT_QUEUED_MESSAGE_PHRASES = [
   "Got it, I'll get to that next.",
@@ -25,6 +27,12 @@ const waitForQueueRetry = (delayMs: number): Promise<void> =>
   new Promise(resolve => {
     window.setTimeout(resolve, delayMs);
   });
+
+export const isQueueSubmissionLatchStale = (startedAt: number | undefined, now: number): boolean =>
+  typeof startedAt !== 'number' ||
+  !Number.isFinite(startedAt) ||
+  !Number.isFinite(now) ||
+  now - startedAt > QUEUED_MESSAGE_LATCH_STALE_AFTER_MS;
 
 type ToolExecutionResponse<T = unknown> = {
   jsonrpc: '2.0';
@@ -155,10 +163,22 @@ export const useChatInputQueue = (runtime: any) => {
       }
 
       if (queueSubmittingRef.current[activeSessionId]) {
-        console.warn('[ChatDialogController] Queue message skipped: submission in progress', {
+        const queueStartedAt = queuedMessageStartRef.current[activeSessionId];
+        const queueClockNow = performance.now();
+        if (!isQueueSubmissionLatchStale(queueStartedAt, queueClockNow)) {
+          console.warn('[ChatDialogController] Queue message skipped: submission in progress', {
+            sessionId: activeSessionId,
+          });
+          return false;
+        }
+        console.warn('[ChatDialogController] Recovering stale queue submission latch', {
           sessionId: activeSessionId,
+          queueStartedAt,
+          elapsedMs:
+            typeof queueStartedAt === 'number' ? Math.max(0, queueClockNow - queueStartedAt) : null,
         });
-        return false;
+        queueSubmittingRef.current[activeSessionId] = false;
+        delete queuedMessageStartRef.current[activeSessionId];
       }
 
       const now = Date.now();
@@ -359,20 +379,15 @@ export const useChatInputQueue = (runtime: any) => {
         }
       };
 
-      const remoteRuntime = getRemoteRuntime();
-      const scopedWorkspaceId =
-        typeof remoteRuntime.workspaceId === 'string' && remoteRuntime.workspaceId.trim()
-          ? remoteRuntime.workspaceId.trim()
-          : null;
-      const queuePayload = {
-        action: 'queue_message' as const,
-        session_id: activeSessionId,
-        message: trimmed,
-        client_message_id: clientMessageId,
-        resume_inactive_session: true,
-        ...(activeAgentId ? { agent_id: activeAgentId } : {}),
-      };
       const deliverQueuedMessage = async () => {
+        // Resolve scope at delivery time so retries cannot reuse stale remote routing state.
+        // Keeping this inside the async delivery function also ensures synchronous setup errors
+        // are handled by the optimistic-row rollback below.
+        const remoteRuntime = getRemoteRuntime();
+        const scopedWorkspaceId =
+          typeof remoteRuntime.workspaceId === 'string' && remoteRuntime.workspaceId.trim()
+            ? remoteRuntime.workspaceId.trim()
+            : null;
         if (scopedWorkspaceId && !activeAgentId) {
           throw new Error('Agent ID is required to queue a scoped remote chat message');
         }
@@ -384,7 +399,12 @@ export const useChatInputQueue = (runtime: any) => {
           params: {
             name: 'p1_chat',
             arguments: {
-              ...queuePayload,
+              action: 'queue_message',
+              session_id: activeSessionId,
+              message: trimmed,
+              client_message_id: clientMessageId,
+              resume_inactive_session: true,
+              ...(activeAgentId ? { agent_id: activeAgentId } : {}),
               x_aglit_ai_tool_reason: options.toolReason,
               x_aglit_ai_risk_score: 20,
               __userInitiated: true,
@@ -406,54 +426,37 @@ export const useChatInputQueue = (runtime: any) => {
         const path = scopedWorkspaceId
           ? appendQueryParam('/tools/execute', 'workspaceId', scopedWorkspaceId)
           : '/tools/execute';
-        const response = await runtimeAPI.fetchJson<ToolExecutionResponse<ToolCallResult>>(
-          'POST',
-          path,
-          request,
-          {
-            sessionId: activeSessionId,
-            remoteTunnelRetryLimit: 0,
-          }
+        const controller = new AbortController();
+        const timeoutId = window.setTimeout(
+          () => controller.abort(),
+          QUEUED_MESSAGE_DELIVERY_TIMEOUT_MS
         );
+        let response: ToolExecutionResponse<ToolCallResult>;
+        try {
+          response = await runtimeAPI.fetchJson<ToolExecutionResponse<ToolCallResult>>(
+            'POST',
+            path,
+            request,
+            {
+              sessionId: activeSessionId,
+              remoteTunnelRetryLimit: 0,
+              signal: controller.signal,
+            }
+          );
+        } catch (error) {
+          if (controller.signal.aborted) {
+            throw new Error('Timed out while sending follow-up message');
+          }
+          throw error;
+        } finally {
+          window.clearTimeout(timeoutId);
+        }
         if (response.error) {
           throw new Error(response.error.message || 'Failed to queue message');
         }
         if (response.result?.isError) {
           throw new Error(extractToolResultError(response.result));
         }
-      };
-
-      const retryQueuedMessageDelivery = () => {
-        void (async () => {
-          let lastError: unknown = null;
-          for (let attempt = 0; attempt < REMOTE_QUEUE_RETRY_DELAYS_MS.length; attempt += 1) {
-            const delayMs = REMOTE_QUEUE_RETRY_DELAYS_MS[attempt];
-            await waitForQueueRetry(delayMs);
-            try {
-              await deliverQueuedMessage();
-              console.log('[ChatDialogController] Queued message delivered after tunnel retry', {
-                sessionId: activeSessionId,
-                clientMessageId,
-                retryAttempt: attempt + 1,
-              });
-              markQueuedMessageDelivered('Queued message delivered after the device reconnected.');
-              return;
-            } catch (retryError) {
-              lastError = retryError;
-              if (!runtimeAPI.isTransientRemoteTunnelError(retryError)) {
-                break;
-              }
-              console.warn('[ChatDialogController] Remote queue retry waiting for tunnel', {
-                sessionId: activeSessionId,
-                clientMessageId,
-                retryAttempt: attempt + 1,
-                delayMs,
-                error: retryError,
-              });
-            }
-          }
-          failQueuedMessage(lastError);
-        })();
       };
 
       setQueueSubmitting(true);
@@ -471,7 +474,38 @@ export const useChatInputQueue = (runtime: any) => {
           if (options.clearInput) {
             setMessage('');
           }
-          retryQueuedMessageDelivery();
+          void (async () => {
+            let lastError: unknown = null;
+            for (let attempt = 0; attempt < REMOTE_QUEUE_RETRY_DELAYS_MS.length; attempt += 1) {
+              const delayMs = REMOTE_QUEUE_RETRY_DELAYS_MS[attempt];
+              await waitForQueueRetry(delayMs);
+              try {
+                await deliverQueuedMessage();
+                console.log('[ChatDialogController] Queued message delivered after tunnel retry', {
+                  sessionId: activeSessionId,
+                  clientMessageId,
+                  retryAttempt: attempt + 1,
+                });
+                markQueuedMessageDelivered(
+                  'Queued message delivered after the device reconnected.'
+                );
+                return;
+              } catch (retryError) {
+                lastError = retryError;
+                if (!runtimeAPI.isTransientRemoteTunnelError(retryError)) {
+                  break;
+                }
+                console.warn('[ChatDialogController] Remote queue retry waiting for tunnel', {
+                  sessionId: activeSessionId,
+                  clientMessageId,
+                  retryAttempt: attempt + 1,
+                  delayMs,
+                  error: retryError,
+                });
+              }
+            }
+            failQueuedMessage(lastError);
+          })();
           return true;
         }
         console.error('❌ [ChatDialog] Failed to queue message:', error);

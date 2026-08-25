@@ -83,7 +83,12 @@ import {
 } from '../RemoteCameraCapture';
 import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
+import { PersistentLiveStreamSurface } from '../live-stream/PersistentLiveStreamSurface';
 import { canRenderInLiveStreamSurface } from '../live-stream/liveStreamSurfaceEligibility';
+import {
+  ensurePersistentMiniStreamDestination,
+  resolvePersistentLiveStreamSelection,
+} from '../live-stream/persistentLiveStreamSelection';
 import { ChatInputPanel } from '../shared/ChatInputPanel';
 import {
   SKETCH_APP_ICON,
@@ -129,12 +134,14 @@ import {
   normalizeConversationToolExecutions,
   queuedTodoRefreshCache,
   queuedTodoRefreshInflight,
+  releaseApprovalRunStateIfInactive,
   resolveSessionIdForRef,
   serializeEvent,
   shouldSuppressSlowTextFillers,
   toAgentSummary,
 } from './chatDialogStateHelpers';
 import { stripSystemPromptPrefix } from './chatDialogStateText';
+import { canQueueActiveFollowUp } from './chatInputRuntimeState';
 import { useChatSettingsStore } from './chatSettingsStore';
 import {
   type ChatStreamEventEnvelope,
@@ -571,6 +578,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     publicStreamSessionId = null,
     suppressPublicStreamPane = false,
     onRequestExpand: _onRequestExpand,
+    preserveLiveStreamOnPresentationChange = false,
     voiceInputModeOverride,
     allowAppCapture,
     allowCameraCapture,
@@ -698,6 +706,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [desktopStreamPercent, setDesktopStreamPercent] = useState(
     PUBLIC_CHAT_DESKTOP_STREAM_BASIS_PERCENT
   );
+  const publicSplitLayoutRef = useRef<HTMLDivElement | null>(null);
+  const [publicSplitLayoutWidth, setPublicSplitLayoutWidth] = useState<number | null>(null);
   const effectiveMobileLandscapeStreamPercent = useMemo(() => {
     if (!isMobileLandscapeSplitViewport || typeof window === 'undefined') {
       return mobileLandscapeStreamPercent;
@@ -716,16 +726,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (isMobileLandscapeSplitViewport || typeof window === 'undefined') {
       return desktopStreamPercent;
     }
-    const { width } = getViewportDimensions();
+    const { width: viewportWidth } = getViewportDimensions();
     return resolveDesktopStreamPanePercent({
       requestedPercent: desktopStreamPercent,
-      viewportWidth: width,
+      viewportWidth: publicSplitLayoutWidth ?? viewportWidth,
       minStreamPercent: PUBLIC_CHAT_DESKTOP_STREAM_MIN_PERCENT,
       maxStreamPercent: PUBLIC_CHAT_DESKTOP_STREAM_MAX_PERCENT,
       minChatWidth: PUBLIC_CHAT_SIDEBAR_MIN_WIDTH_PX,
       gutterWidth: PUBLIC_CHAT_SPLIT_GUTTER_WIDTH_PX,
     });
-  }, [desktopStreamPercent, isMobileLandscapeSplitViewport]);
+  }, [desktopStreamPercent, isMobileLandscapeSplitViewport, publicSplitLayoutWidth]);
   const isDesktopSplitLayout = isSplitLayoutEnabled && isSplitWideViewport;
   const isCompactPublicViewport = isPublicLayout && !isSplitWideViewport;
   const shouldUseDesktopSplitLayout = isDesktopSplitLayout && !isSplitStreamPaneCollapsed;
@@ -860,15 +870,19 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
       const startX = event.clientX;
       const startPercent = desktopStreamPercent;
-      const { width } = getViewportDimensions();
-      const viewportWidth = Math.max(width, 1);
+      const { width: fallbackWidth } = getViewportDimensions();
+      const layoutWidth = Math.max(publicSplitLayoutWidth ?? fallbackWidth, 1);
 
       const handlePointerMove = (moveEvent: PointerEvent) => {
-        const deltaPercent = ((moveEvent.clientX - startX) / viewportWidth) * 100;
-        const nextPercent = Math.min(
-          PUBLIC_CHAT_DESKTOP_STREAM_MAX_PERCENT,
-          Math.max(PUBLIC_CHAT_DESKTOP_STREAM_MIN_PERCENT, startPercent + deltaPercent)
-        );
+        const deltaPercent = ((moveEvent.clientX - startX) / layoutWidth) * 100;
+        const nextPercent = resolveDesktopStreamPanePercent({
+          requestedPercent: startPercent + deltaPercent,
+          viewportWidth: layoutWidth,
+          minStreamPercent: PUBLIC_CHAT_DESKTOP_STREAM_MIN_PERCENT,
+          maxStreamPercent: PUBLIC_CHAT_DESKTOP_STREAM_MAX_PERCENT,
+          minChatWidth: PUBLIC_CHAT_SIDEBAR_MIN_WIDTH_PX,
+          gutterWidth: PUBLIC_CHAT_SPLIT_GUTTER_WIDTH_PX,
+        });
         setDesktopStreamPercent(nextPercent);
       };
 
@@ -882,7 +896,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       window.addEventListener('pointerup', removeListeners, { once: true });
       window.addEventListener('pointercancel', removeListeners, { once: true });
     },
-    [desktopStreamPercent, isMobileLandscapeSplitViewport]
+    [desktopStreamPercent, isMobileLandscapeSplitViewport, publicSplitLayoutWidth]
   );
 
   const setCurrentView = usePageStore(state => state.setCurrentView);
@@ -1284,7 +1298,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
     return previousMap ?? null;
   }, [effectiveLiveMapSessionId, liveStreamMapRaw, streamOnlyLiveStreamMapRaw]);
-  const sessionStateReconcileAttemptAtRef = useRef<Record<string, number>>({});
 
   const updateStreamingOutput = useCallback(
     (updater: (prev: string) => string) => {
@@ -1971,111 +1984,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       markSessionEnded,
       liveStreamHydrationTail: LIVE_STREAM_HYDRATION_TAIL,
     });
-
-  useEffect(() => {
-    const targetSessionId =
-      sessionIdRef.current ?? sessionId ?? currentSession?.id ?? storeSessionKey ?? null;
-    if (!isOpen || !targetSessionId) {
-      return;
-    }
-    if (storeActiveSession || storeSessionEnded || storeSessionStopped) {
-      delete sessionStateReconcileAttemptAtRef.current[targetSessionId];
-      return;
-    }
-    const sessionForRecovery =
-      currentSession?.id === targetSessionId
-        ? currentSession
-        : initialSession?.id === targetSessionId
-          ? initialSession
-          : null;
-    if (!sessionForRecovery) {
-      return;
-    }
-    const hasPendingApprovalFromConversation =
-      sessionForRecovery.pausedAction?.status === 'pending' ||
-      sessionForRecovery.sessionContext?.hasPendingApproval === true ||
-      (sessionForRecovery.toolExecutions ?? []).some(execution => {
-        const approvalStatus =
-          typeof execution.approvalStatus === 'string'
-            ? execution.approvalStatus.trim().toLowerCase()
-            : '';
-        const metadataApprovalStatus =
-          typeof execution.metadata?.approvalStatus === 'string'
-            ? execution.metadata.approvalStatus.trim().toLowerCase()
-            : '';
-        return (
-          approvalStatus === 'pending' ||
-          approvalStatus === 'pending_approval' ||
-          approvalStatus === 'awaiting_approval' ||
-          metadataApprovalStatus === 'pending' ||
-          metadataApprovalStatus === 'pending_approval' ||
-          metadataApprovalStatus === 'awaiting_approval'
-        );
-      });
-    const hasExecutingToolFromConversation = (sessionForRecovery.toolExecutions ?? []).some(
-      execution => {
-        const metadataStatus =
-          typeof execution.metadata?.status === 'string'
-            ? execution.metadata.status.trim().toLowerCase()
-            : '';
-        return execution.metadata?.isExecuting === true || metadataStatus === 'executing';
-      }
-    );
-    const shouldRecover = hasPendingApprovalFromConversation || hasExecutingToolFromConversation;
-    if (!shouldRecover) {
-      return;
-    }
-    const lastAttemptAt = sessionStateReconcileAttemptAtRef.current[targetSessionId] ?? 0;
-    if (Date.now() - lastAttemptAt < 4000) {
-      return;
-    }
-    sessionStateReconcileAttemptAtRef.current[targetSessionId] = Date.now();
-    console.warn('[ChatDialogController] Reconciling dropped active session state', {
-      sessionId: targetSessionId,
-      isConnectionDegraded,
-      hasPendingApprovalFromConversation,
-      hasExecutingToolFromConversation,
-      liveStreamsRunning,
-    });
-    markSessionActive(targetSessionId, {
-      agentId: sessionForRecovery.agentId,
-      agentName: sessionForRecovery.agentName,
-      title: sessionForRecovery.title,
-      provider:
-        normalizeProviderInput(sessionForRecovery.sessionContext?.providerSettings?.chatProvider) ??
-        undefined,
-      lastActivity: ensureDate(sessionForRecovery.lastActivity).getTime(),
-      isStreaming: hasExecutingToolFromConversation && !hasPendingApprovalFromConversation,
-      hasPendingApproval: hasPendingApprovalFromConversation,
-      pausedAction: sessionForRecovery.pausedAction ?? null,
-    });
-    hydrateSessionRequestRef.current(targetSessionId);
-    if (sessionForRecovery.agentId) {
-      void hydrateSessionLiveStreams(sessionForRecovery.agentId, targetSessionId, { force: true });
-      void sessionEventsManager
-        .forceReconnect(targetSessionId, sessionForRecovery.agentId)
-        .catch((error: unknown) => {
-          console.warn('[ChatDialogController] Failed to reconnect dropped session state', {
-            sessionId: targetSessionId,
-            agentId: sessionForRecovery.agentId,
-            error,
-          });
-        });
-    }
-  }, [
-    currentSession,
-    hydrateSessionLiveStreams,
-    initialSession,
-    isConnectionDegraded,
-    isOpen,
-    liveStreamsRunning,
-    markSessionActive,
-    sessionId,
-    storeActiveSession,
-    storeSessionEnded,
-    storeSessionKey,
-    storeSessionStopped,
-  ]);
 
   useEffect(() => {
     const nextSessionId = resolveSessionIdForRef({
@@ -3090,8 +2998,23 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     lastToolApprovalAuthAtRef,
     toolApprovalTouchIdTtlMs: AUTO_APPROVE_TOUCH_ID_TTL_MS,
     isStalePendingApprovalError,
-    onApproveSuccess: () => {
+    onApproveSuccess: approvalResult => {
       sessionEndedRef.current = false;
+      const resolvedSessionId =
+        pendingToolApproval?.sessionId ?? currentSession?.id ?? storeSessionKey ?? sessionId;
+      if (!resolvedSessionId) {
+        return;
+      }
+      releaseApprovalRunStateIfInactive(approvalResult.result?.providerActive, () => {
+        clearStopLatch();
+        isSendingRef.current = false;
+        setLoading(false);
+        markSessionActive(resolvedSessionId, {
+          lastActivity: Date.now(),
+          isStreaming: false,
+          hasPendingApproval: false,
+        });
+      });
     },
     updateToolExecutionRecord,
   });
@@ -5560,6 +5483,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const publicStreamExpansionSessionKey =
     sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? null;
   const [hasExplicitPublicStreamExpansion, setHasExplicitPublicStreamExpansion] = useState(false);
+  const retainedLivePublicPaneStreamRef = useRef<LiveStream | null>(null);
   useEffect(() => {
     const hasHandoffSnapshot = Boolean(
       readPreferredRemoteChatDesktopSnapshot(publicStreamExpansionSessionKey) ||
@@ -5569,6 +5493,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [publicStreamExpansionSessionKey, publicStreamOnlySessionId]);
   const openLiveStreamWithTracking = useCallback(
     (targetSessionId: string, streamId: string, source: string) => {
+      const explicitlySelectedStream = orderedStreams.find(
+        stream =>
+          stream.streamId === streamId &&
+          (!stream.sessionId || stream.sessionId === targetSessionId)
+      );
+      if (canRenderInLiveStreamSurface(explicitlySelectedStream)) {
+        retainedLivePublicPaneStreamRef.current = explicitlySelectedStream;
+      }
       setHasExplicitPublicStreamExpansion(true);
       trackChatInteraction('chat_live_stream_opened', {
         source,
@@ -5581,7 +5513,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       });
       handleOpenLiveStream(targetSessionId, streamId);
     },
-    [handleOpenLiveStream, trackChatInteraction]
+    [handleOpenLiveStream, orderedStreams, trackChatInteraction]
   );
   const closeLiveStreamWithTracking = useCallback(() => {
     setHasExplicitPublicStreamExpansion(false);
@@ -5689,11 +5621,29 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       (isRemoteScopedWorkspaceTerminalSurface && enableInlineRemoteStreamLayout))
   );
   const effectiveTerminalButtonActive = terminalDialogOpen || preferTerminalStreamOpen;
-  const livePublicPaneStream = canRenderInLiveStreamSurface(publicPaneStream)
+  const resolvedLivePublicPaneStream = canRenderInLiveStreamSurface(publicPaneStream)
     ? publicPaneStream
     : canRenderInLiveStreamSurface(preferredTransitionDesktopStream)
       ? preferredTransitionDesktopStream
       : null;
+  const retainedLivePublicPaneStreamBeforeSelection = retainedLivePublicPaneStreamRef.current;
+  // Route changes can clear public-pane selection before the replacement mini/fullscreen target
+  // exists. Retain the live stream during that ownership-preserving render so its host, video,
+  // peer, and input channel can move instead of unmounting.
+  const livePublicPaneStream = resolvePersistentLiveStreamSelection({
+    resolvedStream: resolvedLivePublicPaneStream,
+    retainedStream: retainedLivePublicPaneStreamBeforeSelection,
+    availableStreams: orderedStreams,
+    retainAcrossPresentationChange: isMiniChatDialog || preserveLiveStreamOnPresentationChange,
+    fallbackSessionId: sessionIdForStreams,
+  });
+  retainedLivePublicPaneStreamRef.current = livePublicPaneStream;
+  const [collapsedLiveStreamTarget, setCollapsedLiveStreamTarget] = useState<HTMLDivElement | null>(
+    null
+  );
+  const [expandedLiveStreamTarget, setExpandedLiveStreamTarget] = useState<HTMLDivElement | null>(
+    null
+  );
   const livePublicPaneMatchesRequestedSurface = livePublicPaneStream
     ? (isRemoteScopedWorkspaceComputerSurface && livePublicPaneStream.appId === 'desktop') ||
       (isRemoteScopedWorkspaceTerminalSurface && livePublicPaneStream.appId === 'terminal') ||
@@ -5747,6 +5697,26 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       isRemoteScopedWorkspaceFileEditorSurface ||
       livePublicPaneStream)
   );
+  useEffect(() => {
+    const layout = publicSplitLayoutRef.current;
+    if (!shouldRenderPublicSplitLayout || !layout || typeof ResizeObserver === 'undefined') {
+      return;
+    }
+    const updateLayoutWidth = () => {
+      const nextWidth = layout.getBoundingClientRect().width;
+      if (nextWidth > 0) {
+        setPublicSplitLayoutWidth(currentWidth =>
+          currentWidth !== null && Math.abs(currentWidth - nextWidth) < 0.5
+            ? currentWidth
+            : nextWidth
+        );
+      }
+    };
+    updateLayoutWidth();
+    const observer = new ResizeObserver(updateLayoutWidth);
+    observer.observe(layout);
+    return () => observer.disconnect();
+  }, [shouldRenderPublicSplitLayout]);
   const wasRenderingPublicSplitLayoutRef = useRef(shouldRenderPublicSplitLayout);
   useEffect(() => {
     const wasRenderingPublicSplitLayout = wasRenderingPublicSplitLayoutRef.current;
@@ -6334,228 +6304,237 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [readAttachmentAsBase64]
   );
 
-  const handleSend = useCallback(async () => {
-    const trimmedMessage = message.trim();
-    const pendingAttachments = getPendingAttachments(attachmentSessionId);
-    const hasPendingAttachments = pendingAttachments.length > 0;
-    const pendingApproval = visiblePendingApproval ?? effectivePendingApproval ?? null;
-    const canSubmitPendingApprovalMessage = Boolean(
-      pendingApproval && trimmedMessage && !isPublicLayout
-    );
+  const handleSend = useCallback(
+    async (messageOverride?: string) => {
+      const trimmedMessage = (messageOverride ?? message).trim();
+      const pendingAttachments = getPendingAttachments(attachmentSessionId);
+      const hasPendingAttachments = pendingAttachments.length > 0;
+      const pendingApproval = visiblePendingApproval ?? effectivePendingApproval ?? null;
+      const canSubmitPendingApprovalMessage = Boolean(
+        pendingApproval && trimmedMessage && !isPublicLayout
+      );
+      const canQueueFollowUp = canQueueActiveFollowUp({
+        entry: chatActiveSessionEntry,
+        message: trimmedMessage,
+        isConnectionDegraded,
+        hasPendingAttachments,
+        isPublicLayout,
+      });
 
-    if (!canSend && !canSubmitPendingApprovalMessage) {
-      return;
-    }
-
-    if (canSubmitPendingApprovalMessage && pendingApproval) {
-      if (hasPendingAttachments) {
-        showError('Attachments are not supported while a tool approval is pending.');
+      if (!canSend && !canSubmitPendingApprovalMessage && !canQueueFollowUp) {
         return;
       }
-      if (shouldShowTransientVoiceUserMessage) {
+
+      if (canSubmitPendingApprovalMessage && pendingApproval) {
+        if (hasPendingAttachments) {
+          showError('Attachments are not supported while a tool approval is pending.');
+          return;
+        }
+        if (shouldShowTransientVoiceUserMessage) {
+          stopTTSPlayback();
+          showTransientLastUserMessage(trimmedMessage, { persistToStore: true });
+        }
+        const followUpText = trimmedMessage;
+        setMessage('');
+        clearPendingAttachment(attachmentSessionId);
+        const rejected = await handleRejectTool(pendingApproval.id, undefined, pendingApproval);
+        if (rejected) {
+          clearStickyApproval();
+          suppressPendingApproval(pendingApproval.id);
+          acknowledgeApprovalResolution(pendingApproval.id, {
+            sessionId:
+              pendingApproval.sessionId ?? sessionIdForStreams ?? currentSession?.id ?? sessionId,
+          });
+          const activeSessionId = sessionIdForStreams ?? currentSession?.id ?? sessionId ?? null;
+          if (activeSessionId) {
+            updateLocalSessionContext(activeSessionId, {
+              awaitingUserMessage: false,
+              hiddenUntilUserMessage: false,
+            });
+          }
+          if (isVoiceMode) {
+            if (voiceServerLoopEnabled) {
+              if (activeSessionId) {
+                markSessionActive(activeSessionId, {
+                  agentId,
+                  agentName: resolvedAgentName,
+                  lastActivity: Date.now(),
+                  isStreaming: true,
+                });
+              }
+              await sendUserText(followUpText, { source: 'voice-input' });
+            } else {
+              await sendVoiceMessage(followUpText);
+            }
+          } else {
+            await sendTextMessage(followUpText);
+          }
+        }
+        return;
+      }
+
+      if (canQueueFollowUp) {
+        if (shouldShowTransientVoiceUserMessage) {
+          stopTTSPlayback();
+          showTransientLastUserMessage(trimmedMessage, { persistToStore: true });
+        }
+        trackChatInteraction('chat_follow_up_queued', {
+          source: 'send_during_active_run',
+          message_length: trimmedMessage.length,
+        });
+        await handleQueuePendingMessage(trimmedMessage);
+        return;
+      }
+
+      let attachmentPayloads: AttachmentPayload[] = [];
+
+      if (hasPendingAttachments) {
+        try {
+          attachmentPayloads = await buildAttachmentPayloads(pendingAttachments);
+        } catch (error) {
+          console.error('❌ [ChatDialog] Failed to read attachment:', error);
+          showError(t('chat.dialogErrors.failedPrepareAttachment'));
+          return;
+        }
+      }
+
+      if (trimmedMessage.includes('67')) {
+        setWaveSignal(prev => prev + 1);
+      }
+
+      const attachmentTypes = Array.from(
+        new Set(attachmentPayloads.map(attachment => resolveAttachmentAnalyticsType(attachment)))
+      );
+      if (trimmedMessage.length > 0 || attachmentPayloads.length > 0) {
+        trackChatInteraction('chat_message_sent', {
+          source: 'send_button',
+          message_length: trimmedMessage.length,
+          attachment_count: attachmentPayloads.length,
+          has_attachments: attachmentPayloads.length > 0 ? 1 : 0,
+          attachment_types: attachmentTypes.join(',') || undefined,
+        });
+      }
+
+      if (shouldShowTransientVoiceUserMessage && trimmedMessage) {
         stopTTSPlayback();
         showTransientLastUserMessage(trimmedMessage, { persistToStore: true });
-      }
-      const followUpText = trimmedMessage;
-      setMessage('');
-      clearPendingAttachment(attachmentSessionId);
-      const rejected = await handleRejectTool(pendingApproval.id, undefined, pendingApproval);
-      if (rejected) {
-        clearStickyApproval();
-        suppressPendingApproval(pendingApproval.id);
-        acknowledgeApprovalResolution(pendingApproval.id, {
-          sessionId:
-            pendingApproval.sessionId ?? sessionIdForStreams ?? currentSession?.id ?? sessionId,
-        });
-        const activeSessionId = sessionIdForStreams ?? currentSession?.id ?? sessionId ?? null;
-        if (activeSessionId) {
-          updateLocalSessionContext(activeSessionId, {
-            awaitingUserMessage: false,
-            hiddenUntilUserMessage: false,
-          });
+        const queuedSessionId = sessionIdForStreams ?? null;
+        if (queuedSessionId) {
+          appendQueuedMessageLocally(trimmedMessage, queuedSessionId);
         }
-        if (isVoiceMode) {
+      }
+
+      setUserMessageSentCounter(prev => prev + 1);
+      clearPendingAttachment(attachmentSessionId);
+
+      let sendClientMessageId: string | null = null;
+      if (
+        !isVoiceMode &&
+        !shouldShowTransientVoiceUserMessage &&
+        trimmedMessage &&
+        attachmentPayloads.length === 0
+      ) {
+        const optimisticSessionId =
+          sessionIdForStreams ?? currentSession?.id ?? sessionId ?? sessionForTimeline.id ?? null;
+        if (optimisticSessionId) {
+          sendClientMessageId = addLocalOptimisticTextMessage(optimisticSessionId, trimmedMessage);
+        }
+      }
+
+      setLocalSendPending(true);
+      try {
+        if (isVoiceMode && trimmedMessage && attachmentPayloads.length === 0) {
+          setMessage('');
           if (voiceServerLoopEnabled) {
+            const activeSessionId = sessionIdForStreams ?? null;
             if (activeSessionId) {
+              const localDispatchAt = Date.now();
               markSessionActive(activeSessionId, {
                 agentId,
                 agentName: resolvedAgentName,
-                lastActivity: Date.now(),
+                lastActivity: localDispatchAt,
                 isStreaming: true,
               });
+              updateLocalSessionContext(activeSessionId, {
+                awaitingUserMessage: false,
+                hiddenUntilUserMessage: false,
+              });
             }
-            await sendUserText(followUpText, { source: 'voice-input' });
+            await sendUserText(trimmedMessage, { source: 'voice-input' });
           } else {
-            await sendVoiceMessage(followUpText);
+            const activeSessionId = sessionIdForStreams ?? currentSession?.id ?? null;
+            if (activeSessionId) {
+              updateLocalSessionContext(activeSessionId, {
+                awaitingUserMessage: false,
+                hiddenUntilUserMessage: false,
+              });
+            }
+            await sendVoiceMessage(trimmedMessage);
           }
         } else {
-          await sendTextMessage(followUpText);
+          await handleSendMessage({
+            message: trimmedMessage,
+            ...(attachmentPayloads.length > 0 ? { attachments: attachmentPayloads } : {}),
+            ...(sendClientMessageId ? { clientMessageId: sendClientMessageId } : {}),
+          });
         }
+      } finally {
+        setLocalSendPending(false);
       }
-      return;
-    }
+    },
+    [
+      canSend,
+      message,
+      handleSendMessage,
+      sendVoiceMessage,
+      sendTextMessage,
+      voiceServerLoopEnabled,
+      currentSession?.id,
+      sessionForTimeline.id,
+      sessionId,
+      sessionIdForStreams,
+      agentId,
+      agent?.name,
+      markSessionActive,
+      updateLocalSessionContext,
+      attachmentSessionId,
+      buildAttachmentPayloads,
+      clearPendingAttachment,
+      getPendingAttachments,
+      showError,
+      isVoiceMode,
+      shouldShowTransientVoiceUserMessage,
+      stopTTSPlayback,
+      addLocalOptimisticTextMessage,
+      appendQueuedMessageLocally,
+      effectivePendingApproval,
+      visiblePendingApproval,
+      handleRejectTool,
+      acknowledgeApprovalResolution,
+      handleQueuePendingMessage,
+      chatActiveSessionEntry,
+      isConnectionDegraded,
+      isPublicLayout,
+      clearStickyApproval,
+      suppressPendingApproval,
+      showTransientLastUserMessage,
+      trackChatInteraction,
+    ]
+  );
 
-    if (
-      trimmedMessage &&
-      isChatActive &&
-      !isConnectionDegraded &&
-      !hasPendingAttachments &&
-      !isPublicLayout
-    ) {
-      if (shouldShowTransientVoiceUserMessage) {
-        stopTTSPlayback();
-        showTransientLastUserMessage(trimmedMessage, { persistToStore: true });
-      }
-      trackChatInteraction('chat_follow_up_queued', {
-        source: 'send_during_active_run',
-        message_length: trimmedMessage.length,
-      });
-      await handleQueuePendingMessage();
-      return;
-    }
-
-    let attachmentPayloads: AttachmentPayload[] = [];
-
-    if (hasPendingAttachments) {
-      try {
-        attachmentPayloads = await buildAttachmentPayloads(pendingAttachments);
-      } catch (error) {
-        console.error('❌ [ChatDialog] Failed to read attachment:', error);
-        showError(t('chat.dialogErrors.failedPrepareAttachment'));
-        return;
-      }
-    }
-
-    if (trimmedMessage.includes('67')) {
-      setWaveSignal(prev => prev + 1);
-    }
-
-    const attachmentTypes = Array.from(
-      new Set(attachmentPayloads.map(attachment => resolveAttachmentAnalyticsType(attachment)))
-    );
-    if (trimmedMessage.length > 0 || attachmentPayloads.length > 0) {
-      trackChatInteraction('chat_message_sent', {
-        source: 'send_button',
-        message_length: trimmedMessage.length,
-        attachment_count: attachmentPayloads.length,
-        has_attachments: attachmentPayloads.length > 0 ? 1 : 0,
-        attachment_types: attachmentTypes.join(',') || undefined,
-      });
-    }
-
-    if (shouldShowTransientVoiceUserMessage && trimmedMessage) {
-      stopTTSPlayback();
-      showTransientLastUserMessage(trimmedMessage, { persistToStore: true });
-      const queuedSessionId = sessionIdForStreams ?? null;
-      if (queuedSessionId) {
-        appendQueuedMessageLocally(trimmedMessage, queuedSessionId);
-      }
-    }
-
-    setUserMessageSentCounter(prev => prev + 1);
-    clearPendingAttachment(attachmentSessionId);
-
-    let sendClientMessageId: string | null = null;
-    if (
-      !isVoiceMode &&
-      !shouldShowTransientVoiceUserMessage &&
-      trimmedMessage &&
-      attachmentPayloads.length === 0
-    ) {
-      const optimisticSessionId =
-        sessionIdForStreams ?? currentSession?.id ?? sessionId ?? sessionForTimeline.id ?? null;
-      if (optimisticSessionId) {
-        sendClientMessageId = addLocalOptimisticTextMessage(optimisticSessionId, trimmedMessage);
-      }
-    }
-
-    setLocalSendPending(true);
-    try {
-      if (isVoiceMode && trimmedMessage && attachmentPayloads.length === 0) {
-        setMessage('');
-        if (voiceServerLoopEnabled) {
-          const activeSessionId = sessionIdForStreams ?? null;
-          if (activeSessionId) {
-            const localDispatchAt = Date.now();
-            markSessionActive(activeSessionId, {
-              agentId,
-              agentName: resolvedAgentName,
-              lastActivity: localDispatchAt,
-              isStreaming: true,
-            });
-            updateLocalSessionContext(activeSessionId, {
-              awaitingUserMessage: false,
-              hiddenUntilUserMessage: false,
-            });
-          }
-          await sendUserText(trimmedMessage, { source: 'voice-input' });
-        } else {
-          const activeSessionId = sessionIdForStreams ?? currentSession?.id ?? null;
-          if (activeSessionId) {
-            updateLocalSessionContext(activeSessionId, {
-              awaitingUserMessage: false,
-              hiddenUntilUserMessage: false,
-            });
-          }
-          await sendVoiceMessage(trimmedMessage);
-        }
-      } else {
-        await handleSendMessage({
-          ...(attachmentPayloads.length > 0 ? { attachments: attachmentPayloads } : {}),
-          ...(sendClientMessageId ? { clientMessageId: sendClientMessageId } : {}),
+  const handleQueue = useCallback(
+    async (messageOverride?: string) => {
+      const trimmedMessage = (messageOverride ?? message).trim();
+      if (trimmedMessage.length > 0) {
+        trackChatInteraction('chat_follow_up_queued', {
+          source: 'queue_button',
+          message_length: trimmedMessage.length,
         });
       }
-    } finally {
-      setLocalSendPending(false);
-    }
-  }, [
-    canSend,
-    message,
-    handleSendMessage,
-    sendVoiceMessage,
-    sendTextMessage,
-    voiceServerLoopEnabled,
-    currentSession?.id,
-    sessionForTimeline.id,
-    sessionId,
-    sessionIdForStreams,
-    agentId,
-    agent?.name,
-    markSessionActive,
-    updateLocalSessionContext,
-    attachmentSessionId,
-    buildAttachmentPayloads,
-    clearPendingAttachment,
-    getPendingAttachments,
-    showError,
-    isVoiceMode,
-    shouldShowTransientVoiceUserMessage,
-    stopTTSPlayback,
-    addLocalOptimisticTextMessage,
-    appendQueuedMessageLocally,
-    effectivePendingApproval,
-    visiblePendingApproval,
-    handleRejectTool,
-    acknowledgeApprovalResolution,
-    handleQueuePendingMessage,
-    isChatActive,
-    isConnectionDegraded,
-    clearStickyApproval,
-    suppressPendingApproval,
-    showTransientLastUserMessage,
-    trackChatInteraction,
-  ]);
-
-  const handleQueue = useCallback(async () => {
-    const trimmedMessage = message.trim();
-    if (trimmedMessage.length > 0) {
-      trackChatInteraction('chat_follow_up_queued', {
-        source: 'queue_button',
-        message_length: trimmedMessage.length,
-      });
-    }
-    await handleQueueMessage();
-  }, [handleQueueMessage, message, trackChatInteraction]);
+      await handleQueueMessage(trimmedMessage);
+    },
+    [handleQueueMessage, message, trackChatInteraction]
+  );
   const { handleHeaderMicToggle } = useChatVoiceControls({
     agentId,
     mode,
@@ -6733,13 +6712,17 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         return;
       }
       if (clickAction === 'open-desktop-fullscreen') {
+        // Keep the dock-owned ChatDialog mounted while promoting a mini-chat stream to the
+        // fullscreen route. The parent only changes this dialog's presentation, so selecting the
+        // stream before requesting expansion preserves its viewer and avoids a reconnect.
+        openLiveStreamWithTracking(previewSessionId, stream.streamId, 'collapsed_preview');
         if (isMiniChatDialog) {
+          _onRequestExpand?.();
           return;
         }
         if (isDesktopSplitLayout) {
           setIsSplitStreamPaneCollapsed(false);
         }
-        openLiveStreamWithTracking(previewSessionId, stream.streamId, 'collapsed_preview');
         return;
       }
       if (clickAction !== 'focus-target') {
@@ -6759,6 +6742,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       handleOpenTerminal,
       isDesktopSplitLayout,
       isMiniChatDialog,
+      _onRequestExpand,
       openLiveStreamWithTracking,
       workspaceId,
     ]
@@ -6776,7 +6760,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     ) {
       return [];
     }
-    return getVisibleCollapsedStreams({
+    const collapsedStreams = getVisibleCollapsedStreams({
       orderedStreams,
       isPublicLayout,
       suppressPublicStreamPane: suppressPublicStreamPaneResolved,
@@ -6784,6 +6768,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       livePublicPaneStream,
       intendedPublicPaneStream: publicPaneStream,
       includeDesktopStream: isCompactPublicViewport && !isMiniChatDialog,
+    });
+    // The persistent viewer needs a compact destination. Desktop streams are normally filtered
+    // from mini-chat thumbnails, so add only the selected stream instead of exposing every
+    // desktop capture owned by the session.
+    return ensurePersistentMiniStreamDestination({
+      streams: collapsedStreams,
+      selectedStream: livePublicPaneStream,
+      enabled: isMiniChatDialog,
     });
   }, [
     hasVisibleChatMessages,
@@ -6832,6 +6824,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                       deviceId={remoteRouteDeviceId}
                       emphasized={useUniversalWindowedSizing && !isMiniChatDialog}
                       selected={stream.streamId === livePublicPaneStream?.streamId}
+                      liveSurfaceTargetRef={
+                        stream.streamId === livePublicPaneStream?.streamId
+                          ? setCollapsedLiveStreamTarget
+                          : undefined
+                      }
                       onExpand={() => handleCollapsedPreviewExpand(previewSessionId, stream)}
                     />
                   );
@@ -6878,7 +6875,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           placeholder={messagePlaceholder}
           onMessageChange={setMessage}
           onAbort={stopAvailable || isChatActive ? abortStreaming : undefined}
-          onSendClick={() => void handleSend()}
+          onSendClick={messageOverride => void handleSend(messageOverride)}
           followUpDisabled={sendDisabled}
           showEnqueueButtonOverride={showQueuePendingButton}
           layout={inlineMode ? 'inline' : 'default'}
@@ -7092,39 +7089,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           useUniversalWindowedSizing={useUniversalWindowedSizing}
         />
       ) : livePublicPaneStream ? (
-        <LiveStreamWindow
-          event={livePublicPaneStream}
-          attachmentSessionId={
-            sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? undefined
-          }
-          workspaceId={workspaceId}
-          signalingSessionId={
-            sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? undefined
-          }
-          deviceId={remoteRouteDeviceId ?? undefined}
-          variant="full"
-          isFullscreenOverride={shouldRenderPublicStreamOnlyLayout}
-          showControls={!shouldRenderPublicSplitLayout}
-          borderless={true}
-          className="h-full w-full overflow-hidden border-0 bg-transparent shadow-none"
-          suppressInteractionBlockedNotice={false}
-          suppressInternalLandscapeRotation={isMobileLandscapeSplitViewport}
-          suppressStatusOverlay={false}
-          onToggleFullscreen={() => {
-            setHasExplicitPublicStreamExpansion(value => !value);
-          }}
-          onClose={handleClosePublicStreamPane}
-          onOpenStream={openLiveStreamWithTracking}
-          availableVisualStreams={orderedStreams}
-          allowOpenChatButton={allowRemoteSurfaceOpenChatButton}
-          onOpenChat={handleRemoteSurfaceOpenChat}
-          onOpenComputer={() => {
-            void handleOpenComputerWithSplitReveal();
-          }}
-          onOpenTerminal={handleOpenTerminal}
-          showDesktopActionControls={shouldRenderPublicStreamOnlyLayout}
-          showAppPickerControl={false}
-        />
+        <div ref={setExpandedLiveStreamTarget} className="h-full min-h-0 w-full min-w-0" />
       ) : (
         <div className="flex h-full w-full items-center justify-center bg-black px-6 text-slate-200">
           <div className="flex max-w-sm flex-col items-center gap-3 text-center">
@@ -7160,6 +7125,55 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       )}
     </div>
   );
+
+  const isPersistentLiveStreamExpanded = Boolean(
+    livePublicPaneStream &&
+    !isRemoteScopedWorkspaceFileEditorSurface &&
+    !isTerminalVisibleInPublicPane &&
+    (shouldRenderPublicStreamOnlyLayout ||
+      shouldRenderPublicSplitLayout ||
+      shouldRenderPublicStackedStreamLayout)
+  );
+  const persistentLiveStreamSurface = livePublicPaneStream ? (
+    <PersistentLiveStreamSurface
+      target={isPersistentLiveStreamExpanded ? expandedLiveStreamTarget : collapsedLiveStreamTarget}
+    >
+      <LiveStreamWindow
+        event={livePublicPaneStream}
+        attachmentSessionId={sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? undefined}
+        workspaceId={workspaceId}
+        signalingSessionId={sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? undefined}
+        deviceId={remoteRouteDeviceId ?? undefined}
+        variant={isPersistentLiveStreamExpanded ? 'full' : 'preview'}
+        allowPreviewWebRtc={!isPersistentLiveStreamExpanded}
+        compact={!isPersistentLiveStreamExpanded}
+        isFullscreenOverride={isPersistentLiveStreamExpanded && shouldRenderPublicStreamOnlyLayout}
+        showControls={isPersistentLiveStreamExpanded && !shouldRenderPublicSplitLayout}
+        showFooter={isPersistentLiveStreamExpanded}
+        borderless={true}
+        className="h-full w-full overflow-hidden border-0 bg-transparent shadow-none"
+        suppressInteractionBlockedNotice={!isPersistentLiveStreamExpanded}
+        suppressInternalLandscapeRotation={isMobileLandscapeSplitViewport}
+        suppressStatusOverlay={!isPersistentLiveStreamExpanded}
+        onToggleFullscreen={() => {
+          setHasExplicitPublicStreamExpansion(value => !value);
+        }}
+        onClose={handleClosePublicStreamPane}
+        onOpenStream={openLiveStreamWithTracking}
+        availableVisualStreams={orderedStreams}
+        allowOpenChatButton={isPersistentLiveStreamExpanded && allowRemoteSurfaceOpenChatButton}
+        onOpenChat={handleRemoteSurfaceOpenChat}
+        onOpenComputer={() => {
+          void handleOpenComputerWithSplitReveal();
+        }}
+        onOpenTerminal={handleOpenTerminal}
+        showDesktopActionControls={
+          isPersistentLiveStreamExpanded && shouldRenderPublicStreamOnlyLayout
+        }
+        showAppPickerControl={false}
+      />
+    </PersistentLiveStreamSurface>
+  ) : null;
 
   const chatHeader = headerOverride ? (
     headerOverride
@@ -7226,6 +7240,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       shouldRenderPublicSplitLayout ||
       shouldRenderPublicStackedStreamLayout ? (
         <div
+          ref={publicSplitLayoutRef}
           className={`aglit-public-stream-chat-layout flex min-h-0 min-w-0 flex-1 overflow-hidden ${
             shouldRenderPublicStackedStreamLayout
               ? 'aglit-public-stream-chat-layout-stacked flex-col'
@@ -7252,6 +7267,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   }`
             }`}
             style={{
+              // The chat pane owns its minimum width. When the split container is
+              // narrower than the viewport-based percentage estimate, let the
+              // stream yield the remaining space instead of clipping chat controls.
+              flexShrink: shouldRenderPublicSplitLayout ? 1 : undefined,
               ...(shouldRenderPublicSplitLayout && isMobileLandscapeSplitViewport
                 ? {
                     flexBasis: `calc(${effectiveMobileLandscapeStreamPercent}% - ${PUBLIC_CHAT_SPLIT_GUTTER_WIDTH_PX / 2}px)`,
@@ -7301,6 +7320,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   : 'w-full rounded-[24px] border md:flex-none'
               }`}
               style={{
+                // Keep the composer fully visible; the adjacent stream is the
+                // flexible pane when the available split width contracts.
+                flexShrink: 0,
                 ...(isMobileLandscapeSplitViewport
                   ? {
                       flexBasis: `calc(${100 - effectiveMobileLandscapeStreamPercent}% - ${PUBLIC_CHAT_SPLIT_GUTTER_WIDTH_PX / 2}px)`,
@@ -7332,6 +7354,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       ) : (
         chatPaneContent
       )}
+      {persistentLiveStreamSurface}
     </div>
   );
 
@@ -7447,7 +7470,47 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const hideOverlayDialogs = avatarOverlayActive && !isPublicLayout && !windowed;
 
-  const mainContent = windowed ? (
+  const persistentPresentationContent = preserveLiveStreamOnPresentationChange ? (
+    <div
+      className={`relative flex h-full w-full min-h-0 min-w-0 flex-1 ${
+        isPublicLayout ? 'max-h-full overflow-hidden' : ''
+      }`}
+      style={{ borderRadius: windowed && useCardChrome ? '16px' : 'inherit' }}
+    >
+      <div
+        className="relative flex h-full w-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+        style={
+          windowed
+            ? {
+                ...(workspaceThemeActive ? workspaceThemeStyle : {}),
+                background: useCardChrome
+                  ? workspaceThemeActive
+                    ? 'linear-gradient(135deg, var(--aglit-theme-bg-start, rgba(15, 23, 42, 0.98)) 0%, var(--aglit-theme-app-bg, rgba(15, 23, 42, 0.98)) 58%, var(--aglit-theme-bg-end, rgba(30, 41, 59, 0.98)) 100%)'
+                    : 'linear-gradient(135deg, rgba(15, 23, 42, 0.98) 0%, rgba(30, 41, 59, 0.98) 100%)'
+                  : 'transparent',
+                borderRadius: useCardChrome ? '16px' : 'inherit',
+                border: useCardChrome
+                  ? workspaceThemeActive
+                    ? '1px solid rgb(var(--aglit-theme-primary-rgb, 148 163 184) / 0.24)'
+                    : '1px solid rgba(148, 163, 184, 0.2)'
+                  : 'none',
+                boxShadow: useCardChrome
+                  ? workspaceThemeActive
+                    ? '0 25px 50px -12px rgb(0 0 0 / 0.5), 0 0 42px rgb(var(--aglit-theme-primary-rgb, 56 189 248) / 0.12)'
+                    : '0 25px 50px -12px rgba(0, 0, 0, 0.5)'
+                  : 'none',
+              }
+            : undefined
+        }
+      >
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">{mainPanel}</div>
+      </div>
+    </div>
+  ) : null;
+
+  const mainContent = preserveLiveStreamOnPresentationChange ? (
+    persistentPresentationContent
+  ) : windowed ? (
     <div
       className="relative h-full w-full"
       style={{ borderRadius: useCardChrome ? '16px' : 'inherit' }}

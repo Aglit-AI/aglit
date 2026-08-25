@@ -26,6 +26,7 @@ const {
   isTerminalCapacityMessage,
   resolveCompletionApprovalStatus,
   isPendingApprovalExecution,
+  isResolvedApprovalExecution,
   hasAnyAssistantMessage,
   hasAssistantThoughtAfterLastUser,
   isConversationHistoryFullyHydrated,
@@ -34,6 +35,8 @@ const {
   snapshotToLiveStreamEvent,
   toAgentSummary,
   shouldSkipSessionHydrationFetch,
+  releaseApprovalRunStateIfInactive,
+  shouldReleaseApprovalRunState,
 } = require('./chatDialogStateHelpers');
 const {
   shouldQueueTextInputForPendingApproval,
@@ -93,6 +96,24 @@ describe('isTransientCapacityMessage', () => {
         "You've used up your limits for Google for model gemini-2.5-flash. Upgrade your plan."
       )
     ).toBe(false);
+  });
+});
+
+describe('shouldReleaseApprovalRunState', () => {
+  it('releases stale chat activity only when the approval response confirms no provider is active', () => {
+    expect(shouldReleaseApprovalRunState(false)).toBe(true);
+    expect(shouldReleaseApprovalRunState(true)).toBe(false);
+    expect(shouldReleaseApprovalRunState(undefined)).toBe(false);
+  });
+
+  it('releases the stale send latch exactly once before the next follow-up', () => {
+    const release = jest.fn();
+
+    expect(releaseApprovalRunStateIfInactive(false, release)).toBe(true);
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(releaseApprovalRunStateIfInactive(true, release)).toBe(false);
+    expect(releaseApprovalRunStateIfInactive(undefined, release)).toBe(false);
+    expect(release).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -159,6 +180,20 @@ describe('isPendingApprovalExecution', () => {
       },
     });
     expect(isPendingApprovalExecution(execution)).toBe(true);
+  });
+
+  it('treats an approved execution that later failed as resolved', () => {
+    const execution = buildExecution({
+      approvalStatus: 'approved',
+      isError: true,
+      metadata: {
+        approvalStatus: 'pending',
+        status: 'error',
+        errorText: 'Terminal attached but emitted no initial shell output',
+      },
+    });
+    expect(isResolvedApprovalExecution(execution)).toBe(true);
+    expect(isPendingApprovalExecution(execution)).toBe(false);
   });
 });
 

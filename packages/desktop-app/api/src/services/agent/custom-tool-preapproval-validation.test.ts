@@ -68,7 +68,7 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
         id: 'system-allowlist-agent',
         toolIdToAgentSpecificToolContext: {
           p1_system: {
-            allowedActions: ['wait_for_message'],
+            allowedActions: ['request_clarification'],
           },
         },
       },
@@ -79,12 +79,7 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
       'p1_system'
     );
 
-    expect(resolved).toEqual(
-      expect.arrayContaining([
-        'wait_for_message',
-        'execute_tools',
-      ])
-    );
+    expect(resolved).toEqual(expect.arrayContaining(['request_clarification', 'execute_tools']));
     expect(resolved).not.toEqual(
       expect.arrayContaining(['view_live_streams', 'expand_live_stream'])
     );
@@ -616,7 +611,7 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
 
     expect(
       service.toolRequiresApproval(agentConfig, systemTool, 'p1_system', 'all', {
-        action: 'wait_for_message',
+        action: 'request_clarification',
       })
     ).toBe(false);
 
@@ -1978,12 +1973,12 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
     expect(analyticsArgs.__customToolInvokeReadOnly).toBeUndefined();
   });
 
-  it('stores custom tool preview metadata for send_message and get_history approvals', async () => {
+  it('keeps stdio custom-tool calls blocked while preserving approval previews', async () => {
     const harness = await createDesktopAppTestHarness();
     const pausedToolService = (harness.agentManagementService as any)
       .toolApprovalService as PausedToolService;
     const registerPendingApprovalSpy = jest.spyOn(pausedToolService, 'registerPendingApproval');
-    jest
+    const waitForApprovalResolutionSpy = jest
       .spyOn(pausedToolService, 'waitForApprovalResolution')
       .mockResolvedValue({ status: 'rejected' });
 
@@ -2098,6 +2093,7 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
           },
           _meta: {
             useDesktopApprovals: true,
+            source: 'mcp_stdio',
           },
         },
         get: jest.fn().mockReturnValue(undefined),
@@ -2144,5 +2140,6 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
     expect((historyEntry?.previewPayload as Record<string, unknown> | undefined)?.message).toBe(
       undefined
     );
+    expect(waitForApprovalResolutionSpy).toHaveBeenCalledTimes(2);
   });
 });

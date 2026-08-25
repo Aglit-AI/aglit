@@ -126,6 +126,45 @@ describe('resolveToolPreviewFrame', () => {
     expect(result.frame?.path).toBe(framePath);
   });
 
+  it.each([
+    {
+      label: 'asset',
+      previewPayload: {
+        asset: { kind: 'image', url: '/session-assets/agent/session/browser/frame.jpg' },
+      },
+    },
+    {
+      label: 'attachments',
+      previewPayload: {
+        attachments: [
+          { kind: 'video', url: '/session-assets/agent/session/browser/recording.mp4' },
+          { kind: 'image', sessionAssetUri: '/session-assets/agent/session/browser/frame.webp' },
+        ],
+      },
+    },
+    {
+      label: 'asset field',
+      previewPayload: {
+        fields: [
+          {
+            name: 'proof',
+            type: 'asset',
+            value: [{ kind: 'image', path: '/session-assets/agent/session/browser/frame.png' }],
+          },
+        ],
+      },
+    },
+  ])('uses a structured preview payload $label image', ({ previewPayload }) => {
+    const result = resolveToolPreviewFrame({
+      normalizedToolId: 'p1_browser_close',
+      args: {},
+      metadata: { previewPayload },
+      streams: [],
+    });
+
+    expect(result.frame?.path).toMatch(/\/session-assets\/agent\/session\/browser\/frame\./);
+  });
+
   it('ignores terminal ansi metadata paths for image previews', () => {
     const framePath = path.join(os.tmpdir(), 'frame.ansi');
     const result = resolveToolPreviewFrame({

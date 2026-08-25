@@ -71,7 +71,6 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
         const normalizedSystemAction =
           toolAction ||
           (typeof toolMeta?.action === 'string' ? toolMeta.action.trim().toLowerCase() : '');
-        const isWaitForMessage = isSystemTool && normalizedSystemAction === 'wait_for_message';
         const isRequestClarification =
           isSystemTool && normalizedSystemAction === 'request_clarification';
         const executeToolsParentExecutionId = resolveExecuteToolsParentExecutionId(
@@ -113,7 +112,7 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
           );
         }
 
-        if (isWaitForMessage || isRequestClarification) {
+        if (isRequestClarification) {
           if (isStaleEvent) {
             if (ENABLE_SESSION_DEBUG_LOGS) {
               sessionDebugLog(() => [
@@ -127,37 +126,21 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
             }
           } else {
             awaitingUserMessageRef.current[trackedSessionId] = true;
-            const hideConversation = isRequestClarification ? false : true;
-            const rawGreeting = isRequestClarification
-              ? typeof toolArgs?.details === 'string'
+            const rawGreeting =
+              typeof toolArgs?.details === 'string'
                 ? toolArgs.details
                 : typeof toolArgs?.summary === 'string'
                   ? toolArgs.summary
-                  : null
-              : typeof toolArgs?.greetingText === 'string'
-                ? toolArgs.greetingText
-                : typeof (toolArgs as { introPhrase?: unknown })?.introPhrase === 'string'
-                  ? ((toolArgs as { introPhrase?: string }).introPhrase ?? null)
                   : null;
             const greeting =
               typeof rawGreeting === 'string' && rawGreeting.trim().length > 0
                 ? rawGreeting.trim()
                 : null;
-            const rawExamples = Array.isArray(
-              (toolArgs as { examplePhrases?: unknown })?.examplePhrases
-            )
-              ? ((toolArgs as { examplePhrases?: unknown }).examplePhrases as unknown[])
-              : [];
-            const examplePhrases = isRequestClarification
-              ? []
-              : rawExamples
-                  .map((phrase: unknown) => (typeof phrase === 'string' ? phrase.trim() : ''))
-                  .filter((phrase: string) => phrase.length > 0);
             updateLocalSessionContext(trackedSessionId, {
               awaitingUserMessage: true,
-              hiddenUntilUserMessage: hideConversation,
+              hiddenUntilUserMessage: false,
               prewarmGreeting: greeting ?? null,
-              prewarmExamplePhrases: examplePhrases.length > 0 ? examplePhrases : undefined,
+              prewarmExamplePhrases: undefined,
             });
             updateAwaitingUserMessageState(trackedSessionId);
             setLoading(false);
@@ -274,7 +257,6 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
           (toolArgs && typeof toolArgs === 'object'
             ? (toolArgs as { __userInitiated?: boolean }).__userInitiated === true
             : false) || toolSource === 'user';
-        const isWaitForMessage = isSystemTool && normalizedSystemAction === 'wait_for_message';
         const isRequestClarification =
           isSystemTool && normalizedSystemAction === 'request_clarification';
         const isRespondToUser = isSystemTool && normalizedSystemAction === 'respond_to_user';
@@ -286,21 +268,7 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
         if (normalizedEventType === 'tool_complete' && isTodoMutationAction) {
           void refreshQueuedMessages(trackedSessionId, { force: true });
         }
-        if (isWaitForMessage) {
-          awaitingUserMessageRef.current[trackedSessionId] = false;
-          updateLocalSessionContext(trackedSessionId, {
-            awaitingUserMessage: false,
-            hiddenUntilUserMessage: false,
-            prewarmGreeting: null,
-            prewarmExamplePhrases: [],
-          });
-          markSessionActive(trackedSessionId, {
-            lastActivity: Date.now(),
-            isStreaming: true,
-          });
-          sessionEndedRef.current = false;
-          updateAwaitingUserMessageState(trackedSessionId);
-        } else if (isRequestClarification) {
+        if (isRequestClarification) {
           awaitingUserMessageRef.current[trackedSessionId] = true;
           updateLocalSessionContext(trackedSessionId, {
             awaitingUserMessage: true,
@@ -390,11 +358,7 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
         }
         const isAwaitingUserMessage = awaitingUserMessageRef.current[trackedSessionId] === true;
         const shouldHoldStop =
-          !isUserInitiated &&
-          !hiddenFromConversation &&
-          !isWaitForMessage &&
-          !isRespondToUser &&
-          !isAwaitingUserMessage;
+          !isUserInitiated && !hiddenFromConversation && !isRespondToUser && !isAwaitingUserMessage;
         if (shouldHoldStop) {
           activateStopLatch(1500);
         }

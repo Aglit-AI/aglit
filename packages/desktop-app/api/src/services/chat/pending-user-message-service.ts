@@ -396,7 +396,7 @@ export class PendingUserMessageService {
       });
       waiters.forEach(resolve => resolve(trimmed));
       console.log(
-        `⏱️ [WaitForMessage] Delivered immediately session=${sessionId} messageChars=${trimmed.length}`
+        `⏱️ [PendingUserMessage] Delivered immediately session=${sessionId} messageChars=${trimmed.length}`
       );
       if (DEBUG_REJECTION_REASON && options?.source === 'tool_rejection_reason') {
         console.log('🔎 [RejectionReason] Delivered directly to waiter', {
@@ -448,7 +448,9 @@ export class PendingUserMessageService {
       queued.push(entry);
       this.pendingMessages.set(sessionId, queued);
     }
-    console.log(`⏱️ [WaitForMessage] Queued session=${sessionId} messageChars=${trimmed.length}`);
+    console.log(
+      `⏱️ [PendingUserMessage] Queued session=${sessionId} messageChars=${trimmed.length}`
+    );
     if (DEBUG_REJECTION_REASON && options?.source === 'tool_rejection_reason') {
       console.log('🔎 [RejectionReason] Queued pending user message', {
         sessionId,

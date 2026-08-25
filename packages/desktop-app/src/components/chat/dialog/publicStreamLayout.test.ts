@@ -27,6 +27,21 @@ describe('resolveDesktopStreamPanePercent', () => {
     ).toBe(60);
   });
 
+  it('shrinks the stream against the measured split container rather than the wider viewport', () => {
+    const splitContainerWidth = 968;
+    const streamPercent = resolveDesktopStreamPanePercent({
+      requestedPercent: 72,
+      viewportWidth: splitContainerWidth,
+      minStreamPercent: 48,
+      maxStreamPercent: 70,
+      minChatWidth: 430,
+      gutterWidth: 28,
+    });
+
+    expect(streamPercent).toBeCloseTo(52.6859504);
+    expect(splitContainerWidth * ((100 - streamPercent) / 100) - 14).toBeGreaterThanOrEqual(430);
+  });
+
   it('keeps the stream usable on very narrow split-capable widths', () => {
     expect(
       resolveDesktopStreamPanePercent({

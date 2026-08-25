@@ -19,15 +19,15 @@ describe('Cloudflare Realtime media reconnect policy', () => {
     'remote-video-track-ended',
     'reconnect-retry',
     'reconnect-attempt-failed',
+    'input-never-opened',
+    'input-channel-closed',
+    'input-channel-error',
   ])('replaces the media session when %s', reason => {
     expect(shouldReplaceCloudflareRealtimeMediaSession(reason)).toBe(true);
   });
 
   it.each([
     'peer-connection-disconnected',
-    'input-never-opened',
-    'input-channel-closed',
-    'input-channel-error',
     'input-ack-timeout',
     'input-control-ready-timeout',
     'input-heartbeat-timeout',

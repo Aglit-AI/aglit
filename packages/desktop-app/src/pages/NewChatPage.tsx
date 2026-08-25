@@ -3011,6 +3011,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const lastStreamWorkspaceKeyRef = React.useRef<string | null>(null);
   const [chatsDrawerOpen, setChatsDrawerOpen] = React.useState(false);
   const openMiniChat = useWebChatDockStore(state => state.openChat);
+  const dockChats = useWebChatDockStore(state => state.chats);
   const personalizationReferenceId = isDefaultSelectedWorkspace ? null : selectedWorkspace.id;
   const personalizationEnabled = !isRemoteScopedLocation() && isDefaultSelectedWorkspace;
   const { personalization: homePersonalization, setPersonalization: setHomePersonalization } =
@@ -4535,6 +4536,20 @@ export const NewChatPage = React.memo(function NewChatPage() {
       typeof window !== 'undefined' && window.innerWidth >= MIN_FLOATING_CHAT_VIEWPORT_WIDTH,
     []
   );
+  const resolveLaunchedAgentName = React.useCallback(
+    (launchAgentId: string): string => {
+      const normalizedAgentId = launchAgentId.trim();
+      const resolvedAgent =
+        workspaceAgents.find(candidate => candidate.id === normalizedAgentId) ??
+        agents.find(candidate => candidate.id === normalizedAgentId);
+      return (
+        resolvedAgent?.name?.trim() ||
+        (normalizedAgentId === agentId ? agentDisplayName.trim() : '') ||
+        'Assistant'
+      );
+    },
+    [agentDisplayName, agentId, agents, workspaceAgents]
+  );
   const openLaunchedTextChat = React.useCallback(
     (sessionId: string, launchAgentId: string) => {
       const trimmedSessionId = sessionId.trim();
@@ -4548,7 +4563,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           agentId: trimmedAgentId,
           title: '',
           hasExplicitTitle: false,
-          participants: [{ id: trimmedAgentId, name: agentDisplayName || 'Assistant' }],
+          participants: [{ id: trimmedAgentId, name: resolveLaunchedAgentName(trimmedAgentId) }],
           workspaceId: effectiveRemoteWorkspaceTaskScopeId,
           deviceId: effectiveRemoteDeviceId,
           returnView: 'new-chat',
@@ -4561,12 +4576,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
       });
     },
     [
-      agentDisplayName,
       agentId,
       effectiveRemoteDeviceId,
       effectiveRemoteWorkspaceTaskScopeId,
       openChatViewForSession,
       openMiniChat,
+      resolveLaunchedAgentName,
       shouldOpenNewChatAsMiniChat,
     ]
   );
@@ -5259,6 +5274,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     async (options?: {
       autoApproveTools?: boolean;
       provider?: 'codex' | 'claude' | 'gemini';
+      focus?: boolean;
     }): Promise<string> => {
       writeDevNewChatDebug({
         stage: 'createSessionStart',
@@ -5297,6 +5313,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           (!isDefaultSelectedWorkspace ? selectedWorkspace.id : undefined),
         userInitiated: true as const,
         autoApproveTools: resolvedAutoApproveTools,
+        ...(typeof options?.focus === 'boolean' ? { focus: options.focus } : {}),
         ...(options?.provider ? { provider: options.provider } : {}),
       };
       const result = await runtimeAPI.initSession(initSessionParams);
@@ -7889,6 +7906,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
       sessionLaunchAgentId ||
       agentId
     : agentId;
+  const dockOwnsActiveChat = Boolean(
+    activeChatSessionId && dockChats.some(chat => chat.sessionId === activeChatSessionId)
+  );
   const rightChatPanelOpen = Boolean(activeChatSessionId);
   const handleChatPanelResizePointerDown = React.useCallback(
     (event: React.PointerEvent<HTMLButtonElement>) => {
@@ -7984,7 +8004,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       if (newMiniChatPromiseRef.current) {
         return;
       }
-      const promise = createSession()
+      const promise = createSession({ focus: false })
         .then(nextSessionId => {
           const nextAgentId =
             createdSessionAgentIdsRef.current[nextSessionId] ||
@@ -8394,13 +8414,15 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 isRemoteLaunchedDesktopView ? 'aglit-new-chat-remote-desktop-panel' : ''
               }`}
             >
-              <RemoteChatPage
-                key={`${activeChatAgentId}:${activeChatSessionId}:${routeMode}`}
-                initialSurface="desktop"
-                publicStreamSessionIdOverride={streamOnlySessionId}
-                embeddedPanel={false}
-                onEmbeddedClose={closeActiveChatPanel}
-              />
+              {!dockOwnsActiveChat ? (
+                <RemoteChatPage
+                  key={`${activeChatAgentId}:${activeChatSessionId}:${routeMode}`}
+                  initialSurface="desktop"
+                  publicStreamSessionIdOverride={streamOnlySessionId}
+                  embeddedPanel={false}
+                  onEmbeddedClose={closeActiveChatPanel}
+                />
+              ) : null}
             </section>
           ) : (
             <section
@@ -8559,7 +8581,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                     Resize chat panel
                   </button>
                 ) : null}
-                {activeChatSessionId ? (
+                {activeChatSessionId && !dockOwnsActiveChat ? (
                   <RemoteChatPage
                     key={`${activeChatAgentId}:${activeChatSessionId}:${routeMode}`}
                     initialSurface="desktop"

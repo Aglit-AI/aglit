@@ -93,6 +93,33 @@ describe('useRemoteAppBootstrap authorization request lifecycle', () => {
     expect(source).toContain('setHasAuthorizedWorkspaceShell(false);');
   });
 
+  it('keeps the SPA shell mounted during an authorized employee scope switch', () => {
+    expect(source).toContain('(hasAuthorizedWorkspaceShell && isRemoteScopeSwitching) ||');
+
+    const statusIndex = source.indexOf('const status: RemoteBootstrapStatus');
+    const switchStatusIndex = source.indexOf(
+      '(hasAuthorizedWorkspaceShell && isRemoteScopeSwitching) ||',
+      statusIndex
+    );
+    const genericBootingIndex = source.indexOf(
+      "isRemoteScopeSwitching || isInitializing\n              ? 'booting'",
+      statusIndex
+    );
+
+    expect(statusIndex).toBeGreaterThanOrEqual(0);
+    expect(switchStatusIndex).toBeGreaterThan(statusIndex);
+    expect(genericBootingIndex).toBeGreaterThan(switchStatusIndex);
+  });
+
+  it('deduplicates and briefly caches the user-global device list', () => {
+    expect(source).toContain('const REMOTE_USER_DEVICE_LIST_CACHE_MS = 30 * 1000');
+    expect(source).toContain('let remoteUserDeviceListPromise: Promise<');
+    expect(source).toContain('if (remoteUserDeviceListPromise) {');
+    expect(source).toContain('cachedDeviceList.expiresAt > now');
+    expect(source).toContain('force: true,');
+    expect(source).toContain('invalidateRemoteUserDeviceListCache();');
+  });
+
   it('routes a fresh key-binding 2FA challenge to the runtime verification screen', () => {
     expect(source).toContain(
       'let freshAuthenticationPayload: RemoteSurfaceAuthPayload | null = null'

@@ -11,6 +11,7 @@ export const WEBRTC_RETRY_EVENT = 'aglit:retry-webrtc-stream';
 const webRtcAttemptByStream = new Map<string, number>();
 const webRtcDisabledByStream = new Set<string>();
 const webRtcActiveViewerByStream = new Map<string, symbol>();
+const webRtcViewerAvailabilityListenersByStream = new Map<string, Set<() => void>>();
 
 const normalizeWebRtcStreamKey = (streamId: string | null | undefined): string | null => {
   if (typeof streamId !== 'string') {
@@ -116,6 +117,25 @@ export const claimWebRtcViewerForStream = (
   return true;
 };
 
+export const subscribeWebRtcViewerAvailability = (
+  streamId: string | null | undefined,
+  listener: () => void
+): (() => void) => {
+  const streamKey = normalizeWebRtcStreamKey(streamId);
+  if (!streamKey) {
+    return () => undefined;
+  }
+  const listeners = webRtcViewerAvailabilityListenersByStream.get(streamKey) ?? new Set();
+  listeners.add(listener);
+  webRtcViewerAvailabilityListenersByStream.set(streamKey, listeners);
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) {
+      webRtcViewerAvailabilityListenersByStream.delete(streamKey);
+    }
+  };
+};
+
 export const releaseWebRtcViewerForStream = (
   streamId: string | null | undefined,
   ownerToken: symbol
@@ -126,5 +146,9 @@ export const releaseWebRtcViewerForStream = (
   }
   if (webRtcActiveViewerByStream.get(streamKey) === ownerToken) {
     webRtcActiveViewerByStream.delete(streamKey);
+    const listeners = webRtcViewerAvailabilityListenersByStream.get(streamKey);
+    for (const listener of listeners ? [...listeners] : []) {
+      listener();
+    }
   }
 };

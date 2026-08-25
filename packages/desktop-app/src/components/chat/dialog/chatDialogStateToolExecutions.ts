@@ -131,6 +131,19 @@ export const isPendingApprovalExecution = (execution: ToolExecutionRecord): bool
   return resultStatus === 'pending_approval' || resultMeta?.approvalRequired === true;
 };
 
+export const isResolvedApprovalExecution = (execution: ToolExecutionRecord): boolean => {
+  const executionStatus = normalizeApprovalStatus(execution.approvalStatus);
+  if (executionStatus) {
+    return executionStatus !== 'pending';
+  }
+  const metadataStatus = normalizeApprovalStatus(
+    typeof execution.metadata?.approvalStatus === 'string'
+      ? execution.metadata.approvalStatus
+      : undefined
+  );
+  return Boolean(metadataStatus && metadataStatus !== 'pending');
+};
+
 const isExecuteToolsWrapper = (
   toolNameOrId: string | null | undefined,
   args: Record<string, unknown> | null | undefined,

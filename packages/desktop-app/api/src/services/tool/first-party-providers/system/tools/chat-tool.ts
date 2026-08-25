@@ -458,7 +458,6 @@ export class ChatTool extends ChatInvocationTool {
       const pendingMessageService = container.resolve(PendingUserMessageService);
       let resumedInactiveSession = false;
       let resumedPausedTaskRun = false;
-      let interactiveResumeFailed = false;
       const sessionPath = agentId
         ? (resolvedSession?.sessionPath ?? this.getSessionPath(agentId, sessionId))
         : null;
@@ -565,11 +564,8 @@ export class ChatTool extends ChatInvocationTool {
                     `▶️ [ChatTool] Session ${sessionId} inactive; started follow-up invocation (${message.length} chars)`
                   );
                 } else {
-                  interactiveResumeFailed = Boolean(clientMessageId && explicitInactiveResume);
                   console.warn(
-                    interactiveResumeFailed
-                      ? `⚠️ [ChatTool] Session ${sessionId} inactive; interactive follow-up invocation did not start.`
-                      : `⚠️ [ChatTool] Session ${sessionId} inactive; follow-up invocation did not start. Keeping message queued.`
+                    `⚠️ [ChatTool] Session ${sessionId} inactive; follow-up invocation did not start. Keeping message queued.`
                   );
                 }
               } else {
@@ -592,17 +588,10 @@ export class ChatTool extends ChatInvocationTool {
         }
       }
 
-      // The mini-chat composer sends an explicit client message id and requests an immediate
-      // inactive-session resume. If that provider launch fails, reporting queue success leaves
-      // the optimistic message looking sent even though no provider can consume it. Fail before
-      // persisting the queue/timeline entry so the client can restore the composer for a clean
-      // retry. Internal queue_message callers retain the durable queued-delivery behavior.
-      if (interactiveResumeFailed) {
-        return this.createErrorResult(
-          `Failed to send follow-up for session ${sessionId}: provider invocation did not start.`
-        );
-      }
-
+      // Immediate provider resume is an optimization, not the delivery boundary. Persist every
+      // follow-up that was not handed directly to a provider so transient launch races, HMR, and
+      // overlapping managed generations cannot turn an accepted user message into a hard error.
+      // clientMessageId is the durable idempotency key, so retries remain exactly-once.
       if (!resumedInactiveSession) {
         pendingMessageService.queue(sessionId, message, {
           hiddenFromConversation,

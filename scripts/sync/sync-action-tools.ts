@@ -747,6 +747,12 @@ const ensureWebToolsRuntimeBridge = (toolPackage: ToolPackage) => {
     'web-actions.ts'
   );
   const webActionsTargetPath = path.join(toolPackage.distToolsRoot, 'web-actions.js');
+  const suppliedTextSourcePath = path.join(
+    defaultWorkspaceToolsRoot,
+    'web-sdk',
+    'supplied-text.ts'
+  );
+  const suppliedTextTargetPath = path.join(bridgeIndexDir, 'supplied-text.js');
   const sharedRuntimeRoot = path.join(toolPackage.distToolsRoot, 'shared-runtime');
 
   ensureDir(toolPackage.distToolsRoot);
@@ -755,6 +761,9 @@ const ensureWebToolsRuntimeBridge = (toolPackage: ToolPackage) => {
   stripTypeScriptArtifacts(sharedRuntimeRoot);
   if (fs.existsSync(webActionsSourcePath)) {
     transpileTsToJs(webActionsSourcePath, webActionsTargetPath);
+  }
+  if (fs.existsSync(suppliedTextSourcePath)) {
+    transpileTsToJs(suppliedTextSourcePath, suppliedTextTargetPath);
   }
 
   const bridgeContents = [

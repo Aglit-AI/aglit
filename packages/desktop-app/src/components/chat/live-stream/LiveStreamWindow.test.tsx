@@ -6,8 +6,9 @@ import { LiveStreamWindow } from './LiveStreamWindow';
 let mockMatchedStream: LiveStream | null = null;
 
 jest.mock('../../../stores/liveStreamStore', () => ({
-  useLiveStreamStore: (selector: (state: { streams: Record<string, Record<string, LiveStream>> }) => unknown) =>
-    selector({ streams: { 'session-1': {} } }),
+  useLiveStreamStore: (
+    selector: (state: { streams: Record<string, Record<string, LiveStream>> }) => unknown
+  ) => selector({ streams: { 'session-1': {} } }),
   findBestMatchingLiveStreamAcrossSessions: () => mockMatchedStream,
 }));
 
@@ -21,14 +22,17 @@ jest.mock('./WebRTCLiveStreamWindow', () => ({
   WebRTCLiveStreamWindow: ({
     event,
     signalingSessionId,
+    allowPreviewWebRtc,
   }: {
     event: LiveStream;
     signalingSessionId?: string;
+    allowPreviewWebRtc?: boolean;
   }) => (
     <div
       data-testid="webrtc-live-stream-window"
       data-app-id={event.appId}
       data-signaling-session-id={signalingSessionId ?? ''}
+      data-allow-preview-webrtc={allowPreviewWebRtc ? 'true' : 'false'}
     />
   ),
 }));
@@ -85,10 +89,25 @@ describe('LiveStreamWindow', () => {
     mockMatchedStream = null;
   });
 
-  it('uses WebRTC for scoped remote preview desktop streams', () => {
-    render(<LiveStreamWindow event={buildDesktopEvent()} variant="preview" />);
+  it('keeps an explicitly selected preview on the WebRTC viewer', () => {
+    render(
+      <LiveStreamWindow event={buildDesktopEvent()} variant="preview" allowPreviewWebRtc={true} />
+    );
 
-    expect(screen.getByTestId('webrtc-live-stream-window')).toBeTruthy();
+    expect(
+      screen.getByTestId('webrtc-live-stream-window').getAttribute('data-allow-preview-webrtc')
+    ).toBe('true');
+    expect(screen.queryByTestId('visual-live-stream-window')).toBeNull();
+  });
+
+  it('preserves the WebRTC component while moving between expanded and preview layouts', () => {
+    const event = buildDesktopEvent();
+    const { rerender } = render(<LiveStreamWindow event={event} variant="full" />);
+    const expandedViewer = screen.getByTestId('webrtc-live-stream-window');
+
+    rerender(<LiveStreamWindow event={event} variant="preview" allowPreviewWebRtc={true} />);
+
+    expect(screen.getByTestId('webrtc-live-stream-window')).toBe(expandedViewer);
     expect(screen.queryByTestId('visual-live-stream-window')).toBeNull();
   });
 
@@ -101,12 +120,13 @@ describe('LiveStreamWindow', () => {
         }}
         signalingSessionId="chat-session-1"
         variant="preview"
+        allowPreviewWebRtc={true}
       />
     );
 
-    expect(screen.getByTestId('webrtc-live-stream-window').getAttribute('data-signaling-session-id')).toBe(
-      'chat-session-1'
-    );
+    expect(
+      screen.getByTestId('webrtc-live-stream-window').getAttribute('data-signaling-session-id')
+    ).toBe('chat-session-1');
   });
 
   it('keeps frame proof visible while WebRTC waits for a durable chat session', () => {

@@ -1,0 +1,157 @@
+import { getRemoteRuntime } from '@/config/remote-runtime';
+
+import { act } from 'react';
+import { type Root, createRoot } from 'react-dom/client';
+
+import type { SessionConversation, SessionMessage } from '@aglit-ai/types';
+
+import { runtimeAPI } from '../../../api/runtime-api';
+import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
+import { isQueueSubmissionLatchStale, useChatInputQueue } from './useChatInputQueue';
+
+jest.mock('@/config/remote-runtime', () => ({
+  getRemoteRuntime: jest.fn(),
+}));
+
+jest.mock('../../../api/runtime-api', () => ({
+  runtimeAPI: {
+    fetchJson: jest.fn(),
+    isTransientRemoteTunnelError: jest.fn(() => false),
+  },
+}));
+
+jest.mock('../../../stores/agentStore', () => ({
+  useAgentStore: { getState: () => ({ agents: [] }) },
+}));
+
+jest.mock('../../../stores/sessionStreamingStore', () => ({
+  useSessionStreamingStore: {
+    getState: () => ({ clearLocalStoppedSession: jest.fn() }),
+  },
+}));
+
+jest.mock('../../../stores/voiceSessionStore', () => ({
+  useVoiceSessionStore: {
+    getState: () => ({ sessions: {}, triggerQueuedMessageFiller: jest.fn() }),
+  },
+}));
+
+jest.mock('../../../stores/sessionConversationStore', () => ({
+  useSessionConversationStore: { getState: jest.fn() },
+}));
+
+describe('useChatInputQueue', () => {
+  let host: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    jest.clearAllMocks();
+  });
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    host.remove();
+  });
+
+  it('recovers only queue latches that outlive the delivery timeout grace period', () => {
+    expect(isQueueSubmissionLatchStale(undefined, 25_000)).toBe(true);
+    expect(isQueueSubmissionLatchStale(1_000, 20_500)).toBe(false);
+    expect(isQueueSubmissionLatchStale(1_000, 21_001)).toBe(true);
+  });
+
+  it('rolls back the optimistic row and releases the latch when setup fails before HTTP', async () => {
+    const sessionId = 'session-queue-rollback';
+    const conversations = new Map<string, SessionConversation>();
+    conversations.set(sessionId, {
+      id: sessionId,
+      agentId: 'agent-1',
+      messages: [],
+      toolExecutions: [],
+      lastActivity: new Date(),
+    } as unknown as SessionConversation);
+    const storeState = {
+      getConversation: (id: string) => conversations.get(id),
+      appendMessage: (id: string, message: SessionMessage) => {
+        const existing = conversations.get(id);
+        if (existing) {
+          conversations.set(id, { ...existing, messages: [...existing.messages, message] });
+        }
+      },
+      updateConversation: (id: string, conversation: SessionConversation) => {
+        conversations.set(id, conversation);
+      },
+      markMessageAsSent: jest.fn(),
+    };
+    jest.mocked(useSessionConversationStore.getState).mockReturnValue(storeState as never);
+    jest.mocked(getRemoteRuntime).mockImplementation(() => {
+      throw new Error('remote scope unavailable');
+    });
+
+    const queueSubmittingRef = { current: {} as Record<string, boolean> };
+    const pendingClientMessagesRef = {
+      current: {} as Record<string, SessionMessage[]>,
+    };
+    const queuedMessageStartRef = { current: {} as Record<string, number> };
+    const lastQueuedMessageRef = {
+      current: {} as Record<string, { message: string; timestamp: number }>,
+    };
+    const setMessage = jest.fn();
+    const setQueueSubmitting = jest.fn();
+    const removeMessageFromSessionEvents = jest.fn();
+    let queueMessageToSession: ReturnType<typeof useChatInputQueue>['queueMessageToSession'];
+
+    const Harness = () => {
+      ({ queueMessageToSession } = useChatInputQueue({
+        resolvedAgent: { id: 'agent-1', name: 'Agent One' },
+        agentId: 'agent-1',
+        currentSession: conversations.get(sessionId),
+        resolvedApiAgent: null,
+        sessionId,
+        sessionIdRef: { current: sessionId },
+        showError: jest.fn(),
+        info: jest.fn(),
+        markSessionActive: jest.fn(),
+        updateAwaitingUserMessageState: jest.fn(),
+        updateLocalSessionContext: jest.fn(),
+        appendMessageToSessionEvents: jest.fn(),
+        removeMessageFromSessionEvents,
+        pendingClientMessagesRef,
+        queuedMessageStartRef,
+        lastQueuedMessageRef,
+        queueSubmittingRef,
+        setCurrentSession: jest.fn(),
+        setMessage,
+        setQueueSubmitting,
+      }));
+      return null;
+    };
+
+    await act(async () => root.render(<Harness />));
+
+    let delivered = true;
+    await act(async () => {
+      delivered = await queueMessageToSession('follow up', {
+        sessionId,
+        clearInput: true,
+        toolReason: 'test pre-request rollback',
+      });
+    });
+
+    expect(delivered).toBe(false);
+    expect(runtimeAPI.fetchJson).not.toHaveBeenCalled();
+    expect(conversations.get(sessionId)?.messages).toEqual([]);
+    expect(removeMessageFromSessionEvents).toHaveBeenCalledTimes(1);
+    expect(pendingClientMessagesRef.current[sessionId]).toBeUndefined();
+    expect(queuedMessageStartRef.current[sessionId]).toBeUndefined();
+    expect(lastQueuedMessageRef.current[sessionId]).toBeUndefined();
+    expect(queueSubmittingRef.current[sessionId]).toBe(false);
+    expect(setQueueSubmitting.mock.calls).toEqual([[true], [false]]);
+
+    const restoreInput = setMessage.mock.calls.at(-1)?.[0];
+    expect(typeof restoreInput).toBe('function');
+    expect(restoreInput('')).toBe('follow up');
+  });
+});

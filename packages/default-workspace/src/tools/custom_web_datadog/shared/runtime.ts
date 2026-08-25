@@ -27,6 +27,7 @@ type IpcResponse =
   | { id: string; ok: boolean; result?: unknown; error?: string };
 
 const HANDSHAKE_TYPE = 'handshake';
+const SDK_HTTP_AUTH_HEADER = 'x-aglit-sdk-authorization';
 const parseTimeoutMs = (value: string | undefined, fallbackMs: number): number => {
   if (!value || !value.trim()) {
     return fallbackMs;
@@ -83,6 +84,120 @@ const loadIpcConfig = (configPath: string): LocalSdkIpcConfig => {
     throw new Error('Local SDK IPC config is missing endpoint or token.');
   }
   return { endpoint, token, transport: parsed.transport };
+};
+
+const useHttpTransport = (): boolean => {
+  const raw = `${process.env.AGLIT_SDK_TRANSPORT ?? ''}`.trim().toLowerCase();
+  return !raw || raw === 'http' || raw === 'localhost-http' || raw === 'local-http';
+};
+
+const useIpcTransport = (): boolean => {
+  const raw = `${process.env.AGLIT_SDK_TRANSPORT ?? ''}`.trim().toLowerCase();
+  return raw === 'ipc' || raw === 'unix' || raw === 'xpc' || raw === 'socket';
+};
+
+const normalizeHttpBaseUrl = (raw: string): string | null => {
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+      return null;
+    }
+    const hostname = url.hostname.toLowerCase();
+    const isLocal =
+      hostname === 'localhost' ||
+      hostname === '127.0.0.1' ||
+      hostname === '::1' ||
+      hostname === '[::1]';
+    if (!isLocal && process.env.AGLIT_SDK_ALLOW_NONLOCAL_HTTP_FALLBACK !== '1') {
+      return null;
+    }
+    return url.toString().replace(/\/+$/, '');
+  } catch {
+    return null;
+  }
+};
+
+const resolveHttpBaseUrls = (): string[] => {
+  const urls: string[] = [];
+  const add = (raw: string | undefined) => {
+    if (!raw) {
+      return;
+    }
+    const normalized = normalizeHttpBaseUrl(raw);
+    if (normalized && !urls.includes(normalized)) {
+      urls.push(normalized);
+    }
+  };
+
+  add(process.env.AGLIT_SDK_HTTP_BASE_URL);
+  const supervisorPort = process.env.AGLIT_RUNTIME_SUPERVISOR_PORT?.trim();
+  if (supervisorPort && /^\d+$/.test(supervisorPort)) {
+    add(`http://127.0.0.1:${supervisorPort}`);
+  }
+  const remoteAccessPort = process.env.REMOTE_ACCESS_SERVER_PORT?.trim();
+  if (remoteAccessPort && /^\d+$/.test(remoteAccessPort)) {
+    add(`http://127.0.0.1:${remoteAccessPort}`);
+  }
+  const explicitPort = (process.env.SERVER_PORT || process.env.PORT || '').trim();
+  if (explicitPort && /^\d+$/.test(explicitPort)) {
+    add(`http://127.0.0.1:${explicitPort}`);
+  }
+  for (const port of ['49118', '49117', '49218', '49217']) {
+    add(`http://127.0.0.1:${port}`);
+  }
+  return urls;
+};
+
+const resolveHttpAuthToken = (configPath: string): string | null => {
+  try {
+    return loadIpcConfig(configPath).token?.trim() || null;
+  } catch {
+    return null;
+  }
+};
+
+const callLocalHttp = async (
+  request: IpcEnvelope['request'],
+  timeoutMs: number,
+  configPath: string
+): Promise<unknown> => {
+  const baseUrls = resolveHttpBaseUrls();
+  if (baseUrls.length === 0) {
+    throw new Error('Local SDK HTTP transport has no candidate base URLs.');
+  }
+  const authToken = resolveHttpAuthToken(configPath);
+  let lastError: unknown;
+  for (const baseUrl of baseUrls) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetch(`${baseUrl}${request.path}`, {
+        method: request.method,
+        headers: {
+          'content-type': 'application/json',
+          ...(authToken ? { [SDK_HTTP_AUTH_HEADER]: authToken } : {}),
+          ...(request.headers ?? {}),
+        },
+        body: request.body === undefined ? undefined : JSON.stringify(request.body),
+        signal: controller.signal,
+      });
+      const text = await response.text();
+      const parsed = text ? JSON.parse(text) : null;
+      if (!response.ok) {
+        throw new Error(
+          `Local SDK HTTP transport failed with HTTP ${response.status}: ${typeof parsed?.message === 'string' ? parsed.message : text}`
+        );
+      }
+      return parsed;
+    } catch (error) {
+      lastError = error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw lastError instanceof Error
+    ? lastError
+    : new Error(`Local SDK HTTP transport failed: ${String(lastError)}`);
 };
 
 class PersistentIpcConnection {
@@ -332,6 +447,15 @@ const callLocalSdkIpc = async (
   options?: { timeoutMs?: number; configPath?: string }
 ): Promise<unknown> => {
   const configPath = options?.configPath?.trim() || resolveIpcConfigPath();
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_IPC_TIMEOUT_MS;
+  if (useHttpTransport()) {
+    return await callLocalHttp(request, timeoutMs, configPath);
+  }
+  if (!useIpcTransport()) {
+    throw new Error(
+      `Unsupported AGLIT_SDK_TRANSPORT=${process.env.AGLIT_SDK_TRANSPORT}. Use http (default) or explicitly opt into ipc.`
+    );
+  }
   const id =
     typeof (crypto as any).randomUUID === 'function'
       ? (crypto as any).randomUUID()

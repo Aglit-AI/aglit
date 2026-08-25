@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
@@ -18,6 +18,14 @@ import type {
   ApiCreateAgentRequest,
   ApiUpdateAgentRequest,
 } from '../types/api';
+import {
+  buildAgentCacheScope,
+  buildAgentListQueryKey,
+  buildAgentScopedDetailQueryKey,
+  type AgentCacheScope,
+} from '../utils/remoteResourceCacheKeys';
+
+export { buildAgentCacheScope, type AgentCacheScope } from '../utils/remoteResourceCacheKeys';
 
 const stripNulls = <T extends Record<string, unknown>>(value: T): T => {
   const cleaned: Record<string, unknown> = {};
@@ -33,9 +41,26 @@ const stripNulls = <T extends Record<string, unknown>>(value: T): T => {
 export const agentKeys = {
   all: ['agents'] as const,
   lists: () => [...agentKeys.all, 'list'] as const,
-  list: (filters: string) => [...agentKeys.lists(), { filters }] as const,
+  list: buildAgentListQueryKey,
   details: () => [...agentKeys.all, 'detail'] as const,
   detail: (id: string) => [...agentKeys.details(), id] as const,
+  scopedDetail: buildAgentScopedDetailQueryKey,
+};
+
+const useAgentCacheScope = (): AgentCacheScope => {
+  const remoteWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
+  const remoteDeviceId = useRemoteScopeStore(state => state.deviceId);
+  const remoteCacheEpoch = useRemoteScopeStore(state => state.cacheEpoch);
+  const remoteEnabled = typeof window !== 'undefined' && getRemoteRuntime().enabled;
+
+  return useMemo<AgentCacheScope>(() => {
+    return buildAgentCacheScope({
+      remoteEnabled,
+      authEpoch: remoteCacheEpoch,
+      deviceId: remoteDeviceId,
+      workspaceId: remoteWorkspaceId,
+    });
+  }, [remoteCacheEpoch, remoteDeviceId, remoteEnabled, remoteWorkspaceId]);
 };
 
 export type AgentMemoriesResponse = ApiAgentMemoriesResponse;
@@ -134,14 +159,14 @@ const isRemoteControlSurface = (): boolean => {
   }
 };
 
-// Hook to get all agents with caching
-// Syncs with Zustand store for consistency across the app
+// Hook to get all agents with scope-aware caching. The unscoped Zustand snapshot is a local-only
+// startup fallback; remote scopes must never seed from it.
 export function useAgents() {
   const zustandAgents = useAgentStore(state => state.agents);
-  const refreshZustandAgents = useAgentStore(state => state.refreshAgents);
   const remoteRuntime = typeof window === 'undefined' ? null : getRemoteRuntime();
   const remoteWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
   const remoteActiveContext = useRemoteScopeStore(state => state.activeContext);
+  const cacheScope = useAgentCacheScope();
   const canUseWorkspaceBootstrapFallback = Boolean(remoteWorkspaceId && remoteActiveContext);
   const canLoadRemoteAgents =
     typeof window === 'undefined' ||
@@ -150,7 +175,7 @@ export function useAgents() {
     canUseWorkspaceBootstrapFallback;
 
   return useQuery({
-    queryKey: agentKeys.lists(),
+    queryKey: agentKeys.list(cacheScope),
     queryFn: async (): Promise<ApiAgent[]> => {
       const result = await executeTool({
         toolName: 'p1_agent',
@@ -161,12 +186,13 @@ export function useAgents() {
         throw new Error(result.error || 'Failed to load agents');
       }
       const agents = (result.data.agents ?? []) as ApiAgent[];
-      // Sync to Zustand store in background (don't await)
-      void refreshZustandAgents();
       return agents;
     },
-    // Use Zustand store as initial data if available
-    initialData: zustandAgents.length > 0 ? (zustandAgents as unknown as ApiAgent[]) : undefined,
+    // Use the unscoped Zustand store only for the local desktop scope.
+    initialData:
+      cacheScope[0] === 'local' && zustandAgents.length > 0
+        ? (zustandAgents as unknown as ApiAgent[])
+        : undefined,
     // Always refetch on mount even when we can render an immediate local snapshot.
     // This prevents stale cached agent lists from hiding recently-unhidden system agents.
     initialDataUpdatedAt: 0,
@@ -182,6 +208,7 @@ export function useAgents() {
 // Syncs with Zustand store for consistency
 export function useCreateAgent() {
   const queryClient = useQueryClient();
+  const cacheScope = useAgentCacheScope();
   const upsertAgentFromConfig = useAgentStore(state => state.upsertAgentFromConfig);
 
   return useMutation<ApiAgent, Error, ApiCreateAgentRequest>({
@@ -217,12 +244,13 @@ export function useCreateAgent() {
       return result.data.config as ApiAgent;
     },
     onSuccess: data => {
-      // Sync to Zustand store
-      upsertAgentFromConfig(data);
+      if (cacheScope[0] === 'local') {
+        upsertAgentFromConfig(data);
+      }
 
       // Optimistically add the new agent to the list cache immediately
       // This ensures the UI can select it right away without waiting for refetch
-      queryClient.setQueryData<ApiAgent[]>(agentKeys.lists(), oldData => {
+      queryClient.setQueryData<ApiAgent[]>(agentKeys.list(cacheScope), oldData => {
         if (!oldData) return [data];
         // Add new agent if not already present
         if (oldData.some(agent => agent.id === data.id)) return oldData;
@@ -230,7 +258,7 @@ export function useCreateAgent() {
       });
 
       // Set the new agent in the detail cache
-      queryClient.setQueryData(agentKeys.detail(data.id), data);
+      queryClient.setQueryData(agentKeys.scopedDetail(data.id, cacheScope), data);
 
       // Also invalidate to ensure we get any server-side changes
       queryClient.invalidateQueries({ queryKey: agentKeys.lists() });
@@ -242,6 +270,7 @@ export function useCreateAgent() {
 // Syncs with Zustand store for consistency
 export function useUpdateAgent() {
   const queryClient = useQueryClient();
+  const cacheScope = useAgentCacheScope();
   const upsertAgentFromConfig = useAgentStore(state => state.upsertAgentFromConfig);
 
   return useMutation<ApiAgent, Error, { agentId: string; updates: ApiUpdateAgentRequest }>({
@@ -270,11 +299,12 @@ export function useUpdateAgent() {
       return result.data.config as ApiAgent;
     },
     onSuccess: (data, { agentId }) => {
-      // Sync to Zustand store
-      upsertAgentFromConfig(data);
+      if (cacheScope[0] === 'local') {
+        upsertAgentFromConfig(data);
+      }
 
       // Update the specific agent cache
-      queryClient.setQueryData(agentKeys.detail(agentId), data);
+      queryClient.setQueryData(agentKeys.scopedDetail(agentId, cacheScope), data);
 
       // Invalidate the agent list if it exists
       queryClient.invalidateQueries({ queryKey: agentKeys.lists() });
@@ -286,6 +316,7 @@ export function useUpdateAgent() {
 // Syncs with Zustand store for consistency
 export function useDeleteAgent() {
   const queryClient = useQueryClient();
+  const cacheScope = useAgentCacheScope();
   const refreshZustandAgents = useAgentStore(state => state.refreshAgents);
 
   return useMutation<void, Error, string>({
@@ -301,11 +332,12 @@ export function useDeleteAgent() {
       }
     },
     onSuccess: (_: void, agentId: string) => {
-      // Sync Zustand store (will re-fetch and update)
-      void refreshZustandAgents();
+      if (cacheScope[0] === 'local') {
+        void refreshZustandAgents();
+      }
 
       // Remove the specific agent from cache
-      queryClient.removeQueries({ queryKey: agentKeys.detail(agentId) });
+      queryClient.removeQueries({ queryKey: agentKeys.scopedDetail(agentId, cacheScope) });
 
       // Invalidate the agent list to trigger a refetch
       queryClient.invalidateQueries({ queryKey: agentKeys.lists() });
@@ -317,16 +349,17 @@ export function useDeleteAgent() {
 // Uses Zustand store as initial data to avoid "Agent not found" race conditions
 export function useGetAgent(agentId: string) {
   const queryClient = useQueryClient();
+  const cacheScope = useAgentCacheScope();
   const zustandAgents = useAgentStore(state => state.agents);
 
   // Find agent in Zustand store as fallback/initial data
   const zustandAgent = zustandAgents.find(a => a.id === agentId);
 
   return useQuery({
-    queryKey: agentKeys.detail(agentId),
+    queryKey: agentKeys.scopedDetail(agentId, cacheScope),
     queryFn: async (): Promise<ApiAgent> => {
       // First check if already in list cache
-      const cachedList = queryClient.getQueryData<ApiAgent[]>(agentKeys.lists());
+      const cachedList = queryClient.getQueryData<ApiAgent[]>(agentKeys.list(cacheScope));
       const cachedAgent = cachedList?.find(a => a.id === agentId);
       if (cachedAgent) {
         return cachedAgent;
@@ -339,7 +372,7 @@ export function useGetAgent(agentId: string) {
       });
       if (result.isError || !result.data?.agent) {
         // If API fails but we have Zustand data, use that
-        if (zustandAgent) {
+        if (cacheScope[0] === 'local' && zustandAgent) {
           return zustandAgent as unknown as ApiAgent;
         }
         throw new Error(result.error || `Agent not found: ${agentId}`);
@@ -347,7 +380,8 @@ export function useGetAgent(agentId: string) {
       return result.data.agent as ApiAgent;
     },
     // Use Zustand agent as initial data if available
-    initialData: zustandAgent ? (zustandAgent as unknown as ApiAgent) : undefined,
+    initialData:
+      cacheScope[0] === 'local' && zustandAgent ? (zustandAgent as unknown as ApiAgent) : undefined,
     staleTime: 5 * 60 * 1000, // 5 minutes
     enabled: !!agentId, // Only run if agentId is provided
   });

@@ -24,6 +24,7 @@ export interface RemoteResolvedContext {
 }
 
 type RemoteScopeState = {
+  cacheEpoch: number;
   workspaceId: string | null;
   deviceId: string | null;
   enabled: boolean;
@@ -41,6 +42,7 @@ type RemoteScopeState = {
   setAuthReady: (authReady: boolean) => void;
   applyContext: (payload: unknown) => RemoteResolvedContext | null;
   clearContext: () => void;
+  bumpCacheEpoch: () => void;
 };
 
 const readTrimmedString = (value: unknown): string | undefined => {
@@ -177,6 +179,7 @@ const readInitialRouteScope = (): {
 const initialRouteScope = readInitialRouteScope();
 
 export const useRemoteScopeStore = create<RemoteScopeState>(set => ({
+  cacheEpoch: 0,
   workspaceId: initialRouteScope.workspaceId,
   deviceId: initialRouteScope.deviceId,
   enabled: false,
@@ -279,6 +282,14 @@ export const useRemoteScopeStore = create<RemoteScopeState>(set => ({
         activeContext: null,
       };
     });
+  },
+  bumpCacheEpoch: () => {
+    set(current => ({
+      ...current,
+      cacheEpoch: current.cacheEpoch + 1,
+      activeContext: null,
+      authReady: false,
+    }));
   },
 }));
 

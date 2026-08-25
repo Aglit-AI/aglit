@@ -79,7 +79,6 @@
   "api/src/services/tool/first-party-providers/system/tools/transcribe-audio-tool.ts",
   "api/src/services/tool/first-party-providers/system/tools/transcribe-speech-tool.ts",
   "api/src/services/tool/first-party-providers/system/tools/user-input-tool.e2e.test.ts",
-  "api/src/services/tool/first-party-providers/system/tools/wait-for-message-tool.ts",
   "api/src/services/tool/first-party-providers/terminal/base-terminal-tool.ts",
   "api/src/services/tool/first-party-providers/terminal/tools/terminal-tool.ts",
   "api/src/services/tool/first-party-providers/terminal/tools/view-terminal.ts",

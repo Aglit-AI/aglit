@@ -19,11 +19,12 @@
 
 const { spawn, spawnSync, execSync } = require('child_process');
 const http = require('http');
-const https = require('https');
+const http2 = require('http2');
 const net = require('net');
 const path = require('path');
 const fs = require('fs');
 const { LocalViteImporterTracker } = require('./local-vite-importer-tracker');
+const { namespaceDesktopViteResponse } = require('./local-vite-response-namespace');
 const { assertLocalDevTlsCerts } = require('../../../../scripts/dev/local-aglit-dev-certs');
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..', '..');
 const DEV_LOCK_DIR = path.join(REPO_ROOT, '.dev-locks');
@@ -699,7 +700,10 @@ function resolveLocalAppHostUpstream(pathname, headers = {}, rawUrl = pathname, 
 
   // Google returns GET /oauth/callback to the app UI. Apple form_posts to
   // /auth/apple/callback, which the Public API worker converts into a GET redirect.
-  if (normalizedPathname === '/auth/apple/callback' && String(method || 'GET').toUpperCase() === 'POST') {
+  if (
+    normalizedPathname === '/auth/apple/callback' &&
+    String(method || 'GET').toUpperCase() === 'POST'
+  ) {
     return { host: '127.0.0.1', port: LOCAL_PUBLIC_API_PORT };
   }
   if (normalizedPathname === '/oauth/callback' || normalizedPathname === '/auth/apple/callback') {
@@ -713,10 +717,16 @@ function resolveLocalAppHostUpstream(pathname, headers = {}, rawUrl = pathname, 
     return appViteTarget();
   }
 
-  if (isWebAppViteDepPath(normalizedPathname) || isWebAppViteDepPath(remotePrefixedViteAssetPath || '')) {
+  if (
+    isWebAppViteDepPath(normalizedPathname) ||
+    isWebAppViteDepPath(remotePrefixedViteAssetPath || '')
+  ) {
     return appViteTarget();
   }
-  if (isDesktopViteDepPath(normalizedPathname) || isDesktopViteDepPath(remotePrefixedViteAssetPath || '')) {
+  if (
+    isDesktopViteDepPath(normalizedPathname) ||
+    isDesktopViteDepPath(remotePrefixedViteAssetPath || '')
+  ) {
     return desktopViteTarget();
   }
 
@@ -731,8 +741,17 @@ function resolveLocalAppHostUpstream(pathname, headers = {}, rawUrl = pathname, 
     normalizedPathname.startsWith('/devices/')
   ) {
     // Serve local page navigations from Vite so the remote UI gets the same HMR loop as the
-    // desktop UI. Data/API requests remain on the Public API worker.
-    return isDocumentNavigation
+    // desktop UI. Browser reloads and restored tabs do not consistently retain navigation
+    // hint headers, so safe document-route methods must remain deterministic without them.
+    // Data/API mutations remain on the Public API worker.
+    const normalizedMethod = String(method || 'GET').toUpperCase();
+    const isRemoteUiRoute =
+      normalizedPathname === '/remote-access' ||
+      (normalizedPathname.startsWith('/remote-access/') &&
+        !normalizedPathname.startsWith('/remote-access/api/')) ||
+      /^\/devices\/[^/]+\/workspaces\/[^/]+(?:\/|$)/.test(normalizedPathname);
+    return isDocumentNavigation ||
+      (isRemoteUiRoute && (normalizedMethod === 'GET' || normalizedMethod === 'HEAD'))
       ? desktopViteTarget()
       : { host: '127.0.0.1', port: LOCAL_PUBLIC_API_PORT };
   }
@@ -1717,18 +1736,39 @@ function verifyRemoteWranglerAuthentication() {
 }
 
 function applyLocalProxyForwardedProto(headers) {
-  const nextHeaders = { ...headers };
+  const nextHeaders = Object.fromEntries(
+    Object.entries(headers).filter(([name]) => !name.startsWith(':'))
+  );
   nextHeaders['x-forwarded-proto'] = LOCAL_APP_PUBLIC_PROTOCOL;
   nextHeaders['x-forwarded-ssl'] = LOCAL_APP_PUBLIC_PROTOCOL === 'https' ? 'on' : 'off';
   nextHeaders['x-aglit-local-dev-surface'] = '1';
   return nextHeaders;
 }
 
+function sanitizeLocalProxyResponseHeaders(headers) {
+  const nextHeaders = { ...headers };
+  for (const name of [
+    'connection',
+    'keep-alive',
+    'proxy-connection',
+    'transfer-encoding',
+    'upgrade',
+  ]) {
+    delete nextHeaders[name];
+    delete nextHeaders[
+      name.replace(/(^|-)([a-z])/g, (_match, prefix, letter) => `${prefix}${letter.toUpperCase()}`)
+    ];
+  }
+  return nextHeaders;
+}
+
 function startLocalSubdomainHostProxy() {
-  const tlsCerts =
-    LOCAL_APP_PUBLIC_PROTOCOL === 'https' ? assertLocalDevTlsCerts() : null;
+  const tlsCerts = LOCAL_APP_PUBLIC_PROTOCOL === 'https' ? assertLocalDevTlsCerts() : null;
   const requestListener = (req, res) => {
-    const originalHost = req.headers.host || `${DEFAULT_LOCAL_APP_HOST}:${LOCAL_SUBDOMAIN_PROXY_PORT}`;
+    const originalHost =
+      req.headers.host ||
+      req.headers[':authority'] ||
+      `${DEFAULT_LOCAL_APP_HOST}:${LOCAL_SUBDOMAIN_PROXY_PORT}`;
     const originalHostname = originalHost.replace(/:\d+$/, '').trim().toLowerCase();
     const canonicalAppOrigin = `${LOCAL_APP_PUBLIC_PROTOCOL}://${DEFAULT_LOCAL_APP_HOST}`;
     if (
@@ -1792,7 +1832,7 @@ function startLocalSubdomainHostProxy() {
             `[subdomain-host-proxy] device-api upstream response ${req.method} ${upstreamPath} status=${upstreamResponse.statusCode || 0} firstByteMs=${Date.now() - proxyStartedAt}`
           );
           res.writeHead(upstreamResponse.statusCode || 502, {
-            ...upstreamResponse.headers,
+            ...sanitizeLocalProxyResponseHeaders(upstreamResponse.headers),
             ...corsHeaders,
           });
           upstreamResponse.pipe(res);
@@ -1860,7 +1900,10 @@ function startLocalSubdomainHostProxy() {
             headers: upstreamHeaders,
           },
           upstreamResponse => {
-            res.writeHead(upstreamResponse.statusCode || 502, upstreamResponse.headers);
+            res.writeHead(
+              upstreamResponse.statusCode || 502,
+              sanitizeLocalProxyResponseHeaders(upstreamResponse.headers)
+            );
             upstreamResponse.pipe(res);
           }
         );
@@ -1906,6 +1949,18 @@ function startLocalSubdomainHostProxy() {
     upstreamHeaders['x-forwarded-host'] = forwardedHost;
     upstreamHeaders['x-original-host'] = originalHost;
     upstreamHeaders['x-aglit-proxy-target-host'] = forwardedHost;
+    const shouldNamespaceDesktopViteResponse =
+      isLocalAppProxyHost &&
+      upstreamTarget.port === LOCAL_DESKTOP_VITE_PORT &&
+      (Boolean(remotePrefixedViteAssetPath) ||
+        requestPathname === '/remote-access' ||
+        (requestPathname.startsWith('/remote-access/') &&
+          !requestPathname.startsWith('/remote-access/api/')) ||
+        /^\/devices\/[^/]+\/workspaces\/[^/]+(?:\/|$)/.test(requestPathname));
+    if (shouldNamespaceDesktopViteResponse) {
+      delete upstreamHeaders['accept-encoding'];
+      delete upstreamHeaders['Accept-Encoding'];
+    }
     if (typeof requestPathname === 'string' && requestPathname.startsWith('/remote-access/api/')) {
       delete upstreamHeaders['if-none-match'];
       delete upstreamHeaders['If-None-Match'];
@@ -1952,7 +2007,7 @@ function startLocalSubdomainHostProxy() {
             req.url.startsWith('/remote-access/node_modules') ||
             req.url.startsWith('/@fs') ||
             req.url.startsWith('/remote-access/@fs'));
-        const responseHeaders = { ...upstreamResponse.headers };
+        const responseHeaders = sanitizeLocalProxyResponseHeaders(upstreamResponse.headers);
         if (shouldLogViteAssetResponse) {
           // Vite may expose an optimized dependency URL while it is still replacing the
           // corresponding chunk. Its normal one-year immutable header is safe when talking to
@@ -1981,8 +2036,24 @@ function startLocalSubdomainHostProxy() {
             `${color}[subdomain-host-proxy]${RESET} vite asset response ${req.url} <- http://${upstreamTarget.host}:${upstreamTarget.port}${upstreamPath} status=${upstreamResponse.statusCode || 0} content-type=${normalizedContentType || 'unknown'}`
           );
         }
-        res.writeHead(upstreamResponse.statusCode || 502, responseHeaders);
-        upstreamResponse.pipe(res);
+        if (!shouldNamespaceDesktopViteResponse || req.method === 'HEAD') {
+          res.writeHead(upstreamResponse.statusCode || 502, responseHeaders);
+          upstreamResponse.pipe(res);
+          return;
+        }
+
+        const chunks = [];
+        upstreamResponse.on('data', chunk => chunks.push(Buffer.from(chunk)));
+        upstreamResponse.on('end', () => {
+          const originalBody = Buffer.concat(chunks).toString('utf8');
+          const body = Buffer.from(namespaceDesktopViteResponse(originalBody));
+          responseHeaders['content-length'] = String(body.length);
+          delete responseHeaders.etag;
+          delete responseHeaders['last-modified'];
+          responseHeaders['cache-control'] = 'no-store';
+          res.writeHead(upstreamResponse.statusCode || 502, responseHeaders);
+          res.end(body);
+        });
       }
     );
 
@@ -2009,7 +2080,10 @@ function startLocalSubdomainHostProxy() {
 
   const server =
     tlsCerts != null
-      ? https.createServer({ cert: tlsCerts.cert, key: tlsCerts.key }, requestListener)
+      ? http2.createSecureServer(
+          { cert: tlsCerts.cert, key: tlsCerts.key, allowHTTP1: true },
+          requestListener
+        )
       : http.createServer(requestListener);
 
   server.on('upgrade', (req, socket, head) => {
@@ -2212,12 +2286,16 @@ async function main() {
   console.log('');
   if (useRemoteKv) {
     console.log(`${YELLOW}WARNING: Connected to PRODUCTION KV namespaces!${RESET}`);
-    console.log(`${YELLOW}The worker still runs locally so device auth can reach 127.0.0.1.${RESET}`);
+    console.log(
+      `${YELLOW}The worker still runs locally so device auth can reach 127.0.0.1.${RESET}`
+    );
     console.log(`${YELLOW}Changes will affect real data.${RESET}`);
     console.log('');
   } else {
     console.log('Using local KV storage (persisted to .wrangler/state/dev)');
-    console.log('Sign in on app.aglit.dev to create the local account. Default is not production data.');
+    console.log(
+      'Sign in on app.aglit.dev to create the local account. Default is not production data.'
+    );
     console.log('');
   }
   console.log('Press Ctrl+C to stop all workers.');

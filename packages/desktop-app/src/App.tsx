@@ -23,7 +23,11 @@ import { ToastContainer } from './components/ToastNotification';
 import { UpdateDialogContainer } from './components/UpdateDialog';
 import { UpgradePlanDialog } from './components/UpgradePlanDialog';
 import { WebChatDock } from './components/chat/multi-chat/WebChatDock';
-import { closeMiniChat, expandMiniChat } from './components/chat/multi-chat/miniChatNavigation';
+import {
+  closeMiniChat,
+  expandMiniChat,
+  leaveMiniChatSession,
+} from './components/chat/multi-chat/miniChatNavigation';
 import {
   ProviderSetupDialog,
   VisionProviderSetupDialog,
@@ -82,8 +86,8 @@ import { useSettingsStore } from './stores/settingsStore';
 import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
 import { useVoiceServiceStore } from './stores/voiceServiceStore';
 import {
-  filterDockChatsForEmployee,
   type MiniChatDescriptor,
+  filterDockChatsForEmployee,
   useWebChatDockStore,
 } from './stores/webChatDockStore';
 import './utils/debugHelpers';
@@ -429,6 +433,9 @@ function AppShell({
   const handleExpandDockChat = useCallback((chat: MiniChatDescriptor) => {
     expandMiniChat(chat);
   }, []);
+  const handleCollapseDockChat = useCallback((chat: MiniChatDescriptor) => {
+    leaveMiniChatSession(chat);
+  }, []);
   const remoteRouteView = useRemoteRouteStore(state => state.view);
   const remoteRouteSessionId = useRemoteRouteStore(state => state.sessionId);
   const remoteRouteDeviceId = useRemoteRouteStore(state => state.deviceId);
@@ -445,18 +452,9 @@ function AppShell({
         ? filterDockChatsForEmployee(dockChats, {
             deviceId: dockEmployeeDeviceId,
             workspaceId: dockEmployeeWorkspaceId,
-            excludeSessionId: remoteRouteSessionId,
           })
-        : dockChats.filter(
-            chat => !remoteRouteSessionId || chat.sessionId !== remoteRouteSessionId
-          ),
-    [
-      dockChats,
-      dockEmployeeDeviceId,
-      dockEmployeeWorkspaceId,
-      remoteRouteSessionId,
-      remoteScoped,
-    ]
+        : dockChats,
+    [dockChats, dockEmployeeDeviceId, dockEmployeeWorkspaceId, remoteRouteSessionId, remoteScoped]
   );
   useEffect(() => {
     if (!remoteScoped || !dockEmployeeDeviceId || !dockEmployeeWorkspaceId) {
@@ -3133,8 +3131,10 @@ function AppShell({
 
       <WebChatDock
         chats={visibleDockChats}
+        expandedSessionId={remoteRouteSessionId}
         onClose={handleCloseDockChat}
         onExpand={handleExpandDockChat}
+        onCollapse={handleCollapseDockChat}
       />
 
       {/* Error Toast Container */}

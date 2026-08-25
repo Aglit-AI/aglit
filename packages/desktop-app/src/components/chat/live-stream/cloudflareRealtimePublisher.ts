@@ -21,6 +21,7 @@ import {
   type RemoteDesktopInputControlState,
   type RemoteDesktopInputTakeControl,
 } from './cloudflareRealtimeProtocol';
+import { buildRemoteDesktopSendEncodings } from './remoteDesktopMediaProfile';
 import { uniqueRemoteDesktopViewerEmails } from './remoteDesktopConnectedAccounts';
 import {
   nextRemoteDesktopControlOwner,
@@ -183,7 +184,7 @@ export class CloudflareRealtimePublisher {
       // 360x225 or 720x450 layers even when the 1440x900 source and network were healthy.
       // Publish one deterministic full-resolution encoding; the SFU still fans that single
       // source out to every viewer without letting per-viewer layer selection blur the desktop.
-      sendEncodings: [{ maxBitrate: 12_000_000, maxFramerate: 30 }],
+      sendEncodings: buildRemoteDesktopSendEncodings(),
       streams: [mediaStream],
     });
     const offer = await peer.createOffer();

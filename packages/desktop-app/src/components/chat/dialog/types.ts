@@ -169,6 +169,11 @@ export type ChatDialogProps = {
    */
   onRequestExpand?: () => void;
   /**
+   * Keep the selected live-media subtree mounted while a dock-owned chat changes presentation.
+   * Route updates can transiently clear public-pane selection during mini/fullscreen handoff.
+   */
+  preserveLiveStreamOnPresentationChange?: boolean;
+  /**
    * Opens the shared remote chat dialog with a remote surface already selected.
    * This is used by `/computer` and `/terminal` compatibility routes so those
    * routes do not maintain separate stream page implementations.

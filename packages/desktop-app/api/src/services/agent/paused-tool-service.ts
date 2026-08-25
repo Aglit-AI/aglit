@@ -5,6 +5,7 @@ import type { SessionPausedAction, ToolPresentation } from '@aglit-ai/types';
 import { container, inject, singleton } from 'tsyringe';
 import { setSessionPendingApproval, wasSessionFinalized } from '../chat/chat-orchestrator-service';
 import { resolveSessionPath } from '../chat/session-path-resolver';
+import { readRecentSessionTimelineEntries } from '../chat/session-timeline-log';
 import { FileStorageManager } from '../core/file-storage-manager';
 
 export type PausedActionType = 'tool' | 'manual';
@@ -597,6 +598,9 @@ export class PausedToolService {
     if (!fs.existsSync(sessionPath)) {
       return false;
     }
+    if (this.hasPersistedApprovalResolution(sessionPath, entry.id, entry.requestedAt)) {
+      return false;
+    }
 
     const toolUseDir = path.join(sessionPath, 'tool-use');
     if (!fs.existsSync(toolUseDir)) {
@@ -630,6 +634,44 @@ export class PausedToolService {
     }
 
     return true;
+  }
+
+  private hasPersistedApprovalResolution(
+    sessionPath: string,
+    toolExecutionId: string,
+    requestedAt?: string
+  ): boolean {
+    const requestedAtMs = requestedAt ? Date.parse(requestedAt) : NaN;
+    return (
+      readRecentSessionTimelineEntries(sessionPath, {
+        limit: 1,
+        roles: ['tool'],
+        predicate: entry => {
+          const entryId =
+            this.normalizeNonEmptyString(entry.tool_use_id) ??
+            this.normalizeNonEmptyString(entry.toolUseId);
+          if (entryId !== toolExecutionId) {
+            return false;
+          }
+          const entryAtMs = Date.parse(entry.timestamp);
+          if (
+            Number.isFinite(requestedAtMs) &&
+            Number.isFinite(entryAtMs) &&
+            entryAtMs < requestedAtMs
+          ) {
+            return false;
+          }
+          const metadata =
+            entry.metadata && typeof entry.metadata === 'object'
+              ? (entry.metadata as Record<string, unknown>)
+              : null;
+          const approvalStatus = this.normalizeNonEmptyString(
+            metadata?.approvalStatus
+          )?.toLowerCase();
+          return approvalStatus === 'approved' || approvalStatus === 'rejected';
+        },
+      }).length > 0
+    );
   }
 
   private resolveSessionPath(entry: PendingApprovalEntry): string | null {
@@ -711,7 +753,7 @@ export class PausedToolService {
     return false;
   }
 
-  private hasPersistedRespondToUser(sessionPath: string): boolean {
+  private hasPersistedRespondToUser(sessionPath: string, afterRequestedAt?: string): boolean {
     const toolUseDir = path.join(sessionPath, 'tool-use');
     if (!fs.existsSync(toolUseDir)) {
       return false;
@@ -760,6 +802,23 @@ export class PausedToolService {
           return false;
         }
         if (metadata?.status === 'completed' || typeof metadata?.completedAt === 'string') {
+          if (afterRequestedAt) {
+            const requestedAtMs = Date.parse(afterRequestedAt);
+            const completedAtCandidate =
+              typeof metadata?.completedAt === 'string'
+                ? metadata.completedAt
+                : typeof parsed.timestamp === 'string'
+                  ? parsed.timestamp
+                  : null;
+            const completedAtMs = completedAtCandidate ? Date.parse(completedAtCandidate) : NaN;
+            if (
+              Number.isFinite(requestedAtMs) &&
+              Number.isFinite(completedAtMs) &&
+              completedAtMs < requestedAtMs
+            ) {
+              continue;
+            }
+          }
           return true;
         }
       } catch {
@@ -772,18 +831,19 @@ export class PausedToolService {
 
   private isSessionPersistedFinalized(
     sessionId: string | undefined,
-    sessionPath?: string | null
+    sessionPath?: string | null,
+    afterRequestedAt?: string
   ): boolean {
     if (!sessionId) {
       return false;
     }
+    if (sessionPath && afterRequestedAt) {
+      return this.hasPersistedRespondToUser(sessionPath, afterRequestedAt);
+    }
     if (wasSessionFinalized(sessionId)) {
       return true;
     }
-    if (!sessionPath) {
-      return false;
-    }
-    return this.hasPersistedRespondToUser(sessionPath);
+    return sessionPath ? this.hasPersistedRespondToUser(sessionPath) : false;
   }
 
   private pruneFinalizedSessionApprovals(sessionId: string | undefined): boolean {
@@ -802,7 +862,12 @@ export class PausedToolService {
         .find(
           (candidate): candidate is string => typeof candidate === 'string' && candidate.length > 0
         ) ?? null;
-    if (!this.isSessionPersistedFinalized(sessionId, sessionPath)) {
+    const newestRequestedAt = entries
+      .map(entry => entry.requestedAt)
+      .filter((value): value is string => typeof value === 'string' && value.length > 0)
+      .sort()
+      .at(-1);
+    if (!this.isSessionPersistedFinalized(sessionId, sessionPath, newestRequestedAt)) {
       return false;
     }
     for (const entry of entries) {
@@ -852,7 +917,11 @@ export class PausedToolService {
   registerPendingApproval(entry: PendingApprovalEntry): void {
     if (
       entry.sessionId &&
-      this.isSessionPersistedFinalized(entry.sessionId, this.resolveSessionPath(entry))
+      this.isSessionPersistedFinalized(
+        entry.sessionId,
+        this.resolveSessionPath(entry),
+        entry.requestedAt
+      )
     ) {
       console.log(
         `ℹ️ [PausedToolService] Ignoring approval for finalized session ${entry.sessionId}: ${entry.id}`
@@ -1006,17 +1075,10 @@ export class PausedToolService {
       const metadataStatus = typeof metadata?.status === 'string' ? metadata.status : null;
       const approvalStatus =
         typeof metadata?.approvalStatus === 'string' ? metadata.approvalStatus : null;
-      const isPersistedManualWait =
-        response === null &&
-        metadata?.isExecuting === true &&
-        request?.toolName === 'p1_system' &&
-        requestArguments?.action === 'wait_for_message' &&
-        Array.isArray(requestArguments.actions);
       const isStillPending =
         responseStatus === 'pending_approval' ||
         metadataStatus === 'pending' ||
-        approvalStatus === 'pending' ||
-        isPersistedManualWait;
+        approvalStatus === 'pending';
       if (!isStillPending) {
         return null;
       }
@@ -1059,12 +1121,17 @@ export class PausedToolService {
       const sessionPath = path.dirname(path.dirname(toolUseFilePath));
       const sessionId = path.basename(sessionPath);
 
+      if (
+        this.hasPersistedApprovalResolution(sessionPath, toolExecutionId, requestedAt ?? undefined)
+      ) {
+        await this.clearExpiredApprovalState(toolExecutionId, sessionId);
+        return null;
+      }
+
       if (!agentId || !toolName || !requestedAt || !sessionId) {
         return null;
       }
-      // Manual wait_for_message records represent an unresolved human-input pause, not a tool
-      // approval lease. Expiring them on the approval TTL would silently discard a real blocker.
-      if (!isPersistedManualWait && this.isPendingApprovalExpired({ requestedAt })) {
+      if (this.isPendingApprovalExpired({ requestedAt })) {
         await this.reconcileExpiredToolUseApproval(
           toolUseFilePath,
           parsed,
@@ -1078,38 +1145,6 @@ export class PausedToolService {
         metadata?.presentation && typeof metadata.presentation === 'object'
           ? (metadata.presentation as Record<string, any>)
           : metadata;
-      const manualActions =
-        isPersistedManualWait && Array.isArray(requestArguments?.actions)
-          ? requestArguments.actions
-              .map((action: unknown): ManualActionChoice | null => {
-                if (!action || typeof action !== 'object' || Array.isArray(action)) {
-                  return null;
-                }
-                const record = action as Record<string, unknown>;
-                const id = this.normalizeNonEmptyString(record.id);
-                const label = this.normalizeNonEmptyString(record.label);
-                if (!id || !label) {
-                  return null;
-                }
-                return {
-                  id,
-                  label,
-                  ...(record.payload && typeof record.payload === 'object'
-                    ? { payload: record.payload as Record<string, any> }
-                    : {}),
-                };
-              })
-              .filter((action): action is ManualActionChoice => action !== null)
-          : [];
-      const manualSummary =
-        isPersistedManualWait && typeof requestArguments?.summary === 'string'
-          ? requestArguments.summary.trim()
-          : '';
-      const manualDetails =
-        isPersistedManualWait && typeof requestArguments?.details === 'string'
-          ? requestArguments.details.trim()
-          : '';
-
       const entry: PendingApprovalEntry = {
         id: toolExecutionId,
         agentId,
@@ -1138,15 +1173,7 @@ export class PausedToolService {
         sessionPath,
         requestedAt,
         status: 'pending',
-        ...(isPersistedManualWait
-          ? {
-              pausedType: 'manual' as const,
-              manualActions,
-              message: manualDetails || manualSummary || metadata?.message,
-            }
-          : typeof metadata?.message === 'string'
-            ? { message: metadata.message }
-            : {}),
+        ...(typeof metadata?.message === 'string' ? { message: metadata.message } : {}),
         ...(typeof metadata?.approvalRequest === 'string'
           ? { approvalRequest: metadata.approvalRequest }
           : {}),
@@ -1483,7 +1510,13 @@ export class PausedToolService {
     toolExecutionId: string,
     sessionId?: string
   ): string | null {
-    const agentsRoot = path.join(this.storageManager.userDataPath, 'agents');
+    const userDataPath = this.normalizeNonEmptyString(
+      (this.storageManager as unknown as { userDataPath?: unknown }).userDataPath
+    );
+    if (!userDataPath) {
+      return null;
+    }
+    const agentsRoot = path.join(userDataPath, 'agents');
     try {
       const agentIds = fs.readdirSync(agentsRoot);
       const matches: string[] = [];

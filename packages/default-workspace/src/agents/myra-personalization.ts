@@ -157,7 +157,6 @@ Keep the final response short and concrete with proof counts and publish follow-
         'respond_to_user',
         'request_clarification',
         'wait',
-        'wait_for_message',
         'view_tool_result',
         'view_action_input_schema',
         'list_tools',

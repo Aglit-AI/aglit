@@ -22,7 +22,10 @@ import { AgentManagementService } from '../services/agent/agent-management-servi
 import { PausedToolService } from '../services/agent/paused-tool-service';
 import { ChatHistoryService } from '../services/chat/chat-history-service';
 import { updateSessionVoiceMode } from '../services/chat/chat-history-service';
-import { getActiveProviderInvocations } from '../services/chat/chat-orchestrator-service';
+import {
+  getActiveProviderInvocations,
+  isSessionActive,
+} from '../services/chat/chat-orchestrator-service';
 import {
   buildActiveSessionStateMap,
   serializeRecentConversationSummaries,
@@ -45,6 +48,7 @@ import {
 } from './remote-access-public-auth';
 import { RemoteAccessAssetsServer } from './remote-access-assets-server';
 import { buildDesktopLiveStreamStartTimeoutResult } from './remote-access-timeouts';
+import { resolvePendingApprovalIdempotently } from './remote-access-tool-approval';
 
 /**
  * remoteAccessSecurity (from remote-api-access-security-middleware) is the
@@ -694,17 +698,30 @@ const handleToolApproval = async (
     }
 
     if (action === 'approve') {
-      await agentManagementService.approvePendingTool(
-        pendingEntry.agentId,
-        pendingEntry.id,
-        buildFallbackToolInfo(pendingEntry),
-        normalizeRequestString(body.manualActionId)
+      const hadAuthoritativePendingApproval = Boolean(
+        pausedToolService.getPendingApproval(pendingEntry.id)
       );
+      const resolution = await resolvePendingApprovalIdempotently({
+        toolExecutionId: pendingEntry.id,
+        resolve: () =>
+          agentManagementService
+            .approvePendingTool(
+              pendingEntry.agentId,
+              pendingEntry.id,
+              buildFallbackToolInfo(pendingEntry),
+              normalizeRequestString(body.manualActionId)
+            )
+            .then(() => undefined),
+        hadPendingApproval: hadAuthoritativePendingApproval,
+        hasPendingApproval: () => Boolean(pausedToolService.getPendingApproval(pendingEntry.id)),
+      });
       return res.json({
         success: true,
         result: {
           action: 'approve',
           success: true,
+          ...(resolution === 'already_resolved' ? { alreadyResolved: true } : {}),
+          providerActive: isSessionActive(pendingEntry.sessionId ?? targetSessionId ?? ''),
           toolExecutionId: pendingEntry.id,
           toolName: pendingEntry.presentation.displayName || pendingEntry.toolName,
           message: `Approved tool: ${pendingEntry.presentation.displayName || pendingEntry.toolName}`,

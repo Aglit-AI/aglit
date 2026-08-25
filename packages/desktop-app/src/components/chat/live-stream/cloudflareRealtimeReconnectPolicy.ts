@@ -5,6 +5,13 @@ const MEDIA_SESSION_REPLACE_REASONS = new Set([
   'remote-video-track-ended',
   'reconnect-retry',
   'reconnect-attempt-failed',
+  // Cloudflare permits the SCTP transport to be established only once per viewer
+  // session. If its negotiated input channel never opens or later dies, that viewer
+  // session cannot recover control in place. Replace only the subscriber session;
+  // the device's persistent publisher/capture remains shared by every viewer.
+  'input-never-opened',
+  'input-channel-closed',
+  'input-channel-error',
 ]);
 
 const CONTROL_PLANE_FAILURE_REASONS = new Set([

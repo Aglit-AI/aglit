@@ -1,20 +1,16 @@
 /// <reference types="jest" />
 
-import { applyAlwaysAllowedActionsForTool, filterInputSchemaByAllowedActions } from './tool-action-allowlist';
+import {
+  applyAlwaysAllowedActionsForTool,
+  filterInputSchemaByAllowedActions,
+} from './tool-action-allowlist';
 
 describe('tool-action-allowlist', () => {
   it('adds system always-allowed actions when p1_system has restricted actions', () => {
-    const result = applyAlwaysAllowedActionsForTool('p1_system', ['wait_for_message']);
+    const result = applyAlwaysAllowedActionsForTool('p1_system', ['request_clarification']);
 
-    expect(result).toEqual(
-      expect.arrayContaining([
-        'wait_for_message',
-        'execute_tools',
-      ])
-    );
-    expect(result).not.toEqual(
-      expect.arrayContaining(['view_live_streams', 'expand_live_stream'])
-    );
+    expect(result).toEqual(expect.arrayContaining(['request_clarification', 'execute_tools']));
+    expect(result).not.toEqual(expect.arrayContaining(['view_live_streams', 'expand_live_stream']));
   });
 
   it('does not modify non-system tool allowlists', () => {

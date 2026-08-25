@@ -463,6 +463,20 @@ export interface StopChatResponse {
   error?: string;
 }
 
+export interface PendingToolApprovalResponse {
+  success: boolean;
+  error?: string;
+  result?: {
+    action?: 'approve' | 'reject';
+    success?: boolean;
+    alreadyResolved?: boolean;
+    providerActive?: boolean;
+    toolExecutionId?: string;
+    toolName?: string;
+    message?: string;
+  };
+}
+
 export type RemoteSessionEncryptionStatus = {
   ready: boolean;
   e2eEnabled: boolean;
@@ -4067,7 +4081,7 @@ export class RuntimeAPI {
   async approvePendingTool(
     toolExecutionId: string,
     options?: { sessionId?: string; reason?: string; manualActionId?: string }
-  ): Promise<{ success: boolean }> {
+  ): Promise<PendingToolApprovalResponse> {
     const normalizedToolExecutionId = toolExecutionId.trim();
     if (!normalizedToolExecutionId) {
       throw new Error('Tool execution ID is required');
@@ -4078,7 +4092,7 @@ export class RuntimeAPI {
         toolExecutionId: normalizedToolExecutionId,
       })
     );
-    return makeRequest<{ success: boolean }>(
+    return makeRequest<PendingToolApprovalResponse>(
       this.context,
       'POST',
       path,
@@ -4627,7 +4641,7 @@ export const runtimeAPI = {
   approvePendingTool(
     toolExecutionId: string,
     options?: { sessionId?: string; reason?: string; manualActionId?: string }
-  ): Promise<{ success: boolean }> {
+  ): Promise<PendingToolApprovalResponse> {
     return getRuntimeAPI().approvePendingTool(toolExecutionId, options);
   },
 

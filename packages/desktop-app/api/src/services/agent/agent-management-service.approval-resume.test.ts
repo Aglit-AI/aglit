@@ -3,6 +3,9 @@
 
 import { ReadableStream } from 'node:stream/web';
 import { MessageChannel, MessagePort } from 'node:worker_threads';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 if (!(globalThis as any).ReadableStream) {
   (globalThis as any).ReadableStream = ReadableStream;
@@ -191,7 +194,7 @@ describe('AgentManagementService approval resume handling', () => {
     );
   });
 
-  it('resolves an active manual input approval instead of reporting it already in progress', async () => {
+  it('resolves an active clarification approval instead of reporting it already in progress', async () => {
     const harness = await createDesktopAppTestHarness();
     const service = harness.agentManagementService as any;
 
@@ -199,19 +202,19 @@ describe('AgentManagementService approval resume handling', () => {
     jest.spyOn(service.toolApprovalService, 'hasExecutionOwnerPoller').mockReturnValue(true);
 
     const pendingEntry: PendingApprovalEntry = {
-      id: 'approval-active-manual-input',
+      id: 'approval-active-clarification',
       agentId: 'root-agent',
       toolName: 'p1_system',
       presentation: {
         resolvedToolId: 'p1_system',
-        displayName: 'Wait for message',
+        displayName: 'Request clarification',
       },
       arguments: {
-        action: 'wait_for_message',
+        action: 'request_clarification',
         actions: [{ id: 'leave_and_resume', label: 'Leave client, resume safely' }],
       },
-      sessionId: 'task-active-manual-input',
-      sessionPath: '/tmp/task-active-manual-input',
+      sessionId: 'task-active-clarification',
+      sessionPath: '/tmp/task-active-clarification',
       requestedAt: new Date().toISOString(),
       status: 'pending',
       pausedType: 'manual',
@@ -229,6 +232,95 @@ describe('AgentManagementService approval resume handling', () => {
     expect(result.content?.[0]?.type).toBe('text');
     expect(result.content?.[0]?.text).toContain('delegated to polling handler');
     expect(service.toolApprovalService.getPendingApproval(pendingEntry.id)).toBeUndefined();
+  });
+
+  it('persists an approved timeline transition when the stale tool-use snapshot is unreadable', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+    const sessionPath = fs.mkdtempSync(path.join(os.tmpdir(), 'approval-refresh-regression-'));
+    const toolUseDir = path.join(sessionPath, 'tool-use');
+    fs.mkdirSync(toolUseDir, { recursive: true });
+
+    const pendingEntry: PendingApprovalEntry = {
+      id: 'approval-refresh-corrupt-snapshot',
+      agentId: 'root-agent',
+      toolName: 'p1_memory',
+      presentation: {
+        resolvedToolId: 'p1_memory',
+        displayName: 'Memory',
+      },
+      arguments: {
+        action: 'search',
+        query: 'approval refresh regression',
+      },
+      sessionId: 'task-approval-refresh-regression',
+      sessionPath,
+      requestedAt: new Date().toISOString(),
+      status: 'pending',
+    };
+    fs.writeFileSync(
+      path.join(toolUseDir, `2026-08-23T12-00-00Z_${pendingEntry.id}.json`),
+      '{invalid pending snapshot',
+      'utf8'
+    );
+    service.toolApprovalService.registerPendingApproval(pendingEntry);
+    jest.spyOn(service.toolApprovalService, 'hasExecutionOwnerPoller').mockReturnValue(true);
+
+    try {
+      await service.approvePendingTool('root-agent', pendingEntry.id);
+
+      const timelineDir = path.join(sessionPath, 'timeline');
+      const timelineText = fs
+        .readdirSync(timelineDir)
+        .filter(fileName => fileName.endsWith('.jsonl'))
+        .sort()
+        .map(fileName => fs.readFileSync(path.join(timelineDir, fileName), 'utf8'))
+        .join('\n');
+      const approvedEntry = timelineText
+        .split('\n')
+        .filter(Boolean)
+        .map(line => JSON.parse(line) as Record<string, any>)
+        .find(entry => entry.tool_use_id === pendingEntry.id);
+
+      expect(approvedEntry).toEqual(
+        expect.objectContaining({
+          content: 'PENDING_EXECUTION',
+          metadata: expect.objectContaining({
+            approvalStatus: 'approved',
+            isExecuting: true,
+          }),
+        })
+      );
+
+      // Simulate the canonical pending snapshot surviving a failed in-place update. The durable
+      // approved timeline transition must prevent refresh/startup rehydration from reviving it.
+      fs.writeFileSync(
+        path.join(toolUseDir, `2026-08-23T12-00-00Z_${pendingEntry.id}.json`),
+        JSON.stringify({
+          request: { toolName: pendingEntry.toolName, arguments: pendingEntry.arguments },
+          response: { status: 'pending_approval' },
+          timestamp: pendingEntry.requestedAt,
+          metadata: {
+            id: pendingEntry.id,
+            agentId: pendingEntry.agentId,
+            requestedAt: pendingEntry.requestedAt,
+            status: 'pending',
+            approvalStatus: 'pending',
+            presentation: pendingEntry.presentation,
+          },
+        }),
+        'utf8'
+      );
+
+      await expect(
+        service.toolApprovalService.rehydratePendingApproval(pendingEntry.id, {
+          sessionId: pendingEntry.sessionId,
+        })
+      ).resolves.toBeNull();
+      expect(service.toolApprovalService.getPendingApproval(pendingEntry.id)).toBeUndefined();
+    } finally {
+      fs.rmSync(sessionPath, { recursive: true, force: true });
+    }
   });
 
   it('resumes approved background tool executions when a stale SSE response exists but the provider is inactive', async () => {

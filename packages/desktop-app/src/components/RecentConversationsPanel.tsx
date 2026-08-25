@@ -21,7 +21,6 @@ import {
   Plug,
   Search,
   Sparkles,
-  User,
   X,
 } from 'lucide-react';
 
@@ -40,6 +39,7 @@ import {
   resolveConversationDisplayTitle,
 } from '../utils/conversationDisplayTitle';
 import { scheduleForegroundResume } from '../utils/foregroundResume';
+import { requesterEmailFromSession } from '../utils/sessionParticipants';
 import { isTaskBackedSessionId } from '../utils/sessionStreaming';
 import { stripPastedTags } from './chat/PastedContentInput';
 import { resolveToolReason } from './chat/utils/toolReason';
@@ -129,19 +129,6 @@ const isPublicChannelValue = (value?: string | null): boolean => {
     normalized === 'publicchat' || normalized === 'public' || normalized === 'remotepublicchat'
   );
 };
-
-const pickRemoteAuthValue = (value: unknown): string | null => {
-  if (typeof value !== 'string') {
-    return null;
-  }
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-};
-
-const getRemoteAuthInitiatorLabel = (
-  remoteAuth: SessionContext['remoteAuth'] | null | undefined
-): string | null =>
-  pickRemoteAuthValue(remoteAuth?.userEmail) ?? pickRemoteAuthValue(remoteAuth?.apiKeyId);
 
 const isPageActiveForRecentConversationPolling = (): boolean => {
   if (typeof document === 'undefined' || typeof window === 'undefined') {
@@ -861,16 +848,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     () => remoteRouteSessionId || resolveSelectedConversationIdFromPath(pathname),
     [pathname, remoteRouteSessionId]
   );
-  const [remoteAuthApiKeyFilterInput] = React.useState('');
-  const [remoteAuthUserEmailFilterInput] = React.useState('');
-  const remoteAuthApiKeyFilter = React.useMemo(() => {
-    const trimmed = remoteAuthApiKeyFilterInput.trim();
-    return trimmed.length > 0 ? trimmed : undefined;
-  }, [remoteAuthApiKeyFilterInput]);
-  const remoteAuthUserEmailFilter = React.useMemo(() => {
-    const trimmed = remoteAuthUserEmailFilterInput.trim().toLowerCase();
-    return trimmed.length > 0 ? trimmed : undefined;
-  }, [remoteAuthUserEmailFilterInput]);
   const recentConversationsIdentityKey = React.useMemo(() => {
     const normalizedAgentId = agentId?.trim() || null;
     if (isRemoteWorkspaceContext) {
@@ -914,15 +891,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           limit,
           agentId?.trim() || undefined,
           normalizedOffset,
-          {
-            ...(isRemoteWorkspaceContext && remoteAuthApiKeyFilter
-              ? { remoteAuthApiKey: remoteAuthApiKeyFilter }
-              : {}),
-            ...(isRemoteWorkspaceContext && remoteAuthUserEmailFilter
-              ? { remoteAuthUserEmail: remoteAuthUserEmailFilter }
-              : {}),
-            ...(options?.force ? { force: true } : {}),
-          }
+          options?.force ? { force: true } : undefined
         );
         console.log('[RecentConversationsPanel] fetchSummaries:done', {
           requestId,
@@ -945,8 +914,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       isRemoteWorkspaceContext,
       isSharedRemoteWorkspaceContext,
       loadRecentConversations,
-      remoteAuthApiKeyFilter,
-      remoteAuthUserEmailFilter,
       remoteWorkspaceAuthReady,
     ]
   );
@@ -2189,18 +2156,12 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   isConversationHighlighted?.(summary, context) === true;
                 const isSelectedConversation =
                   selectedConversationId === summary.id || isHighlightedConversation;
-                const sessionRemoteAuth = (
-                  summary.sessionContext as
-                    | { remoteAuth?: SessionContext['remoteAuth'] }
-                    | undefined
-                )?.remoteAuth;
-                const initiatorLabel = isSharedRemoteWorkspaceContext
-                  ? getRemoteAuthInitiatorLabel(sessionRemoteAuth)
-                  : null;
+                const requesterEmail = requesterEmailFromSession(summary.sessionContext);
                 const agentMetaLabel = sanitizeTitle(
                   summary.agentName,
                   t('common.sessionHistory.assistant')
                 );
+                const ownerMetaLabel = requesterEmail || agentMetaLabel;
                 const toolExecutionCount = resolveToolExecutionCount(summary, sessionConversation);
                 const toolExecutionCountLabel = formatToolExecutionCount(toolExecutionCount);
                 const conversationHref = disabled
@@ -2277,16 +2238,10 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                           <span className="flex-shrink-0">•</span>
                           <span className="flex-shrink-0">{toolExecutionCountLabel}</span>
                           <span className="flex-shrink-0">•</span>
-                          <span className="flex-shrink-0">{agentMetaLabel}</span>
+                          <span className="min-w-0 truncate">{ownerMetaLabel}</span>
                         </div>
-                        {hasPreviewText || initiatorLabel ? (
+                        {hasPreviewText ? (
                           <div className="mt-0.5 space-y-0.5">
-                            {initiatorLabel ? (
-                              <div className="flex items-start gap-1 text-[10px] text-slate-400/90">
-                                <User size={11} className="mt-[1px] flex-shrink-0 text-slate-400" />
-                                <span className="line-clamp-1">{initiatorLabel}</span>
-                              </div>
-                            ) : null}
                             {assistantPreviewText ? (
                               <div
                                 className={`flex min-w-0 items-center gap-1 text-xs text-neutral-600 ${previewParts.latestIsReasoning ? 'italic' : ''}`}

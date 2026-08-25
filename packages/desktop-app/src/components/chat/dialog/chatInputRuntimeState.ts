@@ -21,6 +21,30 @@ export type ChatInputRuntimeStateDerivationParams = {
   streamKeySessionEntry?: SessionRuntimeEntry;
 };
 
+export const shouldQueueFollowUpForSession = (entry: SessionRuntimeEntry | undefined): boolean =>
+  deriveSessionActivityState(entry).isRunActive;
+
+export const canQueueActiveFollowUp = ({
+  entry,
+  message,
+  isConnectionDegraded,
+  hasPendingAttachments,
+  isPublicLayout,
+}: {
+  entry: SessionRuntimeEntry | undefined;
+  message: string;
+  isConnectionDegraded: boolean;
+  hasPendingAttachments: boolean;
+  isPublicLayout: boolean;
+}): boolean =>
+  Boolean(
+    message.trim() &&
+    shouldQueueFollowUpForSession(entry) &&
+    !isConnectionDegraded &&
+    !hasPendingAttachments &&
+    !isPublicLayout
+  );
+
 export const deriveChatInputRuntimeState = ({
   isVoiceMode,
   message,
@@ -45,7 +69,7 @@ export const deriveChatInputRuntimeState = ({
     message.trim().length > 0 &&
     (isVoiceMode || hasActiveRunSignals)
   );
-  const sendDisabled = !canSend && !hasPendingApprovalForMessage;
+  const sendDisabled = !canSend && !hasPendingApprovalForMessage && !showQueuePendingButton;
 
   return {
     sessionIsActive,

@@ -4,7 +4,7 @@ import { buildSystemPromptWithAssets } from './agent-system-prompt-service';
 import { ROOT_AGENT_ID } from './system/root-agent';
 
 describe('agent system prompt tool approval guidance', () => {
-  it('recommends contextual approval images without making them blocking', () => {
+  it('keeps approval metadata guidance concise', () => {
     const prompt = buildSystemPromptWithAssets({
       id: ROOT_AGENT_ID,
       name: 'Root Agent',
@@ -12,13 +12,10 @@ describe('agent system prompt tool approval guidance', () => {
       toolIds: [],
     } as any);
 
-    expect(prompt).toContain('APPROVAL IMAGES ARE STRONGLY RECOMMENDED BUT OPTIONAL');
-    expect(prompt).toContain(
-      'especially helpful when the user reviews an approval from a phone notification'
-    );
-    expect(prompt).toContain(
-      'The backend ignores a missing or invalid optional image and still creates the approval request'
-    );
+    expect(prompt).toContain('Every tool call needs a 2-4 word user-facing reason');
+    expect(prompt).toContain('a 0-100 risk score');
+    expect(prompt).toContain('Add a direct approval request only when approval is required');
+    expect(prompt).toContain('Approval-gated calls block until Approve or Reject');
   });
 
   it('warns root agent to avoid tool IDs and use question-style approval requests', () => {
@@ -29,23 +26,7 @@ describe('agent system prompt tool approval guidance', () => {
       toolIds: [],
     } as any);
 
-    expect(prompt).toContain('NEVER mention tool IDs like p1_browser');
-    expect(prompt).toContain('phrased as a direct permission question aligned with the action');
-    expect(prompt).toContain('Can I search Google for OpenClaw feedback?');
-    expect(prompt).toContain('For safe actions like p1_avatar speak and p1_system respond_to_user');
-    expect(prompt).toContain(
-      'If the user explicitly asked you to get approval before performing an action, score that action as high risk (76-100)'
-    );
-    expect(prompt).toContain(
-      'Score reversible Google Docs/Sheets/Slides document creation and content edits as moderate risk (26-75), not high risk'
-    );
-    expect(prompt).toContain('entering known credentials into an expected login form');
-    expect(prompt).toContain(
-      'Inputting known credentials, verification codes, account names, or other already-provided login material'
-    );
-    expect(prompt).toContain('creating a new spreadsheet');
-    expect(prompt).toContain('sharing a file externally');
-    expect(prompt).toContain('making purchases');
+    expect(prompt).toContain('consequential external actions 76-100');
     expect(prompt).toContain('APPROVALS ARE NOT CLARIFICATIONS');
     expect(prompt).toContain(
       'call that tool with its normal approval metadata so the user receives native Approve and Reject actions'
@@ -53,20 +34,7 @@ describe('agent system prompt tool approval guidance', () => {
     expect(prompt).toContain(
       'Do not call p1_system request_clarification to ask for the same approval'
     );
-    expect(prompt).toContain('APPROVAL IMAGES ARE STRONGLY RECOMMENDED BUT OPTIONAL');
-    expect(prompt).toContain(
-      'populate x_aglit_ai_tool_approval_image with its /session-assets/<agentId>/<sessionId>/... URI'
-    );
-    expect(prompt).toContain(
-      'reuse a canonical browser or desktop pre-action preview when it clearly shows the exact target and action'
-    );
-    expect(prompt).toContain('Never delay or skip an approval because this field is absent');
-    expect(prompt).toContain(
-      'The backend ignores a missing or invalid optional image and still creates the approval request'
-    );
-    expect(prompt).toContain(
-      'especially helpful when the user reviews an approval from a phone notification'
-    );
+    expect(prompt).toContain('Approval-gated calls block until Approve or Reject');
   });
 
   it('warns custom agents to avoid tool IDs and use question-style approval requests', () => {
@@ -77,15 +45,9 @@ describe('agent system prompt tool approval guidance', () => {
       toolIds: [],
     } as any);
 
-    expect(prompt).toContain('NEVER mention tool IDs like p1_browser');
-    expect(prompt).toContain('phrased as a direct permission question aligned with the action');
-    expect(prompt).toContain('omit x_aglit_ai_approval_request');
-    expect(prompt).toContain(
-      'respond_to_user is a terminal completion signal for the current task, not a way to hand unfinished acceptance criteria to the root agent'
-    );
-    expect(prompt).toContain(
-      'If any required implementation, deploy, validation, proof, notification, or cleanup remains, continue in the same task/session'
-    );
+    expect(prompt).toContain('Add a direct approval request only when approval is required');
+    expect(prompt).toContain('Finish with respond_to_user');
+    expect(prompt).toContain('visible outcomes need fresh visual proof');
   });
 
   it('instructs agents not to use execute_tools while batching is disabled', () => {
@@ -96,9 +58,7 @@ describe('agent system prompt tool approval guidance', () => {
       toolIds: [],
     } as any);
 
-    expect(prompt).toContain('PARALLEL TOOL BATCHING');
-    expect(prompt).toContain('p1_system action="execute_tools" is temporarily disabled');
-    expect(prompt).toContain('Call each needed p1_* or custom_* tool directly');
+    expect(prompt).toContain('execute_tools is disabled; call tools directly.');
   });
 
   it('does not include execute_tools child-shape examples from registered tools', () => {
@@ -114,7 +74,7 @@ describe('agent system prompt tool approval guidance', () => {
     expect(prompt).not.toContain('"name":"p1_file"');
     expect(prompt).not.toContain('"name":"p1_photos"');
     expect(prompt).not.toContain('"name":"mcp__photos-provider__p1_photos"');
-    expect(prompt).toContain('execute_tools is disabled for now');
+    expect(prompt).toContain('execute_tools is disabled; call tools directly.');
   });
 
   it('includes runtime hint guidance to validate visible fixes and attach proof', () => {
@@ -226,14 +186,10 @@ describe('agent system prompt tool approval guidance', () => {
       { autoApproveTools: true }
     );
 
-    expect(prompt).toContain('AUTOPILOT: On. Continue autonomously');
-    expect(prompt).toContain('Do not use p1_system wait_for_message for configured credentials');
-    expect(prompt).toContain('ordinary tool polling');
-    expect(prompt).toContain('"wait N seconds" choices');
-    expect(prompt).toContain('Use wait_for_message only when a real external human decision');
-    expect(prompt).not.toContain(
-      'AUTOPILOT: On. Use p1_system wait_for_message with action choices for passwords'
-    );
+    expect(prompt).toContain('AUTOPILOT: On. Continue recoverable work autonomously');
+    expect(prompt).toContain('use p1_passwords to retrieve configured credentials');
+    expect(prompt).toContain('Approval-gated calls block until Approve or Reject');
+    expect(prompt).not.toContain('wait_for_message');
   });
 
   it('omits p1_file guidance when the agent lacks p1_file access', () => {
@@ -488,10 +444,9 @@ describe('agent system prompt tool approval guidance', () => {
       toolIds: [],
     } as any);
 
-    expect(prompt).toContain('CUSTOM TOOL ROUTING');
-    expect(prompt).toContain('prefer matching direct custom_* tools first');
-    expect(prompt).toContain('continue with p1_browser web control');
-    expect(prompt).toContain('execute_tools is disabled for now');
+    expect(prompt).toContain('For app/site work, prefer the matching custom tool');
+    expect(prompt).toContain('use the browser when none exists');
+    expect(prompt).toContain('execute_tools is disabled; call tools directly.');
     expect(prompt).not.toContain('execute_tools children must use canonical ids in calls[].name');
     expect(prompt).not.toContain('NEVER pass provider-prefixed aliases (mcp__...) in calls[].name');
   });
@@ -545,15 +500,9 @@ describe('agent system prompt tool approval guidance', () => {
       toolIds: [],
     } as any);
 
-    expect(prompt).toContain('Match proof to the todo outcome');
-    expect(prompt).toContain('fresh screenshot, live frame, rendered preview');
-    expect(prompt).toContain('Do not use a random terminal snapshot as primary proof');
-    expect(prompt).toContain('open the exact proof asset with the available image viewer');
-    expect(prompt).toContain('inspect its pixels yourself');
-    expect(prompt).toContain('notification and Tasks-page thumbnail');
-    expect(prompt).toContain('prominent, unobscured, and readable when reduced');
-    expect(prompt).toContain('tiny nested screens');
-    expect(prompt).toContain('Use proof.boundingBox to crop to the relevant result');
+    expect(prompt).toContain('visible outcomes need fresh visual proof');
+    expect(prompt).toContain('completion requires proof of the rendered result');
+    expect(prompt).toContain('inspect that screenshot/image yourself');
   });
 
   it('automatically appends recommended skills when the base prompt omits the macro', () => {

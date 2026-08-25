@@ -77,6 +77,13 @@ export function CompactChatHeader({
 }: CompactChatHeaderProps) {
   const title = chat.title.trim() || 'Chat';
   const ticketLabel = chat.ticketLabel?.trim() || chat.taskId?.trim() || '';
+  const requesterEmail = chat.requestedByEmail?.trim().toLowerCase() || '';
+  const displayParticipants = requesterEmail
+    ? [{ id: requesterEmail, name: requesterEmail, imageUrl: null }]
+    : chat.participants;
+  const metaLabel = [requesterEmail, ticketLabel ? `Task ${ticketLabel}` : '']
+    .filter(Boolean)
+    .join(' • ');
   const isMini = density === 'mini';
   const isMinimizedBar = Boolean(onRestore) && !onExpand && !onMinimize;
   const showAttention = isMinimizedBar && attention !== null;
@@ -116,7 +123,7 @@ export function CompactChatHeader({
         : {})}
     >
       <ParticipantStack
-        participants={chat.participants}
+        participants={displayParticipants}
         density={density}
         inverted={showAttention}
       />
@@ -140,13 +147,13 @@ export function CompactChatHeader({
             {title}
           </span>
         )}
-        {ticketLabel && !isMinimizedBar ? (
+        {metaLabel && !isMinimizedBar ? (
           <span
             className={`block truncate font-medium text-neutral-500 ${
               isMini ? 'text-[11px] leading-tight' : 'text-[11px]'
             }`}
           >
-            Task {ticketLabel}
+            {metaLabel}
           </span>
         ) : null}
       </div>

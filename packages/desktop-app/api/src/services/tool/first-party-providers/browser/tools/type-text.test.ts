@@ -35,6 +35,7 @@ describe('BrowserTypeTextTool', () => {
     const browserService = {
       ensureSessionForAgent: jest.fn().mockResolvedValue({ windowId: '644920543' }),
       executeJavaScript: jest.fn(),
+      clickAtCoordinates: jest.fn().mockResolvedValue({ success: true, tabId: 644920543 }),
       typeWithSpecialKeys: jest
         .fn()
         .mockResolvedValue({ success: true, typingMethod: 'cdp-dispatch' }),
@@ -46,6 +47,33 @@ describe('BrowserTypeTextTool', () => {
       browserService,
     };
   };
+
+  it('focuses explicit coordinates in the target tab before background typing', async () => {
+    const { tool, browserService } = buildTool();
+
+    const runResult = await (tool as any).executeWithBrowser(
+      {
+        text: 'Background tab text',
+        x: 120,
+        y: 640,
+        tabId: 644920543,
+        windowId: '644920543',
+        agentId: 'agent-1',
+      },
+      { sessionId: 'session-1', agentId: 'agent-1' } as ToolExecutionContext
+    );
+
+    expect(runResult.result.isError).toBe(false);
+    expect(browserService.clickAtCoordinates).toHaveBeenCalledWith('session-1', 120, 640, {
+      tabId: 644920543,
+    });
+    expect(browserService.typeWithSpecialKeys).toHaveBeenCalledWith(
+      'session-1',
+      'Background tab text',
+      expect.objectContaining({ tabId: 644920543 })
+    );
+    expect(runResult.result._meta.coordinates).toEqual({ x: 120, y: 640 });
+  });
 
   it('focuses an explicit selector and preserves supplied text exactly', async () => {
     const { tool, browserService } = buildTool();

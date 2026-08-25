@@ -29,12 +29,12 @@ import { MobileDraggableActionRail } from './MobileDraggableActionRail';
 import { shouldUseEmbeddedDesktopFullBleedLayout } from './embeddedDesktopStreamActivation';
 import type { LiveStreamWindowVariant } from './live-stream-props';
 import { resolveLocalCursorCss, shouldRenderLocalCursorOverlay } from './localCursorOverlay';
+import { formatRemoteDesktopControlBanner } from './remoteDesktopInputControl';
+import type { RemoteDesktopInputControlUiState } from './remoteDesktopInputControl';
 import { resolveTinyLandscapeContentGeometry } from './streamViewportGeometry';
 import { shouldUseTinyLandscapeVisualStreamLayout } from './tinyLandscapeVisualStreamLayout';
 import type { VisualStreamType } from './useVisualStreamInteraction';
 import type { LocalCursorOverlayState } from './useWebRtcLiveStreamInteractions';
-import { formatRemoteDesktopControlBanner } from './remoteDesktopInputControl';
-import type { RemoteDesktopInputControlUiState } from './remoteDesktopInputControl';
 import {
   resolveContainedDesktopVideoGeometry,
   resolveStableDesktopSurfaceAspectRatio,
@@ -49,12 +49,12 @@ import {
   shouldSuppressSnapshotFallbackStatus,
   shouldSuppressWebRtcStatusOverlayForContinuity,
 } from './webRtcLiveStreamRenderState';
+import { isKeyboardCaptureEnterInputType } from './webRtcLiveStreamShared';
 import {
   buildPreservedWebRtcFrameKey,
   readPreservedWebRtcFrame,
   rememberPreservedWebRtcFrame,
 } from './webRtcPreservedFrameCache';
-import { isKeyboardCaptureEnterInputType } from './webRtcLiveStreamShared';
 
 type WebRTCLiveStreamPlayerProps = {
   variant?: LiveStreamWindowVariant;
@@ -855,18 +855,23 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         handleVideoMeasurement(true);
       }
     };
-    const scheduleVideoFrameMeasurement = () => {
+    const scheduleFirstDecodedFrameMeasurement = () => {
       if (disposed || typeof requestVideoFrameCallback !== 'function') {
         return;
       }
       videoFrameCallbackId = requestVideoFrameCallback.call(video, () => {
+        videoFrameCallbackId = null;
         measureDecodedFrame();
-        scheduleVideoFrameMeasurement();
       });
     };
 
     measure();
-    scheduleVideoFrameMeasurement();
+    // We only need a decoded-frame callback to make the newly attached stream
+    // renderable. Running this callback for every video frame needlessly invokes
+    // React state setters and reachability reporting at the stream frame rate.
+    // Resolution and lifecycle changes continue to arrive through the media
+    // events and ResizeObserver below.
+    scheduleFirstDecodedFrameMeasurement();
     const rafId = window.requestAnimationFrame(measure);
     const delayedTimer = window.setTimeout(measure, 120);
     const fallbackIntervalId =

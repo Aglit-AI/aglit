@@ -15,6 +15,7 @@ import {
 } from '../../stores/toolPresentationStore';
 import { AnchoredDialog } from '../AnchoredDialog';
 import { SecureImage } from '../shared/SecureMedia';
+import { ApprovalRequestFallback, hasApprovalRequestFallback } from './ApprovalRequestFallback';
 import {
   FormattedToolRequestAndResponse,
   hasFormattedView,
@@ -23,6 +24,7 @@ import {
 import { ToolLiveStreamPreview } from './live-stream/ToolLiveStreamPreview';
 import { isToolExecutionHiddenFromPill } from './shared/ToolExecutionPill';
 import { ToolPillDisplay } from './shared/ToolPillDisplay';
+import { formatToolPresentationCaption } from './shared/ToolTitle';
 import {
   buildExecuteToolsChildren,
   executeToolsChildRequiresApproval,
@@ -456,12 +458,21 @@ function ToolDetailDialogComponent({
     hasVisibleExecuteToolsChildren;
   const detailHasRenderableRequestContent =
     isExecuteToolsDialog && !detailHasArguments ? false : detailHasMeaningfulRequestContent;
+  const showApprovalRequestFallback =
+    isApprovalMode &&
+    !detailHasRenderableRequestContent &&
+    hasApprovalRequestFallback(detailToolArguments, proposalReason ?? fallbackToolReason);
   const preferredRequestViewMode = useMemo<'formatted' | 'stream'>(() => {
-    if (isApprovalMode && detailHasRenderableRequestContent) {
+    if (isApprovalMode && (detailHasRenderableRequestContent || showApprovalRequestFallback)) {
       return 'formatted';
     }
     return hasStreamPreview ? 'stream' : 'formatted';
-  }, [detailHasRenderableRequestContent, hasStreamPreview, isApprovalMode]);
+  }, [
+    detailHasRenderableRequestContent,
+    hasStreamPreview,
+    isApprovalMode,
+    showApprovalRequestFallback,
+  ]);
   const detailCurlCommand = useMemo(
     () => generateCurlCommand(detailPresentation.rawToolName, detailToolArguments),
     [detailPresentation.rawToolName, detailToolArguments]
@@ -501,6 +512,7 @@ function ToolDetailDialogComponent({
   const hasRequestTab =
     hasStreamPreview ||
     detailHasRenderableRequestContent ||
+    showApprovalRequestFallback ||
     (developerModeEnabled && detailHasArguments);
   const hasDetailsPanel = hasRequestTab || hasResult;
   const memoizedResultJson = useMemo(
@@ -719,6 +731,12 @@ function ToolDetailDialogComponent({
     </div>
   );
   const headerToolExecution = isExecuteToolsBatch ? previewExecution : detailExecution;
+  const approvalHeaderPresentation = isApprovalMode
+    ? {
+        label: formatToolPresentationCaption(presentation),
+        icon: presentation.icon,
+      }
+    : undefined;
   const headerTitle = (
     <span className="inline-flex items-center gap-2">
       {headerToolExecution ? (
@@ -727,6 +745,7 @@ function ToolDetailDialogComponent({
           pendingToolApproval={isExecuteToolsBatch ? null : pendingApproval}
           executeToolsChildren={visibleExecuteToolsChildren}
           maxLabelLength={96}
+          presentationOverride={approvalHeaderPresentation}
         />
       ) : null}
     </span>
@@ -872,6 +891,11 @@ function ToolDetailDialogComponent({
                           <pre className="max-h-[40vh] overflow-auto whitespace-pre-wrap rounded bg-neutral-100 p-2 font-mono text-[10px] leading-relaxed text-neutral-700">
                             {detailCurlCommand}
                           </pre>
+                        ) : showApprovalRequestFallback ? (
+                          <ApprovalRequestFallback
+                            args={detailToolArguments}
+                            reason={proposalReason ?? fallbackToolReason}
+                          />
                         ) : detailHasRenderableRequestContent &&
                           detailExecution &&
                           formattedTabsReady.request ? (
@@ -879,6 +903,7 @@ function ToolDetailDialogComponent({
                             execution={detailExecution}
                             showResponse={false}
                             sessionId={derivedSessionId}
+                            showApprovalFallback={isApprovalMode}
                           />
                         ) : detailHasRenderableRequestContent && detailExecution ? (
                           <div className="text-[10px] text-neutral-500">

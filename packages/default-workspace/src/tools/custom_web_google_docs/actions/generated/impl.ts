@@ -116,25 +116,19 @@ export const runToolAction = async (
     const failureMessage = oauthNeedsManualLogin
       ? 'Google OAuth login is required and recoverable by the agent. Do not wait or ask the user; use the opened browser tab and p1_passwords to complete the expected Google login, handle Google consent/interstitial Continue screens, then retry this Google Docs tool.'
       : apiResult.error || `Google Docs API action failed: ${context.action}`;
-    return buildFailureResult(
-      context,
-      APP_ID,
-      target,
-      failureMessage,
-      {
-        reason: oauthNeedsManualLogin ? 'google_oauth_recoverable_by_agent' : apiResult.reason,
-        needsUserAction: oauthNeedsManualLogin ? false : apiResult.needsUserAction,
-        ...(typeof apiResult.status === 'number' ? { status: apiResult.status } : {}),
-        ...(hasRecordEntries(failureData) ? { data: failureData } : {}),
-        ...(oauthRecovery.oauthUrl ? { url: oauthRecovery.oauthUrl } : {}),
-        ...(oauthNeedsManualLogin
-          ? {
-              debugHint:
-                'Opened Google OAuth in browser and ran p1_browser view on that tab for live context. Do not call wait_for_message. Use p1_passwords for the configured Google credentials. Click through Google unverified-app and signing-back-in Continue screens, select requested permission checkboxes if present, complete the login in-browser, then retry.',
-            }
-          : {}),
-      }
-    );
+    return buildFailureResult(context, APP_ID, target, failureMessage, {
+      reason: oauthNeedsManualLogin ? 'google_oauth_recoverable_by_agent' : apiResult.reason,
+      needsUserAction: oauthNeedsManualLogin ? false : apiResult.needsUserAction,
+      ...(typeof apiResult.status === 'number' ? { status: apiResult.status } : {}),
+      ...(hasRecordEntries(failureData) ? { data: failureData } : {}),
+      ...(oauthRecovery.oauthUrl ? { url: oauthRecovery.oauthUrl } : {}),
+      ...(oauthNeedsManualLogin
+        ? {
+            debugHint:
+              'Opened Google OAuth in browser and ran p1_browser view on that tab for live context. Use p1_passwords for the configured Google credentials. Click through Google unverified-app and signing-back-in Continue screens, select requested permission checkboxes if present, complete the login in-browser, then retry.',
+          }
+        : {}),
+    });
   }
 
   const documentId = resolveDocumentId(context.input, apiResult.data);

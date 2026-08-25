@@ -48,14 +48,14 @@ describe('shouldTerminateWebRtcSessionOnStop', () => {
     expect(shouldTerminateWebRtcSessionOnStop('viewer-unmount', false)).toBe(false);
   });
 
-  it('keeps viewer lifecycle stops non-terminating and hard failures terminating', () => {
+  it('terminates inactive viewers while preserving route handoff sessions', () => {
     Object.defineProperty(global, 'window', {
       configurable: true,
       value: { __AGLIT_MOBILE_CLIENT__: false },
     });
 
     expect(shouldTerminateWebRtcSessionOnStop('viewer-unmount', undefined)).toBe(false);
-    expect(shouldTerminateWebRtcSessionOnStop('viewer-inactive', undefined)).toBe(false);
+    expect(shouldTerminateWebRtcSessionOnStop('viewer-inactive', undefined)).toBe(true);
     expect(shouldTerminateWebRtcSessionOnStop('viewer-target-changed', undefined)).toBe(false);
     expect(shouldTerminateWebRtcSessionOnStop('viewer-target-cleared', undefined)).toBe(false);
     expect(shouldTerminateWebRtcSessionOnStop('poll-failure', undefined)).toBe(true);

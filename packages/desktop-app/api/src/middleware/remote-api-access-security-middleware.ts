@@ -684,6 +684,21 @@ async function resolveManagedWorkspaceAgentConfig(
   }
 
   try {
+    // Code-backed workspace resources are authoritative and are not guaranteed to be copied into
+    // the mutable managed-resource snapshot. Use the same scoped resolver as the remote agents
+    // route before consulting the legacy snapshot fallback.
+    const agentService = getAgentManagementService();
+    if (agentService?.getManagedAgentForWorkspace) {
+      const managedAgent = await agentService.getManagedAgentForWorkspace(
+        trimmedWorkspaceId,
+        trimmedAgentId,
+        { skipProviderHydration: true }
+      );
+      if (managedAgent) {
+        return managedAgent;
+      }
+    }
+
     const storageManager = container.resolve<FileStorageManager>('StorageManager');
     const snapshot = await getManagedResourcesSnapshot(storageManager);
     const requestedWorkspaceAliases = getWorkspaceReferenceIdAliases(trimmedWorkspaceId);
@@ -2058,6 +2073,7 @@ export const __testOnly__ = {
   extractScopedRemoteBrowserRouteIds,
   getTrustedWorkspaceEmailSessionIdentity,
   isPlaceholderRemoteAgentId,
+  resolveManagedWorkspaceAgentConfig,
 };
 
 /**

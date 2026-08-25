@@ -7,6 +7,7 @@ jest.mock('@aglit-ai/public-api-client', () => ({
 }));
 
 import { setupGlobalFetchInterceptor } from './fetchWithAuth';
+import { redirectToLogin } from '../hooks/useAuth';
 
 describe('global fetch CSRF recovery', () => {
   const makeResponse = (status: number, body = '{}') =>
@@ -22,6 +23,7 @@ describe('global fetch CSRF recovery', () => {
     }) as Response;
 
   beforeEach(() => {
+    jest.clearAllMocks();
     Object.defineProperty(document, 'cookie', { writable: true, value: 'aglit_csrf_token=old' });
   });
 
@@ -44,4 +46,28 @@ describe('global fetch CSRF recovery', () => {
     expect(originalFetch.mock.calls[1]?.[0]).toBe('/api/users/me');
     expect(new Headers(originalFetch.mock.calls[2]?.[1]?.headers).get('X-AGLIT-CSRF')).toBe('new');
   });
+
+  it('does not redirect the whole app for a scoped authorization failure', async () => {
+    const originalFetch = jest.fn<typeof fetch>().mockResolvedValue(makeResponse(401));
+    window.fetch = originalFetch;
+    setupGlobalFetchInterceptor();
+
+    const response = await window.fetch('/remote-access/api/devices/device-1/stream');
+
+    expect(response.status).toBe(401);
+    expect(redirectToLogin).not.toHaveBeenCalled();
+  });
+
+  it.each(['/users/me', '/api/users/me'])(
+    'redirects after the authoritative auth check %s fails',
+    async path => {
+      const originalFetch = jest.fn<typeof fetch>().mockResolvedValue(makeResponse(401));
+      window.fetch = originalFetch;
+      setupGlobalFetchInterceptor();
+
+      await window.fetch(path);
+
+      expect(redirectToLogin).toHaveBeenCalledTimes(1);
+    }
+  );
 });

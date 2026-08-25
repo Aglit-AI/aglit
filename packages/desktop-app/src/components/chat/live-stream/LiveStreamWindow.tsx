@@ -79,10 +79,7 @@ const summarizeLiveStreamWindowEvent = (
   };
 };
 
-const debugLiveStreamWindow = (
-  source: string,
-  payload: Record<string, unknown>
-): void => {
+const debugLiveStreamWindow = (source: string, payload: Record<string, unknown>): void => {
   if (!isLiveStreamWindowDebugLoggingEnabled()) {
     return;
   }
@@ -119,6 +116,7 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
   browserProfileId,
   hideUserActionsFromAgent,
   variant = 'full',
+  allowPreviewWebRtc = false,
   onClose,
   showControls = true,
   hideWindowHeader = false,
@@ -212,6 +210,7 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
     !deferWebRtc &&
     shouldUseDedicatedWebRtcVisualStream({
       appId: effectiveLiveEvent.appId,
+      allowPreviewWebRtc,
       variant,
       status: effectiveLiveEvent.status,
       sessionId: effectiveLiveEvent.sessionId,
@@ -444,6 +443,7 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
           browserProfileId={browserProfileId}
           hideUserActionsFromAgent={hideUserActionsFromAgent}
           variant={variant}
+          allowPreviewWebRtc={allowPreviewWebRtc}
           onClose={onClose}
           showControls={showControls}
           className={className}

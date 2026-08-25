@@ -530,61 +530,6 @@ describe('PausedToolService pending-approval session sync', () => {
     fs.rmSync(tempRoot, { recursive: true, force: true });
   });
 
-  it('rehydrates persisted manual wait_for_message actions after restart', async () => {
-    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'paused-tool-service-manual-wait-'));
-    const toolExecutionId = 'manual-wait-approval';
-    const sessionId = 'session-manual-wait';
-    const toolUsePath = path.join(tempRoot, 'agents', 'agent-3', 'sessions', sessionId, 'tool-use');
-    fs.mkdirSync(toolUsePath, { recursive: true });
-    fs.writeFileSync(
-      path.join(toolUsePath, `2026-05-18T04-44-32Z_${toolExecutionId}.json`),
-      JSON.stringify({
-        request: {
-          toolName: 'p1_system',
-          arguments: {
-            action: 'wait_for_message',
-            summary: 'Approval required before viewing package.json.',
-            actions: [
-              { id: 'approve_view', label: 'Approve' },
-              { id: 'deny_view', label: 'Deny' },
-            ],
-          },
-        },
-        response: null,
-        timestamp: new Date().toISOString(),
-        metadata: {
-          provider: 'mcp',
-          agentId: 'agent-3',
-          isExecuting: true,
-          resolvedToolId: 'p1_system',
-          displayName: 'System',
-        },
-      }),
-      'utf8'
-    );
-
-    const { storage } = createStorageMock();
-    const service = new PausedToolService({
-      ...storage,
-      userDataPath: tempRoot,
-    } as any);
-    await service.ensureStorageLoaded();
-
-    const entry = await service.rehydratePendingApproval(toolExecutionId, { sessionId });
-
-    expect(entry?.id).toBe(toolExecutionId);
-    expect(entry?.sessionId).toBe(sessionId);
-    expect(entry?.pausedType).toBe('manual');
-    expect(entry?.message).toBe('Approval required before viewing package.json.');
-    expect(entry?.manualActions).toEqual([
-      { id: 'approve_view', label: 'Approve' },
-      { id: 'deny_view', label: 'Deny' },
-    ]);
-    expect(service.getPendingApproval(toolExecutionId)?.status).toBe('pending');
-
-    fs.rmSync(tempRoot, { recursive: true, force: true });
-  });
-
   it('ignores pending approvals for finalized sessions and hides stale paused actions', async () => {
     const { storage } = createStorageMock();
     const service = new PausedToolService(storage as any);
@@ -625,6 +570,7 @@ describe('PausedToolService pending-approval session sync', () => {
       [approvalId]: buildEntry({
         id: approvalId,
         sessionPath,
+        requestedAt: '2026-03-29T19:00:00.000Z',
       }),
     });
 
@@ -634,6 +580,45 @@ describe('PausedToolService pending-approval session sync', () => {
     expect(service.listPendingApprovalsForSession('session-1')).toHaveLength(0);
     expect(service.getSessionPausedAction('session-1')).toBeNull();
     expect(storage.delete).toHaveBeenCalledWith('tool-approvals', approvalId);
+
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  });
+
+  it('keeps a resumed-session approval when respond_to_user evidence belongs to an older turn', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'paused-tool-service-resumed-'));
+    const sessionPath = path.join(tempRoot, 'agents', 'agent-1', 'sessions', 'session-1');
+    const toolUsePath = path.join(sessionPath, 'tool-use');
+    fs.mkdirSync(toolUsePath, { recursive: true });
+    fs.writeFileSync(
+      path.join(toolUsePath, '2026-03-29T19-30-32Z_final.json'),
+      JSON.stringify({
+        request: {
+          toolName: 'p1_system',
+          arguments: { action: 'respond_to_user' },
+        },
+        metadata: {
+          status: 'completed',
+          completedAt: '2026-03-29T19:30:32.629Z',
+        },
+        isError: false,
+      }),
+      'utf8'
+    );
+
+    const { storage } = createStorageMock();
+    (storage as any).userDataPath = tempRoot;
+    const service = new PausedToolService(storage as any);
+    await service.ensureStorageLoaded();
+    service.registerPendingApproval(
+      buildEntry({
+        id: 'approval-resumed-turn',
+        sessionPath,
+        requestedAt: '2026-03-29T20:00:00.000Z',
+      })
+    );
+
+    expect(service.getPendingApproval('approval-resumed-turn')?.status).toBe('pending');
+    expect(service.listPendingApprovalsForSession('session-1')).toHaveLength(1);
 
     fs.rmSync(tempRoot, { recursive: true, force: true });
   });

@@ -70,6 +70,34 @@ type TextSelectionOffsets = {
   focusOffset: number;
 };
 
+const isStaleParentEchoOfActiveEdit = (
+  domValue: string,
+  value: string,
+  lastLocalValue: string,
+  lastPropValue: string
+): boolean => {
+  if (domValue !== lastLocalValue || value === domValue) {
+    return false;
+  }
+  if (domValue.length > lastPropValue.length) {
+    return (
+      value.length >= lastPropValue.length &&
+      value.length <= domValue.length &&
+      domValue.startsWith(value) &&
+      value.startsWith(lastPropValue)
+    );
+  }
+  if (domValue.length < lastPropValue.length) {
+    return (
+      value.length <= lastPropValue.length &&
+      value.length >= domValue.length &&
+      lastPropValue.startsWith(value) &&
+      value.startsWith(domValue)
+    );
+  }
+  return value === lastPropValue;
+};
+
 const isSelectionInside = (container: HTMLElement, node: Node | null): boolean =>
   Boolean(node && (node === container || container.contains(node)));
 
@@ -200,10 +228,12 @@ export const PastedContentInput = memo(function PastedContentInput({
     }
     if (
       document.activeElement === container &&
-      value === lastPropValueRef.current &&
-      domValue === lastValueRef.current &&
-      domValue !== value
+      isStaleParentEchoOfActiveEdit(domValue, value, lastValueRef.current, lastPropValueRef.current)
     ) {
+      // React may render several intermediate state echoes while native input events continue.
+      // Replacing the active DOM with one of those prefixes/suffixes truncates fast typing.
+      // Track the latest acknowledged prop but preserve the newer local edit until state catches up.
+      lastPropValueRef.current = value;
       return;
     }
     lastPropValueRef.current = value;

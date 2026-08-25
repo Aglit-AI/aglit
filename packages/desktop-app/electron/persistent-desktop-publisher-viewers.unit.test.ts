@@ -1,4 +1,7 @@
-import { selectPersistentPublisherViewersToKeep } from './persistent-desktop-publisher-viewers';
+import {
+  selectPersistentPublisherViewersToKeep,
+  shouldStopIdlePersistentPublisher,
+} from './persistent-desktop-publisher-viewers';
 
 describe('selectPersistentPublisherViewersToKeep', () => {
   it('keeps every requested viewer that discovery still lists', () => {
@@ -50,5 +53,26 @@ describe('selectPersistentPublisherViewersToKeep', () => {
         openInputViewerSessionIds: [],
       })
     ).toEqual(new Set(['viewer-a']));
+  });
+
+  it('stops only after both warm scopes and exact viewers have expired', () => {
+    expect(
+      shouldStopIdlePersistentPublisher({
+        orchestrationScopeCount: 1,
+        requestedViewerCount: 0,
+      })
+    ).toBe(false);
+    expect(
+      shouldStopIdlePersistentPublisher({
+        orchestrationScopeCount: 0,
+        requestedViewerCount: 1,
+      })
+    ).toBe(false);
+    expect(
+      shouldStopIdlePersistentPublisher({
+        orchestrationScopeCount: 0,
+        requestedViewerCount: 0,
+      })
+    ).toBe(true);
   });
 });

@@ -19,7 +19,7 @@ const baseConversation = (overrides: Partial<ConversationSummary> = {}): Convers
   }) as ConversationSummary;
 
 describe('recent conversation summary serialization', () => {
-  it('represents wait_for_message active snapshots as active', () => {
+  it('represents awaiting-user active snapshots as active', () => {
     const activeMap = buildActiveSessionStateMap([
       {
         sessionId: 'session-1',

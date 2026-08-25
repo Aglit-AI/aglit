@@ -272,7 +272,7 @@ interface ProviderInvocationRegistryEntry {
   hiddenUntilUserMessage?: boolean;
   /** Prewarm invocation awaiting its first user message */
   prewarm?: boolean;
-  /** Session is intentionally paused inside p1_system wait_for_message */
+  /** Session is intentionally awaiting a durable user follow-up */
   awaitingUserMessage?: boolean;
   /** Session paused by user stop action */
   pausedByUser?: boolean;
@@ -726,10 +726,6 @@ const ACTIVE_INVOCATION_ACTIVITY_PERSIST_INTERVAL_MS = parsePositiveIntOrFallbac
   process.env.AGLIT_ACTIVE_INVOCATION_ACTIVITY_PERSIST_INTERVAL_MS,
   5 * 1000
 ); // default 5 seconds
-const PREWARM_READY_TIMEOUT_MS = Math.max(
-  5_000,
-  Number.parseInt(process.env.AGLIT_PREWARM_READY_TIMEOUT_MS ?? '30000', 10) || 30_000
-);
 const INVOCATION_FIRST_EVENT_TIMEOUT_MS = Math.max(
   1_000,
   Number.parseInt(process.env.AGLIT_INVOCATION_FIRST_EVENT_TIMEOUT_MS ?? '30000', 10) || 30_000
@@ -5026,134 +5022,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
     // Drain the SSE stream - events are handled by the SSE endpoint
     const reader = response.body.getReader();
 
-    if (prewarm) {
-      // For prewarm, keep the SSE stream alive after the model calls wait_for_message
-      // so the provider process stays warm and waiting for the next user message.
-      let readyResolved = false;
-      let readyTimedOut = false;
-      let readyResolve: ((value: boolean) => void) | null = null;
-      let lastPrewarmEvent: {
-        type?: string | null;
-        reason?: string | null;
-        status?: string | null;
-        message?: string | null;
-        error?: string | null;
-      } | null = null;
-
-      const readyPromise = new Promise<boolean>(resolve => {
-        readyResolve = resolve;
-      });
-      const readyTimeout = setTimeout(() => {
-        if (readyResolved) {
-          return;
-        }
-        readyTimedOut = true;
-        readyResolved = true;
-        readyResolve?.(false);
-      }, PREWARM_READY_TIMEOUT_MS);
-
-      const drainPromise = drainSseStream(reader, {
-        stopOnEventTypes: ['session_stop'],
-        onEvent: event => {
-          const type = typeof event.type === 'string' ? event.type : null;
-          if (!type) {
-            return;
-          }
-          lastPrewarmEvent = {
-            type,
-            reason: typeof event.reason === 'string' ? event.reason : null,
-            status: typeof event.status === 'string' ? event.status : null,
-            message: typeof event.message === 'string' ? event.message : null,
-            error: typeof event.error === 'string' ? event.error : null,
-          };
-          if (!readyResolved && type === 'session_finalized') {
-            readyResolved = true;
-            readyResolve?.(true);
-            return;
-          }
-          const toolAction = (() => {
-            if (type !== 'tool_start' && type !== 'tool_started') {
-              return null;
-            }
-            const data =
-              event.data && typeof event.data === 'object'
-                ? (event.data as Record<string, unknown>)
-                : null;
-            if (!data) {
-              return null;
-            }
-            const toolNameRaw = data.toolName ?? data.name;
-            const toolName = typeof toolNameRaw === 'string' ? toolNameRaw.trim() : '';
-            if (toolName !== 'p1_system') {
-              return null;
-            }
-            const args =
-              (data.arguments && typeof data.arguments === 'object'
-                ? (data.arguments as Record<string, unknown>)
-                : null) ??
-              (data.args && typeof data.args === 'object'
-                ? (data.args as Record<string, unknown>)
-                : null) ??
-              (data.input && typeof data.input === 'object'
-                ? (data.input as Record<string, unknown>)
-                : null) ??
-              (data.parameters && typeof data.parameters === 'object'
-                ? (data.parameters as Record<string, unknown>)
-                : null);
-            const action = args?.action;
-            return typeof action === 'string' && action.trim().length > 0 ? action.trim() : null;
-          })();
-          if (!readyResolved && toolAction === 'wait_for_message') {
-            readyResolved = true;
-            readyResolve?.(true);
-          }
-        },
-      })
-        .then(() => {
-          if (!readyResolved) {
-            readyResolved = true;
-            readyResolve?.(false);
-          }
-        })
-        .catch(error => {
-          if (!readyResolved) {
-            readyResolved = true;
-            readyResolve?.(false);
-          }
-          throw error;
-        });
-
-      const ready = await readyPromise;
-      clearTimeout(readyTimeout);
-      if (!ready) {
-        console.warn(
-          `⚠️ [Prewarm] Session ${sessionId} did not reach awaiting_user_message for ${agentId}${readyTimedOut ? ` within ${PREWARM_READY_TIMEOUT_MS}ms` : ''}`,
-          lastPrewarmEvent ?? {}
-        );
-        try {
-          await reader.cancel();
-        } catch {
-          // Ignore cancel errors (connection may already be closed).
-        }
-        void drainPromise.catch(error => {
-          console.warn('[invokeSession] Prewarm stream ended with error:', error);
-        });
-        return false;
-      }
-
-      // Keep draining in the background until the session ends.
-      void drainPromise.catch(error => {
-        console.warn('[invokeSession] Prewarm stream ended with error:', error);
-      });
-
-      return true;
-    }
-
-    const stopOnSystemToolActions = [
-      'respond_to_user',
-      'wait_for_message',
-      'request_clarification',
-    ];
+    const stopOnSystemToolActions = ['respond_to_user', 'request_clarification'];
 
     let firstEventResolve: (() => void) | null = null;
     let launchDeferred = false;

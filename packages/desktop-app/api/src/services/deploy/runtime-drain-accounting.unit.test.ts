@@ -20,12 +20,9 @@ describe('runtime drain accounting', () => {
     }
   );
 
-  it.each(['request_clarification', 'wait_for_message'])(
-    'does not retain a generation for durable handoff %s',
-    action => {
-      expect(filterDrainBlockingToolExecutions([execution(action)])).toEqual([]);
-    }
-  );
+  it('does not retain a generation for a durable clarification handoff', () => {
+    expect(filterDrainBlockingToolExecutions([execution('request_clarification')])).toEqual([]);
+  });
 
   it('reconciles legacy aggregate counts from execution details', () => {
     const terminal = execution('type', 'p1_terminal');

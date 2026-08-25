@@ -130,7 +130,7 @@ export interface ActiveSession {
   toolExecutionActive?: boolean; // True when tools are executing (for loading state)
   hasPendingApproval?: boolean; // True when session is waiting for user approval
   prewarm?: boolean; // True when this is a prewarmed session awaiting first message
-  awaitingUserMessage?: boolean; // True when p1_system wait_for_message is holding the turn
+  awaitingUserMessage?: boolean; // True when the session has handed control back to the user
   pausedAction?: SessionPausedAction | null; // Pending approval details (if available)
   recentPreviewFramePath?: string | null;
   previewFramePath?: string | null;
@@ -1193,24 +1193,14 @@ class SSESubscriptionManager {
           eventType === 'tool_start' &&
           session.status === 'stopped' &&
           (isHiddenToolStart || isCrossAgentToolStart);
-        const systemWaitingAction = (() => {
-          if (eventType !== 'tool_start') {
-            return null;
-          }
-          const toolName = resolvedToolStartData?.toolName;
-          const toolAction = resolvedToolStartData?.toolAction;
-          if (
-            toolName === 'p1_system' &&
-            (toolAction === 'wait_for_message' || toolAction === 'request_clarification')
-          ) {
-            return toolAction;
-          }
-          return null;
-        })();
-        if (systemWaitingAction) {
-          session.status = systemWaitingAction === 'wait_for_message' ? 'active' : 'stopped';
+        const isRequestClarificationStart =
+          eventType === 'tool_start' &&
+          resolvedToolStartData?.toolName === 'p1_system' &&
+          resolvedToolStartData.toolAction === 'request_clarification';
+        if (isRequestClarificationStart) {
+          session.status = 'stopped';
           session.messageStreamActive = false;
-          session.awaitingUserMessage = systemWaitingAction === 'wait_for_message';
+          session.awaitingUserMessage = true;
           session.recentStopAt = undefined;
           this.clearToolExecutionState(sessionId);
         } else if (shouldPreserveStoppedStatusForToolStart) {
@@ -1239,7 +1229,6 @@ class SSESubscriptionManager {
             toolMeta,
             toolData: toolData ?? undefined,
           });
-          const isWaitForMessage = toolName === 'p1_system' && toolAction === 'wait_for_message';
           const isRequestClarification =
             toolName === 'p1_system' && toolAction === 'request_clarification';
           const isRespondToUser = toolName === 'p1_system' && toolAction === 'respond_to_user';
@@ -1252,7 +1241,6 @@ class SSESubscriptionManager {
           return (
             !isUserInitiated &&
             !isHiddenFromConversation &&
-            !isWaitForMessage &&
             !isRequestClarification &&
             !isRespondToUser
           );
@@ -1352,7 +1340,6 @@ class SSESubscriptionManager {
         const toolPayload = normalizedEvent as { data?: Record<string, unknown> | null };
         const resolvedToolCompletionData = resolveToolData(toolPayload);
         const { executionId, toolName, toolAction, hasFinalMessage } = resolvedToolCompletionData;
-        const isWaitForMessage = toolName === 'p1_system' && toolAction === 'wait_for_message';
         const isRequestClarification =
           toolName === 'p1_system' && toolAction === 'request_clarification';
         const isSpeak = toolName === 'p1_system' && toolAction === 'speak';
@@ -1376,13 +1363,13 @@ class SSESubscriptionManager {
           session.hasPendingApproval = false;
           session.pausedAction = null;
         }
-        if (eventType === 'tool_complete' && (isRespondToUser || isSpeak || isWaitForMessage)) {
+        if (eventType === 'tool_complete' && (isRespondToUser || isSpeak)) {
           // Treat respond_to_user completion as turn completion immediately so
           // the UI does not keep showing the session as active while the worker
           // process remains alive for warm reuse/follow-ups.
-          session.status = isRespondToUser || isSpeak ? 'stopped' : 'active';
+          session.status = 'stopped';
           session.messageStreamActive = false;
-          session.awaitingUserMessage = isRespondToUser || isSpeak || isWaitForMessage;
+          session.awaitingUserMessage = true;
           session.recentStopAt = undefined;
           this.clearToolExecutionState(sessionId);
         } else if (eventType === 'tool_complete' && isRequestClarification) {
@@ -1490,9 +1477,9 @@ class SSESubscriptionManager {
     const currentSessionIds = new Set<string>();
     let hasStopOrEndTransition = false;
 
-    // Snapshots can be sparse while a runtime generation reconnects or hands off. Reconcile
-    // entries that are present, but retain absent sessions until an explicit stopped/ended
-    // snapshot or lifecycle event confirms completion.
+    // The backend emits the complete set of active provider invocations in every `sessions`
+    // event. Treat that snapshot as authoritative so a missed terminal event cannot leave a
+    // conversation permanently active in the client.
 
     for (const snapshot of snapshots) {
       const sessionId = snapshot.sessionId ?? snapshot.streamId;
@@ -1695,12 +1682,14 @@ class SSESubscriptionManager {
       }
     }
 
-    // Absence is not a lifecycle transition. During reconnect/deploy handoff an otherwise
-    // healthy invocation may be omitted from one or more snapshots, so only explicit terminal
-    // events or statuses may remove it from the authoritative runtime map.
     for (const sessionId of previousSessions.keys()) {
       if (!currentSessionIds.has(sessionId)) {
-        debugLog(`↔️ [SSEManager] Retaining session omitted from sparse snapshot: ${sessionId}`);
+        debugLog(`🛑 [SSEManager] Removing session absent from active snapshot: ${sessionId}`);
+        sessionEventsManager.unsubscribeFromSession(sessionId);
+        this.sessions.delete(sessionId);
+        this.clearToolExecutionState(sessionId);
+        this.markSessionEnded(sessionId);
+        hasStopOrEndTransition = true;
       }
     }
 

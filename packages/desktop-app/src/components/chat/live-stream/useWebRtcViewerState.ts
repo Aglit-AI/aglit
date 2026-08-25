@@ -9,7 +9,11 @@ type UseWebRtcViewerStateOptions = {
   streamId?: string | null;
 };
 
-export const WEBRTC_HIDDEN_TAB_GRACE_MS = 30_000;
+// A decoded desktop stream is one of the most expensive things a background tab can
+// retain. Keep just enough grace to absorb a quick focus/visibility bounce; the player
+// captures its current frame before this expires, so returning tabs have an immediate
+// visual placeholder while a fresh viewer attaches to the warm publisher.
+export const WEBRTC_HIDDEN_TAB_GRACE_MS = 750;
 
 export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerStateOptions) => {
   const [webRtcRemoteStream, setWebRtcRemoteStream] = useState<MediaStream | null>(null);

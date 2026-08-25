@@ -16,6 +16,7 @@ import {
   getUnprocessedSessionEventStartIndex,
   isExecuteToolsPendingExecution,
   isPendingApprovalExecution,
+  isResolvedApprovalExecution,
   resolveExecuteToolsParentExecutionId,
 } from './chatDialogStateHelpers';
 
@@ -227,9 +228,24 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
       setPendingToolApproval(null);
     }
 
+    const approvalExecutionCandidates = [
+      ...(currentSession?.toolExecutions ?? []),
+      ...(initialSession?.toolExecutions ?? []),
+    ];
     const storePausedAction = storeActiveSession?.pausedAction ?? null;
+    const storePausedActionWasResolved = Boolean(
+      storePausedAction &&
+      approvalExecutionCandidates.some(
+        execution => execution.id === storePausedAction.id && isResolvedApprovalExecution(execution)
+      )
+    );
+    if (storePausedAction && storePausedActionWasResolved) {
+      clearPausedAction(targetSessionId);
+      setPendingToolApproval(prev => (prev?.id === storePausedAction.id ? null : prev));
+    }
     if (
       storePausedAction &&
+      !storePausedActionWasResolved &&
       storePausedAction.status === 'pending' &&
       !wasResolvedApproval(storePausedAction.id)
     ) {
@@ -250,10 +266,7 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
     }
 
     const pendingExecutionCandidates = (() => {
-      const candidates = [
-        ...(currentSession?.toolExecutions ?? []),
-        ...(initialSession?.toolExecutions ?? []),
-      ];
+      const candidates = approvalExecutionCandidates;
       if (candidates.length <= 1) {
         return candidates;
       }

@@ -5,6 +5,7 @@ import { useRemoteScopeStore } from './remoteScopeStore';
 describe('useRemoteScopeStore', () => {
   beforeEach(() => {
     useRemoteScopeStore.setState({
+      cacheEpoch: 0,
       workspaceId: null,
       deviceId: null,
       enabled: false,
@@ -56,6 +57,26 @@ describe('useRemoteScopeStore', () => {
         deviceId: 'device-1',
         resolvedAgentId: 'agent-1',
       },
+    });
+  });
+
+  it('rotates the cache epoch and clears scoped auth metadata on account changes', () => {
+    useRemoteScopeStore.setState({
+      cacheEpoch: 7,
+      authReady: true,
+      activeContext: {
+        workspaceId: 'workspace-1',
+        deviceId: 'device-1',
+        authenticatedEmail: 'user@example.com',
+      },
+    });
+
+    useRemoteScopeStore.getState().bumpCacheEpoch();
+
+    expect(useRemoteScopeStore.getState()).toMatchObject({
+      cacheEpoch: 8,
+      authReady: false,
+      activeContext: null,
     });
   });
 });

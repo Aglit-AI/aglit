@@ -12,10 +12,14 @@ import {
   CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED,
   CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL,
 } from '../src/components/chat/live-stream/cloudflareRealtimeProtocol';
+import { buildRemoteDesktopDisplayMediaOptions } from '../src/components/chat/live-stream/remoteDesktopMediaProfile';
 import type { PersistentDesktopPublisherBridge } from './persistent-desktop-publisher-contract';
 import { capturePersistentDesktopWithRetry } from './persistent-desktop-publisher-capture';
 import type { PersistentDesktopPublisherOrchestration } from './persistent-desktop-publisher-lifecycle';
-import { selectPersistentPublisherViewersToKeep } from './persistent-desktop-publisher-viewers';
+import {
+  selectPersistentPublisherViewersToKeep,
+  shouldStopIdlePersistentPublisher,
+} from './persistent-desktop-publisher-viewers';
 
 declare global {
   interface Window {
@@ -254,7 +258,9 @@ const replaceActivePublisherSession = (reason: string): Promise<void> => {
 
 const captureTargetOnce = async (request: PersistentDesktopPublisherOrchestration) => {
   await window.persistentDesktopPublisher.prepareCapture(request);
-  const capturePromise = navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+  const capturePromise = navigator.mediaDevices.getDisplayMedia(
+    buildRemoteDesktopDisplayMediaOptions()
+  );
   let timeoutId: number | null = null;
   try {
     return await Promise.race([
@@ -336,7 +342,10 @@ const runExactViewerInputWait = async (
         error,
         publisherReplacementsUsed,
       });
-      if (Date.now() - lastStatusAt >= EXACT_VIEWER_STATUS_INTERVAL_MS || action !== 'retry-attach') {
+      if (
+        Date.now() - lastStatusAt >= EXACT_VIEWER_STATUS_INTERVAL_MS ||
+        action !== 'retry-attach'
+      ) {
         lastStatusAt = Date.now();
         window.persistentDesktopPublisher.reportStatus({
           state: 'publishing',
@@ -515,6 +524,29 @@ const pollOrchestration = async () => {
       if (viewersToKeep.has(viewerSessionId)) continue;
       forgetRequestedViewer(viewerSessionId);
       logPublisherEvent('viewer-input-forgotten', { viewerSessionId });
+    }
+    if (
+      shouldStopIdlePersistentPublisher({
+        orchestrationScopeCount: orchestrationScopes.size,
+        requestedViewerCount: requestedViewers.size,
+      })
+    ) {
+      logPublisherEvent('publisher-idle-expired', {
+        idleTtlMs: ORCHESTRATION_SCOPE_TTL_MS,
+      });
+      stopHeartbeat('publisher-idle-expired');
+      await stopPersistentCloudflareRealtimePublisher();
+      capture?.getTracks().forEach(track => track.stop());
+      capture = null;
+      active = null;
+      attachedViewers.clear();
+      attachedViewerScopes.clear();
+      pendingExactViewers.clear();
+      exactViewerWaits.clear();
+      publisherSessionReplacePromise = null;
+      lastPublisherSessionReplaceAt = 0;
+      window.persistentDesktopPublisher.reportStatus({ state: 'booted' });
+      return;
     }
     for (const [viewerSessionId, request] of requestedViewers) {
       if (hasPersistentCloudflareRealtimeViewerInput(viewerSessionId)) continue;

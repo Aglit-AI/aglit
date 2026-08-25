@@ -91,14 +91,25 @@ describe('Chrome extension manifest', () => {
     expect(fallback).toContain('executeScriptViaDebuggerWithResult(tabId, code)');
   });
 
-  it('navigates targeted tabs through CDP without the focus-prone tabs API', () => {
+  it('uses background-safe tab navigation and reserves CDP for active tabs', () => {
     const background = fs.readFileSync(path.join(extensionRoot, 'background.js'), 'utf8');
     const navigateStart = background.indexOf('async function handleNavigateTab');
     const navigateEnd = background.indexOf('async function handleSetNetworkPolicy', navigateStart);
     const navigateHandler = background.slice(navigateStart, navigateEnd);
 
+    expect(navigateHandler).toContain('const navigationResult = tab.active');
     expect(navigateHandler).toContain("sendDebuggerCommand(tab.id, 'Page.navigate'");
-    expect(navigateHandler).not.toContain('chrome.tabs.update(tab.id');
+    expect(navigateHandler).toContain('chrome.tabs.update(tab.id, { url: targetUrl })');
+  });
+
+  it('waits for background tab navigation before proof capture can attach', () => {
+    const background = fs.readFileSync(path.join(extensionRoot, 'background.js'), 'utf8');
+    const openStart = background.indexOf('async function handleOpenTab');
+    const openEnd = background.indexOf('async function handleNavigateTab', openStart);
+    const openHandler = background.slice(openStart, openEnd);
+
+    expect(openHandler).toContain('await waitForTabLoad(created.id, readinessTimeoutMs');
+    expect(openHandler).toContain('candidateTab?.url || candidateTab?.pendingUrl');
   });
 
   it('bounds background-tab screenshots and resets a poisoned debugger attachment', () => {
@@ -112,7 +123,9 @@ describe('Chrome extension manifest', () => {
     );
     expect(captureHandler).toContain('screenshotCommandTimeoutMs');
     expect(captureHandler).toContain('captureBeyondViewport: false');
-    expect(captureHandler).toContain("typeof message?.fromSurface === 'boolean' ? message.fromSurface : false");
+    expect(captureHandler).toContain(
+      "typeof message?.fromSurface === 'boolean' ? message.fromSurface : false"
+    );
     expect(captureHandler).not.toContain('isLikelyBlackJpegBase64');
     expect(captureHandler).toContain("format: 'jpeg'");
     expect(captureHandler).toContain('debuggerActiveOperationCounts.delete(tab.id)');

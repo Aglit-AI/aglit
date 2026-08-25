@@ -14,6 +14,7 @@ import {
   mergeSessionContext,
   useSessionConversationStore,
 } from '../../../stores/sessionConversationStore';
+import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import {
   INITIAL_SESSION_HISTORY_PAGE_SIZE,
   RECENT_TOOL_HYDRATION_FORCE_COOLDOWN_MS,
@@ -241,64 +242,18 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         .getState()
         .updateConversation(normalized.id, conversationForState);
 
-      const normalizedPausedAction = conversationForState.pausedAction ?? null;
-      const hasPendingApprovalFromTools = (conversationForState.toolExecutions ?? []).some(
-        execution => {
-          const approvalStatus =
-            typeof execution.approvalStatus === 'string'
-              ? execution.approvalStatus.trim().toLowerCase()
-              : '';
-          const metadataApprovalStatus =
-            typeof execution.metadata?.approvalStatus === 'string'
-              ? execution.metadata.approvalStatus.trim().toLowerCase()
-              : '';
-          return (
-            approvalStatus === 'pending' ||
-            approvalStatus === 'pending_approval' ||
-            approvalStatus === 'awaiting_approval' ||
-            metadataApprovalStatus === 'pending' ||
-            metadataApprovalStatus === 'pending_approval' ||
-            metadataApprovalStatus === 'awaiting_approval'
-          );
-        }
-      );
-      const hasPendingApproval =
-        normalizedPausedAction?.status === 'pending' ||
-        conversationForState.sessionContext?.hasPendingApproval === true ||
-        (!options?.fromServer && hasPendingApprovalFromTools);
-      const hasExecutingTool = (conversationForState.toolExecutions ?? []).some(execution => {
-        const metadataStatus =
-          typeof execution.metadata?.status === 'string'
-            ? execution.metadata.status.trim().toLowerCase()
-            : '';
-        return execution.metadata?.isExecuting === true || metadataStatus === 'executing';
-      });
-      const provider =
-        normalizeProviderInput(
-          conversationForState.sessionContext?.providerSettings?.chatProvider ?? undefined
-        ) ?? undefined;
+      const authoritativeActivity = useSessionStreamingStore
+        .getState()
+        .getActivityState(normalized.id);
       if (
         options?.fromServer &&
         sessionIdRef.current === normalized.id &&
-        !hasPendingApproval &&
-        !hasExecutingTool
+        !authoritativeActivity.isRunActive
       ) {
         setLoading(false);
         setStreamingOutput('');
         syntheticFillerTextRef.current = null;
         streamingBufferRef.current = '';
-      }
-      if (hasPendingApproval || hasExecutingTool) {
-        markSessionActive(normalized.id, {
-          agentId: conversationForState.agentId,
-          agentName: conversationForState.agentName,
-          title: conversationForState.title,
-          provider,
-          lastActivity: ensureDate(conversationForState.lastActivity).getTime(),
-          isStreaming: hasExecutingTool && !hasPendingApproval,
-          hasPendingApproval,
-          pausedAction: normalizedPausedAction,
-        });
       }
 
       // Only update local state if this is the currently active session in this controller

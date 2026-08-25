@@ -198,6 +198,35 @@ describe('ToolDetailDialog', () => {
     await cleanup();
   });
 
+  it('renders backend tool name and action in an approval header', async () => {
+    const { host, cleanup } = await renderDialog(
+      <ToolDetailDialog
+        execution={null}
+        pendingApproval={
+          {
+            id: 'approval-browser-close',
+            type: 'tool',
+            status: 'pending',
+            createdAt: Date.now(),
+            message: 'Closing approval details',
+            tool: {
+              name: 'p1_browser',
+              displayName: 'Browser',
+              arguments: {
+                action: 'close_tab',
+                x_aglit_ai_tool_reason: 'Closing approval details',
+              },
+            },
+          } as any
+        }
+        onClose={jest.fn()}
+      />
+    );
+
+    expect(host.textContent).toContain('Browser (Close Tab) Closing approval details');
+    await cleanup();
+  });
+
   it('shows response tab content when result exists', async () => {
     // Response tab should render result content when present.
     const { host, cleanup } = await renderDialog(
@@ -294,6 +323,77 @@ describe('ToolDetailDialog', () => {
     );
 
     expect(host.querySelector('img[alt="Approval context"]')).not.toBeNull();
+    await cleanup();
+  });
+
+  it('renders safe request details when an approval has no specialized preview', async () => {
+    const { host, cleanup } = await renderDialog(
+      <ToolDetailDialog
+        execution={null}
+        pendingApproval={
+          {
+            id: 'pending-generic-preview',
+            status: 'pending',
+            approvalRequest: 'Approve creating the report?',
+            tool: {
+              name: 'p1_custom',
+              displayName: 'Reports',
+              arguments: {
+                payload: { action: 'create_report', title: 'Quarterly report' },
+                x_aglit_ai_tool_reason: 'Creating report',
+                api_key: 'must-not-render',
+              },
+            },
+          } as any
+        }
+        onClose={jest.fn()}
+        onApprove={jest.fn()}
+        onReject={jest.fn()}
+      />
+    );
+
+    expect(host.textContent).toContain('Request details');
+    expect(host.textContent).toContain('Payload · Action');
+    expect(host.textContent).toContain('create_report');
+    expect(host.textContent).toContain('Quarterly report');
+    expect(host.textContent).not.toContain('must-not-render');
+    expect(host.textContent).not.toContain('x_aglit_ai_tool_reason');
+
+    await cleanup();
+  });
+
+  it('renders safe request details for an agent action without a specialized preview', async () => {
+    const { host, cleanup } = await renderDialog(
+      <ToolDetailDialog
+        execution={null}
+        pendingApproval={
+          {
+            id: 'pending-agent-status-preview',
+            status: 'pending',
+            approvalRequest: 'Approve agent status preview validation?',
+            tool: {
+              name: 'p1_agent',
+              displayName: 'Agent',
+              arguments: {
+                action: 'status',
+                agentId: 'aglit-agle-agent',
+                x_aglit_ai_tool_reason: 'Checking agent status preview',
+              },
+            },
+          } as any
+        }
+        onClose={jest.fn()}
+        onApprove={jest.fn()}
+        onReject={jest.fn()}
+      />
+    );
+
+    expect(host.textContent).toContain('Request details');
+    expect(host.textContent).toContain('Action');
+    expect(host.textContent).toContain('status');
+    expect(host.textContent).toContain('Agent Id');
+    expect(host.textContent).toContain('aglit-agle-agent');
+
     await cleanup();
   });
 

@@ -327,7 +327,7 @@ describe('CloudflareRealtimePublisher', () => {
       videoTrack,
       expect.objectContaining({
         direction: 'sendonly',
-        sendEncodings: [{ maxBitrate: 12_000_000, maxFramerate: 30 }],
+        sendEncodings: [{ maxBitrate: 10_000_000, maxFramerate: 24 }],
       })
     );
   });

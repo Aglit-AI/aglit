@@ -56,7 +56,11 @@ import {
   isLowLevelInteractionAnnotation,
   isScopedRemoteChat,
 } from './webRtcLiveStreamShared';
-import { claimWebRtcViewerForStream, releaseWebRtcViewerForStream } from './webRtcLiveStreamState';
+import {
+  claimWebRtcViewerForStream,
+  releaseWebRtcViewerForStream,
+  subscribeWebRtcViewerAvailability,
+} from './webRtcLiveStreamState';
 
 const buildActionFrameMap = (
   visualFrames: ReturnType<typeof getVisualFrames>,
@@ -504,17 +508,32 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     }
 
     const ownerToken = webRtcViewerOwnerTokenRef.current;
-    const claimed = claimWebRtcViewerForStream(webRtcStateKey, ownerToken);
-    setWebRtcViewerClaimed(claimed);
-    if (!claimed) {
-      console.warn('[WebRTCLiveStreamWindow] Skipping duplicate WebRTC viewer mount', {
-        sessionId,
-        streamId,
-        webRtcStateKey,
-      });
-    }
+    let disposed = false;
+    let reportedWaiting = false;
+    const claimViewer = () => {
+      if (disposed) {
+        return;
+      }
+      const claimed = claimWebRtcViewerForStream(webRtcStateKey, ownerToken);
+      setWebRtcViewerClaimed(claimed);
+      if (!claimed && !reportedWaiting) {
+        reportedWaiting = true;
+        console.info('[WebRTCLiveStreamWindow] Waiting for existing viewer handoff', {
+          sessionId,
+          streamId,
+          webRtcStateKey,
+        });
+      }
+    };
+
+    // Subscribe before the first claim so an overlapping minimized/fullscreen handoff cannot
+    // release ownership in the gap between a failed claim and listener registration.
+    const unsubscribe = subscribeWebRtcViewerAvailability(webRtcStateKey, claimViewer);
+    claimViewer();
 
     return () => {
+      disposed = true;
+      unsubscribe();
       releaseWebRtcViewerForStream(webRtcStateKey, ownerToken);
     };
   }, [sessionId, shouldAttachDedicatedWebRtc, streamId, webRtcStateKey]);
@@ -534,6 +553,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     !isPreview &&
     hasInteractionContext &&
     webRtcConnected &&
+    webRtcInputReady &&
     canDispatchDesktopInput;
   useEffect(() => {
     if (streamType !== 'desktop' || !shouldAttachOwnedDedicatedWebRtc) {
@@ -1212,11 +1232,12 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         onTakeDesktopControl={
           streamType === 'desktop'
             ? () => {
-                setDesktopInputControl(previous => ({
-                  ...previous,
-                  hasControl: true,
-                }));
-                takeDesktopInputControlRef.current?.();
+                const requestTakeControl = takeDesktopInputControlRef.current;
+                if (requestTakeControl) {
+                  requestTakeControl();
+                  return;
+                }
+                void handleRetryWebRtcConnection();
               }
             : undefined
         }

@@ -260,6 +260,14 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
     if (args?.tabId !== undefined && this.getTabId(args) === undefined) {
       throw new Error('tabId must be a number');
     }
+    const hasX = args?.x !== undefined;
+    const hasY = args?.y !== undefined;
+    if (hasX !== hasY) {
+      throw new Error('x and y must be provided together');
+    }
+    if (hasX && (!Number.isFinite(Number(args.x)) || !Number.isFinite(Number(args.y)))) {
+      throw new Error('x and y must be finite numbers');
+    }
   }
 
   protected async executeWithBrowser(
@@ -310,6 +318,7 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
         ? 'selectAllDelete'
         : 'none';
     let focusedBySelector: SelectorFocusResolution | undefined;
+    let focusedAtCoordinates: { x: number; y: number } | undefined;
 
     if (selector) {
       const focusResult = await this.focusEditableFromSelector({
@@ -336,6 +345,31 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
         return { result, sessionId, skipAutomaticCapture: true };
       }
       focusedBySelector = focusResult.resolution;
+    } else if (args?.x !== undefined && args?.y !== undefined) {
+      const x = Number(args.x);
+      const y = Number(args.y);
+      const clickResult = await this.browserService.clickAtCoordinates(sessionId, x, y, {
+        tabId: resolvedTabId,
+      });
+      if (clickResult?.success !== true) {
+        const result: CallToolResult = {
+          content: [
+            {
+              type: 'text',
+              text: `Browser type failed: ${clickResult?.error || 'Failed to focus coordinates'}`,
+            },
+          ],
+          isError: true,
+          _meta: {
+            action: 'type_text',
+            agentId,
+            tabId: resolvedTabId,
+            coordinates: { x, y },
+          },
+        };
+        return { result, sessionId, skipAutomaticCapture: true };
+      }
+      focusedAtCoordinates = { x, y };
     }
 
     let typeResult: any;
@@ -369,6 +403,7 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
           ...(focusedBySelector
             ? { selector: focusedBySelector.selector, selectorResolution: focusedBySelector }
             : {}),
+          ...(focusedAtCoordinates ? { coordinates: focusedAtCoordinates } : {}),
         },
       };
       return { result, sessionId, skipAutomaticCapture: true };
@@ -423,6 +458,7 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
         ...(focusedBySelector
           ? { selector: focusedBySelector.selector, selectorResolution: focusedBySelector }
           : {}),
+        ...(focusedAtCoordinates ? { coordinates: focusedAtCoordinates } : {}),
       },
     };
 

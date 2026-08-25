@@ -18,7 +18,7 @@ class TestDataChannel {
   }
 }
 
-const makePeer = () => {
+const makePeer = (options?: { inputReadyState?: RTCDataChannelState }) => {
   const channels: Array<{ label: string; channel: TestDataChannel }> = [];
   return {
     channels,
@@ -29,6 +29,9 @@ const makePeer = () => {
     removeEventListener: jest.fn(),
     createDataChannel: jest.fn((label: string) => {
       const channel = new TestDataChannel();
+      if (label === 'aglit-remote-desktop-input-v1' && options?.inputReadyState) {
+        channel.readyState = options.inputReadyState;
+      }
       channels.push({ label, channel });
       return channel;
     }),
@@ -64,6 +67,35 @@ describe('CloudflareRealtimeViewer control plane', () => {
       Object.defineProperty(globalThis, 'window', originalWindowDescriptor);
     } else {
       Reflect.deleteProperty(globalThis, 'window');
+    }
+  });
+
+  it('observes source discovery when viewer-session creation fails first', async () => {
+    jest.useFakeTimers();
+    try {
+      const api = {
+        createSession: jest.fn(async () => {
+          throw new Error('viewer session unavailable');
+        }),
+        addTracks: jest.fn(),
+        renegotiate: jest.fn(),
+        establishDataChannelTransport: jest.fn(),
+        addDataChannels: jest.fn(),
+        closeSession: jest.fn(async () => undefined),
+      };
+      const viewer = new CloudflareRealtimeViewer({
+        api,
+        correlationId: 'viewer:session-fails-before-source',
+        getSource: jest.fn(async () => {
+          throw new Error('publisher source unavailable');
+        }),
+      });
+
+      await expect(viewer.connect()).rejects.toThrow('viewer session unavailable');
+      await viewer.close();
+      await jest.advanceTimersByTimeAsync(150);
+    } finally {
+      jest.useRealTimers();
     }
   });
 
@@ -136,7 +168,43 @@ describe('CloudflareRealtimeViewer control plane', () => {
     }
   });
 
-  it('keeps decoded video when input closes during visual negotiation', async () => {
+  it('replaces only the viewer session when its input channel never opens', async () => {
+    jest.useFakeTimers();
+    try {
+      const firstPeer = makePeer({ inputReadyState: 'connecting' });
+      const replacementPeer = makePeer();
+      const api = createViewerSessionApi();
+      const viewer = new CloudflareRealtimeViewer({
+        api,
+        correlationId: 'viewer:input-never-opened',
+        createPeer: jest
+          .fn()
+          .mockReturnValueOnce(firstPeer as unknown as RTCPeerConnection)
+          .mockReturnValueOnce(replacementPeer as unknown as RTCPeerConnection),
+        getSource: async () => ({
+          publisherSessionId: 'publisher-media',
+          videoTrackName: 'desktop-video',
+        }),
+      });
+
+      await viewer.connect();
+      await jest.advanceTimersByTimeAsync(5_000);
+      // Let the zero-delay reconnect start and its bounded old-session cleanup settle.
+      await jest.advanceTimersByTimeAsync(1_500);
+      for (let attempt = 0; attempt < 30 && api.createSession.mock.calls.length < 2; attempt += 1) {
+        await Promise.resolve();
+      }
+
+      expect(api.createSession).toHaveBeenCalledTimes(2);
+      expect(firstPeer.close).toHaveBeenCalled();
+      expect(getInputChannel(replacementPeer)?.readyState).toBe('open');
+      await viewer.close();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('replaces the viewer after input closes during visual negotiation', async () => {
     jest.useFakeTimers();
     try {
       const firstPeer = makePeer();
@@ -220,8 +288,8 @@ describe('CloudflareRealtimeViewer control plane', () => {
         await Promise.resolve();
       }
 
-      expect(api.createSession).toHaveBeenCalledTimes(1);
-      expect(firstPeer.close).not.toHaveBeenCalled();
+      expect(api.createSession).toHaveBeenCalledTimes(2);
+      expect(firstPeer.close).toHaveBeenCalled();
       await viewer.close();
     } finally {
       jest.useRealTimers();
@@ -766,6 +834,59 @@ describe('CloudflareRealtimeViewer control plane', () => {
     }
   };
 
+  it('retries take-control until the publisher acknowledges this viewer', async () => {
+    jest.useFakeTimers({ now: 1_700_000_000_000 });
+    try {
+      const peer = makePeer();
+      const api = createViewerSessionApi();
+      const viewer = new CloudflareRealtimeViewer({
+        api,
+        correlationId: 'viewer:take-control-retry',
+        createPeer: () => peer as unknown as RTCPeerConnection,
+        getSource: async () => ({
+          publisherSessionId: 'publisher-media',
+          videoTrackName: 'desktop-video',
+        }),
+      });
+
+      await viewer.connect();
+      const channel = getInputChannel(peer)!;
+      const takeControlCount = () =>
+        channel.send.mock.calls.filter(([value]) => {
+          try {
+            return JSON.parse(String(value)).type === 'takeControl';
+          } catch {
+            return false;
+          }
+        }).length;
+
+      viewer.takeControl();
+      await Promise.resolve();
+      expect(takeControlCount()).toBe(1);
+
+      await jest.advanceTimersByTimeAsync(750);
+      expect(takeControlCount()).toBe(2);
+
+      channel.emit('message', {
+        data: JSON.stringify({
+          type: 'inputControlState',
+          protocolVersion: 2,
+          connectedEmails: [],
+          connectedViewerCount: 1,
+          hasControl: true,
+          ownerViewerSessionId: 'viewer-silent-1',
+        }),
+      });
+      const acknowledgedCount = takeControlCount();
+      await jest.advanceTimersByTimeAsync(2_250);
+      expect(takeControlCount()).toBe(acknowledgedCount);
+
+      await viewer.close();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('keeps decoded video after a missed input heartbeat', async () => {
     jest.useFakeTimers({ now: 1_700_000_000_000 });
     try {
@@ -855,7 +976,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
     }
   });
 
-  it('re-arms a hidden-tab reconnect instead of dropping it', async () => {
+  it('reconnects while a browser tab is hidden', async () => {
     jest.useFakeTimers({ now: 1_700_000_000_000 });
     const previousDocument = Object.getOwnPropertyDescriptor(globalThis, 'document');
     const hiddenDocument = {
@@ -886,10 +1007,9 @@ describe('CloudflareRealtimeViewer control plane', () => {
       (firstPeer as { connectionState: RTCPeerConnectionState }).connectionState = 'failed';
       getPeerListener(firstPeer, 'connectionstatechange')?.({});
       await jest.advanceTimersByTimeAsync(0);
-      expect(api.createSession).toHaveBeenCalledTimes(1);
-
-      hiddenDocument.visibilityState = 'visible';
-      await waitForReplacementSession(api);
+      for (let attempt = 0; attempt < 30 && api.createSession.mock.calls.length < 2; attempt += 1) {
+        await Promise.resolve();
+      }
 
       expect(api.createSession).toHaveBeenCalledTimes(2);
       expect(firstPeer.close).toHaveBeenCalled();

@@ -3694,7 +3694,7 @@ async function handleListTabs() {
     tabs: tabs.map(tab => ({
       id: tab.id,
       index: tab.index,
-      url: tab.url,
+      url: tab.url || tab.pendingUrl,
       title: tab.title,
       active: tab.active,
       windowId: tab.windowId,
@@ -3750,14 +3750,26 @@ async function handleOpenTab(message) {
     };
   }
 
-  if (created?.id && waitForLoad && timeoutMs > 0) {
-    // Best-effort: wait for load so callers can immediately run scripts against the tab.
-    await waitForTabLoad(created.id, timeoutMs).catch(() => null);
+  let finalTab = created;
+  if (created?.id) {
+    // Do not let the caller's automatic proof capture attach a debugger while Chrome is still
+    // committing the initial navigation. That race can leave background tabs permanently blank.
+    const readinessTimeoutMs =
+      waitForLoad && timeoutMs > 0 ? timeoutMs : Math.min(timeoutMs || 5000, 5000);
+    finalTab =
+      (await waitForTabLoad(created.id, readinessTimeoutMs, {
+        acceptTab: candidateTab => {
+          const candidateUrl = String(candidateTab?.url || candidateTab?.pendingUrl || '').trim();
+          return Boolean(candidateUrl && !candidateUrl.toLowerCase().startsWith('about:blank'));
+        },
+      }).catch(() => null)) || created;
   }
 
   return {
     ok: true,
     tabId: created?.id,
+    url: finalTab?.url || finalTab?.pendingUrl || url,
+    title: finalTab?.title || '',
     ...(fileSchemeAccessAllowed !== undefined ? { fileSchemeAccessAllowed } : {}),
   };
 }
@@ -3784,16 +3796,17 @@ async function handleNavigateTab(message) {
     const currentUrl = String(tab.url || tab.pendingUrl || '');
     const shouldWaitForLoad =
       message?.waitForLoad === true && !isHashOnlyNavigation(currentUrl, targetUrl);
-    // chrome.tabs.update({ url }) can activate Chrome on macOS when the target is
-    // the active tab in a background window. Navigation is automation, not a
-    // request to raise the browser, so use the same tab-scoped CDP channel as
-    // click/type/screenshot and fail closed if that channel is unavailable.
-    const navigationResult = await withTabDebuggerActionLock(tab.id, () =>
-      withDebugger(tab.id, async () => {
-        await sendDebuggerCommand(tab.id, 'Page.enable');
-        return await sendDebuggerCommand(tab.id, 'Page.navigate', { url: targetUrl });
-      })
-    );
+    // Updating an inactive tab is background-safe on both macOS and Windows and avoids a slow
+    // debugger attachment during navigation. Keep CDP for active tabs because tabs.update can
+    // raise an active tab's background window on macOS.
+    const navigationResult = tab.active
+      ? await withTabDebuggerActionLock(tab.id, () =>
+          withDebugger(tab.id, async () => {
+            await sendDebuggerCommand(tab.id, 'Page.enable');
+            return await sendDebuggerCommand(tab.id, 'Page.navigate', { url: targetUrl });
+          })
+        )
+      : await chrome.tabs.update(tab.id, { url: targetUrl }).then(() => null);
     if (navigationResult?.errorText) {
       throw new Error(navigationResult.errorText);
     }

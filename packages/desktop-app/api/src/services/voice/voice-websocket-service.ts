@@ -1978,20 +1978,6 @@ class VoiceWebSocketService {
               return false;
             })();
 
-            // Check for wait_for_message with actions - keeps mic active for user response
-            const isRequestUserInput = (() => {
-              if (toolName === 'p1_system') {
-                const systemArgs = (args ?? {}) as Partial<P1SystemInput> & {
-                  action?: string;
-                  actions?: unknown;
-                };
-                return (
-                  systemArgs.action === 'wait_for_message' && Array.isArray(systemArgs.actions)
-                );
-              }
-              return false;
-            })();
-
             const normalizedApprovalStatus =
               typeof metadata?.approvalStatus === 'string'
                 ? metadata.approvalStatus.trim().toLowerCase()
@@ -2067,7 +2053,6 @@ class VoiceWebSocketService {
             const skipToolReason =
               isAvatarSpeak ||
               isRespondToUserMessage ||
-              isRequestUserInput ||
               wasPendingApproval ||
               hasApprovalRequest ||
               hiddenFromConversation;
@@ -2196,41 +2181,6 @@ class VoiceWebSocketService {
               }
             }
 
-            // Handle wait_for_message with actions - speak the summary and keep mic active
-            if (isRequestUserInput && routingSessionId) {
-              const summary = (args as Record<string, unknown>)?.summary;
-              if (typeof summary === 'string' && summary.trim().length > 0) {
-                voiceLog(
-                  `🗣️ [VoiceWS] Request user input: "${summary.slice(0, 50)}..." - keeping mic active`
-                );
-                void this.queueSpeech(routingSessionId, summary);
-
-                // In strict wake-word mode we keep gating enabled.
-                if (!STRICT_WAKE_WORD_ONLY) {
-                  // Keep mic active - don't require wake word for response
-                  session.awaitingWakeWord = false;
-                }
-
-                // Send as llm_chunk for dialog display
-                if (!globalLlmStarted) {
-                  globalLlmStarted = true;
-                  this.sendJson(session.ws, { type: 'llm_start', timestamp: Date.now() });
-                }
-                this.sendJson(session.ws, {
-                  type: 'llm_chunk',
-                  text: summary,
-                  spoken: true,
-                  timestamp: Date.now(),
-                });
-                // End streaming so UI doesn't stay stuck in loading while awaiting user input.
-                this.sendJson(session.ws, {
-                  type: 'llm_end',
-                  text: summary,
-                  timestamp: Date.now(),
-                });
-                this.startConversationGracePeriod(session);
-              }
-            }
             return;
           }
 
@@ -4083,7 +4033,6 @@ class VoiceWebSocketService {
 
     if (normalized === 'p1_system' || normalized.startsWith('p1_system')) {
       if (action === 'respond_to_user') return 'Wrap up the response';
-      if (action === 'wait_for_message') return 'Wait for user message';
       return 'Use system tools';
     }
 
@@ -4349,9 +4298,8 @@ class VoiceWebSocketService {
       `After the required initial avatar acknowledgement, you MUST run this exact flow before using prior clips:\n` +
       `1) Call p1_system action="start_audio_recording" (captureMicrophoneAudio=true, captureSpeakerAudio=false).\n` +
       `2) Call p1_system action="request_clarification" and ask the user to perform/play the audio now and say "stop recording" when done.\n` +
-      `3) Call p1_system action="wait_for_message" with interrupt_on_user_message=true.\n` +
-      `4) When the user indicates stop recording, call p1_system action="end_audio_recording".\n` +
-      `5) Use that newly recorded outputPath/sessionAssetUri as the source audio and continue.\n` +
+      `3) When the user's reply resumes the session and indicates stop recording, call p1_system action="end_audio_recording".\n` +
+      `4) Use that newly recorded outputPath/sessionAssetUri as the source audio and continue.\n` +
       `Do NOT choose older speech clips as the primary source unless the user explicitly asks.\n\n` +
       `[USER MESSAGE] ${trimmed}`
     );
@@ -4402,8 +4350,7 @@ class VoiceWebSocketService {
         }
 
         if (existing.prewarm === true) {
-          // Prewarmed sessions run wait_for_message; if the waiter is not registered yet,
-          // queue for immediate consumption instead of starting a second invocation.
+          // Queue a follow-up while the prewarmed provider is still registering.
           pendingService.queue(chatSessionId, invocationQuery);
           await this.clearPrewarmAwaitingState(
             chatSessionId,
@@ -4692,9 +4639,7 @@ class VoiceWebSocketService {
           }
 
           const isAvatarSpeakAttempt =
-            toolName === 'p1_system' &&
-            args?.action === 'speak' &&
-            typeof args?.text === 'string';
+            toolName === 'p1_system' && args?.action === 'speak' && typeof args?.text === 'string';
           const isAvatarSpeak = isAvatarSpeakAttempt && this.hasValidAvatarSpeakArgs(args);
           if (
             isAvatarSpeakAttempt &&

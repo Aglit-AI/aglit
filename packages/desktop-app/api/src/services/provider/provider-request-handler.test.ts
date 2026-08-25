@@ -26,6 +26,8 @@ import {
   handleSuccessfulAuditedReplyToolEvent,
   handleSuccessfulProviderReleaseToolEvent,
   isAglitNonRetriableProviderError,
+  isMajorProviderOutageStatus,
+  readSessionProviderLockFromConversation,
   resolveAglitPublicModelProxyAccessToken,
   resolveNativeSearchWorkspacePathForTest,
   resolveOptionalProviderContextForTest,
@@ -36,6 +38,42 @@ import {
   shouldUseAglitModelProviderForAttempt,
 } from './provider-request-handler';
 import { PathManager } from '../../utils/path-manager';
+import { appendSessionTimelineEntry } from '../chat/session-timeline-log';
+
+describe('concrete session provider lock', () => {
+  it('skips the abstract Aglit router and locks the routed provider', () => {
+    const sessionPath = fs.mkdtempSync(path.join(os.tmpdir(), 'provider-session-lock-'));
+    try {
+      appendSessionTimelineEntry(sessionPath, {
+        role: 'assistant',
+        content: 'Routing request',
+        timestamp: new Date().toISOString(),
+        metadata: { provider: 'aglit' },
+      });
+      appendSessionTimelineEntry(sessionPath, {
+        role: 'assistant',
+        content: 'Working',
+        timestamp: new Date().toISOString(),
+        metadata: { provider: 'codex', model: 'gpt-5.6-sol' },
+      });
+
+      expect(readSessionProviderLockFromConversation(sessionPath)).toBe('codex');
+    } finally {
+      fs.rmSync(sessionPath, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('major provider outage classification', () => {
+  it('allows failover only for gateway/service outages', () => {
+    expect(isMajorProviderOutageStatus(502)).toBe(true);
+    expect(isMajorProviderOutageStatus(503)).toBe(true);
+    expect(isMajorProviderOutageStatus(504)).toBe(true);
+    expect(isMajorProviderOutageStatus(429)).toBe(false);
+    expect(isMajorProviderOutageStatus(403)).toBe(false);
+    expect(isMajorProviderOutageStatus(null)).toBe(false);
+  });
+});
 
 describe('task workflow context environment', () => {
   it('builds invocation-scoped task identity without inheriting another run', () => {

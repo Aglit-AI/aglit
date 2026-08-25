@@ -12,11 +12,10 @@ export interface RuntimeToolDrainSummary {
 }
 
 const isDurableUserInputHandoff = (execution: ActiveToolExecutionSummary): boolean =>
-  execution.toolName === 'p1_system' &&
-  (execution.action === 'request_clarification' || execution.action === 'wait_for_message');
+  execution.toolName === 'p1_system' && execution.action === 'request_clarification';
 
 /**
- * A clarification request or message wait stops blocking once its durable pause/prompt has been
+ * A clarification request stops blocking once its durable prompt has been
  * persisted. The user reply resumes the task/session through lifecycle reconciliation, so
  * retaining the provider generation only duplicates ownership and can strand old generations
  * indefinitely. All other in-flight tools remain drain-blocking until they unregister.

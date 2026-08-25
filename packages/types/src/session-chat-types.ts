@@ -263,6 +263,8 @@ export interface SessionContext {
     /** Explicit user preference for email copies of non-email-originated responses. */
     emailNotificationsEnabled?: boolean;
   };
+  /** Email of the user who originally requested this chat or task. */
+  requestedByEmail?: string;
   channel?: 'local' | 'public-chat' | 'user-chat' | 'remote-mcp' | 'task';
   /** Agent mode: auto-approve tools without user confirmation */
   autoApproveTools?: boolean;
@@ -659,6 +661,7 @@ export interface SanitizedSessionContext {
     userEmail?: string;
     emailNotificationsEnabled?: boolean;
   };
+  requestedByEmail?: string;
   channel?: 'local' | 'public-chat' | 'user-chat' | 'remote-mcp' | 'task';
   recentPreviewFramePath?: string;
   recentPreviewFirstMessage?: string;

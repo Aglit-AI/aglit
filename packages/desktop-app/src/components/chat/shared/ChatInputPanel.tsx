@@ -58,9 +58,9 @@ export type RecordingState =
   | 'processing'
   | 'error';
 export interface TodoProps {
-  onQueueClick?: () => void | Promise<void>;
-  onEnqueueClick?: () => void | Promise<void>;
-  onQueuePendingMessage?: () => void | Promise<void>;
+  onQueueClick?: (messageOverride?: string) => void | Promise<void>;
+  onEnqueueClick?: (messageOverride?: string) => void | Promise<void>;
+  onQueuePendingMessage?: (messageOverride?: string) => void | Promise<void>;
   onOpenDialogRequest?: () => void | Promise<void>;
   queueDisabled?: boolean;
   queueing?: boolean;
@@ -94,7 +94,7 @@ export interface ChatInputPanelProps {
   placeholder?: string;
   onMessageChange: (value: string) => void;
   onAbort?: () => void;
-  onSendClick: () => void;
+  onSendClick: (messageOverride?: string) => void;
   followUpDisabled: boolean;
   showEnqueueButtonOverride?: boolean;
   followUpHelperText?: string;
@@ -176,11 +176,12 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     return 'idle';
   }, [voiceState.recordingState]);
   const isVoiceMode = voiceModeActiveOverride ?? voiceState.isVoiceMode;
+  const composerRef = useRef<HTMLDivElement>(null);
   const audioLevel = voiceState.micAudioLevel;
   const isVoiceActive = isVoiceMode || recordingState !== 'idle';
   const activeSessionEntry = useSessionStreamingStore(state => state.activeSessions[sessionId]);
-  const sessionHasStopped = useSessionStreamingStore(state =>
-    state.getActivityState(sessionId).isStopped
+  const sessionHasStopped = useSessionStreamingStore(
+    state => state.getActivityState(sessionId).isStopped
   );
   const sessionHasEnded = useSessionStreamingStore(state =>
     Boolean(state.endedSessions[sessionId])
@@ -348,13 +349,14 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     suggestions?.onSuggestionClick?.(pendingSuggestion);
   }, [clearSuggestion, pendingSuggestion, sessionId, suggestions]);
   const handleQueueButton = useCallback(() => {
+    const latestMessage = composerRef.current?.textContent ?? followUpMessage;
     if (canQueueCurrentMessage && todo?.onEnqueueClick) {
       analyticsService.trackEvent('chat_queue_button_clicked', {
         session_id: sessionId,
         action: 'enqueue_message',
         message_length: trimmedMessage.length,
       });
-      todo.onEnqueueClick();
+      todo.onEnqueueClick(latestMessage);
     } else {
       analyticsService.trackEvent('chat_queue_button_clicked', {
         session_id: sessionId,
@@ -366,7 +368,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       });
       setQueueDialogOpen(true);
     }
-  }, [canQueueCurrentMessage, sessionId, todo, trimmedMessage.length]);
+  }, [canQueueCurrentMessage, followUpMessage, sessionId, todo, trimmedMessage.length]);
   const shouldShowEnqueueButton = Boolean(
     enqueuePendingMessage &&
     trimmedMessage.length > 0 &&
@@ -417,7 +419,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
             key: 'enter',
             message_length: latestMessage.trim().length,
           });
-          onSendClick();
+          onSendClick(latestMessage);
         }
       }
     },
@@ -604,7 +606,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       has_attachment: pendingAttachment ? 1 : 0,
       attachment_count: attachmentCount,
     });
-    onSendClick();
+    onSendClick(composerRef.current?.textContent ?? followUpMessage);
   }, [
     attachmentCount,
     followUpMessage,
@@ -737,6 +739,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
           {/* Input */}
           <div className="chat-input-mobile-field flex-1">
             <PastedContentInput
+              inputRef={composerRef}
               value={followUpMessage}
               onChange={onMessageChange}
               onInputLatencySample={handleInputLatencySample}
@@ -802,7 +805,9 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                         session_id: sessionId,
                         message_length: trimmedMessage.length,
                       });
-                      void enqueuePendingMessage?.();
+                      void enqueuePendingMessage?.(
+                        composerRef.current?.textContent ?? followUpMessage
+                      );
                     }}
                     disabled={todo?.queueDisabled}
                     className={`aglit-accent-primary-button inline-flex ${actionButtonSizeClass} items-center justify-center rounded-full transition-all duration-200 disabled:cursor-not-allowed disabled:opacity-60`}

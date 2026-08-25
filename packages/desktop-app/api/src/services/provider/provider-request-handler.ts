@@ -501,6 +501,7 @@ export const buildAglitExhaustedMessage = (providerEventType?: string | null): s
 };
 
 const TRANSIENT_PROVIDER_HTTP_STATUSES = new Set([429, 502, 503, 504]);
+const MAJOR_PROVIDER_OUTAGE_HTTP_STATUSES = new Set([502, 503, 504]);
 const MAX_TRANSIENT_PROVIDER_FAILURE_RETRIES = 2;
 const extractRetryableProviderHttpStatus = (value: unknown, depth: number = 0): number | null => {
   if (depth > 3 || value === null || value === undefined) {
@@ -658,6 +659,9 @@ export const getTransientProviderRetryDirective = (options: {
       parseRetryAfterMs(options.errorMessage),
   };
 };
+
+export const isMajorProviderOutageStatus = (statusCode: number | null | undefined): boolean =>
+  typeof statusCode === 'number' && MAJOR_PROVIDER_OUTAGE_HTTP_STATUSES.has(statusCode);
 const RECOVERY_SCAFFOLD_MARKERS = [
   '[Session Recovery - Previous Conversation Context]',
   '[Current Task]',
@@ -1118,7 +1122,7 @@ const resolveAglitProviderPlanInfo = (
   return planInfoByProvider;
 };
 
-const readSessionProviderLockFromConversation = (
+export const readSessionProviderLockFromConversation = (
   sessionPath: string,
   maxLines: number = 300
 ): Provider | undefined => {
@@ -1137,7 +1141,9 @@ const readSessionProviderLockFromConversation = (
             : undefined;
         const normalized =
           normalizeProvider(providerFromMetadata) ?? normalizeProvider(providerFromEntry);
-        if (normalized) {
+        // `aglit` is a router, not the concrete provider that owns the session.
+        // Keep scanning until the routed provider's event is found.
+        if (normalized && normalized !== 'aglit') {
           return normalized;
         }
       } catch {
@@ -2377,10 +2383,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             const action = args?.action;
             return typeof action === 'string' && action.trim().length > 0 ? action.trim() : null;
           })();
-          if (
-            waitingToolAction === 'wait_for_message' ||
-            waitingToolAction === 'request_clarification'
-          ) {
+          if (waitingToolAction === 'request_clarification') {
             queuedMessageHandled = true;
             stopped = true;
             // eslint-disable-next-line no-labels
@@ -2610,7 +2613,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           `1c) When multiple near-identical screenshots/frames exist, use the latest relevant frame from the active stream; do not stall trying to find an exact historical image match.\n` +
           `2) Otherwise, ${buildAutomaticSpokenReplyInstruction()}\n` +
           `3) If the task is multi-step, call p1_todo action:"add" to create a plan.\n` +
-          `4) The FINAL tool call for each handled user message MUST usually be p1_system respond_to_user (ALL providers: Codex, Claude, Gemini, Qwen). The exception is when you are intentionally entering an awaiting-user-input state via p1_system wait_for_message or request_clarification. Use p1_system request_clarification only when unresolved todos remain and you need to actively ask a new question.\n\n` +
+          `4) The FINAL tool call for each handled user message MUST usually be p1_system respond_to_user (ALL providers: Codex, Claude, Gemini, Qwen). The exception is when you intentionally enter an awaiting-user-input state via p1_system request_clarification. Use request_clarification only when unresolved todos remain and you need to actively ask a new question.\n\n` +
           `[USER MESSAGE] ${userQuery}`;
         const sessionPath = resolveSessionPath(storageManager, {
           agentId,
@@ -2689,8 +2692,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           return true;
         }
 
-        // If the prewarm invocation is still active but the waiter isn't registered yet,
-        // queue the message so it can be consumed once wait_for_message is reached.
+        // If the prewarm invocation is still active but its receiver isn't registered yet,
+        // queue the message for immediate delivery.
         if (awaitingOnDisk) {
           pendingUserMessageService.queue(targetSessionId, prefixedQuery, {
             displayMessage: userQuery,
@@ -3987,6 +3990,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let sessionConfigModel: string | undefined;
       let sessionConfigReasoningEffort: ProviderReasoningEffort | null = null;
       let sessionConfigProviderSource: string | undefined;
+      let sessionConfigProviderRouter: 'aglit' | undefined;
+      let sessionConfigProviderTransport: 'local' | 'public-model-proxy' | undefined;
       let sessionConfigWorkingDirectory: string | undefined;
       let sessionAglitReferenceId: string | undefined;
       let sessionConfigTaskId: string | undefined;
@@ -4003,6 +4008,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               reasoningEffort?: string | null;
             };
             providerSource?: string;
+            providerRouter?: string;
+            providerTransport?: string;
             project?: string;
             workingDirectory?: string;
             workspaceId?: string;
@@ -4016,6 +4023,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           };
           sessionConfigProviderSource =
             typeof parsed.providerSource === 'string' ? parsed.providerSource : undefined;
+          sessionConfigProviderRouter = parsed.providerRouter === 'aglit' ? 'aglit' : undefined;
+          sessionConfigProviderTransport =
+            parsed.providerTransport === 'public-model-proxy' ||
+            parsed.providerTransport === 'local'
+              ? parsed.providerTransport
+              : undefined;
           if (parsed.providerSettings?.chatProvider) {
             sessionPersistedProvider = normalizeProvider(
               parsed.providerSettings.chatProvider
@@ -4330,8 +4343,19 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         effectiveProviderForAgent,
         preferredResolvedChatModel ?? null
       );
-      const selectedProviderForSession = effectiveProviderForAgent;
-      const selectedModelForSession = effectiveModelForAgent;
+      let selectedProviderForSession = effectiveProviderForAgent;
+      let selectedModelForSession = effectiveModelForAgent;
+      const inferredLegacyAglitRouter =
+        sessionPersistedProvider === 'aglit' && effectiveProviderForAgent !== 'aglit';
+      let selectedProviderRouter: 'aglit' | undefined =
+        sessionConfigProviderRouter ?? (inferredLegacyAglitRouter ? 'aglit' : undefined);
+      let selectedProviderTransport: 'local' | 'public-model-proxy' | undefined =
+        sessionConfigProviderTransport ??
+        (inferredLegacyAglitRouter
+          ? effectiveProviderForAgent === 'codex' || effectiveProviderForAgent === 'grok'
+            ? 'public-model-proxy'
+            : 'local'
+          : undefined);
 
       if (effectiveProviderForAgent === 'aglit') {
         const requiresAglitVisionRouting = Array.isArray(requestAttachments)
@@ -4388,6 +4412,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         aglitRoutedAttempt = true;
         effectiveProviderForAgent = aglitRouteCandidates[0].provider;
         effectiveModelForAgent = aglitRouteCandidates[0].model;
+        selectedProviderForSession = effectiveProviderForAgent;
+        selectedModelForSession = effectiveModelForAgent;
+        selectedProviderRouter = 'aglit';
+        selectedProviderTransport = aglitRouteCandidates[0].transport;
         const publicModelProxyCandidateIndex = aglitRouteCandidates.findIndex(
           candidate => candidate.transport === 'public-model-proxy'
         );
@@ -4423,6 +4451,79 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         });
         verboseLog(
           `ℹ️ [ProviderInvocationRouter] Routed Aglit -> ${effectiveProviderForAgent} (${effectiveModelForAgent ?? 'default'}) with ${aglitRouteCandidates.length} candidate(s)`
+        );
+      } else if (
+        selectedProviderRouter === 'aglit' &&
+        selectedProviderTransport &&
+        ['codex', 'grok', 'claude', 'gemini', 'copilot', 'ollama', 'qwen'].includes(
+          effectiveProviderForAgent
+        )
+      ) {
+        // Aglit is only the initial router. Recreate its candidate context around the
+        // persisted concrete lock so follow-ups retain both the model and transport.
+        const availableProviders = await resolveAglitAvailableProviders(systemSettingsService);
+        const tokenResolution = await resolveAglitPublicModelProxyAccessToken(
+          storageManager,
+          requestScopedModelProxyToken,
+          { allowDesktopTokenFallback: !isRemoteAccessProviderRequest }
+        );
+        if (selectedProviderTransport === 'public-model-proxy' && !tokenResolution.token) {
+          const errorMsg =
+            'The session model proxy credential is unavailable. Sign in again, then retry this message.';
+          safeWrite({
+            type: 'provider_error',
+            provider: effectiveProviderForAgent,
+            model: effectiveModelForAgent ?? undefined,
+            message: errorMsg,
+            details: { code: 'MODEL_PROXY_AUTH_UNAVAILABLE' },
+            sessionId: actualSessionId,
+            agentId,
+          });
+          res.end();
+          return;
+        }
+        const lockedCandidate: AglitResolvedCandidate = {
+          provider: effectiveProviderForAgent as AglitRouteTarget,
+          model: effectiveModelForAgent,
+          transport: selectedProviderTransport,
+        };
+        const providerPlanInfo = resolveAglitProviderPlanInfo(
+          sessionOrchestratorService,
+          availableProviders
+        );
+        const providerPlanPriority = Object.fromEntries(
+          Object.entries(providerPlanInfo).map(([provider, planInfo]) => [
+            provider,
+            planInfo?.priority ?? 0,
+          ])
+        ) as Partial<Record<AglitRouteTarget, number>>;
+        const fallbackCandidates = resolveAglitProviderCandidatesWithPublicModelProxyFirst({
+          providerSettings: effectiveAgentProviderSettings,
+          requestedModel: null,
+          availableProviders,
+          providerPlanPriority,
+          publicModelProxyAvailable: Boolean(tokenResolution.token),
+          publicModelProxyOnly: isRemoteAccessProviderRequest && Boolean(tokenResolution.token),
+        }).filter(
+          candidate =>
+            candidate.provider !== lockedCandidate.provider ||
+            candidate.transport !== lockedCandidate.transport
+        );
+        aglitRouteCandidates = [lockedCandidate, ...fallbackCandidates];
+        aglitRouteCandidateIndex = 0;
+        aglitRoutedAttempt = true;
+        if (tokenResolution.token) {
+          aglitModelProxyEnv = {
+            AGLIT_PUBLIC_API_ACCESS_TOKEN: tokenResolution.token,
+            AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: getAglitPublicModelProxyBaseUrl(),
+          };
+        }
+        selectedProviderForSession = lockedCandidate.provider;
+        selectedModelForSession = lockedCandidate.model;
+        selectedProviderRouter = 'aglit';
+        selectedProviderTransport = lockedCandidate.transport;
+        verboseLog(
+          `ℹ️ [ProviderInvocationRouter] Reusing Aglit session lock ${lockedCandidate.provider} (${lockedCandidate.model ?? 'default'}) via ${lockedCandidate.transport}`
         );
       }
 
@@ -4759,45 +4860,26 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             );
 
       const endBuildSystemPrompt = timeStart('buildSystemPromptWithAssets');
-      if (prewarm === true) {
-        // PREWARM: Use minimal system prompt to idle until a real user message arrives.
-        const userName = userInfo?.firstName || 'there';
-        systemPromptForSession = `You are ${agentConfig?.name || 'Lucas'}, an AI assistant.
-Your task is simple: immediately call p1_system with action: "wait_for_message". Do not respond, greet, or call any other tools before that.
-When the wait_for_message tool returns with nextUserMessage or _meta.x_aglit_user_msg, treat it as the user's message.
-${buildAutomaticSpokenReplyInstruction()} If the task is multi-step, then call p1_todo with action: "add" to create a plan. Then proceed with the work.
-After completing each user request, you MUST finish with exactly one p1_system action: "respond_to_user". This rule applies to all providers (Codex, Claude, Gemini, Qwen). Use p1_system action: "request_clarification" only when unresolved todos remain and user input is required.
-VISUAL RULE: if any tool returns screenshot/frame/image paths or URIs (screenshotPath, capturePath, sessionAssetUri, latestFramePath, latestFrameHostPath, resource_link URI), your very next tool call must read the newest returned image/frame file first using provider-native core file/image reading tools.
-VISUAL RULE: hard gate: do not call p1_browser query_dom, execute_javascript, click, type_text, or scroll until that image-read step has completed.
-VISUAL RULE: for "what is on this screen/image/frame" tasks, do not infer visual content from DOM/JS before reading the returned image/frame file.
-IMAGE SOURCE RULE: If several similar screenshots/frames are available from the current stream, use the latest relevant frame and continue; exact historical frame matching is not required.
-${customToolsEnabled ? 'CUSTOM TOOL RULE: If wait_for_message returns recommendedCustomTools, prioritize matching custom tools first.' : CUSTOM_TOOLS_DISABLED_PROMPT_SECTION}
-RECOMMENDED SKILLS RULE: If wait_for_message returns recommendedSkills (array/text/snippet), read them early. Use direct tool execution first when available, but use the recommended skills to choose the right workflow and to continue/recover after tool failures instead of improvising site-specific steps from memory.
-FAST RESEARCH RULE: For general fast web queries/research, prefer the best matching direct tool path and consult recommended skills when present unless the user asks for a specific source/site. Preserve the user's original query intent and wording constraints (e.g., "according to Reddit") in the first request.
-ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based on an article, news story, webpage, or attached text, read the fuller source content first instead of relying only on a headline or search snippet. If lyrics are already supplied or drafted, preserve them closely in the generation step unless the user asked for a rewrite.`;
-        verboseLog('ðŸš€ [ProviderInvocationRouter] PREWARM: using minimal system prompt');
-      } else {
-        systemPromptForSession = agentConfig
-          ? buildSystemPromptWithAssets(agentConfig, {
-              memories: memoryText,
-              currentTodos,
-              openApps: openApps.length > 0 ? openApps : null,
-              terminalSessionActive,
-              voiceMode: voiceMode === true,
-              voicePersonality: voicePersonality ?? 'casual',
-              userInfo,
-              autoApproveTools: sessionAutoApproveTools === true,
-              recommendedCustomTools:
-                recommendedCustomTools.length > 0 ? recommendedCustomTools : null,
-              recommendedSkills: recommendedSkills.length > 0 ? recommendedSkills : null,
-              delegationAgents: delegationAgents.length > 0 ? delegationAgents : null,
-              similarSessions: similarSessions.length > 0 ? similarSessions : null,
-              workspaceStreams,
-            })
-          : undefined;
-        if (!customToolsEnabled && systemPromptForSession) {
-          systemPromptForSession = `${systemPromptForSession.trim()}\n\n${CUSTOM_TOOLS_DISABLED_PROMPT_SECTION}`;
-        }
+      systemPromptForSession = agentConfig
+        ? buildSystemPromptWithAssets(agentConfig, {
+            memories: memoryText,
+            currentTodos,
+            openApps: openApps.length > 0 ? openApps : null,
+            terminalSessionActive,
+            voiceMode: voiceMode === true,
+            voicePersonality: voicePersonality ?? 'casual',
+            userInfo,
+            autoApproveTools: sessionAutoApproveTools === true,
+            recommendedCustomTools:
+              recommendedCustomTools.length > 0 ? recommendedCustomTools : null,
+            recommendedSkills: recommendedSkills.length > 0 ? recommendedSkills : null,
+            delegationAgents: delegationAgents.length > 0 ? delegationAgents : null,
+            similarSessions: similarSessions.length > 0 ? similarSessions : null,
+            workspaceStreams,
+          })
+        : undefined;
+      if (!customToolsEnabled && systemPromptForSession) {
+        systemPromptForSession = `${systemPromptForSession.trim()}\n\n${CUSTOM_TOOLS_DISABLED_PROMPT_SECTION}`;
       }
       endBuildSystemPrompt();
 
@@ -4876,6 +4958,8 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                 : {}),
             },
             providerSource,
+            ...(selectedProviderRouter ? { providerRouter: selectedProviderRouter } : {}),
+            ...(selectedProviderTransport ? { providerTransport: selectedProviderTransport } : {}),
             visionProviderSource,
             ...(snapshotToolIds.length > 0 ? { toolIds: snapshotToolIds } : {}),
             ...(snapshotProfiles ? { profiles: snapshotProfiles } : {}),
@@ -5307,7 +5391,32 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
           aglitRouteCandidateIndex = nextIndex;
           effectiveProviderForAgent = nextCandidate.provider;
           effectiveModelForAgent = nextCandidate.model;
+          selectedProviderForSession = nextCandidate.provider;
+          selectedModelForSession = nextCandidate.model;
+          selectedProviderRouter = 'aglit';
+          selectedProviderTransport = nextCandidate.transport;
           resetAglitAttemptState();
+          void (async () => {
+            const rawConfig = await fs.promises.readFile(sessionConfigPath, 'utf8');
+            const existingConfig = JSON.parse(rawConfig) as Record<string, any>;
+            await writeSessionConfigFile(sessionConfigPath, {
+              ...existingConfig,
+              providerSettings: {
+                ...(existingConfig.providerSettings ?? {}),
+                chatProvider: nextCandidate.provider,
+                chatModel: nextCandidate.model,
+              },
+              providerSource: 'session',
+              providerRouter: 'aglit',
+              providerTransport: nextCandidate.transport,
+              updatedAt: new Date().toISOString(),
+            });
+          })().catch(error => {
+            console.warn(
+              '[ProviderInvocationRouter] Failed to persist Aglit outage failover lock:',
+              error
+            );
+          });
           verboseLog(
             `🔁 [ProviderInvocationRouter] Aglit failover -> ${effectiveProviderForAgent} (${effectiveModelForAgent ?? 'default'}) [${aglitRouteCandidateIndex + 1}/${aglitRouteCandidates.length}]`
           );
@@ -5381,9 +5490,9 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
           ) {
             return false;
           }
+          const classifiedStatus = extractRetryableProviderHttpStatus(providerErrorDetailHint);
           return (
-            options.providerEventType === 'provider_error' ||
-            options.providerEventType === 'provider_quota_exceeded'
+            options.idleTimeoutTriggered === true || isMajorProviderOutageStatus(classifiedStatus)
           );
         };
 
@@ -5711,7 +5820,11 @@ ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based 
                     retryDirective.retryAfterMs ?? (retryDirective.statusCode === 429 ? 1_500 : 500)
                   )
                 );
-                if (aglitRoutedAttempt && hasRemainingAglitFailoverCandidates()) {
+                if (
+                  aglitRoutedAttempt &&
+                  hasRemainingAglitFailoverCandidates() &&
+                  isMajorProviderOutageStatus(retryDirective.statusCode)
+                ) {
                   const failedProvider = effectiveProviderForAgent;
                   const nextProvider = aglitRouteCandidates[aglitRouteCandidateIndex + 1]?.provider;
                   emitAglitFailoverThought({

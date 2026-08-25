@@ -46,7 +46,6 @@ import {
   materializeLocalImageResourceLinks,
   McpStdioResponseSizeLimiter,
 } from './mcp-stdio-response-size';
-import { executeToolWithPersistedResultRecovery } from './mcp-stdio-persisted-result';
 import { resolveMcpStdioSessionPath } from './mcp-stdio-session-path';
 
 // Configuration
@@ -57,8 +56,6 @@ const SDK_TRANSPORT_WATCHDOG_MS =
   Number.parseInt(process.env.AGLIT_MCP_SDK_TRANSPORT_WATCHDOG_MS || '', 10) || 15_000;
 const SDK_HANDOFF_GRACE_MS =
   Number.parseInt(process.env.AGLIT_MCP_SDK_HANDOFF_GRACE_MS || '', 10) || 2_000;
-const SDK_PERSISTED_RESULT_TIMEOUT_MS =
-  Number.parseInt(process.env.AGLIT_MCP_PERSISTED_RESULT_TIMEOUT_MS || '', 10) || 300_000;
 process.env.AGLIT_SDK_BYPASS_XPC = process.env.AGLIT_SDK_BYPASS_XPC || '1';
 process.env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK = process.env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK || '0';
 process.env.AGLIT_SDK_TRANSPORT = process.env.AGLIT_SDK_TRANSPORT || 'http';
@@ -1394,19 +1391,7 @@ function setupMCPHandlers(server: Server) {
             ).data
           : shouldUseTransportWatchdogForTool(toolId, args)
             ? (await executeToolWithTransportWatchdog(executeToolRequest, `tool ${toolId}`)).data
-            : effectiveSessionPath
-              ? await executeToolWithPersistedResultRecovery({
-                  executeOnce: async () => {
-                    const { data } = await executeTool(executeToolRequest);
-                    return { data: data as ToolExecutionResponse };
-                  },
-                  sessionPath: effectiveSessionPath,
-                  toolExecutionId: requestedToolExecutionId,
-                  timeoutMs: SDK_PERSISTED_RESULT_TIMEOUT_MS,
-                  transportFailureGraceMs: SDK_HANDOFF_GRACE_MS,
-                  log: message => process.stderr.write(`✅ [MCP Stdio] ${message}\n`),
-                })
-              : (await executeTool(executeToolRequest)).data;
+            : (await executeTool(executeToolRequest)).data;
 
         process.stderr.write(`✅ [MCP Stdio] Tool execution completed: ${toolId}\n`);
 

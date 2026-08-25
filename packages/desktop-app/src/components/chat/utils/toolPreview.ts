@@ -283,6 +283,33 @@ const coerceVisualFrame = (value: unknown): VisualFrame | null => {
   return frame;
 };
 
+const coercePreviewAssetFrame = (
+  value: unknown,
+  fallbackTimestamp?: number | null
+): VisualFrame | null => {
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      const frame = coercePreviewAssetFrame(entry, fallbackTimestamp);
+      if (frame) {
+        return frame;
+      }
+    }
+    return null;
+  }
+  if (isRenderablePreviewFramePath(value)) {
+    return buildVisualFrameFromPath(value, fallbackTimestamp);
+  }
+  if (!value || typeof value !== 'object') {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  const kind = toTrimmedString(record.kind)?.toLowerCase();
+  if (kind && kind !== 'image') {
+    return null;
+  }
+  return coerceVisualFrame(record) ?? coercePreviewAssetFrame(record.value, fallbackTimestamp);
+};
+
 const METADATA_FRAME_KEYS = [
   'afterFrame',
   'latestFrame',
@@ -323,6 +350,31 @@ const resolveFrameFromMetadata = (metadata?: Record<string, any>): VisualFrame |
       const timestamp =
         toTimestampNumber(metadata.timestamp) ?? toTimestampNumber(previewRecord.timestamp);
       return buildVisualFrameFromPath(previewImageUrl, timestamp);
+    }
+    const previewTimestamp =
+      toTimestampNumber(previewRecord.timestamp) ?? toTimestampNumber(metadata.timestamp);
+    const directAssetFrame = coercePreviewAssetFrame(previewRecord.asset, previewTimestamp);
+    if (directAssetFrame) {
+      return directAssetFrame;
+    }
+    const attachmentFrame = coercePreviewAssetFrame(previewRecord.attachments, previewTimestamp);
+    if (attachmentFrame) {
+      return attachmentFrame;
+    }
+    if (Array.isArray(previewRecord.fields)) {
+      for (const field of previewRecord.fields) {
+        if (!field || typeof field !== 'object') {
+          continue;
+        }
+        const fieldRecord = field as Record<string, unknown>;
+        if (toTrimmedString(fieldRecord.type)?.toLowerCase() !== 'asset') {
+          continue;
+        }
+        const fieldFrame = coercePreviewAssetFrame(fieldRecord.value, previewTimestamp);
+        if (fieldFrame) {
+          return fieldFrame;
+        }
+      }
     }
   }
   for (const key of METADATA_PATH_KEYS) {
@@ -597,8 +649,7 @@ export const resolveToolPreviewFrame = ({
       action === 'search_paths' ||
       action === 'search_content' ||
       action === 'image_to_text');
-  const isReadOnlySearchPreview =
-    (isTerminalTool && action === 'query') || isFileReadOnlyPreview;
+  const isReadOnlySearchPreview = (isTerminalTool && action === 'query') || isFileReadOnlyPreview;
   const isFileMutationPreview =
     isFileTool &&
     (action === 'write' ||

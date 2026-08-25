@@ -55,9 +55,6 @@ export const resolveToolDialogUpdate = (
 ): ToolDialogUpdate | null => {
   const toolName = payload.toolName || payload.name || 'tool';
   const toolArgs = (payload.arguments as Record<string, any>) ?? {};
-  if (toolName === 'p1_system' && toolArgs?.action === 'wait_for_message') {
-    return null;
-  }
   if (
     toolName === 'p1_system' &&
     toolArgs?.action === 'respond_to_user' &&

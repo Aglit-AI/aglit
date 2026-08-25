@@ -41,6 +41,7 @@ const MISSING_TRACK_RETRY_DELAYS_MS = [250, 750, 1_500, 3_000, 6_000, 10_000] as
 const INPUT_HEARTBEAT_INTERVAL_MS = 1_000;
 const INPUT_HEARTBEAT_TIMEOUT_MS = 3_000;
 const INPUT_CONTROL_HELLO_RETRY_MS = 1_000;
+const TAKE_CONTROL_RETRY_MS = 750;
 const INPUT_CHANNEL_OPEN_TIMEOUT_MS = 5_000;
 // A browser fetch can remain pending indefinitely when the local tunnel, worker, or SFU drops
 // while a tab is backgrounded. The reconnect loop must never wait forever on that abandoned
@@ -118,6 +119,7 @@ export class CloudflareRealtimeViewer {
   private inputHeartbeatSequence = 0;
   private inputControlProtocolEnabled = false;
   private pendingTakeControl = false;
+  private takeControlRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private helloSendCount = 0;
   private lastNotControllerAckLogAt = 0;
   private lastHostMessageAt = 0;
@@ -332,6 +334,10 @@ export class CloudflareRealtimeViewer {
       });
     }
     const sourcePromise = this.resolveSourceAfterSession();
+    // Source discovery intentionally overlaps viewer-session creation. If session creation fails,
+    // connectInternal exits before awaiting this promise; observe its eventual rejection now so a
+    // later close/reparent cannot surface an unhandled cancellation in the UI.
+    void sourcePromise.catch(() => undefined);
     const session = await this.withTimeout(
       this.options.api.createSession({
         correlationId: this.options.correlationId,
@@ -432,8 +438,9 @@ export class CloudflareRealtimeViewer {
     this.reconnectAttempt = 0;
 
     // Input and video share one Cloudflare peer because SCTP can be established
-    // only once per session. Control-plane loss must not replace that peer:
-    // clicks fall back to the runtime API while the decoded desktop stream stays up.
+    // only once per viewer session. Protocol-level hiccups can keep decoded video,
+    // but a channel that never opens or closes requires a fresh subscriber session.
+    // The persistent device publisher/capture is not replaced.
   }
 
   private ensureControlPlane(): Promise<void> {
@@ -863,7 +870,10 @@ export class CloudflareRealtimeViewer {
           state.connectedEmails.length
         ),
       });
-      if (hasControl) this.pendingTakeControl = false;
+      if (hasControl) {
+        this.pendingTakeControl = false;
+        this.clearTakeControlRetry();
+      }
       this.options.onInputControlState?.({ ...state, hasControl });
       void this.maybeGrantInputReply(state).then(() => {
         if (this.canReplyGranted && this.inputControlProtocolEnabled && this.inputChannel) {
@@ -886,6 +896,7 @@ export class CloudflareRealtimeViewer {
     });
     void this.maybeGrantInputReply(this.lastControlState).then(() => {
       this.flushTakeControl();
+      this.scheduleTakeControlRetry();
       if (this.canReplyGranted && this.inputControlProtocolEnabled && this.inputChannel) {
         this.startInputHeartbeat(this.inputChannel);
       }
@@ -945,6 +956,28 @@ export class CloudflareRealtimeViewer {
       ...(this.options.viewerEmail ? { email: this.options.viewerEmail } : {}),
     };
     channel.send(JSON.stringify(packet));
+  }
+
+  private clearTakeControlRetry(): void {
+    if (this.takeControlRetryTimer == null) {
+      return;
+    }
+    globalThis.clearTimeout(this.takeControlRetryTimer);
+    this.takeControlRetryTimer = null;
+  }
+
+  private scheduleTakeControlRetry(): void {
+    if (this.closed || !this.pendingTakeControl || this.takeControlRetryTimer != null) {
+      return;
+    }
+    this.takeControlRetryTimer = globalThis.setTimeout(() => {
+      this.takeControlRetryTimer = null;
+      if (this.closed || !this.pendingTakeControl) {
+        return;
+      }
+      this.nudgeInputHandshake();
+      this.scheduleTakeControlRetry();
+    }, TAKE_CONTROL_RETRY_MS);
   }
 
   private stampViewerIdentity(payload: string): string {
@@ -1088,15 +1121,6 @@ export class CloudflareRealtimeViewer {
       if (this.closed) {
         return;
       }
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-        console.info('[CloudflareRealtimeViewer] Deferring reconnect until the tab is visible', {
-          correlationId: this.options.correlationId,
-          sessionId: this.sessionId,
-          reason,
-        });
-        this.scheduleReconnect(1_000, reason);
-        return;
-      }
       if (this.reconnectPromise || this.connectPromise) {
         // A control failure can arrive while the initial visual negotiation (or an earlier
         // replacement) is still settling. Dropping the retry here leaves video alive with a
@@ -1155,6 +1179,7 @@ export class CloudflareRealtimeViewer {
 
   async close(): Promise<void> {
     this.closed = true;
+    this.clearTakeControlRetry();
     this.reconnectAttempt = 0;
     if (this.reconnectTimer != null) {
       globalThis.clearTimeout(this.reconnectTimer);

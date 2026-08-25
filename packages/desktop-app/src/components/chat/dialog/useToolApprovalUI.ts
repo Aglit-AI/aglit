@@ -2,7 +2,7 @@
  * useToolApprovalUI - Tool Approval UI State Management
  *
  * Manages UI-specific state for tool approval dialogs:
- * - Sticky approval state (keeps dialog visible when backend clears early)
+ * - Approval state synchronized with the controller's authoritative pending state
  * - Dismissed approval tracking
  * - Avatar mode dialog visibility
  * - Combined approval/rejection loading state
@@ -148,30 +148,13 @@ export function useToolApprovalUI({
   onApprovalDialogShown,
   handleApproveTool,
 }: UseToolApprovalUIOptions): UseToolApprovalUIResult {
-  const [stickyPendingApproval, setStickyPendingApproval] = useState<SessionPausedAction | null>(
-    null
-  );
   const [dismissedApprovalId, setDismissedApprovalId] = useState<string | null>(null);
   const [suppressedPendingApprovalId, setSuppressedPendingApprovalId] = useState<string | null>(
     null
   );
   const [showAvatarApprovalDialog, setShowAvatarApprovalDialog] = useState(false);
 
-  useEffect(() => {
-    if (pendingToolApproval) {
-      setStickyPendingApproval(pendingToolApproval);
-      if (pendingToolApproval.status !== 'pending') {
-        const timeout = setTimeout(() => setStickyPendingApproval(null), 100);
-        return () => clearTimeout(timeout);
-      }
-      return;
-    }
-    setStickyPendingApproval((prev: SessionPausedAction | null) =>
-      prev && prev.status === 'pending' ? prev : null
-    );
-  }, [pendingToolApproval]);
-
-  const effectivePendingApproval = pendingToolApproval ?? stickyPendingApproval;
+  const effectivePendingApproval = pendingToolApproval;
   const effectivePendingApprovalId = effectivePendingApproval?.id ?? null;
   const lastAutoOpenedApprovalIdRef = useRef<string | null>(null);
 
@@ -217,7 +200,8 @@ export function useToolApprovalUI({
   }, []);
 
   const clearStickyApproval = useCallback(() => {
-    setStickyPendingApproval(null);
+    setShowAvatarApprovalDialog(false);
+    setSuppressedPendingApprovalId(null);
   }, []);
 
   const suppressPendingApproval = useCallback((approvalId: string) => {

@@ -29,8 +29,8 @@ export const requestCloudflareRealtimeViewerHandoff = (sessionId: string): void 
 export const consumeCloudflareRealtimeViewerHandoffRequest = (sessionId: string): boolean => {
   const normalizedSessionId = sessionId.trim();
   const expiresAt = requestedSessionHandoffs.get(normalizedSessionId) ?? 0;
+  requestedSessionHandoffs.delete(normalizedSessionId);
   if (expiresAt < Date.now()) {
-    requestedSessionHandoffs.delete(normalizedSessionId);
     return false;
   }
   return true;

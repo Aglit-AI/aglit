@@ -292,10 +292,7 @@ const normalizeExecutingToolRecord = ({
   const action = actionFromArgs || actionFromMetadata;
   const isSystemTool = execution.toolName === SYSTEM_TOOL_NAME;
   const isFinalizationSystemAction =
-    isSystemTool &&
-    (action === 'wait_for_message' ||
-      action === 'request_clarification' ||
-      action === 'respond_to_user');
+    isSystemTool && (action === 'request_clarification' || action === 'respond_to_user');
   const hiddenFromConversation =
     metadata?.hiddenFromConversation === true || metadata?.hidden_from_conversation === true;
   const pendingByMetadata =

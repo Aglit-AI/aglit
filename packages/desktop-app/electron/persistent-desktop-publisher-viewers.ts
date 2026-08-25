@@ -25,3 +25,8 @@ export const selectPersistentPublisherViewersToKeep = (input: {
   }
   return keep;
 };
+
+export const shouldStopIdlePersistentPublisher = (input: {
+  orchestrationScopeCount: number;
+  requestedViewerCount: number;
+}): boolean => input.orchestrationScopeCount === 0 && input.requestedViewerCount === 0;

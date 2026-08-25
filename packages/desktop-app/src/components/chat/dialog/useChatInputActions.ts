@@ -118,8 +118,9 @@ export const useChatInputActions = ({
     async (options?: {
       attachments?: ChatAttachmentPayload[] | null;
       clientMessageId?: string;
+      message?: string;
     }) => {
-      const trimmed = message.trim();
+      const trimmed = (options?.message ?? message).trim();
       if (!trimmed) return;
 
       const attachments =
@@ -189,95 +190,101 @@ export const useChatInputActions = ({
     [resolvedAgentName, agentId, handleStream]
   );
 
-  const handleQueueMessage = useCallback(async () => {
-    const trimmed = message.trim();
-    if (!trimmed) {
-      return;
-    }
+  const handleQueueMessage = useCallback(
+    async (messageOverride?: string) => {
+      const trimmed = (messageOverride ?? message).trim();
+      if (!trimmed) {
+        return;
+      }
 
-    const activeSessionId = sessionIdRef.current ?? sessionId ?? currentSessionId ?? null;
-    if (!activeSessionId) {
-      showError('Start the session before queuing a message.');
-      return;
-    }
+      const activeSessionId = sessionIdRef.current ?? sessionId ?? currentSessionId ?? null;
+      if (!activeSessionId) {
+        showError('Start the session before queuing a message.');
+        return;
+      }
 
-    const storeState = useSessionStreamingStore.getState();
-    const isSessionActive = storeState.isActive(activeSessionId);
+      const storeState = useSessionStreamingStore.getState();
+      const isSessionActive = storeState.isActive(activeSessionId);
 
-    if (!isSessionActive) {
-      console.log(
-        '📤 [ChatDialog] Session inactive, queueing message as follow-up:',
-        activeSessionId
-      );
+      if (!isSessionActive) {
+        console.log(
+          '📤 [ChatDialog] Session inactive, queueing message as follow-up:',
+          activeSessionId
+        );
+        await queueMessageToSession(trimmed, {
+          sessionId: activeSessionId,
+          clearInput: true,
+          toolReason: 'UI: Resume inactive session with follow-up message',
+        });
+        return;
+      }
       await queueMessageToSession(trimmed, {
         sessionId: activeSessionId,
         clearInput: true,
-        toolReason: 'UI: Resume inactive session with follow-up message',
+        toolReason: 'UI: Queue message for next tool response',
       });
-      return;
-    }
-    await queueMessageToSession(trimmed, {
-      sessionId: activeSessionId,
-      clearInput: true,
-      toolReason: 'UI: Queue message for next tool response',
-    });
-  }, [
-    agentId,
-    currentSessionId,
-    handleStream,
-    message,
-    queueMessageToSession,
-    resolvedAgentName,
-    sessionId,
-    sessionIdRef,
-    setMessage,
-    showError,
-  ]);
+    },
+    [
+      agentId,
+      currentSessionId,
+      handleStream,
+      message,
+      queueMessageToSession,
+      resolvedAgentName,
+      sessionId,
+      sessionIdRef,
+      setMessage,
+      showError,
+    ]
+  );
 
-  const handleQueuePendingMessage = useCallback(async () => {
-    const trimmed = message.trim();
-    if (!trimmed) {
-      return;
-    }
+  const handleQueuePendingMessage = useCallback(
+    async (messageOverride?: string) => {
+      const trimmed = (messageOverride ?? message).trim();
+      if (!trimmed) {
+        return;
+      }
 
-    const activeSessionId = sessionIdRef.current ?? sessionId ?? currentSessionId ?? null;
-    if (!activeSessionId) {
-      showError('No active session to queue message for.');
-      return;
-    }
+      const activeSessionId = sessionIdRef.current ?? sessionId ?? currentSessionId ?? null;
+      if (!activeSessionId) {
+        showError('No active session to queue message for.');
+        return;
+      }
 
-    const storeState = useSessionStreamingStore.getState();
-    const isSessionActive = storeState.isActive(activeSessionId);
+      const storeState = useSessionStreamingStore.getState();
+      const isSessionActive = storeState.isActive(activeSessionId);
 
-    if (!isSessionActive) {
-      console.log(
-        '📤 [ChatDialog] Session inactive, queueing pending message as follow-up:',
-        activeSessionId
-      );
+      if (!isSessionActive) {
+        console.log(
+          '📤 [ChatDialog] Session inactive, queueing pending message as follow-up:',
+          activeSessionId
+        );
+        await queueMessageToSession(trimmed, {
+          sessionId: activeSessionId,
+          clearInput: true,
+          toolReason: 'UI: Resume inactive session with pending follow-up message',
+        });
+        return;
+      }
       await queueMessageToSession(trimmed, {
         sessionId: activeSessionId,
         clearInput: true,
-        toolReason: 'UI: Resume inactive session with pending follow-up message',
+        toolReason: 'UI: Queue pending message for next tool response',
       });
-      return;
-    }
-    await queueMessageToSession(trimmed, {
-      sessionId: activeSessionId,
-      clearInput: true,
-      toolReason: 'UI: Queue pending message for next tool response',
-    });
-  }, [
-    agentId,
-    currentSessionId,
-    handleStream,
-    message,
-    queueMessageToSession,
-    resolvedAgentName,
-    sessionId,
-    sessionIdRef,
-    setMessage,
-    showError,
-  ]);
+    },
+    [
+      agentId,
+      currentSessionId,
+      handleStream,
+      message,
+      queueMessageToSession,
+      resolvedAgentName,
+      sessionId,
+      sessionIdRef,
+      setMessage,
+      showError,
+    ]
+  );
 
   return {
     handleSendMessage,

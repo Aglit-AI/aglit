@@ -9,6 +9,7 @@ export {
   PROVIDER_LOGO_FILES,
   AGLIT_ROUTABLE_PROVIDERS,
   DEFAULT_AGLIT_ROUTE_TARGETS,
+  DEFAULT_AGLIT_MODEL,
   getProviderModels,
   getDefaultModel,
   getVisionModels,

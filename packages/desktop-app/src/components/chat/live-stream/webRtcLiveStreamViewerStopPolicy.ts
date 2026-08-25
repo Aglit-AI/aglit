@@ -6,6 +6,9 @@ const WEBRTC_TERMINATING_STOP_REASONS = new Set([
   'poll-failure',
   'startup-error',
   'viewer-disabled',
+  // Hidden documents must release their exact per-viewer signaling session. This does
+  // not stop the shared source publisher, and visible windows retain independent peers.
+  'viewer-inactive',
 ]);
 
 export const isMobileWebRtcClient = (): boolean =>

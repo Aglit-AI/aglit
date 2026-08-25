@@ -11,6 +11,9 @@ type ExecuteToolResult = {
   success: boolean;
   isError?: boolean;
   error?: string;
+  result?: {
+    providerActive?: boolean;
+  };
 };
 
 type UseToolApprovalsParams = {
@@ -30,7 +33,7 @@ type UseToolApprovalsParams = {
   lastToolApprovalAuthAtRef: MutableRefObject<number | null>;
   toolApprovalTouchIdTtlMs: number;
   isStalePendingApprovalError: (value: unknown) => boolean;
-  onApproveSuccess?: () => void;
+  onApproveSuccess?: (result: ExecuteToolResult) => void;
   updateToolExecutionRecord?: (
     targetSessionId: string,
     executionId: string,
@@ -253,7 +256,7 @@ export const useToolApprovals = ({
           throw new Error(approveResult.error || 'Tool approval request failed');
         }
 
-        onApproveSuccess?.();
+        onApproveSuccess?.(approveResult);
         setApprovingToolId(null);
         setRejectingToolId(null);
         setPendingToolApproval(prev => (prev && prev.id === toolExecutionId ? null : prev));

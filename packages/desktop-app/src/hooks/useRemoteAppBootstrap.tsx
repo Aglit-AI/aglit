@@ -1196,12 +1196,20 @@ const loadLocalRemoteDevDevice = async (): Promise<RemoteHeaderDeviceOption | nu
   }
 };
 
-const loadRemoteUserDeviceList = async (
+const REMOTE_USER_DEVICE_LIST_CACHE_MS = 30 * 1000;
+let remoteUserDeviceListCache: {
+  response: PublicApiDeviceListResponse | null;
+  expiresAt: number;
+} | null = null;
+let remoteUserDeviceListPromise: Promise<PublicApiDeviceListResponse | null> | null = null;
+
+const fetchRemoteUserDeviceList = async (
   publicApiClient: ReturnType<typeof createPublicApiClient>,
   options: {
     workspaceId?: string | null;
     deviceId?: string | null;
     repairStalePublicSession?: boolean;
+    force?: boolean;
   } = {}
 ): Promise<PublicApiDeviceListResponse | null> => {
   const invoke = async (): Promise<PublicApiDeviceListResponse | null> =>
@@ -1250,6 +1258,45 @@ const loadRemoteUserDeviceList = async (
     throw new Error('Failed to load remote devices');
   }
   return response;
+};
+
+const loadRemoteUserDeviceList = async (
+  publicApiClient: ReturnType<typeof createPublicApiClient>,
+  options: {
+    workspaceId?: string | null;
+    deviceId?: string | null;
+    repairStalePublicSession?: boolean;
+    force?: boolean;
+  } = {}
+): Promise<PublicApiDeviceListResponse | null> => {
+  const now = Date.now();
+  const cachedDeviceList = remoteUserDeviceListCache;
+  if (!options.force && cachedDeviceList && cachedDeviceList.expiresAt > now) {
+    return cachedDeviceList.response;
+  }
+  if (remoteUserDeviceListPromise) {
+    return remoteUserDeviceListPromise;
+  }
+
+  const request = fetchRemoteUserDeviceList(publicApiClient, options).then(response => {
+    remoteUserDeviceListCache = {
+      response,
+      expiresAt: Date.now() + REMOTE_USER_DEVICE_LIST_CACHE_MS,
+    };
+    return response;
+  });
+  remoteUserDeviceListPromise = request;
+  try {
+    return await request;
+  } finally {
+    if (remoteUserDeviceListPromise === request) {
+      remoteUserDeviceListPromise = null;
+    }
+  }
+};
+
+const invalidateRemoteUserDeviceListCache = (): void => {
+  remoteUserDeviceListCache = null;
 };
 
 const applyRemoteUserDeviceNames = (
@@ -3076,7 +3123,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         ? 'error'
         : requiresWorkspaceBootstrap
           ? 'booting'
-          : (hasAuthorizedWorkspaceShell && remoteRuntimeAuthReady) ||
+          : (hasAuthorizedWorkspaceShell && isRemoteScopeSwitching) ||
+              (hasAuthorizedWorkspaceShell && remoteRuntimeAuthReady) ||
               (isAuthenticated && remoteRuntimeAuthReady) ||
               canOptimisticallyRenderMobileRemoteApp ||
               hasOptimisticRemoteShellContext ||
@@ -3157,6 +3205,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
   const handleLoginSuccess = useCallback(
     (payload?: CompanyEmailLoginSuccessPayload) => {
+      invalidateRemoteUserDeviceListCache();
+      useRemoteScopeStore.getState().bumpCacheEpoch();
       rootPublicDevicesAuthMissingRef.current = false;
       const nextWorkspaceId =
         typeof payload?.workspaceId === 'string' && payload.workspaceId.trim().length > 0
@@ -3218,6 +3268,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     setError(null);
     setShowLoginDialog(true);
     setShowTwoFactorPage(false);
+    invalidateRemoteUserDeviceListCache();
+    useRemoteScopeStore.getState().bumpCacheEpoch();
   }, [authenticatedAccountUsesUserOauth, requestedSessionId]);
 
   const handleRemoteHeaderDeviceSelect = useCallback(
@@ -3325,6 +3377,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       const devicesResponse = await loadRemoteUserDeviceList(publicApiClient, {
         workspaceId: workspaceReferenceId,
         deviceId: remoteHeaderSelectedDeviceId,
+        force: true,
       });
       const userDevices = normalizeRemoteHeaderDevicesFromUserDeviceList(devicesResponse);
       if (userDevices.length === 0) {
@@ -3341,7 +3394,12 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     } catch (error) {
       console.warn('[RemoteSurface] Failed to refresh remote header devices', error);
     }
-  }, [publicApiClient, refreshRemoteUserDeviceNames]);
+  }, [
+    publicApiClient,
+    refreshRemoteUserDeviceNames,
+    remoteHeaderSelectedDeviceId,
+    workspaceReferenceId,
+  ]);
 
   const handleRemoteHeaderDeviceDelete = useCallback(
     async (targetDeviceId: string) => {
@@ -3357,6 +3415,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         return;
       }
       await publicApiClient.invoke('/users/me/devices/:deviceId', { deviceId: normalized });
+      invalidateRemoteUserDeviceListCache();
       const nextDevices = remoteHeaderDevices.filter(device => device.deviceId !== normalized);
       setRemoteHeaderDevices(nextDevices);
       if (remoteHeaderSelectedDeviceId === normalized) {

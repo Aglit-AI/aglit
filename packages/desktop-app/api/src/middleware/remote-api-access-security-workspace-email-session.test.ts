@@ -3,6 +3,7 @@ import 'reflect-metadata';
 import { describe, expect, it, jest } from '@jest/globals';
 import { ReadableStream } from 'node:stream/web';
 import { MessageChannel, MessagePort } from 'node:worker_threads';
+import { container } from 'tsyringe';
 
 (globalThis as { ReadableStream?: typeof globalThis.ReadableStream }).ReadableStream =
   ReadableStream as typeof globalThis.ReadableStream;
@@ -11,7 +12,9 @@ import { MessageChannel, MessagePort } from 'node:worker_threads';
   MessageChannel;
 
 jest.mock('../services/agent/agent-management-service', () => ({
-  AgentManagementService: class AgentManagementService {},
+  AgentManagementService: class AgentManagementService {
+    getManagedAgentForWorkspace = jest.fn();
+  },
 }));
 jest.mock('../services/auth/api-key-service', () => ({
   ApiKeyService: class ApiKeyService {},
@@ -40,6 +43,10 @@ jest.mock('../services/workspace/workspace-service', () => ({
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { __testOnly__ } = require('./remote-api-access-security-middleware');
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { AgentManagementService } = require('../services/agent/agent-management-service');
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { getManagedResourcesSnapshot } = require('../services/workspace/workspace-service');
 
 describe('remote-api-access-security-middleware workspace email session identity', () => {
   it('treats root-agent and assistant as placeholders for workspace-scoped remote chats', () => {
@@ -71,6 +78,27 @@ describe('remote-api-access-security-middleware workspace email session identity
       deviceId: 'device_123',
       workspaceId: 'workspace_456',
     });
+  });
+
+  it('resolves code-backed workspace agents through the authoritative scoped agent service', async () => {
+    const agent = { id: 'aglit-agle-agent', name: 'Agle' };
+    const agentService = new AgentManagementService();
+    agentService.getManagedAgentForWorkspace.mockResolvedValue(agent);
+    container.registerInstance('AgentManagementService', agentService);
+    getManagedResourcesSnapshot.mockClear();
+
+    await expect(
+      __testOnly__.resolveManagedWorkspaceAgentConfig(
+        'aglit-agle-agent',
+        '5c380cb04542b8c3a1d56ae108cd7c7d'
+      )
+    ).resolves.toBe(agent);
+    expect(agentService.getManagedAgentForWorkspace).toHaveBeenCalledWith(
+      '5c380cb04542b8c3a1d56ae108cd7c7d',
+      'aglit-agle-agent',
+      { skipProviderHydration: true }
+    );
+    expect(getManagedResourcesSnapshot).not.toHaveBeenCalled();
   });
 
   it('normalizes local workspace reference prefixes in scoped remote browser routes', () => {

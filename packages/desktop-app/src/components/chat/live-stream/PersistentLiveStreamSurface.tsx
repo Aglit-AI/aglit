@@ -1,0 +1,160 @@
+import { type ReactNode, useLayoutEffect, useRef } from 'react';
+
+type PersistentLiveStreamSurfaceProps = {
+  target: HTMLElement | null;
+  children: ReactNode;
+  animate?: boolean;
+};
+
+const REPARENT_TRANSITION_MS = 260;
+
+const readLocalTargetBounds = (host: HTMLElement, target: HTMLElement) => {
+  const coordinateRoot = host.parentElement;
+  if (!coordinateRoot || !coordinateRoot.isConnected || !target.isConnected) {
+    return null;
+  }
+
+  const rootRect = coordinateRoot.getBoundingClientRect();
+  const targetRect = target.getBoundingClientRect();
+  if (targetRect.width <= 0 || targetRect.height <= 0) {
+    return null;
+  }
+
+  // Chat presentation uses a FLIP scale while moving between the dock and fullscreen. Both the
+  // target and this host share that transformed parent, so convert viewport coordinates back into
+  // the parent's unscaled coordinate space before positioning the host.
+  const scaleX =
+    rootRect.width > 0 && coordinateRoot.clientWidth > 0
+      ? rootRect.width / coordinateRoot.clientWidth
+      : 1;
+  const scaleY =
+    rootRect.height > 0 && coordinateRoot.clientHeight > 0
+      ? rootRect.height / coordinateRoot.clientHeight
+      : 1;
+
+  return {
+    left: (targetRect.left - rootRect.left) / scaleX + coordinateRoot.scrollLeft,
+    top: (targetRect.top - rootRect.top) / scaleY + coordinateRoot.scrollTop,
+    width: targetRect.width / scaleX,
+    height: targetRect.height / scaleY,
+  };
+};
+
+/**
+ * Keeps one live-media subtree mounted beneath the persistent ChatDialog while its bounds move
+ * between compact and fullscreen layout slots. The media host is deliberately never reparented
+ * into a slot: React may replace those placeholders during a presentation change, and even a
+ * same-commit append would briefly disconnect the video and its peer/input channel.
+ */
+export function PersistentLiveStreamSurface({
+  target,
+  children,
+  animate = true,
+}: PersistentLiveStreamSurfaceProps) {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const activeAnimationRef = useRef<Animation | null>(null);
+  const hasPositionRef = useRef(false);
+
+  useLayoutEffect(() => {
+    const host = hostRef.current;
+    if (!host || !target) {
+      // Keep the last known surface in place if callback refs briefly clear between layouts. Its
+      // DOM and media connection remain intact until the replacement target is measurable.
+      return;
+    }
+
+    const syncBounds = (shouldAnimate: boolean) => {
+      const bounds = readLocalTargetBounds(host, target);
+      if (!bounds) {
+        return;
+      }
+
+      const previousRect = hasPositionRef.current ? host.getBoundingClientRect() : null;
+      host.style.left = `${bounds.left}px`;
+      host.style.top = `${bounds.top}px`;
+      host.style.width = `${bounds.width}px`;
+      host.style.height = `${bounds.height}px`;
+      host.style.visibility = 'visible';
+      hasPositionRef.current = true;
+
+      if (
+        !animate ||
+        !shouldAnimate ||
+        !previousRect ||
+        previousRect.width <= 0 ||
+        previousRect.height <= 0 ||
+        typeof host.animate !== 'function'
+      ) {
+        return;
+      }
+
+      const nextRect = host.getBoundingClientRect();
+      if (nextRect.width <= 0 || nextRect.height <= 0) {
+        return;
+      }
+      activeAnimationRef.current?.cancel();
+      activeAnimationRef.current = host.animate(
+        [
+          {
+            transform: `translate(${previousRect.left - nextRect.left}px, ${previousRect.top - nextRect.top}px) scale(${previousRect.width / nextRect.width}, ${previousRect.height / nextRect.height})`,
+            transformOrigin: 'top left',
+            borderRadius: '0.5rem',
+          },
+          {
+            transform: 'translate(0, 0) scale(1, 1)',
+            transformOrigin: 'top left',
+            borderRadius: '0px',
+          },
+        ],
+        {
+          duration: REPARENT_TRANSITION_MS,
+          easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+        }
+      );
+    };
+
+    syncBounds(hasPositionRef.current);
+
+    const observer =
+      typeof ResizeObserver === 'function' ? new ResizeObserver(() => syncBounds(false)) : null;
+    observer?.observe(target);
+    if (host.parentElement) {
+      observer?.observe(host.parentElement);
+    }
+    const handleViewportChange = () => syncBounds(false);
+    window.addEventListener('resize', handleViewportChange);
+    window.addEventListener('scroll', handleViewportChange, true);
+
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', handleViewportChange);
+      window.removeEventListener('scroll', handleViewportChange, true);
+    };
+  }, [animate, target]);
+
+  useLayoutEffect(
+    () => () => {
+      activeAnimationRef.current?.cancel();
+    },
+    []
+  );
+
+  return (
+    <div
+      ref={hostRef}
+      data-aglit-persistent-live-stream-surface="true"
+      className="pointer-events-auto absolute z-30 overflow-hidden"
+      style={{
+        left: 0,
+        top: 0,
+        width: 0,
+        height: 0,
+        minWidth: 0,
+        minHeight: 0,
+        visibility: 'hidden',
+      }}
+    >
+      {children}
+    </div>
+  );
+}

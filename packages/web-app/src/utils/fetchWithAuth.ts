@@ -76,6 +76,21 @@ const shouldAutoRedirectOn401 = (): boolean => {
   return isLocalWebAppHost(hostname);
 };
 
+const isAuthoritativeAuthCheck = (input: RequestInfo | URL): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+
+  const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+
+  try {
+    const pathname = new URL(rawUrl, window.location.origin).pathname.replace(/\/+$/, '') || '/';
+    return pathname === '/users/me' || pathname === '/api/users/me';
+  } catch {
+    return false;
+  }
+};
+
 /**
  * Custom fetch wrapper that intercepts 401 responses and redirects to login
  * Use this instead of raw fetch() for all authenticated API calls
@@ -86,8 +101,10 @@ export async function fetchWithAuth(
 ): Promise<Response> {
   const response = await fetch(input, init);
 
-  // If we get a 401 Unauthorized, redirect to login
-  if (response.status === 401) {
+  // Only the consolidated user-session check is authoritative for login state.
+  // A scoped API can return 401 because a device, workspace, or stream grant is
+  // unavailable; redirecting the whole app for that response creates login loops.
+  if (response.status === 401 && isAuthoritativeAuthCheck(input)) {
     console.warn('[fetchWithAuth] Received 401 Unauthorized, redirecting to login');
     redirectToLogin();
 
@@ -111,10 +128,6 @@ export function setupGlobalFetchInterceptor(): void {
 
   // Store original fetch
   const originalFetch = window.fetch;
-
-  // Track when the app loaded to allow initial auth check time
-  const appLoadTime = Date.now();
-  const INITIAL_AUTH_DELAY_MS = 2000; // Wait 2 seconds after load before redirecting on 401
 
   // Safe HTTP methods that don't need CSRF protection
   const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -206,31 +219,10 @@ export function setupGlobalFetchInterceptor(): void {
         // If we can't parse the body, continue with redirect logic
       }
 
-      // Check if this is the /users/me endpoint (initial auth check)
-      const url =
-        typeof input === 'string'
-          ? input
-          : input instanceof URL
-            ? input.href
-            : (input as Request).url;
-      const isAuthCheckEndpoint = url.includes('/users/me') && !url.includes('/users/me/');
-      const isUserEndpoint = url.includes('/users/me');
-
-      if (response.status === 403 && isUserEndpoint) {
-        // 403 on /users/me/* endpoints indicates account was deleted
+      if (isAuthoritativeAuthCheck(input)) {
+        // The consolidated user-session boundary is the only endpoint that can
+        // conclude the browser is no longer authenticated.
         redirectToLogin();
-      } else if (isAuthCheckEndpoint) {
-        // For /users/me, always redirect on 401
-        // This handles the case where user visits app.aglit.ai without being logged in
-        redirectToLogin();
-      } else {
-        // For other endpoints, check delay to prevent redirect during active auth flow
-        const timeSinceLoad = Date.now() - appLoadTime;
-        const isWithinInitialDelay = timeSinceLoad < INITIAL_AUTH_DELAY_MS;
-
-        if (!isWithinInitialDelay) {
-          redirectToLogin();
-        }
       }
     }
 

@@ -280,6 +280,37 @@ describe('PastedContentInput', () => {
     await cleanup();
   });
 
+  it('does not truncate a fast local edit as intermediate parent values catch up', async () => {
+    const onChange = jest.fn();
+    const { host, render, cleanup } = await renderInput(
+      <PastedContentInput value="" onChange={onChange} placeholder="Type here" />
+    );
+
+    const editable = host.querySelector('.pasted-content-input') as HTMLDivElement;
+    editable.focus();
+    editable.textContent = 'PATCHED_QUEUE_FINAL';
+    placeCaretAtTextOffset(editable, 'PATCHED_QUEUE_FINAL'.length);
+
+    await act(async () => {
+      editable.dispatchEvent(
+        new InputEvent('input', { bubbles: true, inputType: 'insertText', data: 'L' })
+      );
+    });
+    expect(onChange).toHaveBeenLastCalledWith('PATCHED_QUEUE_FINAL');
+
+    await render(<PastedContentInput value="PATCHED_QUE" onChange={onChange} />);
+    expect(editable.textContent).toBe('PATCHED_QUEUE_FINAL');
+
+    await render(<PastedContentInput value="PATCHED_QUEUE" onChange={onChange} />);
+    expect(editable.textContent).toBe('PATCHED_QUEUE_FINAL');
+
+    await render(<PastedContentInput value="PATCHED_QUEUE_FINAL" onChange={onChange} />);
+    await render(<PastedContentInput value="" onChange={onChange} />);
+    expect(editable.textContent).toBe('');
+
+    await cleanup();
+  });
+
   it('places caret at the end when focused input hydrates from an empty value', async () => {
     const onChange = jest.fn();
     const { host, render, cleanup } = await renderInput(

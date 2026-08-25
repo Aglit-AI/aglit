@@ -81,9 +81,7 @@ describe('NewChatPage stream and composer layout', () => {
 
   it('opens a mini chat instead of the exclusive chat page when sending from new chat on a wide screen', () => {
     expect(newChatPageSource).toContain('const shouldOpenNewChatAsMiniChat = React.useCallback(');
-    expect(newChatPageSource).toContain(
-      'window.innerWidth >= MIN_FLOATING_CHAT_VIEWPORT_WIDTH'
-    );
+    expect(newChatPageSource).toContain('window.innerWidth >= MIN_FLOATING_CHAT_VIEWPORT_WIDTH');
     expect(newChatPageSource).toContain('const openLaunchedTextChat = React.useCallback(');
     expect(newChatPageSource).toContain('if (shouldOpenNewChatAsMiniChat())');
     expect(newChatPageSource).toContain('openLaunchedTextChat(resolvedSessionId, launchAgentId)');
@@ -93,8 +91,26 @@ describe('NewChatPage stream and composer layout', () => {
     expect(webChatDockSource).toContain('autoLaunch={Boolean(pendingLaunch?.message?.trim())}');
   });
 
+  it('labels a launched mini chat from the canonical session agent id', () => {
+    expect(newChatPageSource).toContain('const resolveLaunchedAgentName = React.useCallback(');
+    expect(newChatPageSource).toContain(
+      'workspaceAgents.find(candidate => candidate.id === normalizedAgentId)'
+    );
+    expect(newChatPageSource).toContain(
+      'agents.find(candidate => candidate.id === normalizedAgentId)'
+    );
+    expect(newChatPageSource).toContain(
+      'participants: [{ id: trimmedAgentId, name: resolveLaunchedAgentName(trimmedAgentId) }]'
+    );
+    expect(newChatPageSource).not.toContain(
+      "participants: [{ id: trimmedAgentId, name: agentDisplayName || 'Assistant' }]"
+    );
+  });
+
   it('keeps existing chats in the established chat-owned stream layout', () => {
-    const existingChatBranchIndex = newChatPageSource.indexOf('{activeChatSessionId ? (');
+    const existingChatBranchIndex = newChatPageSource.indexOf(
+      '{activeChatSessionId && !fullscreenLiveStreamId ? ('
+    );
     const remoteChatIndex = newChatPageSource.indexOf('<RemoteChatPage', existingChatBranchIndex);
     const newChatFrameIndex = newChatPageSource.indexOf(
       'aglit-new-chat-desktop-frame relative flex h-full min-h-0 flex-col overflow-hidden',
@@ -126,6 +142,15 @@ describe('NewChatPage stream and composer layout', () => {
     expect(chatDialogSource).toContain(
       'setHasExplicitPublicStreamExpansion(hasHandoffSnapshot);\n  }, [publicStreamExpansionSessionKey, publicStreamOnlySessionId]);'
     );
+  });
+
+  it('opens an empty mini chat when New chat is pressed from the blank new-chat page', () => {
+    expect(newChatPageSource).toContain(
+      'if (shouldOpenNewChatAsMiniChat()) {\n      if (newMiniChatPromiseRef.current) {'
+    );
+    expect(newChatPageSource).toContain('const promise = createSession({ focus: false })');
+    expect(newChatPageSource).toContain('openLaunchedTextChat(nextSessionId, nextAgentId);');
+    expect(newChatPageSource).toContain('newMiniChatPromiseRef.current = promise;');
   });
 
   it('uses /tasks for the browser-hosted header Tasks link', () => {
@@ -266,6 +291,11 @@ describe('NewChatPage stream and composer layout', () => {
       '.aglit-remote-chat-layout .aglit-public-stream-resize-handle {\n    display: flex;'
     );
     expect(indexCss).toContain('@media (prefers-reduced-motion: reduce)');
+  });
+
+  it('shrinks the desktop stream before clipping the chat composer', () => {
+    expect(chatDialogSource).toContain('flexShrink: shouldRenderPublicSplitLayout ? 1 : undefined');
+    expect(chatDialogSource).toContain('flexShrink: 0,');
   });
 
   it('limits compact-height stream sizing to the stacked remote layout', () => {

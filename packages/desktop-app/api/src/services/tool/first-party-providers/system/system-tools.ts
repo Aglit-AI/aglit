@@ -179,7 +179,6 @@ import { UpdateSystemTool } from './tools/update-system-tool';
 import { ViewLiveStreamsTool } from './tools/view-live-streams-tool';
 import { WaitTool } from './tools/wait-tool';
 import { getAgentWorkspaceId, resolveWorkspaceScope } from './tools/workspace-scope';
-import { WaitForMessageTool } from './tools/wait-for-message-tool';
 // Debug tools
 import { CameraCaptureService } from '../../../core/camera/camera-capture-service';
 import { RemoteCameraService } from '../../../core/camera/remote-camera-service';
@@ -348,7 +347,6 @@ export class SystemToolsProvider {
   // Internal speech engine for the canonical p1_system action=speak surface.
   private avatarTool: AvatarTool;
   private waitTool: WaitTool;
-  private waitForMessageTool: WaitForMessageTool;
   private updateSystemTool: UpdateSystemTool;
   private viewLiveStreamsTool: ViewLiveStreamsTool;
   private emitLiveStreamTool: EmitLiveStreamTool;
@@ -429,11 +427,6 @@ export class SystemToolsProvider {
     this.executeToolsTool = new ExecuteToolsTool();
     this.avatarTool = new AvatarTool();
     this.waitTool = new WaitTool();
-    this.waitForMessageTool = new WaitForMessageTool(
-      this.sessionManager,
-      this.sessionTodoService,
-      this.chatHistoryService
-    );
     this.viewLiveStreamsTool = new ViewLiveStreamsTool(this.streamStateRepository);
     this.emitLiveStreamTool = new EmitLiveStreamTool(this.liveStreamService);
     this.updateSystemTool = new UpdateSystemTool();
@@ -652,8 +645,6 @@ export class SystemToolsProvider {
             );
           case 'wait':
             return this.waitTool.execute(args, context);
-          case 'wait_for_message':
-            return this.waitForMessageTool.execute(args, context);
           case 'respond_to_user':
             return this.finalizeTask(args, context);
           case 'release_provider':
@@ -7907,6 +7898,22 @@ export class SystemToolsProvider {
       .catch(error => {
         console.warn('[SystemTools] Failed to pause linked task for clarification:', error);
       });
+
+    // request_clarification is a terminal handoff for the current provider turn. Merely marking
+    // the invocation as awaiting-user leaves the provider process alive, which lets it continue
+    // issuing tools after the durable prompt has already been published. Release the provider
+    // only after the prompt and linked-task pause are persisted so a refresh cannot resurrect an
+    // apparently active run with no terminal interaction.
+    const providerRelease = await releaseProviderInvocationsForSession(sessionId, {
+      reason: 'request_clarification',
+    });
+    if (!providerRelease.success) {
+      console.warn('[SystemTools] Failed to release provider after clarification handoff:', {
+        sessionId,
+        errors: providerRelease.errors,
+        remainingPids: providerRelease.remainingPids,
+      });
+    }
 
     // Clarification is always a terminal handoff. The prompt and awaiting-user state
     // are durable before this return, and the next user message resumes the same

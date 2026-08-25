@@ -27,6 +27,7 @@ import {
 } from '@aglit-ai/types';
 
 import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
+import { buildWorkspaceReferencesCacheKey } from '../utils/remoteResourceCacheKeys';
 type AglitReferencesResponse = {
   success: boolean;
   references?: AglitReferenceSummary[];
@@ -37,8 +38,21 @@ type AglitReferenceSyncResponse = {
   error?: string;
 };
 
-let lastLoadedWorkspaceReferencesCache: AglitReferenceSummary[] | null = null;
+const workspaceReferencesCache = new Map<string, AglitReferenceSummary[]>();
 const lastResolvedWorkspaceCache = new Map<string, AglitWorkspace>();
+const MAX_WORKSPACE_CACHE_ENTRIES = 50;
+
+const setBoundedWorkspaceCacheEntry = <T>(cache: Map<string, T>, key: string, value: T): void => {
+  cache.delete(key);
+  cache.set(key, value);
+  while (cache.size > MAX_WORKSPACE_CACHE_ENTRIES) {
+    const oldestKey = cache.keys().next().value;
+    if (typeof oldestKey !== 'string') {
+      break;
+    }
+    cache.delete(oldestKey);
+  }
+};
 
 const toTrimmedString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') {
@@ -502,11 +516,7 @@ const shouldSkipAgentRefreshForRemoteWorkspaceBootstrap = (): boolean => {
 
 const shouldUseBootstrapOnlyWorkspaceReferences = (): boolean => {
   const remoteScope = useRemoteScopeStore.getState();
-  return Boolean(
-    remoteScope.enabled &&
-    remoteScope.workspaceId &&
-    remoteScope.activeContext
-  );
+  return Boolean(remoteScope.enabled && remoteScope.workspaceId && remoteScope.activeContext);
 };
 
 type ReferenceScopeFilterPayload = {
@@ -617,6 +627,8 @@ export function useWorkspace(options?: {
   const remoteRuntime = getRemoteRuntime();
   const includeAllRemoteReferences = options?.includeAllRemoteReferences === true;
   const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
+  const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
+  const remoteCacheEpoch = useRemoteScopeStore(state => state.cacheEpoch);
   const remoteScopeContext = useRemoteScopeStore(state => state.activeContext);
   const scopedWorkspaceId = includeAllRemoteReferences ? null : remoteScopeWorkspaceId;
   const routedWorkspaceId = includeAllRemoteReferences
@@ -687,14 +699,56 @@ export function useWorkspace(options?: {
   const selectionMode = useSelectedWorkspaceStore(state => state.selectionMode);
   const sourceMode = useSelectedWorkspaceStore(state => state.sourceMode);
   const setSelectedWorkspaceId = useSelectedWorkspaceStore(state => state.setSelectedWorkspaceId);
-  const [references, setReferences] = useState<AglitReferenceSummary[]>(
-    () => lastLoadedWorkspaceReferencesCache ?? []
+  const workspaceCacheKey = useMemo(
+    () =>
+      buildWorkspaceReferencesCacheKey({
+        remoteEnabled: remoteRuntime.enabled,
+        authEpoch: remoteCacheEpoch,
+        deviceId: remoteScopeDeviceId,
+        workspaceId: routedWorkspaceId,
+        includeAllRemoteReferences,
+        sourceMode,
+      }),
+    [
+      includeAllRemoteReferences,
+      remoteRuntime.enabled,
+      remoteCacheEpoch,
+      remoteScopeDeviceId,
+      routedWorkspaceId,
+      sourceMode,
+    ]
   );
-  const [loading, setLoading] = useState(() => lastLoadedWorkspaceReferencesCache === null);
+  const [referenceState, setReferenceState] = useState<{
+    cacheKey: string;
+    references: AglitReferenceSummary[];
+  }>(() => ({
+    cacheKey: workspaceCacheKey,
+    references: workspaceReferencesCache.get(workspaceCacheKey) ?? [],
+  }));
+  const references =
+    referenceState.cacheKey === workspaceCacheKey
+      ? referenceState.references
+      : (workspaceReferencesCache.get(workspaceCacheKey) ?? []);
+  const setReferences = useCallback(
+    (nextReferences: AglitReferenceSummary[]) => {
+      setBoundedWorkspaceCacheEntry(workspaceReferencesCache, workspaceCacheKey, nextReferences);
+      setReferenceState({ cacheKey: workspaceCacheKey, references: nextReferences });
+    },
+    [workspaceCacheKey]
+  );
+  const [loading, setLoading] = useState(() => !workspaceReferencesCache.has(workspaceCacheKey));
   const [refreshing, setRefreshing] = useState(false);
-  const [hasLoadedReferences, setHasLoadedReferences] = useState(
-    () => lastLoadedWorkspaceReferencesCache !== null
+  const [hasLoadedReferences, setHasLoadedReferences] = useState(() =>
+    workspaceReferencesCache.has(workspaceCacheKey)
   );
+  const scopedLoading =
+    referenceState.cacheKey === workspaceCacheKey
+      ? loading
+      : !workspaceReferencesCache.has(workspaceCacheKey);
+  const scopedHasLoadedReferences =
+    referenceState.cacheKey === workspaceCacheKey
+      ? hasLoadedReferences
+      : workspaceReferencesCache.has(workspaceCacheKey);
   const shouldUseBootstrapOnlyReferences =
     !includeAllRemoteReferences && shouldUseBootstrapOnlyWorkspaceReferences();
   const scopeFilters = useMemo(
@@ -750,7 +804,6 @@ export function useWorkspace(options?: {
   const refreshWorkspaces = useCallback(async () => {
     if (shouldUseBootstrapOnlyReferences) {
       const bootstrapReferences = includeActiveAccessReference([], effectiveActiveAccess);
-      lastLoadedWorkspaceReferencesCache = bootstrapReferences;
       setReferences(bootstrapReferences);
       setHasLoadedReferences(true);
       return;
@@ -810,7 +863,6 @@ export function useWorkspace(options?: {
       ]);
 
       if (referencesResult.status === 'fulfilled') {
-        lastLoadedWorkspaceReferencesCache = referencesResult.value;
         setReferences(referencesResult.value);
       } else {
         throw referencesResult.reason;
@@ -835,7 +887,6 @@ export function useWorkspace(options?: {
 
       try {
         const fallbackReferences = await loadReferences();
-        lastLoadedWorkspaceReferencesCache = fallbackReferences;
         setReferences(fallbackReferences);
       } catch {
         // Keep existing references when reload also fails.
@@ -849,19 +900,24 @@ export function useWorkspace(options?: {
     queryClient,
     refreshAgents,
     scopeFilters,
+    setReferences,
     shouldUseBootstrapOnlyReferences,
   ]);
 
   useEffect(() => {
     let cancelled = false;
     const loadWorkspaceReferences = async () => {
-      if (lastLoadedWorkspaceReferencesCache === null) {
+      const cachedReferences = workspaceReferencesCache.get(workspaceCacheKey);
+      if (cachedReferences) {
+        setReferences(cachedReferences);
+        setLoading(false);
+        setHasLoadedReferences(true);
+      } else {
         setLoading(true);
       }
       try {
         const nextReferences = await loadReferences();
         if (!cancelled) {
-          lastLoadedWorkspaceReferencesCache = nextReferences;
           setReferences(nextReferences);
         }
         if (!shouldSkipAgentRefreshForRemoteWorkspaceBootstrap()) {
@@ -900,6 +956,8 @@ export function useWorkspace(options?: {
     loadReferences,
     options?.forcedReferenceId,
     refreshAgents,
+    setReferences,
+    workspaceCacheKey,
   ]);
 
   const rootAgent = useMemo(
@@ -940,8 +998,12 @@ export function useWorkspace(options?: {
     if (!explicitlySelectedWorkspace) {
       return;
     }
-    lastResolvedWorkspaceCache.set(explicitlySelectedWorkspace.id, explicitlySelectedWorkspace);
-  }, [explicitlySelectedWorkspace]);
+    setBoundedWorkspaceCacheEntry(
+      lastResolvedWorkspaceCache,
+      `${workspaceCacheKey}:${explicitlySelectedWorkspace.id}`,
+      explicitlySelectedWorkspace
+    );
+  }, [explicitlySelectedWorkspace, workspaceCacheKey]);
 
   const stabilizedWorkspaces = useMemo(() => {
     if (selectedWorkspaceId === DEFAULT_WORKSPACE_ID) {
@@ -952,7 +1014,9 @@ export function useWorkspace(options?: {
       return workspaces;
     }
 
-    const cachedWorkspace = lastResolvedWorkspaceCache.get(selectedWorkspaceId);
+    const cachedWorkspace = lastResolvedWorkspaceCache.get(
+      `${workspaceCacheKey}:${selectedWorkspaceId}`
+    );
     if (!cachedWorkspace) {
       return workspaces;
     }
@@ -964,7 +1028,7 @@ export function useWorkspace(options?: {
       workspace => workspace.id !== DEFAULT_WORKSPACE_ID && workspace.id !== cachedWorkspace.id
     );
     return [defaultWorkspace, cachedWorkspace, ...nonDefaultWorkspaces];
-  }, [rootAgent, selectedWorkspaceId, workspaces]);
+  }, [rootAgent, selectedWorkspaceId, workspaceCacheKey, workspaces]);
   const canShowWorkspaceSelector = useMemo(() => {
     return stabilizedWorkspaces.length > 1;
   }, [stabilizedWorkspaces]);
@@ -983,7 +1047,7 @@ export function useWorkspace(options?: {
     [routedReferenceId, stabilizedWorkspaces]
   );
   const isResolvingRoutedWorkspace = Boolean(
-    routedReferenceId && (loading || !hasLoadedReferences || !routedWorkspace)
+    routedReferenceId && (scopedLoading || !scopedHasLoadedReferences || !routedWorkspace)
   );
 
   const selectedWorkspace = useMemo<AglitWorkspace>(() => {
@@ -1006,7 +1070,7 @@ export function useWorkspace(options?: {
   }, [preferredWorkspaceId, routedWorkspace, selectedWorkspaceId, stabilizedWorkspaces]);
 
   useEffect(() => {
-    if (loading || !hasLoadedReferences) {
+    if (scopedLoading || !scopedHasLoadedReferences) {
       return;
     }
     // A scoped route is authoritative for this render. Mirroring it into the
@@ -1024,8 +1088,8 @@ export function useWorkspace(options?: {
       return;
     }
   }, [
-    hasLoadedReferences,
-    loading,
+    scopedHasLoadedReferences,
+    scopedLoading,
     preferredWorkspaceId,
     routedReferenceId,
     selectionMode,
@@ -1036,7 +1100,7 @@ export function useWorkspace(options?: {
 
   return {
     canShowWorkspaceSelector,
-    loading,
+    loading: scopedLoading,
     refreshing,
     references: resolvedReferences,
     refreshWorkspaces,

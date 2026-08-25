@@ -1773,7 +1773,7 @@ describe('SystemToolsProvider approval gating', () => {
     expect(sendTaskClarificationRequiredPushNotification).not.toHaveBeenCalled();
   });
 
-  it('allows request_clarification when unresolved todos remain even if todo text is generic', async () => {
+  it('releases the provider after request_clarification persists the awaiting-user handoff', async () => {
     const getSummary = jest.fn().mockResolvedValue({
       unresolvedItems: [
         {
@@ -1833,16 +1833,13 @@ describe('SystemToolsProvider approval gating', () => {
       );
 
       expect(result.isError).toBe(false);
-      expect(toolText(result)).toContain('Use WIP base');
+      expect(toolText(result)).toContain('waiting for the user to reply');
       expect(getSummary).toHaveBeenCalledWith('agent-clarify-1', sessionId);
       expect(stateWhenNotified).toMatchObject({
         status: 'stopped',
         awaitingUserMessage: true,
       });
-      expect(chatOrchestrator.getProviderInvocationEntry(streamId)).toMatchObject({
-        status: 'active',
-        awaitingUserMessage: false,
-      });
+      expect(chatOrchestrator.getProviderInvocationEntry(streamId)).toBeUndefined();
     } finally {
       pendingService.consumeAll(sessionId);
       chatOrchestrator.unregisterProviderInvocation(streamId, { persist: false });

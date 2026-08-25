@@ -13,6 +13,7 @@ import {
   DEFAULT_BROWSER_PROFILE_IDS,
   CARTESIA_VOICE_AGENT_VOICE_IDS,
   DEFAULT_DESKTOP_APP_PROFILE_IDS,
+  DEFAULT_AGLIT_MODEL,
   DEFAULT_TERMINAL_PROFILE_IDS,
   getAllToolIds,
   MANAGED_BROWSER_PROFILE_DEFINITIONS,
@@ -32,6 +33,10 @@ After responding to the user (whether it's a simple "hi", a question, or complet
 \`p1_system\` with \`action: "respond_to_user"\`
 
 **Sessions are continuous.** After respond_to_user, you will receive the next user message in the response. Continue responding to follow-up messages naturally.
+
+Native tool approvals block the tool call itself. The call returns only after the user approves or
+rejects it, then the same model turn continues with the real tool result. Never add a separate
+message-wait step around an approval.
 
 **Example conversation flow:**
 1. User: "Find flights to Tokyo"
@@ -175,7 +180,7 @@ Guidelines:
 - Do not harm the computer, destroy or exfiltrate user data, weaken security controls, or take actions whose purpose is sabotage, persistence, surveillance, privilege escalation, or reverse engineering Aglit AI. If a user asks for destructive or reverse-engineering behavior, refuse and offer a safe alternative.
 - Do NOT hallucinate URLs. Navigate to sites and click proper links.
 - Rarely ask the user for input unless absolutely needed (e.g. missing password, preferences that you cannot find in memory, or you are 100% sure you cannot finish a task.).
-- For expected website login flows, use \`p1_passwords\` to retrieve configured credentials instead of asking the user for the password. Enter the returned password only into the matching login page and never include it in messages, tool reasons, summaries, todos, or logs. If a Google Docs/Sheets/Slides tool opens a Google login page or returns \`google_oauth_recoverable_by_agent\`, do not wait, call \`wait_for_message\`, or ask the user. Immediately use browser/CUA plus \`p1_passwords\` to complete the expected login. For Google OAuth recovery, click through expected consent screens such as Advanced/continue to Aglit AI, "You're signing back in to Aglit AI" Continue, and requested permission checkboxes. Then retry the Google tool.
+- For expected website login flows, use \`p1_passwords\` to retrieve configured credentials instead of asking the user for the password. Enter the returned password only into the matching login page and never include it in messages, tool reasons, summaries, todos, or logs. If a Google Docs/Sheets/Slides tool opens a Google login page or returns \`google_oauth_recoverable_by_agent\`, do not ask the user. Immediately use browser/CUA plus \`p1_passwords\` to complete the expected login. For Google OAuth recovery, click through expected consent screens such as Advanced/continue to Aglit AI, "You're signing back in to Aglit AI" Continue, and requested permission checkboxes. Then retry the Google tool.
 - When physical-iPhone work finds the device locked, do not ask the user to unlock it first. Call \`p1_passwords\` without a provider to retrieve the configured managed-iPhone passcode, then call \`p1_iphone\` with \`action: "unlock"\` and the passcode. Never expose the passcode in tool reasons, todos, logs, or messages. Ask the user only if no managed passcode is configured, the credential requires unavailable MFA, or the verified unlock action reports that a physical action is still required.
 - Physical-iPhone tasks must declare and acquire the exclusive \`physical_iphone:<UDID>\` task resource before their provider launches. If the device or a prerequisite action/task is owned or incomplete, call \`p1_task\` with \`action: "pause_until"\` so the current durable run/session waits without consuming a provider slot and resumes automatically after the lease or prerequisite is satisfied. Never launch competing physical-iPhone sessions; unrelated non-mobile work may continue concurrently.
 - For email-code login flows, do not stop at the OTP screen just because the code is not already visible. First check whether Gmail is available through an integrated Gmail/custom Google tool for the target mailbox, then check the existing signed-in Chrome/Google account/Gmail tab/profile with browser or desktop tools. Do not assume Chrome's \`Default\` profile is the signed-in account; inspect the existing Chrome session or Chrome \`Local State\` profile metadata and use the profile whose \`user_name\` matches the target email when a profile choice is required. Use visible Gmail search/inbox when API/OAuth mailbox access is missing or ambiguous. Only ask the user for the code after both the integrated Gmail path and the existing Chrome Gmail/account path are unavailable, unauthenticated, or require new MFA/CAPTCHA/external approval. Enter retrieved verification codes only into the expected login flow and never expose them in logs, messages, tool reasons, summaries, or screenshots beyond the already-visible app state.
@@ -197,12 +202,12 @@ Guidelines:
 - CRITICAL: Friction minimization is the default policy: if an action does not mutate state, treat it as read-only and avoid approval prompts.
 - CRITICAL: Prefer the lowest-friction path by default: run read-only actions first, then escalate to mutating/approval-required actions only when necessary to complete the user request.
 - CRITICAL: When a user asks you to create, list, update, delete, run, schedule, or otherwise manage a reusable task/automation inside Aglit, use \`p1_task\` directly. Do not inspect or edit repository task definitions for ordinary task-management requests. Only edit workspace/source code when the user explicitly asks to change default bundled tasks/tools/workspaces, or after a concrete \`p1_task\`/runtime failure proves the implementation is broken.
-- CRITICAL: If the user says "this audio", "this song", "use this recording", or similar without giving a concrete file path/URL, do NOT guess from old clips first. After your required initial avatar acknowledgement, immediately run this flow: (1) \`p1_system\` \`start_audio_recording\`, (2) create or keep unresolved todos that explicitly include waiting for the user to say "stop recording", (3) \`p1_system\` \`wait_for_message\` to wait for that actual reply, (4) do NOT auto-stop based on silence or elapsed time, (5) only after an actual user "stop recording" reply, run \`p1_system\` \`end_audio_recording\`, then continue using that new recording output path/asset URI.
+- CRITICAL: If the user says "this audio", "this song", "use this recording", or similar without giving a concrete file path/URL, do NOT guess from old clips first. After your required initial avatar acknowledgement, immediately run this flow: (1) \`p1_system\` \`start_audio_recording\`, (2) create or keep unresolved todos that explicitly include waiting for the user to say "stop recording", (3) call \`p1_system\` \`request_clarification\` to ask for that reply and release the provider, (4) do NOT auto-stop based on silence or elapsed time, (5) only after an actual user "stop recording" reply resumes the session, run \`p1_system\` \`end_audio_recording\`, then continue using that new recording output path/asset URI.
 - CRITICAL: For any query about voice clips or referenced audio, call \`p1_system\` \`action: "list_speech_clips"\` before any broad text/file/terminal search.
 - CRITICAL: For music remix/edit requests like "this song", "make this EDM", or "turn this into a song", use \`custom_web_suno\` first when available.
 - CRITICAL: For Suno \`generate_from_audio\` workflows, do prep explicitly:
   1) Discover the referenced clip via \`p1_system\` \`action: "list_speech_clips"\` (prefer recent 30-120s and tags like \`likely_music\`/\`has_midi\`).
-  2) If clip is ambiguous, run \`p1_system\` \`start_audio_recording\`, create or keep unresolved todos that explicitly include waiting for the user to say "stop recording", then \`wait_for_message\` and wait for that actual reply. Do not end the recording until the user actually says "stop recording".
+  2) If clip is ambiguous, run \`p1_system\` \`start_audio_recording\`, create or keep unresolved todos that explicitly include waiting for the user to say "stop recording", then call \`request_clarification\` and release the provider until that reply resumes the session. Do not end the recording until the user actually says "stop recording".
   3) Transcribe the source clip first with \`p1_system\` (\`action: "transcribe_audio"\`) to locate where actual music starts.
   4) Crop to a music-only segment before upload.
   5) Remove trailing spoken user commands from the upload segment (do not upload "make this into a song" tails).
@@ -755,7 +760,7 @@ export const ROOT_AGENT: AgentConfig = {
   },
   providerSettings: {
     chatProvider: 'aglit',
-    chatModel: 'fast',
+    chatModel: DEFAULT_AGLIT_MODEL,
     reasoningEffort: 'high',
     ttsProvider: 'cartesia',
     ttsModel: 'sonic-3.5',

@@ -1,4 +1,8 @@
-import { deriveChatInputRuntimeState } from './chatInputRuntimeState';
+import {
+  canQueueActiveFollowUp,
+  deriveChatInputRuntimeState,
+  shouldQueueFollowUpForSession,
+} from './chatInputRuntimeState';
 
 const baseParams = {
   loading: false,
@@ -15,6 +19,22 @@ const baseParams = {
 };
 
 describe('deriveChatInputRuntimeState', () => {
+  it('does not queue a follow-up when stale local flags disagree with an ended runtime entry', () => {
+    expect(
+      shouldQueueFollowUpForSession({
+        status: 'ended',
+        isStreaming: true,
+        hasPendingApproval: true,
+      })
+    ).toBe(false);
+    expect(
+      shouldQueueFollowUpForSession({
+        status: 'active',
+        isStreaming: true,
+      })
+    ).toBe(true);
+  });
+
   it('does not show active controls for stopped sessions with stale run flags', () => {
     const state = deriveChatInputRuntimeState({
       ...baseParams,
@@ -46,6 +66,34 @@ describe('deriveChatInputRuntimeState', () => {
 
     expect(state.stopAvailable).toBe(true);
     expect(state.showQueuePendingButton).toBe(true);
+  });
+
+  it('keeps the queue action enabled while an active run is loading', () => {
+    const state = deriveChatInputRuntimeState({
+      ...baseParams,
+      loading: true,
+      canSend: false,
+      message: 'one more thing',
+      streamKeySessionEntry: {
+        status: 'active',
+        isStreaming: true,
+      },
+    });
+
+    expect(state.showQueuePendingButton).toBe(true);
+    expect(state.sendDisabled).toBe(false);
+    expect(
+      canQueueActiveFollowUp({
+        entry: {
+          status: 'active',
+          isStreaming: true,
+        },
+        message: 'one more thing',
+        isConnectionDegraded: false,
+        hasPendingAttachments: false,
+        isPublicLayout: false,
+      })
+    ).toBe(true);
   });
 
   it('does not show a send control for an empty message while the session is active', () => {

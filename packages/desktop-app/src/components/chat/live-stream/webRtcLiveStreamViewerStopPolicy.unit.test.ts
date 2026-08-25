@@ -8,9 +8,9 @@ describe('legacy WebRTC rollout recovery policy', () => {
     expect(shouldTerminateWebRtcSessionOnStop('poll-failure-stale-desktop-session', true)).toBe(
       true
     );
-    expect(
-      shouldPreserveWebRtcMediaDuringStop(true, 'poll-failure-stale-desktop-session')
-    ).toBe(true);
+    expect(shouldPreserveWebRtcMediaDuringStop(true, 'poll-failure-stale-desktop-session')).toBe(
+      true
+    );
   });
 
   it('retains media across explicit generation session loss', () => {
@@ -21,5 +21,10 @@ describe('legacy WebRTC rollout recovery policy', () => {
 
   it('does not retain media for an ordinary final close', () => {
     expect(shouldPreserveWebRtcMediaDuringStop(false, 'viewer-disabled')).toBe(false);
+  });
+
+  it('terminates a hidden viewer without conflating it with route handoff', () => {
+    expect(shouldTerminateWebRtcSessionOnStop('viewer-inactive', undefined)).toBe(true);
+    expect(shouldTerminateWebRtcSessionOnStop('viewer-unmount', undefined)).toBe(false);
   });
 });

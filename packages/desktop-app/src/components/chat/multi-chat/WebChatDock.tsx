@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { SessionConversation } from '@aglit-ai/types';
 
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { INITIAL_SESSION_HISTORY_PAGE_SIZE } from '../../../constants/sessionHistoryPagination';
+import { useAgentStore } from '../../../stores/agentStore';
 import { useRemoteNewChatLaunchStore } from '../../../stores/remoteNewChatLaunchStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
@@ -13,7 +14,10 @@ import {
   resolveMiniChatTitle,
   useWebChatDockStore,
 } from '../../../stores/webChatDockStore';
-import { participantsFromSession } from '../../../utils/sessionParticipants';
+import {
+  participantsFromSession,
+  requesterEmailFromSession,
+} from '../../../utils/sessionParticipants';
 import { ChatDialog } from '../dialog/ChatDialog';
 import { CompactChatHeader, type MiniChatAttention } from './CompactChatHeader';
 
@@ -21,30 +25,44 @@ export { MIN_FLOATING_CHAT_VIEWPORT_WIDTH };
 
 type WebChatDockProps = {
   chats: MiniChatDescriptor[];
+  expandedSessionId?: string | null;
   onClose: (chat: MiniChatDescriptor) => void;
   onExpand: (chat: MiniChatDescriptor) => void;
+  onCollapse: (chat: MiniChatDescriptor) => void;
 };
 
 function MiniChat({
   chat,
+  expanded,
   minimized,
+  obscured,
   onClose,
   onExpand,
+  onCollapse,
   onMinimize,
   onRestore,
 }: {
   chat: MiniChatDescriptor;
+  expanded: boolean;
   minimized: boolean;
+  obscured: boolean;
   onClose: (chat: MiniChatDescriptor) => void;
   onExpand: (chat: MiniChatDescriptor) => void;
+  onCollapse: (chat: MiniChatDescriptor) => void;
   onMinimize: (chat: MiniChatDescriptor) => void;
   onRestore: (chat: MiniChatDescriptor) => void;
 }) {
   const updateChat = useWebChatDockStore(state => state.updateChat);
   const conversation = useSessionConversationStore(state => state.conversations[chat.sessionId]);
+  const storedAgentName = useAgentStore(state => {
+    const resolved = state.agents.find(candidate => candidate.id === chat.agentId);
+    return resolved?.name?.trim() || null;
+  });
   const activeSession = useSessionStreamingStore(state => state.activeSessions[chat.sessionId]);
   const [hasUnreadReply, setHasUnreadReply] = useState(false);
   const lastObservedMessageCountRef = useRef<number | null>(null);
+  const articleRef = useRef<HTMLElement | null>(null);
+  const presentationOriginRectRef = useRef<DOMRect | null>(null);
   const pendingLaunch = useMemo(
     () => useRemoteNewChatLaunchStore.getState().peekLaunch(chat.sessionId),
     [chat.sessionId]
@@ -60,6 +78,40 @@ function MiniChat({
     }
     return hasUnreadReply ? 'reply' : null;
   }, [activeSession, hasUnreadReply, minimized]);
+
+  const capturePresentationOrigin = useCallback(() => {
+    presentationOriginRectRef.current = articleRef.current?.getBoundingClientRect() ?? null;
+  }, []);
+
+  useLayoutEffect(() => {
+    const article = articleRef.current;
+    const previousRect = presentationOriginRectRef.current;
+    presentationOriginRectRef.current = null;
+    if (
+      !article ||
+      typeof article.animate !== 'function' ||
+      !previousRect ||
+      previousRect.width <= 0 ||
+      previousRect.height <= 0
+    ) {
+      return;
+    }
+    const nextRect = article.getBoundingClientRect();
+    if (nextRect.width <= 0 || nextRect.height <= 0) {
+      return;
+    }
+    const animation = article.animate(
+      [
+        {
+          transform: `translate(${previousRect.left - nextRect.left}px, ${previousRect.top - nextRect.top}px) scale(${previousRect.width / nextRect.width}, ${previousRect.height / nextRect.height})`,
+          transformOrigin: 'top left',
+        },
+        { transform: 'translate(0, 0) scale(1, 1)', transformOrigin: 'top left' },
+      ],
+      { duration: 320, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+    );
+    return () => animation.cancel();
+  }, [expanded]);
 
   useEffect(() => {
     if (!conversation) return;
@@ -92,7 +144,8 @@ function MiniChat({
     const cachedConversation = useSessionConversationStore
       .getState()
       .getConversation(chat.sessionId);
-    if ((cachedConversation?.messages?.length ?? 0) > 0) {
+    const cachedAgentName = cachedConversation?.agentName?.trim() || '';
+    if ((cachedConversation?.messages?.length ?? 0) > 0 && cachedAgentName) {
       return;
     }
 
@@ -151,6 +204,10 @@ function MiniChat({
       chat.ticketLabel ||
       null;
     const resolvedAgentId = conversation.agentId?.trim() || chat.agentId;
+    const existingAgentName =
+      chat.participants.find(participant => participant.id === resolvedAgentId)?.name?.trim() || '';
+    const resolvedAgentName =
+      conversation.agentName?.trim() || storedAgentName || existingAgentName || 'Assistant';
     const nextTitle = resolveMiniChatTitle(conversation.title, conversation.sessionContext, {
       taskId,
     });
@@ -160,69 +217,125 @@ function MiniChat({
       hasExplicitTitle: nextTitle.hasExplicitTitle,
       taskId,
       ticketLabel,
+      requestedByEmail:
+        requesterEmailFromSession(conversation.sessionContext) ?? chat.requestedByEmail ?? null,
       participants: participantsFromSession({
         agentId: resolvedAgentId,
-        agentName: conversation.agentName?.trim() || 'Assistant',
+        agentName: resolvedAgentName,
         sessionContext: conversation.sessionContext,
+        existing: chat.participants,
       }),
     });
-  }, [chat.agentId, chat.sessionId, chat.taskId, chat.ticketLabel, conversation, updateChat]);
+  }, [
+    chat.agentId,
+    chat.requestedByEmail,
+    chat.sessionId,
+    chat.taskId,
+    chat.ticketLabel,
+    conversation,
+    storedAgentName,
+    updateChat,
+  ]);
 
   return (
     <article
+      ref={articleRef}
       className={`aglit-web-mini-chat aglit-remote-chat-light-theme pointer-events-auto flex shrink-0 flex-col overflow-hidden rounded-[4px] border border-neutral-200 bg-white shadow-[0_12px_40px_rgba(15,23,42,0.18)] ${
-        minimized
-          ? 'aglit-web-mini-chat-minimized h-11 w-[280px]'
-          : 'h-[min(480px,calc(100dvh-96px))] w-[360px]'
-      } ${attention ? 'border-neutral-950 shadow-[0_12px_40px_rgba(0,0,0,0.3)]' : ''}`}
+        expanded
+          ? 'fixed inset-0 z-[140] h-[100dvh] w-screen rounded-none border-0 shadow-none'
+          : minimized
+            ? 'aglit-web-mini-chat-minimized h-11 w-[280px]'
+            : 'h-[min(480px,calc(100dvh-96px))] w-[360px]'
+      } ${obscured ? 'invisible pointer-events-none' : ''} ${
+        attention ? 'border-neutral-950 shadow-[0_12px_40px_rgba(0,0,0,0.3)]' : ''
+      }`}
       aria-label={chat.title || 'Open chat'}
     >
-      <CompactChatHeader
-        chat={chat}
-        density="mini"
-        attention={attention}
-        onExpand={minimized ? undefined : onExpand}
-        onMinimize={minimized ? undefined : onMinimize}
-        onRestore={minimized ? onRestore : undefined}
-        onClose={onClose}
-      />
-      <div
-        className={`min-h-0 flex-1 bg-white ${minimized ? 'invisible h-0 overflow-hidden' : ''}`}
-        aria-hidden={minimized}
-      >
-        <ChatDialog
-          isOpen={true}
-          onClose={() => onClose(chat)}
-          agentId={chat.agentId}
-          workspaceId={chat.workspaceId}
-          deviceId={chat.deviceId}
-          sessionId={chat.sessionId}
-          mode="text"
-          windowed={true}
-          autoLaunch={Boolean(pendingLaunch?.message?.trim())}
-          initialMessage={pendingLaunch?.message ?? ''}
-          initialAttachments={pendingLaunch?.attachments ?? null}
-          onAutoLaunchComplete={() => {
-            useRemoteNewChatLaunchStore.getState().clearLaunch(chat.sessionId);
-          }}
-          allowSessionActions={true}
-          hideHeader={true}
-          useOverlayChrome={false}
-          useCardChrome={false}
-          containerClassName="aglit-web-mini-chat-dialog h-full max-h-none bg-white"
-          layout="desktop"
-          allowAgentNavigation={false}
-          suppressHeaderBorder={true}
-          suppressPublicStreamPane={true}
-          onRequestExpand={() => onExpand(chat)}
+      {!expanded ? (
+        <CompactChatHeader
+          chat={chat}
+          density="mini"
+          attention={attention}
+          onExpand={
+            minimized
+              ? undefined
+              : item => {
+                  capturePresentationOrigin();
+                  onExpand(item);
+                }
+          }
+          onMinimize={minimized ? undefined : onMinimize}
+          onRestore={minimized ? onRestore : undefined}
+          onClose={onClose}
         />
+      ) : null}
+      <div
+        className={`min-h-0 flex-1 bg-white ${
+          minimized && !expanded ? 'invisible h-0 overflow-hidden' : ''
+        }`}
+        aria-hidden={minimized && !expanded}
+      >
+        {!minimized && !obscured ? (
+          <ChatDialog
+            isOpen={true}
+            onClose={() => onClose(chat)}
+            agentId={chat.agentId}
+            workspaceId={chat.workspaceId}
+            deviceId={chat.deviceId}
+            sessionId={chat.sessionId}
+            mode="text"
+            windowed={!expanded}
+            autoLaunch={Boolean(pendingLaunch?.message?.trim())}
+            initialMessage={pendingLaunch?.message ?? ''}
+            initialAttachments={pendingLaunch?.attachments ?? null}
+            onAutoLaunchComplete={() => {
+              useRemoteNewChatLaunchStore.getState().clearLaunch(chat.sessionId);
+            }}
+            allowSessionActions={true}
+            hideHeader={true}
+            headerOverride={
+              expanded ? (
+                <CompactChatHeader
+                  chat={chat}
+                  onMinimize={item => {
+                    capturePresentationOrigin();
+                    onCollapse(item);
+                  }}
+                  onClose={onClose}
+                />
+              ) : undefined
+            }
+            useOverlayChrome={false}
+            useCardChrome={false}
+            containerClassName={
+              expanded
+                ? 'aglit-web-expanded-chat-dialog h-full max-h-none bg-white'
+                : 'aglit-web-mini-chat-dialog h-full max-h-none bg-white'
+            }
+            layout={expanded ? 'public' : 'desktop'}
+            allowAgentNavigation={false}
+            suppressHeaderBorder={true}
+            suppressPublicStreamPane={!expanded}
+            preserveLiveStreamOnPresentationChange={true}
+            onRequestExpand={expanded ? undefined : () => onExpand(chat)}
+          />
+        ) : null}
       </div>
     </article>
   );
 }
 
-export function WebChatDock({ chats, onClose, onExpand }: WebChatDockProps) {
+export function WebChatDock({
+  chats,
+  expandedSessionId,
+  onClose,
+  onExpand,
+  onCollapse,
+}: WebChatDockProps) {
   const updateChat = useWebChatDockStore(state => state.updateChat);
+  const hasExpandedChat = Boolean(
+    expandedSessionId && chats.some(chat => chat.sessionId === expandedSessionId)
+  );
 
   if (chats.length === 0) {
     return null;
@@ -237,9 +350,12 @@ export function WebChatDock({ chats, onClose, onExpand }: WebChatDockProps) {
         <MiniChat
           key={chat.sessionId}
           chat={chat}
+          expanded={chat.sessionId === expandedSessionId}
           minimized={chat.minimized === true}
+          obscured={hasExpandedChat && chat.sessionId !== expandedSessionId}
           onClose={onClose}
           onExpand={onExpand}
+          onCollapse={onCollapse}
           onMinimize={item => updateChat(item.sessionId, { minimized: true })}
           onRestore={item => updateChat(item.sessionId, { minimized: false })}
         />

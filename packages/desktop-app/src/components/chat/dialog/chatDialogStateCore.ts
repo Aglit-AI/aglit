@@ -69,6 +69,20 @@ export const isTransientCapacityMessage = (value: string): boolean => {
   return TRANSIENT_CAPACITY_TOKENS.some(token => normalized.includes(token));
 };
 
+export const shouldReleaseApprovalRunState = (providerActive: boolean | undefined): boolean =>
+  providerActive === false;
+
+export const releaseApprovalRunStateIfInactive = (
+  providerActive: boolean | undefined,
+  release: () => void
+): boolean => {
+  if (!shouldReleaseApprovalRunState(providerActive)) {
+    return false;
+  }
+  release();
+  return true;
+};
+
 type ExecutionApprovalStatus = NonNullable<ToolExecutionRecord['approvalStatus']>;
 
 export const normalizeApprovalStatus = (

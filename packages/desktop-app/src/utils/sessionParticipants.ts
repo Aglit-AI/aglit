@@ -8,6 +8,44 @@ import type { MiniChatParticipant } from '../stores/webChatDockStore';
 
 export { normalizeParticipantEmail, normalizeParticipantEmails, participantDisplayName };
 
+const readRequesterEmail = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const normalized = normalizeParticipantEmail(value);
+  return normalized || null;
+};
+
+export const requesterEmailFromSession = (sessionContext: unknown): string | null => {
+  const context =
+    sessionContext && typeof sessionContext === 'object'
+      ? (sessionContext as Record<string, unknown>)
+      : null;
+  if (!context) {
+    return null;
+  }
+
+  const metadata =
+    context.metadata && typeof context.metadata === 'object'
+      ? (context.metadata as Record<string, unknown>)
+      : null;
+  const taskMetadata =
+    context.taskMetadata && typeof context.taskMetadata === 'object'
+      ? (context.taskMetadata as Record<string, unknown>)
+      : null;
+  const remoteAuth =
+    context.remoteAuth && typeof context.remoteAuth === 'object'
+      ? (context.remoteAuth as Record<string, unknown>)
+      : null;
+
+  return (
+    readRequesterEmail(context.requestedByEmail) ??
+    readRequesterEmail(metadata?.requestedByEmail) ??
+    readRequesterEmail(taskMetadata?.requestedByEmail) ??
+    readRequesterEmail(remoteAuth?.userEmail)
+  );
+};
+
 export const participantsFromSession = ({
   agentId,
   agentName,

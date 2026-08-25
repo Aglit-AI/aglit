@@ -20,6 +20,7 @@ export type MiniChatDescriptor = {
   agentId: string;
   title: string;
   participants: MiniChatParticipant[];
+  requestedByEmail?: string | null;
   taskId?: string | null;
   ticketLabel?: string | null;
   workspaceId?: string | null;
@@ -157,6 +158,7 @@ const normalizeChat = (value: unknown): MiniChatDescriptor | null => {
     title: candidate.hasExplicitTitle === true ? candidate.title?.trim() || '' : '',
     participants:
       participants.length > 0 ? participants : [{ id: agentId, name: 'Assistant', imageUrl: null }],
+    requestedByEmail: candidate.requestedByEmail?.trim().toLowerCase() || null,
     taskId: candidate.taskId?.trim() || null,
     ticketLabel: candidate.ticketLabel?.trim() || null,
     workspaceId: candidate.workspaceId?.trim() || null,
@@ -176,9 +178,7 @@ const readPersistedChats = (): MiniChatDescriptor[] => {
     if (!Array.isArray(value)) {
       return [];
     }
-    return value
-      .map(normalizeChat)
-      .filter((chat): chat is MiniChatDescriptor => Boolean(chat));
+    return value.map(normalizeChat).filter((chat): chat is MiniChatDescriptor => Boolean(chat));
   } catch {
     return [];
   }

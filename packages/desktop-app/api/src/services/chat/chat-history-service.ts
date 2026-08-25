@@ -649,6 +649,7 @@ type ExtractedLLMInfo = {
   toolIds?: string[];
   securitySnapshot?: SessionSecuritySnapshot;
   remoteAuth?: SessionContext['remoteAuth'];
+  requestedByEmail?: string;
   channel?: 'task';
   contextText?: string | null;
   autoApproveTools?: boolean;
@@ -3069,6 +3070,10 @@ export class ChatHistoryService {
         ...(extractedInfo.blockedByTaskIds && extractedInfo.blockedByTaskIds.length > 0
           ? { blockedByTaskIds: extractedInfo.blockedByTaskIds }
           : {}),
+        ...(extractedInfo.remoteAuth ? { remoteAuth: extractedInfo.remoteAuth } : {}),
+        ...(extractedInfo.requestedByEmail
+          ? { requestedByEmail: extractedInfo.requestedByEmail }
+          : {}),
         ...(extractedInfo.participantEmails && extractedInfo.participantEmails.length > 0
           ? { participantEmails: extractedInfo.participantEmails }
           : {}),
@@ -3261,7 +3266,7 @@ export class ChatHistoryService {
             ? (execution.arguments as Record<string, unknown>)
             : {};
         const action = typeof args.action === 'string' ? args.action : '';
-        if (action !== 'wait_for_message' && action !== 'request_clarification') {
+        if (action !== 'request_clarification') {
           continue;
         }
         const content = typeof execution.content === 'string' ? execution.content : '';
@@ -3763,6 +3768,9 @@ ${toolsList}
       ...(toolIds ? { toolIds } : {}),
       ...(securitySnapshot ? { securitySnapshot } : {}),
       ...(extractedInfo.remoteAuth ? { remoteAuth: extractedInfo.remoteAuth } : {}),
+      ...(extractedInfo.requestedByEmail
+        ? { requestedByEmail: extractedInfo.requestedByEmail }
+        : {}),
       ...(extractedInfo.participantEmails && extractedInfo.participantEmails.length > 0
         ? { participantEmails: extractedInfo.participantEmails }
         : {}),
@@ -5908,6 +5916,15 @@ ${toolsList}
         ? sessionConfig.source.trim()
         : undefined;
     const remoteAuth = normalizeRemoteAuthMetadata(sessionConfig?.remoteAuth);
+    const sessionMetadata =
+      sessionConfig?.metadata && typeof sessionConfig.metadata === 'object'
+        ? (sessionConfig.metadata as Record<string, unknown>)
+        : null;
+    const requestedByEmailRaw =
+      pickNonEmptyString(sessionConfig?.requestedByEmail) ??
+      pickNonEmptyString(sessionMetadata?.requestedByEmail) ??
+      pickNonEmptyString(remoteAuth?.userEmail);
+    const requestedByEmail = requestedByEmailRaw?.toLowerCase();
     const workspaceId =
       typeof sessionConfig?.workspaceId === 'string' && sessionConfig.workspaceId.trim().length > 0
         ? sessionConfig.workspaceId.trim()
@@ -6029,6 +6046,7 @@ ${toolsList}
           ...(configSecuritySnapshot ? { securitySnapshot: configSecuritySnapshot } : {}),
           ...(sessionSource ? { source: sessionSource } : {}),
           ...(remoteAuth ? { remoteAuth } : {}),
+          ...(requestedByEmail ? { requestedByEmail } : {}),
           ...(contextText ? { contextText } : {}),
           ...(deriveChannelFromContext(contextText) ? { channel: 'task' } : {}),
           ...(autoApproveTools !== undefined ? { autoApproveTools } : {}),
@@ -6099,6 +6117,7 @@ ${toolsList}
                 ...(configSecuritySnapshot ? { securitySnapshot: configSecuritySnapshot } : {}),
                 ...(detectedSource ? { source: detectedSource } : {}),
                 ...(remoteAuth ? { remoteAuth } : {}),
+                ...(requestedByEmail ? { requestedByEmail } : {}),
                 ...(contextText ? { contextText } : {}),
                 ...(deriveChannelFromContext(contextText) ? { channel: 'task' } : {}),
                 ...(autoApproveTools !== undefined ? { autoApproveTools } : {}),
@@ -6140,6 +6159,7 @@ ${toolsList}
             ...(configSecuritySnapshot ? { securitySnapshot: configSecuritySnapshot } : {}),
             ...(detectedSource ? { source: detectedSource } : {}),
             ...(remoteAuth ? { remoteAuth } : {}),
+            ...(requestedByEmail ? { requestedByEmail } : {}),
             ...(contextText ? { contextText } : {}),
             ...(deriveChannelFromContext(contextText) ? { channel: 'task' } : {}),
             ...(autoApproveTools !== undefined ? { autoApproveTools } : {}),
@@ -6177,6 +6197,7 @@ ${toolsList}
       ...(blockedByTaskIds && blockedByTaskIds.length > 0 ? { blockedByTaskIds } : {}),
       ...(sessionSource ? { source: sessionSource } : {}),
       ...(remoteAuth ? { remoteAuth } : {}),
+      ...(requestedByEmail ? { requestedByEmail } : {}),
       ...(configTitle ? { title: configTitle } : {}),
       ...(participantEmails.length > 0 ? { participantEmails } : {}),
       ...(configProfiles ? { profiles: configProfiles } : {}),

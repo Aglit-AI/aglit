@@ -1,4 +1,4 @@
-import { runtimeAPI } from '../api/runtime-api';
+import { runtimeAPI, type PendingToolApprovalResponse } from '../api/runtime-api';
 import { getRemoteRuntime } from '../config/remote-runtime';
 import { executeTool, type ToolExecutionResult } from '../hooks/useToolsAPI';
 
@@ -46,21 +46,21 @@ const executeIdempotentRemoteApproval = async <T>(request: () => Promise<T>): Pr
 
 export async function approvePendingToolRequest(
   options: ApprovePendingToolOptions
-): Promise<ToolExecutionResult> {
+): Promise<ToolExecutionResult & Pick<PendingToolApprovalResponse, 'result'>> {
   const { toolExecutionId, sessionId, manualActionId, reason } = options;
 
   if (isRemoteApprovalContext()) {
     // Approval endpoints are idempotent: once consumed, the same ID returns
     // alreadyResolved. Retry once so a lost/decryption-failed success response
     // does not leave the UI showing a false failure for an approved tool.
-    await executeIdempotentRemoteApproval(() =>
+    const response = await executeIdempotentRemoteApproval(() =>
       runtimeAPI.approvePendingTool(toolExecutionId, {
         sessionId,
         manualActionId,
         reason,
       })
     );
-    return { success: true };
+    return response;
   }
 
   return executeTool({
