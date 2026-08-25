@@ -7390,12 +7390,9 @@ export class ChatOrchestratorService {
       return null;
     };
 
-    const sessionTerminalProfileId = sessionConfig?.profiles?.terminalProfileId?.trim();
-    const sessionProfileSettings = await resolveProfileSettings(sessionTerminalProfileId);
-    if (sessionProfileSettings) {
-      return sessionProfileSettings;
-    }
-
+    // The session snapshot is the immutable security boundary captured when the session was
+    // created. Prefer it over the mutable profile store so provider startup cannot block on
+    // profile-service initialization (or silently pick up later profile changes).
     const sessionSnapshot = sessionConfig?.securitySnapshot?.terminalProfile;
     if (sessionSnapshot) {
       return {
@@ -7403,6 +7400,14 @@ export class ChatOrchestratorService {
         allowedReadDirectories: sessionSnapshot.allowedReadDirectories,
         allowedWriteDirectories: sessionSnapshot.allowedWriteDirectories,
       };
+    }
+
+    // Legacy sessions may predate security snapshots. Only those sessions need to resolve the
+    // referenced live profile as a compatibility fallback.
+    const sessionTerminalProfileId = sessionConfig?.profiles?.terminalProfileId?.trim();
+    const sessionProfileSettings = await resolveProfileSettings(sessionTerminalProfileId);
+    if (sessionProfileSettings) {
+      return sessionProfileSettings;
     }
 
     if (!agentConfig) {

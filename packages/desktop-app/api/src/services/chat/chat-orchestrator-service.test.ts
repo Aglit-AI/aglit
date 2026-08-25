@@ -894,6 +894,55 @@ describe('ChatOrchestratorService terminal profile summary', () => {
       fs.rmSync(sessionPath, { recursive: true, force: true });
     }
   });
+
+  it('uses the immutable session security snapshot without waiting on the profile store', async () => {
+    const sessionPath = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-orchestrator-session-'));
+    try {
+      fs.writeFileSync(
+        path.join(sessionPath, 'session-config.json'),
+        JSON.stringify(
+          {
+            profiles: {
+              terminalProfileId: 'terminal-profile-no-sandbox',
+            },
+            securitySnapshot: {
+              terminalProfile: {
+                allowedCommands: ['*'],
+                allowedReadDirectories: ['*'],
+                allowedWriteDirectories: ['*'],
+              },
+            },
+          },
+          null,
+          2
+        )
+      );
+
+      const terminalProfileService = {
+        getProfile: jest.fn(() => new Promise(() => {})),
+      };
+      const service = new orchestrator.ChatOrchestratorService(
+        {} as never,
+        terminalProfileService as never,
+        {} as never
+      ) as any;
+
+      const summary = await service.buildTerminalProfileSummary(
+        {
+          id: 'aglit-agle-agent',
+          name: 'Agle',
+        },
+        sessionPath
+      );
+
+      expect(terminalProfileService.getProfile).not.toHaveBeenCalled();
+      expect(summary).toContain('- Read access: All locations');
+      expect(summary).toContain('- Write access: All locations');
+      expect(summary).toContain('- Allowed commands: All commands allowed');
+    } finally {
+      fs.rmSync(sessionPath, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('ChatOrchestratorService Codex provider args', () => {
