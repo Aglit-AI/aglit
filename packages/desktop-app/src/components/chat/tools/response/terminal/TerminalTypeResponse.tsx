@@ -7,6 +7,28 @@ import { P1TerminalTypeOutput } from '@aglit-ai/types';
 import { TerminalStreamView } from '../../../live-stream/TerminalStreamView';
 import { ToolResponseProps, extractTypedOutput, normalizeTerminalOutput } from '../../shared';
 
+const resolveBusinessOutput = (value: unknown): string | undefined => {
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const record = parsed as Record<string, unknown>;
+      const isTransportEnvelope = ['eventCount', 'bufferEntries', 'isDelta'].some(
+        key => key in record
+      );
+      if (isTransportEnvelope) {
+        return resolveBusinessOutput(record.output ?? record.content);
+      }
+    }
+  } catch {
+    // Normal terminal output is usually not JSON.
+  }
+  return value;
+};
+
 interface TerminalTypeResponseProps extends ToolResponseProps {
   /**
    * Legacy executions may not have a terminal stream/session to replay. Keep the captured output
@@ -27,7 +49,7 @@ export const TerminalTypeResponse = memo(
         : typeof args.command === 'string' && args.command.trim().length > 0
           ? args.command
           : undefined;
-    const output = typedResult?.output;
+    const output = resolveBusinessOutput(typedResult?.output);
     const exitCode = typedResult?.exitCode;
 
     const normalizedCommand = useMemo(
@@ -54,7 +76,7 @@ export const TerminalTypeResponse = memo(
     }
 
     return (
-      <div className="h-[160px] min-h-[112px] w-full overflow-hidden rounded-lg">
+      <div className="h-[128px] min-h-[84px] w-full overflow-hidden rounded-lg">
         <TerminalStreamView
           content={
             renderOutputPreview

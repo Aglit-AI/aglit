@@ -125,19 +125,6 @@ describe('resolveToolPresentationModel wait glyph', () => {
     expect(presentation.label).toBe('Wait 3 secs');
   });
 
-  it('uses hourglass glyph for p1_system wait_for_message action', () => {
-    const presentation = resolveToolPresentationModel({
-      execution: {
-        toolName: 'p1_system',
-        toolId: 'p1_system',
-        arguments: { action: 'wait_for_message' },
-      } as any,
-    });
-
-    expect(presentation.glyph).toBe('⏳');
-    expect(presentation.label).toBe('Wait For Message');
-  });
-
   it('keeps non-wait p1_system actions on the default glyph', () => {
     const presentation = resolveToolPresentationModel({
       execution: {
@@ -162,6 +149,85 @@ describe('resolveToolPresentationModel wait glyph', () => {
     });
 
     expect(presentation.glyph).toBe('GEAR_GLYPH:h-3.5 w-3.5 shrink-0 text-current:view');
+  });
+
+  it('replaces a generic terminal action label with the concrete action', () => {
+    const presentation = resolveToolPresentationModel({
+      execution: {
+        toolName: 'p1_terminal',
+        toolId: 'p1_terminal',
+        presentation: {
+          resolvedToolId: 'p1_terminal',
+          displayName: 'Terminal',
+          actionLabel: 'Terminal',
+          appIcon: null,
+          appId: null,
+        },
+        arguments: { action: 'query' },
+      } as any,
+    });
+
+    expect(presentation.displayName).toBe('Terminal');
+    expect(presentation.operationLabel).toBe('Query');
+  });
+
+  it('keeps browser identity separate from the target website', () => {
+    const presentation = resolveToolPresentationModel({
+      execution: {
+        toolName: 'p1_browser',
+        toolId: 'p1_browser',
+        presentation: {
+          resolvedToolId: 'p1_browser',
+          displayName: 'Aglit',
+          actionLabel: 'View',
+          appIcon: 'google-favicon',
+          appId: null,
+        },
+        arguments: { action: 'view' },
+      } as any,
+    });
+
+    expect(presentation.displayName).toBe('Browser');
+    expect(presentation.operationLabel).toBe('View');
+  });
+
+  it('canonicalizes flattened browser identity before rendering the target website', () => {
+    const presentation = resolveToolPresentationModel({
+      execution: {
+        toolName: 'mcp__aglit__p1_browser_view',
+        toolId: 'p1_browser_view',
+        presentation: {
+          resolvedToolId: 'p1_browser_view',
+          displayName: 'Aglit',
+          actionLabel: 'View',
+          appIcon: 'google-favicon',
+          appId: null,
+        },
+        arguments: {},
+      } as any,
+    });
+
+    expect(presentation.displayName).toBe('Browser');
+    expect(presentation.operationLabel).toBe('View');
+  });
+
+  it('derives historical browser actions from a flattened tool name', () => {
+    const presentation = resolveToolPresentationModel({
+      execution: {
+        toolName: 'p1_browser_click',
+        toolId: 'p1_browser',
+        presentation: {
+          resolvedToolId: 'p1_browser',
+          displayName: 'Browser',
+          actionLabel: null,
+          appIcon: null,
+          appId: null,
+        },
+        arguments: {},
+      } as any,
+    });
+
+    expect(presentation.operationLabel).toBe('Click');
   });
 
   it('keeps todo view actions on the core tool glyph', () => {

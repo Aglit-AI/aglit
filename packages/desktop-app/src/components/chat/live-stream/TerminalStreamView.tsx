@@ -565,12 +565,12 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       disableStdin: !interactiveRef.current,
       cursorBlink: Boolean(interactiveRef.current),
       scrollback: isCompact ? 250 : 2000,
-      fontSize: isCompact ? 11 : 13,
+      fontSize: isCompact ? 9 : 13,
       fontFamily:
         '"Cascadia Code", "Fira Code", "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
       allowTransparency: true,
       theme: TERMINAL_THEME,
-      lineHeight: isCompact ? 1.1 : 1.2,
+      lineHeight: isCompact ? 1.05 : 1.2,
       // Performance optimizations
       fastScrollSensitivity: 5, // Increased sensitivity
       scrollSensitivity: 2, // Increased sensitivity

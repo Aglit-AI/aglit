@@ -231,6 +231,38 @@ describe('CollapsedStreamPreview', () => {
     global.Image = originalImage;
   });
 
+  it('uses the terminal opening purpose and rejects filesystem paths as labels', async () => {
+    const terminalStream = {
+      ...buildTerminalStreamWithVisualFrame(),
+      windowName: '/Users/admin/Projects/aglit-ai',
+      displayName: '/Users/admin/Projects/aglit-ai',
+      annotations: [
+        {
+          action: 'open',
+          toolReason: 'Validating terminal previews',
+        },
+      ],
+    } as LiveStream;
+    mockTerminalStreamContent = 'terminal output';
+    mockLiveStreamState = {
+      streams: {
+        'session-1': {
+          'terminal-stream': terminalStream,
+        },
+      },
+    };
+
+    const { container, cleanup } = await renderCollapsedStreamPreview({
+      sessionId: 'session-1',
+      streamId: 'terminal-stream',
+    });
+    await flushEffects();
+
+    expect(container.textContent).toContain('Validating terminal previews');
+    expect(container.textContent).not.toContain('/Users/admin/Projects/aglit-ai');
+    await cleanup();
+  });
+
   it('keeps the Meridian app icon size stable when the thumbnail is emphasized', async () => {
     const { container, rerender, cleanup } = await renderCollapsedStreamPreview({
       sessionId: 'session-1',
@@ -691,8 +723,10 @@ describe('CollapsedStreamPreview', () => {
     });
 
     const fileList = getByTestId('session-file-activity-file-list');
-    expect(fileList.textContent).toContain('packages/desktop-app/src/App.tsx');
-    expect(fileList.textContent).toContain('packages/public-api/src/worker/index.ts');
+    expect(fileList.textContent).toContain('App.tsx');
+    expect(fileList.textContent).toContain('index.ts');
+    expect(fileList.textContent).not.toContain('packages/desktop-app');
+    expect(fileList.textContent).not.toContain('packages/public-api');
     expect(fileList.textContent).not.toContain('SECRET_SOURCE_LINE_SHOULD_NOT_RENDER');
     expect(fileList.textContent).not.toContain('FULL_FILE_CONTENT_SHOULD_NOT_RENDER');
     expect(fileList.textContent).not.toContain('ANOTHER_CONTENT_SHOULD_NOT_RENDER');

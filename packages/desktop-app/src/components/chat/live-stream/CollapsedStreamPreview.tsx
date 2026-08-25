@@ -232,9 +232,11 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
 
   const displayEntry = liveEntry ?? previewEntry;
   const previewDisplayName =
-    (typeof displayName === 'string' && displayName.trim().length > 0
-      ? displayName.trim()
-      : null) ?? getCollapsedPreviewDisplayName(displayEntry);
+    displayEntry && isTerminalStream(displayEntry)
+      ? getCollapsedPreviewDisplayName(displayEntry)
+      : ((typeof displayName === 'string' && displayName.trim().length > 0
+          ? displayName.trim()
+          : null) ?? getCollapsedPreviewDisplayName(displayEntry));
   if (isSessionFileActivityStreamId(streamId) && sessionFileActivityItems.length > 0) {
     const aggregateScale = emphasized ? EMPHASIZED_SCALE : DEFAULT_SCALE;
     const aggregateFrameStyle = {
@@ -582,6 +584,27 @@ function getCollapsedPreviewDisplayName(
     return 'Desktop';
   }
   if (isTerminalStream(entry)) {
+    const terminalRecord = entry as NonNullable<SessionStreamMap[string]> & {
+      displayName?: unknown;
+      annotations?: Array<Record<string, unknown>>;
+    };
+    const terminalAnnotations = (
+      entry as unknown as { annotations?: Array<Record<string, unknown>> }
+    ).annotations;
+    const openAnnotation = terminalAnnotations?.find(annotation => annotation.action === 'open');
+    const terminalCandidates = [
+      openAnnotation?.displayName,
+      openAnnotation?.toolReason,
+      entry.windowName,
+      terminalRecord.displayName,
+      entry.appName,
+    ];
+    for (const candidate of terminalCandidates) {
+      const safeName = normalizeCollapsedPreviewDisplayName(candidate);
+      if (safeName && !isTerminalPathLabel(safeName) && safeName.toLowerCase() !== 'terminal') {
+        return safeName;
+      }
+    }
     return 'Terminal';
   }
   const record = entry as NonNullable<SessionStreamMap[string]> & {
@@ -602,6 +625,10 @@ function getCollapsedPreviewDisplayName(
     }
   }
   return null;
+}
+
+function isTerminalPathLabel(value: string): boolean {
+  return /^(?:~|\/|[a-z]:[\\/])/i.test(value) || value.includes('/Users/');
 }
 
 function normalizeCollapsedPreviewDisplayName(candidate: unknown): string | null {

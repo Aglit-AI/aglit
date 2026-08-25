@@ -106,11 +106,11 @@ describe('toolPresentationModel', () => {
 
   it('prefers response metadata icon before presentation, then schema, then fallback', () => {
     const withResponseMetadata = execution({
-      toolName: 'p1_browser',
+      toolName: 'p1_system',
       presentation: {
-        resolvedToolId: 'p1_browser',
-        displayName: 'Google',
-        actionLabel: 'Type in Google',
+        resolvedToolId: 'p1_system',
+        displayName: 'System',
+        actionLabel: 'View',
         appIcon: 'presentation-icon',
         appId: null,
       },
@@ -135,6 +135,47 @@ describe('toolPresentationModel', () => {
     const fallback = execution();
     expect(resolveToolAppIcon(fallback as any)).toBe('icon:p1_system_wait');
   });
+
+  it.each(['p1_browser', 'p1_terminal'])(
+    'keeps the shared %s icon across action-specific metadata',
+    toolName => {
+      const record = execution({
+        toolName,
+        presentation: {
+          resolvedToolId: toolName,
+          displayName: toolName === 'p1_browser' ? 'Browser' : 'Terminal',
+          actionLabel: 'View',
+          appIcon: 'action-specific-icon',
+          appId: null,
+        },
+        metadata: { appIcon: 'response-specific-icon' },
+      });
+
+      expect(resolveToolAppIcon(record as any)).toBe(`icon:${toolName}`);
+    }
+  );
+
+  it.each([
+    ['mcp__aglit__p1_browser_view', 'p1_browser_view', 'p1_browser'],
+    ['p1_terminal_type', 'p1_terminal_type', 'p1_terminal'],
+  ])(
+    'uses the stable family icon for flattened %s identities',
+    (toolName, resolvedToolId, family) => {
+      const record = execution({
+        toolName,
+        presentation: {
+          resolvedToolId,
+          displayName: 'Aglit',
+          actionLabel: 'View',
+          appIcon: 'action-specific-icon',
+          appId: null,
+        },
+        metadata: { appIcon: 'response-specific-icon' },
+      });
+
+      expect(resolveToolAppIcon(record as any)).toBe(`icon:${family}`);
+    }
+  );
 
   it('uses the Aglit icon for update_home_background actions', () => {
     const record = execution({
@@ -196,6 +237,22 @@ describe('toolPresentationModel', () => {
         appId: null,
       },
       arguments: { action: 'add' },
+    });
+
+    expect(resolveToolAppIcon(record as any)).toBeNull();
+  });
+
+  it('returns null icon for desktop tools so the platform glyph can render', () => {
+    const record = execution({
+      toolName: 'p1_desktop',
+      presentation: {
+        resolvedToolId: 'p1_desktop',
+        displayName: 'Desktop',
+        actionLabel: 'View',
+        appIcon: 'action-app-icon',
+        appId: null,
+      },
+      metadata: { appIcon: 'response-app-icon' },
     });
 
     expect(resolveToolAppIcon(record as any)).toBeNull();

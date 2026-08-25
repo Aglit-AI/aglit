@@ -482,16 +482,15 @@ export const FileSearchResponse = memo(({ args, isError, result, _meta }: ToolRe
     : t('toolResponse.searchFailed');
   const displayMatches = redactSessionPathsInText(matches || contentText);
   return (
-    <div
-      className="space-y-2 rounded-lg border border-black/10 bg-white/55 p-2 text-black shadow-sm"
-      data-testid="file-search-response-card"
-    >
-      <div className={`flex items-center gap-1.5 ${success ? 'text-black' : 'text-rose-600'}`}>
-        {hasError ? <XCircle size={12} /> : <File size={12} />}
-        <span className="font-medium text-xs">{searchTitle}</span>
-      </div>
+    <div className="space-y-1.5 text-black" data-testid="file-search-response-card">
+      <ToolPreviewHeader
+        icon={hasError ? <XCircle size={12} /> : <File size={12} />}
+        title={searchTitle}
+        tone={hasError ? 'error' : 'default'}
+      />
+      {hasError ? <div className="text-[10px] text-rose-600">{searchTitle}</div> : null}
       {displaySearchPath && (
-        <div className="rounded border border-black/10 bg-white/70 px-2 py-1.5 text-[10px] font-mono text-black/70 break-all">
+        <div className="px-0.5 text-[10px] font-mono text-black/60 break-all">
           {displaySearchPath}
         </div>
       )}
@@ -504,7 +503,7 @@ export const FileSearchResponse = memo(({ args, isError, result, _meta }: ToolRe
         ]}
       />
       {displayMatches && (
-        <pre className="max-h-[120px] overflow-x-auto rounded-lg border border-black/10 bg-white/70 px-3 py-2 font-mono text-[10px] text-black">
+        <pre className="max-h-[96px] overflow-x-auto border-t border-black/10 px-0.5 pt-1.5 font-mono text-[9px] leading-tight text-black/80">
           {displayMatches.length > 1200 ? displayMatches.slice(0, 1200) + '\n...' : displayMatches}
         </pre>
       )}

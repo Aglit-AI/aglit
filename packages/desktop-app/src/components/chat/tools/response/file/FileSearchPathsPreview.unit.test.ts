@@ -15,13 +15,15 @@ const readFileSearchResponseSource = (): string => {
 };
 
 describe('FileSearchPathsPreview', () => {
-  it('keeps file search responses on the white preview surface', () => {
+  it('keeps file search responses flat on the shared preview surface', () => {
     const fileSearchResponseSource = readFileSearchResponseSource();
 
     expect(fileSearchResponseSource).toContain('data-testid="file-search-response-card"');
-    expect(fileSearchResponseSource).toContain('bg-white/55');
-    expect(fileSearchResponseSource).toContain('bg-white/70');
+    expect(fileSearchResponseSource).toContain('<ToolPreviewHeader');
     expect(fileSearchResponseSource).toContain('text-black');
+    expect(fileSearchResponseSource).not.toContain('rounded border');
+    expect(fileSearchResponseSource).not.toContain('bg-white/55');
+    expect(fileSearchResponseSource).not.toContain('bg-white/70');
     expect(fileSearchResponseSource).not.toContain('bg-slate-900');
     expect(fileSearchResponseSource).not.toContain('bg-slate-950');
   });

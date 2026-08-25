@@ -11,7 +11,7 @@ describe('TerminalTypeResponse mobile preview layout', () => {
   });
 
   it('bounds the terminal component inside the mobile timeline', () => {
-    expect(source).toContain('h-[160px] min-h-[112px] w-full overflow-hidden');
+    expect(source).toContain('h-[128px] min-h-[84px] w-full overflow-hidden');
     expect(source).toContain('<TerminalStreamView');
     expect(source).toContain('variant="compact"');
     expect(source).toContain('autoFocusTerminal={false}');
@@ -22,5 +22,6 @@ describe('TerminalTypeResponse mobile preview layout', () => {
     expect(source).not.toContain('<CodePreview');
     expect(source).toContain('title={');
     expect(source).toMatch(/renderOutputPreview\s*\?\s*terminalContent/);
+    expect(source).toContain("['eventCount', 'bufferEntries', 'isDelta']");
   });
 });

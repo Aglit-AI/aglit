@@ -109,6 +109,68 @@ const formatOperationLabel = (operation: string): string => {
     .join(' ');
 };
 
+const resolveExecutionAction = (
+  rawToolName: string,
+  execution: ToolExecutionRecord | null,
+  args: Record<string, unknown> | null
+): string | null => {
+  const explicitAction = normalizeOptionalString(args?.action);
+  if (explicitAction) {
+    return explicitAction;
+  }
+
+  const normalizedRawToolName = normalizeToolIdentifier(rawToolName);
+  const normalizedExecutionToolName = normalizeToolIdentifier(execution?.toolName);
+  const prefix = normalizedRawToolName ? `${normalizedRawToolName}_` : '';
+  if (prefix && normalizedExecutionToolName.startsWith(prefix)) {
+    return normalizedExecutionToolName.slice(prefix.length) || null;
+  }
+  return null;
+};
+
+const isGenericActionLabel = (
+  actionLabel: string | null,
+  displayName: string,
+  rawToolName: string
+): boolean => {
+  if (!actionLabel) {
+    return true;
+  }
+  const normalize = (value: string) =>
+    value
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+  const normalizedLabel = normalize(actionLabel);
+  return (
+    normalizedLabel === normalize(displayName) ||
+    normalizedLabel === normalize(rawToolName) ||
+    normalizedLabel === normalize(formatOperationLabel(rawToolName.replace(/^p1_/, '')))
+  );
+};
+
+const resolveStableCoreToolFamily = (toolName: string): 'p1_browser' | 'p1_terminal' | null => {
+  const normalizedToolName = normalizeToolIdentifier(toolName);
+  if (normalizedToolName === 'p1_browser' || normalizedToolName.startsWith('p1_browser_')) {
+    return 'p1_browser';
+  }
+  if (normalizedToolName === 'p1_terminal' || normalizedToolName.startsWith('p1_terminal_')) {
+    return 'p1_terminal';
+  }
+  return null;
+};
+
+const resolveStableCoreDisplayName = (toolName: string): string | null => {
+  const familyToolName = resolveStableCoreToolFamily(toolName);
+  if (!familyToolName) {
+    return null;
+  }
+  return (
+    normalizeOptionalString(getToolSchema(familyToolName)?.displayName) ??
+    formatOperationLabel(familyToolName.replace(/^p1_/, ''))
+  );
+};
+
 const resolveTodoActionLabel = (
   toolName: string,
   args: Record<string, unknown> | null | undefined
@@ -139,14 +201,11 @@ const isWaitSystemAction = (
 ): boolean => {
   const normalizedToolName = toolName.trim().toLowerCase();
   const action = normalizeOptionalString(args?.action)?.toLowerCase();
-  if (
-    normalizedToolName === 'p1_system_wait' ||
-    normalizedToolName === 'p1_system_wait_for_message'
-  ) {
+  if (normalizedToolName === 'p1_system_wait') {
     return true;
   }
   if (normalizedToolName === 'p1_system') {
-    return action === 'wait' || action === 'wait_for_message';
+    return action === 'wait';
   }
   return false;
 };
@@ -156,14 +215,6 @@ const resolveWaitActionLabel = (
   args: Record<string, unknown> | null | undefined
 ): string | null => {
   if (!isWaitSystemAction(toolName, args)) {
-    return null;
-  }
-
-  const normalizedToolName = toolName.trim().toLowerCase();
-  const action = normalizeOptionalString(args?.action)?.toLowerCase();
-  const isWaitForMessageAction =
-    normalizedToolName === 'p1_system_wait_for_message' || action === 'wait_for_message';
-  if (isWaitForMessageAction) {
     return null;
   }
 
@@ -326,6 +377,7 @@ export const resolveToolPresentationModel = ({
   const presentation = ensuredExecution?.presentation ?? basePresentation;
   const presentedDisplayName = normalizeOptionalString(presentation.displayName);
   const displayName =
+    resolveStableCoreDisplayName(rawToolName) ??
     customToolName ??
     (pendingApproval && isGenericApprovalLabel(presentedDisplayName)
       ? null
@@ -334,16 +386,14 @@ export const resolveToolPresentationModel = ({
     rawToolName;
 
   const presentedActionLabel = normalizeOptionalString(presentation.actionLabel);
+  const executionAction = resolveExecutionAction(rawToolName, ensuredExecution, executionArgs);
   const operationLabel =
     todoActionLabel ??
     waitActionLabel ??
-    (pendingApproval && isGenericApprovalLabel(presentedActionLabel)
+    (isGenericActionLabel(presentedActionLabel, displayName, rawToolName)
       ? null
       : presentedActionLabel) ??
-    (() => {
-      const action = normalizeOptionalString(executionArgs?.action);
-      return action ? formatOperationLabel(action) : null;
-    })();
+    (executionAction ? formatOperationLabel(executionAction) : null);
 
   const actionTitle = operationLabel ?? displayName;
   const label = operationLabel ? actionTitle : displayName;

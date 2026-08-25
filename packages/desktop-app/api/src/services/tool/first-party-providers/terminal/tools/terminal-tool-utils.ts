@@ -31,15 +31,18 @@ export function extractReasonFromArgs(
 
 export function applyTerminalReasonMetadata(
   result: CallToolResult,
-  _reason: string,
+  reason: string,
   action: string,
   context?: { displayName?: string; toolId?: string; windowId?: string }
 ): CallToolResult {
-  const resolvedReason = buildDefaultToolReason(action, {
-    ...(result._meta as Record<string, unknown> | undefined),
-    ...(result.metadata as Record<string, unknown> | undefined),
-    ...(context?.displayName ? { displayName: context.displayName } : {}),
-  });
+  const resolvedReason =
+    typeof reason === 'string' && reason.trim().length > 0
+      ? reason.trim()
+      : buildDefaultToolReason(action, {
+          ...(result._meta as Record<string, unknown> | undefined),
+          ...(result.metadata as Record<string, unknown> | undefined),
+          ...(context?.displayName ? { displayName: context.displayName } : {}),
+        });
 
   const existingMeta = (result._meta ?? {}) as Record<string, unknown>;
   const existingAction =

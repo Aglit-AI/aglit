@@ -803,8 +803,8 @@ function FormattedToolRequestAndResponseComponent({
   const previewStreamIcon = hideStreamPreview
     ? null
     : isBrowserToolPreview && hasTabScopedPreview
-      ? (previewStream?.appIcon ??
-        deriveToolIcon('p1_browser') ??
+      ? (deriveToolIcon('p1_browser') ??
+        previewStream?.appIcon ??
         previewResolution?.streamIcon ??
         null)
       : (previewResolution?.streamIcon ?? null);
@@ -1305,7 +1305,14 @@ function FormattedToolRequestAndResponseComponent({
         case 'type':
         case 'run_command':
           if (showResponse) {
-            return renderTerminalPreview();
+            return (
+              <TerminalTypeResponse
+                args={args}
+                result={result}
+                isError={execution.isError}
+                _meta={componentPreviewMeta}
+              />
+            );
           }
           return <TerminalTypeRequest args={args} />;
         case 'query':

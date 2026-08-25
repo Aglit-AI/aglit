@@ -1,10 +1,9 @@
 import React from 'react';
 
 import {
-  AppWindow,
+  Apple,
   Bug,
   CalendarClock,
-  Camera,
   Eye,
   FilePenLine,
   Image,
@@ -12,7 +11,7 @@ import {
   ListChecks,
   MessageCircle,
   Monitor,
-  MonitorUp,
+  PanelsTopLeft,
   Settings,
   Terminal,
   Wrench,
@@ -42,6 +41,17 @@ export const resolveCoreToolPillGlyph = (
   if (isTaskToolName(normalized)) {
     return <CalendarClock className={className} aria-hidden="true" />;
   }
+  if (normalized.startsWith('p1_desktop_') || normalized === 'p1_desktop') {
+    const platform =
+      typeof navigator === 'undefined' ? '' : `${navigator.platform} ${navigator.userAgent}`;
+    if (/mac|iphone|ipad/i.test(platform)) {
+      return <Apple className={className} aria-hidden="true" />;
+    }
+    if (/win/i.test(platform)) {
+      return <PanelsTopLeft className={className} aria-hidden="true" />;
+    }
+    return <Monitor className={className} aria-hidden="true" />;
+  }
   if (normalizedAction === 'view') {
     return <Eye className={className} aria-hidden="true" />;
   }
@@ -64,18 +74,6 @@ export const resolveCoreToolPillGlyph = (
     normalized.includes('container_profile')
   ) {
     return <Terminal className={className} aria-hidden="true" />;
-  }
-  if (normalized.startsWith('p1_desktop_') || normalized === 'p1_desktop') {
-    if (normalizedAction === 'screenshot') {
-      return <Camera className={className} aria-hidden="true" />;
-    }
-    if (normalizedAction === 'get_displays') {
-      return <MonitorUp className={className} aria-hidden="true" />;
-    }
-    if (normalizedAction === 'list_apps' || normalizedAction === 'list') {
-      return <AppWindow className={className} aria-hidden="true" />;
-    }
-    return <Monitor className={className} aria-hidden="true" />;
   }
   if (normalized.startsWith('p1_photos') || normalized === 'p1_photos') {
     return null;

@@ -252,9 +252,32 @@ const shouldPreferCoreToolGlyph = (toolName?: string | null): boolean => {
   return (
     isTodoToolName(toolName) ||
     isTaskToolName(toolName) ||
+    normalizedToolName === 'p1_desktop' ||
+    normalizedToolName.startsWith('p1_desktop_') ||
     normalizedToolName === 'p1_file' ||
     normalizedToolName.startsWith('p1_file_')
   );
+};
+
+const shouldUseStableCoreToolIcon = (toolName?: string | null): boolean => {
+  const normalizedToolName = normalizeToolIdentifier(toolName);
+  return (
+    normalizedToolName === 'p1_browser' ||
+    normalizedToolName.startsWith('p1_browser_') ||
+    normalizedToolName === 'p1_terminal' ||
+    normalizedToolName.startsWith('p1_terminal_')
+  );
+};
+
+const resolveStableCoreToolIconId = (toolName?: string | null): string => {
+  const normalizedToolName = normalizeToolIdentifier(toolName);
+  if (normalizedToolName === 'p1_browser' || normalizedToolName.startsWith('p1_browser_')) {
+    return 'p1_browser';
+  }
+  if (normalizedToolName === 'p1_terminal' || normalizedToolName.startsWith('p1_terminal_')) {
+    return 'p1_terminal';
+  }
+  return normalizedToolName;
 };
 
 const resolveExecutionToolId = (
@@ -316,6 +339,13 @@ export const resolveToolAppIcon = (
   }
   if (shouldPreferCoreToolGlyph(resolvedToolId) || shouldPreferCoreToolGlyph(execution.toolName)) {
     return null;
+  }
+
+  if (
+    shouldUseStableCoreToolIcon(resolvedToolId) ||
+    shouldUseStableCoreToolIcon(execution.toolName)
+  ) {
+    return deriveToolIcon(resolveStableCoreToolIconId(resolvedToolId || execution.toolName));
   }
 
   const executionMetadata = toRecord(execution.metadata);

@@ -3,9 +3,11 @@ import { useTypedTranslation } from '@/i18n';
 import { memo } from 'react';
 
 import type { LiveStream, VisualFrame } from '@aglit-ai/types';
+import { Terminal } from 'lucide-react';
 
 import { TerminalStreamView } from '../live-stream/TerminalStreamView';
 import { ToolLiveStreamPreview } from '../live-stream/ToolLiveStreamPreview';
+import { ToolPreviewHeader } from '../tools/components/ToolPreviewHeader';
 
 interface TerminalSnapshotPreviewProps {
   commandCount?: number;
@@ -56,16 +58,26 @@ export const TerminalSnapshotPreview = memo(
       );
     }
 
-    const fallbackContent =
-      content?.trim() ||
-      (commandCount === undefined
-        ? t('toolPreviews.terminal.snapshot')
-        : `${t('toolPreviews.terminal.commandsCapturedLabel')} ${commandCount}`);
+    const fallbackContent = content?.trim();
+
+    if (!fallbackContent && commandCount === undefined) {
+      return (
+        <div className="py-1">
+          <ToolPreviewHeader
+            icon={<Terminal size={12} />}
+            title={t('toolPreviews.terminal.snapshot')}
+          />
+        </div>
+      );
+    }
+
+    const terminalContent =
+      fallbackContent ?? `${t('toolPreviews.terminal.commandsCapturedLabel')} ${commandCount}`;
 
     return (
       <div className="h-[120px] min-h-[92px] w-full overflow-hidden rounded-lg">
         <TerminalStreamView
-          content={fallbackContent}
+          content={terminalContent}
           title={t('toolPreviews.terminal.snapshot')}
           variant="compact"
           interactive={false}

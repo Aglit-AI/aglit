@@ -642,7 +642,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
         </div>
       ) : null}
       <div
-        className={`relative h-40 overflow-hidden rounded-lg border border-black/10 ${
+        className={`relative ${hasTerminalContent ? 'h-32' : 'h-40'} overflow-hidden rounded-lg border border-black/10 ${
           hasTerminalContent || iPhoneEmptyPreview ? 'bg-black' : 'bg-zinc-100'
         }`}
       >
@@ -705,7 +705,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
               </div>
             ) : terminalPreviewState.primaryContent !== null ? (
               <div
-                className="relative h-40 overflow-hidden bg-black py-1.5"
+                className="relative h-full overflow-hidden bg-black py-1.5"
                 style={maxHeight ? { maxHeight } : undefined}
               >
                 <TerminalStreamView

@@ -341,6 +341,7 @@ Available terminal apps on this system: ${availableApps.join(', ')}
 
       applyTerminalReasonMetadata(baseResult, reason, 'open', {
         toolId: TERMINAL_SESSION_TOOL_ID,
+        displayName: reason,
       });
 
       const augmentedResult = augmentResultWithTerminalHistory(
