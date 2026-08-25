@@ -121,18 +121,47 @@ const resolveCloudflareToken = () => {
     process.env.AGLIT_CLOUDFLARE_TOKEN_SECRET_PROJECT?.trim() ||
     process.env.GCP_PROJECT_ID?.trim() ||
     DEFAULT_TOKEN_SECRET_PROJECT;
-  return execFileSync(
-    process.env.GCLOUD_BIN?.trim() || 'gcloud',
-    ['secrets', 'versions', 'access', 'latest', `--secret=${secretName}`, `--project=${projectId}`],
-    {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: {
-        ...process.env,
-        CLOUDSDK_CORE_DISABLE_PROMPTS: '1',
-      },
+  try {
+    return execFileSync(
+      process.env.GCLOUD_BIN?.trim() || 'gcloud',
+      [
+        'secrets',
+        'versions',
+        'access',
+        'latest',
+        `--secret=${secretName}`,
+        `--project=${projectId}`,
+      ],
+      {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: {
+          ...process.env,
+          CLOUDSDK_CORE_DISABLE_PROMPTS: '1',
+        },
+      }
+    ).trim();
+  } catch (gcloudError) {
+    try {
+      const raw = execFileSync(
+        'corepack',
+        ['pnpm', 'exec', 'wrangler', 'auth', 'token', '--json'],
+        {
+          cwd: packageRoot,
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+          env: process.env,
+        }
+      );
+      const token = normalizeString(JSON.parse(raw).token);
+      if (token) {
+        return token;
+      }
+    } catch {
+      // Preserve the original gcloud error when neither credential source works.
     }
-  ).trim();
+    throw gcloudError;
+  }
 };
 
 const ensureBucket = manifest => {
@@ -170,9 +199,13 @@ const listImages = (manifest, images) => {
   }
 };
 
-const uploadImages = (manifest, images) => {
+const uploadImages = (manifest, images, args = {}) => {
   ensureBucket(manifest);
   for (const image of images) {
+    if (image.platform === 'win' && args['via-r2'] === '1') {
+      remoteUploadWindowsImageChunks(manifest, image, args);
+      continue;
+    }
     const localPath = resolveLocalPath(image);
     if (!localImageExists(localPath)) {
       throw new Error(`Local VM image missing for ${image.id}: ${localPath}`);
@@ -261,6 +294,32 @@ const runRemoteRuby = (target, source) => {
   }
 };
 
+const runRemoteNode = (target, source) => {
+  const result = spawnSync(
+    'ssh',
+    [
+      '-o',
+      'ServerAliveInterval=15',
+      '-o',
+      'ServerAliveCountMax=12',
+      target,
+      'node',
+      '-',
+    ],
+    {
+      input: source,
+      stdio: ['pipe', 'inherit', 'inherit'],
+      encoding: 'utf8',
+    }
+  );
+  if (result.error) {
+    throw result.error;
+  }
+  if ((result.status ?? 1) !== 0) {
+    throw new Error(`remote node failed on ${target} with exit status ${result.status}`);
+  }
+};
+
 const chunkManifestKey = image => `${image.objectKey}.manifest.json`;
 
 const chunkPartPrefix = image => `${image.objectKey}.parts`;
@@ -277,6 +336,10 @@ const remoteUploadMacImageChunks = (manifest, image, args = {}) => {
     sourceExportPath: normalizeString(image.sourceExportPath) || `${image.sourcePath}.tvm`,
     vmName: image.vmName,
     chunkSize: 256 * 1024 * 1024,
+    concurrency: Math.max(
+      1,
+      Number.parseInt(normalizeString(args.concurrency) || '8', 10)
+    ),
     startPart:
       Number.parseInt(args['upload-start-part'] || args['start-part'] || '', 10) ||
       Number.parseInt(process.env.AGLIT_VM_UPLOAD_START_PART || '', 10) ||
@@ -433,6 +496,175 @@ request(
     content_type="application/json",
 )
 print("uploaded manifest {} for {} bytes".format(config["manifestKey"], size), flush=True)
+`
+  );
+};
+
+const remoteUploadWindowsImageChunks = (manifest, image, args = {}) => {
+  const target = sshTarget(image);
+  const config = {
+    accountId: normalizeString(manifest.accountId),
+    bucket: normalizeString(manifest.bucket),
+    token: resolveCloudflareToken(),
+    objectKey: image.objectKey,
+    manifestKey: chunkManifestKey(image),
+    partPrefix: chunkPartPrefix(image),
+    sourcePath: normalizeString(image.sourcePath),
+    vmName: image.vmName,
+    chunkSize: 256 * 1024 * 1024,
+    concurrency: Math.max(
+      1,
+      Number.parseInt(normalizeString(args.concurrency) || '8', 10)
+    ),
+    startPart:
+      Number.parseInt(args['upload-start-part'] || args['start-part'] || '', 10) ||
+      Number.parseInt(process.env.AGLIT_VM_UPLOAD_START_PART || '', 10) ||
+      0,
+  };
+  console.log(`Uploading ${image.id} chunks from ${target}:${config.sourcePath} to R2`);
+  runRemoteNode(
+    target,
+    `
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const https = require('node:https');
+
+const config = JSON.parse(${JSON.stringify(JSON.stringify(config))});
+const sourcePath = config.sourcePath;
+const size = fs.statSync(sourcePath).size;
+if (!size) throw new Error('Windows VHDX is empty: ' + sourcePath);
+const partCount = Math.ceil(size / config.chunkSize);
+const agent = new https.Agent({ keepAlive: true });
+
+const apiPath = key =>
+  '/client/v4/accounts/' + config.accountId + '/r2/buckets/' + config.bucket + '/objects/' +
+  key.split('/').map(encodeURIComponent).join('/');
+
+const putBuffer = (key, body, contentType = 'application/octet-stream') =>
+  new Promise((resolve, reject) => {
+    const request = https.request({
+      hostname: 'api.cloudflare.com',
+      method: 'PUT',
+      path: apiPath(key),
+      agent,
+      headers: {
+        Authorization: 'Bearer ' + config.token,
+        'Content-Type': contentType,
+        'Content-Length': body.length,
+      },
+    }, response => {
+      const chunks = [];
+      response.on('data', chunk => chunks.push(chunk));
+      response.on('end', () => {
+        const responseBody = Buffer.concat(chunks).toString('utf8');
+        if (response.statusCode >= 300) {
+          reject(new Error('R2 PUT ' + key + ' failed: ' + response.statusCode + ' ' + responseBody.slice(0, 500)));
+        } else {
+          resolve();
+        }
+      });
+    });
+    request.on('error', reject);
+    request.end(body);
+  });
+
+const putRange = (key, start, length) =>
+  new Promise((resolve, reject) => {
+    const request = https.request({
+      hostname: 'api.cloudflare.com',
+      method: 'PUT',
+      path: apiPath(key),
+      agent,
+      headers: {
+        Authorization: 'Bearer ' + config.token,
+        'Content-Type': 'application/octet-stream',
+        'Content-Length': length,
+      },
+    }, response => {
+      const chunks = [];
+      response.on('data', chunk => chunks.push(chunk));
+      response.on('end', () => {
+        const responseBody = Buffer.concat(chunks).toString('utf8');
+        if (response.statusCode >= 300) {
+          reject(new Error('R2 PUT ' + key + ' failed: ' + response.statusCode + ' ' + responseBody.slice(0, 500)));
+        } else {
+          resolve();
+        }
+      });
+    });
+    request.on('error', reject);
+    const stream = fs.createReadStream(sourcePath, { start, end: start + length - 1 });
+    stream.on('error', reject);
+    stream.pipe(request);
+  });
+
+const retry = async operation => {
+  let lastError;
+  for (let attempt = 1; attempt <= 5; attempt += 1) {
+    try {
+      await operation();
+      return;
+    } catch (error) {
+      lastError = error;
+      console.log('attempt ' + attempt + ' failed: ' + error.message);
+      await new Promise(resolve => setTimeout(resolve, Math.min(60000, attempt * 5000)));
+    }
+  }
+  throw lastError;
+};
+
+(async () => {
+  const startedAt = Date.now();
+  let nextIndex = Math.min(config.startPart, partCount);
+  let completedBytes = Math.min(size, nextIndex * config.chunkSize);
+  if (nextIndex > 0) {
+    console.log('resuming after ' + nextIndex + ' existing chunks');
+  }
+  const worker = async () => {
+    while (true) {
+      const index = nextIndex++;
+      if (index >= partCount) return;
+    const start = index * config.chunkSize;
+    const length = Math.min(config.chunkSize, size - start);
+    const key = config.partPrefix + '/' + String(index).padStart(6, '0');
+    await retry(() => putRange(key, start, length));
+    completedBytes += length;
+    const elapsed = Math.max(1, (Date.now() - startedAt) / 1000);
+    const rate = (completedBytes - Math.min(size, config.startPart * config.chunkSize)) / elapsed / 1024 / 1024;
+    console.log(
+      'uploaded chunk ' +
+      (index + 1) + '/' + partCount + ' (' +
+      (completedBytes / 1024 / 1024).toFixed(1) + ' MiB/' +
+      (size / 1024 / 1024).toFixed(1) + ' MiB, ' + rate.toFixed(1) + ' MiB/s)'
+    );
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(config.concurrency, partCount - config.startPart) }, worker));
+
+  const digest = crypto.createHash('sha256');
+  await new Promise((resolve, reject) => {
+    const stream = fs.createReadStream(sourcePath);
+    stream.on('data', chunk => digest.update(chunk));
+    stream.on('error', reject);
+    stream.on('end', resolve);
+  });
+  const chunkManifest = {
+    format: 'aglit-vm-chunks-v1',
+    artifactFormat: 'vhdx',
+    objectKey: config.objectKey,
+    partPrefix: config.partPrefix,
+    partCount,
+    chunkSize: config.chunkSize,
+    size,
+    sha256: digest.digest('hex'),
+    vmName: config.vmName,
+  };
+  await putBuffer(config.manifestKey, Buffer.from(JSON.stringify(chunkManifest)), 'application/json');
+  console.log('uploaded manifest ' + config.manifestKey + ' for ' + size + ' bytes');
+})().catch(error => {
+  console.error(error.stack || error.message || String(error));
+  process.exit(1);
+});
 `
   );
 };
@@ -917,8 +1149,20 @@ const restoreWindowsImage = (manifest, image, args) => {
     bucket: normalizeString(manifest.bucket),
     token: viaR2 ? resolveCloudflareToken() : '',
     objectKey: image.objectKey,
+    manifestKey: chunkManifestKey(image),
+    partPrefix: chunkPartPrefix(image),
     vmName: image.vmName,
     restorePath,
+    memoryStartupBytes:
+      Math.max(1, Number.parseInt(normalizeString(args['memory-gb']) || '12', 10)) *
+      1024 *
+      1024 *
+      1024,
+    processorCount: Math.max(
+      1,
+      Number.parseInt(normalizeString(args['processor-count']) || '4', 10)
+    ),
+    switchName: normalizeString(args['switch-name']) || 'Default Switch',
     replace,
     viaR2,
   };
@@ -961,9 +1205,11 @@ function Download-R2Object {
     [string]$Bucket,
     [string]$ObjectKey,
     [string]$Token,
-    [string]$Destination
+    [string]$Destination,
+    [bool]$Append = $false
   )
 
+  Add-Type -AssemblyName System.Net.Http -ErrorAction Stop
   $encodedKey = Get-EncodedR2KeyPath -Key $ObjectKey
   $uri = "https://api.cloudflare.com/client/v4/accounts/$AccountId/r2/buckets/$Bucket/objects/$encodedKey"
   $request = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, $uri)
@@ -980,7 +1226,8 @@ function Download-R2Object {
       throw "R2 object download failed: $([int]$response.StatusCode) $($response.ReasonPhrase) $($body.Substring(0, [Math]::Min(500, $body.Length)))"
     }
     $inputStream = $response.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
-    $outputStream = [System.IO.File]::Open($Destination, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+    $fileMode = if ($Append) { [System.IO.FileMode]::Append } else { [System.IO.FileMode]::Create }
+    $outputStream = [System.IO.File]::Open($Destination, $fileMode, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
     $buffer = New-Object byte[] (4MB)
     $written = [int64]0
     $lastReport = [int64]0
@@ -1004,11 +1251,41 @@ function Download-R2Object {
   }
 }
 
+function Get-R2JsonObject {
+  param(
+    [string]$AccountId,
+    [string]$Bucket,
+    [string]$ObjectKey,
+    [string]$Token
+  )
+
+  Add-Type -AssemblyName System.Net.Http -ErrorAction Stop
+  $encodedKey = Get-EncodedR2KeyPath -Key $ObjectKey
+  $uri = "https://api.cloudflare.com/client/v4/accounts/$AccountId/r2/buckets/$Bucket/objects/$encodedKey"
+  $request = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::Get, $uri)
+  $request.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $Token)
+  $client = [System.Net.Http.HttpClient]::new()
+  try {
+    $response = $client.SendAsync($request).GetAwaiter().GetResult()
+    $body = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+    if (-not $response.IsSuccessStatusCode) {
+      throw "R2 object read failed: $([int]$response.StatusCode) $($response.ReasonPhrase)"
+    }
+    return $body | ConvertFrom-Json
+  } finally {
+    if ($null -ne $response) { $response.Dispose() }
+    $client.Dispose()
+  }
+}
+
 $vmName = [string]$config.vmName
 $targetPath = [string]$config.restorePath
 $replace = [bool]$config.replace
 $viaR2 = [bool]$config.viaR2
 $uploadedImagePath = [string]$config.uploadedImagePath
+$memoryStartupBytes = [int64]$config.memoryStartupBytes
+$processorCount = [int]$config.processorCount
+$switchName = [string]$config.switchName
 if ([string]::IsNullOrWhiteSpace($targetPath)) {
   throw 'restorePath is required'
 }
@@ -1016,10 +1293,10 @@ if ((Test-Path -LiteralPath $targetPath) -and -not $replace) {
   throw "Target VHDX already exists at $targetPath. Re-run with --replace to overwrite."
 }
 
-$vm = Get-VM -Name $vmName -ErrorAction Stop
+$vm = Get-VM -Name $vmName -ErrorAction SilentlyContinue
 $disk = Get-VMHardDiskDrive -VMName $vmName -ErrorAction SilentlyContinue | Select-Object -First 1
 $previousDiskPath = if ($disk) { [string]$disk.Path } else { '' }
-if ($vm.State -ne 'Off') {
+if ($vm -and $vm.State -ne 'Off') {
   Write-Output "[windows-vm-restore] stopping VM $vmName"
   Stop-VM -Name $vmName -Force -TurnOff -ErrorAction Stop
   $deadline = (Get-Date).AddMinutes(5)
@@ -1040,6 +1317,7 @@ $timestamp = Get-Date -Format 'yyyyMMddHHmmss'
 $backupPath = ''
 $downloadPath = "$targetPath.download-$timestamp"
 $restored = $false
+$createdVm = $false
 
 try {
   if (Test-Path -LiteralPath $targetPath) {
@@ -1049,10 +1327,40 @@ try {
   }
 
   if ($viaR2) {
-    Write-Output "[windows-vm-restore] downloading R2 object $($config.objectKey)"
-    $bytes = Download-R2Object -AccountId ([string]$config.accountId) -Bucket ([string]$config.bucket) -ObjectKey ([string]$config.objectKey) -Token ([string]$config.token) -Destination $downloadPath
-    if ($bytes -le 0) {
-      throw 'Downloaded VHDX is empty'
+    $chunkManifest = $null
+    try {
+      $chunkManifest = Get-R2JsonObject -AccountId ([string]$config.accountId) -Bucket ([string]$config.bucket) -ObjectKey ([string]$config.manifestKey) -Token ([string]$config.token)
+    } catch {
+      $chunkManifest = $null
+    }
+    if ($chunkManifest) {
+      if ([string]$chunkManifest.format -ne 'aglit-vm-chunks-v1') {
+        throw "Unexpected Windows chunk manifest format: $($chunkManifest.format)"
+      }
+      Remove-Item -LiteralPath $downloadPath -Force -ErrorAction SilentlyContinue
+      $written = [int64]0
+      $startedAt = Get-Date
+      for ($index = 0; $index -lt [int]$chunkManifest.partCount; $index++) {
+        $key = "{0}/{1}" -f [string]$chunkManifest.partPrefix, $index.ToString('000000')
+        $bytes = Download-R2Object -AccountId ([string]$config.accountId) -Bucket ([string]$config.bucket) -ObjectKey $key -Token ([string]$config.token) -Destination $downloadPath -Append $true
+        $written += [int64]$bytes
+        $elapsed = [Math]::Max(1, ((Get-Date) - $startedAt).TotalSeconds)
+        $rate = [Math]::Round(($written / 1MB) / $elapsed, 1)
+        Write-Output ("[windows-vm-restore] downloaded chunk {0}/{1} ({2:n1} MiB/{3:n1} MiB, {4:n1} MiB/s)" -f ($index + 1), [int]$chunkManifest.partCount, ($written / 1MB), ([int64]$chunkManifest.size / 1MB), $rate)
+      }
+      if ($written -ne [int64]$chunkManifest.size) {
+        throw "Downloaded VHDX size mismatch: $written != $($chunkManifest.size)"
+      }
+      $actualHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $downloadPath).Hash.ToLowerInvariant()
+      if ($actualHash -ne ([string]$chunkManifest.sha256).ToLowerInvariant()) {
+        throw 'Downloaded VHDX SHA-256 mismatch'
+      }
+    } else {
+      Write-Output "[windows-vm-restore] downloading R2 object $($config.objectKey)"
+      $bytes = Download-R2Object -AccountId ([string]$config.accountId) -Bucket ([string]$config.bucket) -ObjectKey ([string]$config.objectKey) -Token ([string]$config.token) -Destination $downloadPath
+      if ($bytes -le 0) {
+        throw 'Downloaded VHDX is empty'
+      }
     }
   } else {
     if ([string]::IsNullOrWhiteSpace($uploadedImagePath) -or -not (Test-Path -LiteralPath $uploadedImagePath)) {
@@ -1062,13 +1370,33 @@ try {
   }
 
   Move-Item -LiteralPath $downloadPath -Destination $targetPath -Force
-  if ($disk -and [string]$disk.Path -ne $targetPath) {
+  if (-not $vm) {
+    $switch = Get-VMSwitch -Name $switchName -ErrorAction SilentlyContinue
+    if (-not $switch) {
+      $switch = Get-VMSwitch | Select-Object -First 1
+    }
+    if (-not $switch) {
+      throw 'No Hyper-V virtual switch is available for the managed Windows VM'
+    }
+    Write-Output "[windows-vm-restore] creating VM $vmName on switch $($switch.Name)"
+    New-VM -Name $vmName -Generation 2 -MemoryStartupBytes $memoryStartupBytes -VHDPath $targetPath -SwitchName $switch.Name -ErrorAction Stop | Out-Null
+    $createdVm = $true
+    Set-VM -Name $vmName -AutomaticCheckpointsEnabled $false -ErrorAction Stop | Out-Null
+    Set-VMMemory -VMName $vmName -DynamicMemoryEnabled $false -StartupBytes $memoryStartupBytes -ErrorAction Stop | Out-Null
+    Set-VMProcessor -VMName $vmName -Count $processorCount -ErrorAction Stop | Out-Null
+    Set-VMFirmware -VMName $vmName -EnableSecureBoot On -SecureBootTemplate MicrosoftWindows -ErrorAction Stop | Out-Null
+    $vm = Get-VM -Name $vmName -ErrorAction Stop
+    $disk = Get-VMHardDiskDrive -VMName $vmName -ErrorAction Stop | Select-Object -First 1
+  } elseif ($disk -and [string]$disk.Path -ne $targetPath) {
     Set-VMHardDiskDrive -VMHardDiskDrive $disk -Path $targetPath -ErrorAction Stop
   } elseif (-not $disk) {
     Add-VMHardDiskDrive -VMName $vmName -Path $targetPath -ErrorAction Stop
   }
   $restored = $true
 } catch {
+  if ($createdVm) {
+    Remove-VM -Name $vmName -Force -ErrorAction SilentlyContinue
+  }
   if (Test-Path -LiteralPath $downloadPath) {
     Remove-Item -LiteralPath $downloadPath -Force -ErrorAction SilentlyContinue
   }
@@ -1208,7 +1536,7 @@ if (command === 'list') {
 } else if (command === 'stage') {
   stageImages(images);
 } else if (command === 'upload') {
-  uploadImages(manifest, images);
+  uploadImages(manifest, images, args);
 } else if (command === 'download') {
   downloadImages(manifest, images);
 } else if (command === 'restore') {
