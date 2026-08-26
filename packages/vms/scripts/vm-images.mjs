@@ -1587,10 +1587,9 @@ try {
 }
 }
 
-if ($restored) {
-  if (-not [string]::IsNullOrWhiteSpace($backupPath) -and (Test-Path -LiteralPath $backupPath)) {
-    Remove-Item -LiteralPath $backupPath -Force -ErrorAction SilentlyContinue
-  }
+if (-not [string]::IsNullOrWhiteSpace($backupPath) -and (Test-Path -LiteralPath $backupPath)) {
+  Remove-Item -LiteralPath $backupPath -Force -ErrorAction SilentlyContinue
+}
   Write-Output "[windows-vm-restore] starting VM $vmName"
   Start-VM -Name $vmName -ErrorAction Stop
   $heartbeatOk = $false
@@ -1678,7 +1677,6 @@ if ($restored) {
     restorePath = $targetPath
     targetDeviceId = $targetDeviceId
   } | ConvertTo-Json -Compress
-}
 `;
   const result = spawnSync(
     'ssh',
