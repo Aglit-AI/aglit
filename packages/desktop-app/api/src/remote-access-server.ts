@@ -2723,12 +2723,13 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
   const createDynamicAssetsHandler = (mountPoint: string): RequestHandler => {
     const normalizedMountPoint = mountPoint.replace(/\/+$/, '');
-    const escapedMountPoint = normalizedMountPoint.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const mountPointPattern = new RegExp(`^${escapedMountPoint}\\/?`, 'i');
     return async (req, res, next) => {
       try {
-        const requestPath = (req.originalUrl || req.url || req.path || '/').split('?')[0] || '/';
-        const relativePath = requestPath.replace(mountPointPattern, '').replace(/^\/+/, '');
+        // Express removes the matched mount point from req.url while this middleware runs. Using
+        // originalUrl here can retain (or duplicate) /assets when nested routers rewrite a public
+        // shell request, producing a sibling request for /assets/assets/<hash>.
+        const mountedRequestPath = (req.url || req.path || '/').split('?')[0] || '/';
+        const relativePath = mountedRequestPath.replace(/^\/+/, '');
         if (!relativePath) {
           next();
           return;
