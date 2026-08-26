@@ -16,6 +16,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { once } from 'node:events';
 import http, { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http';
 import https from 'node:https';
 import { delimiter as pathDelimiter, dirname, join } from 'node:path';
@@ -72,6 +73,7 @@ type CodexHomeFailure = {
 type RuntimeState = {
   activeCodexHomeIndex: number;
   activeCodexHomeIndexesByPool: Map<string, number>;
+  nextCodexHomeIndexesByPool: Map<string, number>;
   codexHomeFailures: Map<string, CodexHomeFailure>;
   responsesContinuations: Map<string, ResponsesContinuationState>;
   usageEvents: UsageEvent[];
@@ -1396,7 +1398,7 @@ const handleGrokBackendProxyRequest = async (
         }
         const chunk = Buffer.from(value);
         recordResponseChunk(responseMetrics, chunk);
-        res.write(chunk);
+        if (!(await writeResponseChunk(res, chunk))) break;
       }
       finalizeResponseMetrics(responseMetrics);
       res.end();
@@ -1601,6 +1603,46 @@ const setActiveCodexHomeIndexForPool = (
   state.activeCodexHomeIndexesByPool.set(poolKey(poolId), index);
 };
 
+const selectNextCodexHomeIndexForPool = (
+  state: RuntimeState,
+  poolId: string,
+  homeCount: number
+): number => {
+  if (homeCount <= 0) return 0;
+  const key = poolKey(poolId);
+  const current = state.nextCodexHomeIndexesByPool.get(key);
+  const selected =
+    current === undefined
+      ? normalizeActiveCodexHomeIndexForPool(state, poolId, homeCount)
+      : ((current % homeCount) + homeCount) % homeCount;
+  state.nextCodexHomeIndexesByPool.set(key, (selected + 1) % homeCount);
+  return selected;
+};
+
+const advanceCodexHomeIndex = (
+  state: RuntimeState,
+  pool: CodexPoolResolution,
+  previousIndex: number,
+  reason: string,
+  details: Record<string, unknown> = {}
+): number => {
+  const homes = pool.homes;
+  if (homes.length <= 1) return previousIndex;
+  const nextIndex = (previousIndex + 1) % homes.length;
+  setActiveCodexHomeIndexForPool(state, pool.poolId, nextIndex);
+  state.nextCodexHomeIndexesByPool.set(poolKey(pool.poolId), nextIndex);
+  console.warn('[ModelProxy] Rotated active Codex home', {
+    reason,
+    poolId: pool.poolId,
+    previousIndex,
+    nextIndex,
+    previousHome: homes[previousIndex],
+    nextHome: homes[nextIndex] ?? null,
+    ...details,
+  });
+  return nextIndex;
+};
+
 const rotateActiveCodexHome = (
   config: ServiceConfig,
   state: RuntimeState,
@@ -1612,20 +1654,14 @@ const rotateActiveCodexHome = (
   if (homes.length <= 1) {
     return null;
   }
-  const previousIndex = normalizeActiveCodexHomeIndexForPool(state, pool.poolId, homes.length);
-  const nextIndex = (previousIndex + 1) % homes.length;
-  setActiveCodexHomeIndexForPool(state, pool.poolId, nextIndex);
-  const nextHome = homes[nextIndex] ?? null;
-  console.warn('[ModelProxy] Rotated active Codex home', {
-    reason,
-    poolId: pool.poolId,
-    previousIndex,
-    nextIndex,
-    previousHome: homes[previousIndex],
-    nextHome,
-    ...details,
-  });
-  return nextHome;
+  const detailedHome = typeof details.codexHome === 'string' ? details.codexHome : null;
+  const detailedHomeIndex = detailedHome ? homes.indexOf(detailedHome) : -1;
+  const previousIndex =
+    detailedHomeIndex >= 0
+      ? detailedHomeIndex
+      : normalizeActiveCodexHomeIndexForPool(state, pool.poolId, homes.length);
+  const nextIndex = advanceCodexHomeIndex(state, pool, previousIndex, reason, details);
+  return homes[nextIndex] ?? null;
 };
 
 const resolveCodexHomeFailureCooldownMs = (config: ServiceConfig): number => {
@@ -1866,6 +1902,13 @@ const copyHeaders = (source: Headers, res: ServerResponse) => {
     }
     res.setHeader(key, value);
   });
+};
+
+const writeResponseChunk = async (res: ServerResponse, chunk: Buffer): Promise<boolean> => {
+  if (res.destroyed || res.writableEnded) return false;
+  if (res.write(chunk)) return true;
+  await Promise.race([once(res, 'drain'), once(res, 'close')]);
+  return !res.destroyed && !res.writableEnded;
 };
 
 type CodexAuthJson = {
@@ -2939,6 +2982,7 @@ const handleStatusRequest = async (
         ? {
             codexHomePoolSize: codexHomes.length,
             activeCodexHomeIndex,
+            codexHomeSelectionStrategy: 'round_robin',
             unavailableCodexHomes,
             codexRetryAfterQuotaRotation: config.codexRetryAfterQuotaRotation,
             codexDisableFastPriorityServiceTier: config.codexDisableFastPriorityServiceTier,
@@ -2960,11 +3004,7 @@ const resolveManagedCodexAccessToken = async (
     return { error: 'Codex auth token is unavailable for the model proxy.' };
   }
 
-  let activeIndex = normalizeActiveCodexHomeIndexForPool(
-    runtimeState,
-    pool.poolId,
-    codexHomes.length
-  );
+  let activeIndex = selectNextCodexHomeIndexForPool(runtimeState, pool.poolId, codexHomes.length);
   let lastError = 'Codex auth token is unavailable for the model proxy.';
   let lastQuotaReason: string | undefined;
 
@@ -2981,23 +3021,12 @@ const resolveManagedCodexAccessToken = async (
         lastQuotaReason = homeFailure.reason || homeFailure.kind;
       }
       if (attempts < codexHomes.length - 1) {
-        rotateActiveCodexHome(
-          config,
-          runtimeState,
-          homeFailure.kind,
-          {
-            codexHome: activeHome,
-            retryAfter: new Date(homeFailure.retryAfterMs).toISOString(),
-            status: homeFailure.status,
-            reason: homeFailure.reason,
-          },
-          pool
-        );
-        activeIndex = normalizeActiveCodexHomeIndexForPool(
-          runtimeState,
-          pool.poolId,
-          codexHomes.length
-        );
+        activeIndex = advanceCodexHomeIndex(runtimeState, pool, activeIndex, homeFailure.kind, {
+          codexHome: activeHome,
+          retryAfter: new Date(homeFailure.retryAfterMs).toISOString(),
+          status: homeFailure.status,
+          reason: homeFailure.reason,
+        });
         continue;
       }
       break;
@@ -3014,18 +3043,9 @@ const resolveManagedCodexAccessToken = async (
         lastError = `Codex auth token is unavailable for home ${activeHome}.`;
         markCodexHomeFailure(config, runtimeState, activeHome, 'auth_unusable');
         if (attempts < codexHomes.length - 1) {
-          rotateActiveCodexHome(
-            config,
-            runtimeState,
-            'auth_unusable',
-            { codexHome: activeHome },
-            pool
-          );
-          activeIndex = normalizeActiveCodexHomeIndexForPool(
-            runtimeState,
-            pool.poolId,
-            codexHomes.length
-          );
+          activeIndex = advanceCodexHomeIndex(runtimeState, pool, activeIndex, 'auth_unusable', {
+            codexHome: activeHome,
+          });
           continue;
         }
         break;
@@ -3039,12 +3059,9 @@ const resolveManagedCodexAccessToken = async (
     lastError = `Codex auth token is unavailable for home ${activeHome}.`;
     markCodexHomeFailure(config, runtimeState, activeHome, 'auth_unusable');
     if (attempts < codexHomes.length - 1) {
-      rotateActiveCodexHome(config, runtimeState, 'auth_unusable', { codexHome: activeHome }, pool);
-      activeIndex = normalizeActiveCodexHomeIndexForPool(
-        runtimeState,
-        pool.poolId,
-        codexHomes.length
-      );
+      activeIndex = advanceCodexHomeIndex(runtimeState, pool, activeIndex, 'auth_unusable', {
+        codexHome: activeHome,
+      });
       continue;
     }
   }
@@ -3098,11 +3115,7 @@ const handleCodexBackendProxyRequest = async (
     return;
   }
 
-  const startIndex = normalizeActiveCodexHomeIndexForPool(
-    runtimeState,
-    pool.poolId,
-    codexHomes.length
-  );
+  const startIndex = selectNextCodexHomeIndexForPool(runtimeState, pool.poolId, codexHomes.length);
   let activeIndex = startIndex;
   let upstream: globalThis.Response | null = null;
   let lastModelCompatibilityResponse: globalThis.Response | null = null;
@@ -3121,21 +3134,10 @@ const handleCodexBackendProxyRequest = async (
       setActiveCodexHomeIndexForPool(runtimeState, pool.poolId, activeIndex);
       return false;
     }
-    rotateActiveCodexHome(
-      config,
-      runtimeState,
-      rotateReason,
-      {
-        codexHome: activeHome,
-        ...details,
-      },
-      pool
-    );
-    activeIndex = normalizeActiveCodexHomeIndexForPool(
-      runtimeState,
-      pool.poolId,
-      codexHomes.length
-    );
+    activeIndex = advanceCodexHomeIndex(runtimeState, pool, activeIndex, rotateReason, {
+      codexHome: activeHome,
+      ...details,
+    });
     return true;
   };
 
@@ -3347,22 +3349,11 @@ const handleCodexBackendProxyRequest = async (
       upstream = null;
       break;
     }
-    rotateActiveCodexHome(
-      config,
-      runtimeState,
-      'quota_exhausted',
-      {
-        codexHome: activeHome,
-        status: upstream.status,
-        quotaReason: quotaSignal.reason,
-      },
-      pool
-    );
-    activeIndex = normalizeActiveCodexHomeIndexForPool(
-      runtimeState,
-      pool.poolId,
-      codexHomes.length
-    );
+    activeIndex = advanceCodexHomeIndex(runtimeState, pool, activeIndex, 'quota_exhausted', {
+      codexHome: activeHome,
+      status: upstream.status,
+      quotaReason: quotaSignal.reason,
+    });
     upstream = null;
   }
 
@@ -3396,7 +3387,7 @@ const handleCodexBackendProxyRequest = async (
       if (done) break;
       const chunk = Buffer.from(value);
       recordResponseChunk(responseMetrics, chunk);
-      res.write(chunk);
+      if (!(await writeResponseChunk(res, chunk))) break;
     }
     finalizeResponseMetrics(responseMetrics);
     res.end();
@@ -3641,7 +3632,7 @@ const handleNativeCodexBackendRelayRequest = async (
       }
       const chunk = Buffer.from(value);
       recordResponseChunk(responseMetrics, chunk);
-      res.write(chunk);
+      if (!(await writeResponseChunk(res, chunk))) break;
     }
     finalizeResponseMetrics(responseMetrics);
     res.end();
@@ -4154,6 +4145,7 @@ const handleProxyRequest = async (
       grokHomePoolSize: grokHomes.length,
       grokEnabled: grokHomes.length > 0 || Boolean(config.grokApiKey?.trim()),
       codexHomePoolSize: codexHomes.length,
+      codexHomeSelectionStrategy: 'round_robin',
       activeCodexHomeIndex:
         codexHomes.length > 0
           ? normalizeActiveCodexHomeIndex(runtimeState, codexHomes.length)
@@ -4358,7 +4350,7 @@ const handleProxyRequest = async (
       }
       const chunk = Buffer.from(value);
       recordResponseChunk(responseMetrics, chunk);
-      res.write(chunk);
+      if (!(await writeResponseChunk(res, chunk))) break;
     }
     finalizeResponseMetrics(responseMetrics);
     res.end();
@@ -4376,6 +4368,7 @@ export const createModelProxyServer = (config: ServiceConfig) => {
   const runtimeState: RuntimeState = {
     activeCodexHomeIndex: 0,
     activeCodexHomeIndexesByPool: new Map(),
+    nextCodexHomeIndexesByPool: new Map(),
     codexHomeFailures: new Map(),
     responsesContinuations: new Map(),
     usageEvents: [],

@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+
+import { createModelProxyServer } from '../src/server';
+
+const listen = (server: http.Server): Promise<number> =>
+  new Promise(resolve => {
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      if (!address || typeof address === 'string') throw new Error('Expected TCP address.');
+      resolve(address.port);
+    });
+  });
+
+const close = (server: http.Server): Promise<void> =>
+  new Promise((resolve, reject) =>
+    server.close(error => {
+      if (error) reject(error);
+      else resolve();
+    })
+  );
+
+test('healthy Codex homes receive requests in round-robin order', async () => {
+  const homes = ['a', 'b', 'c'].map(name => mkdtempSync(join(tmpdir(), `model-proxy-${name}-`)));
+  const tokens = ['token-a', 'token-b', 'token-c'];
+  homes.forEach((home, index) => {
+    writeFileSync(
+      join(home, 'auth.json'),
+      JSON.stringify({ tokens: { access_token: tokens[index], refresh_token: `refresh-${index}` } })
+    );
+  });
+
+  const authorizations: string[] = [];
+  const backend = http.createServer((req, res) => {
+    authorizations.push(String(req.headers.authorization || ''));
+    req.resume();
+    req.on('end', () => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.end('data: {"type":"response.completed","response":{"id":"resp_test","output":[]}}\n\n');
+    });
+  });
+  const backendPort = await listen(backend);
+  const proxy = createModelProxyServer({
+    host: '127.0.0.1',
+    port: 0,
+    upstreamBaseUrl: null,
+    upstreamAuthorization: null,
+    backend: 'codex',
+    codexHome: homes[0],
+    codexHomes: homes,
+    codexBackendBaseUrl: `http://127.0.0.1:${backendPort}/backend-api/codex`,
+    allowUnsignedRequests: true,
+  });
+  const proxyPort = await listen(proxy);
+
+  try {
+    for (let index = 0; index < 6; index += 1) {
+      const response = await fetch(`http://127.0.0.1:${proxyPort}/v1/responses`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ model: 'gpt-5.6-sol', input: `request-${index}`, stream: true }),
+      });
+      assert.equal(response.status, 200);
+      await response.text();
+    }
+
+    assert.deepEqual(authorizations, [
+      'Bearer token-a',
+      'Bearer token-b',
+      'Bearer token-c',
+      'Bearer token-a',
+      'Bearer token-b',
+      'Bearer token-c',
+    ]);
+    const health = (await fetch(`http://127.0.0.1:${proxyPort}/health`).then(response =>
+      response.json()
+    )) as { codexHomeSelectionStrategy?: string };
+    assert.equal(health.codexHomeSelectionStrategy, 'round_robin');
+  } finally {
+    await close(proxy);
+    await close(backend);
+    homes.forEach(home => rmSync(home, { recursive: true, force: true }));
+  }
+});

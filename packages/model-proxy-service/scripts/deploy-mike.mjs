@@ -1,9 +1,9 @@
 #!/usr/bin/env node
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { spawnSync } from 'node:child_process';
 
 const packageJsonPath = new URL('../package.json', import.meta.url).pathname;
 const localServerPath = new URL('../dist/src/server.js', import.meta.url).pathname;
@@ -11,7 +11,8 @@ const packageJson = JSON.parse(readFileSync(packageJsonPath, 'utf8'));
 
 const host = process.env.MODEL_PROXY_MIKE_HOST || 'mike.tailnet.ts.net';
 const user = process.env.MODEL_PROXY_MIKE_USER || 'aglit';
-const serviceDir = process.env.MODEL_PROXY_MIKE_SERVICE_DIR || '/Users/aglit/aglit-model-proxy-service';
+const serviceDir =
+  process.env.MODEL_PROXY_MIKE_SERVICE_DIR || '/Users/aglit/aglit-model-proxy-service';
 const launchdLabel = process.env.MODEL_PROXY_MIKE_LAUNCHD_LABEL || 'ai.aglit.model-proxy';
 const nodeVersion = process.env.MODEL_PROXY_NODE_VERSION || '22.20.0';
 const codexVersion =
@@ -104,8 +105,7 @@ const run = (command, commandArgs, options = {}) => {
 
 const ssh = (remoteCommand, options) =>
   run(sshBaseCommand[0], [...sshBaseCommand.slice(1), remote, remoteCommand], options);
-const scp = (...scpArgs) =>
-  run(scpBaseCommand[0], [...scpBaseCommand.slice(1), ...scpArgs]);
+const scp = (...scpArgs) => run(scpBaseCommand[0], [...scpBaseCommand.slice(1), ...scpArgs]);
 
 const tempRoot = mkdtempSync(join(tmpdir(), 'aglit-model-proxy-deploy-'));
 const bundleRoot = join(tempRoot, releaseId);
@@ -301,11 +301,11 @@ fi
 # Fast-priority disable is an emergency mitigation. Normal deploys enable the
 # fast tier unless the operator explicitly passes a disabling override.
 configured_disable_fast_priority_service_tier=${JSON.stringify(
-  disableFastPriorityServiceTier === null ? '0' : disableFastPriorityServiceTier
-)}
+    disableFastPriorityServiceTier === null ? '0' : disableFastPriorityServiceTier
+  )}
 configured_responses_stateful_rewrite=${JSON.stringify(
-  responsesStatefulRewrite === null ? '0' : responsesStatefulRewrite
-)}
+    responsesStatefulRewrite === null ? '0' : responsesStatefulRewrite
+  )}
 configured_force_reasoning_effort=${JSON.stringify(forceReasoningEffort || 'medium')}
 configured_codex_max_responses_body_bytes=${JSON.stringify(codexMaxResponsesBodyBytes || '')}
 configured_trusted_worker_public_key=""
@@ -424,6 +424,11 @@ wait_for_model_proxy_health() {
           return 2
         fi
       fi
+      selection_strategy="$(HEALTH_JSON="$health_json" "$node_bin" -e 'const health=JSON.parse(process.env.HEALTH_JSON||"{}"); console.log(health.codexHomeSelectionStrategy ?? "")')"
+      if [ "$selection_strategy" != "round_robin" ]; then
+        echo "model proxy selection strategy is $selection_strategy, expected round_robin" >&2
+        return 2
+      fi
       return 0
     fi
     sleep 1
@@ -486,7 +491,9 @@ exit 1
   console.log(output);
 
   if (expectedFingerprint && !output.includes(expectedFingerprint)) {
-    console.error('[model-proxy deploy] health fingerprint did not match expected trusted worker key');
+    console.error(
+      '[model-proxy deploy] health fingerprint did not match expected trusted worker key'
+    );
     process.exit(1);
   }
   console.log('[model-proxy deploy] complete');

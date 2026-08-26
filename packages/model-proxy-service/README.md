@@ -18,7 +18,7 @@ Useful environment variables:
 - `MODEL_PROXY_UPSTREAM_AUTHORIZATION`: optional upstream `Authorization` value for local testing or non-OAuth API-key upstreams.
 - `MODEL_PROXY_BACKEND`: set to `codex` to forward `/v1/responses` and `/v1/models` to the ChatGPT Codex backend using `MODEL_PROXY_CODEX_HOME`.
 - `MODEL_PROXY_CODEX_HOME`: Codex auth directory for the service host, default `~/.codex`.
-- `MODEL_PROXY_CODEX_HOMES`: optional path-list of Codex auth directories. When set, the proxy starts on the first home and rotates to the next one after a quota-exhaustion response from the Codex backend.
+- `MODEL_PROXY_CODEX_HOMES`: optional path-list of Codex auth directories. Healthy requests are distributed round-robin across distinct accounts; quota-exhausted or unusable homes are skipped until their cooldown expires.
 - `MODEL_PROXY_CODEX_ACCOUNT_HOMES_JSON`: optional JSON object mapping Codex account ids to auth directories. Account ids should be the account email, for example `{"person@example.com":"/Users/aglit/.codex-person"}`.
 - `MODEL_PROXY_CODEX_ACCOUNT_POOLS_JSON`: optional JSON object mapping pool ids to account email arrays, for example `{"default":["person@example.com"],"demo":["demo@example.com"]}`. Unknown or missing pools fall back to `default`, which is synthesized from `MODEL_PROXY_CODEX_HOMES` when no JSON pool is configured.
 - `MODEL_PROXY_GROK_HOME`: Grok/xAI auth directory for the service host, default `~/.grok`. The proxy reads `auth.json` (`key` / `refresh_token`) and can refresh the OIDC token against `auth.x.ai`.
@@ -44,7 +44,7 @@ All paths are proxied as-is. For example, a public request to `/api/models/v1/re
 
 When `MODEL_PROXY_BACKEND=codex`, the service reads `tokens.access_token` from `MODEL_PROXY_CODEX_HOME/auth.json`. If the access token is expired or the Codex backend returns `401`, the proxy uses the stored `tokens.refresh_token` to refresh the auth file, then retries the original request once. If direct refresh fails, it marks that home unusable and rotates. A minimal `codex exec` auth-repair probe is available only when `MODEL_PROXY_CODEX_REFRESH_PROBE_ENABLED=1` because the probe can consume model quota.
 
-If `MODEL_PROXY_CODEX_HOMES` is configured, the service treats those auth directories as the default ordered pool. It keeps one active home per pool and rotates to the next home in that same pool after an explicit quota or authentication failure. It does not rotate on network failures, transient upstream errors, or non-authentication client errors.
+If `MODEL_PROXY_CODEX_HOMES` is configured, the service treats those auth directories as the default ordered pool. Each new HTTP or WebSocket request starts on the next healthy home in round-robin order, preventing concurrent model streams from concentrating on one account. Explicit quota and authentication failures still place only the failing home on cooldown; network failures and non-authentication client errors do not poison a home.
 
 Configured homes are resolved to their underlying account identity before a pool is used. Missing directories are skipped, and duplicate homes for the same account collapse to one entry. When duplicate credentials exist, the proxy prefers a credential with a refresh token and then the access token with the later expiry. This prevents copied auth directories from making one account occupy multiple slots in a pool.
 
@@ -58,7 +58,7 @@ The service verifies every non-health request with one configured public API wor
 
 - `account`: upstream `/status` data when available. For `MODEL_PROXY_BACKEND=codex`, this is fetched from the active Codex backend account status route using the active Codex auth token. The response includes the upstream payload plus best-effort normalized hourly, weekly, and credit fields.
 - `observedUsage.hourly` and `observedUsage.weekly`: rolling in-memory usage observed by this proxy process from Responses API usage payloads. `remaining` is populated when the matching local token limit env var is configured.
-- `codex`: active Codex home pool and temporary quota/auth cooldown state when Codex backend mode is enabled.
+- `codex`: Codex home pool, `round_robin` selection strategy, and temporary quota/auth cooldown state when Codex backend mode is enabled.
 
 Each completed request emits a `model_proxy_request` JSON log. For `/v1/responses`, the log includes request and response byte counts plus parsed Responses API usage when the upstream response exposes it:
 

@@ -2,9 +2,11 @@ const assert = require('node:assert/strict');
 const { generateKeyPairSync } = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
+const http2 = require('node:http2');
 const { spawn } = require('node:child_process');
 const path = require('node:path');
 const test = require('node:test');
+const { gzipSync } = require('node:zlib');
 
 const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const close = server => new Promise(resolve => server.close(resolve));
@@ -23,10 +25,7 @@ test('installer defaults the signed proxy to the certificate-backed Mike endpoin
     'utf8'
   );
 
-  assert.match(
-    installer,
-    /AGLIT_CODEX_MODEL_WORKER_BASE_URL:-https:\/\/mike\.tailnet\.ts\.net/
-  );
+  assert.match(installer, /AGLIT_CODEX_MODEL_WORKER_BASE_URL:-https:\/\/mike\.tailnet\.ts\.net/);
   assert.doesNotMatch(installer, /http:\/\/mike\.tailnet\.ts\.net:49280/);
 });
 
@@ -91,6 +90,95 @@ test('signed Codex proxy preserves fast service tier when forwarding responses r
     assert.equal(received.length, 1);
     assert.equal(received[0].url, '/backend-api/codex/responses');
     assert.equal(JSON.parse(received[0].body).service_tier, 'fast');
+  } finally {
+    proxy.kill('SIGTERM');
+    await close(upstream);
+  }
+});
+
+test('signed Codex proxy multiplexes concurrent upstream requests over one HTTP/2 session', async () => {
+  let sessionCount = 0;
+  let activeStreams = 0;
+  let peakStreams = 0;
+  const upstream = http2.createServer();
+  upstream.on('session', () => {
+    sessionCount += 1;
+  });
+  upstream.on('stream', stream => {
+    activeStreams += 1;
+    peakStreams = Math.max(peakStreams, activeStreams);
+    setTimeout(() => {
+      stream.respond({
+        ':status': 200,
+        'content-encoding': 'gzip',
+        'content-type': 'application/json',
+      });
+      stream.end(gzipSync(JSON.stringify({ ok: true })));
+      activeStreams -= 1;
+    }, 25);
+  });
+  await listen(upstream);
+
+  const proxyPort = await getFreePort();
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const privateKeyBase64 = privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64');
+  const proxy = spawn(process.execPath, ['scripts/tools/aglit-codex-signed-proxy.js'], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY: privateKeyBase64,
+      AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2: '1',
+      AGLIT_CODEX_SIGNED_PROXY_MAX_CONCURRENT_STREAMS: '8',
+      AGLIT_CODEX_SIGNED_PROXY_PORT: String(proxyPort),
+      MODEL_WORKER_BASE_URL: `http://127.0.0.1:${upstream.address().port}`,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+  let stderr = '';
+  proxy.stderr.on('data', chunk => {
+    stderr += chunk.toString();
+  });
+
+  try {
+    await new Promise((resolve, reject) => {
+      let stdout = '';
+      const timeout = setTimeout(
+        () => reject(new Error(`proxy startup timed out: ${stderr}`)),
+        5_000
+      );
+      proxy.stdout.on('data', chunk => {
+        stdout += chunk.toString();
+        if (stdout.includes(`http://127.0.0.1:${proxyPort}`)) {
+          clearTimeout(timeout);
+          resolve();
+        }
+      });
+      proxy.once('exit', code => {
+        clearTimeout(timeout);
+        reject(new Error(`proxy exited early with code ${code}: ${stderr}`));
+      });
+    });
+
+    const responses = await Promise.all(
+      Array.from({ length: 20 }, () => fetch(`http://127.0.0.1:${proxyPort}/v1/models`))
+    );
+    assert.deepEqual(
+      responses.map(response => response.status),
+      Array.from({ length: 20 }, () => 200)
+    );
+    assert.deepEqual(
+      await Promise.all(responses.map(response => response.json())),
+      Array.from({ length: 20 }, () => ({ ok: true }))
+    );
+
+    const health = await fetch(`http://127.0.0.1:${proxyPort}/health`).then(response =>
+      response.json()
+    );
+    assert.equal(health.upstreamProtocol, 'h2');
+    assert.equal(health.upstreamMaxConcurrentStreams, 8);
+    assert.equal(sessionCount, 1);
+    assert.ok(peakStreams > 1, `expected multiplexed streams, saw peak=${peakStreams}`);
   } finally {
     proxy.kill('SIGTERM');
     await close(upstream);

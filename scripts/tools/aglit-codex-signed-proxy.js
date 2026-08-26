@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 
 const { createHash, createSign, randomUUID } = require('crypto');
+const { once } = require('events');
 const fs = require('fs');
 const http = require('http');
+const http2 = require('http2');
 const https = require('https');
 const os = require('os');
 const path = require('path');
@@ -11,6 +13,8 @@ const DEFAULT_HOST = '127.0.0.1';
 const DEFAULT_PORT = 49281;
 const DEFAULT_TARGET_BASE_URL = 'https://models.aglit.ai';
 const DEFAULT_WORKER_ID = 'mike';
+const DEFAULT_MAX_CONCURRENT_STREAMS = 32;
+const DEFAULT_MAX_QUEUED_REQUESTS = 256;
 const CONFIG_FILE = path.join(os.homedir(), '.aglit-ai', 'codex-proxy.env');
 
 function parseEnvFile(filePath) {
@@ -120,11 +124,17 @@ function resolveConfig() {
     throw new Error(`Invalid AGLIT_CODEX_SIGNED_PROXY_PORT: ${listenPort}`);
   }
 
+  const positiveInteger = (key, fallback) => {
+    const value = Number.parseInt(get(key) || String(fallback), 10);
+    if (!Number.isFinite(value) || value <= 0) {
+      throw new Error(`Invalid ${key}: ${value}`);
+    }
+    return value;
+  };
+
   return {
     authenticatedUserEmail:
-      get('AGLIT_CODEX_SIGNED_PROXY_USER_EMAIL') ||
-      get('AGLIT_EMAIL') ||
-      'local-codex@aglit.ai',
+      get('AGLIT_CODEX_SIGNED_PROXY_USER_EMAIL') || get('AGLIT_EMAIL') || 'local-codex@aglit.ai',
     companyId: get('AGLIT_CODEX_SIGNED_PROXY_COMPANY_ID') || 'aglit.ai',
     companyTier: get('AGLIT_CODEX_SIGNED_PROXY_COMPANY_TIER') || 'business',
     deviceHost: get('AGLIT_CODEX_SIGNED_PROXY_DEVICE_HOST') || os.hostname(),
@@ -136,11 +146,175 @@ function resolveConfig() {
     envFile,
     listenHost: get('AGLIT_CODEX_SIGNED_PROXY_HOST') || DEFAULT_HOST,
     listenPort,
+    maxConcurrentStreams: positiveInteger(
+      'AGLIT_CODEX_SIGNED_PROXY_MAX_CONCURRENT_STREAMS',
+      DEFAULT_MAX_CONCURRENT_STREAMS
+    ),
+    maxQueuedRequests: positiveInteger(
+      'AGLIT_CODEX_SIGNED_PROXY_MAX_QUEUED_REQUESTS',
+      DEFAULT_MAX_QUEUED_REQUESTS
+    ),
     privateKey,
     sessionId: get('AGLIT_CODEX_SIGNED_PROXY_SESSION_ID'),
     targetBaseUrl: (get('MODEL_WORKER_BASE_URL') || DEFAULT_TARGET_BASE_URL).replace(/\/+$/, ''),
+    forceHttp2: get('AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2') === '1',
     workspaceId: get('AGLIT_CODEX_SIGNED_PROXY_WORKSPACE_ID') || get('AGLIT_WORKSPACE_ID'),
     workerId: get('AGLIT_CODEX_SIGNED_PROXY_WORKER_ID') || DEFAULT_WORKER_ID,
+  };
+}
+
+function createConcurrencyGate(maxActive, maxQueued) {
+  let active = 0;
+  const queue = [];
+
+  const release = () => {
+    active = Math.max(0, active - 1);
+    while (queue.length > 0 && active < maxActive) {
+      const waiter = queue.shift();
+      if (waiter.signal?.aborted) continue;
+      waiter.cleanup();
+      active += 1;
+      waiter.resolve(release);
+    }
+  };
+
+  return {
+    async acquire(signal) {
+      if (signal?.aborted) {
+        throw new DOMException(
+          'Request aborted while waiting for an upstream stream.',
+          'AbortError'
+        );
+      }
+      if (active < maxActive) {
+        active += 1;
+        return release;
+      }
+      if (queue.length >= maxQueued) {
+        const error = new Error('The signed proxy upstream queue is full.');
+        error.code = 'AGLIT_PROXY_QUEUE_FULL';
+        throw error;
+      }
+      return new Promise((resolve, reject) => {
+        const waiter = {
+          cleanup: () => signal?.removeEventListener('abort', waiter.abort),
+          abort: () => {
+            const index = queue.indexOf(waiter);
+            if (index >= 0) queue.splice(index, 1);
+            waiter.cleanup();
+            reject(
+              new DOMException(
+                'Request aborted while waiting for an upstream stream.',
+                'AbortError'
+              )
+            );
+          },
+          reject,
+          resolve,
+          signal,
+        };
+        signal?.addEventListener('abort', waiter.abort, { once: true });
+        queue.push(waiter);
+      });
+    },
+    stats() {
+      return { active, queued: queue.length, maxActive, maxQueued };
+    },
+  };
+}
+
+function createHttp2SessionPool(targetBaseUrl) {
+  const baseUrl = new URL(targetBaseUrl);
+  const origin = baseUrl.origin;
+  let session = null;
+  let connecting = null;
+  let lastError = null;
+
+  const invalidate = candidate => {
+    if (candidate && session !== candidate) return;
+    const previous = session;
+    session = null;
+    if (previous && !previous.closed && !previous.destroyed) previous.destroy();
+  };
+
+  const connect = async () => {
+    if (session && !session.closed && !session.destroyed) return session;
+    if (connecting) return connecting;
+
+    connecting = new Promise((resolve, reject) => {
+      const next = http2.connect(origin);
+      const fail = error => {
+        lastError = error instanceof Error ? error.message : String(error);
+        next.destroy();
+        reject(error);
+      };
+      next.once('error', fail);
+      next.once('connect', () => {
+        next.removeListener('error', fail);
+        next.on('error', error => {
+          lastError = error instanceof Error ? error.message : String(error);
+          invalidate(next);
+        });
+        next.on('goaway', () => invalidate(next));
+        next.on('close', () => {
+          if (session === next) session = null;
+        });
+        if (baseUrl.protocol === 'https:' && next.socket.alpnProtocol !== 'h2') {
+          fail(
+            new Error(
+              `Upstream did not negotiate HTTP/2 (ALPN=${next.socket.alpnProtocol || 'none'}).`
+            )
+          );
+          return;
+        }
+        session = next;
+        lastError = null;
+        resolve(next);
+      });
+    }).finally(() => {
+      connecting = null;
+    });
+    return connecting;
+  };
+
+  return {
+    async request(headers, body, signal) {
+      let lastRequestError;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const client = await connect();
+        try {
+          const stream = client.request(headers, { endStream: body.length === 0 });
+          const abort = () => stream.close(http2.constants.NGHTTP2_CANCEL);
+          signal?.addEventListener('abort', abort, { once: true });
+          try {
+            if (body.length > 0) stream.end(body);
+            const [responseHeaders] = await once(stream, 'response');
+            return { stream, responseHeaders };
+          } catch (error) {
+            stream.destroy();
+            throw error;
+          } finally {
+            signal?.removeEventListener('abort', abort);
+          }
+        } catch (error) {
+          lastRequestError = error;
+          invalidate(client);
+        }
+      }
+      throw lastRequestError || new Error('HTTP/2 upstream request failed.');
+    },
+    stats() {
+      return {
+        connected: Boolean(session && !session.closed && !session.destroyed),
+        lastError,
+        remoteMaxConcurrentStreams: session?.remoteSettings?.maxConcurrentStreams ?? null,
+      };
+    },
+    close() {
+      const previous = session;
+      session = null;
+      previous?.close();
+    },
   };
 }
 
@@ -215,7 +389,13 @@ function stripUpgradeHeaders(headers) {
   return forwardedHeaders;
 }
 
-function buildSignedHeaders({ req, config, body, upgrade = false, requestPath: requestPathOverride }) {
+function buildSignedHeaders({
+  req,
+  config,
+  body,
+  upgrade = false,
+  requestPath: requestPathOverride,
+}) {
   const requestPath = requestPathOverride || req.url || '/';
   const timestamp = new Date().toISOString();
   const nonce = randomUUID();
@@ -267,7 +447,10 @@ async function readBody(req) {
 }
 
 function forceResponsesStoreFalse(body, requestPath, method) {
-  if (method !== 'POST' || !(requestPath === '/v1/responses' || requestPath.startsWith('/v1/responses?'))) {
+  if (
+    method !== 'POST' ||
+    !(requestPath === '/v1/responses' || requestPath.startsWith('/v1/responses?'))
+  ) {
     return body;
   }
 
@@ -309,20 +492,100 @@ async function pipeResponseBody(upstream, res) {
   }
 
   for await (const chunk of upstream.body) {
-    res.write(Buffer.from(chunk));
+    if (!res.write(Buffer.from(chunk))) {
+      await Promise.race([once(res, 'drain'), once(res, 'close')]);
+      if (res.destroyed || res.writableEnded) return;
+    }
   }
 
   res.end();
 }
 
-async function handleRequest(req, res, config) {
+async function pipeHttp2ResponseBody(stream, res) {
+  for await (const chunk of stream) {
+    if (!res.write(Buffer.from(chunk))) {
+      await Promise.race([once(res, 'drain'), once(res, 'close')]);
+      if (res.destroyed || res.writableEnded) {
+        stream.close(http2.constants.NGHTTP2_CANCEL);
+        return;
+      }
+    }
+  }
+  res.end();
+}
+
+function http2ResponseHeaders(headers) {
+  const forwarded = {};
+  const blocked = new Set([
+    'connection',
+    'keep-alive',
+    'proxy-authenticate',
+    'proxy-authorization',
+    'te',
+    'trailer',
+    'transfer-encoding',
+    'upgrade',
+  ]);
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.startsWith(':') || blocked.has(key.toLowerCase()) || value === undefined) continue;
+    forwarded[key] = value;
+  }
+  return forwarded;
+}
+
+async function forwardHttp2Request(req, res, config, transport, body, upstreamRequestPath) {
+  const release = await transport.gate.acquire(transport.abortController.signal);
+  try {
+    const upstreamUrl = new URL(upstreamRequestPath, config.targetBaseUrl);
+    const signedHeaders = buildSignedHeaders({
+      req,
+      config,
+      body,
+      requestPath: upstreamRequestPath,
+    });
+    const headers = {
+      ':method': req.method || 'GET',
+      ':path': `${upstreamUrl.pathname}${upstreamUrl.search}`,
+      ':scheme': upstreamUrl.protocol.slice(0, -1),
+      ':authority': upstreamUrl.host,
+      ...signedHeaders,
+    };
+    const { stream, responseHeaders } = await transport.http2Pool.request(
+      headers,
+      body,
+      transport.abortController.signal
+    );
+    const abortStream = () => stream.close(http2.constants.NGHTTP2_CANCEL);
+    transport.abortController.signal.addEventListener('abort', abortStream, { once: true });
+    try {
+      const status = Number(responseHeaders[':status'] || 502);
+      res.writeHead(status, http2ResponseHeaders(responseHeaders));
+      await pipeHttp2ResponseBody(stream, res);
+    } finally {
+      transport.abortController.signal.removeEventListener('abort', abortStream);
+    }
+  } finally {
+    release();
+  }
+}
+
+async function handleRequest(req, res, config, sharedTransport) {
   if ((req.url || '/') === '/health') {
+    const gateStats = sharedTransport.gate.stats();
+    const http2Stats = sharedTransport.http2Pool?.stats() || null;
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(
       JSON.stringify({
         ok: true,
         targetBaseUrl: config.targetBaseUrl,
         workerId: config.workerId,
+        upstreamProtocol: sharedTransport.http2Pool ? 'h2' : 'http/1.1',
+        upstreamSessionConnected: http2Stats?.connected ?? false,
+        upstreamRemoteMaxConcurrentStreams: http2Stats?.remoteMaxConcurrentStreams ?? null,
+        upstreamActiveStreams: gateStats.active,
+        upstreamQueuedRequests: gateStats.queued,
+        upstreamMaxConcurrentStreams: gateStats.maxActive,
+        upstreamMaxQueuedRequests: gateStats.maxQueued,
       })
     );
     return;
@@ -333,6 +596,29 @@ async function handleRequest(req, res, config) {
   const originalBody = await readBody(req);
   const body = forceResponsesStoreFalse(originalBody, requestPath, method);
   const upstreamRequestPath = rewriteResponsesRequestPathForUpstream(requestPath, method);
+
+  if (sharedTransport.http2Pool) {
+    const abortController = new AbortController();
+    const abort = () => abortController.abort();
+    req.once('aborted', abort);
+    res.once('close', () => {
+      if (!res.writableEnded) abort();
+    });
+    try {
+      await forwardHttp2Request(
+        req,
+        res,
+        config,
+        { ...sharedTransport, abortController },
+        body,
+        upstreamRequestPath
+      );
+    } finally {
+      req.removeListener('aborted', abort);
+    }
+    return;
+  }
+
   const upstreamUrl = new URL(upstreamRequestPath, config.targetBaseUrl);
   const headers = buildSignedHeaders({ req, config, body, requestPath: upstreamRequestPath });
 
@@ -414,16 +700,26 @@ function handleUpgrade(req, socket, head, config) {
 
 function main() {
   const config = resolveConfig();
+  const targetUrl = new URL(config.targetBaseUrl);
+  const http2Pool =
+    targetUrl.protocol === 'https:' || config.forceHttp2
+      ? createHttp2SessionPool(config.targetBaseUrl)
+      : null;
+  const sharedTransport = {
+    gate: createConcurrencyGate(config.maxConcurrentStreams, config.maxQueuedRequests),
+    http2Pool,
+  };
   const server = http.createServer((req, res) => {
-    handleRequest(req, res, config).catch(error => {
+    handleRequest(req, res, config, sharedTransport).catch(error => {
       if (res.headersSent) {
         res.destroy(error);
         return;
       }
-      res.writeHead(502, { 'Content-Type': 'application/json' });
+      const queueFull = error?.code === 'AGLIT_PROXY_QUEUE_FULL';
+      res.writeHead(queueFull ? 503 : 502, { 'Content-Type': 'application/json' });
       res.end(
         JSON.stringify({
-          error: 'signed_proxy_failed',
+          error: queueFull ? 'signed_proxy_overloaded' : 'signed_proxy_failed',
           message: error instanceof Error ? error.message : String(error),
         })
       );
@@ -432,6 +728,7 @@ function main() {
   server.on('upgrade', (req, socket, head) => {
     handleUpgrade(req, socket, head, config);
   });
+  server.on('close', () => http2Pool?.close());
 
   server.listen(config.listenPort, config.listenHost, () => {
     const statePath = path.join(os.tmpdir(), 'aglit-codex-signed-proxy.json');
