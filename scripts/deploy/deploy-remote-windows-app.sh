@@ -293,6 +293,31 @@ process.exit(1);
 ' >/dev/null 2>&1
 }
 
+wait_for_public_remote_access_health() {
+  local device_id="$1"
+  local attempt=1
+  local max_attempts="${AGLIT_MANAGED_WINDOWS_PUBLIC_HEALTH_ATTEMPTS:-90}"
+  local delay_seconds="${AGLIT_MANAGED_WINDOWS_PUBLIC_HEALTH_DELAY_SECONDS:-3}"
+
+  if ! [[ "$max_attempts" =~ ^[0-9]+$ ]] || (( max_attempts < 1 )); then
+    max_attempts=90
+  fi
+  if ! [[ "$delay_seconds" =~ ^[0-9]+$ ]] || (( delay_seconds < 1 )); then
+    delay_seconds=3
+  fi
+
+  while (( attempt <= max_attempts )); do
+    if public_remote_access_health_ready "$device_id"; then
+      return 0
+    fi
+    if (( attempt < max_attempts )); then
+      sleep "$delay_seconds"
+    fi
+    attempt=$((attempt + 1))
+  done
+  return 1
+}
+
 verify_managed_guest_anywhere_access() {
   local device_id="$1"
   local device_name="$2"
@@ -840,7 +865,7 @@ if [[ -n "$MANAGED_DEVICE_ID" ]]; then
     fi
     exit 1
   fi
-  if ! public_remote_access_health_ready "$MANAGED_DEVICE_ID"; then
+  if ! wait_for_public_remote_access_health "$MANAGED_DEVICE_ID"; then
     echo "Managed Windows public alias did not become healthy for $MANAGED_DEVICE_ID after guest readiness." >&2
     exit 1
   fi

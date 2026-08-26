@@ -25,6 +25,21 @@ test('managed Windows VM deploy prefers a verified host public key over guest pa
   );
 });
 
+test('managed Windows deploy isolates file transfers and waits for the public tunnel', () => {
+  assert.match(
+    deployScript,
+    /SCP_ARGS=\("\$\{SSH_BASE_ARGS\[@\]\}" -o ControlMaster=no -o ControlPath=none\)/
+  );
+  assert.match(
+    deployScript,
+    /wait_for_public_remote_access_health\(\)[\s\S]*?AGLIT_MANAGED_WINDOWS_PUBLIC_HEALTH_ATTEMPTS:-90[\s\S]*?public_remote_access_health_ready "\$device_id"/
+  );
+  assert.match(
+    deployScript,
+    /if ! wait_for_public_remote_access_health "\$MANAGED_DEVICE_ID"; then/
+  );
+});
+
 test('Eglit deploys into its managed Hyper-V guest on the Windows host', () => {
   const eglit = managedDeviceRegistry.find(device => device.deviceId === 'ecc0ab8810cb1ebf');
   assert.ok(eglit);
