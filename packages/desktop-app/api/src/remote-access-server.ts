@@ -2611,6 +2611,19 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
   const distDir = resolveDesktopDistDir();
 
+  // Read the generation-scoped main server address at request time. Managed rollouts keep the
+  // remote gateway alive while promoting a new generation, so these ports must not be captured
+  // before the supervisor has populated the child environment.
+  const getMainServerPort = () => process.env.SERVER_PORT || process.env.PORT || '49117';
+  const getMainServerHost = () => {
+    const configuredHost = (process.env.SERVER_HOST || '').trim();
+    if (configuredHost && configuredHost !== '0.0.0.0' && configuredHost !== '::') {
+      return configuredHost;
+    }
+    return '127.0.0.1';
+  };
+  const getMainServerUrl = () => `http://${getMainServerHost()}:${getMainServerPort()}`;
+
   const isVersionedRemoteAssetPath = (relativePath: string): boolean => {
     const normalizedPath = relativePath.replace(/^\/+/, '');
     if (normalizedPath.startsWith('company-assets/')) {
@@ -2674,11 +2687,45 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     return null;
   };
 
+  const serveDesktopAssetFromMainServer = async (
+    req: Parameters<RequestHandler>[0],
+    res: Parameters<RequestHandler>[1],
+    relativePath: string
+  ): Promise<boolean> => {
+    const upstream = await fetch(`${getMainServerUrl()}/assets/${relativePath}`, {
+      method: req.method === 'HEAD' ? 'HEAD' : 'GET',
+      headers: {
+        Accept: typeof req.headers.accept === 'string' ? req.headers.accept : '*/*',
+      },
+    });
+    if (upstream.status === 404) {
+      return false;
+    }
+    if (!upstream.ok) {
+      throw new Error(`Main server asset request failed with HTTP ${upstream.status}`);
+    }
+
+    for (const headerName of ['content-type', 'etag', 'last-modified']) {
+      const headerValue = upstream.headers.get(headerName);
+      if (headerValue) {
+        res.set(headerName, headerValue);
+      }
+    }
+    applyRemoteAssetHeaders(res, relativePath);
+    res.status(upstream.status);
+    if (req.method === 'HEAD') {
+      res.end();
+      return true;
+    }
+    res.send(Buffer.from(await upstream.arrayBuffer()));
+    return true;
+  };
+
   const createDynamicAssetsHandler = (mountPoint: string): RequestHandler => {
     const normalizedMountPoint = mountPoint.replace(/\/+$/, '');
     const escapedMountPoint = normalizedMountPoint.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const mountPointPattern = new RegExp(`^${escapedMountPoint}\\/?`, 'i');
-    return (req, res, next) => {
+    return async (req, res, next) => {
       try {
         const requestPath = (req.originalUrl || req.url || req.path || '/').split('?')[0] || '/';
         const relativePath = requestPath.replace(mountPointPattern, '').replace(/^\/+/, '');
@@ -2689,7 +2736,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
         const assetPath = resolveDesktopAssetPath(relativePath);
         if (!assetPath) {
-          next();
+          if (!(await serveDesktopAssetFromMainServer(req, res, relativePath))) {
+            next();
+          }
           return;
         }
 
@@ -3106,18 +3155,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
   // Proxy agent session and provider invocation endpoints to main server for published chat agents
   // These endpoints are required before the unified router so API routes short-circuit correctly
-  // NOTE: Use getter functions to read port at runtime, not at module load time.
-  // SERVER_PORT is set dynamically in dev mode after modules are imported.
-  const getMainServerPort = () => process.env.SERVER_PORT || process.env.PORT || '49117';
-  const getMainServerHost = () => {
-    const configuredHost = (process.env.SERVER_HOST || '').trim();
-    if (configuredHost && configuredHost !== '0.0.0.0' && configuredHost !== '::') {
-      return configuredHost;
-    }
-    return '127.0.0.1';
-  };
-  const getMainServerUrl = () => `http://${getMainServerHost()}:${getMainServerPort()}`;
-
   const remoteApiMiddlewares = [requireRemoteWorkerIdentity, requireApiKey] as const;
 
   const proxyRequestToMainServer = async (
