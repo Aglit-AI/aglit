@@ -80,9 +80,11 @@ const HARD_QUOTA_TOKENS = [
 ];
 const TRANSIENT_PROVIDER_TRANSPORT_ERROR_PATTERN =
   /\b(?:REST API error:\s*50[234]|Tunnel Error \(HTTP 50[234]\)|HTTP 50[234]|Bad Gateway|Gateway Timeout)\b/i;
+const RECOVERABLE_CODEX_NEGOTIATION_ERROR_PATTERN = /\bstore must be set to false\b/i;
 
 export const isTransientProviderTransportError = (message: string): boolean =>
-  TRANSIENT_PROVIDER_TRANSPORT_ERROR_PATTERN.test(message);
+  TRANSIENT_PROVIDER_TRANSPORT_ERROR_PATTERN.test(message) ||
+  RECOVERABLE_CODEX_NEGOTIATION_ERROR_PATTERN.test(message);
 
 type ProviderEventPrimitive = string | number | boolean | null;
 type ProviderEventValue = ProviderEventPrimitive | ProviderEventMap | ProviderEventValue[];
@@ -394,7 +396,9 @@ export const useProviderErrorEvents = (params: UseProviderErrorEventsParams) => 
         normalizedProvider !== null ? providerDisplayLabel(normalizedProvider) : null;
       const providerLabel = providerDisplay ?? providerNameRaw ?? 'Provider';
       const messageTextRaw =
-        typeof event.message === 'string' && event.message.trim().length > 0 ? event.message.trim() : null;
+        typeof event.message === 'string' && event.message.trim().length > 0
+          ? event.message.trim()
+          : null;
       const detailText = extractProviderEventDetailText(event.details);
       const details = asProviderEventMap(event.details);
       const statusValue =
@@ -539,8 +543,7 @@ export const useProviderErrorEvents = (params: UseProviderErrorEventsParams) => 
         messageTextRaw,
         shouldOverrideMessage
       );
-      const replacementMessage =
-        replacementIndex >= 0 ? activeMessages[replacementIndex] : null;
+      const replacementMessage = replacementIndex >= 0 ? activeMessages[replacementIndex] : null;
       const replacementContent =
         shouldOverrideMessage && replacementMessage && replacementMessage.content === messageTextRaw
           ? quotaMessage
@@ -573,7 +576,9 @@ export const useProviderErrorEvents = (params: UseProviderErrorEventsParams) => 
             nextMessages[targetIndex] = {
               ...target,
               content:
-                shouldOverrideMessage && target.content === messageTextRaw ? quotaMessage : target.content,
+                shouldOverrideMessage && target.content === messageTextRaw
+                  ? quotaMessage
+                  : target.content,
               messageType: 'message',
               metadata: {
                 ...targetMetadata,
@@ -591,18 +596,21 @@ export const useProviderErrorEvents = (params: UseProviderErrorEventsParams) => 
         });
 
         if (replacementIndex >= 0) {
-          useSessionConversationStore.getState().updateLastAssistantMessage(
-            trackedSessionId,
-            replacementContent
-          );
+          useSessionConversationStore
+            .getState()
+            .updateLastAssistantMessage(trackedSessionId, replacementContent);
         } else {
-          useSessionConversationStore.getState().appendMessage(trackedSessionId, providerEventMessage);
+          useSessionConversationStore
+            .getState()
+            .appendMessage(trackedSessionId, providerEventMessage);
         }
 
-        useSessionConversationStore.getState().setLastDialogContent(trackedSessionId, fallbackMessage, {
-          kind: 'assistant',
-          updatedAt: Date.now(),
-        });
+        useSessionConversationStore
+          .getState()
+          .setLastDialogContent(trackedSessionId, fallbackMessage, {
+            kind: 'assistant',
+            updatedAt: Date.now(),
+          });
         useVoiceSessionStore.getState().setVoiceError(trackedSessionId, fallbackMessage);
       }
 

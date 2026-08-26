@@ -6,6 +6,7 @@ describe('isTransientProviderTransportError', () => {
     'REST API error: 503 Service Unavailable',
     'Tunnel Error (HTTP 504)',
     'Gateway Timeout',
+    'Codex Error: Store must be set to false.',
   ])('classifies %s as recoverable transport state', message => {
     expect(isTransientProviderTransportError(message)).toBe(true);
   });
