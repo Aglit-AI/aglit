@@ -17,6 +17,7 @@ const DEFAULT_WORKER_ID = 'mike';
 const DEFAULT_MAX_CONCURRENT_STREAMS = 32;
 const DEFAULT_MAX_QUEUED_REQUESTS = 256;
 const DEFAULT_CONNECT_TIMEOUT_MS = 15_000;
+const DEFAULT_HTTP2_SESSION_COUNT = 4;
 const CONFIG_FILE = path.join(os.homedir(), '.aglit-ai', 'codex-proxy.env');
 
 function parseEnvFile(filePath) {
@@ -164,6 +165,10 @@ function resolveConfig() {
     http2ConnectPort: get('AGLIT_CODEX_SIGNED_PROXY_HTTP2_CONNECT_PORT')
       ? positiveInteger('AGLIT_CODEX_SIGNED_PROXY_HTTP2_CONNECT_PORT', 443)
       : null,
+    http2SessionCount: positiveInteger(
+      'AGLIT_CODEX_SIGNED_PROXY_HTTP2_SESSION_COUNT',
+      DEFAULT_HTTP2_SESSION_COUNT
+    ),
     privateKey,
     sessionId: get('AGLIT_CODEX_SIGNED_PROXY_SESSION_ID'),
     targetBaseUrl: (get('MODEL_WORKER_BASE_URL') || DEFAULT_TARGET_BASE_URL).replace(/\/+$/, ''),
@@ -596,11 +601,9 @@ async function forwardHttp2Request(req, res, config, transport, body, upstreamRe
       ':authority': upstreamUrl.host,
       ...signedHeaders,
     };
-    const { stream, responseHeaders } = await transport.http2Pool.request(
-      headers,
-      body,
-      transport.abortController.signal
-    );
+    const { stream, responseHeaders } = await transport
+      .selectHttp2Pool()
+      .request(headers, body, transport.abortController.signal);
     const abortStream = () => stream.close(http2.constants.NGHTTP2_CANCEL);
     transport.abortController.signal.addEventListener('abort', abortStream, { once: true });
     try {
@@ -618,17 +621,21 @@ async function forwardHttp2Request(req, res, config, transport, body, upstreamRe
 async function handleRequest(req, res, config, sharedTransport) {
   if ((req.url || '/') === '/health') {
     const gateStats = sharedTransport.gate.stats();
-    const http2Stats = sharedTransport.http2Pool?.stats() || null;
+    const http2Stats = sharedTransport.http2Pools?.map(pool => pool.stats()) || [];
+    const connectedHttp2Stats = http2Stats.filter(stats => stats.connected);
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(
       JSON.stringify({
         ok: true,
         targetBaseUrl: config.targetBaseUrl,
         workerId: config.workerId,
-        upstreamProtocol: sharedTransport.http2Pool ? 'h2' : 'http/1.1',
-        upstreamSessionConnected: http2Stats?.connected ?? false,
-        upstreamLastError: http2Stats?.lastError ?? null,
-        upstreamRemoteMaxConcurrentStreams: http2Stats?.remoteMaxConcurrentStreams ?? null,
+        upstreamProtocol: sharedTransport.http2Pools ? 'h2' : 'http/1.1',
+        upstreamSessionConnected: connectedHttp2Stats.length > 0,
+        upstreamConnectedSessionCount: connectedHttp2Stats.length,
+        upstreamSessionCount: http2Stats.length,
+        upstreamLastError: http2Stats.find(stats => stats.lastError)?.lastError ?? null,
+        upstreamRemoteMaxConcurrentStreams:
+          connectedHttp2Stats[0]?.remoteMaxConcurrentStreams ?? null,
         upstreamActiveStreams: gateStats.active,
         upstreamQueuedRequests: gateStats.queued,
         upstreamMaxConcurrentStreams: gateStats.maxActive,
@@ -644,7 +651,7 @@ async function handleRequest(req, res, config, sharedTransport) {
   const body = forceResponsesStoreFalse(originalBody, requestPath, method);
   const upstreamRequestPath = rewriteResponsesRequestPathForUpstream(requestPath, method);
 
-  if (sharedTransport.http2Pool) {
+  if (sharedTransport.http2Pools) {
     const abortController = new AbortController();
     const abort = () => abortController.abort();
     req.once('aborted', abort);
@@ -748,17 +755,26 @@ function handleUpgrade(req, socket, head, config) {
 function main() {
   const config = resolveConfig();
   const targetUrl = new URL(config.targetBaseUrl);
-  const http2Pool =
+  const http2Pools =
     targetUrl.protocol === 'https:' || config.forceHttp2
-      ? createHttp2SessionPool(config.targetBaseUrl, {
-          connectHost: config.http2ConnectHost,
-          connectPort: config.http2ConnectPort,
-          connectTimeoutMs: config.connectTimeoutMs,
-        })
+      ? Array.from({ length: config.http2SessionCount }, () =>
+          createHttp2SessionPool(config.targetBaseUrl, {
+            connectHost: config.http2ConnectHost,
+            connectPort: config.http2ConnectPort,
+            connectTimeoutMs: config.connectTimeoutMs,
+          })
+        )
       : null;
+  let nextHttp2PoolIndex = 0;
   const sharedTransport = {
     gate: createConcurrencyGate(config.maxConcurrentStreams, config.maxQueuedRequests),
-    http2Pool,
+    http2Pools,
+    selectHttp2Pool: () => {
+      if (!http2Pools?.length) throw new Error('HTTP/2 upstream pool is unavailable.');
+      const selected = http2Pools[nextHttp2PoolIndex % http2Pools.length];
+      nextHttp2PoolIndex = (nextHttp2PoolIndex + 1) % http2Pools.length;
+      return selected;
+    },
   };
   const server = http.createServer((req, res) => {
     handleRequest(req, res, config, sharedTransport).catch(error => {
@@ -779,7 +795,7 @@ function main() {
   server.on('upgrade', (req, socket, head) => {
     handleUpgrade(req, socket, head, config);
   });
-  server.on('close', () => http2Pool?.close());
+  server.on('close', () => http2Pools?.forEach(pool => pool.close()));
 
   server.listen(config.listenPort, config.listenHost, () => {
     const statePath = path.join(os.tmpdir(), 'aglit-codex-signed-proxy.json');
