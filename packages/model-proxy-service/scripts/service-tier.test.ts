@@ -110,23 +110,23 @@ test('model proxy rewrites Codex reasoning effort to medium', () => {
   assert.equal(forwarded.model_reasoning_effort, 'medium');
 });
 
-test('model proxy enables responses stateful rewrite by default', () => {
+test('model proxy leaves responses stateful rewrite disabled by default', () => {
   const config = loadConfigFromEnv({
     HOME: '/tmp',
     MODEL_PROXY_BACKEND: 'codex',
-  } as NodeJS.ProcessEnv);
-
-  assert.equal(config.responsesStatefulRewriteEnabled, true);
-});
-
-test('model proxy supports an emergency disable for responses stateful rewrite', () => {
-  const config = loadConfigFromEnv({
-    HOME: '/tmp',
-    MODEL_PROXY_BACKEND: 'codex',
-    MODEL_PROXY_RESPONSES_STATEFUL_REWRITE: 'false',
   } as NodeJS.ProcessEnv);
 
   assert.equal(config.responsesStatefulRewriteEnabled, false);
+});
+
+test('model proxy supports explicit opt-in to responses stateful rewrite', () => {
+  const config = loadConfigFromEnv({
+    HOME: '/tmp',
+    MODEL_PROXY_BACKEND: 'codex',
+    MODEL_PROXY_RESPONSES_STATEFUL_REWRITE: 'true',
+  } as NodeJS.ProcessEnv);
+
+  assert.equal(config.responsesStatefulRewriteEnabled, true);
 });
 
 test('responses stateful rewrite reduces a full transcript to the new turn', () => {

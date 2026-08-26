@@ -4728,9 +4728,7 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
         ? null
         : codexForceReasoningEffortFlag || 'medium',
     responsesStatefulRewriteEnabled:
-      responsesStatefulRewriteFlag !== '0' &&
-      responsesStatefulRewriteFlag !== 'false' &&
-      responsesStatefulRewriteFlag !== 'no',
+      responsesStatefulRewriteFlag === '1' || responsesStatefulRewriteFlag === 'true',
     codexMaxResponsesBodyBytes:
       Number.isFinite(codexMaxResponsesBodyBytes) && codexMaxResponsesBodyBytes > 0
         ? codexMaxResponsesBodyBytes
