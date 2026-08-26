@@ -91,6 +91,7 @@ import {
 import { validateRuntimeApiRoutes } from './utils/runtime-api-route-validator';
 import { isViteDevRuntimeAssetPath } from './utils/vite-dev-proxy-paths';
 import { configureRemoteAccessServerTimeouts } from './utils/remote-access-server-timeouts';
+import { isLoopbackRequestHost } from './utils/loopback-request-host';
 import { WebSocketServer } from 'ws';
 import { voiceWebSocketService } from './services/voice/voice-websocket-service';
 import { getDesktopBuildInfo } from './build-info';
@@ -1711,36 +1712,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     return false;
   };
 
-  const isLoopbackHost = (req: any): boolean => {
-    const candidates = [req?.headers?.host, req?.headers?.['x-forwarded-host']];
-    for (const candidate of candidates) {
-      const raw =
-        typeof candidate === 'string'
-          ? candidate
-          : Array.isArray(candidate) && typeof candidate[0] === 'string'
-            ? candidate[0]
-            : null;
-      if (!raw) {
-        continue;
-      }
-      const tokens = raw
-        .split(',')
-        .map((entry: string) => entry.trim())
-        .filter(Boolean);
-      for (const token of tokens) {
-        const hostname = token.split(':')[0]?.trim().toLowerCase() || '';
-        if (
-          hostname === 'localhost' ||
-          hostname === '127.0.0.1' ||
-          hostname === '::1' ||
-          hostname.endsWith('.localhost')
-        ) {
-          return true;
-        }
-      }
-    }
-    return false;
-  };
+  const isLoopbackHost = (req: any): boolean => isLoopbackRequestHost(req?.headers);
 
   const requireLoopbackHost: RequestHandler = (req, res, next) => {
     if (isLoopbackHost(req)) {
@@ -1751,6 +1723,16 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       error: 'Forbidden',
       message: 'This endpoint is only available on loopback hosts',
     });
+  };
+
+  const mountLoopbackOnly = (handler: RequestHandler): RequestHandler => {
+    return (req, res, next) => {
+      if (!isLoopbackHost(req)) {
+        next();
+        return;
+      }
+      handler(req, res, next);
+    };
   };
 
   const getRemoteUserEmail = (req: any): string | null => {
@@ -2326,8 +2308,8 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
   };
 
-  app.use('/chats', requireLoopbackHost, loopbackChatsRouter);
-  app.use('/chats', requireLoopbackHost, proxyLoopbackChatsRoute);
+  app.use('/chats', mountLoopbackOnly(loopbackChatsRouter));
+  app.use('/chats', mountLoopbackOnly(proxyLoopbackChatsRoute));
   app.use('/workspaces', workspaceRouter);
   // This prefix-level gate must be registered before every canonical remote API
   // route. Route-local gates are insufficient because Express resolves earlier
