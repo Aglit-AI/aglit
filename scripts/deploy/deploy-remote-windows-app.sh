@@ -521,19 +521,24 @@ else
   PASSWORD="$GUEST_PASSWORD"
   PASSWORD_SOURCE="guest-password-fallback"
 fi
-SSH_ARGS=(
+SSH_BASE_ARGS=(
   -o StrictHostKeyChecking=no
   -o ConnectTimeout=8
   -o NumberOfPasswordPrompts=1
   -o ServerAliveInterval=15
   -o ServerAliveCountMax=6
+)
+SSH_ARGS=(
+  "${SSH_BASE_ARGS[@]}"
   -o ControlMaster=auto
   -o ControlPersist=600
   -o "ControlPath=${SSH_CONTROL_PATH}"
 )
+SCP_ARGS=("${SSH_BASE_ARGS[@]}" -o ControlMaster=no -o ControlPath=none)
 SSH_HOSTNAME="${SSH_HOST#*@}"
 if ssh -G "$SSH_HOSTNAME" 2>/dev/null | grep -qi '^warnweakcrypto '; then
   SSH_ARGS+=(-o WarnWeakCrypto=no)
+  SCP_ARGS+=(-o WarnWeakCrypto=no)
 fi
 if [[ "$PASSWORD_SOURCE" == "guest-password-fallback" ]] &&
   ssh \
@@ -557,12 +562,12 @@ if [[ -n "$PASSWORD" ]]; then
     echo "Windows deploy SSH note: using guest password fallback for host SSH; set AGLIT_MANAGED_WINDOWS_HOST_PASSWORD if the host password differs" >&2
   fi
   SSH_CMD=(sshpass -p "$PASSWORD" ssh -o PreferredAuthentications=password -o PubkeyAuthentication=no -o KbdInteractiveAuthentication=no "${SSH_ARGS[@]}" "$SSH_HOST")
-  SCP_CMD=(sshpass -p "$PASSWORD" scp -o PreferredAuthentications=password -o PubkeyAuthentication=no -o KbdInteractiveAuthentication=no "${SSH_ARGS[@]}")
+  SCP_CMD=(sshpass -p "$PASSWORD" scp -o PreferredAuthentications=password -o PubkeyAuthentication=no -o KbdInteractiveAuthentication=no "${SCP_ARGS[@]}")
 else
   echo "Windows deploy SSH target: ${SSH_HOST} (vm=${VM_NAME}, device=${MANAGED_DEVICE_ID:-unknown})"
   echo "Windows deploy SSH auth: publickey"
   SSH_CMD=(ssh "${SSH_ARGS[@]}" "$SSH_HOST")
-  SCP_CMD=(scp "${SSH_ARGS[@]}")
+  SCP_CMD=(scp "${SCP_ARGS[@]}")
 fi
 
 cleanup_ssh_control_socket() {
