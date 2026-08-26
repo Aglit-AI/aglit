@@ -329,6 +329,7 @@ export class TerminalService {
   private static readonly MAX_COMMAND_HISTORY = 50;
   private static readonly MAX_COMMAND_HISTORY_OUTPUT_CHARS = 64 * 1024;
   private static readonly MAX_EVENT_HISTORY = 800;
+  private static readonly MAX_EVENT_FIELD_CHARS = 16_384;
   private static readonly MAX_RAW_PTY_BACKLOG_CHARS = 200000;
 
   private static readonly SYSTEM_TMP_PATHS: string[] = ['/tmp', '/private/tmp'];
@@ -4312,6 +4313,31 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
     await this.recordTerminalEvents(session, events);
   }
 
+  /**
+   * V8 may represent String#slice results as views over the original backing string. Copy the
+   * bounded tail so a small terminal history entry cannot retain a multi-hundred-megabyte PTY
+   * chunk after a noisy command or generation handoff.
+   */
+  private copyBoundedTerminalTail(value: string, maxChars: number): string {
+    if (maxChars <= 0 || value.length === 0) {
+      return '';
+    }
+    const tail = value.length > maxChars ? value.slice(-maxChars) : value;
+    return Buffer.from(tail, 'utf8').toString('utf8');
+  }
+
+  private compactTerminalEvent(event: TerminalEvent): TerminalEvent {
+    return {
+      ...event,
+      text: this.copyBoundedTerminalTail(event.text, TerminalService.MAX_EVENT_FIELD_CHARS),
+      ...(typeof event.raw === 'string'
+        ? {
+            raw: this.copyBoundedTerminalTail(event.raw, TerminalService.MAX_EVENT_FIELD_CHARS),
+          }
+        : {}),
+    };
+  }
+
   private async recordTerminalEvents(
     session: TerminalSession,
     events: TerminalEvent[]
@@ -4321,7 +4347,7 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
     }
 
     for (const event of events) {
-      session.eventHistory.push(event);
+      session.eventHistory.push(this.compactTerminalEvent(event));
 
       switch (event.type) {
         case 'command_output':
@@ -4406,20 +4432,39 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
       return;
     }
 
-    const normalized = text.replace(/\r/g, '');
-    const existing = entry.output ?? '';
+    const normalized = this.copyBoundedTerminalTail(
+      text.replace(/\r/g, ''),
+      TerminalService.MAX_PTY_BACKLOG_CHARS
+    );
+    const existing = this.copyBoundedTerminalTail(
+      entry.output ?? '',
+      TerminalService.MAX_PTY_BACKLOG_CHARS
+    );
     const needsSeparator =
       existing.length > 0 && !existing.endsWith('\n') && !normalized.startsWith('\n');
+    const separator = needsSeparator ? '\n' : '';
+    const outputPrefixBudget = Math.max(
+      0,
+      TerminalService.MAX_PTY_BACKLOG_CHARS - normalized.length - separator.length
+    );
+    const outputPrefix = this.copyBoundedTerminalTail(existing, outputPrefixBudget);
+    entry.output = this.copyBoundedTerminalTail(
+      `${outputPrefix}${separator}${normalized}`,
+      TerminalService.MAX_PTY_BACKLOG_CHARS
+    );
 
-    entry.output = needsSeparator ? `${existing}\n${normalized}` : `${existing}${normalized}`;
-    entry.rawOutput = (entry.rawOutput || '') + (raw ?? text);
-
-    if (entry.output.length > TerminalService.MAX_PTY_BACKLOG_CHARS) {
-      entry.output = entry.output.slice(-TerminalService.MAX_PTY_BACKLOG_CHARS);
-    }
-    if (entry.rawOutput.length > TerminalService.MAX_PTY_BACKLOG_CHARS) {
-      entry.rawOutput = entry.rawOutput.slice(-TerminalService.MAX_PTY_BACKLOG_CHARS);
-    }
+    const rawTail = this.copyBoundedTerminalTail(
+      raw ?? text,
+      TerminalService.MAX_PTY_BACKLOG_CHARS
+    );
+    const existingRaw = this.copyBoundedTerminalTail(
+      entry.rawOutput ?? '',
+      Math.max(0, TerminalService.MAX_PTY_BACKLOG_CHARS - rawTail.length)
+    );
+    entry.rawOutput = this.copyBoundedTerminalTail(
+      `${existingRaw}${rawTail}`,
+      TerminalService.MAX_PTY_BACKLOG_CHARS
+    );
 
     if (session.privacyMode === 'private') {
       return;
