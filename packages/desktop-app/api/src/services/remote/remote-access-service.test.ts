@@ -991,10 +991,9 @@ describe('User remote access tunnel restoration', () => {
     expect((remoteAccessService as any).userRemoteAccessPendingReachabilityVerification).toBe(true);
   });
 
-  test('replaces restored stale tunnel immediately on first post-ready health check', async () => {
+  test('retains a live restored connector while its public alias recovers', async () => {
     const userId = 'test-user';
     const staleUrl = 'https://stale-api.aglit.ai';
-    const freshUrl = 'https://fresh-api.aglit.ai';
     const savedAt = new Date(Date.now() - 60_000).toISOString();
 
     (remoteAccessService as any).remoteGatewayReady = true;
@@ -1021,48 +1020,21 @@ describe('User remote access tunnel restoration', () => {
     jest.spyOn(process, 'kill').mockImplementation(() => true as any);
     jest.spyOn(remoteAccessService as any, 'checkTunnelReachability').mockResolvedValue(false);
 
-    const newInfo = {
-      targetType: 'user' as const,
-      agentId: undefined,
-      userId,
-      url: freshUrl,
-      localPort: 49118,
-      startedAt: new Date().toISOString(),
-      lastHeartbeat: new Date().toISOString(),
-      status: 'active' as const,
-    };
-
     const startupSpy = jest
       .spyOn(remoteAccessService as any, 'ensureUserRemoteAccessTunnelInitialized')
       .mockImplementation(async () => {
-        (remoteAccessService as any).userRemoteAccessTunnel = {
-          process: {
-            pid: 9876,
-            kill: () => true,
-            killed: false,
-          },
-          info: newInfo,
-        };
-        await (remoteAccessService as any).saveUserTunnelState(userId, {
-          tunnelUrl: freshUrl,
-          pid: 9876,
-          localPort: newInfo.localPort,
-          savedAt: newInfo.startedAt,
-          lastSeenAt: newInfo.lastHeartbeat,
-        });
-        return newInfo;
+        throw new Error('live connector should not be replaced');
       });
 
     await (remoteAccessService as any).monitorUserRemoteAccessTunnel();
 
-    expect(startupSpy).toHaveBeenCalledWith(userId);
-    expect((remoteAccessService as any).userRemoteAccessFailureCount).toBe(0);
-    expect((remoteAccessService as any).userRemoteAccessPendingReachabilityVerification).toBe(
-      false
-    );
+    expect(startupSpy).not.toHaveBeenCalled();
+    expect((remoteAccessService as any).userRemoteAccessFailureCount).toBe(1);
+    expect((remoteAccessService as any).userRemoteAccessPendingReachabilityVerification).toBe(true);
+    expect((remoteAccessService as any).userRemoteAccessTunnel.process.pid).toBe(6543);
 
     const storedState = await storageManager.get('remote-access/user-tunnels', userId);
-    expect(storedState?.tunnelUrl).toBe(freshUrl);
+    expect(storedState).toBeNull();
   });
 
   test('keeps retry loop armed when startup fails while anywhere access is enabled', async () => {

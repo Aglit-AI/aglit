@@ -7594,8 +7594,10 @@ export class RemoteAccessService extends EventEmitter {
       } else {
         try {
           const tunnelPid = tunnelEntry.process?.pid;
+          let tunnelProcessAlive = false;
           if (tunnelPid && tunnelPid > 0) {
             process.kill(tunnelPid, 0);
+            tunnelProcessAlive = true;
           } else {
             verboseLog(
               'ℹ️ [UserRemoteAccess] No PID tracked for existing tunnel; relying on health check'
@@ -7647,7 +7649,26 @@ export class RemoteAccessService extends EventEmitter {
                   });
                 }
               } else {
-                if (this.userRemoteAccessPendingReachabilityVerification) {
+                this.userRemoteAccessFailureCount += 1;
+                const attempt = this.userRemoteAccessFailureCount;
+                tunnelHealthCheckFailed = true;
+
+                // cloudflared owns multiple HA connections and reconnects them internally. A
+                // transient edge/origin failure must not make us kill a connector whose process
+                // is still alive: doing so creates a registration loop where every replacement
+                // produces another window of 502s before Cloudflare routes to it.
+                if (tunnelProcessAlive) {
+                  this.userRemoteAccessPendingReachabilityVerification = true;
+                  this.schedulePendingUserTunnelVerification();
+                  console.warn(
+                    `⚠️ [UserRemoteAccess] Tunnel ${tunnelUrl} failed health check ${attempt} time(s), but connector process ${tunnelPid} is alive; retaining it for Cloudflare HA recovery`
+                  );
+                  needsNewTunnel = false;
+                  this.logUserTunnelDiagnostics('monitor-health-failed-live-connector-retaining', {
+                    attempt,
+                    tunnelPid,
+                  });
+                } else if (this.userRemoteAccessPendingReachabilityVerification) {
                   console.warn(
                     `❌ [UserRemoteAccess] Restored tunnel ${tunnelUrl} failed first post-ready reachability check; replacing immediately`
                   );
@@ -7658,9 +7679,6 @@ export class RemoteAccessService extends EventEmitter {
                   needsNewTunnel = true;
                   this.logUserTunnelDiagnostics('monitor-restored-health-failed');
                 } else {
-                  this.userRemoteAccessFailureCount += 1;
-                  const attempt = this.userRemoteAccessFailureCount;
-                  tunnelHealthCheckFailed = true;
                   if (attempt >= USER_REMOTE_ACCESS_TUNNEL_MAX_CONSECUTIVE_FAILURES) {
                     console.warn(
                       `❌ [UserRemoteAccess] Tunnel ${tunnelUrl} unreachable on health check after ${attempt} consecutive attempts; replacing tunnel`
