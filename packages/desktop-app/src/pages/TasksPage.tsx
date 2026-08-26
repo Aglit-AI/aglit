@@ -59,6 +59,7 @@ import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import { useAuth } from '../hooks/useAuth';
 import { useRemoteWorkspaceSelection } from '../hooks/useRemoteWorkspaceSelection';
 import {
+  type TaskEmployeeScope,
   type TaskSequenceGraph,
   type TaskTrigger,
   type Task as UITask,
@@ -499,8 +500,22 @@ const taskToSummary = (
       ? taskRecord.ticketNumber
       : undefined;
   const workspaceId =
-    typeof taskRecord.workspaceId === 'string' && taskRecord.workspaceId.trim()
-      ? taskRecord.workspaceId.trim()
+    typeof taskRecord.__remoteWorkspaceId === 'string' && taskRecord.__remoteWorkspaceId.trim()
+      ? taskRecord.__remoteWorkspaceId.trim()
+      : typeof taskRecord.workspaceId === 'string' && taskRecord.workspaceId.trim()
+        ? taskRecord.workspaceId.trim()
+        : undefined;
+  const deviceId =
+    typeof taskRecord.__remoteDeviceId === 'string' && taskRecord.__remoteDeviceId.trim()
+      ? taskRecord.__remoteDeviceId.trim()
+      : undefined;
+  const remoteAgentId =
+    typeof taskRecord.__remoteAgentId === 'string' && taskRecord.__remoteAgentId.trim()
+      ? taskRecord.__remoteAgentId.trim()
+      : undefined;
+  const remoteAgentName =
+    typeof taskRecord.__remoteAgentName === 'string' && taskRecord.__remoteAgentName.trim()
+      ? taskRecord.__remoteAgentName.trim()
       : undefined;
   const chatSessionId =
     typeof taskRecord.chatSessionId === 'string' && taskRecord.chatSessionId.trim()
@@ -570,8 +585,8 @@ const taskToSummary = (
     : [];
   return {
     id: task.id,
-    agentId: getTaskAgentId(task, options.fallbackAgentId),
-    agentName: options.fallbackAgentName,
+    agentId: getTaskAgentId(task, remoteAgentId || options.fallbackAgentId),
+    agentName: remoteAgentName || options.fallbackAgentName,
     title:
       sanitizeTaskPresentationText(task.name) ||
       sanitizeTaskPresentationText(task.preview?.title) ||
@@ -589,6 +604,7 @@ const taskToSummary = (
       ...(ticketId ? { ticketId } : {}),
       ...(ticketNumber ? { ticketNumber } : {}),
       ...(workspaceId ? { workspaceId } : {}),
+      ...(deviceId ? { deviceId } : {}),
       ...(chatSessionId ? { chatSessionId } : {}),
       ...(requestedByEmail ? { requestedByEmail } : {}),
       task,
@@ -2264,9 +2280,34 @@ export const TasksPage = React.memo(function TasksPage() {
     () => deriveWorkspaceTaskIdPrefix(selectedWorkspace),
     [selectedWorkspace]
   );
-  const remoteScopedAgentReady = !isRemoteScopedPage || Boolean(selectedWorkspaceTaskScopeId);
+  const universalTaskScopes = React.useMemo<TaskEmployeeScope[]>(() => {
+    if (!isRemoteScopedPage) return [];
+    return remoteHeaderDevices.flatMap(device =>
+      (device.managedWorkspaces ?? []).flatMap(workspace => {
+        const workspaceId = workspace.workspaceId?.trim() || workspace.slug?.trim() || '';
+        if (!workspaceId) return [];
+        return [
+          {
+            deviceId: device.deviceId,
+            workspaceId,
+            agentId: workspace.primaryAssistantAgentId?.trim() || null,
+            agentName:
+              workspace.primaryAssistantName?.trim() ||
+              workspace.displayName?.trim() ||
+              device.deviceName,
+          },
+        ];
+      })
+    );
+  }, [isRemoteScopedPage, remoteHeaderDevices]);
+  const hasUniversalTaskScopes = universalTaskScopes.length > 0;
+  const remoteScopedAgentReady =
+    !isRemoteScopedPage || hasUniversalTaskScopes || Boolean(selectedWorkspaceTaskScopeId);
   const shouldLoadTasks = isRemoteScopedPage
-    ? Boolean(remoteScopedAgentReady && taskAgentId && selectedWorkspaceTaskScopeId)
+    ? Boolean(
+        remoteScopedAgentReady &&
+        (hasUniversalTaskScopes || (taskAgentId && selectedWorkspaceTaskScopeId))
+      )
     : true;
   const tasksQuery = useTasks({
     enabled: shouldLoadTasks,
@@ -2274,6 +2315,7 @@ export const TasksPage = React.memo(function TasksPage() {
     workspaceId: selectedWorkspaceTaskScopeId,
     agentId: taskAgentId,
     deviceId: taskDeviceId,
+    scopes: universalTaskScopes,
   });
   const openAgentConfigForTarget = useAgentConfigStore(state => state.openForTarget);
   const agents = useAgentStore(state => state.agents);
@@ -2504,6 +2546,9 @@ export const TasksPage = React.memo(function TasksPage() {
         return;
       }
       const resolvedAgentId = summary.agentId?.trim() || taskAgentId;
+      const resolvedWorkspaceId =
+        readTrimmedString(context?.workspaceId) || selectedWorkspaceTaskScopeId;
+      const resolvedDeviceId = readTrimmedString(context?.deviceId) || taskDeviceId;
       if (typeof window !== 'undefined' && window.innerWidth >= MIN_FLOATING_CHAT_VIEWPORT_WIDTH) {
         const nextTitle = resolveMiniChatTitle(summary.title, summary.sessionContext, { taskId });
         openMiniChat({
@@ -2518,8 +2563,8 @@ export const TasksPage = React.memo(function TasksPage() {
             },
           ],
           taskId,
-          workspaceId: selectedWorkspaceTaskScopeId,
-          deviceId: taskDeviceId,
+          workspaceId: resolvedWorkspaceId,
+          deviceId: resolvedDeviceId,
           returnView: 'tasks',
         });
         return;
@@ -2527,6 +2572,8 @@ export const TasksPage = React.memo(function TasksPage() {
       navigateToRemoteScopedChatSession(sessionId, {
         mode: 'text',
         agentId: resolvedAgentId,
+        workspaceId: resolvedWorkspaceId,
+        deviceId: resolvedDeviceId,
       });
       setCurrentView('new-chat');
     },
@@ -2551,6 +2598,7 @@ export const TasksPage = React.memo(function TasksPage() {
         return;
       }
       const taskId = getSummaryTaskId(summary);
+      const context = getSummaryContext(summary);
       const nextTitle = resolveMiniChatTitle(summary.title, summary.sessionContext, { taskId });
       const nextChat: MiniChatDescriptor = {
         sessionId,
@@ -2561,8 +2609,8 @@ export const TasksPage = React.memo(function TasksPage() {
           { id: resolvedAgentId, name: summary.agentName?.trim() || tasksAgentName || 'Assistant' },
         ],
         taskId,
-        workspaceId: selectedWorkspaceTaskScopeId,
-        deviceId: taskDeviceId,
+        workspaceId: readTrimmedString(context?.workspaceId) || selectedWorkspaceTaskScopeId,
+        deviceId: readTrimmedString(context?.deviceId) || taskDeviceId,
         returnView: 'tasks',
       };
       openMiniChat(nextChat);
@@ -2627,6 +2675,7 @@ export const TasksPage = React.memo(function TasksPage() {
       const taskRecord = getTaskSettingsRecord(taskSettingsSummary);
       const workspaceId =
         readTrimmedString(taskRecord.workspaceId) ?? readTrimmedString(context?.workspaceId);
+      const deviceId = readTrimmedString(context?.deviceId);
       const categories = draft.categoriesText
         .split(',')
         .map(value => value.trim())
@@ -2649,6 +2698,7 @@ export const TasksPage = React.memo(function TasksPage() {
             ...(draft.priority ? { priority: draft.priority } : {}),
             ...(workspaceId ? { workspaceId } : {}),
           },
+          ...(deviceId ? { deviceId } : {}),
         });
         await handleTasksChanged();
         setTaskSettingsSummary(null);
@@ -3140,8 +3190,10 @@ export const TasksPage = React.memo(function TasksPage() {
                 Tasks
               </h1>
               <p className="mt-1 line-clamp-2 text-[13px] font-medium leading-5 text-slate-700 sm:text-[15px] sm:leading-6">
-                Track work across {tasksAgentName}. Manage recurring work, scheduled work, and ad
-                hoc work.
+                {hasUniversalTaskScopes
+                  ? 'Track work across all employees you can access.'
+                  : `Track work across ${tasksAgentName}.`}{' '}
+                Manage recurring work, scheduled work, and ad hoc work.
               </p>
             </div>
             <div className="aglit-tasks-actions relative flex min-w-0 flex-nowrap items-center gap-1.5 lg:flex-wrap lg:gap-2">

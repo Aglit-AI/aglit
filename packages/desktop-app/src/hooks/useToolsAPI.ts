@@ -100,6 +100,8 @@ export interface ToolExecutionMetaOptions {
   sessionId?: string;
   /** Explicit remote workspace scope for hosted remote pages */
   workspaceId?: string;
+  /** Explicit remote device scope for cross-employee hosted surfaces */
+  deviceId?: string;
   /** Whether this was initiated by user action (defaults to true for UI calls) */
   userInitiated?: boolean;
   /** Source of the tool execution (e.g., 'user', 'agent') */
@@ -217,6 +219,7 @@ export async function executeTool<
     userHidden = true,
     sessionId,
     workspaceId,
+    deviceId,
     x_aglit_ai_tool_reason,
     userInitiated = true, // Default to true for UI-initiated calls
     source = 'user', // Default to 'user' for UI-initiated calls
@@ -293,8 +296,7 @@ export async function executeTool<
         remoteDeviceId: getRemoteDeviceId(),
         hasElectronInvoke: Boolean(window.electronAPI?.invoke),
         isHostedBrowserApp:
-          !window.electronAPI?.invoke &&
-          isBrowserHostedAppHostname(window.location.hostname),
+          !window.electronAPI?.invoke && isBrowserHostedAppHostname(window.location.hostname),
       });
 
     if (shouldUseRemoteRuntimeApi) {
@@ -304,7 +306,8 @@ export async function executeTool<
       response = (await runtimeApi.executeTool(
         request,
         normalizedProvidedAgentId ?? undefined,
-        workspaceId
+        workspaceId,
+        deviceId
       )) as ToolExecutionResponse<ToolOutput<TToolId>>;
     } else if (typeof window !== 'undefined' && window.electronAPI?.invoke) {
       const ipcResponse = await window.electronAPI.invoke('api', {
@@ -317,7 +320,8 @@ export async function executeTool<
       response = (await getRuntimeAPI().executeTool(
         request,
         agentId,
-        workspaceId
+        workspaceId,
+        deviceId
       )) as ToolExecutionResponse<ToolOutput<TToolId>>;
     }
 

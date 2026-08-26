@@ -83,7 +83,7 @@ import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
 import { useVoiceServiceStore } from './stores/voiceServiceStore';
 import {
   type MiniChatDescriptor,
-  filterDockChatsForEmployee,
+  filterUniversalDockChats,
   useWebChatDockStore,
 } from './stores/webChatDockStore';
 import './utils/debugHelpers';
@@ -440,17 +440,8 @@ function AppShell({
   const dockEmployeeWorkspaceId =
     remoteRouteWorkspaceId?.trim() || remoteScopeWorkspaceId?.trim() || null;
   const visibleDockChats = useMemo(
-    () =>
-      remoteScoped
-        ? filterDockChatsForEmployee(dockChats, {
-            deviceId: dockEmployeeDeviceId,
-            workspaceId: dockEmployeeWorkspaceId,
-            excludeSessionId: remoteRouteSessionId,
-          })
-        : dockChats.filter(
-            chat => !remoteRouteSessionId || chat.sessionId !== remoteRouteSessionId
-          ),
-    [dockChats, dockEmployeeDeviceId, dockEmployeeWorkspaceId, remoteRouteSessionId, remoteScoped]
+    () => filterUniversalDockChats(dockChats, { excludeSessionId: remoteRouteSessionId }),
+    [dockChats, remoteRouteSessionId]
   );
   useEffect(() => {
     if (!remoteScoped || !dockEmployeeDeviceId || !dockEmployeeWorkspaceId) {

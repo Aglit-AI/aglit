@@ -4,6 +4,7 @@ import {
   MAX_MINI_CHATS,
   type MiniChatDescriptor,
   filterDockChatsForEmployee,
+  filterUniversalDockChats,
   useWebChatDockStore,
 } from './webChatDockStore';
 
@@ -71,6 +72,26 @@ describe('filterDockChatsForEmployee', () => {
       filterDockChatsForEmployee([...overflow, myraChat], {
         deviceId: 'device-myra',
         workspaceId: 'workspace-1',
+      }).map(item => item.sessionId)
+    ).toEqual(['myra-1']);
+  });
+});
+
+describe('filterUniversalDockChats', () => {
+  const agleChat = chat('agle-1', 'device-agle', 'workspace-1');
+  const myraChat = chat('myra-1', 'device-myra', 'workspace-2');
+
+  it('keeps chats visible across employee scopes', () => {
+    expect(filterUniversalDockChats([agleChat, myraChat]).map(item => item.sessionId)).toEqual([
+      'agle-1',
+      'myra-1',
+    ]);
+  });
+
+  it('only hides the currently expanded session', () => {
+    expect(
+      filterUniversalDockChats([agleChat, myraChat], {
+        excludeSessionId: 'agle-1',
       }).map(item => item.sessionId)
     ).toEqual(['myra-1']);
   });

@@ -104,6 +104,14 @@ export const filterDockChatsForEmployee = (
   });
 };
 
+export const filterUniversalDockChats = (
+  chats: MiniChatDescriptor[],
+  options?: { excludeSessionId?: string | null }
+): MiniChatDescriptor[] => {
+  const excludeSessionId = options?.excludeSessionId?.trim() || null;
+  return chats.filter(chat => !excludeSessionId || chat.sessionId !== excludeSessionId);
+};
+
 const mergeOpenedDockChat = (
   chats: MiniChatDescriptor[],
   next: MiniChatDescriptor

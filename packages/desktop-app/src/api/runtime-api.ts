@@ -96,9 +96,12 @@ function getScopedAglitReferenceId(): string | null {
   );
 }
 
-function withScopedRemoteWorkspaceContext(path: string): string {
-  const deviceId = getRemoteDeviceId();
-  const workspaceId = getScopedAglitReferenceId();
+function withScopedRemoteWorkspaceContext(
+  path: string,
+  options?: { deviceId?: string | null; workspaceId?: string | null }
+): string {
+  const deviceId = options?.deviceId?.trim() || getRemoteDeviceId();
+  const workspaceId = options?.workspaceId?.trim() || getScopedAglitReferenceId();
   if ((!deviceId && !workspaceId) || typeof window === 'undefined') {
     return path;
   }
@@ -4041,7 +4044,8 @@ export class RuntimeAPI {
   async executeTool<T = any>(
     request: ToolExecutionRequest,
     agentId?: string,
-    workspaceId?: string | null
+    workspaceId?: string | null,
+    deviceId?: string | null
   ): Promise<T> {
     const runtime = getRemoteRuntime();
     const isWorkspaceScopedRemote = this.context === 'remote' && hasRemoteWorkspaceContext(runtime);
@@ -4065,7 +4069,8 @@ export class RuntimeAPI {
 
     if (this.context === 'remote') {
       const basePath = withScopedRemoteWorkspaceContext(
-        this.getRoutePath(RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC)
+        this.getRoutePath(RuntimeApiEndpoint.EXECUTE_TOOL_PUBLIC),
+        { deviceId, workspaceId }
       );
       const path = appendWorkspaceIdIfProvided(basePath, workspaceId);
       return this.fetchJson<T>('POST', path, requestWithAgentContext);
@@ -4634,8 +4639,13 @@ export const runtimeAPI = {
   },
 
   // Tool execution
-  executeTool<T = any>(request: any, agentId?: string, workspaceId?: string | null): Promise<T> {
-    return getRuntimeAPI().executeTool<T>(request, agentId, workspaceId);
+  executeTool<T = any>(
+    request: any,
+    agentId?: string,
+    workspaceId?: string | null,
+    deviceId?: string | null
+  ): Promise<T> {
+    return getRuntimeAPI().executeTool<T>(request, agentId, workspaceId, deviceId);
   },
 
   approvePendingTool(
