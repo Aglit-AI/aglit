@@ -575,10 +575,7 @@ async function readBody(req) {
 }
 
 function forceResponsesStoreFalse(body, requestPath, method) {
-  if (
-    method !== 'POST' ||
-    !(requestPath === '/v1/responses' || requestPath.startsWith('/v1/responses?'))
-  ) {
+  if (method !== 'POST' || !isResponsesRequestPath(requestPath)) {
     return body;
   }
 
@@ -600,15 +597,21 @@ function forceResponsesStoreFalse(body, requestPath, method) {
   return Buffer.from(JSON.stringify({ ...parsed, store: false }));
 }
 
+function isResponsesRequestPath(requestPath) {
+  return (
+    requestPath === '/v1/responses' ||
+    requestPath.startsWith('/v1/responses?') ||
+    requestPath === '/backend-api/codex/responses' ||
+    requestPath.startsWith('/backend-api/codex/responses?')
+  );
+}
+
 function responsesTransportCacheKey(deviceId, promptCacheKey) {
   return sha256Hex(Buffer.from(`${deviceId}\n${promptCacheKey}`));
 }
 
 function prepareResponsesTransport(body, requestPath, method, config, cache) {
-  if (
-    method !== 'POST' ||
-    !(requestPath === '/v1/responses' || requestPath.startsWith('/v1/responses?'))
-  ) {
+  if (method !== 'POST' || !isResponsesRequestPath(requestPath)) {
     return { mode: 'none', fullBody: body, wireBody: body, cacheUpdate: null };
   }
   let parsed;

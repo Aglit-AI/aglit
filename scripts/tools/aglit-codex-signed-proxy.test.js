@@ -173,7 +173,7 @@ test('signed Codex proxy sends response input deltas and retries full on a cache
       stream: true,
       store: false,
     };
-    const first = await fetch(`http://127.0.0.1:${proxyPort}/v1/responses`, {
+    const first = await fetch(`http://127.0.0.1:${proxyPort}/backend-api/codex/responses`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ ...common, input: priorInput }),
@@ -184,7 +184,7 @@ test('signed Codex proxy sends response input deltas and retries full on a cache
       ...priorInput,
       { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'new turn' }] },
     ];
-    const second = await fetch(`http://127.0.0.1:${proxyPort}/v1/responses`, {
+    const second = await fetch(`http://127.0.0.1:${proxyPort}/backend-api/codex/responses`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ ...common, input: nextInput }),
