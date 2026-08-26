@@ -53,6 +53,7 @@ type ServiceConfig = {
   codexDisableFastPriorityServiceTier?: boolean;
   codexForceReasoningEffort?: string | null;
   responsesStatefulRewriteEnabled?: boolean;
+  codexResponsesCompactThresholdTokens?: number | null;
   codexMaxResponsesBodyBytes?: number | null;
   requestLogPath?: string | null;
   requestLogMaxBytes?: number;
@@ -195,6 +196,13 @@ type ReasoningEffortRewrite = {
   originalReasoningEffort: string | null;
   forwardedReasoningEffort: string | null;
   reason: string | null;
+};
+
+type ResponsesCompactionRewrite = {
+  enabled: boolean;
+  applied: boolean;
+  thresholdTokens: number | null;
+  reason: string;
 };
 
 type RequestSizeGuard = {
@@ -802,6 +810,44 @@ export const maybeRewriteResponsesContinuation = (
     body: changed ? Buffer.from(JSON.stringify(nextRecord)) : body,
     rewrite,
     capture: key ? { key, originalInputItemJsons } : null,
+  };
+};
+
+export const maybeAddResponsesContextManagement = (
+  body: Buffer,
+  config: ServiceConfig
+): { body: Buffer; rewrite: ResponsesCompactionRewrite } => {
+  const configuredThreshold = configuredPositiveNumber(config.codexResponsesCompactThresholdTokens);
+  const thresholdTokens = configuredThreshold === null ? null : Math.floor(configuredThreshold);
+  const rewrite: ResponsesCompactionRewrite = {
+    enabled: thresholdTokens !== null,
+    applied: false,
+    thresholdTokens,
+    reason: thresholdTokens === null ? 'disabled' : 'not_evaluated',
+  };
+  if (thresholdTokens === null) {
+    return { body, rewrite };
+  }
+  const parsed = safeJsonParse(body);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    rewrite.reason = 'body_not_json_object';
+    return { body, rewrite };
+  }
+  const record = parsed as Record<string, unknown>;
+  if (Array.isArray(record.context_management)) {
+    rewrite.reason = 'client_context_management_preserved';
+    return { body, rewrite };
+  }
+  rewrite.applied = true;
+  rewrite.reason = 'compaction_threshold_added';
+  return {
+    body: Buffer.from(
+      JSON.stringify({
+        ...record,
+        context_management: [{ type: 'compaction', compact_threshold: thresholdTokens }],
+      })
+    ),
+    rewrite,
   };
 };
 
@@ -4352,6 +4398,15 @@ const handleProxyRequest = async (
     Boolean(config.codexDisableFastPriorityServiceTier)
   );
   let reasoningEffortRewrite = defaultReasoningEffortRewrite(config.codexForceReasoningEffort);
+  let responsesCompactionRewrite: ResponsesCompactionRewrite = {
+    enabled: configuredPositiveNumber(config.codexResponsesCompactThresholdTokens) !== null,
+    applied: false,
+    thresholdTokens: configuredPositiveNumber(config.codexResponsesCompactThresholdTokens),
+    reason:
+      configuredPositiveNumber(config.codexResponsesCompactThresholdTokens) === null
+        ? 'disabled'
+        : 'not_evaluated',
+  };
   let requestSizeGuard: RequestSizeGuard = {
     enabled: false,
     applied: false,
@@ -4409,6 +4464,7 @@ const handleProxyRequest = async (
       responsesTransportMode,
       requestShape,
       responsesContinuationRewrite,
+      responsesCompactionRewrite,
       serviceTierRewrite,
       reasoningEffortRewrite,
       requestSizeGuard,
@@ -4459,6 +4515,9 @@ const handleProxyRequest = async (
       codexDisableFastPriorityServiceTier: config.codexDisableFastPriorityServiceTier,
       codexForceReasoningEffort: config.codexForceReasoningEffort,
       responsesStatefulRewriteEnabled: config.responsesStatefulRewriteEnabled,
+      codexResponsesCompactThresholdTokens: configuredPositiveNumber(
+        config.codexResponsesCompactThresholdTokens
+      ),
       codexHomeFailureCooldownMs: resolveCodexHomeFailureCooldownMs(config),
     });
     return;
@@ -4546,6 +4605,12 @@ const handleProxyRequest = async (
     const reasoningEffortRewriteResult = maybeRewriteCodexReasoningEffort(forwardedBody, config);
     forwardedBody = reasoningEffortRewriteResult.body;
     reasoningEffortRewrite = reasoningEffortRewriteResult.rewrite;
+    const responsesCompactionRewriteResult = maybeAddResponsesContextManagement(
+      forwardedBody,
+      config
+    );
+    forwardedBody = responsesCompactionRewriteResult.body;
+    responsesCompactionRewrite = responsesCompactionRewriteResult.rewrite;
     responsesContinuationContext = {
       originalBody: forwardedBody,
       metadata: {
@@ -4775,6 +4840,10 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
     env.MODEL_PROXY_CODEX_MAX_RESPONSES_BODY_BYTES || '',
     10
   );
+  const codexResponsesCompactThresholdTokens = Number.parseInt(
+    env.MODEL_PROXY_CODEX_RESPONSES_COMPACT_THRESHOLD_TOKENS || '',
+    10
+  );
   const fastPriorityDisableFlag =
     env.MODEL_PROXY_CODEX_DISABLE_FAST_PRIORITY_SERVICE_TIER?.trim().toLowerCase();
   const responsesStatefulRewriteFlag =
@@ -4869,6 +4938,11 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
         : codexForceReasoningEffortFlag || 'medium',
     responsesStatefulRewriteEnabled:
       responsesStatefulRewriteFlag === '1' || responsesStatefulRewriteFlag === 'true',
+    codexResponsesCompactThresholdTokens:
+      Number.isFinite(codexResponsesCompactThresholdTokens) &&
+      codexResponsesCompactThresholdTokens > 0
+        ? codexResponsesCompactThresholdTokens
+        : null,
     codexMaxResponsesBodyBytes:
       Number.isFinite(codexMaxResponsesBodyBytes) && codexMaxResponsesBodyBytes > 0
         ? codexMaxResponsesBodyBytes

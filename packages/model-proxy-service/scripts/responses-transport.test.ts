@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 
-import { decodeResponsesTransportBody } from '../src/server.ts';
+import { decodeResponsesTransportBody, maybeAddResponsesContextManagement } from '../src/server.ts';
 
 const sha256 = (value: string | Buffer): string => createHash('sha256').update(value).digest('hex');
 
@@ -80,4 +80,39 @@ test('model proxy reconstructs signed response deltas and reports cache misses',
   );
   assert.equal(missing.ok, false);
   assert.equal(!missing.ok && missing.status, 409);
+});
+
+test('model proxy requests backend compaction without overriding client context management', () => {
+  const body = Buffer.from(
+    JSON.stringify({ model: 'gpt-5.6-sol', input: [{ type: 'message', role: 'user' }] })
+  );
+  const added = maybeAddResponsesContextManagement(body, {
+    host: '127.0.0.1',
+    port: 49280,
+    upstreamBaseUrl: null,
+    upstreamAuthorization: null,
+    codexResponsesCompactThresholdTokens: 160_000,
+  });
+  assert.equal(added.rewrite.applied, true);
+  assert.deepEqual(JSON.parse(added.body.toString('utf8')).context_management, [
+    { type: 'compaction', compact_threshold: 160_000 },
+  ]);
+
+  const clientBody = Buffer.from(
+    JSON.stringify({
+      model: 'gpt-5.6-sol',
+      input: [],
+      context_management: [{ type: 'compaction', compact_threshold: 90_000 }],
+    })
+  );
+  const preserved = maybeAddResponsesContextManagement(clientBody, {
+    host: '127.0.0.1',
+    port: 49280,
+    upstreamBaseUrl: null,
+    upstreamAuthorization: null,
+    codexResponsesCompactThresholdTokens: 160_000,
+  });
+  assert.equal(preserved.rewrite.applied, false);
+  assert.equal(preserved.rewrite.reason, 'client_context_management_preserved');
+  assert.equal(preserved.body, clientBody);
 });
