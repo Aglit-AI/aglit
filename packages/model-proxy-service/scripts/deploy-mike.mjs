@@ -75,6 +75,10 @@ const responsesStatefulRewrite =
   flagValue('--responses-stateful-rewrite') ||
   process.env.MODEL_PROXY_RESPONSES_STATEFUL_REWRITE ||
   null;
+const responsesCompactThresholdTokens =
+  flagValue('--responses-compact-threshold-tokens') ||
+  process.env.MODEL_PROXY_CODEX_RESPONSES_COMPACT_THRESHOLD_TOKENS ||
+  '160000';
 const forceReasoningEffort =
   flagValue('--force-reasoning-effort') ||
   process.env.MODEL_PROXY_CODEX_FORCE_REASONING_EFFORT ||
@@ -306,6 +310,7 @@ configured_disable_fast_priority_service_tier=${JSON.stringify(
 configured_responses_stateful_rewrite=${JSON.stringify(
     responsesStatefulRewrite === null ? '0' : responsesStatefulRewrite
   )}
+configured_responses_compact_threshold_tokens=${JSON.stringify(responsesCompactThresholdTokens)}
 configured_force_reasoning_effort=${JSON.stringify(forceReasoningEffort || 'medium')}
 configured_codex_max_responses_body_bytes=${JSON.stringify(codexMaxResponsesBodyBytes || '')}
 configured_trusted_worker_public_key=""
@@ -371,6 +376,10 @@ if [ -n "$configured_responses_stateful_rewrite" ]; then
   printf '    <key>MODEL_PROXY_RESPONSES_STATEFUL_REWRITE</key>\n' >> "$plist"
   printf '    <string>%s</string>\n' "$configured_responses_stateful_rewrite" >> "$plist"
 fi
+if [ -n "$configured_responses_compact_threshold_tokens" ]; then
+  printf '    <key>MODEL_PROXY_CODEX_RESPONSES_COMPACT_THRESHOLD_TOKENS</key>\n' >> "$plist"
+  printf '    <string>%s</string>\n' "$configured_responses_compact_threshold_tokens" >> "$plist"
+fi
 if [ -n "$configured_force_reasoning_effort" ]; then
   printf '    <key>MODEL_PROXY_CODEX_FORCE_REASONING_EFFORT</key>\n' >> "$plist"
   printf '    <string>%s</string>\n' "$configured_force_reasoning_effort" >> "$plist"
@@ -429,6 +438,11 @@ wait_for_model_proxy_health() {
       selection_strategy="$(HEALTH_JSON="$health_json" "$node_bin" -e 'const health=JSON.parse(process.env.HEALTH_JSON||"{}"); console.log(health.codexHomeSelectionStrategy ?? "")')"
       if [ "$selection_strategy" != "session_affinity" ]; then
         echo "model proxy selection strategy is $selection_strategy, expected session_affinity" >&2
+        return 2
+      fi
+      actual_compact_threshold="$(HEALTH_JSON="$health_json" "$node_bin" -e 'const health=JSON.parse(process.env.HEALTH_JSON||"{}"); console.log(health.codexResponsesCompactThresholdTokens ?? "")')"
+      if [ "$actual_compact_threshold" != "$configured_responses_compact_threshold_tokens" ]; then
+        echo "model proxy compact threshold is $actual_compact_threshold, expected $configured_responses_compact_threshold_tokens" >&2
         return 2
       fi
       return 0
