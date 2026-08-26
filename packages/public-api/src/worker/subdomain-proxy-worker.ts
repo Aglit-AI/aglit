@@ -891,7 +891,14 @@ app.all('*', async c => {
       deviceId: deterministicDeviceApiId,
       responseTime: Date.now() - startTime,
     });
-    const response = await fetch(c.req.raw);
+    const originHeaders = new Headers(c.req.raw.headers);
+    // The production bypass keeps the public URL so Cloudflare can resolve the
+    // device tunnel, but that means the tunnel origin otherwise sees only its
+    // rewritten localhost Host header. Stamp the client-visible host here so
+    // the desktop runtime can keep public shell routes away from loopback APIs.
+    originHeaders.set('x-forwarded-host', requestHostWithPort);
+    originHeaders.set('x-original-host', requestHostWithPort);
+    const response = await fetch(new Request(c.req.raw, { headers: originHeaders }));
     return withDeviceApiCors(response, c.req.raw, c.env as Env);
   }
 

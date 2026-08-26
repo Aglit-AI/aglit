@@ -588,6 +588,10 @@ describe('subdomain proxy worker', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const [request] = fetchSpy.mock.calls[0] ?? [];
     expect((request as Request).url).toBe('https://device123-api.aglit.ai/system/health?probe=1');
+    expect((request as Request).headers.get('x-forwarded-host')).toBe(
+      'device123-api.aglit.ai'
+    );
+    expect((request as Request).headers.get('x-original-host')).toBe('device123-api.aglit.ai');
   });
 
   it('does not report worker health as device health for deterministic device api hosts', async () => {
