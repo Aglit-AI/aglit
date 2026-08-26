@@ -1386,7 +1386,6 @@ const handleGrokBackendProxyRequest = async (
       clearCodexHomeFailure(runtimeState, activeHome);
     }
     res.statusCode = upstream.status;
-    res.statusMessage = upstream.statusText;
     copyHeaders(upstream.headers, res);
     if (!upstream.body) {
       res.end();
@@ -1840,7 +1839,12 @@ const stripHopByHopHeaders = (headers: IncomingHttpHeaders): Headers => {
 
   for (const [key, value] of Object.entries(headers)) {
     const lowerKey = key.toLowerCase();
-    if (blocked.has(lowerKey) || lowerKey.startsWith('cf-') || value === undefined) {
+    if (
+      lowerKey.startsWith(':') ||
+      blocked.has(lowerKey) ||
+      lowerKey.startsWith('cf-') ||
+      value === undefined
+    ) {
       continue;
     }
     if (Array.isArray(value)) {
@@ -1899,8 +1903,19 @@ const stripSignedProxyHeadersForUpgrade = (
 };
 
 const copyHeaders = (source: Headers, res: ServerResponse) => {
+  const blocked = new Set([
+    'connection',
+    'keep-alive',
+    'proxy-authenticate',
+    'proxy-authorization',
+    'te',
+    'trailer',
+    'transfer-encoding',
+    'upgrade',
+  ]);
   source.forEach((value, key) => {
-    if (key.toLowerCase() === 'content-encoding') {
+    const lowerKey = key.toLowerCase();
+    if (lowerKey === 'content-encoding' || blocked.has(lowerKey)) {
       return;
     }
     res.setHeader(key, value);
@@ -3376,7 +3391,6 @@ const handleCodexBackendProxyRequest = async (
   }
 
   res.statusCode = upstream.status;
-  res.statusMessage = upstream.statusText;
   copyHeaders(upstream.headers, res);
   if (!upstream.body) {
     res.end();
@@ -3608,7 +3622,6 @@ const handleNativeCodexBackendRelayRequest = async (
     const responseText = await upstream.text().catch(() => '');
     const responseBody = Buffer.from(responseText, 'utf8');
     res.statusCode = upstream.status;
-    res.statusMessage = upstream.statusText;
     copyHeaders(upstream.headers, res);
     res.setHeader('content-type', 'application/json; charset=utf-8');
     res.setHeader('content-length', String(responseBody.length));
@@ -3619,7 +3632,6 @@ const handleNativeCodexBackendRelayRequest = async (
   }
 
   res.statusCode = upstream.status;
-  res.statusMessage = upstream.statusText;
   copyHeaders(upstream.headers, res);
   if (!upstream.body) {
     res.end();
@@ -4337,7 +4349,6 @@ const handleProxyRequest = async (
   }
 
   res.statusCode = upstream.status;
-  res.statusMessage = upstream.statusText;
   copyHeaders(upstream.headers, res);
   if (!upstream.body) {
     res.end();
