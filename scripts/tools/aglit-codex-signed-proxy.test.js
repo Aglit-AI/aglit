@@ -3,6 +3,7 @@ const { generateKeyPairSync } = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
 const http2 = require('node:http2');
+const net = require('node:net');
 const { spawn } = require('node:child_process');
 const path = require('node:path');
 const test = require('node:test');
@@ -160,9 +161,14 @@ test('signed Codex proxy multiplexes concurrent upstream requests over one HTTP/
       });
     });
 
-    const responses = await Promise.all(
-      Array.from({ length: 20 }, () => fetch(`http://127.0.0.1:${proxyPort}/v1/models`))
-    );
+    let responses;
+    try {
+      responses = await Promise.all(
+        Array.from({ length: 20 }, () => fetch(`http://127.0.0.1:${proxyPort}/v1/models`))
+      );
+    } catch (error) {
+      throw new Error(`concurrent request failed: ${error}; proxy stderr: ${stderr}`);
+    }
     assert.deepEqual(
       responses.map(response => response.status),
       Array.from({ length: 20 }, () => 200)
@@ -181,6 +187,73 @@ test('signed Codex proxy multiplexes concurrent upstream requests over one HTTP/
     assert.ok(peakStreams > 1, `expected multiplexed streams, saw peak=${peakStreams}`);
   } finally {
     proxy.kill('SIGTERM');
+    await close(upstream);
+  }
+});
+
+test('signed Codex proxy times out a stalled TLS handshake instead of wedging every request', async () => {
+  const sockets = new Set();
+  const upstream = net.createServer(socket => {
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
+  });
+  await listen(upstream);
+
+  const proxyPort = await getFreePort();
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const privateKeyBase64 = privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64');
+  const proxy = spawn(process.execPath, ['scripts/tools/aglit-codex-signed-proxy.js'], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY: privateKeyBase64,
+      AGLIT_CODEX_SIGNED_PROXY_CONNECT_TIMEOUT_MS: '100',
+      AGLIT_CODEX_SIGNED_PROXY_PORT: String(proxyPort),
+      MODEL_WORKER_BASE_URL: `https://127.0.0.1:${upstream.address().port}`,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+  let stderr = '';
+  proxy.stderr.on('data', chunk => {
+    stderr += chunk.toString();
+  });
+
+  try {
+    await new Promise((resolve, reject) => {
+      let stdout = '';
+      const timeout = setTimeout(
+        () => reject(new Error(`proxy startup timed out: ${stderr}`)),
+        5_000
+      );
+      proxy.stdout.on('data', chunk => {
+        stdout += chunk.toString();
+        if (stdout.includes(`http://127.0.0.1:${proxyPort}`)) {
+          clearTimeout(timeout);
+          resolve();
+        }
+      });
+      proxy.once('exit', code => {
+        clearTimeout(timeout);
+        reject(new Error(`proxy exited early with code ${code}: ${stderr}`));
+      });
+    });
+
+    const startedAt = performance.now();
+    const response = await fetch(`http://127.0.0.1:${proxyPort}/v1/models`);
+    const payload = await response.json();
+    assert.equal(response.status, 502);
+    assert.match(payload.message, /connection timed out/);
+    assert.ok(performance.now() - startedAt < 2_000);
+
+    const health = await fetch(`http://127.0.0.1:${proxyPort}/health`).then(result =>
+      result.json()
+    );
+    assert.equal(health.upstreamSessionConnected, false);
+    assert.match(health.upstreamLastError, /connection timed out/);
+  } finally {
+    proxy.kill('SIGTERM');
+    for (const socket of sockets) socket.destroy();
     await close(upstream);
   }
 });

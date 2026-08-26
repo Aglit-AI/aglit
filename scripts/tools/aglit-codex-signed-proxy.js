@@ -8,6 +8,7 @@ const http2 = require('http2');
 const https = require('https');
 const os = require('os');
 const path = require('path');
+const tls = require('tls');
 
 const DEFAULT_HOST = '127.0.0.1';
 const DEFAULT_PORT = 49281;
@@ -15,6 +16,7 @@ const DEFAULT_TARGET_BASE_URL = 'https://models.aglit.ai';
 const DEFAULT_WORKER_ID = 'mike';
 const DEFAULT_MAX_CONCURRENT_STREAMS = 32;
 const DEFAULT_MAX_QUEUED_REQUESTS = 256;
+const DEFAULT_CONNECT_TIMEOUT_MS = 15_000;
 const CONFIG_FILE = path.join(os.homedir(), '.aglit-ai', 'codex-proxy.env');
 
 function parseEnvFile(filePath) {
@@ -154,6 +156,14 @@ function resolveConfig() {
       'AGLIT_CODEX_SIGNED_PROXY_MAX_QUEUED_REQUESTS',
       DEFAULT_MAX_QUEUED_REQUESTS
     ),
+    connectTimeoutMs: positiveInteger(
+      'AGLIT_CODEX_SIGNED_PROXY_CONNECT_TIMEOUT_MS',
+      DEFAULT_CONNECT_TIMEOUT_MS
+    ),
+    http2ConnectHost: get('AGLIT_CODEX_SIGNED_PROXY_HTTP2_CONNECT_HOST'),
+    http2ConnectPort: get('AGLIT_CODEX_SIGNED_PROXY_HTTP2_CONNECT_PORT')
+      ? positiveInteger('AGLIT_CODEX_SIGNED_PROXY_HTTP2_CONNECT_PORT', 443)
+      : null,
     privateKey,
     sessionId: get('AGLIT_CODEX_SIGNED_PROXY_SESSION_ID'),
     targetBaseUrl: (get('MODEL_WORKER_BASE_URL') || DEFAULT_TARGET_BASE_URL).replace(/\/+$/, ''),
@@ -223,9 +233,10 @@ function createConcurrencyGate(maxActive, maxQueued) {
   };
 }
 
-function createHttp2SessionPool(targetBaseUrl) {
+function createHttp2SessionPool(targetBaseUrl, options = {}) {
   const baseUrl = new URL(targetBaseUrl);
   const origin = baseUrl.origin;
+  const connectTimeoutMs = options.connectTimeoutMs || DEFAULT_CONNECT_TIMEOUT_MS;
   let session = null;
   let connecting = null;
   let lastError = null;
@@ -242,23 +253,46 @@ function createHttp2SessionPool(targetBaseUrl) {
     if (connecting) return connecting;
 
     connecting = new Promise((resolve, reject) => {
-      const next = http2.connect(origin);
+      const connectOptions =
+        baseUrl.protocol === 'https:' && options.connectHost
+          ? {
+              createConnection: () =>
+                tls.connect({
+                  ALPNProtocols: ['h2'],
+                  host: options.connectHost,
+                  keepAlive: true,
+                  keepAliveInitialDelay: 15_000,
+                  noDelay: true,
+                  port: options.connectPort || Number(baseUrl.port) || 443,
+                  servername: baseUrl.hostname,
+                }),
+            }
+          : undefined;
+      const next = http2.connect(origin, connectOptions);
+      let settled = false;
+      const connectTimer = setTimeout(() => {
+        const error = new Error(
+          `HTTP/2 upstream connection timed out after ${connectTimeoutMs}ms.`
+        );
+        error.code = 'AGLIT_PROXY_CONNECT_TIMEOUT';
+        fail(error);
+      }, connectTimeoutMs);
+      connectTimer.unref?.();
+      const cleanupPending = () => {
+        clearTimeout(connectTimer);
+        next.removeListener('error', fail);
+        next.removeListener('connect', connected);
+      };
       const fail = error => {
+        if (settled) return;
+        settled = true;
+        cleanupPending();
         lastError = error instanceof Error ? error.message : String(error);
         next.destroy();
         reject(error);
       };
-      next.once('error', fail);
-      next.once('connect', () => {
-        next.removeListener('error', fail);
-        next.on('error', error => {
-          lastError = error instanceof Error ? error.message : String(error);
-          invalidate(next);
-        });
-        next.on('goaway', () => invalidate(next));
-        next.on('close', () => {
-          if (session === next) session = null;
-        });
+      const connected = () => {
+        if (settled) return;
         if (baseUrl.protocol === 'https:' && next.socket.alpnProtocol !== 'h2') {
           fail(
             new Error(
@@ -267,10 +301,22 @@ function createHttp2SessionPool(targetBaseUrl) {
           );
           return;
         }
+        settled = true;
+        cleanupPending();
+        next.on('error', error => {
+          lastError = error instanceof Error ? error.message : String(error);
+          invalidate(next);
+        });
+        next.on('goaway', () => invalidate(next));
+        next.on('close', () => {
+          if (session === next) session = null;
+        });
         session = next;
         lastError = null;
         resolve(next);
-      });
+      };
+      next.once('error', fail);
+      next.once('connect', connected);
     }).finally(() => {
       connecting = null;
     });
@@ -581,6 +627,7 @@ async function handleRequest(req, res, config, sharedTransport) {
         workerId: config.workerId,
         upstreamProtocol: sharedTransport.http2Pool ? 'h2' : 'http/1.1',
         upstreamSessionConnected: http2Stats?.connected ?? false,
+        upstreamLastError: http2Stats?.lastError ?? null,
         upstreamRemoteMaxConcurrentStreams: http2Stats?.remoteMaxConcurrentStreams ?? null,
         upstreamActiveStreams: gateStats.active,
         upstreamQueuedRequests: gateStats.queued,
@@ -703,7 +750,11 @@ function main() {
   const targetUrl = new URL(config.targetBaseUrl);
   const http2Pool =
     targetUrl.protocol === 'https:' || config.forceHttp2
-      ? createHttp2SessionPool(config.targetBaseUrl)
+      ? createHttp2SessionPool(config.targetBaseUrl, {
+          connectHost: config.http2ConnectHost,
+          connectPort: config.http2ConnectPort,
+          connectTimeoutMs: config.connectTimeoutMs,
+        })
       : null;
   const sharedTransport = {
     gate: createConcurrencyGate(config.maxConcurrentStreams, config.maxQueuedRequests),
