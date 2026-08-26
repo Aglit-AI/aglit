@@ -5284,9 +5284,31 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         jsonResponse(res, 400, { success: false, error: 'Invalid publisher orchestration' });
         return;
       }
+      const requestedDeviceId = String(body.deviceId).trim();
+      const managedDeviceId = (
+        process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID ||
+        process.env.AGLIT_MANAGED_DEVICE_ID ||
+        ''
+      ).trim();
+      if (managedDeviceId && requestedDeviceId !== managedDeviceId) {
+        console.warn(
+          '[DeploySupervisor] Rejecting persistent publisher orchestration for a different managed device',
+          {
+            requestedDeviceId,
+            managedDeviceId,
+          }
+        );
+        jsonResponse(res, 409, {
+          success: false,
+          error: 'publisher_device_scope_mismatch',
+          requestedDeviceId,
+          managedDeviceId,
+        });
+        return;
+      }
       const orchestration = {
         agentId: String(body.agentId).trim(),
-        deviceId: String(body.deviceId).trim(),
+        deviceId: requestedDeviceId,
         streamId: String(body.streamId).trim(),
         streamType: body.streamType as 'desktop' | 'app' | 'browser',
         sessionId: String(body.sessionId).trim(),

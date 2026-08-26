@@ -8,6 +8,8 @@ import { PassThrough, Readable } from 'stream';
 type RuntimeGenerationSupervisorModule = typeof import('./runtime-generation-supervisor');
 
 const ORIGINAL_ENV = {
+  AGLIT_MANAGED_DEVICE_ID: process.env.AGLIT_MANAGED_DEVICE_ID,
+  AGLIT_REMOTE_ACCESS_DEVICE_ID: process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID,
   AGLIT_SDK_IPC_DIR: process.env.AGLIT_SDK_IPC_DIR,
   AGLIT_SDK_IPC_CONFIG_PATH: process.env.AGLIT_SDK_IPC_CONFIG_PATH,
   AGLIT_USER_DATA_PATH: process.env.AGLIT_USER_DATA_PATH,
@@ -4108,6 +4110,45 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
       success: false,
       status: 'unavailable',
     });
+  });
+
+  it('rejects publisher orchestration for a different managed device without starting capture', async () => {
+    process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID = 'managed-device';
+    const orchestrate = jest.fn().mockResolvedValue(undefined);
+    const supervisor = makeSupervisor();
+    supervisor.options.persistentPublisherLifecycle = {
+      orchestrate,
+      getStatus: jest.fn().mockReturnValue(null),
+    };
+    const req = Readable.from([
+      JSON.stringify({
+        agentId: 'root-agent',
+        deviceId: 'stale-device',
+        streamId: 'display-1',
+        streamType: 'desktop',
+        sessionId: 'session-1',
+        workspaceId: 'workspace-1',
+      }),
+    ]) as any;
+    req.url = '/__aglit/deploy/publisher/orchestrate';
+    req.method = 'POST';
+    req.headers = { host: '127.0.0.1:49118' };
+    const res = {
+      statusCode: 200,
+      setHeader: jest.fn(),
+      end: jest.fn(),
+    };
+
+    await supervisor.handleControlRequest(req, res);
+
+    expect(res.statusCode).toBe(409);
+    expect(JSON.parse(res.end.mock.calls[0][0])).toMatchObject({
+      success: false,
+      error: 'publisher_device_scope_mismatch',
+      requestedDeviceId: 'stale-device',
+      managedDeviceId: 'managed-device',
+    });
+    expect(orchestrate).not.toHaveBeenCalled();
   });
 
   it('rejects a queued snapshot older than the committed supervisor state', async () => {
