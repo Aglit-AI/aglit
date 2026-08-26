@@ -20,14 +20,16 @@ async function getFreePort() {
   return address.port;
 }
 
-test('installer defaults the signed proxy to the certificate-backed Mike endpoint', () => {
+test('installer defaults the signed proxy to the direct Mike Tailnet endpoint', () => {
   const installer = fs.readFileSync(
     path.join(process.cwd(), 'scripts/install/install-codex-proxy-wrapper.sh'),
     'utf8'
   );
 
-  assert.match(installer, /AGLIT_CODEX_MODEL_WORKER_BASE_URL:-https:\/\/mike\.tailnet\.ts\.net/);
-  assert.doesNotMatch(installer, /http:\/\/mike\.tailnet\.ts\.net:49280/);
+  assert.match(
+    installer,
+    /AGLIT_CODEX_MODEL_WORKER_BASE_URL:-http:\/\/mike\.tailnet\.ts\.net:49280/
+  );
 });
 
 test('signed Codex proxy preserves fast service tier when forwarding responses requests', async () => {
