@@ -2,6 +2,7 @@
 
 const { spawn } = require('child_process');
 const { execFile } = require('child_process');
+const fs = require('fs');
 const http = require('http');
 const https = require('https');
 const os = require('os');
@@ -98,11 +99,13 @@ let childArgs = commandArgs.slice(1);
 
 if (!isWin && !alreadyActive) {
   const commandLine = commandArgs.map(quoteForShell).join(' ');
+  const taskPolicyAvailable =
+    process.platform === 'darwin' && fs.existsSync('/usr/bin/taskpolicy');
   const priorityPrefix =
-    process.platform === 'darwin'
-      ? `exec taskpolicy -b nice -n ${niceLevel} sh -c ${quoteForShell(commandLine)}`
-      : `exec nice -n ${niceLevel} sh -c ${quoteForShell(commandLine)}`;
-  childCommand = 'sh';
+    taskPolicyAvailable
+      ? `exec /usr/bin/taskpolicy -b /usr/bin/nice -n ${niceLevel} /bin/sh -c ${quoteForShell(commandLine)}`
+      : `exec /usr/bin/nice -n ${niceLevel} /bin/sh -c ${quoteForShell(commandLine)}`;
+  childCommand = '/bin/sh';
   childArgs = ['-c', priorityPrefix];
 }
 
