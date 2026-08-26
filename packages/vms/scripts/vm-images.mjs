@@ -1681,7 +1681,10 @@ if (-not [string]::IsNullOrWhiteSpace($backupPath) -and (Test-Path -LiteralPath 
 `;
   const result = spawnSync(
     'ssh',
-    [target, 'powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-'],
+    [
+      target,
+      'powershell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$script = [Console]::In.ReadToEnd(); & ([ScriptBlock]::Create($script))"',
+    ],
     {
       input: psScript,
       stdio: ['pipe', 'inherit', 'inherit'],
