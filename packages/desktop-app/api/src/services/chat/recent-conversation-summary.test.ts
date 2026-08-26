@@ -37,7 +37,7 @@ describe('recent conversation summary serialization', () => {
     expect(summary.hasPendingApproval).toBe(false);
   });
 
-  it('uses persisted awaitingUserMessage context when no active snapshot is available', () => {
+  it('does not revive a completed session from persisted awaiting-user context', () => {
     const summary = serializeRecentConversationSummary(
       baseConversation({
         sessionContext: {
@@ -46,6 +46,6 @@ describe('recent conversation summary serialization', () => {
       } as Partial<ConversationSummary>)
     );
 
-    expect(summary.status).toBe('paused');
+    expect(summary.status).toBe('completed');
   });
 });

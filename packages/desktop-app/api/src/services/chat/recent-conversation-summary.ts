@@ -93,8 +93,6 @@ export const serializeRecentConversationSummary = (
   let status: 'active' | 'paused' | 'completed' = 'completed';
   if (activeEntry?.status === 'active' || activeEntry?.status === 'starting') {
     status = activeEntry.hasPendingApproval ? 'paused' : 'active';
-  } else if (sessionContext?.awaitingUserMessage === true) {
-    status = 'paused';
   }
 
   return {
