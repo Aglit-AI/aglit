@@ -24,6 +24,26 @@ import { chatPresentationTransitionName } from './chatPresentationTransition';
 
 export { MIN_FLOATING_CHAT_VIEWPORT_WIDTH };
 
+const isGenericAgentName = (value: string): boolean =>
+  value.toLowerCase() === 'agent' || value.toLowerCase() === 'assistant';
+
+export const resolveMiniChatAgentName = (options: {
+  conversationAgentName?: string | null;
+  storedAgentName?: string | null;
+  existingAgentName?: string | null;
+}): string => {
+  const candidates = [
+    options.conversationAgentName?.trim() || '',
+    options.storedAgentName?.trim() || '',
+    options.existingAgentName?.trim() || '',
+  ];
+  return (
+    candidates.find(candidate => candidate && !isGenericAgentName(candidate)) ||
+    candidates.find(Boolean) ||
+    'Assistant'
+  );
+};
+
 type WebChatDockProps = {
   chats: MiniChatDescriptor[];
   onClose: (chat: MiniChatDescriptor) => void;
@@ -162,8 +182,11 @@ function MiniChat({
     const resolvedAgentId = conversation.agentId?.trim() || chat.agentId;
     const existingAgentName =
       chat.participants.find(participant => participant.id === resolvedAgentId)?.name?.trim() || '';
-    const resolvedAgentName =
-      conversation.agentName?.trim() || storedAgentName || existingAgentName || 'Assistant';
+    const resolvedAgentName = resolveMiniChatAgentName({
+      conversationAgentName: conversation.agentName,
+      storedAgentName,
+      existingAgentName,
+    });
     const nextTitle = resolveMiniChatTitle(conversation.title, conversation.sessionContext, {
       taskId,
     });

@@ -154,4 +154,101 @@ describe('useChatInputQueue', () => {
     expect(typeof restoreInput).toBe('function');
     expect(restoreInput('')).toBe('follow up');
   });
+
+  it('clears the composer optimistically without erasing a newer draft after acknowledgement', async () => {
+    const sessionId = 'session-queue-clear';
+    const conversations = new Map<string, SessionConversation>();
+    conversations.set(sessionId, {
+      id: sessionId,
+      agentId: 'agent-1',
+      messages: [],
+      toolExecutions: [],
+      lastActivity: new Date(),
+    } as unknown as SessionConversation);
+    const storeState = {
+      getConversation: (id: string) => conversations.get(id),
+      appendMessage: (id: string, message: SessionMessage) => {
+        const existing = conversations.get(id);
+        if (existing) {
+          conversations.set(id, { ...existing, messages: [...existing.messages, message] });
+        }
+      },
+      updateConversation: (id: string, conversation: SessionConversation) => {
+        conversations.set(id, conversation);
+      },
+      markMessageAsSent: jest.fn(),
+    };
+    jest.mocked(useSessionConversationStore.getState).mockReturnValue(storeState as never);
+    jest.mocked(getRemoteRuntime).mockReturnValue({ workspaceId: null } as never);
+
+    let acknowledge: ((value: unknown) => void) | undefined;
+    jest.mocked(runtimeAPI.fetchJson).mockReturnValue(
+      new Promise(resolve => {
+        acknowledge = resolve;
+      }) as never
+    );
+
+    const queueSubmittingRef = { current: {} as Record<string, boolean> };
+    const pendingClientMessagesRef = {
+      current: {} as Record<string, SessionMessage[]>,
+    };
+    const queuedMessageStartRef = { current: {} as Record<string, number> };
+    const lastQueuedMessageRef = {
+      current: {} as Record<string, { message: string; timestamp: number }>,
+    };
+    let messageValue = 'follow up';
+    const setMessage = jest.fn((next: string | ((current: string) => string)) => {
+      messageValue = typeof next === 'function' ? next(messageValue) : next;
+    });
+    let queueMessageToSession: ReturnType<typeof useChatInputQueue>['queueMessageToSession'];
+
+    const Harness = () => {
+      ({ queueMessageToSession } = useChatInputQueue({
+        resolvedAgent: { id: 'agent-1', name: 'Agent One' },
+        agentId: 'agent-1',
+        currentSession: conversations.get(sessionId),
+        resolvedApiAgent: null,
+        sessionId,
+        sessionIdRef: { current: sessionId },
+        showError: jest.fn(),
+        info: jest.fn(),
+        markSessionActive: jest.fn(),
+        updateAwaitingUserMessageState: jest.fn(),
+        updateLocalSessionContext: jest.fn(),
+        appendMessageToSessionEvents: jest.fn(),
+        removeMessageFromSessionEvents: jest.fn(),
+        pendingClientMessagesRef,
+        queuedMessageStartRef,
+        lastQueuedMessageRef,
+        queueSubmittingRef,
+        setCurrentSession: jest.fn(),
+        setMessage,
+        setQueueSubmitting: jest.fn(),
+      }));
+      return null;
+    };
+
+    await act(async () => root.render(<Harness />));
+
+    let delivery: Promise<boolean>;
+    act(() => {
+      delivery = queueMessageToSession('follow up', {
+        sessionId,
+        clearInput: true,
+        toolReason: 'test optimistic composer clear',
+      });
+    });
+
+    expect(messageValue).toBe('');
+    expect(setMessage).toHaveBeenCalledTimes(1);
+
+    messageValue = 'newer draft';
+    acknowledge?.({ jsonrpc: '2.0', id: 'queue-test', result: { isError: false } });
+    await act(async () => {
+      await delivery!;
+    });
+
+    expect(messageValue).toBe('newer draft');
+    expect(setMessage).toHaveBeenCalledTimes(1);
+  });
 });

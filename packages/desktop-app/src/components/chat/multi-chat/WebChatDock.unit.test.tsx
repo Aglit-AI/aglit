@@ -12,6 +12,7 @@ let mockAutoLaunchCount = 0;
 const mockGetChat = jest.fn().mockResolvedValue({ success: false });
 let mockConversation: Record<string, unknown> | undefined;
 let mockCachedConversation: Record<string, unknown> | undefined = { messages: [{}] };
+let mockStoredAgentName = 'Agent';
 
 jest.mock('../dialog/ChatDialog', () => ({
   ChatDialog: (props: {
@@ -59,7 +60,7 @@ jest.mock('../../../api/runtime-api', () => ({
 
 jest.mock('../../../stores/agentStore', () => ({
   useAgentStore: (selector: (state: unknown) => unknown) =>
-    selector({ agents: [{ id: 'agent-1', name: 'Agent' }] }),
+    selector({ agents: [{ id: 'agent-1', name: mockStoredAgentName }] }),
 }));
 
 jest.mock('../../../stores/sessionConversationStore', () => ({
@@ -108,6 +109,7 @@ describe('WebChatDock presentation handoff', () => {
     mockGetChat.mockClear();
     mockConversation = undefined;
     mockCachedConversation = { messages: [{}] };
+    mockStoredAgentName = 'Agent';
     window.sessionStorage.clear();
     useRemoteNewChatLaunchStore.setState({ pendingBySessionId: {} });
   });
@@ -140,6 +142,29 @@ describe('WebChatDock presentation handoff', () => {
       expect.objectContaining({
         participants: expect.arrayContaining([
           expect.objectContaining({ id: 'agent-1', name: 'Agent' }),
+        ]),
+      })
+    );
+  });
+
+  it('replaces a generic participant label with the configured agent name', () => {
+    mockStoredAgentName = 'Milly';
+    mockConversation = {
+      agentId: 'agent-1',
+      agentName: 'Agent',
+      messages: [{}],
+      sessionContext: {},
+      title: 'Persistent stream chat',
+    };
+    mockCachedConversation = mockConversation;
+
+    render(<WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />);
+
+    expect(mockUpdateChat).toHaveBeenCalledWith(
+      'session-1',
+      expect.objectContaining({
+        participants: expect.arrayContaining([
+          expect.objectContaining({ id: 'agent-1', name: 'Milly' }),
         ]),
       })
     );

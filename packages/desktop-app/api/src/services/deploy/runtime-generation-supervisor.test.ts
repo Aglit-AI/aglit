@@ -4151,6 +4151,46 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     expect(orchestrate).not.toHaveBeenCalled();
   });
 
+  it('rejects publisher orchestration outside the managed workspace scope without starting capture', async () => {
+    process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID = 'managed-device';
+    process.env.AGLIT_MANAGED_WORKSPACE_IDS = 'workspace-allowed, workspace-other';
+    const orchestrate = jest.fn().mockResolvedValue(undefined);
+    const supervisor = makeSupervisor();
+    supervisor.options.persistentPublisherLifecycle = {
+      orchestrate,
+      getStatus: jest.fn().mockReturnValue(null),
+    };
+    const req = Readable.from([
+      JSON.stringify({
+        agentId: 'root-agent',
+        deviceId: 'managed-device',
+        streamId: 'display-1',
+        streamType: 'desktop',
+        sessionId: 'session-1',
+        workspaceId: 'workspace-stale',
+      }),
+    ]) as any;
+    req.url = '/__aglit/deploy/publisher/orchestrate';
+    req.method = 'POST';
+    req.headers = { host: '127.0.0.1:49118' };
+    const res = {
+      statusCode: 200,
+      setHeader: jest.fn(),
+      end: jest.fn(),
+    };
+
+    await supervisor.handleControlRequest(req, res);
+
+    expect(res.statusCode).toBe(409);
+    expect(JSON.parse(res.end.mock.calls[0][0])).toMatchObject({
+      success: false,
+      error: 'publisher_workspace_scope_mismatch',
+      requestedWorkspaceId: 'workspace-stale',
+      managedWorkspaceIds: ['workspace-allowed', 'workspace-other'],
+    });
+    expect(orchestrate).not.toHaveBeenCalled();
+  });
+
   it('rejects a queued snapshot older than the committed supervisor state', async () => {
     const supervisor = new RuntimeGenerationSupervisor({
       autostartGeneration: false,

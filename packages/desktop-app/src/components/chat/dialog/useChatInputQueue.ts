@@ -15,6 +15,20 @@ const QUEUED_MESSAGE_DEDUPE_WINDOW_MS = 3000;
 const QUEUED_MESSAGE_DELIVERY_TIMEOUT_MS = 15000;
 const QUEUED_MESSAGE_LATCH_STALE_AFTER_MS = QUEUED_MESSAGE_DELIVERY_TIMEOUT_MS + 5000;
 const REMOTE_QUEUE_RETRY_DELAYS_MS = [2000, 5000, 10000, 20000, 30000];
+class QueueDeliveryAcknowledgementError extends Error {
+  constructor(
+    message: string,
+    readonly originalError?: unknown
+  ) {
+    super(message);
+    this.name = 'QueueDeliveryAcknowledgementError';
+  }
+}
+
+const shouldRetryQueueDelivery = (error: unknown): boolean =>
+  error instanceof QueueDeliveryAcknowledgementError ||
+  runtimeAPI.isTransientRemoteTunnelError(error);
+
 const DEFAULT_QUEUED_MESSAGE_PHRASES = [
   "Got it, I'll get to that next.",
   "Noted, I'll handle that shortly.",
@@ -302,6 +316,13 @@ export const useChatInputQueue = (runtime: any) => {
         queuedMessage,
       ];
       queuedMessageStartRef.current[activeSessionId] = performance.now();
+      // The optimistic row is now the durable UI representation of this draft. Clear the
+      // composer immediately instead of waiting for a remote acknowledgement, which can take
+      // several seconds. A hard failure restores this text only when the user has not started a
+      // newer draft.
+      if (options.clearInput) {
+        setMessage('');
+      }
 
       const removeQueuedMessage = () => {
         removeMessageFromSessionEvents(activeSessionId, clientMessageId);
@@ -371,9 +392,6 @@ export const useChatInputQueue = (runtime: any) => {
           message: trimmed,
           timestamp: Date.now(),
         };
-        if (options.clearInput) {
-          setMessage('');
-        }
         if (toast) {
           info(toast);
         }
@@ -445,9 +463,18 @@ export const useChatInputQueue = (runtime: any) => {
           );
         } catch (error) {
           if (controller.signal.aborted) {
-            throw new Error('Timed out while sending follow-up message');
+            throw new QueueDeliveryAcknowledgementError(
+              'Timed out while confirming follow-up delivery',
+              error
+            );
           }
-          throw error;
+          // The runtime can accept and persist an idempotent queue_message before the
+          // tunneled response is interrupted. Treat an unconfirmed acknowledgement as
+          // retryable so a delivered message is not rolled back or reported as failed.
+          throw new QueueDeliveryAcknowledgementError(
+            'Could not confirm follow-up delivery',
+            error
+          );
         } finally {
           window.clearTimeout(timeoutId);
         }
@@ -465,15 +492,12 @@ export const useChatInputQueue = (runtime: any) => {
         markQueuedMessageDelivered(options.toast);
         return true;
       } catch (error) {
-        if (runtimeAPI.isTransientRemoteTunnelError(error)) {
-          console.warn('[ChatDialogController] Remote queue delivery delayed by tunnel outage', {
+        if (shouldRetryQueueDelivery(error)) {
+          console.warn('[ChatDialogController] Queue delivery acknowledgement delayed', {
             sessionId: activeSessionId,
             clientMessageId,
             error,
           });
-          if (options.clearInput) {
-            setMessage('');
-          }
           void (async () => {
             let lastError: unknown = null;
             for (let attempt = 0; attempt < REMOTE_QUEUE_RETRY_DELAYS_MS.length; attempt += 1) {
@@ -492,10 +516,10 @@ export const useChatInputQueue = (runtime: any) => {
                 return;
               } catch (retryError) {
                 lastError = retryError;
-                if (!runtimeAPI.isTransientRemoteTunnelError(retryError)) {
+                if (!shouldRetryQueueDelivery(retryError)) {
                   break;
                 }
-                console.warn('[ChatDialogController] Remote queue retry waiting for tunnel', {
+                console.warn('[ChatDialogController] Queue retry awaiting acknowledgement', {
                   sessionId: activeSessionId,
                   clientMessageId,
                   retryAttempt: attempt + 1,
