@@ -5061,6 +5061,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
 
     let firstEventResolve: (() => void) | null = null;
     let launchDeferred = false;
+    let launchRejected = false;
     const firstEventPromise = new Promise<void>(resolve => {
       firstEventResolve = resolve;
     });
@@ -5074,6 +5075,13 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
       onEvent: event => {
         if (event.type === 'provider_invocation_launch_deferred') {
           launchDeferred = true;
+        }
+        if (
+          event.type === 'provider_error' ||
+          event.type === 'error' ||
+          event.type === 'provider_invocation_in_progress'
+        ) {
+          launchRejected = true;
         }
         firstEventResolve?.();
         firstEventResolve = null;
@@ -5092,6 +5100,13 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
       void drainPromise.catch(() => undefined);
       return false;
     }
+    if (launchRejected) {
+      console.warn(
+        `[invokeSession] Provider rejected or reused the requested launch for session ${sessionId}`
+      );
+      void drainPromise.catch(() => undefined);
+      return false;
+    }
     if (startupResult !== 'event') {
       console.error(
         `[invokeSession] Provider stream ${startupResult === 'timeout' ? `emitted no event within ${INVOCATION_FIRST_EVENT_TIMEOUT_MS}ms` : 'ended before its first event'} for session ${sessionId}`
@@ -5105,6 +5120,12 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
       return false;
     }
     const drainResult = await drainPromise;
+    if (launchRejected) {
+      console.warn(
+        `[invokeSession] Provider rejected or reused the requested launch for session ${sessionId}`
+      );
+      return false;
+    }
     if (drainResult.stopped) {
       try {
         await reader.cancel();

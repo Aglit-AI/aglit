@@ -1026,16 +1026,20 @@ export const resolveHealthyLocalCodexSignedProxy = async (options?: {
 
 const buildAglitModelProxyEnv = async (
   provider: Provider | undefined,
-  publicAccessToken: string
+  publicAccessToken?: string | null,
+  resolvedLocalBaseUrl?: string | null
 ): Promise<Record<string, string>> => {
   const env: Record<string, string> = {
-    AGLIT_PUBLIC_API_ACCESS_TOKEN: publicAccessToken,
     AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: getAglitPublicModelProxyBaseUrl(),
+    ...(publicAccessToken ? { AGLIT_PUBLIC_API_ACCESS_TOKEN: publicAccessToken } : {}),
   };
   if (provider !== 'codex') {
     return env;
   }
-  const localBaseUrl = await resolveHealthyLocalCodexSignedProxy();
+  const localBaseUrl =
+    resolvedLocalBaseUrl === undefined
+      ? await resolveHealthyLocalCodexSignedProxy()
+      : resolvedLocalBaseUrl;
   if (!localBaseUrl) {
     return env;
   }
@@ -4437,6 +4441,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           }
         );
         const aglitPublicModelProxyToken = aglitPublicModelProxyTokenResolution.token;
+        const localCodexSignedProxyBaseUrl = await resolveHealthyLocalCodexSignedProxy();
         const providerPlanInfo = resolveAglitProviderPlanInfo(
           sessionOrchestratorService,
           availableProviders
@@ -4453,10 +4458,19 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           requiresVision: requiresAglitVisionRouting,
           availableProviders,
           providerPlanPriority,
-          publicModelProxyAvailable: Boolean(aglitPublicModelProxyToken),
+          publicModelProxyAvailable: Boolean(
+            aglitPublicModelProxyToken || localCodexSignedProxyBaseUrl
+          ),
           publicModelProxyOnly:
-            isRemoteAccessProviderRequest && Boolean(aglitPublicModelProxyToken),
+            isRemoteAccessProviderRequest &&
+            Boolean(aglitPublicModelProxyToken || localCodexSignedProxyBaseUrl),
         });
+        if (!aglitPublicModelProxyToken && localCodexSignedProxyBaseUrl) {
+          aglitRouteCandidates = aglitRouteCandidates.filter(
+            candidate =>
+              candidate.transport !== 'public-model-proxy' || candidate.provider === 'codex'
+          );
+        }
 
         if (aglitRouteCandidates.length === 0) {
           const routeTargets = effectiveAgentProviderSettings?.aglitRouteTargets ?? [];
@@ -4480,10 +4494,14 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         const publicModelProxyCandidateIndex = aglitRouteCandidates.findIndex(
           candidate => candidate.transport === 'public-model-proxy'
         );
-        if (publicModelProxyCandidateIndex >= 0 && aglitPublicModelProxyToken) {
+        if (
+          publicModelProxyCandidateIndex >= 0 &&
+          (aglitPublicModelProxyToken || localCodexSignedProxyBaseUrl)
+        ) {
           aglitModelProxyEnv = await buildAglitModelProxyEnv(
             effectiveProviderForAgent,
-            aglitPublicModelProxyToken
+            aglitPublicModelProxyToken,
+            localCodexSignedProxyBaseUrl
           );
         }
         appendAglitProxyDebugLog('aglit_route_resolution', {
@@ -4492,6 +4510,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           effectiveProviderForAgent,
           effectiveModelForAgent,
           hasPublicModelProxyToken: Boolean(aglitPublicModelProxyToken),
+          hasLocalCodexSignedProxy: Boolean(localCodexSignedProxyBaseUrl),
           publicModelProxyTokenSource: aglitPublicModelProxyTokenResolution.source,
           publicModelProxyTokenDiagnostics: aglitPublicModelProxyTokenResolution.diagnostics,
           hasModelProxyEnv: Boolean(aglitModelProxyEnv),
@@ -4529,7 +4548,15 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           requestScopedModelProxyToken,
           { allowDesktopTokenFallback: !isRemoteAccessProviderRequest }
         );
-        if (selectedProviderTransport === 'public-model-proxy' && !tokenResolution.token) {
+        const localCodexSignedProxyBaseUrl =
+          effectiveProviderForAgent === 'codex'
+            ? await resolveHealthyLocalCodexSignedProxy()
+            : null;
+        if (
+          selectedProviderTransport === 'public-model-proxy' &&
+          !tokenResolution.token &&
+          !localCodexSignedProxyBaseUrl
+        ) {
           const errorMsg =
             'The session model proxy credential is unavailable. Sign in again, then retry this message.';
           safeWrite({
@@ -4564,20 +4591,30 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           requestedModel: null,
           availableProviders,
           providerPlanPriority,
-          publicModelProxyAvailable: Boolean(tokenResolution.token),
-          publicModelProxyOnly: isRemoteAccessProviderRequest && Boolean(tokenResolution.token),
-        }).filter(
-          candidate =>
-            candidate.provider !== lockedCandidate.provider ||
-            candidate.transport !== lockedCandidate.transport
-        );
+          publicModelProxyAvailable: Boolean(tokenResolution.token || localCodexSignedProxyBaseUrl),
+          publicModelProxyOnly:
+            isRemoteAccessProviderRequest &&
+            Boolean(tokenResolution.token || localCodexSignedProxyBaseUrl),
+        })
+          .filter(
+            candidate =>
+              Boolean(tokenResolution.token) ||
+              candidate.transport !== 'public-model-proxy' ||
+              candidate.provider === 'codex'
+          )
+          .filter(
+            candidate =>
+              candidate.provider !== lockedCandidate.provider ||
+              candidate.transport !== lockedCandidate.transport
+          );
         aglitRouteCandidates = [lockedCandidate, ...fallbackCandidates];
         aglitRouteCandidateIndex = 0;
         aglitRoutedAttempt = true;
-        if (tokenResolution.token) {
+        if (tokenResolution.token || localCodexSignedProxyBaseUrl) {
           aglitModelProxyEnv = await buildAglitModelProxyEnv(
             effectiveProviderForAgent,
-            tokenResolution.token
+            tokenResolution.token,
+            localCodexSignedProxyBaseUrl
           );
         }
         selectedProviderForSession = lockedCandidate.provider;

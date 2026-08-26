@@ -13,7 +13,6 @@ import {
   TypedToolId,
   VisualFrame,
   deriveStreamTitle,
-  deriveToolIcon,
 } from '@aglit-ai/types';
 
 import { isTerminalStream, useLiveStreamStore } from '../../stores/liveStreamStore';
@@ -802,12 +801,7 @@ function FormattedToolRequestAndResponseComponent({
       })();
   const previewStreamIcon = hideStreamPreview
     ? null
-    : isBrowserToolPreview && hasTabScopedPreview
-      ? (deriveToolIcon('p1_browser') ??
-        previewStream?.appIcon ??
-        previewResolution?.streamIcon ??
-        null)
-      : (previewResolution?.streamIcon ?? null);
+    : (previewResolution?.streamIcon ?? previewStream?.appIcon ?? null);
 
   const resultRecord =
     result && typeof result === 'object' ? (result as Record<string, unknown>) : null;
@@ -970,6 +964,8 @@ function FormattedToolRequestAndResponseComponent({
           screenshotUrl={frameSrc}
           title={displayName}
           actionLabel={actionLabel}
+          outputLanguage={title === 'Query DOM' ? 'text' : 'json'}
+          forceReadableText={title === 'Query DOM'}
         />
       );
     }

@@ -408,6 +408,8 @@ interface BrowserJavaScriptResponsePreviewProps {
   screenshotUrl?: string;
   title?: string;
   actionLabel?: string;
+  outputLanguage?: string;
+  forceReadableText?: boolean;
 }
 
 /** Response preview - shows stdout/stderr from JS execution */
@@ -419,6 +421,8 @@ export const BrowserJavaScriptResponsePreview = memo(
     screenshotUrl,
     title,
     actionLabel,
+    outputLanguage = 'json',
+    forceReadableText = false,
   }: BrowserJavaScriptResponsePreviewProps) => {
     const { t } = useTypedTranslation();
     return (
@@ -448,14 +452,16 @@ export const BrowserJavaScriptResponsePreview = memo(
             language="text"
             textSize="xs"
             className="max-h-[100px] rounded border border-rose-500/40 bg-background text-foreground"
+            forceReadableText={forceReadableText}
           />
         )}
         {stdout && (
           <CodePreview
             value={typeof stdout === 'string' ? stdout : JSON.stringify(stdout, null, 2)}
-            language="json"
+            language={outputLanguage}
             textSize="xs"
             className="max-h-[120px] rounded border border-border bg-background text-foreground"
+            forceReadableText={forceReadableText}
           />
         )}
         {!stdout && !stderr && (

@@ -3,8 +3,10 @@ import { useTypedTranslation } from '@/i18n';
 import { memo, useMemo } from 'react';
 
 import { P1TerminalTypeOutput } from '@aglit-ai/types';
+import { Terminal } from 'lucide-react';
 
 import { TerminalStreamView } from '../../../live-stream/TerminalStreamView';
+import { ToolPreviewHeader } from '../../components/ToolPreviewHeader';
 import { ToolResponseProps, extractTypedOutput, normalizeTerminalOutput } from '../../shared';
 
 const resolveBusinessOutput = (value: unknown): string | undefined => {
@@ -76,25 +78,31 @@ export const TerminalTypeResponse = memo(
     }
 
     return (
-      <div className="h-[128px] min-h-[84px] w-full overflow-hidden rounded-lg">
-        <TerminalStreamView
-          content={
-            renderOutputPreview
-              ? terminalContent
-              : normalizedCommand
-                ? `$ ${normalizedCommand}`
-                : ''
-          }
-          title={
-            commandSuccess
-              ? t('toolResponse.commandExecuted')
-              : t('toolResponse.commandFailed', { exitCode: exitCode ?? '?' })
-          }
-          variant="compact"
-          interactive={false}
-          autoFocusTerminal={false}
-          hideFromAccessibility={false}
+      <div className="min-w-0 space-y-2">
+        <ToolPreviewHeader
+          icon={<Terminal size={12} />}
+          title={t('toolPreviews.terminal.snapshot')}
         />
+        <div className="h-[128px] min-h-[84px] w-full overflow-hidden rounded-lg">
+          <TerminalStreamView
+            content={
+              renderOutputPreview
+                ? terminalContent
+                : normalizedCommand
+                  ? `$ ${normalizedCommand}`
+                  : ''
+            }
+            title={
+              commandSuccess
+                ? t('toolResponse.commandExecuted')
+                : t('toolResponse.commandFailed', { exitCode: exitCode ?? '?' })
+            }
+            variant="compact"
+            interactive={false}
+            autoFocusTerminal={false}
+            hideFromAccessibility={false}
+          />
+        </div>
       </div>
     );
   }

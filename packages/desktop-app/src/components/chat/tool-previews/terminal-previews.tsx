@@ -75,15 +75,21 @@ export const TerminalSnapshotPreview = memo(
       fallbackContent ?? `${t('toolPreviews.terminal.commandsCapturedLabel')} ${commandCount}`;
 
     return (
-      <div className="h-[120px] min-h-[92px] w-full overflow-hidden rounded-lg">
-        <TerminalStreamView
-          content={terminalContent}
+      <div className="min-w-0 space-y-2">
+        <ToolPreviewHeader
+          icon={<Terminal size={12} />}
           title={t('toolPreviews.terminal.snapshot')}
-          variant="compact"
-          interactive={false}
-          autoFocusTerminal={false}
-          hideFromAccessibility={false}
         />
+        <div className="h-[120px] min-h-[92px] w-full overflow-hidden rounded-lg">
+          <TerminalStreamView
+            content={terminalContent}
+            title={t('toolPreviews.terminal.snapshot')}
+            variant="compact"
+            interactive={false}
+            autoFocusTerminal={false}
+            hideFromAccessibility={false}
+          />
+        </div>
       </div>
     );
   }

@@ -225,9 +225,15 @@ const coerceVisualFrame = (value: unknown): VisualFrame | null => {
   const record = value as Record<string, unknown>;
   const pathCandidates = [
     record.sessionAssetUri,
+    record.latestFrameSessionAssetUri,
+    record.imageAssetUri,
     record.path,
     record.screenshotPath,
+    record.screenshotUri,
     record.assetPath,
+    record.latestFrameHostPath,
+    record.latestFrameLocalPath,
+    record.localPath,
     record.url,
     record.localUri,
   ];
@@ -324,6 +330,12 @@ const METADATA_PATH_KEYS = [
   'screenshotPath',
   'thumbnailPath',
   'sessionAssetUri',
+  'latestFrameSessionAssetUri',
+  'imageAssetUri',
+  'screenshotUri',
+  'latestFrameHostPath',
+  'latestFrameLocalPath',
+  'localPath',
 ] as const;
 
 const resolveFrameFromMetadata = (metadata?: Record<string, any>): VisualFrame | null => {

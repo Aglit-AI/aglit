@@ -341,13 +341,6 @@ export const resolveToolAppIcon = (
     return null;
   }
 
-  if (
-    shouldUseStableCoreToolIcon(resolvedToolId) ||
-    shouldUseStableCoreToolIcon(execution.toolName)
-  ) {
-    return deriveToolIcon(resolveStableCoreToolIconId(resolvedToolId || execution.toolName));
-  }
-
   const executionMetadata = toRecord(execution.metadata);
   const executionMeta = toRecord((execution as ToolExecutionRecord & { _meta?: unknown })._meta);
   const executionResult = toRecord(execution.result);
@@ -405,6 +398,16 @@ export const resolveToolAppIcon = (
       });
     }
     return selected;
+  }
+
+  // Backend execution/presentation metadata is authoritative. Browser actions carry the
+  // canonical Chrome icon there, so only fall back to the stable core icon when no backend
+  // icon was provided. This also keeps terminal identity stable for legacy executions.
+  if (
+    shouldUseStableCoreToolIcon(resolvedToolId) ||
+    shouldUseStableCoreToolIcon(execution.toolName)
+  ) {
+    return deriveToolIcon(resolveStableCoreToolIconId(resolvedToolId || execution.toolName));
   }
 
   const websiteCandidates: Array<unknown> = [
