@@ -180,6 +180,7 @@ try {
   $recoveryDir = Join-Path $windowsRoot 'ProgramData\Aglit AI\managed-guest-recovery'
   New-Item -ItemType Directory -Path $recoveryDir -Force | Out-Null
   $cmdPath = Join-Path $recoveryDir 'recover-managed-windows-account.cmd'
+  $guestCmdPath = 'C:\ProgramData\Aglit AI\managed-guest-recovery\recover-managed-windows-account.cmd'
   $logPath = 'C:\ProgramData\Aglit AI\managed-guest-recovery\recover-managed-windows-account.log'
   $serviceName = 'AglitManagedGuestCredentialRecovery'
   $escapedUser = $GuestUser.Replace('"', '\"')
@@ -210,7 +211,7 @@ endlocal
   New-ItemProperty -Path $serviceKey -Name Start -PropertyType DWord -Value 2 -Force | Out-Null
   New-ItemProperty -Path $serviceKey -Name ErrorControl -PropertyType DWord -Value 1 -Force | Out-Null
   New-ItemProperty -Path $serviceKey -Name ObjectName -PropertyType String -Value 'LocalSystem' -Force | Out-Null
-  New-ItemProperty -Path $serviceKey -Name ImagePath -PropertyType ExpandString -Value "cmd.exe /c `"$cmdPath`"" -Force | Out-Null
+  New-ItemProperty -Path $serviceKey -Name ImagePath -PropertyType ExpandString -Value "cmd.exe /c `"$guestCmdPath`"" -Force | Out-Null
   Write-Output "[windows-credential-recovery] installed temporary offline service $serviceName"
 } finally {
   if ($offlineHiveLoaded) {
