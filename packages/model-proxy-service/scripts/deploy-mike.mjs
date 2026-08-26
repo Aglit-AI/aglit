@@ -78,7 +78,7 @@ const responsesStatefulRewrite =
 const responsesCompactThresholdTokens =
   flagValue('--responses-compact-threshold-tokens') ||
   process.env.MODEL_PROXY_CODEX_RESPONSES_COMPACT_THRESHOLD_TOKENS ||
-  '160000';
+  null;
 const forceReasoningEffort =
   flagValue('--force-reasoning-effort') ||
   process.env.MODEL_PROXY_CODEX_FORCE_REASONING_EFFORT ||
