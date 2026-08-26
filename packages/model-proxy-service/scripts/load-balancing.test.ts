@@ -24,7 +24,7 @@ const close = (server: http.Server): Promise<void> =>
     })
   );
 
-test('healthy Codex homes receive requests in round-robin order', async () => {
+test('balances unrelated requests and keeps prompt-cache sessions on one Codex home', async () => {
   const homes = ['a', 'b', 'c'].map(name => mkdtempSync(join(tmpdir(), `model-proxy-${name}-`)));
   const tokens = ['token-a', 'token-b', 'token-c'];
   homes.forEach((home, index) => {
@@ -76,10 +76,25 @@ test('healthy Codex homes receive requests in round-robin order', async () => {
       'Bearer token-b',
       'Bearer token-c',
     ]);
+    for (let index = 0; index < 3; index += 1) {
+      const response = await fetch(`http://127.0.0.1:${proxyPort}/v1/responses`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          model: 'gpt-5.6-sol',
+          input: `sticky-request-${index}`,
+          prompt_cache_key: 'same-codex-session',
+          stream: true,
+        }),
+      });
+      assert.equal(response.status, 200);
+      await response.text();
+    }
+    assert.equal(new Set(authorizations.slice(6)).size, 1);
     const health = (await fetch(`http://127.0.0.1:${proxyPort}/health`).then(response =>
       response.json()
     )) as { codexHomeSelectionStrategy?: string };
-    assert.equal(health.codexHomeSelectionStrategy, 'round_robin');
+    assert.equal(health.codexHomeSelectionStrategy, 'session_affinity');
   } finally {
     await close(proxy);
     await close(backend);

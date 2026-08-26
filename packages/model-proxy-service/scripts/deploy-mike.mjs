@@ -427,8 +427,8 @@ wait_for_model_proxy_health() {
         fi
       fi
       selection_strategy="$(HEALTH_JSON="$health_json" "$node_bin" -e 'const health=JSON.parse(process.env.HEALTH_JSON||"{}"); console.log(health.codexHomeSelectionStrategy ?? "")')"
-      if [ "$selection_strategy" != "round_robin" ]; then
-        echo "model proxy selection strategy is $selection_strategy, expected round_robin" >&2
+      if [ "$selection_strategy" != "session_affinity" ]; then
+        echo "model proxy selection strategy is $selection_strategy, expected session_affinity" >&2
         return 2
       fi
       return 0

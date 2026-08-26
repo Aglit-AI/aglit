@@ -565,6 +565,21 @@ const responseContinuationKey = (
   return `fallback:${fallbackParts.join(':')}`;
 };
 
+const resolveCodexHomeAffinityKey = (
+  body: Buffer,
+  metadata: { sessionId: string | null }
+): string | null => {
+  const parsed = safeJsonParse(body);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return metadata.sessionId ? `session:${metadata.sessionId}` : null;
+  }
+  const promptCacheKey = stringField((parsed as Record<string, unknown>).prompt_cache_key);
+  if (promptCacheKey) {
+    return `prompt:${promptCacheKey}`;
+  }
+  return metadata.sessionId ? `session:${metadata.sessionId}` : null;
+};
+
 const startsWithJsonItems = (items: string[], prefix: string[]): boolean => {
   if (prefix.length > items.length) {
     return false;
@@ -1619,6 +1634,19 @@ const selectNextCodexHomeIndexForPool = (
       : ((current % homeCount) + homeCount) % homeCount;
   state.nextCodexHomeIndexesByPool.set(key, (selected + 1) % homeCount);
   return selected;
+};
+
+const selectCodexHomeIndexForRequest = (
+  state: RuntimeState,
+  poolId: string,
+  homeCount: number,
+  affinityKey: string | null
+): number => {
+  if (!affinityKey || homeCount <= 0) {
+    return selectNextCodexHomeIndexForPool(state, poolId, homeCount);
+  }
+  const digest = createHash('sha256').update(`${poolId}\n${affinityKey}`).digest();
+  return digest.readUInt32BE(0) % homeCount;
 };
 
 const advanceCodexHomeIndex = (
@@ -3000,7 +3028,7 @@ const handleStatusRequest = async (
         ? {
             codexHomePoolSize: codexHomes.length,
             activeCodexHomeIndex,
-            codexHomeSelectionStrategy: 'round_robin',
+            codexHomeSelectionStrategy: 'session_affinity',
             unavailableCodexHomes,
             codexRetryAfterQuotaRotation: config.codexRetryAfterQuotaRotation,
             codexDisableFastPriorityServiceTier: config.codexDisableFastPriorityServiceTier,
@@ -3014,7 +3042,8 @@ const resolveManagedCodexAccessToken = async (
   config: ServiceConfig,
   runtimeState: RuntimeState,
   attemptMetrics: UpstreamAttemptMetrics,
-  pool: CodexPoolResolution
+  pool: CodexPoolResolution,
+  affinityKey: string | null = null
 ): Promise<{ token: string; codexHome: string } | { error: string; quotaReason?: string }> => {
   const codexHomes = pool.homes;
   attemptMetrics.codexHomePoolSize = codexHomes.length;
@@ -3022,7 +3051,12 @@ const resolveManagedCodexAccessToken = async (
     return { error: 'Codex auth token is unavailable for the model proxy.' };
   }
 
-  let activeIndex = selectNextCodexHomeIndexForPool(runtimeState, pool.poolId, codexHomes.length);
+  let activeIndex = selectCodexHomeIndexForRequest(
+    runtimeState,
+    pool.poolId,
+    codexHomes.length,
+    affinityKey
+  );
   let lastError = 'Codex auth token is unavailable for the model proxy.';
   let lastQuotaReason: string | undefined;
 
@@ -3095,7 +3129,8 @@ const handleCodexBackendProxyRequest = async (
   runtimeState: RuntimeState,
   responseMetrics: ResponseMetrics,
   attemptMetrics: UpstreamAttemptMetrics,
-  pool: CodexPoolResolution
+  pool: CodexPoolResolution,
+  affinityKey: string | null
 ) => {
   const upstreamUrl = resolveCodexBackendUrl(req.url, config);
   const retryableBody = (() => {
@@ -3133,7 +3168,12 @@ const handleCodexBackendProxyRequest = async (
     return;
   }
 
-  const startIndex = selectNextCodexHomeIndexForPool(runtimeState, pool.poolId, codexHomes.length);
+  const startIndex = selectCodexHomeIndexForRequest(
+    runtimeState,
+    pool.poolId,
+    codexHomes.length,
+    affinityKey
+  );
   let activeIndex = startIndex;
   let upstream: globalThis.Response | null = null;
   let lastModelCompatibilityResponse: globalThis.Response | null = null;
@@ -3422,10 +3462,17 @@ const handleNativeCodexBackendRelayRequest = async (
   runtimeState: RuntimeState,
   responseMetrics: ResponseMetrics,
   attemptMetrics: UpstreamAttemptMetrics,
-  pool: CodexPoolResolution
+  pool: CodexPoolResolution,
+  affinityKey: string | null
 ) => {
   const upstreamUrl = resolveNativeCodexBackendUrl(req.url, config);
-  let auth = await resolveManagedCodexAccessToken(config, runtimeState, attemptMetrics, pool);
+  let auth = await resolveManagedCodexAccessToken(
+    config,
+    runtimeState,
+    attemptMetrics,
+    pool,
+    affinityKey
+  );
   if ('error' in auth) {
     json(res, auth.quotaReason ? 429 : 502, {
       error: auth.quotaReason ? 'Quota Exceeded' : 'Bad Gateway',
@@ -3453,7 +3500,8 @@ const handleNativeCodexBackendRelayRequest = async (
         config,
         runtimeState,
         attemptMetrics,
-        pool
+        pool,
+        affinityKey
       );
       if ('error' in retriedAuth) {
         json(res, retriedAuth.quotaReason ? 429 : 502, {
@@ -4160,7 +4208,7 @@ const handleProxyRequest = async (
       grokHomePoolSize: grokHomes.length,
       grokEnabled: grokHomes.length > 0 || Boolean(config.grokApiKey?.trim()),
       codexHomePoolSize: codexHomes.length,
-      codexHomeSelectionStrategy: 'round_robin',
+      codexHomeSelectionStrategy: 'session_affinity',
       activeCodexHomeIndex:
         codexHomes.length > 0
           ? normalizeActiveCodexHomeIndex(runtimeState, codexHomes.length)
@@ -4190,6 +4238,9 @@ const handleProxyRequest = async (
     (req.url === '/v1/responses' ||
       req.url.startsWith('/v1/responses?') ||
       requestPathname === '/backend-api/codex/responses');
+  const codexHomeAffinityKey = isCodexResponsesRequest
+    ? resolveCodexHomeAffinityKey(body, { sessionId })
+    : null;
   requestSizeGuard = {
     enabled: codexMaxResponsesBodyBytes !== null,
     applied: false,
@@ -4261,7 +4312,8 @@ const handleProxyRequest = async (
       runtimeState,
       responseMetrics,
       attemptMetrics,
-      codexPool
+      codexPool,
+      codexHomeAffinityKey
     );
     updateResponsesContinuationState(runtimeState, responsesContinuationCapture, responseMetrics);
     return;
@@ -4312,7 +4364,8 @@ const handleProxyRequest = async (
       runtimeState,
       responseMetrics,
       attemptMetrics,
-      codexPool
+      codexPool,
+      codexHomeAffinityKey
     );
     updateResponsesContinuationState(runtimeState, responsesContinuationCapture, responseMetrics);
     return;
