@@ -535,6 +535,17 @@ SSH_HOSTNAME="${SSH_HOST#*@}"
 if ssh -G "$SSH_HOSTNAME" 2>/dev/null | grep -qi '^warnweakcrypto '; then
   SSH_ARGS+=(-o WarnWeakCrypto=no)
 fi
+if [[ "$PASSWORD_SOURCE" == "guest-password-fallback" ]] &&
+  ssh \
+    -o BatchMode=yes \
+    -o PreferredAuthentications=publickey \
+    -o PasswordAuthentication=no \
+    "${SSH_ARGS[@]}" \
+    "$SSH_HOST" \
+    "echo AGLIT_PUBLICKEY_READY" >/dev/null 2>&1; then
+  PASSWORD=""
+  PASSWORD_SOURCE="verified-publickey"
+fi
 if [[ -n "$PASSWORD" ]]; then
   if ! command -v sshpass >/dev/null 2>&1; then
     echo "sshpass is required when AGLIT_MANAGED_WINDOWS_PASSWORD or IRIS_PASSWORD is set" >&2
