@@ -1598,7 +1598,8 @@ if (-not [string]::IsNullOrWhiteSpace($backupPath) -and (Test-Path -LiteralPath 
   do {
     Start-Sleep -Seconds 3
     $heartbeat = Get-VMIntegrationService -VMName $vmName -Name 'Heartbeat' -ErrorAction SilentlyContinue
-    if ($heartbeat -and $heartbeat.PrimaryStatusDescription -match 'OK') {
+    $runningVm = Get-VM -Name $vmName -ErrorAction SilentlyContinue
+    if ($runningVm -and $runningVm.Uptime.TotalSeconds -ge 15 -and $heartbeat -and $heartbeat.PrimaryStatusDescription -match 'OK') {
       $heartbeatOk = $true
       break
     }
@@ -1643,8 +1644,9 @@ if (-not [string]::IsNullOrWhiteSpace($backupPath) -and (Test-Path -LiteralPath 
     do {
       Start-Sleep -Seconds 3
       $heartbeat = Get-VMIntegrationService -VMName $vmName -Name 'Heartbeat' -ErrorAction SilentlyContinue
-    } while ((-not $heartbeat -or $heartbeat.PrimaryStatusDescription -notmatch 'OK') -and (Get-Date) -lt $restartDeadline)
-    if (-not $heartbeat -or $heartbeat.PrimaryStatusDescription -notmatch 'OK') {
+      $runningVm = Get-VM -Name $vmName -ErrorAction SilentlyContinue
+    } while ((-not $runningVm -or $runningVm.Uptime.TotalSeconds -lt 15 -or -not $heartbeat -or $heartbeat.PrimaryStatusDescription -notmatch 'OK') -and (Get-Date) -lt $restartDeadline)
+    if (-not $runningVm -or $runningVm.Uptime.TotalSeconds -lt 15 -or -not $heartbeat -or $heartbeat.PrimaryStatusDescription -notmatch 'OK') {
       throw "Restored VM $vmName did not recover heartbeat after identity seeding"
     }
     Start-Sleep -Seconds 20
