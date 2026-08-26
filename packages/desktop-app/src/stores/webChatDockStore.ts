@@ -109,7 +109,28 @@ export const filterUniversalDockChats = (
   options?: { excludeSessionId?: string | null }
 ): MiniChatDescriptor[] => {
   const excludeSessionId = options?.excludeSessionId?.trim() || null;
-  return chats.filter(chat => !excludeSessionId || chat.sessionId !== excludeSessionId);
+  return chats
+    .filter(chat => !excludeSessionId || chat.sessionId !== excludeSessionId)
+    .slice(-MAX_MINI_CHATS);
+};
+
+export const limitDockChatsPerScope = (chats: MiniChatDescriptor[]): MiniChatDescriptor[] => {
+  const scopeCounts = new Map<string | null, number>();
+  const limited: MiniChatDescriptor[] = [];
+  for (let index = chats.length - 1; index >= 0; index -= 1) {
+    const chat = chats[index];
+    const scopeKey = buildMiniChatDockScopeKey({
+      deviceId: chat.deviceId,
+      workspaceId: chat.workspaceId,
+    });
+    const count = scopeCounts.get(scopeKey) ?? 0;
+    if (count >= MAX_MINI_CHATS) {
+      continue;
+    }
+    scopeCounts.set(scopeKey, count + 1);
+    limited.push(chat);
+  }
+  return limited.reverse();
 };
 
 const mergeOpenedDockChat = (
@@ -130,7 +151,7 @@ const mergeOpenedDockChat = (
       deviceId: chat.deviceId,
       workspaceId: chat.workspaceId,
     });
-    if (scopeKey && chatScope === scopeKey) {
+    if (chatScope === scopeKey) {
       scoped.push(chat);
       return;
     }
@@ -186,7 +207,9 @@ const readPersistedChats = (): MiniChatDescriptor[] => {
     if (!Array.isArray(value)) {
       return [];
     }
-    return value.map(normalizeChat).filter((chat): chat is MiniChatDescriptor => Boolean(chat));
+    return limitDockChatsPerScope(
+      value.map(normalizeChat).filter((chat): chat is MiniChatDescriptor => Boolean(chat))
+    );
   } catch {
     return [];
   }

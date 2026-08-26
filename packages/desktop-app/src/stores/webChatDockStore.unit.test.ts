@@ -5,6 +5,7 @@ import {
   type MiniChatDescriptor,
   filterDockChatsForEmployee,
   filterUniversalDockChats,
+  limitDockChatsPerScope,
   useWebChatDockStore,
 } from './webChatDockStore';
 
@@ -95,6 +96,28 @@ describe('filterUniversalDockChats', () => {
       }).map(item => item.sessionId)
     ).toEqual(['myra-1']);
   });
+
+  it('only mounts the most recent chats across employee scopes', () => {
+    const chats = Array.from({ length: MAX_MINI_CHATS + 2 }, (_, index) =>
+      chat(`session-${index}`, `device-${index}`, 'workspace-1')
+    );
+
+    expect(filterUniversalDockChats(chats).map(item => item.sessionId)).toEqual(
+      chats.slice(-MAX_MINI_CHATS).map(item => item.sessionId)
+    );
+  });
+});
+
+describe('limitDockChatsPerScope', () => {
+  it('caps unscoped persisted chats without changing their order', () => {
+    const chats = Array.from({ length: MAX_MINI_CHATS + 2 }, (_, index) =>
+      chat(`session-${index}`, null, null)
+    );
+
+    expect(limitDockChatsPerScope(chats).map(item => item.sessionId)).toEqual(
+      chats.slice(-MAX_MINI_CHATS).map(item => item.sessionId)
+    );
+  });
 });
 
 describe('web chat dock persistence', () => {
@@ -151,5 +174,15 @@ describe('web chat dock persistence', () => {
       .getState()
       .chats.find(item => item.sessionId === 'session-open');
     expect(restored?.minimized).toBe(false);
+  });
+
+  it('caps unscoped chats as they are opened', () => {
+    for (let index = 0; index < MAX_MINI_CHATS + 2; index += 1) {
+      useWebChatDockStore.getState().openChat(chat(`session-${index}`, null, null));
+    }
+
+    expect(useWebChatDockStore.getState().chats.map(item => item.sessionId)).toEqual(
+      Array.from({ length: MAX_MINI_CHATS }, (_, index) => `session-${index + 2}`)
+    );
   });
 });
