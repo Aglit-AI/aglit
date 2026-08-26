@@ -752,6 +752,28 @@ describe('CodexAdapter prepareSession', () => {
     expect(config).toContain('requires_openai_auth = false');
   });
 
+  it('prefers a healthy local signed proxy over the public proxy for Codex resumes', () => {
+    const adapter = new CodexAdapter();
+
+    const config = adapter.buildConfig({
+      agentId: 'agent-test',
+      sessionId: 'session-test',
+      commandPath: '/tmp/mcp-stdio-server.js',
+      projectPath: '/tmp/project',
+      env: {
+        AGLIT_PUBLIC_API_ACCESS_TOKEN: 'public-token',
+        AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: 'https://app.aglit.ai/api/models/v1',
+        AGLIT_PROXY_DUMMY_TOKEN: 'local-signed-proxy',
+        AGLIT_LOCAL_MODEL_PROXY_BASE_URL: 'http://127.0.0.1:49281/backend-api/codex',
+        AGLIT_PREFER_LOCAL_MODEL_PROXY: '1',
+      },
+    });
+
+    expect(config).toContain('base_url = "http://127.0.0.1:49281/backend-api/codex"');
+    expect(config).toContain('env_key = "AGLIT_PROXY_DUMMY_TOKEN"');
+    expect(config).not.toContain('base_url = "https://app.aglit.ai/api/models/v1"');
+  });
+
   it('configures Codex to use the local Aglit model provider from process env when explicitly forced', () => {
     const adapter = new CodexAdapter();
     const previousToken = process.env.AGLIT_PROXY_DUMMY_TOKEN;

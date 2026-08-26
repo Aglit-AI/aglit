@@ -30,6 +30,7 @@ import {
   readSessionProviderLockFromConversation,
   resolveAglitPublicModelProxyAccessToken,
   resolveNativeSearchWorkspacePathForTest,
+  resolveHealthyLocalCodexSignedProxy,
   resolveOptionalProviderContextForTest,
   resolveWorkspaceRootForTest,
   resolveVisiblePendingFollowUp,
@@ -39,6 +40,26 @@ import {
 } from './provider-request-handler';
 import { PathManager } from '../../utils/path-manager';
 import { appendSessionTimelineEntry } from '../chat/session-timeline-log';
+
+describe('local Codex signed proxy routing', () => {
+  it('uses the local proxy only when its HTTP/2 upstream is connected', async () => {
+    const healthyFetch = jest.fn(async () => ({
+      ok: true,
+      json: async () => ({ ok: true, upstreamSessionConnected: true }),
+    })) as unknown as typeof fetch;
+    const disconnectedFetch = jest.fn(async () => ({
+      ok: true,
+      json: async () => ({ ok: true, upstreamSessionConnected: false }),
+    })) as unknown as typeof fetch;
+
+    await expect(resolveHealthyLocalCodexSignedProxy({ fetchImpl: healthyFetch })).resolves.toBe(
+      'http://127.0.0.1:49281/backend-api/codex'
+    );
+    await expect(
+      resolveHealthyLocalCodexSignedProxy({ fetchImpl: disconnectedFetch })
+    ).resolves.toBeNull();
+  });
+});
 
 describe('concrete session provider lock', () => {
   it('skips the abstract Aglit router and locks the routed provider', () => {

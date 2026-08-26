@@ -81,10 +81,13 @@ const HARD_QUOTA_TOKENS = [
 const TRANSIENT_PROVIDER_TRANSPORT_ERROR_PATTERN =
   /\b(?:REST API error:\s*50[234]|Tunnel Error \(HTTP 50[234]\)|HTTP 50[234]|Bad Gateway|Gateway Timeout)\b/i;
 const RECOVERABLE_CODEX_NEGOTIATION_ERROR_PATTERN = /\bstore must be set to false\b/i;
+const RECOVERABLE_CODEX_COMPACTION_ERROR_PATTERN =
+  /does not support server-side compaction|"param"\s*:\s*"compact_threshold"/i;
 
 export const isTransientProviderTransportError = (message: string): boolean =>
   TRANSIENT_PROVIDER_TRANSPORT_ERROR_PATTERN.test(message) ||
-  RECOVERABLE_CODEX_NEGOTIATION_ERROR_PATTERN.test(message);
+  RECOVERABLE_CODEX_NEGOTIATION_ERROR_PATTERN.test(message) ||
+  RECOVERABLE_CODEX_COMPACTION_ERROR_PATTERN.test(message);
 
 type ProviderEventPrimitive = string | number | boolean | null;
 type ProviderEventValue = ProviderEventPrimitive | ProviderEventMap | ProviderEventValue[];

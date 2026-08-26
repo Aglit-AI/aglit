@@ -986,6 +986,67 @@ const appendAglitProxyDebugLog = (event: string, payload: Record<string, unknown
   } catch {}
 };
 
+const DEFAULT_LOCAL_CODEX_SIGNED_PROXY_BASE_URL = 'http://127.0.0.1:49281/backend-api/codex';
+
+export const resolveHealthyLocalCodexSignedProxy = async (options?: {
+  baseUrl?: string;
+  timeoutMs?: number;
+  fetchImpl?: typeof fetch;
+}): Promise<string | null> => {
+  const baseUrl = (
+    options?.baseUrl ||
+    process.env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL ||
+    DEFAULT_LOCAL_CODEX_SIGNED_PROXY_BASE_URL
+  )
+    .trim()
+    .replace(/\/+$/, '');
+  const timeoutMs = Math.max(50, options?.timeoutMs ?? 350);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  timeout.unref?.();
+  try {
+    const healthUrl = new URL('/health', `${baseUrl}/`).toString();
+    const response = await (options?.fetchImpl ?? fetch)(healthUrl, {
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      return null;
+    }
+    const health = (await response.json()) as {
+      ok?: unknown;
+      upstreamSessionConnected?: unknown;
+    };
+    return health.ok === true && health.upstreamSessionConnected === true ? baseUrl : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+};
+
+const buildAglitModelProxyEnv = async (
+  provider: Provider | undefined,
+  publicAccessToken: string
+): Promise<Record<string, string>> => {
+  const env: Record<string, string> = {
+    AGLIT_PUBLIC_API_ACCESS_TOKEN: publicAccessToken,
+    AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: getAglitPublicModelProxyBaseUrl(),
+  };
+  if (provider !== 'codex') {
+    return env;
+  }
+  const localBaseUrl = await resolveHealthyLocalCodexSignedProxy();
+  if (!localBaseUrl) {
+    return env;
+  }
+  return {
+    ...env,
+    AGLIT_PROXY_DUMMY_TOKEN: 'local-signed-proxy',
+    AGLIT_LOCAL_MODEL_PROXY_BASE_URL: localBaseUrl,
+    AGLIT_PREFER_LOCAL_MODEL_PROXY: '1',
+  };
+};
+
 const appendSessionProviderDebugLog = (
   sessionPath: string | null | undefined,
   event: string,
@@ -4420,10 +4481,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           candidate => candidate.transport === 'public-model-proxy'
         );
         if (publicModelProxyCandidateIndex >= 0 && aglitPublicModelProxyToken) {
-          aglitModelProxyEnv = {
-            AGLIT_PUBLIC_API_ACCESS_TOKEN: aglitPublicModelProxyToken,
-            AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: getAglitPublicModelProxyBaseUrl(),
-          };
+          aglitModelProxyEnv = await buildAglitModelProxyEnv(
+            effectiveProviderForAgent,
+            aglitPublicModelProxyToken
+          );
         }
         appendAglitProxyDebugLog('aglit_route_resolution', {
           agentId,
@@ -4434,6 +4495,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           publicModelProxyTokenSource: aglitPublicModelProxyTokenResolution.source,
           publicModelProxyTokenDiagnostics: aglitPublicModelProxyTokenResolution.diagnostics,
           hasModelProxyEnv: Boolean(aglitModelProxyEnv),
+          usesLocalCodexSignedProxy: aglitModelProxyEnv?.AGLIT_PREFER_LOCAL_MODEL_PROXY === '1',
           candidateCount: aglitRouteCandidates.length,
           candidateTransports: aglitRouteCandidates.map(candidate => candidate.transport),
         });
@@ -4513,10 +4575,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         aglitRouteCandidateIndex = 0;
         aglitRoutedAttempt = true;
         if (tokenResolution.token) {
-          aglitModelProxyEnv = {
-            AGLIT_PUBLIC_API_ACCESS_TOKEN: tokenResolution.token,
-            AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: getAglitPublicModelProxyBaseUrl(),
-          };
+          aglitModelProxyEnv = await buildAglitModelProxyEnv(
+            effectiveProviderForAgent,
+            tokenResolution.token
+          );
         }
         selectedProviderForSession = lockedCandidate.provider;
         selectedModelForSession = lockedCandidate.model;

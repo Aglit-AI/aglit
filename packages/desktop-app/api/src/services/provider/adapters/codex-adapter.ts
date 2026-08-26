@@ -959,14 +959,17 @@ export class CodexAdapter implements ProviderAdapter {
     });
     const publicModelProxyToken = env.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim();
     const localProxyDummyToken = env.AGLIT_PROXY_DUMMY_TOKEN?.trim();
+    const preferLocalModelProxy =
+      env.AGLIT_PREFER_LOCAL_MODEL_PROXY === '1' && Boolean(localProxyDummyToken);
     const useAglitModelProvider =
       Boolean(publicModelProxyToken || localProxyDummyToken) &&
       shouldForceAglitCodexModelProvider(env);
-    const aglitModelProviderEnvKey = publicModelProxyToken
-      ? 'AGLIT_PUBLIC_API_ACCESS_TOKEN'
-      : 'AGLIT_PROXY_DUMMY_TOKEN';
+    const aglitModelProviderEnvKey =
+      publicModelProxyToken && !preferLocalModelProxy
+        ? 'AGLIT_PUBLIC_API_ACCESS_TOKEN'
+        : 'AGLIT_PROXY_DUMMY_TOKEN';
     const aglitModelProviderBaseUrl = (
-      publicModelProxyToken
+      publicModelProxyToken && !preferLocalModelProxy
         ? env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL || 'https://app.aglit.ai/api/models/v1'
         : env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL || 'http://127.0.0.1:49281/backend-api/codex'
     )
