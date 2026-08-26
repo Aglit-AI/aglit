@@ -439,3 +439,72 @@ test('signed Codex proxy fails an idle HTTP/2 stream instead of leaving the clie
     await close(upstream);
   }
 });
+
+test('signed Codex proxy releases a request when its HTTP/2 session disconnects mid-stream', async () => {
+  const upstream = http2.createServer();
+  upstream.on('stream', stream => {
+    stream.respond({ ':status': 200, 'content-type': 'text/event-stream' });
+    stream.write('data: started\n\n');
+    setTimeout(() => stream.session.destroy(), 25);
+  });
+  await listen(upstream);
+
+  const proxyPort = await getFreePort();
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const privateKeyBase64 = privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64');
+  const proxy = spawn(process.execPath, ['scripts/tools/aglit-codex-signed-proxy.js'], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY: privateKeyBase64,
+      AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2: '1',
+      AGLIT_CODEX_SIGNED_PROXY_PORT: String(proxyPort),
+      MODEL_WORKER_BASE_URL: `http://127.0.0.1:${upstream.address().port}`,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+  let stderr = '';
+  proxy.stderr.on('data', chunk => {
+    stderr += chunk.toString();
+  });
+
+  try {
+    await new Promise((resolve, reject) => {
+      let stdout = '';
+      const timeout = setTimeout(
+        () => reject(new Error(`proxy startup timed out: ${stderr}`)),
+        5_000
+      );
+      proxy.stdout.on('data', chunk => {
+        stdout += chunk.toString();
+        if (stdout.includes(`http://127.0.0.1:${proxyPort}`)) {
+          clearTimeout(timeout);
+          resolve();
+        }
+      });
+      proxy.once('exit', code => {
+        clearTimeout(timeout);
+        reject(new Error(`proxy exited early with code ${code}: ${stderr}`));
+      });
+    });
+
+    const response = await fetch(`http://127.0.0.1:${proxyPort}/v1/models`);
+    await assert.rejects(response.text());
+
+    let health;
+    const deadline = Date.now() + 2_000;
+    do {
+      health = await fetch(`http://127.0.0.1:${proxyPort}/health`).then(result => result.json());
+      if (health.upstreamActiveStreams === 0) break;
+      await new Promise(resolve => setTimeout(resolve, 20));
+    } while (Date.now() < deadline);
+
+    assert.equal(health.upstreamSessionConnected, false);
+    assert.equal(health.upstreamActiveStreams, 0);
+    assert.equal(health.upstreamQueuedRequests, 0);
+  } finally {
+    proxy.kill('SIGTERM');
+    await close(upstream);
+  }
+});

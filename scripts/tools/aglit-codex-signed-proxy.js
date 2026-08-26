@@ -257,16 +257,28 @@ function createHttp2SessionPool(targetBaseUrl, options = {}) {
   const sessionStreams = new Map();
 
   const failSessionStreams = (candidate, error) => {
-    const streams = sessionStreams.get(candidate);
-    if (!streams) return;
+    const records = sessionStreams.get(candidate);
+    if (!records) return;
     sessionStreams.delete(candidate);
-    for (const stream of streams) {
-      if (!stream.closed && !stream.destroyed) stream.destroy(error);
+    const failure =
+      error ||
+      Object.assign(new Error('HTTP/2 upstream session closed.'), {
+        code: 'AGLIT_PROXY_UPSTREAM_SESSION_CLOSED',
+      });
+    for (const record of records) {
+      record.fail(failure);
+      if (!record.stream.closed) {
+        record.stream.close(http2.constants.NGHTTP2_CANCEL);
+      }
+      if (!record.stream.destroyed) record.stream.destroy(failure);
     }
   };
 
   const invalidate = (candidate, error) => {
-    if (candidate && session !== candidate) return;
+    if (candidate && session !== candidate) {
+      failSessionStreams(candidate, error);
+      return;
+    }
     const previous = session;
     session = null;
     if (previous) {
@@ -384,9 +396,35 @@ function createHttp2SessionPool(targetBaseUrl, options = {}) {
           const client = await connect();
           try {
             const stream = client.request(headers, { endStream: body.length === 0 });
-            const streams = sessionStreams.get(client) || new Set();
-            streams.add(stream);
-            sessionStreams.set(client, streams);
+            const records = sessionStreams.get(client) || new Set();
+            let countedActive = false;
+            let finished = false;
+            let rejectSessionFailure;
+            const sessionFailure = new Promise((_, reject) => {
+              rejectSessionFailure = reject;
+            });
+            const record = {
+              stream,
+              fail(error) {
+                if (finished) return;
+                rejectSessionFailure(error);
+                this.finish();
+              },
+              finish() {
+                if (finished) return;
+                finished = true;
+                records.delete(record);
+                if (records.size === 0) sessionStreams.delete(client);
+                if (countedActive) activeStreams = Math.max(0, activeStreams - 1);
+              },
+              markActive() {
+                if (finished || countedActive) return;
+                countedActive = true;
+                activeStreams += 1;
+              },
+            };
+            records.add(record);
+            sessionStreams.set(client, records);
             const idleTimeoutMs = options.upstreamIdleTimeoutMs || DEFAULT_UPSTREAM_IDLE_TIMEOUT_MS;
             stream.setTimeout(idleTimeoutMs, () => {
               const error = Object.assign(
@@ -394,24 +432,32 @@ function createHttp2SessionPool(targetBaseUrl, options = {}) {
                 { code: 'AGLIT_PROXY_UPSTREAM_IDLE_TIMEOUT' }
               );
               lastError = error.message;
-              stream.destroy(error);
+              record.fail(error);
+              if (!stream.closed) stream.close(http2.constants.NGHTTP2_CANCEL);
+              if (!stream.destroyed) stream.destroy(error);
             });
             stream.once('close', () => {
-              streams.delete(stream);
-              if (streams.size === 0) sessionStreams.delete(client);
+              if (!countedActive && !finished) {
+                rejectSessionFailure(
+                  Object.assign(new Error('HTTP/2 upstream stream closed before response headers.'), {
+                    code: 'AGLIT_PROXY_UPSTREAM_STREAM_CLOSED',
+                  })
+                );
+              }
+              record.finish();
             });
             const abort = () => stream.close(http2.constants.NGHTTP2_CANCEL);
             signal?.addEventListener('abort', abort, { once: true });
             try {
               if (body.length > 0) stream.end(body);
-              const [responseHeaders] = await once(stream, 'response');
+              const [responseHeaders] = await Promise.race([
+                once(stream, 'response'),
+                sessionFailure,
+              ]);
               pendingRequests = Math.max(0, pendingRequests - 1);
-              activeStreams += 1;
+              record.markActive();
               handedOffStream = true;
-              stream.once('close', () => {
-                activeStreams = Math.max(0, activeStreams - 1);
-              });
-              return { stream, responseHeaders };
+              return { stream, responseHeaders, sessionFailure };
             } catch (error) {
               stream.destroy();
               throw error;
@@ -785,7 +831,7 @@ async function forwardHttp2Request(req, res, config, transport, prepared, upstre
         .selectHttp2Pool()
         .request(headers, wireBody, transport.abortController.signal);
     };
-    let { stream, responseHeaders } = await requestOnce(prepared.mode);
+    let { stream, responseHeaders, sessionFailure } = await requestOnce(prepared.mode);
     let status = Number(responseHeaders[':status'] || 502);
     if (
       prepared.mode === 'delta' &&
@@ -795,14 +841,14 @@ async function forwardHttp2Request(req, res, config, transport, prepared, upstre
       for await (const _chunk of stream) {
         // Drain the cache-miss response before retrying the signed full body.
       }
-      ({ stream, responseHeaders } = await requestOnce('full'));
+      ({ stream, responseHeaders, sessionFailure } = await requestOnce('full'));
       status = Number(responseHeaders[':status'] || 502);
     }
     const abortStream = () => stream.close(http2.constants.NGHTTP2_CANCEL);
     transport.abortController.signal.addEventListener('abort', abortStream, { once: true });
     try {
       res.writeHead(status, http2ResponseHeaders(responseHeaders));
-      await pipeHttp2ResponseBody(stream, res);
+      await Promise.race([pipeHttp2ResponseBody(stream, res), sessionFailure]);
       return status;
     } finally {
       transport.abortController.signal.removeEventListener('abort', abortStream);
