@@ -245,6 +245,8 @@ function createHttp2SessionPool(targetBaseUrl, options = {}) {
   let session = null;
   let connecting = null;
   let lastError = null;
+  let pendingRequests = 0;
+  let activeStreams = 0;
 
   const invalidate = candidate => {
     if (candidate && session !== candidate) return;
@@ -330,34 +332,49 @@ function createHttp2SessionPool(targetBaseUrl, options = {}) {
 
   return {
     async request(headers, body, signal) {
+      pendingRequests += 1;
+      let handedOffStream = false;
       let lastRequestError;
-      for (let attempt = 0; attempt < 2; attempt += 1) {
-        const client = await connect();
-        try {
-          const stream = client.request(headers, { endStream: body.length === 0 });
-          const abort = () => stream.close(http2.constants.NGHTTP2_CANCEL);
-          signal?.addEventListener('abort', abort, { once: true });
+      try {
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          const client = await connect();
           try {
-            if (body.length > 0) stream.end(body);
-            const [responseHeaders] = await once(stream, 'response');
-            return { stream, responseHeaders };
+            const stream = client.request(headers, { endStream: body.length === 0 });
+            const abort = () => stream.close(http2.constants.NGHTTP2_CANCEL);
+            signal?.addEventListener('abort', abort, { once: true });
+            try {
+              if (body.length > 0) stream.end(body);
+              const [responseHeaders] = await once(stream, 'response');
+              pendingRequests = Math.max(0, pendingRequests - 1);
+              activeStreams += 1;
+              handedOffStream = true;
+              stream.once('close', () => {
+                activeStreams = Math.max(0, activeStreams - 1);
+              });
+              return { stream, responseHeaders };
+            } catch (error) {
+              stream.destroy();
+              throw error;
+            } finally {
+              signal?.removeEventListener('abort', abort);
+            }
           } catch (error) {
-            stream.destroy();
-            throw error;
-          } finally {
-            signal?.removeEventListener('abort', abort);
+            lastRequestError = error;
+            invalidate(client);
           }
-        } catch (error) {
-          lastRequestError = error;
-          invalidate(client);
         }
+        throw lastRequestError || new Error('HTTP/2 upstream request failed.');
+      } finally {
+        if (!handedOffStream) pendingRequests = Math.max(0, pendingRequests - 1);
       }
-      throw lastRequestError || new Error('HTTP/2 upstream request failed.');
     },
     stats() {
       return {
+        activeStreams,
         connected: Boolean(session && !session.closed && !session.destroyed),
         lastError,
+        load: activeStreams + pendingRequests,
+        pendingRequests,
         remoteMaxConcurrentStreams: session?.remoteSettings?.maxConcurrentStreams ?? null,
       };
     },
@@ -636,6 +653,7 @@ async function handleRequest(req, res, config, sharedTransport) {
         upstreamLastError: http2Stats.find(stats => stats.lastError)?.lastError ?? null,
         upstreamRemoteMaxConcurrentStreams:
           connectedHttp2Stats[0]?.remoteMaxConcurrentStreams ?? null,
+        upstreamSessionLoads: http2Stats.map(stats => stats.load),
         upstreamActiveStreams: gateStats.active,
         upstreamQueuedRequests: gateStats.queued,
         upstreamMaxConcurrentStreams: gateStats.maxActive,
@@ -771,9 +789,18 @@ function main() {
     http2Pools,
     selectHttp2Pool: () => {
       if (!http2Pools?.length) throw new Error('HTTP/2 upstream pool is unavailable.');
-      const selected = http2Pools[nextHttp2PoolIndex % http2Pools.length];
-      nextHttp2PoolIndex = (nextHttp2PoolIndex + 1) % http2Pools.length;
-      return selected;
+      let selectedIndex = nextHttp2PoolIndex % http2Pools.length;
+      let selectedLoad = Number.POSITIVE_INFINITY;
+      for (let offset = 0; offset < http2Pools.length; offset += 1) {
+        const candidateIndex = (nextHttp2PoolIndex + offset) % http2Pools.length;
+        const candidateLoad = http2Pools[candidateIndex].stats().load;
+        if (candidateLoad < selectedLoad) {
+          selectedIndex = candidateIndex;
+          selectedLoad = candidateLoad;
+        }
+      }
+      nextHttp2PoolIndex = (selectedIndex + 1) % http2Pools.length;
+      return http2Pools[selectedIndex];
     },
   };
   const server = http.createServer((req, res) => {
