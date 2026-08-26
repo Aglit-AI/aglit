@@ -1490,7 +1490,8 @@ if ($resumeExisting) {
   }
   Write-Output "[windows-vm-restore] resuming existing network-isolated VM $vmName"
   $restored = $true
-} else {
+}
+if (-not $resumeExisting) {
 try {
   if (Test-Path -LiteralPath $targetPath) {
     $backupPath = "$targetPath.restore-backup-$timestamp"
