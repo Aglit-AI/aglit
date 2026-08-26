@@ -22,3 +22,11 @@ test('managed Windows runtime deltas build and stage changed desktop UI assets',
     /Included desktop UI dist in the managed Windows runtime-only payload\./
   );
 });
+
+test('deploy-script-only changes preserve Windows-native guest packages', () => {
+  const match = deploySource.match(
+    /function shouldIncludeManagedWindowsUnpackedRootNodeModules\(changedFiles\) \{[\s\S]*?\n\}/
+  );
+  assert.ok(match, 'expected Windows unpacked-root inclusion policy');
+  assert.doesNotMatch(match[0], /packages\/desktop-app\/scripts\/deploy\.js/);
+});

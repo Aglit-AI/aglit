@@ -4534,9 +4534,7 @@ function buildManagedFastPathArtifacts({
         'AGLIT_MANAGED_FAST_SKIP_UI_BUILD=1 requires an existing desktop dist/index.html.'
       );
     }
-    log(
-      'Skipping build-ui for managed fast path by explicit API-only deploy override.'
-    );
+    log('Skipping build-ui for managed fast path by explicit API-only deploy override.');
   } else if (shouldRunManagedDesktopTarget('build-ui', targetChangedFiles)) {
     run('pnpm run clean:dist', { env, cwd: DESKTOP_APP_DIR });
     cleanedDist = true;
@@ -6760,8 +6758,7 @@ function shouldIncludeManagedWindowsUnpackedRootNodeModules(changedFiles) {
     return (
       normalized === 'pnpm-lock.yaml' ||
       normalized === 'package.json' ||
-      normalized === 'packages/desktop-app/package.json' ||
-      normalized.startsWith('packages/desktop-app/scripts/deploy.js')
+      normalized === 'packages/desktop-app/package.json'
     );
   });
 }
