@@ -12,6 +12,7 @@ import { useRemoteResolvedContextStore } from '../stores/remoteResolvedContextSt
 import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useRemoteWorkspaceSelectionStore } from '../stores/remoteWorkspaceSelectionStore';
+import { selectRemoteDeviceMetadataCandidates } from './remoteDeviceWorkspaceSelection';
 import { useWorkspace } from './useWorkspace';
 
 export function useRemoteWorkspaceSelection() {
@@ -30,6 +31,11 @@ export function useRemoteWorkspaceSelection() {
     () => routeWorkspaceId?.trim() || remoteScopeWorkspaceId?.trim() || null,
     [remoteScopeWorkspaceId, routeWorkspaceId]
   );
+  const selectedRemoteDeviceId =
+    remoteHeaderSelectedDeviceId?.trim() ||
+    routeDeviceId?.trim() ||
+    remoteScopeDeviceId?.trim() ||
+    null;
   const isRemoteScopedPage = Boolean(
     forcedReferenceId || remoteScopeDeviceId?.trim() || routeDeviceId?.trim()
   );
@@ -42,7 +48,11 @@ export function useRemoteWorkspaceSelection() {
     if (!normalizedReferenceId) {
       return null;
     }
-    for (const device of remoteHeaderDevices) {
+    const metadataDevices = selectRemoteDeviceMetadataCandidates(
+      remoteHeaderDevices,
+      selectedRemoteDeviceId
+    );
+    for (const device of metadataDevices) {
       const managedWorkspaces = Array.isArray(device.managedWorkspaces)
         ? device.managedWorkspaces
         : [];
@@ -136,6 +146,7 @@ export function useRemoteWorkspaceSelection() {
   }, [
     forcedReferenceId,
     remoteHeaderDevices,
+    selectedRemoteDeviceId,
     remoteResolvedContext?.resolvedAgentExamplePhrases,
     remoteResolvedContext?.resolvedAgentId,
     remoteResolvedContext?.resolvedAgentName,
@@ -201,11 +212,7 @@ export function useRemoteWorkspaceSelection() {
     ? null
     : resolveWorkspaceCanonicalId(selectedWorkspace);
   const workspaceId = forcedReferenceId || canonicalSelectedWorkspaceId || null;
-  const deviceId =
-    routeDeviceId?.trim() ||
-    remoteScopeDeviceId?.trim() ||
-    remoteHeaderSelectedDeviceId?.trim() ||
-    null;
+  const deviceId = selectedRemoteDeviceId;
   const primaryAgentId =
     normalizePrimaryAssistantAgentId(selectedWorkspace.primaryAssistantAgentId) ||
     normalizePrimaryAssistantAgentId(remoteResolvedContext?.resolvedAgentId) ||

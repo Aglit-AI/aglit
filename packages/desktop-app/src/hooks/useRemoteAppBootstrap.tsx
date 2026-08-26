@@ -81,6 +81,7 @@ import {
   checkRemoteSurfaceAuth,
 } from '../utils/remoteSurfaceAuthApi';
 import { shouldRetryRemoteAuthCheckWithoutSession } from '../utils/remoteSurfaceAuthPayload';
+import { resolveRemoteEmployeeSelectionView } from './remoteDeviceWorkspaceSelection';
 
 const clearStaleRemoteWorkspaceSessionState = (
   options: { clearPublicAuth?: boolean } = {}
@@ -3462,7 +3463,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       setShowTwoFactorPage(false);
       clearRemoteResolvedContext();
       persistPinnedRemoteDeviceId(remoteHeaderSelectedDeviceId);
-      const nextView = routeView === 'chat' ? 'new-chat' : routeView;
+      const nextView = resolveRemoteEmployeeSelectionView(routeView);
       pushRoute({
         deviceId: remoteHeaderSelectedDeviceId,
         workspaceId: normalized,
@@ -3504,7 +3505,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       clearRemoteResolvedContext();
       persistPinnedRemoteDeviceId(normalizedDeviceId);
       setRemoteHeaderSelectedDeviceId(normalizedDeviceId);
-      const nextView = routeView === 'chat' ? 'new-chat' : routeView;
+      const nextView = resolveRemoteEmployeeSelectionView(routeView);
       pushRoute({
         deviceId: normalizedDeviceId,
         workspaceId: normalizedWorkspaceId,
