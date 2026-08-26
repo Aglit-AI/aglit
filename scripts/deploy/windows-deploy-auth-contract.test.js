@@ -25,10 +25,10 @@ test('managed Windows VM deploy prefers a verified host public key over guest pa
   );
 });
 
-test('Eglit deploys to its physical Windows host instead of a nonexistent Hyper-V guest', () => {
+test('Eglit deploys into its managed Hyper-V guest on the Windows host', () => {
   const eglit = managedDeviceRegistry.find(device => device.deviceId === 'ecc0ab8810cb1ebf');
   assert.ok(eglit);
-  assert.equal(eglit.runtimeTarget, 'host');
+  assert.equal(eglit.runtimeTarget, 'vm');
   assert.equal(eglit.rolloutHostDns, 'allens-windows.tailnet.ts.net');
-  assert.equal('vmName' in eglit, false);
+  assert.equal(eglit.vmName, 'Aglit-Windows-VM');
 });

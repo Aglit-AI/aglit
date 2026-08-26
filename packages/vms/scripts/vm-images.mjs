@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { execFileSync, spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,6 +11,14 @@ const __dirname = path.dirname(__filename);
 const packageRoot = path.resolve(__dirname, '..');
 const repoRoot = path.resolve(packageRoot, '../..');
 const manifestPath = path.join(packageRoot, 'vm-images.json');
+const managedDeviceRegistryPath = path.join(
+  repoRoot,
+  'packages/public-api/src/worker/managed-device-registry.json'
+);
+const managedDeviceIdentityRoot = path.join(
+  repoRoot,
+  'packages/managed-devices/secrets/identities'
+);
 const DEFAULT_TOKEN_SECRET_PROJECT = 'peak-tide-473203-f4';
 const DEFAULT_TOKEN_SECRET_NAME = 'cloudflare-api-token-aglit-managed-device-orchestrator-prod';
 
@@ -55,9 +64,12 @@ Commands:
 Common options:
   --device <mac|windows|linux|image-id>
   --device-id <managed-device-id>
+  --target-device-id <managed-device-id>
   --target-host <user@magic-dns-host>
   --target-path <host-relative-or-absolute-path>
   --replace
+  --no-resume
+  --chunk-size-mb <megabytes>
   --bootstrap
   --via-r2
 
@@ -335,7 +347,13 @@ const remoteUploadMacImageChunks = (manifest, image, args = {}) => {
     partPrefix: chunkPartPrefix(image),
     sourceExportPath: normalizeString(image.sourceExportPath) || `${image.sourcePath}.tvm`,
     vmName: image.vmName,
-    chunkSize: 256 * 1024 * 1024,
+    chunkSize:
+      Math.max(
+        16,
+        Number.parseInt(normalizeString(args['chunk-size-mb']) || '256', 10)
+      ) *
+      1024 *
+      1024,
     concurrency: Math.max(
       1,
       Number.parseInt(normalizeString(args.concurrency) || '8', 10)
@@ -344,6 +362,7 @@ const remoteUploadMacImageChunks = (manifest, image, args = {}) => {
       Number.parseInt(args['upload-start-part'] || args['start-part'] || '', 10) ||
       Number.parseInt(process.env.AGLIT_VM_UPLOAD_START_PART || '', 10) ||
       0,
+    reuseExisting: args['no-resume'] !== '1',
   };
   console.log(`Uploading ${image.id} chunks from ${target}:${config.sourceExportPath} to R2`);
   runRemotePython(
@@ -511,7 +530,13 @@ const remoteUploadWindowsImageChunks = (manifest, image, args = {}) => {
     partPrefix: chunkPartPrefix(image),
     sourcePath: normalizeString(image.sourcePath),
     vmName: image.vmName,
-    chunkSize: 256 * 1024 * 1024,
+    chunkSize:
+      Math.max(
+        4,
+        Number.parseInt(normalizeString(args['chunk-size-mb']) || '256', 10)
+      ) *
+      1024 *
+      1024,
     concurrency: Math.max(
       1,
       Number.parseInt(normalizeString(args.concurrency) || '8', 10)
@@ -520,6 +545,7 @@ const remoteUploadWindowsImageChunks = (manifest, image, args = {}) => {
       Number.parseInt(args['upload-start-part'] || args['start-part'] || '', 10) ||
       Number.parseInt(process.env.AGLIT_VM_UPLOAD_START_PART || '', 10) ||
       0,
+    reuseExisting: args['no-resume'] !== '1',
   };
   console.log(`Uploading ${image.id} chunks from ${target}:${config.sourcePath} to R2`);
   runRemoteNode(
@@ -540,6 +566,25 @@ const apiPath = key =>
   '/client/v4/accounts/' + config.accountId + '/r2/buckets/' + config.bucket + '/objects/' +
   key.split('/').map(encodeURIComponent).join('/');
 
+const responseError = (operation, key, response, body = '') => {
+  const error = new Error(
+    'R2 ' + operation + ' ' + key + ' failed: ' + response.statusCode +
+    (body ? ' ' + body.slice(0, 500) : '')
+  );
+  error.statusCode = response.statusCode;
+  const retryAfter = response.headers['retry-after'];
+  if (retryAfter) {
+    const seconds = Number(retryAfter);
+    const retryAt = Date.parse(retryAfter);
+    error.retryAfterMs = Number.isFinite(seconds)
+      ? seconds * 1000
+      : Number.isFinite(retryAt)
+        ? Math.max(0, retryAt - Date.now())
+        : 0;
+  }
+  return error;
+};
+
 const putBuffer = (key, body, contentType = 'application/octet-stream') =>
   new Promise((resolve, reject) => {
     const request = https.request({
@@ -558,14 +603,44 @@ const putBuffer = (key, body, contentType = 'application/octet-stream') =>
       response.on('end', () => {
         const responseBody = Buffer.concat(chunks).toString('utf8');
         if (response.statusCode >= 300) {
-          reject(new Error('R2 PUT ' + key + ' failed: ' + response.statusCode + ' ' + responseBody.slice(0, 500)));
+          reject(responseError('PUT', key, response, responseBody));
         } else {
           resolve();
         }
       });
     });
+    request.setTimeout(120000, () => request.destroy(new Error('R2 PUT ' + key + ' timed out')));
     request.on('error', reject);
     request.end(body);
+  });
+
+const objectHasLength = (key, expectedLength) =>
+  new Promise((resolve, reject) => {
+    const request = https.request({
+      hostname: 'api.cloudflare.com',
+      method: 'GET',
+      path: apiPath(key),
+      agent,
+      headers: {
+        Authorization: 'Bearer ' + config.token,
+      },
+    }, response => {
+      const statusCode = response.statusCode;
+      const contentLength = Number(response.headers['content-length']);
+      response.destroy();
+      if (statusCode === 404) {
+        resolve(false);
+        return;
+      }
+      if (statusCode >= 300) {
+        reject(responseError('GET metadata', key, response));
+        return;
+      }
+      resolve(contentLength === expectedLength);
+    });
+    request.setTimeout(45000, () => request.destroy(new Error('R2 GET metadata ' + key + ' timed out')));
+    request.on('error', reject);
+    request.end();
   });
 
 const putRange = (key, start, length) =>
@@ -586,12 +661,13 @@ const putRange = (key, start, length) =>
       response.on('end', () => {
         const responseBody = Buffer.concat(chunks).toString('utf8');
         if (response.statusCode >= 300) {
-          reject(new Error('R2 PUT ' + key + ' failed: ' + response.statusCode + ' ' + responseBody.slice(0, 500)));
+          reject(responseError('PUT', key, response, responseBody));
         } else {
           resolve();
         }
       });
     });
+    request.setTimeout(300000, () => request.destroy(new Error('R2 PUT ' + key + ' timed out')));
     request.on('error', reject);
     const stream = fs.createReadStream(sourcePath, { start, end: start + length - 1 });
     stream.on('error', reject);
@@ -600,14 +676,17 @@ const putRange = (key, start, length) =>
 
 const retry = async operation => {
   let lastError;
-  for (let attempt = 1; attempt <= 5; attempt += 1) {
+  for (let attempt = 1; attempt <= 12; attempt += 1) {
     try {
-      await operation();
-      return;
+      return await operation();
     } catch (error) {
       lastError = error;
       console.log('attempt ' + attempt + ' failed: ' + error.message);
-      await new Promise(resolve => setTimeout(resolve, Math.min(60000, attempt * 5000)));
+      const retryAfterMs = Number(error.retryAfterMs) || 0;
+      const exponentialMs = Math.min(120000, 2000 * (2 ** Math.min(attempt - 1, 6)));
+      const jitterMs = Math.floor(Math.random() * 3000);
+      await new Promise(resolve => setTimeout(resolve, Math.max(retryAfterMs, exponentialMs) + jitterMs));
+      if (error.statusCode !== 429 && attempt >= 5) break;
     }
   }
   throw lastError;
@@ -627,6 +706,11 @@ const retry = async operation => {
     const start = index * config.chunkSize;
     const length = Math.min(config.chunkSize, size - start);
     const key = config.partPrefix + '/' + String(index).padStart(6, '0');
+    if (config.reuseExisting && await retry(() => objectHasLength(key, length))) {
+      completedBytes += length;
+      console.log('reused chunk ' + (index + 1) + '/' + partCount);
+      continue;
+    }
     await retry(() => putRange(key, start, length));
     completedBytes += length;
     const elapsed = Math.max(1, (Date.now() - startedAt) / 1000);
@@ -659,7 +743,7 @@ const retry = async operation => {
     sha256: digest.digest('hex'),
     vmName: config.vmName,
   };
-  await putBuffer(config.manifestKey, Buffer.from(JSON.stringify(chunkManifest)), 'application/json');
+  await retry(() => putBuffer(config.manifestKey, Buffer.from(JSON.stringify(chunkManifest)), 'application/json'));
   console.log('uploaded manifest ' + config.manifestKey + ' for ' + size + ' bytes');
 })().catch(error => {
   console.error(error.stack || error.message || String(error));
@@ -1143,6 +1227,39 @@ const restoreWindowsImage = (manifest, image, args) => {
   }
   const replace = args.replace === '1' || args.force === '1';
   const viaR2 = args['via-r2'] === '1';
+  const targetDeviceId = normalizeString(args['target-device-id']);
+  let targetDevicePrivateKeyBase64 = '';
+  if (targetDeviceId) {
+    const registry = JSON.parse(fs.readFileSync(managedDeviceRegistryPath, 'utf8'));
+    const targetDevice = registry.find(device => device?.deviceId === targetDeviceId);
+    if (!targetDevice) {
+      throw new Error(`Managed target device not found: ${targetDeviceId}`);
+    }
+    if (targetDevice.platform !== 'win' || targetDevice.runtimeTarget === 'host') {
+      throw new Error(`Managed target device must be a VM-backed Windows device: ${targetDeviceId}`);
+    }
+    if (normalizeString(targetDevice.vmName) !== normalizeString(image.vmName)) {
+      throw new Error(
+        `Managed target device ${targetDeviceId} expects VM ${targetDevice.vmName || '<missing>'}, not ${image.vmName}`
+      );
+    }
+    const identityPath = path.join(managedDeviceIdentityRoot, targetDeviceId, 'app-rsa-key.pem');
+    const privateKey = fs.readFileSync(identityPath, 'utf8');
+    const derivedFingerprint = crypto
+      .createHash('sha256')
+      .update(
+        crypto.createPublicKey(privateKey).export({
+          type: 'spki',
+          format: 'der',
+        })
+      )
+      .digest('hex');
+    const expectedFingerprint = normalizeString(targetDevice.deviceIdentity?.publicKeyFingerprint);
+    if (!expectedFingerprint || derivedFingerprint !== expectedFingerprint) {
+      throw new Error(`Managed target identity fingerprint mismatch for ${targetDeviceId}`);
+    }
+    targetDevicePrivateKeyBase64 = Buffer.from(privateKey).toString('base64');
+  }
 
   const config = {
     accountId: normalizeString(manifest.accountId),
@@ -1165,6 +1282,14 @@ const restoreWindowsImage = (manifest, image, args) => {
     switchName: normalizeString(args['switch-name']) || 'Default Switch',
     replace,
     viaR2,
+    targetDeviceId,
+    targetDevicePrivateKeyBase64,
+    targetRuntimeUser: normalizeString(args['runtime-user']) || 'User',
+    guestUser: normalizeString(args['guest-user']) || 'aglit',
+    guestPassword:
+      normalizeString(args['guest-password']) ||
+      normalizeString(process.env.AGLIT_MANAGED_WINDOWS_GUEST_PASSWORD) ||
+      'REDACTED_GUEST_PASSWORD',
   };
 
   if (!viaR2) {
@@ -1286,6 +1411,12 @@ $uploadedImagePath = [string]$config.uploadedImagePath
 $memoryStartupBytes = [int64]$config.memoryStartupBytes
 $processorCount = [int]$config.processorCount
 $switchName = [string]$config.switchName
+$targetDeviceId = [string]$config.targetDeviceId
+$targetDevicePrivateKeyBase64 = [string]$config.targetDevicePrivateKeyBase64
+$targetRuntimeUser = [string]$config.targetRuntimeUser
+$guestUser = [string]$config.guestUser
+$guestPassword = [string]$config.guestPassword
+$reseedTargetIdentity = -not [string]::IsNullOrWhiteSpace($targetDeviceId)
 if ([string]::IsNullOrWhiteSpace($targetPath)) {
   throw 'restorePath is required'
 }
@@ -1296,6 +1427,11 @@ if ((Test-Path -LiteralPath $targetPath) -and -not $replace) {
 $vm = Get-VM -Name $vmName -ErrorAction SilentlyContinue
 $disk = Get-VMHardDiskDrive -VMName $vmName -ErrorAction SilentlyContinue | Select-Object -First 1
 $previousDiskPath = if ($disk) { [string]$disk.Path } else { '' }
+$previousSwitchNames = @(
+  Get-VMNetworkAdapter -VMName $vmName -ErrorAction SilentlyContinue |
+    ForEach-Object { [string]$_.SwitchName } |
+    Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+)
 if ($vm -and $vm.State -ne 'Off') {
   Write-Output "[windows-vm-restore] stopping VM $vmName"
   Stop-VM -Name $vmName -Force -TurnOff -ErrorAction Stop
@@ -1308,10 +1444,21 @@ if ($vm -and $vm.State -ne 'Off') {
     throw "VM $vmName did not stop before restore"
   }
 }
+if ($vm -and $reseedTargetIdentity) {
+  Get-VMNetworkAdapter -VMName $vmName -ErrorAction SilentlyContinue |
+    Disconnect-VMNetworkAdapter -ErrorAction Stop
+}
 
 $parent = Split-Path -Parent $targetPath
 if (-not (Test-Path -LiteralPath $parent)) {
   New-Item -ItemType Directory -Path $parent -Force | Out-Null
+}
+$switch = Get-VMSwitch -Name $switchName -ErrorAction SilentlyContinue
+if (-not $switch) {
+  $switch = Get-VMSwitch | Select-Object -First 1
+}
+if (-not $switch) {
+  throw 'No Hyper-V virtual switch is available for the managed Windows VM'
 }
 $timestamp = Get-Date -Format 'yyyyMMddHHmmss'
 $backupPath = ''
@@ -1371,15 +1518,13 @@ try {
 
   Move-Item -LiteralPath $downloadPath -Destination $targetPath -Force
   if (-not $vm) {
-    $switch = Get-VMSwitch -Name $switchName -ErrorAction SilentlyContinue
-    if (-not $switch) {
-      $switch = Get-VMSwitch | Select-Object -First 1
+    if ($reseedTargetIdentity) {
+      Write-Output "[windows-vm-restore] creating network-isolated VM $vmName"
+      New-VM -Name $vmName -Generation 2 -MemoryStartupBytes $memoryStartupBytes -VHDPath $targetPath -ErrorAction Stop | Out-Null
+    } else {
+      Write-Output "[windows-vm-restore] creating VM $vmName on switch $($switch.Name)"
+      New-VM -Name $vmName -Generation 2 -MemoryStartupBytes $memoryStartupBytes -VHDPath $targetPath -SwitchName $switch.Name -ErrorAction Stop | Out-Null
     }
-    if (-not $switch) {
-      throw 'No Hyper-V virtual switch is available for the managed Windows VM'
-    }
-    Write-Output "[windows-vm-restore] creating VM $vmName on switch $($switch.Name)"
-    New-VM -Name $vmName -Generation 2 -MemoryStartupBytes $memoryStartupBytes -VHDPath $targetPath -SwitchName $switch.Name -ErrorAction Stop | Out-Null
     $createdVm = $true
     Set-VM -Name $vmName -AutomaticCheckpointsEnabled $false -ErrorAction Stop | Out-Null
     Set-VMMemory -VMName $vmName -DynamicMemoryEnabled $false -StartupBytes $memoryStartupBytes -ErrorAction Stop | Out-Null
@@ -1406,6 +1551,13 @@ try {
   if ($disk -and -not [string]::IsNullOrWhiteSpace($previousDiskPath) -and (Test-Path -LiteralPath $previousDiskPath)) {
     Set-VMHardDiskDrive -VMHardDiskDrive $disk -Path $previousDiskPath -ErrorAction SilentlyContinue
   }
+  if (-not $createdVm -and $reseedTargetIdentity -and $previousSwitchNames.Count -gt 0) {
+    $fallbackSwitch = Get-VMSwitch -Name $previousSwitchNames[0] -ErrorAction SilentlyContinue
+    if ($fallbackSwitch) {
+      Get-VMNetworkAdapter -VMName $vmName -ErrorAction SilentlyContinue |
+        Connect-VMNetworkAdapter -SwitchName $fallbackSwitch.Name -ErrorAction SilentlyContinue
+    }
+  }
   throw
 }
 
@@ -1428,6 +1580,69 @@ if ($restored) {
   if (-not $heartbeatOk) {
     throw "Restored VM $vmName started but heartbeat did not become OK"
   }
+  if ($reseedTargetIdentity) {
+    if ([string]::IsNullOrWhiteSpace($targetDevicePrivateKeyBase64)) {
+      throw "Managed target identity key is missing for $targetDeviceId"
+    }
+    $securePassword = ConvertTo-SecureString $guestPassword -AsPlainText -Force
+    $credential = [pscredential]::new($guestUser, $securePassword)
+    $runtimeKeyPath = "C:\\Users\\$targetRuntimeUser\\AppData\\Roaming\\Aglit AI\\app-rsa-key.pem"
+    $identityDeadline = (Get-Date).AddMinutes(5)
+    $identitySeeded = $false
+    do {
+      try {
+        Invoke-Command -VMName $vmName -Credential $credential -ArgumentList $runtimeKeyPath,$targetDevicePrivateKeyBase64 -ScriptBlock {
+          param($KeyPath, $KeyBase64)
+          $parent = Split-Path -Parent $KeyPath
+          New-Item -ItemType Directory -Path $parent -Force | Out-Null
+          [System.IO.File]::WriteAllBytes($KeyPath, [Convert]::FromBase64String($KeyBase64))
+          if ((Get-Item -LiteralPath $KeyPath -ErrorAction Stop).Length -le 0) {
+            throw 'Managed device identity key is empty after write'
+          }
+        } -ErrorAction Stop
+        $identitySeeded = $true
+      } catch {
+        Start-Sleep -Seconds 3
+      }
+    } while (-not $identitySeeded -and (Get-Date) -lt $identityDeadline)
+    if (-not $identitySeeded) {
+      throw "Could not seed managed target identity for $targetDeviceId through PowerShell Direct"
+    }
+    Write-Output "[windows-vm-restore] seeded managed identity $targetDeviceId while network-isolated"
+    Stop-VM -Name $vmName -Force -TurnOff -ErrorAction Stop
+    Start-VM -Name $vmName -ErrorAction Stop
+    $restartDeadline = (Get-Date).AddMinutes(5)
+    do {
+      Start-Sleep -Seconds 3
+      $heartbeat = Get-VMIntegrationService -VMName $vmName -Name 'Heartbeat' -ErrorAction SilentlyContinue
+    } while ((-not $heartbeat -or $heartbeat.PrimaryStatusDescription -notmatch 'OK') -and (Get-Date) -lt $restartDeadline)
+    if (-not $heartbeat -or $heartbeat.PrimaryStatusDescription -notmatch 'OK') {
+      throw "Restored VM $vmName did not recover heartbeat after identity seeding"
+    }
+    Invoke-Command -VMName $vmName -Credential $credential -ScriptBlock {
+      $staleStartupTasks = @(
+        'Aglit AI Prod Startup',
+        'Aglit AI Prod Interactive Recovery'
+      )
+      foreach ($taskName in $staleStartupTasks) {
+        $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+        if ($task) {
+          Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+          Disable-ScheduledTask -TaskName $taskName -ErrorAction Stop | Out-Null
+        }
+      }
+      Get-Process -Name 'Aglit AI','cloudflared','chrome','msedge' -ErrorAction SilentlyContinue |
+        Stop-Process -Force -ErrorAction SilentlyContinue
+    } -ErrorAction Stop
+    Write-Output "[windows-vm-restore] quarantined inherited runtime before network attachment"
+    $networkAdapters = @(Get-VMNetworkAdapter -VMName $vmName -ErrorAction SilentlyContinue)
+    if ($networkAdapters.Count -eq 0) {
+      Add-VMNetworkAdapter -VMName $vmName -SwitchName $switch.Name -ErrorAction Stop
+    } else {
+      $networkAdapters | Connect-VMNetworkAdapter -SwitchName $switch.Name -ErrorAction Stop
+    }
+    Write-Output "[windows-vm-restore] connected $vmName after managed identity verification"
+  }
   $restoredDisk = Get-VMHardDiskDrive -VMName $vmName -ErrorAction Stop | Select-Object -First 1
   [pscustomobject]@{
     status = 'ok'
@@ -1435,6 +1650,7 @@ if ($restored) {
     state = (Get-VM -Name $vmName).State.ToString()
     diskPath = [string]$restoredDisk.Path
     restorePath = $targetPath
+    targetDeviceId = $targetDeviceId
   } | ConvertTo-Json -Compress
 }
 `;
@@ -1474,6 +1690,7 @@ const restoreImages = (manifest, images, args) => {
     }
     const hostId = normalizeString(args['host-id']);
     const deviceId = normalizeString(args['device-id']);
+    const targetDeviceId = normalizeString(args['target-device-id']);
     const targetHost = normalizeString(args['target-host'] || args.host);
     const platform = images[0]?.platform;
     const bootstrapArgs =
@@ -1487,6 +1704,8 @@ const restoreImages = (manifest, images, args) => {
               : []
         : hostId
           ? ['--host-id', hostId]
+          : targetDeviceId
+            ? ['--device-id', targetDeviceId]
           : deviceId
             ? ['--device-id', deviceId]
             : [];
