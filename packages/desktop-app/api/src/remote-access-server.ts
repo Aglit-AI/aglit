@@ -90,6 +90,7 @@ import {
 } from './routers/remote-worker-api-gate';
 import { validateRuntimeApiRoutes } from './utils/runtime-api-route-validator';
 import { isViteDevRuntimeAssetPath } from './utils/vite-dev-proxy-paths';
+import { configureRemoteAccessServerTimeouts } from './utils/remote-access-server-timeouts';
 import { WebSocketServer } from 'ws';
 import { voiceWebSocketService } from './services/voice/voice-websocket-service';
 import { getDesktopBuildInfo } from './build-info';
@@ -4174,11 +4175,7 @@ export async function startRemoteAccessServer(config: RemoteAccessServerConfig =
 
   return new Promise<any>((resolve, reject) => {
     const server = app.listen(port, host, () => {
-      // Disable timeouts for SSE connections
-      // Node.js default headersTimeout is 60 seconds, which kills SSE streams
-      server.timeout = 0; // Disable request timeout
-      server.headersTimeout = 0; // Disable headers timeout
-      server.keepAliveTimeout = 0; // Disable keep-alive timeout
+      configureRemoteAccessServerTimeouts(server);
 
       // Set up WebSocket server for voice streaming
       const wss = new WebSocketServer({ noServer: true });
