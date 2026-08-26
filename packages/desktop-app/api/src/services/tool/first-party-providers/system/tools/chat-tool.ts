@@ -538,27 +538,37 @@ export class ChatTool extends ChatInvocationTool {
                   `⏱️ [ChatTool] Session ${sessionId} has no conversation history; queue_message will remain queued until the next tool response`
                 );
               } else if (provider) {
-                const resumed = await invokeSession({
-                  agentId,
-                  sessionId,
-                  query: message,
-                  provider,
-                  model,
-                  requestScopedPublicApiToken: context?.publicApiAccessToken ?? null,
-                  suppressUserMessageLog: true,
-                  recordUserMessage: false,
-                  isSubInvocation: true,
-                  isRecoverySession: Boolean(taskRunIdentity),
-                  taskRunIdentity: taskRunIdentity ?? undefined,
-                  codexResumeSessionId,
-                }).catch(error => {
-                  console.warn(
-                    `⚠️ [ChatTool] Failed to trigger follow-up for inactive session ${sessionId}:`,
-                    error
-                  );
-                  return false;
-                });
-                resumedInactiveSession = resumed;
+                const invokeInactiveFollowUp = () =>
+                  invokeSession({
+                    agentId,
+                    sessionId,
+                    query: message,
+                    provider,
+                    model,
+                    requestScopedPublicApiToken: context?.publicApiAccessToken ?? null,
+                    suppressUserMessageLog: true,
+                    recordUserMessage: false,
+                    isSubInvocation: true,
+                    isRecoverySession: Boolean(taskRunIdentity),
+                    taskRunIdentity: taskRunIdentity ?? undefined,
+                    codexResumeSessionId,
+                  }).catch(error => {
+                    console.warn(
+                      `⚠️ [ChatTool] Failed to trigger follow-up for inactive session ${sessionId}:`,
+                      error
+                    );
+                    return false;
+                  });
+                resumedInactiveSession = await invokeInactiveFollowUp();
+                if (!resumedInactiveSession && !hasProviderInvocationOwnerForSession(sessionId)) {
+                  // A seamless generation handoff can briefly reject the first provider start
+                  // before either generation owns the session. Retry once on the next turn of
+                  // the event loop so one user follow-up is sufficient to wake the chat.
+                  await new Promise(resolve => setTimeout(resolve, 50));
+                  if (!hasProviderInvocationOwnerForSession(sessionId)) {
+                    resumedInactiveSession = await invokeInactiveFollowUp();
+                  }
+                }
                 if (resumedInactiveSession) {
                   console.log(
                     `▶️ [ChatTool] Session ${sessionId} inactive; started follow-up invocation (${message.length} chars)`

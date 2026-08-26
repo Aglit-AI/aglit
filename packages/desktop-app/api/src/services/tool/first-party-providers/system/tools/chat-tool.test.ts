@@ -2864,9 +2864,53 @@ describe('ChatTool', () => {
       );
     });
 
+    it('retries one completed-chat follow-up when the first inactive dispatch loses ownership', async () => {
+      const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
+      (invokeSession as jest.Mock).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+
+      const fsModule = jest.requireMock('fs') as typeof import('fs');
+      const existsSyncMock = fsModule.existsSync as jest.Mock;
+      const previousExistsSyncImpl = existsSyncMock.getMockImplementation();
+      existsSyncMock.mockImplementation((target: string) => {
+        if (target.includes('task-session-123')) {
+          return true;
+        }
+        return previousExistsSyncImpl ? previousExistsSyncImpl(target) : false;
+      });
+      mockHasSessionTimelineEntries.mockImplementation((sessionPath: string) =>
+        sessionPath.includes('task-session-123')
+      );
+
+      const result: CallToolResult = await chatTool.execute(
+        {
+          action: 'queue_message',
+          agent_id: 'test-agent',
+          session_id: 'task-session-123',
+          message: 'Continue once.',
+          client_message_id: 'completed-follow-up-1',
+          resume_inactive_session: true,
+        } as any,
+        { agentId: 'root-agent', sessionId: 'task-session-123' }
+      );
+
+      expect(result.isError).toBe(false);
+      expect(invokeSession).toHaveBeenCalledTimes(2);
+      expect(invokeSession).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          agentId: 'test-agent',
+          sessionId: 'task-session-123',
+          query: 'Continue once.',
+        })
+      );
+      expect(mockPendingUserMessageService.queue).not.toHaveBeenCalled();
+      expect(result._meta?.resumedInactiveSession).toBe(true);
+
+      existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
+    });
+
     it('keeps the message queued when inactive resume dispatch fails', async () => {
       const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
-      (invokeSession as jest.Mock).mockResolvedValueOnce(false);
+      (invokeSession as jest.Mock).mockResolvedValue(false);
 
       const fsModule = jest.requireMock('fs') as typeof import('fs');
       const existsSyncMock = fsModule.existsSync as jest.Mock;
@@ -2915,7 +2959,7 @@ describe('ChatTool', () => {
 
     it('durably queues an interactive mini-chat follow-up when inactive resume dispatch fails', async () => {
       const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
-      (invokeSession as jest.Mock).mockResolvedValueOnce(false);
+      (invokeSession as jest.Mock).mockResolvedValue(false);
 
       const fsModule = jest.requireMock('fs') as typeof import('fs');
       const existsSyncMock = fsModule.existsSync as jest.Mock;
@@ -2961,7 +3005,7 @@ describe('ChatTool', () => {
 
     it('keeps provider recovery continuations hidden in pending delivery and timeline history', async () => {
       const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
-      (invokeSession as jest.Mock).mockResolvedValueOnce(false);
+      (invokeSession as jest.Mock).mockResolvedValue(false);
 
       const fsModule = jest.requireMock('fs') as typeof import('fs');
       const existsSyncMock = fsModule.existsSync as jest.Mock;
