@@ -384,6 +384,8 @@ cat >> "$plist" <<PLIST
     <string>0.0.0.0</string>
     <key>MODEL_PROXY_PORT</key>
     <string>49280</string>
+    <key>MODEL_PROXY_HTTP2_PORT</key>
+    <string>49282</string>
     <key>MODEL_PROXY_REQUEST_LOG_PATH</key>
     <string>$SERVICE_DIR/logs/requests.jsonl</string>
     <key>MODEL_PROXY_REQUEST_LOG_MAX_BYTES</key>

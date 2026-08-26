@@ -18,6 +18,7 @@ import {
 } from 'node:fs';
 import { once } from 'node:events';
 import http, { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http';
+import http2 from 'node:http2';
 import https from 'node:https';
 import { delimiter as pathDelimiter, dirname, join } from 'node:path';
 import { fileURLToPath, URL } from 'node:url';
@@ -25,6 +26,7 @@ import { fileURLToPath, URL } from 'node:url';
 type ServiceConfig = {
   host: string;
   port: number;
+  http2Port?: number;
   upstreamBaseUrl: string | null;
   upstreamAuthorization: string | null;
   backend?: 'proxy' | 'codex';
@@ -216,6 +218,7 @@ type ModelRequestShape = {
 };
 
 const DEFAULT_PORT = 49280;
+const DEFAULT_HTTP2_PORT = 49282;
 const DEFAULT_HOST = '127.0.0.1';
 const DISPATCH_SIGNATURE_TOLERANCE_SECONDS = 300;
 const CODEX_OAUTH_CLIENT_ID = 'app_EMoamEEZ73f0CkXaXp7hrann';
@@ -4397,6 +4400,37 @@ export const createModelProxyServer = (config: ServiceConfig) => {
   return server;
 };
 
+export const createModelProxyHttp2Server = (config: ServiceConfig) => {
+  const normalizedConfig: ServiceConfig = {
+    ...config,
+    codexRetryAfterQuotaRotation: config.codexRetryAfterQuotaRotation !== false,
+  };
+  const runtimeState: RuntimeState = {
+    activeCodexHomeIndex: 0,
+    activeCodexHomeIndexesByPool: new Map(),
+    nextCodexHomeIndexesByPool: new Map(),
+    codexHomeFailures: new Map(),
+    responsesContinuations: new Map(),
+    usageEvents: [],
+  };
+  return http2.createServer((req, res) => {
+    void handleProxyRequest(
+      req as unknown as IncomingMessage,
+      res as unknown as ServerResponse,
+      normalizedConfig,
+      runtimeState
+    ).catch(error => {
+      console.error('[ModelProxy] Unhandled HTTP/2 request failure:', error);
+      if (!res.headersSent) {
+        res.writeHead(500, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Internal Server Error' }));
+      } else {
+        res.destroy(error instanceof Error ? error : undefined);
+      }
+    });
+  });
+};
+
 export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): ServiceConfig => {
   const backend = env.MODEL_PROXY_BACKEND === 'codex' ? 'codex' : 'proxy';
   const upstreamBaseUrl = env.MODEL_PROXY_UPSTREAM_BASE_URL?.trim() || null;
@@ -4446,6 +4480,7 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
   return {
     host: env.MODEL_PROXY_HOST?.trim() || DEFAULT_HOST,
     port: Number.parseInt(env.MODEL_PROXY_PORT || String(DEFAULT_PORT), 10),
+    http2Port: Number.parseInt(env.MODEL_PROXY_HTTP2_PORT || String(DEFAULT_HTTP2_PORT), 10),
     upstreamBaseUrl: upstreamBaseUrl ? upstreamBaseUrl.replace(/\/+$/, '') : null,
     upstreamAuthorization: env.MODEL_PROXY_UPSTREAM_AUTHORIZATION?.trim() || null,
     backend,
@@ -4539,9 +4574,15 @@ const isEntrypoint = (): boolean => {
 if (isEntrypoint()) {
   const config = loadConfigFromEnv();
   const server = createModelProxyServer(config);
+  const http2Server = createModelProxyHttp2Server(config);
   server.listen(config.port, config.host, () => {
     console.log(
       `[ModelProxy] Listening on http://${config.host}:${config.port} backend=${config.backend ?? 'proxy'}`
+    );
+  });
+  http2Server.listen(config.http2Port, config.host, () => {
+    console.log(
+      `[ModelProxy] Listening on h2c://${config.host}:${config.http2Port} backend=${config.backend ?? 'proxy'}`
     );
   });
 }

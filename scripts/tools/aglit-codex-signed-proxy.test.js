@@ -20,7 +20,7 @@ async function getFreePort() {
   return address.port;
 }
 
-test('installer defaults the signed proxy to the direct Mike Tailnet endpoint', () => {
+test('installer defaults the signed proxy to direct HTTP/2 over the Mike Tailnet', () => {
   const installer = fs.readFileSync(
     path.join(process.cwd(), 'scripts/install/install-codex-proxy-wrapper.sh'),
     'utf8'
@@ -28,8 +28,9 @@ test('installer defaults the signed proxy to the direct Mike Tailnet endpoint', 
 
   assert.match(
     installer,
-    /AGLIT_CODEX_MODEL_WORKER_BASE_URL:-http:\/\/mike\.tailnet\.ts\.net:49280/
+    /AGLIT_CODEX_MODEL_WORKER_BASE_URL:-http:\/\/mike\.tailnet\.ts\.net:49282/
   );
+  assert.match(installer, /AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2:-1/);
 });
 
 test('signed Codex proxy preserves fast service tier when forwarding responses requests', async () => {

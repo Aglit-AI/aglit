@@ -13,6 +13,7 @@ MODEL_PROXY_UPSTREAM_BASE_URL=http://127.0.0.1:11434 pnpm --filter @aglit-ai/mod
 Useful environment variables:
 
 - `MODEL_PROXY_PORT`: listen port, default `49280`.
+- `MODEL_PROXY_HTTP2_PORT`: direct cleartext HTTP/2 listener, default `49282`. The Tailnet encrypts this hop.
 - `MODEL_PROXY_HOST`: listen host, default `127.0.0.1`.
 - `MODEL_PROXY_UPSTREAM_BASE_URL`: required provider-compatible upstream base URL.
 - `MODEL_PROXY_UPSTREAM_AUTHORIZATION`: optional upstream `Authorization` value for local testing or non-OAuth API-key upstreams.
