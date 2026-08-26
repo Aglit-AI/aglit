@@ -18,6 +18,7 @@ import {
 import { isTerminalStream, useLiveStreamStore } from '../../stores/liveStreamStore';
 import { useToolPresentationStore } from '../../stores/toolPresentationStore';
 import { ApprovalRequestFallback } from './ApprovalRequestFallback';
+import { resolveDesktopPlatformIconDataUri } from './shared/DesktopPlatformIcon';
 import { isToolExecutionHiddenFromPill } from './shared/ToolExecutionPill';
 import { ToolIcon } from './shared/ToolIcon';
 import { ToolPreviewPresentationProvider } from './shared/ToolPreviewPresentation';
@@ -53,6 +54,10 @@ import {
   StandardVisualActionPreview,
   isStandardVisualAction,
 } from './tool-previews/StandardVisualActionPreview';
+import {
+  useIsTimelineToolPreview,
+  useTimelineToolPreview,
+} from './tool-previews/TimelineToolPreviewContext';
 import {
   ToolPreviewFocusProvider,
   resolveToolPreviewFocusTarget,
@@ -595,20 +600,30 @@ function FormattedToolRequestAndResponseComponent({
   showApprovalFallback = false,
 }: FormattedToolRequestAndResponseProps): React.ReactElement | null {
   const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
+  const isTimelinePreview = useIsTimelineToolPreview();
+  const timelinePreview = useTimelineToolPreview();
   const resolvedToolId = resolveExecutionToolId(execution);
   const toolId = (
     resolvedToolId === 'p1_todo' || resolvedToolId.startsWith('p1_todo_')
       ? 'p1_todo'
       : resolvedToolId
   ) as ToolId;
-  const args = execution.arguments || {};
+  const rawArgs = execution.arguments || {};
+  const args = useMemo(() => {
+    if (!isTimelinePreview || !rawArgs || typeof rawArgs !== 'object') {
+      return rawArgs;
+    }
+    const timelineArgs = { ...(rawArgs as Record<string, unknown>) };
+    delete timelineArgs.x_aglit_ai_tool_reason;
+    return timelineArgs;
+  }, [isTimelinePreview, rawArgs]);
   const result = execution.result;
   const argsRecord = useMemo(() => {
-    if (execution.arguments && typeof execution.arguments === 'object') {
-      return execution.arguments as Record<string, any>;
+    if (args && typeof args === 'object') {
+      return args as Record<string, any>;
     }
     return {};
-  }, [execution.arguments]);
+  }, [args]);
   const rawNormalizedToolId = useMemo(() => {
     const resolved = (execution.metadata as Record<string, unknown> | undefined)?.resolvedToolId;
     const rawId =
@@ -626,8 +641,19 @@ function FormattedToolRequestAndResponseComponent({
     return normalized;
   }, [execution.metadata, execution.toolName]);
   const previewMeta = useMemo(() => {
-    return getExecutionPreviewMeta(execution);
-  }, [execution]);
+    const resolvedMeta = getExecutionPreviewMeta(execution);
+    if (!isTimelinePreview || !resolvedMeta) {
+      return resolvedMeta;
+    }
+    const actionLabel = toTrimmedString(resolvedMeta.actionLabel);
+    return {
+      ...resolvedMeta,
+      ...(actionLabel ? { displayName: actionLabel } : {}),
+      actionLabel: undefined,
+      toolReason: undefined,
+      reason: undefined,
+    };
+  }, [execution, isTimelinePreview]);
   const executeToolsChildExecutions = useMemo(() => {
     if (toolId !== 'p1_system' || argsRecord.action !== 'execute_tools') {
       return [] as ToolExecutionRecord[];
@@ -696,7 +722,19 @@ function FormattedToolRequestAndResponseComponent({
     effectiveResolveStreamById,
   ]);
   // When hideStreamPreview is true, don't resolve stream frames (for dialogs with separate stream view)
-  const resolvedPreviewFrame = hideStreamPreview ? null : (previewResolution?.frame ?? null);
+  const timelineFallbackFrame = useMemo<VisualFrame | null>(() => {
+    if (!timelinePreview?.frameSrc) {
+      return null;
+    }
+    return {
+      type: 'visual',
+      path: timelinePreview.frameSrc,
+      timestamp: timelinePreview.frameTimestamp ?? Date.now(),
+    };
+  }, [timelinePreview?.frameSrc, timelinePreview?.frameTimestamp]);
+  const resolvedPreviewFrame = hideStreamPreview
+    ? null
+    : (previewResolution?.frame ?? timelineFallbackFrame);
   const previewFrameExecutionKey =
     toTrimmedString(execution.id) ??
     toTrimmedString(execution.toolUseId) ??
@@ -735,10 +773,10 @@ function FormattedToolRequestAndResponseComponent({
   const previewStream = hideStreamPreview ? null : (previewResolution?.stream ?? null);
   const previewStreamId = hideStreamPreview
     ? null
-    : (previewResolution?.streamId ?? previewStream?.streamId ?? null);
+    : (previewResolution?.streamId ?? previewStream?.streamId ?? timelinePreview?.streamId ?? null);
   const previewStreamSessionId = hideStreamPreview
     ? null
-    : (previewStream?.sessionId ?? executionSessionId ?? null);
+    : (previewStream?.sessionId ?? timelinePreview?.streamSessionId ?? executionSessionId ?? null);
   const isBrowserToolPreview = normalizedToolId.startsWith('p1_browser');
   const previewWebsiteName = useMemo(() => {
     const displayName = toTrimmedString(previewMeta?.displayName);
@@ -801,7 +839,12 @@ function FormattedToolRequestAndResponseComponent({
       })();
   const previewStreamIcon = hideStreamPreview
     ? null
-    : (previewResolution?.streamIcon ?? previewStream?.appIcon ?? null);
+    : ((normalizedToolId.startsWith('p1_desktop')
+        ? resolveDesktopPlatformIconDataUri(previewMeta?.platform)
+        : null) ??
+      previewResolution?.streamIcon ??
+      previewStream?.appIcon ??
+      null);
 
   const resultRecord =
     result && typeof result === 'object' ? (result as Record<string, unknown>) : null;
@@ -1278,6 +1321,7 @@ function FormattedToolRequestAndResponseComponent({
       })();
       const renderTerminalPreview = (commandCount?: number) => (
         <TerminalSnapshotPreview
+          title={toTrimmedString(previewMeta?.displayName) ?? undefined}
           commandCount={commandCount}
           content={terminalOutput}
           windowId={terminalWindowId ?? undefined}
@@ -1289,6 +1333,7 @@ function FormattedToolRequestAndResponseComponent({
           streamSessionId={previewStreamSessionId ?? executionSessionId}
           resolveStreamById={effectiveResolveStreamById}
           resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
+          emptyWhenNoContent={isTimelinePreview && action === 'open'}
         />
       );
 

@@ -1,7 +1,12 @@
-import type { LiveStream } from '@aglit-ai/types';
 import type { ReactElement } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
+
+import type { LiveStream } from '@aglit-ai/types';
+
+import { TimelineToolPreviewProvider } from '../tool-previews/TimelineToolPreviewContext';
+import { ToolLiveStreamPreview } from './ToolLiveStreamPreview';
+import { selectBestToolLiveStreamPreviewStream } from './toolLiveStreamPreviewSelection';
 
 jest.mock('@/i18n', () => ({
   useTypedTranslation: () => ({
@@ -10,12 +15,10 @@ jest.mock('@/i18n', () => ({
 }));
 
 jest.mock('../../shared/SecureMedia', () => ({
-  SecureImage: ({ assetId: _assetId, ...props }: any) => require('react').createElement('img', props),
+  SecureImage: ({ assetId: _assetId, ...props }: any) =>
+    require('react').createElement('img', props),
   fetchTextWithSignedHeaders: jest.fn(async () => ''),
 }));
-
-import { ToolLiveStreamPreview } from './ToolLiveStreamPreview';
-import { selectBestToolLiveStreamPreviewStream } from './toolLiveStreamPreviewSelection';
 
 const renderPreview = async (element: ReactElement) => {
   const host = document.createElement('div');
@@ -130,6 +133,26 @@ describe('selectBestToolLiveStreamPreviewStream', () => {
     expect(host.textContent).toContain('USB device');
     expect(host.textContent).not.toContain('Waiting for live stream frame...');
     expect(host.querySelector('svg')).not.toBeNull();
+
+    await cleanup();
+  });
+
+  it('uses the action label and compact frame without repeating the reason in a timeline', async () => {
+    const { host, cleanup } = await renderPreview(
+      <TimelineToolPreviewProvider>
+        <ToolLiveStreamPreview
+          title="Terminal"
+          actionLabel="Open terminal"
+          reason="Open a terminal for validation"
+          streamLabel="zsh"
+        />
+      </TimelineToolPreviewProvider>
+    );
+
+    expect(host.textContent).toContain('Open terminal');
+    expect(host.textContent).not.toContain('Terminal · zsh');
+    expect(host.textContent).not.toContain('Open a terminal for validation');
+    expect(host.querySelector('.h-\\[120px\\]')).not.toBeNull();
 
     await cleanup();
   });

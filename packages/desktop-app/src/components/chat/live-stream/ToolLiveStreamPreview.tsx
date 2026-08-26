@@ -14,6 +14,7 @@ import {
 import { SecureImage, fetchTextWithSignedHeaders } from '../../shared/SecureMedia';
 import { StreamFooter } from '../../shared/StreamFooter';
 import { ToolPillIcon } from '../shared/ToolPillIcon';
+import { useIsTimelineToolPreview } from '../tool-previews/TimelineToolPreviewContext';
 import { ToolPreviewHeader } from '../tools/components/ToolPreviewHeader';
 import { TerminalStreamView } from './TerminalStreamView';
 import { capTerminalContentForVariant } from './terminalContentLimits';
@@ -92,6 +93,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   preferLiveStreamFrames = false,
 }: ToolLiveStreamPreviewProps) {
   const { t } = useTypedTranslation();
+  const isTimelinePreview = useIsTimelineToolPreview();
   const title = rawTitle ?? t('liveStream.preview.defaultTitle');
 
   const shouldLogPreview = useMemo(() => {
@@ -605,12 +607,13 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
     parsedStreamLabels.secondary,
     streamId,
   ]);
-  const previewTitle =
-    parsedStreamLabels.primary && parsedStreamLabels.primary !== title
-      ? `${title} · ${parsedStreamLabels.primary}`
-      : title;
   const trimmedActionLabel = typeof actionLabel === 'string' ? actionLabel.trim() : '';
   const trimmedReason = typeof reason === 'string' ? reason.trim() : '';
+  const previewTitle = isTimelinePreview
+    ? trimmedActionLabel || title
+    : parsedStreamLabels.primary && parsedStreamLabels.primary !== title
+      ? `${title} · ${parsedStreamLabels.primary}`
+      : title;
   const headerIcon = streamIcon ? (
     <ToolPillIcon
       src={streamIcon}
@@ -630,9 +633,9 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
           <ToolPreviewHeader
             icon={headerIcon}
             title={previewTitle}
-            reason={trimmedReason || parsedStreamLabels.secondary}
+            reason={isTimelinePreview ? undefined : trimmedReason || parsedStreamLabels.secondary}
             status={
-              trimmedActionLabel ? (
+              !isTimelinePreview && trimmedActionLabel ? (
                 <span className="text-[10px] font-normal text-neutral-400">
                   ({trimmedActionLabel})
                 </span>
@@ -642,7 +645,15 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
         </div>
       ) : null}
       <div
-        className={`relative ${hasTerminalContent ? 'h-32' : 'h-40'} overflow-hidden rounded-lg border border-black/10 ${
+        className={`relative ${
+          isTimelinePreview
+            ? hasTerminalContent
+              ? 'h-24'
+              : 'h-[120px]'
+            : hasTerminalContent
+              ? 'h-32'
+              : 'h-40'
+        } overflow-hidden rounded-lg border border-black/10 ${
           hasTerminalContent || iPhoneEmptyPreview ? 'bg-black' : 'bg-zinc-100'
         }`}
       >

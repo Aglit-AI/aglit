@@ -1,7 +1,6 @@
 import React from 'react';
 
 import {
-  Apple,
   Bug,
   CalendarClock,
   Eye,
@@ -11,19 +10,24 @@ import {
   ListChecks,
   MessageCircle,
   Monitor,
-  PanelsTopLeft,
   Settings,
   Terminal,
   Wrench,
 } from 'lucide-react';
 
 import { normalizeToolIdentifier } from '../toolIdentifiers';
+import {
+  DesktopPlatformIcon,
+  detectLocalDesktopPlatform,
+  normalizeDesktopPlatform,
+} from './DesktopPlatformIcon';
 import { isTaskToolName, isTodoToolName } from './toolPresentationModel';
 
 export const resolveCoreToolPillGlyph = (
   toolName?: string | null,
   className = 'h-3.5 w-3.5 text-white',
-  action?: string | null
+  action?: string | null,
+  platform?: unknown
 ): React.ReactNode | null => {
   if (!toolName || typeof toolName !== 'string') {
     return null;
@@ -42,13 +46,11 @@ export const resolveCoreToolPillGlyph = (
     return <CalendarClock className={className} aria-hidden="true" />;
   }
   if (normalized.startsWith('p1_desktop_') || normalized === 'p1_desktop') {
-    const platform =
-      typeof navigator === 'undefined' ? '' : `${navigator.platform} ${navigator.userAgent}`;
-    if (/mac|iphone|ipad/i.test(platform)) {
-      return <Apple className={className} aria-hidden="true" />;
-    }
-    if (/win/i.test(platform)) {
-      return <PanelsTopLeft className={className} aria-hidden="true" />;
+    const resolvedPlatform = normalizeDesktopPlatform(platform);
+    const targetPlatform =
+      resolvedPlatform === 'other' ? detectLocalDesktopPlatform() : resolvedPlatform;
+    if (targetPlatform !== 'other') {
+      return <DesktopPlatformIcon platform={targetPlatform} className={className} />;
     }
     return <Monitor className={className} aria-hidden="true" />;
   }

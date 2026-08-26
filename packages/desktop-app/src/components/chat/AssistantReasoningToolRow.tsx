@@ -15,6 +15,7 @@ import {
 } from './FormattedToolRequestAndResponse';
 import { ToolExecutionPill, isToolExecutionHiddenFromPill } from './shared/ToolExecutionPill';
 import { buildToolPillExecutions } from './shared/executeToolsModel';
+import { TimelineToolPreviewProvider } from './tool-previews/TimelineToolPreviewContext';
 
 export type ToolSegment = {
   key: string;
@@ -135,7 +136,16 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
     row.tool.toolName.startsWith('custom_') ||
     (typeof row.tool.metadata?.resolvedToolId === 'string' &&
       row.tool.metadata.resolvedToolId.startsWith('custom_'));
-  const previewMinHeight = row.stream?.appId === TERMINAL_APP_ID ? 240 : 200;
+  const previewMinHeight = row.stream?.appId === TERMINAL_APP_ID ? 180 : 150;
+  const timelinePreviewValue = useMemo(
+    () => ({
+      frameSrc: row.frameSrc,
+      frameTimestamp: row.frameTimestamp,
+      streamId: row.streamId,
+      streamSessionId: row.stream?.sessionId ?? sessionId ?? null,
+    }),
+    [row.frameSrc, row.frameTimestamp, row.stream?.sessionId, row.streamId, sessionId]
+  );
   const cleanedTimestampLabel = timestampLabel.replace(/,/g, '');
 
   useEffect(() => {
@@ -185,12 +195,14 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
   const previewNode = hasFormatted ? (
     <LazyPreview minHeight={previewMinHeight}>
       <div className="w-full rounded-[14px] border border-neutral-200 bg-white p-3 shadow-sm">
-        <FormattedToolRequestAndResponse
-          execution={row.tool}
-          showResponse={true}
-          sessionId={sessionId}
-          preferImageOnly={preferImageOnly}
-        />
+        <TimelineToolPreviewProvider value={timelinePreviewValue}>
+          <FormattedToolRequestAndResponse
+            execution={row.tool}
+            showResponse={true}
+            sessionId={sessionId}
+            preferImageOnly={preferImageOnly}
+          />
+        </TimelineToolPreviewProvider>
         {canOpenStream && (
           <div className="mt-2 border-t border-neutral-200 pt-2">
             <button

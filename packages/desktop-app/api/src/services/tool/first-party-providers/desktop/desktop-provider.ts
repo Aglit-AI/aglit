@@ -465,6 +465,7 @@ export class DesktopProvider {
       const metadata: Record<string, unknown> = {
         ...(result._meta as Record<string, unknown> | undefined),
         toolId,
+        platform: process.platform,
         displayName: context?.displayName,
         ...(typeof context?.appIcon === 'string' && context.appIcon.trim().length > 0
           ? { appIcon: context.appIcon.trim() }

@@ -8,8 +8,10 @@ import { Terminal } from 'lucide-react';
 import { TerminalStreamView } from '../live-stream/TerminalStreamView';
 import { ToolLiveStreamPreview } from '../live-stream/ToolLiveStreamPreview';
 import { ToolPreviewHeader } from '../tools/components/ToolPreviewHeader';
+import { useIsTimelineToolPreview } from './TimelineToolPreviewContext';
 
 interface TerminalSnapshotPreviewProps {
+  title?: string;
   commandCount?: number;
   content?: string | null;
   windowId?: string;
@@ -21,10 +23,12 @@ interface TerminalSnapshotPreviewProps {
   streamSessionId?: string | null;
   resolveStreamById?: (streamId: string) => LiveStream | null;
   resolveAssetUrl?: (path: string) => string;
+  emptyWhenNoContent?: boolean;
 }
 
 export const TerminalSnapshotPreview = memo(
   ({
+    title,
     commandCount,
     content,
     windowId,
@@ -36,14 +40,27 @@ export const TerminalSnapshotPreview = memo(
     streamSessionId,
     resolveStreamById,
     resolveAssetUrl,
+    emptyWhenNoContent = false,
   }: TerminalSnapshotPreviewProps) => {
     const { t } = useTypedTranslation();
+    const isTimelinePreview = useIsTimelineToolPreview();
+    const previewTitle = title ?? t('toolPreviews.terminal.snapshot');
+    const fallbackContent = content?.trim();
+
+    if (emptyWhenNoContent && !fallbackContent) {
+      return (
+        <div className="py-1">
+          <ToolPreviewHeader icon={<Terminal size={12} />} title={previewTitle} />
+        </div>
+      );
+    }
+
     const effectiveStreamId =
       streamId ?? windowId ?? (frame && 'path' in frame ? frame.path : null);
     if (effectiveStreamId) {
       return (
         <ToolLiveStreamPreview
-          title={t('toolPreviews.terminal.snapshot')}
+          title={previewTitle}
           streamLabel={streamLabel ?? undefined}
           streamIcon={streamIcon ?? undefined}
           streamId={effectiveStreamId}
@@ -58,15 +75,10 @@ export const TerminalSnapshotPreview = memo(
       );
     }
 
-    const fallbackContent = content?.trim();
-
     if (!fallbackContent && commandCount === undefined) {
       return (
         <div className="py-1">
-          <ToolPreviewHeader
-            icon={<Terminal size={12} />}
-            title={t('toolPreviews.terminal.snapshot')}
-          />
+          <ToolPreviewHeader icon={<Terminal size={12} />} title={previewTitle} />
         </div>
       );
     }
@@ -76,14 +88,13 @@ export const TerminalSnapshotPreview = memo(
 
     return (
       <div className="min-w-0 space-y-2">
-        <ToolPreviewHeader
-          icon={<Terminal size={12} />}
-          title={t('toolPreviews.terminal.snapshot')}
-        />
-        <div className="h-[120px] min-h-[92px] w-full overflow-hidden rounded-lg">
+        <ToolPreviewHeader icon={<Terminal size={12} />} title={previewTitle} />
+        <div
+          className={`${isTimelinePreview ? 'h-[90px] min-h-[69px]' : 'h-[120px] min-h-[92px]'} w-full overflow-hidden rounded-lg`}
+        >
           <TerminalStreamView
             content={terminalContent}
-            title={t('toolPreviews.terminal.snapshot')}
+            title={previewTitle}
             variant="compact"
             interactive={false}
             autoFocusTerminal={false}

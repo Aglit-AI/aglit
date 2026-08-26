@@ -65,6 +65,35 @@ const normalizeOptionalString = (value: unknown): string | null => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
+const resolveExecutionPlatform = (
+  execution: ToolExecutionRecord | null,
+  pendingApproval?: SessionPausedAction | null
+): string | null => {
+  const executionRecord = execution as (ToolExecutionRecord & { _meta?: unknown }) | null;
+  const metadata = toRecord(execution?.metadata);
+  const directMeta = toRecord(executionRecord?._meta);
+  const result = toRecord(execution?.result);
+  const resultMeta = toRecord(result?._meta);
+  const pendingMetadata = toRecord(pendingApproval?.tool?.metadata);
+  const candidates = [
+    metadata?.platform,
+    metadata?.runtimePlatform,
+    directMeta?.platform,
+    directMeta?.runtimePlatform,
+    resultMeta?.platform,
+    resultMeta?.runtimePlatform,
+    pendingMetadata?.platform,
+    pendingMetadata?.runtimePlatform,
+  ];
+  for (const candidate of candidates) {
+    const platform = normalizeOptionalString(candidate);
+    if (platform) {
+      return platform;
+    }
+  }
+  return null;
+};
+
 const isGenericApprovalLabel = (value: string | null): boolean => {
   if (!value) {
     return true;
@@ -410,7 +439,8 @@ export const resolveToolPresentationModel = ({
       : resolveCoreToolPillGlyph(
           rawToolName,
           'h-3.5 w-3.5 shrink-0 text-current',
-          normalizeOptionalString(executionArgs?.action)
+          normalizeOptionalString(executionArgs?.action),
+          resolveExecutionPlatform(ensuredExecution, pendingApproval)
         ));
   const approvalRequest = pendingApproval ? resolvePendingApprovalRequest(pendingApproval) : null;
   const reason = pendingApproval

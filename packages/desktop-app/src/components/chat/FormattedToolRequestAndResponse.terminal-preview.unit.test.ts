@@ -34,4 +34,9 @@ describe('p1_terminal timeline preview routing', () => {
     expect(source).toContain('if (execution.isError)');
     expect(source).toContain('return null;');
   });
+
+  it('collapses an empty terminal open response in timeline previews', () => {
+    expect(source).toContain("emptyWhenNoContent={isTimelinePreview && action === 'open'}");
+    expect(source).toContain('title={toTrimmedString(previewMeta?.displayName) ?? undefined}');
+  });
 });
