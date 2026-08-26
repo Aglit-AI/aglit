@@ -1,8 +1,26 @@
 import {
   claimWebRtcViewerForStream,
+  isWebRtcStreamSurfaceInteractive,
   releaseWebRtcViewerForStream,
   subscribeWebRtcViewerAvailability,
 } from './webRtcLiveStreamState';
+
+describe('WebRTC stream surface interaction', () => {
+  it('enables a preview after its player enters native fullscreen', () => {
+    expect(isWebRtcStreamSurfaceInteractive({ isNativeFullscreen: false, isPreview: true })).toBe(
+      false
+    );
+    expect(isWebRtcStreamSurfaceInteractive({ isNativeFullscreen: true, isPreview: true })).toBe(
+      true
+    );
+  });
+
+  it('keeps a full stream interactive outside native fullscreen', () => {
+    expect(isWebRtcStreamSurfaceInteractive({ isNativeFullscreen: false, isPreview: false })).toBe(
+      true
+    );
+  });
+});
 
 describe('WebRTC viewer ownership', () => {
   it('hands ownership to a waiting viewer when the current surface unmounts', () => {

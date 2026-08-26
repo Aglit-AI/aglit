@@ -50,6 +50,7 @@ export interface PendingApprovalEntry {
 
 const STORAGE_NAMESPACE = 'tool-approvals';
 const MAX_PENDING_APPROVAL_AGE_MS = 1000 * 60 * 60 * 72; // 72 hours
+const RESOLVED_APPROVAL_TOMBSTONE_TTL_MS = 1000 * 60 * 5;
 
 interface ApprovalResolver {
   resolve: (value: PendingApprovalEntry) => void;
@@ -71,6 +72,9 @@ type ApprovalPollerKind = 'execution_owner' | 'dependency_waiter';
  */
 export class PausedToolService {
   private pendingApprovals = new Map<string, PendingApprovalEntry>();
+  // Tool-use and storage persistence finish asynchronously after approval. Keep a short-lived
+  // tombstone so a duplicate request cannot resurrect the just-consumed pending record.
+  private resolvedApprovalTombstones = new Map<string, number>();
   private approvalResolvers = new Map<string, ApprovalResolver>();
   // Track active waiters by approval id. Multiple waiters may exist for the same id.
   private activePollerCounts = new Map<string, number>();
@@ -899,6 +903,9 @@ export class PausedToolService {
   }
 
   private restorePendingApproval(entry: PendingApprovalEntry): void {
+    if (this.hasRecentResolvedApprovalTombstone(entry.id)) {
+      return;
+    }
     const approvalEntry: PendingApprovalEntry = {
       pausedType: entry.pausedType ?? 'tool',
       ...entry,
@@ -915,6 +922,7 @@ export class PausedToolService {
   }
 
   registerPendingApproval(entry: PendingApprovalEntry): void {
+    this.resolvedApprovalTombstones.delete(entry.id);
     if (
       entry.sessionId &&
       this.isSessionPersistedFinalized(
@@ -1031,10 +1039,25 @@ export class PausedToolService {
     return this.pendingApprovals.get(toolExecutionId);
   }
 
+  private hasRecentResolvedApprovalTombstone(toolExecutionId: string): boolean {
+    const resolvedAt = this.resolvedApprovalTombstones.get(toolExecutionId);
+    if (resolvedAt === undefined) {
+      return false;
+    }
+    if (Date.now() - resolvedAt < RESOLVED_APPROVAL_TOMBSTONE_TTL_MS) {
+      return true;
+    }
+    this.resolvedApprovalTombstones.delete(toolExecutionId);
+    return false;
+  }
+
   async rehydratePendingApproval(
     toolExecutionId: string,
     options?: { sessionId?: string }
   ): Promise<PendingApprovalEntry | null> {
+    if (this.hasRecentResolvedApprovalTombstone(toolExecutionId)) {
+      return null;
+    }
     const existing = this.pendingApprovals.get(toolExecutionId);
     if (existing?.status === 'pending' && !this.isPendingApprovalExpired(existing)) {
       return existing;
@@ -1328,8 +1351,9 @@ export class PausedToolService {
     }
 
     // After potential resolution, explicitly delete the entry
+    this.resolvedApprovalTombstones.set(toolExecutionId, Date.now());
     this.pendingApprovals.delete(toolExecutionId);
-    this.deleteFromStorage(toolExecutionId);
+    void this.deleteFromStorage(toolExecutionId);
     if (entry.sessionId) {
       this.syncSessionPendingApproval(entry.sessionId);
     }

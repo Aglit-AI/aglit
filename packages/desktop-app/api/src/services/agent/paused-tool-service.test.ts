@@ -297,6 +297,43 @@ describe('PausedToolService pending-approval session sync', () => {
     fs.rmSync(tempRoot, { recursive: true, force: true });
   });
 
+  it('does not resurrect a just-consumed approval from stale tool-use state', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'paused-tool-consumed-race-'));
+    const toolExecutionId = 'approval-consumed';
+    const sessionId = 'session-consumed';
+    const toolUsePath = path.join(tempRoot, 'agents', 'agent-1', 'sessions', sessionId, 'tool-use');
+    fs.mkdirSync(toolUsePath, { recursive: true });
+    fs.writeFileSync(
+      path.join(toolUsePath, `2026-03-25T08-35-13Z_${toolExecutionId}.json`),
+      JSON.stringify({
+        request: { toolName: 'p1_task', arguments: { name: 'Consumed approval' } },
+        response: { status: 'pending_approval' },
+        metadata: {
+          agentId: 'agent-1',
+          requestedAt: new Date().toISOString(),
+          status: 'pending',
+          approvalStatus: 'pending',
+          presentation: { resolvedToolId: 'p1_task', displayName: 'Task' },
+        },
+      }),
+      'utf8'
+    );
+
+    const { storage } = createStorageMock();
+    const service = new PausedToolService({ ...storage, userDataPath: tempRoot } as any);
+    await service.ensureStorageLoaded();
+    service.registerPendingApproval(
+      buildEntry({ id: toolExecutionId, sessionId, sessionPath: path.dirname(toolUsePath) })
+    );
+
+    service.consumePendingApproval(toolExecutionId, { status: 'approved' });
+    const rehydrated = await service.rehydratePendingApproval(toolExecutionId, { sessionId });
+
+    expect(rehydrated).toBeNull();
+    expect(service.getPendingApproval(toolExecutionId)).toBeUndefined();
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  });
+
   it('reconciles expired tool-use approvals to an explicit terminal state', async () => {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'paused-tool-service-expired-file-'));
     const toolExecutionId = 'approval-expired';

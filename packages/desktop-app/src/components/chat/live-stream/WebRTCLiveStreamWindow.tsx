@@ -58,6 +58,7 @@ import {
 } from './webRtcLiveStreamShared';
 import {
   claimWebRtcViewerForStream,
+  isWebRtcStreamSurfaceInteractive,
   releaseWebRtcViewerForStream,
   subscribeWebRtcViewerAvailability,
 } from './webRtcLiveStreamState';
@@ -457,6 +458,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   const automaticRepairAttemptRef = useRef(0);
   const [webRtcViewerClaimed, setWebRtcViewerClaimed] = useState(false);
   const [webRtcInputReady, setWebRtcInputReady] = useState(false);
+  const [isNativePlayerFullscreen, setIsNativePlayerFullscreen] = useState(false);
   const [desktopInputControl, setDesktopInputControl] = useState<RemoteDesktopInputControlUiState>({
     connectedEmails: [],
     hasControl: true,
@@ -550,7 +552,10 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   const isRtcInteractive =
     shouldAttachOwnedDedicatedWebRtc &&
     !interactionBlocked &&
-    !isPreview &&
+    isWebRtcStreamSurfaceInteractive({
+      isNativeFullscreen: isNativePlayerFullscreen,
+      isPreview,
+    }) &&
     hasInteractionContext &&
     webRtcConnected &&
     webRtcInputReady &&
@@ -1228,6 +1233,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         previewBodyHeight={previewBodyHeight}
         isPreview={isPreview}
         isInteractive={isRtcInteractive && !appControlPickerOpen}
+        onNativeFullscreenChange={setIsNativePlayerFullscreen}
         desktopInputControl={streamType === 'desktop' ? desktopInputControl : undefined}
         onTakeDesktopControl={
           streamType === 'desktop'

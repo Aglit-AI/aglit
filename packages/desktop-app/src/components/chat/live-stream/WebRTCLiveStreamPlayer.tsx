@@ -130,6 +130,7 @@ type WebRTCLiveStreamPlayerProps = {
   footerText?: string | null;
   showFooter?: boolean;
   onToggleFullscreen?: () => void;
+  onNativeFullscreenChange?: (isFullscreen: boolean) => void;
   isFullscreenOverride?: boolean;
   fullBleed?: boolean;
   mobileKeyboardPanelOpen?: boolean;
@@ -347,6 +348,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   footerText,
   showFooter = true,
   onToggleFullscreen,
+  onNativeFullscreenChange,
   isFullscreenOverride = false,
   fullBleed = false,
   mobileKeyboardPanelOpen = false,
@@ -532,13 +534,14 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
 
   useEffect(() => {
     const handleFsChange = () => {
-      setIsFullscreen(
-        !!document.fullscreenElement && document.fullscreenElement === playerRootRef.current
-      );
+      const nextIsFullscreen =
+        !!document.fullscreenElement && document.fullscreenElement === playerRootRef.current;
+      setIsFullscreen(nextIsFullscreen);
+      onNativeFullscreenChange?.(nextIsFullscreen);
     };
     document.addEventListener('fullscreenchange', handleFsChange);
     return () => document.removeEventListener('fullscreenchange', handleFsChange);
-  }, []);
+  }, [onNativeFullscreenChange]);
 
   useEffect(() => {
     if (!mobileClient || typeof window === 'undefined' || typeof document === 'undefined') {

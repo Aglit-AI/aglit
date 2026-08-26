@@ -8,6 +8,11 @@ export const WEBRTC_POLL_FAILURE_LIMIT = 3;
 
 export const WEBRTC_RETRY_EVENT = 'aglit:retry-webrtc-stream';
 
+export const isWebRtcStreamSurfaceInteractive = (input: {
+  isNativeFullscreen: boolean;
+  isPreview: boolean;
+}): boolean => !input.isPreview || input.isNativeFullscreen;
+
 const webRtcAttemptByStream = new Map<string, number>();
 const webRtcDisabledByStream = new Set<string>();
 const webRtcActiveViewerByStream = new Map<string, symbol>();
