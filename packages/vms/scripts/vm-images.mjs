@@ -67,6 +67,7 @@ Common options:
   --target-device-id <managed-device-id>
   --target-host <user@magic-dns-host>
   --target-path <host-relative-or-absolute-path>
+  --target-source-path <absolute Windows path already staged on target host>
   --replace
   --no-resume
   --chunk-size-mb <megabytes>
@@ -1227,6 +1228,7 @@ const restoreWindowsImage = (manifest, image, args) => {
   }
   const replace = args.replace === '1' || args.force === '1';
   const viaR2 = args['via-r2'] === '1';
+  const targetSourcePath = normalizeString(args['target-source-path']);
   const targetDeviceId = normalizeString(args['target-device-id']);
   let targetDevicePrivateKeyBase64 = '';
   if (targetDeviceId) {
@@ -1290,23 +1292,28 @@ const restoreWindowsImage = (manifest, image, args) => {
       normalizeString(args['guest-password']) ||
       normalizeString(process.env.AGLIT_MANAGED_WINDOWS_GUEST_PASSWORD) ||
       'REDACTED_GUEST_PASSWORD',
+    uploadedImagePath: targetSourcePath,
   };
 
   if (!viaR2) {
-    const localPath = resolveLocalPath(image);
-    if (!localImageExists(localPath)) {
-      console.log(
-        `Local image missing for ${image.id}; downloading ${manifest.bucket}/${image.objectKey}`
-      );
-      downloadImages(manifest, [image]);
+    if (targetSourcePath) {
+      console.log(`Using pre-staged Windows image on ${target}:${targetSourcePath}`);
+    } else {
+      const localPath = resolveLocalPath(image);
+      if (!localImageExists(localPath)) {
+        console.log(
+          `Local image missing for ${image.id}; downloading ${manifest.bucket}/${image.objectKey}`
+        );
+        downloadImages(manifest, [image]);
+      }
+      if (!localImageExists(localPath)) {
+        throw new Error(`Local VM image missing for ${image.id}: ${localPath}`);
+      }
+      const remoteTemp = `C:\\Users\\aglit\\aglit-vm-${image.id}-${Date.now()}-${path.basename(localPath)}`;
+      console.log(`Uploading ${localPath} to ${target}:${remoteTemp}`);
+      run('scp', [localPath, `${target}:${quoteScpWindowsPath(remoteTemp)}`]);
+      config.uploadedImagePath = remoteTemp;
     }
-    if (!localImageExists(localPath)) {
-      throw new Error(`Local VM image missing for ${image.id}: ${localPath}`);
-    }
-    const remoteTemp = `C:\\Users\\aglit\\aglit-vm-${image.id}-${Date.now()}-${path.basename(localPath)}`;
-    console.log(`Uploading ${localPath} to ${target}:${remoteTemp}`);
-    run('scp', [localPath, `${target}:${quoteScpWindowsPath(remoteTemp)}`]);
-    config.uploadedImagePath = remoteTemp;
   }
 
   console.log(
