@@ -2734,11 +2734,16 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           return;
         }
 
+        // The main server owns the promoted generation's UI bundle. Prefer it over filesystem
+        // resolution because Electron's ASAR shim can report a stale archived asset as existing
+        // even though Express cannot stream that virtual path from the remote gateway.
+        if (await serveDesktopAssetFromMainServer(req, res, relativePath)) {
+          return;
+        }
+
         const assetPath = resolveDesktopAssetPath(relativePath);
         if (!assetPath) {
-          if (!(await serveDesktopAssetFromMainServer(req, res, relativePath))) {
-            next();
-          }
+          next();
           return;
         }
 
