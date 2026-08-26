@@ -67,8 +67,6 @@ test('model proxy keeps normal service_tier values unchanged', () => {
   assert.equal(JSON.parse(result.body.toString('utf8')).service_tier, 'default');
 });
 
-
-
 test('model proxy forces Codex reasoning effort to medium by default', () => {
   const config = loadConfigFromEnv({
     HOME: '/tmp',
@@ -112,10 +110,20 @@ test('model proxy rewrites Codex reasoning effort to medium', () => {
   assert.equal(forwarded.model_reasoning_effort, 'medium');
 });
 
-test('model proxy leaves responses stateful rewrite disabled by default', () => {
+test('model proxy enables responses stateful rewrite by default', () => {
   const config = loadConfigFromEnv({
     HOME: '/tmp',
     MODEL_PROXY_BACKEND: 'codex',
+  } as NodeJS.ProcessEnv);
+
+  assert.equal(config.responsesStatefulRewriteEnabled, true);
+});
+
+test('model proxy supports an emergency disable for responses stateful rewrite', () => {
+  const config = loadConfigFromEnv({
+    HOME: '/tmp',
+    MODEL_PROXY_BACKEND: 'codex',
+    MODEL_PROXY_RESPONSES_STATEFUL_REWRITE: 'false',
   } as NodeJS.ProcessEnv);
 
   assert.equal(config.responsesStatefulRewriteEnabled, false);
@@ -129,8 +137,14 @@ test('responses stateful rewrite reduces a full transcript to the new turn', () 
     authenticatedUserEmail: 'brian@example.com',
     deviceId: 'Dev-Box',
     sessionId: 'session-1',
+    poolId: 'default',
+    codexHome: '/tmp/codex-home-a',
   };
-  const firstUser = { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'one' }] };
+  const firstUser = {
+    type: 'message',
+    role: 'user',
+    content: [{ type: 'input_text', text: 'one' }],
+  };
   const firstAssistant = {
     type: 'message',
     role: 'assistant',
@@ -143,7 +157,9 @@ test('responses stateful rewrite reduces a full transcript to the new turn', () 
   };
   const first = maybeRewriteResponsesContinuation(
     Buffer.from(JSON.stringify({ model: 'gpt-5.6-sol', store: false, input: [firstUser] })),
-    { responsesStatefulRewriteEnabled: true } as Parameters<typeof maybeRewriteResponsesContinuation>[1],
+    { responsesStatefulRewriteEnabled: true } as Parameters<
+      typeof maybeRewriteResponsesContinuation
+    >[1],
     runtimeState,
     metadata
   );
@@ -165,7 +181,9 @@ test('responses stateful rewrite reduces a full transcript to the new turn', () 
         input: [firstUser, firstAssistant, secondUser],
       })
     ),
-    { responsesStatefulRewriteEnabled: true } as Parameters<typeof maybeRewriteResponsesContinuation>[1],
+    { responsesStatefulRewriteEnabled: true } as Parameters<
+      typeof maybeRewriteResponsesContinuation
+    >[1],
     runtimeState,
     metadata
   );
@@ -176,8 +194,51 @@ test('responses stateful rewrite reduces a full transcript to the new turn', () 
   assert.equal(rewritten.previous_response_id, 'resp_stateful_1234567890');
   assert.deepEqual(rewritten.input, [secondUser]);
   assert.equal(rewritten.store, true);
-});
 
+  const otherAccount = maybeRewriteResponsesContinuation(
+    Buffer.from(
+      JSON.stringify({
+        model: 'gpt-5.6-sol',
+        store: false,
+        input: [firstUser, firstAssistant, secondUser],
+      })
+    ),
+    { responsesStatefulRewriteEnabled: true } as Parameters<
+      typeof maybeRewriteResponsesContinuation
+    >[1],
+    runtimeState,
+    { ...metadata, codexHome: '/tmp/codex-home-b' }
+  );
+  const otherAccountBody = JSON.parse(otherAccount.body.toString('utf8'));
+  assert.equal(otherAccount.rewrite.applied, false);
+  assert.equal(otherAccount.rewrite.reason, 'priming_store_true_no_prior_response');
+  assert.equal(otherAccountBody.previous_response_id, undefined);
+  assert.deepEqual(otherAccountBody.input, [firstUser, firstAssistant, secondUser]);
+
+  const rejectedContinuationFallback = maybeRewriteResponsesContinuation(
+    Buffer.from(
+      JSON.stringify({
+        model: 'gpt-5.6-sol',
+        store: false,
+        input: [firstUser, firstAssistant, secondUser],
+      })
+    ),
+    { responsesStatefulRewriteEnabled: true } as Parameters<
+      typeof maybeRewriteResponsesContinuation
+    >[1],
+    runtimeState,
+    metadata,
+    { ignorePriorState: true }
+  );
+  const fallbackBody = JSON.parse(rejectedContinuationFallback.body.toString('utf8'));
+  assert.equal(rejectedContinuationFallback.rewrite.applied, false);
+  assert.equal(
+    rejectedContinuationFallback.rewrite.reason,
+    'upstream_rejected_continuation_fallback'
+  );
+  assert.equal(fallbackBody.previous_response_id, undefined);
+  assert.deepEqual(fallbackBody.input, [firstUser, firstAssistant, secondUser]);
+});
 
 test('model proxy reads optional Codex responses body byte cap from env', () => {
   const config = loadConfigFromEnv({

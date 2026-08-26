@@ -159,6 +159,21 @@ type ResponsesContinuationCapture = {
   originalInputItemJsons: string[];
 } | null;
 
+type ResponsesContinuationMetadata = {
+  authenticatedUserEmail: string | null;
+  deviceId: string | null;
+  sessionId: string | null;
+  poolId: string;
+  codexHome: string;
+};
+
+type ResponsesContinuationContext = {
+  originalBody: Buffer;
+  metadata: Omit<ResponsesContinuationMetadata, 'codexHome'>;
+  rewrite: ResponsesContinuationRewrite;
+  capture: ResponsesContinuationCapture;
+};
+
 type ServiceTierRewrite = {
   enabled: boolean;
   applied: boolean;
@@ -229,6 +244,8 @@ const CODEX_HOME_FAILURE_COOLDOWN_MS = 30 * 60 * 1000;
 const STATUS_UPSTREAM_TIMEOUT_MS = 10_000;
 const HOUR_MS = 60 * 60 * 1000;
 const WEEK_MS = 7 * 24 * HOUR_MS;
+const RESPONSES_CONTINUATION_TTL_MS = 24 * HOUR_MS;
+const MAX_RESPONSES_CONTINUATIONS = 10_000;
 const DEFAULT_REQUEST_LOG_MAX_BYTES = 50 * 1024 * 1024;
 const DEFAULT_REQUEST_LOG_MAX_FILES = 5;
 const TRUSTED_WORKER_PUBLIC_KEY =
@@ -541,15 +558,11 @@ const defaultResponsesContinuationRewrite = (enabled: boolean): ResponsesContinu
 
 const responseContinuationKey = (
   bodyRecord: Record<string, unknown>,
-  metadata: {
-    authenticatedUserEmail: string | null;
-    deviceId: string | null;
-    sessionId: string | null;
-  }
+  metadata: ResponsesContinuationMetadata
 ): string | null => {
   const promptCacheKey = stringField(bodyRecord.prompt_cache_key);
   if (promptCacheKey) {
-    return `prompt:${promptCacheKey}`;
+    return `pool:${metadata.poolId}:home:${metadata.codexHome}:prompt:${promptCacheKey}`;
   }
   const model = stringField(bodyRecord.model);
   const instructions = typeof bodyRecord.instructions === 'string' ? bodyRecord.instructions : '';
@@ -562,7 +575,7 @@ const responseContinuationKey = (
     bodySha256Hex(Buffer.from(instructions)),
     bodySha256Hex(Buffer.from(stableJsonStringify(tools))),
   ];
-  return `fallback:${fallbackParts.join(':')}`;
+  return `pool:${metadata.poolId}:home:${metadata.codexHome}:fallback:${fallbackParts.join(':')}`;
 };
 
 const resolveCodexHomeAffinityKey = (
@@ -596,11 +609,8 @@ export const maybeRewriteResponsesContinuation = (
   body: Buffer,
   config: ServiceConfig,
   runtimeState: RuntimeState,
-  metadata: {
-    authenticatedUserEmail: string | null;
-    deviceId: string | null;
-    sessionId: string | null;
-  }
+  metadata: ResponsesContinuationMetadata,
+  options: { ignorePriorState?: boolean } = {}
 ): {
   body: Buffer;
   rewrite: ResponsesContinuationRewrite;
@@ -638,9 +648,16 @@ export const maybeRewriteResponsesContinuation = (
     changed = true;
   }
 
-  const state = key ? runtimeState.responsesContinuations.get(key) : null;
+  let state =
+    !options.ignorePriorState && key ? runtimeState.responsesContinuations.get(key) : null;
+  if (key && state && Date.now() - state.updatedAtMs > RESPONSES_CONTINUATION_TTL_MS) {
+    runtimeState.responsesContinuations.delete(key);
+    state = null;
+  }
   if (!state) {
-    rewrite.reason = 'priming_store_true_no_prior_response';
+    rewrite.reason = options.ignorePriorState
+      ? 'upstream_rejected_continuation_fallback'
+      : 'priming_store_true_no_prior_response';
   } else {
     const expectedPrefix = [...state.inputItemJsons, ...state.outputItemJsons];
     if (!startsWithJsonItems(originalInputItemJsons, expectedPrefix)) {
@@ -664,6 +681,25 @@ export const maybeRewriteResponsesContinuation = (
     rewrite,
     capture: key ? { key, originalInputItemJsons } : null,
   };
+};
+
+const rewriteResponsesContinuationForHome = (
+  context: ResponsesContinuationContext,
+  config: ServiceConfig,
+  runtimeState: RuntimeState,
+  codexHome: string,
+  options: { ignorePriorState?: boolean } = {}
+): Buffer => {
+  const result = maybeRewriteResponsesContinuation(
+    context.originalBody,
+    config,
+    runtimeState,
+    { ...context.metadata, codexHome },
+    options
+  );
+  context.rewrite = result.rewrite;
+  context.capture = result.capture;
+  return result.body;
 };
 
 const defaultServiceTierRewrite = (enabled: boolean): ServiceTierRewrite => ({
@@ -773,6 +809,12 @@ export const updateResponsesContinuationState = (
 ): void => {
   if (!capture || !metrics.responseCompleted || !metrics.responseId || !metrics.outputItemJsons) {
     return;
+  }
+  runtimeState.responsesContinuations.delete(capture.key);
+  while (runtimeState.responsesContinuations.size >= MAX_RESPONSES_CONTINUATIONS) {
+    const oldestKey = runtimeState.responsesContinuations.keys().next().value as string | undefined;
+    if (!oldestKey) break;
+    runtimeState.responsesContinuations.delete(oldestKey);
   }
   runtimeState.responsesContinuations.set(capture.key, {
     responseId: metrics.responseId,
@@ -3130,12 +3172,22 @@ const handleCodexBackendProxyRequest = async (
   responseMetrics: ResponseMetrics,
   attemptMetrics: UpstreamAttemptMetrics,
   pool: CodexPoolResolution,
-  affinityKey: string | null
+  affinityKey: string | null,
+  responsesContinuationContext: ResponsesContinuationContext | null = null
 ) => {
   const upstreamUrl = resolveCodexBackendUrl(req.url, config);
-  const retryableBody = (() => {
-    if (body.length === 0) return null;
-    const raw = body.toString('utf8');
+  const retryableBody = (activeHome: string, ignorePriorState = false): string | null => {
+    const requestBody = responsesContinuationContext
+      ? rewriteResponsesContinuationForHome(
+          responsesContinuationContext,
+          config,
+          runtimeState,
+          activeHome,
+          { ignorePriorState }
+        )
+      : body;
+    if (requestBody.length === 0) return null;
+    const raw = requestBody.toString('utf8');
     try {
       const parsed = JSON.parse(raw) as Record<string, unknown>;
       if (parsed.model === 'gpt-5.6') {
@@ -3145,16 +3197,20 @@ const handleCodexBackendProxyRequest = async (
       // Preserve non-JSON/native payloads byte-for-byte.
     }
     return raw;
-  })();
-  const fetchCodexBackend = async (token: string): Promise<globalThis.Response> => {
+  };
+  const fetchCodexBackend = async (
+    token: string,
+    activeHome: string,
+    ignorePriorState = false
+  ): Promise<globalThis.Response> => {
     attemptMetrics.upstreamAttempts += 1;
     const headers = stripHopByHopHeaders(req.headers);
     applyManagedCodexAuthHeaders(headers, token);
+    const requestBody = retryableBody(activeHome, ignorePriorState);
     return fetch(upstreamUrl, {
       method: req.method,
       headers,
-      body:
-        req.method === 'GET' || req.method === 'HEAD' || !retryableBody ? undefined : retryableBody,
+      body: req.method === 'GET' || req.method === 'HEAD' || !requestBody ? undefined : requestBody,
     });
   };
 
@@ -3250,7 +3306,7 @@ const handleCodexBackendProxyRequest = async (
     }
 
     try {
-      upstream = await fetchCodexBackend(accessToken);
+      upstream = await fetchCodexBackend(accessToken, activeHome);
     } catch (error) {
       console.warn('[ModelProxy] Codex backend request failed', {
         codexHome: activeHome,
@@ -3280,7 +3336,8 @@ const handleCodexBackendProxyRequest = async (
         const refreshedAccessToken = resolveCodexAccessToken(config, activeHome);
         if (refreshedAccessToken) {
           try {
-            upstream = await fetchCodexBackend(refreshedAccessToken);
+            accessToken = refreshedAccessToken;
+            upstream = await fetchCodexBackend(refreshedAccessToken, activeHome);
           } catch (error) {
             json(res, 502, {
               error: 'Bad Gateway',
@@ -3305,6 +3362,26 @@ const handleCodexBackendProxyRequest = async (
           continue;
         }
         break;
+      }
+    }
+
+    if (
+      (upstream.status === 400 || upstream.status === 404) &&
+      responsesContinuationContext?.rewrite.applied
+    ) {
+      console.warn('[ModelProxy] Stateful continuation rejected; retrying full transcript', {
+        codexHome: activeHome,
+        status: upstream.status,
+        previousResponseIdPrefix: responsesContinuationContext.rewrite.previousResponseIdPrefix,
+      });
+      try {
+        upstream = await fetchCodexBackend(accessToken, activeHome, true);
+      } catch (error) {
+        json(res, 502, {
+          error: 'Bad Gateway',
+          message: error instanceof Error ? error.message : 'Codex continuation fallback failed.',
+        });
+        return;
       }
     }
 
@@ -3463,7 +3540,8 @@ const handleNativeCodexBackendRelayRequest = async (
   responseMetrics: ResponseMetrics,
   attemptMetrics: UpstreamAttemptMetrics,
   pool: CodexPoolResolution,
-  affinityKey: string | null
+  affinityKey: string | null,
+  responsesContinuationContext: ResponsesContinuationContext | null = null
 ) => {
   const upstreamUrl = resolveNativeCodexBackendUrl(req.url, config);
   let auth = await resolveManagedCodexAccessToken(
@@ -3482,14 +3560,27 @@ const handleNativeCodexBackendRelayRequest = async (
     return;
   }
 
-  const fetchNativeCodexBackend = async (token: string): Promise<globalThis.Response> => {
+  const fetchNativeCodexBackend = async (
+    token: string,
+    activeHome: string,
+    ignorePriorState = false
+  ): Promise<globalThis.Response> => {
     attemptMetrics.upstreamAttempts += 1;
     const headers = stripHopByHopHeaders(req.headers);
     applyManagedCodexAuthHeaders(headers, token);
+    const requestBody = responsesContinuationContext
+      ? rewriteResponsesContinuationForHome(
+          responsesContinuationContext,
+          config,
+          runtimeState,
+          activeHome,
+          { ignorePriorState }
+        )
+      : body;
     return fetch(upstreamUrl, {
       method: req.method,
       headers,
-      body: req.method === 'GET' || req.method === 'HEAD' ? undefined : body,
+      body: req.method === 'GET' || req.method === 'HEAD' ? undefined : requestBody,
     });
   };
 
@@ -3514,8 +3605,9 @@ const handleNativeCodexBackendRelayRequest = async (
       auth = retriedAuth;
     }
 
+    let activeToken = auth.token;
     try {
-      upstream = await fetchNativeCodexBackend(auth.token);
+      upstream = await fetchNativeCodexBackend(activeToken, auth.codexHome);
     } catch (error) {
       json(res, 502, {
         error: 'Bad Gateway',
@@ -3543,7 +3635,8 @@ const handleNativeCodexBackendRelayRequest = async (
         const refreshedToken = resolveCodexAccessToken(config, auth.codexHome);
         if (refreshedToken) {
           try {
-            upstream = await fetchNativeCodexBackend(refreshedToken);
+            activeToken = refreshedToken;
+            upstream = await fetchNativeCodexBackend(activeToken, auth.codexHome);
           } catch (error) {
             json(res, 502, {
               error: 'Bad Gateway',
@@ -3570,6 +3663,27 @@ const handleNativeCodexBackendRelayRequest = async (
           continue;
         }
         break;
+      }
+    }
+
+    if (
+      (upstream.status === 400 || upstream.status === 404) &&
+      responsesContinuationContext?.rewrite.applied
+    ) {
+      console.warn('[ModelProxy] Stateful continuation rejected; retrying full transcript', {
+        codexHome: auth.codexHome,
+        status: upstream.status,
+        previousResponseIdPrefix: responsesContinuationContext.rewrite.previousResponseIdPrefix,
+      });
+      try {
+        upstream = await fetchNativeCodexBackend(activeToken, auth.codexHome, true);
+      } catch (error) {
+        json(res, 502, {
+          error: 'Bad Gateway',
+          message:
+            error instanceof Error ? error.message : 'Native Codex continuation fallback failed.',
+        });
+        return;
       }
     }
 
@@ -4122,6 +4236,7 @@ const handleProxyRequest = async (
     reason: null,
   };
   let responsesContinuationCapture: ResponsesContinuationCapture = null;
+  let responsesContinuationContext: ResponsesContinuationContext | null = null;
   const responseMetrics = createResponseMetrics();
   const attemptMetrics = createUpstreamAttemptMetrics();
   let requestedReasoningEffort: string | null = null;
@@ -4293,14 +4408,17 @@ const handleProxyRequest = async (
     const reasoningEffortRewriteResult = maybeRewriteCodexReasoningEffort(forwardedBody, config);
     forwardedBody = reasoningEffortRewriteResult.body;
     reasoningEffortRewrite = reasoningEffortRewriteResult.rewrite;
-    const rewriteResult = maybeRewriteResponsesContinuation(forwardedBody, config, runtimeState, {
-      authenticatedUserEmail,
-      deviceId,
-      sessionId,
-    });
-    forwardedBody = rewriteResult.body;
-    responsesContinuationRewrite = rewriteResult.rewrite;
-    responsesContinuationCapture = rewriteResult.capture;
+    responsesContinuationContext = {
+      originalBody: forwardedBody,
+      metadata: {
+        authenticatedUserEmail,
+        deviceId,
+        sessionId,
+        poolId: codexPool.poolId,
+      },
+      rewrite: responsesContinuationRewrite,
+      capture: null,
+    };
   }
 
   if (config.backend === 'codex' && isNativeCodexRelayPath(requestPathname)) {
@@ -4313,8 +4431,13 @@ const handleProxyRequest = async (
       responseMetrics,
       attemptMetrics,
       codexPool,
-      codexHomeAffinityKey
+      codexHomeAffinityKey,
+      responsesContinuationContext
     );
+    if (responsesContinuationContext) {
+      responsesContinuationRewrite = responsesContinuationContext.rewrite;
+      responsesContinuationCapture = responsesContinuationContext.capture;
+    }
     updateResponsesContinuationState(runtimeState, responsesContinuationCapture, responseMetrics);
     return;
   }
@@ -4365,8 +4488,13 @@ const handleProxyRequest = async (
       responseMetrics,
       attemptMetrics,
       codexPool,
-      codexHomeAffinityKey
+      codexHomeAffinityKey,
+      responsesContinuationContext
     );
+    if (responsesContinuationContext) {
+      responsesContinuationRewrite = responsesContinuationContext.rewrite;
+      responsesContinuationCapture = responsesContinuationContext.capture;
+    }
     updateResponsesContinuationState(runtimeState, responsesContinuationCapture, responseMetrics);
     return;
   }
@@ -4600,7 +4728,9 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
         ? null
         : codexForceReasoningEffortFlag || 'medium',
     responsesStatefulRewriteEnabled:
-      responsesStatefulRewriteFlag === '1' || responsesStatefulRewriteFlag === 'true',
+      responsesStatefulRewriteFlag !== '0' &&
+      responsesStatefulRewriteFlag !== 'false' &&
+      responsesStatefulRewriteFlag !== 'no',
     codexMaxResponsesBodyBytes:
       Number.isFinite(codexMaxResponsesBodyBytes) && codexMaxResponsesBodyBytes > 0
         ? codexMaxResponsesBodyBytes

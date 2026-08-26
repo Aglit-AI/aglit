@@ -304,7 +304,7 @@ configured_disable_fast_priority_service_tier=${JSON.stringify(
     disableFastPriorityServiceTier === null ? '0' : disableFastPriorityServiceTier
   )}
 configured_responses_stateful_rewrite=${JSON.stringify(
-    responsesStatefulRewrite === null ? '0' : responsesStatefulRewrite
+    responsesStatefulRewrite === null ? '1' : responsesStatefulRewrite
   )}
 configured_force_reasoning_effort=${JSON.stringify(forceReasoningEffort || 'medium')}
 configured_codex_max_responses_body_bytes=${JSON.stringify(codexMaxResponsesBodyBytes || '')}
