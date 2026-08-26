@@ -78,7 +78,14 @@ type RuntimeState = {
   nextCodexHomeIndexesByPool: Map<string, number>;
   codexHomeFailures: Map<string, CodexHomeFailure>;
   responsesContinuations: Map<string, ResponsesContinuationState>;
+  responsesTransportBodies: Map<string, ResponsesTransportBodyState>;
   usageEvents: UsageEvent[];
+};
+
+type ResponsesTransportBodyState = {
+  bodySha256: string;
+  input: unknown[];
+  updatedAtMs: number;
 };
 
 type ResponsesContinuationState = {
@@ -246,6 +253,8 @@ const HOUR_MS = 60 * 60 * 1000;
 const WEEK_MS = 7 * 24 * HOUR_MS;
 const RESPONSES_CONTINUATION_TTL_MS = 24 * HOUR_MS;
 const MAX_RESPONSES_CONTINUATIONS = 10_000;
+const RESPONSES_TRANSPORT_BODY_TTL_MS = HOUR_MS;
+const MAX_RESPONSES_TRANSPORT_BODIES = 128;
 const DEFAULT_REQUEST_LOG_MAX_BYTES = 50 * 1024 * 1024;
 const DEFAULT_REQUEST_LOG_MAX_FILES = 5;
 const TRUSTED_WORKER_PUBLIC_KEY =
@@ -283,6 +292,119 @@ const readBody = async (req: IncomingMessage): Promise<Buffer> => {
     chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
   }
   return Buffer.concat(chunks);
+};
+
+type ResponsesTransportDecodeResult =
+  | { ok: true; body: Buffer; mode: 'none' | 'full' | 'delta' }
+  | { ok: false; status: 409; message: string };
+
+const responsesTransportCacheKey = (deviceId: string, promptCacheKey: string): string =>
+  bodySha256Hex(Buffer.from(`${deviceId}\n${promptCacheKey}`));
+
+const rememberResponsesTransportBody = (
+  runtimeState: Pick<RuntimeState, 'responsesTransportBodies'>,
+  key: string,
+  bodySha256: string,
+  input: unknown[]
+): void => {
+  const now = Date.now();
+  runtimeState.responsesTransportBodies.delete(key);
+  for (const [candidateKey, state] of runtimeState.responsesTransportBodies) {
+    if (now - state.updatedAtMs > RESPONSES_TRANSPORT_BODY_TTL_MS) {
+      runtimeState.responsesTransportBodies.delete(candidateKey);
+    }
+  }
+  while (runtimeState.responsesTransportBodies.size >= MAX_RESPONSES_TRANSPORT_BODIES) {
+    const oldestKey = runtimeState.responsesTransportBodies.keys().next().value as
+      | string
+      | undefined;
+    if (!oldestKey) break;
+    runtimeState.responsesTransportBodies.delete(oldestKey);
+  }
+  runtimeState.responsesTransportBodies.set(key, {
+    bodySha256,
+    input,
+    updatedAtMs: now,
+  });
+};
+
+export const decodeResponsesTransportBody = (
+  headers: IncomingMessage['headers'],
+  wireBody: Buffer,
+  runtimeState: Pick<RuntimeState, 'responsesTransportBodies'>
+): ResponsesTransportDecodeResult => {
+  const mode = singleHeader(headers, 'x-aglit-responses-transport');
+  if (mode !== 'full-v1' && mode !== 'delta-v1') {
+    return { ok: true, body: wireBody, mode: 'none' };
+  }
+  const providedKey = singleHeader(headers, 'x-aglit-responses-cache-key');
+  const signedBodySha256 = singleHeader(headers, 'x-aglit-body-sha256');
+  const deviceId = singleHeader(headers, 'x-aglit-device-id');
+  if (!providedKey || !signedBodySha256 || !deviceId) {
+    return { ok: false, status: 409, message: 'Responses delta transport headers are incomplete.' };
+  }
+
+  if (mode === 'full-v1') {
+    const parsed = safeJsonParse(wireBody);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ok: false, status: 409, message: 'Responses delta full body is not a JSON object.' };
+    }
+    const record = parsed as Record<string, unknown>;
+    const promptCacheKey = stringField(record.prompt_cache_key);
+    if (!promptCacheKey || !Array.isArray(record.input)) {
+      return { ok: false, status: 409, message: 'Responses delta full body is not cacheable.' };
+    }
+    if (responsesTransportCacheKey(deviceId, promptCacheKey) !== providedKey) {
+      return { ok: false, status: 409, message: 'Responses delta cache key does not match body.' };
+    }
+    rememberResponsesTransportBody(runtimeState, providedKey, signedBodySha256, record.input);
+    return { ok: true, body: wireBody, mode: 'full' };
+  }
+
+  const envelope = safeJsonParse(wireBody);
+  if (!envelope || typeof envelope !== 'object' || Array.isArray(envelope)) {
+    return { ok: false, status: 409, message: 'Responses delta envelope is not a JSON object.' };
+  }
+  const delta = envelope as Record<string, unknown>;
+  const baseBodySha256 = stringField(delta.base_body_sha256);
+  const inputPrefixItems = numberField(delta.input_prefix_items);
+  const inputSuffix = delta.input_suffix;
+  const bodyFields = delta.body;
+  const cached = runtimeState.responsesTransportBodies.get(providedKey);
+  if (
+    !cached ||
+    !baseBodySha256 ||
+    cached.bodySha256 !== baseBodySha256 ||
+    inputPrefixItems === null ||
+    !Number.isInteger(inputPrefixItems) ||
+    inputPrefixItems < 0 ||
+    inputPrefixItems > cached.input.length ||
+    !Array.isArray(inputSuffix) ||
+    !bodyFields ||
+    typeof bodyFields !== 'object' ||
+    Array.isArray(bodyFields)
+  ) {
+    return { ok: false, status: 409, message: 'Responses delta base is unavailable.' };
+  }
+  const reconstructedRecord: Record<string, unknown> & { input: unknown[] } = {
+    ...(bodyFields as Record<string, unknown>),
+    input: [...cached.input.slice(0, inputPrefixItems), ...inputSuffix],
+  };
+  const promptCacheKey = stringField(reconstructedRecord.prompt_cache_key);
+  if (!promptCacheKey || responsesTransportCacheKey(deviceId, promptCacheKey) !== providedKey) {
+    return { ok: false, status: 409, message: 'Responses delta cache key does not match body.' };
+  }
+  const reconstructedBody = Buffer.from(JSON.stringify(reconstructedRecord));
+  if (bodySha256Hex(reconstructedBody) !== signedBodySha256) {
+    return { ok: false, status: 409, message: 'Responses delta reconstruction hash mismatch.' };
+  }
+  rememberResponsesTransportBody(
+    runtimeState,
+    providedKey,
+    signedBodySha256,
+    reconstructedRecord.input
+  );
+  return { ok: true, body: reconstructedBody, mode: 'delta' };
 };
 
 const bodySha256Hex = (body: Buffer): string => {
@@ -4219,6 +4341,8 @@ const handleProxyRequest = async (
     stringField(requestUrl.searchParams.get('poolId'));
   const codexPool = resolveCodexPool(config, requestedModelAccountPoolId);
   let bodyByteLength = 0;
+  let transportBodyByteLength = 0;
+  let responsesTransportMode: 'none' | 'full' | 'delta' = 'none';
   let requestedModel: string | null = null;
   let requestShape: ModelRequestShape | null = null;
   let responsesContinuationRewrite = defaultResponsesContinuationRewrite(
@@ -4281,6 +4405,8 @@ const handleProxyRequest = async (
       requestedReasoningEffort,
       requestedServiceTier,
       bodyByteLength,
+      transportBodyByteLength,
+      responsesTransportMode,
       requestShape,
       responsesContinuationRewrite,
       serviceTierRewrite,
@@ -4338,7 +4464,19 @@ const handleProxyRequest = async (
     return;
   }
 
-  const body = await readBody(req);
+  const wireBody = await readBody(req);
+  transportBodyByteLength = wireBody.length;
+  const transportDecode = decodeResponsesTransportBody(req.headers, wireBody, runtimeState);
+  if (!transportDecode.ok) {
+    res.setHeader('x-aglit-responses-cache-miss', '1');
+    json(res, transportDecode.status, {
+      error: 'Responses Transport Cache Miss',
+      message: transportDecode.message,
+    });
+    return;
+  }
+  const body = transportDecode.body;
+  responsesTransportMode = transportDecode.mode;
   bodyByteLength = body.length;
   const requestSummary = summarizeModelRequestBody(body);
   requestedModel = requestSummary.model;
@@ -4566,6 +4704,7 @@ export const createModelProxyServer = (config: ServiceConfig) => {
     nextCodexHomeIndexesByPool: new Map(),
     codexHomeFailures: new Map(),
     responsesContinuations: new Map(),
+    responsesTransportBodies: new Map(),
     usageEvents: [],
   };
   const server = http.createServer((req, res) => {
@@ -4603,6 +4742,7 @@ export const createModelProxyHttp2Server = (config: ServiceConfig) => {
     nextCodexHomeIndexesByPool: new Map(),
     codexHomeFailures: new Map(),
     responsesContinuations: new Map(),
+    responsesTransportBodies: new Map(),
     usageEvents: [],
   };
   return http2.createServer((req, res) => {

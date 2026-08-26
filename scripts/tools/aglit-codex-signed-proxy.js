@@ -19,6 +19,8 @@ const DEFAULT_MAX_QUEUED_REQUESTS = 256;
 const DEFAULT_CONNECT_TIMEOUT_MS = 15_000;
 const DEFAULT_UPSTREAM_IDLE_TIMEOUT_MS = 120_000;
 const DEFAULT_HTTP2_SESSION_COUNT = 1;
+const RESPONSES_BODY_CACHE_TTL_MS = 60 * 60 * 1000;
+const MAX_RESPONSES_BODY_CACHE_ENTRIES = 128;
 const CONFIG_FILE = path.join(os.homedir(), '.aglit-ai', 'codex-proxy.env');
 
 function parseEnvFile(filePath) {
@@ -270,9 +272,10 @@ function createHttp2SessionPool(targetBaseUrl, options = {}) {
     if (previous) {
       failSessionStreams(
         previous,
-        error || Object.assign(new Error('HTTP/2 upstream session closed.'), {
-          code: 'AGLIT_PROXY_UPSTREAM_SESSION_CLOSED',
-        })
+        error ||
+          Object.assign(new Error('HTTP/2 upstream session closed.'), {
+            code: 'AGLIT_PROXY_UPSTREAM_SESSION_CLOSED',
+          })
       );
     }
     if (previous && !previous.closed && !previous.destroyed) previous.destroy();
@@ -597,6 +600,100 @@ function forceResponsesStoreFalse(body, requestPath, method) {
   return Buffer.from(JSON.stringify({ ...parsed, store: false }));
 }
 
+function responsesTransportCacheKey(deviceId, promptCacheKey) {
+  return sha256Hex(Buffer.from(`${deviceId}\n${promptCacheKey}`));
+}
+
+function prepareResponsesTransport(body, requestPath, method, config, cache) {
+  if (
+    method !== 'POST' ||
+    !(requestPath === '/v1/responses' || requestPath.startsWith('/v1/responses?'))
+  ) {
+    return { mode: 'none', fullBody: body, wireBody: body, cacheUpdate: null };
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(body.toString('utf8'));
+  } catch {
+    return { mode: 'none', fullBody: body, wireBody: body, cacheUpdate: null };
+  }
+  if (
+    !parsed ||
+    typeof parsed !== 'object' ||
+    Array.isArray(parsed) ||
+    typeof parsed.prompt_cache_key !== 'string' ||
+    !parsed.prompt_cache_key.trim() ||
+    !Array.isArray(parsed.input)
+  ) {
+    return { mode: 'none', fullBody: body, wireBody: body, cacheUpdate: null };
+  }
+
+  const currentInput = parsed.input;
+  const bodyFields = { ...parsed };
+  delete bodyFields.input;
+  const normalizedBody = Buffer.from(JSON.stringify({ ...bodyFields, input: currentInput }));
+  const bodySha256 = sha256Hex(normalizedBody);
+  const key = responsesTransportCacheKey(config.deviceId, parsed.prompt_cache_key.trim());
+  const prior = cache.get(key);
+  let prefixMatches = Boolean(prior && prior.input.length < currentInput.length);
+  if (prefixMatches) {
+    for (let index = 0; index < prior.inputItemJsons.length; index += 1) {
+      if (prior.inputItemJsons[index] !== JSON.stringify(currentInput[index])) {
+        prefixMatches = false;
+        break;
+      }
+    }
+  }
+  const cacheUpdate = {
+    key,
+    bodySha256,
+    input: currentInput,
+    inputItemJsons: currentInput.map(item => JSON.stringify(item)),
+    updatedAtMs: Date.now(),
+  };
+  if (prefixMatches) {
+    const envelope = {
+      version: 1,
+      base_body_sha256: prior.bodySha256,
+      input_prefix_items: prior.input.length,
+      input_suffix: currentInput.slice(prior.input.length),
+      body: bodyFields,
+    };
+    const deltaBody = Buffer.from(JSON.stringify(envelope));
+    if (deltaBody.length < normalizedBody.length) {
+      return {
+        mode: 'delta',
+        fullBody: normalizedBody,
+        wireBody: deltaBody,
+        cacheKey: key,
+        cacheUpdate,
+      };
+    }
+  }
+  return {
+    mode: 'full',
+    fullBody: normalizedBody,
+    wireBody: normalizedBody,
+    cacheKey: key,
+    cacheUpdate,
+  };
+}
+
+function rememberResponsesTransportBody(cache, entry) {
+  if (!entry) return;
+  const now = Date.now();
+  cache.delete(entry.key);
+  for (const [key, value] of cache) {
+    if (now - value.updatedAtMs > RESPONSES_BODY_CACHE_TTL_MS) cache.delete(key);
+  }
+  while (cache.size >= MAX_RESPONSES_BODY_CACHE_ENTRIES) {
+    const oldestKey = cache.keys().next().value;
+    if (!oldestKey) break;
+    cache.delete(oldestKey);
+  }
+  cache.set(entry.key, entry);
+}
+
 function rewriteResponsesRequestPathForUpstream(requestPath, method) {
   if (method !== 'POST') {
     return requestPath;
@@ -658,32 +755,52 @@ function http2ResponseHeaders(headers) {
   return forwarded;
 }
 
-async function forwardHttp2Request(req, res, config, transport, body, upstreamRequestPath) {
+async function forwardHttp2Request(req, res, config, transport, prepared, upstreamRequestPath) {
   const release = await transport.gate.acquire(transport.abortController.signal);
   try {
     const upstreamUrl = new URL(upstreamRequestPath, config.targetBaseUrl);
-    const signedHeaders = buildSignedHeaders({
-      req,
-      config,
-      body,
-      requestPath: upstreamRequestPath,
-    });
-    const headers = {
-      ':method': req.method || 'GET',
-      ':path': `${upstreamUrl.pathname}${upstreamUrl.search}`,
-      ':scheme': upstreamUrl.protocol.slice(0, -1),
-      ':authority': upstreamUrl.host,
-      ...signedHeaders,
+    const requestOnce = async mode => {
+      const wireBody = mode === 'full' ? prepared.fullBody : prepared.wireBody;
+      const signedHeaders = buildSignedHeaders({
+        req,
+        config,
+        body: prepared.fullBody,
+        requestPath: upstreamRequestPath,
+      });
+      if (mode !== 'none') {
+        signedHeaders['x-aglit-responses-transport'] = `${mode}-v1`;
+        signedHeaders['x-aglit-responses-cache-key'] = prepared.cacheKey;
+      }
+      const headers = {
+        ':method': req.method || 'GET',
+        ':path': `${upstreamUrl.pathname}${upstreamUrl.search}`,
+        ':scheme': upstreamUrl.protocol.slice(0, -1),
+        ':authority': upstreamUrl.host,
+        ...signedHeaders,
+      };
+      return transport
+        .selectHttp2Pool()
+        .request(headers, wireBody, transport.abortController.signal);
     };
-    const { stream, responseHeaders } = await transport
-      .selectHttp2Pool()
-      .request(headers, body, transport.abortController.signal);
+    let { stream, responseHeaders } = await requestOnce(prepared.mode);
+    let status = Number(responseHeaders[':status'] || 502);
+    if (
+      prepared.mode === 'delta' &&
+      status === 409 &&
+      responseHeaders['x-aglit-responses-cache-miss'] === '1'
+    ) {
+      for await (const _chunk of stream) {
+        // Drain the cache-miss response before retrying the signed full body.
+      }
+      ({ stream, responseHeaders } = await requestOnce('full'));
+      status = Number(responseHeaders[':status'] || 502);
+    }
     const abortStream = () => stream.close(http2.constants.NGHTTP2_CANCEL);
     transport.abortController.signal.addEventListener('abort', abortStream, { once: true });
     try {
-      const status = Number(responseHeaders[':status'] || 502);
       res.writeHead(status, http2ResponseHeaders(responseHeaders));
       await pipeHttp2ResponseBody(stream, res);
+      return status;
     } finally {
       transport.abortController.signal.removeEventListener('abort', abortStream);
     }
@@ -715,6 +832,7 @@ async function handleRequest(req, res, config, sharedTransport) {
         upstreamQueuedRequests: gateStats.queued,
         upstreamMaxConcurrentStreams: gateStats.maxActive,
         upstreamMaxQueuedRequests: gateStats.maxQueued,
+        responsesBodyCacheEntries: sharedTransport.responsesBodyCache.size,
       })
     );
     return;
@@ -727,6 +845,13 @@ async function handleRequest(req, res, config, sharedTransport) {
   const upstreamRequestPath = rewriteResponsesRequestPathForUpstream(requestPath, method);
 
   if (sharedTransport.http2Pools) {
+    const prepared = prepareResponsesTransport(
+      body,
+      requestPath,
+      method,
+      config,
+      sharedTransport.responsesBodyCache
+    );
     const abortController = new AbortController();
     const abort = () => abortController.abort();
     req.once('aborted', abort);
@@ -734,14 +859,17 @@ async function handleRequest(req, res, config, sharedTransport) {
       if (!res.writableEnded) abort();
     });
     try {
-      await forwardHttp2Request(
+      const status = await forwardHttp2Request(
         req,
         res,
         config,
         { ...sharedTransport, abortController },
-        body,
+        prepared,
         upstreamRequestPath
       );
+      if (status < 400) {
+        rememberResponsesTransportBody(sharedTransport.responsesBodyCache, prepared.cacheUpdate);
+      }
     } finally {
       req.removeListener('aborted', abort);
     }
@@ -852,6 +980,7 @@ function main() {
   const sharedTransport = {
     gate: createConcurrencyGate(config.maxConcurrentStreams, config.maxQueuedRequests),
     http2Pools,
+    responsesBodyCache: new Map(),
     selectHttp2Pool: () => {
       if (!http2Pools?.length) throw new Error('HTTP/2 upstream pool is unavailable.');
       let selectedIndex = nextHttp2PoolIndex % http2Pools.length;

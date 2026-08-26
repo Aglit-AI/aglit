@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { generateKeyPairSync } = require('node:crypto');
+const { createHash, generateKeyPairSync } = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
 const http2 = require('node:http2');
@@ -95,6 +95,115 @@ test('signed Codex proxy preserves fast service tier when forwarding responses r
     assert.equal(received.length, 1);
     assert.equal(received[0].url, '/backend-api/codex/responses');
     assert.equal(JSON.parse(received[0].body).service_tier, 'fast');
+  } finally {
+    proxy.kill('SIGTERM');
+    await close(upstream);
+  }
+});
+
+test('signed Codex proxy sends response input deltas and retries full on a cache miss', async () => {
+  const received = [];
+  const upstream = http2.createServer();
+  upstream.on('stream', (stream, headers) => {
+    const chunks = [];
+    stream.on('data', chunk => chunks.push(chunk));
+    stream.on('end', () => {
+      const body = Buffer.concat(chunks);
+      received.push({ headers, body });
+      if (headers['x-aglit-responses-transport'] === 'delta-v1') {
+        stream.respond({
+          ':status': 409,
+          'content-type': 'application/json',
+          'x-aglit-responses-cache-miss': '1',
+        });
+        stream.end(JSON.stringify({ error: 'cache_miss' }));
+        return;
+      }
+      stream.respond({ ':status': 200, 'content-type': 'application/json' });
+      stream.end(JSON.stringify({ ok: true }));
+    });
+  });
+  await listen(upstream);
+
+  const proxyPort = await getFreePort();
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const privateKeyBase64 = privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64');
+  const proxy = spawn(process.execPath, ['scripts/tools/aglit-codex-signed-proxy.js'], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY: privateKeyBase64,
+      AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2: '1',
+      AGLIT_CODEX_SIGNED_PROXY_PORT: String(proxyPort),
+      MODEL_WORKER_BASE_URL: `http://127.0.0.1:${upstream.address().port}`,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stderr = '';
+  proxy.stderr.on('data', chunk => {
+    stderr += chunk.toString();
+  });
+
+  try {
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(
+        () => reject(new Error(`proxy startup timed out: ${stderr}`)),
+        5_000
+      );
+      proxy.stdout.on('data', chunk => {
+        if (chunk.toString().includes(`http://127.0.0.1:${proxyPort}`)) {
+          clearTimeout(timeout);
+          resolve();
+        }
+      });
+      proxy.once('exit', code => {
+        clearTimeout(timeout);
+        reject(new Error(`proxy exited early with code ${code}: ${stderr}`));
+      });
+    });
+
+    const priorInput = Array.from({ length: 100 }, (_, index) => ({
+      type: 'message',
+      role: index % 2 === 0 ? 'user' : 'assistant',
+      content: [{ type: 'input_text', text: `${index}-${'context '.repeat(100)}` }],
+    }));
+    const common = {
+      model: 'gpt-5.6-sol',
+      prompt_cache_key: 'delta-transport-test',
+      stream: true,
+      store: false,
+    };
+    const first = await fetch(`http://127.0.0.1:${proxyPort}/v1/responses`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...common, input: priorInput }),
+    });
+    assert.equal(first.status, 200);
+    await first.text();
+    const nextInput = [
+      ...priorInput,
+      { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'new turn' }] },
+    ];
+    const second = await fetch(`http://127.0.0.1:${proxyPort}/v1/responses`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...common, input: nextInput }),
+    });
+    assert.equal(second.status, 200);
+    await second.text();
+
+    assert.deepEqual(
+      received.map(entry => entry.headers['x-aglit-responses-transport']),
+      ['full-v1', 'delta-v1', 'full-v1']
+    );
+    const delta = JSON.parse(received[1].body.toString('utf8'));
+    assert.equal(delta.input_prefix_items, priorInput.length);
+    assert.deepEqual(delta.input_suffix, [nextInput.at(-1)]);
+    assert.ok(received[1].body.length < received[2].body.length / 10);
+    assert.equal(
+      received[1].headers['x-aglit-body-sha256'],
+      createHash('sha256').update(received[2].body).digest('hex')
+    );
   } finally {
     proxy.kill('SIGTERM');
     await close(upstream);
