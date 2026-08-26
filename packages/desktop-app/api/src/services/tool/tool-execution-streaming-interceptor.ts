@@ -9,6 +9,19 @@ import { ToolExecutionContext } from './tool-provider-types';
 import { AgentManagementService } from '../agent/agent-management-service';
 import { DesktopAppProfileService } from '../profile/desktop-app-profile-service';
 
+const COMPACT_BROWSER_READ_ACTIONS = new Set([
+  'navigate',
+  'list',
+  'list_tabs',
+  'list_windows',
+  'list_history',
+  'view',
+  'query_dom',
+  'execute_javascript',
+  'view_logs',
+  'view_assets',
+]);
+
 /**
  * Unified streaming target using appId/windowId model.
  *
@@ -578,6 +591,21 @@ export class ToolExecutionStreamingInterceptor {
     target: StreamingTarget,
     context: ToolExecutionContext
   ): CallToolResult {
+    const resultMeta =
+      result._meta && typeof result._meta === 'object'
+        ? (result._meta as Record<string, unknown>)
+        : {};
+    const action =
+      typeof resultMeta.action === 'string' ? resultMeta.action.trim().toLowerCase() : '';
+    if (this.isBrowserAutomationTarget(target) && COMPACT_BROWSER_READ_ACTIONS.has(action)) {
+      // BaseBrowserTool already returns one session-scoped proof asset for these actions.
+      // Keep before/after frames in live-stream state, not duplicated in the model payload.
+      if (context.id) {
+        this.pendingBeforeFrames.delete(context.id);
+      }
+      return result;
+    }
+
     const { sessionId, agentId } = context;
     const streamKey = target.streamId ?? target.windowId;
     if (!sessionId || !agentId || !streamKey) {

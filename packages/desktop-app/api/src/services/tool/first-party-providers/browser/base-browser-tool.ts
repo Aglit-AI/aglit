@@ -17,6 +17,7 @@ import { ToolExecutionContext } from '../../tool-provider-types';
 import { BaseTool } from '../base-tool';
 import { buildDefaultToolReason } from '../../tool-reason';
 import { resolveCanonicalToolAppIcon } from '../../tool-presentation-icon';
+import { shapeBrowserReadResponse } from './browser-read-response-shaper';
 
 type ToolContentArray = NonNullable<CallToolResult['content']>;
 type ToolContentItem = ToolContentArray extends Array<infer T> ? T : never;
@@ -719,7 +720,11 @@ export abstract class BaseBrowserTool extends BaseTool {
     const isHistoryOnlyAction = actionType === 'list_history';
     if (isHistoryOnlyAction) {
       // History listing is profile-scoped read-only metadata; never open/annotate live streams for it.
-      return this.stripScreenshotMetadata(resultWithCapture);
+      return shapeBrowserReadResponse(
+        this.stripScreenshotMetadata(resultWithCapture),
+        args,
+        runResult.sessionId
+      );
     }
 
     // Start browser stream BEFORE annotation so the stream exists when we try to annotate
@@ -740,7 +745,11 @@ export abstract class BaseBrowserTool extends BaseTool {
       actionStartedAt
     );
 
-    return this.stripScreenshotMetadata(resultWithFrame);
+    return shapeBrowserReadResponse(
+      this.stripScreenshotMetadata(resultWithFrame),
+      args,
+      runResult.sessionId
+    );
   }
 
   private async ensureConsoleStreamingForSessions(

@@ -138,6 +138,60 @@ describe('ToolExecutionStreamingInterceptor', () => {
     expect(browserService.captureExtensionLiveFrameNow).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    'navigate',
+    'list',
+    'list_tabs',
+    'list_windows',
+    'list_history',
+    'view',
+    'query_dom',
+    'execute_javascript',
+    'view_logs',
+    'view_assets',
+  ])('does not reattach frame inventories to compact browser %s results', async action => {
+    (browserService.isExtensionSession as jest.Mock).mockReturnValue(true);
+    (liveStreamController.getStreamState as jest.Mock).mockReturnValue({
+      '123': {
+        frames: [{ type: 'visual', path: 'asset://frame.png', timestamp: 123 }],
+      },
+    });
+
+    const result = await interceptor.onToolExecutionComplete(
+      'p1_browser',
+      {
+        content: [
+          { type: 'text', text: 'Compact result' },
+          {
+            type: 'resource_link',
+            name: 'Browser proof',
+            uri: '/session-assets/agent-1/session-1/frame.png',
+          },
+        ],
+        isError: false,
+        _meta: {
+          action,
+          streamId: '123',
+          appId: 'com.google.Chrome',
+          windowId: '100',
+          tabId: '123',
+          imageAssetUri: '/session-assets/agent-1/session-1/frame.png',
+        },
+      },
+      { sessionId: 'session-1', agentId: 'agent-1', id: `exec-${action}` }
+    );
+
+    expect((result as any)._meta).toEqual(
+      expect.objectContaining({
+        action,
+        imageAssetUri: '/session-assets/agent-1/session-1/frame.png',
+      })
+    );
+    expect((result as any)._meta.beforeFrame).toBeUndefined();
+    expect((result as any)._meta.afterFrame).toBeUndefined();
+    expect((result as any)._meta.latestFrame).toBeUndefined();
+  });
+
   it('forces a before capture for extension browser tools', async () => {
     (browserService.isExtensionSession as jest.Mock).mockReturnValue(true);
     (liveStreamController.getStreamState as jest.Mock).mockReturnValue({

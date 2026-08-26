@@ -1,0 +1,133 @@
+/// <reference types="jest" />
+
+import type { CallToolResult } from '@aglit-ai/types';
+
+import { shapeBrowserReadResponse } from './browser-read-response-shaper';
+
+const proofUri = '/session-assets/agent/session/browsers/tab/frame-123.png';
+
+const baseResult = (action: string, extraMeta: Record<string, unknown>): CallToolResult => ({
+  content: [
+    { type: 'text', text: 'A long markdown summary that duplicates the structured result.' },
+    { type: 'text', text: JSON.stringify(extraMeta) },
+    {
+      type: 'resource_link',
+      name: 'Browser frame',
+      uri: proofUri,
+      description: 'Latest browser frame',
+    },
+    {
+      type: 'resource_link',
+      name: 'Secondary capture',
+      uri: '/session-assets/agent/session/browsers/tab/secondary.png',
+    },
+  ],
+  isError: false,
+  metadata: {
+    displayName: 'Example',
+    actionLabel: 'Read Example',
+    appIcon: 'data:image/png;base64,icon',
+    capture: { entries: new Array(20).fill({ path: 'duplicate' }) },
+  },
+  _meta: {
+    action,
+    sessionId: 'browser-session',
+    windowId: 'window-1',
+    tabId: 42,
+    targetTabId: '42',
+    streamId: 'browser-tab-42',
+    imageAssetUri: proofUri,
+    capture: { entries: new Array(20).fill({ path: 'duplicate' }) },
+    latestFramePath: proofUri,
+    latestFrameHostPath: '/private/large/local/path.png',
+    resources: { capture: 'duplicate', pageHtml: 'duplicate' },
+    ...extraMeta,
+  },
+});
+
+describe('shapeBrowserReadResponse', () => {
+  it.each([
+    ['list', { browsers: [{ windowId: 'window-1' }], totalBrowsers: 1 }, 'browsers'],
+    ['list_tabs', { tabs: [{ tabId: 42 }], totalTabs: 1 }, 'tabs'],
+    ['list_windows', { windows: [{ browserWindowId: 7 }], totalWindows: 1 }, 'windows'],
+    [
+      'list_history',
+      { sessions: [{ sessionId: 'history-1' }], returnedResults: 1, uniqueDomains: ['drop-me'] },
+      'sessions',
+    ],
+    ['query_dom', { queryDom: { matches: [{ text: 'Hello' }], returnedCount: 1 } }, 'matches'],
+    [
+      'execute_javascript',
+      { structuredResponse: { success: true, result: { value: 7 } }, script: 'large source' },
+      'result',
+    ],
+    [
+      'view_logs',
+      { consoleLogSnapshot: { entries: [{ level: 'warn', message: 'hello' }], total: 1 } },
+      'entries',
+    ],
+    [
+      'view_assets',
+      {
+        viewAssets: {
+          assets: [{ type: 'image', url: 'https://example.com/a.png' }],
+          returnedCount: 1,
+        },
+      },
+      'assets',
+    ],
+  ])(
+    'keeps one structured %s result without duplicate inventories',
+    (action, extraMeta, resultKey) => {
+      const shaped = shapeBrowserReadResponse(baseResult(action, extraMeta), { action });
+      const structured = shaped.structuredContent as Record<string, any>;
+
+      expect(structured.action).toBe(action);
+      expect(structured.result[resultKey]).toBeDefined();
+      expect(structured.target).toEqual({
+        sessionId: 'browser-session',
+        windowId: 'window-1',
+        tabId: 42,
+        targetTabId: '42',
+        streamId: 'browser-tab-42',
+      });
+      expect(shaped.content).toHaveLength(2);
+      expect(shaped.content?.filter(item => item.type === 'resource_link')).toHaveLength(1);
+      expect((shaped._meta as Record<string, unknown>).capture).toBeUndefined();
+      expect((shaped._meta as Record<string, unknown>).latestFrameHostPath).toBeUndefined();
+      expect((shaped.metadata as Record<string, unknown>).capture).toBeUndefined();
+    }
+  );
+
+  it('reduces navigation to target, page identity, and primary proof', () => {
+    const shaped = shapeBrowserReadResponse(
+      baseResult('navigate', { url: 'https://example.com/', title: 'Example' }),
+      { action: 'navigate' },
+      'resolved-session'
+    );
+    const structured = shaped.structuredContent as Record<string, any>;
+
+    expect(structured.result).toEqual({
+      success: true,
+      runtime: 'chrome',
+      url: 'https://example.com/',
+      title: 'Example',
+    });
+    expect(structured.imageAssetUri).toBe(proofUri);
+  });
+
+  it('preserves errors exactly so diagnostic context is never lost', () => {
+    const error: CallToolResult = {
+      content: [{ type: 'text', text: 'Navigation failed: denied' }],
+      isError: true,
+      _meta: { action: 'navigate', windowId: 'window-1', reason: 'denied' },
+    };
+
+    expect(shapeBrowserReadResponse(error, { action: 'navigate' })).toBe(error);
+  });
+
+  it('does not alter mutating browser actions', () => {
+    const click = baseResult('click', { clicked: true });
+    expect(shapeBrowserReadResponse(click, { action: 'click' })).toBe(click);
+  });
+});

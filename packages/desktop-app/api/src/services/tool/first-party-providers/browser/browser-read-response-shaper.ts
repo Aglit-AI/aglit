@@ -1,0 +1,239 @@
+import type { CallToolResult } from '@aglit-ai/types';
+
+type BrowserReadAction =
+  | 'navigate'
+  | 'list'
+  | 'list_tabs'
+  | 'list_windows'
+  | 'list_history'
+  | 'view'
+  | 'query_dom'
+  | 'execute_javascript'
+  | 'view_logs'
+  | 'view_assets';
+
+const READ_ACTIONS = new Set<BrowserReadAction>([
+  'navigate',
+  'list',
+  'list_tabs',
+  'list_windows',
+  'list_history',
+  'view',
+  'query_dom',
+  'execute_javascript',
+  'view_logs',
+  'view_assets',
+]);
+
+const TARGET_KEYS = [
+  'sessionId',
+  'windowId',
+  'tabId',
+  'targetTabId',
+  'browserWindowId',
+  'streamId',
+] as const;
+
+const PRESENTATION_KEYS = [
+  'displayName',
+  'actionLabel',
+  'appId',
+  'appIcon',
+  'appName',
+  'windowName',
+  'windowTitle',
+  'tabName',
+  'website',
+  'url',
+  'title',
+  'toolReason',
+] as const;
+
+const PROOF_KEYS = ['imageAssetUri', 'frameError'] as const;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+const copyDefined = (
+  source: Record<string, unknown>,
+  keys: readonly string[]
+): Record<string, unknown> => {
+  const output: Record<string, unknown> = {};
+  for (const key of keys) {
+    if (source[key] !== undefined) {
+      output[key] = source[key];
+    }
+  }
+  return output;
+};
+
+const resolveAction = (args: Record<string, unknown>, result: CallToolResult): string => {
+  const requested = typeof args.action === 'string' ? args.action.trim().toLowerCase() : '';
+  if (requested) {
+    return requested;
+  }
+  const meta = isRecord(result._meta) ? result._meta : {};
+  return typeof meta.action === 'string' ? meta.action.trim().toLowerCase() : '';
+};
+
+const resolveTarget = (
+  meta: Record<string, unknown>,
+  sessionIdentifier?: string | string[]
+): Record<string, unknown> => {
+  const target = copyDefined(meta, TARGET_KEYS);
+  if (target.sessionId === undefined) {
+    const sessionId = Array.isArray(sessionIdentifier)
+      ? sessionIdentifier.find(Boolean)
+      : sessionIdentifier;
+    if (sessionId) {
+      target.sessionId = sessionId;
+    }
+  }
+  return target;
+};
+
+const selectActionResult = (
+  action: BrowserReadAction,
+  meta: Record<string, unknown>,
+  args: Record<string, unknown>
+): unknown => {
+  switch (action) {
+    case 'navigate':
+      return {
+        success: true,
+        runtime: typeof args.runtime === 'string' ? args.runtime : 'chrome',
+        ...copyDefined(meta, ['url', 'title']),
+      };
+    case 'list':
+      return {
+        browsers: Array.isArray(meta.browsers) ? meta.browsers : [],
+        totalBrowsers:
+          typeof meta.totalBrowsers === 'number'
+            ? meta.totalBrowsers
+            : Array.isArray(meta.browsers)
+              ? meta.browsers.length
+              : 0,
+      };
+    case 'list_tabs':
+      return copyDefined(meta, [
+        'tabs',
+        'totalTabs',
+        'activeTabIndex',
+        'includeAllWindows',
+        'runtime',
+      ]);
+    case 'list_windows':
+      return copyDefined(meta, ['windows', 'totalWindows', 'activeWindowIndex']);
+    case 'list_history':
+      return copyDefined(meta, [
+        'browserProfileId',
+        'sessions',
+        'totalResults',
+        'returnedResults',
+        'page',
+        'limit',
+        'offset',
+        'activeOnly',
+      ]);
+    case 'view':
+      return copyDefined(meta, ['url', 'currentUrl', 'title', 'tabTitle', 'imageAssetUri']);
+    case 'query_dom':
+      return meta.queryDom;
+    case 'execute_javascript':
+      return meta.structuredResponse;
+    case 'view_logs':
+      return meta.consoleLogSnapshot;
+    case 'view_assets':
+      return meta.viewAssets;
+  }
+};
+
+const summarize = (action: BrowserReadAction, value: unknown): string => {
+  const result = isRecord(value) ? value : {};
+  switch (action) {
+    case 'navigate':
+      return `Navigated to ${typeof result.url === 'string' ? result.url : 'the requested page'}.`;
+    case 'list':
+      return `Found ${typeof result.totalBrowsers === 'number' ? result.totalBrowsers : 0} browser session(s).`;
+    case 'list_tabs':
+      return `Found ${typeof result.totalTabs === 'number' ? result.totalTabs : 0} browser tab(s).`;
+    case 'list_windows':
+      return `Found ${typeof result.totalWindows === 'number' ? result.totalWindows : 0} browser window(s).`;
+    case 'list_history':
+      return `Returned ${typeof result.returnedResults === 'number' ? result.returnedResults : 0} browser history item(s).`;
+    case 'view':
+      return 'Captured the browser view.';
+    case 'query_dom':
+      return `DOM query returned ${typeof result.returnedCount === 'number' ? result.returnedCount : 0} match(es).`;
+    case 'execute_javascript':
+      return 'JavaScript execution completed.';
+    case 'view_logs':
+      return `Returned ${Array.isArray(result.entries) ? result.entries.length : 0} browser log entr${Array.isArray(result.entries) && result.entries.length === 1 ? 'y' : 'ies'}.`;
+    case 'view_assets':
+      return `Returned ${typeof result.returnedCount === 'number' ? result.returnedCount : 0} browser asset(s).`;
+  }
+};
+
+const primaryProofContent = (result: CallToolResult, imageAssetUri?: unknown) => {
+  if (!Array.isArray(result.content)) {
+    return undefined;
+  }
+  const matchingResource = result.content.find(entry => {
+    if (!entry || typeof entry !== 'object' || entry.type !== 'resource_link') {
+      return false;
+    }
+    return typeof imageAssetUri !== 'string' || entry.uri === imageAssetUri;
+  });
+  return matchingResource ?? result.content.find(entry => entry?.type === 'resource_link');
+};
+
+/**
+ * Produces the model-facing contract for high-volume browser read actions.
+ * Capture, trace, local-path and presentation inventories remain available to
+ * the live-stream/audit pipeline before this final boundary, but are omitted
+ * from the returned payload unless they are the primary proof asset.
+ */
+export function shapeBrowserReadResponse(
+  result: CallToolResult,
+  args: Record<string, unknown>,
+  sessionIdentifier?: string | string[]
+): CallToolResult {
+  const action = resolveAction(args, result);
+  if (!READ_ACTIONS.has(action as BrowserReadAction) || result.isError) {
+    return result;
+  }
+
+  const readAction = action as BrowserReadAction;
+  const sourceMeta = isRecord(result._meta) ? result._meta : {};
+  const actionResult = selectActionResult(readAction, sourceMeta, args);
+  const target = resolveTarget(sourceMeta, sessionIdentifier);
+  const imageAssetUri = sourceMeta.imageAssetUri;
+  const proof = primaryProofContent(result, imageAssetUri);
+
+  const structuredContent: Record<string, unknown> = {
+    action: readAction,
+    success: true,
+    ...(Object.keys(target).length > 0 ? { target } : {}),
+    ...(actionResult !== undefined ? { result: actionResult } : {}),
+    ...(typeof imageAssetUri === 'string' ? { imageAssetUri } : {}),
+  };
+
+  const compactMeta: Record<string, unknown> = {
+    action: readAction,
+    ...target,
+    ...copyDefined(sourceMeta, PROOF_KEYS),
+  };
+  const sourcePresentation = isRecord(result.metadata) ? result.metadata : sourceMeta;
+  const compactPresentation = copyDefined(sourcePresentation, PRESENTATION_KEYS);
+
+  return {
+    content: [
+      { type: 'text', text: summarize(readAction, actionResult) },
+      ...(proof ? [proof] : []),
+    ],
+    isError: false,
+    structuredContent,
+    ...(Object.keys(compactPresentation).length > 0 ? { metadata: compactPresentation } : {}),
+    _meta: compactMeta,
+  };
+}
