@@ -1607,6 +1607,8 @@ if (-not [string]::IsNullOrWhiteSpace($backupPath) -and (Test-Path -LiteralPath 
     throw "Restored VM $vmName started but heartbeat did not become OK"
   }
   if ($reseedTargetIdentity) {
+    # Heartbeat becomes healthy before PowerShell Direct is consistently ready.
+    Start-Sleep -Seconds 20
     if ([string]::IsNullOrWhiteSpace($targetDevicePrivateKeyBase64)) {
       throw "Managed target identity key is missing for $targetDeviceId"
     }
@@ -1645,6 +1647,7 @@ if (-not [string]::IsNullOrWhiteSpace($backupPath) -and (Test-Path -LiteralPath 
     if (-not $heartbeat -or $heartbeat.PrimaryStatusDescription -notmatch 'OK') {
       throw "Restored VM $vmName did not recover heartbeat after identity seeding"
     }
+    Start-Sleep -Seconds 20
     Invoke-Command -VMName $vmName -Credential $credential -ScriptBlock {
       $staleStartupTasks = @(
         'Aglit AI Prod Startup',
