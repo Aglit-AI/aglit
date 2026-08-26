@@ -17,7 +17,7 @@ const DEFAULT_WORKER_ID = 'mike';
 const DEFAULT_MAX_CONCURRENT_STREAMS = 32;
 const DEFAULT_MAX_QUEUED_REQUESTS = 256;
 const DEFAULT_CONNECT_TIMEOUT_MS = 15_000;
-const DEFAULT_HTTP2_SESSION_COUNT = 4;
+const DEFAULT_HTTP2_SESSION_COUNT = 1;
 const CONFIG_FILE = path.join(os.homedir(), '.aglit-ai', 'codex-proxy.env');
 
 function parseEnvFile(filePath) {
@@ -308,19 +308,31 @@ function createHttp2SessionPool(targetBaseUrl, options = {}) {
           );
           return;
         }
-        settled = true;
-        cleanupPending();
-        next.on('error', error => {
-          lastError = error instanceof Error ? error.message : String(error);
-          invalidate(next);
-        });
-        next.on('goaway', () => invalidate(next));
-        next.on('close', () => {
-          if (session === next) session = null;
-        });
-        session = next;
-        lastError = null;
-        resolve(next);
+        try {
+          next.ping(error => {
+            if (settled) return;
+            if (error) {
+              fail(error);
+              return;
+            }
+            settled = true;
+            cleanupPending();
+            next.on('error', sessionError => {
+              lastError =
+                sessionError instanceof Error ? sessionError.message : String(sessionError);
+              invalidate(next);
+            });
+            next.on('goaway', () => invalidate(next));
+            next.on('close', () => {
+              if (session === next) session = null;
+            });
+            session = next;
+            lastError = null;
+            resolve(next);
+          });
+        } catch (error) {
+          fail(error);
+        }
       };
       next.once('error', fail);
       next.once('connect', connected);
@@ -783,6 +795,12 @@ function main() {
           })
         )
       : null;
+  const createHttp2Pool = () =>
+    createHttp2SessionPool(config.targetBaseUrl, {
+      connectHost: config.http2ConnectHost,
+      connectPort: config.http2ConnectPort,
+      connectTimeoutMs: config.connectTimeoutMs,
+    });
   let nextHttp2PoolIndex = 0;
   const sharedTransport = {
     gate: createConcurrencyGate(config.maxConcurrentStreams, config.maxQueuedRequests),
@@ -798,6 +816,12 @@ function main() {
           selectedIndex = candidateIndex;
           selectedLoad = candidateLoad;
         }
+      }
+      if (selectedLoad > 0 && http2Pools.length < config.maxConcurrentStreams) {
+        const pool = createHttp2Pool();
+        http2Pools.push(pool);
+        nextHttp2PoolIndex = http2Pools.length % config.maxConcurrentStreams;
+        return pool;
       }
       nextHttp2PoolIndex = (selectedIndex + 1) % http2Pools.length;
       return http2Pools[selectedIndex];

@@ -97,7 +97,7 @@ test('signed Codex proxy preserves fast service tier when forwarding responses r
   }
 });
 
-test('signed Codex proxy multiplexes concurrent upstream requests over a bounded HTTP/2 session pool', async () => {
+test('signed Codex proxy grows its HTTP/2 session pool when every lane is occupied', async () => {
   let sessionCount = 0;
   let activeStreams = 0;
   let peakStreams = 0;
@@ -129,7 +129,7 @@ test('signed Codex proxy multiplexes concurrent upstream requests over a bounded
       ...process.env,
       AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY: privateKeyBase64,
       AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2: '1',
-      AGLIT_CODEX_SIGNED_PROXY_HTTP2_SESSION_COUNT: '4',
+      AGLIT_CODEX_SIGNED_PROXY_HTTP2_SESSION_COUNT: '1',
       AGLIT_CODEX_SIGNED_PROXY_MAX_CONCURRENT_STREAMS: '8',
       AGLIT_CODEX_SIGNED_PROXY_PORT: String(proxyPort),
       MODEL_WORKER_BASE_URL: `http://127.0.0.1:${upstream.address().port}`,
@@ -184,9 +184,9 @@ test('signed Codex proxy multiplexes concurrent upstream requests over a bounded
     );
     assert.equal(health.upstreamProtocol, 'h2');
     assert.equal(health.upstreamMaxConcurrentStreams, 8);
-    assert.equal(health.upstreamConnectedSessionCount, 4);
-    assert.equal(health.upstreamSessionCount, 4);
-    assert.equal(sessionCount, 4);
+    assert.equal(health.upstreamConnectedSessionCount, 8);
+    assert.equal(health.upstreamSessionCount, 8);
+    assert.equal(sessionCount, 8);
     assert.ok(peakStreams > 1, `expected multiplexed streams, saw peak=${peakStreams}`);
   } finally {
     proxy.kill('SIGTERM');
