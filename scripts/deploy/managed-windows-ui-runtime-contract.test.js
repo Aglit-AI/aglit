@@ -1,0 +1,24 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+
+const deploySource = fs.readFileSync(
+  path.join(__dirname, '../../packages/desktop-app/scripts/deploy.js'),
+  'utf8'
+);
+
+test('managed Windows runtime deltas build and stage changed desktop UI assets', () => {
+  assert.match(
+    deploySource,
+    /const skipManagedUiBuild = process\.env\.AGLIT_MANAGED_FAST_SKIP_UI_BUILD === '1'/
+  );
+  assert.match(
+    deploySource,
+    /shouldRunManagedDesktopTarget\('build-ui', changedFiles\)[\s\S]*?fs\.cpSync\(buildSources\.desktopUiDist, path\.join\(unpackedRootDir, 'dist'\)/
+  );
+  assert.match(
+    deploySource,
+    /Included desktop UI dist in the managed Windows runtime-only payload\./
+  );
+});

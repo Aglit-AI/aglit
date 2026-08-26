@@ -4523,22 +4523,19 @@ function buildManagedFastPathArtifacts({
     log('Skipping sync-interfaces for managed fast path; no relevant tracked changes.');
   }
   let cleanedDist = false;
-  // Runtime-only payloads never replace the guest's signed UI baseline. Rebuilding Vite here adds
-  // tens of minutes of CPU and filesystem churn without changing the deployed payload, and made
-  // API-only canary rollouts look hung unless every caller remembered a private environment flag.
-  const skipManagedUiBuild =
-    useUnpackedRuntimeOnly || process.env.AGLIT_MANAGED_FAST_SKIP_UI_BUILD === '1';
+  // Runtime-only payloads can update app.asar.unpacked/dist without replacing the signed app
+  // baseline. Let the normal changed-file graph decide whether Vite is needed, while preserving
+  // an explicit API-only override for callers that have already proven the UI is unchanged.
+  const skipManagedUiBuild = process.env.AGLIT_MANAGED_FAST_SKIP_UI_BUILD === '1';
   if (skipManagedUiBuild) {
     const existingUiIndex = path.join(DESKTOP_APP_DIR, 'dist', 'index.html');
-    if (!fs.existsSync(existingUiIndex) && !useUnpackedRuntimeOnly) {
+    if (!fs.existsSync(existingUiIndex)) {
       throw new Error(
         'AGLIT_MANAGED_FAST_SKIP_UI_BUILD=1 requires an existing desktop dist/index.html.'
       );
     }
     log(
-      fs.existsSync(existingUiIndex)
-        ? 'Skipping build-ui for managed fast path by explicit API-only deploy override.'
-        : 'Skipping build-ui for runtime-only delta; the guest preserves UI assets from its canonical app.'
+      'Skipping build-ui for managed fast path by explicit API-only deploy override.'
     );
   } else if (shouldRunManagedDesktopTarget('build-ui', targetChangedFiles)) {
     run('pnpm run clean:dist', { env, cwd: DESKTOP_APP_DIR });
@@ -7093,6 +7090,17 @@ async function prepareManagedWindowsFastPayload({
       : null;
     fs.mkdirSync(stageDir, { recursive: true });
     fs.mkdirSync(unpackedRootDir, { recursive: true });
+    if (shouldRunManagedDesktopTarget('build-ui', changedFiles)) {
+      if (!fs.existsSync(buildSources.desktopUiDist)) {
+        throw new Error(
+          `Managed Windows UI delta is missing the built desktop dist: ${buildSources.desktopUiDist}`
+        );
+      }
+      fs.cpSync(buildSources.desktopUiDist, path.join(unpackedRootDir, 'dist'), {
+        recursive: true,
+      });
+      log('Included desktop UI dist in the managed Windows runtime-only payload.');
+    }
     syncManagedWorkspaceResources(stageDir, {
       changedFiles,
       preserveUnchanged: true,
