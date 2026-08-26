@@ -68,6 +68,23 @@ test('model proxy reconstructs signed response deltas and reports cache misses',
     JSON.parse(expectedBody.toString('utf8'))
   );
 
+  const repeatedAfterUpstreamFailure = decodeResponsesTransportBody(
+    {
+      'x-aglit-responses-transport': 'delta-v1',
+      'x-aglit-responses-cache-key': cacheKey,
+      'x-aglit-body-sha256': sha256(expectedBody),
+      'x-aglit-device-id': deviceId,
+    },
+    deltaBody,
+    runtimeState
+  );
+  assert.equal(repeatedAfterUpstreamFailure.ok, true);
+  assert.deepEqual(
+    repeatedAfterUpstreamFailure.ok &&
+      JSON.parse(repeatedAfterUpstreamFailure.body.toString('utf8')),
+    JSON.parse(expectedBody.toString('utf8'))
+  );
+
   const missing = decodeResponsesTransportBody(
     {
       'x-aglit-responses-transport': 'delta-v1',

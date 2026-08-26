@@ -86,6 +86,8 @@ type RuntimeState = {
 type ResponsesTransportBodyState = {
   bodySha256: string;
   input: unknown[];
+  previousBodySha256?: string;
+  previousInput?: unknown[];
   updatedAtMs: number;
 };
 
@@ -316,6 +318,7 @@ const rememberResponsesTransportBody = (
   input: unknown[]
 ): void => {
   const now = Date.now();
+  const current = runtimeState.responsesTransportBodies.get(key);
   runtimeState.responsesTransportBodies.delete(key);
   for (const [candidateKey, state] of runtimeState.responsesTransportBodies) {
     if (now - state.updatedAtMs > RESPONSES_TRANSPORT_BODY_TTL_MS) {
@@ -332,6 +335,9 @@ const rememberResponsesTransportBody = (
   runtimeState.responsesTransportBodies.set(key, {
     bodySha256,
     input,
+    previousBodySha256:
+      current?.bodySha256 === bodySha256 ? current.previousBodySha256 : current?.bodySha256,
+    previousInput: current?.bodySha256 === bodySha256 ? current.previousInput : current?.input,
     updatedAtMs: now,
   });
 };
@@ -379,14 +385,20 @@ export const decodeResponsesTransportBody = (
   const inputSuffix = delta.input_suffix;
   const bodyFields = delta.body;
   const cached = runtimeState.responsesTransportBodies.get(providedKey);
+  const baseInput =
+    cached?.bodySha256 === baseBodySha256
+      ? cached.input
+      : cached?.previousBodySha256 === baseBodySha256
+        ? cached.previousInput
+        : null;
   if (
     !cached ||
+    !baseInput ||
     !baseBodySha256 ||
-    cached.bodySha256 !== baseBodySha256 ||
     inputPrefixItems === null ||
     !Number.isInteger(inputPrefixItems) ||
     inputPrefixItems < 0 ||
-    inputPrefixItems > cached.input.length ||
+    inputPrefixItems > baseInput.length ||
     !Array.isArray(inputSuffix) ||
     !bodyFields ||
     typeof bodyFields !== 'object' ||
@@ -396,7 +408,7 @@ export const decodeResponsesTransportBody = (
   }
   const reconstructedRecord: Record<string, unknown> & { input: unknown[] } = {
     ...(bodyFields as Record<string, unknown>),
-    input: [...cached.input.slice(0, inputPrefixItems), ...inputSuffix],
+    input: [...baseInput.slice(0, inputPrefixItems), ...inputSuffix],
   };
   const promptCacheKey = stringField(reconstructedRecord.prompt_cache_key);
   if (!promptCacheKey || responsesTransportCacheKey(deviceId, promptCacheKey) !== providedKey) {
@@ -3777,11 +3789,22 @@ const handleNativeCodexBackendRelayRequest = async (
     try {
       upstream = await fetchNativeCodexBackend(activeToken, auth.codexHome);
     } catch (error) {
-      json(res, 502, {
-        error: 'Bad Gateway',
-        message: error instanceof Error ? error.message : 'Native Codex backend relay failed.',
+      console.warn('[ModelProxy] Native Codex network request failed; retrying once', {
+        codexHome: auth.codexHome,
+        message: error instanceof Error ? error.message : String(error),
       });
-      return;
+      try {
+        upstream = await fetchNativeCodexBackend(activeToken, auth.codexHome);
+      } catch (retryError) {
+        json(res, 502, {
+          error: 'Bad Gateway',
+          message:
+            retryError instanceof Error
+              ? retryError.message
+              : 'Native Codex backend relay failed after retry.',
+        });
+        return;
+      }
     }
 
     if (upstream.status === 401) {
