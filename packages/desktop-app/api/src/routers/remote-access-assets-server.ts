@@ -20,6 +20,7 @@ import { SystemSettingsService } from '../services/system-settings-service';
 import type { SystemSettings } from '../services/system-settings-service';
 import type { AglitReferenceAccess } from '../services/package/aglit-reference-api-key-service';
 import { resolveAgentProviderSettings } from '../services/agent/agent-provider-settings';
+import { RemoteAccessResourceLoadCoordinator } from './remote-access-resource-load-coordinator';
 
 const MAIN_SERVER_PORT = parseInt(process.env.SERVER_PORT || process.env.PORT || '49117', 10);
 const MAIN_SERVER_URL = `http://127.0.0.1:${MAIN_SERVER_PORT}`;
@@ -97,6 +98,8 @@ export interface ChatResources {
   chatConfig: any;
   fullAgentConfig: any;
 }
+
+const chatResourcesLoadCoordinator = new RemoteAccessResourceLoadCoordinator<ChatResources>(5_000);
 
 const sanitizeAgentText = (value: unknown): string | null => {
   if (typeof value !== 'string') {
@@ -316,7 +319,7 @@ export const sanitizeChatConfigForClient = (
   };
 };
 
-export async function loadChatResources(agentId: string): Promise<ChatResources> {
+async function loadChatResourcesUncached(agentId: string): Promise<ChatResources> {
   const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
   const agentService = container.resolve<AgentManagementService>('AgentManagementService');
 
@@ -363,6 +366,11 @@ export async function loadChatResources(agentId: string): Promise<ChatResources>
   const agentWithDefaults = await hydrateAgentWithSystemDefaults(fullAgentConfig);
 
   return { chatConfig, fullAgentConfig: agentWithDefaults };
+}
+
+export async function loadChatResources(agentId: string): Promise<ChatResources> {
+  const cacheKey = agentId.trim();
+  return chatResourcesLoadCoordinator.load(cacheKey, () => loadChatResourcesUncached(cacheKey));
 }
 
 export type RemoteChatScope = 'public' | 'user' | 'workspace';
