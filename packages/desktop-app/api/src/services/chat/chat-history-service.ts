@@ -1152,7 +1152,12 @@ export class ChatHistoryService {
         );
         const recentPreviewFramePath = await this.resolveRecentPreviewFramePath(
           snapshots,
-          conversation.sessionPath
+          conversation.sessionPath,
+          // The cached response already contains the latest persisted tool proof found during
+          // reconstruction. Re-scanning every session's growing tool-use directory on each
+          // recents request makes opening a new chat progressively slower. Only live-stream
+          // state can change without invalidating the cached conversation summary.
+          { allowToolUseFallback: false }
         );
         if (!recentPreviewFramePath) return;
         conversation.sessionContext = {

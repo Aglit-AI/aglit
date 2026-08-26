@@ -1712,6 +1712,7 @@ describe('ChatHistoryService', () => {
     const service = await createService(tmpRoot, {
       getStreamState: () => streamState,
     });
+    const toolProofScanSpy = jest.spyOn(service as any, 'resolveRecentPreviewFramePathFromToolUse');
 
     const firstResult = await service.getRecentConversations({ agentId, limit: 10 });
     const firstConversation = firstResult.conversations.find(
@@ -1720,6 +1721,7 @@ describe('ChatHistoryService', () => {
     const firstContext =
       (firstConversation?.sessionContext as Record<string, unknown> | undefined) ?? undefined;
     expect(firstContext?.recentPreviewFramePath).toBeUndefined();
+    expect(toolProofScanSpy).toHaveBeenCalledTimes(1);
 
     const previewFilePath = path.join(sessionPath, 'file-previews', 'latest-preview.jpg');
     fs.mkdirSync(path.dirname(previewFilePath), { recursive: true });
@@ -1743,6 +1745,7 @@ describe('ChatHistoryService', () => {
     expect(secondContext?.recentPreviewFramePath).toBe(
       toExpectedHostFilePreviewUri(agentId, sessionId, previewFilePath)
     );
+    expect(toolProofScanSpy).toHaveBeenCalledTimes(1);
   });
 
   it('hydrates recent preview frame into fully loaded conversations', async () => {
