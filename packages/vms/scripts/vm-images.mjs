@@ -69,6 +69,7 @@ Common options:
   --target-path <host-relative-or-absolute-path>
   --target-source-path <absolute Windows path already staged on target host>
   --replace
+  --resume-existing
   --no-resume
   --chunk-size-mb <megabytes>
   --bootstrap
@@ -1227,6 +1228,7 @@ const restoreWindowsImage = (manifest, image, args) => {
     throw new Error(`Windows image ${image.id} is missing sourcePath/restorePath`);
   }
   const replace = args.replace === '1' || args.force === '1';
+  const resumeExisting = args['resume-existing'] === '1';
   const viaR2 = args['via-r2'] === '1';
   const targetSourcePath = normalizeString(args['target-source-path']);
   const targetDeviceId = normalizeString(args['target-device-id']);
@@ -1283,6 +1285,7 @@ const restoreWindowsImage = (manifest, image, args) => {
     ),
     switchName: normalizeString(args['switch-name']) || 'Default Switch',
     replace,
+    resumeExisting,
     viaR2,
     targetDeviceId,
     targetDevicePrivateKeyBase64,
@@ -1295,7 +1298,7 @@ const restoreWindowsImage = (manifest, image, args) => {
     uploadedImagePath: targetSourcePath,
   };
 
-  if (!viaR2) {
+  if (!viaR2 && !resumeExisting) {
     if (targetSourcePath) {
       console.log(`Using pre-staged Windows image on ${target}:${targetSourcePath}`);
     } else {
@@ -1413,6 +1416,7 @@ function Get-R2JsonObject {
 $vmName = [string]$config.vmName
 $targetPath = [string]$config.restorePath
 $replace = [bool]$config.replace
+$resumeExisting = [bool]$config.resumeExisting
 $viaR2 = [bool]$config.viaR2
 $uploadedImagePath = [string]$config.uploadedImagePath
 $memoryStartupBytes = [int64]$config.memoryStartupBytes
@@ -1427,7 +1431,7 @@ $reseedTargetIdentity = -not [string]::IsNullOrWhiteSpace($targetDeviceId)
 if ([string]::IsNullOrWhiteSpace($targetPath)) {
   throw 'restorePath is required'
 }
-if ((Test-Path -LiteralPath $targetPath) -and -not $replace) {
+if ((Test-Path -LiteralPath $targetPath) -and -not $replace -and -not $resumeExisting) {
   throw "Target VHDX already exists at $targetPath. Re-run with --replace to overwrite."
 }
 
@@ -1473,6 +1477,20 @@ $downloadPath = "$targetPath.download-$timestamp"
 $restored = $false
 $createdVm = $false
 
+if ($resumeExisting) {
+  if (-not (Test-Path -LiteralPath $targetPath)) {
+    throw "Cannot resume Windows restore because the target VHDX is missing: $targetPath"
+  }
+  if (-not $vm) {
+    throw "Cannot resume Windows restore because VM $vmName does not exist"
+  }
+  if (-not $disk -or [string]$disk.Path -ne $targetPath) {
+    $actualDiskPath = if ($disk) { [string]$disk.Path } else { '<missing>' }
+    throw "Cannot resume Windows restore because VM $vmName uses $actualDiskPath instead of $targetPath"
+  }
+  Write-Output "[windows-vm-restore] resuming existing network-isolated VM $vmName"
+  $restored = $true
+} else {
 try {
   if (Test-Path -LiteralPath $targetPath) {
     $backupPath = "$targetPath.restore-backup-$timestamp"
@@ -1566,6 +1584,7 @@ try {
     }
   }
   throw
+}
 }
 
 if ($restored) {
