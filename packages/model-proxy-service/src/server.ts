@@ -144,6 +144,9 @@ type CodexPoolResolution = {
 
 type ResponseMetrics = {
   responseByteLength: number;
+  firstResponseByteAtMs: number | null;
+  lastResponseChunkAtMs: number | null;
+  maxResponseChunkGapMs: number;
   sseEventCount: number;
   responseCompleted: boolean;
   responseId: string | null;
@@ -545,6 +548,9 @@ const summarizeModelRequestBody = (
 
 const createResponseMetrics = (): ResponseMetrics => ({
   responseByteLength: 0,
+  firstResponseByteAtMs: null,
+  lastResponseChunkAtMs: null,
+  maxResponseChunkGapMs: 0,
   sseEventCount: 0,
   responseCompleted: false,
   responseId: null,
@@ -1095,6 +1101,17 @@ const parseSseBlock = (metrics: ResponseMetrics, block: string): void => {
 };
 
 const recordResponseChunk = (metrics: ResponseMetrics, chunk: Buffer): void => {
+  const receivedAtMs = Date.now();
+  if (metrics.firstResponseByteAtMs === null) {
+    metrics.firstResponseByteAtMs = receivedAtMs;
+  }
+  if (metrics.lastResponseChunkAtMs !== null) {
+    metrics.maxResponseChunkGapMs = Math.max(
+      metrics.maxResponseChunkGapMs,
+      receivedAtMs - metrics.lastResponseChunkAtMs
+    );
+  }
+  metrics.lastResponseChunkAtMs = receivedAtMs;
   metrics.responseByteLength += chunk.byteLength;
   const text = chunk.toString('utf8');
   metrics.sseRemainder += text;
@@ -4492,6 +4509,11 @@ const handleProxyRequest = async (
       reasoningEffortRewrite,
       requestSizeGuard,
       responseByteLength: responseMetrics.responseByteLength,
+      upstreamFirstByteMs:
+        responseMetrics.firstResponseByteAtMs === null
+          ? null
+          : responseMetrics.firstResponseByteAtMs - requestStartedAt,
+      maxResponseChunkGapMs: responseMetrics.maxResponseChunkGapMs || undefined,
       responseId: responseMetrics.responseId,
       responseCompleted: responseMetrics.responseCompleted || undefined,
       sseEventCount: responseMetrics.sseEventCount || undefined,
