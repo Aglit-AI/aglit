@@ -17,6 +17,7 @@ const DEFAULT_WORKER_ID = 'mike';
 const DEFAULT_MAX_CONCURRENT_STREAMS = 32;
 const DEFAULT_MAX_QUEUED_REQUESTS = 256;
 const DEFAULT_CONNECT_TIMEOUT_MS = 15_000;
+const DEFAULT_UPSTREAM_IDLE_TIMEOUT_MS = 120_000;
 const DEFAULT_HTTP2_SESSION_COUNT = 1;
 const CONFIG_FILE = path.join(os.homedir(), '.aglit-ai', 'codex-proxy.env');
 
@@ -161,6 +162,10 @@ function resolveConfig() {
       'AGLIT_CODEX_SIGNED_PROXY_CONNECT_TIMEOUT_MS',
       DEFAULT_CONNECT_TIMEOUT_MS
     ),
+    upstreamIdleTimeoutMs: positiveInteger(
+      'AGLIT_CODEX_SIGNED_PROXY_UPSTREAM_IDLE_TIMEOUT_MS',
+      DEFAULT_UPSTREAM_IDLE_TIMEOUT_MS
+    ),
     http2ConnectHost: get('AGLIT_CODEX_SIGNED_PROXY_HTTP2_CONNECT_HOST'),
     http2ConnectPort: get('AGLIT_CODEX_SIGNED_PROXY_HTTP2_CONNECT_PORT')
       ? positiveInteger('AGLIT_CODEX_SIGNED_PROXY_HTTP2_CONNECT_PORT', 443)
@@ -247,11 +252,29 @@ function createHttp2SessionPool(targetBaseUrl, options = {}) {
   let lastError = null;
   let pendingRequests = 0;
   let activeStreams = 0;
+  const sessionStreams = new Map();
 
-  const invalidate = candidate => {
+  const failSessionStreams = (candidate, error) => {
+    const streams = sessionStreams.get(candidate);
+    if (!streams) return;
+    sessionStreams.delete(candidate);
+    for (const stream of streams) {
+      if (!stream.closed && !stream.destroyed) stream.destroy(error);
+    }
+  };
+
+  const invalidate = (candidate, error) => {
     if (candidate && session !== candidate) return;
     const previous = session;
     session = null;
+    if (previous) {
+      failSessionStreams(
+        previous,
+        error || Object.assign(new Error('HTTP/2 upstream session closed.'), {
+          code: 'AGLIT_PROXY_UPSTREAM_SESSION_CLOSED',
+        })
+      );
+    }
     if (previous && !previous.closed && !previous.destroyed) previous.destroy();
   };
 
@@ -320,11 +343,17 @@ function createHttp2SessionPool(targetBaseUrl, options = {}) {
             next.on('error', sessionError => {
               lastError =
                 sessionError instanceof Error ? sessionError.message : String(sessionError);
-              invalidate(next);
+              invalidate(next, sessionError);
             });
             next.on('goaway', () => invalidate(next));
             next.on('close', () => {
               if (session === next) session = null;
+              failSessionStreams(
+                next,
+                Object.assign(new Error('HTTP/2 upstream session closed.'), {
+                  code: 'AGLIT_PROXY_UPSTREAM_SESSION_CLOSED',
+                })
+              );
             });
             session = next;
             lastError = null;
@@ -352,6 +381,22 @@ function createHttp2SessionPool(targetBaseUrl, options = {}) {
           const client = await connect();
           try {
             const stream = client.request(headers, { endStream: body.length === 0 });
+            const streams = sessionStreams.get(client) || new Set();
+            streams.add(stream);
+            sessionStreams.set(client, streams);
+            const idleTimeoutMs = options.upstreamIdleTimeoutMs || DEFAULT_UPSTREAM_IDLE_TIMEOUT_MS;
+            stream.setTimeout(idleTimeoutMs, () => {
+              const error = Object.assign(
+                new Error(`HTTP/2 upstream stream was idle for ${idleTimeoutMs}ms.`),
+                { code: 'AGLIT_PROXY_UPSTREAM_IDLE_TIMEOUT' }
+              );
+              lastError = error.message;
+              stream.destroy(error);
+            });
+            stream.once('close', () => {
+              streams.delete(stream);
+              if (streams.size === 0) sessionStreams.delete(client);
+            });
             const abort = () => stream.close(http2.constants.NGHTTP2_CANCEL);
             signal?.addEventListener('abort', abort, { once: true });
             try {
@@ -792,6 +837,7 @@ function main() {
             connectHost: config.http2ConnectHost,
             connectPort: config.http2ConnectPort,
             connectTimeoutMs: config.connectTimeoutMs,
+            upstreamIdleTimeoutMs: config.upstreamIdleTimeoutMs,
           })
         )
       : null;
@@ -800,6 +846,7 @@ function main() {
       connectHost: config.http2ConnectHost,
       connectPort: config.http2ConnectPort,
       connectTimeoutMs: config.connectTimeoutMs,
+      upstreamIdleTimeoutMs: config.upstreamIdleTimeoutMs,
     });
   let nextHttp2PoolIndex = 0;
   const sharedTransport = {

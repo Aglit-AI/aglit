@@ -54,6 +54,7 @@ test('signed Codex proxy preserves fast service tier when forwarding responses r
     env: {
       ...process.env,
       AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY: privateKeyBase64,
+      AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2: '0',
       AGLIT_CODEX_SIGNED_PROXY_PORT: String(proxyPort),
       MODEL_WORKER_BASE_URL: `http://127.0.0.1:${upstream.address().port}`,
     },
@@ -260,6 +261,72 @@ test('signed Codex proxy times out a stalled TLS handshake instead of wedging ev
   } finally {
     proxy.kill('SIGTERM');
     for (const socket of sockets) socket.destroy();
+    await close(upstream);
+  }
+});
+
+test('signed Codex proxy fails an idle HTTP/2 stream instead of leaving the client open', async () => {
+  const upstream = http2.createServer();
+  upstream.on('stream', () => {
+    // Deliberately never send response headers or data.
+  });
+  await listen(upstream);
+
+  const proxyPort = await getFreePort();
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const privateKeyBase64 = privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64');
+  const proxy = spawn(process.execPath, ['scripts/tools/aglit-codex-signed-proxy.js'], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY: privateKeyBase64,
+      AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2: '1',
+      AGLIT_CODEX_SIGNED_PROXY_PORT: String(proxyPort),
+      AGLIT_CODEX_SIGNED_PROXY_UPSTREAM_IDLE_TIMEOUT_MS: '100',
+      MODEL_WORKER_BASE_URL: `http://127.0.0.1:${upstream.address().port}`,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+  let stderr = '';
+  proxy.stderr.on('data', chunk => {
+    stderr += chunk.toString();
+  });
+
+  try {
+    await new Promise((resolve, reject) => {
+      let stdout = '';
+      const timeout = setTimeout(
+        () => reject(new Error(`proxy startup timed out: ${stderr}`)),
+        5_000
+      );
+      proxy.stdout.on('data', chunk => {
+        stdout += chunk.toString();
+        if (stdout.includes(`http://127.0.0.1:${proxyPort}`)) {
+          clearTimeout(timeout);
+          resolve();
+        }
+      });
+      proxy.once('exit', code => {
+        clearTimeout(timeout);
+        reject(new Error(`proxy exited early with code ${code}: ${stderr}`));
+      });
+    });
+
+    const startedAt = performance.now();
+    const response = await fetch(`http://127.0.0.1:${proxyPort}/v1/models`);
+    const payload = await response.json();
+    assert.equal(response.status, 502);
+    assert.match(payload.message, /upstream stream was idle/);
+    assert.ok(performance.now() - startedAt < 2_000);
+
+    const health = await fetch(`http://127.0.0.1:${proxyPort}/health`).then(result =>
+      result.json()
+    );
+    assert.equal(health.upstreamActiveStreams, 0);
+    assert.equal(health.upstreamQueuedRequests, 0);
+  } finally {
+    proxy.kill('SIGTERM');
     await close(upstream);
   }
 });
