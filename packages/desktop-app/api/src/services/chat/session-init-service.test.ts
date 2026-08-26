@@ -245,6 +245,30 @@ describe('initializeAgentSession', () => {
     expect(agentSnapshot.version).toBe(11);
   });
 
+  it('creates a new UUID without scanning agent-owned session directories', async () => {
+    const baseStorageManager = createStorageManager(root);
+    const getFullFilePath = jest.fn(baseStorageManager.getFullFilePath);
+    const deps = {
+      ...createDeps({ reserveWarmSession: jest.fn().mockResolvedValue(null) }),
+      storageManager: { getFullFilePath },
+    };
+
+    const result = await initializeAgentSession(
+      {
+        agentId: 'agent-1',
+        provider: 'openai',
+      },
+      deps as any
+    );
+
+    expect(result.status).toBe(200);
+    expect(result.body.success).toBe(true);
+    expect(getFullFilePath).not.toHaveBeenCalledWith(
+      expect.arrayContaining(['agents']),
+      expect.anything()
+    );
+  });
+
   it('persists remoteLaunched on remotely initiated sessions', async () => {
     const deps = createDeps({
       getAgent: jest.fn().mockResolvedValue({

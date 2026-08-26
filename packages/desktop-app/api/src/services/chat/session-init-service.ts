@@ -24,7 +24,7 @@ import type { PendingUserMessageService } from './pending-user-message-service';
 import { persistSessionAgentSnapshot } from './session-agent-snapshot';
 import { writeSessionConfigFile } from './session-config-utils';
 import { ensureSessionTimeline } from './session-timeline-log';
-import { resolveSessionPath } from './session-path-resolver';
+import { getCanonicalSessionPath } from './session-path-resolver';
 import { perfLog } from '../../utils/perf-log';
 import { normalizeCodexCompatibleModel } from '../provider/codex-model-compat';
 
@@ -577,7 +577,12 @@ export async function initializeAgentSession(
     }
 
     const sessionId = crypto.randomUUID();
-    const sessionPath = resolveSessionPath(storageManager, { sessionId, ensureDirectory: true });
+    // This UUID was generated above, so it cannot refer to a legacy agent-owned session.
+    // Resolve the canonical creation path directly instead of synchronously scanning every
+    // installed agent directory through resolveSessionPath.
+    const sessionPath = getCanonicalSessionPath(storageManager, sessionId, {
+      ensureParent: true,
+    });
     await fs.mkdir(sessionPath, { recursive: true });
 
     ensureSessionTimeline(sessionPath);
