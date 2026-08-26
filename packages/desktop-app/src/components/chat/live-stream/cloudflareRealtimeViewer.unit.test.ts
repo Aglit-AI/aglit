@@ -626,6 +626,10 @@ describe('CloudflareRealtimeViewer control plane', () => {
 
   it('negotiates input on the same peer as the video track', async () => {
     const mediaPeer = makePeer();
+    let resolveReplyGrant: (() => void) | undefined;
+    const replyGrant = new Promise<void>(resolve => {
+      resolveReplyGrant = resolve;
+    });
     const api = {
       createSession: jest.fn().mockResolvedValueOnce({ sessionId: 'viewer-media' }),
       addTracks: jest.fn(async () => ({
@@ -652,6 +656,10 @@ describe('CloudflareRealtimeViewer control plane', () => {
           },
         ],
       })),
+      updateDataChannels: jest.fn(async () => {
+        await replyGrant;
+        return {};
+      }),
       closeSession: jest.fn(async () => undefined),
     };
     const viewer = new CloudflareRealtimeViewer({
@@ -672,6 +680,13 @@ describe('CloudflareRealtimeViewer control plane', () => {
     ) {
       await Promise.resolve();
     }
+    expect(api.updateDataChannels).toHaveBeenCalledTimes(1);
+    expect(getInputChannel(mediaPeer)?.send).toHaveBeenCalledWith(
+      expect.stringContaining('"type":"inputControlHello"')
+    );
+    resolveReplyGrant?.();
+    await replyGrant;
+    await Promise.resolve();
     getInputChannel(mediaPeer)?.emit('message', {
       data: JSON.stringify({
         type: 'inputControlReady',

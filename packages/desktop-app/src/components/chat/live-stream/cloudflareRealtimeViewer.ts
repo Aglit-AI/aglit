@@ -548,16 +548,11 @@ export class CloudflareRealtimeViewer {
           if (!this.shouldGrantInputReply(this.lastControlState)) {
             return;
           }
-          void this.maybeGrantInputReply(this.lastControlState).then(() => {
-            if (this.canReplyGranted && inputChannel === this.inputChannel) {
-              sendControlHello();
-            }
-          });
-          this.inputControlHelloTimer = globalThis.setTimeout(
-            sendControlHello,
-            INPUT_CONTROL_HELLO_RETRY_MS
-          );
-          return;
+          // canReply controls the publisher-to-viewer response direction, not the
+          // viewer-to-publisher input path. Grant it in parallel so the host can
+          // receive the first hello (and accept input) immediately when SCTP opens
+          // instead of waiting for another public API round trip first.
+          void this.maybeGrantInputReply(this.lastControlState);
         }
         const hello: RemoteDesktopInputControlHello = {
           type: 'inputControlHello',
