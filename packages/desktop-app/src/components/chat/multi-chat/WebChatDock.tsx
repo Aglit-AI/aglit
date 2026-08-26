@@ -21,6 +21,7 @@ import {
 import { ChatDialog } from '../dialog/ChatDialog';
 import { CompactChatHeader, type MiniChatAttention } from './CompactChatHeader';
 import { chatPresentationTransitionName } from './chatPresentationTransition';
+import { WEB_CHAT_DOCK_ROW_CLASS_NAME, WEB_CHAT_DOCK_SCROLL_CLASS_NAME } from './webChatDockLayout';
 
 export { MIN_FLOATING_CHAT_VIEWPORT_WIDTH };
 
@@ -280,21 +281,20 @@ export function WebChatDock({ chats, onClose, onExpand }: WebChatDockProps) {
   }
 
   return (
-    <section
-      className="aglit-web-chat-dock pointer-events-none fixed inset-x-0 bottom-0 z-[120] hidden max-w-full items-end justify-end gap-2 overflow-x-auto p-2 min-[900px]:flex"
-      aria-label="Open chats"
-    >
-      {chats.map(chat => (
-        <MiniChat
-          key={chat.sessionId}
-          chat={chat}
-          minimized={chat.minimized === true}
-          onClose={onClose}
-          onExpand={onExpand}
-          onMinimize={item => updateChat(item.sessionId, { minimized: true })}
-          onRestore={item => updateChat(item.sessionId, { minimized: false })}
-        />
-      ))}
+    <section className={WEB_CHAT_DOCK_SCROLL_CLASS_NAME} aria-label="Open chats">
+      <div className={WEB_CHAT_DOCK_ROW_CLASS_NAME}>
+        {chats.map(chat => (
+          <MiniChat
+            key={chat.sessionId}
+            chat={chat}
+            minimized={chat.minimized === true}
+            onClose={onClose}
+            onExpand={onExpand}
+            onMinimize={item => updateChat(item.sessionId, { minimized: true })}
+            onRestore={item => updateChat(item.sessionId, { minimized: false })}
+          />
+        ))}
+      </div>
     </section>
   );
 }

@@ -11,6 +11,7 @@ import { streamProviderInvocation } from '../../../hooks/useProviderInvocationSt
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
+import { resolveCompletedSessionSendGates } from './chatInputSessionActivity';
 import { resolveInvocationAgentId } from './resolveInvocationAgentId';
 
 export const useChatInputStream = (
@@ -118,9 +119,40 @@ export const useChatInputStream = (
         sessionIdRef.current ?? sessionId ?? currentSession?.id ?? initialSession?.id ?? null;
       const isScopedRemoteContext = runtimeAPI.hasScopedRemoteContext();
       const isPublicRemoteContext = runtimeAPI.isSharedRemoteContext() || isScopedRemoteContext;
+      const isKnownEndedSession = Boolean(activeSessionId && endedSessionsMap[activeSessionId]);
+      const completedSessionSendGates = resolveCompletedSessionSendGates({
+        sessionEnded: isKnownEndedSession,
+        sendInFlight: isSendingRef.current,
+        sessionStreaming: Boolean(
+          storeActiveSession &&
+          (storeActiveSession.isStreaming || storeActiveSession.hasPendingApproval)
+        ),
+        pendingApproval: runtime.shouldQueueTextInputForPendingApproval(
+          pendingToolApproval?.status
+        ),
+      });
+      if (isKnownEndedSession && activeSessionId) {
+        // Completion can reach the UI before the previous request's finally block and persisted
+        // provider lease finish releasing. A follow-up is a new turn, so an ended session must not
+        // inherit those transient busy gates and fall into the active-session queue.
+        isSendingRef.current = completedSessionSendGates.sendInFlight;
+        awaitingUserMessageRef.current[activeSessionId] = false;
+        hiddenUntilUserMessageRef.current[activeSessionId] = false;
+        runtime.updateLocalSessionContext(activeSessionId, {
+          awaitingUserMessage: false,
+          hiddenUntilUserMessage: false,
+        });
+        markSessionActive(activeSessionId, {
+          lastActivity: Date.now(),
+          isStreaming: false,
+          awaitingUserMessage: false,
+        });
+        updateAwaitingUserMessageState(activeSessionId);
+      }
       const awaitingUserMessage = activeSessionId
-        ? awaitingUserMessageRef.current[activeSessionId] ||
-          hiddenUntilUserMessageRef.current[activeSessionId]
+        ? !isKnownEndedSession &&
+          (awaitingUserMessageRef.current[activeSessionId] ||
+            hiddenUntilUserMessageRef.current[activeSessionId])
         : false;
       if (awaitingUserMessage) {
         if (isPublicRemoteContext && activeSessionId) {
@@ -149,9 +181,7 @@ export const useChatInputStream = (
         }
       }
 
-      const pendingApproval = runtime.shouldQueueTextInputForPendingApproval(
-        pendingToolApproval?.status
-      )
+      const pendingApproval = completedSessionSendGates.pendingApproval
         ? pendingToolApproval
         : null;
       if (pendingApproval) {
@@ -183,10 +213,7 @@ export const useChatInputStream = (
       const hasStreamingOutput =
         typeof storeActiveSession?.streamingOutput === 'string' &&
         storeActiveSession.streamingOutput.length > 0;
-      let isSessionStreaming = Boolean(
-        storeActiveSession &&
-        (storeActiveSession.isStreaming || storeActiveSession.hasPendingApproval)
-      );
+      let isSessionStreaming = completedSessionSendGates.sessionStreaming;
       if (
         isSessionStreaming &&
         storeActiveSession?.isStreaming &&

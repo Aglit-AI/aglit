@@ -1,3 +1,4 @@
+import { resolveCompletedSessionSendGates } from './chatInputSessionActivity';
 import { resolveInvocationAgentId } from './resolveInvocationAgentId';
 
 describe('resolveInvocationAgentId', () => {
@@ -9,5 +10,37 @@ describe('resolveInvocationAgentId', () => {
 
   it('returns null when every candidate is empty', () => {
     expect(resolveInvocationAgentId('', ' ', null, undefined)).toBeNull();
+  });
+});
+
+describe('resolveCompletedSessionSendGates', () => {
+  it('clears every stale busy gate for the first follow-up to a completed chat', () => {
+    expect(
+      resolveCompletedSessionSendGates({
+        sessionEnded: true,
+        sendInFlight: true,
+        sessionStreaming: true,
+        pendingApproval: true,
+      })
+    ).toEqual({
+      sendInFlight: false,
+      sessionStreaming: false,
+      pendingApproval: false,
+    });
+  });
+
+  it('preserves busy gates for an active chat', () => {
+    expect(
+      resolveCompletedSessionSendGates({
+        sessionEnded: false,
+        sendInFlight: true,
+        sessionStreaming: true,
+        pendingApproval: false,
+      })
+    ).toEqual({
+      sendInFlight: true,
+      sessionStreaming: true,
+      pendingApproval: false,
+    });
   });
 });
