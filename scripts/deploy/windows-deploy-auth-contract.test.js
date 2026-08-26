@@ -7,6 +7,10 @@ const deployScript = fs.readFileSync(
   path.join(__dirname, 'deploy-remote-windows-app.sh'),
   'utf8'
 );
+const guestBootstrapScript = fs.readFileSync(
+  path.join(__dirname, 'bootstrap-managed-windows-guest.ps1'),
+  'utf8'
+);
 const managedDeviceRegistry = JSON.parse(
   fs.readFileSync(
     path.join(__dirname, '../../packages/public-api/src/worker/managed-device-registry.json'),
@@ -46,4 +50,15 @@ test('Eglit deploys into its managed Hyper-V guest on the Windows host', () => {
   assert.equal(eglit.runtimeTarget, 'vm');
   assert.equal(eglit.rolloutHostDns, 'allens-windows.tailnet.ts.net');
   assert.equal(eglit.vmName, 'Aglit-Windows-VM');
+});
+
+test('Windows guest bootstrap starts the VM before using PowerShell Direct', () => {
+  assert.match(
+    guestBootstrapScript,
+    /function Ensure-ManagedWindowsVmRunning[\s\S]*?Start-VM -Name \$VmName[\s\S]*?Heartbeat/
+  );
+  assert.ok(
+    guestBootstrapScript.indexOf('Ensure-ManagedWindowsVmRunning -VmName $VmName') <
+      guestBootstrapScript.indexOf('Resolve-WorkingGuestCredential -VmName $VmName')
+  );
 });

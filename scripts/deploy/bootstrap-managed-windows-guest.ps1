@@ -156,6 +156,30 @@ function Ensure-ManagedWindowsVmDiskSize {
   }
 }
 
+function Ensure-ManagedWindowsVmRunning {
+  param(
+    [string]$VmName,
+    [int]$TimeoutSeconds = 300
+  )
+
+  $vm = Get-VM -Name $VmName -ErrorAction Stop
+  if ($vm.State -ne 'Running') {
+    Write-Output "[windows-bootstrap] starting VM before PowerShell Direct bootstrap"
+    Start-VM -Name $VmName -ErrorAction Stop | Out-Null
+  }
+
+  $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+  do {
+    $heartbeat = Get-VMIntegrationService -VMName $VmName -Name 'Heartbeat' -ErrorAction SilentlyContinue
+    if ($heartbeat -and $heartbeat.PrimaryStatusDescription -match 'OK') {
+      return
+    }
+    Start-Sleep -Seconds 3
+  } while ((Get-Date) -lt $deadline)
+
+  throw "VM $VmName did not become ready for PowerShell Direct bootstrap"
+}
+
 Write-Output "[windows-bootstrap] enabling Hyper-V Guest Service Interface"
 $guestService = Get-VMIntegrationService -VMName $VmName -Name 'Guest Service Interface' -ErrorAction Stop
 if (-not $guestService.Enabled) {
@@ -163,6 +187,7 @@ if (-not $guestService.Enabled) {
 }
 
 Ensure-ManagedWindowsVmDiskSize -VmName $VmName -TargetSizeGb $TargetDiskSizeGb
+Ensure-ManagedWindowsVmRunning -VmName $VmName
 
 $guestDomainPrefixes = @('WinDev2407Eval', $VmName) |
   Where-Object { -not [string]::IsNullOrWhiteSpace($_) } |
