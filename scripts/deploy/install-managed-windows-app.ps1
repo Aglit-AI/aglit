@@ -1226,6 +1226,43 @@ requires_openai_auth = false
     return $preserveRoot
   }
 
+  function Preserve-ExistingElectronEntrypoint {
+    $existingEntrypoint = Join-Path $destUnpackedDistElectron 'desktop-app\electron\main.js'
+    if (-not (Test-Path -LiteralPath $existingEntrypoint -PathType Leaf)) {
+      return $null
+    }
+
+    $preservePath = Join-Path $runtimeProfileRoot ("AppData\Local\Aglit AI\ManagedStaging\preserved-electron-main-{0}.js" -f [guid]::NewGuid().ToString('N'))
+    $preserveParent = Split-Path -Parent $preservePath
+    if (-not (Test-Path -LiteralPath $preserveParent)) {
+      New-Item -ItemType Directory -Path $preserveParent -Force | Out-Null
+    }
+    Move-Item -LiteralPath $existingEntrypoint -Destination $preservePath -Force
+    return $preservePath
+  }
+
+  function Restore-PreservedElectronEntrypoint {
+    param(
+      [string]$PreservedEntrypoint
+    )
+
+    if ([string]::IsNullOrWhiteSpace($PreservedEntrypoint) -or -not (Test-Path -LiteralPath $PreservedEntrypoint -PathType Leaf)) {
+      return
+    }
+
+    $targetEntrypoint = Join-Path $destUnpackedDistElectron 'desktop-app\electron\main.js'
+    if (-not (Test-Path -LiteralPath $targetEntrypoint -PathType Leaf)) {
+      $targetParent = Split-Path -Parent $targetEntrypoint
+      if (-not (Test-Path -LiteralPath $targetParent)) {
+        New-Item -ItemType Directory -Path $targetParent -Force | Out-Null
+      }
+      Move-Item -LiteralPath $PreservedEntrypoint -Destination $targetEntrypoint -Force
+      return
+    }
+
+    Remove-Item -LiteralPath $PreservedEntrypoint -Force -ErrorAction SilentlyContinue
+  }
+
   function Restore-PreservedDistElectronRuntime {
     param(
       [string]$PreservedRuntime
@@ -1353,8 +1390,12 @@ requires_openai_auth = false
       throw "Managed runtime-only payload is missing dist-electron at $IncomingDistElectron"
     }
 
+    # A runtime-only payload can intentionally skip build-electron. Preserve the
+    # installed Electron bundle entrypoint unless the delta supplies a new one.
     $preservedRuntime = Preserve-ExistingDistElectronRuntime
+    $preservedEntrypoint = $null
     try {
+      $preservedEntrypoint = Preserve-ExistingElectronEntrypoint
       Remove-DirectoryRobust -Path $destUnpackedDistElectron
       $destUnpackedParent = Split-Path -Parent $destUnpackedDistElectron
       if (-not (Test-Path -LiteralPath $destUnpackedParent)) {
@@ -1363,6 +1404,7 @@ requires_openai_auth = false
       Move-Item -LiteralPath $IncomingDistElectron -Destination $destUnpackedDistElectron -Force
     } finally {
       Restore-PreservedDistElectronRuntime -PreservedRuntime $preservedRuntime
+      Restore-PreservedElectronEntrypoint -PreservedEntrypoint $preservedEntrypoint
     }
   }
 
