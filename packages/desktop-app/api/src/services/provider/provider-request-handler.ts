@@ -1012,11 +1012,11 @@ export const resolveHealthyLocalCodexSignedProxy = async (options?: {
     if (!response.ok) {
       return null;
     }
-    const health = (await response.json()) as {
-      ok?: unknown;
-      upstreamSessionConnected?: unknown;
-    };
-    return health.ok === true && health.upstreamSessionConnected === true ? baseUrl : null;
+    const health = (await response.json()) as { ok?: unknown };
+    // The signer owns reconnecting its HTTP/2 sessions to Mike. During GOAWAY
+    // rotation it can briefly have no idle connected session while active streams
+    // are still draining; falling back then would resend the full public payload.
+    return health.ok === true ? baseUrl : null;
   } catch {
     return null;
   } finally {

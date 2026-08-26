@@ -42,7 +42,7 @@ import { PathManager } from '../../utils/path-manager';
 import { appendSessionTimelineEntry } from '../chat/session-timeline-log';
 
 describe('local Codex signed proxy routing', () => {
-  it('uses the local proxy only when its HTTP/2 upstream is connected', async () => {
+  it('uses the healthy local signer even while it reconnects its HTTP/2 upstream', async () => {
     const healthyFetch = jest.fn(async () => ({
       ok: true,
       json: async () => ({ ok: true, upstreamSessionConnected: true }),
@@ -51,12 +51,19 @@ describe('local Codex signed proxy routing', () => {
       ok: true,
       json: async () => ({ ok: true, upstreamSessionConnected: false }),
     })) as unknown as typeof fetch;
+    const unhealthyFetch = jest.fn(async () => ({
+      ok: true,
+      json: async () => ({ ok: false, upstreamSessionConnected: false }),
+    })) as unknown as typeof fetch;
 
     await expect(resolveHealthyLocalCodexSignedProxy({ fetchImpl: healthyFetch })).resolves.toBe(
       'http://127.0.0.1:49281/backend-api/codex'
     );
     await expect(
       resolveHealthyLocalCodexSignedProxy({ fetchImpl: disconnectedFetch })
+    ).resolves.toBe('http://127.0.0.1:49281/backend-api/codex');
+    await expect(
+      resolveHealthyLocalCodexSignedProxy({ fetchImpl: unhealthyFetch })
     ).resolves.toBeNull();
   });
 });
