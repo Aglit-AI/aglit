@@ -1402,6 +1402,7 @@ function setupMCPHandlers(server: Server) {
           sessionId: mcpSessionId,
           sessionPath: effectiveSessionPath,
           toolId,
+          action: typeof args.action === 'string' ? args.action : undefined,
           maxToolResponseSize:
             configuredMaxToolResponseSize === undefined
               ? DEFAULT_MAX_TOOL_RESPONSE_SIZE

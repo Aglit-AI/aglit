@@ -77,6 +77,85 @@ describe('compactToolResultForModel', () => {
       messages: [{ role: 'user', text: 'hello' }],
     });
   });
+
+  it('enforces the slim browser interaction contract after stream decoration', () => {
+    const proofUri = 'aglit-ai://session/sessions/session-123/browsers/tab-42/frame-123.png';
+    const frame = {
+      path: '/session-assets/root-agent/session-123/browsers/tab-42/frame-123.png',
+      timestamp: 123,
+      streamId: 'tab-42',
+    };
+    const compacted = compactToolResultForModel(
+      {
+        content: [
+          {
+            type: 'text',
+            text: 'Opened browser tab 42.',
+          },
+          {
+            type: 'resource_link',
+            name: 'Browser frame',
+            uri: proofUri,
+          },
+          {
+            type: 'text',
+            text: `Proof imageAssetUri: ${proofUri}\nLocal browser frame path: /tmp/frame.png`,
+          },
+        ],
+        isError: false,
+        metadata: { appIcon: 'data:image/png;base64,large' },
+        _meta: {
+          action: 'open_tab',
+          success: true,
+          sessionId: 'session-123',
+          windowId: 'window-1',
+          tabId: 42,
+          targetTabId: '42',
+          title: 'Example Domain',
+          url: 'https://example.com',
+          tabs: new Array(20).fill({ tabId: 42 }),
+          result: { pageIndex: 6, title: 'Example Domain', url: 'https://example.com' },
+          capture: { entries: [{ capturePath: '/tmp/capture' }] },
+          beforeFrame: frame,
+          afterFrame: frame,
+          latestFrame: frame,
+          latestFramePath: proofUri,
+          latestFrameHostPath: '/tmp/frame.png',
+          imageAssetUri: proofUri,
+          displayName: 'Browser',
+          actionLabel: 'Open Tab',
+          appIcon: 'data:image/png;base64,large',
+        },
+      } as any,
+      { toolId: 'p1_browser', action: 'open_tab' }
+    );
+
+    expect(compacted.content).toEqual([
+      {
+        type: 'text',
+        text: 'Opened browser tab 42: Example Domain.',
+      },
+      {
+        type: 'resource_link',
+        name: 'Browser proof',
+        uri: proofUri,
+        description: 'Browser state after the action',
+      },
+    ]);
+    expect(compacted._meta).toEqual({
+      action: 'open_tab',
+      success: true,
+      sessionId: 'session-123',
+      windowId: 'window-1',
+      tabId: 42,
+      targetTabId: '42',
+      url: 'https://example.com',
+      title: 'Example Domain',
+      tabIndex: 6,
+      pageIndex: 6,
+    });
+    expect(Buffer.byteLength(JSON.stringify(compacted), 'utf8')).toBeLessThan(700);
+  });
 });
 
 describe('McpStdioResponseSizeLimiter', () => {

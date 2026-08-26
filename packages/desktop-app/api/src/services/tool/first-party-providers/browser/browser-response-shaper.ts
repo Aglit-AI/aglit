@@ -1,0 +1,221 @@
+import type { CallToolResult } from '@aglit-ai/types';
+
+const SLIM_BROWSER_ACTIONS = new Set([
+  'click',
+  'type_text',
+  'scroll',
+  'open_tab',
+  'switch_tab',
+  'close_tab',
+  'start_recording_actions',
+  'stop_recording_actions',
+  'download_file',
+  'check_download_progress',
+]);
+
+const COMMON_META_KEYS = [
+  'sessionId',
+  'windowId',
+  'tabId',
+  'targetTabId',
+  'appId',
+  'error',
+  'frameError',
+] as const;
+
+const ACTION_META_KEYS: Record<string, readonly string[]> = {
+  click: ['clickType', 'x', 'y', 'selector', 'matchIndex'],
+  type_text: ['textLength', 'selector', 'matchIndex', 'pressEnter', 'clearBehavior', 'typed'],
+  scroll: ['deltaX', 'deltaY'],
+  open_tab: ['active', 'background', 'url', 'title', 'tabIndex', 'pageIndex'],
+  switch_tab: ['url', 'title', 'tabIndex', 'website'],
+  close_tab: ['closedTabIndex', 'closedTabId', 'remainingPages'],
+  start_recording_actions: [
+    'actionRecordingId',
+    'recordingName',
+    'startedAt',
+    'recordingActive',
+    'maxEvents',
+    'trackedTabIds',
+    'recordedActionCount',
+  ],
+  stop_recording_actions: [
+    'actionRecordingId',
+    'recordingName',
+    'startedAt',
+    'endedAt',
+    'durationMs',
+    'recordingActive',
+    'totalActions',
+    'recordingPath',
+  ],
+  download_file: ['downloadStreamId', 'status', 'expectedFileName', 'fileName', 'filePath', 'url'],
+  check_download_progress: [
+    'downloadStreamId',
+    'status',
+    'fileName',
+    'filePath',
+    'bytesDownloaded',
+    'bytesExpected',
+    'bytesPerSecond',
+  ],
+};
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const asNonEmptyString = (value: unknown): string | undefined =>
+  typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
+
+const isScopedProofUri = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  (value.startsWith('/session-assets/') || value.startsWith('aglit-ai://session/'));
+
+const findScopedProofUri = (
+  result: CallToolResult,
+  meta: Record<string, unknown>
+): string | undefined => {
+  const directCandidates = [meta.imageAssetUri, meta.latestFramePath, meta.screenshotPath];
+  for (const candidate of directCandidates) {
+    if (isScopedProofUri(candidate)) {
+      return candidate;
+    }
+  }
+
+  for (const item of Array.isArray(result.content) ? result.content : []) {
+    if (!isRecord(item) || item.type !== 'resource_link') {
+      continue;
+    }
+    if (isScopedProofUri(item.uri)) {
+      return item.uri;
+    }
+    if (isRecord(item._meta) && isScopedProofUri(item._meta.imageAssetUri)) {
+      return item._meta.imageAssetUri;
+    }
+  }
+  return undefined;
+};
+
+const copyDefined = (
+  target: Record<string, unknown>,
+  source: Record<string, unknown>,
+  keys: readonly string[]
+): void => {
+  for (const key of keys) {
+    if (source[key] !== undefined && source[key] !== null) {
+      target[key] = source[key];
+    }
+  }
+};
+
+const buildActionSummary = (
+  action: string,
+  source: Record<string, unknown>,
+  result: CallToolResult
+): string | undefined => {
+  if (result.isError) {
+    return (Array.isArray(result.content) ? result.content : []).find(
+      item => isRecord(item) && item.type === 'text' && asNonEmptyString(item.text)
+    )?.text as string | undefined;
+  }
+
+  const tabId = source.tabId ?? source.targetTabId;
+  const title = asNonEmptyString(source.title);
+  const url = asNonEmptyString(source.url);
+  const tabSuffix = tabId === undefined ? '' : ` ${String(tabId)}`;
+  const detailSuffix = title || url ? `: ${title ?? url}` : '';
+
+  if (action === 'open_tab') {
+    const verb = source.action === 'reuse' ? 'Reused' : 'Opened';
+    return `${verb} browser tab${tabSuffix}${detailSuffix}.`;
+  }
+  if (action === 'switch_tab') {
+    return `Switched to browser tab${tabSuffix}${detailSuffix}.`;
+  }
+  if (action === 'close_tab') {
+    const closedTarget = source.closedTabId ?? source.closedTabIndex;
+    const remaining = source.remainingPages;
+    return `Closed browser tab${closedTarget === undefined ? '' : ` ${String(closedTarget)}`}${
+      remaining === undefined ? '.' : `; ${String(remaining)} tab(s) remain.`
+    }`;
+  }
+  if (action === 'start_recording_actions') {
+    return `Started browser action recording${
+      source.actionRecordingId ? ` ${String(source.actionRecordingId)}` : ''
+    }.`;
+  }
+  if (action === 'stop_recording_actions') {
+    return `Stopped browser action recording${
+      source.totalActions === undefined ? '' : ` with ${String(source.totalActions)} action(s)`
+    }${source.recordingPath ? `; saved to ${String(source.recordingPath)}` : ''}.`;
+  }
+
+  return (Array.isArray(result.content) ? result.content : []).find(
+    item =>
+      isRecord(item) &&
+      item.type === 'text' &&
+      asNonEmptyString(item.text) &&
+      !String(item.text).startsWith('Proof imageAssetUri:')
+  )?.text as string | undefined;
+};
+
+/**
+ * Shapes high-frequency browser interactions into stable, action-specific contracts.
+ * The tool outcome and target remain available while capture internals, tab inventories,
+ * nested provider results, and duplicate frame aliases stay out of the agent payload.
+ */
+export const shapeBrowserActionResponse = (
+  requestedAction: unknown,
+  result: CallToolResult,
+  args: Record<string, unknown> = {}
+): CallToolResult => {
+  const action = asNonEmptyString(requestedAction)?.toLowerCase();
+  if (!action || !SLIM_BROWSER_ACTIONS.has(action)) {
+    return result;
+  }
+
+  const originalMeta = isRecord(result._meta) ? result._meta : {};
+  const nestedResult = isRecord(originalMeta.result) ? originalMeta.result : {};
+  const source = { ...args, ...nestedResult, ...originalMeta };
+  const proofUri = findScopedProofUri(result, originalMeta);
+  const meta: Record<string, unknown> = {
+    action,
+    success: result.isError !== true,
+  };
+  copyDefined(meta, source, COMMON_META_KEYS);
+  copyDefined(meta, source, ACTION_META_KEYS[action] ?? []);
+
+  if (action === 'open_tab') {
+    meta.tabIndex ??= source.pageIndex;
+  }
+  if (action === 'close_tab') {
+    meta.closedTabId ??= args.tabId;
+    meta.remainingPages ??= isRecord(source.result) ? source.result.remainingPages : undefined;
+  }
+  if (action === 'download_file') {
+    meta.downloadStreamId ??= source.streamId;
+  }
+  if (result.isError && meta.error === undefined) {
+    meta.error = asNonEmptyString(source.error);
+  }
+  if (proofUri) {
+    meta.imageAssetUri = proofUri;
+  }
+
+  const summary = buildActionSummary(action, source, result);
+  const content: any[] = summary ? [{ type: 'text', text: summary }] : [];
+  if (proofUri) {
+    content.push({
+      type: 'resource_link',
+      name: 'Browser proof',
+      uri: proofUri,
+      description: 'Browser state after the action',
+    });
+  }
+
+  return {
+    content,
+    isError: result.isError === true,
+    _meta: meta,
+  };
+};

@@ -27,6 +27,7 @@ import {
 } from '../../tool-provider-types';
 import { BrowserActionTool } from './tools/browser-action';
 import { BrowserSessionTool } from './tools/browser-session';
+import { shapeBrowserActionResponse } from './browser-response-shaper';
 
 @singleton()
 export class BrowserProvider {
@@ -989,10 +990,18 @@ export class BrowserProvider {
       const normalizedRequestedAction = this.normalizeRequestedAction(requestedAction);
       const isBrowserActionTool = this.isBrowserActionTool(toolName);
       if (isBrowserActionTool && requestedAction === 'start_recording_actions') {
-        return await this.startActionRecording(toolArgs, context);
+        return shapeBrowserActionResponse(
+          requestedAction,
+          await this.startActionRecording(toolArgs, context),
+          toolArgs
+        );
       }
       if (isBrowserActionTool && requestedAction === 'stop_recording_actions') {
-        return await this.stopActionRecording(context);
+        return shapeBrowserActionResponse(
+          requestedAction,
+          await this.stopActionRecording(context),
+          toolArgs
+        );
       }
 
       // Validate that agent ID is provided
@@ -1536,7 +1545,7 @@ export class BrowserProvider {
         }
       }
 
-      return result;
+      return shapeBrowserActionResponse(normalizedRequestedAction, result, toolArgsWithContext);
     } catch (error) {
       console.error(`❌ [BrowserProvider] Error in ${toolName}:`, error);
       return {

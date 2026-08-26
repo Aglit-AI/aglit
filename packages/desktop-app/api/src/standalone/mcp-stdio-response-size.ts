@@ -4,6 +4,7 @@ import * as path from 'path';
 import sharp from 'sharp';
 import { sanitizeToolResponseForStorage } from '../utils/sanitize-tool-response';
 import { DEFAULT_MAX_TOOL_RESPONSE_SIZE } from '../services/tool/tool-response-size';
+import { shapeBrowserActionResponse } from '../services/tool/first-party-providers/browser/browser-response-shaper';
 
 const TRUNCATED_RESULT_TARGET_BYTES = 20480;
 const TRUNCATED_RESULT_MIN_TEXT_BYTES = 1024;
@@ -92,10 +93,19 @@ const UI_ONLY_META_KEYS = [
   'capture',
 ] as const;
 
-export const compactToolResultForModel = (result: CallToolResult): CallToolResult => {
-  const contentText = collectContentText(result);
-  const meta = isRecord(result._meta) ? { ...result._meta } : undefined;
-  const next: CallToolResult & { metadata?: unknown } = { ...result };
+export const compactToolResultForModel = (
+  result: CallToolResult,
+  context: McpStdioResponseLimitContext = {}
+): CallToolResult => {
+  const originalMeta = isRecord(result._meta) ? result._meta : undefined;
+  const action = context.action ?? originalMeta?.action;
+  const actionShapedResult =
+    context.toolId === 'p1_browser' || context.toolId === 'p1_browser_action'
+      ? shapeBrowserActionResponse(action, result)
+      : result;
+  const contentText = collectContentText(actionShapedResult);
+  const meta = isRecord(actionShapedResult._meta) ? { ...actionShapedResult._meta } : undefined;
+  const next: CallToolResult & { metadata?: unknown } = { ...actionShapedResult };
   delete next.metadata;
   if (!meta) {
     return next;
@@ -144,6 +154,7 @@ export type McpStdioResponseLimitContext = {
   sessionId?: string;
   sessionPath?: string;
   toolId?: string;
+  action?: string;
   executionId?: string;
   maxToolResponseSize?: number | null;
 };
@@ -328,7 +339,7 @@ export class McpStdioResponseSizeLimiter {
     context: McpStdioResponseLimitContext = {}
   ): Promise<CallToolResult> {
     const storedResult = sanitizeToolResponseForStorage(result);
-    const modelResult = compactToolResultForModel(storedResult);
+    const modelResult = compactToolResultForModel(storedResult, context);
     if (context.maxToolResponseSize === null) {
       return modelResult;
     }
