@@ -59,7 +59,7 @@ describe('global fetch CSRF recovery', () => {
   });
 
   it.each(['/users/me', '/api/users/me'])(
-    'redirects after the authoritative auth check %s fails',
+    'redirects only after the authoritative auth check %s fails twice',
     async path => {
       const originalFetch = jest.fn<typeof fetch>().mockResolvedValue(makeResponse(401));
       window.fetch = originalFetch;
@@ -67,7 +67,38 @@ describe('global fetch CSRF recovery', () => {
 
       await window.fetch(path);
 
+      expect(originalFetch).toHaveBeenCalledTimes(2);
+      expect(originalFetch.mock.calls[1]?.[0]).toBe('/api/users/me');
       expect(redirectToLogin).toHaveBeenCalledTimes(1);
     }
   );
+
+  it.each([200, 500, 503])(
+    'does not redirect when a failed auth bootstrap is followed by status %s',
+    async confirmationStatus => {
+      const originalFetch = jest
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(makeResponse(401))
+        .mockResolvedValueOnce(makeResponse(confirmationStatus));
+      window.fetch = originalFetch;
+      setupGlobalFetchInterceptor();
+
+      await window.fetch('/api/users/me');
+
+      expect(redirectToLogin).not.toHaveBeenCalled();
+    }
+  );
+
+  it('does not redirect when auth failure confirmation cannot reach the service', async () => {
+    const originalFetch = jest
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(makeResponse(401))
+      .mockRejectedValueOnce(new Error('network unavailable'));
+    window.fetch = originalFetch;
+    setupGlobalFetchInterceptor();
+
+    await window.fetch('/api/users/me');
+
+    expect(redirectToLogin).not.toHaveBeenCalled();
+  });
 });

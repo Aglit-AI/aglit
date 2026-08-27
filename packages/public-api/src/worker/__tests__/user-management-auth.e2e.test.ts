@@ -422,6 +422,27 @@ describe('User management auth routes', () => {
     expect(payload.user?.id).toBe('user-123');
   });
 
+  it('returns a retryable response instead of 401 when session verification is unavailable', async () => {
+    mockAuthService.validateSession.mockRejectedValueOnce(new Error('temporary KV failure'));
+
+    const response = await app.request(
+      '/me',
+      {
+        method: 'GET',
+        headers: { Cookie: sessionCookie },
+      },
+      createEnv()
+    );
+
+    expect(response.status).toBe(503);
+    expect(response.headers.get('retry-after')).toBe('1');
+    const payload = (await response.json()) as { code?: string };
+    expect(payload.code).toBe('auth_service_unavailable');
+    expect(mockAuthService.validateSession).toHaveBeenCalledWith('session-123', {
+      throwOnUnavailable: true,
+    });
+  });
+
   it('accepts mobile public session headers with CSRF for safe requests', async () => {
     authState.session = {
       sessionId: 'session-123',
@@ -446,7 +467,9 @@ describe('User management auth routes', () => {
     );
 
     expect(response.status).toBe(200);
-    expect(mockAuthService.validateSession).toHaveBeenCalledWith('session-123');
+    expect(mockAuthService.validateSession).toHaveBeenCalledWith('session-123', {
+      throwOnUnavailable: true,
+    });
     const payload = (await response.json()) as { user?: { email?: string; id?: string } };
     expect(payload.user?.email).toBe('user@example.com');
     expect(payload.user?.id).toBe('user-123');
@@ -475,7 +498,9 @@ describe('User management auth routes', () => {
     );
 
     expect(response.status).toBe(200);
-    expect(mockAuthService.validateSession).toHaveBeenCalledWith('session-123');
+    expect(mockAuthService.validateSession).toHaveBeenCalledWith('session-123', {
+      throwOnUnavailable: true,
+    });
     const payload = (await response.json()) as { user?: { email?: string; id?: string } };
     expect(payload.user?.email).toBe('user@example.com');
     expect(payload.user?.id).toBe('user-123');
@@ -602,7 +627,9 @@ describe('User management auth routes', () => {
     );
 
     expect(response.status).toBe(200);
-    expect(mockAuthService.validateSession).toHaveBeenCalledWith('session-123');
+    expect(mockAuthService.validateSession).toHaveBeenCalledWith('session-123', {
+      throwOnUnavailable: true,
+    });
     expect(mockAuthService.verifyGoogleApiAccessToken).not.toHaveBeenCalled();
     const payload = (await response.json()) as { user?: { email?: string; id?: string } };
     expect(payload.user?.email).toBe('user@example.com');

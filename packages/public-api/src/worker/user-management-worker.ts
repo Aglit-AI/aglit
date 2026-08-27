@@ -3101,7 +3101,23 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
   );
 
   if (sessionId) {
-    const session = await authService.validateSession(sessionId);
+    let session;
+    try {
+      session = await authService.validateSession(sessionId, { throwOnUnavailable: true });
+    } catch (error) {
+      console.error('🍪 [Auth] Session verification temporarily unavailable:', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      c.header('Retry-After', '1');
+      return c.json(
+        {
+          error: 'Service Unavailable',
+          code: 'auth_service_unavailable',
+          message: 'Authentication is temporarily unavailable. Retry this request.',
+        },
+        503
+      );
+    }
     if (session) {
       if (!SAFE_HTTP_METHODS.has(c.req.method.toUpperCase())) {
         const headerToken = c.req.header('X-AGLIT-CSRF') ?? c.req.header('x-aglit-csrf') ?? '';
@@ -3161,7 +3177,23 @@ export const requireAuth = async (c: WorkerContext, next: () => Promise<void>) =
   if (publicSessionId) {
     const isSafeMethod = ['GET', 'HEAD', 'OPTIONS'].includes(c.req.method.toUpperCase());
     const headerToken = c.req.header('X-AGLIT-CSRF') ?? c.req.header('x-aglit-csrf') ?? '';
-    const session = await authService.validateSession(publicSessionId);
+    let session;
+    try {
+      session = await authService.validateSession(publicSessionId, { throwOnUnavailable: true });
+    } catch (error) {
+      console.error('🍪 [Auth] Public session verification temporarily unavailable:', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      c.header('Retry-After', '1');
+      return c.json(
+        {
+          error: 'Service Unavailable',
+          code: 'auth_service_unavailable',
+          message: 'Authentication is temporarily unavailable. Retry this request.',
+        },
+        503
+      );
+    }
     if (session) {
       if (!isSafeMethod && !authService.validateCsrfToken(session.csrfToken, headerToken)) {
         return c.json(

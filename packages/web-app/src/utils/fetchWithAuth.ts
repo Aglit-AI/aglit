@@ -132,6 +132,26 @@ export function setupGlobalFetchInterceptor(): void {
   // Safe HTTP methods that don't need CSRF protection
   const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
   const CSRF_REPAIR_PATH = '/api/users/me';
+  let authFailureConfirmation: Promise<Response | null> | null = null;
+
+  const confirmAuthoritativeAuthFailure = (): Promise<Response | null> => {
+    if (!authFailureConfirmation) {
+      authFailureConfirmation = originalFetch('/api/users/me', {
+        method: 'GET',
+        credentials: 'include',
+        cache: 'no-store',
+        headers: { 'X-Aglit-Auth-Confirmation': '1' },
+      })
+        .catch(error => {
+          console.warn('[fetchWithAuth] Auth failure confirmation could not complete:', error);
+          return null;
+        })
+        .finally(() => {
+          authFailureConfirmation = null;
+        });
+    }
+    return authFailureConfirmation;
+  };
 
   const isInvalidCsrfResponse = async (response: Response): Promise<boolean> => {
     if (response.status !== 403) return false;
@@ -220,9 +240,13 @@ export function setupGlobalFetchInterceptor(): void {
       }
 
       if (isAuthoritativeAuthCheck(input)) {
-        // The consolidated user-session boundary is the only endpoint that can
-        // conclude the browser is no longer authenticated.
-        redirectToLogin();
+        // A single failed bootstrap request is not enough to destroy the current
+        // navigation state. Confirm through a fresh, credentialed request; a
+        // transport failure or retryable server response keeps the app in place.
+        const confirmation = await confirmAuthoritativeAuthFailure();
+        if (confirmation?.status === 401 || confirmation?.status === 403) {
+          redirectToLogin();
+        }
       }
     }
 

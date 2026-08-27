@@ -54,6 +54,20 @@ describe('AuthorizationService', () => {
     });
   });
 
+  it('surfaces session-store failures when the caller requires an authoritative result', async () => {
+    jest.spyOn(kv, 'get').mockRejectedValueOnce(new Error('temporary KV failure'));
+
+    await expect(
+      service.validateSession('session-store-failure', { throwOnUnavailable: true })
+    ).rejects.toThrow('temporary KV failure');
+  });
+
+  it('preserves the nullable compatibility behavior for non-authoritative callers', async () => {
+    jest.spyOn(kv, 'get').mockRejectedValueOnce(new Error('temporary KV failure'));
+
+    await expect(service.validateSession('session-store-failure-legacy')).resolves.toBeNull();
+  });
+
   it('invalidates spoof tokens when the actor session no longer exists', async () => {
     const { token } = await service.createSpoofToken({
       actorUserId: 'employee-1',

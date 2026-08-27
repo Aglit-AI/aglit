@@ -1449,7 +1449,10 @@ export class AuthorizationService {
   /**
    * Validate a session cookie and get session info
    */
-  async validateSession(sessionId: string): Promise<AuthSession | null> {
+  async validateSession(
+    sessionId: string,
+    options: { throwOnUnavailable?: boolean } = {}
+  ): Promise<AuthSession | null> {
     if (!sessionId) {
       return null;
     }
@@ -1542,6 +1545,13 @@ export class AuthorizationService {
         });
       } else {
         console.error('Error validating session:', error);
+      }
+      // Authentication boundaries must distinguish an unavailable backing store
+      // from a definitively missing or expired session. Returning null for both
+      // turns transient KV failures into authoritative 401 responses and causes
+      // signed-in browsers to be redirected to login.
+      if (options.throwOnUnavailable) {
+        throw error;
       }
       return null;
     }
