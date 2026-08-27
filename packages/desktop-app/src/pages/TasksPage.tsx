@@ -2299,7 +2299,10 @@ export const TasksPage = React.memo(function TasksPage() {
     enabled: shouldLoadTasks,
     live: true,
     workspaceId: selectedWorkspaceTaskScopeId,
-    agentId: taskAgentId,
+    // The Tasks surface is workspace-wide. On local routes, leaving the execution target
+    // unscoped lets p1_task aggregate definitions owned by every agent in the workspace.
+    // Remote routes still use their explicit device/workspace employee scopes above.
+    agentId: isRemoteScopedPage ? taskAgentId : null,
     deviceId: taskDeviceId,
     scopes: universalTaskScopes,
   });
