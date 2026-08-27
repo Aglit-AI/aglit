@@ -28,10 +28,10 @@ import { buildRemoteAccessViewPath, getRemoteRouteState } from '../../../config/
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
 import { useConversationPipeline } from '../../../hooks/useConversationPipeline';
 import { useEscapeToClose } from '../../../hooks/useEscapeToClose';
+import { usePersistedTaskTitle } from '../../../hooks/usePersistedTaskTitle';
 import { useToast } from '../../../hooks/useToast';
 import { executeTool } from '../../../hooks/useToolsAPI';
 import { useAllTools } from '../../../hooks/useUser';
-import { usePersistedTaskTitle } from '../../../hooks/usePersistedTaskTitle';
 import { useVoicePlayback } from '../../../hooks/useVoicePlayback';
 import { useVoiceService } from '../../../hooks/useVoiceService';
 import { useWorkspaceThemeStyle } from '../../../hooks/useWorkspaceBranding';
@@ -5506,6 +5506,22 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? null;
   const [hasExplicitPublicStreamExpansion, setHasExplicitPublicStreamExpansion] = useState(false);
   const retainedLivePublicPaneStreamRef = useRef<LiveStream | null>(null);
+  useEffect(() => {
+    if (!publicStreamExpansionSessionKey) {
+      return;
+    }
+    const eventName = `aglit-session-event-${publicStreamExpansionSessionKey}`;
+    const handleTerminalPreviewCollapse = (event: Event) => {
+      const detail = (event as CustomEvent<{ type?: string }>).detail;
+      if (detail?.type !== 'live_stream_collapse') {
+        return;
+      }
+      retainedLivePublicPaneStreamRef.current = null;
+      setHasExplicitPublicStreamExpansion(false);
+    };
+    window.addEventListener(eventName, handleTerminalPreviewCollapse);
+    return () => window.removeEventListener(eventName, handleTerminalPreviewCollapse);
+  }, [publicStreamExpansionSessionKey]);
   useEffect(() => {
     const hasHandoffSnapshot = Boolean(
       readPreferredRemoteChatDesktopSnapshot(publicStreamExpansionSessionKey) ||

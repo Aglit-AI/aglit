@@ -9,6 +9,7 @@ import {
   resolveExecuteToolsParentExecutionId,
   resolveToolDialogUpdate,
 } from './chatDialogStateHelpers';
+import { dismissLiveToolPreviewForTerminalSystemAction } from './terminalToolPreview';
 import { buildPendingApprovalFromToolStart, resolveToolApprovalSignal } from './useToolApproval';
 
 type UseToolStateEventsParams = any;
@@ -73,6 +74,10 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
           (typeof toolMeta?.action === 'string' ? toolMeta.action.trim().toLowerCase() : '');
         const isRequestClarification =
           isSystemTool && normalizedSystemAction === 'request_clarification';
+        const isRespondToUser =
+          isSystemTool &&
+          (normalizedSystemAction === 'respond_to_user' ||
+            normalizedSystemAction === 'reply_to_user');
         const executeToolsParentExecutionId = resolveExecuteToolsParentExecutionId(
           toolMeta && typeof toolMeta === 'object' ? (toolMeta as Record<string, unknown>) : null
         );
@@ -97,6 +102,14 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
           Number.isFinite(eventTimestamp) &&
           eventTimestamp > 0 &&
           eventTimestamp < latestKnownActivity - 1000;
+
+        if (!isStaleEvent && (isRequestClarification || isRespondToUser)) {
+          dismissLiveToolPreviewForTerminalSystemAction(
+            trackedSessionId,
+            toolName,
+            normalizedSystemAction
+          );
+        }
 
         const isAwaitingUserMessage = awaitingUserMessageRef.current[trackedSessionId] === true;
         const dialogUpdate = resolveToolDialogUpdate({
@@ -260,6 +273,7 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
         const isRequestClarification =
           isSystemTool && normalizedSystemAction === 'request_clarification';
         const isRespondToUser = isSystemTool && normalizedSystemAction === 'respond_to_user';
+        const isReplyToUser = isSystemTool && normalizedSystemAction === 'reply_to_user';
         const isTodoMutationAction =
           isTodoTool &&
           (toolActionNormalized === 'add' ||
@@ -267,6 +281,13 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
             toolActionNormalized === 'complete');
         if (normalizedEventType === 'tool_complete' && isTodoMutationAction) {
           void refreshQueuedMessages(trackedSessionId, { force: true });
+        }
+        if (isRequestClarification || isRespondToUser || isReplyToUser) {
+          dismissLiveToolPreviewForTerminalSystemAction(
+            trackedSessionId,
+            toolName,
+            normalizedSystemAction
+          );
         }
         if (isRequestClarification) {
           awaitingUserMessageRef.current[trackedSessionId] = true;

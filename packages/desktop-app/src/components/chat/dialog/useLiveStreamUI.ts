@@ -275,9 +275,7 @@ export function useLiveStreamUI({
       if (!stream.sessionId || stream.sessionId === streamSelectionSessionId) {
         return true;
       }
-      return (
-        stream.sessionId.startsWith('stream-only-') && isDesktopStream(stream)
-      );
+      return stream.sessionId.startsWith('stream-only-') && isDesktopStream(stream);
     },
     [streamSelectionSessionId]
   );
@@ -1293,10 +1291,17 @@ export function useLiveStreamUI({
         openStreamOrQueue(e.detail.streamId);
       } else if (e.detail?.type === 'live_stream_collapse') {
         skipPersistedRestoreRef.current = true;
+        suppressAutomaticPublicStreamSelectionRef.current = true;
+        manualPublicStreamSelectionRef.current = false;
+        lastPublicPaneStreamRef.current = null;
+        setPendingPublicPaneStream(null);
         setActiveStreamId(null);
         setExpandedStreamStartFrame(null);
         setDesktopStreamPinned(false);
         pendingExpandedStreamRef.current = null;
+        if (streamSelectionSessionId) {
+          clearSelectedStreamForSession(streamSelectionSessionId);
+        }
       }
     };
 
@@ -1306,7 +1311,7 @@ export function useLiveStreamUI({
     return () => {
       window.removeEventListener(eventName as any, handleEvent as any);
     };
-  }, [openStreamOrQueue, sessionId]);
+  }, [clearSelectedStreamForSession, openStreamOrQueue, sessionId, streamSelectionSessionId]);
 
   const handleOpenLiveStream = useCallback(
     (_sessionIdArg: string, streamId: string) => {
