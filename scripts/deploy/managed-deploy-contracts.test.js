@@ -59,10 +59,18 @@ test('managed fast deploys use low priority and cannot enable the SIGSTOP guard'
   assert.match(lowResourceRunner, /exec \/usr\/bin\/taskpolicy -b \/usr\/bin\/nice -n/);
   assert.match(lowResourceRunner, /healthGuardArmed/);
   assert.match(deployScript, /AGLIT_LOW_RESOURCE_HEALTH_URL/);
+  assert.match(
+    lowResourceRunner,
+    /GOMAXPROCS: process\.env\.AGLIT_LOW_RESOURCE_GO_MAX_PROCS \|\| process\.env\.GOMAXPROCS \|\| '1'/
+  );
   assert.match(lowResourceRunner, /signalChildGroup\('SIGSTOP'\)/);
   assert.match(lowResourceRunner, /signalChildGroup\('SIGCONT'\)/);
   assert.match(lowResourceRunner, /const loadRatio = os\.loadavg\(\)\[0\] \/ cpuCount/);
   assert.match(deployScript, /AGLIT_DEPLOY_MANAGED_UI_BUILD_TIMEOUT_MS, 0/);
+  assert.match(
+    deployScript,
+    /AGLIT_VITE_MINIFY = process\.env\.AGLIT_VITE_MINIFY \|\| '1'/
+  );
   assert.match(
     deployScript,
     /AGLIT_VITE_MAX_PARALLEL_FILE_OPS\s*=\s*\n\s*process\.env\.AGLIT_VITE_MAX_PARALLEL_FILE_OPS \|\| '4'/

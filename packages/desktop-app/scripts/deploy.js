@@ -52,10 +52,9 @@ function enableLowResourceManagedFastDefaults({ managedRollout = false } = {}) {
     process.env.AGLIT_MANAGED_GENERATION_NICE ||
     '0';
   process.env.AGLIT_DEPLOY_LOWER_PRIORITY = process.env.AGLIT_DEPLOY_LOWER_PRIORITY || '1';
-  // Managed rollouts patch a local bundle and do not benefit from spending most of the deploy
-  // window minifying UI assets. The production app does not require minification for correctness;
-  // keep it available as an explicit override for release packaging only.
-  process.env.AGLIT_VITE_MINIFY = process.env.AGLIT_VITE_MINIFY || '0';
+  // Keep managed canaries production-equivalent. The low-resource runner constrains esbuild's
+  // Go worker count and lowers scheduling priority instead of changing the shipped asset shape.
+  process.env.AGLIT_VITE_MINIFY = process.env.AGLIT_VITE_MINIFY || '1';
   process.env.AGLIT_VITE_REPORT_COMPRESSED_SIZE =
     process.env.AGLIT_VITE_REPORT_COMPRESSED_SIZE || '0';
   lowerDeployProcessPriority();

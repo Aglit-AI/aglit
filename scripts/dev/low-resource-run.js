@@ -134,6 +134,10 @@ const child = spawn(childCommand, childArgs, {
     ...process.env,
     AGLIT_LOW_RESOURCE_ACTIVE: '1',
     NX_DAEMON: process.env.NX_DAEMON || 'false',
+    // Keep Go-based build tools such as esbuild from fanning out across every
+    // VM core. This preserves minification while leaving interactive runtime
+    // processes responsive. Callers can explicitly raise the build-only cap.
+    GOMAXPROCS: process.env.AGLIT_LOW_RESOURCE_GO_MAX_PROCS || process.env.GOMAXPROCS || '1',
   },
 });
 
