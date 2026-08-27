@@ -190,6 +190,45 @@ describe('chat-orchestrator persisted invocation refresh', () => {
       }),
     ]);
   });
+
+  it('projects a live provider owned by a draining generation into active UI state', () => {
+    const state = (globalThis as any).__aglit_chat_orchestrator_hmr_state__;
+    const streamId = 'persisted-cross-generation-stream';
+    const sessionId = 'persisted-cross-generation-session';
+    state.persistedInvocationRecordsCache = new Map([
+      [
+        `${streamId}.json`,
+        {
+          streamId,
+          agentId: 'aglit-agle-agent',
+          sessionId,
+          startTime: Date.now(),
+          lastActivity: Date.now(),
+          pid: 424_299,
+          ownerProcessPid: 424_298,
+          status: 'active',
+          provider: 'codex',
+        },
+      ],
+    ]);
+    state.persistedInvocationRecordsCacheReady = true;
+    state.persistedInvocationRecordsFullRefreshNeeded = false;
+    state.persistedInvocationRecordsLastFullRefreshAt = Date.now();
+    jest.spyOn(process, 'kill').mockImplementation(() => true as any);
+
+    expect(orchestrator.getActiveProviderInvocations()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          streamId,
+          sessionId,
+          status: 'active',
+          hasPendingApproval: false,
+        }),
+      ])
+    );
+
+    state.persistedInvocationRecordsCache.delete(`${streamId}.json`);
+  });
 });
 
 describe('chat-orchestrator duplicate provider ownership', () => {

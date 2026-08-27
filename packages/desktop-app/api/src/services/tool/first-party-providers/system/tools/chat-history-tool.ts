@@ -149,7 +149,7 @@ const normalizeSummary = (
 
   let status: 'active' | 'paused' | 'completed' = 'completed';
   if (activeEntry?.status === 'active') {
-    status = hasPendingApproval ? 'paused' : 'active';
+    status = 'active';
   }
 
   const sanitizedTitle =
@@ -1165,7 +1165,12 @@ export class ChatHistoryTool extends BaseTool {
         email
       );
       return this.createSuccessResult(
-        { success: true, action: 'add_participant', email: email.toLowerCase(), participant_emails: participantEmails },
+        {
+          success: true,
+          action: 'add_participant',
+          email: email.toLowerCase(),
+          participant_emails: participantEmails,
+        },
         'system',
         `Added ${email} to ${sessionId}.`
       );

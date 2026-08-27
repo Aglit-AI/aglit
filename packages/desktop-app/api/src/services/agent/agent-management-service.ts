@@ -5684,6 +5684,17 @@ export class AgentManagementService {
         }
 
         this.toolApprovalService.registerPendingApproval(pendingEntry);
+        // Install the execution-owner waiter before publishing the approval card or awaiting
+        // preview/notification work. A fast approval can otherwise consume the entry during
+        // those awaits; the original MCP request then observes a missing entry as "aborted"
+        // even though the approved tool already executed in the approval handler.
+        const approvalResolutionPromise = this.toolApprovalService.waitForApprovalResolution(
+          pendingEntry.id,
+          {
+            pollIntervalMs: 500,
+            // No timeout - approvals wait indefinitely until user responds
+          }
+        );
 
         if (requestSessionId) {
           const pendingToolStartTimestamp = new Date().toISOString();
@@ -5798,13 +5809,7 @@ export class AgentManagementService {
           toolName,
         });
 
-        const approvalResult = await this.toolApprovalService.waitForApprovalResolution(
-          pendingEntry.id,
-          {
-            pollIntervalMs: 500,
-            // No timeout - approvals wait indefinitely until user responds
-          }
-        );
+        const approvalResult = await approvalResolutionPromise;
 
         if (approvalResult.status === 'rejected') {
           approvalStatusForMetadata = 'rejected';

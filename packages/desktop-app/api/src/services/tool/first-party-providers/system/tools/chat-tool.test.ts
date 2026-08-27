@@ -1590,6 +1590,55 @@ describe('ChatTool', () => {
       loadHistoryMock.mockImplementation(previousLoadHistoryImpl ?? (() => []));
       existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
     });
+
+    it('launches a follow-up after reopening its paused durable task run', async () => {
+      const taskRunIdentity = {
+        taskId: 'task-123',
+        runId: 'run-123',
+        ownerId: 'owner-123',
+      };
+      mockTaskSchedulerService.resumePausedTaskRunForSession.mockResolvedValueOnce(taskRunIdentity);
+
+      const fsModule = jest.requireMock('fs') as typeof import('fs');
+      const existsSyncMock = fsModule.existsSync as jest.Mock;
+      const previousExistsSyncImpl = existsSyncMock.getMockImplementation();
+      existsSyncMock.mockImplementation((target: string) => {
+        if (target.includes('paused-followup-session')) {
+          return true;
+        }
+        return previousExistsSyncImpl ? previousExistsSyncImpl(target) : false;
+      });
+      mockHasSessionTimelineEntries.mockImplementation((sessionPath: string) =>
+        sessionPath.includes('paused-followup-session')
+      );
+
+      const scheduleSpy = jest
+        .spyOn(chatTool as any, 'scheduleBackgroundInvocation')
+        .mockImplementation(() => undefined);
+
+      const result: CallToolResult = await chatTool.execute(
+        {
+          action: 'send_message',
+          message: 'Continue the paused task.',
+          session_id: 'paused-followup-session',
+          agent_id: 'test-agent',
+          completion_mode: 'queued',
+        } as any,
+        { agentId: 'root-agent' }
+      );
+
+      expect(scheduleSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sessionId: 'paused-followup-session',
+          taskRunIdentity,
+        })
+      );
+      expect(mockPendingUserMessageService.queue).not.toHaveBeenCalled();
+      expect(result.isError).toBe(false);
+
+      scheduleSpy.mockRestore();
+      existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
+    });
   });
 
   describe('send_message await_final_message', () => {
@@ -2900,6 +2949,54 @@ describe('ChatTool', () => {
           agentId: 'test-agent',
           sessionId: 'task-session-123',
           query: 'Continue once.',
+        })
+      );
+      expect(mockPendingUserMessageService.queue).not.toHaveBeenCalled();
+      expect(result._meta?.resumedInactiveSession).toBe(true);
+
+      existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
+    });
+
+    it('launches the provider after reopening a paused durable task run', async () => {
+      const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
+      const taskRunIdentity = {
+        taskId: 'task-123',
+        runId: 'run-123',
+        ownerId: 'owner-123',
+      };
+      mockTaskSchedulerService.resumePausedTaskRunForSession.mockResolvedValueOnce(taskRunIdentity);
+      (invokeSession as jest.Mock).mockResolvedValueOnce(true);
+
+      const fsModule = jest.requireMock('fs') as typeof import('fs');
+      const existsSyncMock = fsModule.existsSync as jest.Mock;
+      const previousExistsSyncImpl = existsSyncMock.getMockImplementation();
+      existsSyncMock.mockImplementation((target: string) => {
+        if (target.includes('paused-task-session')) {
+          return true;
+        }
+        return previousExistsSyncImpl ? previousExistsSyncImpl(target) : false;
+      });
+      mockHasSessionTimelineEntries.mockImplementation((sessionPath: string) =>
+        sessionPath.includes('paused-task-session')
+      );
+
+      const result: CallToolResult = await chatTool.execute(
+        {
+          action: 'queue_message',
+          agent_id: 'test-agent',
+          session_id: 'paused-task-session',
+          message: 'Continue the paused task.',
+          resume_inactive_session: true,
+        } as any,
+        { agentId: 'root-agent', sessionId: 'paused-task-session' }
+      );
+
+      expect(invokeSession).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sessionId: 'paused-task-session',
+          query: 'Continue the paused task.',
+          isRecoverySession: true,
+          taskRunIdentity,
         })
       );
       expect(mockPendingUserMessageService.queue).not.toHaveBeenCalled();

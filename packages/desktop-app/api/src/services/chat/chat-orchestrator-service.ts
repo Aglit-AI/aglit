@@ -3591,6 +3591,8 @@ const appendToolCatalog = (
 export function getActiveProviderInvocations(includeHidden = false): ActiveSessionSnapshot[] {
   pruneDeadActiveProviderInvocations();
   const result: ActiveSessionSnapshot[] = [];
+  const projectedSessionIds = new Set<string>();
+  const projectedStreamIds = new Set<string>();
 
   for (const [streamId, entry] of activeProviderInvocations.entries()) {
     // Filter out hidden agents and sessions unless explicitly requested
@@ -3626,6 +3628,56 @@ export function getActiveProviderInvocations(includeHidden = false): ActiveSessi
       previewFramePath: entry.previewFramePath ?? null,
       screenshotPath: entry.screenshotPath ?? null,
     });
+    projectedStreamIds.add(streamId);
+    if (entry.sessionId) {
+      projectedSessionIds.add(entry.sessionId);
+    }
+  }
+
+  // During a seamless deploy, the promoted runtime owns the UI/API while the retired runtime
+  // deliberately keeps live provider processes until they finish. Project those durable owners
+  // into the promoted runtime's active-session stream so an approval resolution or tool-start
+  // transition cannot make the chat briefly appear stopped. This is presentation only; drain
+  // accounting remains local to the generation that actually owns the process tree.
+  for (const record of readPersistedInvocationRecords()) {
+    const sessionId = record.sessionId;
+    if (
+      !sessionId ||
+      projectedSessionIds.has(sessionId) ||
+      projectedStreamIds.has(record.streamId) ||
+      record.provider === 'task' ||
+      (record.status && record.status !== 'active' && record.status !== 'releasing') ||
+      !isProcessAlive(record.pid)
+    ) {
+      continue;
+    }
+    if (
+      !includeHidden &&
+      (isHiddenAgentId(record.agentId) ||
+        isHiddenSessionId(sessionId) ||
+        record.hiddenUntilUserMessage === true)
+    ) {
+      continue;
+    }
+    result.push({
+      streamId: record.streamId,
+      agentId: record.agentId,
+      sessionId,
+      startTime: record.startTime,
+      status: 'active',
+      lastActivity: record.lastActivity,
+      provider: record.provider,
+      prewarm: record.prewarm,
+      awaitingUserMessage: record.awaitingUserMessage ?? false,
+      hasPendingApproval: record.hasPendingApproval ?? false,
+      pausedAction: null,
+      pausedByUser: record.pausedByUser ?? false,
+      recentPreviewFramePath: null,
+      previewFramePath: null,
+      screenshotPath: null,
+    });
+    projectedStreamIds.add(record.streamId);
+    projectedSessionIds.add(sessionId);
   }
 
   return result;

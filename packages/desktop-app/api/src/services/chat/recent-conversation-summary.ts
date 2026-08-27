@@ -92,7 +92,9 @@ export const serializeRecentConversationSummary = (
 
   let status: 'active' | 'paused' | 'completed' = 'completed';
   if (activeEntry?.status === 'active' || activeEntry?.status === 'starting') {
-    status = activeEntry.hasPendingApproval ? 'paused' : 'active';
+    // Approval is an active provider state. The separate hasPendingApproval/pausedAction fields
+    // render the approval card without making the chat look stopped.
+    status = 'active';
   }
 
   return {

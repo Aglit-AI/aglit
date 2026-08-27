@@ -37,6 +37,24 @@ describe('recent conversation summary serialization', () => {
     expect(summary.hasPendingApproval).toBe(false);
   });
 
+  it('keeps approval-blocked provider sessions active', () => {
+    const activeMap = buildActiveSessionStateMap([
+      {
+        sessionId: 'session-1',
+        status: 'active',
+        hasPendingApproval: true,
+      },
+    ]);
+
+    const summary = serializeRecentConversationSummary(
+      baseConversation(),
+      activeMap.get('session-1')
+    );
+
+    expect(summary.status).toBe('active');
+    expect(summary.hasPendingApproval).toBe(true);
+  });
+
   it('does not revive a completed session from persisted awaiting-user context', () => {
     const summary = serializeRecentConversationSummary(
       baseConversation({

@@ -502,87 +502,86 @@ export class ChatTool extends ChatInvocationTool {
             }
             if (resumedPausedTaskRun) {
               console.log(
-                `▶️ [ChatTool] Resumed paused durable task run for ${sessionId}; scheduler owns provider launch`
+                `▶️ [ChatTool] Resumed paused durable task run for ${sessionId}; launching its provider directly`
               );
-            } else {
-              const agentConfig = await this.agentService.getAgent(agentId);
-              if (!sessionPath) {
-                throw new Error(`Unable to resolve session path for ${sessionId}`);
-              }
-              const hasConversationHistory = this.sessionExists(sessionPath);
-              const sessionConfig = readSessionConfig(sessionPath);
-              const sessionProvider = normalizeProviderInput(
-                sessionConfig?.providerSettings?.chatProvider
+            }
+            const agentConfig = await this.agentService.getAgent(agentId);
+            if (!sessionPath) {
+              throw new Error(`Unable to resolve session path for ${sessionId}`);
+            }
+            const hasConversationHistory = this.sessionExists(sessionPath);
+            const sessionConfig = readSessionConfig(sessionPath);
+            const sessionProvider = normalizeProviderInput(
+              sessionConfig?.providerSettings?.chatProvider
+            );
+            const systemDefaults = await this.getSystemChatDefaults();
+            const resolvedAgentProviderSettings = resolveAgentProviderSettings(agentConfig);
+            const provider =
+              sessionProvider ??
+              (normalizeProviderInput(
+                resolvedAgentProviderSettings.chatProvider ?? undefined
+              ) as Provider | null) ??
+              systemDefaults.provider;
+            const model =
+              (typeof sessionConfig?.providerSettings?.chatModel === 'string'
+                ? sessionConfig.providerSettings.chatModel
+                : null) ??
+              resolvedAgentProviderSettings.chatModel ??
+              systemDefaults.model ??
+              null;
+            const codexResumeSessionId =
+              provider === 'codex' || provider === 'aglit'
+                ? extractLatestCodexSessionIdFromLog(path.join(sessionPath, 'codex-cli.log'))
+                : null;
+            if (!hasConversationHistory) {
+              console.log(
+                `⏱️ [ChatTool] Session ${sessionId} has no conversation history; queue_message will remain queued until the next tool response`
               );
-              const systemDefaults = await this.getSystemChatDefaults();
-              const resolvedAgentProviderSettings = resolveAgentProviderSettings(agentConfig);
-              const provider =
-                sessionProvider ??
-                (normalizeProviderInput(
-                  resolvedAgentProviderSettings.chatProvider ?? undefined
-                ) as Provider | null) ??
-                systemDefaults.provider;
-              const model =
-                (typeof sessionConfig?.providerSettings?.chatModel === 'string'
-                  ? sessionConfig.providerSettings.chatModel
-                  : null) ??
-                resolvedAgentProviderSettings.chatModel ??
-                systemDefaults.model ??
-                null;
-              const codexResumeSessionId =
-                provider === 'codex' || provider === 'aglit'
-                  ? extractLatestCodexSessionIdFromLog(path.join(sessionPath, 'codex-cli.log'))
-                  : null;
-              if (!hasConversationHistory) {
-                console.log(
-                  `⏱️ [ChatTool] Session ${sessionId} has no conversation history; queue_message will remain queued until the next tool response`
-                );
-              } else if (provider) {
-                const invokeInactiveFollowUp = () =>
-                  invokeSession({
-                    agentId,
-                    sessionId,
-                    query: message,
-                    provider,
-                    model,
-                    requestScopedPublicApiToken: context?.publicApiAccessToken ?? null,
-                    suppressUserMessageLog: true,
-                    recordUserMessage: false,
-                    isSubInvocation: true,
-                    isRecoverySession: Boolean(taskRunIdentity),
-                    taskRunIdentity: taskRunIdentity ?? undefined,
-                    codexResumeSessionId,
-                  }).catch(error => {
-                    console.warn(
-                      `⚠️ [ChatTool] Failed to trigger follow-up for inactive session ${sessionId}:`,
-                      error
-                    );
-                    return false;
-                  });
-                resumedInactiveSession = await invokeInactiveFollowUp();
-                if (!resumedInactiveSession && !hasProviderInvocationOwnerForSession(sessionId)) {
-                  // A seamless generation handoff can briefly reject the first provider start
-                  // before either generation owns the session. Retry once on the next turn of
-                  // the event loop so one user follow-up is sufficient to wake the chat.
-                  await new Promise(resolve => setTimeout(resolve, 50));
-                  if (!hasProviderInvocationOwnerForSession(sessionId)) {
-                    resumedInactiveSession = await invokeInactiveFollowUp();
-                  }
-                }
-                if (resumedInactiveSession) {
-                  console.log(
-                    `▶️ [ChatTool] Session ${sessionId} inactive; started follow-up invocation (${message.length} chars)`
-                  );
-                } else {
+            } else if (provider) {
+              const invokeInactiveFollowUp = () =>
+                invokeSession({
+                  agentId,
+                  sessionId,
+                  query: message,
+                  provider,
+                  model,
+                  requestScopedPublicApiToken: context?.publicApiAccessToken ?? null,
+                  suppressUserMessageLog: true,
+                  recordUserMessage: false,
+                  isSubInvocation: true,
+                  isRecoverySession: Boolean(taskRunIdentity),
+                  taskRunIdentity: taskRunIdentity ?? undefined,
+                  codexResumeSessionId,
+                }).catch(error => {
                   console.warn(
-                    `⚠️ [ChatTool] Session ${sessionId} inactive; follow-up invocation did not start. Keeping message queued.`
+                    `⚠️ [ChatTool] Failed to trigger follow-up for inactive session ${sessionId}:`,
+                    error
                   );
+                  return false;
+                });
+              resumedInactiveSession = await invokeInactiveFollowUp();
+              if (!resumedInactiveSession && !hasProviderInvocationOwnerForSession(sessionId)) {
+                // A seamless generation handoff can briefly reject the first provider start
+                // before either generation owns the session. Retry once on the next turn of
+                // the event loop so one user follow-up is sufficient to wake the chat.
+                await new Promise(resolve => setTimeout(resolve, 50));
+                if (!hasProviderInvocationOwnerForSession(sessionId)) {
+                  resumedInactiveSession = await invokeInactiveFollowUp();
                 }
+              }
+              if (resumedInactiveSession) {
+                console.log(
+                  `▶️ [ChatTool] Session ${sessionId} inactive; started follow-up invocation (${message.length} chars)`
+                );
               } else {
                 console.warn(
-                  `⚠️ [ChatTool] Session ${sessionId} inactive, but no provider resolved. Falling back to queue_message behavior.`
+                  `⚠️ [ChatTool] Session ${sessionId} inactive; follow-up invocation did not start. Keeping message queued.`
                 );
               }
+            } else {
+              console.warn(
+                `⚠️ [ChatTool] Session ${sessionId} inactive, but no provider resolved. Falling back to queue_message behavior.`
+              );
             }
           } else if (!allowInactiveResume && !hasRunningInvocation) {
             console.log(
@@ -1515,42 +1514,6 @@ export class ChatTool extends ChatInvocationTool {
     );
     clearFinalizedFlag(sessionId);
     clearClarificationFlag(sessionId);
-    if (resumedTaskRunIdentity) {
-      container.resolve(PendingUserMessageService).queue(sessionId, message, {
-        source: 'resumed_task_follow_up',
-      });
-      const focusResult = await this.maybeFocusSession(
-        agentId,
-        sessionId,
-        focusRequested,
-        focusMode
-      );
-      return {
-        content: [
-          {
-            type: 'text',
-            text: this.buildQueuedFollowUpSummary(sessionId, message, attachments.length),
-          },
-        ],
-        isError: false,
-        _meta: {
-          agentId,
-          sessionId,
-          provider,
-          attachmentCount: attachments.length,
-          awaitResponse: false,
-          completionMode: 'queued',
-          queued: true,
-          resumedTaskRun: true,
-          taskRunId: resumedTaskRunIdentity.runId,
-          focusRequested: focusResult.requested,
-          focusMode,
-          focusOpened: focusResult.opened,
-          focusDeepLinkUrl: focusResult.deepLinkUrl,
-          focusError: focusResult.error,
-        },
-      };
-    }
     const focusResult = await this.maybeFocusSession(agentId, sessionId, focusRequested, focusMode);
 
     if (awaitFinalMessage) {

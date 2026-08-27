@@ -3,6 +3,7 @@
 
 import { ReadableStream } from 'node:stream/web';
 import { MessageChannel, MessagePort } from 'node:worker_threads';
+import * as fs from 'node:fs';
 
 if (!(globalThis as any).ReadableStream) {
   (globalThis as any).ReadableStream = ReadableStream;
@@ -35,6 +36,24 @@ const buildMockResponse = () => {
 };
 
 describe('AgentManagementService pending-approval dependency gate', () => {
+  it('installs the execution waiter before publishing an approval card', () => {
+    const source = fs.readFileSync(require.resolve('./agent-management-service'), 'utf8');
+    const registrationIndex = source.indexOf(
+      'this.toolApprovalService.registerPendingApproval(pendingEntry);'
+    );
+    const waiterIndex = source.indexOf('const approvalResolutionPromise =', registrationIndex);
+    const cardPublicationIndex = source.indexOf("type: 'tool_start' as const", registrationIndex);
+    const notificationIndex = source.indexOf(
+      'await this.sendToolApprovalPushNotification(',
+      registrationIndex
+    );
+
+    expect(registrationIndex).toBeGreaterThanOrEqual(0);
+    expect(waiterIndex).toBeGreaterThan(registrationIndex);
+    expect(cardPublicationIndex).toBeGreaterThan(waiterIndex);
+    expect(notificationIndex).toBeGreaterThan(waiterIndex);
+  });
+
   it('continues execution after dependency approval resolves as approved', async () => {
     const harness = await createDesktopAppTestHarness();
     const service = harness.agentManagementService as any;
