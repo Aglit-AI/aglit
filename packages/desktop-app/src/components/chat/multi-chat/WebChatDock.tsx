@@ -15,11 +15,11 @@ import {
   resolveMiniChatTitle,
   useWebChatDockStore,
 } from '../../../stores/webChatDockStore';
+import { resolveSessionTaskId } from '../../../utils/persistedTaskTitle';
 import {
   participantsFromSession,
   requesterEmailFromSession,
 } from '../../../utils/sessionParticipants';
-import { resolveSessionTaskId } from '../../../utils/persistedTaskTitle';
 import { ChatDialog } from '../dialog/ChatDialog';
 import { CompactChatHeader, type MiniChatAttention } from './CompactChatHeader';
 import { chatPresentationTransitionName } from './chatPresentationTransition';
@@ -240,6 +240,7 @@ function MiniChat({
         chat={chat}
         density="mini"
         attention={attention}
+        active={minimized && activeSession?.status === 'active'}
         onExpand={minimized ? undefined : onExpand}
         onMinimize={minimized ? undefined : onMinimize}
         onRestore={minimized ? onRestore : undefined}

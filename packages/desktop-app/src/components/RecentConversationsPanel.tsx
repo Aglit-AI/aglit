@@ -42,6 +42,7 @@ import { scheduleForegroundResume } from '../utils/foregroundResume';
 import { requesterEmailFromSession } from '../utils/sessionParticipants';
 import { isTaskBackedSessionId } from '../utils/sessionStreaming';
 import { stripPastedTags } from './chat/PastedContentInput';
+import { ActiveChatIndicator } from './chat/multi-chat/ActiveChatIndicator';
 import { resolveToolReason } from './chat/utils/toolReason';
 import { SecureImage } from './shared/SecureMedia';
 
@@ -1919,7 +1920,10 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                         </div>
                       )}
                       {isActive ? (
-                        <span className="absolute bottom-1 right-1 h-2.5 w-2.5 rounded-full border border-slate-950/80 bg-emerald-400 shadow-[0_0_8px_rgba(74,222,128,0.8)]" />
+                        <ActiveChatIndicator
+                          compact
+                          className="absolute bottom-0.5 right-0.5 rounded-full border border-slate-950/80 bg-slate-950/90 px-0.5 py-0.5 shadow-[0_0_8px_rgba(74,222,128,0.6)]"
+                        />
                       ) : null}
                     </div>
                   </>
@@ -2207,7 +2211,10 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                           renderChannelIcon(channelType, 'text-neutral-600')
                         )}
                         {isActive ? (
-                          <span className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-white bg-emerald-500" />
+                          <ActiveChatIndicator
+                            compact
+                            className="absolute -bottom-px -right-0.5 rounded-full border-2 border-white bg-white px-0.5 py-0.5 shadow-sm"
+                          />
                         ) : null}
                       </div>
                       <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-0.5 overflow-hidden">

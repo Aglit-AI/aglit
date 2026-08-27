@@ -6,6 +6,7 @@ import {
   type MiniChatDescriptor,
   type MiniChatParticipant,
 } from '../../../stores/webChatDockStore';
+import { ActiveChatIndicator } from './ActiveChatIndicator';
 import { MiniChatSettingsPopover } from './MiniChatSettingsPopover';
 
 function ParticipantStack({
@@ -60,6 +61,7 @@ type CompactChatHeaderProps = {
   chat: MiniChatDescriptor;
   density?: CompactChatHeaderDensity;
   attention?: MiniChatAttention;
+  active?: boolean;
   onExpand?: (chat: MiniChatDescriptor) => void;
   onMinimize?: (chat: MiniChatDescriptor) => void;
   onRestore?: (chat: MiniChatDescriptor) => void;
@@ -70,6 +72,7 @@ export function CompactChatHeader({
   chat,
   density = 'default',
   attention = null,
+  active = false,
   onExpand,
   onMinimize,
   onRestore,
@@ -88,6 +91,7 @@ export function CompactChatHeader({
   const isMini = density === 'mini';
   const isMinimizedBar = Boolean(onRestore) && !onExpand && !onMinimize;
   const showAttention = isMinimizedBar && attention !== null;
+  const showActivity = isMinimizedBar && active && !showAttention;
   const buttonClassName = isMini
     ? `inline-flex h-6 w-6 items-center justify-center rounded-full transition focus-visible:outline-none focus-visible:ring-2 ${
         showAttention
@@ -158,6 +162,7 @@ export function CompactChatHeader({
           </span>
         ) : null}
       </div>
+      {showActivity ? <ActiveChatIndicator label={`${title} is active`} /> : null}
       {isMinimizedBar ? null : (
         <MiniChatSettingsPopover
           chat={chat}
