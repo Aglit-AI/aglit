@@ -41,10 +41,10 @@ import {
 } from '../utils/conversationDisplayTitle';
 import { scheduleForegroundResume } from '../utils/foregroundResume';
 import { projectCanonicalSessionMetadata } from '../utils/sessionMetadataProjection';
-import { requesterEmailFromSession } from '../utils/sessionParticipants';
 import { isTaskBackedSessionId } from '../utils/sessionStreaming';
 import { stripPastedTags } from './chat/PastedContentInput';
 import { ActiveChatIndicator } from './chat/multi-chat/ActiveChatIndicator';
+import { requestOpenActiveSessionMiniChats } from './chat/multi-chat/openActiveSessionMiniChats';
 import { resolveToolReason } from './chat/utils/toolReason';
 import { SecureImage } from './shared/SecureMedia';
 
@@ -196,6 +196,11 @@ const sanitizeTitle = (title?: string | null, fallback?: string): string => {
   }
   const cleanedFallback = collapseDisplayText(fallback);
   return cleanedFallback || fallback || '';
+};
+
+const resolveAgentInitial = (agentName?: string | null, agentId?: string | null): string => {
+  const label = collapseDisplayText(agentName) || collapseDisplayText(agentId) || 'A';
+  return label.match(/[A-Za-z0-9]/)?.[0]?.toUpperCase() ?? 'A';
 };
 
 const resolveRowTitle = (summary: P1ChatConversationSummary, fallback?: string): string => {
@@ -2009,6 +2014,24 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         </div>
       )}
 
+      <div className="flex-shrink-0 px-3 pt-3">
+        <button
+          type="button"
+          data-testid="open-active-session-mini-chats"
+          onClick={requestOpenActiveSessionMiniChats}
+          disabled={runningSessionEntries.length === 0}
+          className="flex h-9 w-full items-center justify-center gap-2 rounded-full border border-neutral-200 bg-white px-3 text-xs font-semibold text-neutral-800 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-45"
+        >
+          <Sparkles size={14} aria-hidden="true" />
+          <span>Open active chats</span>
+          {runningSessionEntries.length > 0 ? (
+            <span className="rounded-full bg-neutral-950 px-1.5 py-0.5 text-[10px] leading-none text-white">
+              {runningSessionEntries.length}
+            </span>
+          ) : null}
+        </button>
+      </div>
+
       {/* Search Bar */}
       <div className="flex-shrink-0 px-3 pb-2 pt-3">
         <div className="relative">
@@ -2169,12 +2192,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   isConversationHighlighted?.(summary, context) === true;
                 const isSelectedConversation =
                   selectedConversationId === summary.id || isHighlightedConversation;
-                const requesterEmail = requesterEmailFromSession(summary.sessionContext);
-                const agentMetaLabel = sanitizeTitle(
-                  summary.agentName,
-                  t('common.sessionHistory.assistant')
-                );
-                const ownerMetaLabel = requesterEmail || agentMetaLabel;
                 const isOpenInDock = dockChats.some(chat => chat.sessionId === summary.id);
                 const toolExecutionCount = resolveToolExecutionCount(summary, sessionConversation);
                 const toolExecutionCountLabel = formatToolExecutionCount(toolExecutionCount);
@@ -2210,14 +2227,22 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                         }`}
                       >
                         {previewFrameSrc ? (
-                          <SecureImage
-                            src={previewFrameSrc}
-                            alt={t('common.sessionHistory.previewAlt', { title: displayTitle })}
-                            className="h-full w-full object-cover object-center"
-                            loading="lazy"
-                            decoding="async"
-                            onError={() => markPreviewFrameAsFailed(summary.id, previewFrameSrc)}
-                          />
+                          <>
+                            <SecureImage
+                              src={previewFrameSrc}
+                              alt={t('common.sessionHistory.previewAlt', { title: displayTitle })}
+                              className="h-full w-full object-cover object-center"
+                              loading="lazy"
+                              decoding="async"
+                              onError={() => markPreviewFrameAsFailed(summary.id, previewFrameSrc)}
+                            />
+                            <span
+                              className="absolute bottom-0 right-0 flex h-4 w-4 items-center justify-center rounded-full border border-white bg-black text-[9px] font-semibold leading-none text-white shadow-sm"
+                              aria-hidden="true"
+                            >
+                              {resolveAgentInitial(summary.agentName, summary.agentId)}
+                            </span>
+                          </>
                         ) : customTag === 'agent-test' ? (
                           <Bot size={18} className="text-emerald-600" />
                         ) : customTag === 'tool-test' ? (
@@ -2225,12 +2250,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                         ) : (
                           renderChannelIcon(channelType, 'text-neutral-600')
                         )}
-                        {isActive ? (
-                          <ActiveChatIndicator
-                            compact
-                            className="absolute -bottom-px -right-0.5 rounded-full border-2 border-white bg-white px-0.5 py-0.5 shadow-sm"
-                          />
-                        ) : null}
                       </div>
                       <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-0.5 overflow-hidden">
                         <div className="flex min-w-0 items-center gap-2">
@@ -2239,6 +2258,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                               {displayTitle}
                             </div>
                           ) : null}
+                          {isActive ? <ActiveChatIndicator compact /> : null}
                           {summary.hasPendingApproval &&
                           summary.sessionContext?.autoApproveTools === false ? (
                             <AlertTriangle size={14} className="shrink-0 text-amber-500" />
@@ -2259,8 +2279,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                           </span>
                           <span className="flex-shrink-0">•</span>
                           <span className="flex-shrink-0">{toolExecutionCountLabel}</span>
-                          <span className="flex-shrink-0">•</span>
-                          <span className="min-w-0 truncate">{ownerMetaLabel}</span>
                         </div>
                         {hasPreviewText ? (
                           <div className="mt-0.5 space-y-0.5">

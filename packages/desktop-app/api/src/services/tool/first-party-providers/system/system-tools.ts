@@ -656,6 +656,8 @@ export class SystemToolsProvider {
             return this.handleReleaseProvider(args, context);
           case 'set_chat_title':
             return this.handleSetChatTitle(args, context);
+          case 'open_active_sessions_as_mini_chats':
+            return this.handleOpenActiveSessionsAsMiniChats(context);
           case 'approve':
           case 'reject':
             return this.handleToolApproval(args, context);
@@ -5753,6 +5755,26 @@ export class SystemToolsProvider {
         toolName: 'p1_system',
         result: output,
       },
+    };
+  }
+
+  private async handleOpenActiveSessionsAsMiniChats(
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const output = {
+      action: 'open_active_sessions_as_mini_chats' as const,
+      success: true,
+    };
+    if (context?.sessionId) {
+      emitEventToSession(context.sessionId, {
+        type: 'open_active_sessions_as_mini_chats',
+        timestamp: new Date().toISOString(),
+      });
+    }
+    return {
+      content: [{ type: 'text', text: JSON.stringify(output) }],
+      isError: false,
+      _meta: { toolName: 'p1_system', result: output },
     };
   }
 

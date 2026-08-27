@@ -1,0 +1,24 @@
+$defs:
+  P1SystemOpenActiveSessionsAsMiniChatsInput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+    properties:
+      action:
+        type: string
+        const: open_active_sessions_as_mini_chats
+        description: Open every currently active chat session in the mini-chat dock.
+
+  P1SystemOpenActiveSessionsAsMiniChatsOutput:
+    type: object
+    additionalProperties: false
+    required:
+      - action
+      - success
+    properties:
+      action:
+        type: string
+        const: open_active_sessions_as_mini_chats
+      success:
+        type: boolean

@@ -1,16 +1,15 @@
 import { describe, expect, it, beforeEach } from '@jest/globals';
 
 import {
-  MAX_MINI_CHATS,
   type MiniChatDescriptor,
   filterDockChatsForEmployee,
   filterUniversalDockChats,
-  limitDockChatsPerScope,
   resolveMiniChatTitle,
   useWebChatDockStore,
 } from './webChatDockStore';
 
 const DOCK_STORAGE_KEY = 'aglit:web-chat-dock:v1';
+const CHAT_COUNT_ABOVE_FORMER_LIMIT = 7;
 
 const chat = (
   sessionId: string,
@@ -80,8 +79,7 @@ describe('filterDockChatsForEmployee', () => {
   });
 
   it('does not hide another employee when one employee has many chats', () => {
-    expect(MAX_MINI_CHATS).toBeGreaterThan(0);
-    const overflow = Array.from({ length: MAX_MINI_CHATS + 1 }, (_, index) =>
+    const overflow = Array.from({ length: CHAT_COUNT_ABOVE_FORMER_LIMIT }, (_, index) =>
       chat(`agle-${index}`, 'device-agle', 'workspace-1')
     );
     expect(
@@ -112,26 +110,12 @@ describe('filterUniversalDockChats', () => {
     ).toEqual(['myra-1']);
   });
 
-  it('only mounts the most recent chats across employee scopes', () => {
-    const chats = Array.from({ length: MAX_MINI_CHATS + 2 }, (_, index) =>
+  it('keeps all chats mounted across employee scopes', () => {
+    const chats = Array.from({ length: CHAT_COUNT_ABOVE_FORMER_LIMIT }, (_, index) =>
       chat(`session-${index}`, `device-${index}`, 'workspace-1')
     );
 
-    expect(filterUniversalDockChats(chats).map(item => item.sessionId)).toEqual(
-      chats.slice(-MAX_MINI_CHATS).map(item => item.sessionId)
-    );
-  });
-});
-
-describe('limitDockChatsPerScope', () => {
-  it('caps unscoped persisted chats without changing their order', () => {
-    const chats = Array.from({ length: MAX_MINI_CHATS + 2 }, (_, index) =>
-      chat(`session-${index}`, null, null)
-    );
-
-    expect(limitDockChatsPerScope(chats).map(item => item.sessionId)).toEqual(
-      chats.slice(-MAX_MINI_CHATS).map(item => item.sessionId)
-    );
+    expect(filterUniversalDockChats(chats)).toEqual(chats);
   });
 });
 
@@ -221,13 +205,13 @@ describe('web chat dock persistence', () => {
     expect(restored?.minimized).toBe(false);
   });
 
-  it('caps unscoped chats as they are opened', () => {
-    for (let index = 0; index < MAX_MINI_CHATS + 2; index += 1) {
+  it('keeps every unscoped chat as more are opened', () => {
+    for (let index = 0; index < CHAT_COUNT_ABOVE_FORMER_LIMIT; index += 1) {
       useWebChatDockStore.getState().openChat(chat(`session-${index}`, null, null));
     }
 
     expect(useWebChatDockStore.getState().chats.map(item => item.sessionId)).toEqual(
-      Array.from({ length: MAX_MINI_CHATS }, (_, index) => `session-${index + 2}`)
+      Array.from({ length: CHAT_COUNT_ABOVE_FORMER_LIMIT }, (_, index) => `session-${index}`)
     );
   });
 });

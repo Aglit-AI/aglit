@@ -5,7 +5,6 @@ import { resolveConversationDisplayTitle } from '../utils/conversationDisplayTit
 import { projectCanonicalSessionMetadata } from '../utils/sessionMetadataProjection';
 import { buildRemoteEmployeeSelectionScopeKey } from '../utils/remoteEmployeeSelection';
 
-export const MAX_MINI_CHATS = 5;
 export const MIN_FLOATING_CHAT_VIEWPORT_WIDTH = 900;
 const STORAGE_KEY = 'aglit:web-chat-dock:v1';
 
@@ -73,6 +72,7 @@ const resolveReturnView = (value: unknown): MiniChatReturnView | undefined =>
 type WebChatDockState = {
   chats: MiniChatDescriptor[];
   openChat: (chat: MiniChatDescriptor) => void;
+  openChats: (chats: MiniChatDescriptor[]) => void;
   updateChat: (sessionId: string, patch: Partial<MiniChatDescriptor>) => void;
   closeChat: (sessionId: string) => void;
   adoptUnscopedChats: (scope: { deviceId?: string | null; workspaceId?: string | null }) => void;
@@ -113,56 +113,13 @@ export const filterUniversalDockChats = (
   options?: { excludeSessionId?: string | null }
 ): MiniChatDescriptor[] => {
   const excludeSessionId = options?.excludeSessionId?.trim() || null;
-  return chats
-    .filter(chat => !excludeSessionId || chat.sessionId !== excludeSessionId)
-    .slice(-MAX_MINI_CHATS);
-};
-
-export const limitDockChatsPerScope = (chats: MiniChatDescriptor[]): MiniChatDescriptor[] => {
-  const scopeCounts = new Map<string | null, number>();
-  const limited: MiniChatDescriptor[] = [];
-  for (let index = chats.length - 1; index >= 0; index -= 1) {
-    const chat = chats[index];
-    const scopeKey = buildMiniChatDockScopeKey({
-      deviceId: chat.deviceId,
-      workspaceId: chat.workspaceId,
-    });
-    const count = scopeCounts.get(scopeKey) ?? 0;
-    if (count >= MAX_MINI_CHATS) {
-      continue;
-    }
-    scopeCounts.set(scopeKey, count + 1);
-    limited.push(chat);
-  }
-  return limited.reverse();
+  return chats.filter(chat => !excludeSessionId || chat.sessionId !== excludeSessionId);
 };
 
 const mergeOpenedDockChat = (
   chats: MiniChatDescriptor[],
   next: MiniChatDescriptor
-): MiniChatDescriptor[] => {
-  const scopeKey = buildMiniChatDockScopeKey({
-    deviceId: next.deviceId,
-    workspaceId: next.workspaceId,
-  });
-  const remaining: MiniChatDescriptor[] = [];
-  const scoped: MiniChatDescriptor[] = [];
-  chats.forEach(chat => {
-    if (chat.sessionId === next.sessionId) {
-      return;
-    }
-    const chatScope = buildMiniChatDockScopeKey({
-      deviceId: chat.deviceId,
-      workspaceId: chat.workspaceId,
-    });
-    if (chatScope === scopeKey) {
-      scoped.push(chat);
-      return;
-    }
-    remaining.push(chat);
-  });
-  return [...remaining, ...[...scoped, next].slice(-MAX_MINI_CHATS)];
-};
+): MiniChatDescriptor[] => [...chats.filter(chat => chat.sessionId !== next.sessionId), next];
 
 const normalizeChat = (value: unknown): MiniChatDescriptor | null => {
   if (!value || typeof value !== 'object') {
@@ -219,9 +176,7 @@ const readPersistedChats = (): MiniChatDescriptor[] => {
     if (!Array.isArray(value)) {
       return [];
     }
-    return limitDockChatsPerScope(
-      value.map(normalizeChat).filter((chat): chat is MiniChatDescriptor => Boolean(chat))
-    );
+    return value.map(normalizeChat).filter((chat): chat is MiniChatDescriptor => Boolean(chat));
   } catch {
     return [];
   }
@@ -260,6 +215,22 @@ export const useWebChatDockStore = create<WebChatDockState>(set => ({
         minimized: false,
       };
       const chats = mergeOpenedDockChat(state.chats, next);
+      persistChats(chats);
+      return { chats };
+    }),
+  openChats: candidates =>
+    set(state => {
+      const normalized = candidates
+        .map(normalizeChat)
+        .filter((chat): chat is MiniChatDescriptor => Boolean(chat));
+      if (normalized.length === 0) {
+        return state;
+      }
+      const openedIds = new Set(normalized.map(chat => chat.sessionId));
+      const chats = [
+        ...state.chats.filter(chat => !openedIds.has(chat.sessionId)),
+        ...normalized.map(chat => ({ ...chat, minimized: false })),
+      ];
       persistChats(chats);
       return { chats };
     }),

@@ -25,6 +25,10 @@ import { UpgradePlanDialog } from './components/UpgradePlanDialog';
 import { WebChatDock } from './components/chat/multi-chat/WebChatDock';
 import { closeMiniChat, expandMiniChat } from './components/chat/multi-chat/miniChatNavigation';
 import {
+  OPEN_ACTIVE_SESSION_MINI_CHATS_EVENT,
+  openActiveSessionMiniChats,
+} from './components/chat/multi-chat/openActiveSessionMiniChats';
+import {
   ProviderSetupDialog,
   VisionProviderSetupDialog,
 } from './components/setup/ProviderSetupDialog';
@@ -452,6 +456,14 @@ function AppShell({
       workspaceId: dockEmployeeWorkspaceId,
     });
   }, [adoptUnscopedDockChats, dockEmployeeDeviceId, dockEmployeeWorkspaceId, remoteScoped]);
+  useEffect(() => {
+    const handleOpenActiveSessions = () => {
+      openActiveSessionMiniChats();
+    };
+    window.addEventListener(OPEN_ACTIVE_SESSION_MINI_CHATS_EVENT, handleOpenActiveSessions);
+    return () =>
+      window.removeEventListener(OPEN_ACTIVE_SESSION_MINI_CHATS_EVENT, handleOpenActiveSessions);
+  }, []);
   const [hasMountedNewChatOnce, setHasMountedNewChatOnce] = useState(() => remoteScoped);
   const shellForcedReferenceId = remoteScoped
     ? remoteScopeWorkspaceId?.trim() || remoteRouteWorkspaceId?.trim() || null
