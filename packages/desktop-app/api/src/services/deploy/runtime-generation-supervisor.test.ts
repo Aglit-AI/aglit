@@ -1086,7 +1086,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     ).toMatchObject({ id: 'next' });
   });
 
-  it('atomically routes stable localhost SDK traffic to the active generation despite old pins', async () => {
+  it('keeps session-scoped localhost SDK traffic on its draining provider owner', async () => {
     const supervisor = makeSupervisor();
     supervisor.state = {
       activeGenerationId: 'next',
@@ -1100,6 +1100,12 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
           remotePort: 49218,
           status: 'draining',
           startedAt: Date.now() - 60_000,
+          lastHealth: {
+            ok: true,
+            mainOk: true,
+            remoteOk: true,
+            checkedAt: Date.now(),
+          },
         },
         next: {
           id: 'next',
@@ -1122,9 +1128,40 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     await expect(
       supervisor.selectGeneration(
         request('/agents/root-agent/tools/execute', {
-          'x-aglit-session-id': 'codex-cli-aglit',
+          'x-aglit-runtime-session-id': 'codex-cli-aglit',
         })
       )
+    ).resolves.toMatchObject({ id: 'old', mainPort: 49217 });
+  });
+
+  it('atomically routes unscoped localhost SDK traffic to the active generation', async () => {
+    const supervisor = makeSupervisor();
+    const old = {
+      id: 'old',
+      appPath: '/Applications/Aglit AI.app',
+      mainPort: 49217,
+      remotePort: 49218,
+      status: 'draining',
+      startedAt: Date.now() - 60_000,
+    };
+    const next = {
+      id: 'next',
+      appPath: '/Applications/Aglit AI.app',
+      mainPort: 49237,
+      remotePort: 49238,
+      status: 'ready',
+      startedAt: Date.now(),
+      lastHealth: { ok: true, mainOk: true, remoteOk: true, checkedAt: Date.now() },
+    };
+    supervisor.state = {
+      activeGenerationId: 'next',
+      updatedAt: Date.now(),
+      sessionPins: {},
+      generations: { old, next },
+    };
+
+    await expect(
+      supervisor.selectGeneration(request('/agents/root-agent/tools/execute'))
     ).resolves.toMatchObject({ id: 'next', mainPort: 49237 });
   });
 

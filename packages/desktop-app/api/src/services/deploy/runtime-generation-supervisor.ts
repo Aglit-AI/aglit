@@ -5053,14 +5053,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
 
   private async selectGeneration(req: http.IncomingMessage): Promise<RuntimeGeneration | null> {
     const requestUrl = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
-    if (requiresLocalSdkAuthorization(requestUrl.pathname)) {
-      // Local MCP/SDK traffic always follows the supervisor's atomically promoted target. Session
-      // identifiers are request context, not permission to pin localhost tooling to a draining
-      // generation-specific port. Existing proxied requests may finish during the short drain
-      // overlap; every new request goes directly to the current active runtime.
-      return this.selectSdkGeneration();
-    }
-
     if (isWebRtcViewerSessionCreationRequest(req)) {
       // A fresh viewer connection must target the promoted generation. Keeping the creation
       // request on a draining session pin reconnects the viewer to the retired host forever, so
@@ -5142,6 +5134,15 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         this.persistState();
         return generation;
       }
+    }
+
+    if (requiresLocalSdkAuthorization(requestUrl.pathname)) {
+      // Session-scoped MCP/SDK traffic must stay with the generation that owns the provider.
+      // Tool approvals, pending-message waiters, and in-flight tool execution state are owned by
+      // that generation until the provider exits. Unscoped SDK calls still follow the atomically
+      // promoted target, but routing each scoped tool call through a different health fallback
+      // strands approvals and makes a live Codex turn appear frozen after a deployment.
+      return this.selectSdkGeneration();
     }
 
     const active = this.getActiveGeneration();
