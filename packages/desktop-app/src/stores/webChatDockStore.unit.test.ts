@@ -6,6 +6,7 @@ import {
   filterDockChatsForEmployee,
   filterUniversalDockChats,
   limitDockChatsPerScope,
+  resolveMiniChatTitle,
   useWebChatDockStore,
 } from './webChatDockStore';
 
@@ -22,6 +23,20 @@ const chat = (
   participants: [{ id: `agent-${sessionId}`, name: sessionId }],
   deviceId,
   workspaceId,
+});
+
+describe('resolveMiniChatTitle', () => {
+  it('preserves the task-card title during generic conversation hydration', () => {
+    expect(
+      resolveMiniChatTitle('Chat', null, {
+        taskId: 'task-123',
+        fallback: 'Repair customer invoice export',
+      })
+    ).toEqual({
+      title: 'Repair customer invoice export',
+      hasExplicitTitle: true,
+    });
+  });
 });
 
 describe('filterDockChatsForEmployee', () => {

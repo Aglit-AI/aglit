@@ -91,6 +91,7 @@ import {
   useWebChatDockStore,
 } from '../stores/webChatDockStore';
 import { matchesWorkspace, resolveManagedTaskSource } from '../utils/aglitWorkspace';
+import { isGenericConversationTitle } from '../utils/conversationDisplayTitle';
 import { navigateToRemoteScopedChatSession } from '../utils/remoteScopedNavigation';
 import {
   extractWorkspaceTaskReviewTitle,
@@ -262,10 +263,9 @@ const getSummaryChatSessionId = (summary: P1ChatConversationSummary): string | u
 const isGenericTaskTitle = (title: string | undefined): boolean => {
   const normalized = title?.trim().toLowerCase() ?? '';
   return (
-    normalized.length === 0 ||
+    isGenericConversationTitle(title) ||
     normalized === 'untitled task' ||
     normalized === 'chat session task' ||
-    normalized.startsWith('chat with ') ||
     normalized.startsWith('session ')
   );
 };

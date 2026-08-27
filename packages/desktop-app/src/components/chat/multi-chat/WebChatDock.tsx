@@ -190,6 +190,7 @@ function MiniChat({
     });
     const nextTitle = resolveMiniChatTitle(conversation.title, conversation.sessionContext, {
       taskId,
+      fallback: chat.title,
     });
     updateChat(chat.sessionId, {
       agentId: resolvedAgentId,

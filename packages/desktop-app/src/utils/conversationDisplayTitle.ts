@@ -4,6 +4,8 @@ const GENERIC_TITLES = new Set([
   'untitled',
   'untitled task',
   'untitled chat',
+  'chat',
+  'new chat',
   'chat session task',
   'active session',
 ]);
@@ -230,7 +232,10 @@ export const resolveConversationDisplayTitle = (
 
   const fallback = readTrimmedString(input.fallback);
   if (fallback && !isGenericConversationTitle(fallback)) {
-    return { title: softenConversationTitleCaps(fallback), hasExplicitTitle: false };
+    return {
+      title: softenConversationTitleCaps(fallback),
+      hasExplicitTitle: Boolean(input.taskId?.trim()),
+    };
   }
 
   return { title: '', hasExplicitTitle: false };

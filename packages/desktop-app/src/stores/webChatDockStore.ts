@@ -46,12 +46,13 @@ export const resolveExplicitMiniChatTitle = (
 export const resolveMiniChatTitle = (
   title: string | null | undefined,
   sessionContext: unknown,
-  options?: { taskId?: string | null }
+  options?: { taskId?: string | null; fallback?: string | null }
 ): { title: string; hasExplicitTitle: boolean } => {
   const resolved = resolveConversationDisplayTitle({
     title,
     sessionContext,
     taskId: options?.taskId,
+    fallback: options?.fallback,
   });
   if (resolved.title) {
     return resolved;

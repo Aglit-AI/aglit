@@ -64,6 +64,7 @@ import {
   findManagedAgentByIdentity,
   resolveManagedAgentSource,
 } from '../../../utils/aglitWorkspace';
+import { resolveConversationDisplayTitle } from '../../../utils/conversationDisplayTitle';
 import { ENABLE_VOICE_SERVER_LOOP } from '../../../utils/debugFlags';
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
 import {
@@ -3260,12 +3261,17 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [isWaveActive, setIsWaveActive] = useState(false);
   const { tools: allTools, getAllTools } = useAllTools();
   const baseSessionTitle = useMemo(() => {
-    const rawTitle = currentSession?.title ?? initialSession?.title;
-    if (typeof rawTitle !== 'string') {
+    const titleSource = currentSession ?? initialSession;
+    if (!titleSource) {
       return '';
     }
-    return stripPastedTags(rawTitle).replace(/\s+/g, ' ').trim();
-  }, [currentSession?.title, initialSession?.title]);
+    const resolved = resolveConversationDisplayTitle({
+      title: titleSource.title,
+      sessionContext: titleSource.sessionContext,
+      taskId: titleSource.taskId,
+    }).title;
+    return stripPastedTags(resolved).replace(/\s+/g, ' ').trim();
+  }, [currentSession, initialSession]);
   const settingsSessionId = useMemo(
     () =>
       currentSession?.id ??
