@@ -327,6 +327,29 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
       return appId ? appId.toLowerCase() : null;
     };
 
+    const resolveBrowserUrlIdentity = (stream: LiveStream): string | null => {
+      if (!isBrowserLikeStream(stream)) {
+        return null;
+      }
+      const streamRecord = stream as LiveStream & { url?: unknown; tabUrl?: unknown };
+      const candidates = [streamRecord.url, streamRecord.tabUrl];
+      for (const candidate of candidates) {
+        const rawUrl = normalizeIdentityValue(candidate);
+        if (!rawUrl) {
+          continue;
+        }
+        try {
+          const normalizedUrl = new URL(rawUrl);
+          normalizedUrl.hash = '';
+          return normalizedUrl.toString();
+        } catch {
+          // Some persisted browser streams contain a non-standard but stable URL-like value.
+          return rawUrl;
+        }
+      }
+      return null;
+    };
+
     const resolvePriorityIdentityKey = (stream: LiveStream): string | null => {
       if (isFileStream(stream)) {
         return null;
@@ -337,6 +360,10 @@ export const useChatDialogLiveStreamsView = (params: UseChatDialogLiveStreamsVie
         : isBrowserLikeStream(stream)
           ? 'browser'
           : 'app';
+      const browserUrlKey = resolveBrowserUrlIdentity(stream);
+      if (browserUrlKey) {
+        return `browser:url:${browserUrlKey}`;
+      }
       const tabKey = resolveTabIdentity(stream);
       if (tabKey) {
         return `${streamFamily}:tab:${tabKey}`;

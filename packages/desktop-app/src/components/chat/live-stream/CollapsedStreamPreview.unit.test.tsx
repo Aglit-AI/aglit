@@ -795,7 +795,7 @@ describe('CollapsedStreamPreview', () => {
     await cleanup();
   });
 
-  it('renders a live WebRTC preview for running visual streams without thumbnail frames', async () => {
+  it('renders a live WebRTC preview for selected running browser streams without thumbnail frames', async () => {
     mockLiveStreamState = {
       streams: {
         'session-1': {
@@ -819,6 +819,7 @@ describe('CollapsedStreamPreview', () => {
       streamId: 'web-stream',
       workspaceId: 'workspace-1',
       deviceId: 'device-1',
+      selected: true,
     });
 
     expect(queryByTestId('collapsed-preview-frame')).toBeNull();
@@ -828,7 +829,7 @@ describe('CollapsedStreamPreview', () => {
     await cleanup();
   });
 
-  it('prefers WebRTC over remote frame thumbnails for running remote visual streams', async () => {
+  it('prefers WebRTC over remote frames for selected running browser streams', async () => {
     const remoteFramePath =
       '/remote-access/api/session-assets/sessions/session-1/live-streams/web/frame.png';
     mockLiveStreamState = {
@@ -853,6 +854,7 @@ describe('CollapsedStreamPreview', () => {
       streamId: 'web-stream',
       workspaceId: 'workspace-1',
       deviceId: 'device-1',
+      selected: true,
     });
 
     expect(queryByTestId('collapsed-preview-frame')).toBeNull();

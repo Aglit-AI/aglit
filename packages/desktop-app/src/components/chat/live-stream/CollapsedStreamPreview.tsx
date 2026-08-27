@@ -462,20 +462,21 @@ function shouldUseCollapsedWebRtcPreview(
   entry: NonNullable<SessionStreamMap[string]>,
   selected: boolean
 ): boolean {
-  // Desktop thumbnails are often present in many restored chat tabs. Only the selected desktop
-  // preview should own a WebRTC peer; unselected cards retain their cheap persisted frame. A
-  // restored desktop snapshot can still say `ended` while the explicit start request is bringing
-  // its publisher back. Selection is the connection intent, so do not let stale persisted status
-  // prevent the viewer from mounting and completing that recovery.
-  if (entry.appId === WELL_KNOWN_APP_IDS.DESKTOP) {
+  const type = typeof entry.type === 'string' ? entry.type.trim().toLowerCase() : '';
+  const appId = typeof entry.appId === 'string' ? entry.appId.trim().toLowerCase() : '';
+  const isBrowserPreview =
+    type === 'browser' ||
+    appId === 'browser' ||
+    /(?:chrome|safari|firefox|edge|brave|opera)/.test(appId);
+
+  // Browser and desktop thumbnails are often present in several restored chat tabs. Only the
+  // selected card should own a WebRTC peer; unselected cards retain their stable persisted frame.
+  // This also prevents a disconnected thumbnail peer from replacing a usable frame with a blank
+  // surface after the stream has been open for a while.
+  if (entry.appId === WELL_KNOWN_APP_IDS.DESKTOP || isBrowserPreview) {
     return selected;
   }
-  if (entry.status !== 'running') {
-    return false;
-  }
-  const type = typeof entry.type === 'string' ? entry.type.trim().toLowerCase() : '';
-  const appId = typeof entry.appId === 'string' ? entry.appId.trim() : '';
-  return type === 'browser' || appId === 'browser';
+  return false;
 }
 
 function getCachedStablePreviewFrame(
@@ -668,8 +669,8 @@ function SessionFileActivityCollapsedPreview({ items }: { items: SessionFileActi
                 item.operation
               )}`}
             />
-            <span className="min-w-0 flex-1 overflow-hidden whitespace-nowrap text-right font-mono text-[8px] leading-3 text-slate-700">
-              {formatCollapsedPathSuffix(item.displayPath)}
+            <span className="min-w-0 flex-1 overflow-hidden whitespace-nowrap text-left font-mono text-[8px] leading-3 text-slate-700">
+              {formatCollapsedFileName(item.displayPath)}
             </span>
           </div>
         ))}
@@ -681,8 +682,10 @@ function SessionFileActivityCollapsedPreview({ items }: { items: SessionFileActi
   );
 }
 
-const formatCollapsedPathSuffix = (value: string, maxLength = 20): string =>
-  value.length <= maxLength ? value : `…${value.slice(-(maxLength - 1))}`;
+const formatCollapsedFileName = (value: string, maxLength = 44): string => {
+  const fileName = value.split(/[\\/]/).pop() || value;
+  return fileName.length <= maxLength ? fileName : `${fileName.slice(0, maxLength - 1)}…`;
+};
 
 function getCollapsedOperationClassName(operation: SessionFileActivityItem['operation']): string {
   switch (operation) {
