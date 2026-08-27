@@ -259,13 +259,14 @@ export const MobileDeviceResponse = memo(
     const action = readString(args.action) ?? 'status';
     const output = extractTypedOutput<Record<string, unknown>>(result, _meta);
     const success = output?.success !== false && !isError;
+    const isStream = action === 'stream' && success;
+    const streamUrl = isStream ? readString(output?.streamUrl) : undefined;
     const path = screenshotPath(output, _meta);
     const imageSrc = path
       ? (resolveSessionAssetSrc([path]) ?? (/^(?:data:|https?:)/i.test(path) ? path : null))
-      : null;
+      : (streamUrl ?? null);
     const error = readString(output?.error);
     const Icon = success ? CheckCircle2 : CircleAlert;
-    const isStream = action === 'stream' && success;
     const controlUrl = platform === 'ios' && isStream ? readString(output?.controlUrl) : undefined;
     const [isControlDialogOpen, setIsControlDialogOpen] = useState(false);
     const preview = (

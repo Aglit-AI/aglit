@@ -77,6 +77,7 @@ describe('mobile device previews', () => {
     );
     expect(markup).toContain('Open iPhone controls');
     expect(markup).toContain('aria-label="Open iPhone controls"');
+    expect(markup).toContain('src="http://iphone-bridge/stream.mjpeg"');
     expect(markup).not.toContain('http://iphone-bridge/control');
   });
 
