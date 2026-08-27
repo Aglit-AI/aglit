@@ -2955,13 +2955,15 @@ tart_bin="$(resolve_tart_bin)" || {{
 
 softnet_ready() {{
   local softnet_bin owner
-  softnet_bin="$(command -v softnet 2>/dev/null || true)"
-  [[ -n "$softnet_bin" && -x "$softnet_bin" ]] || return 1
-  owner="$(/usr/bin/stat -f '%Su' "$softnet_bin" 2>/dev/null || true)"
-  if [[ "$owner" == "root" ]]; then
-    return 0
-  fi
-  /usr/bin/sudo -n true >/dev/null 2>&1
+  for softnet_bin in /usr/local/bin/softnet /opt/homebrew/bin/softnet "${{HOME}}/.local/bin/softnet" "$(command -v softnet 2>/dev/null || true)"; do
+    [[ -n "$softnet_bin" && -x "$softnet_bin" ]] || continue
+    owner="$(/usr/bin/stat -f '%Su' "$softnet_bin" 2>/dev/null || true)"
+    if [[ "$owner" == "root" ]] || /usr/bin/sudo -n true >/dev/null 2>&1; then
+      export PATH="$(dirname "$softnet_bin"):${{PATH}}"
+      return 0
+    fi
+  done
+  return 1
 }}
 
 target_cpu() {{
@@ -7497,13 +7499,15 @@ tart_bin="$(resolve_tart_bin)" || {{
 
 softnet_ready() {{
   local softnet_bin owner
-  softnet_bin="$(command -v softnet 2>/dev/null || true)"
-  [[ -n "$softnet_bin" && -x "$softnet_bin" ]] || return 1
-  owner="$(/usr/bin/stat -f '%Su' "$softnet_bin" 2>/dev/null || true)"
-  if [[ "$owner" == "root" ]]; then
-    return 0
-  fi
-  /usr/bin/sudo -n true >/dev/null 2>&1
+  for softnet_bin in /usr/local/bin/softnet /opt/homebrew/bin/softnet "${{HOME}}/.local/bin/softnet" "$(command -v softnet 2>/dev/null || true)"; do
+    [[ -n "$softnet_bin" && -x "$softnet_bin" ]] || continue
+    owner="$(/usr/bin/stat -f '%Su' "$softnet_bin" 2>/dev/null || true)"
+    if [[ "$owner" == "root" ]] || /usr/bin/sudo -n true >/dev/null 2>&1; then
+      export PATH="$(dirname "$softnet_bin"):${{PATH}}"
+      return 0
+    fi
+  done
+  return 1
 }}
 
 target_cpu() {{
