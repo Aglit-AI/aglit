@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { SessionConversation } from '@aglit-ai/types';
 
@@ -53,7 +53,7 @@ type WebChatDockProps = {
   onExpand: (chat: MiniChatDescriptor) => void;
 };
 
-function MiniChat({
+const MiniChat = memo(function MiniChat({
   chat,
   minimized,
   onClose,
@@ -281,10 +281,18 @@ function MiniChat({
       </div>
     </article>
   );
-}
+});
 
 export function WebChatDock({ chats, onClose, onExpand }: WebChatDockProps) {
   const updateChat = useWebChatDockStore(state => state.updateChat);
+  const handleMinimize = useCallback(
+    (chat: MiniChatDescriptor) => updateChat(chat.sessionId, { minimized: true }),
+    [updateChat]
+  );
+  const handleRestore = useCallback(
+    (chat: MiniChatDescriptor) => updateChat(chat.sessionId, { minimized: false }),
+    [updateChat]
+  );
 
   if (chats.length === 0) {
     return null;
@@ -300,8 +308,8 @@ export function WebChatDock({ chats, onClose, onExpand }: WebChatDockProps) {
             minimized={chat.minimized === true}
             onClose={onClose}
             onExpand={onExpand}
-            onMinimize={item => updateChat(item.sessionId, { minimized: true })}
-            onRestore={item => updateChat(item.sessionId, { minimized: false })}
+            onMinimize={handleMinimize}
+            onRestore={handleRestore}
           />
         ))}
       </div>
