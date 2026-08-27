@@ -1247,6 +1247,9 @@ importers:
       '@aglit-ai/types':
         specifier: workspace:*
         version: link:../types
+      undici:
+        specifier: 7.29.0
+        version: 7.29.0
     devDependencies:
       '@openapitools/openapi-generator-cli':
         specifier: ^2.25.2

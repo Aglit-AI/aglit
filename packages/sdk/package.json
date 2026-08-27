@@ -29,7 +29,8 @@
     "publish:go": "node scripts/publish-go.js"
   },
   "dependencies": {
-    "@aglit-ai/types": "workspace:*"
+    "@aglit-ai/types": "workspace:*",
+    "undici": "7.29.0"
   },
   "devDependencies": {
     "@openapitools/openapi-generator-cli": "^2.25.2",

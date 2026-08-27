@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import type { paths as DesktopPaths } from '@aglit-ai/types/generated/desktop-api-types';
+import { Agent, type Dispatcher } from 'undici';
 import { createDesktopClient, type ClientResult } from './desktop-client';
 import type { FetchLike } from './http';
 import { resolveLocalSdkConfigPath } from './ipc-client';
@@ -42,6 +43,7 @@ export type LocalHttpClientOptions = {
   configPath?: string;
   timeoutMs?: number;
   fetch?: FetchLike;
+  dispatcher?: Dispatcher;
 };
 
 export type LocalHttpClientRequestOptions<Op> = {
@@ -55,6 +57,13 @@ export type LocalHttpClientRequestOptions<Op> = {
 };
 
 const DEFAULT_TIMEOUT_MS = 2147483647;
+// Tool approvals deliberately keep this request headerless until the user resolves the exact
+// pending call. Node's global fetch dispatcher otherwise applies its own response-header timeout
+// underneath DEFAULT_TIMEOUT_MS and turns a healthy approval wait into a generic `fetch failed`.
+const LONG_LIVED_LOCAL_HTTP_DISPATCHER = new Agent({
+  headersTimeout: 0,
+  bodyTimeout: 0,
+});
 const SDK_HTTP_AUTH_HEADER = 'x-aglit-sdk-authorization';
 const IDEMPOTENT_HTTP_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 const READ_ONLY_BROWSER_TOOL_ACTIONS = new Set([
@@ -262,6 +271,7 @@ export async function callLocalSdkHttp(
   options: LocalHttpClientOptions = {}
 ): Promise<unknown> {
   const fetchImpl = options.fetch ?? fetch;
+  const dispatcher = options.dispatcher ?? LONG_LIVED_LOCAL_HTTP_DISPATCHER;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const authTokens = resolveHttpAuthTokens(options.configPath);
   const authCandidates: Array<string | null> = authTokens.length > 0 ? authTokens : [null];
@@ -279,7 +289,7 @@ export async function callLocalSdkHttp(
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
-        const response = await fetchImpl(`${baseUrl}${request.path}`, {
+        const requestInit: RequestInit & { dispatcher?: Dispatcher } = {
           method: request.method,
           headers: {
             'content-type': 'application/json',
@@ -288,7 +298,11 @@ export async function callLocalSdkHttp(
           },
           body: request.body === undefined ? undefined : JSON.stringify(request.body),
           signal: controller.signal,
-        });
+          // Custom fetch implementations used by consumers and tests may not be Undici-backed.
+          // Only pass the dispatcher to the native fetch unless the caller supplied one explicitly.
+          ...(!options.fetch || options.dispatcher ? { dispatcher } : {}),
+        };
+        const response = await fetchImpl(`${baseUrl}${request.path}`, requestInit);
         const text = await response.text();
         const parsed = text ? JSON.parse(text) : null;
         if (!response.ok) {

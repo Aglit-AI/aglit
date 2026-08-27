@@ -1,10 +1,56 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { Agent, getGlobalDispatcher, setGlobalDispatcher } from 'undici';
 
 import { callLocalSdkHttp } from './local-http-client';
+
+test('keeps approval-style headerless responses alive beyond the global fetch header timeout', async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sdk-http-approval-wait-'));
+  const configPath = path.join(tempDir, 'sdk-ipc.json');
+  fs.writeFileSync(configPath, JSON.stringify({ token: 'approval-wait-token' }));
+
+  const server = http.createServer((_request, response) => {
+    setTimeout(() => {
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end('{"result":{"approvalStatus":"approved"}}');
+    }, 100);
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+
+  const previousBaseUrl = process.env.AGLIT_SDK_HTTP_BASE_URL;
+  const previousDispatcher = getGlobalDispatcher();
+  const shortHeaderDispatcher = new Agent({ headersTimeout: 25, bodyTimeout: 0 });
+  process.env.AGLIT_SDK_HTTP_BASE_URL = `http://127.0.0.1:${address.port}`;
+  setGlobalDispatcher(shortHeaderDispatcher);
+  try {
+    const result = await callLocalSdkHttp(
+      {
+        method: 'POST',
+        path: '/agents/aglit-agle-agent/tools/execute',
+        body: { params: { name: 'p1_terminal', arguments: { action: 'open' } } },
+      },
+      { configPath, timeoutMs: 1_000 }
+    );
+
+    assert.deepEqual(result, { result: { approvalStatus: 'approved' } });
+  } finally {
+    setGlobalDispatcher(previousDispatcher);
+    await shortHeaderDispatcher.close();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    if (previousBaseUrl === undefined) delete process.env.AGLIT_SDK_HTTP_BASE_URL;
+    else process.env.AGLIT_SDK_HTTP_BASE_URL = previousBaseUrl;
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
 
 test('tries the stable supervisor credential before the generation credential', async () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sdk-http-auth-'));
