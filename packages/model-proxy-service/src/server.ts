@@ -3387,8 +3387,11 @@ const handleCodexBackendProxyRequest = async (
     const raw = requestBody.toString('utf8');
     try {
       const parsed = JSON.parse(raw) as Record<string, unknown>;
-      if (parsed.model === 'gpt-5.6') {
-        return JSON.stringify({ ...parsed, model: 'gpt-5.6-sol' });
+      if (parsed.model === 'gpt-5.6-sol') {
+        // ChatGPT OAuth-backed Codex accounts can reject the explicit API model slug even though
+        // the public alias resolves to the same Sol tier. Normalize old clients and persisted
+        // sessions at the last hop so retries do not repeat a deterministic compatibility error.
+        return JSON.stringify({ ...parsed, model: 'gpt-5.6' });
       }
     } catch {
       // Preserve non-JSON/native payloads byte-for-byte.

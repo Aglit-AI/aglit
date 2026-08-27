@@ -35,10 +35,14 @@ test('balances unrelated requests and keeps prompt-cache sessions on one Codex h
   });
 
   const authorizations: string[] = [];
+  const forwardedModels: string[] = [];
   const backend = http.createServer((req, res) => {
     authorizations.push(String(req.headers.authorization || ''));
-    req.resume();
+    const chunks: Buffer[] = [];
+    req.on('data', chunk => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
     req.on('end', () => {
+      const payload = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { model?: unknown };
+      forwardedModels.push(String(payload.model || ''));
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       res.end('data: {"type":"response.completed","response":{"id":"resp_test","output":[]}}\n\n');
     });
@@ -76,6 +80,7 @@ test('balances unrelated requests and keeps prompt-cache sessions on one Codex h
       'Bearer token-b',
       'Bearer token-c',
     ]);
+    assert.deepEqual(forwardedModels, Array(6).fill('gpt-5.6'));
     for (let index = 0; index < 3; index += 1) {
       const response = await fetch(`http://127.0.0.1:${proxyPort}/v1/responses`, {
         method: 'POST',
@@ -91,6 +96,7 @@ test('balances unrelated requests and keeps prompt-cache sessions on one Codex h
       await response.text();
     }
     assert.equal(new Set(authorizations.slice(6)).size, 1);
+    assert.deepEqual(forwardedModels.slice(6), Array(3).fill('gpt-5.6'));
     const health = (await fetch(`http://127.0.0.1:${proxyPort}/health`).then(response =>
       response.json()
     )) as { codexHomeSelectionStrategy?: string };
