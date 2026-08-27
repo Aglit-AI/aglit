@@ -2932,11 +2932,38 @@ set -euo pipefail
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 vm_name="${{AGLIT_TART_VM_NAME:-{vm_name}}}"
-tart_bin="${{AGLIT_TART_BIN:-{tart}}}"
 vm_display="${{AGLIT_TART_VM_DISPLAY:-{capture_display}}}"
 tart_run_extra_args_raw="${{AGLIT_TART_RUN_EXTRA_ARGS:-}}"
 log_dir="${{HOME}}/Library/Logs/Aglit AI"
 mkdir -p "$log_dir"
+
+resolve_tart_bin() {{
+  local candidate
+  for candidate in "${{AGLIT_TART_BIN:-}}" "{tart}" /opt/homebrew/bin/tart /usr/local/bin/tart "${{HOME}}/.local/bin/tart" "${{HOME}}/.local/opt/tart.app/Contents/MacOS/tart"; do
+    if [[ -n "$candidate" && -x "$candidate" ]]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}}
+
+tart_bin="$(resolve_tart_bin)" || {{
+  printf 'Tart is not installed or executable; managed VM %s cannot start.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
+  exit 1
+}}
+
+softnet_ready() {{
+  local softnet_bin owner mode
+  softnet_bin="$(command -v softnet 2>/dev/null || true)"
+  [[ -n "$softnet_bin" && -x "$softnet_bin" ]] || return 1
+  owner="$(/usr/bin/stat -f '%Su' "$softnet_bin" 2>/dev/null || true)"
+  mode="$(/usr/bin/stat -f '%OLp' "$softnet_bin" 2>/dev/null || true)"
+  if [[ "$owner" == "root" && "$mode" =~ ^[0-7]+$ ]] && (( (8#$mode & 04000) != 0 )); then
+    return 0
+  fi
+  /usr/bin/sudo -n true >/dev/null 2>&1
+}}
 
 target_cpu() {{
   local host_cores
@@ -2970,15 +2997,25 @@ while true; do
     open -ga Tart >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
   fi
   # Keep managed guests isolated from private LANs while using the host's
-  # reliable uplink. Operator-provided flags are appended below.
-  tart_run_args=(--net-softnet)
+  # reliable uplink. Fall back to Tart NAT instead of boot-looping when a
+  # host has not completed Softnet's one-time privilege setup yet.
+  tart_run_args=()
+  if softnet_ready; then
+    tart_run_args+=(--net-softnet)
+  else
+    printf 'Softnet is unavailable or not privileged; starting %s with Tart NAT. Run the managed Softnet setup, then restart the VM to enable isolation.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
+  fi
   if [[ -n "$tart_run_extra_args_raw" ]]; then
     # Split operator-provided Tart run flags such as "--capture-system-keys".
     # Keep this configurable because Tart's supported device flags vary by version.
     read -r -a tart_run_extra_args <<< "$tart_run_extra_args_raw"
     tart_run_args+=("${{tart_run_extra_args[@]}}")
   fi
-  "$tart_bin" run "${{tart_run_args[@]}}" "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
+  if (( ${{#tart_run_args[@]}} > 0 )); then
+    "$tart_bin" run "${{tart_run_args[@]}}" "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
+  else
+    "$tart_bin" run "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
+  fi
   sleep 2
 done
 '''
@@ -7434,11 +7471,38 @@ set -euo pipefail
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 vm_name="${{AGLIT_TART_VM_NAME:-{vm_name}}}"
-tart_bin="${{AGLIT_TART_BIN:-{tart}}}"
 vm_display="${{AGLIT_TART_VM_DISPLAY:-{capture_display}}}"
 tart_run_extra_args_raw="${{AGLIT_TART_RUN_EXTRA_ARGS:-}}"
 log_dir="${{HOME}}/Library/Logs/Aglit AI"
 mkdir -p "$log_dir"
+
+resolve_tart_bin() {{
+  local candidate
+  for candidate in "${{AGLIT_TART_BIN:-}}" "{tart}" /opt/homebrew/bin/tart /usr/local/bin/tart "${{HOME}}/.local/bin/tart" "${{HOME}}/.local/opt/tart.app/Contents/MacOS/tart"; do
+    if [[ -n "$candidate" && -x "$candidate" ]]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}}
+
+tart_bin="$(resolve_tart_bin)" || {{
+  printf 'Tart is not installed or executable; managed VM %s cannot start.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
+  exit 1
+}}
+
+softnet_ready() {{
+  local softnet_bin owner mode
+  softnet_bin="$(command -v softnet 2>/dev/null || true)"
+  [[ -n "$softnet_bin" && -x "$softnet_bin" ]] || return 1
+  owner="$(/usr/bin/stat -f '%Su' "$softnet_bin" 2>/dev/null || true)"
+  mode="$(/usr/bin/stat -f '%OLp' "$softnet_bin" 2>/dev/null || true)"
+  if [[ "$owner" == "root" && "$mode" =~ ^[0-7]+$ ]] && (( (8#$mode & 04000) != 0 )); then
+    return 0
+  fi
+  /usr/bin/sudo -n true >/dev/null 2>&1
+}}
 
 target_cpu() {{
   local host_cores
@@ -7472,15 +7536,25 @@ while true; do
     open -ga Tart >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
   fi
   # Keep managed guests isolated from private LANs while using the host's
-  # reliable uplink. Operator-provided flags are appended below.
-  tart_run_args=(--net-softnet)
+  # reliable uplink. Fall back to Tart NAT instead of boot-looping when a
+  # host has not completed Softnet's one-time privilege setup yet.
+  tart_run_args=()
+  if softnet_ready; then
+    tart_run_args+=(--net-softnet)
+  else
+    printf 'Softnet is unavailable or not privileged; starting %s with Tart NAT. Run the managed Softnet setup, then restart the VM to enable isolation.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
+  fi
   if [[ -n "$tart_run_extra_args_raw" ]]; then
     # Split operator-provided Tart run flags such as "--capture-system-keys".
     # Keep this configurable because Tart's supported device flags vary by version.
     read -r -a tart_run_extra_args <<< "$tart_run_extra_args_raw"
     tart_run_args+=("${{tart_run_extra_args[@]}}")
   fi
-  "$tart_bin" run "${{tart_run_args[@]}}" "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
+  if (( ${{#tart_run_args[@]}} > 0 )); then
+    "$tart_bin" run "${{tart_run_args[@]}}" "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
+  else
+    "$tart_bin" run "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
+  fi
   sleep 2
 done
 '''
