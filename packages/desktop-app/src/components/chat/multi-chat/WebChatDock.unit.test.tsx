@@ -52,6 +52,10 @@ jest.mock('./MiniChatSettingsPopover', () => ({
   MiniChatSettingsPopover: () => null,
 }));
 
+jest.mock('../../../hooks/usePersistedTaskTitle', () => ({
+  usePersistedTaskTitle: () => ({ data: '' }),
+}));
+
 jest.mock('../../../api/runtime-api', () => ({
   getRuntimeAPI: () => ({
     getChat: mockGetChat,
@@ -244,6 +248,8 @@ describe('WebChatDock presentation handoff', () => {
       workspaceId: chat.workspaceId ?? null,
       message: 'send this once',
       attachments: null,
+      clientMessageId: `remote-new-chat-${chat.sessionId}`,
+      dispatchState: 'retryable',
       createdAt: Date.now(),
     });
 

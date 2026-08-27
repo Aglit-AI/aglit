@@ -2,12 +2,14 @@ import { create } from 'zustand';
 
 import type { SendMessageAttachmentInput } from '../api/runtime-api';
 
-type PendingRemoteNewChatLaunch = {
+export type PendingRemoteNewChatLaunch = {
   sessionId: string;
   agentId: string | null;
   workspaceId: string | null;
   message: string;
   attachments?: SendMessageAttachmentInput[] | null;
+  clientMessageId: string | null;
+  dispatchState: 'dispatching' | 'retryable';
   createdAt: number;
 };
 
@@ -63,7 +65,16 @@ const readPersistedPendingLaunch = (sessionId: string): PendingRemoteNewChatLaun
       storage?.removeItem(storageKeyForSession(sessionId));
       return null;
     }
-    return parsed;
+    return {
+      ...parsed,
+      clientMessageId:
+        typeof parsed.clientMessageId === 'string' && parsed.clientMessageId.trim()
+          ? parsed.clientMessageId.trim()
+          : parsed.message.trim()
+            ? `remote-new-chat-${sessionId}`
+            : null,
+      dispatchState: parsed.dispatchState === 'retryable' ? 'retryable' : 'dispatching',
+    };
   } catch {
     return null;
   }
@@ -88,7 +99,8 @@ export const useRemoteNewChatLaunchStore = create<RemoteNewChatLaunchState>((set
       },
     }));
   },
-  peekLaunch: sessionId => get().pendingBySessionId[sessionId] ?? readPersistedPendingLaunch(sessionId),
+  peekLaunch: sessionId =>
+    get().pendingBySessionId[sessionId] ?? readPersistedPendingLaunch(sessionId),
   consumeLaunch: sessionId => {
     const current = get().pendingBySessionId[sessionId] ?? readPersistedPendingLaunch(sessionId);
     if (!current) {

@@ -784,6 +784,7 @@ export const useChatInputStream = (
                 }
               : {}),
             sessionId: resolvedSessionId ?? undefined,
+            ...(normalizedClientMessageId ? { queuedMessageId: normalizedClientMessageId } : {}),
             suppressUserMessageLog,
             enableBrowserStream: effectiveStreamPreferences.browser,
             enableDesktopStream: shouldEnableDesktopStream,

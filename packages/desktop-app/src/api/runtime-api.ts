@@ -3874,6 +3874,7 @@ export class RuntimeAPI {
     options?: {
       attachments?: SendMessageAttachmentInput[] | null;
       workspaceId?: string | null;
+      clientMessageId?: string | null;
     }
   ): Promise<{ success: boolean; sessionId?: string }> {
     const targetAgentId = normalizeRuntimeAgentId(agentId ?? this.agentId);
@@ -3889,6 +3890,12 @@ export class RuntimeAPI {
     };
     if (targetSessionId) {
       requestBody.sessionId = targetSessionId;
+    }
+    const clientMessageId = options?.clientMessageId?.trim();
+    if (clientMessageId) {
+      (
+        requestBody as RuntimeSendMessageRequestBody & { queuedMessageId?: string }
+      ).queuedMessageId = clientMessageId;
     }
     if (Array.isArray(options?.attachments) && options.attachments.length > 0) {
       requestBody.attachments = options.attachments.map(attachment => ({
@@ -4595,6 +4602,7 @@ export const runtimeAPI = {
     options?: {
       attachments?: SendMessageAttachmentInput[] | null;
       workspaceId?: string | null;
+      clientMessageId?: string | null;
     }
   ): Promise<{ success: boolean; sessionId?: string; error?: string }> {
     return getRuntimeAPI().sendMessage(message, agentId, sessionId, options);

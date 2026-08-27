@@ -67,6 +67,7 @@ export type ChatDialogProps = {
    */
   windowed?: boolean;
   initialMessage?: string;
+  initialClientMessageId?: string | null;
   initialAttachments?: ChatAttachmentPayload[] | null;
   initialAutopilotEnabled?: boolean;
   autoLaunch?: boolean;

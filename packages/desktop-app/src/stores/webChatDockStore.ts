@@ -1,6 +1,8 @@
+import type { SessionConversation } from '@aglit-ai/types';
 import { create } from 'zustand';
 
 import { resolveConversationDisplayTitle } from '../utils/conversationDisplayTitle';
+import { projectCanonicalSessionMetadata } from '../utils/sessionMetadataProjection';
 import { buildRemoteEmployeeSelectionScopeKey } from '../utils/remoteEmployeeSelection';
 
 export const MAX_MINI_CHATS = 5;
@@ -48,11 +50,12 @@ export const resolveMiniChatTitle = (
   sessionContext: unknown,
   options?: { taskId?: string | null; fallback?: string | null }
 ): { title: string; hasExplicitTitle: boolean } => {
-  const resolved = resolveConversationDisplayTitle({
+  const resolved = projectCanonicalSessionMetadata({
+    sessionId: '',
     title,
-    sessionContext,
+    sessionContext: sessionContext as SessionConversation['sessionContext'],
     taskId: options?.taskId,
-    fallback: options?.fallback,
+    fallbackTitle: options?.fallback,
   });
   if (resolved.title) {
     return resolved;

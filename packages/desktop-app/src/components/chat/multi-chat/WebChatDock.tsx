@@ -16,6 +16,7 @@ import {
   useWebChatDockStore,
 } from '../../../stores/webChatDockStore';
 import { resolveSessionTaskId } from '../../../utils/persistedTaskTitle';
+import { projectCanonicalSessionMetadata } from '../../../utils/sessionMetadataProjection';
 import {
   participantsFromSession,
   requesterEmailFromSession,
@@ -84,8 +85,8 @@ const MiniChat = memo(function MiniChat({
   });
   const [hasUnreadReply, setHasUnreadReply] = useState(false);
   const lastObservedMessageCountRef = useRef<number | null>(null);
-  const [pendingLaunch, setPendingLaunch] = useState(() =>
-    useRemoteNewChatLaunchStore.getState().consumeLaunch(chat.sessionId)
+  const pendingLaunch = useRemoteNewChatLaunchStore(
+    state => state.pendingBySessionId[chat.sessionId] ?? state.peekLaunch(chat.sessionId)
   );
 
   const attention = useMemo<MiniChatAttention>(() => {
@@ -102,6 +103,16 @@ const MiniChat = memo(function MiniChat({
   useEffect(() => {
     if (!conversation) return;
 
+    if (
+      pendingLaunch?.clientMessageId &&
+      conversation.messages?.some(
+        message =>
+          message.clientMessageId === pendingLaunch.clientMessageId && message.status !== 'queued'
+      )
+    ) {
+      useRemoteNewChatLaunchStore.getState().clearLaunch(chat.sessionId);
+    }
+
     const messageCount = conversation.messages?.length ?? 0;
     const previousMessageCount = lastObservedMessageCountRef.current;
     const latestMessage = messageCount > 0 ? conversation.messages?.[messageCount - 1] : null;
@@ -116,7 +127,7 @@ const MiniChat = memo(function MiniChat({
     }
 
     lastObservedMessageCountRef.current = messageCount;
-  }, [conversation, minimized]);
+  }, [chat.sessionId, conversation, minimized, pendingLaunch?.clientMessageId]);
 
   useEffect(() => {
     if (!minimized) {
@@ -226,6 +237,27 @@ const MiniChat = memo(function MiniChat({
     updateChat,
   ]);
 
+  const renderedChat = useMemo(() => {
+    if (!conversation) {
+      return chat;
+    }
+    const metadata = projectCanonicalSessionMetadata({
+      sessionId: chat.sessionId,
+      title: conversation.title,
+      sessionContext: conversation.sessionContext,
+      taskId: linkedTaskId,
+      fallbackTitle: persistedTaskTitle || chat.title,
+      agentId: conversation.agentId || chat.agentId,
+      agentName: conversation.agentName,
+    });
+    return {
+      ...chat,
+      agentId: metadata.agentId || chat.agentId,
+      title: metadata.title,
+      hasExplicitTitle: metadata.hasExplicitTitle,
+    };
+  }, [chat, conversation, linkedTaskId, persistedTaskTitle]);
+
   return (
     <article
       style={{ viewTransitionName: chatPresentationTransitionName(chat.sessionId) }}
@@ -234,17 +266,17 @@ const MiniChat = memo(function MiniChat({
           ? 'aglit-web-mini-chat-minimized h-11 w-[280px]'
           : 'h-[min(480px,calc(100dvh-96px))] w-[360px]'
       } ${attention ? 'border-neutral-950 shadow-[0_12px_40px_rgba(0,0,0,0.3)]' : ''}`}
-      aria-label={chat.title || 'Open chat'}
+      aria-label={renderedChat.title || 'Open chat'}
     >
       <CompactChatHeader
-        chat={chat}
+        chat={renderedChat}
         density="mini"
         attention={attention}
         active={minimized && activeSession?.status === 'active'}
-        onExpand={minimized ? undefined : onExpand}
-        onMinimize={minimized ? undefined : onMinimize}
-        onRestore={minimized ? onRestore : undefined}
-        onClose={onClose}
+        onExpand={minimized ? undefined : () => onExpand(renderedChat)}
+        onMinimize={minimized ? undefined : () => onMinimize(renderedChat)}
+        onRestore={minimized ? () => onRestore(renderedChat) : undefined}
+        onClose={() => onClose(renderedChat)}
       />
       <div
         className={`min-h-0 flex-1 bg-white ${minimized ? 'invisible h-0 overflow-hidden' : ''}`}
@@ -253,18 +285,21 @@ const MiniChat = memo(function MiniChat({
         {!minimized ? (
           <ChatDialog
             isOpen={true}
-            onClose={() => onClose(chat)}
-            agentId={chat.agentId}
+            onClose={() => onClose(renderedChat)}
+            agentId={renderedChat.agentId}
             workspaceId={chat.workspaceId}
             deviceId={chat.deviceId}
             sessionId={chat.sessionId}
             mode="text"
             windowed={true}
-            autoLaunch={Boolean(pendingLaunch?.message?.trim())}
+            autoLaunch={
+              pendingLaunch?.dispatchState === 'retryable' && Boolean(pendingLaunch.message.trim())
+            }
             initialMessage={pendingLaunch?.message ?? ''}
+            initialClientMessageId={pendingLaunch?.clientMessageId ?? null}
             initialAttachments={pendingLaunch?.attachments ?? null}
             onAutoLaunchComplete={() => {
-              setPendingLaunch(null);
+              useRemoteNewChatLaunchStore.getState().clearLaunch(chat.sessionId);
             }}
             allowSessionActions={true}
             hideHeader={true}
@@ -275,7 +310,7 @@ const MiniChat = memo(function MiniChat({
             allowAgentNavigation={false}
             suppressHeaderBorder={true}
             suppressPublicStreamPane={true}
-            onRequestExpand={() => onExpand(chat)}
+            onRequestExpand={() => onExpand(renderedChat)}
           />
         ) : null}
       </div>

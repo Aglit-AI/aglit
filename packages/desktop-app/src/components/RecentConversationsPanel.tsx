@@ -33,12 +33,14 @@ import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import { ActiveSessionEntry, useSessionStreamingStore } from '../stores/sessionStreamingStore';
+import { useWebChatDockStore } from '../stores/webChatDockStore';
 import {
   extractTaskTitleFromMessage,
   isGenericConversationTitle,
   resolveConversationDisplayTitle,
 } from '../utils/conversationDisplayTitle';
 import { scheduleForegroundResume } from '../utils/foregroundResume';
+import { projectCanonicalSessionMetadata } from '../utils/sessionMetadataProjection';
 import { requesterEmailFromSession } from '../utils/sessionParticipants';
 import { isTaskBackedSessionId } from '../utils/sessionStreaming';
 import { stripPastedTags } from './chat/PastedContentInput';
@@ -197,10 +199,13 @@ const sanitizeTitle = (title?: string | null, fallback?: string): string => {
 };
 
 const resolveRowTitle = (summary: P1ChatConversationSummary, fallback?: string): string => {
-  const resolved = resolveConversationDisplayTitle({
+  const resolved = projectCanonicalSessionMetadata({
+    sessionId: summary.id,
     title: summary.title,
-    sessionContext: summary.sessionContext,
-    fallback,
+    sessionContext: summary.sessionContext as SessionConversation['sessionContext'],
+    fallbackTitle: fallback,
+    agentId: summary.agentId,
+    agentName: summary.agentName,
   });
   const title = collapseDisplayText(resolved.title);
   if (title && !isGenericConversationTitle(title)) {
@@ -921,6 +926,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const activeSessionsMap = useSessionStreamingStore(state => state.activeSessions);
   const isStoreSessionActive = useSessionStreamingStore(state => state.isActive);
   const conversations = useSessionConversationStore(state => state.conversations);
+  const dockChats = useWebChatDockStore(state => state.chats);
   const streamingSessionEntries = React.useMemo(
     () => Object.entries(activeSessionsMap),
     [activeSessionsMap]
@@ -1282,15 +1288,12 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
               ?.sessionContext as P1ChatConversationSummary['sessionContext']),
         };
 
-        const historyTitleIsExplicit =
-          existing?.summary.sessionContext?.titleSource === 'explicit' &&
-          Boolean(existing.summary.title?.trim());
         const mergedSummary = existing
           ? {
               ...existing.summary,
-              title: historyTitleIsExplicit
-                ? existing.summary.title
-                : sanitizeTitle(activeEntry.title, existing.summary.title),
+              // Keep the persisted history title aligned with the title shown after opening.
+              // Active-session titles can lag behind chat and task renames.
+              title: resolveRowTitle(existing.summary, activeEntry.title),
               agentName:
                 existing.summary.agentName || activeEntry.agentName || existing.summary.agentId,
               lastActivity: activeEntry.lastActivity
@@ -1853,6 +1856,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   isConversationHighlighted?.(summary, context) === true;
                 const isSelectedConversation =
                   selectedConversationId === summary.id || isHighlightedConversation;
+                const isOpenInDock = dockChats.some(chat => chat.sessionId === summary.id);
                 const tooltipParts = [displayTitle];
                 if (assistantPreviewText) {
                   tooltipParts.push(stripPastedTags(assistantPreviewText));
@@ -1868,6 +1872,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                     key: summary.id,
                     'data-testid': 'recent-conversation-row',
                     'data-focused-conversation': isHighlightedConversation ? 'true' : undefined,
+                    'data-open-in-dock': isOpenInDock ? 'true' : undefined,
                     ...(conversationHref
                       ? { href: conversationHref }
                       : { type: 'button' as const, disabled }),
@@ -1876,6 +1881,10 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                     className: `group flex w-full justify-center rounded-xl p-0.5 no-underline transition-all hover:bg-slate-900/50 ${
                       isSelectedConversation
                         ? 'bg-cyan-400/10 shadow-[0_0_18px_rgba(34,211,238,0.18)] ring-1 ring-cyan-300/25'
+                        : ''
+                    } ${
+                      isOpenInDock
+                        ? 'hover:ring-1 hover:ring-black/40 hover:shadow-[0_0_10px_rgba(0,0,0,0.28)]'
                         : ''
                     } ${disabled ? 'cursor-not-allowed opacity-60 hover:bg-transparent' : ''}`,
                     title: tooltip,
@@ -2166,6 +2175,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   t('common.sessionHistory.assistant')
                 );
                 const ownerMetaLabel = requesterEmail || agentMetaLabel;
+                const isOpenInDock = dockChats.some(chat => chat.sessionId === summary.id);
                 const toolExecutionCount = resolveToolExecutionCount(summary, sessionConversation);
                 const toolExecutionCountLabel = formatToolExecutionCount(toolExecutionCount);
                 const conversationHref = disabled
@@ -2178,6 +2188,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                     key: summary.id,
                     'data-testid': 'recent-conversation-row',
                     'data-focused-conversation': isHighlightedConversation ? 'true' : undefined,
+                    'data-open-in-dock': isOpenInDock ? 'true' : undefined,
                     ...(conversationHref
                       ? { href: conversationHref }
                       : { type: 'button' as const, disabled }),
@@ -2185,6 +2196,10 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                       handleConversationLinkClick(event, summary, context),
                     className: `group relative flex w-full items-center rounded-lg px-2 py-1.5 text-left no-underline transition-all hover:bg-neutral-100 ${
                       isSelectedConversation ? 'bg-blue-50 ring-1 ring-blue-200' : ''
+                    } ${
+                      isOpenInDock
+                        ? 'hover:ring-1 hover:ring-black/30 hover:shadow-[0_0_10px_rgba(0,0,0,0.22)]'
+                        : ''
                     } ${disabled ? 'cursor-not-allowed opacity-60 hover:bg-transparent' : ''}`,
                   },
                   <>

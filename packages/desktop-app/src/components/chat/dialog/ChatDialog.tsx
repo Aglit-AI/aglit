@@ -1475,6 +1475,39 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     storeSessionKey,
   ]);
 
+  useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+    return sessionEventsManager.subscribeToConnectionState((connectedSessionId, state) => {
+      if (state !== 'connected') {
+        return;
+      }
+      const targetSessionId =
+        sessionIdRef.current ??
+        sessionId ??
+        currentSession?.id ??
+        initialSession?.id ??
+        storeSessionKey ??
+        normalizedRouteSessionId ??
+        null;
+      if (!targetSessionId || connectedSessionId !== targetSessionId) {
+        return;
+      }
+      // A renderer replacement loses its in-memory event cursor. Reconcile the durable session
+      // snapshot whenever the replacement subscription binds; the conversation store merges by
+      // stable backend/client IDs so replayed messages and tool executions remain exactly once.
+      hydrateSessionRequestRef.current(targetSessionId);
+    });
+  }, [
+    currentSession?.id,
+    initialSession?.id,
+    isOpen,
+    normalizedRouteSessionId,
+    sessionId,
+    storeSessionKey,
+  ]);
+
   const isStoreStreaming = useMemo(() => {
     if (locallyAborted) {
       return false;
@@ -3049,13 +3082,21 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     autoLaunchTriggeredRef.current = true;
     const launchPromise = handleStream({
       message: initial,
+      clientMessageId: props.initialClientMessageId ?? undefined,
       attachments:
         Array.isArray(props.initialAttachments) && props.initialAttachments.length > 0
           ? props.initialAttachments
           : undefined,
     });
-    props.onAutoLaunchComplete?.();
-    void launchPromise;
+    void launchPromise
+      .then(() => props.onAutoLaunchComplete?.())
+      .catch(error => {
+        console.error('[ChatDialogController] Failed to resume pending new-chat launch', {
+          sessionId: sessionIdRef.current ?? sessionId ?? null,
+          clientMessageId: props.initialClientMessageId ?? null,
+          error,
+        });
+      });
   }, [
     agentId,
     handleStream,
@@ -3063,6 +3104,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     isOpen,
     props.autoLaunch,
     props.initialAttachments,
+    props.initialClientMessageId,
     props.initialMessage,
     props.onAutoLaunchComplete,
   ]);

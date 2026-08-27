@@ -26,6 +26,7 @@ interface ProviderInvocationStreamOptions {
     enableDesktopStreaming?: boolean;
     voiceMode?: boolean;
     reconnect?: boolean;
+    queuedMessageId?: string;
   };
   onEvent: (event: any) => void;
   onStart?: (streamId: string) => void;

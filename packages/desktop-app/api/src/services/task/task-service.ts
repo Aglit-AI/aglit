@@ -1194,6 +1194,7 @@ export class TaskService {
             tasks: current.tasks,
             expiresAt: Date.now() + Math.min(TASK_LIST_CACHE_TTL_MS, 2_000),
           });
+          return current.tasks;
         } else {
           this.taskListCache.delete(cacheKey);
         }
