@@ -50,6 +50,7 @@ import {
   isSystemExecuteToolsTool,
 } from '../shared/executeToolsModel';
 import { isToolExecutionPendingOrExecuting } from '../shared/toolExecutionStatus';
+import { TimelineToolPreviewProvider } from '../tool-previews/TimelineToolPreviewContext';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
 import { resolveAssistantCardTimestamp } from './assistantCardTimestamp';
 import { resolveCompletedTodoProofItemsFromMetadata } from './completedTodoProofItems';
@@ -75,7 +76,7 @@ const toTimestampValue = (value: Date | string | number | undefined): number | n
 };
 
 const TOOL_PREVIEW_MIN_VISIBLE_MS = 3000;
-const COMPACT_TOOL_PREVIEW_HEIGHT_CLASS = 'h-40';
+const COMPACT_TOOL_PREVIEW_HEIGHT_CLASS = 'h-[120px]';
 
 const FILE_VIEW_TOOL_IDS = new Set(['p1_file_view', 'p1_file_read']);
 
@@ -1458,12 +1459,14 @@ export const MessageItem = memo(function MessageItem({
                     className={`relative mt-3 w-full max-w-[56rem] cursor-pointer overflow-hidden rounded-[14px] border border-neutral-200 bg-white p-3 text-neutral-900 shadow-sm transition hover:border-neutral-300 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-sky-400/40 ${COMPACT_TOOL_PREVIEW_HEIGHT_CLASS}`}
                   >
                     <div className="pointer-events-none h-full overflow-hidden" aria-hidden="true">
-                      <FormattedToolRequestAndResponse
-                        execution={formattedPreviewTool}
-                        showResponse={true}
-                        sessionId={session.id}
-                        preferImageOnly={preferFormattedPreviewImageOnly}
-                      />
+                      <TimelineToolPreviewProvider>
+                        <FormattedToolRequestAndResponse
+                          execution={formattedPreviewTool}
+                          showResponse={true}
+                          sessionId={session.id}
+                          preferImageOnly={preferFormattedPreviewImageOnly}
+                        />
+                      </TimelineToolPreviewProvider>
                     </div>
                   </div>
                 ) : null}

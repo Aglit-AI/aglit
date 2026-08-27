@@ -645,11 +645,13 @@ function FormattedToolRequestAndResponseComponent({
     if (!isTimelinePreview || !resolvedMeta) {
       return resolvedMeta;
     }
-    const actionLabel = toTrimmedString(resolvedMeta.actionLabel);
+    const actionLabel =
+      toTrimmedString(resolvedMeta.actionLabel) ?? toTrimmedString(resolvedMeta.operationLabel);
     return {
       ...resolvedMeta,
       ...(actionLabel ? { displayName: actionLabel } : {}),
       actionLabel: undefined,
+      operationLabel: undefined,
       toolReason: undefined,
       reason: undefined,
     };
