@@ -36,9 +36,9 @@ export const resolveMiniChatAgentName = (options: {
   existingAgentName?: string | null;
 }): string => {
   const candidates = [
+    options.existingAgentName?.trim() || '',
     options.conversationAgentName?.trim() || '',
     options.storedAgentName?.trim() || '',
-    options.existingAgentName?.trim() || '',
   ];
   return (
     candidates.find(candidate => candidate && !isGenericAgentName(candidate)) ||

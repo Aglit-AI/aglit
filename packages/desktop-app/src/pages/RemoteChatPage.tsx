@@ -1173,6 +1173,7 @@ interface RemoteChatPageProps {
   initialSessionContext?: string | null;
   publicStreamSessionIdOverride?: string | null;
   embeddedPanel?: boolean;
+  employeeName?: string | null;
   onEmbeddedClose?: () => void;
 }
 
@@ -1181,6 +1182,7 @@ export function RemoteChatPage({
   initialSessionContext = null,
   publicStreamSessionIdOverride = null,
   embeddedPanel = false,
+  employeeName = null,
   onEmbeddedClose,
 }: RemoteChatPageProps = {}) {
   const { t } = useTypedTranslation();
@@ -1364,10 +1366,19 @@ export function RemoteChatPage({
     }
     const existing = dockChats.find(chat => chat.sessionId === sessionId);
     if (existing) {
-      return existing;
+      const resolvedEmployeeName = employeeName?.trim();
+      if (!resolvedEmployeeName) {
+        return existing;
+      }
+      return {
+        ...existing,
+        participants: existing.participants.map((participant, index) =>
+          index === 0 ? { ...participant, name: resolvedEmployeeName } : participant
+        ),
+      };
     }
     const agentId = (agent?.id ?? remoteRouteAgentId ?? 'assistant').trim();
-    const participantName = agent?.name?.trim() || 'Assistant';
+    const participantName = employeeName?.trim() || agent?.name?.trim() || 'Assistant';
     const conversationRecord = sessionConversation as
       | (SessionConversation & { taskId?: string | null })
       | undefined;
@@ -1393,6 +1404,7 @@ export function RemoteChatPage({
     agent?.id,
     agent?.name,
     dockChats,
+    employeeName,
     effectiveWorkspaceId,
     remoteRouteAgentId,
     remoteRouteDeviceId,

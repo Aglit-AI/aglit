@@ -170,6 +170,39 @@ describe('WebChatDock presentation handoff', () => {
     );
   });
 
+  it('keeps the selected employee identity ahead of stale hydrated metadata', () => {
+    mockStoredAgentName = 'Agle';
+    mockConversation = {
+      agentId: 'agent-1',
+      agentName: 'Agle',
+      messages: [{}],
+      sessionContext: {},
+      title: '',
+    };
+    mockCachedConversation = mockConversation;
+    const millyChat: MiniChatDescriptor = {
+      ...chat,
+      title: '',
+      hasExplicitTitle: false,
+      participants: [{ id: 'agent-1', name: 'Milly' }],
+    };
+
+    const { getByLabelText, getByText } = render(
+      <WebChatDock chats={[millyChat]} onClose={jest.fn()} onExpand={jest.fn()} />
+    );
+
+    expect(getByText('Milly')).toBeTruthy();
+    expect(getByLabelText('Chat participants').textContent).toBe('MI');
+    expect(mockUpdateChat).toHaveBeenCalledWith(
+      'session-1',
+      expect.objectContaining({
+        participants: expect.arrayContaining([
+          expect.objectContaining({ id: 'agent-1', name: 'Milly' }),
+        ]),
+      })
+    );
+  });
+
   it('keeps dock chats compact and delegates expansion to routed navigation', () => {
     const onExpand = jest.fn();
     const { getByTestId, getByRole } = render(

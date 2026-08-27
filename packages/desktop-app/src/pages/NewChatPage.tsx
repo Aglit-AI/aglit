@@ -4148,6 +4148,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
     remoteScopeDeviceId?.trim() ||
     headerSelectorDevices[0]?.deviceId ||
     fallbackHeaderDeviceId;
+  const selectedEmployeeDisplayName =
+    headerSelectorDevices
+      .find(device => device.deviceId === headerSelectorSelectedDeviceId)
+      ?.deviceName?.trim() || agentDisplayName;
   const devicePreviewSrcs = React.useMemo(
     () =>
       Object.fromEntries(
@@ -4529,12 +4533,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
         workspaceAgents.find(candidate => candidate.id === normalizedAgentId) ??
         agents.find(candidate => candidate.id === normalizedAgentId);
       return (
+        (normalizedAgentId === agentId ? selectedEmployeeDisplayName.trim() : '') ||
         resolvedAgent?.name?.trim() ||
-        (normalizedAgentId === agentId ? agentDisplayName.trim() : '') ||
         'Assistant'
       );
     },
-    [agentDisplayName, agentId, agents, workspaceAgents]
+    [agentId, agents, selectedEmployeeDisplayName, workspaceAgents]
   );
   const openLaunchedTextChat = React.useCallback(
     (sessionId: string, launchAgentId: string) => {
@@ -8561,6 +8565,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                     preservedStreamSessionId ?? latestDesktopStreamSessionId ?? streamOnlySessionId
                   }
                   embeddedPanel={true}
+                  employeeName={selectedEmployeeDisplayName}
                   onEmbeddedClose={closeActiveChatPanel}
                 />
               ) : null}

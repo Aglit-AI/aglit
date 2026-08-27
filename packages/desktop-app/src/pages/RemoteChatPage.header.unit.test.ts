@@ -26,10 +26,19 @@ describe('remote chat page header', () => {
     expect(remoteChatPageSource).toContain('layout="public"');
   });
 
-  it('hydrates hosted concrete chats behind an accessible in-page loading state', () => {
+  it('uses the selected employee for routed chat names and avatars', () => {
+    expect(remoteChatPageSource).toContain('employeeName?: string | null;');
+    expect(remoteChatPageSource).toContain('const participantName =');
     expect(remoteChatPageSource).toContain(
-      'useState<string | null>(initialRouteSessionId)'
+      "employeeName?.trim() || agent?.name?.trim() || 'Assistant'"
     );
+    expect(remoteChatPageSource).toContain(
+      'index === 0 ? { ...participant, name: resolvedEmployeeName } : participant'
+    );
+  });
+
+  it('hydrates hosted concrete chats behind an accessible in-page loading state', () => {
+    expect(remoteChatPageSource).toContain('useState<string | null>(initialRouteSessionId)');
     expect(remoteChatPageSource).toContain(
       'new Set(initialRouteSessionId ? [initialRouteSessionId] : [])'
     );

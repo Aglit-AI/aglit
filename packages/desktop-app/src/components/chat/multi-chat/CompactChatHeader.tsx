@@ -37,7 +37,7 @@ function ParticipantStack({
               className="h-full w-full object-cover"
             />
           ) : participant.name.trim() ? (
-            participant.name.trim().slice(0, 2)
+            participant.name.trim().slice(0, 2).toUpperCase()
           ) : (
             <User className={isMini ? 'h-3 w-3' : 'h-4 w-4'} aria-hidden="true" />
           )}
@@ -75,7 +75,8 @@ export function CompactChatHeader({
   onRestore,
   onClose,
 }: CompactChatHeaderProps) {
-  const title = chat.title.trim() || 'Chat';
+  const employeeName = chat.participants[0]?.name?.trim() || '';
+  const title = chat.title.trim() || employeeName || 'Assistant';
   const ticketLabel = chat.ticketLabel?.trim() || chat.taskId?.trim() || '';
   const requesterEmail = chat.requestedByEmail?.trim().toLowerCase() || '';
   const displayParticipants = requesterEmail

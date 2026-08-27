@@ -93,6 +93,10 @@ describe('NewChatPage stream and composer layout', () => {
 
   it('labels a launched mini chat from the canonical session agent id', () => {
     expect(newChatPageSource).toContain('const resolveLaunchedAgentName = React.useCallback(');
+    expect(newChatPageSource).toContain('const selectedEmployeeDisplayName =');
+    expect(newChatPageSource).toContain(
+      "(normalizedAgentId === agentId ? selectedEmployeeDisplayName.trim() : '')"
+    );
     expect(newChatPageSource).toContain(
       'workspaceAgents.find(candidate => candidate.id === normalizedAgentId)'
     );
@@ -105,6 +109,7 @@ describe('NewChatPage stream and composer layout', () => {
     expect(newChatPageSource).not.toContain(
       "participants: [{ id: trimmedAgentId, name: agentDisplayName || 'Assistant' }]"
     );
+    expect(newChatPageSource).toContain('employeeName={selectedEmployeeDisplayName}');
   });
 
   it('keeps existing chats in the established chat-owned stream layout', () => {
