@@ -52,6 +52,7 @@ const ALWAYS_LOG_EVENT_TYPES = new Set([
 
 const SUBDOMAIN_HASH_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/i;
 const DEVICE_API_SUBDOMAIN_SUFFIX = '-api';
+const DEVICE_ASSET_ORIGIN_CACHE_VERSION = '2';
 const AGLIT_PROXY_TARGET_HOST_HEADER = 'x-aglit-proxy-target-host';
 const MODELS_PROXY_HOSTNAME = 'models.aglit.ai';
 const DEVICE_API_CORS_ALLOW_METHODS = 'GET, POST, PUT, PATCH, DELETE, OPTIONS';
@@ -182,9 +183,7 @@ const isAllowedDeviceApiCorsOrigin = (origin: string | null, env: Env): origin i
     }
     if (env.ENVIRONMENT !== 'production') {
       return (
-        hostname === 'localhost' ||
-        hostname === '127.0.0.1' ||
-        hostname.endsWith('.localhost')
+        hostname === 'localhost' || hostname === '127.0.0.1' || hostname.endsWith('.localhost')
       );
     }
   } catch {
@@ -579,9 +578,7 @@ const buildProxyRequest = (
     body,
     ...(body ? ({ duplex: 'half' } as const) : {}),
     redirect: 'manual',
-    ...(options.cfResolveOverride
-      ? { cf: { resolveOverride: options.cfResolveOverride } }
-      : {}),
+    ...(options.cfResolveOverride ? { cf: { resolveOverride: options.cfResolveOverride } } : {}),
   };
   return new Request(url.toString(), requestInit as RequestInit);
 };
@@ -898,7 +895,42 @@ app.all('*', async c => {
     // the desktop runtime can keep public shell routes away from loopback APIs.
     originHeaders.set('x-forwarded-host', requestHostWithPort);
     originHeaders.set('x-original-host', requestHostWithPort);
-    const response = await fetch(new Request(c.req.raw, { headers: originHeaders }));
+    const isStaticAssetRequest =
+      (c.req.method === 'GET' || c.req.method === 'HEAD') &&
+      (VANITY_REMOTE_ACCESS_ROOT_ASSET_PATHS.has(url.pathname) ||
+        VANITY_STATIC_ASSET_PREFIXES.some(prefix => url.pathname.startsWith(prefix)));
+    let originRequest = new Request(c.req.raw, { headers: originHeaders });
+    if (isStaticAssetRequest) {
+      // A prior runtime could mark a failed hashed-asset send as immutable before Express
+      // discovered the file was unavailable. Use a worker-owned origin cache key so deploying
+      // this guard bypasses any poisoned entry, and require revalidation at the tunnel boundary.
+      const assetOriginUrl = new URL(c.req.url);
+      assetOriginUrl.searchParams.set(
+        '__aglit_asset_origin_cache',
+        DEVICE_ASSET_ORIGIN_CACHE_VERSION
+      );
+      originHeaders.set('cache-control', 'no-cache');
+      originRequest = new Request(assetOriginUrl.toString(), {
+        method: c.req.method,
+        headers: originHeaders,
+        redirect: 'manual',
+      });
+    }
+    const response = await fetch(originRequest);
+    if (isStaticAssetRequest && !response.ok) {
+      const errorHeaders = new Headers(response.headers);
+      errorHeaders.set('cache-control', 'no-store, max-age=0');
+      errorHeaders.delete('expires');
+      return withDeviceApiCors(
+        new Response(response.body, {
+          status: response.status,
+          statusText: response.statusText,
+          headers: errorHeaders,
+        }),
+        c.req.raw,
+        c.env as Env
+      );
+    }
     return withDeviceApiCors(response, c.req.raw, c.env as Env);
   }
 

@@ -588,10 +588,50 @@ describe('subdomain proxy worker', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const [request] = fetchSpy.mock.calls[0] ?? [];
     expect((request as Request).url).toBe('https://device123-api.aglit.ai/system/health?probe=1');
-    expect((request as Request).headers.get('x-forwarded-host')).toBe(
-      'device123-api.aglit.ai'
-    );
+    expect((request as Request).headers.get('x-forwarded-host')).toBe('device123-api.aglit.ai');
     expect((request as Request).headers.get('x-original-host')).toBe('device123-api.aglit.ai');
+  });
+
+  it('uses a guarded origin cache key for deterministic device assets', async () => {
+    const env = createEnv();
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('bundle', {
+        status: 200,
+        headers: { 'content-type': 'application/javascript' },
+      })
+    );
+
+    const response = await app.request(
+      'https://device123-api.aglit.ai/assets/app-hash.js',
+      { method: 'GET' },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    const [request] = fetchSpy.mock.calls[0] ?? [];
+    expect((request as Request).url).toBe(
+      'https://device123-api.aglit.ai/assets/app-hash.js?__aglit_asset_origin_cache=2'
+    );
+    expect((request as Request).headers.get('cache-control')).toBe('no-cache');
+  });
+
+  it('prevents deterministic device asset errors from being cached', async () => {
+    const env = createEnv();
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('missing', {
+        status: 404,
+        headers: { 'cache-control': 'public, max-age=31536000, immutable' },
+      })
+    );
+
+    const response = await app.request(
+      'https://device123-api.aglit.ai/assets/missing-hash.js',
+      { method: 'GET' },
+      env
+    );
+
+    expect(response.status).toBe(404);
+    expect(response.headers.get('cache-control')).toBe('no-store, max-age=0');
   });
 
   it('does not report worker health as device health for deterministic device api hosts', async () => {
