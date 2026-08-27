@@ -2954,15 +2954,9 @@ tart_bin="$(resolve_tart_bin)" || {{
 }}
 
 softnet_ready() {{
-  local softnet_bin owner mode
+  local softnet_bin
   softnet_bin="$(command -v softnet 2>/dev/null || true)"
-  [[ -n "$softnet_bin" && -x "$softnet_bin" ]] || return 1
-  owner="$(/usr/bin/stat -f '%Su' "$softnet_bin" 2>/dev/null || true)"
-  mode="$(/usr/bin/stat -f '%OLp' "$softnet_bin" 2>/dev/null || true)"
-  if [[ "$owner" == "root" && "$mode" =~ ^[0-7]+$ ]] && (( (8#$mode & 04000) != 0 )); then
-    return 0
-  fi
-  /usr/bin/sudo -n true >/dev/null 2>&1
+  [[ -n "$softnet_bin" && -x "$softnet_bin" ]]
 }}
 
 target_cpu() {{
@@ -2998,12 +2992,12 @@ while true; do
   fi
   # Keep managed guests isolated from private LANs while using the host's
   # reliable uplink. Fall back to Tart NAT instead of boot-looping when a
-  # host has not completed Softnet's one-time privilege setup yet.
+  # host does not have an executable Softnet helper yet.
   tart_run_args=()
   if softnet_ready; then
     tart_run_args+=(--net-softnet)
   else
-    printf 'Softnet is unavailable or not privileged; starting %s with Tart NAT. Run the managed Softnet setup, then restart the VM to enable isolation.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
+    printf 'Softnet is unavailable; starting %s with Tart NAT. Install Softnet, then restart the VM to enable isolation.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
   fi
   if [[ -n "$tart_run_extra_args_raw" ]]; then
     # Split operator-provided Tart run flags such as "--capture-system-keys".
@@ -7493,15 +7487,9 @@ tart_bin="$(resolve_tart_bin)" || {{
 }}
 
 softnet_ready() {{
-  local softnet_bin owner mode
+  local softnet_bin
   softnet_bin="$(command -v softnet 2>/dev/null || true)"
-  [[ -n "$softnet_bin" && -x "$softnet_bin" ]] || return 1
-  owner="$(/usr/bin/stat -f '%Su' "$softnet_bin" 2>/dev/null || true)"
-  mode="$(/usr/bin/stat -f '%OLp' "$softnet_bin" 2>/dev/null || true)"
-  if [[ "$owner" == "root" && "$mode" =~ ^[0-7]+$ ]] && (( (8#$mode & 04000) != 0 )); then
-    return 0
-  fi
-  /usr/bin/sudo -n true >/dev/null 2>&1
+  [[ -n "$softnet_bin" && -x "$softnet_bin" ]]
 }}
 
 target_cpu() {{
@@ -7537,12 +7525,12 @@ while true; do
   fi
   # Keep managed guests isolated from private LANs while using the host's
   # reliable uplink. Fall back to Tart NAT instead of boot-looping when a
-  # host has not completed Softnet's one-time privilege setup yet.
+  # host does not have an executable Softnet helper yet.
   tart_run_args=()
   if softnet_ready; then
     tart_run_args+=(--net-softnet)
   else
-    printf 'Softnet is unavailable or not privileged; starting %s with Tart NAT. Run the managed Softnet setup, then restart the VM to enable isolation.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
+    printf 'Softnet is unavailable; starting %s with Tart NAT. Install Softnet, then restart the VM to enable isolation.\n' "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log"
   fi
   if [[ -n "$tart_run_extra_args_raw" ]]; then
     # Split operator-provided Tart run flags such as "--capture-system-keys".
