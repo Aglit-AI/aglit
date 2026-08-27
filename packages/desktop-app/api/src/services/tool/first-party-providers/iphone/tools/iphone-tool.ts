@@ -113,7 +113,7 @@ export class IphoneTool extends BaseTool {
       return this.createErrorResult('Missing iPhone action.');
     }
 
-    const bridgeUrl = normalizeBridgeUrl(
+    const bridgeUrl = this.resolveBridgeUrl(
       action === 'set_orientation' ? args.bridge_url : args.bridgeUrl
     );
     try {
@@ -588,16 +588,8 @@ export class IphoneTool extends BaseTool {
   }
 
   private getConfiguredIosDevices(bridgeUrl: string): BridgeDevice[] {
-    const registry = this.readManagedDeviceRegistry();
-    const managedDeviceId = (
-      process.env.AGLIT_MANAGED_DEVICE_ID ||
-      process.env.AGLIT_DEVICE_ID ||
-      DEFAULT_MANAGED_DEVICE_ID
-    ).trim();
-    const managedDevice =
-      registry.find(entry => entry?.deviceId === managedDeviceId) ||
-      registry.find(entry => entry?.deviceName === 'Agle') ||
-      null;
+    const managedDeviceId = this.getManagedDeviceId();
+    const managedDevice = this.getManagedDevice();
     const iosDevices = Array.isArray(managedDevice?.iosDevices) ? managedDevice.iosDevices : [];
     const normalizedBridgeUrl = normalizeBridgeUrl(bridgeUrl);
     const configuredIosDevices =
@@ -624,6 +616,41 @@ export class IphoneTool extends BaseTool {
         configured: true,
       }))
       .filter(device => typeof device.udid === 'string' && device.udid.length > 0);
+  }
+
+  private resolveBridgeUrl(requestedBridgeUrl: unknown): string {
+    if (typeof requestedBridgeUrl === 'string' && requestedBridgeUrl.trim().length > 0) {
+      return normalizeBridgeUrl(requestedBridgeUrl);
+    }
+    if (process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL?.trim()) {
+      return normalizeBridgeUrl(process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL);
+    }
+    const configuredBridgeUrl = this.getManagedDevice()?.iosDevices?.find(
+      (device: unknown) =>
+        device &&
+        typeof device === 'object' &&
+        typeof (device as { bridgeUrl?: unknown }).bridgeUrl === 'string' &&
+        (device as { bridgeUrl: string }).bridgeUrl.trim().length > 0
+    )?.bridgeUrl;
+    return normalizeBridgeUrl(configuredBridgeUrl);
+  }
+
+  private getManagedDeviceId(): string {
+    return (
+      process.env.AGLIT_MANAGED_DEVICE_ID ||
+      process.env.AGLIT_DEVICE_ID ||
+      DEFAULT_MANAGED_DEVICE_ID
+    ).trim();
+  }
+
+  private getManagedDevice(): Record<string, any> | null {
+    const registry = this.readManagedDeviceRegistry();
+    const managedDeviceId = this.getManagedDeviceId();
+    return (
+      registry.find(entry => entry?.deviceId === managedDeviceId) ||
+      registry.find(entry => entry?.deviceName === 'Agle') ||
+      null
+    );
   }
 
   private getEnvironmentConfiguredIosDevices(

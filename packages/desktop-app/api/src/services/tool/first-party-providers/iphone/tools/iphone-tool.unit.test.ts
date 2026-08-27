@@ -61,6 +61,39 @@ describe('IphoneTool device access', () => {
     expect(String((global.fetch as jest.Mock).mock.calls[0][0])).toContain('/devices');
   });
 
+  it('uses the managed registry bridge URL when the caller does not specify one', async () => {
+    process.env.AGLIT_MANAGED_DEVICE_ID = 'managed-device';
+    jest.spyOn(IphoneTool.prototype as any, 'readManagedDeviceRegistry').mockReturnValue([
+      {
+        deviceId: 'managed-device',
+        iosDevices: [
+          {
+            udid: 'configured-udid',
+            bridgeUrl: 'http://192.168.2.1:51873/',
+          },
+        ],
+      },
+    ]);
+    global.fetch = jest.fn(async () =>
+      textResponse({
+        ok: true,
+        devices: [{ udid: 'configured-udid', name: 'Aglit iPhone' }],
+      })
+    ) as typeof fetch;
+
+    const result = await new IphoneTool().execute({ action: 'list' });
+
+    expect(result.isError).toBe(false);
+    expect((result._meta as any)?.result).toMatchObject({
+      bridgeUrl: 'http://192.168.2.1:51873',
+      devices: [{ udid: 'configured-udid', name: 'Aglit iPhone' }],
+    });
+    expect(global.fetch).toHaveBeenCalledWith(
+      'http://192.168.2.1:51873/devices',
+      expect.any(Object)
+    );
+  });
+
   it('fails device actions when the host bridge has no connected iPhone', async () => {
     process.env.AGLIT_MANAGED_DEVICE_ID = 'unknown-managed-device';
     global.fetch = jest.fn(async (url: string | URL | Request) => {
