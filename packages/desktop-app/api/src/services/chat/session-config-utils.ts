@@ -5,6 +5,7 @@ const sessionConfigWriteQueue = new Map<string, Promise<void>>();
 const RENAME_RETRY_LIMIT = 5;
 const RENAME_RETRY_DELAY_MS = 25;
 const RETRYABLE_RENAME_ERRORS = new Set(['EPERM', 'EBUSY', 'EACCES', 'ENOENT']);
+const DURABLE_SESSION_LINK_FIELDS = ['workspaceId', 'taskId', 'ticketId', 'ticketNumber'] as const;
 
 const isRetryableRenameError = (error: unknown): boolean => {
   if (!error || typeof error !== 'object') {
@@ -84,7 +85,26 @@ export const writeSessionConfigFile = async (
 ): Promise<void> =>
   enqueueSessionConfigWrite(configPath, async () => {
     await fs.promises.mkdir(path.dirname(configPath), { recursive: true });
-    const payload = JSON.stringify(config, null, 2);
+    let durableLinkage: Record<string, unknown> = {};
+    try {
+      const raw = await fs.promises.readFile(configPath, 'utf-8');
+      const { value: currentConfig } = parseSessionConfigPayload<Record<string, unknown>>(raw);
+      if (currentConfig) {
+        durableLinkage = Object.fromEntries(
+          DURABLE_SESSION_LINK_FIELDS.flatMap(field =>
+            Object.prototype.hasOwnProperty.call(config, field) ||
+            !Object.prototype.hasOwnProperty.call(currentConfig, field)
+              ? []
+              : [[field, currentConfig[field]]]
+          )
+        );
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+        throw error;
+      }
+    }
+    const payload = JSON.stringify({ ...durableLinkage, ...config }, null, 2);
     const tempPath = `${configPath}.${process.pid}.${Date.now()}.tmp`;
     await fs.promises.writeFile(tempPath, payload, 'utf-8');
     try {
