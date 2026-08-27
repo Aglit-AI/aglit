@@ -2954,9 +2954,14 @@ tart_bin="$(resolve_tart_bin)" || {{
 }}
 
 softnet_ready() {{
-  local softnet_bin
+  local softnet_bin owner
   softnet_bin="$(command -v softnet 2>/dev/null || true)"
-  [[ -n "$softnet_bin" && -x "$softnet_bin" ]]
+  [[ -n "$softnet_bin" && -x "$softnet_bin" ]] || return 1
+  owner="$(/usr/bin/stat -f '%Su' "$softnet_bin" 2>/dev/null || true)"
+  if [[ "$owner" == "root" ]]; then
+    return 0
+  fi
+  /usr/bin/sudo -n true >/dev/null 2>&1
 }}
 
 target_cpu() {{
@@ -3006,7 +3011,11 @@ while true; do
     tart_run_args+=("${{tart_run_extra_args[@]}}")
   fi
   if (( ${{#tart_run_args[@]}} > 0 )); then
+  if (( ${{#tart_run_args[@]}} > 0 )); then
     "$tart_bin" run "${{tart_run_args[@]}}" "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
+  else
+    "$tart_bin" run "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
+  fi
   else
     "$tart_bin" run "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
   fi
@@ -7487,9 +7496,14 @@ tart_bin="$(resolve_tart_bin)" || {{
 }}
 
 softnet_ready() {{
-  local softnet_bin
+  local softnet_bin owner
   softnet_bin="$(command -v softnet 2>/dev/null || true)"
-  [[ -n "$softnet_bin" && -x "$softnet_bin" ]]
+  [[ -n "$softnet_bin" && -x "$softnet_bin" ]] || return 1
+  owner="$(/usr/bin/stat -f '%Su' "$softnet_bin" 2>/dev/null || true)"
+  if [[ "$owner" == "root" ]]; then
+    return 0
+  fi
+  /usr/bin/sudo -n true >/dev/null 2>&1
 }}
 
 target_cpu() {{
@@ -7539,7 +7553,11 @@ while true; do
     tart_run_args+=("${{tart_run_extra_args[@]}}")
   fi
   if (( ${{#tart_run_args[@]}} > 0 )); then
+  if (( ${{#tart_run_args[@]}} > 0 )); then
     "$tart_bin" run "${{tart_run_args[@]}}" "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
+  else
+    "$tart_bin" run "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
+  fi
   else
     "$tart_bin" run "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
   fi
