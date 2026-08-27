@@ -1011,6 +1011,17 @@ class SSESubscriptionManager {
     const eventType = rawEventType === 'tool_started' ? 'tool_start' : rawEventType;
     const normalizedEvent = eventType === rawEventType ? event : { ...event, type: eventType };
     debugLog(`📣 [SSEManager] Global session event: ${eventType} for session ${sessionId}`);
+    if (eventType === 'session_title_updated') {
+      // Title/task creation is the first point where a new chat becomes durable and displayable.
+      // Refresh the backend projection immediately instead of waiting for a later stop/tool event.
+      this.requestRecentHistoryRefresh(true);
+      if (event.taskListChanged === true) {
+        const queryClient = (globalThis as any).__reactQueryClient;
+        if (queryClient?.invalidateQueries) {
+          void queryClient.invalidateQueries({ queryKey: ['tasks'] });
+        }
+      }
+    }
     // If live stream events arrive via global channel, forward them for diagnostics
     if (eventType === 'live_stream_event' || eventType === 'live_stream_snapshot') {
       debugLog(

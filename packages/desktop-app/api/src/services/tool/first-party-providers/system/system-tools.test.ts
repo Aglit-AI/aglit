@@ -2760,9 +2760,12 @@ describe('SystemToolsProvider approval gating', () => {
     const sessionId = 'session-tracked';
     const sessionDir = path.join(tmpRoot, 'agents', 'root-agent', 'sessions', sessionId);
     const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tmpRoot);
-    const ensureTaskForChatSession = jest
-      .fn()
-      .mockResolvedValue({ taskId: 'task-explicit', ticketId: 'AGLE-42' });
+    const ensureTaskForChatSession = jest.fn().mockResolvedValue({
+      taskId: 'task-explicit',
+      ticketId: 'AGLE-42',
+      ticketNumber: 42,
+      workspaceId: 'workspace-current',
+    });
     const syncChatSessionTaskMetadata = jest.fn().mockResolvedValue(null);
 
     try {
@@ -2795,6 +2798,15 @@ describe('SystemToolsProvider approval gating', () => {
         createTask: true,
         taskId: 'task-explicit',
         ticketId: 'AGLE-42',
+      });
+      expect(
+        JSON.parse(fs.readFileSync(path.join(sessionDir, 'session-config.json'), 'utf-8'))
+      ).toMatchObject({
+        workspaceId: 'workspace-current',
+        taskId: 'task-explicit',
+        ticketId: 'AGLE-42',
+        ticketNumber: 42,
+        title: 'Ship notification repair',
       });
     } finally {
       userDataSpy.mockRestore();

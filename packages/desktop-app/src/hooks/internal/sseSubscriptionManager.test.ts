@@ -3,6 +3,8 @@
 import type { ActiveSessionSnapshot, SessionPausedAction } from '@aglit-ai/types';
 
 const sessionEventStores = new Map<string, any[]>();
+const refreshHistoryMock = jest.fn();
+const loadRecentConversationsMock = jest.fn();
 const sessionEventsManagerMock = {
   getSessionEvents: jest.fn((sessionId: string) => sessionEventStores.get(sessionId) ?? []),
   subscribe: jest.fn(() => () => {}),
@@ -51,8 +53,8 @@ jest.mock('../../config/remote-route-paths', () => ({
 jest.mock('../../stores/sessionHistoryStore', () => ({
   useSessionHistoryStore: {
     getState: jest.fn(() => ({
-      refreshHistory: jest.fn(),
-      loadRecentConversations: jest.fn(),
+      refreshHistory: refreshHistoryMock,
+      loadRecentConversations: loadRecentConversationsMock,
     })),
   },
 }));
@@ -169,6 +171,38 @@ describe('sseSubscriptionManager session lifecycle state', () => {
       awaitingUserMessage: false,
     });
     expect(manager.getSession(sessionId).pausedAction).toBeNull();
+  });
+
+  it('refreshes recents and task queries when a title creates a task', () => {
+    jest.useFakeTimers();
+    const invalidateQueries = jest.fn();
+    (globalThis as any).__reactQueryClient = { invalidateQueries };
+    (globalThis as any).window = {
+      location: { pathname: '/tasks' },
+      setTimeout: globalThis.setTimeout.bind(globalThis),
+      clearTimeout: globalThis.clearTimeout.bind(globalThis),
+    };
+
+    try {
+      manager.handleGlobalSessionEvent(
+        'session-new-task',
+        {
+          type: 'session_title_updated',
+          title: 'New visible task',
+          taskId: 'task-new',
+          taskListChanged: true,
+        },
+        'agent-1'
+      );
+
+      expect(invalidateQueries).toHaveBeenCalledWith({ queryKey: ['tasks'] });
+      jest.advanceTimersByTime(1_000);
+      expect(refreshHistoryMock).toHaveBeenCalled();
+    } finally {
+      delete (globalThis as any).__reactQueryClient;
+      delete (globalThis as any).window;
+      jest.useRealTimers();
+    }
   });
 
   it('clears pending approval state on per-session end events', () => {

@@ -85,6 +85,7 @@ import {
   updateSessionPrewarmState,
   updateSessionTitle,
 } from '../../../chat/chat-history-service';
+import { writeSessionConfigFile } from '../../../chat/session-config-utils';
 import {
   appendSessionTimelineEntry,
   ensureSessionTimeline,
@@ -5658,30 +5659,31 @@ export class SystemToolsProvider {
     const createTask = args.createTask === true;
     let linkedTaskId: string | undefined;
     let linkedTicketId: string | undefined;
-    if (createTask) {
-      const sessionConfig = readSessionConfig(sessionPath);
-      const sessionWorkspaceId =
-        typeof sessionConfig?.workspaceId === 'string' && sessionConfig.workspaceId.trim()
-          ? sessionConfig.workspaceId.trim()
+    let linkedTicketNumber: number | undefined;
+    const sessionConfig = readSessionConfig(sessionPath);
+    const sessionWorkspaceId =
+      typeof sessionConfig?.workspaceId === 'string' && sessionConfig.workspaceId.trim()
+        ? sessionConfig.workspaceId.trim()
+        : undefined;
+    let workspaceId = sessionWorkspaceId;
+    if (!workspaceId) {
+      const workspaceScope = await resolveWorkspaceScope(
+        container.resolve(FileStorageManager),
+        {},
+        context
+      );
+      const contextAgent = await this.agentService.getAgent(agentId).catch(() => null);
+      const agentWorkspaceId =
+        workspaceScope.workspaceIdSource === 'default'
+          ? getAgentWorkspaceId(contextAgent, workspaceScope.defaultWorkspaceId)
           : undefined;
-      let workspaceId = sessionWorkspaceId;
-      if (!workspaceId) {
-        const workspaceScope = await resolveWorkspaceScope(
-          container.resolve(FileStorageManager),
-          {},
-          context
-        );
-        const contextAgent = await this.agentService.getAgent(agentId).catch(() => null);
-        const agentWorkspaceId =
-          workspaceScope.workspaceIdSource === 'default'
-            ? getAgentWorkspaceId(contextAgent, workspaceScope.defaultWorkspaceId)
-            : undefined;
-        workspaceId =
-          agentWorkspaceId &&
-          (!workspaceScope.workspaceId || agentWorkspaceId !== workspaceScope.defaultWorkspaceId)
-            ? agentWorkspaceId
-            : workspaceScope.workspaceId;
-      }
+      workspaceId =
+        agentWorkspaceId &&
+        (!workspaceScope.workspaceId || agentWorkspaceId !== workspaceScope.defaultWorkspaceId)
+          ? agentWorkspaceId
+          : workspaceScope.workspaceId;
+    }
+    if (createTask) {
       const taskMetadata = await this.taskService.ensureTaskForChatSession({
         sessionId,
         agentId,
@@ -5694,32 +5696,41 @@ export class SystemToolsProvider {
       });
       linkedTaskId = taskMetadata?.taskId;
       linkedTicketId = taskMetadata?.ticketId;
+      linkedTicketNumber = taskMetadata?.ticketNumber;
+      workspaceId = taskMetadata?.workspaceId ?? workspaceId;
     } else {
       const linkedTask = await this.taskService.resolveTaskBySessionId(sessionId);
       linkedTaskId = linkedTask?.id;
       linkedTicketId = linkedTask?.ticketId;
+      linkedTicketNumber = linkedTask?.ticketNumber;
+      workspaceId = linkedTask?.workspaceId ?? workspaceId;
     }
-    setSessionTitle(sessionId, title);
+
+    const configPath = path.join(sessionPath, 'session-config.json');
+    await writeSessionConfigFile(configPath, {
+      ...(sessionConfig ?? {}),
+      ...(workspaceId ? { workspaceId } : {}),
+      ...(linkedTaskId ? { taskId: linkedTaskId } : {}),
+      ...(linkedTicketId ? { ticketId: linkedTicketId } : {}),
+      ...(linkedTicketNumber ? { ticketNumber: linkedTicketNumber } : {}),
+      updatedAt: new Date().toISOString(),
+    });
+
+    const appliedTitle = (await updateSessionTitle(sessionPath, title)) ?? title;
+    setSessionTitle(sessionId, appliedTitle);
+    await this.taskService
+      .syncChatSessionTaskMetadata(sessionId, { title: appliedTitle })
+      .catch(error => {
+        console.warn('[SystemTools] Failed to sync chat task title:', error);
+        return null;
+      });
     emitEventToSession(sessionId, {
       type: 'session_title_updated',
-      title,
+      title: appliedTitle,
+      ...(linkedTaskId ? { taskId: linkedTaskId } : {}),
+      ...(createTask ? { taskListChanged: true } : {}),
       timestamp: new Date().toISOString(),
     });
-    void updateSessionTitle(sessionPath, title)
-      .then(appliedTitle => {
-        if (!appliedTitle) {
-          return;
-        }
-        setSessionTitle(sessionId, appliedTitle);
-        void this.taskService
-          .syncChatSessionTaskMetadata(sessionId, { title: appliedTitle })
-          .catch(error => {
-            console.warn('[SystemTools] Failed to sync chat task title:', error);
-          });
-      })
-      .catch(error => {
-        console.warn('[SystemTools] Failed to persist chat title:', error);
-      });
 
     const output = {
       action: 'set_chat_title' as const,
