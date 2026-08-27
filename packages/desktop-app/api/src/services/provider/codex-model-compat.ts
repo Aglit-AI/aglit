@@ -2,10 +2,9 @@
 // accepting older explicitly requested variants. Unknown slugs should land on
 // the same launch model used across task entrypoints instead of silently
 // downgrading to an older default.
-// The ChatGPT Codex catalogue exposes GPT-5.6 through named variants rather than the bare
-// `gpt-5.6` slug. Sol is priority 1 and described by the catalogue as the latest frontier model,
-// so treat the user-facing bare name as an alias for this actual launch identifier.
-export const DEFAULT_CODEX_COMPATIBLE_MODEL = 'gpt-5.6-sol';
+// Temporarily keep managed Codex sessions on Terra while ChatGPT-backed accounts reject Sol.
+// Normalize both the explicit Sol slug and its bare alias so persisted sessions recover too.
+export const DEFAULT_CODEX_COMPATIBLE_MODEL = 'gpt-5.6-terra';
 
 const CODEX_COMPATIBLE_MODELS = new Set([
   DEFAULT_CODEX_COMPATIBLE_MODEL,
@@ -36,7 +35,7 @@ export const normalizeCodexCompatibleModel = (
     return null;
   }
 
-  if (trimmed === 'gpt-5.6') {
+  if (trimmed === 'gpt-5.6' || trimmed === 'gpt-5.6-sol') {
     return DEFAULT_CODEX_COMPATIBLE_MODEL;
   }
 
