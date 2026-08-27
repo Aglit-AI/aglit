@@ -1,8 +1,16 @@
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 
-import { memo } from 'react';
+import { memo, useState } from 'react';
 
-import { CheckCircle2, CircleAlert, Radio, Smartphone, TabletSmartphone } from 'lucide-react';
+import {
+  CheckCircle2,
+  CircleAlert,
+  Maximize2,
+  Radio,
+  Smartphone,
+  TabletSmartphone,
+  X,
+} from 'lucide-react';
 
 import { ScreenshotPreview } from '../../tool-previews/screenshot-preview';
 import { KeyValueGrid, type KeyValueRow } from '../browserPreviewUtils';
@@ -175,6 +183,71 @@ export const MobileDeviceRequest = memo(
 );
 MobileDeviceRequest.displayName = 'MobileDeviceRequest';
 
+interface IPhoneControlDialogProps {
+  controlUrl: string;
+  isOpen: boolean;
+  onClose: () => void;
+}
+
+const IPhoneControlDialog = memo(function IPhoneControlDialog({
+  controlUrl,
+  isOpen,
+  onClose,
+}: IPhoneControlDialogProps) {
+  if (!isOpen) {
+    return null;
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-[100020] flex items-center justify-center bg-black/65 px-3 py-4 backdrop-blur-[3px] sm:px-6 sm:py-8"
+      role="presentation"
+      onMouseDown={event => {
+        if (event.target === event.currentTarget) {
+          onClose();
+        }
+      }}
+    >
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="iphone-controls-title"
+        className="flex max-h-[92vh] w-[min(94vw,32rem)] flex-col overflow-hidden rounded-[22px] border border-neutral-200 bg-white text-neutral-950 shadow-[0_28px_84px_-38px_rgba(15,23,42,0.35)]"
+      >
+        <header className="relative border-b border-neutral-200 px-4 py-3">
+          <h2
+            id="iphone-controls-title"
+            className="inline-flex items-center gap-2 pr-10 text-sm font-semibold"
+          >
+            <Smartphone className="h-4 w-4" aria-hidden="true" />
+            iPhone controls
+          </h2>
+          <p className="mt-1 text-[11px] leading-4 text-neutral-600">
+            Interact with the connected iPhone without leaving the chat.
+          </p>
+          <button
+            type="button"
+            className="absolute right-2.5 top-2.5 inline-flex h-7 w-7 items-center justify-center rounded-full border border-neutral-200 bg-white text-neutral-600 transition hover:bg-neutral-50 hover:text-neutral-950"
+            onClick={onClose}
+            aria-label="Close iPhone controls"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </header>
+        <div className="min-h-0 flex-1 bg-neutral-950 p-2">
+          <iframe
+            title="iPhone live controls"
+            src={controlUrl}
+            className="h-[min(76vh,52rem)] w-full rounded-[18px] border-0 bg-black"
+            allow="clipboard-read; clipboard-write"
+            referrerPolicy="no-referrer"
+          />
+        </div>
+      </section>
+    </div>
+  );
+});
+
 export const MobileDeviceResponse = memo(
   ({
     platform,
@@ -193,7 +266,9 @@ export const MobileDeviceResponse = memo(
     const error = readString(output?.error);
     const Icon = success ? CheckCircle2 : CircleAlert;
     const isStream = action === 'stream' && success;
-    return (
+    const controlUrl = platform === 'ios' && isStream ? readString(output?.controlUrl) : undefined;
+    const [isControlDialogOpen, setIsControlDialogOpen] = useState(false);
+    const preview = (
       <ScreenshotPreview
         screenshotUrl={imageSrc ?? undefined}
         icon={isStream ? <Radio size={12} aria-label="Stream ready" /> : <Icon size={12} />}
@@ -203,6 +278,32 @@ export const MobileDeviceResponse = memo(
         <KeyValueGrid rows={responseRows(platform, output)} valueLineClamp={2} />
       </ScreenshotPreview>
     );
+
+    if (controlUrl) {
+      return (
+        <>
+          <button
+            type="button"
+            className="group block w-full rounded-xl text-left outline-none ring-offset-2 transition hover:bg-neutral-50 focus-visible:ring-2 focus-visible:ring-neutral-950"
+            onClick={() => setIsControlDialogOpen(true)}
+            aria-label="Open iPhone controls"
+          >
+            {preview}
+            <span className="mt-2 inline-flex items-center gap-1 text-[10px] font-medium text-neutral-600 transition group-hover:text-neutral-950">
+              <Maximize2 className="h-3 w-3" aria-hidden="true" />
+              Open iPhone controls
+            </span>
+          </button>
+          <IPhoneControlDialog
+            controlUrl={controlUrl}
+            isOpen={isControlDialogOpen}
+            onClose={() => setIsControlDialogOpen(false)}
+          />
+        </>
+      );
+    }
+
+    return preview;
   }
 );
 MobileDeviceResponse.displayName = 'MobileDeviceResponse';

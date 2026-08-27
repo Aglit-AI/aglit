@@ -1,6 +1,8 @@
-import { describe, expect, it, jest } from '@jest/globals';
 import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server.node';
+
+import { describe, expect, it, jest } from '@jest/globals';
+
 import { MobileDeviceRequest, MobileDeviceResponse } from './MobileDevicePreviews';
 
 jest.mock('@/components/shared/SecureMedia', () => ({
@@ -57,8 +59,25 @@ describe('mobile device previews', () => {
       />
     );
     expect(markup).toContain('iPhone · Capture screen complete');
-    expect(markup).toContain('iPhone Capture screen result');
+    expect(markup).toContain('alt="iPhone · Capture screen complete"');
     expect(markup).toContain('iphone-proof.png');
+  });
+
+  it('offers a control dialog for a successful iPhone stream', () => {
+    const markup = renderPreview(
+      <MobileDeviceResponse
+        platform="ios"
+        args={{ action: 'stream' }}
+        result={{
+          success: true,
+          streamUrl: 'http://iphone-bridge/stream.mjpeg',
+          controlUrl: 'http://iphone-bridge/control',
+        }}
+      />
+    );
+    expect(markup).toContain('Open iPhone controls');
+    expect(markup).toContain('aria-label="Open iPhone controls"');
+    expect(markup).not.toContain('http://iphone-bridge/control');
   });
 
   it('renders Android failures with the returned error', () => {
