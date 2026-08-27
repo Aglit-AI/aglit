@@ -2,9 +2,9 @@
 // accepting older explicitly requested variants. Unknown slugs should land on
 // the same launch model used across task entrypoints instead of silently
 // downgrading to an older default.
-// Temporarily keep managed Codex sessions on Terra while ChatGPT-backed accounts reject Sol.
-// Normalize both the explicit Sol slug and its bare alias so persisted sessions recover too.
-export const DEFAULT_CODEX_COMPATIBLE_MODEL = 'gpt-5.6-terra';
+// Keep managed Codex sessions on the explicit flagship Sol slug. Normalize the bare alias and
+// persisted sibling-tier selections so every managed entrypoint launches the same model.
+export const DEFAULT_CODEX_COMPATIBLE_MODEL = 'gpt-5.6-sol';
 
 const CODEX_COMPATIBLE_MODELS = new Set([
   DEFAULT_CODEX_COMPATIBLE_MODEL,
@@ -35,7 +35,7 @@ export const normalizeCodexCompatibleModel = (
     return null;
   }
 
-  if (trimmed === 'gpt-5.6' || trimmed === 'gpt-5.6-sol') {
+  if (trimmed === 'gpt-5.6' || trimmed === 'gpt-5.6-terra' || trimmed === 'gpt-5.6-luna') {
     return DEFAULT_CODEX_COMPATIBLE_MODEL;
   }
 

@@ -473,24 +473,24 @@ describe('CodexAdapter prepareSession', () => {
     const adapter = new CodexAdapter();
     const sanitized = adapter.sanitizeArgs(['--model', 'gpt-5\u0000.5'], 'hello\u0000world');
 
-    expect(sanitized.cliArgs).toContain('gpt-5.6-terra');
+    expect(sanitized.cliArgs).toContain('gpt-5.6-sol');
     expect(sanitized.cliArgs).toContain('helloworld');
     expect(sanitized.promptText).toBe('helloworld');
     expect(sanitized.cliArgs.some(arg => arg.includes('\u0000'))).toBe(false);
   });
 
-  it('routes the bare gpt-5.6 alias to Terra for ChatGPT-backed Codex sessions', () => {
+  it('routes the bare gpt-5.6 alias to Sol before spawn', () => {
     const adapter = new CodexAdapter();
     const sanitized = adapter.sanitizeArgs(['--model', 'gpt-5.6'], 'hello');
 
-    expect(sanitized.cliArgs).toContain('gpt-5.6-terra');
+    expect(sanitized.cliArgs).toContain('gpt-5.6-sol');
   });
 
   it('migrates retired gpt-5.4 Codex model args before spawn', () => {
     const adapter = new CodexAdapter();
     const sanitized = adapter.sanitizeArgs(['--model', 'gpt-5.4'], 'hello');
 
-    expect(sanitized.cliArgs).toContain('gpt-5.6-terra');
+    expect(sanitized.cliArgs).toContain('gpt-5.6-sol');
     expect(sanitized.cliArgs).not.toContain('gpt-5.4');
   });
 
@@ -498,7 +498,7 @@ describe('CodexAdapter prepareSession', () => {
     const adapter = new CodexAdapter();
     const unsupported = adapter.sanitizeArgs(['--model', 'gpt-unknown'], 'hello');
 
-    expect(unsupported.cliArgs).toContain('gpt-5.6-terra');
+    expect(unsupported.cliArgs).toContain('gpt-5.6-sol');
     expect(unsupported.cliArgs).not.toContain('gpt-unknown');
   });
 
