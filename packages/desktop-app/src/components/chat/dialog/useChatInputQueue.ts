@@ -510,9 +510,7 @@ export const useChatInputQueue = (runtime: any) => {
                   clientMessageId,
                   retryAttempt: attempt + 1,
                 });
-                markQueuedMessageDelivered(
-                  'Queued message delivered after the device reconnected.'
-                );
+                markQueuedMessageDelivered();
                 return;
               } catch (retryError) {
                 lastError = retryError;
