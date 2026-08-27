@@ -615,6 +615,34 @@ describe('subdomain proxy worker', () => {
     expect((request as Request).headers.get('cache-control')).toBe('no-cache');
   });
 
+  it('versions device shell assets so poisoned browser caches recover automatically', async () => {
+    const env = createEnv();
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        '<!doctype html><script src="/assets/app-hash.js"></script><link href="/assets/app-hash.css" rel="stylesheet">',
+        {
+          status: 200,
+          headers: {
+            'content-type': 'text/html; charset=utf-8',
+            'content-length': '111',
+          },
+        }
+      )
+    );
+
+    const response = await app.request(
+      'https://device123-api.aglit.ai/remote-access/?agentId=agent-1',
+      { method: 'GET' },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.text()).resolves.toContain(
+      'src="/assets/app-hash.js?__aglit_browser_asset=1"'
+    );
+    expect(response.headers.get('content-length')).toBeNull();
+  });
+
   it('prevents deterministic device asset errors from being cached', async () => {
     const env = createEnv();
     jest.spyOn(globalThis, 'fetch').mockResolvedValue(

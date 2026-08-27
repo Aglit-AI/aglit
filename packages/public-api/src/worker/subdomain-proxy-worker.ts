@@ -53,6 +53,7 @@ const ALWAYS_LOG_EVENT_TYPES = new Set([
 const SUBDOMAIN_HASH_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/i;
 const DEVICE_API_SUBDOMAIN_SUFFIX = '-api';
 const DEVICE_ASSET_ORIGIN_CACHE_VERSION = '2';
+const DEVICE_BROWSER_ASSET_CACHE_VERSION = '1';
 const AGLIT_PROXY_TARGET_HOST_HEADER = 'x-aglit-proxy-target-host';
 const MODELS_PROXY_HOSTNAME = 'models.aglit.ai';
 const DEVICE_API_CORS_ALLOW_METHODS = 'GET, POST, PUT, PATCH, DELETE, OPTIONS';
@@ -583,6 +584,32 @@ const buildProxyRequest = (
   return new Request(url.toString(), requestInit as RequestInit);
 };
 
+const withVersionedDeviceShellAssets = async (response: Response): Promise<Response> => {
+  const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
+  if (!response.ok || !contentType.includes('text/html')) {
+    return response;
+  }
+
+  const html = await response.text();
+  const versionedHtml = html.replace(
+    /(\b(?:src|href)=["'])(\/assets\/[^"'?#]+)(?:\?[^"'#]*)?(#[^"']*)?(["'])/gi,
+    (_match, prefix: string, assetPath: string, fragment: string | undefined, quote: string) =>
+      `${prefix}${assetPath}?__aglit_browser_asset=${DEVICE_BROWSER_ASSET_CACHE_VERSION}${fragment ?? ''}${quote}`
+  );
+  if (versionedHtml === html) {
+    return new Response(html, response);
+  }
+
+  const headers = new Headers(response.headers);
+  headers.delete('content-length');
+  headers.delete('content-encoding');
+  return new Response(versionedHtml, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+};
+
 const isVanityStaticAssetRequestPath = (pathname: string): boolean =>
   VANITY_REMOTE_ACCESS_ROOT_ASSET_PATHS.has(pathname) ||
   VANITY_STATIC_ASSET_PREFIXES.some(prefix => pathname.startsWith(prefix)) ||
@@ -931,7 +958,9 @@ app.all('*', async c => {
         c.env as Env
       );
     }
-    return withDeviceApiCors(response, c.req.raw, c.env as Env);
+    const browserSafeResponse =
+      c.req.method === 'GET' ? await withVersionedDeviceShellAssets(response) : response;
+    return withDeviceApiCors(browserSafeResponse, c.req.raw, c.env as Env);
   }
 
   if (
