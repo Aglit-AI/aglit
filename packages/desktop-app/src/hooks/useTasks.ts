@@ -415,38 +415,62 @@ export function useTasks(options?: {
         });
       }
       const loadScopeTasks = async (scope: TaskEmployeeScope): Promise<Task[]> => {
-        const result = await executeTool({
-          toolName: 'p1_task',
-          args: {
-            action: 'list',
-            _fastList: true,
-            _prioritizeActionable: true,
-            limit: 100,
+        const loadedTasks: ApiTask[] = [];
+        const seenCursors = new Set<string>();
+        let cursor: string | undefined;
+
+        do {
+          const result = await executeTool({
+            toolName: 'p1_task',
+            args: {
+              action: 'list',
+              _fastList: true,
+              _prioritizeActionable: true,
+              limit: 100,
+              ...(cursor ? { cursor } : {}),
+              ...(scope.workspaceId ? { workspaceId: scope.workspaceId } : {}),
+              ...(scope.workspaceId ? { _strictWorkspaceScope: true } : {}),
+            },
+            x_aglit_ai_tool_reason: 'UI: List tasks',
+            x_aglit_ai_risk_score: 10,
+            ...(scope.agentId ? { agentId: scope.agentId } : {}),
             ...(scope.workspaceId ? { workspaceId: scope.workspaceId } : {}),
-            ...(scope.workspaceId ? { _strictWorkspaceScope: true } : {}),
-          },
-          x_aglit_ai_tool_reason: 'UI: List tasks',
-          x_aglit_ai_risk_score: 10,
-          ...(scope.agentId ? { agentId: scope.agentId } : {}),
-          ...(scope.workspaceId ? { workspaceId: scope.workspaceId } : {}),
-          ...(scope.deviceId ? { deviceId: scope.deviceId } : {}),
-        });
-        const toolCompletedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
-        if (!result.success || !result.data) {
-          if (shouldLogTaskTiming) {
-            console.info('[desktop useTasks] request:error', {
-              requestId,
-              workspaceId: scope.workspaceId,
-              agentId: scope.agentId,
-              deviceId: scope.deviceId,
-              elapsedMs: Math.round(toolCompletedAt - requestStartedAt),
-              error: result.error || 'Failed to list tasks',
-            });
+            ...(scope.deviceId ? { deviceId: scope.deviceId } : {}),
+          });
+          if (!result.success || !result.data) {
+            const toolCompletedAt =
+              typeof performance !== 'undefined' ? performance.now() : Date.now();
+            if (shouldLogTaskTiming) {
+              console.info('[desktop useTasks] request:error', {
+                requestId,
+                workspaceId: scope.workspaceId,
+                agentId: scope.agentId,
+                deviceId: scope.deviceId,
+                elapsedMs: Math.round(toolCompletedAt - requestStartedAt),
+                error: result.error || 'Failed to list tasks',
+              });
+            }
+            throw new Error(result.error || 'Failed to list tasks');
           }
-          throw new Error(result.error || 'Failed to list tasks');
-        }
+
+          const page = result.data as {
+            tasks?: ApiTask[];
+            hasMore?: boolean;
+            nextCursor?: string;
+          };
+          loadedTasks.push(...(page.tasks ?? []));
+          const nextCursor = page.nextCursor?.trim();
+          if (!page.hasMore || !nextCursor || seenCursors.has(nextCursor)) {
+            cursor = undefined;
+          } else {
+            seenCursors.add(nextCursor);
+            cursor = nextCursor;
+          }
+        } while (cursor);
+
+        const toolCompletedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
         // Cast to ApiTask[] since P1SystemTaskOutput.tasks has compatible but structurally different types
-        const tasks = ((result.data.tasks ?? []) as ApiTask[]).map(task => ({
+        const tasks = loadedTasks.map(task => ({
           ...normalizeTask(task),
           ...(scope.deviceId ? { __remoteDeviceId: scope.deviceId } : {}),
           ...(scope.workspaceId ? { __remoteWorkspaceId: scope.workspaceId } : {}),

@@ -145,7 +145,7 @@ Keep the final response short and concrete with proof counts and publish follow-
     { phrase: 'Use 4 of my real photos and create 4 great backgrounds.' },
     { phrase: 'Turn one of today’s generated backgrounds into a short animated video.' },
     { phrase: 'Generate 2 personalized Suno songs from my Spotify taste.' },
-    { phrase: 'Refresh my Daily Glint: 4 images, 1 video, and 2 songs.' },
+    { phrase: 'Create a fresh personalization pack: 4 images, 1 video, and 2 songs.' },
     { phrase: 'Use my recent photos and make a clean high-quality visual pack.' },
   ],
   introductionPhrases: [],
@@ -212,7 +212,7 @@ Keep the final response short and concrete with proof counts and publish follow-
     },
     custom_web_gemini: {
       customDescription:
-        'Secondary still-image generator/editor fallback for Daily Glint still keyframes when ChatGPT is unavailable. Use linked Gemini skill for exact login, upload, recovery, and download behavior. Current supported direct actions are login_with_google and send_message.',
+        'Secondary still-image generator/editor fallback for personalization still keyframes when ChatGPT is unavailable. Use linked Gemini skill for exact login, upload, recovery, and download behavior. Current supported direct actions are login_with_google and send_message.',
       allowedActions: ['login_with_google', 'send_message'],
     },
     custom_web_grok: {
@@ -222,7 +222,7 @@ Keep the final response short and concrete with proof counts and publish follow-
     },
     custom_web_suno: {
       customDescription:
-        'Primary music generator for Daily Glint songs. Use action="send_message" for generation requests and generate exactly 2 songs grounded in Spotify taste signals.',
+        'Primary music generator for personalization songs. Use action="send_message" for generation requests and generate exactly 2 songs grounded in Spotify taste signals.',
       allowedActions: ['login_with_google', 'send_message'],
     },
     custom_web_instagram: {
