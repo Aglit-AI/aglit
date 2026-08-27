@@ -5397,6 +5397,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         : String(query);
       promptParts.push(userQuery);
       const effectivePrompt = promptParts.join('\n\n');
+      const boundedFreshRecoveryPrompt = [
+        systemPromptForSession ? `System: ${systemPromptForSession}` : null,
+        attachmentPromptSection || null,
+        userQuery,
+      ]
+        .filter((part): part is string => Boolean(part))
+        .join('\n\n');
 
       if (!effectiveProviderForAgent) {
         throw new Error('No provider configured for agent or request.');
@@ -5407,14 +5414,20 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         attachmentPromptSection,
         userQuery,
       });
-      const invocationPrompt = effectiveCodexResumeSessionId ? nativeResumePrompt : effectivePrompt;
+      let codexResumeSessionIdForAttempt = effectiveCodexResumeSessionId;
+      let invocationPromptForAttempt = effectiveCodexResumeSessionId
+        ? nativeResumePrompt
+        : effectivePrompt;
+      let codexInvalidNativeResumeObserved = false;
+      let codexFreshRecoveryAttempted = false;
+      const codexMissingToolOutputMessage = 'Custom tool call output is missing for call id:';
       appendSessionProviderDebugLog(sessionPath, 'provider_dispatch_prepared', {
         agentId,
         sessionId: actualSessionId,
         provider: effectiveProviderForAgent,
         model: effectiveModelForAgent,
         elapsedMs: Math.round(performance.now() - requestReceivedAt),
-        promptChars: invocationPrompt.length,
+        promptChars: invocationPromptForAttempt.length,
         hasConversationPrefill: Boolean(conversationPrefill),
         recommendedCustomToolCount: recommendedCustomTools.length,
         recommendedSkillCount: recommendedSkills.length,
@@ -5683,6 +5696,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           transientProviderRetryAttempt: number = 0
         ): void => {
           resetAglitAttemptState();
+          codexInvalidNativeResumeObserved = false;
           perfLog(
             `[PERF] startInvocation dispatch after ${(performance.now() - requestReceivedAt).toFixed(1)}ms`
           );
@@ -5751,7 +5765,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               agentId,
               sessionId: actualSessionId,
               sessionPath,
-              prompt: invocationPrompt,
+              prompt: invocationPromptForAttempt,
               model: invocationModel ?? null,
               agentConfig,
               workingDirectory: invocationWorkingDirectory,
@@ -5759,7 +5773,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               toolCatalogSection,
               imageAttachment: requestImageAttachment,
               disableTools: disableToolsRequested,
-              codexResumeSessionId: effectiveCodexResumeSessionId,
+              codexResumeSessionId: codexResumeSessionIdForAttempt,
               additionalEnv: additionalEnvForAttempt,
             })
             .then(async (invocationHandle: ProviderInvocationHandle) => {
@@ -6090,8 +6104,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 provider: effectiveProviderForAgent,
                 model: effectiveModelForAgent ?? undefined,
                 autoApproveTools: sessionAutoApproveTools,
-                ...(effectiveCodexResumeSessionId
-                  ? { codexSessionId: effectiveCodexResumeSessionId }
+                ...(codexResumeSessionIdForAttempt
+                  ? { codexSessionId: codexResumeSessionIdForAttempt }
                   : {}),
                 // Do not re-apply prewarm hidden flags here: the entry may have already been
                 // claimed/unhidden by an incoming user message while the invocation was starting.
@@ -6321,6 +6335,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 if (!event || typeof event !== 'object') {
                   return;
                 }
+                if (
+                  codexResumeSessionIdForAttempt &&
+                  JSON.stringify(event).includes(codexMissingToolOutputMessage)
+                ) {
+                  codexInvalidNativeResumeObserved = true;
+                }
                 const codexNativeSessionId =
                   effectiveProviderForAgent === 'codex' &&
                   event.type === 'session.created' &&
@@ -6511,6 +6531,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 const chunk = data.toString();
                 const stripped = stripAnsi(chunk);
                 appendStderrDetailHints(chunk);
+                if (
+                  codexResumeSessionIdForAttempt &&
+                  stripped.includes(codexMissingToolOutputMessage)
+                ) {
+                  codexInvalidNativeResumeObserved = true;
+                }
                 if (chunk.trim()) {
                   verboseLog(
                     `âš ï¸ [ProviderInvocationRouter][stderr:${effectiveProviderForAgent}]`,
@@ -6558,6 +6584,60 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   );
                 }
 
+                const providerAlreadyHandedOff =
+                  observedProviderSessionFinalized ||
+                  wasSessionFinalized(actualSessionId) ||
+                  observedProviderClarificationRequested ||
+                  wasSessionClarificationRequested(actualSessionId) ||
+                  observedProviderNaturalYield;
+                if (
+                  invocationProvider === 'codex' &&
+                  codexResumeSessionIdForAttempt &&
+                  codexInvalidNativeResumeObserved &&
+                  !codexFreshRecoveryAttempted &&
+                  !providerAlreadyHandedOff
+                ) {
+                  const invalidCodexSessionId = codexResumeSessionIdForAttempt;
+                  codexFreshRecoveryAttempted = true;
+                  codexResumeSessionIdForAttempt = null;
+                  // Keep recovery bounded even if an ordinary follow-up (rather than a task-run
+                  // recovery) encountered the corrupt native thread.
+                  invocationPromptForAttempt = boundedFreshRecoveryPrompt;
+                  providerErrorWithSpecificMessageObserved = false;
+                  providerErrorDetailHint = null;
+                  stderrLineBuffer = '';
+                  try {
+                    fs.writeFileSync(
+                      path.join(sessionPath, 'codex-resume-disposition.json'),
+                      JSON.stringify(
+                        {
+                          disposition: 'fresh_recovery_after_invalid_native_state',
+                          reason: 'native_resume_missing_custom_tool_output',
+                          invalidCodexSessionId,
+                          historyReplay: false,
+                          toolsReattached: disableToolsRequested !== true,
+                          updatedAt: new Date().toISOString(),
+                        },
+                        null,
+                        2
+                      ),
+                      'utf8'
+                    );
+                  } catch (error) {
+                    console.warn(
+                      '[ProviderInvocationRouter] Failed to persist fresh Codex recovery disposition:',
+                      error
+                    );
+                  }
+                  console.warn(
+                    `⚠️ [ProviderInvocationRouter] Codex native session ${invalidCodexSessionId} has incomplete tool state; retrying session ${actualSessionId} once with bounded fresh recovery`
+                  );
+                  setTimeout(() => {
+                    startInvocationAttempt(capacityRetryAttempt, transientProviderRetryAttempt);
+                  }, 150);
+                  return;
+                }
+
                 const providerEventDetails =
                   providerEventPayload?.details &&
                   typeof providerEventPayload.details === 'object' &&
@@ -6591,12 +6671,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   }
                 }
 
-                const providerAlreadyHandedOff =
-                  observedProviderSessionFinalized ||
-                  wasSessionFinalized(actualSessionId) ||
-                  observedProviderClarificationRequested ||
-                  wasSessionClarificationRequested(actualSessionId) ||
-                  observedProviderNaturalYield;
                 if (
                   trimmedAssistantResponse &&
                   trimmedAssistantResponse.trim() &&
