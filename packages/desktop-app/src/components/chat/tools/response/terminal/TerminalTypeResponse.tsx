@@ -1,12 +1,8 @@
-import { useTypedTranslation } from '@/i18n';
-
 import { memo, useMemo } from 'react';
 
 import { P1TerminalTypeOutput } from '@aglit-ai/types';
-import { Terminal } from 'lucide-react';
 
 import { TerminalStreamView } from '../../../live-stream/TerminalStreamView';
-import { ToolPreviewHeader } from '../../components/ToolPreviewHeader';
 import { ToolResponseProps, extractTypedOutput, normalizeTerminalOutput } from '../../shared';
 
 const resolveBusinessOutput = (value: unknown): string | undefined => {
@@ -42,7 +38,6 @@ interface TerminalTypeResponseProps extends ToolResponseProps {
 /** Response preview for p1_terminal (action=type) - shows command output */
 export const TerminalTypeResponse = memo(
   ({ args, result, isError, _meta, renderOutputPreview = true }: TerminalTypeResponseProps) => {
-    const { t } = useTypedTranslation();
     const typedResult = extractTypedOutput<P1TerminalTypeOutput>(result, _meta);
 
     const command =
@@ -78,12 +73,8 @@ export const TerminalTypeResponse = memo(
     }
 
     return (
-      <div className="min-w-0 space-y-2">
-        <ToolPreviewHeader
-          icon={<Terminal size={12} />}
-          title={t('toolPreviews.terminal.snapshot')}
-        />
-        <div className="h-[128px] min-h-[84px] w-full overflow-hidden rounded-lg">
+      <div className="min-w-0">
+        <div className="h-[120px] min-h-[84px] w-full overflow-hidden rounded-lg">
           <TerminalStreamView
             content={
               renderOutputPreview
@@ -92,11 +83,8 @@ export const TerminalTypeResponse = memo(
                   ? `$ ${normalizedCommand}`
                   : ''
             }
-            title={
-              commandSuccess
-                ? t('toolResponse.commandExecuted')
-                : t('toolResponse.commandFailed', { exitCode: exitCode ?? '?' })
-            }
+            title={commandSuccess ? undefined : `Command failed (exit ${exitCode ?? '?'})`}
+            showHeader={!commandSuccess}
             variant="compact"
             interactive={false}
             autoFocusTerminal={false}

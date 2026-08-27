@@ -3,6 +3,7 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo } from 'react';
 
+import { CodePreview } from '../../../live-stream/CodePreview';
 import { RequestHeader } from '../../components/BaseToolPreview';
 import { redactSessionPathForDisplay } from '../../filePathPrivacy';
 import { ToolRequestProps } from '../../shared';
@@ -44,21 +45,20 @@ ViewTerminalRequest.displayName = 'ViewTerminalRequest';
 
 // p1_terminal (action=change_directory)
 export const ChangeDirectoryRequest = memo(({ args }: ToolRequestProps) => {
-  const { t } = useTypedTranslation();
   const path =
     (typeof args.path === 'string' ? args.path : undefined) ??
     (typeof args.cwd === 'string' ? args.cwd : undefined) ??
     (typeof args.workingDirectory === 'string' ? args.workingDirectory : undefined) ??
     (typeof args.working_directory === 'string' ? args.working_directory : undefined);
   const displayPath = redactSessionPathForDisplay(path);
-  const reason = args.x_aglit_ai_tool_reason as string | undefined;
-
   return (
-    <div className="space-y-1">
-      <RequestHeader title={t('toolRequest.changeDirectory')} reason={reason} />
-      {displayPath && (
-        <code className="block text-[10px] text-slate-400 font-mono break-all">{displayPath}</code>
-      )}
+    <div className="min-w-0">
+      <CodePreview
+        value={displayPath ? `$ cd ${displayPath}` : '$ cd'}
+        language="bash"
+        textSize="xs"
+        className="max-h-[120px] rounded-lg"
+      />
     </div>
   );
 });

@@ -9,9 +9,9 @@ import { memo } from 'react';
 import { FileText, ShieldAlert } from 'lucide-react';
 
 import {
+  SplitDiffPreview,
   extractPatchFilePath,
   sanitizeDiffDisplayText,
-  SplitDiffPreview,
 } from '../../../live-stream/SplitDiffPreview';
 import { FilePreviewSurface } from '../../../shared/FilePreviewSurface';
 import { ScreenshotPreview } from '../../../tool-previews/screenshot-preview';
@@ -352,21 +352,29 @@ FileImageToTextRequest.displayName = 'FileImageToTextRequest';
 // p1_file_search
 export const FileSearchRequest = memo(({ args }: ToolRequestProps) => {
   const action = typeof args.action === 'string' ? args.action.toLowerCase() : undefined;
-  const queryCandidates = [args.pattern, args.query, args.file_pattern, args.glob, args.path];
+  const queryCandidates = [args.pattern, args.query, args.file_pattern, args.glob];
   const query = queryCandidates.find(
     candidate => typeof candidate === 'string' && candidate.trim().length > 0
   ) as string | undefined;
   const displayQuery = redactSessionPathsInText(query);
+  const displayPath = redactSessionPathForDisplay(
+    typeof args.path === 'string' ? args.path : undefined
+  );
   const label =
     action === 'search_content'
-      ? 'Content search'
+      ? 'Searching file contents'
       : action === 'search_paths'
-        ? 'File path search'
-        : 'File search';
+        ? 'Finding files'
+        : 'Searching files';
   return (
-    <div className="space-y-1 text-[10px] text-slate-300">
-      <div className="font-medium text-slate-100">{label}</div>
-      <div className="font-mono break-all">{displayQuery ?? '(empty query)'}</div>
+    <div className="flex h-[120px] min-w-0 flex-col justify-center gap-1 text-neutral-900">
+      <div className="text-xs font-medium">{label}</div>
+      {displayQuery ? (
+        <div className="truncate font-mono text-[11px] text-neutral-700">“{displayQuery}”</div>
+      ) : null}
+      {displayPath ? (
+        <div className="truncate text-[10px] text-neutral-500">in {displayPath}</div>
+      ) : null}
     </div>
   );
 });

@@ -1,8 +1,5 @@
-import { memo } from 'react';
+import { memo, useEffect, useState } from 'react';
 
-import { CheckCircle2, Clock } from 'lucide-react';
-
-import { ToolPreviewHeader } from '../../components/ToolPreviewHeader';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
 
 /** Actual tool output format from wait-tool.ts */
@@ -34,28 +31,37 @@ export const WaitResponse = memo(({ args, result, isError, _meta }: ToolResponse
           : null;
   const stillWaiting = !isError && typedResult?.isExecuting === true;
   const success = !isError && !stillWaiting && actualSeconds !== null;
-  const label = isError
-    ? 'Wait did not complete'
-    : stillWaiting
-      ? 'Still waiting'
-      : success
-        ? `Waited ${actualSeconds.toFixed(1)}s`
-        : requestedSeconds !== null
-          ? `Waiting ${requestedSeconds.toFixed(1)}s`
-          : 'Waiting';
+  const initialRemaining = Math.max(0, Math.ceil((requestedSeconds ?? 0) - (actualSeconds ?? 0)));
+  const [remaining, setRemaining] = useState(initialRemaining);
+
+  useEffect(() => {
+    setRemaining(initialRemaining);
+    if (!stillWaiting) return;
+    const interval = window.setInterval(() => {
+      setRemaining(current => Math.max(0, current - 1));
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [initialRemaining, stillWaiting]);
 
   return (
-    <div className="text-black">
-      <ToolPreviewHeader
-        icon={success ? <CheckCircle2 size={12} /> : <Clock size={12} />}
-        title={label}
-        tone={isError ? 'error' : success ? 'success' : 'warning'}
-      />
-      {requestedSeconds !== null && actualSeconds !== null ? (
-        <div className="mt-0.5 text-[10px] text-black/65">
-          Requested {requestedSeconds.toFixed(1)}s · elapsed {actualSeconds.toFixed(1)}s
+    <div className="flex h-[120px] flex-col items-center justify-center gap-2 text-center text-neutral-900">
+      {stillWaiting ? (
+        <>
+          <div className="text-2xl font-semibold tabular-nums">{remaining}s</div>
+          <div className="text-xs font-medium">Continuing automatically</div>
+          <div className="text-[10px] text-neutral-500">
+            Want a different approach? Send a follow-up.
+          </div>
+        </>
+      ) : (
+        <div className={`text-sm font-medium ${isError ? 'text-rose-600' : ''}`}>
+          {isError
+            ? 'Wait did not complete'
+            : success
+              ? `Continued after ${actualSeconds.toFixed(1)}s`
+              : 'Continuing'}
         </div>
-      ) : null}
+      )}
     </div>
   );
 });

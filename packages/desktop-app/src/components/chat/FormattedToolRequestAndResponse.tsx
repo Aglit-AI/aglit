@@ -408,7 +408,9 @@ const renderFallbackGrid = (
 };
 
 const renderFallbackSummary = (title: string, isError = false): React.ReactElement => (
-  <ToolPreviewHeader title={title} tone={isError ? 'error' : 'default'} />
+  <div className="flex min-h-[120px] items-center justify-center text-center">
+    <ToolPreviewHeader title={title} tone={isError ? 'error' : 'default'} />
+  </div>
 );
 
 const toTrimmedString = (value: unknown): string | null => {

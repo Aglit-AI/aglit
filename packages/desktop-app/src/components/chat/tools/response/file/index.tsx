@@ -66,6 +66,29 @@ function extractContentText(content: unknown): string | null {
   return textChunks.join('\n');
 }
 
+function extractSearchPreviewLines(value: string | null | undefined): string[] {
+  if (!value?.trim()) return [];
+  let displayValue = value.trim();
+  try {
+    const parsed = JSON.parse(displayValue) as Record<string, unknown>;
+    const nested = parsed.matches ?? parsed.output ?? parsed.text;
+    if (typeof nested === 'string') displayValue = nested;
+  } catch {
+    // Human-readable search output is already the preferred format.
+  }
+  return displayValue
+    .split('\n')
+    .map(line => line.trim())
+    .filter(
+      line =>
+        line.length > 0 &&
+        !line.startsWith('[Tool Execution ID:') &&
+        !/^Found \d+ (?:matches|files)/iu.test(line) &&
+        !/^[{}\[\],]+$/u.test(line)
+    )
+    .slice(0, 6);
+}
+
 // p1_file_view
 export const FileViewResponse = memo(
   ({ args, isError, result, _meta, sessionId }: ToolResponseProps) => {
@@ -453,10 +476,8 @@ export const FileSearchResponse = memo(({ args, isError, result, _meta }: ToolRe
     matchCount?: number;
     searchPath?: string;
     searchMode?: string;
+    files?: string[];
   }>(result, _meta);
-  const meta = (output as { _meta?: Record<string, unknown> } | null)?._meta;
-  const metaWindowId =
-    meta && typeof meta.windowId === 'string' ? (meta.windowId as string) : undefined;
   const matches = output?.matches;
   const matchCount = output?.matchCount;
   const searchPath = output?.searchPath || argsPath;
@@ -481,32 +502,40 @@ export const FileSearchResponse = memo(({ args, isError, result, _meta }: ToolRe
         : t('toolResponse.searchResults')
     : t('toolResponse.searchFailed');
   const displayMatches = redactSessionPathsInText(matches || contentText);
+  const previewLines = Array.isArray(output?.files)
+    ? output.files.slice(0, 6).map(file => redactSessionPathsInText(file) ?? file)
+    : extractSearchPreviewLines(displayMatches);
+  const subject = pattern || query || filePattern || glob;
+  const resultLabel =
+    typeof matchCount === 'number'
+      ? `${matchCount} ${isContentSearch ? 'match' : 'file'}${matchCount === 1 ? '' : 's'} found`
+      : searchTitle;
   return (
-    <div className="space-y-1.5 text-black" data-testid="file-search-response-card">
+    <div
+      className="flex h-[120px] min-w-0 flex-col justify-center gap-1.5 text-black"
+      data-testid="file-search-response-card"
+    >
       <ToolPreviewHeader
         icon={hasError ? <XCircle size={12} /> : <File size={12} />}
-        title={searchTitle}
+        title={hasError ? searchTitle : resultLabel}
         tone={hasError ? 'error' : 'default'}
       />
-      {hasError ? <div className="text-[10px] text-rose-600">{searchTitle}</div> : null}
-      {displaySearchPath && (
-        <div className="px-0.5 text-[10px] font-mono text-black/60 break-all">
+      {subject || displaySearchPath ? (
+        <div className="truncate text-[10px] text-black/55">
+          {subject ? `“${subject}”` : ''}
+          {subject && displaySearchPath ? ' in ' : ''}
           {displaySearchPath}
         </div>
-      )}
-      <KeyValueGrid
-        rows={[
-          { label: t('toolResponse.labels.matches'), value: matchCount },
-          { label: t('toolResponse.labels.mode'), value: searchMode },
-          { label: 'Pattern', value: pattern || query || filePattern || glob },
-          { label: t('toolResponse.labels.window'), value: metaWindowId, mono: true },
-        ]}
-      />
-      {displayMatches && (
-        <pre className="max-h-[96px] overflow-x-auto border-t border-black/10 px-0.5 pt-1.5 font-mono text-[9px] leading-tight text-black/80">
-          {displayMatches.length > 1200 ? displayMatches.slice(0, 1200) + '\n...' : displayMatches}
-        </pre>
-      )}
+      ) : null}
+      {previewLines.length > 0 ? (
+        <ul className="min-w-0 space-y-0.5 border-t border-black/10 pt-1 font-mono text-[9px] leading-tight text-black/75">
+          {previewLines.map((line, index) => (
+            <li key={`${line}-${index}`} className="truncate">
+              {line}
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </div>
   );
 });

@@ -1403,7 +1403,7 @@ export const MessageItem = memo(function MessageItem({
 
             return (
               <>
-                {renderedPillEntries.length > 0 ? (
+                {renderedPillEntries.length > 0 && !formattedPreviewTool ? (
                   <div
                     ref={toolScrollContainerRef}
                     className="mt-3 flex flex-nowrap items-center gap-2 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-700/40 scrollbar-track-transparent"
@@ -1456,7 +1456,7 @@ export const MessageItem = memo(function MessageItem({
                         onToolBadgeClick?.(formattedPreviewTool);
                       }
                     }}
-                    className={`relative mt-3 w-full max-w-[56rem] cursor-pointer overflow-hidden rounded-[14px] border border-neutral-200 bg-white p-3 text-neutral-900 shadow-sm transition hover:border-neutral-300 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-sky-400/40 ${COMPACT_TOOL_PREVIEW_HEIGHT_CLASS}`}
+                    className={`relative mt-3 w-full max-w-[56rem] cursor-pointer overflow-hidden text-neutral-900 focus:outline-none focus:ring-2 focus:ring-sky-400/40 ${COMPACT_TOOL_PREVIEW_HEIGHT_CLASS}`}
                   >
                     <div className="pointer-events-none h-full overflow-hidden" aria-hidden="true">
                       <TimelineToolPreviewProvider>
