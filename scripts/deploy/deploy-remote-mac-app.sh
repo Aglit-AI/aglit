@@ -2928,6 +2928,9 @@ def ensure_vm_launcher_display(vm_name):
     script = f'''#!/usr/bin/env bash
 set -euo pipefail
 
+# launchd uses a minimal PATH; Tart locates the Softnet helper by name.
+export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
 vm_name="${{AGLIT_TART_VM_NAME:-{vm_name}}}"
 tart_bin="${{AGLIT_TART_BIN:-{tart}}}"
 vm_display="${{AGLIT_TART_VM_DISPLAY:-{capture_display}}}"
@@ -7426,6 +7429,9 @@ def ensure_vm_launcher_display(vm_name):
     os.makedirs(launch_agent_dir, exist_ok=True)
     script = f'''#!/usr/bin/env bash
 set -euo pipefail
+
+# launchd uses a minimal PATH; Tart locates the Softnet helper by name.
+export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 vm_name="${{AGLIT_TART_VM_NAME:-{vm_name}}}"
 tart_bin="${{AGLIT_TART_BIN:-{tart}}}"
