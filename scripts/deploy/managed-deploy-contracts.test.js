@@ -75,6 +75,10 @@ test('managed fast deploys use low priority and cannot enable the SIGSTOP guard'
     deployScript,
     /AGLIT_VITE_MAX_PARALLEL_FILE_OPS\s*=\s*\n\s*process\.env\.AGLIT_VITE_MAX_PARALLEL_FILE_OPS \|\| '4'/
   );
+  assert.match(deployScript, /validate_local_source_revision/);
+  assert.match(deployScript, /AGLIT_MANAGED_DEPLOY_EXPECTED_REF:-origin\/master/);
+  assert.match(deployScript, /source app commit \$artifact_commit does not match \$expected_ref/);
+  assert.match(deployScript, /AGLIT_MANAGED_MAC_ALLOW_STALE_SOURCE=1 only for an audited rollback/);
   assert.match(
     deployScript,
     /AGLIT_DEPLOY_NODE_OLD_SPACE_MB\s*=\s*(?:\n\s*)?process\.env\.AGLIT_DEPLOY_NODE_OLD_SPACE_MB \|\| '2048'/

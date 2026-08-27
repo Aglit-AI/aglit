@@ -228,6 +228,43 @@ if [[ ! -d "$SOURCE_APP" ]]; then
   exit 1
 fi
 
+validate_local_source_revision() {
+  [[ -n "$R2_ARTIFACT_DESCRIPTOR" ]] && return 0
+  [[ "${AGLIT_MANAGED_MAC_ALLOW_STALE_SOURCE:-0}" == "1" ]] && return 0
+
+  local build_info="$SOURCE_APP/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/build-info.json"
+  if [[ ! -f "$build_info" ]]; then
+    build_info="$SOURCE_APP/Contents/Resources/app/dist-electron/desktop-app/build-info.json"
+  fi
+  if [[ ! -f "$build_info" ]]; then
+    echo "Managed deploy refused: source app is missing build-info.json: $SOURCE_APP" >&2
+    exit 1
+  fi
+
+  local artifact_commit artifact_dirty expected_ref expected_commit
+  artifact_commit="$(jq -r '.gitCommit // empty' "$build_info")"
+  artifact_dirty="$(jq -r '.dirty // true' "$build_info")"
+  expected_ref="${AGLIT_MANAGED_DEPLOY_EXPECTED_REF:-origin/master}"
+  expected_commit="$(git -C "$ROOT_DIR" rev-parse --verify "${expected_ref}^{commit}" 2>/dev/null || true)"
+  if [[ -z "$expected_commit" ]]; then
+    expected_ref="HEAD"
+    expected_commit="$(git -C "$ROOT_DIR" rev-parse --verify HEAD)"
+  fi
+
+  if [[ -z "$artifact_commit" || "$artifact_dirty" == "true" ]]; then
+    echo "Managed deploy refused: source app was built from an unidentified or dirty revision." >&2
+    echo "Rebuild with AGLIT_DEPLOY_SOURCE_COMMIT=$expected_commit, or set AGLIT_MANAGED_MAC_ALLOW_STALE_SOURCE=1 only for an audited rollback." >&2
+    exit 1
+  fi
+  if [[ "$artifact_commit" != "$expected_commit" ]]; then
+    echo "Managed deploy refused: source app commit $artifact_commit does not match $expected_ref ($expected_commit)." >&2
+    echo "Rebuild from the expected revision, or set AGLIT_MANAGED_MAC_ALLOW_STALE_SOURCE=1 only for an audited rollback." >&2
+    exit 1
+  fi
+}
+
+validate_local_source_revision
+
 if ! [[ "$SMOKE_WAIT_SECONDS" =~ ^[0-9]+$ ]]; then
   echo "--smoke-wait-seconds must be an integer" >&2
   exit 1
