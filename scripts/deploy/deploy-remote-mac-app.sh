@@ -6270,7 +6270,7 @@ mkdir -p {q(stage_dir)}
                         candidate_base_path = base_active.get('appPath')
                         candidate_base_label = base_active_id
                         if not candidate_base_path and not base_active_id:
-                            supervisor_process = base_status.get('process') or {}
+                            supervisor_process = base_supervisor.get('process') or {}
                             supervisor_app_path = supervisor_process.get('appPath')
                             if (
                                 isinstance(supervisor_app_path, str)
@@ -10814,7 +10814,7 @@ mkdir -p {q(stage_dir)}
                         candidate_base_path = base_active.get('appPath')
                         candidate_base_label = base_active_id
                         if not candidate_base_path and not base_active_id:
-                            supervisor_process = base_status.get('process') or {}
+                            supervisor_process = base_supervisor.get('process') or {}
                             supervisor_app_path = supervisor_process.get('appPath')
                             if (
                                 isinstance(supervisor_app_path, str)
