@@ -429,7 +429,7 @@ for (const device of devices) {
   } catch {}
 }
 '
-  )
+  ) || true
   if [[ -z "${AGLIT_HOST_IOS_BRIDGE_BIND:-}" && -n "$configured_ios_bridge_bind" ]]; then
     AGLIT_HOST_IOS_BRIDGE_BIND="$configured_ios_bridge_bind"
   fi
