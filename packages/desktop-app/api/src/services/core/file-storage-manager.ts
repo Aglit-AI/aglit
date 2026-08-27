@@ -104,7 +104,7 @@ export class FileStorageManager implements StorageInterface {
     this.sqliteNamespaces = new Set(
       (
         process.env.AGLIT_SQLITE_STORAGE_NAMESPACES ||
-        'tasks,task-runs/*,push-notification-dedupe,remote-access/snapshots,tool-metrics,managed-task-runtime,remote-access/mappings,remote-access/user-tunnels,workspaces'
+        'tasks,task-runs/*,push-notification-dedupe,remote-access/snapshots,tool-metrics,managed-task-runtime,remote-access/mappings,remote-access/user-tunnels,workspaces,chat-history-cache'
       )
         .split(',')
         .map(value => this.normalizeDatabaseName(value.trim()))

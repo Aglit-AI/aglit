@@ -149,6 +149,8 @@ const RECENT_PERSISTED_RESPONSE_CACHE_MS = Number.parseInt(
   process.env.AGLIT_RECENT_PERSISTED_RESPONSE_CACHE_MS || '30000',
   10
 );
+const RECENT_PERSISTED_RESPONSE_CACHE_MAX_LIMIT = 100;
+const RECENT_PERSISTED_RESPONSE_CACHE_MAX_ENTRIES = 20;
 const RECENT_SESSION_DIRECTORY_SELECTION_CACHE_MS = Number.parseInt(
   process.env.AGLIT_RECENT_SESSION_DIRECTORY_SELECTION_CACHE_MS || '60000',
   10
@@ -1035,6 +1037,13 @@ export class ChatHistoryService {
     );
   }
 
+  private isPersistableRecentConversationQuery(query: SessionHistoryQuery = {}): boolean {
+    return (
+      this.isCacheableRecentConversationQuery(query) &&
+      toNonNegativeInt(query.limit, 20) <= RECENT_PERSISTED_RESPONSE_CACHE_MAX_LIMIT
+    );
+  }
+
   private isUnderUplPressure(): boolean {
     if (process.env.NODE_ENV === 'test' && process.env.AGLIT_FORCE_UPL_PRESSURE !== '1') {
       return false;
@@ -1089,7 +1098,7 @@ export class ChatHistoryService {
     query: SessionHistoryQuery,
     cacheKey: string
   ): Promise<RecentConversationResponseCacheEntry | null> {
-    if (!this.isCacheableRecentConversationQuery(query)) return null;
+    if (!this.isPersistableRecentConversationQuery(query)) return null;
     try {
       const stored = await this.storageManager.get<RecentConversationResponseCacheEntry>(
         'chat-history-cache',
@@ -1209,22 +1218,19 @@ export class ChatHistoryService {
     if (!this.isCacheableRecentConversationQuery(query) || response.conversations.length === 0) {
       return;
     }
-    this.recentConversationResponseCache.set(cacheKey, {
+    const entry = {
       response,
       timestamp: Date.now(),
       elapsedMs,
-    });
-    void this.storageManager
-      .put('chat-history-cache', recentConversationPersistentCacheKey(cacheKey), {
-        response,
-        timestamp: Date.now(),
-        elapsedMs,
-      } satisfies RecentConversationResponseCacheEntry)
-      .catch(error => {
+    } satisfies RecentConversationResponseCacheEntry;
+    this.recentConversationResponseCache.set(cacheKey, entry);
+    if (this.isPersistableRecentConversationQuery(query)) {
+      void this.persistRecentConversationResponse(cacheKey, entry).catch(error => {
         console.warn('[SessionHistoryService] Failed to persist recent conversations', {
           error: error instanceof Error ? error.message : String(error),
         });
       });
+    }
     if (this.recentConversationResponseCache.size > 20) {
       const oldestKey = this.recentConversationResponseCache.keys().next().value;
       if (oldestKey) {
@@ -1235,6 +1241,25 @@ export class ChatHistoryService {
       this.recentConversationSlowUntil =
         Date.now() + Math.max(0, positiveNumberOr(UPL_RECENT_SLOW_COOLDOWN_MS, 30000));
     }
+  }
+
+  private async persistRecentConversationResponse(
+    cacheKey: string,
+    entry: RecentConversationResponseCacheEntry
+  ): Promise<void> {
+    const database = 'chat-history-cache';
+    const persistentKey = recentConversationPersistentCacheKey(cacheKey);
+    await this.storageManager.put(database, persistentKey, entry);
+
+    // Query shape (agent, workspace, auth scope, limit) can vary indefinitely. Keep the durable
+    // restart cache bounded; it is only an accelerator and canonical session files remain the
+    // source of truth. SQLite makes this list/delete pruning incremental instead of rewriting all
+    // cached responses.
+    const keys = await this.storageManager.list(database, 'recent:v2:');
+    const excessKeys = keys
+      .filter(key => key !== persistentKey)
+      .slice(0, Math.max(0, keys.length - RECENT_PERSISTED_RESPONSE_CACHE_MAX_ENTRIES));
+    await Promise.all(excessKeys.map(key => this.storageManager.delete(database, key)));
   }
 
   private async _getRecentConversationsImpl(

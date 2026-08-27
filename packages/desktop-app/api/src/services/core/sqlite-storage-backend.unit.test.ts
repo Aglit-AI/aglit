@@ -42,6 +42,24 @@ describe('SqliteStorageBackend', () => {
     expect(fs.statSync(legacyPath).mtimeMs).toBe(legacyMtime);
   });
 
+  it('discards a legacy whole-file chat cache instead of importing it', async () => {
+    const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sqlite-chat-cache-'));
+    const legacyPath = path.join(userData, 'chat-history-cache.json');
+    fs.writeFileSync(
+      legacyPath,
+      JSON.stringify({ 'recent:v2:legacy': { response: { conversations: [{ id: 'old' }] } } })
+    );
+    const backend = createBackend(userData);
+
+    await expect(backend.get('chat-history-cache', 'recent:v2:legacy')).resolves.toBeNull();
+    expect(fs.existsSync(legacyPath)).toBe(false);
+
+    await backend.put('chat-history-cache', 'recent:v2:current', { value: 'current' });
+    await expect(backend.get('chat-history-cache', 'recent:v2:current')).resolves.toEqual({
+      value: 'current',
+    });
+  });
+
   it('supports concurrent backend instances through WAL', async () => {
     const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sqlite-storage-wal-'));
     const first = createBackend(userData);

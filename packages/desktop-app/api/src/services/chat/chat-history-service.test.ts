@@ -139,6 +139,25 @@ describe('ChatHistoryService', () => {
     expect(scanSpy).toHaveBeenCalledTimes(1);
   });
 
+  it('does not persist oversized recent-conversation queries', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const put = jest.fn().mockResolvedValue(undefined);
+    const service = await createService(tmpRoot, undefined, undefined, { put });
+    const response = {
+      conversations: [{ id: 'large-query' }],
+      totalCount: 1,
+      hasMore: false,
+      scannedPaths: [],
+      lastScanTime: new Date(),
+    };
+    jest.spyOn(service as any, '_getRecentConversationsImpl').mockResolvedValue(response);
+
+    await expect(service.getRecentConversations({ limit: 1_000 })).resolves.toBe(response);
+    await new Promise(resolve => setImmediate(resolve));
+
+    expect(put).not.toHaveBeenCalled();
+  });
+
   const toExpectedHostFilePreviewUri = (_agentId: string, sessionId: string, filePath: string) =>
     `/session-assets/sessions/${encodeURIComponent(sessionId)}/host-file?path=${encodeURIComponent(
       filePath

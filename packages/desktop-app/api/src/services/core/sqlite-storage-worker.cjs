@@ -220,6 +220,12 @@ const upsertMigration = database.prepare(`
     legacy_mtime_ms = excluded.legacy_mtime_ms,
     migrated_at = excluded.migrated_at
 `);
+const deleteNamespaceEntries = database.prepare('DELETE FROM storage_entries WHERE namespace = ?');
+const resetDiscardableLegacyNamespace = runTransaction((namespace, legacyMtimeMs) => {
+  deleteNamespaceEntries.run(namespace);
+  upsertMigration.run(namespace, legacyMtimeMs, Date.now());
+});
+const discardableLegacyNamespaces = new Set(['chat-history-cache']);
 const importEntry = database.prepare(`
   INSERT INTO storage_entries(namespace, key, value, deleted, updated_at)
   VALUES (?, ?, ?, 0, ?)
@@ -261,6 +267,24 @@ function ensureLegacyImported(namespace, legacyPath) {
     if (error && error.code !== 'ENOENT') throw error;
   }
   const migration = selectMigration.get(namespace);
+  // Cache namespaces are derived entirely from canonical session data. Importing their old JSON
+  // snapshots would copy a potentially huge, obsolete whole-file cache into SQLite and delay the
+  // first request. Drop the legacy cache once; current SQLite entries remain authoritative after
+  // the legacy file is gone.
+  if (discardableLegacyNamespaces.has(namespace) && legacyMtimeMs > 0) {
+    resetDiscardableLegacyNamespace(namespace, legacyMtimeMs);
+    try {
+      fs.unlinkSync(legacyPath);
+    } catch (error) {
+      // The SQLite namespace has already been reset atomically. A concurrent draining generation
+      // may briefly hold or recreate the legacy file; a later generation will retry cleanup.
+      if (!error || error.code !== 'ENOENT') {
+        console.warn(`[sqlite-storage-worker] Could not remove legacy cache ${legacyPath}`);
+      }
+    }
+    checkedLegacyNamespaces.add(namespace);
+    return 0;
+  }
   if (migration && Number(migration.legacy_mtime_ms) >= legacyMtimeMs) {
     checkedLegacyNamespaces.add(namespace);
     return 0;
