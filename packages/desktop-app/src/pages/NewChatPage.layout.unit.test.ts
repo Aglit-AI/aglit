@@ -59,11 +59,12 @@ const readLastRule = (selector: string): string => readBlock(indexCss, selector,
 const narrowLayoutCss = readBlock(indexCss, '@media (max-width: 720px), (max-height: 560px)');
 
 describe('NewChatPage stream and composer layout', () => {
-  it('keeps task update summaries owned by the Tasks route', () => {
+  it('does not render task update summaries in primary routes', () => {
     expect(newChatPageSource).not.toContain('WorkspaceTaskReviewSummary');
     expect(newChatPageSource).not.toContain('reviewSummary=');
     expect(newChatPageSource).not.toContain('mobileReviewSummary=');
-    expect(tasksPageSource).toContain('data-tasks-review-summary-row="true"');
+    expect(tasksPageSource).not.toContain('WorkspaceTaskReviewSummary');
+    expect(tasksPageSource).not.toContain('data-tasks-review-summary-row="true"');
     expect(tasksPageSource).not.toContain('mobileReviewSummary=');
   });
 

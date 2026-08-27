@@ -22,7 +22,6 @@ import {
 } from 'lucide-react';
 
 import { typedApi } from '../api/desktop-api';
-import MarkdownRenderer from '../components/MarkdownRenderer';
 import { RecentConversationsPanel } from '../components/RecentConversationsPanel';
 import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceSelector';
 import { RemoteWorkspaceDeviceSelector } from '../components/aglit/RemoteWorkspaceDeviceSelector';
@@ -37,7 +36,6 @@ import { MIN_FLOATING_CHAT_VIEWPORT_WIDTH } from '../components/chat/multi-chat/
 import { ChatInputPanel } from '../components/chat/shared/ChatInputPanel';
 import { TaskBoardPanel, buildTaskIssueKeyMap } from '../components/tasks/TaskBoardPanel';
 import { TaskListPanel } from '../components/tasks/TaskListPanel';
-import { WorkspaceTaskReviewSummary } from '../components/tasks/WorkspaceTaskReviewSummary';
 import {
   pickDistinctTaskUpdate,
   sanitizeTaskPresentationText,
@@ -70,7 +68,6 @@ import {
   useUpdateTask,
 } from '../hooks/useTasks';
 import { useToast } from '../hooks/useToast';
-import { executeTool } from '../hooks/useToolsAPI';
 import { useAgentConfigStore } from '../stores/agentConfigStore';
 import { useAgentStore } from '../stores/agentStore';
 import {
@@ -93,10 +90,6 @@ import {
 import { matchesWorkspace, resolveManagedTaskSource } from '../utils/aglitWorkspace';
 import { isGenericConversationTitle } from '../utils/conversationDisplayTitle';
 import { navigateToRemoteScopedChatSession } from '../utils/remoteScopedNavigation';
-import {
-  extractWorkspaceTaskReviewTitle,
-  formatWorkspaceTaskReviewUpdatedAgo,
-} from '../utils/workspaceTaskReviewStorage';
 
 const TASKS_SHOW_UNLINKED_CHATS_STORAGE_KEY = 'aglit.tasks.show-unlinked-chats';
 
@@ -2079,13 +2072,6 @@ export const TasksPage = React.memo(function TasksPage() {
     TaskNotificationRecipientOption[]
   >([]);
   const [notificationRecipientsLoading, setNotificationRecipientsLoading] = React.useState(false);
-  const [taskSummaryOpen, setTaskSummaryOpen] = React.useState(false);
-  const [taskReviewArtifactStatus, setTaskReviewArtifactStatus] = React.useState<
-    'loading' | 'ready' | 'stale' | 'error'
-  >('loading');
-  const [taskReviewUpdateText, setTaskReviewUpdateText] = React.useState<string | null>(null);
-  const [taskReviewMarkdown, setTaskReviewMarkdown] = React.useState<string | null>(null);
-  const [taskReviewUpdatedAt, setTaskReviewUpdatedAt] = React.useState<number | null>(null);
   const [newTaskDialogOpen, setNewTaskDialogOpen] = React.useState(false);
   const [taskSettingsSummary, setTaskSettingsSummary] =
     React.useState<P1ChatConversationSummary | null>(null);
@@ -2951,73 +2937,6 @@ export const TasksPage = React.memo(function TasksPage() {
       tasksView === 'list' ? compareTaskListSummaries : compareSummariesByActivityDesc
     );
   }, [filteredTaskSummaries, selectedWeekTaskSummaries, tasksView]);
-  const taskArtifactSourceKey = React.useMemo(
-    () =>
-      JSON.stringify(
-        combinedTaskSummaries.map(summary => ({
-          id: summary.id,
-          status: summary.status,
-          preview: summary.preview,
-        }))
-      ),
-    [combinedTaskSummaries]
-  );
-  React.useEffect(() => {
-    const workspaceId = selectedWorkspaceTaskScopeId?.trim();
-    if (!workspaceId) return;
-    let disposed = false;
-    const maintainArtifacts = async () => {
-      try {
-        const result = await executeTool({
-          toolName: 'p1_task',
-          workspaceId,
-          args: {
-            action: 'summarize_workspace',
-            workspaceId,
-            rangeLabel: formatWeekRange(selectedWeekStartMs),
-            focus: false,
-          } as any,
-          userHidden: true,
-          hiddenFromConversation: true,
-          source: 'system',
-          x_aglit_ai_tool_reason: 'UI: Maintain bounded task review artifacts',
-          x_aglit_ai_risk_score: 20,
-        });
-        if (disposed || !result.success || result.isError) return;
-        const payload = result.data as Record<string, unknown> | undefined;
-        const nested = payload?.data as Record<string, unknown> | undefined;
-        const artifacts = (payload?.artifacts ?? nested?.artifacts) as
-          | {
-              quickSummary?: { markdown?: string; updatedAt?: number };
-              agentReview?: {
-                status?: 'loading' | 'ready' | 'stale' | 'error';
-                markdown?: string;
-                updatedAt?: number;
-              };
-            }
-          | undefined;
-        if (!artifacts) return;
-        const review = artifacts.agentReview;
-        setTaskReviewArtifactStatus(review?.status ?? 'loading');
-        if (review?.markdown) {
-          setTaskReviewMarkdown(review.markdown);
-          setTaskReviewUpdateText(extractWorkspaceTaskReviewTitle(review.markdown));
-        }
-        setTaskReviewUpdatedAt(review?.updatedAt ?? null);
-      } catch (error) {
-        if (!disposed) {
-          console.warn('[TasksPage] Failed to maintain task review artifacts:', error);
-        }
-      }
-    };
-    const debounce = window.setTimeout(() => void maintainArtifacts(), 600);
-    return () => {
-      disposed = true;
-      window.clearTimeout(debounce);
-    };
-  }, [selectedWeekStartMs, selectedWorkspaceTaskScopeId, taskArtifactSourceKey]);
-  const taskReviewHeaderText = taskReviewUpdateText;
-  const taskReviewUpdatedLabel = formatWorkspaceTaskReviewUpdatedAgo(taskReviewUpdatedAt);
   const previousTaskWeekStart = React.useMemo(() => {
     const previous = availableWeekStarts.filter(weekStart => weekStart < selectedWeekStartMs);
     return previous[previous.length - 1] ?? null;
@@ -3152,13 +3071,6 @@ export const TasksPage = React.memo(function TasksPage() {
       }}
     />
   );
-  const taskReviewSummary = (
-    <WorkspaceTaskReviewSummary
-      text={taskReviewHeaderText}
-      updatedLabel={taskReviewUpdatedLabel}
-      onOpen={() => setTaskSummaryOpen(true)}
-    />
-  );
   return (
     <div className="aglit-new-chat-surface aglit-tasks-surface relative flex h-full min-h-full flex-col overflow-hidden text-neutral-950">
       <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
@@ -3228,9 +3140,6 @@ export const TasksPage = React.memo(function TasksPage() {
               <span className="hidden min-w-0 flex-1 truncate px-1 text-xs font-medium text-slate-500 lg:inline lg:flex-none lg:px-2 lg:text-sm">
                 {formatWeekRange(selectedWeekStartMs)}
               </span>
-              <div className="lg:hidden" data-mobile-task-update-button="true">
-                {taskReviewSummary}
-              </div>
               <button
                 type="button"
                 onClick={() => setMobileTaskSearchOpen(open => !open)}
@@ -3365,12 +3274,6 @@ export const TasksPage = React.memo(function TasksPage() {
               />
             )}
           </section>
-          <div
-            className="hidden shrink-0 justify-end pt-3 lg:flex lg:w-full lg:justify-stretch lg:pt-4"
-            data-tasks-review-summary-row="true"
-          >
-            {taskReviewSummary}
-          </div>
         </main>
       </div>
       <NewTaskDialog
@@ -3402,56 +3305,6 @@ export const TasksPage = React.memo(function TasksPage() {
         onCancelTask={() => resolveTaskFromSettings('cancelled')}
         onMarkDuplicate={() => resolveTaskFromSettings('duplicate')}
       />
-      {taskSummaryOpen ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 px-4 py-6 backdrop-blur-sm">
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="task-summary-dialog-title"
-            className="flex max-h-[min(760px,92vh)] w-full max-w-[760px] flex-col overflow-hidden rounded-lg border border-neutral-200 bg-white text-neutral-950 shadow-2xl"
-          >
-            <div className="flex items-start justify-between gap-4 border-b border-neutral-100 px-5 py-4">
-              <div className="min-w-0">
-                <h2 id="task-summary-dialog-title" className="text-lg font-semibold leading-6">
-                  Agent Review
-                </h2>
-                <p className="mt-1 text-sm font-medium leading-5 text-neutral-500">
-                  Evidence quality review from the workspace primary agent.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setTaskSummaryOpen(false)}
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-neutral-500 transition hover:bg-neutral-100 hover:text-neutral-900"
-                aria-label="Close task summary"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
-              {taskReviewArtifactStatus !== 'ready' ? (
-                <div
-                  className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900"
-                  data-task-review-artifact-status={taskReviewArtifactStatus}
-                >
-                  {taskReviewArtifactStatus === 'loading'
-                    ? 'Agent Review is being prepared in the background.'
-                    : taskReviewArtifactStatus === 'stale'
-                      ? 'Showing the previous Agent Review while a newer review is prepared.'
-                      : 'Agent Review is temporarily unavailable.'}
-                </div>
-              ) : null}
-              <MarkdownRenderer
-                content={
-                  taskReviewMarkdown ??
-                  '# Agent Review\n\nThe workspace primary agent review has not completed yet.'
-                }
-                className="prose prose-neutral prose-sm max-w-none"
-              />
-            </div>
-          </div>
-        </div>
-      ) : null}
     </div>
   );
 });

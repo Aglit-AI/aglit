@@ -14,10 +14,6 @@ const attachmentControlsSource = fs.readFileSync(
   path.resolve(__dirname, '../components/chat/shared/ChatAttachmentControls.tsx'),
   'utf8'
 );
-const taskReviewSummarySource = fs.readFileSync(
-  path.resolve(__dirname, '../components/tasks/WorkspaceTaskReviewSummary.tsx'),
-  'utf8'
-);
 const indexCss = fs.readFileSync(path.resolve(__dirname, '../index.css'), 'utf8');
 
 describe('TasksPage responsive controls', () => {
@@ -32,18 +28,15 @@ describe('TasksPage responsive controls', () => {
     expect(tasksPageSource).not.toContain('setTaskFiltersOpen');
   });
 
-  it('uses the selected date range and compact Agent Review control on small screens', () => {
+  it('uses the selected date range without a task summary section', () => {
     expect(tasksPageSource).toContain('className="min-w-0 truncate sm:hidden"');
     expect(tasksPageSource).toContain('{formatWeekRange(selectedWeekStartMs)}');
     expect(tasksPageSource).toContain('<span className="hidden lg:inline">This week</span>');
-    expect(taskReviewSummarySource).toContain('data-workspace-task-review-summary="true"');
-    expect(taskReviewSummarySource).toContain('aria-label="Open Agent Review"');
-    expect(taskReviewSummarySource).toContain('title="Open Agent Review"');
-    expect(taskReviewSummarySource).toContain('min-[721px]:block');
-    expect(taskReviewSummarySource).toContain('min-[721px]:w-full');
-    expect(tasksPageSource).toContain('data-tasks-review-summary-row="true"');
+    expect(tasksPageSource).not.toContain('WorkspaceTaskReviewSummary');
+    expect(tasksPageSource).not.toContain('data-tasks-review-summary-row="true"');
+    expect(tasksPageSource).not.toContain('data-mobile-task-update-button="true"');
     expect(tasksPageSource).not.toContain('mobileReviewSummary=');
-    expect(tasksPageSource).toContain('onOpen={() => setTaskSummaryOpen(true)}');
+    expect(tasksPageSource).not.toContain('setTaskSummaryOpen');
     expect(tasksPageSource).not.toContain('handleRefreshTaskSummary');
     expect(tasksPageSource).toContain(
       "tasksView === 'board' ? 'Switch to list view' : 'Switch to board view'"
