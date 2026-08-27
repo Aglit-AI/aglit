@@ -123,6 +123,27 @@ describe('deriveChatInputRuntimeState', () => {
     expect(state.showQueuePendingButton).toBe(false);
   });
 
+  it('lets a terminal system action override a stale streaming flag', () => {
+    const state = deriveChatInputRuntimeState({
+      ...baseParams,
+      activeSessionEntry: {
+        status: 'active',
+        isStreaming: true,
+        awaitingUserMessage: true,
+        pausedAction: {
+          tool: {
+            name: 'p1_system',
+            arguments: { action: 'respond_to_user', finalMessage: 'Finished.' },
+          },
+        } as any,
+      },
+    });
+
+    expect(state.sessionIsActive).toBe(true);
+    expect(state.stopAvailable).toBe(false);
+    expect(state.showQueuePendingButton).toBe(false);
+  });
+
   it('hides the queue plus button while a visible approval is pending', () => {
     const state = deriveChatInputRuntimeState({
       ...baseParams,

@@ -46,11 +46,11 @@ export const deriveSessionActivityState = (
   const isStopped = entry?.status === 'stopped';
   const isEnded = entry?.status === 'ended';
   const canShowRunControls = options?.optimisticRunActive === true || (!isStopped && !isEnded);
+  const hasInactiveAwaitingAction = isInactiveAwaitingUserAction(entry?.pausedAction);
   const hasInactiveAwaitingUserState =
     entry?.awaitingUserMessage === true &&
-    entry?.isStreaming !== true &&
     entry?.hasPendingApproval !== true &&
-    (entry.pausedAction == null || isInactiveAwaitingUserAction(entry.pausedAction));
+    (hasInactiveAwaitingAction || (entry?.isStreaming !== true && entry.pausedAction == null));
   const hasActiveStatus =
     entry?.status === 'active' && entry?.prewarm !== true && !hasInactiveAwaitingUserState;
   const hasActivePausedAction =
