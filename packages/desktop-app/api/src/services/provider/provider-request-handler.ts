@@ -5419,6 +5419,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         ? nativeResumePrompt
         : effectivePrompt;
       let codexInvalidNativeResumeObserved = false;
+      let codexInvalidNativeResumeTerminationRequested = false;
       let codexFreshRecoveryAttempted = false;
       const codexMissingToolOutputMessage = 'Custom tool call output is missing for call id:';
       appendSessionProviderDebugLog(sessionPath, 'provider_dispatch_prepared', {
@@ -5697,6 +5698,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         ): void => {
           resetAglitAttemptState();
           codexInvalidNativeResumeObserved = false;
+          codexInvalidNativeResumeTerminationRequested = false;
           perfLog(
             `[PERF] startInvocation dispatch after ${(performance.now() - requestReceivedAt).toFixed(1)}ms`
           );
@@ -5905,6 +5907,23 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                     error
                   );
                 }
+              };
+              const detectInvalidCodexNativeResume = (text: string): void => {
+                if (
+                  !codexResumeSessionIdForAttempt ||
+                  !text.includes(codexMissingToolOutputMessage)
+                ) {
+                  return;
+                }
+                codexInvalidNativeResumeObserved = true;
+                if (codexInvalidNativeResumeTerminationRequested) {
+                  return;
+                }
+                codexInvalidNativeResumeTerminationRequested = true;
+                console.warn(
+                  `⚠️ [ProviderInvocationRouter] Stopping corrupt Codex native resume ${codexResumeSessionIdForAttempt} before bounded recovery`
+                );
+                terminateChild('SIGTERM');
               };
 
               const maybeRecoverTransientProviderFailure = (options: {
@@ -6335,12 +6354,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 if (!event || typeof event !== 'object') {
                   return;
                 }
-                if (
-                  codexResumeSessionIdForAttempt &&
-                  JSON.stringify(event).includes(codexMissingToolOutputMessage)
-                ) {
-                  codexInvalidNativeResumeObserved = true;
-                }
+                detectInvalidCodexNativeResume(JSON.stringify(event));
                 const codexNativeSessionId =
                   effectiveProviderForAgent === 'codex' &&
                   event.type === 'session.created' &&
@@ -6531,12 +6545,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 const chunk = data.toString();
                 const stripped = stripAnsi(chunk);
                 appendStderrDetailHints(chunk);
-                if (
-                  codexResumeSessionIdForAttempt &&
-                  stripped.includes(codexMissingToolOutputMessage)
-                ) {
-                  codexInvalidNativeResumeObserved = true;
-                }
+                detectInvalidCodexNativeResume(stripped);
                 if (chunk.trim()) {
                   verboseLog(
                     `âš ï¸ [ProviderInvocationRouter][stderr:${effectiveProviderForAgent}]`,
