@@ -11337,22 +11337,22 @@ if (shouldRunRuntimeSupervisor) {
       }
 
       // Initialize services (this starts Express server)
-      let localDevPersistentPublisherLifecycle:
+      let localPersistentPublisherLifecycle:
         | ReturnType<typeof createElectronPersistentDesktopPublisherLifecycle>
         | undefined;
-      const localDevManagedDeviceId = isLocalDevRuntime
+      const localManagedDeviceId = !isSupervisedRuntimeGeneration
         ? (
             process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID ||
             process.env.AGLIT_MANAGED_DEVICE_ID ||
             ''
           ).trim()
         : '';
-      if (localDevManagedDeviceId) {
-        localDevPersistentPublisherLifecycle = createElectronPersistentDesktopPublisherLifecycle({
+      if (localManagedDeviceId) {
+        localPersistentPublisherLifecycle = createElectronPersistentDesktopPublisherLifecycle({
           BrowserWindow,
           ipcMain,
           userDataPath: PathManager.getUserDataPath(),
-          deviceId: localDevManagedDeviceId,
+          deviceId: localManagedDeviceId,
           publicApiBaseUrl:
             process.env.AGLIT_PERSISTENT_PUBLISHER_PUBLIC_API_BASE_URL?.trim() ||
             'http://127.0.0.1:8787',
@@ -11385,20 +11385,20 @@ if (shouldRunRuntimeSupervisor) {
           },
         });
         const buildInfo = getDesktopBuildInfo();
-        await localDevPersistentPublisherLifecycle.reconcile({
+        await localPersistentPublisherLifecycle.reconcile({
           appPath: __filename,
           fingerprint:
             buildInfo?.publisherFingerprint?.trim() ||
             `local-dev-${buildInfo?.buildId || 'source'}`,
         });
         registerLocalPersistentPublisherOrchestrator(request =>
-          localDevPersistentPublisherLifecycle!.orchestrate(request)
+          localPersistentPublisherLifecycle!.orchestrate(request)
         );
         app.once('before-quit', () => {
           registerLocalPersistentPublisherOrchestrator(null);
-          void localDevPersistentPublisherLifecycle?.close();
+          void localPersistentPublisherLifecycle?.close();
         });
-        console.log('[PersistentDesktopPublisher] Local development lifecycle ready');
+        console.log('[PersistentDesktopPublisher] Local lifecycle ready');
       }
       {
         const start = Date.now();
