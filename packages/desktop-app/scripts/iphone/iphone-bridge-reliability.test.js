@@ -8,6 +8,7 @@ const {
   createKeyedOperationGate,
   isDisconnectedOutput,
   isSafeWdaRetryAction,
+  isTartHostOnlyBind,
   isWdaTransportFailure,
 } = require('./iphone-bridge-reliability');
 
@@ -75,4 +76,19 @@ test('only retries read-only WDA actions after an ambiguous transport failure', 
   assert.equal(isSafeWdaRetryAction('source'), true);
   assert.equal(isSafeWdaRetryAction('tap'), false);
   assert.equal(isSafeWdaRetryAction('type'), false);
+});
+
+test('trusts only the active Tart bridge address as a tokenless VM bind', () => {
+  const interfaces = {
+    bridge100: [
+      { address: '192.168.2.1', family: 'IPv4' },
+      { address: 'fd06::1', family: 'IPv6' },
+    ],
+    en0: [{ address: '10.0.0.7', family: 'IPv4' }],
+  };
+
+  assert.equal(isTartHostOnlyBind('192.168.64.1', interfaces), true);
+  assert.equal(isTartHostOnlyBind('192.168.2.1', interfaces), true);
+  assert.equal(isTartHostOnlyBind('10.0.0.7', interfaces), false);
+  assert.equal(isTartHostOnlyBind('192.168.2.2', interfaces), false);
 });

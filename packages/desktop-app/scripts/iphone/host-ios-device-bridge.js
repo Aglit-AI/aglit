@@ -22,6 +22,7 @@ const {
   createKeyedOperationGate,
   isDisconnectedOutput,
   isSafeWdaRetryAction,
+  isTartHostOnlyBind,
   isWdaTransportFailure,
 } = require('./iphone-bridge-reliability');
 const { AppiumIphoneBackend } = require('./appium-iphone-backend');
@@ -146,8 +147,7 @@ const appiumIphoneBackend = new AppiumIphoneBackend({
 });
 
 const isLoopbackBind = host => ['127.0.0.1', '::1', 'localhost'].includes(host);
-const isTartHostOnlyBind = host => host === '192.168.64.1';
-if (!isLoopbackBind(bindHost) && !isTartHostOnlyBind(bindHost) && !token) {
+if (!isLoopbackBind(bindHost) && !isTartHostOnlyBind(bindHost, os.networkInterfaces()) && !token) {
   console.error(
     '[host-ios-device-bridge] Refusing to bind outside loopback without AGLIT_HOST_IOS_BRIDGE_TOKEN.'
   );

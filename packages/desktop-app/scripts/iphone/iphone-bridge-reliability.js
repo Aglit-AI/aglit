@@ -48,6 +48,15 @@ function isSafeWdaRetryAction(action) {
   return ['screenshot', 'source'].includes(String(action || ''));
 }
 
+function isTartHostOnlyBind(host, networkInterfaces = {}) {
+  if (host === '192.168.64.1') return true;
+  const tartBridgeAddresses = networkInterfaces.bridge100;
+  if (!Array.isArray(tartBridgeAddresses)) return false;
+  return tartBridgeAddresses.some(
+    entry => entry && (entry.family === 'IPv4' || entry.family === 4) && entry.address === host
+  );
+}
+
 function assertBoundedKeyedResourceCapacity(resources, key, maxEntries, label = 'resource') {
   if (resources.has(key)) return;
   if (resources.size >= maxEntries) {
@@ -61,5 +70,6 @@ module.exports = {
   createKeyedOperationGate,
   isDisconnectedOutput,
   isSafeWdaRetryAction,
+  isTartHostOnlyBind,
   isWdaTransportFailure,
 };
