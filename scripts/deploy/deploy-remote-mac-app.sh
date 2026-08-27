@@ -411,6 +411,33 @@ process.stdout.write(JSON.stringify(devices));
 '
 )"
 
+# Prefer the bridge endpoint declared for the selected managed device. Tart's
+# host-only subnet can change when its network mode is reconfigured, so a
+# process-wide default such as 192.168.64.1 can silently point at an obsolete
+# bridge after a VM migration.
+if [[ -z "${AGLIT_HOST_IOS_BRIDGE_BIND:-}" || -z "${AGLIT_HOST_IOS_BRIDGE_PORT:-}" ]]; then
+  IFS=$'\t' read -r configured_ios_bridge_bind configured_ios_bridge_port < <(
+    printf '%s' "$GUEST_IOS_DEVICES_JSON" | node -e '
+const fs = require("fs");
+const devices = JSON.parse(fs.readFileSync(0, "utf8"));
+for (const device of devices) {
+  if (!device || typeof device.bridgeUrl !== "string" || !device.bridgeUrl.trim()) continue;
+  try {
+    const url = new URL(device.bridgeUrl);
+    process.stdout.write(`${url.hostname}\t${url.port || "51873"}\n`);
+    break;
+  } catch {}
+}
+'
+  )
+  if [[ -z "${AGLIT_HOST_IOS_BRIDGE_BIND:-}" && -n "$configured_ios_bridge_bind" ]]; then
+    AGLIT_HOST_IOS_BRIDGE_BIND="$configured_ios_bridge_bind"
+  fi
+  if [[ -z "${AGLIT_HOST_IOS_BRIDGE_PORT:-}" && -n "$configured_ios_bridge_port" ]]; then
+    AGLIT_HOST_IOS_BRIDGE_PORT="$configured_ios_bridge_port"
+  fi
+fi
+
 if [[ "$HOST_TARGET_COUNT" == "0" ]]; then
   remove_physical_host_app_copies
 else

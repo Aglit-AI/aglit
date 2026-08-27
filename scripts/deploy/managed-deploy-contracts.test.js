@@ -158,6 +158,24 @@ test('runtime-only host payload does not require a redundant full app skeleton',
   assert.equal(vanishedBaselineGuards?.length, 2);
 });
 
+test('managed iOS bridge follows the selected device bridge URL', () => {
+  assert.match(macDeployScript, /new URL\(device\.bridgeUrl\)/);
+  assert.match(
+    macDeployScript,
+    /AGLIT_HOST_IOS_BRIDGE_BIND="\$configured_ios_bridge_bind"/
+  );
+  assert.match(
+    macDeployScript,
+    /AGLIT_HOST_IOS_BRIDGE_PORT="\$configured_ios_bridge_port"/
+  );
+  const registry = require(path.join(
+    repoRoot,
+    'packages/public-api/src/worker/managed-device-registry.json'
+  ));
+  const agle = registry.find(device => device.deviceId === AGLE_DEVICE_ID);
+  assert.equal(agle?.iosDevices?.[0]?.bridgeUrl, 'http://192.168.2.1:51873');
+});
+
 test('full mac bundle host transfer is resumable and atomically promoted', () => {
   assert.match(macDeployScript, /incoming_name="\.\$source_name\.incoming"/);
   assert.match(macDeployScript, /archive_name="\.\$source_name\.bundle\.tar\.gz"/);
