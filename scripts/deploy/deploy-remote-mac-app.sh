@@ -6268,10 +6268,22 @@ mkdir -p {q(stage_dir)}
                             (base_supervisor.get('generations') or {}).get(base_active_id) or {}
                         )
                         candidate_base_path = base_active.get('appPath')
+                        candidate_base_label = base_active_id
+                        if not candidate_base_path and not base_active_id:
+                            supervisor_process = base_status.get('process') or {}
+                            supervisor_app_path = supervisor_process.get('appPath')
+                            if (
+                                isinstance(supervisor_app_path, str)
+                                and '/.aglit-deploys/generations/' in supervisor_app_path
+                            ):
+                                candidate_base_path = supervisor_app_path
+                                candidate_base_label = 'live immutable supervisor bundle'
                         if (
-                            not base_active_id
-                            or base_active.get('status') not in ('ready', 'draining')
-                            or not candidate_base_path
+                            not candidate_base_path
+                            or (
+                                base_active_id
+                                and base_active.get('status') not in ('ready', 'draining')
+                            )
                         ):
                             raise RuntimeError(
                                 'runtime delta requires the supervisor active generation as its '
@@ -6286,7 +6298,7 @@ mkdir -p {q(stage_dir)}
                         delta_base_app_path = candidate_base_path
                         print(
                             'basing runtime delta on active immutable generation '
-                            f'{base_active_id} instead of stale canonical app'
+                            f'{candidate_base_label} instead of stale canonical app'
                         )
                     sync_host_app_to_guest(
                         vm_name,
@@ -10800,10 +10812,22 @@ mkdir -p {q(stage_dir)}
                             (base_supervisor.get('generations') or {}).get(base_active_id) or {}
                         )
                         candidate_base_path = base_active.get('appPath')
+                        candidate_base_label = base_active_id
+                        if not candidate_base_path and not base_active_id:
+                            supervisor_process = base_status.get('process') or {}
+                            supervisor_app_path = supervisor_process.get('appPath')
+                            if (
+                                isinstance(supervisor_app_path, str)
+                                and '/.aglit-deploys/generations/' in supervisor_app_path
+                            ):
+                                candidate_base_path = supervisor_app_path
+                                candidate_base_label = 'live immutable supervisor bundle'
                         if (
-                            not base_active_id
-                            or base_active.get('status') not in ('ready', 'draining')
-                            or not candidate_base_path
+                            not candidate_base_path
+                            or (
+                                base_active_id
+                                and base_active.get('status') not in ('ready', 'draining')
+                            )
                         ):
                             raise RuntimeError(
                                 'runtime delta requires the supervisor active generation as its '
@@ -10818,7 +10842,7 @@ mkdir -p {q(stage_dir)}
                         delta_base_app_path = candidate_base_path
                         print(
                             'basing runtime delta on active immutable generation '
-                            f'{base_active_id} instead of stale canonical app'
+                            f'{candidate_base_label} instead of stale canonical app'
                         )
                     sync_host_app_to_guest(
                         vm_name,
