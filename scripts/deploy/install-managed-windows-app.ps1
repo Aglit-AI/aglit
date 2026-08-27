@@ -2469,17 +2469,18 @@ function Get-AglitManagedAffinityMask {
   if ([string]::IsNullOrWhiteSpace($rawCpu)) {
     $rawCpu = [Environment]::GetEnvironmentVariable('AGLIT_MANAGED_APP_CPU', 'Process')
   }
+  if ([string]::IsNullOrWhiteSpace($rawCpu)) {
+    return 0
+  }
   $cpuCount = [Math]::Max(1, [Environment]::ProcessorCount)
   $cpuIndex = $cpuCount - 1
-  if (-not [string]::IsNullOrWhiteSpace($rawCpu)) {
-    try {
-      $candidate = [Int32]$rawCpu.Trim()
-      if ($candidate -ge 0 -and $candidate -lt 63) {
-        $cpuIndex = [Math]::Min($candidate, $cpuCount - 1)
-      }
-    } catch {
-      Add-Content -Path $log -Value ("affinity-cpu-parse-error=" + $_.Exception.Message)
+  try {
+    $candidate = [Int32]$rawCpu.Trim()
+    if ($candidate -ge 0 -and $candidate -lt 63) {
+      $cpuIndex = [Math]::Min($candidate, $cpuCount - 1)
     }
+  } catch {
+    Add-Content -Path $log -Value ("affinity-cpu-parse-error=" + $_.Exception.Message)
   }
   if ($cpuIndex -ge 63) {
     $cpuIndex = 62

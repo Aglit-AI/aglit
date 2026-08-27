@@ -69,9 +69,15 @@ $cred = $guestAccess.Credential
 
 $result = Invoke-Command -VMName $VmName -Credential $cred -ScriptBlock {
   $app = Get-Process -Name 'Aglit AI' -ErrorAction SilentlyContinue |
-    Select-Object ProcessName, Id, Path
+    Select-Object ProcessName, Id, SessionId, Path
   $cloudflared = Get-Process -Name 'cloudflared' -ErrorAction SilentlyContinue |
-    Select-Object ProcessName, Id, Path
+    Select-Object ProcessName, Id, SessionId, Path
+  $managedRunnerProcesses = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+    Where-Object { $_.CommandLine -like '*Start Aglit AI Prod*' } |
+    Select-Object Name, ProcessId, SessionId, ExecutablePath, CommandLine
+  $startupTask = Get-ScheduledTask -TaskName 'Aglit AI Prod Startup' -ErrorAction SilentlyContinue
+  $startupTaskInfo = Get-ScheduledTaskInfo -TaskName 'Aglit AI Prod Startup' -ErrorAction SilentlyContinue
+  $os = Get-CimInstance Win32_OperatingSystem
   $ports = Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
     Where-Object { $_.LocalPort -ge 49117 -and $_.LocalPort -le 49121 } |
     Select-Object LocalAddress, LocalPort, OwningProcess
@@ -99,9 +105,32 @@ $result = Invoke-Command -VMName $VmName -Credential $cred -ScriptBlock {
     guestUser = $using:guestAccess.User
     app = $app
     cloudflared = $cloudflared
+    managedRunnerProcesses = @($managedRunnerProcesses)
+    startupTask = if ($startupTask) {
+      [ordered]@{
+        state = [string]$startupTask.State
+        principalUserId = [string]$startupTask.Principal.UserId
+        principalLogonType = [string]$startupTask.Principal.LogonType
+        lastRunTime = $startupTaskInfo.LastRunTime
+        lastTaskResult = $startupTaskInfo.LastTaskResult
+      }
+    } else {
+      $null
+    }
+    temporaryRecoveryTaskExists = [bool](Get-ScheduledTask -TaskName 'Aglit AI Prod Interactive Recovery' -ErrorAction SilentlyContinue)
     ports = $ports
     health = $health
     auth = $auth
+    freePhysicalMemoryKb = [long]$os.FreePhysicalMemory
+    totalVisibleMemoryKb = [long]$os.TotalVisibleMemorySize
+    processorCount = [Environment]::ProcessorCount
+    affinityMaskMachine = [Environment]::GetEnvironmentVariable('AGLIT_MANAGED_APP_AFFINITY_MASK', 'Machine')
+    affinityCpuMachine = [Environment]::GetEnvironmentVariable('AGLIT_MANAGED_APP_CPU', 'Machine')
+    topMemoryProcesses = @(
+      Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+        Sort-Object { [uint64]$_.WorkingSetSize } -Descending |
+        Select-Object -First 20 Name, ProcessId, SessionId, WorkingSetSize, PrivatePageCount, ExecutablePath, CommandLine
+    )
   }
 }
 

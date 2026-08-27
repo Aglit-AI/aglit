@@ -81,15 +81,41 @@ $result = Invoke-Command -VMName $VmName -Credential $cred -ScriptBlock {
     "ERR: $($_.Exception.Message)"
   }
 
+  $os = Get-CimInstance Win32_OperatingSystem
+  $startupTask = Get-ScheduledTask -TaskName 'Aglit AI Prod Startup' -ErrorAction SilentlyContinue
+  $startupTaskInfo = Get-ScheduledTaskInfo -TaskName 'Aglit AI Prod Startup' -ErrorAction SilentlyContinue
+
   [ordered]@{
     guestUser = $env:USERNAME
     appProcesses = @(Get-Process -Name 'Aglit AI' -ErrorAction SilentlyContinue |
       Select-Object ProcessName, Id, StartTime, SessionId, Path)
     cloudflaredProcesses = @(Get-Process -Name 'cloudflared' -ErrorAction SilentlyContinue |
       Select-Object ProcessName, Id, StartTime, SessionId, Path)
+    managedRunnerProcesses = @(
+      Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -like '*Start Aglit AI Prod*' } |
+        Select-Object Name, ProcessId, SessionId, ExecutablePath, CommandLine
+    )
+    startupTask = if ($startupTask) {
+      [ordered]@{
+        state = [string]$startupTask.State
+        principalUserId = [string]$startupTask.Principal.UserId
+        principalLogonType = [string]$startupTask.Principal.LogonType
+        lastRunTime = $startupTaskInfo.LastRunTime
+        lastTaskResult = $startupTaskInfo.LastTaskResult
+      }
+    } else {
+      $null
+    }
+    temporaryRecoveryTaskExists = [bool](Get-ScheduledTask -TaskName 'Aglit AI Prod Interactive Recovery' -ErrorAction SilentlyContinue)
     ports = @($ports)
     health = $health
     remoteUserAccess = $remoteUserAccess
+    freePhysicalMemoryKb = [long]$os.FreePhysicalMemory
+    totalVisibleMemoryKb = [long]$os.TotalVisibleMemorySize
+    processorCount = [Environment]::ProcessorCount
+    affinityMaskMachine = [Environment]::GetEnvironmentVariable('AGLIT_MANAGED_APP_AFFINITY_MASK', 'Machine')
+    affinityCpuMachine = [Environment]::GetEnvironmentVariable('AGLIT_MANAGED_APP_CPU', 'Machine')
     startupStdoutTail = if (Test-Path -LiteralPath $stdoutPath) {
       @(Get-Content -LiteralPath $stdoutPath -Tail 80 | ForEach-Object { [string]$_ })
     } else {

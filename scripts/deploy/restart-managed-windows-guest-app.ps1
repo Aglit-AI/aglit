@@ -2,7 +2,7 @@ param(
   [string]$VmName = 'Aglit-Windows-VM',
   [string]$GuestUser = 'aglit',
   [string]$GuestPassword = 'REDACTED_GUEST_PASSWORD',
-  [int]$WaitSeconds = 20
+  [int]$WaitSeconds = 45
 )
 
 $ErrorActionPreference = 'Stop'
@@ -64,9 +64,103 @@ $result = Invoke-Command -VMName $VmName -Credential $cred -ArgumentList $WaitSe
   $markerPath = Join-Path $runtimeProfileRoot 'startup-marker.txt'
   $stdoutPath = Join-Path $runtimeProfileRoot 'aglit-startup-stdout.log'
   $stderrPath = Join-Path $runtimeProfileRoot 'aglit-startup-stderr.log'
+  $scheduledTaskName = 'Aglit AI Prod Startup'
+  $recoveryTaskName = 'Aglit AI Prod Interactive Recovery'
 
-  Get-Process -Name 'Aglit AI' -ErrorAction SilentlyContinue | Stop-Process -Force
-  Get-Process -Name 'cloudflared' -ErrorAction SilentlyContinue | Stop-Process -Force
+  $stalePowerShellDirectWorkersStopped = @()
+  $osBeforeRecovery = Get-CimInstance Win32_OperatingSystem
+  if ([long]$osBeforeRecovery.FreePhysicalMemory -lt (2 * 1024 * 1024)) {
+    $staleBefore = (Get-Date).AddMinutes(-5)
+    $powerShellDirectWorkers = @(
+      Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" -ErrorAction SilentlyContinue |
+        Where-Object {
+          $_.ProcessId -and
+          $_.ProcessId -ne $PID -and
+          $_.CommandLine -like '*-V2SocketServerMode*'
+        }
+    )
+    foreach ($worker in $powerShellDirectWorkers) {
+      $workerProcess = Get-Process -Id $worker.ProcessId -ErrorAction SilentlyContinue
+      if (
+        $workerProcess -and
+        $workerProcess.StartTime -lt $staleBefore -and
+        $workerProcess.WorkingSet64 -gt 1GB
+      ) {
+        $stalePowerShellDirectWorkersStopped += [pscustomobject][ordered]@{
+          processId = [int]$worker.ProcessId
+          startTime = $workerProcess.StartTime
+          workingSet64 = [long]$workerProcess.WorkingSet64
+        }
+        Stop-Process -Id $worker.ProcessId -Force -ErrorAction SilentlyContinue
+      }
+    }
+    if ($stalePowerShellDirectWorkersStopped.Count -gt 0) {
+      Start-Sleep -Seconds 3
+    }
+  }
+
+  $neutralAffinityMaskApplied = $null
+  $configuredAffinityMask = [Environment]::GetEnvironmentVariable('AGLIT_MANAGED_APP_AFFINITY_MASK', 'Machine')
+  $configuredAffinityCpu = [Environment]::GetEnvironmentVariable('AGLIT_MANAGED_APP_CPU', 'Machine')
+  if (
+    [string]::IsNullOrWhiteSpace($configuredAffinityMask) -and
+    [string]::IsNullOrWhiteSpace($configuredAffinityCpu)
+  ) {
+    $usableProcessorCount = [Math]::Min(62, [Math]::Max(1, [Environment]::ProcessorCount))
+    $allProcessorMask = ([Int64]1 -shl $usableProcessorCount) - 1
+    $neutralAffinityMaskApplied = '0x{0:x}' -f $allProcessorMask
+    [Environment]::SetEnvironmentVariable(
+      'AGLIT_MANAGED_APP_AFFINITY_MASK',
+      $neutralAffinityMaskApplied,
+      'Machine'
+    )
+  }
+
+  $interactiveExplorer = @(
+    Get-CimInstance Win32_Process -Filter "Name = 'explorer.exe'" -ErrorAction SilentlyContinue |
+      Where-Object { $_.SessionId -eq 1 } |
+      Select-Object -First 1
+  )[0]
+  if ($null -eq $interactiveExplorer) {
+    throw 'Managed Windows guest has no Explorer process in interactive session 1.'
+  }
+  $interactiveOwner = Invoke-CimMethod -InputObject $interactiveExplorer -MethodName GetOwner
+  if ($interactiveOwner.ReturnValue -ne 0 -or [string]::IsNullOrWhiteSpace($interactiveOwner.User)) {
+    throw "Unable to resolve the interactive session 1 owner (GetOwner=$($interactiveOwner.ReturnValue))."
+  }
+  $interactiveUserId = if ([string]::IsNullOrWhiteSpace($interactiveOwner.Domain)) {
+    [string]$interactiveOwner.User
+  } else {
+    '{0}\{1}' -f $interactiveOwner.Domain, $interactiveOwner.User
+  }
+
+  foreach ($taskName in @($scheduledTaskName, $recoveryTaskName)) {
+    try {
+      Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+    } catch {}
+  }
+  for ($stopAttempt = 1; $stopAttempt -le 16; $stopAttempt++) {
+    $managedProcesses = @(
+      Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+        Where-Object {
+          $_.ProcessId -and $_.ProcessId -ne $PID -and (
+            $_.Name -ieq 'Aglit AI.exe' -or
+            $_.Name -ieq 'cloudflared.exe' -or
+            ($_.CommandLine -like '*Start Aglit AI Prod*') -or
+            ($_.CommandLine -like '*Aglit AI Prod*')
+          )
+        }
+    )
+    if (-not $managedProcesses) {
+      break
+    }
+    foreach ($managedProcess in $managedProcesses) {
+      try {
+        Stop-Process -Id $managedProcess.ProcessId -Force -ErrorAction SilentlyContinue
+      } catch {}
+    }
+    Start-Sleep -Milliseconds 750
+  }
   Start-Sleep -Seconds 2
 
   foreach ($path in @($markerPath, $stdoutPath, $stderrPath)) {
@@ -75,24 +169,40 @@ $result = Invoke-Command -VMName $VmName -Credential $cred -ArgumentList $WaitSe
     }
   }
 
-  $launchMethod = $null
-  if (Get-ScheduledTask -TaskName 'Aglit AI Prod Startup' -ErrorAction SilentlyContinue) {
-    $launchMethod = 'scheduled-task'
-    Start-ScheduledTask -TaskName 'Aglit AI Prod Startup'
-  } elseif (Test-Path -LiteralPath $runnerPath) {
-    $launchMethod = 'startup-runner-direct-fallback'
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $runnerPath
+  if (Get-ScheduledTask -TaskName $recoveryTaskName -ErrorAction SilentlyContinue) {
+    Unregister-ScheduledTask -TaskName $recoveryTaskName -Confirm:$false
+  }
+
+  $launchMethod = 'scheduled-task-interactive-session-1'
+  if (Test-Path -LiteralPath $runnerPath) {
+    $taskAction = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$runnerPath`""
   } elseif (Test-Path -LiteralPath $cmdPath) {
-    $launchMethod = 'startup-cmd-direct-fallback'
-    & cmd.exe /d /c $cmdPath
+    $taskAction = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/d /c `"$cmdPath`""
   } else {
     throw "No managed Windows startup launcher found under $startupDir"
   }
+  $taskTrigger = New-ScheduledTaskTrigger -AtLogOn -User $interactiveUserId
+  $taskPrincipal = New-ScheduledTaskPrincipal -UserId $interactiveUserId -LogonType Interactive -RunLevel Highest
+  $taskSettings = New-ScheduledTaskSettingsSet `
+    -AllowStartIfOnBatteries `
+    -DontStopIfGoingOnBatteries `
+    -ExecutionTimeLimit ([TimeSpan]::Zero) `
+    -MultipleInstances IgnoreNew `
+    -RestartCount 999 `
+    -RestartInterval (New-TimeSpan -Minutes 1)
+  Register-ScheduledTask `
+    -TaskName $scheduledTaskName `
+    -Action $taskAction `
+    -Trigger $taskTrigger `
+    -Principal $taskPrincipal `
+    -Settings $taskSettings `
+    -Force | Out-Null
+  Start-ScheduledTask -TaskName $scheduledTaskName
 
   Start-Sleep -Seconds $WaitSeconds
 
   $taskInfo = try {
-    Get-ScheduledTaskInfo -TaskName 'Aglit AI Prod Startup' |
+    Get-ScheduledTaskInfo -TaskName $scheduledTaskName |
       Select-Object LastRunTime, LastTaskResult, NumberOfMissedRuns
   } catch {
     $_.Exception.Message
@@ -100,6 +210,7 @@ $result = Invoke-Command -VMName $VmName -Credential $cred -ArgumentList $WaitSe
 
   [ordered]@{
     guestUser = $env:USERNAME
+    interactiveUserId = $interactiveUserId
     launchMethod = $launchMethod
     runnerExists = Test-Path -LiteralPath $runnerPath
     cmdExists = Test-Path -LiteralPath $cmdPath
@@ -112,8 +223,19 @@ $result = Invoke-Command -VMName $VmName -Credential $cred -ArgumentList $WaitSe
     )
     cloudflaredProcesses = @(Get-Process -Name 'cloudflared' -ErrorAction SilentlyContinue |
       Select-Object Id, StartTime, SessionId, Path)
+    recoveryTaskExists = [bool](Get-ScheduledTask -TaskName $recoveryTaskName -ErrorAction SilentlyContinue)
+    stalePowerShellDirectWorkersStopped = @($stalePowerShellDirectWorkersStopped)
+    neutralAffinityMaskApplied = $neutralAffinityMaskApplied
+    freePhysicalMemoryKb = [long](Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory
+    taskState = [string](Get-ScheduledTask -TaskName $scheduledTaskName -ErrorAction SilentlyContinue).State
+    taskPrincipalUserId = [string](Get-ScheduledTask -TaskName $scheduledTaskName -ErrorAction SilentlyContinue).Principal.UserId
+    managedRunnerProcesses = @(
+      Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -like '*Start Aglit AI Prod*' } |
+        Select-Object Name, ProcessId, SessionId, ExecutablePath, CommandLine
+    )
     ports = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
-      Where-Object { $_.LocalPort -in 49117, 49118, 49217, 49218 } |
+      Where-Object { $_.LocalPort -in 49117, 49118, 49119, 49217, 49218 } |
       Select-Object LocalPort, OwningProcess)
     markerTail = if (Test-Path -LiteralPath $markerPath) {
       @(Get-Content -LiteralPath $markerPath -Tail 40 | ForEach-Object { [string]$_ })
