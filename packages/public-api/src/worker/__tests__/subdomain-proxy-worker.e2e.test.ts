@@ -638,7 +638,7 @@ describe('subdomain proxy worker', () => {
 
     expect(response.status).toBe(200);
     await expect(response.text()).resolves.toContain(
-      'src="/assets/app-hash.js?__aglit_browser_asset=1"'
+      'src="/assets/app-hash.js?__aglit_browser_asset=2"'
     );
     expect(response.headers.get('content-length')).toBeNull();
   });
@@ -659,15 +659,15 @@ describe('subdomain proxy worker', () => {
     );
 
     const response = await app.request(
-      'https://device123-api.aglit.ai/assets/app-hash.js?__aglit_browser_asset=1',
+      'https://device123-api.aglit.ai/assets/app-hash.js?__aglit_browser_asset=2',
       { method: 'GET' },
       env
     );
 
     expect(response.status).toBe(200);
     const body = await response.text();
-    expect(body).toContain('"./dep-hash.js?__aglit_browser_asset=1"');
-    expect(body).toContain('"./style-hash.css?__aglit_browser_asset=1"');
+    expect(body).toContain('"./dep-hash.js?__aglit_browser_asset=2"');
+    expect(body).toContain('"./style-hash.css?__aglit_browser_asset=2"');
     expect(response.headers.get('content-length')).toBeNull();
   });
 
