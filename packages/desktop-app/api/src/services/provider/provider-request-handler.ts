@@ -3002,6 +3002,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             sessionId: string;
             message: string;
             unknownIntentBehavior?: 'reject' | 'ignore';
+            explicitIntentOnly?: boolean;
           }) => Promise<{
             handled: boolean;
             success: boolean;
@@ -3022,6 +3023,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 sessionId,
                 message: trimmedQuery,
                 unknownIntentBehavior: 'ignore',
+                explicitIntentOnly: true,
               });
             } catch (approvalResolutionError) {
               console.warn(

@@ -11470,6 +11470,7 @@ export class AgentManagementService {
     message: string;
     language?: string;
     unknownIntentBehavior?: 'reject' | 'ignore';
+    explicitIntentOnly?: boolean;
     skipBiometricApproval?: boolean;
   }): Promise<{
     handled: boolean;
@@ -11602,6 +11603,13 @@ export class AgentManagementService {
           error: errorMessage,
         };
       }
+    }
+
+    // A normal text follow-up may arrive while a stale approval record still exists. Button and
+    // command approval flows use the explicit words handled above; do not let the classifier turn
+    // ordinary task instructions into an implicit rejection. Voice keeps classifier-backed intent.
+    if (options.explicitIntentOnly === true) {
+      return { handled: false, success: false };
     }
 
     const intentClassification = await this.approvalIntentClassifier.classify({

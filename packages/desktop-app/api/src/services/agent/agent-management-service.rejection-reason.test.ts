@@ -377,4 +377,36 @@ describe('AgentManagementService - rejection reason plumbing', () => {
     expect(pausedToolService.listPendingApprovalsForSession(sessionId)).toHaveLength(1);
     expect(container.resolve(PendingUserMessageService).consumeAll(sessionId)).toEqual([]);
   });
+
+  it('does not classify an ordinary text follow-up as an approval rejection', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const pausedToolService = (harness.agentManagementService as any)
+      .toolApprovalService as PausedToolService;
+    (pausedToolService as any).stopStreamsForPendingApproval = jest.fn();
+
+    pausedToolService.registerPendingApproval(buildPendingApproval({
+      id: 'tool-exec-text-follow-up-1',
+      agentId,
+      toolName: 'p1_terminal',
+      presentation: {
+        resolvedToolId: 'p1_terminal',
+        displayName: 'Terminal',
+        actionLabel: null,
+        appIcon: null,
+        appId: null,
+      },
+      arguments: { action: 'type' },
+      sessionId,
+    }));
+
+    const resolution = await harness.agentManagementService.resolvePendingApprovalFromUserMessage({
+      sessionId,
+      message: 'Continue from the completed archive and restore both Windows devices.',
+      unknownIntentBehavior: 'ignore',
+      explicitIntentOnly: true,
+    });
+
+    expect(resolution).toEqual({ handled: false, success: false });
+    expect(pausedToolService.listPendingApprovalsForSession(sessionId)).toHaveLength(1);
+  });
 });
