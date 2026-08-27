@@ -35,7 +35,7 @@ export const ScreenshotPreview = memo(
             <SecureImage
               src={screenshotUrl}
               alt={title}
-              className="h-full w-full object-cover object-top"
+              className="h-full w-full object-contain"
               onError={() => setFailedScreenshotUrl(screenshotUrl ?? null)}
             />
           </div>

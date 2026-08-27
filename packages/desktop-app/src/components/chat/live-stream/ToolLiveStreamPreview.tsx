@@ -663,7 +663,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
               src={loadedFrameSrc}
               assetId={displayFrameAssetId ?? undefined}
               alt={t('liveStream.preview.imageAlt')}
-              className="h-full w-full select-none object-cover object-top"
+              className="h-full w-full select-none object-contain"
               style={maxHeight ? { maxHeight } : undefined}
               draggable={false}
               onLoad={() => {
