@@ -1852,6 +1852,14 @@ export class RuntimeGenerationSupervisor {
   private stateWriteTail: Promise<void> = Promise.resolve();
   private latestQueuedStateRevision = 0;
   private latestCommittedStateRevision = 0;
+  private readonly inFlightMoveInputKeys = new Set<string>();
+  private readonly latestQueuedMoveInputs = new Map<
+    string,
+    {
+      request: { agentId: string; sessionId: string };
+      packet: Record<string, unknown>;
+    }
+  >();
 
   constructor(private readonly options: SupervisorOptions = {}) {
     this.host = options.host || process.env.REMOTE_ACCESS_HOST || '127.0.0.1';
@@ -1898,6 +1906,38 @@ export class RuntimeGenerationSupervisor {
     },
     packet: Record<string, unknown>
   ): Promise<void> {
+    const inputType = typeof packet.type === 'string' ? packet.type : 'unknown';
+    const moveInputKey =
+      inputType === 'move' ? `${request.agentId}\u001f${request.sessionId}` : null;
+    if (moveInputKey && this.inFlightMoveInputKeys.has(moveInputKey)) {
+      // Pointer moves are lossy and supersede one another. Keep only the newest position while
+      // the generation accepts the current move so a slow input route cannot accumulate hundreds
+      // of localhost requests ahead of clicks, keys, health probes, and deploy control traffic.
+      this.latestQueuedMoveInputs.set(moveInputKey, {
+        request: { ...request },
+        packet: { ...packet },
+      });
+      return;
+    }
+    if (moveInputKey) {
+      this.inFlightMoveInputKeys.add(moveInputKey);
+    }
+    const releaseMoveInputSlot = (): void => {
+      if (!moveInputKey || !this.inFlightMoveInputKeys.delete(moveInputKey)) {
+        return;
+      }
+      const queued = this.latestQueuedMoveInputs.get(moveInputKey);
+      this.latestQueuedMoveInputs.delete(moveInputKey);
+      if (!queued) {
+        return;
+      }
+      setImmediate(() => {
+        void this.dispatchPersistentPublisherInput(queued.request, queued.packet).catch(error => {
+          console.warn('[DeploySupervisor] Coalesced desktop move dispatch failed:', error);
+        });
+      });
+    };
+
     // Keep input for an established WebRTC viewer on the generation that owns that peer.
     // Switching the destination halfway through an ordered mouse/keyboard stream can split
     // key-down/key-up or click packets across generations during a deploy. The existing peer
@@ -1909,6 +1949,7 @@ export class RuntimeGenerationSupervisor {
       .find(candidate => candidate && this.isGenerationRoutable(candidate));
     const generation = pinnedGeneration ?? this.getActiveGeneration();
     if (!generation || generation.status === 'stopped' || generation.status === 'failed') {
+      releaseMoveInputSlot();
       throw new Error('No active runtime generation is available for desktop input');
     }
     const body = Buffer.from(JSON.stringify({ ...packet, agentId: request.agentId }), 'utf8');
@@ -1921,7 +1962,6 @@ export class RuntimeGenerationSupervisor {
     }
     const startedAt = Date.now();
     const timeoutMs = getPersistentPublisherInputTimeoutMs(packet);
-    const inputType = typeof packet.type === 'string' ? packet.type : 'unknown';
     const inputDebugId =
       typeof packet.inputDebugId === 'string' && packet.inputDebugId.trim()
         ? packet.inputDebugId.trim()
@@ -1966,6 +2006,7 @@ export class RuntimeGenerationSupervisor {
           response.on('end', () => {
             const acceptMs = Date.now() - startedAt;
             const status = response.statusCode ?? 500;
+            releaseMoveInputSlot();
             if (status >= 200 && status < 300) {
               if (acceptMs >= PERSISTENT_PUBLISHER_SLOW_INPUT_MS) {
                 console.warn('[DeploySupervisor] Slow desktop input accept', {
@@ -1981,10 +2022,18 @@ export class RuntimeGenerationSupervisor {
               acceptMs,
             });
           });
+          response.on('error', releaseMoveInputSlot);
         }
       );
       upstream.setTimeout(timeoutMs, () => {
         if (settled) {
+          if (moveInputKey) {
+            // Reliable click/key requests retain the old no-RST behavior. A superseded pointer
+            // move is safe to abandon after the volatile timeout, which bounds open sockets and
+            // immediately releases the newest coalesced cursor position.
+            upstream.destroy();
+            releaseMoveInputSlot();
+          }
           // The localhost write already completed. Do not RST a generation that
           // is just slow to accept — that used to drop clicks and keystrokes.
           return;
@@ -1997,6 +2046,7 @@ export class RuntimeGenerationSupervisor {
         settle(error);
       });
       upstream.on('error', error => {
+        releaseMoveInputSlot();
         settle(error instanceof Error ? error : new Error(String(error)));
       });
       // Time-to-relay is the localhost write, not generation accept. Waiting for
@@ -2012,6 +2062,9 @@ export class RuntimeGenerationSupervisor {
         }
         settle();
       });
+    }).catch(error => {
+      releaseMoveInputSlot();
+      throw error;
     });
   }
 

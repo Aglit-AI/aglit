@@ -244,6 +244,88 @@ describe('RuntimeGenerationSupervisor managed app paths', () => {
     respond?.();
   });
 
+  it('coalesces pending pointer moves without delaying reliable input', async () => {
+    const supervisor = new RuntimeGenerationSupervisor({
+      autostartGeneration: false,
+      startTunnel: false,
+    }) as any;
+    supervisor.state = {
+      activeGenerationId: 'next',
+      updatedAt: Date.now(),
+      sessionPins: { 'sessionId:viewer-session': 'next' },
+      generations: {
+        next: {
+          id: 'next',
+          appPath: '/Applications/Aglit AI.app',
+          mainPort: 49237,
+          remotePort: 49238,
+          status: 'ready',
+          startedAt: Date.now(),
+        },
+      },
+    };
+
+    const bodies: Array<Record<string, unknown>> = [];
+    const responses: Array<() => void> = [];
+    const requestSpy = jest
+      .spyOn(require('http'), 'request')
+      .mockImplementation((_options: any, callback: any) => {
+        const response = new PassThrough() as any;
+        response.statusCode = 204;
+        const request = new PassThrough() as any;
+        request.setTimeout = jest.fn();
+        request.destroy = jest.fn();
+        request.end = jest.fn((chunk?: unknown, encodingOrCb?: unknown, maybeCb?: unknown) => {
+          const cb =
+            typeof maybeCb === 'function'
+              ? maybeCb
+              : typeof encodingOrCb === 'function'
+                ? encodingOrCb
+                : typeof chunk === 'function'
+                  ? chunk
+                  : null;
+          if (typeof chunk === 'string' || Buffer.isBuffer(chunk)) {
+            bodies.push(JSON.parse(String(chunk)) as Record<string, unknown>);
+          }
+          if (typeof cb === 'function') {
+            cb();
+          }
+          responses.push(() => {
+            callback(response);
+            response.end();
+          });
+        });
+        return request;
+      });
+
+    await supervisor.dispatchPersistentPublisherInput(
+      { agentId: 'root-agent', sessionId: 'viewer-session' },
+      { type: 'move', seq: 1 }
+    );
+    await supervisor.dispatchPersistentPublisherInput(
+      { agentId: 'root-agent', sessionId: 'viewer-session' },
+      { type: 'move', seq: 2 }
+    );
+    await supervisor.dispatchPersistentPublisherInput(
+      { agentId: 'root-agent', sessionId: 'viewer-session' },
+      { type: 'move', seq: 3 }
+    );
+    await supervisor.dispatchPersistentPublisherInput(
+      { agentId: 'root-agent', sessionId: 'viewer-session' },
+      { type: 'click', seq: 4 }
+    );
+
+    expect(requestSpy).toHaveBeenCalledTimes(2);
+    expect(bodies.map(body => body.seq)).toEqual([1, 4]);
+
+    responses[0]?.();
+    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve));
+
+    expect(requestSpy).toHaveBeenCalledTimes(3);
+    expect(bodies.map(body => body.seq)).toEqual([1, 4, 3]);
+  });
+
   it('skips an externally occupied recovery port pair', () => {
     const occupied = new Set([49217, 49218]);
 
