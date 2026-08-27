@@ -233,7 +233,10 @@ export default defineConfig(async ({ mode, command }) => {
   const maxParallelFileOps = parsePositiveInteger(
     env.AGLIT_VITE_MAX_PARALLEL_FILE_OPS || env.ROLLUP_MAX_PARALLEL_FILE_OPS
   );
-  const reportCompressedSize = !isDisabledFlag(env.AGLIT_VITE_REPORT_COMPRESSED_SIZE);
+  // Gzip-size reporting recompresses every emitted asset and does not affect
+  // the bundle. Keep it opt-in for this large desktop build so routine deploys
+  // do not pay that CPU cost.
+  const reportCompressedSize = isEnabledFlag(env.AGLIT_VITE_REPORT_COMPRESSED_SIZE);
   const minifyBuild = mode === 'production' && !isDisabledFlag(env.AGLIT_VITE_MINIFY);
   // Reuse Vite's dependency cache by default. Forcing optimization on every
   // launch is especially expensive in the managed VM and should be an
@@ -480,7 +483,7 @@ export default defineConfig(async ({ mode, command }) => {
             mode === 'production' ? 'assets/[hash].[ext]' : 'assets/[name]-[hash].[ext]',
         },
       },
-      // Enable additional compression
+      // Opt in to reporting only; this does not change or compress emitted assets.
       reportCompressedSize,
       chunkSizeWarningLimit: 1000,
     },
