@@ -310,7 +310,9 @@ configured_disable_fast_priority_service_tier=${JSON.stringify(
 configured_responses_stateful_rewrite=${JSON.stringify(
     responsesStatefulRewrite === null ? '0' : responsesStatefulRewrite
   )}
-configured_responses_compact_threshold_tokens=${JSON.stringify(responsesCompactThresholdTokens)}
+configured_responses_compact_threshold_tokens=${JSON.stringify(
+    responsesCompactThresholdTokens || ''
+  )}
 configured_force_reasoning_effort=${JSON.stringify(forceReasoningEffort || 'medium')}
 configured_codex_max_responses_body_bytes=${JSON.stringify(codexMaxResponsesBodyBytes || '')}
 configured_trusted_worker_public_key=""
@@ -455,7 +457,17 @@ wait_for_model_proxy_health() {
 reload_model_proxy_launchd() {
   launchd_service="gui/$(id -u)/$LAUNCHD_LABEL"
   launchctl bootout "$launchd_service" 2>/dev/null || launchctl unload "$plist" 2>/dev/null || true
-  if ! launchctl bootstrap "gui/$(id -u)" "$plist" 2>/dev/null; then
+  wait_attempt=0
+  while launchctl print "$launchd_service" >/dev/null 2>&1 && [ "$wait_attempt" -lt 20 ]; do
+    sleep 0.25
+    wait_attempt=$((wait_attempt + 1))
+  done
+  bootstrap_attempt=0
+  while ! launchctl bootstrap "gui/$(id -u)" "$plist" 2>/dev/null && [ "$bootstrap_attempt" -lt 4 ]; do
+    bootstrap_attempt=$((bootstrap_attempt + 1))
+    sleep 1
+  done
+  if ! launchctl print "$launchd_service" >/dev/null 2>&1; then
     echo "[model-proxy deploy] launchctl bootstrap failed; trying launchctl load fallback" >&2
     launchctl load "$plist" || true
   fi

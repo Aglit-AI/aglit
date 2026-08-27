@@ -3387,11 +3387,12 @@ const handleCodexBackendProxyRequest = async (
     const raw = requestBody.toString('utf8');
     try {
       const parsed = JSON.parse(raw) as Record<string, unknown>;
-      if (parsed.model === 'gpt-5.6-sol' || parsed.model === 'gpt-5.6') {
-        // Route both the old explicit Sol slug and its bare alias to Terra while ChatGPT-backed
-        // Codex accounts are rejecting Sol. Normalize at the last hop so persisted sessions and
-        // older clients recover without repeating a deterministic compatibility error.
-        return JSON.stringify({ ...parsed, model: 'gpt-5.6-terra' });
+      if (
+        parsed.model === 'gpt-5.6' ||
+        parsed.model === 'gpt-5.6-terra' ||
+        parsed.model === 'gpt-5.6-luna'
+      ) {
+        return JSON.stringify({ ...parsed, model: 'gpt-5.6-sol' });
       }
     } catch {
       // Preserve non-JSON/native payloads byte-for-byte.

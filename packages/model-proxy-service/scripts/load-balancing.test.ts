@@ -80,7 +80,7 @@ test('balances unrelated requests and keeps prompt-cache sessions on one Codex h
       'Bearer token-b',
       'Bearer token-c',
     ]);
-    assert.deepEqual(forwardedModels, Array(6).fill('gpt-5.6-terra'));
+    assert.deepEqual(forwardedModels, Array(6).fill('gpt-5.6-sol'));
     for (let index = 0; index < 3; index += 1) {
       const response = await fetch(`http://127.0.0.1:${proxyPort}/v1/responses`, {
         method: 'POST',
@@ -96,7 +96,7 @@ test('balances unrelated requests and keeps prompt-cache sessions on one Codex h
       await response.text();
     }
     assert.equal(new Set(authorizations.slice(6)).size, 1);
-    assert.deepEqual(forwardedModels.slice(6), Array(3).fill('gpt-5.6-terra'));
+    assert.deepEqual(forwardedModels.slice(6), Array(3).fill('gpt-5.6-sol'));
     const health = (await fetch(`http://127.0.0.1:${proxyPort}/health`).then(response =>
       response.json()
     )) as { codexHomeSelectionStrategy?: string };
