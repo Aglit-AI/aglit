@@ -4826,9 +4826,14 @@ current_supervisor = current_status.get('supervisor') or {}
 current_process = current_supervisor.get('process') or {}
 actual_active_id = current_supervisor.get('activeGenerationId')
 active = (current_supervisor.get('generations') or {}).get(actual_active_id) or {}
-if not actual_active_id:
+if not actual_active_id and expected_active_id:
     raise RuntimeError('managed supervisor has no active generation before handoff')
-if active.get('desktopCaptureReady') is not True and not skip_desktop_capture_ready_gate:
+if actual_active_id and actual_active_id != expected_active_id:
+    raise RuntimeError(
+        f'managed supervisor active generation changed before handoff: '
+        f'expected={expected_active_id} actual={actual_active_id}'
+    )
+if actual_active_id and active.get('desktopCaptureReady') is not True and not skip_desktop_capture_ready_gate:
     raise RuntimeError(f'active generation {actual_active_id} is not durably desktop-capture ready')
 
 loaded = subprocess.run(
@@ -6173,6 +6178,7 @@ try:
         supervised_promote_attempted = False
         supervised_canonical_replaced = False
         supervisor_recovery_required = False
+        missing_active_recovery_base = False
         guest_lock_acquired = False
         started_at = time.time()
         print(f'==> Deploying to guest {device_name} [{vm_name}] ({device_id})')
@@ -6217,6 +6223,7 @@ try:
                     )
                 use_asar_patch = False
             else:
+                missing_active_recovery_base = False
                 try:
                     prune_guest_deploy_cache(vm_name, stage_dir)
                 except Exception as exc:
@@ -6278,6 +6285,7 @@ mkdir -p {q(stage_dir)}
                             ):
                                 candidate_base_path = supervisor_app_path
                                 candidate_base_label = 'live immutable supervisor bundle'
+                                missing_active_recovery_base = True
                         if (
                             not candidate_base_path
                             or (
@@ -6395,10 +6403,12 @@ done''',
                 # satisfies the current readiness contract. If it does not, use the supervisor's durable
                 # generation-preserving restart contract to activate the new controller bytes.
                 active_before_handoff = (supervisor_status(vm_name, supervisor_port).get('supervisor') or {}).get('activeGenerationId')
-                if not active_before_handoff:
+                if not active_before_handoff and not missing_active_recovery_base:
                     raise RuntimeError('managed supervisor has no active generation before promotion')
+                if not active_before_handoff:
+                    print('promoting the staged recovery candidate as the first active generation')
                 pre_promotion_handoff = preflight_managed_supervisor_handoff(
-                    vm_name, stage_app, supervisor_port, active_before_handoff
+                    vm_name, stage_app, supervisor_port, active_before_handoff or ''
                 )
                 supervisor_fingerprint_changed = bool(pre_promotion_handoff.get('updateRequired'))
                 supervisor_lacks_safe_promotion = not supervisor_supports_safe_promotion(
@@ -9382,9 +9392,14 @@ current_supervisor = current_status.get('supervisor') or {}
 current_process = current_supervisor.get('process') or {}
 actual_active_id = current_supervisor.get('activeGenerationId')
 active = (current_supervisor.get('generations') or {}).get(actual_active_id) or {}
-if not actual_active_id:
+if not actual_active_id and expected_active_id:
     raise RuntimeError('managed supervisor has no active generation before handoff')
-if active.get('desktopCaptureReady') is not True and not skip_desktop_capture_ready_gate:
+if actual_active_id and actual_active_id != expected_active_id:
+    raise RuntimeError(
+        f'managed supervisor active generation changed before handoff: '
+        f'expected={expected_active_id} actual={actual_active_id}'
+    )
+if actual_active_id and active.get('desktopCaptureReady') is not True and not skip_desktop_capture_ready_gate:
     raise RuntimeError(f'active generation {actual_active_id} is not durably desktop-capture ready')
 
 loaded = subprocess.run(
@@ -10717,6 +10732,7 @@ try:
         supervised_promote_attempted = False
         supervised_canonical_replaced = False
         supervisor_recovery_required = False
+        missing_active_recovery_base = False
         guest_lock_acquired = False
         started_at = time.time()
         print(f'==> Deploying to guest {device_name} [{vm_name}] ({device_id})')
@@ -10822,6 +10838,7 @@ mkdir -p {q(stage_dir)}
                             ):
                                 candidate_base_path = supervisor_app_path
                                 candidate_base_label = 'live immutable supervisor bundle'
+                                missing_active_recovery_base = True
                         if (
                             not candidate_base_path
                             or (
@@ -10937,10 +10954,12 @@ done''',
                 # satisfies the current readiness contract. If it does not, use the supervisor's durable
                 # generation-preserving restart contract to activate the new controller bytes.
                 active_before_handoff = (supervisor_status(vm_name, supervisor_port).get('supervisor') or {}).get('activeGenerationId')
-                if not active_before_handoff:
+                if not active_before_handoff and not missing_active_recovery_base:
                     raise RuntimeError('managed supervisor has no active generation before promotion')
+                if not active_before_handoff:
+                    print('promoting the staged recovery candidate as the first active generation')
                 pre_promotion_handoff = preflight_managed_supervisor_handoff(
-                    vm_name, stage_app, supervisor_port, active_before_handoff
+                    vm_name, stage_app, supervisor_port, active_before_handoff or ''
                 )
                 supervisor_fingerprint_changed = bool(pre_promotion_handoff.get('updateRequired'))
                 supervisor_lacks_safe_promotion = not supervisor_supports_safe_promotion(
