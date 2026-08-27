@@ -945,11 +945,11 @@ export const MessageItem = memo(function MessageItem({
   const assistantTextBaseClass = isFinalMessage
     ? `text-neutral-950 ${assistantMessageTextClass}`
     : showAssistantThinkingStyle
-      ? `text-neutral-600 ${assistantMessageTextClass} italic`
+      ? `text-neutral-600 ${assistantMessageTextClass}`
       : `text-neutral-950 ${assistantMessageTextClass}`;
   const assistantTextClass = [
     assistantTextBaseClass,
-    isActiveThinkingAssistant ? 'assistant-text-glow italic' : '',
+    isActiveThinkingAssistant ? 'assistant-text-glow' : '',
   ]
     .filter(Boolean)
     .join(' ');
