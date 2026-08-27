@@ -610,6 +610,40 @@ const withVersionedDeviceShellAssets = async (response: Response): Promise<Respo
   });
 };
 
+const withVersionedDeviceAssetImports = async (
+  response: Response,
+  requestUrl: URL
+): Promise<Response> => {
+  const browserAssetVersion = requestUrl.searchParams.get('__aglit_browser_asset');
+  const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
+  if (
+    !response.ok ||
+    browserAssetVersion !== DEVICE_BROWSER_ASSET_CACHE_VERSION ||
+    (!contentType.includes('javascript') && !contentType.includes('text/css'))
+  ) {
+    return response;
+  }
+
+  const assetBody = await response.text();
+  const versionedBody = assetBody.replace(
+    /(["'])(\.\/[^"'?#]+\.(?:js|css))(?:\?[^"'#]*)?(#[^"']*)?\1/gi,
+    (_match, quote: string, assetPath: string, fragment: string | undefined) =>
+      `${quote}${assetPath}?__aglit_browser_asset=${DEVICE_BROWSER_ASSET_CACHE_VERSION}${fragment ?? ''}${quote}`
+  );
+  if (versionedBody === assetBody) {
+    return new Response(assetBody, response);
+  }
+
+  const headers = new Headers(response.headers);
+  headers.delete('content-length');
+  headers.delete('content-encoding');
+  return new Response(versionedBody, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+};
+
 const isVanityStaticAssetRequestPath = (pathname: string): boolean =>
   VANITY_REMOTE_ACCESS_ROOT_ASSET_PATHS.has(pathname) ||
   VANITY_STATIC_ASSET_PREFIXES.some(prefix => pathname.startsWith(prefix)) ||
@@ -958,8 +992,14 @@ app.all('*', async c => {
         c.env as Env
       );
     }
+    const versionedAssetResponse =
+      c.req.method === 'GET' && isStaticAssetRequest
+        ? await withVersionedDeviceAssetImports(response, url)
+        : response;
     const browserSafeResponse =
-      c.req.method === 'GET' ? await withVersionedDeviceShellAssets(response) : response;
+      c.req.method === 'GET'
+        ? await withVersionedDeviceShellAssets(versionedAssetResponse)
+        : versionedAssetResponse;
     return withDeviceApiCors(browserSafeResponse, c.req.raw, c.env as Env);
   }
 

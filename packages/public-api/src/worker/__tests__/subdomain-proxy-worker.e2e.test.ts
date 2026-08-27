@@ -643,6 +643,34 @@ describe('subdomain proxy worker', () => {
     expect(response.headers.get('content-length')).toBeNull();
   });
 
+  it('versions transitive module imports during browser cache recovery', async () => {
+    const env = createEnv();
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        'import value from "./dep-hash.js"; const css = "./style-hash.css"; export default value;',
+        {
+          status: 200,
+          headers: {
+            'content-type': 'application/javascript',
+            'content-length': '87',
+          },
+        }
+      )
+    );
+
+    const response = await app.request(
+      'https://device123-api.aglit.ai/assets/app-hash.js?__aglit_browser_asset=1',
+      { method: 'GET' },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    const body = await response.text();
+    expect(body).toContain('"./dep-hash.js?__aglit_browser_asset=1"');
+    expect(body).toContain('"./style-hash.css?__aglit_browser_asset=1"');
+    expect(response.headers.get('content-length')).toBeNull();
+  });
+
   it('prevents deterministic device asset errors from being cached', async () => {
     const env = createEnv();
     jest.spyOn(globalThis, 'fetch').mockResolvedValue(
