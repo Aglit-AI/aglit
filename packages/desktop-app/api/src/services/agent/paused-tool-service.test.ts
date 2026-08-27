@@ -659,4 +659,102 @@ describe('PausedToolService pending-approval session sync', () => {
 
     fs.rmSync(tempRoot, { recursive: true, force: true });
   });
+
+  it('drops a pending approval when the session completed through a normal assistant response', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'paused-tool-service-response-'));
+    const sessionPath = path.join(tempRoot, 'sessions', 'session-1');
+    const respondedAt = new Date(Date.now() - 1_000).toISOString();
+    const requestedAt = new Date(Date.now() - 2_000).toISOString();
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify({
+        awaitingUserMessage: true,
+        respondedAt,
+      }),
+      'utf8'
+    );
+
+    const approvalId = 'approval-before-response';
+    const { storage } = createStorageMock({
+      [approvalId]: buildEntry({
+        id: approvalId,
+        sessionPath,
+        requestedAt,
+      }),
+    });
+
+    const service = new PausedToolService(storage as any);
+    await service.ensureStorageLoaded();
+
+    expect(service.getPendingApproval(approvalId)).toBeUndefined();
+    expect(service.listPendingApprovalsForSession('session-1')).toHaveLength(0);
+    expect(storage.delete).toHaveBeenCalledWith('tool-approvals', approvalId);
+
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  });
+
+  it('keeps an approval created after the last completed assistant response', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'paused-tool-service-new-turn-'));
+    const sessionPath = path.join(tempRoot, 'sessions', 'session-1');
+    const respondedAt = new Date(Date.now() - 2_000).toISOString();
+    const requestedAt = new Date(Date.now() - 1_000).toISOString();
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify({
+        awaitingUserMessage: true,
+        respondedAt,
+      }),
+      'utf8'
+    );
+
+    const approvalId = 'approval-after-response';
+    const { storage } = createStorageMock({
+      [approvalId]: buildEntry({
+        id: approvalId,
+        sessionPath,
+        requestedAt,
+      }),
+    });
+
+    const service = new PausedToolService(storage as any);
+    await service.ensureStorageLoaded();
+
+    expect(service.getPendingApproval(approvalId)?.status).toBe('pending');
+
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  });
+
+  it('prunes a live in-memory approval after the session response completes', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'paused-tool-service-live-response-'));
+    const sessionPath = path.join(tempRoot, 'sessions', 'session-1');
+    const respondedAt = new Date(Date.now() - 1_000).toISOString();
+    const requestedAt = new Date(Date.now() - 2_000).toISOString();
+    fs.mkdirSync(sessionPath, { recursive: true });
+    const { storage } = createStorageMock();
+    const service = new PausedToolService(storage as any);
+    await service.ensureStorageLoaded();
+    service.registerPendingApproval(
+      buildEntry({
+        id: 'approval-live-response',
+        sessionPath,
+        requestedAt,
+      })
+    );
+
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify({
+        awaitingUserMessage: true,
+        respondedAt,
+      }),
+      'utf8'
+    );
+
+    expect(service.getPendingApproval('approval-live-response')).toBeUndefined();
+    expect(storage.delete).toHaveBeenCalledWith('tool-approvals', 'approval-live-response');
+
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  });
 });

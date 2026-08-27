@@ -551,7 +551,11 @@ export class PausedToolService {
               entry &&
               entry.status === 'pending' &&
               this.shouldRestorePendingApproval(entry) &&
-              !this.isSessionPersistedFinalized(entry.sessionId, this.resolveSessionPath(entry))
+              !this.isSessionPersistedFinalized(
+                entry.sessionId,
+                this.resolveSessionPath(entry),
+                entry.requestedAt
+              )
             ) {
               // Restore pending approvals so they can be approved after restart
               this.pendingApprovals.set(key, entry);
@@ -833,6 +837,39 @@ export class PausedToolService {
     return false;
   }
 
+  private hasPersistedCompletedTurn(sessionPath: string, afterRequestedAt?: string): boolean {
+    const sessionConfigPath = path.join(sessionPath, 'session-config.json');
+    if (!fs.existsSync(sessionConfigPath)) {
+      return false;
+    }
+
+    try {
+      const sessionConfig = JSON.parse(fs.readFileSync(sessionConfigPath, 'utf8')) as Record<
+        string,
+        unknown
+      >;
+      if (
+        sessionConfig.awaitingUserMessage !== true ||
+        typeof sessionConfig.respondedAt !== 'string'
+      ) {
+        return false;
+      }
+
+      const respondedAtMs = Date.parse(sessionConfig.respondedAt);
+      if (!Number.isFinite(respondedAtMs)) {
+        return false;
+      }
+      if (!afterRequestedAt) {
+        return true;
+      }
+
+      const requestedAtMs = Date.parse(afterRequestedAt);
+      return !Number.isFinite(requestedAtMs) || respondedAtMs >= requestedAtMs;
+    } catch {
+      return false;
+    }
+  }
+
   private isSessionPersistedFinalized(
     sessionId: string | undefined,
     sessionPath?: string | null,
@@ -840,6 +877,9 @@ export class PausedToolService {
   ): boolean {
     if (!sessionId) {
       return false;
+    }
+    if (sessionPath && this.hasPersistedCompletedTurn(sessionPath, afterRequestedAt)) {
+      return true;
     }
     if (sessionPath && afterRequestedAt) {
       return this.hasPersistedRespondToUser(sessionPath, afterRequestedAt);
@@ -1036,7 +1076,11 @@ export class PausedToolService {
   }
 
   getPendingApproval(toolExecutionId: string): PendingApprovalEntry | undefined {
-    return this.pendingApprovals.get(toolExecutionId);
+    const entry = this.pendingApprovals.get(toolExecutionId);
+    if (entry?.sessionId && this.pruneFinalizedSessionApprovals(entry.sessionId)) {
+      return undefined;
+    }
+    return entry;
   }
 
   private hasRecentResolvedApprovalTombstone(toolExecutionId: string): boolean {
