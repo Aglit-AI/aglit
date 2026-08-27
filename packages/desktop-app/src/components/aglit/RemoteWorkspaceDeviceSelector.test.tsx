@@ -161,6 +161,49 @@ const renderEmployeeSelector = async ({
   );
 
 describe('RemoteWorkspaceDeviceSelector employee options', () => {
+  it('lists employees alphabetically by name', async () => {
+    const workspace = createWorkspace({
+      id: 'alphabetical-workspace',
+      label: 'Alphabetical',
+      slug: 'alphabetical',
+      companyId: 'aglit.ai',
+      companyName: 'Aglit AI',
+    });
+    const zelda = createManagedDevice({
+      deviceId: 'device-zelda',
+      deviceName: 'Zelda',
+      managedWorkspaces: [{ workspaceId: workspace.id, slug: workspace.slug }],
+    });
+    const agle = createManagedDevice({
+      deviceId: 'device-agle',
+      deviceName: 'Agle',
+      managedWorkspaces: [{ workspaceId: workspace.id, slug: workspace.slug }],
+    });
+    const milly = createManagedDevice({
+      deviceId: 'device-milly',
+      deviceName: 'Milly',
+      managedWorkspaces: [{ workspaceId: workspace.id, slug: workspace.slug }],
+    });
+
+    const { host, cleanup } = await renderEmployeeSelector({
+      devices: [zelda, agle, milly],
+      workspaces: [workspace],
+      selectedDeviceId: zelda.deviceId,
+      selectedWorkspaceId: workspace.id,
+    });
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]')?.click();
+    });
+
+    const employeeNames = Array.from(host.querySelectorAll<HTMLAnchorElement>('a[href]')).map(row =>
+      row.querySelector<HTMLElement>('.font-semibold')?.textContent?.trim()
+    );
+    expect(employeeNames).toEqual(['Agle', 'Milly', 'Zelda']);
+
+    await cleanup();
+  });
+
   it('renders device latest-frame previews with the row workspace context', async () => {
     const workspace = createWorkspace({
       id: '5c380cb04542b8c3a1d56ae108cd7c7d',
