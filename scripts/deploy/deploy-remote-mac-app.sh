@@ -2932,9 +2932,6 @@ vm_name="${{AGLIT_TART_VM_NAME:-{vm_name}}}"
 tart_bin="${{AGLIT_TART_BIN:-{tart}}}"
 vm_display="${{AGLIT_TART_VM_DISPLAY:-{capture_display}}}"
 tart_run_extra_args_raw="${{AGLIT_TART_RUN_EXTRA_ARGS:-}}"
-if [[ -z "$tart_run_extra_args_raw" ]]; then
-  tart_run_extra_args_raw={shlex.quote(tart_run_extra_args_raw)}
-fi
 log_dir="${{HOME}}/Library/Logs/Aglit AI"
 mkdir -p "$log_dir"
 
@@ -2969,13 +2966,16 @@ while true; do
   if [[ "$(uname -s)" == "Darwin" ]]; then
     open -ga Tart >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
   fi
-  tart_run_extra_args=()
+  # Keep managed guests isolated from private LANs while using the host's
+  # reliable uplink. Operator-provided flags are appended below.
+  tart_run_args=(--net-softnet)
   if [[ -n "$tart_run_extra_args_raw" ]]; then
     # Split operator-provided Tart run flags such as "--capture-system-keys".
     # Keep this configurable because Tart's supported device flags vary by version.
     read -r -a tart_run_extra_args <<< "$tart_run_extra_args_raw"
+    tart_run_args+=("${{tart_run_extra_args[@]}}")
   fi
-  "$tart_bin" run "${{tart_run_extra_args[@]}}" "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
+  "$tart_bin" run "${{tart_run_args[@]}}" "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
   sleep 2
 done
 '''
@@ -7431,9 +7431,6 @@ vm_name="${{AGLIT_TART_VM_NAME:-{vm_name}}}"
 tart_bin="${{AGLIT_TART_BIN:-{tart}}}"
 vm_display="${{AGLIT_TART_VM_DISPLAY:-{capture_display}}}"
 tart_run_extra_args_raw="${{AGLIT_TART_RUN_EXTRA_ARGS:-}}"
-if [[ -z "$tart_run_extra_args_raw" ]]; then
-  tart_run_extra_args_raw={shlex.quote(tart_run_extra_args_raw)}
-fi
 log_dir="${{HOME}}/Library/Logs/Aglit AI"
 mkdir -p "$log_dir"
 
@@ -7468,13 +7465,16 @@ while true; do
   if [[ "$(uname -s)" == "Darwin" ]]; then
     open -ga Tart >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
   fi
-  tart_run_extra_args=()
+  # Keep managed guests isolated from private LANs while using the host's
+  # reliable uplink. Operator-provided flags are appended below.
+  tart_run_args=(--net-softnet)
   if [[ -n "$tart_run_extra_args_raw" ]]; then
     # Split operator-provided Tart run flags such as "--capture-system-keys".
     # Keep this configurable because Tart's supported device flags vary by version.
     read -r -a tart_run_extra_args <<< "$tart_run_extra_args_raw"
+    tart_run_args+=("${{tart_run_extra_args[@]}}")
   fi
-  "$tart_bin" run "${{tart_run_extra_args[@]}}" "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
+  "$tart_bin" run "${{tart_run_args[@]}}" "$vm_name" >>"$log_dir/{vm_name}-vm-launcher.log" 2>&1 || true
   sleep 2
 done
 '''
