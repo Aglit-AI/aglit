@@ -57,7 +57,10 @@ export const resolveMiniChatTitle = (
     fallbackTitle: options?.fallback,
   });
   if (resolved.title) {
-    return resolved;
+    return {
+      title: resolved.title,
+      hasExplicitTitle: resolved.hasExplicitTitle,
+    };
   }
   const explicitTitle = resolveExplicitMiniChatTitle(title, sessionContext);
   if (explicitTitle) {
