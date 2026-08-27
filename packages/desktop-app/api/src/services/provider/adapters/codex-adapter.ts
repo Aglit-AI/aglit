@@ -841,7 +841,10 @@ export class CodexAdapter implements ProviderAdapter {
     );
     sanitizedProviderArgs.push('-c', `agents.max_threads=${CODEX_SUBAGENT_MAX_THREADS}`);
     sanitizedProviderArgs.push('-c', `agents.max_depth=${CODEX_SUBAGENT_MAX_DEPTH}`);
-    sanitizedProviderArgs.push('-c', 'agents.interrupt_message=false');
+    // Do not emit agents.interrupt_message. Older bundled Codex CLIs interpret an unknown
+    // scalar under [agents] as a named agent role and abort config loading with
+    // "expected struct AgentRoleToml". Multi-agent execution is already disabled below, so
+    // this optional cosmetic setting is unnecessary and breaks otherwise valid sessions.
     sanitizedProviderArgs.push('-c', 'features.multi_agent=false');
     const hasReasoningEffortOverride = sanitizedProviderArgs.some(arg =>
       /model_reasoning_effort\s*=/i.test(arg)
@@ -1098,7 +1101,6 @@ view_image_tool = true
 [agents]
 max_threads = ${CODEX_SUBAGENT_MAX_THREADS}
 max_depth = ${CODEX_SUBAGENT_MAX_DEPTH}
-interrupt_message = false
 
 # Keep the generic alias structurally valid even when the host config does not define it.
 # The scoped server below is the only active Aglit MCP server for this session.
@@ -1163,7 +1165,6 @@ view_image_tool = true
 [agents]
 max_threads = ${CODEX_SUBAGENT_MAX_THREADS}
 max_depth = ${CODEX_SUBAGENT_MAX_DEPTH}
-interrupt_message = false
 
 [mcp_servers.aglit]
 command = "${escapedNodeExecutable}"

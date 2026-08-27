@@ -532,7 +532,7 @@ describe('CodexAdapter prepareSession', () => {
 
     expect(sanitized.cliArgs).toContain('agents.max_threads=1');
     expect(sanitized.cliArgs).toContain('agents.max_depth=1');
-    expect(sanitized.cliArgs).toContain('agents.interrupt_message=false');
+    expect(sanitized.cliArgs).not.toContain('agents.interrupt_message=false');
     expect(sanitized.cliArgs).toContain('features.multi_agent=false');
     expect(
       sanitized.cliArgs.some(
@@ -1256,7 +1256,7 @@ describe('CodexAdapter prepareSession', () => {
     expect(configToml).toContain('[agents]');
     expect(configToml).toContain('max_threads = 1');
     expect(configToml).toContain('max_depth = 1');
-    expect(configToml).toContain('interrupt_message = false');
+    expect(configToml).not.toContain('interrupt_message = false');
     expect(configToml).toContain('do not spawn subagents');
     expect(configToml).not.toContain('fork_context');
     expect(configToml).not.toContain('[mcp_servers."default"]');
