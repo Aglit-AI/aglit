@@ -242,6 +242,17 @@ capture_guest_remote_user_access_status() {
   capture_ssh "powershell -NoProfile -Command \"\$ProgressPreference = 'SilentlyContinue'; \$pw = ConvertTo-SecureString $guest_password_q -AsPlainText -Force; \$cred = [pscredential]::new($guest_user_q, \$pw); Invoke-Command -VMName $vm_q -Credential \$cred -ScriptBlock { \$ProgressPreference = 'SilentlyContinue'; (Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:49117/system/remote-user-access' -TimeoutSec 10).Content }\""
 }
 
+capture_guest_cloudflared_process_count() {
+  local vm_name="$1"
+  local guest_user="$2"
+  local guest_password="$3"
+  local vm_q guest_user_q guest_password_q
+  vm_q="$(powershell_single_quote "$vm_name")"
+  guest_user_q="$(powershell_single_quote "$guest_user")"
+  guest_password_q="$(powershell_single_quote "$guest_password")"
+  capture_ssh "powershell -NoProfile -Command \"\$pw = ConvertTo-SecureString $guest_password_q -AsPlainText -Force; \$cred = [pscredential]::new($guest_user_q, \$pw); Invoke-Command -VMName $vm_q -Credential \$cred -ScriptBlock { @((Get-Process -Name 'cloudflared' -ErrorAction SilentlyContinue)).Count }\"" | tr -d '\r\n[:space:]'
+}
+
 sync_managed_guest_time() {
   local vm_name="$1"
   local guest_user="$2"
@@ -254,12 +265,21 @@ sync_managed_guest_time() {
   capture_ssh "powershell -NoProfile -Command \"\$ProgressPreference = 'SilentlyContinue'; \$pw = ConvertTo-SecureString $guest_password_q -AsPlainText -Force; \$cred = [pscredential]::new($guest_user_q, \$pw); Invoke-Command -VMName $vm_q -Credential \$cred -ArgumentList $host_utc_q -ScriptBlock { param(\$HostUtc); try { Set-Service -Name W32Time -StartupType Automatic -ErrorAction SilentlyContinue; Start-Service -Name W32Time -ErrorAction SilentlyContinue; w32tm /resync /force | Out-Null } catch {}; try { \$hostTime = [DateTime]::Parse(\$HostUtc, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal -bor [Globalization.DateTimeStyles]::AdjustToUniversal); Set-Date -Date \$hostTime.ToLocalTime() | Out-Null } catch {} }\"" >/dev/null 2>&1 || true
 }
 
+disable_physical_host_runtime() {
+  local host_user="$1"
+  local runtime_root="C:\\Users\\${host_user}\\Apps\\Aglit AI Prod"
+  local runtime_root_q
+  runtime_root_q="$(powershell_single_quote "$runtime_root")"
+  capture_ssh "powershell -NoProfile -Command \"\$root = $runtime_root_q; \$taskNames = @('Aglit AI Eglit Node Runtime','Aglit AI Eglit Startup','Aglit AI Prod Startup'); foreach (\$taskName in \$taskNames) { \$task = Get-ScheduledTask -TaskName \$taskName -ErrorAction SilentlyContinue; if (\$task) { Disable-ScheduledTask -InputObject \$task | Out-Null } }; \$stopped = @(); Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { \$_.ExecutablePath -and \$_.ExecutablePath.StartsWith(\$root, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { \$stopped += \$_.ProcessId; Stop-Process -Id \$_.ProcessId -Force -ErrorAction SilentlyContinue }; [ordered]@{ disabledTasks = @(\$taskNames | Where-Object { (Get-ScheduledTask -TaskName \$_ -ErrorAction SilentlyContinue).State -eq 'Disabled' }); stoppedProcessIds = \$stopped; runtimeRoot = \$root } | ConvertTo-Json -Compress\""
+}
+
 public_remote_access_health_ready() {
   local device_id="$1"
+  local expected_runtime_user="${2:-}"
   local health_url="https://${device_id}-api.aglit.ai/remote-access/api/health"
   local health_raw
   health_raw="$(curl -fsS --max-time 12 "$health_url" 2>/dev/null || true)"
-  printf '%s' "$health_raw" | EXPECTED_DEVICE_ID="$device_id" node -e '
+  printf '%s' "$health_raw" | EXPECTED_DEVICE_ID="$device_id" EXPECTED_RUNTIME_USER="$expected_runtime_user" node -e '
 const fs = require("fs");
 const raw = fs.readFileSync(0, "utf8").trim();
 if (!raw) process.exit(1);
@@ -285,9 +305,13 @@ try {
     parsed?.status === "ok" &&
     (upstream?.status === undefined || upstream.status === "ok");
   const expectedDeviceId = process.env.EXPECTED_DEVICE_ID || "";
+  const expectedRuntimeUser = (process.env.EXPECTED_RUNTIME_USER || "").trim().toLowerCase();
   const reportedDeviceId = typeof runtime?.deviceId === "string" ? runtime.deviceId : "";
   const deviceOk = !reportedDeviceId || !expectedDeviceId || reportedDeviceId === expectedDeviceId;
-  if (deviceOk && (supervisorHealth || directHealth)) process.exit(0);
+  const runtimeHome = typeof runtime?.home === "string" ? runtime.home.replace(/\\/g, "/") : "";
+  const reportedRuntimeUser = runtimeHome.split("/").filter(Boolean).pop()?.toLowerCase() || "";
+  const runtimeUserOk = !expectedRuntimeUser || reportedRuntimeUser === expectedRuntimeUser;
+  if (deviceOk && runtimeUserOk && (supervisorHealth || directHealth)) process.exit(0);
 } catch {}
 process.exit(1);
 ' >/dev/null 2>&1
@@ -295,6 +319,7 @@ process.exit(1);
 
 wait_for_public_remote_access_health() {
   local device_id="$1"
+  local expected_runtime_user="${2:-}"
   local attempt=1
   local max_attempts="${AGLIT_MANAGED_WINDOWS_PUBLIC_HEALTH_ATTEMPTS:-90}"
   local delay_seconds="${AGLIT_MANAGED_WINDOWS_PUBLIC_HEALTH_DELAY_SECONDS:-3}"
@@ -307,7 +332,7 @@ wait_for_public_remote_access_health() {
   fi
 
   while (( attempt <= max_attempts )); do
-    if public_remote_access_health_ready "$device_id"; then
+    if public_remote_access_health_ready "$device_id" "$expected_runtime_user"; then
       return 0
     fi
     if (( attempt < max_attempts )); then
@@ -328,6 +353,7 @@ verify_managed_guest_anywhere_access() {
   local max_attempts="${AGLIT_MANAGED_WINDOWS_ACCESS_READY_ATTEMPTS:-60}"
   local status_raw=""
   local is_ready=""
+  local cloudflared_count="0"
 
   sync_managed_guest_time "$vm_name" "$guest_user" "$guest_password"
 
@@ -338,23 +364,20 @@ verify_managed_guest_anywhere_access() {
   while (( attempt <= max_attempts )); do
     status_raw="$(capture_guest_remote_user_access_status "$vm_name" "$guest_user" "$guest_password" 2>/dev/null || true)"
     is_ready="$(printf '%s' "$status_raw" | extract_remote_access_ready)"
-    if [[ "$is_ready" == "1" ]]; then
+    cloudflared_count="$(capture_guest_cloudflared_process_count "$vm_name" "$guest_user" "$guest_password" 2>/dev/null || true)"
+    if [[ "$is_ready" == "1" && "$cloudflared_count" =~ ^[1-9][0-9]*$ ]]; then
       break
     fi
     sleep 3
     attempt=$((attempt + 1))
   done
 
-  if [[ "$is_ready" != "1" ]]; then
-    if public_remote_access_health_ready "$device_id"; then
-      echo "Managed Windows public alias is healthy for ${device_id}; continuing despite remote-user-access readiness timeout." >&2
-      return 0
-    fi
-    echo "Managed Windows guest did not report ready Anywhere Access with an active tunnel URL for ${device_id}" >&2
+  if [[ "$is_ready" != "1" || ! "$cloudflared_count" =~ ^[1-9][0-9]*$ ]]; then
+    echo "Managed Windows guest did not report ready Anywhere Access with its own cloudflared process for ${device_id}" >&2
     return 1
   fi
 
-  echo "Managed Windows guest reports ready Anywhere Access with an active tunnel URL for ${device_id}."
+  echo "Managed Windows guest reports ready Anywhere Access with its own cloudflared process for ${device_id}."
 }
 
 windows_basename() {
@@ -865,7 +888,9 @@ if [[ -n "$MANAGED_DEVICE_ID" ]]; then
     fi
     exit 1
   fi
-  if ! wait_for_public_remote_access_health "$MANAGED_DEVICE_ID"; then
+  echo "Disabling the stale physical-host Eglit runtime after guest readiness..."
+  disable_physical_host_runtime "$HOST_USER"
+  if ! wait_for_public_remote_access_health "$MANAGED_DEVICE_ID" "$GUEST_USER"; then
     echo "Managed Windows public alias did not become healthy for $MANAGED_DEVICE_ID after guest readiness." >&2
     exit 1
   fi

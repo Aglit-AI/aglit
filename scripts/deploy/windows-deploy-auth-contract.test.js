@@ -40,7 +40,26 @@ test('managed Windows deploy isolates file transfers and waits for the public tu
   );
   assert.match(
     deployScript,
-    /if ! wait_for_public_remote_access_health "\$MANAGED_DEVICE_ID"; then/
+    /if ! wait_for_public_remote_access_health "\$MANAGED_DEVICE_ID" "\$GUEST_USER"; then/
+  );
+});
+
+test('managed Windows guest takeover requires its connector and retires the physical runtime', () => {
+  assert.match(
+    deployScript,
+    /capture_guest_cloudflared_process_count[\s\S]*?Get-Process -Name 'cloudflared'/
+  );
+  assert.doesNotMatch(
+    deployScript,
+    /continuing despite remote-user-access readiness timeout/
+  );
+  assert.match(
+    deployScript,
+    /disable_physical_host_runtime[\s\S]*?Aglit AI Eglit Startup[\s\S]*?Disable-ScheduledTask[\s\S]*?Stop-Process/
+  );
+  assert.match(
+    deployScript,
+    /EXPECTED_RUNTIME_USER[\s\S]*?reportedRuntimeUser[\s\S]*?runtimeUserOk/
   );
 });
 
