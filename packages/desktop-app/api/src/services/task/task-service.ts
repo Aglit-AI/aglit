@@ -1186,9 +1186,10 @@ export class TaskService {
       this.taskListComputations.set(cacheKey, computation);
     }
 
-    const promise = this.withTaskListTimeout(computation, cacheKey).catch(error => {
+    let promise: Promise<Task[]>;
+    promise = this.withTaskListTimeout(computation, cacheKey).catch(error => {
       const current = this.taskListCache.get(cacheKey);
-      if (current?.promise === promise) {
+      if (current && current.promise === promise) {
         if (current.tasks.length > 0) {
           this.setTaskListCacheEntry(cacheKey, {
             tasks: current.tasks,
