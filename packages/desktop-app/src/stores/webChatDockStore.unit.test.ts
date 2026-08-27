@@ -179,6 +179,36 @@ describe('web chat dock persistence', () => {
     );
   });
 
+  it('keeps a task-backed title when a dock chat is normalized and persisted', () => {
+    useWebChatDockStore.getState().openChat({
+      ...chat('session-task', 'device-agle', 'workspace-1'),
+      title: 'Repair customer invoice export',
+      taskId: 'task-123',
+      hasExplicitTitle: false,
+    });
+
+    expect(useWebChatDockStore.getState().chats).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          sessionId: 'session-task',
+          title: 'Repair customer invoice export',
+          taskId: 'task-123',
+          hasExplicitTitle: true,
+        }),
+      ])
+    );
+    expect(JSON.parse(readDockStorage())).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          sessionId: 'session-task',
+          title: 'Repair customer invoice export',
+          taskId: 'task-123',
+          hasExplicitTitle: true,
+        }),
+      ])
+    );
+  });
+
   it('expands a minimized mini chat when it is opened again', () => {
     const descriptor = chat('session-open', 'device-agle', 'workspace-1');
     useWebChatDockStore.getState().openChat(descriptor);

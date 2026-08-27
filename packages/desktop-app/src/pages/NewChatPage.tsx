@@ -160,6 +160,7 @@ import {
   hasMobileRemoteAuthMaterial,
   requestMobileRemoteSessionMaterial,
 } from '../utils/mobileEmbed';
+import { resolveSessionTaskId } from '../utils/persistedTaskTitle';
 import {
   isRemoteScopedLocation,
   navigateToRemoteScopedChatSession,
@@ -4217,16 +4218,26 @@ export const NewChatPage = React.memo(function NewChatPage() {
       const openSessionId = concreteRouteSessionId?.trim() || null;
       if (isEmployeeSwap && openSessionId) {
         const stashAgentId = routeChatAgentId || sessionLaunchAgentId || agentId || ROOT_AGENT_ID;
+        const conversationRecord =
+          useSessionConversationStore.getState().conversations[openSessionId];
+        const taskId = resolveSessionTaskId(conversationRecord) || null;
+        const title = resolveMiniChatTitle(
+          conversationRecord?.title,
+          conversationRecord?.sessionContext,
+          { taskId }
+        );
         openMiniChat({
           sessionId: openSessionId,
           agentId: stashAgentId,
-          title: selectedAssistant?.name?.trim() || '',
+          title: title.title,
+          hasExplicitTitle: title.hasExplicitTitle,
           participants: [
             {
               id: stashAgentId,
               name: selectedAssistant?.name?.trim() || 'Assistant',
             },
           ],
+          taskId,
           workspaceId: currentWorkspaceId,
           deviceId: currentDeviceId,
           returnView: 'new-chat',
@@ -4594,13 +4605,19 @@ export const NewChatPage = React.memo(function NewChatPage() {
         return;
       }
       const participantName = summary.agentName?.trim() || 'Assistant';
-      const nextTitle = resolveMiniChatTitle(summary.title, summary.sessionContext);
+      const taskId =
+        resolveSessionTaskId({
+          taskId: undefined,
+          sessionContext: summary.sessionContext as SessionConversation['sessionContext'],
+        }) || null;
+      const nextTitle = resolveMiniChatTitle(summary.title, summary.sessionContext, { taskId });
       const nextChat: MiniChatDescriptor = {
         sessionId,
         agentId: resolvedAgentId,
         title: nextTitle.title,
         hasExplicitTitle: nextTitle.hasExplicitTitle,
         participants: [{ id: resolvedAgentId, name: participantName }],
+        taskId,
         workspaceId: effectiveRemoteWorkspaceTaskScopeId,
         deviceId: effectiveRemoteDeviceId,
         returnView: 'new-chat',
@@ -7961,12 +7978,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const handleOpenNewChatPage = React.useCallback(() => {
     if (activeChatSessionId) {
       if (typeof window !== 'undefined' && window.innerWidth >= MIN_FLOATING_CHAT_VIEWPORT_WIDTH) {
-        const conversationRecord = useSessionConversationStore.getState().conversations[
-          activeChatSessionId
-        ] as (SessionConversation & { taskId?: string | null }) | undefined;
-        const taskId =
-          (typeof conversationRecord?.taskId === 'string' && conversationRecord.taskId.trim()) ||
-          null;
+        const conversationRecord =
+          useSessionConversationStore.getState().conversations[activeChatSessionId];
+        const taskId = resolveSessionTaskId(conversationRecord) || null;
         const title = resolveMiniChatTitle(
           conversationRecord?.title,
           conversationRecord?.sessionContext,

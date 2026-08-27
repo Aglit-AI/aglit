@@ -171,6 +171,14 @@ const normalizeChat = (value: unknown): MiniChatDescriptor | null => {
   if (!sessionId || !agentId) {
     return null;
   }
+  const taskId = candidate.taskId?.trim() || null;
+  const taskTitle = resolveConversationDisplayTitle({
+    title: candidate.title,
+    taskId,
+  });
+  const hasExplicitTitle = candidate.hasExplicitTitle === true || taskTitle.hasExplicitTitle;
+  const title =
+    candidate.hasExplicitTitle === true ? candidate.title?.trim() || '' : taskTitle.title;
   const participants = Array.isArray(candidate.participants)
     ? candidate.participants
         .filter((participant): participant is MiniChatParticipant =>
@@ -185,15 +193,15 @@ const normalizeChat = (value: unknown): MiniChatDescriptor | null => {
   return {
     sessionId,
     agentId,
-    title: candidate.hasExplicitTitle === true ? candidate.title?.trim() || '' : '',
+    title,
     participants:
       participants.length > 0 ? participants : [{ id: agentId, name: 'Assistant', imageUrl: null }],
     requestedByEmail: candidate.requestedByEmail?.trim().toLowerCase() || null,
-    taskId: candidate.taskId?.trim() || null,
+    taskId,
     ticketLabel: candidate.ticketLabel?.trim() || null,
     workspaceId: candidate.workspaceId?.trim() || null,
     deviceId: candidate.deviceId?.trim() || null,
-    hasExplicitTitle: candidate.hasExplicitTitle === true,
+    hasExplicitTitle,
     returnView: resolveReturnView(candidate.returnView),
     minimized: candidate.minimized === true,
   };
