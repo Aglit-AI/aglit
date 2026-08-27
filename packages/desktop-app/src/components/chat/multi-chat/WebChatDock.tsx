@@ -4,6 +4,7 @@ import type { SessionConversation } from '@aglit-ai/types';
 
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { INITIAL_SESSION_HISTORY_PAGE_SIZE } from '../../../constants/sessionHistoryPagination';
+import { usePersistedTaskTitle } from '../../../hooks/usePersistedTaskTitle';
 import { useAgentStore } from '../../../stores/agentStore';
 import { useRemoteNewChatLaunchStore } from '../../../stores/remoteNewChatLaunchStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
@@ -18,6 +19,7 @@ import {
   participantsFromSession,
   requesterEmailFromSession,
 } from '../../../utils/sessionParticipants';
+import { resolveSessionTaskId } from '../../../utils/persistedTaskTitle';
 import { ChatDialog } from '../dialog/ChatDialog';
 import { CompactChatHeader, type MiniChatAttention } from './CompactChatHeader';
 import { chatPresentationTransitionName } from './chatPresentationTransition';
@@ -73,6 +75,13 @@ function MiniChat({
     return resolved?.name?.trim() || null;
   });
   const activeSession = useSessionStreamingStore(state => state.activeSessions[chat.sessionId]);
+  const linkedTaskId = resolveSessionTaskId(conversation) || chat.taskId || null;
+  const { data: persistedTaskTitle = '' } = usePersistedTaskTitle({
+    taskId: linkedTaskId,
+    agentId: chat.agentId,
+    workspaceId: chat.workspaceId,
+    deviceId: chat.deviceId,
+  });
   const [hasUnreadReply, setHasUnreadReply] = useState(false);
   const lastObservedMessageCountRef = useRef<number | null>(null);
   const [pendingLaunch, setPendingLaunch] = useState(() =>
@@ -171,11 +180,7 @@ function MiniChat({
       conversation.sessionContext && typeof conversation.sessionContext === 'object'
         ? (conversation.sessionContext as Record<string, unknown>)
         : null;
-    const taskId =
-      (typeof conversation.taskId === 'string' && conversation.taskId.trim()) ||
-      (typeof context?.taskId === 'string' && context.taskId.trim()) ||
-      chat.taskId ||
-      null;
+    const taskId = linkedTaskId;
     const ticketLabel =
       (typeof context?.ticketId === 'string' && context.ticketId.trim()) ||
       chat.ticketLabel ||
@@ -190,7 +195,7 @@ function MiniChat({
     });
     const nextTitle = resolveMiniChatTitle(conversation.title, conversation.sessionContext, {
       taskId,
-      fallback: chat.title,
+      fallback: persistedTaskTitle || chat.title,
     });
     updateChat(chat.sessionId, {
       agentId: resolvedAgentId,
@@ -209,11 +214,14 @@ function MiniChat({
     });
   }, [
     chat.agentId,
+    chat.title,
     chat.requestedByEmail,
     chat.sessionId,
     chat.taskId,
     chat.ticketLabel,
     conversation,
+    linkedTaskId,
+    persistedTaskTitle,
     storedAgentName,
     updateChat,
   ]);

@@ -31,6 +31,7 @@ import { useEscapeToClose } from '../../../hooks/useEscapeToClose';
 import { useToast } from '../../../hooks/useToast';
 import { executeTool } from '../../../hooks/useToolsAPI';
 import { useAllTools } from '../../../hooks/useUser';
+import { usePersistedTaskTitle } from '../../../hooks/usePersistedTaskTitle';
 import { useVoicePlayback } from '../../../hooks/useVoicePlayback';
 import { useVoiceService } from '../../../hooks/useVoiceService';
 import { useWorkspaceThemeStyle } from '../../../hooks/useWorkspaceBranding';
@@ -67,6 +68,7 @@ import {
 import { resolveConversationDisplayTitle } from '../../../utils/conversationDisplayTitle';
 import { ENABLE_VOICE_SERVER_LOOP } from '../../../utils/debugFlags';
 import { detectMobileEmbed } from '../../../utils/mobileEmbed';
+import { resolveSessionTaskId } from '../../../utils/persistedTaskTitle';
 import {
   isRemoteScopedLocation,
   readPreferredRemoteChatDesktopSnapshot,
@@ -3260,18 +3262,26 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [waveSignal, setWaveSignal] = useState(0);
   const [isWaveActive, setIsWaveActive] = useState(false);
   const { tools: allTools, getAllTools } = useAllTools();
+  const sessionTitleSource = currentSession ?? initialSession;
+  const linkedTaskId = resolveSessionTaskId(sessionTitleSource);
+  const { data: persistedTaskTitle = '' } = usePersistedTaskTitle({
+    taskId: linkedTaskId,
+    agentId,
+    workspaceId: workspaceId ?? remoteRouteWorkspaceId,
+    deviceId: remoteRouteDeviceId,
+  });
   const baseSessionTitle = useMemo(() => {
-    const titleSource = currentSession ?? initialSession;
-    if (!titleSource) {
+    if (!sessionTitleSource) {
       return '';
     }
     const resolved = resolveConversationDisplayTitle({
-      title: titleSource.title,
-      sessionContext: titleSource.sessionContext,
-      taskId: titleSource.taskId,
+      title: sessionTitleSource.title,
+      sessionContext: sessionTitleSource.sessionContext,
+      taskId: linkedTaskId,
+      fallback: persistedTaskTitle,
     }).title;
     return stripPastedTags(resolved).replace(/\s+/g, ' ').trim();
-  }, [currentSession, initialSession]);
+  }, [linkedTaskId, persistedTaskTitle, sessionTitleSource]);
   const settingsSessionId = useMemo(
     () =>
       currentSession?.id ??
