@@ -49,20 +49,14 @@ test('fast canary aliases target only the Agle device ID', () => {
   }
 });
 
-test('managed fast deploys use low priority without enabling the SIGSTOP guard by default', () => {
-  assert.match(deployScript, /AGLIT_DEPLOY_GUARD_RESOURCES === '1'/);
+test('managed fast deploys use low priority and cannot enable the SIGSTOP guard', () => {
+  assert.doesNotMatch(deployScript, /AGLIT_DEPLOY_GUARD_RESOURCES === '1'/);
   assert.match(deployScript, /AGLIT_DEPLOY_CPU_GOVERNOR = '0'/);
   assert.match(deployScript, /AGLIT_DEPLOY_HOST_PRESSURE_GUARD = '0'/);
-  assert.match(
-    deployScript,
-    /AGLIT_DEPLOY_HOST_PRESSURE_LOAD_RATIO\s*=\s*\n\s*process\.env\.AGLIT_DEPLOY_HOST_PRESSURE_LOAD_RATIO \|\| '0\.75'/
-  );
-  assert.match(
-    deployScript,
-    /AGLIT_LOW_RESOURCE_THROTTLE = process\.env\.AGLIT_LOW_RESOURCE_THROTTLE \|\| '1'/
-  );
+  assert.match(deployScript, /AGLIT_LOW_RESOURCE_THROTTLE = '0'/);
+  assert.match(lowResourceRunner, /const throttleEnabled = false/);
   assert.match(lowResourceRunner, /process\.kill\(-child\.pid, signal\)/);
-  assert.match(lowResourceRunner, /exec taskpolicy -b nice -n/);
+  assert.match(lowResourceRunner, /exec \/usr\/bin\/taskpolicy -b \/usr\/bin\/nice -n/);
   assert.match(lowResourceRunner, /healthGuardArmed/);
   assert.match(deployScript, /AGLIT_LOW_RESOURCE_HEALTH_URL/);
   assert.match(lowResourceRunner, /signalChildGroup\('SIGSTOP'\)/);
@@ -168,6 +162,14 @@ test('managed iOS bridge follows the selected device bridge URL', () => {
     macDeployScript,
     /AGLIT_HOST_IOS_BRIDGE_PORT="\$configured_ios_bridge_port"/
   );
+  assert.match(
+    macDeployScript,
+    /HOST_FANOUT_HTTP_GATEWAY="\$\{AGLIT_HOST_IOS_BRIDGE_BIND:-\}"/
+  );
+  const configuredGatewayCandidates = macDeployScript.match(
+    /configured_http_gateway = os\.environ\.get\('HOST_FANOUT_HTTP_GATEWAY', ''\)\.strip\(\)/g
+  );
+  assert.equal(configuredGatewayCandidates?.length, 2);
   const registry = require(path.join(
     repoRoot,
     'packages/public-api/src/worker/managed-device-registry.json'

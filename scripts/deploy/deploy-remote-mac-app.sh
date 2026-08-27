@@ -2135,12 +2135,13 @@ elif [[ ! -x "$host_fanout_python" ]]; then
   host_fanout_python="$(command -v python3)"
 fi
 remote_env_cmd="$(
-  printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_HOST_IDENTIFIER=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNPACKED_RUNTIME_DELTA=%q HOST_FANOUT_ALLOW_ACTIVE_WEBRTC_PROMOTION=%q HOST_FANOUT_SKIP_DESKTOP_CAPTURE_READY_GATE=%q HOST_FANOUT_CAPTURE_DISPLAY=%q HOST_FANOUT_TART_RUN_EXTRA_ARGS=%q HOST_FANOUT_GUEST_LOCK_TTL_SECONDS=%q HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS=%q HOST_FANOUT_GUEST_METADATA_TIMEOUT_SECONDS=%q HOST_FANOUT_MANAGED_MACOS_TCC_SCRIPT_B64=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q AGLIT_WEBRTC_MEDIA_FANOUT=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL=%q AGLIT_MANAGED_GENERATION_NICE=%q AGLIT_MANAGED_GENERATIONS_KEEP=%q %q -c %q' \
+  printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_HOST_IDENTIFIER=%q HOST_FANOUT_HTTP_GATEWAY=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNPACKED_RUNTIME_DELTA=%q HOST_FANOUT_ALLOW_ACTIVE_WEBRTC_PROMOTION=%q HOST_FANOUT_SKIP_DESKTOP_CAPTURE_READY_GATE=%q HOST_FANOUT_CAPTURE_DISPLAY=%q HOST_FANOUT_TART_RUN_EXTRA_ARGS=%q HOST_FANOUT_GUEST_LOCK_TTL_SECONDS=%q HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS=%q HOST_FANOUT_GUEST_METADATA_TIMEOUT_SECONDS=%q HOST_FANOUT_MANAGED_MACOS_TCC_SCRIPT_B64=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q AGLIT_WEBRTC_MEDIA_FANOUT=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL=%q AGLIT_MANAGED_GENERATION_NICE=%q AGLIT_MANAGED_GENERATIONS_KEEP=%q %q -c %q' \
     '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin' \
     '1' \
     "$DEPLOY_ROOT" \
     "$deploy_id" \
     "$HOST_IDENTIFIER" \
+    "${AGLIT_HOST_IOS_BRIDGE_BIND:-}" \
     "$host_payload_root" \
     "$host_payload_name" \
     "$TARGET_APP" \
@@ -2176,6 +2177,7 @@ if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
     HOST_FANOUT_DEPLOY_ROOT="$DEPLOY_ROOT" \
     HOST_FANOUT_DEPLOY_ID="$deploy_id" \
     HOST_FANOUT_HOST_IDENTIFIER="$HOST_IDENTIFIER" \
+    HOST_FANOUT_HTTP_GATEWAY="${AGLIT_HOST_IOS_BRIDGE_BIND:-}" \
     HOST_FANOUT_PAYLOAD_ROOT="$host_payload_root" \
     HOST_FANOUT_PAYLOAD_NAME="$host_payload_name" \
     HOST_FANOUT_TARGET_APP="$TARGET_APP" \
@@ -2264,7 +2266,12 @@ http_unpack_archive_name = 'dist-electron-unpacked.tar'
 http_unpack_archive_path = os.path.join(http_payload_dir, http_unpack_archive_name)
 http_frameworks_archive_name = 'frameworks-libvips.tar'
 http_frameworks_archive_path = os.path.join(http_payload_dir, http_frameworks_archive_name)
-http_gateway_candidates = ['192.168.64.1', '192.168.64.2']
+configured_http_gateway = os.environ.get('HOST_FANOUT_HTTP_GATEWAY', '').strip()
+http_gateway_candidates = list(dict.fromkeys(filter(None, [
+    configured_http_gateway,
+    '192.168.64.1',
+    '192.168.64.2',
+])))
 GUEST_SIGN_TIMEOUT_SECONDS = 900
 GUEST_DEPLOY_LOCK_TTL_SECONDS = int(os.environ.get('HOST_FANOUT_GUEST_LOCK_TTL_SECONDS', '1800') or '1800')
 PROMOTE_TIMEOUT_SECONDS = int(os.environ.get('HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS', '150') or '150')
@@ -6813,7 +6820,12 @@ http_unpack_archive_name = 'dist-electron-unpacked.tar'
 http_unpack_archive_path = os.path.join(http_payload_dir, http_unpack_archive_name)
 http_frameworks_archive_name = 'frameworks-libvips.tar'
 http_frameworks_archive_path = os.path.join(http_payload_dir, http_frameworks_archive_name)
-http_gateway_candidates = ['192.168.64.1', '192.168.64.2']
+configured_http_gateway = os.environ.get('HOST_FANOUT_HTTP_GATEWAY', '').strip()
+http_gateway_candidates = list(dict.fromkeys(filter(None, [
+    configured_http_gateway,
+    '192.168.64.1',
+    '192.168.64.2',
+])))
 GUEST_SIGN_TIMEOUT_SECONDS = 900
 GUEST_DEPLOY_LOCK_TTL_SECONDS = int(os.environ.get('HOST_FANOUT_GUEST_LOCK_TTL_SECONDS', '1800') or '1800')
 PROMOTE_TIMEOUT_SECONDS = int(os.environ.get('HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS', '150') or '150')

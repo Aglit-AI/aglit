@@ -24,7 +24,10 @@ const isWin = process.platform === 'win32';
 // steps indefinitely when Chrome, WindowServer, and task providers are active.
 const niceLevel = parseInt(process.env.AGLIT_LOW_RESOURCE_NICE || '10', 10);
 const alreadyActive = process.env.AGLIT_LOW_RESOURCE_ACTIVE === '1';
-const throttleEnabled = !isWin && !alreadyActive && process.env.AGLIT_LOW_RESOURCE_THROTTLE === '1';
+// This wrapper only lowers scheduling priority. Process-group suspension made unrelated runtime
+// work appear frozen and could deadlock builds holding shared leases, so legacy throttle flags are
+// intentionally ignored.
+const throttleEnabled = false;
 const alwaysYield = process.env.AGLIT_LOW_RESOURCE_ALWAYS_YIELD === '1';
 const highRunMs = Math.max(50, parseInt(process.env.AGLIT_LOW_RESOURCE_HIGH_RUN_MS || '350', 10));
 const highPauseMs = Math.max(

@@ -72,49 +72,15 @@ function enableLowResourceManagedFastDefaults({ managedRollout = false } = {}) {
     process.env.AGLIT_RELEASE_UPLOAD_CONCURRENCY || '1';
   process.env.AGLIT_DEPLOY_NODE_OLD_SPACE_MB = process.env.AGLIT_DEPLOY_NODE_OLD_SPACE_MB || '2048';
 
-  const resourceGuardRequested = process.env.AGLIT_DEPLOY_GUARD_RESOURCES === '1';
-  if (!resourceGuardRequested || process.env.AGLIT_DEPLOY_ALLOW_UNGUARDED_RESOURCES === '1') {
-    process.env.AGLIT_DEPLOY_CPU_GOVERNOR = '0';
-    process.env.AGLIT_DEPLOY_HOST_PRESSURE_GUARD = '0';
-    log(
-      `Managed fast deploy lean mode enabled (background priority, no SIGSTOP governor, limited file/upload concurrency, managed generation nice ${process.env.AGLIT_MANAGED_GENERATION_NICE}).`
-    );
-    return;
-  }
-
-  process.env.AGLIT_DEPLOY_FAST_LOW_RESOURCE = process.env.AGLIT_DEPLOY_FAST_LOW_RESOURCE || '1';
-  process.env.AGLIT_DEPLOY_CPU_GOVERNOR = process.env.AGLIT_DEPLOY_CPU_GOVERNOR || '1';
-  process.env.AGLIT_DEPLOY_HOST_PRESSURE_GUARD =
-    process.env.AGLIT_DEPLOY_HOST_PRESSURE_GUARD || '1';
-  process.env.AGLIT_DEPLOY_HOST_PRESSURE_MAX_WAIT_MS =
-    process.env.AGLIT_DEPLOY_HOST_PRESSURE_MAX_WAIT_MS || String(8 * 60 * 1000);
-  process.env.AGLIT_DEPLOY_HOST_PRESSURE_LOAD_RATIO =
-    process.env.AGLIT_DEPLOY_HOST_PRESSURE_LOAD_RATIO || '0.75';
-  process.env.AGLIT_LOW_RESOURCE_ALWAYS_YIELD = process.env.AGLIT_LOW_RESOURCE_ALWAYS_YIELD || '1';
-  process.env.AGLIT_LOW_RESOURCE_THROTTLE = process.env.AGLIT_LOW_RESOURCE_THROTTLE || '1';
-  process.env.AGLIT_LOW_RESOURCE_MEMORY_GUARD = process.env.AGLIT_LOW_RESOURCE_MEMORY_GUARD || '1';
-  process.env.AGLIT_LOW_RESOURCE_MIN_AVAILABLE_MB =
-    process.env.AGLIT_LOW_RESOURCE_MIN_AVAILABLE_MB || '3072';
-  process.env.AGLIT_LOW_RESOURCE_MIN_AVAILABLE_RATIO =
-    process.env.AGLIT_LOW_RESOURCE_MIN_AVAILABLE_RATIO || '0.2';
-  process.env.AGLIT_LOW_RESOURCE_MAX_SWAP_RATIO =
-    process.env.AGLIT_LOW_RESOURCE_MAX_SWAP_RATIO || '0.8';
-  process.env.AGLIT_LOW_RESOURCE_MEMORY_HYSTERESIS_MB =
-    process.env.AGLIT_LOW_RESOURCE_MEMORY_HYSTERESIS_MB || '512';
-  process.env.AGLIT_LOW_RESOURCE_SWAP_HYSTERESIS =
-    process.env.AGLIT_LOW_RESOURCE_SWAP_HYSTERESIS || '0.05';
-  process.env.AGLIT_LOW_RESOURCE_HEALTH_URL =
-    process.env.AGLIT_LOW_RESOURCE_HEALTH_URL || 'http://127.0.0.1:49118/health';
-  process.env.AGLIT_LOW_RESOURCE_NICE = process.env.AGLIT_LOW_RESOURCE_NICE || '18';
-  process.env.AGLIT_LOW_RESOURCE_HIGH_RUN_MS = process.env.AGLIT_LOW_RESOURCE_HIGH_RUN_MS || '350';
-  process.env.AGLIT_LOW_RESOURCE_HIGH_PAUSE_MS =
-    process.env.AGLIT_LOW_RESOURCE_HIGH_PAUSE_MS || '1400';
-  process.env.AGLIT_LOW_RESOURCE_EXTREME_RUN_MS =
-    process.env.AGLIT_LOW_RESOURCE_EXTREME_RUN_MS || '200';
-  process.env.AGLIT_LOW_RESOURCE_EXTREME_PAUSE_MS =
-    process.env.AGLIT_LOW_RESOURCE_EXTREME_PAUSE_MS || '2200';
+  // A deploy must never suspend its process group. Besides making progress opaque, SIGSTOP can
+  // strand a build while it owns the deploy lease and extend the period with two generations in
+  // memory. Keep the bounded concurrency and nice priority controls, but ignore legacy governor
+  // opt-ins so an inherited machine environment cannot bring them back.
+  process.env.AGLIT_DEPLOY_CPU_GOVERNOR = '0';
+  process.env.AGLIT_DEPLOY_HOST_PRESSURE_GUARD = '0';
+  process.env.AGLIT_LOW_RESOURCE_THROTTLE = '0';
   log(
-    `Managed fast deploy low-resource mode enabled (background build priority, host pressure guard, CPU and memory governor, NX_DAEMON=false, limited Vite/Rollup file parallelism, release upload concurrency ${process.env.AGLIT_RELEASE_UPLOAD_CONCURRENCY}, managed generation nice ${process.env.AGLIT_MANAGED_GENERATION_NICE}).`
+    `Managed fast deploy lean mode enabled (background priority, resource governor disabled, limited file/upload concurrency, managed generation nice ${process.env.AGLIT_MANAGED_GENERATION_NICE}).`
   );
 }
 
@@ -185,7 +151,7 @@ function managedUiBuildEnv(env = process.env) {
     // UI bundling is the largest transient allocation in a managed rollout. Keep it below the
     // serving runtime and pause it when the stable supervisor stops answering instead of letting
     // Vite push every generation into swap and take MCP/task execution down with the deploy.
-    AGLIT_LOW_RESOURCE_THROTTLE: env.AGLIT_LOW_RESOURCE_THROTTLE || '1',
+    AGLIT_LOW_RESOURCE_THROTTLE: '0',
     AGLIT_LOW_RESOURCE_MEMORY_GUARD: env.AGLIT_LOW_RESOURCE_MEMORY_GUARD || '1',
     AGLIT_LOW_RESOURCE_ALLOW_PRESSURE_BYPASS: env.AGLIT_LOW_RESOURCE_ALLOW_PRESSURE_BYPASS || '1',
     AGLIT_LOW_RESOURCE_HEALTH_URL:
