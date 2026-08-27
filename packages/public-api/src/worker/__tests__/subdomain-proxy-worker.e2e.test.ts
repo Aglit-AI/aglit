@@ -615,11 +615,11 @@ describe('subdomain proxy worker', () => {
     expect((request as Request).headers.get('cache-control')).toBe('no-cache');
   });
 
-  it('versions device shell assets so poisoned browser caches recover automatically', async () => {
+  it('injects a one-time browser cache recovery into device shell HTML', async () => {
     const env = createEnv();
     jest.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(
-        '<!doctype html><script src="/assets/app-hash.js"></script><link href="/assets/app-hash.css" rel="stylesheet">',
+        '<!doctype html><html><head></head><body><script src="/assets/app-hash.js"></script><link href="/assets/app-hash.css" rel="stylesheet"></body></html>',
         {
           status: 200,
           headers: {
@@ -637,38 +637,32 @@ describe('subdomain proxy worker', () => {
     );
 
     expect(response.status).toBe(200);
-    await expect(response.text()).resolves.toContain(
-      'src="/assets/app-hash.js?__aglit_browser_asset=2"'
-    );
+    const body = await response.text();
+    expect(body).toContain('localStorage.getItem(key)===version');
+    expect(body).toContain("searchParams.set('__aglit_cache_recovery',version)");
+    expect(body).toContain('src="/assets/app-hash.js"');
     expect(response.headers.get('content-length')).toBeNull();
   });
 
-  it('versions transitive module imports during browser cache recovery', async () => {
+  it('clears a poisoned browser cache only on the marked recovery navigation', async () => {
     const env = createEnv();
     jest.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(
-        'import value from "./dep-hash.js"; const css = "./style-hash.css"; export default value;',
-        {
-          status: 200,
-          headers: {
-            'content-type': 'application/javascript',
-            'content-length': '87',
-          },
-        }
-      )
+      new Response('<!doctype html><html><head></head><body></body></html>', {
+        status: 200,
+        headers: {
+          'content-type': 'text/html; charset=utf-8',
+        },
+      })
     );
 
     const response = await app.request(
-      'https://device123-api.aglit.ai/assets/app-hash.js?__aglit_browser_asset=2',
+      'https://device123-api.aglit.ai/remote-access/?__aglit_cache_recovery=1',
       { method: 'GET' },
       env
     );
 
     expect(response.status).toBe(200);
-    const body = await response.text();
-    expect(body).toContain('"./dep-hash.js?__aglit_browser_asset=2"');
-    expect(body).toContain('"./style-hash.css?__aglit_browser_asset=2"');
-    expect(response.headers.get('content-length')).toBeNull();
+    expect(response.headers.get('clear-site-data')).toBe('"cache"');
   });
 
   it('prevents deterministic device asset errors from being cached', async () => {

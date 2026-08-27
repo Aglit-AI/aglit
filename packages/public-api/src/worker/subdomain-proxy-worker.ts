@@ -53,7 +53,7 @@ const ALWAYS_LOG_EVENT_TYPES = new Set([
 const SUBDOMAIN_HASH_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/i;
 const DEVICE_API_SUBDOMAIN_SUFFIX = '-api';
 const DEVICE_ASSET_ORIGIN_CACHE_VERSION = '2';
-const DEVICE_BROWSER_ASSET_CACHE_VERSION = '2';
+const DEVICE_BROWSER_CACHE_RECOVERY_VERSION = '1';
 const AGLIT_PROXY_TARGET_HOST_HEADER = 'x-aglit-proxy-target-host';
 const MODELS_PROXY_HOSTNAME = 'models.aglit.ai';
 const DEVICE_API_CORS_ALLOW_METHODS = 'GET, POST, PUT, PATCH, DELETE, OPTIONS';
@@ -584,60 +584,28 @@ const buildProxyRequest = (
   return new Request(url.toString(), requestInit as RequestInit);
 };
 
-const withVersionedDeviceShellAssets = async (response: Response): Promise<Response> => {
+const withDeviceShellCacheRecovery = async (
+  response: Response,
+  requestUrl: URL
+): Promise<Response> => {
   const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
   if (!response.ok || !contentType.includes('text/html')) {
     return response;
   }
 
   const html = await response.text();
-  const versionedHtml = html.replace(
-    /(\b(?:src|href)=["'])(\/assets\/[^"'?#]+)(?:\?[^"'#]*)?(#[^"']*)?(["'])/gi,
-    (_match, prefix: string, assetPath: string, fragment: string | undefined, quote: string) =>
-      `${prefix}${assetPath}?__aglit_browser_asset=${DEVICE_BROWSER_ASSET_CACHE_VERSION}${fragment ?? ''}${quote}`
-  );
-  if (versionedHtml === html) {
-    return new Response(html, response);
-  }
+  const recoveryScript = `<script>(function(){try{var key='aglit.deviceShellCacheRecovery';var version='${DEVICE_BROWSER_CACHE_RECOVERY_VERSION}';if(localStorage.getItem(key)===version){return;}localStorage.setItem(key,version);var nextUrl=new URL(location.href);nextUrl.searchParams.set('__aglit_cache_recovery',version);location.replace(nextUrl.toString());}catch(_error){}})();</script>`;
+  const recoveredHtml = html.replace(/<head(?:\s[^>]*)?>/i, match => `${match}${recoveryScript}`);
 
   const headers = new Headers(response.headers);
   headers.delete('content-length');
   headers.delete('content-encoding');
-  return new Response(versionedHtml, {
-    status: response.status,
-    statusText: response.statusText,
-    headers,
-  });
-};
-
-const withVersionedDeviceAssetImports = async (
-  response: Response,
-  requestUrl: URL
-): Promise<Response> => {
-  const browserAssetVersion = requestUrl.searchParams.get('__aglit_browser_asset');
-  const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
   if (
-    !response.ok ||
-    browserAssetVersion !== DEVICE_BROWSER_ASSET_CACHE_VERSION ||
-    (!contentType.includes('javascript') && !contentType.includes('text/css'))
+    requestUrl.searchParams.get('__aglit_cache_recovery') === DEVICE_BROWSER_CACHE_RECOVERY_VERSION
   ) {
-    return response;
+    headers.set('clear-site-data', '"cache"');
   }
-
-  const assetBody = await response.text();
-  const versionedBody = assetBody.replace(
-    /(["'])(\.\/[^"'?#]+\.(?:js|css))(?:\?[^"'#]*)?(#[^"']*)?\1/gi,
-    (_match, quote: string, assetPath: string, fragment: string | undefined) =>
-      `${quote}${assetPath}?__aglit_browser_asset=${DEVICE_BROWSER_ASSET_CACHE_VERSION}${fragment ?? ''}${quote}`
-  );
-  if (versionedBody === assetBody) {
-    return new Response(assetBody, response);
-  }
-
-  const headers = new Headers(response.headers);
-  headers.delete('content-length');
-  headers.delete('content-encoding');
-  return new Response(versionedBody, {
+  return new Response(recoveredHtml, {
     status: response.status,
     statusText: response.statusText,
     headers,
@@ -992,14 +960,8 @@ app.all('*', async c => {
         c.env as Env
       );
     }
-    const versionedAssetResponse =
-      c.req.method === 'GET' && isStaticAssetRequest
-        ? await withVersionedDeviceAssetImports(response, url)
-        : response;
     const browserSafeResponse =
-      c.req.method === 'GET'
-        ? await withVersionedDeviceShellAssets(versionedAssetResponse)
-        : versionedAssetResponse;
+      c.req.method === 'GET' ? await withDeviceShellCacheRecovery(response, url) : response;
     return withDeviceApiCors(browserSafeResponse, c.req.raw, c.env as Env);
   }
 
