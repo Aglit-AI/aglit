@@ -72,6 +72,12 @@ export interface IDesktopAutomation {
   getWindows(appIdentifier?: string): Promise<DesktopWindow[]>;
 
   /**
+   * Optional: resolve a Windows hwnd that `list` already returned, even when
+   * process-window enumeration no longer matches that handle.
+   */
+  inspectWindowHandle?(windowId: number): Promise<DesktopWindow | null>;
+
+  /**
    * Focus a specific window
    */
   focusWindow(

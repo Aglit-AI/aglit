@@ -224,6 +224,32 @@ describe('DesktopService recording persistence and janitor', () => {
     expect(service.getWindows).not.toHaveBeenCalled();
   });
 
+  it('resolves a listed hwnd through inspectWindowHandle when enumeration misses', async () => {
+    const service = createService();
+    const inspected = {
+      id: 787104,
+      numericId: 787104,
+      title: '',
+      appId: '',
+      ownerName: '',
+      bounds: { x: 12, y: 34, width: 993, height: 519 },
+      isFrontmost: false,
+      platform: 'windows' as const,
+    };
+    (service as any).windowManagementService = {
+      getWindowById: jest.fn().mockResolvedValue(null),
+    };
+    (service as any).automation.inspectWindowHandle = jest.fn().mockResolvedValue(inspected);
+    jest.spyOn(service, 'getWindows').mockResolvedValue([]);
+
+    await expect(
+      service.getWindowById(787104, 'C:\\Windows\\system32\\cmd.exe')
+    ).resolves.toEqual({
+      ...inspected,
+      appId: 'C:\\Windows\\system32\\cmd.exe',
+    });
+  });
+
   it('resolves a listed hwnd when the scoped appId filter returns no windows', async () => {
     const service = createService();
     const listed = {

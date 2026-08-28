@@ -1,5 +1,6 @@
 import {
   buildWindowsAppEnumerationFilter,
+  extractJsonValue,
   parseJsonObjectArray,
   windowMatchesAppFilter,
   windowMatchesId,
@@ -51,6 +52,15 @@ describe('windowMatchesAppFilter', () => {
         appName: 'cmd',
       })
     ).toBe(true);
+  });
+});
+
+describe('extractJsonValue', () => {
+  it('parses JSON after PowerShell progress noise', () => {
+    expect(extractJsonValue('Preparing modules\n{"ok":true,"width":100}')).toEqual({
+      ok: true,
+      width: 100,
+    });
   });
 });
 

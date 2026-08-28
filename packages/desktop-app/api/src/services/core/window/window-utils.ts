@@ -84,12 +84,32 @@ export function windowMatchesId(
   return Number.isFinite(windowNumeric) && windowNumeric === target.numeric;
 }
 
-export function parseJsonObjectArray<T = Record<string, unknown>>(stdout: string): T[] {
+export function extractJsonValue(stdout: string): unknown {
   const trimmed = stdout.trim();
   if (!trimmed) {
-    return [];
+    return null;
   }
-  const parsed = JSON.parse(trimmed) as unknown;
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    // PowerShell progress/CLIXML can prefix the payload. Prefer the last JSON value.
+  }
+  const objectStart = trimmed.lastIndexOf('{');
+  const arrayStart = trimmed.lastIndexOf('[');
+  const start = Math.max(objectStart, arrayStart);
+  if (start < 0) {
+    return null;
+  }
+  const candidate = trimmed.slice(start);
+  try {
+    return JSON.parse(candidate);
+  } catch {
+    return null;
+  }
+}
+
+export function parseJsonObjectArray<T = Record<string, unknown>>(stdout: string): T[] {
+  const parsed = extractJsonValue(stdout);
   if (Array.isArray(parsed)) {
     return parsed as T[];
   }

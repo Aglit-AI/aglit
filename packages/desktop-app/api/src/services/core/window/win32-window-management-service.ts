@@ -13,6 +13,7 @@ import type {
   WindowIdentity,
 } from './window-management-interface';
 import {
+  extractJsonValue,
   normalizeWindowIdInput,
   parseJsonObjectArray,
   windowMatchesAppFilter,
@@ -283,6 +284,7 @@ async function queryWindowByHwnd(hwnd: number): Promise<EnumeratedWindow | null>
 
   const psScript = `
 $ErrorActionPreference = 'Stop';
+$ProgressPreference = 'SilentlyContinue';
 $user32Def = @'
 using System;
 using System.Runtime.InteropServices;
@@ -348,12 +350,13 @@ $foreground = [User32Hwnd]::GetForegroundWindow()
     const { stdout } = await execFileAsync('powershell', ['-NoProfile', '-Command', psScript], {
       timeout: 5000,
       maxBuffer: 1024 * 1024,
+      windowsHide: true,
     });
-    const trimmed = stdout.trim();
-    if (!trimmed || trimmed === 'null') {
+    const parsed = extractJsonValue(stdout);
+    if (!parsed || parsed === 'null' || typeof parsed !== 'object') {
       return null;
     }
-    const item = JSON.parse(trimmed) as {
+    const item = parsed as {
       id?: number | string;
       title?: string;
       appName?: string;

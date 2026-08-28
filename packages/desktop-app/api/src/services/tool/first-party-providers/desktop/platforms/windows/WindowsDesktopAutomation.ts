@@ -15,7 +15,10 @@ import {
   AccessibilityTreeResponse,
 } from '../../types';
 import { enumerateWindows } from '../../../../../core/window';
-import { buildWindowsAppEnumerationFilter } from '../../../../../core/window/window-utils';
+import {
+  buildWindowsAppEnumerationFilter,
+  extractJsonValue,
+} from '../../../../../core/window/window-utils';
 
 const execFileAsync = promisify(execFile);
 const DEFAULT_POWERSHELL_TIMEOUT_MS = 20000;
@@ -119,6 +122,23 @@ namespace NativeAutomation {
 
     [DllImport("user32.dll")]
     public static extern bool ScreenToClient(IntPtr hWnd, ref POINT lpPoint);
+
+    [DllImport("user32.dll")]
+    public static extern bool IsWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT {
+      public int Left;
+      public int Top;
+      public int Right;
+      public int Bottom;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     public struct POINT {
@@ -941,6 +961,71 @@ Start-Sleep -Milliseconds 50
       console.error('❌ [WindowsAutomation] Failed to list windows:', error);
       return [];
     }
+  }
+
+  async inspectWindowHandle(windowId: number): Promise<DesktopWindow | null> {
+    if (!Number.isFinite(windowId) || windowId <= 0) {
+      return null;
+    }
+    const hwnd = Math.trunc(windowId);
+    const response = await this.runPowerShellJson<{
+      ok?: boolean;
+      x?: number;
+      y?: number;
+      width?: number;
+      height?: number;
+      pid?: number;
+      visible?: boolean;
+    }>(
+      String.raw`
+$ProgressPreference = 'SilentlyContinue'
+$handle = [IntPtr][Int64]${hwnd}
+if ($handle -eq [IntPtr]::Zero -or -not [NativeAutomation.User32]::IsWindow($handle)) {
+  @{ ok = $false } | ConvertTo-Json -Compress
+  return
+}
+$rect = New-Object NativeAutomation.User32+RECT
+if (-not [NativeAutomation.User32]::GetWindowRect($handle, [ref]$rect)) {
+  @{ ok = $false } | ConvertTo-Json -Compress
+  return
+}
+$pid = 0
+[void][NativeAutomation.User32]::GetWindowThreadProcessId($handle, [ref]$pid)
+@{
+  ok = $true
+  x = $rect.Left
+  y = $rect.Top
+  width = ($rect.Right - $rect.Left)
+  height = ($rect.Bottom - $rect.Top)
+  pid = $pid
+  visible = [NativeAutomation.User32]::IsWindowVisible($handle)
+} | ConvertTo-Json -Compress
+`
+    );
+    if (!response?.ok) {
+      return null;
+    }
+    const width = Number(response.width);
+    const height = Number(response.height);
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 1 || height <= 1) {
+      return null;
+    }
+    return {
+      id: hwnd,
+      numericId: hwnd,
+      title: '',
+      appId: '',
+      ownerName: '',
+      ownerProcessId: Number.isFinite(Number(response.pid)) ? Number(response.pid) : undefined,
+      bounds: {
+        x: Number(response.x) || 0,
+        y: Number(response.y) || 0,
+        width,
+        height,
+      },
+      isFrontmost: false,
+      platform: 'windows',
+    };
   }
 
   async focusWindow(
@@ -2113,11 +2198,11 @@ Add-Type -AssemblyName System.Windows.Forms
   ): Promise<T | null> {
     try {
       const { stdout } = await this.execPowerShell(script, timeoutMs);
-      const trimmed = stdout.trim();
-      if (!trimmed) {
+      const parsed = extractJsonValue(stdout);
+      if (parsed === null || parsed === undefined) {
         return null;
       }
-      return JSON.parse(trimmed) as T;
+      return parsed as T;
     } catch (error) {
       console.error('❌ [WindowsAutomation] PowerShell JSON automation failed:', error);
       return null;

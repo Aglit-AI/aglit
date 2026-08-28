@@ -3407,6 +3407,19 @@ export class DesktopService {
         console.warn('⚠️ [DesktopService] Direct windowId lookup failed:', error);
       }
     }
+    if (typeof this.automation.inspectWindowHandle === 'function') {
+      try {
+        const inspected = await this.automation.inspectWindowHandle(windowId);
+        if (inspected) {
+          if (appId && !inspected.appId) {
+            inspected.appId = appId;
+          }
+          return inspected;
+        }
+      } catch (error) {
+        console.warn('⚠️ [DesktopService] Window handle inspection failed:', error);
+      }
+    }
     // Native enumerators and serialized SDK responses can surface CGWindow IDs as either
     // numbers or decimal strings. Treat both representations as the same canonical numeric
     // identity so an ID returned by `list` is always accepted by the next targeted action.
