@@ -187,6 +187,52 @@ describe('DesktopService recording persistence and janitor', () => {
     expect(JSON.parse(fs.readFileSync(registryPath, 'utf8'))).toEqual([]);
   });
 
+  it('resolves a listed hwnd from the same inventory that list returns', async () => {
+    const service = createService();
+    const listed = {
+      id: 1114486,
+      numericId: 1114486,
+      title: 'C:\\Windows\\system32\\cmd.exe',
+      appId: 'C:\\Windows\\system32\\cmd.exe',
+      ownerName: 'Windows Command Processor',
+      bounds: { x: 8, y: 8, width: 993, height: 519 },
+      isFrontmost: false,
+      platform: process.platform,
+    };
+    (service as any).windowManagementService = {
+      listRunningApplications: jest.fn().mockResolvedValue([
+        {
+          name: 'Windows Command Processor',
+          appId: 'C:\\Windows\\system32\\cmd.exe',
+          frontmost: false,
+          windows: [
+            {
+              id: '1114486',
+              title: 'C:\\Windows\\system32\\cmd.exe',
+              bounds: listed.bounds,
+              isFrontmost: false,
+            },
+          ],
+        },
+      ]),
+    };
+    jest.spyOn(service, 'getWindows').mockResolvedValue([]);
+
+    await expect(service.getWindowById(1114486, 'C:\\Windows\\system32\\cmd.exe')).resolves.toEqual(
+      {
+        id: 1114486,
+        numericId: 1114486,
+        title: 'C:\\Windows\\system32\\cmd.exe',
+        appId: 'C:\\Windows\\system32\\cmd.exe',
+        ownerName: 'Windows Command Processor',
+        bounds: listed.bounds,
+        isFrontmost: false,
+        platform: process.platform,
+      }
+    );
+    expect(service.getWindows).not.toHaveBeenCalled();
+  });
+
   it('resolves a listed hwnd through the window manager even when app-scoped listing is empty', async () => {
     const service = createService();
     const enumerated = {
@@ -242,9 +288,7 @@ describe('DesktopService recording persistence and janitor', () => {
     (service as any).automation.inspectWindowHandle = jest.fn().mockResolvedValue(inspected);
     jest.spyOn(service, 'getWindows').mockResolvedValue([]);
 
-    await expect(
-      service.getWindowById(787104, 'C:\\Windows\\system32\\cmd.exe')
-    ).resolves.toEqual({
+    await expect(service.getWindowById(787104, 'C:\\Windows\\system32\\cmd.exe')).resolves.toEqual({
       ...inspected,
       appId: 'C:\\Windows\\system32\\cmd.exe',
     });

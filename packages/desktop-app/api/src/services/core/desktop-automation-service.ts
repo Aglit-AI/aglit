@@ -3392,14 +3392,44 @@ export class DesktopService {
       const numericId = typeof rawId === 'number' ? rawId : Number(rawId);
       return Number.isFinite(numericId) && numericId === windowId;
     };
+    // Prefer the same snapshot `p1_desktop list` uses. Click/list hwnd mismatches on
+    // Windows come from app-scoped filters and hwnd inspect, not from this inventory.
+    if (typeof this.windowManagementService?.listRunningApplications === 'function') {
+      try {
+        const applications = await this.windowManagementService.listRunningApplications();
+        for (const app of applications) {
+          for (const window of app.windows ?? []) {
+            const numeric = Number(window.id);
+            if (!Number.isFinite(numeric) || numeric !== windowId) {
+              continue;
+            }
+            const converted = this.toDesktopWindowFromEnumerated(
+              {
+                id: String(window.id),
+                title: window.title || '',
+                appName: app.name,
+                ownerName: app.name,
+                appId: app.appId,
+                isFrontmost: Boolean(window.isFrontmost),
+                bounds: window.bounds,
+              },
+              appId || app.appId
+            );
+            if (converted) {
+              return converted;
+            }
+          }
+        }
+      } catch (error) {
+        console.warn('⚠️ [DesktopService] Listed-window lookup failed:', error);
+      }
+    }
     if (typeof this.windowManagementService?.getWindowById === 'function') {
       try {
         const enumerated = await this.windowManagementService.getWindowById(windowId, {
           includeOffScreen: true,
         });
-        const converted = enumerated
-          ? this.toDesktopWindowFromEnumerated(enumerated, appId)
-          : null;
+        const converted = enumerated ? this.toDesktopWindowFromEnumerated(enumerated, appId) : null;
         if (converted) {
           return converted;
         }

@@ -154,10 +154,16 @@ async function enumerateWindowsWithHelper(
 async function enumerateWindowsWindows(filter: WindowFilter): Promise<EnumeratedWindow[]> {
   try {
     const helperResult = await enumerateWindowsWithHelper(filter);
-    if (helperResult) {
-      return helperResult.filter(window =>
+    // An empty helper payload is not authoritative. The native helper can miss
+    // console/Edge hwnds that Get-Process still returns (size filters, session
+    // isolation, or an older baseline binary), and `[]` is truthy in JS.
+    if (helperResult && helperResult.length > 0) {
+      const matched = helperResult.filter(window =>
         windowMatchesAppFilter(window, { appId: filter.appId, appName: filter.appName })
       );
+      if (matched.length > 0 || (!filter.appId && !filter.appName)) {
+        return matched;
+      }
     }
   } catch (error) {
     console.warn(
@@ -381,10 +387,7 @@ $foreground = [User32Hwnd]::GetForegroundWindow()
       bounds: item.bounds ?? undefined,
     };
   } catch (error) {
-    console.warn(
-      '⚠️ [WindowManagementService] Failed to query Windows hwnd directly:',
-      error
-    );
+    console.warn('⚠️ [WindowManagementService] Failed to query Windows hwnd directly:', error);
     return null;
   }
 }
@@ -398,10 +401,20 @@ export async function getWindowById(
     return null;
   }
 
-  const windows = await enumerateWindows({ includeOffScreen: options?.includeOffScreen ?? true });
+  const includeOffScreen = options?.includeOffScreen ?? true;
+  const windows = await enumerateWindows({ includeOffScreen });
   const matched = windows.find(window => windowMatchesId(window, target));
   if (matched) {
     return matched;
+  }
+  // `includeOffScreen: true` can take a different helper path than `list`.
+  // Re-run the unfiltered enumerator that list uses before hwnd inspect.
+  if (includeOffScreen) {
+    const listed = await enumerateWindows();
+    const listedMatch = listed.find(window => windowMatchesId(window, target));
+    if (listedMatch) {
+      return listedMatch;
+    }
   }
   return queryWindowByHwnd(target.numeric);
 }

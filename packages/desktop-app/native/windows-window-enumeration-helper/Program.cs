@@ -126,11 +126,28 @@ public static class Program
             {
                 return true;
             }
+            var filterBase = PathBasename(filterBundle);
+            var appIdBase = PathBasename(appIdLower);
+            if (!string.IsNullOrEmpty(filterBase) && filterBase == appIdBase)
+            {
+                return true;
+            }
+            if (!string.IsNullOrEmpty(filterBase) &&
+                (appNameLower.Contains(filterBase) || titleLower.Contains(filterBase)))
+            {
+                return true;
+            }
         }
 
         if (filterApp != null)
         {
             if (appNameLower.Contains(filterApp) || titleLower.Contains(filterApp))
+            {
+                return true;
+            }
+            var filterBase = PathBasename(filterApp);
+            if (!string.IsNullOrEmpty(filterBase) &&
+                (appNameLower.Contains(filterBase) || titleLower.Contains(filterBase) || appIdLower.Contains(filterBase)))
             {
                 return true;
             }
@@ -146,6 +163,16 @@ public static class Program
             return null;
         }
         return value.Trim().ToLowerInvariant();
+    }
+
+    private static string PathBasename(string value)
+    {
+        var trimmed = value.Trim().Trim('"');
+        var slash = Math.Max(trimmed.LastIndexOf('\\'), trimmed.LastIndexOf('/'));
+        var name = slash >= 0 ? trimmed[(slash + 1)..] : trimmed;
+        return name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+            ? name[..^4]
+            : name;
     }
 
     private static string GetWindowTitle(IntPtr hWnd)
