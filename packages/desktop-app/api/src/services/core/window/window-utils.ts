@@ -83,3 +83,41 @@ export function windowMatchesId(
   const windowNumeric = Number(window.id);
   return Number.isFinite(windowNumeric) && windowNumeric === target.numeric;
 }
+
+export function parseJsonObjectArray<T = Record<string, unknown>>(stdout: string): T[] {
+  const trimmed = stdout.trim();
+  if (!trimmed) {
+    return [];
+  }
+  const parsed = JSON.parse(trimmed) as unknown;
+  if (Array.isArray(parsed)) {
+    return parsed as T[];
+  }
+  if (parsed && typeof parsed === 'object') {
+    return [parsed as T];
+  }
+  return [];
+}
+
+export function buildWindowsAppEnumerationFilter(appIdentifier?: string): {
+  appId?: string;
+  appName?: string;
+} {
+  const trimmed = typeof appIdentifier === 'string' ? appIdentifier.trim() : '';
+  if (!trimmed) {
+    return {};
+  }
+  if (/^\d+$/.test(trimmed)) {
+    return {};
+  }
+  const looksLikePath = /[\\/]/.test(trimmed) || /\.exe$/i.test(trimmed);
+  if (looksLikePath) {
+    return { appId: trimmed };
+  }
+  const basename = trimmed.replace(/^.*[\\/]/, '');
+  const nameWithoutExt = basename.replace(/\.exe$/i, '');
+  return {
+    appId: trimmed,
+    appName: nameWithoutExt || trimmed,
+  };
+}

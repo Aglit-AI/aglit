@@ -1,4 +1,9 @@
-import { windowMatchesAppFilter, windowMatchesId } from './window-utils';
+import {
+  buildWindowsAppEnumerationFilter,
+  parseJsonObjectArray,
+  windowMatchesAppFilter,
+  windowMatchesId,
+} from './window-utils';
 
 describe('windowMatchesAppFilter', () => {
   it('matches cmd.exe by executable path even when FileDescription omits cmd', () => {
@@ -46,6 +51,37 @@ describe('windowMatchesAppFilter', () => {
         appName: 'cmd',
       })
     ).toBe(true);
+  });
+});
+
+describe('parseJsonObjectArray', () => {
+  it('wraps a single PowerShell ConvertTo-Json object into an array', () => {
+    expect(parseJsonObjectArray('{"id":327900,"title":"Edge"}')).toEqual([
+      { id: 327900, title: 'Edge' },
+    ]);
+  });
+
+  it('preserves JSON arrays', () => {
+    expect(parseJsonObjectArray('[{"id":1},{"id":2}]')).toEqual([{ id: 1 }, { id: 2 }]);
+  });
+});
+
+describe('buildWindowsAppEnumerationFilter', () => {
+  it('passes filesystem appIds without a guessed process basename', () => {
+    expect(
+      buildWindowsAppEnumerationFilter(
+        'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'
+      )
+    ).toEqual({
+      appId: 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+    });
+    expect(buildWindowsAppEnumerationFilter('C:\\Windows\\system32\\cmd.exe')).toEqual({
+      appId: 'C:\\Windows\\system32\\cmd.exe',
+    });
+  });
+
+  it('does not treat a listed hwnd as an app filter', () => {
+    expect(buildWindowsAppEnumerationFilter('327900')).toEqual({});
   });
 });
 

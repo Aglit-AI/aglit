@@ -187,6 +187,43 @@ describe('DesktopService recording persistence and janitor', () => {
     expect(JSON.parse(fs.readFileSync(registryPath, 'utf8'))).toEqual([]);
   });
 
+  it('resolves a listed hwnd through the window manager even when app-scoped listing is empty', async () => {
+    const service = createService();
+    const enumerated = {
+      id: '327900',
+      title: 'Profile 1 - Microsoft Edge',
+      appName: 'Microsoft Edge',
+      ownerName: 'Microsoft Edge',
+      appId: 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+      pid: 4242,
+      isOnScreen: true,
+      isFrontmost: true,
+      bounds: { x: 10, y: 20, width: 800, height: 600 },
+    };
+    (service as any).windowManagementService = {
+      getWindowById: jest.fn().mockResolvedValue(enumerated),
+    };
+    jest.spyOn(service, 'getWindows').mockResolvedValue([]);
+
+    await expect(
+      service.getWindowById(
+        327900,
+        'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'
+      )
+    ).resolves.toEqual({
+      id: 327900,
+      numericId: 327900,
+      title: 'Profile 1 - Microsoft Edge',
+      appId: 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+      ownerName: 'Microsoft Edge',
+      ownerProcessId: 4242,
+      bounds: { x: 10, y: 20, width: 800, height: 600 },
+      isFrontmost: true,
+      platform: process.platform,
+    });
+    expect(service.getWindows).not.toHaveBeenCalled();
+  });
+
   it('resolves a listed hwnd when the scoped appId filter returns no windows', async () => {
     const service = createService();
     const listed = {

@@ -12,7 +12,12 @@ import type {
   WindowFilter,
   WindowIdentity,
 } from './window-management-interface';
-import { normalizeWindowIdInput, windowMatchesAppFilter, windowMatchesId } from './window-utils';
+import {
+  normalizeWindowIdInput,
+  parseJsonObjectArray,
+  windowMatchesAppFilter,
+  windowMatchesId,
+} from './window-utils';
 import { PathManager } from '../../../utils/path-manager';
 import { withWindowsHideSpawn } from '../../../utils/subprocess';
 
@@ -118,9 +123,9 @@ async function enumerateWindowsWithHelper(
         return reject(new Error(stderr.trim()));
       }
       try {
-        const parsed = stdout.trim().length ? (JSON.parse(stdout) as any[]) : [];
+        const parsed = parseJsonObjectArray<any>(stdout);
         const mapped: EnumeratedWindow[] = parsed.map(item => ({
-          id: String(item.id),
+          id: String(item.id ?? item.Id),
           title: item.title,
           appName: item.appName,
           ownerName: item.appName,
@@ -241,10 +246,10 @@ $windows | ConvertTo-Json -Compress
       timeout: 8000,
       maxBuffer: 10 * 1024 * 1024,
     });
-    const parsed = stdout.trim().length ? (JSON.parse(stdout) as any[]) : [];
+    const parsed = parseJsonObjectArray<any>(stdout);
     const mapped: EnumeratedWindow[] = parsed
       .map(item => ({
-        id: String(item.id),
+        id: String(item.id ?? item.Id),
         title: item.title,
         appName: item.appName,
         ownerName: item.appName,
@@ -271,6 +276,116 @@ export async function enumerateWindows(filter: WindowFilter = {}): Promise<Enume
   return enumerateWindowsWindows(filter);
 }
 
+async function queryWindowByHwnd(hwnd: number): Promise<EnumeratedWindow | null> {
+  if (!Number.isFinite(hwnd) || hwnd <= 0) {
+    return null;
+  }
+
+  const psScript = `
+$ErrorActionPreference = 'Stop';
+$user32Def = @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public struct RECT {
+  public int Left;
+  public int Top;
+  public int Right;
+  public int Bottom;
+}
+public static class User32Hwnd {
+  [DllImport("user32.dll")]
+  public static extern bool IsWindow(IntPtr hWnd);
+  [DllImport("user32.dll")]
+  public static extern bool IsWindowVisible(IntPtr hWnd);
+  [DllImport("user32.dll")]
+  public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+  [DllImport("user32.dll")]
+  public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+  public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+  [DllImport("user32.dll")]
+  public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+}
+'@
+Add-Type -TypeDefinition $user32Def -ErrorAction SilentlyContinue | Out-Null
+$handle = [IntPtr][Int64]${hwnd}
+if (-not [User32Hwnd]::IsWindow($handle)) { Write-Output 'null'; exit 0 }
+$titleBuffer = New-Object System.Text.StringBuilder 512
+[void][User32Hwnd]::GetWindowText($handle, $titleBuffer, $titleBuffer.Capacity)
+$rect = New-Object RECT
+$hasRect = [User32Hwnd]::GetWindowRect($handle, [ref]$rect)
+$width = if ($hasRect) { $rect.Right - $rect.Left } else { 0 }
+$height = if ($hasRect) { $rect.Bottom - $rect.Top } else { 0 }
+$pid = [uint32]0
+[void][User32Hwnd]::GetWindowThreadProcessId($handle, [ref]$pid)
+$process = if ($pid) { Get-Process -Id $pid -ErrorAction SilentlyContinue } else { $null }
+$exePath = $null
+if ($process) {
+  $exePath = $process.Path
+  if (-not $exePath) {
+    try {
+      $exePath = (Get-CimInstance Win32_Process -Filter "ProcessId = $pid" -ErrorAction Stop).ExecutablePath
+    } catch {
+      $exePath = $null
+    }
+  }
+}
+$foreground = [User32Hwnd]::GetForegroundWindow()
+[PSCustomObject]@{
+  id = [Int64]$handle
+  title = $titleBuffer.ToString()
+  appName = if ($process) { $process.ProcessName } else { $null }
+  appId = if ($exePath) { $exePath } elseif ($process) { $process.ProcessName } else { $null }
+  pid = [int]$pid
+  bounds = if ($hasRect) { @{ x = $rect.Left; y = $rect.Top; width = $width; height = $height } } else { $null }
+  isFrontmost = if ($foreground -and [Int64]$foreground -eq [Int64]$handle) { $true } else { $false }
+  isOnScreen = [User32Hwnd]::IsWindowVisible($handle)
+} | ConvertTo-Json -Compress
+`;
+
+  try {
+    const { stdout } = await execFileAsync('powershell', ['-NoProfile', '-Command', psScript], {
+      timeout: 5000,
+      maxBuffer: 1024 * 1024,
+    });
+    const trimmed = stdout.trim();
+    if (!trimmed || trimmed === 'null') {
+      return null;
+    }
+    const item = JSON.parse(trimmed) as {
+      id?: number | string;
+      title?: string;
+      appName?: string;
+      appId?: string;
+      pid?: number;
+      bounds?: EnumeratedWindow['bounds'];
+      isFrontmost?: boolean;
+      isOnScreen?: boolean;
+    };
+    if (item?.id === undefined || item?.id === null) {
+      return null;
+    }
+    return {
+      id: String(item.id),
+      title: item.title || '',
+      appName: item.appName || '',
+      ownerName: item.appName || '',
+      appId: item.appId || item.appName || '',
+      pid: item.pid,
+      isOnScreen: Boolean(item.isOnScreen ?? true),
+      isFrontmost: Boolean(item.isFrontmost),
+      bounds: item.bounds ?? undefined,
+    };
+  } catch (error) {
+    console.warn(
+      '⚠️ [WindowManagementService] Failed to query Windows hwnd directly:',
+      error
+    );
+    return null;
+  }
+}
+
 export async function getWindowById(
   windowId: string | number,
   options?: { includeOffScreen?: boolean }
@@ -280,8 +395,12 @@ export async function getWindowById(
     return null;
   }
 
-  const windows = await enumerateWindows({ includeOffScreen: options?.includeOffScreen });
-  return windows.find(window => windowMatchesId(window, target)) || null;
+  const windows = await enumerateWindows({ includeOffScreen: options?.includeOffScreen ?? true });
+  const matched = windows.find(window => windowMatchesId(window, target));
+  if (matched) {
+    return matched;
+  }
+  return queryWindowByHwnd(target.numeric);
 }
 
 export async function getWindowIdentity(

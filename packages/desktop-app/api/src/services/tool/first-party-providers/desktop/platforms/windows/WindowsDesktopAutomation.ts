@@ -1,5 +1,4 @@
 import { execFile } from 'child_process';
-import path from 'path';
 import { promisify } from 'util';
 import { IDesktopAutomation, KeyModifierState } from '../IDesktopAutomation';
 import {
@@ -16,6 +15,7 @@ import {
   AccessibilityTreeResponse,
 } from '../../types';
 import { enumerateWindows } from '../../../../../core/window';
+import { buildWindowsAppEnumerationFilter } from '../../../../../core/window/window-utils';
 
 const execFileAsync = promisify(execFile);
 const DEFAULT_POWERSHELL_TIMEOUT_MS = 20000;
@@ -916,23 +916,16 @@ Start-Sleep -Milliseconds 50
 
   async getWindows(appIdentifier?: string): Promise<DesktopWindow[]> {
     try {
-      const normalizedName = appIdentifier ? path.basename(appIdentifier) : undefined;
-      const nameWithoutExt = normalizedName ? normalizedName.replace(/\.exe$/i, '') : undefined;
-      const isApplicationFrameHost =
-        !!nameWithoutExt && nameWithoutExt.toLowerCase() === 'applicationframehost';
-      const enumerated = await enumerateWindows({
-        appId: appIdentifier,
-        appName: isApplicationFrameHost
-          ? undefined
-          : nameWithoutExt || normalizedName || appIdentifier,
-      });
+      const filter = buildWindowsAppEnumerationFilter(appIdentifier);
+      const enumerated = await enumerateWindows(filter);
       return enumerated.map((window, index) => {
-        const numericIdMatch = window.id.match(/window:(\d+):/);
-        const numericId = numericIdMatch ? Number(numericIdMatch[1]) : Number(window.id);
-        const resolvedId = Number.isNaN(numericId) ? index : numericId;
+        const rawId = typeof window.id === 'string' ? window.id : String(window.id ?? '');
+        const numericIdMatch = rawId.match(/window:(\d+):/);
+        const numericId = numericIdMatch ? Number(numericIdMatch[1]) : Number(rawId);
+        const resolvedId = Number.isFinite(numericId) ? numericId : index;
         return {
           id: resolvedId,
-          numericId: Number.isNaN(numericId) ? undefined : numericId,
+          numericId: Number.isFinite(numericId) ? numericId : undefined,
           title: window.title || window.appName || window.ownerName || window.appId,
           appId: window.appId,
           ownerName: window.ownerName || window.appName,

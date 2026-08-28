@@ -3353,6 +3353,36 @@ export class DesktopService {
     }
   }
 
+  private toDesktopWindowFromEnumerated(
+    window: {
+      id: string;
+      title: string;
+      appName: string;
+      ownerName: string;
+      appId: string;
+      pid?: number;
+      isFrontmost?: boolean;
+      bounds?: { x: number; y: number; width: number; height: number };
+    },
+    fallbackAppId?: string
+  ): DesktopWindow | null {
+    const numericId = Number(window.id);
+    if (!Number.isFinite(numericId) || numericId <= 0) {
+      return null;
+    }
+    return {
+      id: numericId,
+      numericId,
+      title: window.title || window.appName || window.ownerName || window.appId,
+      appId: window.appId || fallbackAppId || window.appName || '',
+      ownerName: window.ownerName || window.appName || window.appId || '',
+      ownerProcessId: window.pid,
+      bounds: window.bounds ?? { x: 0, y: 0, width: 0, height: 0 },
+      isFrontmost: Boolean(window.isFrontmost),
+      platform: process.platform,
+    };
+  }
+
   /**
    * Find a window by its ID, optionally scoped to a bundle ID
    */
@@ -3362,6 +3392,21 @@ export class DesktopService {
       const numericId = typeof rawId === 'number' ? rawId : Number(rawId);
       return Number.isFinite(numericId) && numericId === windowId;
     };
+    if (typeof this.windowManagementService?.getWindowById === 'function') {
+      try {
+        const enumerated = await this.windowManagementService.getWindowById(windowId, {
+          includeOffScreen: true,
+        });
+        const converted = enumerated
+          ? this.toDesktopWindowFromEnumerated(enumerated, appId)
+          : null;
+        if (converted) {
+          return converted;
+        }
+      } catch (error) {
+        console.warn('⚠️ [DesktopService] Direct windowId lookup failed:', error);
+      }
+    }
     // Native enumerators and serialized SDK responses can surface CGWindow IDs as either
     // numbers or decimal strings. Treat both representations as the same canonical numeric
     // identity so an ID returned by `list` is always accepted by the next targeted action.
