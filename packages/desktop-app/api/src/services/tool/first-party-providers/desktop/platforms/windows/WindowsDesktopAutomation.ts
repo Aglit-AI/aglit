@@ -19,6 +19,7 @@ import {
   buildWindowsAppEnumerationFilter,
   extractJsonValue,
 } from '../../../../../core/window/window-utils';
+import { PersistentPowerShellInputBridge } from './PersistentPowerShellInputBridge';
 
 const execFileAsync = promisify(execFile);
 const DEFAULT_POWERSHELL_TIMEOUT_MS = 20000;
@@ -604,6 +605,11 @@ export class WindowsDesktopAutomation implements IDesktopAutomation {
   private robotAvailable: boolean | null = null;
   private cursorSnapshotCache: WindowsCursorSnapshot | null = null;
   private cursorSnapshotPromise: Promise<WindowsCursorSnapshot> | null = null;
+  private readonly persistentInputBridge = new PersistentPowerShellInputBridge(
+    POWERSHELL_EXECUTABLE,
+    `${USER32_PRIMER}\n${POWERSHELL_HELPERS}\nAdd-Type -AssemblyName System.Windows.Forms`,
+    5000
+  );
 
   private shouldSkipRobot(): boolean {
     return (
@@ -678,17 +684,6 @@ export class WindowsDesktopAutomation implements IDesktopAutomation {
       clickCount,
       holdDuration,
     });
-
-    if (clickType === 'left' && clickCount === 1 && holdDuration <= 45) {
-      const invoked = await this.tryInvokeAutomationElementAtPoint(roundedX, roundedY);
-      if (invoked) {
-        console.log('[WindowsAutomation] click:uia-invoked', {
-          x: roundedX,
-          y: roundedY,
-        });
-        return;
-      }
-    }
 
     const powerShellClickSucceeded = await this.runPowerShellUser32Script(String.raw`
 $x = [Int32]${roundedX}
@@ -2151,9 +2146,8 @@ $result | ConvertTo-Json -Compress
   }
 
   private runPowerShellSendKeys(sendKeys: string): Promise<boolean> {
-    return this.runPowerShell(
+    return this.runPersistentInputScript(
       String.raw`
-Add-Type -AssemblyName System.Windows.Forms
 [System.Windows.Forms.SendKeys]::SendWait('${this.escapeForPowerShellLiteral(sendKeys)}')
 `,
       5000
@@ -2189,7 +2183,28 @@ Add-Type -AssemblyName System.Windows.Forms
   }
 
   private runPowerShellUser32Script(body: string, timeoutMs?: number): Promise<boolean> {
-    return this.runPowerShell(this.buildUser32Script(body), timeoutMs);
+    return this.runPersistentInputScript(body, timeoutMs);
+  }
+
+  private async runPersistentInputScript(body: string, timeoutMs?: number): Promise<boolean> {
+    const startedAt = Date.now();
+    try {
+      await this.persistentInputBridge.run(body, timeoutMs);
+      console.log('[WindowsAutomation][InputPerf] Persistent input dispatched', {
+        durationMs: Date.now() - startedAt,
+      });
+      return true;
+    } catch (error) {
+      // Do not replay an uncertain input action. A timed-out worker may have already
+      // reached SendInput/SendWait, so an isolated retry can duplicate a click or text.
+      // The bridge tears down the unhealthy worker and the next explicit user action
+      // starts a fresh process.
+      console.warn('[WindowsAutomation] Persistent PowerShell input failed:', error);
+      console.log('[WindowsAutomation][InputPerf] Persistent input failed', {
+        durationMs: Date.now() - startedAt,
+      });
+      return false;
+    }
   }
 
   private async runPowerShellJsonWithBuilder<T>(
@@ -2293,34 +2308,6 @@ if ([NativeAutomation.User32]::GetCursorInfo([ref]$cursorInfo) -and $cursorInfo.
 
   private runUiAutomationJson<T>(body: string, timeoutMs?: number): Promise<T | null> {
     return this.runPowerShellJsonWithBuilder(this.buildUiAutomationScript(body), timeoutMs);
-  }
-
-  private async tryInvokeAutomationElementAtPoint(x: number, y: number): Promise<boolean> {
-    const response = await this.runUiAutomationJson<{
-      success?: boolean;
-      error?: string;
-      name?: string | null;
-      controlType?: string | null;
-    }>(
-      String.raw`
-$result = Invoke-AutomationElementAtPoint -x ([Int32]${x}) -y ([Int32]${y})
-$result | ConvertTo-Json -Compress
-`,
-      3000
-    );
-    if (response?.success) {
-      return true;
-    }
-    if (response?.error) {
-      console.warn('⚠️ [WindowsAutomation] UIAutomation point invoke skipped:', {
-        x,
-        y,
-        error: response.error,
-        name: response.name,
-        controlType: response.controlType,
-      });
-    }
-    return false;
   }
 
   private async resolveWindowHandle(
