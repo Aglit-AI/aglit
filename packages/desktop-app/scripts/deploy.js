@@ -5253,8 +5253,8 @@ function deployPublicApiRemoteAccessBundle({ isDryRun = false } = {}) {
     cwd: REPO_ROOT,
     // A committed-source rollout intentionally excludes gitignored Vite assets. Let the Public
     // API prepare step rebuild chat-dist so tracked HTML can never reference missing assets.
-    // with-heavy-deploy-lease reuses the ancestor desktop lease, so this build remains serialized
-    // with the parent rollout instead of acquiring a second heavy-deploy slot.
+    // Public API uses its own lease family, so this nested worker deploy serializes with other
+    // public-api deploys instead of waiting on unrelated desktop packaging.
     env: process.env,
   });
 }

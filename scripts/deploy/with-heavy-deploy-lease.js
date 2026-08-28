@@ -30,7 +30,25 @@ const commandArgs = argv.slice(separator + 2);
 const deployRoot = process.env.AGLIT_DEPLOY_WORK_DIR
   ? path.resolve(process.env.AGLIT_DEPLOY_WORK_DIR)
   : path.join(os.homedir(), '.aglit-ai', 'deploy', 'aglit-ai');
-const leaseDir = path.join(deployRoot, '.deploy-locks', 'heavy-deploy.lease');
+
+function leaseFamily(rawLabel) {
+  const normalized =
+    String(rawLabel || 'heavy-deploy')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9._-]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'heavy-deploy';
+  // Desktop packaging, Public API worker deploys, and iOS review are independent
+  // ship paths. Serialize within a family so two wrangler or two managed-desktop
+  // rollouts cannot race, but never block Public API behind Windows packaging.
+  if (normalized.startsWith('desktop')) return 'desktop';
+  if (normalized.startsWith('public-api')) return 'public-api';
+  if (normalized.startsWith('ios')) return 'ios';
+  return normalized;
+}
+
+const family = leaseFamily(label);
+const leaseDir = path.join(deployRoot, '.deploy-locks', `${family}.lease`);
 const ownerPath = path.join(leaseDir, 'owner.json');
 let ownsLease = false;
 let child;
@@ -114,7 +132,8 @@ async function acquire() {
     Number.isInteger(inheritedOwnerPid) &&
     inheritedOwnerPid > 0 &&
     inheritedOwner?.pid === inheritedOwnerPid &&
-    processExists(inheritedOwnerPid)
+    processExists(inheritedOwnerPid) &&
+    leaseFamily(inheritedOwner.label) === family
   ) {
     console.log(
       `[HeavyDeployLease] Reusing ancestor ${inheritedOwner.label || 'heavy-deploy'} lease for ${label}.`
@@ -130,6 +149,7 @@ async function acquire() {
       writeOwner({
         pid: process.pid,
         label,
+        family,
         hostname: os.hostname(),
         cwd: process.cwd(),
         startedAt: now,
@@ -158,7 +178,7 @@ async function acquire() {
         Math.min(500, pollMs)
       );
       releaseMonitor.unref?.();
-      console.log(`[HeavyDeployLease] Acquired ${label}: ${leaseDir}`);
+      console.log(`[HeavyDeployLease] Acquired ${label} (family=${family}): ${leaseDir}`);
       return;
     } catch (error) {
       if (error?.code !== 'EEXIST') throw error;

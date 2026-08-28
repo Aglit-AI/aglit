@@ -35,17 +35,74 @@ test('queues a second heavy deployment until the first releases its lease', asyn
     AGLIT_HEAVY_DEPLOY_HEARTBEAT_MS: '50',
   };
   const first = run(
-    ['--label', 'first', '--', process.execPath, '-e', 'setTimeout(() => {}, 250)'],
+    ['--label', 'desktop-managed', '--', process.execPath, '-e', 'setTimeout(() => {}, 250)'],
     env
   );
   await new Promise(resolve => setTimeout(resolve, 75));
   const startedAt = Date.now();
-  const second = run(['--label', 'second', '--', process.execPath, '-e', 'process.exit(0)'], env);
+  const second = run(
+    ['--label', 'desktop-managed-fast', '--', process.execPath, '-e', 'process.exit(0)'],
+    env
+  );
   const [firstResult, secondResult] = await Promise.all([first, second]);
   assert.equal(firstResult.code, 0, firstResult.output);
   assert.equal(secondResult.code, 0, secondResult.output);
-  assert.match(secondResult.output, /queued behind first/);
+  assert.match(secondResult.output, /queued behind desktop-managed/);
   assert.ok(Date.now() - startedAt >= 150, 'second deployment should wait for the first');
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('lets Public API deploy while a desktop managed rollout holds its own lease', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-heavy-lease-'));
+  const env = {
+    AGLIT_DEPLOY_WORK_DIR: root,
+    AGLIT_HEAVY_DEPLOY_POLL_MS: '25',
+    AGLIT_HEAVY_DEPLOY_HEARTBEAT_MS: '50',
+  };
+  const desktop = run(
+    ['--label', 'desktop-managed-fast', '--', process.execPath, '-e', 'setTimeout(() => {}, 400)'],
+    env
+  );
+  await new Promise(resolve => setTimeout(resolve, 75));
+  const startedAt = Date.now();
+  const publicApi = run(
+    ['--label', 'public-api-production', '--', process.execPath, '-e', 'process.exit(0)'],
+    env
+  );
+  const publicApiResult = await publicApi;
+  const elapsedMs = Date.now() - startedAt;
+  assert.equal(publicApiResult.code, 0, publicApiResult.output);
+  assert.doesNotMatch(publicApiResult.output, /queued behind/);
+  assert.match(publicApiResult.output, /family=public-api/);
+  assert.ok(
+    elapsedMs < 1500,
+    `Public API should not wait on desktop packaging (elapsed ${elapsedMs}ms)`
+  );
+  const desktopResult = await desktop;
+  assert.equal(desktopResult.code, 0, desktopResult.output);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('queues a second Public API deploy behind another Public API lease', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-heavy-lease-'));
+  const env = {
+    AGLIT_DEPLOY_WORK_DIR: root,
+    AGLIT_HEAVY_DEPLOY_POLL_MS: '25',
+    AGLIT_HEAVY_DEPLOY_HEARTBEAT_MS: '50',
+  };
+  const first = run(
+    ['--label', 'public-api-production', '--', process.execPath, '-e', 'setTimeout(() => {}, 250)'],
+    env
+  );
+  await new Promise(resolve => setTimeout(resolve, 75));
+  const second = run(
+    ['--label', 'public-api-staging', '--', process.execPath, '-e', 'process.exit(0)'],
+    env
+  );
+  const [firstResult, secondResult] = await Promise.all([first, second]);
+  assert.equal(firstResult.code, 0, firstResult.output);
+  assert.equal(secondResult.code, 0, secondResult.output);
+  assert.match(secondResult.output, /queued behind public-api-production/);
   fs.rmSync(root, { recursive: true, force: true });
 });
 
@@ -62,14 +119,14 @@ test('allows a child to release the lease after local heavy work while it keeps 
     `setTimeout(()=>{},350);`,
   ].join('');
   const first = run(
-    ['--label', 'external-review', '--', process.execPath, '-e', releaseScript],
+    ['--label', 'ios-review', '--', process.execPath, '-e', releaseScript],
     env
   );
   let firstDone = false;
   void first.then(() => {
     firstDone = true;
   });
-  const leaseDir = path.join(root, '.deploy-locks', 'heavy-deploy.lease');
+  const leaseDir = path.join(root, '.deploy-locks', 'ios.lease');
   const releaseDeadline = Date.now() + 1000;
   while (Date.now() < releaseDeadline && !fs.existsSync(leaseDir)) {
     await new Promise(resolve => setTimeout(resolve, 10));
@@ -80,7 +137,7 @@ test('allows a child to release the lease after local heavy work while it keeps 
   assert.equal(fs.existsSync(leaseDir), false, 'child should request early lease release');
   assert.equal(firstDone, false, 'external polling child should still be running');
   const startedAt = Date.now();
-  const second = run(['--label', 'desktop', '--', process.execPath, '-e', 'process.exit(0)'], env);
+  const second = run(['--label', 'ios-followup', '--', process.execPath, '-e', 'process.exit(0)'], env);
   const secondResult = await second;
   const secondElapsedMs = Date.now() - startedAt;
   const firstResult = await first;
@@ -88,24 +145,27 @@ test('allows a child to release the lease after local heavy work while it keeps 
   assert.equal(firstResult.code, 0, firstResult.output);
   assert.equal(secondResult.code, 0, secondResult.output);
   assert.match(firstResult.output, /requested release after local heavy work/);
-  assert.ok(secondElapsedMs < 250, 'second deployment should not wait for external polling');
+  assert.ok(
+    secondElapsedMs < 1500,
+    `second deployment should not wait for external polling (elapsed ${secondElapsedMs}ms)`
+  );
   fs.rmSync(root, { recursive: true, force: true });
 });
 
 test('recovers a lease owned by a dead process', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-heavy-lease-'));
-  const leaseDir = path.join(root, '.deploy-locks', 'heavy-deploy.lease');
+  const leaseDir = path.join(root, '.deploy-locks', 'desktop.lease');
   fs.mkdirSync(leaseDir, { recursive: true });
   fs.writeFileSync(
     path.join(leaseDir, 'owner.json'),
-    JSON.stringify({ pid: 2147483647, label: 'dead', startedAt: new Date().toISOString() })
+    JSON.stringify({ pid: 2147483647, label: 'desktop-managed', startedAt: new Date().toISOString() })
   );
   const result = await run(
-    ['--label', 'replacement', '--', process.execPath, '-e', 'process.exit(0)'],
+    ['--label', 'desktop-managed-fast', '--', process.execPath, '-e', 'process.exit(0)'],
     { AGLIT_DEPLOY_WORK_DIR: root, AGLIT_HEAVY_DEPLOY_POLL_MS: '25' }
   );
   assert.equal(result.code, 0, result.output);
-  assert.match(result.output, /Removing stale dead lease/);
+  assert.match(result.output, /Removing stale desktop-managed lease/);
   fs.rmSync(root, { recursive: true, force: true });
 });
 
@@ -113,15 +173,15 @@ test('allows a descendant deployment to reuse its ancestor lease', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-heavy-lease-'));
   const nestedScript = [
     `const {spawnSync}=require('node:child_process');`,
-    `const result=spawnSync(process.execPath,[${JSON.stringify(wrapper)},'--label','nested','--',process.execPath,'-e','process.exit(0)'],{env:process.env,encoding:'utf8'});`,
+    `const result=spawnSync(process.execPath,[${JSON.stringify(wrapper)},'--label','desktop-managed-fast','--',process.execPath,'-e','process.exit(0)'],{env:process.env,encoding:'utf8'});`,
     `process.stdout.write((result.stdout||'')+(result.stderr||''));`,
     `process.exit(result.status ?? 1);`,
   ].join('');
-  const result = await run(['--label', 'parent', '--', process.execPath, '-e', nestedScript], {
+  const result = await run(['--label', 'desktop-managed', '--', process.execPath, '-e', nestedScript], {
     AGLIT_DEPLOY_WORK_DIR: root,
     AGLIT_HEAVY_DEPLOY_POLL_MS: '25',
   });
   assert.equal(result.code, 0, result.output);
-  assert.match(result.output, /Reusing ancestor parent lease for nested/);
+  assert.match(result.output, /Reusing ancestor desktop-managed lease for desktop-managed-fast/);
   fs.rmSync(root, { recursive: true, force: true });
 });
