@@ -199,7 +199,11 @@ const sanitizeTitle = (title?: string | null, fallback?: string): string => {
 };
 
 const resolveAgentInitials = (agentName?: string | null, agentId?: string | null): string => {
-  const label = collapseDisplayText(agentName) || collapseDisplayText(agentId) || 'A';
+  const normalizedName = collapseDisplayText(agentName);
+  const label =
+    (normalizedName.length >= 2 ? normalizedName : collapseDisplayText(agentId)) ||
+    normalizedName ||
+    'A';
   return label.slice(0, 2).toUpperCase();
 };
 

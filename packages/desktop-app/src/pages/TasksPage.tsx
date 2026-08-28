@@ -22,7 +22,6 @@ import {
 } from 'lucide-react';
 
 import { typedApi } from '../api/desktop-api';
-import { RecentConversationsPanel } from '../components/RecentConversationsPanel';
 import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceSelector';
 import { RemoteWorkspaceDeviceSelector } from '../components/aglit/RemoteWorkspaceDeviceSelector';
 import { RemoteWorkspaceHeader } from '../components/aglit/RemoteWorkspaceHeader';
@@ -82,11 +81,7 @@ import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import { useTasksSurfaceStore } from '../stores/tasksSurfaceStore';
 import type { TasksSurfaceView } from '../stores/tasksSurfaceStore';
-import {
-  type MiniChatDescriptor,
-  resolveMiniChatTitle,
-  useWebChatDockStore,
-} from '../stores/webChatDockStore';
+import { resolveMiniChatTitle, useWebChatDockStore } from '../stores/webChatDockStore';
 import { matchesWorkspace, resolveManagedTaskSource } from '../utils/aglitWorkspace';
 import { isGenericConversationTitle } from '../utils/conversationDisplayTitle';
 import { navigateToRemoteScopedChatSession } from '../utils/remoteScopedNavigation';
@@ -2057,7 +2052,6 @@ export const TasksPage = React.memo(function TasksPage() {
   } = useRemoteWorkspaceSelection();
   const { user } = useAuth();
   const [taskSearch, setTaskSearch] = React.useState('');
-  const [chatsOpen, setChatsOpen] = React.useState(false);
   const openMiniChat = useWebChatDockStore(state => state.openChat);
   const [mobileTaskSearchOpen, setMobileTaskSearchOpen] = React.useState(false);
   const [tasksDisplaySettingsOpen, setTasksDisplaySettingsOpen] = React.useState(false);
@@ -2576,44 +2570,6 @@ export const TasksPage = React.memo(function TasksPage() {
       tasksAgentName,
     ]
   );
-  const handleRecentChatClick = React.useCallback(
-    (summary: P1ChatConversationSummary) => {
-      setChatsOpen(false);
-      const sessionId = summary.id?.trim();
-      if (!sessionId) return;
-      const resolvedAgentId = summary.agentId?.trim() || taskAgentId;
-      if (typeof window !== 'undefined' && window.innerWidth < MIN_FLOATING_CHAT_VIEWPORT_WIDTH) {
-        handleTaskClick(summary);
-        return;
-      }
-      const taskId = getSummaryTaskId(summary);
-      const context = getSummaryContext(summary);
-      const nextTitle = resolveMiniChatTitle(summary.title, summary.sessionContext, { taskId });
-      const nextChat: MiniChatDescriptor = {
-        sessionId,
-        agentId: resolvedAgentId,
-        title: nextTitle.title,
-        hasExplicitTitle: nextTitle.hasExplicitTitle,
-        participants: [
-          { id: resolvedAgentId, name: summary.agentName?.trim() || tasksAgentName || 'Assistant' },
-        ],
-        taskId,
-        workspaceId: readTrimmedString(context?.workspaceId) || selectedWorkspaceTaskScopeId,
-        deviceId: readTrimmedString(context?.deviceId) || taskDeviceId,
-        returnView: 'tasks',
-      };
-      openMiniChat(nextChat);
-    },
-    [
-      handleTaskClick,
-      openMiniChat,
-      selectedWorkspaceTaskScopeId,
-      taskAgentId,
-      taskDeviceId,
-      tasksAgentName,
-    ]
-  );
-
   const newChatHref = React.useMemo(() => {
     const deviceId = taskDeviceId?.trim();
     const workspaceId = selectedWorkspaceTaskScopeId?.trim();
@@ -3080,17 +3036,11 @@ export const TasksPage = React.memo(function TasksPage() {
       <div className="relative z-20 flex h-full min-h-0 w-full min-w-0 max-w-full flex-col overflow-hidden px-3 pb-3 pt-3 sm:px-7 sm:pb-7 sm:pt-4">
         <RemoteWorkspaceHeader
           selector={headerSelector}
-          chatsOpen={chatsOpen}
-          chatsPanel={
-            <RecentConversationsPanel
-              hideHeader={true}
-              onConversationClick={handleRecentChatClick}
-            />
-          }
+          chatsOpen={false}
+          showChatToggle={false}
           tasksOpen={true}
           todoCount={0}
           chatMode="new"
-          onToggleChats={() => setChatsOpen(open => !open)}
           onToggleTasks={() => undefined}
           tasksHref={tasksBoardHref}
           brandHref={newChatHref}
