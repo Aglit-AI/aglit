@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 
 import { typedApi } from '../api/desktop-api';
+import { RecentConversationsPanel } from '../components/RecentConversationsPanel';
 import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceSelector';
 import { RemoteWorkspaceDeviceSelector } from '../components/aglit/RemoteWorkspaceDeviceSelector';
 import { RemoteWorkspaceHeader } from '../components/aglit/RemoteWorkspaceHeader';
@@ -86,7 +87,8 @@ import { matchesWorkspace, resolveManagedTaskSource } from '../utils/aglitWorksp
 import { isGenericConversationTitle } from '../utils/conversationDisplayTitle';
 import { navigateToRemoteScopedChatSession } from '../utils/remoteScopedNavigation';
 
-const TASKS_SHOW_UNLINKED_CHATS_STORAGE_KEY = 'aglit.tasks.show-unlinked-chats';
+const TASKS_ONLY_CURRENT_USER_STORAGE_KEY = 'aglit.tasks.only-current-user';
+const TASKS_ONLY_SELECTED_AGENT_STORAGE_KEY = 'aglit.tasks.only-selected-agent';
 
 const getSummaryContext = (summary: P1ChatConversationSummary): Record<string, unknown> | null =>
   summary.sessionContext && typeof summary.sessionContext === 'object'
@@ -246,6 +248,23 @@ const getSummaryChatSessionId = (summary: P1ChatConversationSummary): string | u
       .find(Boolean) ??
     readTrimmedString((summary as unknown as Record<string, unknown>).chatSessionId)
   );
+};
+
+const getSummaryRequestedByEmail = (summary: P1ChatConversationSummary): string | undefined => {
+  const context = getSummaryContext(summary);
+  const contextTask =
+    context?.task && typeof context.task === 'object'
+      ? (context.task as Record<string, unknown>)
+      : null;
+  const summaryRecord = summary as unknown as Record<string, unknown>;
+  return (
+    readTrimmedString(context?.requestedByEmail) ??
+    readTrimmedString(context?.requestedBy) ??
+    readTrimmedString(contextTask?.requestedByEmail) ??
+    readTrimmedString(contextTask?.requestedBy) ??
+    readTrimmedString(summaryRecord.requestedByEmail) ??
+    readTrimmedString(summaryRecord.requestedBy)
+  )?.toLowerCase();
 };
 
 const isGenericTaskTitle = (title: string | undefined): boolean => {
@@ -2052,12 +2071,17 @@ export const TasksPage = React.memo(function TasksPage() {
   } = useRemoteWorkspaceSelection();
   const { user } = useAuth();
   const [taskSearch, setTaskSearch] = React.useState('');
+  const [chatsOpen, setChatsOpen] = React.useState(false);
   const openMiniChat = useWebChatDockStore(state => state.openChat);
   const [mobileTaskSearchOpen, setMobileTaskSearchOpen] = React.useState(false);
   const [tasksDisplaySettingsOpen, setTasksDisplaySettingsOpen] = React.useState(false);
-  const [showUnlinkedChats, setShowUnlinkedChats] = React.useState(() => {
+  const [showOnlyCurrentUserTasks, setShowOnlyCurrentUserTasks] = React.useState(() => {
     if (typeof window === 'undefined') return false;
-    return window.localStorage.getItem(TASKS_SHOW_UNLINKED_CHATS_STORAGE_KEY) === 'true';
+    return window.localStorage.getItem(TASKS_ONLY_CURRENT_USER_STORAGE_KEY) === 'true';
+  });
+  const [showOnlySelectedAgentTasks, setShowOnlySelectedAgentTasks] = React.useState(() => {
+    if (typeof window === 'undefined') return false;
+    return window.localStorage.getItem(TASKS_ONLY_SELECTED_AGENT_STORAGE_KEY) === 'true';
   });
   const currentWeekStartMs = React.useMemo(() => startOfWeek(new Date()).getTime(), []);
   const [selectedWeekStartMs, setSelectedWeekStartMs] = React.useState(currentWeekStartMs);
@@ -2444,32 +2468,45 @@ export const TasksPage = React.memo(function TasksPage() {
     });
     return mergedTaskDefinitionSummaries.sort(compareSummariesByActivityDesc);
   }, [sessionSummaryById, sessionSummaryByTaskId, taskDefinitionSummaries]);
-  const unlinkedChatSummaries = React.useMemo(
+  const visibleTaskSummaries = React.useMemo(
     () =>
-      workspaceSessionSummaries.filter(summary => {
-        const taskId = getSummaryTaskId(summary);
-        return !taskId && !taskDefinitionSessionIds.has(summary.id);
+      combinedTaskSummaries.filter(summary => {
+        if (
+          showOnlyCurrentUserTasks &&
+          currentUserEmail &&
+          getSummaryRequestedByEmail(summary) !== currentUserEmail
+        ) {
+          return false;
+        }
+        if (
+          showOnlySelectedAgentTasks &&
+          normalizePrimaryAssistantAgentId(summary.agentId) !==
+            normalizePrimaryAssistantAgentId(taskAgentId)
+        ) {
+          return false;
+        }
+        return true;
       }),
-    [taskDefinitionSessionIds, workspaceSessionSummaries]
+    [
+      combinedTaskSummaries,
+      currentUserEmail,
+      showOnlyCurrentUserTasks,
+      showOnlySelectedAgentTasks,
+      taskAgentId,
+    ]
   );
-  const visibleTaskSummaries = React.useMemo(() => {
-    if (!showUnlinkedChats) return combinedTaskSummaries;
-    const taskSessionIds = new Set(
-      combinedTaskSummaries
-        .map(summary => getSummaryChatSessionId(summary))
-        .filter((sessionId): sessionId is string => Boolean(sessionId))
-    );
-    return [
-      ...combinedTaskSummaries,
-      ...unlinkedChatSummaries.filter(summary => !taskSessionIds.has(summary.id)),
-    ].sort(compareSummariesByActivityDesc);
-  }, [combinedTaskSummaries, showUnlinkedChats, unlinkedChatSummaries]);
   React.useEffect(() => {
     window.localStorage.setItem(
-      TASKS_SHOW_UNLINKED_CHATS_STORAGE_KEY,
-      showUnlinkedChats ? 'true' : 'false'
+      TASKS_ONLY_CURRENT_USER_STORAGE_KEY,
+      showOnlyCurrentUserTasks ? 'true' : 'false'
     );
-  }, [showUnlinkedChats]);
+  }, [showOnlyCurrentUserTasks]);
+  React.useEffect(() => {
+    window.localStorage.setItem(
+      TASKS_ONLY_SELECTED_AGENT_STORAGE_KEY,
+      showOnlySelectedAgentTasks ? 'true' : 'false'
+    );
+  }, [showOnlySelectedAgentTasks]);
   const issueKeyBySummaryId = React.useMemo(
     () => buildTaskIssueKeyMap(visibleTaskSummaries, taskIssuePrefix),
     [taskIssuePrefix, visibleTaskSummaries]
@@ -2565,6 +2602,42 @@ export const TasksPage = React.memo(function TasksPage() {
       selectedWorkspaceTaskScopeId,
       sessionSummaryByTaskId,
       setCurrentView,
+      taskAgentId,
+      taskDeviceId,
+      tasksAgentName,
+    ]
+  );
+  const handleRecentChatClick = React.useCallback(
+    (summary: P1ChatConversationSummary) => {
+      setChatsOpen(false);
+      const sessionId = summary.id?.trim();
+      if (!sessionId) return;
+      const resolvedAgentId = summary.agentId?.trim() || taskAgentId;
+      if (typeof window !== 'undefined' && window.innerWidth < MIN_FLOATING_CHAT_VIEWPORT_WIDTH) {
+        handleTaskClick(summary);
+        return;
+      }
+      const taskId = getSummaryTaskId(summary);
+      const context = getSummaryContext(summary);
+      const nextTitle = resolveMiniChatTitle(summary.title, summary.sessionContext, { taskId });
+      openMiniChat({
+        sessionId,
+        agentId: resolvedAgentId,
+        title: nextTitle.title,
+        hasExplicitTitle: nextTitle.hasExplicitTitle,
+        participants: [
+          { id: resolvedAgentId, name: summary.agentName?.trim() || tasksAgentName || 'Assistant' },
+        ],
+        taskId,
+        workspaceId: readTrimmedString(context?.workspaceId) || selectedWorkspaceTaskScopeId,
+        deviceId: readTrimmedString(context?.deviceId) || taskDeviceId,
+        returnView: 'tasks',
+      });
+    },
+    [
+      handleTaskClick,
+      openMiniChat,
+      selectedWorkspaceTaskScopeId,
       taskAgentId,
       taskDeviceId,
       tasksAgentName,
@@ -3036,11 +3109,17 @@ export const TasksPage = React.memo(function TasksPage() {
       <div className="relative z-20 flex h-full min-h-0 w-full min-w-0 max-w-full flex-col overflow-hidden px-3 pb-3 pt-3 sm:px-7 sm:pb-7 sm:pt-4">
         <RemoteWorkspaceHeader
           selector={headerSelector}
-          chatsOpen={false}
-          showChatToggle={false}
+          chatsOpen={chatsOpen}
+          chatsPanel={
+            <RecentConversationsPanel
+              hideHeader={true}
+              onConversationClick={handleRecentChatClick}
+            />
+          }
           tasksOpen={true}
           todoCount={0}
           chatMode="new"
+          onToggleChats={() => setChatsOpen(open => !open)}
           onToggleTasks={() => undefined}
           tasksHref={tasksBoardHref}
           brandHref={newChatHref}
@@ -3138,7 +3217,7 @@ export const TasksPage = React.memo(function TasksPage() {
                 type="button"
                 onClick={() => setTasksDisplaySettingsOpen(open => !open)}
                 className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border shadow-sm transition sm:h-10 sm:w-10 ${
-                  tasksDisplaySettingsOpen || showUnlinkedChats
+                  tasksDisplaySettingsOpen || showOnlyCurrentUserTasks || showOnlySelectedAgentTasks
                     ? 'border-neutral-950 bg-neutral-950 text-white'
                     : 'border-neutral-200 bg-white text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50'
                 }`}
@@ -3157,16 +3236,33 @@ export const TasksPage = React.memo(function TasksPage() {
                   <label className="flex cursor-pointer items-start gap-3 rounded-lg p-2 hover:bg-neutral-50">
                     <input
                       type="checkbox"
-                      checked={showUnlinkedChats}
-                      onChange={event => setShowUnlinkedChats(event.target.checked)}
+                      checked={showOnlyCurrentUserTasks}
+                      onChange={event => setShowOnlyCurrentUserTasks(event.target.checked)}
+                      disabled={!currentUserEmail}
                       className="mt-0.5 h-4 w-4 rounded border-neutral-300 text-neutral-950 focus:ring-neutral-900"
                     />
                     <span className="min-w-0">
                       <span className="block text-sm font-semibold text-neutral-900">
-                        Show chats without tasks
+                        Show only your tasks
                       </span>
                       <span className="mt-0.5 block text-xs leading-4 text-neutral-500">
-                        Include workspace chats that are not linked to a task record.
+                        Limit tasks to those originated by your signed-in account.
+                      </span>
+                    </span>
+                  </label>
+                  <label className="flex cursor-pointer items-start gap-3 rounded-lg p-2 hover:bg-neutral-50">
+                    <input
+                      type="checkbox"
+                      checked={showOnlySelectedAgentTasks}
+                      onChange={event => setShowOnlySelectedAgentTasks(event.target.checked)}
+                      className="mt-0.5 h-4 w-4 rounded border-neutral-300 text-neutral-950 focus:ring-neutral-900"
+                    />
+                    <span className="min-w-0">
+                      <span className="block text-sm font-semibold text-neutral-900">
+                        Show only {tasksAgentName} tasks
+                      </span>
+                      <span className="mt-0.5 block text-xs leading-4 text-neutral-500">
+                        Limit tasks to this agent instead of all employees.
                       </span>
                     </span>
                   </label>

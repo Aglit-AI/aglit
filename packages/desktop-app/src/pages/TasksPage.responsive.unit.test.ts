@@ -45,13 +45,29 @@ describe('TasksPage responsive controls', () => {
     expect(tasksPageSource).not.toContain('aria-label="List view"');
   });
 
-  it('keeps display settings inline and hides unlinked chats by default', () => {
+  it('keeps display settings inline and supports user and agent task filters', () => {
     expect(tasksPageSource).toContain('aria-label="Task display settings"');
     expect(tasksPageSource).toContain('<Settings2 className="h-4 w-4"');
-    expect(tasksPageSource).toContain('const [showUnlinkedChats, setShowUnlinkedChats]');
+    expect(tasksPageSource).toContain(
+      'const [showOnlyCurrentUserTasks, setShowOnlyCurrentUserTasks]'
+    );
+    expect(tasksPageSource).toContain(
+      'const [showOnlySelectedAgentTasks, setShowOnlySelectedAgentTasks]'
+    );
     expect(tasksPageSource).toContain("if (typeof window === 'undefined') return false;");
-    expect(tasksPageSource).toContain('Show chats without tasks');
-    expect(tasksPageSource).toContain('checked={showUnlinkedChats}');
+    expect(tasksPageSource).toContain('Show only your tasks');
+    expect(tasksPageSource).toContain('Show only {tasksAgentName} tasks');
+    expect(tasksPageSource).not.toContain('Show chats without tasks');
+    expect(tasksPageSource).toContain('checked={showOnlyCurrentUserTasks}');
+    expect(tasksPageSource).toContain('checked={showOnlySelectedAgentTasks}');
+  });
+
+  it('keeps Recent Chats available from the Tasks header', () => {
+    expect(tasksPageSource).toContain('const [chatsOpen, setChatsOpen] = React.useState(false)');
+    expect(tasksPageSource).toContain('<RecentConversationsPanel');
+    expect(tasksPageSource).toContain('onConversationClick={handleRecentChatClick}');
+    expect(tasksPageSource).toContain('onToggleChats={() => setChatsOpen(open => !open)}');
+    expect(tasksPageSource).not.toContain('showChatToggle={false}');
   });
   it('removes the task progress summary from the mobile layout', () => {
     expect(remoteHeaderSource).not.toContain('mobileReviewSummary');
