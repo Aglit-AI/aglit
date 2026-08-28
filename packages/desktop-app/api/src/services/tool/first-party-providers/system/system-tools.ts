@@ -193,6 +193,7 @@ import { ViewAppLogsTool } from './tools/view-app-logs-tool';
 import { voiceTTSService } from '../../../voice/voice-tts-service';
 const MAX_FOLLOW_UP_SUGGESTIONS = 6;
 const MAX_OPEN_APPS_SUMMARY = 5;
+const RESPOND_TO_USER_RELAY_TIMEOUT_MS = 5_000;
 const OPEN_APPS_OCR_HINT =
   'Hint: to read on-screen text, use `p1_desktop_view` (returns screenshotPath). If you need a specific window, first use `p1_desktop` (action=list) to get a real windowId, then screenshot it (`p1_desktop_view` with windowId or `p1_desktop` action=view). Then OCR with `p1_file` (action=image_to_text).';
 
@@ -2924,23 +2925,25 @@ export class SystemToolsProvider {
           `ðŸ’¬ [SystemTools] Session ${context.sessionId} is waiting after response (${resolvedFinalMessage.length} chars)`
         );
 
-        await this.postSlackRelayMessage(context.sessionId, resolvedFinalMessage.trim());
+        await this.runBoundedRespondToUserRelay('Slack', context.sessionId, () =>
+          this.postSlackRelayMessage(context.sessionId, resolvedFinalMessage.trim())
+        );
         const emailAttachments = proofImageForRelays.path
           ? this.buildEmailRelayAttachmentsWithProof(
               normalizedAttachments.emailAttachments,
               proofImageForRelays.path
             )
           : normalizedAttachments.emailAttachments;
-        await this.postEmailRelayMessage(context.sessionId, resolvedFinalMessage.trim(), {
-          agentId: targetAgentId,
-          attachments: emailAttachments,
-          examplePhrases: targetAgent?.examplePhrases,
-          followUpSuggestions,
-        });
-        await this.maybeSpeakEmailRelayMessage(
-          context.sessionId,
-          resolvedFinalMessage.trim(),
-          context
+        await this.runBoundedRespondToUserRelay('email', context.sessionId, () =>
+          this.postEmailRelayMessage(context.sessionId, resolvedFinalMessage.trim(), {
+            agentId: targetAgentId,
+            attachments: emailAttachments,
+            examplePhrases: targetAgent?.examplePhrases,
+            followUpSuggestions,
+          })
+        );
+        await this.runBoundedRespondToUserRelay('speech', context.sessionId, () =>
+          this.maybeSpeakEmailRelayMessage(context.sessionId, resolvedFinalMessage.trim(), context)
         );
       }
 
@@ -6941,6 +6944,39 @@ export class SystemToolsProvider {
       }
     } catch (error) {
       console.warn(`[SystemTools] Slack relay post failed for session ${sessionId}:`, error);
+    }
+  }
+
+  private async runBoundedRespondToUserRelay(
+    relayName: string,
+    sessionId: string | undefined,
+    operation: () => Promise<void>
+  ): Promise<void> {
+    let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+    let timedOut = false;
+    const operationPromise = operation().catch(error => {
+      console.warn(
+        `[SystemTools] ${relayName} relay failed for session ${sessionId ?? 'unknown'}:`,
+        error
+      );
+    });
+    const timeoutPromise = new Promise<void>(resolve => {
+      timeoutHandle = setTimeout(() => {
+        timedOut = true;
+        console.warn(
+          `[SystemTools] ${relayName} relay timed out after ${RESPOND_TO_USER_RELAY_TIMEOUT_MS}ms for session ${sessionId ?? 'unknown'}`
+        );
+        resolve();
+      }, RESPOND_TO_USER_RELAY_TIMEOUT_MS);
+      timeoutHandle.unref?.();
+    });
+
+    try {
+      await Promise.race([operationPromise, timeoutPromise]);
+    } finally {
+      if (!timedOut && timeoutHandle) {
+        clearTimeout(timeoutHandle);
+      }
     }
   }
 
