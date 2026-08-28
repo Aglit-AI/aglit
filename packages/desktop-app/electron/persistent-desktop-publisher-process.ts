@@ -50,49 +50,64 @@ type BrowserWindowConstructor = new (
   options: Electron.BrowserWindowConstructorOptions
 ) => ElectronBrowserWindow;
 
+const PACKAGED_ELECTRON_ARTIFACT_SEGMENTS = [
+  'dist-electron',
+  'desktop-app',
+  'electron',
+] as const;
+
+const resolvePackagedResourcesRoot = (appPath: string): string | null => {
+  if (appPath.endsWith('.app')) {
+    return path.join(appPath, 'Contents', 'Resources');
+  }
+  const marker = `${path.sep}app.asar${path.sep}`;
+  const asarIndex = appPath.toLowerCase().lastIndexOf(marker.toLowerCase());
+  if (asarIndex >= 0) {
+    return appPath.slice(0, asarIndex);
+  }
+  const unpackedMarker = `${path.sep}app.asar.unpacked${path.sep}`;
+  const unpackedIndex = appPath.toLowerCase().lastIndexOf(unpackedMarker.toLowerCase());
+  if (unpackedIndex >= 0) {
+    return appPath.slice(0, unpackedIndex);
+  }
+  return null;
+};
+
+const packagedPublisherArtifactCandidates = (
+  resourcesRoot: string,
+  filename: string
+): string[] => {
+  const archivedArtifact = path.join(
+    resourcesRoot,
+    'app.asar',
+    ...PACKAGED_ELECTRON_ARTIFACT_SEGMENTS,
+    filename
+  );
+  const runtimeDeltaArtifact = path.join(
+    resourcesRoot,
+    'app.asar.unpacked',
+    ...PACKAGED_ELECTRON_ARTIFACT_SEGMENTS,
+    filename
+  );
+  // Hardened packaged builds validate preload code against the signed ASAR. Loading a
+  // runtime-delta preload leaves the bridge undefined even though renderer assets may be
+  // loaded from app.asar.unpacked. Keep the stable preload inside the signed archive while
+  // allowing the HTML/renderer implementation to follow the current runtime delta.
+  return filename === 'persistent-desktop-publisher-preload.js'
+    ? [archivedArtifact, runtimeDeltaArtifact]
+    : [runtimeDeltaArtifact, archivedArtifact];
+};
+
 export const resolvePersistentDesktopPublisherArtifact = (
   release: PersistentDesktopPublisherRelease,
   filename: string
 ): string => {
-  const candidates = release.appPath.endsWith('.app')
-    ? (() => {
-        const archivedArtifact = path.join(
-          release.appPath,
-          'Contents',
-          'Resources',
-          'app.asar',
-          'dist-electron',
-          'desktop-app',
-          'electron',
-          filename
-        );
-        const runtimeDeltaArtifact = path.join(
-          release.appPath,
-          'Contents',
-          'Resources',
-          'app.asar.unpacked',
-          'dist-electron',
-          'desktop-app',
-          'electron',
-          filename
-        );
-        // Hardened packaged builds validate preload code against the signed ASAR. Loading a
-        // runtime-delta preload leaves the bridge undefined even though renderer assets may be
-        // loaded from app.asar.unpacked. Keep the stable preload inside the signed archive while
-        // allowing the HTML/renderer implementation to follow the current runtime delta.
-        return filename === 'persistent-desktop-publisher-preload.js'
-          ? [archivedArtifact, runtimeDeltaArtifact]
-          : [runtimeDeltaArtifact, archivedArtifact];
-      })()
-    : [
-        path.join(
-          path.dirname(release.appPath),
-          'dist-electron',
-          'desktop-app',
-          'electron',
-          filename
-        ),
-      ];
+  const resourcesRoot = resolvePackagedResourcesRoot(release.appPath);
+  const candidates = [
+    ...(resourcesRoot ? packagedPublisherArtifactCandidates(resourcesRoot, filename) : []),
+    path.join(path.dirname(release.appPath), filename),
+    path.join(__dirname, filename),
+  ];
   return candidates.find(candidate => fs.existsSync(candidate)) ?? path.join(__dirname, filename);
 };
 

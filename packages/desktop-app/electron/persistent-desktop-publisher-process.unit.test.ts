@@ -115,6 +115,45 @@ describe('persistent desktop publisher process readiness', () => {
     }
   });
 
+  it('resolves Windows packaged publisher assets from app.asar.unpacked', () => {
+    const resourcesRoot = path.join(
+      fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-publisher-win-')),
+      'resources'
+    );
+    const relativeArtifact = path.join(
+      'dist-electron',
+      'desktop-app',
+      'electron',
+      'persistent-desktop-publisher.html'
+    );
+    const archivedArtifact = path.join(resourcesRoot, 'app.asar', relativeArtifact);
+    const runtimeDeltaArtifact = path.join(resourcesRoot, 'app.asar.unpacked', relativeArtifact);
+    const packagedMainPath = path.join(
+      resourcesRoot,
+      'app.asar',
+      'dist-electron',
+      'desktop-app',
+      'electron',
+      'main.js'
+    );
+    fs.mkdirSync(path.dirname(archivedArtifact), { recursive: true });
+    fs.mkdirSync(path.dirname(runtimeDeltaArtifact), { recursive: true });
+    fs.writeFileSync(archivedArtifact, 'stale archive');
+    fs.writeFileSync(runtimeDeltaArtifact, 'current runtime delta');
+    fs.writeFileSync(packagedMainPath, 'main');
+
+    try {
+      expect(
+        resolvePersistentDesktopPublisherArtifact(
+          { appPath: packagedMainPath, fingerprint: 'fingerprint-win' },
+          'persistent-desktop-publisher.html'
+        )
+      ).toBe(runtimeDeltaArtifact);
+    } finally {
+      fs.rmSync(path.dirname(resourcesRoot), { recursive: true, force: true });
+    }
+  });
+
   it('keeps the preload in the signed app archive', () => {
     const appPath = path.join(
       fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-publisher-')),

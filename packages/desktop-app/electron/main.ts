@@ -11348,57 +11348,67 @@ if (shouldRunRuntimeSupervisor) {
           ).trim()
         : '';
       if (localManagedDeviceId) {
-        localPersistentPublisherLifecycle = createElectronPersistentDesktopPublisherLifecycle({
-          BrowserWindow,
-          ipcMain,
-          userDataPath: PathManager.getUserDataPath(),
-          deviceId: localManagedDeviceId,
-          publicApiBaseUrl:
-            process.env.AGLIT_PERSISTENT_PUBLISHER_PUBLIC_API_BASE_URL?.trim() ||
-            'http://127.0.0.1:8787',
-          prepareCapture(webContentsId, request) {
-            pendingDisplayMediaTargetsByWebContentsId.set(webContentsId, {
-              streamId: request.streamId,
-              streamType: request.streamType,
-              appId: request.appId,
-              appName: request.appName,
-              windowId: request.windowId,
-              windowTitle: request.windowTitle,
-              displayId: request.displayId,
-              captureSpeakerAudio: false,
-              requestedAt: Date.now(),
-            });
-          },
-          async dispatchInput(request, packet) {
-            const message = packet as WebRtcInputMessage;
-            if (!message?.type || !message.target) {
-              throw new Error('Cloudflare Realtime input packet is missing type or target');
-            }
-            if (
-              await tryDispatchDirectDesktopWebRtcInput(request.sessionId, message, {
-                allowCriticalInput: true,
-              })
-            ) {
-              return;
-            }
-            await dispatchWebRtcInput(request.agentId, request.sessionId, message);
-          },
-        });
-        const buildInfo = getDesktopBuildInfo();
-        await localPersistentPublisherLifecycle.reconcile({
-          appPath: __filename,
-          fingerprint:
-            buildInfo?.publisherFingerprint?.trim() ||
-            `local-dev-${buildInfo?.buildId || 'source'}`,
-        });
-        registerLocalPersistentPublisherOrchestrator(request =>
-          localPersistentPublisherLifecycle!.orchestrate(request)
-        );
-        app.once('before-quit', () => {
+        try {
+          localPersistentPublisherLifecycle = createElectronPersistentDesktopPublisherLifecycle({
+            BrowserWindow,
+            ipcMain,
+            userDataPath: PathManager.getUserDataPath(),
+            deviceId: localManagedDeviceId,
+            publicApiBaseUrl:
+              process.env.AGLIT_PERSISTENT_PUBLISHER_PUBLIC_API_BASE_URL?.trim() ||
+              'http://127.0.0.1:8787',
+            prepareCapture(webContentsId, request) {
+              pendingDisplayMediaTargetsByWebContentsId.set(webContentsId, {
+                streamId: request.streamId,
+                streamType: request.streamType,
+                appId: request.appId,
+                appName: request.appName,
+                windowId: request.windowId,
+                windowTitle: request.windowTitle,
+                displayId: request.displayId,
+                captureSpeakerAudio: false,
+                requestedAt: Date.now(),
+              });
+            },
+            async dispatchInput(request, packet) {
+              const message = packet as WebRtcInputMessage;
+              if (!message?.type || !message.target) {
+                throw new Error('Cloudflare Realtime input packet is missing type or target');
+              }
+              if (
+                await tryDispatchDirectDesktopWebRtcInput(request.sessionId, message, {
+                  allowCriticalInput: true,
+                })
+              ) {
+                return;
+              }
+              await dispatchWebRtcInput(request.agentId, request.sessionId, message);
+            },
+          });
+          const buildInfo = getDesktopBuildInfo();
+          await localPersistentPublisherLifecycle.reconcile({
+            appPath: __filename,
+            fingerprint:
+              buildInfo?.publisherFingerprint?.trim() ||
+              `local-dev-${buildInfo?.buildId || 'source'}`,
+          });
+          registerLocalPersistentPublisherOrchestrator(request =>
+            localPersistentPublisherLifecycle!.orchestrate(request)
+          );
+          app.once('before-quit', () => {
+            registerLocalPersistentPublisherOrchestrator(null);
+            void localPersistentPublisherLifecycle?.close();
+          });
+          console.log('[PersistentDesktopPublisher] Local lifecycle ready');
+        } catch (error) {
           registerLocalPersistentPublisherOrchestrator(null);
           void localPersistentPublisherLifecycle?.close();
-        });
-        console.log('[PersistentDesktopPublisher] Local lifecycle ready');
+          localPersistentPublisherLifecycle = undefined;
+          console.warn(
+            '[PersistentDesktopPublisher] Local lifecycle unavailable; continuing without it',
+            error
+          );
+        }
       }
       {
         const start = Date.now();
