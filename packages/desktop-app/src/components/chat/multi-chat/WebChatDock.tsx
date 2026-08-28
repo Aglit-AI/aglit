@@ -290,6 +290,19 @@ const MiniChat = memo(function MiniChat({
             workspaceId={chat.workspaceId}
             deviceId={chat.deviceId}
             sessionId={chat.sessionId}
+            agentConfigOverride={
+              chat.examplePhrases?.length
+                ? {
+                    id: renderedChat.agentId,
+                    name: resolveMiniChatAgentName({
+                      existingAgentName: chat.participants.find(
+                        participant => participant.id === renderedChat.agentId
+                      )?.name,
+                    }),
+                    examplePhrases: chat.examplePhrases,
+                  }
+                : undefined
+            }
             mode="text"
             windowed={true}
             autoLaunch={

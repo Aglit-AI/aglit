@@ -1,4 +1,4 @@
-import type { SessionConversation } from '@aglit-ai/types';
+import { normalizeExamplePhraseList, type SessionConversation } from '@aglit-ai/types';
 import { create } from 'zustand';
 
 import { resolveConversationDisplayTitle } from '../utils/conversationDisplayTitle';
@@ -29,6 +29,7 @@ export type MiniChatDescriptor = {
   hasExplicitTitle?: boolean;
   returnView?: MiniChatReturnView;
   minimized?: boolean;
+  examplePhrases?: Array<{ phrase: string; tags?: string[] }>;
 };
 
 const readContextRecord = (sessionContext: unknown): Record<string, unknown> | null =>
@@ -167,6 +168,7 @@ const normalizeChat = (value: unknown): MiniChatDescriptor | null => {
     hasExplicitTitle,
     returnView: resolveReturnView(candidate.returnView),
     minimized: candidate.minimized === true,
+    examplePhrases: normalizeExamplePhraseList(candidate.examplePhrases),
   };
 };
 

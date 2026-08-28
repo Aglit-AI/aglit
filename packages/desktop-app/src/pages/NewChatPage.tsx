@@ -4587,6 +4587,16 @@ export const NewChatPage = React.memo(function NewChatPage() {
     },
     [agentId, agents, selectedEmployeeDisplayName, workspaceAgents]
   );
+  const resolveLaunchedAgentExamplePhrases = React.useCallback(
+    (launchAgentId: string): ExamplePhraseWithTags[] => {
+      const normalizedAgentId = launchAgentId.trim();
+      const resolvedAgent =
+        workspaceAgents.find(candidate => candidate.id === normalizedAgentId) ??
+        agents.find(candidate => candidate.id === normalizedAgentId);
+      return normalizeExamplePhraseList(resolvedAgent?.examplePhrases);
+    },
+    [agents, workspaceAgents]
+  );
   const openLaunchedTextChat = React.useCallback(
     (sessionId: string, launchAgentId: string) => {
       const trimmedSessionId = sessionId.trim();
@@ -4601,6 +4611,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           title: '',
           hasExplicitTitle: false,
           participants: [{ id: trimmedAgentId, name: resolveLaunchedAgentName(trimmedAgentId) }],
+          examplePhrases: resolveLaunchedAgentExamplePhrases(trimmedAgentId),
           workspaceId: effectiveRemoteWorkspaceTaskScopeId,
           deviceId: effectiveRemoteDeviceId,
           returnView: 'new-chat',
@@ -4619,6 +4630,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       openChatViewForSession,
       openMiniChat,
       resolveLaunchedAgentName,
+      resolveLaunchedAgentExamplePhrases,
       shouldOpenNewChatAsMiniChat,
     ]
   );

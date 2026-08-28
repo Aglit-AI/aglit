@@ -6770,7 +6770,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         userMessageSentCounter={userMessageSentCounter}
         isDialogOpen={isOpen}
         hidePrewarmGreeting={hidePrewarmGreeting}
-        showExampleChipsInEmptyState={false}
+        filteredExamplePhrases={isMiniChatDialog ? examplePhrases : undefined}
+        onExamplePhraseSelect={isMiniChatDialog ? handleExamplePhraseClick : undefined}
+        showExampleChipsInEmptyState={isMiniChatDialog}
         compactSizing={useUniversalWindowedSizing}
       />
     </div>

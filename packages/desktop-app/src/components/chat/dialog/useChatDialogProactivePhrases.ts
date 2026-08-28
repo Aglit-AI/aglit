@@ -65,7 +65,7 @@ export const useChatDialogProactivePhrases = ({
   const proactivePhraseSessionRef = useRef<string | null>(null);
 
   useEffect(() => {
-    const targetAgentId = resolvedAgent?.id;
+    const targetAgentId = resolvedAgent?.id ?? agentId;
     if (!targetAgentId || !isOpen) {
       return;
     }
@@ -81,7 +81,7 @@ export const useChatDialogProactivePhrases = ({
         setSuggestedPhrases(phrases);
       }
     });
-  }, [resolvedAgent?.id, isOpen]);
+  }, [agentId, resolvedAgent?.id, isOpen]);
 
   useEffect(() => {
     const targetSessionId =
