@@ -166,13 +166,12 @@ export function RemoteWorkspaceHeader({
                 type="button"
                 onClick={onToggleChats}
                 className={`aglit-remote-header-icon-button ${chatsOpen ? 'is-active' : ''}`}
-                aria-label="Recent Chats"
+                aria-label="Chat"
                 aria-expanded={chatsOpen}
                 aria-haspopup="dialog"
-                title="Recent Chats"
+                title="Chat"
               >
                 <MessageCircle className="h-4 w-4" />
-                <span className="hidden text-[13px] font-medium xl:inline">Recent Chats</span>
               </button>
               {chatsOpen && chatsPanel ? (
                 <div
