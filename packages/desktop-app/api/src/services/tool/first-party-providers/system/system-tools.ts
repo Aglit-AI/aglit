@@ -3187,7 +3187,7 @@ export class SystemToolsProvider {
         }
       }
 
-      return this.waitForUserReply(registeredWaitingInteraction, context as ToolExecutionContext, {
+      const responseResultMetadata = {
         toolName: 'p1_system',
         finalMessage: resolvedFinalMessage.trim(),
         proof: {
@@ -3200,7 +3200,31 @@ export class SystemToolsProvider {
         suggestedPhrasesUpdated,
         followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
         bugs,
-      });
+      };
+      const linkedTask = await this.taskService
+        .resolveTaskBySessionId(context.sessionId)
+        .catch(() => null);
+      if (linkedTask) {
+        this.toolApprovalService.consumePendingApproval(registeredWaitingInteraction.id, {
+          status: 'approved',
+          resolvedAt: new Date().toISOString(),
+          message: 'Task handoff recorded.',
+        });
+        return {
+          content: [{ type: 'text', text: 'Response delivered to the user.' }],
+          isError: false,
+          _meta: {
+            ...responseResultMetadata,
+            action: 'respond_to_user',
+          },
+        };
+      }
+
+      return this.waitForUserReply(
+        registeredWaitingInteraction,
+        context as ToolExecutionContext,
+        responseResultMetadata
+      );
     } catch (error) {
       if (waitingInteraction) {
         this.toolApprovalService.consumePendingApproval(waitingInteraction.id, {
