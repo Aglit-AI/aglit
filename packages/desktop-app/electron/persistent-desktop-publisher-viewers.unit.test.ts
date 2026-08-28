@@ -55,6 +55,16 @@ describe('selectPersistentPublisherViewersToKeep', () => {
     ).toEqual(new Set(['viewer-a']));
   });
 
+  it('keeps hello-attached shared-channel viewers when stream-only orchestration requested none', () => {
+    expect(
+      selectPersistentPublisherViewersToKeep({
+        requestedViewerSessionIds: [],
+        discoveredViewerSessionIds: ['historical-b'],
+        openInputViewerSessionIds: ['hello-viewer'],
+      })
+    ).toEqual(new Set(['hello-viewer']));
+  });
+
   it('stops only after both warm scopes and exact viewers have expired', () => {
     expect(
       shouldStopIdlePersistentPublisher({

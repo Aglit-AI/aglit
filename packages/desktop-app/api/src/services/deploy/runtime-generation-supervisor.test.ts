@@ -120,11 +120,12 @@ describe('RuntimeGenerationSupervisor managed app paths', () => {
     expect(getPersistentPublisherInputTimeoutMs({ type: 'click' })).toBe(3_000);
   });
 
-  it('keeps persistent publisher input pinned to the connected WebRTC generation during promotion', async () => {
+  it('routes persistent publisher input to the active generation instead of a draining pin', async () => {
     const supervisor = new RuntimeGenerationSupervisor({
       autostartGeneration: false,
       startTunnel: false,
     }) as any;
+    supervisor.persistState = jest.fn();
     supervisor.state = {
       activeGenerationId: 'next',
       updatedAt: Date.now(),
@@ -181,9 +182,10 @@ describe('RuntimeGenerationSupervisor managed app paths', () => {
     );
 
     expect(requestSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ port: 49218 }),
+      expect.objectContaining({ port: 49238 }),
       expect.any(Function)
     );
+    expect(supervisor.state.sessionPins['sessionId:viewer-session']).toBe('next');
   });
 
   it('relays persistent publisher input without waiting for generation HTTP accept', async () => {

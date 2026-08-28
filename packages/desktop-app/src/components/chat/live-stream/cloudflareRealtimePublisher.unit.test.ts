@@ -778,4 +778,97 @@ describe('CloudflareRealtimePublisher', () => {
     expect(onInput).toHaveBeenCalledWith({ type: 'move', x: 8, y: 9 }, 'viewer-a-reconnect');
     expect(onInput).not.toHaveBeenCalledWith({ type: 'move', x: 3, y: 4 }, 'viewer-b');
   });
+
+  it('keeps a hello-attached viewer across an empty orchestration prune', async () => {
+    const offer = { type: 'offer' as const, sdp: 'offer-sdp' };
+    const answer = { type: 'answer' as const, sdp: 'answer-sdp' };
+    const channels: Array<{
+      readyState: string;
+      send: jest.Mock;
+      close: jest.Mock;
+      listeners: Map<string, Array<(event: { data: string }) => void>>;
+      addEventListener: jest.Mock;
+      emit: (type: string, event?: { data: string }) => void;
+    }> = [];
+    const peer = {
+      iceGatheringState: 'complete',
+      connectionState: 'connected',
+      localDescription: offer,
+      addEventListener: jest.fn(),
+      addTransceiver: jest.fn(() => ({ mid: '0' })),
+      createOffer: jest.fn(async () => offer),
+      createAnswer: jest.fn(async () => answer),
+      setLocalDescription: jest.fn(async () => undefined),
+      setRemoteDescription: jest.fn(async () => undefined),
+      createDataChannel: jest.fn(() => {
+        const channel = {
+          readyState: 'open',
+          send: jest.fn(),
+          close: jest.fn(),
+          listeners: new Map<string, Array<(event: { data: string }) => void>>(),
+          addEventListener: jest.fn((type: string, listener: (event: { data: string }) => void) => {
+            channel.listeners.set(type, [...(channel.listeners.get(type) ?? []), listener]);
+          }),
+          emit(type: string, event: { data: string } = { data: '' }) {
+            for (const listener of channel.listeners.get(type) ?? []) {
+              listener(event);
+            }
+          },
+        };
+        channels.push(channel);
+        return channel;
+      }),
+      close: jest.fn(),
+      getSenders: jest.fn(() => []),
+    };
+    const api = {
+      createSession: jest.fn(async () => ({ sessionId: 'publisher-session' })),
+      addTracks: jest.fn(async () => ({
+        requiresImmediateRenegotiation: false,
+        sessionDescription: answer,
+        tracks: [],
+      })),
+      establishDataChannelTransport: jest.fn(async () => ({
+        requiresImmediateRenegotiation: false,
+        sessionDescription: answer,
+      })),
+      addDataChannels: jest.fn(async () => ({
+        dataChannels: [
+          { dataChannelName: 'aglit-remote-desktop-cursor-v1', id: 1, location: 'local' },
+          { dataChannelName: 'aglit-remote-desktop-input-v1', id: 2, location: 'local' },
+        ],
+      })),
+      renegotiate: jest.fn(async () => undefined),
+      closeSession: jest.fn(async () => undefined),
+    };
+    const publisher = new CloudflareRealtimePublisher({
+      api: api as any,
+      correlationId: 'publisher:device-1:display-1',
+      createPeer: jest.fn(() => peer as any),
+      onInput: async () => undefined,
+    });
+    const videoTrack = { kind: 'video' };
+    await publisher.connect({
+      getVideoTracks: () => [videoTrack],
+      getTracks: () => [videoTrack],
+    } as any);
+    await publisher.attachViewerInput('stream-only');
+    const inputChannel = channels[channels.length - 1]!;
+    inputChannel.emit('message', {
+      data: JSON.stringify({
+        type: 'inputControlHello',
+        protocolVersion: 2,
+        sentAt: Date.now(),
+        viewerSessionId: 'hello-viewer',
+        email: 'allen@aglit.ai',
+      }),
+    });
+
+    expect(publisher.hasViewerInput('hello-viewer')).toBe(true);
+    publisher.pruneViewerInputs(new Set());
+    expect(publisher.hasViewerInput('hello-viewer')).toBe(true);
+    expect(publisher.listAttachedViewerInputs()).toEqual(
+      expect.arrayContaining(['hello-viewer'])
+    );
+  });
 });

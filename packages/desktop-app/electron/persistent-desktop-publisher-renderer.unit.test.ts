@@ -35,4 +35,11 @@ describe('persistent desktop publisher renderer recovery', () => {
     expect(source).toContain('lastOrchestrationAt = Date.now()');
     expect(source).toContain('Date.now() - lastOrchestrationAt >= ORCHESTRATION_SCOPE_TTL_MS');
   });
+
+  it('prunes against live shared-channel viewers instead of only orchestrated ids', () => {
+    expect(source).toContain('listPersistentCloudflareRealtimeViewerInputs()');
+    expect(source).not.toContain(
+      'openInputViewerSessionIds: [...requestedViewers.keys()].filter(viewerSessionId =>'
+    );
+  });
 });

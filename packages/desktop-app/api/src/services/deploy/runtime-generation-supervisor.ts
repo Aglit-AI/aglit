@@ -1957,23 +1957,27 @@ export class RuntimeGenerationSupervisor {
       });
     };
 
-    // Keep input for an established WebRTC viewer on the generation that owns that peer.
-    // Switching the destination halfway through an ordered mouse/keyboard stream can split
-    // key-down/key-up or click packets across generations during a deploy. The existing peer
-    // pin moves to the new active generation when the viewer reconnects there.
+    // The persistent publisher peer lives in the supervisor renderer. Native
+    // inject is generation-local, so a drain-time pin leaves mouse/keyboard on a
+    // stalling runtime while video stays up. Prefer the ready active generation
+    // and only reuse a pin when nothing ready is available.
     const pinnedGeneration = buildRoutingPinKeysForId(request.sessionId)
       .map(key => this.state.sessionPins[key])
       .filter((generationId): generationId is string => Boolean(generationId))
       .map(generationId => this.state.generations[generationId])
       .find(candidate => candidate && this.isGenerationRoutable(candidate));
-    const generation = pinnedGeneration ?? this.getActiveGeneration();
+    const activeGeneration = this.getActiveGeneration();
+    const generation =
+      activeGeneration && activeGeneration.status === 'ready'
+        ? activeGeneration
+        : (pinnedGeneration ?? activeGeneration);
     if (!generation || generation.status === 'stopped' || generation.status === 'failed') {
       releaseMoveInputSlot();
       throw new Error('No active runtime generation is available for desktop input');
     }
     const body = Buffer.from(JSON.stringify({ ...packet, agentId: request.agentId }), 'utf8');
     const route = `/chats/${encodeURIComponent(request.sessionId)}/remote-desktop/webrtc/input`;
-    if (!pinnedGeneration) {
+    if (!pinnedGeneration || pinnedGeneration.id !== generation.id) {
       for (const key of buildRoutingPinKeysForId(request.sessionId)) {
         this.state.sessionPins[key] = generation.id;
       }

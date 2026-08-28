@@ -3,6 +3,7 @@ import {
   bootstrapPersistentCloudflareRealtimePublisher,
   detachPersistentCloudflareRealtimeViewerInput,
   hasPersistentCloudflareRealtimeViewerInput,
+  listPersistentCloudflareRealtimeViewerInputs,
   prunePersistentCloudflareRealtimeViewerInputs,
   replacePersistentCloudflareRealtimeCapture,
   stopPersistentCloudflareRealtimePublisher,
@@ -454,9 +455,7 @@ const pollOrchestration = async () => {
     const viewersToKeep = selectPersistentPublisherViewersToKeep({
       requestedViewerSessionIds: requestedViewers.keys(),
       discoveredViewerSessionIds,
-      openInputViewerSessionIds: [...requestedViewers.keys()].filter(viewerSessionId =>
-        hasPersistentCloudflareRealtimeViewerInput(viewerSessionId)
-      ),
+      openInputViewerSessionIds: listPersistentCloudflareRealtimeViewerInputs(),
       pendingViewerSessionIds: [...pendingExactViewers.keys(), ...exactViewerWaits.keys()],
     });
     prunePersistentCloudflareRealtimeViewerInputs(viewersToKeep);

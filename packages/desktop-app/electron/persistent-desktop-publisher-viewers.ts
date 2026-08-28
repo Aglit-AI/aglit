@@ -1,8 +1,9 @@
 /**
- * Concurrent viewers of the same desktop stream each have their own
- * Cloudflare viewer session. Keep every requested session that is still
- * discovered or still has an open input channel; do not treat a newer
- * viewer as a replacement for the others.
+ * Concurrent viewers of the same desktop stream share one publisher-local
+ * DataChannel and identify themselves with hello. Keep every requested
+ * session that is still discovered or attaching, and keep every viewer
+ * already live on that shared channel even when stream-only orchestration
+ * never listed them.
  */
 export const selectPersistentPublisherViewersToKeep = (input: {
   requestedViewerSessionIds: Iterable<string>;
@@ -18,7 +19,7 @@ export const selectPersistentPublisherViewersToKeep = (input: {
     if (requested.has(viewerSessionId)) keep.add(viewerSessionId);
   }
   for (const viewerSessionId of input.openInputViewerSessionIds) {
-    if (requested.has(viewerSessionId)) keep.add(viewerSessionId);
+    if (viewerSessionId.length > 0) keep.add(viewerSessionId);
   }
   for (const viewerSessionId of input.pendingViewerSessionIds ?? []) {
     if (requested.has(viewerSessionId)) keep.add(viewerSessionId);

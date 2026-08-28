@@ -39,6 +39,7 @@ import {
 } from './cloudflareRealtimeReconnectPolicy';
 
 const RECONNECT_DELAY_MS = 1_500;
+const SHARED_INPUT_VIEWER_GRACE_MS = 120_000;
 
 type PendingVolatileInput = {
   packet: RemoteDesktopInputPacket;
@@ -86,6 +87,7 @@ export class CloudflareRealtimePublisher {
   private inputChannel: RTCDataChannel | null = null;
   private inputDispatchTail: Promise<void> = Promise.resolve();
   private attachedViewers = new Set<string>();
+  private viewerLastSeenAt = new Map<string, number>();
   private volatileInputInFlight = new Set<string>();
   private volatileInputPending = new Map<string, PendingVolatileInput>();
   private viewerEmails = new Map<string, string>();
@@ -281,7 +283,7 @@ export class CloudflareRealtimePublisher {
     }): string => {
       if (typeof packet.viewerSessionId === 'string' && packet.viewerSessionId.trim()) {
         const viewerSessionId = packet.viewerSessionId.trim();
-        this.attachedViewers.add(viewerSessionId);
+        this.rememberAttachedViewer(viewerSessionId);
         return viewerSessionId;
       }
       const email = typeof packet.email === 'string' ? packet.email.trim().toLowerCase() : '';
@@ -311,6 +313,7 @@ export class CloudflareRealtimePublisher {
         const viewerSessionId = resolveViewerSessionId(
           packet as { email?: string; viewerSessionId?: string }
         );
+        this.rememberAttachedViewer(viewerSessionId);
         if (
           packet.type === 'inputControlHello' &&
           (packet as RemoteDesktopInputControlHello).protocolVersion >= 2
@@ -444,11 +447,21 @@ export class CloudflareRealtimePublisher {
     await this.ensureControlPlane();
     const normalized = viewerSessionId.trim();
     if (!normalized || this.closed) return;
-    this.attachedViewers.add(normalized);
+    this.rememberAttachedViewer(normalized);
     if (this.attachedViewers.size === 1 && !this.inputOwnerViewerSessionId) {
       this.ensureInputOwner(normalized);
     }
     this.announceSharedInputChannel();
+  }
+
+  private rememberAttachedViewer(viewerSessionId: string): void {
+    if (!viewerSessionId) return;
+    this.attachedViewers.add(viewerSessionId);
+    this.viewerLastSeenAt.set(viewerSessionId, Date.now());
+  }
+
+  listAttachedViewerInputs(): string[] {
+    return [...this.attachedViewers];
   }
 
   private inputControlSnapshot(viewerSessionId?: string): Record<string, unknown> {
@@ -497,6 +510,7 @@ export class CloudflareRealtimePublisher {
     }
     const wasOwner = this.inputOwnerViewerSessionId === viewerSessionId;
     this.attachedViewers.delete(viewerSessionId);
+    this.viewerLastSeenAt.delete(viewerSessionId);
     this.viewerEmails.delete(viewerSessionId);
     this.clearVolatileInputCoalesce(viewerSessionId);
     this.lastNotControllerLogAt.delete(viewerSessionId);
@@ -653,10 +667,12 @@ export class CloudflareRealtimePublisher {
   }
 
   pruneViewerInputs(activeViewerSessionIds: ReadonlySet<string>): void {
+    const now = Date.now();
     for (const viewerSessionId of [...this.attachedViewers]) {
-      if (!activeViewerSessionIds.has(viewerSessionId)) {
-        this.disposeViewerInput(viewerSessionId);
-      }
+      if (activeViewerSessionIds.has(viewerSessionId)) continue;
+      const lastSeenAt = this.viewerLastSeenAt.get(viewerSessionId) ?? 0;
+      if (now - lastSeenAt < SHARED_INPUT_VIEWER_GRACE_MS) continue;
+      this.disposeViewerInput(viewerSessionId);
     }
   }
 

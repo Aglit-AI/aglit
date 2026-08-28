@@ -113,6 +113,9 @@ export const attachPersistentCloudflareRealtimeViewerInput = async (
 export const hasPersistentCloudflareRealtimeViewerInput = (viewerSessionId: string): boolean =>
   publisher?.hasViewerInput(viewerSessionId) === true;
 
+export const listPersistentCloudflareRealtimeViewerInputs = (): string[] =>
+  publisher?.listAttachedViewerInputs() ?? [];
+
 export const detachPersistentCloudflareRealtimeViewerInput = (viewerSessionId: string): void => {
   publisher?.detachViewerInput(viewerSessionId);
 };
