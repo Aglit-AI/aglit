@@ -332,7 +332,16 @@ export const useToolStateEvents = (params: UseToolStateEventsParams) => {
           setStreamingOutput('');
           streamingOutputRef.current = '';
           syntheticFillerTextRef.current = null;
-          if (normalizedEventType === 'tool_complete' && !suppressRespondToUserFinalFallback) {
+          const toolFailed =
+            (event as { isError?: unknown }).isError === true ||
+            (toolData as { isError?: unknown }).isError === true ||
+            toolMeta?.isError === true ||
+            toolMeta?.status === 'error';
+          if (
+            normalizedEventType === 'tool_complete' &&
+            !suppressRespondToUserFinalFallback &&
+            !toolFailed
+          ) {
             const toolFinalMessage =
               toolArgs &&
               typeof toolArgs === 'object' &&

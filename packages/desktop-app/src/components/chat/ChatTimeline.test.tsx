@@ -1231,6 +1231,59 @@ describe('ChatTimeline', () => {
     await cleanup();
   });
 
+  it('shows one assistant final when respond_to_user retries and an auto-final exist', async () => {
+    const session = {
+      id: 'session-befa1791',
+      agentId: 'aglit-agle-agent',
+      agentName: 'Agle',
+      sessionPath: '',
+      startTime: new Date('2026-08-28T03:08:33.000Z'),
+      lastActivity: new Date('2026-08-28T03:52:27.000Z'),
+      title: 'Show Mini Chat Suggestions',
+      messages: [
+        {
+          role: 'user',
+          content: 'In the mini chats that are blank, show the agent example phrases.',
+          timestamp: new Date('2026-08-28T03:08:33.000Z'),
+        },
+        {
+          role: 'assistant',
+          content: 'Implemented and pushed as `522e7f180` with files changed.',
+          timestamp: new Date('2026-08-28T03:52:20.000Z'),
+          messageType: 'message',
+          metadata: { source: 'respond_to_user' },
+        },
+        {
+          role: 'assistant',
+          content:
+            'Implemented and pushed as `522e7f180` (`feat(chat): show prompts in blank mini chats`).',
+          timestamp: new Date('2026-08-28T03:52:24.000Z'),
+          messageType: 'message',
+          metadata: { source: 'respond_to_user' },
+        },
+        {
+          role: 'assistant',
+          content: 'Implemented and pushed in commit `522e7f180`.',
+          timestamp: new Date('2026-08-28T03:52:27.000Z'),
+          messageType: 'message',
+          metadata: { providerExitAutoFinalized: true, messageType: 'message' },
+        },
+      ],
+      toolExecutions: [],
+      sessionContext: {},
+    };
+
+    const { host, cleanup } = await renderTimeline(
+      <ChatTimeline {...baseProps()} sessionProp={session as any} />
+    );
+
+    expect(host.textContent).toContain('feat(chat): show prompts in blank mini chats');
+    expect(host.textContent).not.toContain('Implemented and pushed in commit');
+    expect(host.textContent).not.toContain('with files changed.');
+
+    await cleanup();
+  });
+
   it('shows the latest backend tool reason as an assistant thought in the main timeline', async () => {
     const session = {
       id: 'session-1',
