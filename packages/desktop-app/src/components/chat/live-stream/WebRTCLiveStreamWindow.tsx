@@ -177,6 +177,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     variant = 'full',
     fitPreviewToContent = false,
     showControls = true,
+    showAuditFramesByDefault = false,
     className,
     onChangeStartFrame,
     zIndex,
@@ -219,7 +220,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   const { t } = useTypedTranslation();
 
   const isPreview = variant === 'preview';
-  const [framesVisible, setFramesVisible] = useState(false);
+  const [framesVisible, setFramesVisible] = useState(showAuditFramesByDefault);
   const [appControlPickerOpen, setAppControlPickerOpen] = useState(false);
   const [speakerAudioEnabled, setSpeakerAudioEnabled] = useState(false);
   const [viewerMicrophoneEnabled, setViewerMicrophoneEnabled] = useState(false);
@@ -250,6 +251,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     () => selectActionAuditFrames(visualFrames, frameToActionMap),
     [visualFrames, frameToActionMap]
   );
+  const timelineFrames = showAuditFramesByDefault ? visualFrames : auditFrames;
   const currentFrame = visualFrames[visualFrames.length - 1] ?? null;
   const desktopMetadataFrame = useMemo<VisualFrame | null>(() => {
     if (streamType !== 'desktop' || currentFrame) {
@@ -355,7 +357,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   );
 
   const canToggleFramesVisible =
-    !isPreview && auditFrames.length > 1 && typeof onChangeStartFrame === 'function';
+    !isPreview && timelineFrames.length > 1 && typeof onChangeStartFrame === 'function';
   const showTimeline = canToggleFramesVisible && framesVisible;
 
   useEffect(() => {
@@ -1301,7 +1303,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         suppressStatusOverlay={suppressStatusOverlay}
         latestAnnotationReason={latestAnnotation?.toolReason}
         showTimeline={showTimeline}
-        visualFrames={auditFrames}
+        visualFrames={timelineFrames}
         onSelectFrame={onChangeStartFrame}
         onSelectLive={() => onChangeStartFrame?.(null)}
         formatTimestamp={formatTimestamp}

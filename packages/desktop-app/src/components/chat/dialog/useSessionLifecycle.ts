@@ -177,6 +177,8 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
     windowed,
   } = params as any;
   const primedRuntimeHistorySessionsRef = useRef<Set<string>>(new Set());
+  const currentSessionRef = useRef<SessionConversation | null>(currentSession);
+  currentSessionRef.current = currentSession;
 
   const initializeSessionFromConversation = useCallback(
     (conversation: SessionConversation, options?: { fromServer?: boolean }) => {
@@ -364,9 +366,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
     if (sessionApiConfig) {
       return true;
     }
-    return Boolean(
-      getPublicChatAuthSessionId() || getRemoteRuntime().workspaceId || workspaceId
-    );
+    return Boolean(getPublicChatAuthSessionId() || getRemoteRuntime().workspaceId || workspaceId);
   }, [sessionApiConfig, workspaceId]);
   const hydrateRecentToolWindow = useCallback(
     async (targetSessionId: string, targetAgentId: string, { force }: { force?: boolean } = {}) => {
@@ -374,9 +374,10 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         return;
       }
       const storeState = useSessionConversationStore.getState();
+      const activeCurrentSession = currentSessionRef.current;
       const existingConversation = (
-        sessionIdRef.current === targetSessionId && currentSession?.id === targetSessionId
-          ? currentSession
+        sessionIdRef.current === targetSessionId && activeCurrentSession?.id === targetSessionId
+          ? activeCurrentSession
           : storeState.getConversation(targetSessionId)
       ) as SessionConversation | null;
       if (
@@ -522,7 +523,9 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         recentToolHydrationInflightRef.current[targetSessionId] = false;
       }
     },
-    [currentSession, deriveHistoryPaginationState]
+    // Hydration writes a fresh currentSession object. Reading it through a ref keeps this callback
+    // stable so the open-hydration effect cannot recursively re-enter cached initialization.
+    [deriveHistoryPaginationState]
   );
 
   const hydrateSession = useCallback(

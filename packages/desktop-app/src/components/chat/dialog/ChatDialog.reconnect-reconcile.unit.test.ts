@@ -21,9 +21,17 @@ describe('ChatDialog renderer replacement reconciliation', () => {
     expect(lifecycleSource).toContain(
       'Empty new chats hydrate with zero messages. That used to skip the cache'
     );
-    expect(openHydrationSource).toContain(
-      "skipping hydrate; empty session already fetched"
+    expect(openHydrationSource).toContain('skipping hydrate; empty session already fetched');
+  });
+
+  it('keeps recent-tool hydration stable across current-session state writes', () => {
+    const lifecycleSource = fs.readFileSync(path.join(__dirname, 'useSessionLifecycle.ts'), 'utf8');
+    expect(lifecycleSource).toContain(
+      'const currentSessionRef = useRef<SessionConversation | null>'
     );
+    expect(lifecycleSource).toContain('const activeCurrentSession = currentSessionRef.current;');
+    expect(lifecycleSource).toContain('[deriveHistoryPaginationState]\n  );');
+    expect(lifecycleSource).not.toContain('[currentSession, deriveHistoryPaginationState]');
   });
 
   it('does not clear an explicit routed session id on dialog open', () => {

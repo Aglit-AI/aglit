@@ -447,6 +447,7 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
           allowPreviewWebRtc={allowPreviewWebRtc}
           onClose={onClose}
           showControls={showControls}
+          showAuditFramesByDefault={showAuditFramesByDefault}
           className={className}
           workspaceId={workspaceId}
           deviceId={deviceId}

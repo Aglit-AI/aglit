@@ -23,16 +23,19 @@ jest.mock('./WebRTCLiveStreamWindow', () => ({
     event,
     signalingSessionId,
     allowPreviewWebRtc,
+    showAuditFramesByDefault,
   }: {
     event: LiveStream;
     signalingSessionId?: string;
     allowPreviewWebRtc?: boolean;
+    showAuditFramesByDefault?: boolean;
   }) => (
     <div
       data-testid="webrtc-live-stream-window"
       data-app-id={event.appId}
       data-signaling-session-id={signalingSessionId ?? ''}
       data-allow-preview-webrtc={allowPreviewWebRtc ? 'true' : 'false'}
+      data-show-audit-frames={showAuditFramesByDefault ? 'true' : 'false'}
     />
   ),
 }));
@@ -98,6 +101,20 @@ describe('LiveStreamWindow', () => {
       screen.getByTestId('webrtc-live-stream-window').getAttribute('data-allow-preview-webrtc')
     ).toBe('true');
     expect(screen.queryByTestId('visual-live-stream-window')).toBeNull();
+  });
+
+  it('opens WebRTC stream history when requested by the containing dialog', () => {
+    render(
+      <LiveStreamWindow
+        event={buildDesktopEvent()}
+        variant="full"
+        showAuditFramesByDefault={true}
+      />
+    );
+
+    expect(
+      screen.getByTestId('webrtc-live-stream-window').getAttribute('data-show-audit-frames')
+    ).toBe('true');
   });
 
   it('preserves the WebRTC component while moving between expanded and preview layouts', () => {

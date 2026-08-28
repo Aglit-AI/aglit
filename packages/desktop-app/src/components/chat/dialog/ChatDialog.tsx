@@ -101,13 +101,13 @@ import {
 } from '../sketch/sketchConstants';
 import { TextChatTimeline } from '../text/TextChatTimeline';
 import { resolvePendingApprovalRequest, resolvePendingToolReason } from '../utils/toolReason';
+import { ActivityStreamDialog } from './ActivityStreamDialog';
 import { ChatAutopilotConfirmDialog } from './ChatAutopilotConfirmDialog';
 import { ChatDeleteDialog } from './ChatDeleteDialog';
 import { ChatReasoningDialogs } from './ChatReasoningDialogs';
 import { ChatRenameDialog } from './ChatRenameDialog';
 import { ChatSettingsDialogPortal } from './ChatSettingsDialogPortal';
 import { ChatToolApprovalDialog } from './ChatToolApprovalDialog';
-import { DesktopMirroringDialog } from './DesktopMirroringDialog';
 import { DesktopChatHeader } from './DesktopChatHeader';
 import { FilePreviewDialog } from './FilePreviewDialog';
 import { ProviderQuotaDialog } from './ProviderQuotaDialog';
@@ -6833,12 +6833,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         return;
       }
     },
-    [
-      agentId,
-      handleOpenTerminal,
-      isDesktopSplitLayout,
-      openLiveStreamWithTracking,
-    ]
+    [agentId, handleOpenTerminal, isDesktopSplitLayout, openLiveStreamWithTracking]
   );
   const visibleCollapsedStreams = useMemo(() => {
     if (
@@ -7516,38 +7511,20 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     : null;
   const shouldRenderExpandedStreamDialog = expandedDialogStream !== null;
   const expandedStreamDialog = shouldRenderExpandedStreamDialog ? (
-    <DesktopMirroringDialog
+    <ActivityStreamDialog
       isOpen={true}
-      isPublicLayout={isSplitLayoutEnabled}
-      activeStream={expandedDialogStream}
+      stream={expandedDialogStream}
       interactionBlocked={Boolean(
         !isPublicLayout && shouldShowApprovalDialog && effectivePendingApproval
       )}
-      visualStreams={visualStreams}
-      attachmentSessionId={attachmentSessionId}
-      targetSessionId={resolveStreamSessionId(
-        sessionIdForStreams,
-        sessionForTimeline.id,
-        sessionId
-      )}
-      ensureSessionId={ensureSessionForVoice}
+      sessionId={resolveStreamSessionId(sessionIdForStreams, sessionForTimeline.id, sessionId)}
       agentId={agentId ?? null}
       workspaceId={workspaceId}
       deviceId={remoteRouteDeviceId}
-      allowSessionActions={allowSessionActions}
-      showInfo={showInfo}
       onClose={() => {
         setActivityDialogStream(null);
         closeLiveStreamWithTracking();
       }}
-      onOpenStream={(targetSessionId, streamId, source) => {
-        const nextStream = visualStreams.find(stream => stream.streamId === streamId) ?? null;
-        if (nextStream) {
-          setActivityDialogStream(nextStream);
-        }
-        openLiveStreamWithTracking(targetSessionId, streamId, source);
-      }}
-      useUniversalWindowedSizing={useUniversalWindowedSizing}
     />
   ) : null;
   const terminalStreamDialog = shouldRenderTerminalDialog ? (
