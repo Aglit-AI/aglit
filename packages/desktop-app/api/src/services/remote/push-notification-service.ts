@@ -2108,6 +2108,14 @@ export class PushNotificationService {
       deviceId: notificationDeviceId,
       workspaceId: options?.workspaceId,
     });
+    const actionCredential = taskIdentity
+      ? await this.issueNotificationActionCredential(['reply'], {
+          agentId,
+          sessionId,
+          deviceId: notificationDeviceId,
+          workspaceId: options?.workspaceId,
+        })
+      : null;
 
     // Sensitive title/body for encrypted payload (what user sees after decryption)
     const sensitiveTitle = genericTitle;
@@ -2119,6 +2127,7 @@ export class PushNotificationService {
       body: sensitiveBody,
       agentId,
       sessionId,
+      ...(actionCredential ? notificationActionCredentialPayload(actionCredential) : {}),
       deviceId: notificationDeviceId,
       workspaceId: options?.workspaceId,
       taskName: options?.taskName,
@@ -2140,7 +2149,8 @@ export class PushNotificationService {
       // suggestions in structured data for in-app presentation, but reserve
       // native notification actions for explicit commands such as Reply,
       // Approve, and Reject.
-      actionable: false,
+      actionable: Boolean(taskIdentity),
+      ...(taskIdentity ? { category: 'session_reply', autoDismiss: false } : {}),
       data: {
         agentId,
         sessionId,

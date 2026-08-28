@@ -17,7 +17,7 @@ sequenceDiagram
   API->>Desktop: Authenticated scoped chat request
   Desktop-->>App: Persisted session timeline
 
-  OS->>API: Approve / Reject with one-time capability (app.aglit.ai)
+  OS->>API: Reply / Approve / Reject with one-time capability (app.aglit.ai)
   API->>Notify: Exact-path service binding
   Notify->>Notify: Validate request shape and device routing scope
   Notify->>Desktop: Worker-signed request + opaque capability
@@ -45,6 +45,11 @@ Input-needed notifications expose only the native `Reply` text action. Tapping t
 body opens the exact scoped chat, so a redundant `View Session` action is intentionally omitted.
 This keeps the compact iOS action presentation readable and lets the operating system render its
 native monochrome controls without an oversized two-action sheet.
+
+Completed-task notifications use the same scoped native `Reply` text action. The encrypted
+notification payload carries a short-lived, one-time capability limited to that task session;
+submitting the reply persists the user's follow-up, queues it for the existing session, and resumes
+the session when it is paused. Plain chat-completion notifications remain non-actionable.
 
 Notification attribution comes from the persisted owner of the session that produced the event.
 A task's assigned agent is a fallback only, because delegated task records can continue to

@@ -848,6 +848,17 @@ describe('PushNotificationService session completed notifications', () => {
     expect(payload.title).toBe('✨ Agle finished task (AGLE-912)');
     expect(sensitivePayload.title).toBe('✨ Agle finished task (AGLE-912)');
     expect(payload.body).toBe('The stream input fix is ready.');
+    expect(payload).toMatchObject({
+      actionable: true,
+      category: 'session_reply',
+      autoDismiss: false,
+    });
+    expect(sensitivePayload).toMatchObject({
+      notificationActionAllowed: ['reply'],
+      notificationActionEndpoint: expect.any(String),
+      notificationActionToken: expect.any(String),
+      notificationActionIdempotencyKey: expect.any(String),
+    });
     expect(payload.imageUrl).toBe(
       '/session-assets/aglit-agle-agent/session-task-reply/proofs/final.png'
     );
