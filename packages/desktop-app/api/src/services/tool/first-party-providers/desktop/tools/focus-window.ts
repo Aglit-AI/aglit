@@ -198,6 +198,26 @@ export class DesktopFocusWindowTool extends BaseDesktopTool {
 
   private async findTargetWindow(filters: FocusWindowArgs): Promise<DesktopWindow | null> {
     const effectiveBundleId = filters.appId?.length ? filters.appId : undefined;
+    if (filters.windowId !== undefined) {
+      const directWindow = await this.desktopService.getWindowById(
+        filters.windowId,
+        effectiveBundleId
+      );
+      if (!directWindow) {
+        return null;
+      }
+      if (filters.appId && this.filterByAppId([directWindow], filters.appId).length === 0) {
+        return null;
+      }
+      if (filters.appName && this.filterByAppName([directWindow], filters.appName).length === 0) {
+        return null;
+      }
+      if (filters.windowTitle && !this.findByTitle([directWindow], filters.windowTitle)) {
+        return null;
+      }
+      return directWindow;
+    }
+
     const windows = await this.desktopService.getWindows(effectiveBundleId);
 
     if (!windows || windows.length === 0) {
