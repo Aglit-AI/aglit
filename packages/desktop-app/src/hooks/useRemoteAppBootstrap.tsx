@@ -2986,12 +2986,22 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     isConcreteChatSessionWithoutWorkspace,
   ]);
 
+  const runAuthCheckRef = useRef(runAuthCheck);
+  runAuthCheckRef.current = runAuthCheck;
   useEffect(() => {
     if (isMobileEmbed && (!mobileBridgeReady || !mobileAuthBootstrapReady)) {
       return;
     }
-    void runAuthCheck();
-  }, [isMobileEmbed, mobileAuthBootstrapReady, mobileBridgeReady, runAuthCheck]);
+    void runAuthCheckRef.current();
+  }, [
+    deviceId,
+    isMobileEmbed,
+    mobileAuthBootstrapReady,
+    mobileBridgeReady,
+    requestedSessionId,
+    routeView,
+    workspaceReferenceId,
+  ]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {

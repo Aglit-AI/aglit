@@ -2674,16 +2674,20 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   // Track container width to switch to swipeable mode when narrow
   const exampleCarouselContainerRef = useRef<HTMLDivElement | null>(null);
   const [isNarrowWidth, setIsNarrowWidth] = useState(false);
+  const [carouselViewportReady, setCarouselViewportReady] = useState(false);
   const shouldUseSwipeableCarousel =
-    isNarrowWidth || isCompactExampleCarousel || examplePhraseCount > 3;
+    carouselViewportReady &&
+    (isNarrowWidth || isCompactExampleCarousel || examplePhraseCount > 3);
 
   useEffect(() => {
     const container = exampleCarouselContainerRef.current;
     if (!container) return;
 
     const checkWidth = () => {
-      // Switch to swipeable mode when container is less than 400px
-      const nextIsNarrow = container.offsetWidth < 400;
+      const width = container.offsetWidth;
+      const nextReady = width > 0;
+      const nextIsNarrow = nextReady && width < 400;
+      setCarouselViewportReady(previous => (previous === nextReady ? previous : nextReady));
       setIsNarrowWidth(previous => (previous === nextIsNarrow ? previous : nextIsNarrow));
     };
 
@@ -2693,7 +2697,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     resizeObserver.observe(container);
 
     return () => resizeObserver.disconnect();
-  }, []);
+  }, [conversationLoading, effectiveShowExampleChipsInEmptyState, examplePhraseCount]);
 
   useEffect(() => {
     setExampleOffset(0);
@@ -2746,7 +2750,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
   const [compactCarouselPageIndex, setCompactCarouselPageIndex] = useState(0);
   const compactCarouselNodeRef = useRef<HTMLDivElement | null>(null);
-  const [compactCarouselNode, setCompactCarouselNode] = useState<HTMLDivElement | null>(null);
   const compactCarouselPageIndexRef = useRef(0);
   const autoSwipeRafRef = useRef<number | null>(null);
   const [carouselAutoSwipeDisabled, setCarouselAutoSwipeDisabled] = useState(false);
@@ -2785,16 +2788,23 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
   const compactCarouselRef = useCallback((node: HTMLDivElement | null) => {
     compactCarouselNodeRef.current = node;
-    setCompactCarouselNode(previous => (previous === node ? previous : node));
   }, []);
 
   useEffect(() => {
-    const node = compactCarouselNode;
-    if (!node || trimmedExamplePhrases.length <= 3 || !shouldUseSwipeableCarousel) {
+    const node = compactCarouselNodeRef.current;
+    if (
+      !node ||
+      node.offsetWidth <= 0 ||
+      trimmedExamplePhrases.length <= 3 ||
+      !shouldUseSwipeableCarousel
+    ) {
       return;
     }
 
     const updateClosestPage = () => {
+      if (node.offsetWidth <= 0) {
+        return;
+      }
       const pages = node.children;
       if (pages.length === 0) {
         setCompactCarouselPageIndex(previous => (previous === 0 ? previous : 0));
@@ -2846,7 +2856,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       node.removeEventListener('mousemove', handleMouseResume);
     };
   }, [
-    compactCarouselNode,
+    carouselViewportReady,
     disableCarouselAutoSwipe,
     enableCarouselAutoSwipe,
     shouldUseSwipeableCarousel,
@@ -2857,8 +2867,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     if (!shouldUseSwipeableCarousel || swipeablePageCount <= 1 || carouselAutoSwipeDisabled) {
       return;
     }
-    const node = compactCarouselNode ?? compactCarouselNodeRef.current;
-    if (!node) {
+    const node = compactCarouselNodeRef.current;
+    if (!node || node.offsetWidth <= 0) {
       return;
     }
 
@@ -2904,7 +2914,12 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         autoSwipeRafRef.current = null;
       }
     };
-  }, [carouselAutoSwipeDisabled, compactCarouselNode, shouldUseSwipeableCarousel, swipeablePageCount]);
+  }, [
+    carouselAutoSwipeDisabled,
+    carouselViewportReady,
+    shouldUseSwipeableCarousel,
+    swipeablePageCount,
+  ]);
 
   // Memoize the select handler to prevent re-renders of child buttons
   const handlePhraseSelect = useCallback(
