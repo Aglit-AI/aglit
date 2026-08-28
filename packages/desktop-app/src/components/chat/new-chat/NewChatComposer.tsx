@@ -56,6 +56,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   autoFocus = false,
 }: NewChatComposerProps) {
   const inputRef = React.useRef<HTMLDivElement | null>(null);
+  const isSubmitAwaitingDraftClearRef = React.useRef(false);
   const { error: showError } = useToast();
   const isDev = typeof process !== 'undefined' ? process.env.NODE_ENV !== 'production' : false;
   const [liveDraftValue, setLiveDraftValue] = React.useState(draft);
@@ -102,6 +103,12 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   }, [autoFocus]);
 
   React.useEffect(() => {
+    if (draft.length === 0 && isSubmitAwaitingDraftClearRef.current) {
+      isSubmitAwaitingDraftClearRef.current = false;
+      if (inputRef.current?.textContent) {
+        inputRef.current.textContent = '';
+      }
+    }
     setLiveDraftValue(draft);
   }, [draft]);
 
@@ -150,6 +157,11 @@ export const NewChatComposer = React.memo(function NewChatComposer({
         handleDraftChange(liveDraft);
       });
     }
+    isSubmitAwaitingDraftClearRef.current = true;
+    if (inputRef.current) {
+      inputRef.current.textContent = '';
+    }
+    setLiveDraftValue('');
     onSubmit(liveDraft);
   }, [
     canSendNow,
