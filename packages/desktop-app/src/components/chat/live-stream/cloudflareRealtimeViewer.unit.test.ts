@@ -1082,4 +1082,98 @@ describe('CloudflareRealtimeViewer control plane', () => {
       jest.useRealTimers();
     }
   });
+
+  it('re-hellos on a live channel after a tab returns', async () => {
+    jest.useFakeTimers({ now: 1_700_000_000_000 });
+    try {
+      const peer = makePeer();
+      const api = createViewerSessionApi();
+      const viewer = new CloudflareRealtimeViewer({
+        api,
+        correlationId: 'viewer:foreground-hello',
+        createPeer: () => peer as unknown as RTCPeerConnection,
+        getSource: async () => ({
+          publisherSessionId: 'publisher-media',
+          videoTrackName: 'desktop-video',
+        }),
+        viewerEmail: 'allen@aglit.ai',
+      });
+
+      await viewer.connect();
+      const channel = getInputChannel(peer)!;
+      channel.emit('message', {
+        data: JSON.stringify({
+          type: 'inputControlReady',
+          protocolVersion: 2,
+          heartbeatIntervalMs: 1_000,
+          heartbeatTimeoutMs: 3_000,
+        }),
+      });
+      channel.send.mockClear();
+
+      viewer.nudgeInputHandshake();
+      expect(channel.send).toHaveBeenCalledWith(
+        expect.stringContaining('"type":"inputControlHello"')
+      );
+      expect(channel.send).toHaveBeenCalledWith(
+        expect.stringContaining('"viewerSessionId":"viewer-silent-1"')
+      );
+      expect(channel.send).toHaveBeenCalledWith(expect.stringContaining('allen@aglit.ai'));
+
+      channel.emit('message', {
+        data: JSON.stringify({
+          type: 'inputControlReady',
+          protocolVersion: 2,
+          heartbeatIntervalMs: 1_000,
+          heartbeatTimeoutMs: 3_000,
+        }),
+      });
+      await jest.advanceTimersByTimeAsync(1_500);
+      expect(api.createSession).toHaveBeenCalledTimes(1);
+      await viewer.close();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('replaces a silent subscriber session after returning from a hidden tab', async () => {
+    jest.useFakeTimers({ now: 1_700_000_000_000 });
+    try {
+      const firstPeer = makePeer();
+      const replacementPeer = makePeer();
+      const api = createViewerSessionApi();
+      const viewer = new CloudflareRealtimeViewer({
+        api,
+        correlationId: 'viewer:foreground-stale',
+        createPeer: jest
+          .fn()
+          .mockReturnValueOnce(firstPeer as unknown as RTCPeerConnection)
+          .mockReturnValueOnce(replacementPeer as unknown as RTCPeerConnection),
+        getSource: async () => ({
+          publisherSessionId: 'publisher-media',
+          videoTrackName: 'desktop-video',
+        }),
+      });
+
+      await viewer.connect();
+      getInputChannel(firstPeer)?.emit('message', {
+        data: JSON.stringify({
+          type: 'inputControlReady',
+          protocolVersion: 2,
+          heartbeatIntervalMs: 1_000,
+          heartbeatTimeoutMs: 3_000,
+        }),
+      });
+
+      viewer.nudgeInputHandshake();
+      await jest.advanceTimersByTimeAsync(1_500);
+      await waitForReplacementSession(api);
+
+      expect(api.createSession).toHaveBeenCalledTimes(2);
+      expect(firstPeer.close).toHaveBeenCalled();
+      await viewer.close();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

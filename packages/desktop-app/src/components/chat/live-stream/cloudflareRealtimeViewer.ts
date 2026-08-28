@@ -43,6 +43,7 @@ const INPUT_HEARTBEAT_TIMEOUT_MS = 3_000;
 const INPUT_CONTROL_HELLO_RETRY_MS = 1_000;
 const TAKE_CONTROL_RETRY_MS = 750;
 const INPUT_CHANNEL_OPEN_TIMEOUT_MS = 5_000;
+const FOREGROUND_INPUT_PROBE_MS = 1_500;
 // A browser fetch can remain pending indefinitely when the local tunnel, worker, or SFU drops
 // while a tab is backgrounded. The reconnect loop must never wait forever on that abandoned
 // generation: bound cleanup tightly, then give each new negotiation phase a larger budget.
@@ -125,6 +126,7 @@ export class CloudflareRealtimeViewer {
   private lastHostMessageAt = 0;
   private missedHeartbeats = 0;
   private heartbeatWatchdog: ReturnType<typeof setTimeout> | null = null;
+  private foregroundInputProbeTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingReliableInputAcks = new Map<string, number>();
 
   get lastHostMessageAtMs(): number {
@@ -912,10 +914,11 @@ export class CloudflareRealtimeViewer {
     });
   }
 
-  nudgeInputHandshake(): void {
+  nudgeInputHandshake(options?: { recoverStaleInput?: boolean }): void {
     if (this.closed) {
       return;
     }
+    const recoverStaleInput = options?.recoverStaleInput !== false;
     const channel = this.inputChannel;
     const peerState = this.peer?.connectionState ?? null;
     console.info('[CloudflareRealtimeViewer] Nudging input handshake', {
@@ -925,6 +928,7 @@ export class CloudflareRealtimeViewer {
       connectionState: peerState,
       protocolEnabled: this.inputControlProtocolEnabled,
       pendingTakeControl: this.pendingTakeControl,
+      recoverStaleInput,
     });
     if (peerState === 'failed') {
       this.scheduleReconnect(0, 'peer-connection-failed');
@@ -934,16 +938,57 @@ export class CloudflareRealtimeViewer {
       void this.restartControlPlane(channel ? 'input-never-opened' : 'input-channel-closed');
       return;
     }
-    if (!this.inputControlProtocolEnabled) {
-      const hello: RemoteDesktopInputControlHello = {
-        type: 'inputControlHello',
-        protocolVersion: 2,
-        sentAt: Date.now(),
-        ...(this.options.viewerEmail ? { email: this.options.viewerEmail } : {}),
-      };
+    // A hidden tab can freeze SCTP while readyState stays open and skip heartbeats.
+    // Always re-hello with this viewer id so the publisher reattaches control.
+    const hello: RemoteDesktopInputControlHello = {
+      type: 'inputControlHello',
+      protocolVersion: 2,
+      sentAt: Date.now(),
+      ...(this.sessionId ? { viewerSessionId: this.sessionId } : {}),
+      ...(this.options.viewerEmail ? { email: this.options.viewerEmail } : {}),
+    };
+    try {
       channel.send(JSON.stringify(hello));
+    } catch (error) {
+      console.warn('[CloudflareRealtimeViewer] Foreground input hello failed', {
+        correlationId: this.options.correlationId,
+        sessionId: this.sessionId,
+        error,
+      });
+      void this.restartControlPlane('input-channel-error');
+      return;
+    }
+    if (this.shouldGrantInputReply(this.lastControlState)) {
+      void this.maybeGrantInputReply(this.lastControlState, { force: true });
     }
     this.flushTakeControl();
+    if (this.canReplyGranted || this.shouldGrantInputReply(this.lastControlState)) {
+      this.startInputHeartbeat(channel);
+    }
+    if (!recoverStaleInput) {
+      return;
+    }
+    const hostMessageAtNudge = this.lastHostMessageAt;
+    if (this.foregroundInputProbeTimer != null) {
+      globalThis.clearTimeout(this.foregroundInputProbeTimer);
+    }
+    this.foregroundInputProbeTimer = globalThis.setTimeout(() => {
+      this.foregroundInputProbeTimer = null;
+      if (this.closed || this.inputChannel !== channel) {
+        return;
+      }
+      if (this.lastHostMessageAt > hostMessageAtNudge) {
+        return;
+      }
+      console.warn('[CloudflareRealtimeViewer] Input stayed silent after foreground nudge', {
+        correlationId: this.options.correlationId,
+        sessionId: this.sessionId,
+        channelState: channel.readyState,
+        bufferedAmount: channel.bufferedAmount,
+        connectionState: this.peer?.connectionState ?? null,
+      });
+      void this.restartControlPlane('input-foreground-stale');
+    }, FOREGROUND_INPUT_PROBE_MS);
   }
 
   private flushTakeControl(): void {
@@ -984,7 +1029,7 @@ export class CloudflareRealtimeViewer {
       if (this.closed || !this.pendingTakeControl) {
         return;
       }
-      this.nudgeInputHandshake();
+      this.nudgeInputHandshake({ recoverStaleInput: false });
       this.scheduleTakeControlRetry();
     }, TAKE_CONTROL_RETRY_MS);
   }
@@ -1019,11 +1064,15 @@ export class CloudflareRealtimeViewer {
     });
   }
 
-  private async maybeGrantInputReply(state: RemoteDesktopInputControlState | null): Promise<void> {
-    if (this.closed || this.canReplyGranted || !this.shouldGrantInputReply(state)) return;
+  private async maybeGrantInputReply(
+    state: RemoteDesktopInputControlState | null,
+    options?: { force?: boolean }
+  ): Promise<void> {
+    if (this.closed || !this.shouldGrantInputReply(state)) return;
+    if (this.canReplyGranted && !options?.force) return;
     if (this.grantReplyPromise) {
       await this.grantReplyPromise;
-      return;
+      if (this.closed || (this.canReplyGranted && !options?.force)) return;
     }
     const update = this.options.api.updateDataChannels;
     const publisherSessionId = this.publisherSessionId;
@@ -1175,6 +1224,10 @@ export class CloudflareRealtimeViewer {
       this.inputChannelOpenTimer = null;
     }
     this.clearInputHeartbeat();
+    if (this.foregroundInputProbeTimer != null) {
+      globalThis.clearTimeout(this.foregroundInputProbeTimer);
+      this.foregroundInputProbeTimer = null;
+    }
     this.inputControlProtocolEnabled = false;
     this.helloSendCount = 0;
     this.canReplyGranted = false;
@@ -1189,6 +1242,10 @@ export class CloudflareRealtimeViewer {
   async close(): Promise<void> {
     this.closed = true;
     this.clearTakeControlRetry();
+    if (this.foregroundInputProbeTimer != null) {
+      globalThis.clearTimeout(this.foregroundInputProbeTimer);
+      this.foregroundInputProbeTimer = null;
+    }
     this.reconnectAttempt = 0;
     if (this.reconnectTimer != null) {
       globalThis.clearTimeout(this.reconnectTimer);

@@ -12,6 +12,9 @@ const MEDIA_SESSION_REPLACE_REASONS = new Set([
   'input-never-opened',
   'input-channel-closed',
   'input-channel-error',
+  // A hidden tab can freeze SCTP while readyState stays "open". After the user
+  // returns, a silent probe replaces only this subscriber session.
+  'input-foreground-stale',
 ]);
 
 const CONTROL_PLANE_FAILURE_REASONS = new Set([
@@ -23,7 +26,11 @@ const CONTROL_PLANE_FAILURE_REASONS = new Set([
   'input-heartbeat-send-failed',
 ]);
 
-const INPUT_CHANNEL_DEAD_REASONS = new Set(['input-channel-closed', 'input-channel-error']);
+const INPUT_CHANNEL_DEAD_REASONS = new Set([
+  'input-channel-closed',
+  'input-channel-error',
+  'input-foreground-stale',
+]);
 
 /**
  * Control-plane failures must not replace a healthy Cloudflare Realtime
