@@ -244,11 +244,20 @@ validate_local_source_revision() {
   local artifact_commit artifact_dirty expected_ref expected_commit
   artifact_commit="$(jq -r '.gitCommit // empty' "$build_info")"
   artifact_dirty="$(jq -r '.dirty // true' "$build_info")"
-  expected_ref="${AGLIT_MANAGED_DEPLOY_EXPECTED_REF:-origin/master}"
-  expected_commit="$(git -C "$ROOT_DIR" rev-parse --verify "${expected_ref}^{commit}" 2>/dev/null || true)"
-  if [[ -z "$expected_commit" ]]; then
-    expected_ref="HEAD"
-    expected_commit="$(git -C "$ROOT_DIR" rev-parse --verify HEAD)"
+  # Committed-source rollouts intentionally materialize without a .git directory. In that mode,
+  # asking git to resolve a ref from ROOT_DIR can walk into an unrelated parent repository and
+  # reject a clean artifact against the wrong commit. The materializer already supplies the exact
+  # source commit used by write-build-info, so make that authoritative when it is available.
+  expected_commit="${AGLIT_DEPLOY_SOURCE_COMMIT:-}"
+  if [[ -n "$expected_commit" ]]; then
+    expected_ref="AGLIT_DEPLOY_SOURCE_COMMIT"
+  else
+    expected_ref="${AGLIT_MANAGED_DEPLOY_EXPECTED_REF:-origin/master}"
+    expected_commit="$(git -C "$ROOT_DIR" rev-parse --verify "${expected_ref}^{commit}" 2>/dev/null || true)"
+    if [[ -z "$expected_commit" ]]; then
+      expected_ref="HEAD"
+      expected_commit="$(git -C "$ROOT_DIR" rev-parse --verify HEAD)"
+    fi
   fi
 
   if [[ -z "$artifact_commit" || "$artifact_dirty" == "true" ]]; then
