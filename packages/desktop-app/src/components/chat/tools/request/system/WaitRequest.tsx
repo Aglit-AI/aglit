@@ -1,9 +1,11 @@
 import { memo, useEffect, useState } from 'react';
 
+import { ToolLiveStreamPreview } from '../../../live-stream/ToolLiveStreamPreview';
 import { ToolRequestProps } from '../../shared';
 
 /** Request preview for p1_system_wait - shows the wait duration */
 export const WaitRequest = memo(({ args }: ToolRequestProps) => {
+  const streamId = typeof args.stream_id === 'string' ? args.stream_id.trim() : '';
   const seconds =
     typeof args.seconds === 'number' && Number.isFinite(args.seconds) && args.seconds > 0
       ? Math.ceil(args.seconds)
@@ -17,6 +19,24 @@ export const WaitRequest = memo(({ args }: ToolRequestProps) => {
     }, 1000);
     return () => window.clearInterval(interval);
   }, [seconds]);
+
+  if (streamId) {
+    return (
+      <div className="relative">
+        <ToolLiveStreamPreview
+          title="Waiting for live updates"
+          streamId={streamId}
+          preferLiveStreamFrames
+          hideHeader
+          maxHeight="120px"
+          emptyLabel="Waiting for the first live update…"
+        />
+        <div className="pointer-events-none absolute bottom-2 left-2 rounded-full border border-white/20 bg-black/75 px-2 py-1 text-[10px] font-medium text-white shadow-sm backdrop-blur-sm">
+          Live updates
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-[120px] flex-col items-center justify-center gap-2 text-center text-neutral-900">

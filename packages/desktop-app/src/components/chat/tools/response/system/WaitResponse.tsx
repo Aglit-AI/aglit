@@ -1,5 +1,6 @@
 import { memo, useEffect, useState } from 'react';
 
+import { ToolLiveStreamPreview } from '../../../live-stream/ToolLiveStreamPreview';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
 
 /** Actual tool output format from wait-tool.ts */
@@ -14,6 +15,7 @@ interface WaitToolOutput {
 
 /** Response preview for p1_system_wait - shows how long the agent waited */
 export const WaitResponse = memo(({ args, result, isError, _meta }: ToolResponseProps) => {
+  const streamId = typeof args.stream_id === 'string' ? args.stream_id.trim() : '';
   const typedResult = extractTypedOutput<WaitToolOutput>(result, _meta);
   const actualSeconds =
     typeof typedResult?.actualSeconds === 'number'
@@ -42,6 +44,37 @@ export const WaitResponse = memo(({ args, result, isError, _meta }: ToolResponse
     }, 1000);
     return () => window.clearInterval(interval);
   }, [initialRemaining, stillWaiting]);
+
+  if (streamId) {
+    const statusLabel = isError
+      ? 'Wait did not complete'
+      : stillWaiting
+        ? 'Live updates'
+        : actualSeconds !== null
+          ? `Continued after ${actualSeconds.toFixed(1)}s`
+          : 'Latest update';
+    return (
+      <div className="relative">
+        <ToolLiveStreamPreview
+          title="Wait updates"
+          streamId={streamId}
+          preferLiveStreamFrames
+          hideHeader
+          maxHeight="120px"
+          emptyLabel="Waiting for the first live update…"
+        />
+        <div
+          className={`pointer-events-none absolute bottom-2 left-2 rounded-full border px-2 py-1 text-[10px] font-medium shadow-sm backdrop-blur-sm ${
+            isError
+              ? 'border-rose-200/30 bg-rose-950/80 text-rose-100'
+              : 'border-white/20 bg-black/75 text-white'
+          }`}
+        >
+          {statusLabel}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-[120px] flex-col items-center justify-center gap-2 text-center text-neutral-900">
