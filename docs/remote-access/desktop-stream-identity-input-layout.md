@@ -154,6 +154,38 @@ clipboard, so a slow terminal copy cannot return an older clipboard value after 
 
 ## Viewer and transport lifecycle
 
+### Completed activity review and explicit focus
+
+Clicking a completed browser, app, or desktop stream preview opens
+`ActivityStreamDialog` on the latest captured visual frame with the persisted frame timeline
+visible. Opening the dialog and selecting historical frames are review-only operations: they must
+not activate the recorded browser tab, raise an application window, or change the user's current
+foreground app.
+
+The dialog owns the single explicit focus boundary. Its **Bring to front** action resolves the
+target from backend-provided stream identity and calls the generated `p1_browser` or `p1_desktop`
+client with user-initiated context. Browser targets use the recorded tab/window identity and
+`focus_window: true`; app targets focus the recorded numeric window. Chat, workspace, session,
+agent, and device identifiers remain routing and authorization context, never evidence that a
+different target may be inferred or focused.
+
+```mermaid
+sequenceDiagram
+  participant User
+  participant Chat as Chat timeline
+  participant Dialog as ActivityStreamDialog
+  participant Frames as Persisted stream frames
+  participant Tool as Generated browser/desktop client
+  participant Target as Recorded tab or app window
+  User->>Chat: Click completed visual activity
+  Chat->>Dialog: Open with exact LiveStream
+  Dialog->>Frames: Render latest frame and history
+  Note over Dialog,Target: Foreground application remains unchanged
+  User->>Dialog: Bring to front
+  Dialog->>Tool: User-initiated focus request
+  Tool->>Target: Activate exact recorded target
+```
+
 The Cloudflare Realtime transport is keyed only by `deviceId + streamId`. Workspace, chat session,
 and agent values may accompany the request so the UI can navigate and the desktop can retain audit
 context, but they are not stream identity and are never authorization evidence. Viewers pass
