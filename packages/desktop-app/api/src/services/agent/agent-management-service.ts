@@ -1677,10 +1677,28 @@ export class AgentManagementService {
     return GLOBAL_TOOL_TIMEOUT_SECONDS * 1000;
   }
 
+  private isApprovalGatedToolCall(toolArgs?: Record<string, any> | null): boolean {
+    const approvalRequest =
+      (typeof toolArgs?.x_aglit_ai_approval_request === 'string'
+        ? toolArgs.x_aglit_ai_approval_request.trim()
+        : '') ||
+      (typeof toolArgs?.x_aglit_approval_request === 'string'
+        ? toolArgs.x_aglit_approval_request.trim()
+        : '');
+    if (approvalRequest.length > 0) {
+      return true;
+    }
+    const riskScore = this.extractToolRiskScore(toolArgs);
+    return riskScore !== null && riskScore > 75;
+  }
+
   private shouldBypassToolResponseSoftTimeout(
     toolId?: string,
     toolArgs?: Record<string, any> | null
   ): boolean {
+    if (this.isApprovalGatedToolCall(toolArgs)) {
+      return true;
+    }
     if (toolId !== 'p1_system') {
       return false;
     }

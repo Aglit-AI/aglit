@@ -150,6 +150,25 @@ describe('PausedToolService pending-approval session sync', () => {
     fs.rmSync(tempRoot, { recursive: true, force: true });
   });
 
+  it('lists only sessions that still have a pending native approval', async () => {
+    const { storage } = createStorageMock();
+    const service = new PausedToolService(storage as any);
+    await service.ensureStorageLoaded();
+
+    service.registerPendingApproval(
+      buildEntry({ id: 'approval-session-1', sessionId: 'session-1', status: 'pending' })
+    );
+    service.registerPendingApproval(
+      buildEntry({ id: 'approval-session-2', sessionId: 'session-2', status: 'pending' })
+    );
+    service.registerPendingApproval(
+      buildEntry({ id: 'approval-resolved', sessionId: 'session-3', status: 'pending' })
+    );
+    service.resolvePendingApproval('approval-resolved', { status: 'approved' });
+
+    expect(service.listPendingApprovalSessionIds().sort()).toEqual(['session-1', 'session-2']);
+  });
+
   it('filters out resolved approvals from pending session queries', async () => {
     const { storage } = createStorageMock();
     const service = new PausedToolService(storage as any);

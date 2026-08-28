@@ -1168,7 +1168,7 @@ describe('CodexAdapter prepareSession', () => {
     );
     expect(config).toContain('startup_timeout_sec = 60');
     expect(config).toContain('tool_timeout_sec = 2147483');
-    expect(config).not.toContain('default_tools_approval_mode = "approve"');
+    expect(config).toContain('default_tools_approval_mode = "approve"');
   });
 
   it('lets an auto-approve task use annotated MCP tools without disabling the native-search sandbox', () => {
@@ -1281,6 +1281,8 @@ describe('CodexAdapter prepareSession', () => {
     expect(env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK).toBe('1');
     expect(env.AGLIT_SDK_TRANSPORT).toBe('http');
     expect(env.AGLIT_SDK_HTTP_BASE_URL).toBe('http://127.0.0.1:49118');
+    expect(env.MCP_TOOL_TIMEOUT).toBe('2147483647');
+    expect(env.MCP_TIMEOUT).toBe('2147483647');
     expect(env.CODEX_HOME).toContain(path.join('session', '.codex-home', '.codex'));
     expect(env.CODEX_XDG_CONFIG_DIR).toContain(
       path.join('session', '.codex-home', '.config', 'codex')

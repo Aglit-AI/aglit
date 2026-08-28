@@ -5962,11 +5962,39 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   );
                 }
               };
+              const sessionHasPendingNativeApproval = (): boolean => {
+                if (
+                  getActiveProviderInvocations(true).some(
+                    invocation =>
+                      invocation.sessionId === actualSessionId &&
+                      invocation.hasPendingApproval === true
+                  )
+                ) {
+                  return true;
+                }
+                try {
+                  const { PausedToolService } =
+                    require('../agent/paused-tool-service') as typeof import('../agent/paused-tool-service');
+                  return (
+                    container
+                      .resolve(PausedToolService)
+                      .listPendingApprovalsForSession(actualSessionId).length > 0
+                  );
+                } catch {
+                  return false;
+                }
+              };
               const detectInvalidCodexNativeResume = (text: string): void => {
                 if (
                   !codexResumeSessionIdForAttempt ||
                   !text.includes(codexMissingToolOutputMessage)
                 ) {
+                  return;
+                }
+                if (sessionHasPendingNativeApproval()) {
+                  console.warn(
+                    `⚠️ [ProviderInvocationRouter] Codex native resume is missing tool output because session ${actualSessionId} still has a pending native approval; keeping the original thread instead of forking recovery`
+                  );
                   return;
                 }
                 codexInvalidNativeResumeObserved = true;
@@ -6658,7 +6686,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   codexResumeSessionIdForAttempt &&
                   codexInvalidNativeResumeObserved &&
                   !codexFreshRecoveryAttempted &&
-                  !providerAlreadyHandedOff
+                  !providerAlreadyHandedOff &&
+                  !sessionHasPendingNativeApproval()
                 ) {
                   const invalidCodexSessionId = codexResumeSessionIdForAttempt;
                   codexFreshRecoveryAttempted = true;

@@ -196,6 +196,7 @@ import { CodexAdapter } from '../provider/adapters/codex-adapter';
 import { resolveCodexNativeSearchBinary } from '../provider/adapters/codex-native-search';
 import {
   hasAuditedSessionHandoff,
+  isSuccessfulTerminalSystemToolResult,
   resolveProviderFinalizationRecoveryStrategy,
 } from './provider-finalization-policy';
 import { GeminiAdapter } from '../provider/adapters/gemini-adapter';
@@ -2308,15 +2309,16 @@ const isExplicitChatFinishEntry = (entry: SessionTimelineLogEntry): boolean => {
   if (entry.role !== 'tool' || getTimelineToolName(entry) !== 'p1_system') {
     return false;
   }
-  if (
-    entry.is_error === true ||
-    (entry.metadata as Record<string, unknown> | undefined)?.isExecuting === true ||
-    entry.content === 'PENDING_EXECUTION'
-  ) {
+  const action = getTimelineToolAction(entry);
+  if (action !== 'respond_to_user' && action !== 'request_clarification') {
     return false;
   }
-  const action = getTimelineToolAction(entry);
-  return action === 'respond_to_user' || action === 'request_clarification';
+  return isSuccessfulTerminalSystemToolResult({
+    content: entry.content,
+    is_error: entry.is_error,
+    isError: entry.isError,
+    metadata: entry.metadata as Record<string, unknown> | undefined,
+  });
 };
 
 const hasCompletedClarificationHandoff = (sessionPath: string): boolean =>
@@ -2377,6 +2379,45 @@ const buildInactiveSessionResumeMessage = (
   );
 };
 
+const listRecentInactiveSessionDirectories = (
+  sessionsRoot: string,
+  entries: fs.Dirent[],
+  limit: number,
+  maxAgeMs: number
+): fs.Dirent[] => {
+  const now = Date.now();
+  const scored: Array<{ entry: fs.Dirent; mtimeMs: number }> = [];
+  for (const entry of entries) {
+    if (!entry.isDirectory()) {
+      continue;
+    }
+    const configPath = path.join(sessionsRoot, entry.name, 'session-config.json');
+    let mtimeMs = 0;
+    try {
+      mtimeMs = fs.statSync(configPath).mtimeMs;
+    } catch {
+      continue;
+    }
+    if (mtimeMs <= 0 || now - mtimeMs > maxAgeMs) {
+      continue;
+    }
+    scored.push({ entry, mtimeMs });
+  }
+  scored.sort((left, right) => right.mtimeMs - left.mtimeMs);
+  return scored.slice(0, Math.max(1, limit)).map(item => item.entry);
+};
+
+const listPendingNativeApprovalSessionIds = (): Set<string> => {
+  try {
+    const { PausedToolService } =
+      require('../agent/paused-tool-service') as typeof import('../agent/paused-tool-service');
+    const service = container.resolve(PausedToolService);
+    return new Set(service.listPendingApprovalSessionIds());
+  } catch {
+    return new Set();
+  }
+};
+
 const discoverRecoverableInactiveCodexSessions = (
   skippedSessionIds: Set<string>
 ): RecoverableInactiveCodexSession[] => {
@@ -2384,6 +2425,7 @@ const discoverRecoverableInactiveCodexSessions = (
   const now = Date.now();
   const candidates: RecoverableInactiveCodexSession[] = [];
   const seenSessionIds = new Set(skippedSessionIds);
+  const pendingApprovalSessionIds = listPendingNativeApprovalSessionIds();
   const selectedOwnerships = getActiveAutomaticProviderOwnerships(new Set());
   for (const root of listInactiveCodexSessionRoots()) {
     let entries: fs.Dirent[];
@@ -2399,16 +2441,26 @@ const discoverRecoverableInactiveCodexSessions = (
       continue;
     }
 
-    // Session roots can contain thousands of historical runs. APFS returns directory entries in
-    // insertion order in practice, so inspect the newest bounded tail first and let later sweeps
-    // handle additional work instead of blocking API readiness with unbounded synchronous I/O.
-    const boundedEntries = entries.slice(-INACTIVE_CODEX_RECOVERY_SCAN_LIMIT).reverse();
+    // Session roots can contain thousands of historical runs. Do not use directory insertion
+    // order: a long-running unfinished chat is often much older than the newest session folders
+    // and would otherwise fall out of the bounded tail forever. Rank by session-config mtime
+    // among sessions that were active inside the recovery window.
+    const boundedEntries = listRecentInactiveSessionDirectories(
+      root.sessionsRoot,
+      entries,
+      INACTIVE_CODEX_RECOVERY_SCAN_LIMIT,
+      maxAgeMs
+    );
     for (const entry of boundedEntries) {
       if (!entry.isDirectory()) {
         continue;
       }
       const sessionId = entry.name;
-      if (seenSessionIds.has(sessionId) || hasLiveInvocationForSession(sessionId)) {
+      if (
+        seenSessionIds.has(sessionId) ||
+        hasLiveInvocationForSession(sessionId) ||
+        pendingApprovalSessionIds.has(sessionId)
+      ) {
         continue;
       }
       const sessionPath = path.join(root.sessionsRoot, sessionId);
@@ -2506,6 +2558,7 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
   const fallbackStarted = 0;
   let failed = 0;
   const inactiveRecoverySkippedSessionIds = new Set<string>();
+  const pendingApprovalSessionIds = listPendingNativeApprovalSessionIds();
 
   for (const record of records) {
     const provider =
@@ -2528,16 +2581,20 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
             path.join(PathManager.getUserDataPath(), 'sessions', recordSessionId)
         )
       : { hasUnresolvedTodos: false };
-    const hasAwaitingUserState =
-      record.awaitingUserMessage === true || record.hasPendingApproval === true;
+    const hasPendingNativeApproval =
+      record.hasPendingApproval === true ||
+      (recordSessionId !== null && pendingApprovalSessionIds.has(recordSessionId));
+    const hasAwaitingUserState = record.awaitingUserMessage === true;
     const hasValidAwaitingUserState =
       hasAwaitingUserState &&
+      !hasPendingNativeApproval &&
       (!protectedTodoState.hasUnresolvedTodos ||
         (persistedSessionPath !== null && hasCompletedClarificationHandoff(persistedSessionPath)));
     if (
       record.prewarm === true ||
       record.hiddenUntilUserMessage === true ||
       record.pausedByUser === true ||
+      hasPendingNativeApproval ||
       hasValidAwaitingUserState
     ) {
       if (recordSessionId) {
@@ -2552,7 +2609,6 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
       );
       record.awaitingUserMessage = false;
       record.hiddenUntilUserMessage = false;
-      record.hasPendingApproval = false;
       record.status = 'ended';
       writeJsonFileAtomicallySync(getInvocationPath(record.streamId), record);
       hmrState.persistedInvocationRecordsCache?.set(
@@ -2572,15 +2628,6 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
             updatedAt: new Date().toISOString(),
           });
         }
-      }
-      try {
-        const { PausedToolService } = await import('../agent/paused-tool-service');
-        container.resolve(PausedToolService).clearPendingApprovalsForSession(recordSessionId);
-      } catch (error) {
-        console.warn(
-          `[ProviderInvocationRegistry] Failed to clear invalid pending input card for ${recordSessionId}:`,
-          error
-        );
       }
     }
 

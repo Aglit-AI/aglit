@@ -70,3 +70,27 @@ export const buildDeferredActionAudit = (result: DeferredActionResult): Deferred
   } = result;
   return audit;
 };
+
+const isPendingApprovalStatus = (value: unknown): boolean =>
+  value === 'pending' || value === 'pending_approval' || value === 'PENDING_APPROVAL';
+
+export const isPendingNativeApprovalRecord = (
+  parsed: Record<string, unknown> | null | undefined
+): boolean => {
+  if (!parsed || typeof parsed !== 'object') {
+    return false;
+  }
+  const metadata =
+    parsed.metadata && typeof parsed.metadata === 'object'
+      ? (parsed.metadata as Record<string, unknown>)
+      : {};
+  const response =
+    parsed.response && typeof parsed.response === 'object'
+      ? (parsed.response as Record<string, unknown>)
+      : {};
+  return (
+    isPendingApprovalStatus(metadata.approvalStatus) ||
+    isPendingApprovalStatus(response.status) ||
+    parsed.content === 'PENDING_APPROVAL'
+  );
+};

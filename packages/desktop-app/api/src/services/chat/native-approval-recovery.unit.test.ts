@@ -1,0 +1,31 @@
+/// <reference types="jest" />
+/** @jest-environment node */
+
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+
+describe('native-approval recovery guards', () => {
+  it('does not treat pending native approvals as invalid awaiting-user state to clear', () => {
+    const source = fs.readFileSync(path.join(__dirname, 'chat-orchestrator-service.ts'), 'utf8');
+    expect(source).toContain('listPendingNativeApprovalSessionIds');
+    expect(source).toContain('pendingApprovalSessionIds.has(sessionId)');
+    expect(source).toContain('pendingApprovalSessionIds.has(recordSessionId)');
+    expect(source).toContain('hasPendingNativeApproval ||');
+    expect(source).not.toContain(
+      'record.awaitingUserMessage === true || record.hasPendingApproval === true'
+    );
+    expect(source).not.toContain('clearPendingApprovalsForSession(recordSessionId)');
+  });
+
+  it('does not fork a fresh Codex thread while a native approval is still pending', () => {
+    const source = fs.readFileSync(
+      path.join(__dirname, '../provider/provider-request-handler.ts'),
+      'utf8'
+    );
+    expect(source).toContain('sessionHasPendingNativeApproval');
+    expect(source).toContain(
+      'Codex native resume is missing tool output because session ${actualSessionId} still has a pending native approval; keeping the original thread instead of forking recovery'
+    );
+    expect(source).toContain('!sessionHasPendingNativeApproval()');
+  });
+});

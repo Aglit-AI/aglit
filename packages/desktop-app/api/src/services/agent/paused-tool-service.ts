@@ -1412,6 +1412,20 @@ export class PausedToolService {
     return entry ? { ...entry, ...(resolution || {}) } : undefined;
   }
 
+  listPendingApprovalSessionIds(): string[] {
+    const sessionIds = new Set<string>();
+    for (const entry of this.pendingApprovals.values()) {
+      if (entry.status !== 'pending') {
+        continue;
+      }
+      const sessionId = typeof entry.sessionId === 'string' ? entry.sessionId.trim() : '';
+      if (sessionId) {
+        sessionIds.add(sessionId);
+      }
+    }
+    return Array.from(sessionIds);
+  }
+
   listPendingApprovalsForSession(sessionId: string | undefined): PendingApprovalEntry[] {
     if (!sessionId) {
       return [];

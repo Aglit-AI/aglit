@@ -44,12 +44,35 @@ describe('AgentManagementService tool response soft-timeouts', () => {
     const harness = await createDesktopAppTestHarness();
     const service = harness.agentManagementService as any;
 
-    expect(service.resolveToolResponseSoftTimeoutMillis('p1_system', { action: 'wait' })).toBeNull();
+    expect(
+      service.resolveToolResponseSoftTimeoutMillis('p1_system', { action: 'wait' })
+    ).toBeNull();
     expect(
       service.resolveToolResponseSoftTimeoutMillis('p1_system', { action: 'respond_to_user' })
     ).toBeNull();
     expect(
       service.resolveToolResponseSoftTimeoutMillis('p1_system', { action: 'request_user_input' })
+    ).toBeNull();
+  });
+
+  it('keeps native approval-gated tool calls blocked instead of returning a deferred receipt', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+
+    expect(
+      service.resolveToolResponseSoftTimeoutMillis('p1_terminal', {
+        action: 'type',
+        text: 'git push origin master',
+        x_aglit_ai_risk_score: 90,
+        x_aglit_ai_approval_request: 'Approve pushing the commit to origin/master?',
+      })
+    ).toBeNull();
+    expect(
+      service.resolveToolTimeoutMillis(null, 'p1_terminal', {
+        action: 'type',
+        x_aglit_ai_risk_score: 80,
+        x_aglit_ai_approval_request: 'Approve this terminal command?',
+      })
     ).toBeNull();
   });
 });

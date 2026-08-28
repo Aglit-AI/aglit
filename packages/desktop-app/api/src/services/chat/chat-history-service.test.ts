@@ -1080,6 +1080,79 @@ describe('ChatHistoryService', () => {
     );
   });
 
+  it('projects only the successful respond_to_user final when retries and auto-finals exist', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const agentId = 'workspace-agent';
+    const sessionId = 'session-triple-final';
+    const sessionPath = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify(
+        {
+          agentId,
+          providerSettings: { chatProvider: 'codex', chatModel: 'test' },
+        },
+        null,
+        2
+      ),
+      'utf-8'
+    );
+
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
+    ensureSessionTimeline(sessionPath);
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'user',
+      content: 'In blank mini chats, show the agent example phrases.',
+      timestamp: '2026-08-28T03:08:33.000Z',
+    });
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'tool',
+      tool_name: 'p1_system',
+      tool_use_id: 'respond-failed',
+      content: 'proof.imageAssetUri must be an agent/session-scoped /session-assets/... image URI.',
+      timestamp: '2026-08-28T03:52:20.000Z',
+      arguments: {
+        action: 'respond_to_user',
+        finalMessage: 'Implemented and pushed as `522e7f180` with files changed.',
+      },
+    } as any);
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'tool',
+      tool_name: 'p1_system',
+      tool_use_id: 'respond-ok',
+      content: 'OK',
+      timestamp: '2026-08-28T03:52:24.000Z',
+      arguments: {
+        action: 'respond_to_user',
+        finalMessage:
+          'Implemented and pushed as `522e7f180` (`feat(chat): show prompts in blank mini chats`).',
+      },
+    } as any);
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'assistant',
+      content: 'Implemented and pushed in commit `522e7f180`.',
+      timestamp: '2026-08-28T03:52:27.000Z',
+      metadata: { messageType: 'message', providerExitAutoFinalized: true },
+    });
+
+    const service = await createService(tmpRoot);
+    const conversation = await service.getConversationById(sessionId, agentId, {
+      includeMessages: true,
+    });
+
+    expect(conversation).not.toBeNull();
+    expect(
+      conversation?.messages
+        .filter(message => message.role === 'assistant')
+        .map(message => message.content)
+    ).toEqual([
+      'Implemented and pushed as `522e7f180` (`feat(chat): show prompts in blank mini chats`).',
+    ]);
+  });
+
   it('does not project historical background task policy into visible chat messages', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
     const agentId = 'workspace-agent';

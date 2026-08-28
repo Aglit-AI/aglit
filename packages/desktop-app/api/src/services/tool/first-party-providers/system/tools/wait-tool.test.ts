@@ -194,6 +194,50 @@ describe('WaitTool', () => {
     expect((result as any).content?.[0]?.text).toContain('status: error');
   });
 
+  it('does not treat a pending native approval as a finished tool result', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wait-tool-approval-'));
+    process.env.AGLIT_TEST_USER_DATA_PATH = tmp;
+
+    const agentId = 'agent-1';
+    const sessionId = 'session-1';
+    const toolExecutionId = 'pending-approval-wait-1';
+    const toolUseDir = path.join(tmp, 'agents', agentId, 'sessions', sessionId, 'tool-use');
+    fs.mkdirSync(toolUseDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(toolUseDir, `2026-08-28T00-00-00Z_${toolExecutionId}.json`),
+      JSON.stringify(
+        {
+          request: {
+            toolName: 'p1_terminal',
+            arguments: {
+              action: 'type',
+              x_aglit_ai_approval_request: 'Approve pushing to origin/master?',
+            },
+          },
+          response: { status: 'pending_approval', approvalRequired: true },
+          content: 'PENDING_APPROVAL',
+          isError: false,
+          timestamp: new Date().toISOString(),
+          metadata: { isExecuting: false, approvalStatus: 'pending' },
+        },
+        null,
+        2
+      ),
+      'utf-8'
+    );
+
+    const result = await new WaitTool().execute(
+      { seconds: 1, tool_execution_id: toolExecutionId, poll_interval_ms: 25 },
+      { sessionId, agentId } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect((result as any)._meta?.result?.timedOut).toBe(true);
+    expect((result as any)._meta?.result?.isExecuting).toBe(true);
+    expect((result as any).content?.[0]?.text).not.toContain('Tool execution finished');
+    expect((result as any).content?.[0]?.text).toContain('This is not a failure');
+  });
+
   it('treats timeout on an still-active tool_execution_id as a keep-waiting result, not a failure', async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wait-tool-'));
     process.env.AGLIT_TEST_USER_DATA_PATH = tmp;

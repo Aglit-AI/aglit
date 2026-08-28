@@ -57,7 +57,9 @@ describe('sessionConversationStore', () => {
       },
     });
 
-    useSessionConversationStore.getState().updateConversation(sessionId, makeConversation(sessionId, []));
+    useSessionConversationStore
+      .getState()
+      .updateConversation(sessionId, makeConversation(sessionId, []));
 
     const updated = useSessionConversationStore.getState().conversations[sessionId];
     expect(updated.messages?.length).toBe(1);
@@ -148,6 +150,51 @@ describe('sessionConversationStore', () => {
 
     const updated = useSessionConversationStore.getState().conversations[sessionId];
     expect(updated.messages?.length).toBe(2);
+  });
+
+  it('collapses consecutive assistant finals onto the respond_to_user copy', () => {
+    const sessionId = 'session-triple-final';
+    const firstTimestamp = new Date('2026-08-28T03:52:00.000Z');
+    const messages: SessionMessage[] = [
+      {
+        role: 'user',
+        content: 'Show the blank mini chat suggestions',
+        timestamp: firstTimestamp,
+      },
+      {
+        role: 'assistant',
+        content: 'Implemented and pushed as `522e7f180` with files changed.',
+        timestamp: new Date(firstTimestamp.getTime() + 1000),
+        messageType: 'message',
+        metadata: { source: 'respond_to_user' },
+      },
+      {
+        role: 'assistant',
+        content:
+          'Implemented and pushed as `522e7f180` (`feat(chat): show prompts in blank mini chats`).',
+        timestamp: new Date(firstTimestamp.getTime() + 2000),
+        messageType: 'message',
+        metadata: { source: 'respond_to_user' },
+      },
+      {
+        role: 'assistant',
+        content: 'Implemented and pushed in commit `522e7f180`.',
+        timestamp: new Date(firstTimestamp.getTime() + 3000),
+        messageType: 'message',
+        metadata: { providerExitAutoFinalized: true, messageType: 'message' },
+      },
+    ];
+
+    useSessionConversationStore
+      .getState()
+      .updateConversation(sessionId, makeConversation(sessionId, messages));
+
+    const updated = useSessionConversationStore.getState().conversations[sessionId];
+    const assistantMessages =
+      updated.messages?.filter(message => message.role === 'assistant') ?? [];
+    expect(assistantMessages).toHaveLength(1);
+    expect(assistantMessages[0]?.content).toContain('feat(chat): show prompts in blank mini chats');
+    expect(assistantMessages[0]?.metadata).toMatchObject({ source: 'respond_to_user' });
   });
 
   it('preserves assistant message timestamp when updating content', () => {

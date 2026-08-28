@@ -7,6 +7,7 @@ import * as path from 'path';
 import { BaseTool } from '../../base-tool';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { PendingUserMessageService } from '../../../../chat/pending-user-message-service';
+import { isPendingNativeApprovalRecord } from '../../../deferred-tool-result-contract';
 import { PathManager } from '../../../../../utils/path-manager';
 
 const MAX_WAIT_SECONDS = 5 * 60; // 5 minutes max per invocation
@@ -280,7 +281,10 @@ export class WaitTool extends BaseTool {
             lastKnownTabId = normalizeIdentifier(requestArgs.tabId) || lastKnownTabId;
             lastKnownWindowId = normalizeIdentifier(requestArgs.windowId) || lastKnownWindowId;
 
-            if (isExecuting) {
+            if (isPendingNativeApprovalRecord(parsed as Record<string, unknown>)) {
+              lastKnownIsExecuting = true;
+              lastKnownIsError = false;
+            } else if (isExecuting) {
               const agentService =
                 (container.isRegistered('AgentManagementService')
                   ? (container.resolve('AgentManagementService') as {
@@ -351,7 +355,10 @@ export class WaitTool extends BaseTool {
               }
             }
 
-            if (metadata?.isExecuting === false) {
+            if (
+              metadata?.isExecuting === false &&
+              !isPendingNativeApprovalRecord(parsed as Record<string, unknown>)
+            ) {
               const actualWaitMs = Date.now() - startTime;
               const actualWaitSeconds = (actualWaitMs / 1000).toFixed(2);
 

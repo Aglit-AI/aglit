@@ -103,6 +103,72 @@ describe('mergeConversationPreservingLocalState agent identity', () => {
   });
 });
 
+describe('mergeConversationPreservingLocalState newest-page windows', () => {
+  it('drops stale copies that sit inside a newer page window', () => {
+    const existing = buildConversation([], {
+      messages: [
+        {
+          role: 'assistant',
+          content: 'stale in-window copy',
+          timestamp: new Date('2026-08-28T03:36:16.000Z'),
+          messageType: 'thought',
+        },
+      ],
+      sessionContext: { hasOlderMessages: true, loadedMessageCount: 1, totalMessages: 20 },
+    });
+    const incoming = buildConversation([], {
+      messages: [
+        {
+          role: 'assistant',
+          content: 'later progress',
+          timestamp: new Date('2026-08-28T03:27:03.000Z'),
+          messageType: 'thought',
+        },
+        {
+          role: 'assistant',
+          content: 'current tail',
+          timestamp: new Date('2026-08-28T04:48:20.000Z'),
+          messageType: 'thought',
+        },
+      ],
+      sessionContext: { hasOlderMessages: true, loadedMessageCount: 2, totalMessages: 20 },
+    });
+
+    const merged = mergeConversationPreservingLocalState(existing, incoming);
+    const contents = (merged.messages ?? []).map(message => message.content);
+
+    expect(contents).toEqual(['later progress', 'current tail']);
+  });
+
+  it('keeps already loaded older history below a newest-page snapshot', () => {
+    const existing = buildConversation([], {
+      messages: [
+        {
+          role: 'user',
+          content: 'original request',
+          timestamp: new Date('2026-08-28T03:06:55.000Z'),
+        },
+      ],
+    });
+    const incoming = buildConversation([], {
+      messages: [
+        {
+          role: 'assistant',
+          content: 'current tail',
+          timestamp: new Date('2026-08-28T04:48:20.000Z'),
+          messageType: 'thought',
+        },
+      ],
+      sessionContext: { hasOlderMessages: true, loadedMessageCount: 1, totalMessages: 20 },
+    });
+
+    const merged = mergeConversationPreservingLocalState(existing, incoming);
+    const contents = (merged.messages ?? []).map(message => message.content);
+
+    expect(contents).toEqual(['original request', 'current tail']);
+  });
+});
+
 describe('mergeConversationPreservingLocalState user messages', () => {
   it('collapses launch, live, and history copies of the same user turn', () => {
     const content =

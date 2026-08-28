@@ -4,6 +4,14 @@ import path from 'node:path';
 describe('ChatDialog renderer replacement reconciliation', () => {
   const source = fs.readFileSync(path.join(__dirname, 'ChatDialog.tsx'), 'utf8');
 
+  it('does not treat a local conversation cache as already-hydrated before refetch', () => {
+    const lifecycleSource = fs.readFileSync(path.join(__dirname, 'useSessionLifecycle.ts'), 'utf8');
+    expect(lifecycleSource).toContain('A local cache is only a paint hint');
+    expect(lifecycleSource).not.toContain(
+      'if (!force && hydratedSessionsRef.current.has(targetSessionId) && existingConversation) {\n        return;\n      }'
+    );
+  });
+
   it('hydrates the durable snapshot when the exact session subscription rebinds', () => {
     expect(source).toContain('sessionEventsManager.subscribeToConnectionState');
     expect(source).toContain("state !== 'connected'");

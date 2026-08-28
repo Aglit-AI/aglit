@@ -50,12 +50,71 @@ export function shouldPromoteCompletedProviderMessage(input: {
 
 type DurableReplyTimelineEntry = {
   role?: string;
+  tool_name?: string;
+  toolName?: string;
   content?: string;
+  is_error?: boolean;
+  isError?: boolean;
+  arguments?: Record<string, unknown>;
   hidden?: boolean;
   hidden_from_conversation?: boolean;
   hiddenFromConversation?: boolean;
   metadata?: Record<string, unknown>;
 };
+
+const SUCCESSFUL_SYSTEM_TOOL_RESULT = /^(ok|success)$/i;
+
+export function isSuccessfulTerminalSystemToolResult(input: {
+  content?: unknown;
+  isError?: boolean;
+  is_error?: boolean;
+  metadata?: Record<string, unknown> | null;
+}): boolean {
+  if (input.isError === true || input.is_error === true) {
+    return false;
+  }
+  if (input.metadata?.isExecuting === true) {
+    return false;
+  }
+  const text = typeof input.content === 'string' ? input.content.trim() : '';
+  if (!text || text === 'PENDING_EXECUTION') {
+    return false;
+  }
+  if (SUCCESSFUL_SYSTEM_TOOL_RESULT.test(text)) {
+    return true;
+  }
+  if (text.startsWith('{') || text.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(text) as Record<string, unknown>;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return false;
+      }
+      if (parsed.success === false || parsed.isError === true || parsed.error) {
+        return false;
+      }
+      return (
+        parsed.success === true ||
+        parsed.action === 'respond_to_user' ||
+        parsed.action === 'request_clarification'
+      );
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+export function isSuccessfulRespondToUserToolEntry(entry: DurableReplyTimelineEntry): boolean {
+  const toolName = entry.tool_name || entry.toolName;
+  if (entry.role !== 'tool' || toolName !== 'p1_system') {
+    return false;
+  }
+  const action = typeof entry.arguments?.action === 'string' ? entry.arguments.action.trim() : '';
+  if (action !== 'respond_to_user') {
+    return false;
+  }
+  return isSuccessfulTerminalSystemToolResult(entry);
+}
 
 export function hasDurableVisibleAssistantReplyAfterLatestUserMessage(
   entries: DurableReplyTimelineEntry[]
@@ -70,6 +129,9 @@ export function hasDurableVisibleAssistantReplyAfterLatestUserMessage(
   if (latestUserIndex < 0) return false;
 
   return entries.slice(latestUserIndex + 1).some(entry => {
+    if (isSuccessfulRespondToUserToolEntry(entry)) {
+      return true;
+    }
     const metadata = entry.metadata ?? {};
     return (
       entry.role === 'assistant' &&

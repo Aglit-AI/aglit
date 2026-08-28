@@ -571,6 +571,16 @@ describe('shouldSkipSessionHydrationFetch', () => {
     ).toBe(true);
   });
 
+  it('does not treat a local cache as permanently hydrated', () => {
+    expect(
+      shouldSkipSessionHydrationFetch({
+        cachedMessageCount: 40,
+        lastHydratedAt: 1_000,
+        now: 130_000,
+      })
+    ).toBe(false);
+  });
+
   it('keeps a cached timeline for two minutes before refetching', () => {
     expect(
       shouldSkipSessionHydrationFetch({

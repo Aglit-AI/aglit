@@ -125,10 +125,12 @@ const reviveConversation = (value: unknown): SessionConversation | null => {
   const toolExecutions = Array.isArray(record.toolExecutions)
     ? record.toolExecutions
         .filter(execution => execution && typeof execution === 'object')
-        .map(execution => stripToolExecutionFullData({
-          ...execution,
-          timestamp: reviveDate(execution.timestamp),
-        }))
+        .map(execution =>
+          stripToolExecutionFullData({
+            ...execution,
+            timestamp: reviveDate(execution.timestamp),
+          })
+        )
         .slice(-MAX_PERSISTED_MESSAGES)
     : [];
   return {
@@ -581,14 +583,77 @@ const assistantTextsOverlap = (left: string, right: string): boolean => {
   return longer.startsWith(shorter);
 };
 
+const asMessageMetadata = (message: SessionMessage): Record<string, unknown> =>
+  message.metadata && typeof message.metadata === 'object'
+    ? (message.metadata as Record<string, unknown>)
+    : {};
+
+const isAssistantTurnFinalMessage = (message: SessionMessage): boolean => {
+  if (message.role !== 'assistant') {
+    return false;
+  }
+  const metadata = asMessageMetadata(message);
+  const metadataMessageType =
+    typeof metadata.messageType === 'string' ? metadata.messageType.trim().toLowerCase() : '';
+  if (
+    message.messageType === 'thought' ||
+    metadataMessageType === 'thought' ||
+    metadata.isReasoning === true
+  ) {
+    return false;
+  }
+  return (
+    message.messageType === 'message' ||
+    metadataMessageType === 'message' ||
+    metadata.fromRespondToUserTool === true ||
+    metadata.providerExitAutoFinalized === true ||
+    metadata.source === 'respond_to_user'
+  );
+};
+
 const assistantDeliveryRank = (message: SessionMessage): number => {
-  if (message.messageType === 'message') {
-    return 2;
+  const metadata = asMessageMetadata(message);
+  if (metadata.source === 'respond_to_user' || metadata.fromRespondToUserTool === true) {
+    return 3;
   }
   if (message.messageType === 'thought') {
     return 0;
   }
+  if (metadata.providerExitAutoFinalized === true) {
+    return 1;
+  }
+  if (message.messageType === 'message') {
+    return 2;
+  }
   return 1;
+};
+
+const preferAssistantDelivery = (
+  existing: SessionMessage,
+  incoming: SessionMessage
+): SessionMessage => {
+  const existingRank = assistantDeliveryRank(existing);
+  const incomingRank = assistantDeliveryRank(incoming);
+  const existingText = normalizeComparableMessageText(existing);
+  const incomingText = normalizeComparableMessageText(incoming);
+  const preferred =
+    incomingRank === existingRank
+      ? incomingText.length >= existingText.length
+        ? incoming
+        : existing
+      : incomingRank > existingRank
+        ? incoming
+        : existing;
+  const merged = preferMessageForDuplicate(
+    preferred === existing ? existing : incoming,
+    preferred === existing ? incoming : existing
+  );
+  const preferredId = getExplicitMessageId(preferred);
+  return {
+    ...merged,
+    ...preferred,
+    ...(preferredId ? { id: preferredId } : {}),
+  };
 };
 
 const collapseEquivalentAssistantDeliveries = (messages: SessionMessage[]): SessionMessage[] => {
@@ -603,7 +668,7 @@ const collapseEquivalentAssistantDeliveries = (messages: SessionMessage[]): Sess
       collapsed.push(message);
       continue;
     }
-    const matchIndex = collapsed.findIndex(existing => {
+    const overlapIndex = collapsed.findIndex(existing => {
       if (existing.role !== 'assistant') {
         return false;
       }
@@ -613,29 +678,16 @@ const collapseEquivalentAssistantDeliveries = (messages: SessionMessage[]): Sess
       }
       return userMessagesAreClose(existing, message);
     });
-    if (matchIndex === -1) {
-      collapsed.push(message);
+    if (overlapIndex !== -1) {
+      collapsed[overlapIndex] = preferAssistantDelivery(collapsed[overlapIndex]!, message);
       continue;
     }
-    const existing = collapsed[matchIndex]!;
-    const preferred =
-      assistantDeliveryRank(message) === assistantDeliveryRank(existing)
-        ? content.length >= normalizeComparableMessageText(existing).length
-          ? message
-          : existing
-        : assistantDeliveryRank(message) > assistantDeliveryRank(existing)
-          ? message
-          : existing;
-    const merged = preferMessageForDuplicate(
-      preferred === existing ? existing : message,
-      preferred === existing ? message : existing
-    );
-    const preferredId = getExplicitMessageId(preferred);
-    collapsed[matchIndex] = {
-      ...merged,
-      ...preferred,
-      ...(preferredId ? { id: preferredId } : {}),
-    };
+    const previous = collapsed[collapsed.length - 1];
+    if (previous && isAssistantTurnFinalMessage(previous) && isAssistantTurnFinalMessage(message)) {
+      collapsed[collapsed.length - 1] = preferAssistantDelivery(previous, message);
+      continue;
+    }
+    collapsed.push(message);
   }
   return collapsed;
 };
@@ -742,8 +794,14 @@ export const mergeConversationPreservingLocalState = (
     }
   });
 
+  const incomingTimestamps = nextMessages
+    .map(message => normalizeDialogTimestamp(message.timestamp))
+    .filter(timestamp => timestamp > 0);
+  const incomingWindowStart = incomingTimestamps.length > 0 ? Math.min(...incomingTimestamps) : 0;
+  const incomingWindowEnd = incomingTimestamps.length > 0 ? Math.max(...incomingTimestamps) : 0;
+  const incomingIsPartialNewestPage = hasPartialMessageWindow(sanitizedConversation);
   const shouldPreserveExistingMessages =
-    existingMessages.length > nextMessages.length || hasPartialMessageWindow(sanitizedConversation);
+    existingMessages.length > nextMessages.length || incomingIsPartialNewestPage;
   const preservedMessages = existingMessages.filter(message => {
     if (message.clientMessageId && incomingClientIds.has(message.clientMessageId)) {
       return false;
@@ -754,7 +812,17 @@ export const mergeConversationPreservingLocalState = (
     if (message.status === 'queued' || (message.role === 'user' && message.clientMessageId)) {
       return true;
     }
-    return shouldPreserveExistingMessages;
+    if (!shouldPreserveExistingMessages) {
+      return false;
+    }
+    if (!incomingIsPartialNewestPage || incomingWindowEnd <= 0) {
+      return true;
+    }
+    const timestamp = normalizeDialogTimestamp(message.timestamp);
+    // A newest-page snapshot is authoritative inside its window. Keep older already-loaded
+    // history and live messages that arrived after the snapshot; drop stale copies from a
+    // previous newest page that would freeze the transcript at an earlier point.
+    return timestamp < incomingWindowStart || timestamp > incomingWindowEnd;
   });
   const mergedMessages = dedupeSessionMessages(
     preservedMessages.length === 0

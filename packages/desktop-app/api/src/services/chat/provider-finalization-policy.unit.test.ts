@@ -131,4 +131,45 @@ describe('provider finalization recovery policy', () => {
       ])
     ).toBe(true);
   });
+
+  it('treats a successful respond_to_user tool as the durable handoff', () => {
+    expect(
+      hasDurableVisibleAssistantReplyAfterLatestUserMessage([
+        { role: 'user', content: 'Show mini chat suggestions' },
+        {
+          role: 'tool',
+          tool_name: 'p1_system',
+          content: 'OK',
+          arguments: { action: 'respond_to_user', finalMessage: 'Done.' },
+        },
+      ])
+    ).toBe(true);
+  });
+
+  it('does not treat a failed or pending respond_to_user tool as the durable handoff', () => {
+    expect(
+      hasDurableVisibleAssistantReplyAfterLatestUserMessage([
+        { role: 'user', content: 'Show mini chat suggestions' },
+        {
+          role: 'tool',
+          tool_name: 'p1_system',
+          content:
+            'proof.imageAssetUri must be an agent/session-scoped /session-assets/... image URI.',
+          arguments: { action: 'respond_to_user', finalMessage: 'Done.' },
+        },
+      ])
+    ).toBe(false);
+    expect(
+      hasDurableVisibleAssistantReplyAfterLatestUserMessage([
+        { role: 'user', content: 'Show mini chat suggestions' },
+        {
+          role: 'tool',
+          tool_name: 'p1_system',
+          content: 'PENDING_EXECUTION',
+          arguments: { action: 'respond_to_user', finalMessage: 'Done.' },
+          metadata: { isExecuting: true },
+        },
+      ])
+    ).toBe(false);
+  });
 });

@@ -33,6 +33,22 @@ import {
   stripConversationSnapshots,
 } from './chatDialogStateHelpers';
 
+const resolveLatestMessageMs = (
+  messages: Array<{ timestamp?: unknown }> | undefined
+): number | null => {
+  let latest: number | null = null;
+  for (const message of messages ?? []) {
+    const timestampMs = resolveTimestampMs(message.timestamp);
+    if (!Number.isFinite(timestampMs)) {
+      continue;
+    }
+    if (latest === null || timestampMs > latest) {
+      latest = timestampMs;
+    }
+  }
+  return latest;
+};
+
 const defaultHistoryPaginationState = () => ({
   loadedMessages: 0,
   loadedToolExecutions: 0,
@@ -272,6 +288,11 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
             return prev;
           }
           if (options?.fromServer && prevCount > nextCount) {
+            const prevLastMs = resolveLatestMessageMs(prev.messages ?? []);
+            const nextLastMs = resolveLatestMessageMs(mergedConversationForState.messages ?? []);
+            if (nextLastMs !== null && (prevLastMs === null || nextLastMs > prevLastMs)) {
+              return mergedConversationForState;
+            }
             const nextFinalMessageMs = resolveLatestAssistantFinalMessageMs(
               mergedConversationForState.messages ?? []
             );
@@ -546,9 +567,9 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         return;
       }
       if (cachedMessageCount > 0 && existingConversation) {
-        hydratedSessionsRef.current.add(targetSessionId);
         initializeSessionFromConversation(existingConversation, { fromServer: false });
         if (
+          !force &&
           shouldSkipSessionHydrationFetch({
             cachedMessageCount,
             lastHydratedAt: lastStoreHydratedAt || hydrationCompletedAtRef.current[targetSessionId],
@@ -567,10 +588,8 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         return;
       }
 
-      // Skip if already hydrated and not forcing, unless the conversation store lost the entry
-      if (!force && hydratedSessionsRef.current.has(targetSessionId) && existingConversation) {
-        return;
-      }
+      // A local cache is only a paint hint. After the TTL expires, refetch even if this
+      // dialog instance already adopted that cache, or the transcript stays frozen.
 
       // Skip if request is already inflight to prevent duplicate concurrent requests
       if (hydrationInflightRef.current[targetSessionId]) {

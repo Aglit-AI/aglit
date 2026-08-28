@@ -217,14 +217,38 @@ const isAssistantFinalMessage = (
       : undefined;
   const metadataMessageType =
     typeof metadata?.messageType === 'string' ? metadata.messageType.trim().toLowerCase() : '';
+  if (message.messageType === 'thought' || metadataMessageType === 'thought') {
+    return false;
+  }
   return (
     message.messageType === 'message' ||
     metadataMessageType === 'message' ||
     metadata?.fromRespondToUserTool === true ||
     metadata?.fromRequestClarificationTool === true ||
     metadata?.fromSpeakTool === true ||
-    metadata?.fromVoiceSpeech === true
+    metadata?.fromVoiceSpeech === true ||
+    metadata?.providerExitAutoFinalized === true ||
+    metadata?.source === 'respond_to_user'
   );
+};
+
+const assistantFinalPreference = (
+  message: SessionConversation['messages'][number] | null | undefined
+): number => {
+  if (!message) {
+    return -1;
+  }
+  const metadata =
+    message.metadata && typeof message.metadata === 'object'
+      ? (message.metadata as Record<string, unknown>)
+      : {};
+  if (metadata.source === 'respond_to_user' || metadata.fromRespondToUserTool === true) {
+    return 2;
+  }
+  if (metadata.providerExitAutoFinalized === true) {
+    return 0;
+  }
+  return isAssistantFinalMessage(message) ? 1 : -1;
 };
 
 const isAssistantThoughtMessage = (
@@ -535,10 +559,92 @@ export function buildTimelineItems(
     }
     return stripNamespaceMarkers(candidate);
   };
+  const resolveRespondToUserResultText = (tool: ToolExecutionRecord): string => {
+    const result = tool.result as unknown;
+    if (typeof result === 'string') {
+      return result.trim();
+    }
+    if (result && typeof result === 'object') {
+      const record = result as Record<string, unknown>;
+      if (typeof record.content === 'string') {
+        return record.content.trim();
+      }
+      if (Array.isArray(record.content)) {
+        return record.content
+          .map(part =>
+            part &&
+            typeof part === 'object' &&
+            typeof (part as { text?: unknown }).text === 'string'
+              ? ((part as { text: string }).text ?? '')
+              : typeof part === 'string'
+                ? part
+                : ''
+          )
+          .join('\n')
+          .trim();
+      }
+    }
+    return '';
+  };
+  const isSuccessfulRespondToUserTool = (tool: ToolExecutionRecord): boolean => {
+    if (tool.isError === true) {
+      return false;
+    }
+    const resultText = resolveRespondToUserResultText(tool);
+    if (resultText === 'PENDING_EXECUTION' || resultText === 'PENDING_APPROVAL') {
+      return false;
+    }
+    const contextStatus =
+      typeof tool.toolExecutionContext?.status === 'string'
+        ? tool.toolExecutionContext.status.trim().toLowerCase()
+        : '';
+    const metadataStatus =
+      typeof (tool.metadata as Record<string, unknown> | undefined)?.status === 'string'
+        ? String((tool.metadata as Record<string, unknown>).status)
+            .trim()
+            .toLowerCase()
+        : '';
+    const status =
+      typeof tool.status === 'string'
+        ? tool.status.trim().toLowerCase()
+        : contextStatus || metadataStatus;
+    if (
+      status === 'error' ||
+      status === 'executing' ||
+      status === 'pending' ||
+      status === 'running'
+    ) {
+      return false;
+    }
+    if (!resultText) {
+      return status === 'completed' || status === 'success' || status === '';
+    }
+    if (/^(ok|success)$/i.test(resultText)) {
+      return true;
+    }
+    if (resultText.startsWith('{') || resultText.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(resultText) as Record<string, unknown>;
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          return false;
+        }
+        if (parsed.success === false || parsed.isError === true || parsed.error) {
+          return false;
+        }
+        return parsed.success === true || parsed.action === 'respond_to_user';
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  };
   const resolveRespondToUserText = (tool: ToolExecutionRecord): string | null => {
     const normalizedToolId = normalizeToolIdentifier(tool.toolId || tool.toolName || '');
     const action = resolveToolAction(tool).toLowerCase();
     if (normalizedToolId !== 'p1_system' || action !== 'respond_to_user') {
+      return null;
+    }
+    if (!isSuccessfulRespondToUserTool(tool)) {
       return null;
     }
     const rawArgs = tool.arguments as Record<string, unknown> | undefined;
@@ -795,6 +901,31 @@ export function buildTimelineItems(
           // Skip this message as it overlaps with an existing one
           return;
         }
+        const lastItem = items[items.length - 1];
+        if (
+          isAssistantFinalMessage(displayMessage) &&
+          lastItem?.type === 'message' &&
+          isAssistantFinalMessage(lastItem.data as SessionMessage)
+        ) {
+          const existingFinal = lastItem.data as SessionMessage;
+          const existingText = resolveContentText(existingFinal.content).trim();
+          const preferIncoming =
+            assistantFinalPreference(displayMessage) === assistantFinalPreference(existingFinal)
+              ? messageText.length >= existingText.length
+              : assistantFinalPreference(displayMessage) > assistantFinalPreference(existingFinal);
+          if (preferIncoming) {
+            lastItem.data = displayMessage;
+            lastItem.timestamp = new Date(displayMessage.timestamp);
+            if (existingText) {
+              const existingIndex = seenAssistantContent.indexOf(existingText);
+              if (existingIndex >= 0) {
+                seenAssistantContent.splice(existingIndex, 1);
+              }
+            }
+            seenAssistantContent.push(messageText);
+          }
+          return;
+        }
         seenAssistantContent.push(messageText);
       }
 
@@ -861,6 +992,16 @@ export function buildTimelineItems(
         message.text.trim() === text.trim()
     );
   };
+  const hasAssistantFinalInTurn = (toolTimestamp: number): boolean => {
+    const effectiveTimestamp =
+      Number.isFinite(toolTimestamp) && toolTimestamp > 0
+        ? toolTimestamp
+        : Number.POSITIVE_INFINITY;
+    const { startMs, endMs } = findMessageWindow(effectiveTimestamp);
+    return assistantFinalMessages.some(
+      message => message.timestamp > startMs && message.timestamp < endMs
+    );
+  };
   if (session.toolExecutions?.length) {
     const assistantTextTools = filterExecuteToolsChildExecutions(session.toolExecutions);
     const filteredAssistantTextTools = hidePrewarmGreeting
@@ -889,10 +1030,12 @@ export function buildTimelineItems(
       ) {
         return;
       }
-      // A provider final elsewhere in this user turn must not suppress a distinct terminal
-      // action. Only skip synthesis when the same text is already represented by a final message
-      // in this exact turn. Distinct speak/respond/clarification executions intentionally retain
-      // distinct cards, even when their text repeats.
+      // A provider final elsewhere in this user turn must not suppress a distinct speak or
+      // clarification card. respond_to_user retries and provider-exit auto-finals in the same
+      // turn collapse onto the existing final.
+      if (respondToUserText && hasAssistantFinalInTurn(toolTimestamp)) {
+        return;
+      }
       if (hasMatchingAssistantFinalMessage(toolTimestamp, messageText)) {
         return;
       }

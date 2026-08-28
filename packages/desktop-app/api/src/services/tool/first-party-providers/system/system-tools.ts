@@ -51,6 +51,7 @@ import {
 import {
   buildDeferredActionAudit,
   buildDeferredActionResult,
+  isPendingNativeApprovalRecord,
 } from '../../deferred-tool-result-contract';
 import {
   cropProofImage,
@@ -4566,7 +4567,8 @@ export class SystemToolsProvider {
         ? (parsed.metadata as Record<string, unknown>)
         : {};
 
-    const isExecuting = metadata.isExecuting === true;
+    const pendingNativeApproval = isPendingNativeApprovalRecord(parsed as Record<string, unknown>);
+    const isExecuting = pendingNativeApproval ? true : metadata.isExecuting === true;
     const isError = parsed.isError === true || response.isError === true;
     const toolName =
       typeof request.toolName === 'string'
@@ -4588,6 +4590,7 @@ export class SystemToolsProvider {
         : null;
 
     const orphanedExecutionDetected =
+      !pendingNativeApproval &&
       isExecuting &&
       isToolExecutionStillActive === false &&
       toolRecordAgeMs >= ORPHANED_EXECUTION_MIN_AGE_MS;

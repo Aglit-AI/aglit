@@ -58,6 +58,7 @@ import {
 } from './session-timeline-log';
 import { readSessionAgentIdFromPath, resolveSessionPath } from './session-path-resolver';
 import { isSessionActive, wasSessionFinalized } from './chat-orchestrator-service';
+import { isSuccessfulTerminalSystemToolResult } from './provider-finalization-policy';
 import { getManagedRemoteAccessDeviceOverrides } from '../remote/remote-access-service';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
@@ -4852,7 +4853,7 @@ ${toolsList}
       }
     }
 
-    return messages;
+    return this.collapseConsecutiveAssistantFinals(messages);
   }
 
   private extractFinalizationMetadata(messages: SessionMessage[]): {
@@ -6727,11 +6728,14 @@ ${toolsList}
       entry.metadata && typeof entry.metadata === 'object'
         ? (entry.metadata as Record<string, unknown>)
         : undefined;
-    if (entry.is_error === true || metadata?.isExecuting === true) {
-      return null;
-    }
-    const toolContent = typeof entry.content === 'string' ? entry.content.trim() : '';
-    if (toolContent === 'PENDING_EXECUTION') {
+    if (
+      !isSuccessfulTerminalSystemToolResult({
+        content: entry.content,
+        is_error: entry.is_error,
+        isError: (entry as ConversationLogEntry & { isError?: boolean }).isError,
+        metadata,
+      })
+    ) {
       return null;
     }
     const finalMessage =
@@ -6742,6 +6746,74 @@ ${toolsList}
           : '';
     const trimmed = finalMessage.trim();
     return trimmed.length > 0 ? trimmed : null;
+  }
+
+  private isHydratedAssistantFinal(message: SessionMessage): boolean {
+    if (message.role !== 'assistant') {
+      return false;
+    }
+    const metadata =
+      message.metadata && typeof message.metadata === 'object'
+        ? (message.metadata as Record<string, unknown>)
+        : {};
+    const metadataMessageType =
+      typeof metadata.messageType === 'string' ? metadata.messageType.trim().toLowerCase() : '';
+    if (
+      message.messageType === 'thought' ||
+      metadataMessageType === 'thought' ||
+      metadata.isReasoning === true
+    ) {
+      return false;
+    }
+    return (
+      message.messageType === 'message' ||
+      metadataMessageType === 'message' ||
+      metadata.fromRespondToUserTool === true ||
+      metadata.providerExitAutoFinalized === true ||
+      metadata.source === 'respond_to_user'
+    );
+  }
+
+  private assistantFinalPreference(message: SessionMessage): number {
+    const metadata =
+      message.metadata && typeof message.metadata === 'object'
+        ? (message.metadata as Record<string, unknown>)
+        : {};
+    if (metadata.source === 'respond_to_user' || metadata.fromRespondToUserTool === true) {
+      return 2;
+    }
+    if (metadata.providerExitAutoFinalized === true) {
+      return 0;
+    }
+    return 1;
+  }
+
+  private collapseConsecutiveAssistantFinals(messages: SessionMessage[]): SessionMessage[] {
+    const collapsed: SessionMessage[] = [];
+    for (const message of messages) {
+      const previous = collapsed[collapsed.length - 1];
+      if (
+        previous &&
+        this.isHydratedAssistantFinal(previous) &&
+        this.isHydratedAssistantFinal(message)
+      ) {
+        const previousRank = this.assistantFinalPreference(previous);
+        const incomingRank = this.assistantFinalPreference(message);
+        const previousText = typeof previous.content === 'string' ? previous.content.trim() : '';
+        const incomingText = typeof message.content === 'string' ? message.content.trim() : '';
+        collapsed[collapsed.length - 1] =
+          incomingRank === previousRank
+            ? incomingText.length >= previousText.length
+              ? message
+              : previous
+            : incomingRank > previousRank
+              ? message
+              : previous;
+        continue;
+      }
+      collapsed.push(message);
+    }
+    return collapsed;
   }
 }
 

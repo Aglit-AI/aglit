@@ -2,6 +2,7 @@ import {
   buildDeferredActionAudit,
   buildDeferredActionResult,
   buildDeferredPendingReceipt,
+  isPendingNativeApprovalRecord,
 } from './deferred-tool-result-contract';
 
 describe('deferred tool result contract', () => {
@@ -88,5 +89,26 @@ describe('deferred tool result contract', () => {
       })
     );
     expect(result.fallbackHint).toBe('Reuse tab 42.');
+  });
+
+  it('recognizes pending native approval records as still blocked', () => {
+    expect(
+      isPendingNativeApprovalRecord({
+        content: 'PENDING_APPROVAL',
+        metadata: { approvalStatus: 'pending', isExecuting: false },
+      })
+    ).toBe(true);
+    expect(
+      isPendingNativeApprovalRecord({
+        response: { status: 'pending_approval' },
+        metadata: { isExecuting: false },
+      })
+    ).toBe(true);
+    expect(
+      isPendingNativeApprovalRecord({
+        metadata: { isExecuting: false, approvalStatus: 'approved' },
+        response: { content: [{ type: 'text', text: 'pushed' }] },
+      })
+    ).toBe(false);
   });
 });

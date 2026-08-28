@@ -1296,6 +1296,68 @@ describe('SystemToolsProvider voice helpers', () => {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
   });
+
+  it('keeps pending native approvals pending instead of completing or orphaning them', async () => {
+    const provider = createProviderWithStubs({
+      agentService: {
+        isToolExecutionActiveForSession: jest.fn().mockReturnValue(false) as any,
+      } as any,
+    });
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `tool-result-approval-${Date.now()}-`));
+    const agentId = 'root-agent';
+    const sessionId = 'session-tool-approval';
+    const toolExecutionId = 'exec-pending-approval';
+    const toolUseDir = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId, 'tool-use');
+    const toolUseFilePath = path.join(toolUseDir, `2026-08-28T00-00-00Z_${toolExecutionId}.json`);
+
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tmpRoot);
+    try {
+      fs.mkdirSync(toolUseDir, { recursive: true });
+      fs.writeFileSync(
+        toolUseFilePath,
+        JSON.stringify(
+          {
+            request: {
+              toolName: 'p1_terminal',
+              arguments: {
+                action: 'type',
+                x_aglit_ai_approval_request: 'Approve deploying the canary?',
+              },
+            },
+            response: { status: 'pending_approval', approvalRequired: true },
+            content: 'PENDING_APPROVAL',
+            isError: false,
+            metadata: { isExecuting: false, approvalStatus: 'pending' },
+          },
+          null,
+          2
+        ),
+        'utf-8'
+      );
+      const staleDate = new Date(Date.now() - 5 * 60 * 1000);
+      fs.utimesSync(toolUseFilePath, staleDate, staleDate);
+
+      const result = await provider.executeTool(
+        'p1_system',
+        { action: 'view_tool_result', toolExecutionId },
+        { id: 'exec-view-pending-approval', sessionId, agentId } as any
+      );
+
+      expect(result.isError).toBe(false);
+      const payload = parseToolJson(result);
+      expect(payload.status).toBe('pending');
+      expect(payload.isExecuting).toBe(true);
+      expect(payload.orphanedExecution).toBeUndefined();
+      expect(payload.nextStepHint).toContain('still executing');
+
+      const unchanged = JSON.parse(fs.readFileSync(toolUseFilePath, 'utf-8'));
+      expect(unchanged.metadata.orphanedExecution).toBeUndefined();
+      expect(unchanged.metadata.approvalStatus).toBe('pending');
+    } finally {
+      userDataSpy.mockRestore();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('SystemToolsProvider approval gating', () => {
