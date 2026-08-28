@@ -455,6 +455,9 @@ export function buildSessionAssetUrl(
 
   const normalized = normalizeCandidate(candidate.trim());
   const hostFilePath = absoluteHostFilePathToSessionAssets(normalized, options?.hostFileContext);
+  if (isLikelyHostFilePath(normalized) && !hostFilePath) {
+    return undefined;
+  }
   const effectiveCandidate = hostFilePath ?? normalized;
 
   if (

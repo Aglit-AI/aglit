@@ -1274,12 +1274,21 @@ const extractSessionIdFromPath = (path: string): string | null => {
       }
     }
 
-    const chatPathMatch = normalizeRequestPath(path).match(/\/chats\/([^/?#]+)(?:\/|$)/);
-    if (!chatPathMatch?.[1]) {
-      return null;
+    const normalizedPath = normalizeRequestPath(path);
+    const pathMatches = [
+      normalizedPath.match(/\/chats\/([^/?#]+)(?:\/|$)/),
+      normalizedPath.match(/\/session-assets\/(?:sessions\/|[^/?#]+\/sessions\/)([^/?#]+)(?:\/|$)/),
+    ];
+    for (const pathMatch of pathMatches) {
+      if (!pathMatch?.[1]) {
+        continue;
+      }
+      const decoded = decodeURIComponent(pathMatch[1]).trim();
+      if (decoded.length > 0) {
+        return decoded;
+      }
     }
-    const decoded = decodeURIComponent(chatPathMatch[1]).trim();
-    return decoded.length > 0 ? decoded : null;
+    return null;
   } catch {
     return null;
   }
@@ -2012,6 +2021,7 @@ const makeRequest = async <T>(
 
   const headers = await buildHeaders(context, path, method, payload, {
     ...options,
+    sessionId: options?.sessionId?.trim() || requestSessionId || undefined,
     ...(remoteSessionTokenForEncryptedPayload
       ? { remoteSessionTokenOverride: remoteSessionTokenForEncryptedPayload }
       : {}),
@@ -2538,6 +2548,7 @@ const makeRawRequest = async (
 
   const headers = await buildHeaders(context, path, method, payload, {
     ...options,
+    sessionId: options?.sessionId?.trim() || requestSessionId || undefined,
     ...(remoteSessionTokenForEncryptedPayload
       ? { remoteSessionTokenOverride: remoteSessionTokenForEncryptedPayload }
       : {}),
@@ -2643,7 +2654,6 @@ const makeRawRequest = async (
     if (!remoteDecryptRecoveryAttempted) {
       const shouldRepair =
         response.status === 401 ||
-        response.status === 400 ||
         reason === 'client_key_mismatch' ||
         reason === 'e2e_decrypt_failed' ||
         reason === 'no_encryption_key' ||

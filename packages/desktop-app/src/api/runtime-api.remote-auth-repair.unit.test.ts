@@ -184,8 +184,8 @@ import {
   resetDesktopStreamStartRequestCoalescingForTests,
 } from './runtime-api';
 
-const createMockResponse = (status: number, body: unknown) =>
-  ({
+const createMockResponse = (status: number, body: unknown): Response => {
+  const response = {
     ok: status >= 200 && status < 300,
     status,
     statusText: status === 200 ? 'OK' : 'Unauthorized',
@@ -194,7 +194,10 @@ const createMockResponse = (status: number, body: unknown) =>
         name.toLowerCase() === 'content-type' ? 'application/json; charset=utf-8' : null,
     },
     text: async () => JSON.stringify(body),
-  }) as Response;
+  } as Response;
+  response.clone = () => response;
+  return response;
+};
 
 describe('RuntimeAPI remote encrypted auth repair', () => {
   beforeEach(() => {
@@ -461,6 +464,50 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
       String(url).includes('/remote-access/api/chats/session-test/remote-desktop/webrtc/input')
     );
     expect(inputCalls).toHaveLength(1);
+  });
+
+  it('does not repair raw validation failures and scopes the request to its session', async () => {
+    let assetRequestReturned = false;
+    let postFailureAuthRequests = 0;
+    (global.fetch as jest.Mock).mockReset();
+    (global.fetch as jest.Mock).mockImplementation(async (url: string) => {
+      if (String(url).includes('/remote-access/api/auth')) {
+        if (assetRequestReturned) {
+          postFailureAuthRequests += 1;
+        }
+        return createMockResponse(200, {
+          authenticated: true,
+          authenticatedEmail: 'qa@example.com',
+          sessionId: 'session-auth',
+          sessionToken: 'token-auth',
+          serverEncryptionPublicKey: 'server-public-auth',
+        });
+      }
+
+      if (String(url).includes('/session-assets/sessions/session-test/')) {
+        assetRequestReturned = true;
+        return createMockResponse(400, {
+          error: 'Bad Request',
+          message: 'Could not determine agent. Ensure agentId is provided.',
+          code: 'AGENT_RESOLUTION_FAILED',
+        });
+      }
+
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const api = new RuntimeAPI({ context: 'remote', agentId: 'agent-test' });
+    const response = await api.fetchRaw(
+      'GET',
+      '/session-assets/sessions/session-test/browsers/browser-test/frame.png'
+    );
+
+    expect(response.status).toBe(400);
+    expect(postFailureAuthRequests).toBe(0);
+    const assetCall = (global.fetch as jest.Mock).mock.calls.find(([url]) =>
+      String(url).includes('/session-assets/sessions/session-test/')
+    );
+    expect(assetCall?.[1].headers['X-Aglit-Runtime-Session-Id']).toBe('session-test');
   });
 
   it('does not sign the public remote auth endpoint before key bootstrap exists', async () => {
