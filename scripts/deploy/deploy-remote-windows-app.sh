@@ -276,7 +276,7 @@ disable_physical_host_runtime() {
 public_remote_access_health_ready() {
   local device_id="$1"
   local expected_runtime_user="${2:-}"
-  local health_url="https://${device_id}-api.aglit.ai/remote-access/api/health"
+  local health_url="https://$device_id-api.aglit.ai/remote-access/api/health"
   local health_raw
   health_raw="$(curl -fsS --max-time 12 "$health_url" 2>/dev/null || true)"
   printf '%s' "$health_raw" | EXPECTED_DEVICE_ID="$device_id" EXPECTED_RUNTIME_USER="$expected_runtime_user" node -e '

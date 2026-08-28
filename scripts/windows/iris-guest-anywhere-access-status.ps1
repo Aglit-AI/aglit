@@ -89,9 +89,25 @@ Invoke-Command -VMName 'Aglit-Windows-VM' -Credential (
     return $result.result
   }
 
+  $cloudflared = @(Get-CimInstance Win32_Process -Filter "Name='cloudflared.exe'" -ErrorAction SilentlyContinue |
+    Select-Object ProcessId, SessionId, CommandLine)
+  $listeners = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
+    Where-Object { $_.LocalPort -in @(49117, 49118, 49119) } |
+    Select-Object LocalAddress, LocalPort, OwningProcess)
+  $settings = Invoke-SdkIpc -Method 'GET' -Path '/system/settings'
+  $userSettings = Invoke-SdkIpc -Method 'GET' -Path '/system/user-settings'
+  $remoteUserAccess = Invoke-SdkIpc -Method 'GET' -Path '/system/remote-user-access'
+
   [pscustomobject]@{
-    Settings = Invoke-SdkIpc -Method 'GET' -Path '/system/settings'
-    UserSettings = Invoke-SdkIpc -Method 'GET' -Path '/system/user-settings'
-    RemoteUserAccess = Invoke-SdkIpc -Method 'GET' -Path '/system/remote-user-access'
-  } | ConvertTo-Json -Depth 10
+    CloudflaredCount = $cloudflared.Count
+    Cloudflared = $cloudflared
+    ListenerCount = $listeners.Count
+    Listeners = $listeners
+    DeviceId = $settings.deviceId
+    DeviceName = $settings.deviceName
+    RemoteAccessDeviceId = $settings.remoteAccessDeviceId
+    RemoteAccessDeviceName = $settings.remoteAccessDeviceName
+    EnableAnywhereAccess = $userSettings.enableAnywhereAccess
+    RemoteUserAccessStatus = $remoteUserAccess.status
+  } | ConvertTo-Json -Depth 5 -Compress
 }

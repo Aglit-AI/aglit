@@ -1,7 +1,11 @@
 $ErrorActionPreference = 'Stop'
 $password = ConvertTo-SecureString 'REDACTED_GUEST_PASSWORD' -AsPlainText -Force
-$cred = New-Object System.Management.Automation.PSCredential('User', $password)
-Invoke-Command -VMName 'Aglit-Windows-VM' -Credential $cred -ScriptBlock {
+$credentialCandidates = @('User', 'aglit')
+$lastError = $null
+foreach ($userName in $credentialCandidates) {
+  try {
+    $cred = New-Object System.Management.Automation.PSCredential($userName, $password)
+    Invoke-Command -VMName 'Aglit-Windows-VM' -Credential $cred -ScriptBlock {
   $root = 'C:\Users\User'
   $paths = @(
     (Join-Path $root 'startup-marker.txt'),
@@ -34,3 +38,10 @@ Invoke-Command -VMName 'Aglit-Windows-VM' -Credential $cred -ScriptBlock {
     logs = $logs
   } | ConvertTo-Json -Depth 6
 }
+    return
+  } catch {
+    $lastError = $_
+  }
+}
+
+throw $lastError

@@ -1615,18 +1615,35 @@ if (-not [string]::IsNullOrWhiteSpace($backupPath) -and (Test-Path -LiteralPath 
     }
     $securePassword = ConvertTo-SecureString $guestPassword -AsPlainText -Force
     $credential = [pscredential]::new($guestUser, $securePassword)
-    $runtimeKeyPath = "C:\\Users\\$targetRuntimeUser\\AppData\\Roaming\\Aglit AI\\app-rsa-key.pem"
     $identityDeadline = (Get-Date).AddMinutes(5)
     $identitySeeded = $false
     do {
       try {
-        Invoke-Command -VMName $vmName -Credential $credential -ArgumentList $runtimeKeyPath,$targetDevicePrivateKeyBase64 -ScriptBlock {
-          param($KeyPath, $KeyBase64)
-          $parent = Split-Path -Parent $KeyPath
-          New-Item -ItemType Directory -Path $parent -Force | Out-Null
-          [System.IO.File]::WriteAllBytes($KeyPath, [Convert]::FromBase64String($KeyBase64))
-          if ((Get-Item -LiteralPath $KeyPath -ErrorAction Stop).Length -le 0) {
-            throw 'Managed device identity key is empty after write'
+        Invoke-Command -VMName $vmName -Credential $credential -ArgumentList $targetDevicePrivateKeyBase64,$targetRuntimeUser -ScriptBlock {
+          param($KeyBase64, $RuntimeUser)
+          $bytes = [Convert]::FromBase64String($KeyBase64)
+          $targets = New-Object System.Collections.Generic.List[string]
+          if ($env:APPDATA) {
+            $targets.Add((Join-Path $env:APPDATA 'Aglit AI\app-rsa-key.pem'))
+          }
+          if ($env:USERPROFILE) {
+            $targets.Add((Join-Path $env:USERPROFILE 'AppData\Roaming\Aglit AI\app-rsa-key.pem'))
+          }
+          if (-not [string]::IsNullOrWhiteSpace($RuntimeUser)) {
+            $targets.Add("C:\Users\$RuntimeUser\AppData\Roaming\Aglit AI\app-rsa-key.pem")
+          }
+          $written = 0
+          foreach ($keyPath in ($targets | Select-Object -Unique)) {
+            $parent = Split-Path -Parent $keyPath
+            New-Item -ItemType Directory -Path $parent -Force | Out-Null
+            [System.IO.File]::WriteAllBytes($keyPath, $bytes)
+            if ((Get-Item -LiteralPath $keyPath -ErrorAction Stop).Length -le 0) {
+              throw "Managed device identity key is empty after write: $keyPath"
+            }
+            $written += 1
+          }
+          if ($written -lt 1) {
+            throw 'Managed device identity key had no APPDATA/user-profile target'
           }
         } -ErrorAction Stop
         $identitySeeded = $true
