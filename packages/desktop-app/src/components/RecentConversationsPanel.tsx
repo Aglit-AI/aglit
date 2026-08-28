@@ -198,9 +198,9 @@ const sanitizeTitle = (title?: string | null, fallback?: string): string => {
   return cleanedFallback || fallback || '';
 };
 
-const resolveAgentInitial = (agentName?: string | null, agentId?: string | null): string => {
+const resolveAgentInitials = (agentName?: string | null, agentId?: string | null): string => {
   const label = collapseDisplayText(agentName) || collapseDisplayText(agentId) || 'A';
-  return label.match(/[A-Za-z0-9]/)?.[0]?.toUpperCase() ?? 'A';
+  return label.slice(0, 2).toUpperCase();
 };
 
 const resolveRowTitle = (summary: P1ChatConversationSummary, fallback?: string): string => {
@@ -2237,10 +2237,10 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                               onError={() => markPreviewFrameAsFailed(summary.id, previewFrameSrc)}
                             />
                             <span
-                              className="absolute bottom-0 right-0 flex h-4 w-4 items-center justify-center rounded-full border border-white bg-black text-[9px] font-semibold leading-none text-white shadow-sm"
+                              className="absolute bottom-0 right-0 flex h-5 w-5 items-center justify-center rounded-full border border-white bg-black text-[8px] font-semibold leading-none text-white shadow-sm"
                               aria-hidden="true"
                             >
-                              {resolveAgentInitial(summary.agentName, summary.agentId)}
+                              {resolveAgentInitials(summary.agentName, summary.agentId)}
                             </span>
                           </>
                         ) : customTag === 'agent-test' ? (
