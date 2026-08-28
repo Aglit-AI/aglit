@@ -2683,7 +2683,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
     const checkWidth = () => {
       // Switch to swipeable mode when container is less than 400px
-      setIsNarrowWidth(container.offsetWidth < 400);
+      const nextIsNarrow = container.offsetWidth < 400;
+      setIsNarrowWidth(previous => (previous === nextIsNarrow ? previous : nextIsNarrow));
     };
 
     checkWidth();
@@ -2744,8 +2745,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const canStepNext = examplePhraseCount > visibleExampleCount && exampleOffset < maxExampleOffset;
 
   const [compactCarouselPageIndex, setCompactCarouselPageIndex] = useState(0);
-  const carouselCleanupRef = useRef<(() => void) | null>(null);
   const compactCarouselNodeRef = useRef<HTMLDivElement | null>(null);
+  const [compactCarouselNode, setCompactCarouselNode] = useState<HTMLDivElement | null>(null);
   const compactCarouselPageIndexRef = useRef(0);
   const autoSwipeRafRef = useRef<number | null>(null);
   const [carouselAutoSwipeDisabled, setCarouselAutoSwipeDisabled] = useState(false);
@@ -2777,88 +2778,86 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     }
     carouselAutoSwipeDisabledRef.current = false;
     setCarouselAutoSwipeDisabled(false);
-  }, [isDialogOpen, session.id, trimmedExamplePhrases]);
+  }, [examplePhraseCount, isDialogOpen, session.id]);
 
   // Calculate number of pages (groups of 3)
   const swipeablePageCount = Math.ceil(trimmedExamplePhrases.length / 3);
 
-  // Use callback ref to set up scroll listener when element mounts
-  const compactCarouselRef = useCallback(
-    (node: HTMLDivElement | null) => {
-      compactCarouselNodeRef.current = node;
-      // Cleanup previous listener if any
-      if (carouselCleanupRef.current) {
-        carouselCleanupRef.current();
-        carouselCleanupRef.current = null;
-      }
+  const compactCarouselRef = useCallback((node: HTMLDivElement | null) => {
+    compactCarouselNodeRef.current = node;
+    setCompactCarouselNode(previous => (previous === node ? previous : node));
+  }, []);
 
-      if (!node || trimmedExamplePhrases.length <= 3) {
+  useEffect(() => {
+    const node = compactCarouselNode;
+    if (!node || trimmedExamplePhrases.length <= 3 || !shouldUseSwipeableCarousel) {
+      return;
+    }
+
+    const updateClosestPage = () => {
+      const pages = node.children;
+      if (pages.length === 0) {
+        setCompactCarouselPageIndex(previous => (previous === 0 ? previous : 0));
         return;
       }
 
-      const handleScroll = () => {
-        const pages = node.children;
-        if (pages.length === 0) {
-          setCompactCarouselPageIndex(0);
-          return;
+      const containerRect = node.getBoundingClientRect();
+      const containerCenter = containerRect.left + containerRect.width / 2;
+      let closestPageIndex = 0;
+      let closestDistance = Infinity;
+
+      for (let i = 0; i < pages.length; i++) {
+        const pageRect = pages[i].getBoundingClientRect();
+        const pageCenter = pageRect.left + pageRect.width / 2;
+        const distance = Math.abs(pageCenter - containerCenter);
+        if (distance < closestDistance) {
+          closestDistance = distance;
+          closestPageIndex = i;
         }
+      }
 
-        const containerRect = node.getBoundingClientRect();
-        const containerCenter = containerRect.left + containerRect.width / 2;
+      setCompactCarouselPageIndex(previous =>
+        previous === closestPageIndex ? previous : closestPageIndex
+      );
+    };
 
-        let closestPageIndex = 0;
-        let closestDistance = Infinity;
+    updateClosestPage();
 
-        for (let i = 0; i < pages.length; i++) {
-          const pageRect = pages[i].getBoundingClientRect();
-          const pageCenter = pageRect.left + pageRect.width / 2;
-          const distance = Math.abs(pageCenter - containerCenter);
+    const handleUserInteraction = () => {
+      disableCarouselAutoSwipe();
+    };
+    const handleMouseResume = () => {
+      enableCarouselAutoSwipe();
+    };
 
-          if (distance < closestDistance) {
-            closestDistance = distance;
-            closestPageIndex = i;
-          }
-        }
+    node.addEventListener('scroll', updateClosestPage, { passive: true });
+    node.addEventListener('wheel', handleUserInteraction, { passive: true });
+    node.addEventListener('touchstart', handleUserInteraction, { passive: true });
+    node.addEventListener('pointerdown', handleUserInteraction, { passive: true });
+    node.addEventListener('mouseenter', handleMouseResume, { passive: true });
+    node.addEventListener('mousemove', handleMouseResume, { passive: true });
 
-        setCompactCarouselPageIndex(closestPageIndex);
-      };
-
-      // Initial calculation
-      handleScroll();
-
-      const handleUserInteraction = () => {
-        disableCarouselAutoSwipe();
-      };
-      const handleMouseResume = () => {
-        enableCarouselAutoSwipe();
-      };
-
-      // Set up scroll listener
-      node.addEventListener('scroll', handleScroll, { passive: true });
-      node.addEventListener('wheel', handleUserInteraction, { passive: true });
-      node.addEventListener('touchstart', handleUserInteraction, { passive: true });
-      node.addEventListener('pointerdown', handleUserInteraction, { passive: true });
-      node.addEventListener('mouseenter', handleMouseResume, { passive: true });
-      node.addEventListener('mousemove', handleMouseResume, { passive: true });
-
-      // Store cleanup function
-      carouselCleanupRef.current = () => {
-        node.removeEventListener('scroll', handleScroll);
-        node.removeEventListener('wheel', handleUserInteraction);
-        node.removeEventListener('touchstart', handleUserInteraction);
-        node.removeEventListener('pointerdown', handleUserInteraction);
-        node.removeEventListener('mouseenter', handleMouseResume);
-        node.removeEventListener('mousemove', handleMouseResume);
-      };
-    },
-    [disableCarouselAutoSwipe, enableCarouselAutoSwipe, trimmedExamplePhrases.length]
-  );
+    return () => {
+      node.removeEventListener('scroll', updateClosestPage);
+      node.removeEventListener('wheel', handleUserInteraction);
+      node.removeEventListener('touchstart', handleUserInteraction);
+      node.removeEventListener('pointerdown', handleUserInteraction);
+      node.removeEventListener('mouseenter', handleMouseResume);
+      node.removeEventListener('mousemove', handleMouseResume);
+    };
+  }, [
+    compactCarouselNode,
+    disableCarouselAutoSwipe,
+    enableCarouselAutoSwipe,
+    shouldUseSwipeableCarousel,
+    trimmedExamplePhrases.length,
+  ]);
 
   useEffect(() => {
     if (!shouldUseSwipeableCarousel || swipeablePageCount <= 1 || carouselAutoSwipeDisabled) {
       return;
     }
-    const node = compactCarouselNodeRef.current;
+    const node = compactCarouselNode ?? compactCarouselNodeRef.current;
     if (!node) {
       return;
     }
@@ -2905,7 +2904,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         autoSwipeRafRef.current = null;
       }
     };
-  }, [carouselAutoSwipeDisabled, shouldUseSwipeableCarousel, swipeablePageCount]);
+  }, [carouselAutoSwipeDisabled, compactCarouselNode, shouldUseSwipeableCarousel, swipeablePageCount]);
 
   // Memoize the select handler to prevent re-renders of child buttons
   const handlePhraseSelect = useCallback(

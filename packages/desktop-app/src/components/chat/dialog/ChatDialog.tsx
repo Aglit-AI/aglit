@@ -1928,10 +1928,25 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const streamHydrationOpenRef = useRef(false);
 
   const resolvedApiAgent = useMemo<Agent | ApiAgent | null>(() => {
-    if (agentConfigOverride) {
+    const storeAgent = agentFromStore ?? sessionAgentFromStore;
+    if (!agentConfigOverride) {
+      return storeAgent;
+    }
+    if (!storeAgent) {
       return agentConfigOverride;
     }
-    return agentFromStore ?? sessionAgentFromStore;
+    // Mini-chat phrase seeding can pass a partial override. Merge it onto the
+    // real agent so chat UI does not render with a stub that is missing fields.
+    return {
+      ...storeAgent,
+      ...agentConfigOverride,
+      name: agentConfigOverride.name || storeAgent.name,
+      examplePhrases:
+        Array.isArray(agentConfigOverride.examplePhrases) &&
+        agentConfigOverride.examplePhrases.length > 0
+          ? agentConfigOverride.examplePhrases
+          : storeAgent.examplePhrases,
+    };
   }, [agentConfigOverride, agentFromStore, sessionAgentFromStore]);
   const workspaceBrandingScope = useMemo<ChatDialogWorkspaceBrandingScope>(() => {
     if (props.workspaceBrandingScope) {

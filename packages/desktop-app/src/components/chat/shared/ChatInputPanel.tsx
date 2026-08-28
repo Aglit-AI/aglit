@@ -146,6 +146,9 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     const seen = new Set<string>();
     const normalized: string[] = [];
     input.forEach(entry => {
+      if (typeof entry !== 'string') {
+        return;
+      }
       const trimmed = entry.trim();
       if (!trimmed) {
         return;

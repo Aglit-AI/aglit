@@ -12,7 +12,7 @@ export function useIntervalRotation<T>(items: T[], intervalMs: number = 3000): T
   useEffect(() => {
     // Don't rotate if there's only one or no items
     if (!items || items.length <= 1) {
-      setCurrentIndex(0);
+      setCurrentIndex(previous => (previous === 0 ? previous : 0));
       return;
     }
 

@@ -126,7 +126,17 @@ export const filterExamplePhrasesByTags = (
   });
 };
 
-export const examplePhrasesToStrings = (phrases: ReadonlyArray<ExamplePhraseWithTags>): string[] =>
+export const examplePhrasesToStrings = (
+  phrases: ReadonlyArray<ExamplePhraseWithTags | string | null | undefined>
+): string[] =>
   phrases
-    .map(example => example.phrase.trim())
+    .map(example => {
+      if (typeof example === 'string') {
+        return example.trim();
+      }
+      if (example && typeof example === 'object' && typeof example.phrase === 'string') {
+        return example.phrase.trim();
+      }
+      return '';
+    })
     .filter((phrase, index, array) => phrase && array.indexOf(phrase) === index);

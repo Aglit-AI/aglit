@@ -75,6 +75,9 @@ const MiniChat = memo(function MiniChat({
     const resolved = state.agents.find(candidate => candidate.id === chat.agentId);
     return resolved?.name?.trim() || null;
   });
+  const storedAgent = useAgentStore(state =>
+    state.agents.find(candidate => candidate.id === chat.agentId) ?? null
+  );
   const activeSession = useSessionStreamingStore(state => state.activeSessions[chat.sessionId]);
   const linkedTaskId = resolveSessionTaskId(conversation) || chat.taskId || null;
   const { data: persistedTaskTitle = '' } = usePersistedTaskTitle({
@@ -258,6 +261,36 @@ const MiniChat = memo(function MiniChat({
     };
   }, [chat, conversation, linkedTaskId, persistedTaskTitle]);
 
+  const agentConfigOverride = useMemo(() => {
+    if (!chat.examplePhrases?.length) {
+      return undefined;
+    }
+    const name = resolveMiniChatAgentName({
+      existingAgentName: chat.participants.find(
+        participant => participant.id === renderedChat.agentId
+      )?.name,
+      storedAgentName,
+    });
+    if (storedAgent) {
+      return {
+        ...storedAgent,
+        name: name || storedAgent.name,
+        examplePhrases: chat.examplePhrases,
+      };
+    }
+    return {
+      id: renderedChat.agentId,
+      name,
+      examplePhrases: chat.examplePhrases,
+    };
+  }, [
+    chat.examplePhrases,
+    chat.participants,
+    renderedChat.agentId,
+    storedAgent,
+    storedAgentName,
+  ]);
+
   return (
     <article
       style={{ viewTransitionName: chatPresentationTransitionName(chat.sessionId) }}
@@ -290,19 +323,7 @@ const MiniChat = memo(function MiniChat({
             workspaceId={chat.workspaceId}
             deviceId={chat.deviceId}
             sessionId={chat.sessionId}
-            agentConfigOverride={
-              chat.examplePhrases?.length
-                ? {
-                    id: renderedChat.agentId,
-                    name: resolveMiniChatAgentName({
-                      existingAgentName: chat.participants.find(
-                        participant => participant.id === renderedChat.agentId
-                      )?.name,
-                    }),
-                    examplePhrases: chat.examplePhrases,
-                  }
-                : undefined
-            }
+            agentConfigOverride={agentConfigOverride}
             mode="text"
             windowed={true}
             autoLaunch={
