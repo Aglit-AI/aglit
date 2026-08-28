@@ -8,6 +8,17 @@ const deployScript = fs.readFileSync(
   'utf8'
 );
 
+test('guest payload HTTP gateway is not the host iOS bridge bind', () => {
+  assert.match(
+    deployScript,
+    /HOST_FANOUT_HTTP_GATEWAY="\$\{AGLIT_MANAGED_MAC_HTTP_GATEWAY:-\}"/
+  );
+  assert.doesNotMatch(
+    deployScript,
+    /HOST_FANOUT_HTTP_GATEWAY="\$\{AGLIT_HOST_IOS_BRIDGE_BIND:-\}"/
+  );
+});
+
 test('physical Mac host runtimes do not require privileged process renicing', () => {
   const start = deployScript.indexOf('deploy_host_runtime_targets() {');
   const end = deployScript.indexOf('\ndeploy_host_runtime_targets\n', start);

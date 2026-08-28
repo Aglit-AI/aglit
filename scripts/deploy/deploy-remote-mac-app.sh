@@ -2189,7 +2189,7 @@ remote_env_cmd="$(
     "$DEPLOY_ROOT" \
     "$deploy_id" \
     "$HOST_IDENTIFIER" \
-    "${AGLIT_HOST_IOS_BRIDGE_BIND:-}" \
+    "${AGLIT_MANAGED_MAC_HTTP_GATEWAY:-}" \
     "$host_payload_root" \
     "$host_payload_name" \
     "$TARGET_APP" \
@@ -2225,7 +2225,7 @@ if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
     HOST_FANOUT_DEPLOY_ROOT="$DEPLOY_ROOT" \
     HOST_FANOUT_DEPLOY_ID="$deploy_id" \
     HOST_FANOUT_HOST_IDENTIFIER="$HOST_IDENTIFIER" \
-    HOST_FANOUT_HTTP_GATEWAY="${AGLIT_HOST_IOS_BRIDGE_BIND:-}" \
+    HOST_FANOUT_HTTP_GATEWAY="${AGLIT_MANAGED_MAC_HTTP_GATEWAY:-}" \
     HOST_FANOUT_PAYLOAD_ROOT="$host_payload_root" \
     HOST_FANOUT_PAYLOAD_NAME="$host_payload_name" \
     HOST_FANOUT_TARGET_APP="$TARGET_APP" \
@@ -2315,11 +2315,69 @@ http_unpack_archive_path = os.path.join(http_payload_dir, http_unpack_archive_na
 http_frameworks_archive_name = 'frameworks-libvips.tar'
 http_frameworks_archive_path = os.path.join(http_payload_dir, http_frameworks_archive_name)
 configured_http_gateway = os.environ.get('HOST_FANOUT_HTTP_GATEWAY', '').strip()
-http_gateway_candidates = list(dict.fromkeys(filter(None, [
-    configured_http_gateway,
-    '192.168.64.1',
-    '192.168.64.2',
-])))
+
+def discover_host_vmnet_gateways():
+    """Return IPv4 addresses on Tart/vmnet host bridges.
+
+    Default Tart uses bridge100 at 192.168.64.1. Some managed hosts, including
+    Miki, use a different vmnet subnet (observed: bridge100 192.168.2.1).
+    """
+    gateways = []
+    try:
+        result = subprocess.run(
+            ['/sbin/ifconfig', '-a'],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            check=False,
+            timeout=10,
+        )
+        text = result.stdout.decode('utf-8', errors='replace')
+    except Exception:
+        return []
+    current = ''
+    interesting = False
+    for line in text.splitlines():
+        if line and not line.startswith('\t') and not line.startswith(' '):
+            current = line.split(':', 1)[0]
+            interesting = current.startswith('bridge') or current.startswith('vmenet')
+            continue
+        if not interesting or 'inet ' not in line:
+            continue
+        parts = line.split()
+        try:
+            ip = parts[parts.index('inet') + 1]
+        except (ValueError, IndexError):
+            continue
+        if ip.count('.') == 3 and not ip.startswith('127.'):
+            gateways.append(ip)
+    return gateways
+
+def discover_guest_default_gateway(vm_name):
+    result = tart_shell(
+        vm_name,
+        "PATH=/usr/sbin:/sbin:/usr/bin:/bin route -n get default 2>/dev/null | "
+        "awk '/gateway:/{print $2; exit}'",
+        timeout=15,
+        check=False,
+    )
+    ip = (result.stdout or b'').decode('utf-8', errors='replace').strip()
+    if ip.count('.') == 3 and not ip.startswith('127.'):
+        return ip
+    return ''
+
+def resolve_http_gateway_candidates(vm_name=None):
+    candidates = []
+    if vm_name:
+        guest_gw = discover_guest_default_gateway(vm_name)
+        if guest_gw:
+            candidates.append(guest_gw)
+    candidates.extend(discover_host_vmnet_gateways())
+    if configured_http_gateway:
+        candidates.append(configured_http_gateway)
+    candidates.extend(['192.168.64.1', '192.168.64.2'])
+    return list(dict.fromkeys(filter(None, candidates)))
+
+http_gateway_candidates = resolve_http_gateway_candidates()
 GUEST_SIGN_TIMEOUT_SECONDS = 900
 GUEST_DEPLOY_LOCK_TTL_SECONDS = int(os.environ.get('HOST_FANOUT_GUEST_LOCK_TTL_SECONDS', '1800') or '1800')
 PROMOTE_TIMEOUT_SECONDS = int(os.environ.get('HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS', '150') or '150')
@@ -2732,10 +2790,20 @@ def tart_lock_path(vm_name):
     safe_name = re.sub(r'[^A-Za-z0-9._-]+', '-', vm_name)
     return os.path.join('/tmp', f'aglit-tart-{safe_name}.lock')
 
+def tart_subcommand_target(cmd):
+    if len(cmd) < 3 or cmd[0] != tart or cmd[1] not in TART_LOCKED_SUBCOMMANDS:
+        return None
+    index = 2
+    while index < len(cmd) and str(cmd[index]).startswith('-'):
+        index += 1
+    if index >= len(cmd):
+        return None
+    return cmd[index]
+
 @contextlib.contextmanager
 def maybe_tart_cli_lock(cmd):
-    if len(cmd) >= 3 and cmd[0] == tart and cmd[1] in TART_LOCKED_SUBCOMMANDS:
-        vm_name = cmd[2]
+    vm_name = tart_subcommand_target(cmd)
+    if vm_name:
         os.makedirs('/tmp', exist_ok=True)
         with open(tart_lock_path(vm_name), 'w', encoding='utf-8') as lock_file:
             fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
@@ -2953,6 +3021,11 @@ def start_http_payload_server():
         try:
             probe.settimeout(0.5)
             probe.connect(('127.0.0.1', port))
+            print(
+                f'guest HTTP payload server listening on 0.0.0.0:{port}; '
+                f'host vmnet gateways={discover_host_vmnet_gateways()}',
+                flush=True,
+            )
             return server, port
         except OSError:
             time.sleep(0.2)
@@ -3688,7 +3761,12 @@ fi''',
         )
         return
     guest_stage_app = os.path.join(guest_stage_dir, host_payload_name)
-    host_candidates = ' '.join(http_gateway_candidates)
+    host_candidates_list = resolve_http_gateway_candidates(vm_name)
+    host_candidates = ' '.join(host_candidates_list)
+    print(
+        f'guest payload HTTP candidates for {vm_name}: {host_candidates_list} port {http_port}',
+        flush=True,
+    )
     tart_shell(
         vm_name,
         f'''
@@ -3702,23 +3780,28 @@ rm -rf "$guest_stage_app"
 archive_tmp="$guest_stage_dir/.payload-$archive_name"
 fetched=0
 for host_ip in {host_candidates}; do
-  if curl --connect-timeout 3 --max-time 10 -fsIL "http://$host_ip:$http_port/$archive_name" >/dev/null 2>&1; then
-    for attempt in 1 2 3; do
-      rm -f "$archive_tmp"
-      if curl --connect-timeout 3 --max-time 900 -fsL "http://$host_ip:$http_port/$archive_name" -o "$archive_tmp" && tar -tf "$archive_tmp" >/dev/null; then
-        tar -xf "$archive_tmp" -C "$guest_stage_dir"
-        fetched=1
-        break
-      fi
-      echo "payload fetch attempt $attempt from $host_ip failed; retrying" >&2
-      sleep 2
-    done
-    [ "$fetched" = "1" ] && break
+  echo "trying payload HTTP $host_ip:$http_port/$archive_name" >&2
+  probe="$(curl --connect-timeout 2 --max-time 5 -sI -o /dev/null -w '%{{http_code}}' "http://$host_ip:$http_port/$archive_name" || true)"
+  if [ "$probe" = "000" ] || [ -z "$probe" ]; then
+    echo "payload HTTP $host_ip:$http_port unreachable (code=${{probe:-empty}})" >&2
+    continue
   fi
+  for attempt in 1 2 3; do
+    rm -f "$archive_tmp"
+    if curl --connect-timeout 5 --max-time 900 -fsL "http://$host_ip:$http_port/$archive_name" -o "$archive_tmp" && tar -tf "$archive_tmp" >/dev/null; then
+      tar -xf "$archive_tmp" -C "$guest_stage_dir"
+      fetched=1
+      echo "payload HTTP fetch succeeded from $host_ip:$http_port" >&2
+      break
+    fi
+    echo "payload fetch attempt $attempt from $host_ip failed; retrying" >&2
+    sleep 2
+  done
+  [ "$fetched" = "1" ] && break
 done
 rm -f "$archive_tmp"
 if [ "$fetched" != "1" ]; then
-  echo "failed to fetch payload archive from managed host" >&2
+  echo "failed to fetch payload archive from managed host (tried: {host_candidates} port $http_port)" >&2
   exit 1
 fi
 test -d "$guest_stage_app"
@@ -3732,11 +3815,13 @@ def stream_host_app_to_guest(vm_name, guest_stage_dir):
     tart_cmd = [
         tart,
         'exec',
+        '-i',
         vm_name,
         '/bin/sh',
         '-lc',
         f'''
 set -e
+export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
 guest_stage_dir={q(guest_stage_dir)}
 guest_stage_app={q(guest_stage_app)}
 mkdir -p "$guest_stage_dir"
@@ -3789,7 +3874,7 @@ def guest_free_kib(vm_name):
     return int(value or '0')
 
 def patch_guest_staged_app(vm_name, app_path, http_port, deploy_id):
-    host_candidates = ' '.join(http_gateway_candidates)
+    host_candidates = ' '.join(resolve_http_gateway_candidates(vm_name))
     bundle_url_path = host_payload_name.replace(' ', '%20')
     target_asar = os.path.join(app_path, 'Contents', 'Resources', 'app.asar')
     temp_asar = f'{target_asar}.incoming-{deploy_id}'
@@ -6843,11 +6928,69 @@ http_unpack_archive_path = os.path.join(http_payload_dir, http_unpack_archive_na
 http_frameworks_archive_name = 'frameworks-libvips.tar'
 http_frameworks_archive_path = os.path.join(http_payload_dir, http_frameworks_archive_name)
 configured_http_gateway = os.environ.get('HOST_FANOUT_HTTP_GATEWAY', '').strip()
-http_gateway_candidates = list(dict.fromkeys(filter(None, [
-    configured_http_gateway,
-    '192.168.64.1',
-    '192.168.64.2',
-])))
+
+def discover_host_vmnet_gateways():
+    """Return IPv4 addresses on Tart/vmnet host bridges.
+
+    Default Tart uses bridge100 at 192.168.64.1. Some managed hosts, including
+    Miki, use a different vmnet subnet (observed: bridge100 192.168.2.1).
+    """
+    gateways = []
+    try:
+        result = subprocess.run(
+            ['/sbin/ifconfig', '-a'],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            check=False,
+            timeout=10,
+        )
+        text = result.stdout.decode('utf-8', errors='replace')
+    except Exception:
+        return []
+    current = ''
+    interesting = False
+    for line in text.splitlines():
+        if line and not line.startswith('\t') and not line.startswith(' '):
+            current = line.split(':', 1)[0]
+            interesting = current.startswith('bridge') or current.startswith('vmenet')
+            continue
+        if not interesting or 'inet ' not in line:
+            continue
+        parts = line.split()
+        try:
+            ip = parts[parts.index('inet') + 1]
+        except (ValueError, IndexError):
+            continue
+        if ip.count('.') == 3 and not ip.startswith('127.'):
+            gateways.append(ip)
+    return gateways
+
+def discover_guest_default_gateway(vm_name):
+    result = tart_shell(
+        vm_name,
+        "PATH=/usr/sbin:/sbin:/usr/bin:/bin route -n get default 2>/dev/null | "
+        "awk '/gateway:/{print $2; exit}'",
+        timeout=15,
+        check=False,
+    )
+    ip = (result.stdout or b'').decode('utf-8', errors='replace').strip()
+    if ip.count('.') == 3 and not ip.startswith('127.'):
+        return ip
+    return ''
+
+def resolve_http_gateway_candidates(vm_name=None):
+    candidates = []
+    if vm_name:
+        guest_gw = discover_guest_default_gateway(vm_name)
+        if guest_gw:
+            candidates.append(guest_gw)
+    candidates.extend(discover_host_vmnet_gateways())
+    if configured_http_gateway:
+        candidates.append(configured_http_gateway)
+    candidates.extend(['192.168.64.1', '192.168.64.2'])
+    return list(dict.fromkeys(filter(None, candidates)))
+
+http_gateway_candidates = resolve_http_gateway_candidates()
 GUEST_SIGN_TIMEOUT_SECONDS = 900
 GUEST_DEPLOY_LOCK_TTL_SECONDS = int(os.environ.get('HOST_FANOUT_GUEST_LOCK_TTL_SECONDS', '1800') or '1800')
 PROMOTE_TIMEOUT_SECONDS = int(os.environ.get('HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS', '150') or '150')
@@ -7270,10 +7413,20 @@ def tart_lock_path(vm_name):
     safe_name = re.sub(r'[^A-Za-z0-9._-]+', '-', vm_name)
     return os.path.join('/tmp', f'aglit-tart-{safe_name}.lock')
 
+def tart_subcommand_target(cmd):
+    if len(cmd) < 3 or cmd[0] != tart or cmd[1] not in TART_LOCKED_SUBCOMMANDS:
+        return None
+    index = 2
+    while index < len(cmd) and str(cmd[index]).startswith('-'):
+        index += 1
+    if index >= len(cmd):
+        return None
+    return cmd[index]
+
 @contextlib.contextmanager
 def maybe_tart_cli_lock(cmd):
-    if len(cmd) >= 3 and cmd[0] == tart and cmd[1] in TART_LOCKED_SUBCOMMANDS:
-        vm_name = cmd[2]
+    vm_name = tart_subcommand_target(cmd)
+    if vm_name:
         os.makedirs('/tmp', exist_ok=True)
         with open(tart_lock_path(vm_name), 'w', encoding='utf-8') as lock_file:
             fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
@@ -7476,6 +7629,11 @@ def start_http_payload_server():
         try:
             probe.settimeout(0.5)
             probe.connect(('127.0.0.1', port))
+            print(
+                f'guest HTTP payload server listening on 0.0.0.0:{port}; '
+                f'host vmnet gateways={discover_host_vmnet_gateways()}',
+                flush=True,
+            )
             return server, port
         except OSError:
             time.sleep(0.2)
@@ -8209,7 +8367,12 @@ fi''',
         )
         return
     guest_stage_app = os.path.join(guest_stage_dir, host_payload_name)
-    host_candidates = ' '.join(http_gateway_candidates)
+    host_candidates_list = resolve_http_gateway_candidates(vm_name)
+    host_candidates = ' '.join(host_candidates_list)
+    print(
+        f'guest payload HTTP candidates for {vm_name}: {host_candidates_list} port {http_port}',
+        flush=True,
+    )
     tart_shell(
         vm_name,
         f'''
@@ -8223,23 +8386,28 @@ rm -rf "$guest_stage_app"
 archive_tmp="$guest_stage_dir/.payload-$archive_name"
 fetched=0
 for host_ip in {host_candidates}; do
-  if curl --connect-timeout 3 --max-time 10 -fsIL "http://$host_ip:$http_port/$archive_name" >/dev/null 2>&1; then
-    for attempt in 1 2 3; do
-      rm -f "$archive_tmp"
-      if curl --connect-timeout 3 --max-time 900 -fsL "http://$host_ip:$http_port/$archive_name" -o "$archive_tmp" && tar -tf "$archive_tmp" >/dev/null; then
-        tar -xf "$archive_tmp" -C "$guest_stage_dir"
-        fetched=1
-        break
-      fi
-      echo "payload fetch attempt $attempt from $host_ip failed; retrying" >&2
-      sleep 2
-    done
-    [ "$fetched" = "1" ] && break
+  echo "trying payload HTTP $host_ip:$http_port/$archive_name" >&2
+  probe="$(curl --connect-timeout 2 --max-time 5 -sI -o /dev/null -w '%{{http_code}}' "http://$host_ip:$http_port/$archive_name" || true)"
+  if [ "$probe" = "000" ] || [ -z "$probe" ]; then
+    echo "payload HTTP $host_ip:$http_port unreachable (code=${{probe:-empty}})" >&2
+    continue
   fi
+  for attempt in 1 2 3; do
+    rm -f "$archive_tmp"
+    if curl --connect-timeout 5 --max-time 900 -fsL "http://$host_ip:$http_port/$archive_name" -o "$archive_tmp" && tar -tf "$archive_tmp" >/dev/null; then
+      tar -xf "$archive_tmp" -C "$guest_stage_dir"
+      fetched=1
+      echo "payload HTTP fetch succeeded from $host_ip:$http_port" >&2
+      break
+    fi
+    echo "payload fetch attempt $attempt from $host_ip failed; retrying" >&2
+    sleep 2
+  done
+  [ "$fetched" = "1" ] && break
 done
 rm -f "$archive_tmp"
 if [ "$fetched" != "1" ]; then
-  echo "failed to fetch payload archive from managed host" >&2
+  echo "failed to fetch payload archive from managed host (tried: {host_candidates} port $http_port)" >&2
   exit 1
 fi
 test -d "$guest_stage_app"
@@ -8253,11 +8421,13 @@ def stream_host_app_to_guest(vm_name, guest_stage_dir):
     tart_cmd = [
         tart,
         'exec',
+        '-i',
         vm_name,
         '/bin/sh',
         '-lc',
         f'''
 set -e
+export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
 guest_stage_dir={q(guest_stage_dir)}
 guest_stage_app={q(guest_stage_app)}
 mkdir -p "$guest_stage_dir"
@@ -8310,7 +8480,7 @@ def guest_free_kib(vm_name):
     return int(value or '0')
 
 def patch_guest_staged_app(vm_name, app_path, http_port, deploy_id):
-    host_candidates = ' '.join(http_gateway_candidates)
+    host_candidates = ' '.join(resolve_http_gateway_candidates(vm_name))
     bundle_url_path = host_payload_name.replace(' ', '%20')
     target_asar = os.path.join(app_path, 'Contents', 'Resources', 'app.asar')
     temp_asar = f'{target_asar}.incoming-{deploy_id}'

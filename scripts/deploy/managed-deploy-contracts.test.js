@@ -120,6 +120,22 @@ test('managed fast deploys use low priority and cannot enable the SIGSTOP guard'
   assert.match(deployScript, /the guest preserves UI assets from its canonical app/);
 });
 
+test('managed Mac guest payload transfer discovers Tart vmnet gateways and keeps stdin attached', () => {
+  assert.match(macDeployScript, /def discover_host_vmnet_gateways\(/);
+  assert.match(macDeployScript, /def discover_guest_default_gateway\(/);
+  assert.match(macDeployScript, /def resolve_http_gateway_candidates\(/);
+  assert.match(macDeployScript, /current\.startswith\('bridge'\) or current\.startswith\('vmenet'\)/);
+  assert.match(macDeployScript, /HOST_FANOUT_HTTP_GATEWAY="\$\{AGLIT_MANAGED_MAC_HTTP_GATEWAY:-\}"/);
+  assert.doesNotMatch(
+    macDeployScript,
+    /HOST_FANOUT_HTTP_GATEWAY="\$\{AGLIT_HOST_IOS_BRIDGE_BIND:-\}"/
+  );
+  assert.equal((macDeployScript.match(/tart,\s*'exec',\s*'-i',\s*vm_name/g) || []).length, 2);
+  assert.equal((macDeployScript.match(/def tart_subcommand_target\(/g) || []).length, 2);
+  assert.match(macDeployScript, /payload HTTP \$host_ip:\$http_port unreachable/);
+  assert.match(macDeployScript, /guest payload HTTP candidates for \{vm_name\}/);
+});
+
 test('managed guest cache pruning removes abandoned canonical promotion bundles', () => {
   const abandonedIncomingPatterns = macDeployScript.match(
     /"\$deploy_root"\/deploy-\*\.canonical-incoming\.app/g
