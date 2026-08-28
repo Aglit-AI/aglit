@@ -319,15 +319,15 @@ $rect = New-Object RECT
 $hasRect = [User32Hwnd]::GetWindowRect($handle, [ref]$rect)
 $width = if ($hasRect) { $rect.Right - $rect.Left } else { 0 }
 $height = if ($hasRect) { $rect.Bottom - $rect.Top } else { 0 }
-$pid = [uint32]0
-[void][User32Hwnd]::GetWindowThreadProcessId($handle, [ref]$pid)
-$process = if ($pid) { Get-Process -Id $pid -ErrorAction SilentlyContinue } else { $null }
+$processId = [uint32]0
+[void][User32Hwnd]::GetWindowThreadProcessId($handle, [ref]$processId)
+$process = if ($processId) { Get-Process -Id $processId -ErrorAction SilentlyContinue } else { $null }
 $exePath = $null
 if ($process) {
   $exePath = $process.Path
   if (-not $exePath) {
     try {
-      $exePath = (Get-CimInstance Win32_Process -Filter "ProcessId = $pid" -ErrorAction Stop).ExecutablePath
+      $exePath = (Get-CimInstance Win32_Process -Filter "ProcessId = $processId" -ErrorAction Stop).ExecutablePath
     } catch {
       $exePath = $null
     }
@@ -339,7 +339,7 @@ $foreground = [User32Hwnd]::GetForegroundWindow()
   title = $titleBuffer.ToString()
   appName = if ($process) { $process.ProcessName } else { $null }
   appId = if ($exePath) { $exePath } elseif ($process) { $process.ProcessName } else { $null }
-  pid = [int]$pid
+  pid = [int]$processId
   bounds = if ($hasRect) { @{ x = $rect.Left; y = $rect.Top; width = $width; height = $height } } else { $null }
   isFrontmost = if ($foreground -and [Int64]$foreground -eq [Int64]$handle) { $true } else { $false }
   isOnScreen = [User32Hwnd]::IsWindowVisible($handle)

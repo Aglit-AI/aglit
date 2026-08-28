@@ -980,26 +980,27 @@ Start-Sleep -Milliseconds 50
       String.raw`
 $ProgressPreference = 'SilentlyContinue'
 $handle = [IntPtr][Int64]${hwnd}
-if ($handle -eq [IntPtr]::Zero -or -not [NativeAutomation.User32]::IsWindow($handle)) {
-  @{ ok = $false } | ConvertTo-Json -Compress
-  return
-}
 $rect = New-Object NativeAutomation.User32+RECT
-if (-not [NativeAutomation.User32]::GetWindowRect($handle, [ref]$rect)) {
-  @{ ok = $false } | ConvertTo-Json -Compress
-  return
+$isWindow = $false
+try {
+  $isWindow = [NativeAutomation.User32]::IsWindow($handle)
+} catch {
+  $isWindow = $false
 }
-$pid = 0
-[void][NativeAutomation.User32]::GetWindowThreadProcessId($handle, [ref]$pid)
-@{
-  ok = $true
-  x = $rect.Left
-  y = $rect.Top
-  width = ($rect.Right - $rect.Left)
-  height = ($rect.Bottom - $rect.Top)
-  pid = $pid
-  visible = [NativeAutomation.User32]::IsWindowVisible($handle)
-} | ConvertTo-Json -Compress
+if ($handle -eq [IntPtr]::Zero -or -not $isWindow) {
+  @{ ok = $false; reason = 'not-a-window' } | ConvertTo-Json -Compress
+} elseif (-not [NativeAutomation.User32]::GetWindowRect($handle, [ref]$rect)) {
+  @{ ok = $false; reason = 'no-rect' } | ConvertTo-Json -Compress
+} else {
+  @{
+    ok = $true
+    x = $rect.Left
+    y = $rect.Top
+    width = [Math]::Abs($rect.Right - $rect.Left)
+    height = [Math]::Abs($rect.Bottom - $rect.Top)
+    visible = [NativeAutomation.User32]::IsWindowVisible($handle)
+  } | ConvertTo-Json -Compress
+}
 `
     );
     if (!response?.ok) {
@@ -1007,7 +1008,7 @@ $pid = 0
     }
     const width = Number(response.width);
     const height = Number(response.height);
-    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 1 || height <= 1) {
+    if (!Number.isFinite(width) || !Number.isFinite(height)) {
       return null;
     }
     return {
@@ -1016,12 +1017,11 @@ $pid = 0
       title: '',
       appId: '',
       ownerName: '',
-      ownerProcessId: Number.isFinite(Number(response.pid)) ? Number(response.pid) : undefined,
       bounds: {
         x: Number(response.x) || 0,
         y: Number(response.y) || 0,
-        width,
-        height,
+        width: Math.max(1, width),
+        height: Math.max(1, height),
       },
       isFrontmost: false,
       platform: 'windows',
