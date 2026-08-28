@@ -101,7 +101,7 @@ const getTimingNow = (): number =>
 
 const getElapsedMs = (startedAt: number): number => Math.round(getTimingNow() - startedAt);
 
-const REMOTE_BOOTSTRAP_STALL_TIMEOUT_MS = 12000;
+const REMOTE_BOOTSTRAP_STALL_TIMEOUT_MS = 8000;
 
 const resolveCurrentRemoteRouteTarget = (fallback: {
   view: RemoteRouteView;
@@ -1350,6 +1350,7 @@ export interface RemoteAppBootstrapState {
   showLoginDialog: boolean;
   onLoginSuccess: (payload?: CompanyEmailLoginSuccessPayload) => void;
   onTwoFactorComplete: () => void;
+  onRetry: () => void;
   error: string | null;
 }
 
@@ -3029,11 +3030,23 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     }
 
     const timer = window.setTimeout(() => {
-      console.warn('[RemoteSurface] bootstrap stalled; showing login recovery', {
+      console.warn('[RemoteSurface] bootstrap stalled; exposing recovery UI', {
         deviceId,
         workspaceReferenceId,
         routeView,
       });
+      const canRecoverWithShell = Boolean(
+        (workspaceReferenceId || isCanonicalDeviceSurface) &&
+          (deviceId || routeDeviceId || remoteHeaderSelectedDeviceId)
+      );
+      if (canRecoverWithShell) {
+        setError(
+          'Unable to reach the selected desktop device. You can switch employees or retry while it recovers.'
+        );
+        setIsInitializing(false);
+        setIsRemoteScopeSwitching(false);
+        return;
+      }
       clearStaleRemoteWorkspaceSessionState();
       lastAuthenticatedScopeRef.current = null;
       setAuthenticatedAccountLabel(null);
@@ -3052,9 +3065,12 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   }, [
     canPromptForRemoteLogin,
     deviceId,
+    isCanonicalDeviceSurface,
     isAuthenticated,
     isInitializing,
     remoteRuntimeAuthReady,
+    remoteHeaderSelectedDeviceId,
+    routeDeviceId,
     routeView,
     showLoginDialog,
     showTwoFactorPage,
@@ -3126,7 +3142,9 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       ? 'needs_email'
       : error && !canRenderShellForSelectedDeviceError
         ? 'error'
-        : requiresWorkspaceBootstrap
+        : canRenderShellForSelectedDeviceError
+          ? 'authenticated'
+          : requiresWorkspaceBootstrap
           ? 'booting'
           : (hasAuthorizedWorkspaceShell && isRemoteScopeSwitching) ||
               (hasAuthorizedWorkspaceShell && remoteRuntimeAuthReady) ||
@@ -3542,6 +3560,12 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     void runAuthCheck();
   }, [runAuthCheck]);
 
+  const handleRetry = useCallback(() => {
+    setIsInitializing(true);
+    setIsRemoteScopeSwitching(false);
+    void runAuthCheck();
+  }, [runAuthCheck]);
+
   useEffect(() => {
     setRemoteBootstrapState({
       status,
@@ -3636,6 +3660,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     showLoginDialog,
     onLoginSuccess: handleLoginSuccess,
     onTwoFactorComplete: handleTwoFactorComplete,
+    onRetry: handleRetry,
     error,
   };
 }

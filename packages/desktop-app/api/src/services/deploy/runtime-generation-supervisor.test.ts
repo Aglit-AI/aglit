@@ -1317,6 +1317,56 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     expect(active.status).toBe('ready');
   });
 
+  it('routes auth bootstrap to a healthy fallback when the active remote surface is stalled', async () => {
+    const supervisor = makeSupervisor();
+    const checkedAt = Date.now();
+    const active = {
+      id: 'active',
+      appPath: '/Applications/Aglit AI.app',
+      mainPort: 49217,
+      remotePort: 49218,
+      status: 'ready',
+      startedAt: checkedAt - 60_000,
+      lastHealth: {
+        ok: false,
+        mainOk: false,
+        remoteOk: false,
+        checkedAt,
+        error: 'main and remote health probes timed out',
+      },
+    };
+    const fallback = {
+      id: 'fallback',
+      appPath: '/Applications/Aglit AI.app',
+      mainPort: 49237,
+      remotePort: 49238,
+      status: 'draining',
+      startedAt: checkedAt - 120_000,
+      lastHealth: {
+        ok: true,
+        mainOk: true,
+        remoteOk: true,
+        checkedAt,
+      },
+    };
+    supervisor.state = {
+      activeGenerationId: 'active',
+      updatedAt: checkedAt,
+      sessionPins: {},
+      generations: { active, fallback },
+    };
+    supervisor.refreshActiveGenerationHealthInBackground = jest.fn();
+
+    await expect(
+      supervisor.selectGeneration(
+        request('/remote-access/api/auth?workspaceId=workspace&deviceId=device')
+      )
+    ).resolves.toMatchObject({ id: 'fallback', remotePort: 49238 });
+
+    expect(supervisor.refreshActiveGenerationHealthInBackground).toHaveBeenCalledWith(active);
+    expect(active.status).toBe('ready');
+  });
+
   it('serves SDK requests before and after an atomic swap through the same stable listener', async () => {
     const sdkTokenDir = path.join(process.env.AGLIT_USER_DATA_PATH!, 'ipc');
     fs.mkdirSync(sdkTokenDir, { recursive: true });

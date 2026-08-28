@@ -326,6 +326,13 @@ function RemoteScopedApp() {
         <div className="max-w-md rounded-xl border border-neutral-200 bg-white/88 p-6 shadow-[0_24px_80px_-42px_rgba(15,23,42,0.38)]">
           <h2 className="text-lg font-semibold">Error</h2>
           <p className="mt-2 text-sm text-neutral-600">{remote.error}</p>
+          <button
+            type="button"
+            className="mt-4 rounded-lg bg-neutral-900 px-3 py-2 text-sm font-medium text-white hover:bg-neutral-700"
+            onClick={remote.onRetry}
+          >
+            Retry connection
+          </button>
         </div>
       </div>
     );
@@ -366,8 +373,15 @@ function RemoteScopedApp() {
         <AppShell remoteScoped={true} />
         {shouldRenderShellForUnavailableDevice && remote.error ? (
           <div className="pointer-events-none fixed inset-x-0 top-0 z-[70] flex justify-center p-4">
-            <div className="pointer-events-auto max-w-lg rounded-lg border border-amber-500/40 bg-amber-950/90 px-4 py-3 text-sm text-amber-100 shadow-lg">
-              {remote.error}
+            <div className="pointer-events-auto flex max-w-lg items-center gap-3 rounded-lg border border-amber-500/40 bg-amber-950/90 px-4 py-3 text-sm text-amber-100 shadow-lg">
+              <span>{remote.error}</span>
+              <button
+                type="button"
+                className="shrink-0 rounded-md border border-amber-300/40 px-2.5 py-1.5 font-medium hover:bg-amber-100/10"
+                onClick={remote.onRetry}
+              >
+                Retry
+              </button>
             </div>
           </div>
         ) : null}

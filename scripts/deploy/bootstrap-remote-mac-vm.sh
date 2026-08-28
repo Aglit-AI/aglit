@@ -826,62 +826,10 @@ if tcc_db.exists():
     except Exception as exc:
         print(f"warning: unable to seed managed macOS permissions: {exc}")
 TART_TCC_PY
-audio_guard="$HOME/Library/Application Support/Aglit AI/managed-audio-output-guard.sh"
-mkdir -p "$(dirname "$audio_guard")"
-if command -v brew >/dev/null 2>&1; then
-  brew list switchaudio-osx >/dev/null 2>&1 || brew install switchaudio-osx >/dev/null 2>&1 || true
-  brew list --cask blackhole-2ch >/dev/null 2>&1 || brew install --cask blackhole-2ch >/dev/null 2>&1 || true
-fi
-cat > "$audio_guard" <<'AUDIO_GUARD'
-#!/bin/zsh
-set +e
-switch_audio=""
-for candidate in /opt/homebrew/bin/SwitchAudioSource /usr/local/bin/SwitchAudioSource; do
-  if [ -x "$candidate" ]; then
-    switch_audio="$candidate"
-    break
-  fi
-done
-blackhole_selected=0
-if [ -n "$switch_audio" ]; then
-  virtual_output="$("$switch_audio" -a -t output 2>/dev/null | /usr/bin/grep -Ei '^(BlackHole|Apple Virtual Sound Device)' | /usr/bin/head -1)"
-  if [ -n "$virtual_output" ]; then
-    "$switch_audio" -s "$virtual_output" -t output >/dev/null 2>&1 || true
-    "$switch_audio" -s "$virtual_output" -t system >/dev/null 2>&1 || true
-    "$switch_audio" -s "$virtual_output" -t input >/dev/null 2>&1 || true
-    blackhole_selected=1
-  fi
-fi
-if [ "$blackhole_selected" = "1" ]; then
-  /usr/bin/osascript -e 'set volume output volume 100' -e 'set volume input volume 100' -e 'set volume alert volume 0' -e 'set volume without output muted' >/dev/null 2>&1 || true
-else
-  /usr/bin/osascript -e 'set volume output volume 0' -e 'set volume input volume 0' -e 'set volume alert volume 0' -e 'set volume with output muted' >/dev/null 2>&1 || true
-fi
-/usr/bin/defaults write com.apple.systemsound "com.apple.sound.uiaudio.enabled" -int 0 >/dev/null 2>&1 || true
-AUDIO_GUARD
-chmod 755 "$audio_guard"
 audio_label="ai.aglit.desktop.audio-output-guard"
 audio_plist="$HOME/Library/LaunchAgents/$audio_label.plist"
-cat > "$audio_plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>$audio_label</string>
-  <key>ProgramArguments</key>
-  <array><string>$audio_guard</string></array>
-  <key>RunAtLoad</key><true/>
-  <key>StartInterval</key><integer>30</integer>
-  <key>StandardOutPath</key><string>$HOME/Library/Logs/Aglit AI/audio-output-guard.out.log</string>
-  <key>StandardErrorPath</key><string>$HOME/Library/Logs/Aglit AI/audio-output-guard.err.log</string>
-</dict>
-</plist>
-PLIST
 launchctl bootout "gui/$uid/$audio_label" >/dev/null 2>&1 || true
-launchctl enable "gui/$uid/$audio_label" >/dev/null 2>&1 || true
-launchctl bootstrap "gui/$uid" "$audio_plist" || launchctl load -w "$audio_plist" || true
-launchctl kickstart -k "gui/$uid/$audio_label" >/dev/null 2>&1 || true
-"$audio_guard" >/dev/null 2>&1 || true
+rm -f "$audio_plist" "$HOME/Library/Application Support/Aglit AI/managed-audio-output-guard.sh"
 /usr/bin/python3 <<'READABILITY_PY'
 import os
 import plistlib

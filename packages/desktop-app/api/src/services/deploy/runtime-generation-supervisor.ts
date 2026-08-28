@@ -265,6 +265,7 @@ const ACTIVE_ROUTING_HEALTH_MAX_AGE_MS = 2_000;
 const ACTIVE_ROUTING_STALE_HEALTH_GRACE_MS = 60_000;
 const ROUTING_HEALTH_TIMEOUT_MS = 2_500;
 const PROXY_REQUEST_TIMEOUT_MS = 30_000;
+const REMOTE_BOOTSTRAP_PROXY_TIMEOUT_MS = 5_000;
 const configuredMaxInFlightShortProxyRequests = Number.parseInt(
   process.env.AGLIT_MAX_IN_FLIGHT_SHORT_PROXY_REQUESTS || '',
   10
@@ -417,6 +418,24 @@ export const isLongLivedRemoteProxyRequest = (requestUrl: string): boolean => {
   } catch {
     return requestUrl.includes('/events/stream');
   }
+};
+
+const isRemoteBootstrapProxyRequest = (req: http.IncomingMessage): boolean => {
+  const method = (req.method || 'GET').toUpperCase();
+  if (method !== 'GET' && method !== 'HEAD' && method !== 'POST') {
+    return false;
+  }
+  try {
+    const url = new URL(req.url || '/', 'http://127.0.0.1');
+    return url.pathname === '/remote-access/api/auth' || url.pathname === '/api/auth';
+  } catch {
+    return false;
+  }
+};
+
+const isIdempotentRemoteBootstrapProxyRequest = (req: http.IncomingMessage): boolean => {
+  const method = (req.method || 'GET').toUpperCase();
+  return (method === 'GET' || method === 'HEAD') && isRemoteBootstrapProxyRequest(req);
 };
 const TERMINAL_GENERATION_RETENTION = 0;
 const CLOUDFLARE_TUNNEL_MONITOR_INTERVAL_MS = 10_000;
@@ -5200,6 +5219,24 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
 
     const active = this.getActiveGeneration();
     if (active && this.isGenerationRoutable(active)) {
+      const activeHealth = active.lastHealth;
+      const activeHealthAgeMs = activeHealth
+        ? now() - activeHealth.checkedAt
+        : Number.POSITIVE_INFINITY;
+      if (
+        isRemoteBootstrapProxyRequest(req) &&
+        activeHealth?.remoteOk === false &&
+        activeHealthAgeMs <= ACTIVE_ROUTING_STALE_HEALTH_GRACE_MS
+      ) {
+        const fallback = await this.selectHealthyFallbackGeneration(active.id, 'remote');
+        if (fallback) {
+          console.warn(
+            `[DeploySupervisor] Routing auth bootstrap to healthy fallback ${fallback.id}; active ${active.id} failed remote health`
+          );
+          this.refreshActiveGenerationHealthInBackground(active);
+          return fallback;
+        }
+      }
       if (isDesktopCaptureRequest(req)) {
         const persistentPublisherAlive =
           this.options.persistentPublisherLifecycle?.getStatus()?.alive === true;
@@ -5813,7 +5850,8 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
   private proxyHttp(
     req: http.IncomingMessage,
     res: http.ServerResponse,
-    generation: RuntimeGeneration
+    generation: RuntimeGeneration,
+    bootstrapFailoverAttempt = 0
   ): void {
     const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
     const isLongLivedRequest = isLongLivedRemoteProxyRequest(req.url || '');
@@ -5891,6 +5929,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     let responded = false;
     let clientClosed = false;
     let proxyTimedOut = false;
+    const proxyTimeoutMs = isRemoteBootstrapProxyRequest(req)
+      ? REMOTE_BOOTSTRAP_PROXY_TIMEOUT_MS
+      : PROXY_REQUEST_TIMEOUT_MS;
     upstream.on('response', () => {
       responded = true;
     });
@@ -5899,7 +5940,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     // that operation timeout. Cutting the supervisor socket off after 30 seconds makes healthy
     // task launches appear to fail and causes callers to retry them.
     if (!requiresLocalSdkAuthorization(url.pathname) && !isLongLivedRequest) {
-      upstream.setTimeout(PROXY_REQUEST_TIMEOUT_MS, () => {
+      upstream.setTimeout(proxyTimeoutMs, () => {
         proxyTimedOut = true;
         upstream.destroy(new Error('generation proxy timed out'));
       });
@@ -5908,7 +5949,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       releaseAdmission();
       if (!clientClosed && this.state.activeGenerationId === generation.id) {
         const message = proxyTimedOut
-          ? `generation proxy timed out after ${PROXY_REQUEST_TIMEOUT_MS}ms`
+          ? `generation proxy timed out after ${proxyTimeoutMs}ms`
           : `generation proxy failed: ${error.message}`;
         console.warn(
           `[DeploySupervisor] ${message}; preserving active generation and leaving recovery to health monitor`
@@ -5918,11 +5959,40 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         res.destroy(error);
         return;
       }
-      jsonResponse(res, responded ? 502 : 504, {
-        error: 'generation_proxy_error',
-        generationId: generation.id,
-        message: error.message,
-      });
+      const respondWithProxyError = (): void => {
+        if (res.destroyed || res.headersSent) {
+          return;
+        }
+        jsonResponse(res, responded ? 502 : 504, {
+          error: 'generation_proxy_error',
+          generationId: generation.id,
+          message: error.message,
+        });
+      };
+      if (
+        proxyTimedOut &&
+        !responded &&
+        bootstrapFailoverAttempt === 0 &&
+        isIdempotentRemoteBootstrapProxyRequest(req)
+      ) {
+        void this.selectHealthyFallbackGeneration(generation.id, 'remote')
+          .then(fallback => {
+            if (!fallback || res.destroyed || res.headersSent) {
+              respondWithProxyError();
+              return;
+            }
+            console.warn(
+              `[DeploySupervisor] Retrying timed-out auth bootstrap on healthy fallback ${fallback.id}`
+            );
+            if (this.state.activeGenerationId === generation.id) {
+              this.refreshActiveGenerationHealthInBackground(generation);
+            }
+            this.proxyHttp(req, res, fallback, bootstrapFailoverAttempt + 1);
+          })
+          .catch(() => respondWithProxyError());
+        return;
+      }
+      respondWithProxyError();
     });
     res.on('close', () => {
       clientClosed = true;
@@ -5931,7 +6001,12 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         upstream.destroy();
       }
     });
-    req.pipe(upstream);
+    const method = (req.method || 'GET').toUpperCase();
+    if (method === 'GET' || method === 'HEAD') {
+      upstream.end();
+    } else {
+      req.pipe(upstream);
+    }
   }
 
   private async handleUpgrade(

@@ -38,7 +38,7 @@ type RemoteSurfaceAuthRequestOptions = {
   body?: Record<string, unknown>;
 };
 
-const REMOTE_SURFACE_AUTH_TIMEOUT_MS = 20_000;
+const REMOTE_SURFACE_AUTH_TIMEOUT_MS = 10_000;
 
 const createRemoteSurfaceAuthSignal = (): {
   signal: AbortSignal | undefined;

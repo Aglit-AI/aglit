@@ -111,6 +111,22 @@ describe('useRemoteAppBootstrap authorization request lifecycle', () => {
     expect(genericBootingIndex).toBeGreaterThan(switchStatusIndex);
   });
 
+  it('fails open to the employee shell when selected-device bootstrap stalls', () => {
+    expect(source).toContain('const REMOTE_BOOTSTRAP_STALL_TIMEOUT_MS = 8000');
+    expect(source).toContain('const canRecoverWithShell = Boolean(');
+    expect(source).toContain('Unable to reach the selected desktop device.');
+
+    const statusIndex = source.indexOf('const status: RemoteBootstrapStatus');
+    const unavailableShellIndex = source.indexOf(
+      "canRenderShellForSelectedDeviceError\n          ? 'authenticated'",
+      statusIndex
+    );
+    const workspaceBootstrapIndex = source.indexOf('requiresWorkspaceBootstrap', statusIndex);
+
+    expect(unavailableShellIndex).toBeGreaterThan(statusIndex);
+    expect(workspaceBootstrapIndex).toBeGreaterThan(unavailableShellIndex);
+  });
+
   it('treats browser and proxy transport errors as an unavailable selected device', () => {
     expect(source).toContain('isRemoteDeviceUnavailableText(normalized)');
   });
