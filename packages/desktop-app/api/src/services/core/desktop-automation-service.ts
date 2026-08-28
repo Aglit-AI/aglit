@@ -38,7 +38,7 @@ import {
 } from '../tool/first-party-providers/desktop/types';
 import { WindowRecordingService } from './window/window-recording-service';
 import { FileStorageManager } from './file-storage-manager';
-import { WindowManagementService } from './window';
+import { WindowManagementService, listRunningApplications as listWindowRunningApplications } from './window';
 import { SCREEN_CAPTURE_WINDOW_NOT_FOUND_CODE } from './screen-capture-kit-worker';
 import { PathManager } from '../../utils/path-manager';
 import { getSessionIdFromContext } from '../../utils/logging-context';
@@ -3377,7 +3377,7 @@ export class DesktopService {
       appId: window.appId || fallbackAppId || window.appName || '',
       ownerName: window.ownerName || window.appName || window.appId || '',
       ownerProcessId: window.pid,
-      bounds: window.bounds ?? { x: 0, y: 0, width: 0, height: 0 },
+      bounds: window.bounds ?? { x: 0, y: 0, width: 1, height: 1 },
       isFrontmost: Boolean(window.isFrontmost),
       platform: process.platform,
     };
@@ -3392,36 +3392,72 @@ export class DesktopService {
       const numericId = typeof rawId === 'number' ? rawId : Number(rawId);
       return Number.isFinite(numericId) && numericId === windowId;
     };
-    // Prefer the same snapshot `p1_desktop list` uses. Click/list hwnd mismatches on
-    // Windows come from app-scoped filters and hwnd inspect, not from this inventory.
+    const matchesListedId = (value: unknown): boolean => {
+      if (value === windowId || Number(value) === windowId) {
+        return true;
+      }
+      const digits = String(value ?? '').match(/\d+/g);
+      return Boolean(digits?.some(part => Number(part) === windowId));
+    };
+    const fromListedApplications = async (
+      applications: Array<{
+        name?: string;
+        appId?: string;
+        windows?: Array<{
+          id?: string | number;
+          title?: string;
+          bounds?: DesktopWindow['bounds'];
+          isFrontmost?: boolean;
+          windowNumber?: number;
+        }>;
+      }>
+    ): Promise<DesktopWindow | null> => {
+      for (const app of applications) {
+        for (const window of app.windows ?? []) {
+          if (!matchesListedId(window.id) && !matchesListedId(window.windowNumber)) {
+            continue;
+          }
+          const converted = this.toDesktopWindowFromEnumerated(
+            {
+              id: String(window.id ?? window.windowNumber ?? windowId),
+              title: window.title || '',
+              appName: app.name || '',
+              ownerName: app.name || '',
+              appId: app.appId || '',
+              isFrontmost: Boolean(window.isFrontmost),
+              bounds: window.bounds ?? { x: 0, y: 0, width: 1, height: 1 },
+            },
+            appId || app.appId
+          );
+          if (converted) {
+            return converted;
+          }
+        }
+      }
+      return null;
+    };
+    // Prefer the same snapshot `p1_desktop list` uses. Do not depend on DI for this:
+    // the list tool imports `listRunningApplications` directly from `./window`.
     if (typeof this.windowManagementService?.listRunningApplications === 'function') {
       try {
-        const applications = await this.windowManagementService.listRunningApplications();
-        for (const app of applications) {
-          for (const window of app.windows ?? []) {
-            const numeric = Number(window.id);
-            if (!Number.isFinite(numeric) || numeric !== windowId) {
-              continue;
-            }
-            const converted = this.toDesktopWindowFromEnumerated(
-              {
-                id: String(window.id),
-                title: window.title || '',
-                appName: app.name,
-                ownerName: app.name,
-                appId: app.appId,
-                isFrontmost: Boolean(window.isFrontmost),
-                bounds: window.bounds,
-              },
-              appId || app.appId
-            );
-            if (converted) {
-              return converted;
-            }
-          }
+        const listed = await fromListedApplications(
+          (await this.windowManagementService.listRunningApplications()) ?? []
+        );
+        if (listed) {
+          return listed;
         }
       } catch (error) {
         console.warn('⚠️ [DesktopService] Listed-window lookup failed:', error);
+      }
+    }
+    if (process.platform === 'win32') {
+      try {
+        const listed = await fromListedApplications((await listWindowRunningApplications()) ?? []);
+        if (listed) {
+          return listed;
+        }
+      } catch (error) {
+        console.warn('⚠️ [DesktopService] Direct listed-window lookup failed:', error);
       }
     }
     if (typeof this.windowManagementService?.getWindowById === 'function') {
