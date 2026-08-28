@@ -26,6 +26,10 @@ describe('ChatDialog renderer replacement reconciliation', () => {
     );
   });
 
+  it('does not clear an explicit routed session id on dialog open', () => {
+    expect(source).toContain('initialSession?.id || forkSessionId || props.sessionId');
+  });
+
   it('does not treat empty-session hydration as conversation loading', () => {
     expect(source).not.toContain(
       'props.conversationLoading || (hydratingSession && !hasHydratedSessionActivity)'

@@ -195,7 +195,7 @@ export const useLiveStreams = ({
       const storeEntries = storeStreams ? Object.values(storeStreams) : [];
       const now = Date.now();
 
-      if (!forceRefresh && hydrationState?.inflight) {
+      if (hydrationState?.inflight) {
         return;
       }
 

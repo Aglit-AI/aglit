@@ -1042,7 +1042,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
     sessionResetOpenRef.current = true;
 
-    if (initialSession?.id || forkSessionId) {
+    if (initialSession?.id || forkSessionId || props.sessionId) {
       return;
     }
 
@@ -1080,7 +1080,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       activeStreamControllerRef.current.abort();
       activeStreamControllerRef.current = null;
     }
-  }, [clearStopLatch, currentSession, forkSessionId, initialSession?.id, isOpen, sessionId]);
+  }, [
+    clearStopLatch,
+    currentSession,
+    forkSessionId,
+    initialSession?.id,
+    isOpen,
+    props.sessionId,
+    sessionId,
+  ]);
   const sessionEventsRef = useRef<Record<string, SessionEvent[]>>({});
   const processedEventCursorsRef = useRef<Record<string, number>>({});
   const liveProcessedEventBufferRef = useRef<Record<string, Set<string>>>({});
@@ -2485,6 +2493,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
     const maybeHydrate = () => {
       const streams = useLiveStreamStore.getState().getSessionStreams(targetSessionId);
+      if (streams.length === 0) {
+        return;
+      }
       const maxFrames = streams.reduce((max, stream) => {
         const count = stream.frames?.length ?? 0;
         return count > max ? count : max;

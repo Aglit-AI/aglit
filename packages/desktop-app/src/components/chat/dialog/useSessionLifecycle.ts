@@ -364,8 +364,10 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
     if (sessionApiConfig) {
       return true;
     }
-    return Boolean(getPublicChatAuthSessionId() || getRemoteRuntime().workspaceId);
-  }, [sessionApiConfig]);
+    return Boolean(
+      getPublicChatAuthSessionId() || getRemoteRuntime().workspaceId || workspaceId
+    );
+  }, [sessionApiConfig, workspaceId]);
   const hydrateRecentToolWindow = useCallback(
     async (targetSessionId: string, targetAgentId: string, { force }: { force?: boolean } = {}) => {
       if (!targetSessionId || !targetAgentId) {
