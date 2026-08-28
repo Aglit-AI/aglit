@@ -76,6 +76,8 @@ test('managed fast deploys use low priority and cannot enable the SIGSTOP guard'
     /AGLIT_VITE_MAX_PARALLEL_FILE_OPS\s*=\s*\n\s*process\.env\.AGLIT_VITE_MAX_PARALLEL_FILE_OPS \|\| '4'/
   );
   assert.match(macDeployScript, /validate_local_source_revision/);
+  assert.match(macDeployScript, /if has\("dirty"\) then \.dirty else true end/);
+  assert.doesNotMatch(macDeployScript, /\.dirty \/\/ true/);
   assert.match(macDeployScript, /expected_commit="\$\{AGLIT_DEPLOY_SOURCE_COMMIT:-\}"/);
   assert.match(macDeployScript, /expected_ref="AGLIT_DEPLOY_SOURCE_COMMIT"/);
   assert.match(macDeployScript, /AGLIT_MANAGED_DEPLOY_EXPECTED_REF:-origin\/master/);

@@ -243,7 +243,9 @@ validate_local_source_revision() {
 
   local artifact_commit artifact_dirty expected_ref expected_commit
   artifact_commit="$(jq -r '.gitCommit // empty' "$build_info")"
-  artifact_dirty="$(jq -r '.dirty // true' "$build_info")"
+  # jq's `false // true` evaluates to true, so a defaulting expression would reject every clean
+  # artifact. Preserve an explicit false value and default only when the field is absent.
+  artifact_dirty="$(jq -r 'if has("dirty") then .dirty else true end' "$build_info")"
   # Committed-source rollouts intentionally materialize without a .git directory. In that mode,
   # asking git to resolve a ref from ROOT_DIR can walk into an unrelated parent repository and
   # reject a clean artifact against the wrong commit. The materializer already supplies the exact
