@@ -2,10 +2,11 @@ import { CallToolResult } from '@aglit-ai/types';
 import type { ClickAnnotationMetadata } from '../../../../../utils/click-annotation';
 import { createClickAnnotationMetadata } from '../../../../../utils/click-annotation';
 import { DesktopService } from '../../../../core/desktop-automation-service';
+import { listRunningApplications } from '../../../../core/window';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
-import { ClickActionType, DisplayInfo } from '../../desktop/types';
+import { ClickActionType, DesktopWindow, DisplayInfo } from '../../desktop/types';
 
 const CLICK_TYPE_VALUES: ClickActionType[] = ['left', 'right', 'double', 'touchpad_expand'];
 
@@ -207,14 +208,54 @@ export class DesktopClickTool extends BaseDesktopTool {
         args?.initiatedBy === 'user' || args?.source === 'user' || args?.__userInitiated === true;
       const interactionSource = initiatedByUser ? 'user' : 'automation';
 
-      const targetWindow = await this.desktopService.getWindowById(normalizedWindowId, appId);
+      let targetWindow = await this.desktopService.getWindowById(normalizedWindowId, appId);
       const windowId = normalizedWindowId;
+      let listedWindowIds: string[] = [];
+
+      // The list tool imports listRunningApplications from core/window. Click must
+      // use that same enumerator so a listed hwnd cannot become "not found".
+      if (!targetWindow) {
+        try {
+          const applications = await listRunningApplications();
+          listedWindowIds = applications.flatMap(app =>
+            (app.windows ?? []).map(window => String(window.id ?? ''))
+          );
+          for (const app of applications) {
+            const listed = (app.windows ?? []).find(window => {
+              const candidates = [window.id, window.windowNumber];
+              return candidates.some(
+                value =>
+                  value === normalizedWindowId ||
+                  Number(value) === normalizedWindowId ||
+                  String(value) === String(normalizedWindowId)
+              );
+            });
+            if (!listed) {
+              continue;
+            }
+            targetWindow = {
+              id: normalizedWindowId,
+              numericId: normalizedWindowId,
+              title: listed.title || app.name,
+              appId: app.appId || appId,
+              ownerName: app.name,
+              bounds: listed.bounds ?? { x: 0, y: 0, width: 1, height: 1 },
+              isFrontmost: Boolean(listed.isFrontmost),
+              platform: process.platform,
+            } as DesktopWindow;
+            break;
+          }
+        } catch (error) {
+          console.warn('⚠️ [DesktopClick] Listed-window fallback failed:', error);
+        }
+      }
 
       if (!targetWindow) {
         return this.formatErrorResult(ERROR_MESSAGES.WINDOW_NOT_FOUND, {
           appId,
           appName,
           windowId: originalWindowId ?? windowId,
+          listedWindowIds,
           x: inputX,
           y: inputY,
         });

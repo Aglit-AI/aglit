@@ -4551,9 +4551,13 @@ function buildManagedFastPathArtifacts({
         'packages/types/',
       ].some(prefix => filePath.startsWith(prefix))
     );
+  // Electron main esbuild-bundles `api/src/**`. A runtime-only API delta that skips
+  // this step leaves packaged click/window code on the previous electron/main.js.
   const shouldBuildElectron =
-    shouldRunManagedDesktopTarget('build-electron', targetChangedFiles) &&
-    (!useUnpackedRuntimeOnly || runtimeOnlyElectronInputsChanged);
+    shouldRunManagedDesktopTarget('build-electron', targetChangedFiles) ||
+    (useUnpackedRuntimeOnly &&
+      (runtimeOnlyElectronInputsChanged ||
+        shouldRunManagedDesktopTarget('build-api', targetChangedFiles)));
   if (shouldBuildElectron) {
     removeManagedBuildOutput(
       'managed Electron build output',
