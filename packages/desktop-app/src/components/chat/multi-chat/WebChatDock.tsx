@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import type { SessionConversation } from '@aglit-ai/types';
 
@@ -75,8 +75,8 @@ const MiniChat = memo(function MiniChat({
     const resolved = state.agents.find(candidate => candidate.id === chat.agentId);
     return resolved?.name?.trim() || null;
   });
-  const storedAgent = useAgentStore(state =>
-    state.agents.find(candidate => candidate.id === chat.agentId) ?? null
+  const storedAgent = useAgentStore(
+    state => state.agents.find(candidate => candidate.id === chat.agentId) ?? null
   );
   const activeSession = useSessionStreamingStore(state => state.activeSessions[chat.sessionId]);
   const linkedTaskId = resolveSessionTaskId(conversation) || chat.taskId || null;
@@ -283,13 +283,7 @@ const MiniChat = memo(function MiniChat({
       name,
       examplePhrases: chat.examplePhrases,
     };
-  }, [
-    chat.examplePhrases,
-    chat.participants,
-    renderedChat.agentId,
-    storedAgent,
-    storedAgentName,
-  ]);
+  }, [chat.examplePhrases, chat.participants, renderedChat.agentId, storedAgent, storedAgentName]);
 
   return (
     <article
@@ -354,6 +348,8 @@ const MiniChat = memo(function MiniChat({
 
 export function WebChatDock({ chats, onClose, onExpand }: WebChatDockProps) {
   const updateChat = useWebChatDockStore(state => state.updateChat);
+  const scrollContainerRef = useRef<HTMLElement | null>(null);
+  const previousChatIdsRef = useRef(new Set(chats.map(chat => chat.sessionId)));
   const handleMinimize = useCallback(
     (chat: MiniChatDescriptor) => updateChat(chat.sessionId, { minimized: true }),
     [updateChat]
@@ -363,12 +359,29 @@ export function WebChatDock({ chats, onClose, onExpand }: WebChatDockProps) {
     [updateChat]
   );
 
+  useLayoutEffect(() => {
+    const previousChatIds = previousChatIdsRef.current;
+    const hasNewChat = chats.some(chat => !previousChatIds.has(chat.sessionId));
+    previousChatIdsRef.current = new Set(chats.map(chat => chat.sessionId));
+
+    if (!hasNewChat) {
+      return;
+    }
+
+    const scrollContainer = scrollContainerRef.current;
+    scrollContainer?.scrollTo({ left: scrollContainer.scrollWidth, behavior: 'smooth' });
+  }, [chats]);
+
   if (chats.length === 0) {
     return null;
   }
 
   return (
-    <section className={WEB_CHAT_DOCK_SCROLL_CLASS_NAME} aria-label="Open chats">
+    <section
+      ref={scrollContainerRef}
+      className={WEB_CHAT_DOCK_SCROLL_CLASS_NAME}
+      aria-label="Open chats"
+    >
       <div className={WEB_CHAT_DOCK_ROW_CLASS_NAME}>
         {chats.map(chat => (
           <MiniChat

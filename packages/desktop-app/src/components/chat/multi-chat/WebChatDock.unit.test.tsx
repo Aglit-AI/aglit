@@ -295,4 +295,49 @@ describe('WebChatDock presentation handoff', () => {
     expect(getAllByTestId('chat-dialog-probe')).toHaveLength(2);
     expect(mockDialogMountCount).toBe(2);
   });
+
+  it('reveals a newly appended chat at the right edge of the dock', () => {
+    const { getByRole, rerender } = render(
+      <WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />
+    );
+    const dock = getByRole('region', { name: 'Open chats' });
+    const scrollTo = jest.fn();
+    Object.defineProperty(dock, 'scrollWidth', { configurable: true, value: 760 });
+    Object.defineProperty(dock, 'scrollTo', { configurable: true, value: scrollTo });
+
+    rerender(
+      <WebChatDock
+        chats={[chat, { ...chat, sessionId: 'session-2', title: 'New empty chat' }]}
+        onClose={jest.fn()}
+        onExpand={jest.fn()}
+      />
+    );
+
+    expect(scrollTo).toHaveBeenCalledWith({ left: 760, behavior: 'smooth' });
+  });
+
+  it('does not scroll the dock when chats are only updated or removed', () => {
+    const secondChat: MiniChatDescriptor = {
+      ...chat,
+      sessionId: 'session-2',
+      title: 'Second visible chat',
+    };
+    const { getByRole, rerender } = render(
+      <WebChatDock chats={[chat, secondChat]} onClose={jest.fn()} onExpand={jest.fn()} />
+    );
+    const dock = getByRole('region', { name: 'Open chats' });
+    const scrollTo = jest.fn();
+    Object.defineProperty(dock, 'scrollTo', { configurable: true, value: scrollTo });
+
+    rerender(
+      <WebChatDock
+        chats={[chat, { ...secondChat, title: 'Updated title' }]}
+        onClose={jest.fn()}
+        onExpand={jest.fn()}
+      />
+    );
+    rerender(<WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />);
+
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
 });
