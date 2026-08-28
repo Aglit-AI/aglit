@@ -1,6 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { Worker } from 'node:worker_threads';
+import { PathManager } from '../../utils/path-manager';
 
 type StorageOperation = 'get' | 'put' | 'delete' | 'list' | 'entries' | 'health' | 'task-runtime';
 
@@ -19,17 +20,73 @@ type WorkerResponse = {
   error?: string;
 };
 
-const resolveBetterSqlitePath = (): string => {
-  try {
-    return require.resolve('better-sqlite3');
-  } catch (error) {
-    const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
-    const packagedCandidate = resourcesPath
-      ? path.join(resourcesPath, 'app', 'node_modules', 'better-sqlite3', 'lib', 'index.js')
-      : null;
-    if (packagedCandidate && fs.existsSync(packagedCandidate)) return packagedCandidate;
-    throw error;
+const isPackedAsarPath = (candidate: string): boolean =>
+  candidate.includes(`${path.sep}app.asar${path.sep}`) &&
+  !candidate.includes(`${path.sep}app.asar.unpacked${path.sep}`);
+
+export const collectBetterSqlite3ModuleCandidates = (options?: {
+  resolvedModulePath?: string | null;
+  resourcesPath?: string | null;
+  runtimeRoot?: string | null;
+}): string[] => {
+  const candidates: string[] = [];
+  const addCandidate = (candidate: string | null | undefined): void => {
+    if (!candidate || isPackedAsarPath(candidate) || candidates.includes(candidate)) {
+      return;
+    }
+    candidates.push(candidate);
+  };
+
+  addCandidate(options?.resolvedModulePath ?? null);
+  const resourcesPath = options?.resourcesPath?.trim();
+  if (resourcesPath) {
+    for (const appRoot of ['app.asar.unpacked', 'app']) {
+      addCandidate(
+        path.join(resourcesPath, appRoot, 'node_modules', 'better-sqlite3', 'lib', 'index.js')
+      );
+    }
   }
+  const runtimeRoot = options?.runtimeRoot?.trim();
+  if (runtimeRoot) {
+    addCandidate(path.join(runtimeRoot, 'node_modules', 'better-sqlite3', 'lib', 'index.js'));
+    addCandidate(
+      path.join(
+        runtimeRoot,
+        'dist-electron',
+        'runtime',
+        'node_modules',
+        'better-sqlite3',
+        'lib',
+        'index.js'
+      )
+    );
+  }
+  return candidates;
+};
+
+const resolveBetterSqlitePath = (): string => {
+  let resolvedModulePath: string | null = null;
+  let resolveError: unknown = null;
+  try {
+    resolvedModulePath = require.resolve('better-sqlite3');
+  } catch (error) {
+    resolveError = error;
+  }
+
+  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath;
+  const candidates = collectBetterSqlite3ModuleCandidates({
+    resolvedModulePath,
+    resourcesPath: resourcesPath ?? null,
+    runtimeRoot: PathManager.getCanonicalRuntimeRoot() ?? null,
+  });
+  const resolved = candidates.find(candidate => fs.existsSync(candidate));
+  if (resolved) {
+    return resolved;
+  }
+  if (resolveError instanceof Error) {
+    throw resolveError;
+  }
+  throw new Error(`better-sqlite3 module is missing from ${candidates.length} packaged locations`);
 };
 
 const resolveStorageWorkerPath = (): string => {
