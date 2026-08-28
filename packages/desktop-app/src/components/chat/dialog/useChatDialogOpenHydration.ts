@@ -330,6 +330,13 @@ export const useChatDialogOpenHydration = (params: UseChatDialogOpenHydrationPar
       hydrationRequestSignatureRef.current[targetSessionId] = '';
     }
 
+    if (hydratedSessionsRef.current.has(targetSessionId)) {
+      logRecentChatDebug('skipping hydrate; empty session already fetched', {
+        targetSessionId,
+      });
+      return;
+    }
+
     logRecentChatDebug('requesting hydrate from backend', {
       targetSessionId,
       hasCurrentSessionActivity,

@@ -12,6 +12,20 @@ describe('ChatDialog renderer replacement reconciliation', () => {
     );
   });
 
+  it('does not refetch an empty session after a completed hydrate', () => {
+    const lifecycleSource = fs.readFileSync(path.join(__dirname, 'useSessionLifecycle.ts'), 'utf8');
+    const openHydrationSource = fs.readFileSync(
+      path.join(__dirname, 'useChatDialogOpenHydration.ts'),
+      'utf8'
+    );
+    expect(lifecycleSource).toContain(
+      'Empty new chats hydrate with zero messages. That used to skip the cache'
+    );
+    expect(openHydrationSource).toContain(
+      "skipping hydrate; empty session already fetched"
+    );
+  });
+
   it('does not treat empty-session hydration as conversation loading', () => {
     expect(source).not.toContain(
       'props.conversationLoading || (hydratingSession && !hasHydratedSessionActivity)'

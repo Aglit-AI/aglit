@@ -18,6 +18,7 @@ import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore'
 import {
   INITIAL_SESSION_HISTORY_PAGE_SIZE,
   RECENT_TOOL_HYDRATION_FORCE_COOLDOWN_MS,
+  SESSION_CONVERSATION_CACHE_TTL_MS,
   SESSION_HYDRATION_FORCE_COOLDOWN_MS,
   shouldSkipSessionHydrationFetch,
   asRecord,
@@ -578,12 +579,22 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
           return;
         }
       }
+      const lastCompletedAt =
+        hydrationCompletedAtRef.current[targetSessionId] ?? lastStoreHydratedAt ?? 0;
+      // Empty new chats hydrate with zero messages. That used to skip the cache
+      // TTL and refetch on every ChatDialog render, flooding getChat.
+      if (
+        !force &&
+        hydratedSessionsRef.current.has(targetSessionId) &&
+        lastCompletedAt > 0 &&
+        Date.now() - lastCompletedAt < SESSION_CONVERSATION_CACHE_TTL_MS
+      ) {
+        return;
+      }
       if (
         force &&
-        existingConversation &&
-        Date.now() -
-          (hydrationCompletedAtRef.current[targetSessionId] ?? lastStoreHydratedAt ?? 0) <
-          SESSION_HYDRATION_FORCE_COOLDOWN_MS
+        lastCompletedAt > 0 &&
+        Date.now() - lastCompletedAt < SESSION_HYDRATION_FORCE_COOLDOWN_MS
       ) {
         return;
       }
@@ -721,6 +732,12 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
               sessionId: targetSessionId,
               resultKeys: Object.keys(resultRecord),
             });
+            hydratedSessionsRef.current.add(targetSessionId);
+            hydrationRetryAttemptsRef.current[targetSessionId] = 0;
+            hydrationCompletedAtRef.current[targetSessionId] = Date.now();
+            useSessionConversationStore
+              .getState()
+              .markConversationHydrated(targetSessionId, Date.now());
           }
         } else {
           logRecentChatDebug('hydrate returned no data', {
