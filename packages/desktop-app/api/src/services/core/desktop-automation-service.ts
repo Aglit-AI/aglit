@@ -3357,16 +3357,26 @@ export class DesktopService {
    * Find a window by its ID, optionally scoped to a bundle ID
    */
   async getWindowById(windowId: number, appId?: string): Promise<DesktopWindow | null> {
-    const windows = await this.getWindows(appId);
-    // Native enumerators and serialized SDK responses can surface CGWindow IDs as either
-    // numbers or decimal strings. Treat both representations as the same canonical numeric
-    // identity so an ID returned by `list` is always accepted by the next targeted action.
-    const match = windows.find(window => {
+    const matchesId = (window: DesktopWindow): boolean => {
       const rawId = window.id ?? window.numericId;
       const numericId = typeof rawId === 'number' ? rawId : Number(rawId);
       return Number.isFinite(numericId) && numericId === windowId;
-    });
-    return match ?? null;
+    };
+    // Native enumerators and serialized SDK responses can surface CGWindow IDs as either
+    // numbers or decimal strings. Treat both representations as the same canonical numeric
+    // identity so an ID returned by `list` is always accepted by the next targeted action.
+    if (appId) {
+      const scoped = await this.getWindows(appId);
+      const scopedMatch = scoped.find(matchesId);
+      if (scopedMatch) {
+        return scopedMatch;
+      }
+    }
+    // Windows hwnds are globally unique. If the appId/appName filter dropped a window
+    // that `list` just returned (for example cmd.exe vs "Windows Command Processor"),
+    // resolve it from the unscoped snapshot instead of failing the click.
+    const windows = await this.getWindows();
+    return windows.find(matchesId) ?? null;
   }
 
   /**

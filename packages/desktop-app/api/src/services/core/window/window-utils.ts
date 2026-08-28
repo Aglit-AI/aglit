@@ -1,7 +1,59 @@
-﻿import type { EnumeratedWindow } from './window-management-interface';
+﻿import * as path from 'node:path';
+
+import type { EnumeratedWindow } from './window-management-interface';
 
 export const normalizeFilterValue = (value?: string) =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim().toLowerCase() : null;
+
+export type AppWindowFilterFields = {
+  appId?: string | null;
+  appName?: string | null;
+  title?: string | null;
+};
+
+const stripExeSuffix = (value: string): string => value.replace(/\.exe$/i, '');
+
+function matchesAppNeedle(window: AppWindowFilterFields, needle: string): boolean {
+  const appId = (window.appId || '').toLowerCase();
+  const appName = (window.appName || '').toLowerCase();
+  const title = (window.title || '').toLowerCase();
+  const appIdBase = stripExeSuffix(path.basename(appId));
+  const needleBase = stripExeSuffix(path.basename(needle));
+
+  if (appId && (appId.includes(needle) || needle.includes(appId))) {
+    return true;
+  }
+  if (needleBase && appIdBase && needleBase === appIdBase) {
+    return true;
+  }
+  if (needleBase && (appName.includes(needleBase) || title.includes(needleBase))) {
+    return true;
+  }
+  return appName.includes(needle) || title.includes(needle);
+}
+
+/**
+ * Match a window against optional appId/appName filters using OR semantics.
+ * Windows FileDescription names like "Windows Command Processor" do not contain
+ * the process basename ("cmd"), so AND-ing both fields drops listed hwnds.
+ */
+export function windowMatchesAppFilter(
+  window: AppWindowFilterFields,
+  filter: { appId?: string | null; appName?: string | null }
+): boolean {
+  const filterBundle = normalizeFilterValue(filter.appId ?? undefined);
+  const filterName = normalizeFilterValue(filter.appName ?? undefined);
+  if (!filterBundle && !filterName) {
+    return true;
+  }
+  if (filterBundle && matchesAppNeedle(window, filterBundle)) {
+    return true;
+  }
+  if (filterName && matchesAppNeedle(window, filterName)) {
+    return true;
+  }
+  return false;
+}
 
 export function normalizeWindowIdInput(
   value: string | number
@@ -25,5 +77,9 @@ export function windowMatchesId(
   target: { raw: string; numeric: number }
 ): boolean {
   if (!window) return false;
-  return window.id === target.raw || window.windowNumber === target.numeric;
+  if (window.id === target.raw || window.windowNumber === target.numeric) {
+    return true;
+  }
+  const windowNumeric = Number(window.id);
+  return Number.isFinite(windowNumeric) && windowNumeric === target.numeric;
 }

@@ -333,7 +333,9 @@
       "node_modules/@openai/codex-*/vendor/**",
       "node_modules/@qwen-code/qwen-code/vendor/**",
       "node_modules/@google/gemini-cli/vendor/**",
-      "node_modules/cloudflared/**"
+      "node_modules/cloudflared/**",
+      "node_modules/bindings/**",
+      "node_modules/file-uri-to-path/**"
     ],
     "extraResources": [
       {

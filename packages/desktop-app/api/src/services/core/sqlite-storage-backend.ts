@@ -64,6 +64,19 @@ export const collectBetterSqlite3ModuleCandidates = (options?: {
   return candidates;
 };
 
+export const collectBetterSqlite3NativeCandidates = (moduleJsPath: string): string[] => {
+  const sqliteRoot = path.resolve(path.dirname(moduleJsPath), '..');
+  return [
+    path.join(sqliteRoot, 'build', 'Release', 'better_sqlite3.node'),
+    path.join(sqliteRoot, 'prebuilds', `${process.platform}-${process.arch}.node`),
+    path.join(sqliteRoot, 'build', 'Debug', 'better_sqlite3.node'),
+  ];
+};
+
+const resolveBetterSqliteNativePath = (moduleJsPath: string): string | null =>
+  collectBetterSqlite3NativeCandidates(moduleJsPath).find(candidate => fs.existsSync(candidate)) ??
+  null;
+
 const resolveBetterSqlitePath = (): string => {
   let resolvedModulePath: string | null = null;
   let resolveError: unknown = null;
@@ -139,12 +152,14 @@ export class SqliteStorageBackend {
     // A native-module load failure can happen before the first request is made.
     // Keep it observable to callers without creating a process-level unhandled rejection.
     void this.ready.catch(() => undefined);
+    const betterSqlitePath = resolveBetterSqlitePath();
     this.worker = new Worker(resolveStorageWorkerPath(), {
       workerData: {
         databasePath,
         // Electron's main process adds packaged module lookup paths that plain
         // worker_threads do not inherit. Resolve the native entry point here.
-        betterSqlitePath: resolveBetterSqlitePath(),
+        betterSqlitePath,
+        betterSqliteNativePath: resolveBetterSqliteNativePath(betterSqlitePath),
       },
     });
     this.worker.unref();

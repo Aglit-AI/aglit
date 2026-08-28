@@ -12,7 +12,7 @@ import type {
   WindowFilter,
   WindowIdentity,
 } from './window-management-interface';
-import { normalizeFilterValue, normalizeWindowIdInput, windowMatchesId } from './window-utils';
+import { normalizeWindowIdInput, windowMatchesAppFilter, windowMatchesId } from './window-utils';
 import { PathManager } from '../../../utils/path-manager';
 import { withWindowsHideSpawn } from '../../../utils/subprocess';
 
@@ -146,21 +146,12 @@ async function enumerateWindowsWithHelper(
 }
 
 async function enumerateWindowsWindows(filter: WindowFilter): Promise<EnumeratedWindow[]> {
-  const filterName = normalizeFilterValue(filter.appName);
-  const filterBundle = normalizeFilterValue(filter.appId);
-
   try {
     const helperResult = await enumerateWindowsWithHelper(filter);
     if (helperResult) {
-      return helperResult.filter(window => {
-        if (filterBundle && !(window.appId || '').toLowerCase().includes(filterBundle)) {
-          return false;
-        }
-        if (filterName && !(window.appName || '').toLowerCase().includes(filterName)) {
-          return false;
-        }
-        return true;
-      });
+      return helperResult.filter(window =>
+        windowMatchesAppFilter(window, { appId: filter.appId, appName: filter.appName })
+      );
     }
   } catch (error) {
     console.warn(
@@ -263,15 +254,9 @@ $windows | ConvertTo-Json -Compress
         isFrontmost: Boolean(item.isFrontmost),
         bounds: item.bounds ?? undefined,
       }))
-      .filter(window => {
-        if (filterBundle && !(window.appId || '').toLowerCase().includes(filterBundle)) {
-          return false;
-        }
-        if (filterName && !(window.appName || '').toLowerCase().includes(filterName)) {
-          return false;
-        }
-        return true;
-      });
+      .filter(window =>
+        windowMatchesAppFilter(window, { appId: filter.appId, appName: filter.appName })
+      );
     return mapped;
   } catch (error) {
     console.warn(

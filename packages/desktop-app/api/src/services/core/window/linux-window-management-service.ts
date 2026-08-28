@@ -17,7 +17,7 @@ import type {
   WindowFilter,
   WindowIdentity,
 } from './window-management-interface';
-import { normalizeFilterValue } from './window-utils';
+import { windowMatchesAppFilter } from './window-utils';
 
 const execFileAsync = promisify(execFile);
 
@@ -54,19 +54,9 @@ async function enumerateLinuxWindows(filter: WindowFilter): Promise<EnumeratedWi
       });
     }
 
-    const filterName = normalizeFilterValue(filter.appName);
-    const filterBundle = normalizeFilterValue(filter.appId);
-    return windows.filter(window => {
-      const bundleLower = (window.appId || '').toLowerCase();
-      const appLower = (window.appName || '').toLowerCase();
-      if (filterBundle && !bundleLower.includes(filterBundle)) {
-        return false;
-      }
-      if (filterName && !appLower.includes(filterName)) {
-        return false;
-      }
-      return true;
-    });
+    return windows.filter(window =>
+      windowMatchesAppFilter(window, { appId: filter.appId, appName: filter.appName })
+    );
   } catch (error) {
     console.warn('[WindowManagementService] Failed to enumerate Linux windows via wmctrl:', error);
     return [];

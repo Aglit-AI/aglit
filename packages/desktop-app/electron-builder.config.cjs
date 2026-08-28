@@ -177,6 +177,19 @@ if (!config.asarUnpack.includes(sqliteStorageWorkerPattern)) {
   config.asarUnpack.push(sqliteStorageWorkerPattern);
 }
 
+// The storage worker runs on standalone Node, which cannot read JS helpers from
+// app.asar. Keep `bindings` next to unpacked better-sqlite3 so older packaged
+// copies that still `require('bindings')` can load the native addon.
+const sqliteBindingsUnpackPatterns = [
+  'node_modules/bindings/**',
+  'node_modules/file-uri-to-path/**',
+];
+for (const pattern of sqliteBindingsUnpackPatterns) {
+  if (!config.asarUnpack.includes(pattern)) {
+    config.asarUnpack.push(pattern);
+  }
+}
+
 const desktopDistSourceOverride = (process.env.AGLIT_DESKTOP_DIST_SOURCE || '').trim();
 if (desktopDistSourceOverride) {
   const resolvedDesktopDistSource = path.isAbsolute(desktopDistSourceOverride)

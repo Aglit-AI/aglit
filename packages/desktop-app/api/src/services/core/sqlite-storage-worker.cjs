@@ -1,7 +1,88 @@
 'use strict';
 
 const fs = require('node:fs');
+const path = require('node:path');
+const Module = require('node:module');
 const { parentPort, workerData } = require('node:worker_threads');
+
+function resolveSqliteRoot(betterSqlitePath) {
+  if (typeof betterSqlitePath !== 'string' || !betterSqlitePath) {
+    return null;
+  }
+  return path.resolve(path.dirname(betterSqlitePath), '..');
+}
+
+function installBetterSqliteLookup() {
+  const betterSqlitePath = workerData?.betterSqlitePath;
+  const sqliteRoot = resolveSqliteRoot(betterSqlitePath);
+  const unpackedNodeModules = sqliteRoot ? path.dirname(sqliteRoot) : null;
+
+  if (unpackedNodeModules && fs.existsSync(unpackedNodeModules)) {
+    const current = process.env.NODE_PATH
+      ? process.env.NODE_PATH.split(path.delimiter).filter(Boolean)
+      : [];
+    if (!current.includes(unpackedNodeModules)) {
+      process.env.NODE_PATH = [unpackedNodeModules, ...current].join(path.delimiter);
+    }
+    Module._initPaths();
+    if (!module.paths.includes(unpackedNodeModules)) {
+      module.paths.unshift(unpackedNodeModules);
+    }
+  }
+
+  const nativeCandidates = [
+    workerData?.betterSqliteNativePath,
+    sqliteRoot && path.join(sqliteRoot, 'build', 'Release', 'better_sqlite3.node'),
+    sqliteRoot && path.join(sqliteRoot, 'prebuilds', `${process.platform}-${process.arch}.node`),
+    sqliteRoot && path.join(sqliteRoot, 'build', 'Debug', 'better_sqlite3.node'),
+  ].filter(candidate => typeof candidate === 'string' && candidate.length > 0);
+  const nativePath = nativeCandidates.find(candidate => fs.existsSync(candidate)) || null;
+
+  let bindingsResolves = false;
+  try {
+    require.resolve('bindings');
+    bindingsResolves = true;
+  } catch {
+    bindingsResolves = false;
+  }
+
+  // Older packaged better-sqlite3 still `require('bindings')`. That helper lives in
+  // app.asar, which the standalone Node storage worker cannot read. Load the unpacked
+  // native addon directly when `bindings` is not on disk next to better-sqlite3.
+  if (!bindingsResolves && nativePath) {
+    const originalLoad = Module._load;
+    Module._load = function patchedLoad(request, parent, isMain) {
+      if (request === 'bindings') {
+        return function loadNativeBinding() {
+          return originalLoad.call(this, nativePath, parent, isMain);
+        };
+      }
+      return originalLoad.call(this, request, parent, isMain);
+    };
+  }
+
+  return { nativePath };
+}
+
+function openBetterSqliteDatabase() {
+  const lookup = installBetterSqliteLookup();
+  const Database = require(workerData.betterSqlitePath);
+  const options = { timeout: 5_000 };
+  if (lookup.nativePath) {
+    try {
+      return new Database(workerData.databasePath, {
+        ...options,
+        nativeBinding: lookup.nativePath,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!/nativeBinding/i.test(message)) {
+        throw error;
+      }
+    }
+  }
+  return new Database(workerData.databasePath, options);
+}
 
 // The packaged API runs on the bundled Node runtime while Electron's main
 // process has a different native-module ABI. Prefer Node's built-in SQLite so
@@ -27,9 +108,15 @@ try {
         throw error;
       }
     };
-} catch {
-  const Database = require(workerData.betterSqlitePath);
-  database = new Database(workerData.databasePath, { timeout: 5_000 });
+} catch (nodeSqliteError) {
+  try {
+    database = openBetterSqliteDatabase();
+  } catch (error) {
+    const fallback = nodeSqliteError instanceof Error ? nodeSqliteError.message : String(nodeSqliteError);
+    const wrapped = error instanceof Error ? error : new Error(String(error));
+    wrapped.message = `${wrapped.message} (node:sqlite fallback: ${fallback})`;
+    throw wrapped;
+  }
   runTransaction = fn => database.transaction(fn);
 }
 

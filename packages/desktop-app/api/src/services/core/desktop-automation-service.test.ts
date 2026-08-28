@@ -186,4 +186,28 @@ describe('DesktopService recording persistence and janitor', () => {
     expect(service.getRecording('session-cleanup')).toBeUndefined();
     expect(JSON.parse(fs.readFileSync(registryPath, 'utf8'))).toEqual([]);
   });
+
+  it('resolves a listed hwnd when the scoped appId filter returns no windows', async () => {
+    const service = createService();
+    const listed = {
+      id: 524360,
+      numericId: 524360,
+      title: 'C:\\Windows\\system32\\cmd.exe',
+      appId: 'C:\\Windows\\system32\\cmd.exe',
+      ownerName: 'Windows Command Processor',
+      bounds: { x: 0, y: 0, width: 993, height: 519 },
+      isFrontmost: false,
+      platform: 'windows' as const,
+    };
+    jest.spyOn(service, 'getWindows').mockImplementation(async (appId?: string) => {
+      if (appId) {
+        return [];
+      }
+      return [listed];
+    });
+
+    await expect(service.getWindowById(524360, 'C:\\Windows\\system32\\cmd.exe')).resolves.toEqual(
+      listed
+    );
+  });
 });

@@ -1066,6 +1066,24 @@ test('managed runtime delta carries the standalone SQLite storage worker', () =>
   );
 });
 
+test('packaged Windows sqlite worker can resolve unpacked bindings next to better-sqlite3', () => {
+  const electronBuilderConfig = fs.readFileSync(
+    path.join(repoRoot, 'packages/desktop-app/electron-builder.config.cjs'),
+    'utf8'
+  );
+  const sqliteWorker = fs.readFileSync(
+    path.join(
+      repoRoot,
+      'packages/desktop-app/api/src/services/core/sqlite-storage-worker.cjs'
+    ),
+    'utf8'
+  );
+  assert.match(electronBuilderConfig, /node_modules\/bindings\/\*\*/);
+  assert.match(electronBuilderConfig, /node_modules\/file-uri-to-path\/\*\*/);
+  assert.match(sqliteWorker, /request === 'bindings'/);
+  assert.match(sqliteWorker, /nativeBinding: lookup\.nativePath/);
+});
+
 test('managed runtime delta recovers its signed helper from the canonical guest install', () => {
   assert.match(deployScript, /const canonicalGuestAppPath = '\/Applications\/Aglit AI\.app'/);
   assert.match(deployScript, /tartGuestAgentPaths\.some\(agentPath =>/);
