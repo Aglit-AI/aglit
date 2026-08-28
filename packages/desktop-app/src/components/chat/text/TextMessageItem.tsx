@@ -76,7 +76,7 @@ const toTimestampValue = (value: Date | string | number | undefined): number | n
 };
 
 const TOOL_PREVIEW_MIN_VISIBLE_MS = 3000;
-const COMPACT_TOOL_PREVIEW_HEIGHT_CLASS = 'h-[120px]';
+const COMPACT_TOOL_PREVIEW_HEIGHT_CLASS = 'max-h-[120px]';
 
 const FILE_VIEW_TOOL_IDS = new Set(['p1_file_view', 'p1_file_read']);
 
@@ -1403,7 +1403,7 @@ export const MessageItem = memo(function MessageItem({
 
             return (
               <>
-                {renderedPillEntries.length > 0 && !formattedPreviewTool ? (
+                {renderedPillEntries.length > 0 ? (
                   <div
                     ref={toolScrollContainerRef}
                     className="mt-3 flex flex-nowrap items-center gap-2 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-700/40 scrollbar-track-transparent"

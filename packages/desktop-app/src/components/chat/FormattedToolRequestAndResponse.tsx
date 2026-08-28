@@ -408,7 +408,7 @@ const renderFallbackGrid = (
 };
 
 const renderFallbackSummary = (title: string, isError = false): React.ReactElement => (
-  <div className="flex min-h-[120px] items-center justify-center text-center">
+  <div className="py-1 text-center">
     <ToolPreviewHeader title={title} tone={isError ? 'error' : 'default'} />
   </div>
 );

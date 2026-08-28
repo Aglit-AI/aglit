@@ -367,7 +367,7 @@ export const FileSearchRequest = memo(({ args }: ToolRequestProps) => {
         ? 'Finding files'
         : 'Searching files';
   return (
-    <div className="flex h-[120px] min-w-0 flex-col justify-center gap-1 text-neutral-900">
+    <div className="flex min-w-0 flex-col gap-1 py-1 text-neutral-900">
       <div className="text-xs font-medium">{label}</div>
       {displayQuery ? (
         <div className="truncate font-mono text-[11px] text-neutral-700">“{displayQuery}”</div>

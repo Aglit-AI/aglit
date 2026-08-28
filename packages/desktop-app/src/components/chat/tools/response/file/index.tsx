@@ -24,6 +24,7 @@ import {
   sanitizeDiffDisplayText,
 } from '../../../live-stream/SplitDiffPreview';
 import { FilePreviewSurface, inferPreviewKind } from '../../../shared/FilePreviewSurface';
+import { useIsTimelineToolPreview } from '../../../tool-previews/TimelineToolPreviewContext';
 import { KeyValueGrid } from '../../browserPreviewUtils';
 import { ToolPreviewHeader } from '../../components/ToolPreviewHeader';
 import { redactSessionPathForDisplay, redactSessionPathsInText } from '../../filePathPrivacy';
@@ -464,6 +465,7 @@ FileImageToTextResponse.displayName = 'FileImageToTextResponse';
 // p1_file_search
 export const FileSearchResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
+  const isTimelinePreview = useIsTimelineToolPreview();
   const action = typeof args.action === 'string' ? args.action.toLowerCase() : undefined;
   const argsPath = typeof args.path === 'string' ? args.path : undefined;
   const pattern = typeof args.pattern === 'string' ? args.pattern.trim() : '';
@@ -512,14 +514,18 @@ export const FileSearchResponse = memo(({ args, isError, result, _meta }: ToolRe
       : searchTitle;
   return (
     <div
-      className="flex h-[120px] min-w-0 flex-col justify-center gap-1.5 text-black"
+      className="flex min-w-0 flex-col gap-1.5 py-1 text-black"
       data-testid="file-search-response-card"
     >
-      <ToolPreviewHeader
-        icon={hasError ? <XCircle size={12} /> : <File size={12} />}
-        title={hasError ? searchTitle : resultLabel}
-        tone={hasError ? 'error' : 'default'}
-      />
+      {isTimelinePreview ? (
+        <div className="truncate text-xs font-medium">{hasError ? searchTitle : resultLabel}</div>
+      ) : (
+        <ToolPreviewHeader
+          icon={hasError ? <XCircle size={12} /> : <File size={12} />}
+          title={hasError ? searchTitle : resultLabel}
+          tone={hasError ? 'error' : 'default'}
+        />
+      )}
       {subject || displaySearchPath ? (
         <div className="truncate text-[10px] text-black/55">
           {subject ? `“${subject}”` : ''}
