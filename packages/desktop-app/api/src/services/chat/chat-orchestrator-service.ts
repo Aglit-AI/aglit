@@ -6664,6 +6664,34 @@ export class ChatOrchestratorService {
         !hasProviderAuthFailure &&
         (shouldRestartForFinalizationFlow || shouldRetryErrorOnce);
 
+      const finalizationBlockers = [
+        !hasStructuredTerminalCompletion ? 'missing_structured_terminal_completion' : null,
+        hasUnresolvedTodos ? 'unresolved_todos' : null,
+        clarificationRequested ? null : 'no_clarification_request',
+        isUnexpectedSigtermTermination ? 'unexpected_sigterm' : null,
+        isErrorExitForRetry ? 'provider_error_exit' : null,
+        recoveryStrategy.kind === 'none' ? 'recovery_unavailable' : null,
+        hasProviderQuotaFailure ? 'provider_quota_failure' : null,
+        hasProviderAuthFailure ? 'provider_auth_failure' : null,
+      ].filter((value): value is string => value !== null);
+      console.info('ℹ️ [ChatOrchestratorService] Provider exit finalization decision', {
+        sessionId,
+        agentId,
+        provider: request.provider,
+        exitCode: code,
+        signal,
+        finalizationBlockers,
+        hasStructuredTerminalCompletion,
+        clarificationRequested,
+        hasUnresolvedTodos,
+        hasSafeHandoff,
+        userCancelled,
+        recoveryStrategy: recoveryStrategy.kind,
+        shouldRestartForFinalizationFlow,
+        shouldRetryErrorOnce,
+        shouldRestart,
+      });
+
       // Helper to unregister the session from activeProviderInvocations
       // For recovery: called BEFORE invokeSession so /chats/stream accepts the new invocation
       // For non-recovery: called AFTER emitting session_stop so the global broadcast works

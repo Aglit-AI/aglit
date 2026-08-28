@@ -7025,6 +7025,32 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   hasPendingInputRequest,
                 });
 
+                if (!shouldPromoteFinalMessage && !observedProviderSessionFinalized) {
+                  const finalizationBlockers = [
+                    code !== 0 || signal != null ? 'provider_turn_incomplete' : null,
+                    !trimmedAssistantResponse ? 'missing_final_message' : null,
+                    hasUnresolvedTodos ? 'unresolved_todos' : null,
+                    hasDurableVisibleAssistantReply ? 'durable_reply_already_exists' : null,
+                    hasPendingApproval ? 'pending_approval' : null,
+                    hasPendingInputRequest ? 'pending_input_request' : null,
+                  ].filter((value): value is string => value !== null);
+                  console.warn(
+                    '⚠️ [ProviderInvocationRouter] Provider exit did not produce an automatic terminal handoff',
+                    {
+                      sessionId: actualSessionId,
+                      agentId,
+                      exitCode: code,
+                      signal,
+                      finalizationBlockers,
+                      hasFinalMessage: Boolean(trimmedAssistantResponse),
+                      hasUnresolvedTodos,
+                      hasDurableVisibleAssistantReply,
+                      hasPendingApproval,
+                      hasPendingInputRequest,
+                    }
+                  );
+                }
+
                 if (shouldPromoteFinalMessage && trimmedAssistantResponse) {
                   const promotedMessage = trimmedAssistantResponse.trim();
                   adapterContext.logAssistantMessage(promotedMessage, {
