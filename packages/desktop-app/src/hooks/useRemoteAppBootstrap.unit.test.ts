@@ -111,6 +111,10 @@ describe('useRemoteAppBootstrap authorization request lifecycle', () => {
     expect(genericBootingIndex).toBeGreaterThan(switchStatusIndex);
   });
 
+  it('treats browser and proxy transport errors as an unavailable selected device', () => {
+    expect(source).toContain('isRemoteDeviceUnavailableText(normalized)');
+  });
+
   it('deduplicates and briefly caches the user-global device list', () => {
     expect(source).toContain('const REMOTE_USER_DEVICE_LIST_CACHE_MS = 30 * 1000');
     expect(source).toContain('let remoteUserDeviceListPromise: Promise<');

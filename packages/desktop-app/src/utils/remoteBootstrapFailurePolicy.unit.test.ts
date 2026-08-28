@@ -1,4 +1,7 @@
-import { classifyRemoteBootstrapFailure } from './remoteBootstrapFailurePolicy';
+import {
+  classifyRemoteBootstrapFailure,
+  isRemoteDeviceUnavailableText,
+} from './remoteBootstrapFailurePolicy';
 
 describe('classifyRemoteBootstrapFailure', () => {
   it('preserves the scoped route when an offline tunnel is reported with 401', () => {
@@ -28,5 +31,14 @@ describe('classifyRemoteBootstrapFailure', () => {
         message: 'error code: 1003\n',
       })
     ).toBe('device-unavailable');
+  });
+
+  it.each([
+    'connect ECONNREFUSED 127.0.0.1:8787',
+    'getaddrinfo ENOTFOUND missing-device.example',
+    'TypeError: Failed to fetch',
+  ])('treats %s as an unavailable device transport', message => {
+    expect(isRemoteDeviceUnavailableText(message)).toBe(true);
+    expect(classifyRemoteBootstrapFailure(500, { message })).toBe('device-unavailable');
   });
 });

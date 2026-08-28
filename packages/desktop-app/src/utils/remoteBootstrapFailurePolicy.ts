@@ -30,6 +30,26 @@ const normalizedPayloadCode = (
   return value.trim().toLowerCase();
 };
 
+export const isRemoteDeviceUnavailableText = (value: unknown): boolean => {
+  if (typeof value !== 'string') {
+    return false;
+  }
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) {
+    return false;
+  }
+  return (
+    normalized.includes('econnrefused') ||
+    normalized.includes('ehostunreach') ||
+    normalized.includes('enetunreach') ||
+    normalized.includes('enotfound') ||
+    normalized.includes('etimedout') ||
+    normalized.includes('connection refused') ||
+    normalized.includes('failed to fetch') ||
+    normalized.includes('networkerror when attempting to fetch resource')
+  );
+};
+
 /**
  * Classifies only the top-level remote bootstrap/auth response. Protocol-specific
  * failures must remain local to their protocol handler and must never clear the
@@ -43,6 +63,9 @@ export const classifyRemoteBootstrapFailure = (
   if (
     TRANSIENT_DEVICE_CODES.has(code) ||
     TRANSIENT_DEVICE_STATUSES.has(status) ||
+    isRemoteDeviceUnavailableText(payload?.error) ||
+    isRemoteDeviceUnavailableText(payload?.reason) ||
+    isRemoteDeviceUnavailableText(payload?.message) ||
     isCloudflareTunnelTransportText(payload)
   ) {
     return 'device-unavailable';

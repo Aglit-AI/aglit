@@ -75,7 +75,11 @@ describe('NewChatPage stream and composer layout', () => {
     expect(newChatPageSource).toContain(
       'if (selectedEmployeeRepairNeeded && !hasConcreteChatRoute)'
     );
-    expect(newChatPageSource).toContain('if (isConcreteRouteDeviceUnavailable)');
+    expect(newChatPageSource).toContain(
+      'isRemoteScopedPage && isSelectedDeviceUnavailableError(remoteBootstrapError)'
+    );
+    expect(newChatPageSource).toContain('if (isRouteDeviceUnavailable)');
+    expect(newChatPageSource).toContain('selector={remoteWorkspaceHeaderSelector}');
     expect(newChatPageSource).toContain('Retry device');
     expect(newChatPageSource).toContain('Choose another device');
   });

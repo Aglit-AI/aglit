@@ -2667,8 +2667,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
   // A concrete session id is immutable routing context, so asynchronous workspace
   // discovery must never replace it with the generic workspace/new-chat surface.
   const hasConcreteChatRoute = Boolean(concreteRouteSessionId);
-  const isConcreteRouteDeviceUnavailable =
-    hasConcreteChatRoute && isSelectedDeviceUnavailableError(remoteBootstrapError);
+  const isRouteDeviceUnavailable =
+    isRemoteScopedPage && isSelectedDeviceUnavailableError(remoteBootstrapError);
   const shouldShowWorkspaceLoading =
     isRemoteScopedPage && !hasConcreteChatRoute && !effectiveRemoteWorkspaceTaskScopeId;
   React.useEffect(() => {
@@ -8214,44 +8214,68 @@ export const NewChatPage = React.memo(function NewChatPage() {
     />
   );
 
-  if (isConcreteRouteDeviceUnavailable) {
+  if (isRouteDeviceUnavailable) {
     return (
       <div
         className={`aglit-new-chat-surface relative flex h-full min-h-full flex-col overflow-hidden text-neutral-950 ${themeSurfaceClassName}`}
         style={{ WebkitAppRegion: 'no-drag', ...pageSurfaceStyle } as React.CSSProperties}
       >
         <div className="aglit-new-chat-grain pointer-events-none fixed inset-0" />
-        <div className="relative z-20 flex h-full min-h-0 w-full items-center justify-center px-5 py-7">
-          <div
-            className="w-full max-w-[560px] rounded-3xl border border-neutral-200 bg-white/95 p-7 text-center shadow-xl"
-            role="alert"
-          >
-            <div className="text-xs font-semibold uppercase tracking-[0.18em] text-neutral-500">
-              Device unavailable
-            </div>
-            <h1 className="mt-3 text-2xl font-semibold text-neutral-950">
-              This conversation is still tied to {routeDeviceId || 'the selected device'}
-            </h1>
-            <p className="mt-3 text-sm leading-6 text-neutral-600">
-              {remoteBootstrapError ||
-                'The selected device could not be reached. Retry it or choose another device.'}
-            </p>
-            <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row">
-              <button
-                type="button"
-                className="rounded-full bg-neutral-950 px-5 py-3 text-sm font-semibold text-white"
-                onClick={() => {
-                  void onRefreshRemoteHeaderDevices?.();
-                }}
-              >
-                Retry device
-              </button>
-              <a
-                className="rounded-full border border-neutral-300 bg-white px-5 py-3 text-sm font-semibold text-neutral-900"
-                href="/"
-              >
-                Choose another device
-              </a>
+        <div className="aglit-new-chat-main-shell relative z-20 flex h-full min-h-0 w-full flex-col px-2 pb-2 pt-2 sm:px-7 sm:pb-7 sm:pt-4">
+          <RemoteWorkspaceHeader
+            selector={remoteWorkspaceHeaderSelector}
+            chatsOpen={chatsDrawerOpen}
+            chatsPanel={
+              <RecentConversationsPanel
+                hideHeader={true}
+                onConversationClick={summary => handleRecentConversationClick(summary)}
+              />
+            }
+            tasksOpen={false}
+            showChatToggle={true}
+            todoCount={queuedPendingCount}
+            chatMode={activeChatSessionId ? 'existing' : 'new'}
+            onToggleChats={() => setChatsDrawerOpen(open => !open)}
+            onToggleTasks={handleOpenTasksPage}
+            tasksHref={tasksHref}
+            brandHref={newChatHref}
+            onBrandClick={handleOpenNewChatPage}
+            onNewChat={handleOpenNewChatPage}
+            newChatHref={newChatHref}
+          />
+          <div className="mx-auto flex w-full max-w-[560px] flex-1 items-center justify-center px-4">
+            <div
+              className="w-full rounded-3xl border border-neutral-200 bg-white/95 p-7 text-center shadow-xl"
+              role="alert"
+            >
+              <div className="text-xs font-semibold uppercase tracking-[0.18em] text-neutral-500">
+                Device unavailable
+              </div>
+              <h1 className="mt-3 text-2xl font-semibold text-neutral-950">
+                {hasConcreteChatRoute ? 'This conversation' : 'This workspace'} is still tied to{' '}
+                {routeDeviceId || 'the selected device'}
+              </h1>
+              <p className="mt-3 text-sm leading-6 text-neutral-600">
+                {remoteBootstrapError ||
+                  'The selected device could not be reached. Retry it or choose another device.'}
+              </p>
+              <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row">
+                <button
+                  type="button"
+                  className="rounded-full bg-neutral-950 px-5 py-3 text-sm font-semibold text-white"
+                  onClick={() => {
+                    void onRefreshRemoteHeaderDevices?.();
+                  }}
+                >
+                  Retry device
+                </button>
+                <a
+                  className="rounded-full border border-neutral-300 bg-white px-5 py-3 text-sm font-semibold text-neutral-900"
+                  href="/"
+                >
+                  Choose another device
+                </a>
+              </div>
             </div>
           </div>
         </div>

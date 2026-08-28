@@ -70,7 +70,10 @@ import {
   buildRemoteAuthenticatedAccountState,
   fetchRemoteAuthenticatedAccountEmail,
 } from '../utils/remoteAuthenticatedAccount';
-import { classifyRemoteBootstrapFailure } from '../utils/remoteBootstrapFailurePolicy';
+import {
+  classifyRemoteBootstrapFailure,
+  isRemoteDeviceUnavailableText,
+} from '../utils/remoteBootstrapFailurePolicy';
 import {
   REMOTE_DEVICE_REACHABLE_EVENT,
   type RemoteDeviceReachableEventDetail,
@@ -324,6 +327,7 @@ export const isSelectedDeviceUnavailableError = (value: string | null | undefine
     return false;
   }
   return (
+    isRemoteDeviceUnavailableText(normalized) ||
     normalized.includes('selected desktop device is offline') ||
     normalized.includes('offline or unreachable') ||
     normalized.includes('unable to reach the selected desktop device') ||
