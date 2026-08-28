@@ -234,6 +234,93 @@ describe('AgentManagementService approval resume handling', () => {
     expect(service.toolApprovalService.getPendingApproval(pendingEntry.id)).toBeUndefined();
   });
 
+  it('delivers a normal user message to the active waiting interaction', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+    jest.spyOn(service, 'logApprovedToolExecutionStart').mockResolvedValue(undefined);
+    jest.spyOn(service, 'reactivateChatTaskAfterApproval').mockImplementation(() => undefined);
+    jest.spyOn(service.toolApprovalService, 'hasExecutionOwnerPoller').mockReturnValue(true);
+
+    const pendingEntry: PendingApprovalEntry = {
+      id: 'waiting-clarification-reply',
+      agentId: 'root-agent',
+      toolName: 'p1_system',
+      presentation: {
+        resolvedToolId: 'p1_system',
+        displayName: 'Waiting for your answer',
+      },
+      arguments: {
+        action: 'request_clarification',
+        summary: 'Which environment should I deploy?',
+      },
+      sessionId: 'task-waiting-clarification-reply',
+      sessionPath: '/tmp/task-waiting-clarification-reply',
+      requestedAt: new Date().toISOString(),
+      status: 'pending',
+      pausedType: 'manual',
+      manualActions: [],
+    };
+    service.toolApprovalService.registerUserInputRequest(pendingEntry);
+
+    const result = await service.resolvePendingApprovalFromUserMessage({
+      sessionId: pendingEntry.sessionId,
+      message: 'Deploy to Iris first.',
+      explicitIntentOnly: true,
+    });
+
+    expect(result).toMatchObject({
+      handled: true,
+      success: true,
+      action: 'reply',
+      toolExecutionId: pendingEntry.id,
+    });
+    expect(result.result?._meta?.x_aglit_user_msg).toBe('Deploy to Iris first.');
+    expect(service.toolApprovalService.getPendingApproval(pendingEntry.id)).toBeUndefined();
+  });
+
+  it('falls back to native same-session resume when the waiting process no longer exists', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+    jest.spyOn(service, 'logApprovedToolExecutionStart').mockResolvedValue(undefined);
+    jest.spyOn(service, 'reactivateChatTaskAfterApproval').mockImplementation(() => undefined);
+    jest.spyOn(service.toolApprovalService, 'hasExecutionOwnerPoller').mockReturnValue(false);
+
+    const pendingEntry: PendingApprovalEntry = {
+      id: 'waiting-reply-after-restart',
+      agentId: 'root-agent',
+      toolName: 'p1_system',
+      presentation: {
+        resolvedToolId: 'p1_system',
+        displayName: 'Waiting for your reply',
+      },
+      arguments: {
+        action: 'respond_to_user',
+        finalMessage: 'The first part is complete.',
+      },
+      sessionId: 'task-waiting-reply-after-restart',
+      sessionPath: '/tmp/task-waiting-reply-after-restart',
+      requestedAt: new Date().toISOString(),
+      status: 'pending',
+      pausedType: 'manual',
+      manualActions: [],
+    };
+    service.toolApprovalService.registerUserInputRequest(pendingEntry);
+
+    const result = await service.resolvePendingApprovalFromUserMessage({
+      sessionId: pendingEntry.sessionId,
+      message: 'Now update the icon too.',
+      explicitIntentOnly: true,
+    });
+
+    expect(result).toMatchObject({
+      handled: false,
+      success: true,
+      action: 'reply',
+      toolExecutionId: pendingEntry.id,
+    });
+    expect(service.toolApprovalService.getPendingApproval(pendingEntry.id)).toBeUndefined();
+  });
+
   it('persists an approved timeline transition when the stale tool-use snapshot is unreadable', async () => {
     const harness = await createDesktopAppTestHarness();
     const service = harness.agentManagementService as any;

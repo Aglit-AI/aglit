@@ -96,7 +96,6 @@ import {
   ChatOrchestratorService,
   emitEventToSession,
   isDesktopAppFocused,
-  markSessionAsClarificationRequested,
   pauseSessionById,
   releaseProviderInvocationsForSession,
   sendDesktopSessionCompletedNotification,
@@ -2446,6 +2445,7 @@ export class SystemToolsProvider {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    let waitingInteraction: PendingApprovalEntry | null = null;
     try {
       const targetAgentId = (context?.agentId || 'unknown').toString();
       const sessionId = context?.sessionId?.toString();
@@ -2781,6 +2781,13 @@ export class SystemToolsProvider {
           'The explicit proof image could not be validated. Use an exact non-black /session-assets/... image from this agent session.'
         );
       }
+      const registeredWaitingInteraction = this.registerWaitingUserReply(
+        'respond_to_user',
+        args,
+        context as ToolExecutionContext,
+        resolvedFinalMessage.trim()
+      );
+      waitingInteraction = registeredWaitingInteraction;
 
       // A reply is not finalized until its visible assistant row is durable. Persist before
       // session_finalized or relay work so a terminal tool/process teardown cannot strand the
@@ -2867,6 +2874,11 @@ export class SystemToolsProvider {
               console.log(`ðŸ“ [SystemTools] Persisted response message to session timeline`);
             } catch (error) {
               console.warn('âš ï¸ [SystemTools] Failed to persist response message:', error);
+              this.toolApprovalService.consumePendingApproval(registeredWaitingInteraction.id, {
+                status: 'rejected',
+                resolvedAt: new Date().toISOString(),
+                message: 'The final response could not be persisted.',
+              });
               return this.createErrorResult(
                 'The final response could not be persisted. The session remains open for recovery.'
               );
@@ -2908,33 +2920,8 @@ export class SystemToolsProvider {
           });
         }
 
-        emitEventToSession(context.sessionId, {
-          type: 'session_finalized',
-          finalMessage: resolvedFinalMessage.trim(),
-          finalMessageSource: 'respond_to_user',
-          summary,
-          followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
-          attachments:
-            normalizedAttachments.uiAttachments.length > 0
-              ? normalizedAttachments.uiAttachments
-              : undefined,
-          bugs,
-          proof: proofImageForRelays.url
-            ? {
-                imageAssetUri: proofImageForRelays.url,
-                sourceImageAssetUri: explicitProofImageAssetUri,
-                caption:
-                  typeof explicitProof?.caption === 'string'
-                    ? explicitProof.caption.trim()
-                    : undefined,
-                boundingBox: proofBoundingBox,
-              }
-            : undefined,
-          hiddenFromConversation: hideFinalMessageInConversation,
-          timestamp: new Date().toISOString(),
-        });
         console.log(
-          `ðŸ [SystemTools] Session ${context.sessionId} responded with message (${resolvedFinalMessage.length} chars)`
+          `ðŸ’¬ [SystemTools] Session ${context.sessionId} is waiting after response (${resolvedFinalMessage.length} chars)`
         );
 
         await this.postSlackRelayMessage(context.sessionId, resolvedFinalMessage.trim());
@@ -3196,25 +3183,28 @@ export class SystemToolsProvider {
         }
       }
 
-      return {
-        content: [{ type: 'text', text: 'OK' }],
-        isError: false,
-        _meta: {
-          toolName: 'p1_system',
-          finalMessage: finalMessage.trim(),
-          proof: {
-            imageAssetUri: proofImageForRelays.url,
-            sourceImageAssetUri: explicitProofImageAssetUri,
-            caption:
-              typeof explicitProof?.caption === 'string' ? explicitProof.caption.trim() : undefined,
-            boundingBox: proofBoundingBox,
-          },
-          suggestedPhrasesUpdated,
-          followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
-          bugs,
+      return this.waitForUserReply(registeredWaitingInteraction, context as ToolExecutionContext, {
+        toolName: 'p1_system',
+        finalMessage: resolvedFinalMessage.trim(),
+        proof: {
+          imageAssetUri: proofImageForRelays.url,
+          sourceImageAssetUri: explicitProofImageAssetUri,
+          caption:
+            typeof explicitProof?.caption === 'string' ? explicitProof.caption.trim() : undefined,
+          boundingBox: proofBoundingBox,
         },
-      };
+        suggestedPhrasesUpdated,
+        followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
+        bugs,
+      });
     } catch (error) {
+      if (waitingInteraction) {
+        this.toolApprovalService.consumePendingApproval(waitingInteraction.id, {
+          status: 'rejected',
+          resolvedAt: new Date().toISOString(),
+          message: 'The waiting interaction could not be started.',
+        });
+      }
       return {
         content: [
           {
@@ -7711,6 +7701,110 @@ export class SystemToolsProvider {
     return sections.join('\n\n').trim();
   }
 
+  private registerWaitingUserReply(
+    action: 'request_clarification' | 'respond_to_user',
+    args: Record<string, any>,
+    context: ToolExecutionContext,
+    displayMessage: string
+  ): PendingApprovalEntry {
+    const sessionId = context.sessionId?.trim();
+    const agentId = context.agentId?.trim();
+    if (!sessionId || !agentId) {
+      throw new Error(`${action} requires agent and session context.`);
+    }
+
+    const { sessionPath } = this.ensureSessionPaths(agentId, sessionId);
+    const interactionId = context.id?.trim() || randomUUID();
+    const pendingEntry: PendingApprovalEntry = {
+      id: interactionId,
+      agentId,
+      toolName: 'p1_system',
+      presentation: {
+        resolvedToolId: 'p1_system',
+        displayName:
+          action === 'request_clarification' ? 'Waiting for your answer' : 'Waiting for your reply',
+        actionLabel: null,
+        appIcon: null,
+        appId: null,
+      },
+      arguments: { ...args, action },
+      sessionId,
+      sessionPath,
+      requestedAt: new Date().toISOString(),
+      status: 'pending',
+      message: displayMessage,
+      pausedType: 'manual',
+      manualActions: [],
+    };
+
+    this.toolApprovalService.registerUserInputRequest(pendingEntry);
+    return pendingEntry;
+  }
+
+  private async waitForUserReply(
+    pendingEntry: PendingApprovalEntry,
+    context: ToolExecutionContext,
+    resultMetadata: Record<string, unknown> = {}
+  ): Promise<CallToolResult> {
+    const sessionId = pendingEntry.sessionId!;
+    const sessionPath = pendingEntry.sessionPath!;
+    const action = pendingEntry.arguments.action as 'request_clarification' | 'respond_to_user';
+    let resolution: Awaited<ReturnType<PausedToolService['waitForApprovalResolution']>>;
+    try {
+      resolution = await this.toolApprovalService.waitForApprovalResolution(pendingEntry.id, {
+        abortSignal: context.abortSignal,
+        pollerKind: 'execution_owner',
+      });
+    } catch (error) {
+      this.toolApprovalService.consumePendingApproval(pendingEntry.id, {
+        status: 'rejected',
+        resolvedAt: new Date().toISOString(),
+        message: 'The waiting provider invocation ended before a reply was delivered.',
+      });
+      throw error;
+    }
+    const userMessage = resolution.entry?.message?.trim() ?? '';
+    if (resolution.status !== 'approved' || !userMessage) {
+      return this.createErrorResult(
+        resolution.status === 'rejected'
+          ? 'The user stopped this waiting interaction.'
+          : 'The waiting interaction ended before a user reply was delivered.'
+      );
+    }
+
+    await updateSessionPrewarmState(sessionPath, {
+      awaitingUserMessage: false,
+      hiddenUntilUserMessage: false,
+      context: null,
+    });
+    await this.taskService
+      .applyChatSessionTaskLifecycleEvent(sessionId, 'user_message', userMessage)
+      .catch(error => {
+        console.warn('[SystemTools] Failed to reactivate linked task after user reply:', error);
+      });
+
+    return {
+      content: [
+        {
+          type: 'text',
+          text: [
+            '[INSTRUCTIONS] The user replied while this tool was waiting. Treat this as the next user turn and continue in the same session.',
+            '',
+            `[USER MESSAGE] ${userMessage}`,
+          ].join('\n'),
+        },
+      ],
+      isError: false,
+      _meta: {
+        ...resultMetadata,
+        nextUserMessage: userMessage,
+        x_aglit_user_msg: userMessage,
+        waitingForUserResolved: true,
+        action,
+      },
+    };
+  }
+
   private async handleRequestClarification(
     args: Record<string, any>,
     context?: ToolExecutionContext
@@ -7824,6 +7918,15 @@ export class SystemToolsProvider {
       ? this.detectRecentSpeechCutoff()
       : { suspected: false, entries: [] };
 
+    if (!context?.agentId || !context.sessionId) {
+      return this.createErrorResult('request_clarification requires agent and session context.');
+    }
+    const clarificationDisplayMessage = this.buildClarificationDisplayMessage(
+      summary,
+      details,
+      questions
+    );
+
     try {
       if (context?.sessionId) {
         const sessionPath = path.join(
@@ -7845,23 +7948,30 @@ export class SystemToolsProvider {
     }
 
     setSessionHiddenUntilUserMessage(sessionId, false);
-    // Establish the in-memory and persisted provider pause before publishing any
-    // notification that can cause the user to act. Otherwise an app restart can
-    // race the durable awaiting-user state and recovery may resume the provider.
-    pauseSessionById(sessionId, { reason: 'awaiting_user_message' });
-
-    markSessionAsClarificationRequested(sessionId);
-
+    // Register the durable interaction before publishing the prompt through any channel. A fast
+    // user reply must always have an authoritative waiter to resolve.
+    const waitingInteraction = this.registerWaitingUserReply(
+      'request_clarification',
+      args,
+      context,
+      clarificationDisplayMessage || summary
+    );
     await this.postSlackRelayMessage(
       sessionId,
       this.buildSlackClarificationMessage(summary, details)
-    );
+    ).catch(error => {
+      console.warn('[SystemTools] Failed to relay clarification to Slack:', error);
+    });
     await this.postEmailRelayMessage(
       sessionId,
       this.buildSlackClarificationMessage(summary, details),
       { agentId: resolvedAgentId, auditLinkLabel: 'Assist' }
-    );
-    await this.maybeSpeakEmailRelayMessage(sessionId, summary, context);
+    ).catch(error => {
+      console.warn('[SystemTools] Failed to relay clarification to email:', error);
+    });
+    await this.maybeSpeakEmailRelayMessage(sessionId, summary, context).catch(error => {
+      console.warn('[SystemTools] Failed to speak clarification acknowledgement:', error);
+    });
     const clarificationAgent = await this.agentService.getAgent(resolvedAgentId).catch(() => null);
     void this.agentService.sendTaskClarificationRequiredPushNotification(
       resolvedAgentId,
@@ -7869,12 +7979,6 @@ export class SystemToolsProvider {
       sessionId,
       summary,
       undefined
-    );
-
-    const clarificationDisplayMessage = this.buildClarificationDisplayMessage(
-      summary,
-      details,
-      questions
     );
 
     if (clarificationDisplayMessage && context?.agentId && context?.sessionId) {
@@ -7924,10 +8028,8 @@ export class SystemToolsProvider {
       }
     }
 
-    // Persist and publish the question before pausing the linked task. Pausing can
-    // synchronously release provider/session ownership, so doing it first races the
-    // message_added event and leaves the UI in an awaiting-input state with no visible
-    // question.
+    // Keep the linked task active while the same provider invocation waits. The pending
+    // interaction below is the single durable source of truth for the UI and reply path.
     const linkedTask = await this.taskService
       .applyChatSessionTaskLifecycleEvent(
         sessionId,
@@ -7938,48 +8040,11 @@ export class SystemToolsProvider {
         console.warn('[SystemTools] Failed to pause linked task for clarification:', error);
       });
 
-    // request_clarification is a terminal handoff for the current provider turn. Merely marking
-    // the invocation as awaiting-user leaves the provider process alive, which lets it continue
-    // issuing tools after the durable prompt has already been published. Release the provider
-    // only after the prompt and linked-task pause are persisted so a refresh cannot resurrect an
-    // apparently active run with no terminal interaction.
-    const providerRelease = await releaseProviderInvocationsForSession(sessionId, {
-      reason: 'request_clarification',
+    return this.waitForUserReply(waitingInteraction, context as ToolExecutionContext, {
+      cutoffSuspected: cutoffSignal.suspected,
+      cutoffSnippets: cutoffSignal.entries,
+      ...(linkedTask ? { taskId: linkedTask.id } : {}),
     });
-    if (!providerRelease.success) {
-      console.warn('[SystemTools] Failed to release provider after clarification handoff:', {
-        sessionId,
-        errors: providerRelease.errors,
-        remainingPids: providerRelease.remainingPids,
-      });
-    }
-
-    // Clarification is always a terminal handoff. The prompt and awaiting-user state
-    // are durable before this return, and the next user message resumes the same
-    // task/session through the normal chat lifecycle. Keeping a tool waiter alive for
-    // ordinary chats caused apparently stuck runs and let the waiter consume replies
-    // before the native provider/session resume path saw them.
-    return {
-      content: [
-        {
-          type: 'text',
-          text: linkedTask
-            ? 'Clarification requested. The task is paused until the user replies.'
-            : 'Clarification requested. The session is waiting for the user to reply.',
-        },
-      ],
-      isError: false,
-      _meta: {
-        result: {
-          action: 'request_clarification',
-          success: true,
-          awaitingUserInput: true,
-          cutoffSuspected: cutoffSignal.suspected,
-          cutoffSnippets: cutoffSignal.entries,
-          ...(linkedTask ? { taskId: linkedTask.id } : {}),
-        },
-      },
-    };
   }
 
   private normalizeManualActions(actionsInput: any): ManualActionChoice[] {

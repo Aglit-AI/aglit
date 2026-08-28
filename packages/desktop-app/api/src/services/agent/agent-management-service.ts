@@ -48,7 +48,6 @@ import {
   getActiveProviderInvocations,
   getSessionAutoApproveTools,
   getSessionPauseState,
-  markSessionFinalized,
   setSessionPendingApproval,
   setSessionTitle,
   wasSessionClarificationRequested,
@@ -1653,6 +1652,9 @@ export class AgentManagementService {
     toolId?: string,
     toolArgs?: Record<string, any> | null
   ): number | null {
+    if (this.shouldBypassToolResponseSoftTimeout(toolId, toolArgs)) {
+      return null;
+    }
     if (toolId && agentConfig?.toolIdToAgentSpecificToolContext) {
       const toolContext = agentConfig.toolIdToAgentSpecificToolContext[toolId] as
         | (AgentToolContext & { timeoutSeconds?: number | null })
@@ -6105,26 +6107,6 @@ export class AgentManagementService {
           });
         }
 
-        const isRespondToUser =
-          toolName === 'p1_system' &&
-          args &&
-          typeof (args as Record<string, unknown>).action === 'string' &&
-          (args as Record<string, unknown>).action === 'respond_to_user';
-        const isFinalizationSuccess =
-          isRespondToUser &&
-          !(
-            deferredResult &&
-            typeof deferredResult === 'object' &&
-            (deferredResult as CallToolResult).isError === true
-          );
-        if (requestSessionId && isFinalizationTool(toolName) && isFinalizationSuccess) {
-          markSessionFinalized(requestSessionId);
-          this.toolApprovalService.clearPendingApprovalsForSession(requestSessionId);
-          verboseLog(
-            `🏁 [AgentManagementService] Session ${requestSessionId} marked as finalized via ${toolName}`
-          );
-        }
-
         const resultMeta =
           deferredResult && typeof deferredResult === 'object' && (deferredResult as any)._meta;
         const resolvedDisplayName =
@@ -6216,7 +6198,6 @@ export class AgentManagementService {
           shouldAutoResumeAfterDirectToolExecution &&
           requestSessionId &&
           sessionPath &&
-          !isFinalizationSuccess &&
           !this.isSessionProviderActive(requestSessionId)
         ) {
           void this.resumeAfterDeferredToolCompletion({
@@ -6655,22 +6636,6 @@ export class AgentManagementService {
             });
           }
         });
-      }
-
-      // Track finalization tool calls for auto-continue logic.
-      // Only mark finalized when p1_system respond_to_user succeeds.
-      const isRespondToUser =
-        toolName === 'p1_system' &&
-        args &&
-        typeof (args as Record<string, unknown>).action === 'string' &&
-        (args as Record<string, unknown>).action === 'respond_to_user';
-      const isFinalizationSuccess = isRespondToUser && isSuccessfulFinalizationToolResult(result);
-      if (requestSessionId && isFinalizationTool(toolName) && isFinalizationSuccess) {
-        markSessionFinalized(requestSessionId);
-        this.toolApprovalService.clearPendingApprovalsForSession(requestSessionId);
-        verboseLog(
-          `🏁 [AgentManagementService] Session ${requestSessionId} marked as finalized via ${toolName}`
-        );
       }
 
       // Extract displayName from result._meta if available (e.g., p1_custom returns the actual tool name)
@@ -9621,6 +9586,9 @@ export class AgentManagementService {
         mode: 'one-shot',
         isExecuting: false,
         ...(options?.metadata ?? {}),
+        ...(toolResponseMeta?.waitingForUserResolved === true
+          ? { waitingForUserResolved: true }
+          : {}),
         ...subsessionMetadata,
         ...(resultAudioPath ? { audioPath: resultAudioPath } : {}),
         ...(options?.approvalStatus ? { approvalStatus: options.approvalStatus } : {}),
@@ -11475,7 +11443,7 @@ export class AgentManagementService {
   }): Promise<{
     handled: boolean;
     success: boolean;
-    action?: 'approve' | 'reject';
+    action?: 'approve' | 'reject' | 'reply';
     toolExecutionId?: string;
     reason?: string;
     intentSource?: ApprovalIntentClassification['source'];
@@ -11514,6 +11482,47 @@ export class AgentManagementService {
       arguments: latest.arguments,
       sessionId: fallbackSessionId,
     };
+
+    const waitingSystemAction =
+      latest.pausedType === 'manual' &&
+      latest.toolName === 'p1_system' &&
+      (latest.arguments?.action === 'request_clarification' ||
+        latest.arguments?.action === 'respond_to_user');
+    if (waitingSystemAction && message) {
+      const hasExecutionOwner = toolApprovalService.hasExecutionOwnerPoller(latest.id);
+      const resolvedEntry = toolApprovalService.consumePendingApproval(latest.id, {
+        status: 'approved',
+        resolvedAt: new Date().toISOString(),
+        message,
+        chosenActionId: 'reply',
+      });
+      if (!resolvedEntry) {
+        return {
+          handled: false,
+          success: false,
+          action: 'reply',
+          toolExecutionId: latest.id,
+          error: 'Waiting interaction disappeared before the reply was delivered.',
+        };
+      }
+      await this.logApprovedToolExecutionStart(latest.agentId, resolvedEntry);
+      this.reactivateChatTaskAfterApproval(fallbackSessionId);
+      return {
+        // A live execution owner receives the reply directly as its unresolved tool result.
+        // After a process restart there is no waiter, so allow the normal provider route below
+        // to resume the same native session with this user message instead.
+        handled: hasExecutionOwner,
+        success: true,
+        action: 'reply',
+        toolExecutionId: latest.id,
+        reason: message,
+        result: {
+          content: [{ type: 'text', text: 'User reply delivered to waiting interaction.' }],
+          isError: false,
+          _meta: { x_aglit_user_msg: message },
+        },
+      };
+    }
 
     const normalizedDirectIntent = message
       .toLowerCase()

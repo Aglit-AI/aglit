@@ -2989,7 +2989,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         !voiceMode &&
         !!sessionId &&
         !!query &&
-        !queuedMessageId &&
         suppressUserMessageLog !== true &&
         hiddenInvocation !== true &&
         reconnect !== true &&
@@ -3006,7 +3005,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           }) => Promise<{
             handled: boolean;
             success: boolean;
-            action?: 'approve' | 'reject';
+            action?: 'approve' | 'reject' | 'reply';
             reason?: string;
             error?: string;
           }>;
@@ -3032,6 +3031,59 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               );
             }
             if (resolution?.handled) {
+              if (resolution.action === 'reply' && resolution.success) {
+                const repliedAt = new Date();
+                if (!suppressUserMessageLog && !queuedMessageId) {
+                  try {
+                    const chatHistoryService = container.resolve(ChatHistoryService);
+                    await chatHistoryService.logUserMessage(sessionId, agentId, {
+                      content: trimmedQuery,
+                      timestamp: repliedAt,
+                      metadata: { source: 'waiting_user_reply' },
+                    });
+                    emitEventToSession(sessionId, {
+                      type: 'message_added',
+                      message: {
+                        role: 'user',
+                        content: trimmedQuery,
+                        timestamp: repliedAt.toISOString(),
+                        metadata: { source: 'waiting_user_reply' },
+                      },
+                    });
+                  } catch (replyLogError) {
+                    console.warn(
+                      '⚠️ [ProviderInvocationRouter] Failed to persist waiting-user reply:',
+                      replyLogError
+                    );
+                  }
+                }
+                try {
+                  const sessionPath = resolveSessionPath(storageManager, {
+                    agentId,
+                    sessionId,
+                    ensureDirectory: true,
+                  });
+                  await updateSessionPrewarmState(sessionPath, {
+                    awaitingUserMessage: false,
+                    hiddenUntilUserMessage: false,
+                    context: null,
+                  });
+                } catch (replyStateError) {
+                  console.warn(
+                    '⚠️ [ProviderInvocationRouter] Failed to clear waiting-user state:',
+                    replyStateError
+                  );
+                }
+                writeImmediateSseEvent({
+                  type: 'waiting_user_reply_delivered',
+                  sessionId,
+                  success: true,
+                  timestamp: repliedAt.toISOString(),
+                });
+                res.end();
+                return;
+              }
+
               // Ensure rejection text is always available to the model on the next tool/result turn.
               // Some approval-resolution paths can stop the current stream before the queued
               // rejection reason is consumed, so we defensively re-queue it here when needed.

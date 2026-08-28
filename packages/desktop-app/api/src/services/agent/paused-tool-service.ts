@@ -398,9 +398,7 @@ export class PausedToolService {
     if (!sessionId) {
       return;
     }
-    if (this.pruneFinalizedSessionApprovals(sessionId)) {
-      return;
-    }
+    this.pruneFinalizedSessionApprovals(sessionId);
     const latestPendingEntry =
       Array.from(this.pendingApprovals.values())
         .filter(entry => entry.sessionId === sessionId && entry.status === 'pending')
@@ -551,11 +549,12 @@ export class PausedToolService {
               entry &&
               entry.status === 'pending' &&
               this.shouldRestorePendingApproval(entry) &&
-              !this.isSessionPersistedFinalized(
-                entry.sessionId,
-                this.resolveSessionPath(entry),
-                entry.requestedAt
-              )
+              (entry.pausedType === 'manual' ||
+                !this.isSessionPersistedFinalized(
+                  entry.sessionId,
+                  this.resolveSessionPath(entry),
+                  entry.requestedAt
+                ))
             ) {
               // Restore pending approvals so they can be approved after restart
               this.pendingApprovals.set(key, entry);
@@ -895,7 +894,8 @@ export class PausedToolService {
       return false;
     }
     const entries = Array.from(this.pendingApprovals.values()).filter(
-      entry => entry.sessionId === sessionId && entry.status === 'pending'
+      entry =>
+        entry.sessionId === sessionId && entry.status === 'pending' && entry.pausedType !== 'manual'
     );
     if (entries.length === 0) {
       return false;
@@ -918,10 +918,15 @@ export class PausedToolService {
       this.pendingApprovals.delete(entry.id);
       void this.deleteFromStorage(entry.id);
     }
-    setSessionPendingApproval(sessionId, false, {
-      pausedAction: null,
-      agentId: entries[0]?.agentId ?? null,
-      title: null,
+    const remainingEntry =
+      Array.from(this.pendingApprovals.values())
+        .filter(entry => entry.sessionId === sessionId && entry.status === 'pending')
+        .sort((left, right) => Date.parse(right.requestedAt) - Date.parse(left.requestedAt))[0] ??
+      null;
+    setSessionPendingApproval(sessionId, remainingEntry !== null, {
+      pausedAction: remainingEntry ? this.toSessionPausedAction(remainingEntry) : null,
+      agentId: remainingEntry?.agentId ?? entries[0]?.agentId ?? null,
+      title: remainingEntry?.presentation?.displayName ?? remainingEntry?.toolName ?? null,
     });
     return true;
   }
@@ -964,6 +969,7 @@ export class PausedToolService {
   registerPendingApproval(entry: PendingApprovalEntry): void {
     this.resolvedApprovalTombstones.delete(entry.id);
     if (
+      entry.pausedType !== 'manual' &&
       entry.sessionId &&
       this.isSessionPersistedFinalized(
         entry.sessionId,
@@ -1077,10 +1083,10 @@ export class PausedToolService {
 
   getPendingApproval(toolExecutionId: string): PendingApprovalEntry | undefined {
     const entry = this.pendingApprovals.get(toolExecutionId);
-    if (entry?.sessionId && this.pruneFinalizedSessionApprovals(entry.sessionId)) {
-      return undefined;
+    if (entry?.sessionId) {
+      this.pruneFinalizedSessionApprovals(entry.sessionId);
     }
-    return entry;
+    return this.pendingApprovals.get(toolExecutionId);
   }
 
   private hasRecentResolvedApprovalTombstone(toolExecutionId: string): boolean {
@@ -1411,16 +1417,12 @@ export class PausedToolService {
       return [];
     }
     this.pruneSupersededSessionApprovals(sessionId);
-    if (this.pruneFinalizedSessionApprovals(sessionId)) {
-      return [];
-    }
-    if (wasSessionFinalized(sessionId)) {
-      return [];
-    }
+    this.pruneFinalizedSessionApprovals(sessionId);
     const all = Array.from(this.pendingApprovals.values());
-    const filtered = all.filter(
-      entry => entry.sessionId === sessionId && entry.status === 'pending'
-    );
+    let filtered = all.filter(entry => entry.sessionId === sessionId && entry.status === 'pending');
+    if (wasSessionFinalized(sessionId)) {
+      filtered = filtered.filter(entry => entry.pausedType === 'manual');
+    }
     if (process.env.AGLIT_DEBUG_APPROVALS === '1') {
       const sampleSessionIds = all.slice(0, 20).map(entry => entry.sessionId);
       console.log(`🔍 [PausedToolService] listPendingApprovalsForSession(${sessionId}):`, {
@@ -1438,15 +1440,15 @@ export class PausedToolService {
       return null;
     }
     this.pruneSupersededSessionApprovals(sessionId);
-    if (this.pruneFinalizedSessionApprovals(sessionId)) {
-      return null;
-    }
-    if (wasSessionFinalized(sessionId)) {
-      return null;
-    }
+    this.pruneFinalizedSessionApprovals(sessionId);
     const latestPendingEntry =
       Array.from(this.pendingApprovals.values())
-        .filter(entry => entry.sessionId === sessionId && entry.status === 'pending')
+        .filter(
+          entry =>
+            entry.sessionId === sessionId &&
+            entry.status === 'pending' &&
+            (!wasSessionFinalized(sessionId) || entry.pausedType === 'manual')
+        )
         .sort((left, right) => Date.parse(right.requestedAt) - Date.parse(left.requestedAt))[0] ??
       null;
     return latestPendingEntry ? this.toSessionPausedAction(latestPendingEntry) : null;

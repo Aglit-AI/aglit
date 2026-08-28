@@ -1945,7 +1945,7 @@ export class TaskService {
       case 'request_clarification':
         return this.syncChatSessionTaskMetadata(sessionId, {
           latestUpdate,
-          status: 'paused',
+          status: 'active',
           resolution: null,
           resolutionNote: null,
         });

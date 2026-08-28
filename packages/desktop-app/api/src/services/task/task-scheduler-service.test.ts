@@ -2691,6 +2691,37 @@ describe('TaskSchedulerService polling interval', () => {
     ).toBeNull();
   });
 
+  it('does not finalize a task when a waiting interaction resolves with the next user delta', () => {
+    const service = createService();
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-waiting-reply-'));
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    const sessionId = 'waiting-reply-session';
+    writeTimelineFixture(path.join(tempUserData, 'sessions', sessionId), [
+      {
+        role: 'user',
+        content: 'Please update the icon too.',
+        timestamp: '2026-08-27T12:00:00.000Z',
+      },
+      {
+        role: 'tool',
+        tool_name: 'p1_system',
+        content: '[USER MESSAGE] Please update the icon too.',
+        arguments: { action: 'respond_to_user' },
+        metadata: { waitingForUserResolved: true },
+        timestamp: '2026-08-27T12:00:00.010Z',
+      },
+    ]);
+
+    expect(
+      (service as any).readTaskRunUserHandoff({
+        id: 'waiting-reply-run',
+        status: 'running',
+        startedAt: '2026-08-27T11:59:00.000Z',
+        chatSessionId: sessionId,
+      })
+    ).toBeNull();
+  });
+
   it('detects handoff and unresolved todos in legacy agent-scoped task sessions', async () => {
     const service = createService();
     const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-agent-scoped-session-'));

@@ -230,7 +230,10 @@ function createProviderWithStubs(options?: {
   const noop = () => {};
   const pausedToolService = {
     registerUserInputRequest: jest.fn(),
-    waitForApprovalResolution: jest.fn(),
+    waitForApprovalResolution: jest.fn().mockResolvedValue({
+      status: 'approved',
+      entry: { message: 'Continue with the same session.' },
+    }),
     listPendingApprovalsForSession: jest.fn().mockReturnValue([]),
     getPendingApprovalsForSession: jest.fn().mockReturnValue([]),
     ...(options?.pausedToolService ?? {}),
@@ -1300,7 +1303,7 @@ describe('SystemToolsProvider approval gating', () => {
     jest.restoreAllMocks();
   });
 
-  it('persists awaiting-user state after respond_to_user finalization', async () => {
+  it('clears awaiting-user state after respond_to_user receives the next reply', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `respond-to-user-${Date.now()}-`));
     const agentId = 'root-agent';
     const sessionId = 'session-awaiting-followup';
@@ -1337,7 +1340,7 @@ describe('SystemToolsProvider approval gating', () => {
         fs.readFileSync(path.join(sessionDir, 'session-config.json'), 'utf-8')
       );
       expect(sessionConfig.respondedAt).toEqual(expect.any(String));
-      expect(sessionConfig.awaitingUserMessage).toBe(true);
+      expect(sessionConfig.awaitingUserMessage).toBe(false);
       expect(sessionConfig.hiddenUntilUserMessage).toBe(false);
       expect(sessionConfig.autoApproveTools).toBe(false);
     } finally {
@@ -1387,7 +1390,7 @@ describe('SystemToolsProvider approval gating', () => {
         fs.readFileSync(path.join(sessionDir, 'session-config.json'), 'utf-8')
       );
       expect(sessionConfig.respondedAt).toEqual(expect.any(String));
-      expect(sessionConfig.awaitingUserMessage).toBe(true);
+      expect(sessionConfig.awaitingUserMessage).toBe(false);
       expect(sessionConfig.hiddenUntilUserMessage).toBe(false);
       expect(sessionConfig.autoApproveTools).toBe(false);
       expect(applyChatSessionTaskLifecycleEvent).toHaveBeenCalledWith(
@@ -1638,7 +1641,7 @@ describe('SystemToolsProvider approval gating', () => {
     }
   });
 
-  it('persists the visible reply before emitting terminal session_finalized', async () => {
+  it('persists the visible reply without emitting terminal session_finalized', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `respond-durable-before-finalize-`));
     const agentId = 'root-agent';
     const sessionId = 'session-durable-before-finalize';
@@ -1652,17 +1655,9 @@ describe('SystemToolsProvider approval gating', () => {
       'utf-8'
     );
 
-    let durableAtFinalization = false;
     const observedEvents: string[] = [];
     const subscriber = (event: Record<string, unknown>) => {
       if (typeof event.type === 'string') observedEvents.push(event.type);
-      if (event.type !== 'session_finalized') return;
-      durableAtFinalization = readRecentSessionTimelineEntries(sessionDir, { limit: 10 }).some(
-        entry =>
-          entry.role === 'assistant' &&
-          entry.content === finalMessage &&
-          entry.metadata?.messageType === 'message'
-      );
     };
     chatOrchestrator.addSessionEventSubscriber(sessionId, subscriber);
 
@@ -1679,11 +1674,16 @@ describe('SystemToolsProvider approval gating', () => {
       );
 
       expect(result.isError).toBe(false);
-      expect(durableAtFinalization).toBe(true);
+      expect(
+        readRecentSessionTimelineEntries(sessionDir, { limit: 10 }).some(
+          entry =>
+            entry.role === 'assistant' &&
+            entry.content === finalMessage &&
+            entry.metadata?.messageType === 'message'
+        )
+      ).toBe(true);
       expect(observedEvents).toContain('message_added');
-      expect(observedEvents.indexOf('message_added')).toBeLessThan(
-        observedEvents.indexOf('session_finalized')
-      );
+      expect(observedEvents).not.toContain('session_finalized');
     } finally {
       chatOrchestrator.removeSessionEventSubscriber(sessionId, subscriber);
       userDataSpy.mockRestore();
@@ -1790,7 +1790,7 @@ describe('SystemToolsProvider approval gating', () => {
     expect(sendTaskClarificationRequiredPushNotification).not.toHaveBeenCalled();
   });
 
-  it('releases the provider after request_clarification persists the awaiting-user handoff', async () => {
+  it('keeps the provider alive while request_clarification waits for a reply', async () => {
     const getSummary = jest.fn().mockResolvedValue({
       unresolvedItems: [
         {
@@ -1850,20 +1850,90 @@ describe('SystemToolsProvider approval gating', () => {
       );
 
       expect(result.isError).toBe(false);
-      expect(toolText(result)).toContain('waiting for the user to reply');
+      expect(toolText(result)).toContain('[USER MESSAGE] Continue with the same session.');
       expect(getSummary).toHaveBeenCalledWith('agent-clarify-1', sessionId);
       expect(stateWhenNotified).toMatchObject({
-        status: 'stopped',
-        awaitingUserMessage: true,
+        status: 'active',
       });
-      expect(chatOrchestrator.getProviderInvocationEntry(streamId)).toBeUndefined();
+      expect(chatOrchestrator.getProviderInvocationEntry(streamId)).toBeDefined();
+      expect((provider as any).toolApprovalService.registerUserInputRequest).toHaveBeenCalled();
     } finally {
       pendingService.consumeAll(sessionId);
       chatOrchestrator.unregisterProviderInvocation(streamId, { persist: false });
     }
   });
 
-  it('returns immediately after persisting clarification for a linked task', async () => {
+  it('keeps one unresolved durable interaction until the user reply arrives', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `waiting-user-${Date.now()}-`));
+    const agentId = 'agent-waiting-user';
+    const sessionId = 'session-waiting-user';
+    const sessionDir = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+    fs.mkdirSync(sessionDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionDir, 'session-config.json'),
+      JSON.stringify({ createdAt: new Date().toISOString() }),
+      'utf8'
+    );
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tmpRoot);
+    let signalRegistered!: () => void;
+    const registered = new Promise<void>(resolve => {
+      signalRegistered = resolve;
+    });
+    let resolveWait!: (value: unknown) => void;
+    const wait = new Promise(resolve => {
+      resolveWait = resolve;
+    });
+    const registerUserInputRequest = jest.fn(() => signalRegistered());
+    const waitForApprovalResolution = jest.fn(() => wait);
+    const provider = createProviderWithStubs({
+      sessionTodoService: {
+        getSummary: jest.fn().mockResolvedValue({
+          unresolvedItems: [{ id: 'todo-wait', content: 'Wait for target', status: 'pending' }],
+        }),
+      },
+      pausedToolService: { registerUserInputRequest, waitForApprovalResolution },
+    });
+
+    try {
+      const execution = provider.executeTool(
+        'p1_system',
+        {
+          action: 'request_clarification',
+          inputType: 'external_approval',
+          summary: 'Which target should I use?',
+        },
+        { id: 'waiting-user-exec', sessionId, agentId } as any
+      );
+
+      await registered;
+      expect(registerUserInputRequest).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'waiting-user-exec',
+          pausedType: 'manual',
+          sessionId,
+          arguments: expect.objectContaining({ action: 'request_clarification' }),
+        })
+      );
+      expect(
+        JSON.parse(fs.readFileSync(path.join(sessionDir, 'session-config.json'), 'utf8'))
+          .awaitingUserMessage
+      ).toBe(true);
+
+      resolveWait({ status: 'approved', entry: { message: 'Use Iris.' } });
+      const result = await execution;
+      expect(toolText(result)).toContain('[USER MESSAGE] Use Iris.');
+      expect((result as any)._meta.x_aglit_user_msg).toBe('Use Iris.');
+      expect(
+        JSON.parse(fs.readFileSync(path.join(sessionDir, 'session-config.json'), 'utf8'))
+          .awaitingUserMessage
+      ).toBe(false);
+    } finally {
+      userDataSpy.mockRestore();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('resolves linked-task clarification only after the user reply arrives', async () => {
     const getSummary = jest.fn().mockResolvedValue({
       unresolvedItems: [
         {
@@ -1898,11 +1968,10 @@ describe('SystemToolsProvider approval gating', () => {
     );
 
     expect(result.isError).toBe(false);
-    expect(toolText(result)).toContain('task is paused until the user replies');
-    expect(toolMetaResult<Record<string, unknown>>(result)).toMatchObject({
+    expect(toolText(result)).toContain('[USER MESSAGE] Continue with the same session.');
+    expect((result as any)._meta).toMatchObject({
       action: 'request_clarification',
-      success: true,
-      awaitingUserInput: true,
+      waitingForUserResolved: true,
       taskId: 'task-linked-clarify',
     });
     expect(applyChatSessionTaskLifecycleEvent).toHaveBeenCalledWith(
@@ -1912,6 +1981,7 @@ describe('SystemToolsProvider approval gating', () => {
     );
     const pendingService =
       container.resolve<InstanceType<typeof PendingUserMessageService>>(PendingUserMessageService);
+    expect((provider as any).toolApprovalService.waitForApprovalResolution).toHaveBeenCalled();
     expect(pendingService.hasWaiter(sessionId)).toBe(false);
   });
 
@@ -2038,7 +2108,7 @@ describe('SystemToolsProvider approval gating', () => {
       );
 
       expect(result.isError).toBe(false);
-      expect(toolText(result)).toContain('Resume it now');
+      expect(toolText(result)).toContain('[USER MESSAGE] Continue with the same session.');
 
       const timelinePath = path.join(sessionDir, 'timeline', 'chunk-000000.jsonl');
       const timeline = fs
@@ -2069,7 +2139,7 @@ describe('SystemToolsProvider approval gating', () => {
     }
   });
 
-  it('persists the clarification prompt before pausing a linked task', async () => {
+  it('persists the clarification prompt before waiting on the linked task', async () => {
     const tmpRoot = fs.mkdtempSync(
       path.join(os.tmpdir(), `request-clarification-task-${Date.now()}-`)
     );
@@ -2113,8 +2183,19 @@ describe('SystemToolsProvider approval gating', () => {
       );
 
       expect(result.isError).toBe(false);
-      expect(applyChatSessionTaskLifecycleEvent).toHaveBeenCalledTimes(1);
-      expect(toolText(result)).toContain('task is paused until the user replies');
+      expect(applyChatSessionTaskLifecycleEvent).toHaveBeenNthCalledWith(
+        1,
+        sessionId,
+        'request_clarification',
+        'Enter the six-digit code in the desktop stream.'
+      );
+      expect(applyChatSessionTaskLifecycleEvent).toHaveBeenNthCalledWith(
+        2,
+        sessionId,
+        'user_message',
+        'Continue with the same session.'
+      );
+      expect(toolText(result)).toContain('[USER MESSAGE] Continue with the same session.');
     } finally {
       userDataSpy.mockRestore();
       fs.rmSync(tmpRoot, { recursive: true, force: true });

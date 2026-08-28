@@ -3882,6 +3882,7 @@ export function setSessionPendingApproval(
 ): boolean {
   for (const entry of activeProviderInvocations.values()) {
     if (entry.sessionId === sessionId) {
+      const wasWaitingForUser = entry.pausedAction?.type === 'manual';
       const nextPausedAction = hasPendingApproval
         ? (options?.pausedAction ?? entry.pausedAction ?? null)
         : null;
@@ -3894,6 +3895,13 @@ export function setSessionPendingApproval(
       }
       entry.hasPendingApproval = hasPendingApproval;
       entry.pausedAction = nextPausedAction;
+      if (hasPendingApproval && nextPausedAction?.type === 'manual') {
+        entry.status = 'active';
+        entry.awaitingUserMessage = true;
+        entry.pausedByUser = false;
+      } else if (!hasPendingApproval && wasWaitingForUser) {
+        entry.awaitingUserMessage = false;
+      }
       if (!hasPendingApproval && entry.syntheticPendingApproval) {
         entry.status = 'ended';
       }
@@ -3936,6 +3944,7 @@ export function setSessionPendingApproval(
       status: 'active',
       hasPendingApproval: true,
       pausedAction,
+      awaitingUserMessage: pausedAction?.type === 'manual',
       syntheticPendingApproval: true,
       ...(typeof options?.agentName === 'string' && options.agentName.trim().length > 0
         ? { agentName: options.agentName.trim() }

@@ -103,6 +103,31 @@ describe('PausedToolService pending-approval session sync', () => {
     );
   });
 
+  it('keeps manual waiting interactions authoritative after a reply was rendered', async () => {
+    const { storage } = createStorageMock();
+    const service = new PausedToolService(storage as any);
+    await service.ensureStorageLoaded();
+    wasSessionFinalizedMock.mockReturnValue(true);
+
+    service.registerUserInputRequest(
+      buildEntry({
+        id: 'waiting-for-user-reply',
+        pausedType: 'manual',
+        arguments: { action: 'respond_to_user', finalMessage: 'Ready for your next instruction.' },
+        manualActions: [],
+      })
+    );
+
+    expect(service.listPendingApprovalsForSession('session-1')).toMatchObject([
+      { id: 'waiting-for-user-reply', pausedType: 'manual', status: 'pending' },
+    ]);
+    expect(service.getSessionPausedAction('session-1')).toMatchObject({
+      id: 'waiting-for-user-reply',
+      type: 'manual',
+      status: 'pending',
+    });
+  });
+
   it('re-hydrates session pending state from stored pending approvals on startup', async () => {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'paused-tool-service-rehydrate-'));
     const sessionPath = path.join(tempRoot, 'agents', 'agent-1', 'sessions', 'session-1');

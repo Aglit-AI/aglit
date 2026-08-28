@@ -3185,7 +3185,7 @@ export class TaskSchedulerService {
       }): Promise<{
         handled: boolean;
         success: boolean;
-        action?: 'approve' | 'reject';
+        action?: 'approve' | 'reject' | 'reply';
         toolExecutionId?: string;
         reason?: string;
         intentSource?: string;
@@ -7009,7 +7009,8 @@ export class TaskSchedulerService {
             event.role !== 'tool' ||
             event.tool_name !== 'p1_system' ||
             event.is_error === true ||
-            event.content === 'PENDING_EXECUTION'
+            event.content === 'PENDING_EXECUTION' ||
+            (event.metadata as Record<string, unknown> | undefined)?.waitingForUserResolved === true
           ) {
             continue;
           }

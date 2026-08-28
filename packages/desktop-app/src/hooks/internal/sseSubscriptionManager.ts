@@ -1209,11 +1209,10 @@ class SSESubscriptionManager {
           resolvedToolStartData?.toolName === 'p1_system' &&
           resolvedToolStartData.toolAction === 'request_clarification';
         if (isRequestClarificationStart) {
-          session.status = 'stopped';
+          session.status = 'active';
           session.messageStreamActive = false;
           session.awaitingUserMessage = true;
           session.recentStopAt = undefined;
-          this.clearToolExecutionState(sessionId);
         } else if (shouldPreserveStoppedStatusForToolStart) {
           session.messageStreamActive = false;
           this.clearToolExecutionState(sessionId);
@@ -1374,22 +1373,14 @@ class SSESubscriptionManager {
           session.hasPendingApproval = false;
           session.pausedAction = null;
         }
-        if (eventType === 'tool_complete' && (isRespondToUser || isSpeak)) {
-          // Treat respond_to_user completion as turn completion immediately so
-          // the UI does not keep showing the session as active while the worker
-          // process remains alive for warm reuse/follow-ups.
-          session.status = 'stopped';
-          session.messageStreamActive = false;
-          session.awaitingUserMessage = true;
-          session.recentStopAt = undefined;
-          this.clearToolExecutionState(sessionId);
-        } else if (eventType === 'tool_complete' && isRequestClarification) {
-          // Clarification is a terminal handoff. Keep the session non-streaming and awaiting
-          // the user; follow_up_received marks the resumed turn active.
-          session.status = 'stopped';
-          session.messageStreamActive = false;
-          session.awaitingUserMessage = true;
-          this.clearToolExecutionState(sessionId);
+        if (eventType === 'tool_complete' && (isRespondToUser || isRequestClarification)) {
+          // These tools now complete only after the matching user reply resolves the durable
+          // waiting interaction. Keep the same run active and clear the waiting projection.
+          session.status = 'active';
+          session.awaitingUserMessage = false;
+          this.syncToolExecutionState(session, sessionId);
+        } else if (eventType === 'tool_complete' && isSpeak) {
+          this.syncToolExecutionState(session, sessionId);
         } else {
           this.syncToolExecutionState(session, sessionId);
           // Tool completion only updates the tool projection. It must not transition the

@@ -18,27 +18,6 @@ export interface SessionActivityState {
   canShowRunControls: boolean;
 }
 
-const INACTIVE_AWAITING_SYSTEM_ACTIONS = new Set([
-  'reply_to_user',
-  'respond_to_user',
-  'request_clarification',
-]);
-
-const isInactiveAwaitingUserAction = (
-  pausedAction: SessionPausedAction | null | undefined
-): boolean => {
-  const tool = pausedAction?.tool;
-  if (!tool || tool.name !== 'p1_system') {
-    return false;
-  }
-  const args = tool.arguments;
-  const action = typeof args?.action === 'string' ? args.action : null;
-  const hasFinalMessage = typeof args?.finalMessage === 'string' && args.finalMessage.length > 0;
-  return Boolean(
-    (action && INACTIVE_AWAITING_SYSTEM_ACTIONS.has(action)) || (!action && hasFinalMessage)
-  );
-};
-
 export const deriveSessionActivityState = (
   entry: SessionActivityEntry | undefined,
   options?: { optimisticRunActive?: boolean }
@@ -46,15 +25,8 @@ export const deriveSessionActivityState = (
   const isStopped = entry?.status === 'stopped';
   const isEnded = entry?.status === 'ended';
   const canShowRunControls = options?.optimisticRunActive === true || (!isStopped && !isEnded);
-  const hasInactiveAwaitingAction = isInactiveAwaitingUserAction(entry?.pausedAction);
-  const hasInactiveAwaitingUserState =
-    entry?.awaitingUserMessage === true &&
-    entry?.hasPendingApproval !== true &&
-    (hasInactiveAwaitingAction || (entry?.isStreaming !== true && entry.pausedAction == null));
-  const hasActiveStatus =
-    entry?.status === 'active' && entry?.prewarm !== true && !hasInactiveAwaitingUserState;
-  const hasActivePausedAction =
-    entry?.pausedAction != null && !isInactiveAwaitingUserAction(entry.pausedAction);
+  const hasActiveStatus = entry?.status === 'active' && entry?.prewarm !== true;
+  const hasActivePausedAction = entry?.pausedAction != null;
   const isRunActive =
     canShowRunControls &&
     Boolean(
@@ -62,7 +34,8 @@ export const deriveSessionActivityState = (
       hasActiveStatus ||
       entry?.isStreaming === true ||
       entry?.hasPendingApproval === true ||
-      hasActivePausedAction
+      hasActivePausedAction ||
+      entry?.awaitingUserMessage === true
     );
 
   return {
