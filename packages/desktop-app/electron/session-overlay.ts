@@ -89,6 +89,12 @@ const EVENT_QUEUE_TTL_MS = 30000;
 // Target pool size - keep this many windows preloaded
 // Each window uses ~50MB. Set to 0 to disable preloading.
 const PRELOAD_POOL_SIZE = 1;
+// Warm the overlay after the main renderer is ready so window creation is instant without
+// competing with the critical desktop startup path.
+const DEFERRED_PRELOAD_DELAY_MS = 1500;
+// A click should only briefly yield to a nearly-finished preload. The old three-second wait
+// compounded with a cold load and produced the observed 5-8 second launch delay.
+const PRELOAD_CLICK_GRACE_MS = 250;
 
 // Note: Dialog panels are now per-window (stored in AvatarWindowState.dialogPanelWindow)
 
@@ -780,14 +786,17 @@ export async function enableSessionOverlay(
     // Clean up destroyed windows from pool
     state.preloadedWindows = state.preloadedWindows.filter(w => !w.isDestroyed());
 
-    // If preload is in progress and pool is empty, wait for it (up to 3s)
+    // If preload is in progress and pool is empty, briefly yield for a nearly-ready window.
+    // Never add seconds of blocking latency before taking the cold-load path.
     if (state.preloadedWindows.length === 0 && state.preloadPromise) {
       console.log('[SessionOverlay] Preload in progress, waiting...');
       const waitStart = Date.now();
       try {
         await Promise.race([
           state.preloadPromise,
-          new Promise((_, reject) => setTimeout(() => reject(new Error('wait timeout')), 3000)),
+          new Promise((_, reject) =>
+            setTimeout(() => reject(new Error('wait timeout')), PRELOAD_CLICK_GRACE_MS)
+          ),
         ]);
         console.log(`[SessionOverlay] Preload wait completed in ${Date.now() - waitStart}ms`);
         // Re-filter after wait
@@ -3039,12 +3048,28 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
 
   console.log('[SessionOverlay] IPC handlers registered (multi-window support with lazy sessions)');
 
-  // Keep session-overlay startup lazy by default.
-  // Eager preload is opt-in only, since loading the overlay renderer can add
-  // tens of seconds to desktop dev startup and block the main window.
-  const shouldPreloadOnStartup = process.env.AGLIT_ENABLE_SESSION_OVERLAY_PRELOAD === '1';
-  if (shouldPreloadOnStartup) {
+  const shouldPreloadImmediately = process.env.AGLIT_ENABLE_SESSION_OVERLAY_PRELOAD === '1';
+  const shouldSkipDeferredPreload = process.env.AGLIT_DISABLE_SESSION_OVERLAY_PRELOAD === '1';
+  if (shouldPreloadImmediately) {
     void preloadOverlayWindow();
+  } else if (!shouldSkipDeferredPreload) {
+    // Loading the overlay renderer synchronously during desktop initialization can delay the
+    // main window. Start it shortly after that renderer finishes instead, so the first explicit
+    // windowed-chat click can reuse a ready hidden window.
+    const scheduleDeferredPreload = () => {
+      const timer = setTimeout(() => {
+        if (!mainWindow.isDestroyed()) {
+          void preloadOverlayWindow();
+        }
+      }, DEFERRED_PRELOAD_DELAY_MS);
+      mainWindow.once('closed', () => clearTimeout(timer));
+    };
+
+    if (mainWindow.webContents.isLoadingMainFrame()) {
+      mainWindow.webContents.once('did-finish-load', scheduleDeferredPreload);
+    } else {
+      scheduleDeferredPreload();
+    }
   }
 }
 
