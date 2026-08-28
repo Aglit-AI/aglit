@@ -12,6 +12,14 @@ describe('ChatDialog renderer replacement reconciliation', () => {
     );
   });
 
+  it('does not treat empty-session hydration as conversation loading', () => {
+    expect(source).not.toContain(
+      'props.conversationLoading || (hydratingSession && !hasHydratedSessionActivity)'
+    );
+    expect(source).toContain('Boolean(props.conversationLoading) &&');
+    expect(source).toContain('!hasHydratedSessionActivity');
+  });
+
   it('hydrates the durable snapshot when the exact session subscription rebinds', () => {
     expect(source).toContain('sessionEventsManager.subscribeToConnectionState');
     expect(source).toContain("state !== 'connected'");

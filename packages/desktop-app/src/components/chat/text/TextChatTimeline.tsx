@@ -3800,7 +3800,9 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     ) : null;
 
   if (displayItems.length === 0) {
-    const shouldShowConversationLoadingState = conversationLoading;
+    const shouldShowConversationLoadingState =
+      conversationLoading &&
+      !(effectiveShowExampleChipsInEmptyState && trimmedExamplePhrases.length > 0);
 
     const awaitingReplyBanner =
       !shouldShowConversationLoadingState &&

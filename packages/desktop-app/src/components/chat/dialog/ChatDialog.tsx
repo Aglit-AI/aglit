@@ -6696,8 +6696,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     loading ||
     hydratingSession ||
     localSendPending;
+  // Empty new chats hydrate with zero messages. Treating that as input loading
+  // turns Send into Stop and swallows the first user message.
   const shouldShowHydrationAsInputLoading =
-    hydratingSession && !isPublicLayout && !hasHydratedSessionActivity;
+    Boolean(props.conversationLoading) &&
+    hydratingSession &&
+    !isPublicLayout &&
+    !hasHydratedSessionActivity;
 
   const { handleReportIssue, handleAgentClick } = useChatHeaderActions({
     agentId,
@@ -6763,7 +6768,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         agentOverride={agent ?? undefined}
         conversationLoading={
           !props.suppressConversationLoadingState &&
-          (props.conversationLoading || (hydratingSession && !hasHydratedSessionActivity))
+          Boolean(props.conversationLoading) &&
+          !hasHydratedSessionActivity
         }
         isRequestInFlight={loading || localSendPending}
         localUserMessagePending={localSendPending}
