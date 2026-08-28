@@ -100,6 +100,8 @@ export interface LiveStreamWindowBaseProps {
   onClose?: () => void;
   /** Whether to show window control buttons */
   showControls?: boolean;
+  /** Show the captured action-frame timeline when a replay surface first opens. */
+  showAuditFramesByDefault?: boolean;
   /** Hide the nested stream window header when an outer Dialog already owns chrome. */
   hideWindowHeader?: boolean;
   /** Additional CSS classes */

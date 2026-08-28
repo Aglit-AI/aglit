@@ -310,6 +310,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   fitPreviewToContent = false,
   onClose,
   showControls = true,
+  showAuditFramesByDefault = false,
   onMouseEvent,
   onScrollEvent,
   onKeyEvent,
@@ -448,7 +449,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   // State for frame playback
   const [showAllFrames] = useState(false);
   const [autoScrollFrames, setAutoScrollFrames] = useState(true);
-  const [framesVisible, setFramesVisible] = useState(false);
+  const [framesVisible, setFramesVisible] = useState(showAuditFramesByDefault);
 
   // Thumbnail natural sizes for click indicator positioning
   const thumbnailSizeMap = useRef<Map<number, { naturalWidth: number; naturalHeight: number }>>(
@@ -1561,6 +1562,8 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
             sessionId: sessionId ?? undefined,
             source: 'user',
             userInitiated: true,
+            hiddenFromConversation: true,
+            userHidden: true,
           }
         );
       } catch (error) {
@@ -1587,6 +1590,8 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
             sessionId: sessionId ?? undefined,
             source: 'user',
             userInitiated: true,
+            hiddenFromConversation: true,
+            userHidden: true,
           }
         );
         return;
@@ -1607,6 +1612,8 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
           sessionId: sessionId ?? undefined,
           source: 'user',
           userInitiated: true,
+          hiddenFromConversation: true,
+          userHidden: true,
         }
       );
     } catch (error) {

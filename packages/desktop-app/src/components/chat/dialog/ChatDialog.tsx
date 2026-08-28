@@ -40,7 +40,6 @@ import { RemoteFileEditorPage } from '../../../pages/RemoteFileEditorPage';
 import { type Agent, useAgentStore } from '../../../stores/agentStore';
 import { useAttachmentStore } from '../../../stores/attachmentStore';
 import type { PendingAttachmentState } from '../../../stores/attachmentStore';
-import { useFocusedLiveStreamStore } from '../../../stores/focusedLiveStreamStore';
 import {
   type SessionStreamMap,
   isStreamRunning,
@@ -101,7 +100,6 @@ import {
   SKETCH_WINDOW_NAME,
 } from '../sketch/sketchConstants';
 import { TextChatTimeline } from '../text/TextChatTimeline';
-import { focusLiveStreamPreviewTarget } from '../tool-previews/preview-focus';
 import { resolvePendingApprovalRequest, resolvePendingToolReason } from '../utils/toolReason';
 import { ChatAutopilotConfirmDialog } from './ChatAutopilotConfirmDialog';
 import { ChatDeleteDialog } from './ChatDeleteDialog';
@@ -109,6 +107,7 @@ import { ChatReasoningDialogs } from './ChatReasoningDialogs';
 import { ChatRenameDialog } from './ChatRenameDialog';
 import { ChatSettingsDialogPortal } from './ChatSettingsDialogPortal';
 import { ChatToolApprovalDialog } from './ChatToolApprovalDialog';
+import { DesktopMirroringDialog } from './DesktopMirroringDialog';
 import { DesktopChatHeader } from './DesktopChatHeader';
 import { FilePreviewDialog } from './FilePreviewDialog';
 import { ProviderQuotaDialog } from './ProviderQuotaDialog';
@@ -676,6 +675,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
   const [isSplitStreamPaneCollapsed, setIsSplitStreamPaneCollapsed] = useState(false);
   const [filePreviewStream, setFilePreviewStream] = useState<LiveStream | null>(null);
+  const [activityDialogStream, setActivityDialogStream] = useState<LiveStream | null>(null);
   const [thumbnailTerminalSession, setThumbnailTerminalSession] =
     useState<TerminalSessionDescriptor | null>(null);
   const remoteRouteDeviceId = useRemoteRouteStore(state => state.deviceId);
@@ -5586,11 +5586,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         source,
         stream_id: streamId,
       });
-      useFocusedLiveStreamStore.getState().focusStream({
-        sessionId: targetSessionId,
-        streamId,
-        source,
-      });
       handleOpenLiveStream(targetSessionId, streamId);
     },
     [handleOpenLiveStream, orderedStreams, trackChatInteraction]
@@ -6803,50 +6798,20 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         setFilePreviewStream(stream);
         return;
       }
-      if (clickAction === 'open-desktop-fullscreen') {
-        if (isMiniChatDialog) {
-          const player = persistentLiveStreamHostRef.current?.querySelector<HTMLElement>(
-            '[data-testid="webrtc-live-stream-player"]'
-          );
-          if (player?.requestFullscreen) {
-            void player.requestFullscreen().catch(error => {
-              console.warn('[ChatDialog] Failed to fullscreen the persistent mini-chat stream:', {
-                streamId: stream.streamId,
-                error: error instanceof Error ? error.message : String(error),
-              });
-              _onRequestExpand?.();
-            });
-            return;
-          }
-          _onRequestExpand?.();
-          return;
-        }
+      if (clickAction === 'open-desktop-fullscreen' || clickAction === 'focus-target') {
+        setActivityDialogStream(stream);
         openLiveStreamWithTracking(previewSessionId, stream.streamId, 'collapsed_preview');
         if (isDesktopSplitLayout) {
           setIsSplitStreamPaneCollapsed(false);
         }
         return;
       }
-      if (clickAction !== 'focus-target') {
-        return;
-      }
-      void focusLiveStreamPreviewTarget({
-        stream,
-        agentId: stream.agentId ?? agentId,
-        sessionId: previewSessionId,
-        workspaceId,
-      }).catch(error => {
-        console.warn('[ChatDialog] Failed to focus collapsed stream target:', error);
-      });
     },
     [
       agentId,
       handleOpenTerminal,
       isDesktopSplitLayout,
-      isMiniChatDialog,
-      _onRequestExpand,
       openLiveStreamWithTracking,
-      workspaceId,
     ]
   );
   const visibleCollapsedStreams = useMemo(() => {
@@ -7520,6 +7485,45 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [clearStickyApproval, dismissApproval, setShowAvatarApprovalDialog]);
 
   const shouldRenderTerminalDialog = Boolean(terminalDialogOpen && !isTerminalVisibleInPublicPane);
+  const expandedDialogStream = canRenderInLiveStreamSurface(activityDialogStream)
+    ? activityDialogStream
+    : null;
+  const shouldRenderExpandedStreamDialog = expandedDialogStream !== null;
+  const expandedStreamDialog = shouldRenderExpandedStreamDialog ? (
+    <DesktopMirroringDialog
+      isOpen={true}
+      isPublicLayout={isSplitLayoutEnabled}
+      activeStream={expandedDialogStream}
+      interactionBlocked={Boolean(
+        !isPublicLayout && shouldShowApprovalDialog && effectivePendingApproval
+      )}
+      visualStreams={visualStreams}
+      attachmentSessionId={attachmentSessionId}
+      targetSessionId={resolveStreamSessionId(
+        sessionIdForStreams,
+        sessionForTimeline.id,
+        sessionId
+      )}
+      ensureSessionId={ensureSessionForVoice}
+      agentId={agentId ?? null}
+      workspaceId={workspaceId}
+      deviceId={remoteRouteDeviceId}
+      allowSessionActions={allowSessionActions}
+      showInfo={showInfo}
+      onClose={() => {
+        setActivityDialogStream(null);
+        closeLiveStreamWithTracking();
+      }}
+      onOpenStream={(targetSessionId, streamId, source) => {
+        const nextStream = visualStreams.find(stream => stream.streamId === streamId) ?? null;
+        if (nextStream) {
+          setActivityDialogStream(nextStream);
+        }
+        openLiveStreamWithTracking(targetSessionId, streamId, source);
+      }}
+      useUniversalWindowedSizing={useUniversalWindowedSizing}
+    />
+  ) : null;
   const terminalStreamDialog = shouldRenderTerminalDialog ? (
     <TerminalMirroringDialog
       isOpen={true}
@@ -7719,6 +7723,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         ) : null}
         {!hideOverlayDialogs ? rejectReasonDialog : null}
         {terminalStreamDialog}
+        {expandedStreamDialog}
         <FilePreviewDialog
           isOpen={Boolean(filePreviewStream)}
           stream={filePreviewStream}

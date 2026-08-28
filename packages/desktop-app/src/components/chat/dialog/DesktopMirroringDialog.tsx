@@ -95,6 +95,18 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
     );
   }, [resolvedSessionId, targetSessionId, visualStreams]);
   const displayStream = activeStream ?? desktopPlaceholderStream;
+  const latestAuditFrameTimestamp = useMemo(() => {
+    if (!displayStream?.frames?.length) {
+      return undefined;
+    }
+    for (let index = displayStream.frames.length - 1; index >= 0; index -= 1) {
+      const frame = displayStream.frames[index];
+      if (frame?.type === 'visual' && Number.isFinite(frame.timestamp)) {
+        return frame.timestamp;
+      }
+    }
+    return undefined;
+  }, [displayStream]);
   const isResolvedSessionId = useCallback((value: string | null | undefined): value is string => {
     if (typeof value !== 'string') {
       return false;
@@ -272,8 +284,10 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
               attachmentSessionId={attachmentSessionId ?? undefined}
               signalingSessionId={attachmentSessionId ?? undefined}
               variant="full"
+              startFrame={latestAuditFrameTimestamp}
               onClose={onClose}
               showControls={true}
+              showAuditFramesByDefault
               allowOpenChatButton={allowOpenChatButton}
               workspaceId={workspaceId}
               deviceId={deviceId}
