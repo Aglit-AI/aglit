@@ -1270,10 +1270,10 @@ function FormattedToolRequestAndResponseComponent({
         previewStreamId ??
         soleTerminalPreviewStreamId;
       const terminalStreamId =
+        terminalWindowId ??
         previewStreamId ??
         toTrimmedString(componentPreviewMeta?.streamId) ??
         toTrimmedString(meta?.streamId) ??
-        terminalWindowId ??
         soleTerminalPreviewStreamId;
       const terminalFrame =
         ((componentPreviewMeta?.latestFrame ??
