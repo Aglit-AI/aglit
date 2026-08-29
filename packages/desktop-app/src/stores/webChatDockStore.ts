@@ -5,7 +5,6 @@ import { resolveConversationDisplayTitle } from '../utils/conversationDisplayTit
 import { projectCanonicalSessionMetadata } from '../utils/sessionMetadataProjection';
 import { buildRemoteEmployeeSelectionScopeKey } from '../utils/remoteEmployeeSelection';
 
-export const MIN_FLOATING_CHAT_VIEWPORT_WIDTH = 900;
 const STORAGE_KEY = 'aglit:web-chat-dock:v1';
 
 export type MiniChatParticipant = {

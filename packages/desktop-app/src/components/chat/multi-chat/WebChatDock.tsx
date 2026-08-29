@@ -12,6 +12,7 @@ import {
 import type { SessionConversation } from '@aglit-ai/types';
 
 import { getRuntimeAPI } from '../../../api/runtime-api';
+import { isFloatingChatViewport } from '../../../constants/responsiveLayout';
 import { INITIAL_SESSION_HISTORY_PAGE_SIZE } from '../../../constants/sessionHistoryPagination';
 import { usePersistedTaskTitle } from '../../../hooks/usePersistedTaskTitle';
 import { useAgentStore } from '../../../stores/agentStore';
@@ -19,7 +20,6 @@ import { useRemoteNewChatLaunchStore } from '../../../stores/remoteNewChatLaunch
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import {
-  MIN_FLOATING_CHAT_VIEWPORT_WIDTH,
   type MiniChatDescriptor,
   resolveMiniChatTitle,
   useWebChatDockStore,
@@ -35,8 +35,6 @@ import { CompactChatHeader, type MiniChatAttention } from './CompactChatHeader';
 import { chatPresentationTransitionName } from './chatPresentationTransition';
 import { IdentityBoundedQueue } from './identityBoundedQueue';
 import { WEB_CHAT_DOCK_ROW_CLASS_NAME, WEB_CHAT_DOCK_SCROLL_CLASS_NAME } from './webChatDockLayout';
-
-export { MIN_FLOATING_CHAT_VIEWPORT_WIDTH };
 
 const isGenericAgentName = (value: string): boolean =>
   value.toLowerCase() === 'agent' || value.toLowerCase() === 'assistant';
@@ -481,8 +479,22 @@ const MiniChat = memo(function MiniChat({
 export function WebChatDock({ chats, onClose, onExpand }: WebChatDockProps) {
   const updateChat = useWebChatDockStore(state => state.updateChat);
   const [hydrationQueue] = useState(() => new IdentityBoundedQueue(2));
+  const [floatingChatViewport, setFloatingChatViewport] = useState(
+    () => typeof window !== 'undefined' && isFloatingChatViewport(window)
+  );
   const scrollContainerRef = useRef<HTMLElement | null>(null);
   const previousChatIdsRef = useRef(new Set(chats.map(chat => chat.sessionId)));
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const updateViewport = () => setFloatingChatViewport(isFloatingChatViewport(window));
+    updateViewport();
+    window.addEventListener('resize', updateViewport);
+    return () => window.removeEventListener('resize', updateViewport);
+  }, []);
+
   const handleMinimize = useCallback(
     (chat: MiniChatDescriptor) => updateChat(chat.sessionId, { minimized: true }),
     [updateChat]
@@ -505,7 +517,7 @@ export function WebChatDock({ chats, onClose, onExpand }: WebChatDockProps) {
     scrollContainer?.scrollTo({ left: scrollContainer.scrollWidth, behavior: 'smooth' });
   }, [chats]);
 
-  if (chats.length === 0) {
+  if (chats.length === 0 || !floatingChatViewport) {
     return null;
   }
 

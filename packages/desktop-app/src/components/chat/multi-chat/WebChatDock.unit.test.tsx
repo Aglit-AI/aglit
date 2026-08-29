@@ -98,7 +98,6 @@ jest.mock('../../../stores/sessionStreamingStore', () => ({
 
 const mockUpdateChat = jest.fn();
 jest.mock('../../../stores/webChatDockStore', () => ({
-  MIN_FLOATING_CHAT_VIEWPORT_WIDTH: 900,
   resolveMiniChatTitle: () => ({ title: '', hasExplicitTitle: false }),
   useWebChatDockStore: (selector: (state: unknown) => unknown) =>
     selector({ updateChat: mockUpdateChat }),

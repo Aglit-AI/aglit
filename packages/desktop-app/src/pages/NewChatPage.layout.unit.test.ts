@@ -86,7 +86,7 @@ describe('NewChatPage stream and composer layout', () => {
 
   it('opens a mini chat instead of the exclusive chat page when sending from new chat on a wide screen', () => {
     expect(newChatPageSource).toContain('const shouldOpenNewChatAsMiniChat = React.useCallback(');
-    expect(newChatPageSource).toContain('window.innerWidth >= MIN_FLOATING_CHAT_VIEWPORT_WIDTH');
+    expect(newChatPageSource).toContain('isFloatingChatViewport(window)');
     expect(newChatPageSource).toContain('const openLaunchedTextChat = React.useCallback(');
     expect(newChatPageSource).toContain('if (shouldOpenNewChatAsMiniChat())');
     expect(newChatPageSource).toContain('openLaunchedTextChat(resolvedSessionId, launchAgentId)');

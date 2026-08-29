@@ -33,7 +33,6 @@ import {
   isDefaultWorkspace,
   normalizePrimaryAssistantAgentId,
 } from '../components/aglit/aglitWorkspaceModel';
-import { MIN_FLOATING_CHAT_VIEWPORT_WIDTH } from '../components/chat/multi-chat/WebChatDock';
 import { ChatInputPanel } from '../components/chat/shared/ChatInputPanel';
 import { TaskBoardPanel, buildTaskIssueKeyMap } from '../components/tasks/TaskBoardPanel';
 import { TaskListPanel } from '../components/tasks/TaskListPanel';
@@ -53,6 +52,7 @@ import {
   shouldPreferTaskDefinition,
 } from '../components/tasks/taskSummaryFreshness';
 import { buildRemoteAccessViewPath } from '../config/api';
+import { isFloatingChatViewport } from '../constants/responsiveLayout';
 import { INITIAL_SESSION_HISTORY_PAGE_SIZE } from '../constants/sessionHistoryPagination';
 import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import { useAuth } from '../hooks/useAuth';
@@ -2570,7 +2570,7 @@ export const TasksPage = React.memo(function TasksPage() {
       const resolvedWorkspaceId =
         readTrimmedString(context?.workspaceId) || selectedWorkspaceTaskScopeId;
       const resolvedDeviceId = readTrimmedString(context?.deviceId) || taskDeviceId;
-      if (typeof window !== 'undefined' && window.innerWidth >= MIN_FLOATING_CHAT_VIEWPORT_WIDTH) {
+      if (typeof window !== 'undefined' && isFloatingChatViewport(window)) {
         const nextTitle = resolveMiniChatTitle(summary.title, summary.sessionContext, { taskId });
         openMiniChat({
           sessionId,
@@ -2614,7 +2614,7 @@ export const TasksPage = React.memo(function TasksPage() {
       const sessionId = summary.id?.trim();
       if (!sessionId) return;
       const resolvedAgentId = summary.agentId?.trim() || taskAgentId;
-      if (typeof window !== 'undefined' && window.innerWidth < MIN_FLOATING_CHAT_VIEWPORT_WIDTH) {
+      if (typeof window !== 'undefined' && !isFloatingChatViewport(window)) {
         handleTaskClick(summary);
         return;
       }
@@ -2659,7 +2659,7 @@ export const TasksPage = React.memo(function TasksPage() {
     return '/';
   }, [selectedWorkspaceTaskScopeId, taskDeviceId]);
   const handleOpenNewChatPage = React.useCallback(() => {
-    if (typeof window !== 'undefined' && window.innerWidth >= MIN_FLOATING_CHAT_VIEWPORT_WIDTH) {
+    if (typeof window !== 'undefined' && isFloatingChatViewport(window)) {
       const resolvedAgentId = taskAgentId?.trim();
       if (!resolvedAgentId) {
         showError('The workspace assistant is still loading. Please try again.');

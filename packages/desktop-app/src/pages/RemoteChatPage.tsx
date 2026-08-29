@@ -74,6 +74,7 @@ import {
   hasRemoteWorkspaceContext,
   isUserRemoteRuntime,
 } from '../config/remote-runtime';
+import { isFloatingChatViewport } from '../constants/responsiveLayout';
 import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import { useActiveSessionsConnectionState } from '../hooks/useConnectionState';
 import { executeTool } from '../hooks/useToolsAPI';
@@ -87,7 +88,6 @@ import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import {
-  MIN_FLOATING_CHAT_VIEWPORT_WIDTH,
   type MiniChatDescriptor,
   resolveMiniChatTitle,
   useWebChatDockStore,
@@ -1345,23 +1345,21 @@ export function RemoteChatPage({
   const sessionConversation = useSessionConversationStore(state =>
     sessionIdParam ? state.conversations[sessionIdParam] : undefined
   );
-  const [wideEnoughForMiniChats, setWideEnoughForMiniChats] = useState(
-    () => typeof window !== 'undefined' && window.innerWidth >= MIN_FLOATING_CHAT_VIEWPORT_WIDTH
+  const [floatingChatViewport, setFloatingChatViewport] = useState(
+    () => typeof window !== 'undefined' && isFloatingChatViewport(window)
   );
   useEffect(() => {
     if (typeof window === 'undefined') {
       return;
     }
-    const updateWidth = () => {
-      setWideEnoughForMiniChats(window.innerWidth >= MIN_FLOATING_CHAT_VIEWPORT_WIDTH);
-    };
-    updateWidth();
-    window.addEventListener('resize', updateWidth);
-    return () => window.removeEventListener('resize', updateWidth);
+    const updateViewport = () => setFloatingChatViewport(isFloatingChatViewport(window));
+    updateViewport();
+    window.addEventListener('resize', updateViewport);
+    return () => window.removeEventListener('resize', updateViewport);
   }, []);
   const compactDockChat = useMemo<MiniChatDescriptor | null>(() => {
     const sessionId = sessionIdParam?.trim();
-    if (!sessionId || !wideEnoughForMiniChats) {
+    if (!sessionId || !floatingChatViewport) {
       return null;
     }
     const existing = dockChats.find(chat => chat.sessionId === sessionId);
@@ -1410,7 +1408,7 @@ export function RemoteChatPage({
     remoteRouteDeviceId,
     sessionConversation,
     sessionIdParam,
-    wideEnoughForMiniChats,
+    floatingChatViewport,
   ]);
   const handleMinimizeCompactChat = useCallback((chat: MiniChatDescriptor) => {
     minimizeMiniChatSession(chat);

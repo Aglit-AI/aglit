@@ -107,7 +107,6 @@ import { RecentConversationsPanel } from '../components/RecentConversationsPanel
 import { ChatDialog } from '../components/chat/dialog/ChatDialog';
 import { HomePersonalizationPanel } from '../components/chat/dialog/HomePersonalizationPanel';
 import { deriveQueuedTodoPendingCount } from '../components/chat/dialog/todoPendingCount';
-import { MIN_FLOATING_CHAT_VIEWPORT_WIDTH } from '../components/chat/multi-chat/WebChatDock';
 import { NewChatComposer } from '../components/chat/new-chat/NewChatComposer';
 import {
   type SampledLibraryPhoto,
@@ -120,6 +119,7 @@ import {
   normalizeTodos,
 } from '../components/chat/new-chat/newChatUtils';
 import { TodoListDialog } from '../components/chat/shared/TodoListDialog';
+import { isFloatingChatViewport } from '../constants/responsiveLayout';
 import {
   p1_browserTools,
   p1_desktopTools,
@@ -4570,8 +4570,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     ]
   );
   const shouldOpenNewChatAsMiniChat = React.useCallback(
-    (): boolean =>
-      typeof window !== 'undefined' && window.innerWidth >= MIN_FLOATING_CHAT_VIEWPORT_WIDTH,
+    (): boolean => typeof window !== 'undefined' && isFloatingChatViewport(window),
     []
   );
   const resolveLaunchedAgentName = React.useCallback(
@@ -4642,7 +4641,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         return;
       }
       const resolvedAgentId = summary.agentId?.trim() || agentId;
-      if (typeof window !== 'undefined' && window.innerWidth < MIN_FLOATING_CHAT_VIEWPORT_WIDTH) {
+      if (typeof window !== 'undefined' && !isFloatingChatViewport(window)) {
         setChatsDrawerOpen(false);
         navigateToRemoteScopedChatSession(sessionId, {
           mode: 'text',
@@ -8041,7 +8040,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   ]);
   const handleOpenNewChatPage = React.useCallback(() => {
     if (activeChatSessionId) {
-      if (typeof window !== 'undefined' && window.innerWidth >= MIN_FLOATING_CHAT_VIEWPORT_WIDTH) {
+      if (typeof window !== 'undefined' && isFloatingChatViewport(window)) {
         const conversationRecord =
           useSessionConversationStore.getState().conversations[activeChatSessionId];
         const taskId = resolveSessionTaskId(conversationRecord) || null;

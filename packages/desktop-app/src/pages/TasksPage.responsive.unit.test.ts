@@ -101,7 +101,7 @@ describe('TasksPage responsive controls', () => {
   });
 
   it('opens New Chat as a mini chat on wide screens and keeps page navigation for small screens', () => {
-    expect(tasksPageSource).toContain('window.innerWidth >= MIN_FLOATING_CHAT_VIEWPORT_WIDTH');
+    expect(tasksPageSource).toContain('isFloatingChatViewport(window)');
     expect(tasksPageSource).toContain('runtimeAPI\n        .initSession({');
     expect(tasksPageSource).toContain('focus: false,');
     expect(tasksPageSource).toContain("returnView: 'tasks'");

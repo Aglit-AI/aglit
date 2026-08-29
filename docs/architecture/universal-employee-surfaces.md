@@ -34,3 +34,12 @@ sequenceDiagram
 ## Mini chats
 
 The dock renders chats from all employee scopes. The currently expanded session is the only chat omitted from the dock. Per-employee retention limits remain in place so activity from one employee cannot evict another employee's dock state.
+
+Mini-chat presentation uses the shared responsive thresholds in `constants/responsiveLayout.ts`. A floating chat requires a viewport wider than the 720px mobile-layout boundary and taller than the 560px short-viewport boundary. The dock, new-chat launch, task/recent-chat navigation, and compact remote-chat presentation all use the same `isFloatingChatViewport` predicate.
+
+```mermaid
+flowchart LR
+  Viewport[Viewport dimensions] --> Predicate{Width > 720px and height > 560px?}
+  Predicate -->|Yes| Dock[Keep the current page and open a floating mini chat]
+  Predicate -->|No| Page[Use full-page chat navigation and hide the dock]
+```
