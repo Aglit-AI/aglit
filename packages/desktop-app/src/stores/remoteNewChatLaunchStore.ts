@@ -23,6 +23,10 @@ type RemoteNewChatLaunchState = {
 
 const STORAGE_KEY_PREFIX = 'aglit:remote-new-chat-launch:';
 const PENDING_LAUNCH_TTL_MS = 5 * 60 * 1000;
+const persistedPendingLaunchCache = new Map<
+  string,
+  { raw: string; launch: PendingRemoteNewChatLaunch }
+>();
 
 const storageForPendingLaunches = (): Storage | null => {
   if (typeof window === 'undefined') {
@@ -38,10 +42,9 @@ const isFreshPendingLaunch = (launch: PendingRemoteNewChatLaunch): boolean =>
 
 const persistPendingLaunch = (launch: PendingRemoteNewChatLaunch): void => {
   try {
-    storageForPendingLaunches()?.setItem(
-      storageKeyForSession(launch.sessionId),
-      JSON.stringify(launch)
-    );
+    const raw = JSON.stringify(launch);
+    storageForPendingLaunches()?.setItem(storageKeyForSession(launch.sessionId), raw);
+    persistedPendingLaunchCache.set(launch.sessionId, { raw, launch });
   } catch {
     // In-memory store remains the primary path when WebView storage is unavailable.
   }
@@ -52,7 +55,12 @@ const readPersistedPendingLaunch = (sessionId: string): PendingRemoteNewChatLaun
     const storage = storageForPendingLaunches();
     const raw = storage?.getItem(storageKeyForSession(sessionId));
     if (!raw) {
+      persistedPendingLaunchCache.delete(sessionId);
       return null;
+    }
+    const cached = persistedPendingLaunchCache.get(sessionId);
+    if (cached?.raw === raw) {
+      return cached.launch;
     }
     const parsed = JSON.parse(raw) as PendingRemoteNewChatLaunch;
     if (
@@ -63,9 +71,10 @@ const readPersistedPendingLaunch = (sessionId: string): PendingRemoteNewChatLaun
       !isFreshPendingLaunch(parsed)
     ) {
       storage?.removeItem(storageKeyForSession(sessionId));
+      persistedPendingLaunchCache.delete(sessionId);
       return null;
     }
-    return {
+    const launch: PendingRemoteNewChatLaunch = {
       ...parsed,
       clientMessageId:
         typeof parsed.clientMessageId === 'string' && parsed.clientMessageId.trim()
@@ -75,12 +84,16 @@ const readPersistedPendingLaunch = (sessionId: string): PendingRemoteNewChatLaun
             : null,
       dispatchState: parsed.dispatchState === 'retryable' ? 'retryable' : 'dispatching',
     };
+    persistedPendingLaunchCache.set(sessionId, { raw, launch });
+    return launch;
   } catch {
+    persistedPendingLaunchCache.delete(sessionId);
     return null;
   }
 };
 
 const clearPersistedPendingLaunch = (sessionId: string): void => {
+  persistedPendingLaunchCache.delete(sessionId);
   try {
     storageForPendingLaunches()?.removeItem(storageKeyForSession(sessionId));
   } catch {
