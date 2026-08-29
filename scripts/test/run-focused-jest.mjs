@@ -38,11 +38,18 @@ const projects = [
     prefix: path.join(repoRoot, 'packages', 'public-api') + path.sep,
     config: path.join(repoRoot, 'packages', 'public-api', 'jest.config.js'),
   },
+  {
+    name: 'mobile-app',
+    prefix: path.join(repoRoot, 'packages', 'mobile-app') + path.sep,
+    config: path.join(repoRoot, 'packages', 'mobile-app', 'jest.config.js'),
+  },
 ];
 
 const absoluteTestFiles = testFiles.map(value => path.resolve(repoRoot, value));
 const selectedProjects = new Set(
-  absoluteTestFiles.map(file => projects.find(project => file.startsWith(project.prefix))?.name ?? 'root')
+  absoluteTestFiles.map(
+    file => projects.find(project => file.startsWith(project.prefix))?.name ?? 'root'
+  )
 );
 
 if (selectedProjects.size !== 1) {
