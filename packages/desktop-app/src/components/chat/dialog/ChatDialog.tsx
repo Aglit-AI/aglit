@@ -3826,6 +3826,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     avatarOverlayActive,
     liveStreams,
     sessionIdForStreams,
+    approvalOwnerSessionId:
+      normalizeChatSessionId(storeSessionKey) ??
+      normalizeChatSessionId(currentSession?.id) ??
+      normalizeChatSessionId(sessionId) ??
+      normalizeChatSessionId(initialSession?.id),
     currentSessionToolExecutions: currentSession?.toolExecutions ?? [],
     initialSessionToolExecutions: initialSession?.toolExecutions ?? [],
     getStreamFromStore,

@@ -33,6 +33,7 @@ interface UseToolApprovalUIOptions {
   avatarOverlayActive: boolean;
   liveStreams: LiveStream[];
   sessionIdForStreams: string | null;
+  approvalOwnerSessionId: string | null;
   currentSessionToolExecutions?: ToolExecutionRecord[];
   initialSessionToolExecutions?: ToolExecutionRecord[];
   getStreamFromStore: (sessionId: string, streamId: string) => LiveStream | null;
@@ -142,6 +143,7 @@ export function useToolApprovalUI({
   avatarOverlayActive,
   liveStreams,
   sessionIdForStreams,
+  approvalOwnerSessionId,
   currentSessionToolExecutions = [],
   initialSessionToolExecutions = [],
   getStreamFromStore,
@@ -157,8 +159,14 @@ export function useToolApprovalUI({
   // Manual interactions are raw chat-input waiters, not tool approvals. This also rejects stale
   // persisted request_clarification records that still contain the legacy synthetic "Continue"
   // action; those choices must never revive the approval dialog.
+  const normalizedApprovalOwnerSessionId = approvalOwnerSessionId?.trim() || null;
+  const normalizedPendingApprovalSessionId = pendingToolApproval?.sessionId?.trim() || null;
   const effectivePendingApproval =
-    pendingToolApproval?.type === 'manual' ? null : pendingToolApproval;
+    pendingToolApproval?.type !== 'manual' &&
+    normalizedApprovalOwnerSessionId !== null &&
+    normalizedPendingApprovalSessionId === normalizedApprovalOwnerSessionId
+      ? pendingToolApproval
+      : null;
   const effectivePendingApprovalId = effectivePendingApproval?.id ?? null;
   const lastAutoOpenedApprovalIdRef = useRef<string | null>(null);
 

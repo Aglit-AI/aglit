@@ -33,6 +33,7 @@ const buildOptions = (approval: SessionPausedAction | null) => ({
   avatarOverlayActive: false,
   liveStreams: [],
   sessionIdForStreams: pendingApproval.sessionId ?? null,
+  approvalOwnerSessionId: pendingApproval.sessionId ?? null,
   currentSessionToolExecutions: [],
   initialSessionToolExecutions: [],
   getStreamFromStore: () => null,
@@ -113,4 +114,36 @@ describe('useToolApprovalUI', () => {
     expect(result.current.shouldShowApprovalDialog).toBe(false);
     expect(result.current.approvalMockExecution).toBeNull();
   });
+
+  it('never presents an approval owned by another exact chat session', () => {
+    const { result } = renderHook(() =>
+      useToolApprovalUI({
+        ...buildOptions(pendingApproval),
+        approvalOwnerSessionId: 'different-session-id',
+      })
+    );
+
+    expect(result.current.effectivePendingApproval).toBeNull();
+    expect(result.current.visiblePendingApproval).toBeNull();
+    expect(result.current.shouldShowApprovalDialog).toBe(false);
+  });
+
+  it.each([
+    { approvalOwnerSessionId: null, approvalSessionId: pendingApproval.sessionId },
+    { approvalOwnerSessionId: pendingApproval.sessionId, approvalSessionId: undefined },
+  ])(
+    'denies approval presentation when either exact session identity is missing',
+    ({ approvalOwnerSessionId, approvalSessionId }) => {
+      const approval = { ...pendingApproval, sessionId: approvalSessionId };
+      const { result } = renderHook(() =>
+        useToolApprovalUI({
+          ...buildOptions(approval),
+          approvalOwnerSessionId,
+        })
+      );
+
+      expect(result.current.effectivePendingApproval).toBeNull();
+      expect(result.current.shouldShowApprovalDialog).toBe(false);
+    }
+  );
 });
