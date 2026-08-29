@@ -27,7 +27,9 @@ function clampNumber(value: number, min: number, max: number): number {
 
 function formatUserInterruptNotice(message: string): string {
   return [
-    '[INSTRUCTIONS] User follow-up received while waiting. Acknowledge within 1 second before any other tools or extended reasoning. Keep it to one short sentence, then continue.',
+    '[SYSTEM HINT] Use p1_system with action="speak" to acknowledge the user\'s follow-up before any other tool or extended reasoning. Keep the acknowledgment to one short sentence. After the speak action completes, continue the work so subsequent reasoning starts in a new thought card.',
+    '',
+    '[INSTRUCTIONS] User follow-up received while waiting. Acknowledge it with the speak action, then follow the latest direction.',
     '',
     '[USER MESSAGE] ' + message,
   ].join('\n');

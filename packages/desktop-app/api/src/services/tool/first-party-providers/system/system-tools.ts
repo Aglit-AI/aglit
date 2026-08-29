@@ -2547,8 +2547,10 @@ export class SystemToolsProvider {
                 {
                   type: 'text',
                   text: [
+                    '[SYSTEM HINT] Use p1_system with action="speak" to acknowledge the user\'s follow-up before any other tool or extended reasoning. Keep the acknowledgment to one short sentence. After the speak action completes, continue the work so subsequent reasoning starts in a new thought card.',
+                    '',
                     '[INSTRUCTIONS] User follow-up arrived before finalization. Stop the previous wrap-up and handle this new message first.',
-                    'Acknowledge in one short sentence before any other tools or extended reasoning, then continue.',
+                    'Acknowledge it with the speak action, then follow the latest direction.',
                     '',
                     `[USER MESSAGE] ${pendingMessageText}`,
                   ].join('\n'),
