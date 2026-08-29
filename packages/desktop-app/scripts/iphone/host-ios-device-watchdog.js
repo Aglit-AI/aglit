@@ -11,10 +11,10 @@
 
 const http = require('node:http');
 
-const bridgeUrl = (process.env.AGLIT_HOST_IOS_BRIDGE_URL || 'http://192.168.64.1:51873').replace(
-  /\/$/,
-  ''
-);
+const bridgeUrl = (process.env.AGLIT_HOST_IOS_BRIDGE_URL || '').replace(/\/$/, '');
+if (!bridgeUrl) {
+  throw new Error('AGLIT_HOST_IOS_BRIDGE_URL is required for the host iOS watchdog.');
+}
 const intervalMs = Number.parseInt(process.env.AGLIT_HOST_IOS_WATCHDOG_INTERVAL_MS || '30000', 10);
 const bundleId = (process.env.AGLIT_HOST_IOS_WATCHDOG_BUNDLE_ID || '').trim();
 const configuredDevices = parseConfiguredDevices();

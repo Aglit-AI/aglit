@@ -10,19 +10,59 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { createDeadline } = require('./iphone-bridge-reliability');
 
+const DEFAULT_MANAGED_DEVICE_ID = '6274c588cc041450';
+
+function readManagedBridgeUrl() {
+  const managedDeviceId = (
+    process.env.AGLIT_MANAGED_DEVICE_ID ||
+    process.env.AGLIT_DEVICE_ID ||
+    DEFAULT_MANAGED_DEVICE_ID
+  ).trim();
+  const registryCandidates = [
+    process.env.AGLIT_MANAGED_DEVICE_REGISTRY_PATH,
+    path.resolve(
+      __dirname,
+      '..',
+      '..',
+      '..',
+      'public-api',
+      'src',
+      'worker',
+      'managed-device-registry.json'
+    ),
+  ].filter(Boolean);
+  for (const registryPath of registryCandidates) {
+    try {
+      const registry = JSON.parse(fs.readFileSync(registryPath, 'utf8'));
+      if (!Array.isArray(registry)) continue;
+      const device = registry.find(entry => entry?.deviceId === managedDeviceId);
+      const bridgeUrl = device?.iosDevices?.find(
+        entry => typeof entry?.bridgeUrl === 'string' && entry.bridgeUrl.trim()
+      )?.bridgeUrl;
+      if (typeof bridgeUrl === 'string' && bridgeUrl.trim()) {
+        return bridgeUrl.trim().replace(/\/$/, '');
+      }
+    } catch {
+      // Try the next explicit registry location.
+    }
+  }
+  return null;
+}
+
 const configuredBridgeUrl = (
-  process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL || 'http://192.168.64.1:51873'
+  process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL ||
+  readManagedBridgeUrl() ||
+  ''
 ).replace(/\/$/, '');
-const bridgeUrlCandidates = Array.from(
-  new Set(
-    [
-      configuredBridgeUrl,
-      'http://127.0.0.1:51873',
-      'http://localhost:51873',
-      'http://192.168.64.1:51873',
-    ].map(value => value.replace(/\/$/, ''))
-  )
-);
+if (!configuredBridgeUrl) {
+  throw new Error(
+    'No host iOS bridge is configured for this managed device. Set AGLIT_HOST_IOS_DEVICE_BRIDGE_URL or add an exact deviceId registry entry.'
+  );
+}
+// One exact endpoint owns each managed iPhone. Do not probe unrelated local or
+// legacy bridges after a failure: they may belong to another runtime and can
+// return a plausible but stale device state.
+const bridgeUrlCandidates = [configuredBridgeUrl];
 let activeBridgeUrl = configuredBridgeUrl;
 const token = process.env.AGLIT_HOST_IOS_BRIDGE_TOKEN || '';
 const command = process.argv[2] || 'status';

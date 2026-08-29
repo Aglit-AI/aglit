@@ -4,7 +4,7 @@
  * Install the host-side iPhone bridge as a macOS LaunchAgent.
  *
  * Run this on the physical macOS host that owns the USB iPhone. Tart guests
- * can then reach the bridge over the host-only interface at 192.168.64.1:51873.
+ * can then reach the bridge over the explicitly configured host-only interface.
  */
 
 const { execFileSync, spawnSync } = require('node:child_process');

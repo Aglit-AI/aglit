@@ -140,7 +140,7 @@ describe('IphoneTool device access', () => {
     expect(resultText(result)).toContain('0 devices available');
   });
 
-  it('includes the Agle configured iPhone when the packaged runtime cannot read the registry file', async () => {
+  it('fails closed when the packaged runtime has no exact bridge configuration', async () => {
     process.env.AGLIT_MANAGED_DEVICE_ID = '6274c588cc041450';
     jest.spyOn(IphoneTool.prototype as any, 'readManagedDeviceRegistry').mockReturnValue([]);
     global.fetch = jest.fn(async (url: string | URL | Request) => {
@@ -153,18 +153,9 @@ describe('IphoneTool device access', () => {
 
     const result = await new IphoneTool().execute({ action: 'list' });
 
-    expect(result.isError).toBe(false);
-    expect((result._meta as any)?.result).toMatchObject({
-      devices: [],
-      configuredDevices: [
-        expect.objectContaining({
-          udid: '00000000-0000000000000000',
-          bridgeUrl: 'http://192.168.64.1:51873',
-          bundleId: 'ai.aglit.mobile',
-          configured: true,
-        }),
-      ],
-    });
+    expect(result.isError).toBe(true);
+    expect(resultText(result)).toContain('No host iOS bridge is configured');
+    expect(global.fetch).not.toHaveBeenCalled();
   });
 
   it('uses configured managed-device UDID as a direct retry fallback', async () => {
@@ -760,7 +751,16 @@ describe('IphoneTool device access', () => {
     });
 
     expect(result.isError).toBe(false);
-    const tapBody = JSON.parse(String((global.fetch as jest.Mock).mock.calls[2][1]?.body));
+    const tapCall = (global.fetch as jest.Mock).mock.calls.find(([url, init]) => {
+      if (!String(url).endsWith('/mobile-action')) return false;
+      try {
+        return JSON.parse(String(init?.body)).action === 'tap';
+      } catch {
+        return false;
+      }
+    });
+    expect(tapCall).toBeDefined();
+    const tapBody = JSON.parse(String(tapCall?.[1]?.body));
     expect(tapBody).toMatchObject({
       udid: 'connected-udid',
       action: 'tap',

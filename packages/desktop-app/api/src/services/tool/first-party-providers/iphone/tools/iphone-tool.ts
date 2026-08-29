@@ -28,12 +28,10 @@ type BridgePayload = {
   [key: string]: unknown;
 };
 
-const DEFAULT_BRIDGE_URL = 'http://192.168.64.1:51873';
 const DEFAULT_MANAGED_DEVICE_ID = '6274c588cc041450';
 const DEFAULT_AGLE_IOS_DEVICE = {
   name: 'iPhone',
   udid: '00000000-0000000000000000',
-  bridgeUrl: DEFAULT_BRIDGE_URL,
   bundleId: 'ai.aglit.mobile',
 };
 const DEFAULT_STREAM_FPS = 2;
@@ -50,11 +48,14 @@ const INTERACTIVE_REQUEST_TIMEOUT_MS = 30000;
 const DEV_CLIENT_VERIFY_ATTEMPTS = 8;
 const DEV_CLIENT_VERIFY_INTERVAL_MS = 1000;
 
-const normalizeBridgeUrl = (value: unknown): string =>
-  (typeof value === 'string' && value.trim().length > 0
-    ? value.trim()
-    : process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL || DEFAULT_BRIDGE_URL
-  ).replace(/\/$/, '');
+const normalizeBridgeUrl = (value: unknown): string => {
+  if (typeof value !== 'string' || value.trim().length === 0) {
+    throw new Error(
+      'No host iOS bridge is configured for this managed device. Provide bridge_url or configure an exact deviceId registry entry.'
+    );
+  }
+  return value.trim().replace(/\/$/, '');
+};
 
 const getBridgeToken = (): string => process.env.AGLIT_HOST_IOS_BRIDGE_TOKEN || '';
 
@@ -113,10 +114,10 @@ export class IphoneTool extends BaseTool {
       return this.createErrorResult('Missing iPhone action.');
     }
 
-    const bridgeUrl = this.resolveBridgeUrl(
-      action === 'set_orientation' ? args.bridge_url : args.bridgeUrl
-    );
     try {
+      const bridgeUrl = this.resolveBridgeUrl(
+        action === 'set_orientation' ? args.bridge_url : args.bridgeUrl
+      );
       const result = await this.executeAction(action, args, bridgeUrl, context);
       const success = result.ok !== false && result.success !== false && !result.error;
       const payload = {

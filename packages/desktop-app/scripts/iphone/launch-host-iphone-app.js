@@ -7,26 +7,52 @@
  * bridge and never starts Metro, Simulator, or xcodebuild inside the VM.
  */
 
-const { spawnSync } = require("node:child_process");
-const fs = require("node:fs");
-const path = require("node:path");
+const { spawnSync } = require('node:child_process');
+const fs = require('node:fs');
+const path = require('node:path');
 
-const clientPath = path.join(__dirname, "host-ios-device-client.js");
+const clientPath = path.join(__dirname, 'host-ios-device-client.js');
 const nodeBin = process.execPath;
-const requestedUdid = (process.env.AGLIT_IOS_DEVICE_UDID || process.env.EXPO_IOS_DEVICE || "").trim();
+const requestedUdid = (
+  process.env.AGLIT_IOS_DEVICE_UDID ||
+  process.env.EXPO_IOS_DEVICE ||
+  ''
+).trim();
 const managedIosDevice = resolveManagedIosDeviceConfig(requestedUdid);
-const bundleId = (process.env.AGLIT_IOS_BUNDLE_ID || managedIosDevice?.bundleId || "ai.aglit.mobile").trim();
-const passcode = (process.env.AGLIT_IOS_DEVICE_PASSCODE || managedIosDevice?.passcode || "").trim();
+const bundleId = (
+  process.env.AGLIT_IOS_BUNDLE_ID ||
+  managedIosDevice?.bundleId ||
+  'ai.aglit.mobile'
+).trim();
+const passcode = (process.env.AGLIT_IOS_DEVICE_PASSCODE || managedIosDevice?.passcode || '').trim();
 
 function readManagedDeviceRegistry() {
   const candidates = [
-    path.resolve(__dirname, "..", "..", "..", "..", "packages", "public-api", "src", "worker", "managed-device-registry.json"),
-    path.resolve(process.cwd(), "packages", "public-api", "src", "worker", "managed-device-registry.json"),
+    path.resolve(
+      __dirname,
+      '..',
+      '..',
+      '..',
+      '..',
+      'packages',
+      'public-api',
+      'src',
+      'worker',
+      'managed-device-registry.json'
+    ),
+    path.resolve(
+      process.cwd(),
+      'packages',
+      'public-api',
+      'src',
+      'worker',
+      'managed-device-registry.json'
+    ),
   ];
   for (const candidate of candidates) {
     try {
       if (fs.existsSync(candidate)) {
-        const parsed = JSON.parse(fs.readFileSync(candidate, "utf8"));
+        const parsed = JSON.parse(fs.readFileSync(candidate, 'utf8'));
         return Array.isArray(parsed) ? parsed : [];
       }
     } catch {
@@ -37,14 +63,14 @@ function readManagedDeviceRegistry() {
 }
 
 function resolveManagedIosDeviceConfig(requestedDevice) {
-  const managedDeviceId = (process.env.AGLIT_MANAGED_DEVICE_ID || "6274c588cc041450").trim();
+  const managedDeviceId = (process.env.AGLIT_MANAGED_DEVICE_ID || '6274c588cc041450').trim();
   const registry = readManagedDeviceRegistry();
   const managedDevice =
     registry.find(entry => entry?.deviceId === managedDeviceId) ||
-    registry.find(entry => entry?.deviceName === "Agle") ||
+    registry.find(entry => entry?.deviceName === 'Agle') ||
     null;
   const iosDevices = Array.isArray(managedDevice?.iosDevices) ? managedDevice.iosDevices : [];
-  const requested = String(requestedDevice || "").trim();
+  const requested = String(requestedDevice || '').trim();
   return (
     (requested
       ? iosDevices.find(device => device?.udid === requested || device?.name === requested)
@@ -74,7 +100,9 @@ function resolveDevice() {
   const devices = Array.isArray(status.devices) ? status.devices : [];
   const device =
     (requestedUdid
-      ? devices.find(candidate => candidate.udid === requestedUdid || candidate.name === requestedUdid)
+      ? devices.find(
+          candidate => candidate.udid === requestedUdid || candidate.name === requestedUdid
+        )
       : devices[0]) || null;
   if (!device?.udid) {
     throw new Error(
@@ -92,9 +120,13 @@ function main() {
 
   if (String(device.passwordProtected).toLowerCase() === 'true') {
     try {
-      runClient(passcode ? ['mobile-action', udid, 'unlock', passcode] : ['mobile-action', udid, 'unlock']);
+      runClient(
+        passcode ? ['mobile-action', udid, 'unlock', passcode] : ['mobile-action', udid, 'unlock']
+      );
     } catch (error) {
-      console.warn(`[host-iphone-launch] Unlock failed; continuing to launch app: ${error.message}`);
+      console.warn(
+        `[host-iphone-launch] Unlock failed; continuing to launch app: ${error.message}`
+      );
     }
   } else {
     try {
@@ -105,7 +137,10 @@ function main() {
   }
 
   const launch = runClient(['launch', udid, bundleId]);
-  const streamUrl = `${status.bindHost ? `http://${status.bindHost}:${status.port}` : 'http://192.168.64.1:51873'}/control?udid=${encodeURIComponent(udid)}&fps=1`;
+  if (!status.bindHost || !status.port) {
+    throw new Error('Host iOS bridge status did not return its exact bound endpoint.');
+  }
+  const streamUrl = `http://${status.bindHost}:${status.port}/control?udid=${encodeURIComponent(udid)}&fps=1`;
   process.stdout.write(
     `${JSON.stringify(
       {
