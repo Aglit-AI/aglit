@@ -159,6 +159,7 @@ export const useAutoApproveHandler = ({
           await approveVisiblePendingTool(targetSessionId);
           const approveResult = await approveAllPendingToolsRequest({
             sessionId: targetSessionId,
+            agentId: normalizedAgentId,
             skipTouchId: true,
           });
 
@@ -216,6 +217,7 @@ export const useAutoApproveHandler = ({
       await approveVisiblePendingTool(targetSessionId);
       const result = await approveAllPendingToolsRequest({
         sessionId: targetSessionId,
+        ...(agentId ? { agentId } : {}),
         ...(shouldSkipTouchId ? { skipTouchId: true } : {}),
       });
       if (!result.success) {

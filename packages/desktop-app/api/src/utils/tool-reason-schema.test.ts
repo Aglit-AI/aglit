@@ -26,7 +26,11 @@ describe('tool reason schema helpers', () => {
     });
     expect(schema.properties.x_aglit_ai_tool_approval_image).toMatchObject({
       type: 'string',
+      description: expect.stringContaining('otherwise omit it'),
     });
+    expect(schema.properties.x_aglit_ai_tool_approval_image.description).toContain(
+      'must not block the normal approval'
+    );
     expect(schema.properties.x_aglit_ai_set_chat_title).toBeUndefined();
   });
 

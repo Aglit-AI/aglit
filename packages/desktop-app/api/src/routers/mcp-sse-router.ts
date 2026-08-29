@@ -266,7 +266,7 @@ function setupMCPHandlers(
               : defaultStringReason && defaultStringReason.toLowerCase() !== 'required'
                 ? defaultStringReason
                 : undefined,
-          includeApprovalRequest: effectiveRequiresApproval,
+          includeApprovalRequest: true,
           requiredParams: effectiveRequiresApproval
             ? ['x_aglit_ai_tool_reason', 'x_aglit_ai_risk_score', 'x_aglit_ai_approval_request']
             : ['x_aglit_ai_tool_reason', 'x_aglit_ai_risk_score'],

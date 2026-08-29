@@ -3238,6 +3238,88 @@ export class ChatHistoryService {
     }
 
     const totalTime = Date.now() - startTime;
+    const persistedTerminalApprovalById = new Map<string, 'approved' | 'rejected'>();
+    const approvalCandidateIds = new Set(
+      allToolExecutions
+        .filter(
+          execution =>
+            execution.approvalStatus === 'pending' ||
+            execution.requiresApproval === true ||
+            execution.result === 'PENDING_APPROVAL'
+        )
+        .map(execution => execution.id)
+    );
+    if (approvalCandidateIds.size > 0) {
+      const toolUseDirectory = path.join(sessionPath, 'tool-use');
+      try {
+        const files = fs
+          .readdirSync(toolUseDirectory)
+          .filter(fileName => fileName.endsWith('.json'))
+          .sort()
+          .reverse();
+        for (const fileName of files) {
+          const separatorIndex = fileName.indexOf('_');
+          const executionId =
+            separatorIndex >= 0 ? fileName.slice(separatorIndex + 1, -'.json'.length) : '';
+          if (
+            !approvalCandidateIds.has(executionId) ||
+            persistedTerminalApprovalById.has(executionId)
+          ) {
+            continue;
+          }
+          try {
+            const persisted = JSON.parse(
+              fs.readFileSync(path.join(toolUseDirectory, fileName), 'utf8')
+            ) as Record<string, any>;
+            const metadataApprovalStatus =
+              typeof persisted.metadata?.approvalStatus === 'string'
+                ? persisted.metadata.approvalStatus.trim().toLowerCase()
+                : '';
+            const responseStatus =
+              typeof persisted.response?.status === 'string'
+                ? persisted.response.status.trim().toLowerCase()
+                : '';
+            if (metadataApprovalStatus === 'approved') {
+              persistedTerminalApprovalById.set(executionId, 'approved');
+            } else if (metadataApprovalStatus === 'rejected' || responseStatus === 'rejected') {
+              persistedTerminalApprovalById.set(executionId, 'rejected');
+            }
+          } catch {
+            // Ignore a malformed historical record and continue to an older copy.
+          }
+        }
+      } catch {
+        // Sessions without a readable tool-use directory rely on timeline state only.
+      }
+    }
+    // Resolution is persisted to one of the tool-use records, but the original
+    // timeline event is intentionally immutable and can still carry top-level `pending`.
+    // Normalize that split-brain state before deriving pausedAction so a refresh
+    // cannot revive an already approved/rejected request.
+    allToolExecutions = allToolExecutions.map(execution => {
+      const metadataApprovalStatus =
+        typeof execution.metadata?.approvalStatus === 'string'
+          ? execution.metadata.approvalStatus.trim().toLowerCase()
+          : '';
+      const terminalApprovalStatus =
+        persistedTerminalApprovalById.get(execution.id) ||
+        (metadataApprovalStatus === 'approved' || metadataApprovalStatus === 'rejected'
+          ? metadataApprovalStatus
+          : null);
+      if (!terminalApprovalStatus) {
+        return execution;
+      }
+      return {
+        ...execution,
+        approvalStatus: terminalApprovalStatus,
+        requiresApproval: false,
+        metadata: {
+          ...(execution.metadata ?? {}),
+          approvalStatus: terminalApprovalStatus,
+          ...(terminalApprovalStatus === 'rejected' ? { status: 'rejected' } : {}),
+        },
+      };
+    });
     if (totalTime > 50) {
       console.log(
         `⏱️  [ChatHistory] reconstructConversation ${sessionId.slice(0, 8)}: extract=${extractTime}ms, msgs=${msgTime}ms (${allMessages.length}), tools=${toolTime}ms (${allToolExecutions.length}), total=${totalTime}ms`

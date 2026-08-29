@@ -14,6 +14,15 @@ jest.mock('../config/api', () => ({
     return deviceIndex >= 0 ? (parts[deviceIndex + 1] ?? null) : null;
   },
   getRemoteSessionClientId: () => 'test-client-id',
+  getRemoteSessionBinding: () => ({
+    version: 1,
+    deviceId: 'device_demo_123',
+    workspaceId: 'ws_demo_123',
+    clientInstanceId: 'test-client-id',
+    sessionId: 'test-remote-session-id',
+    sessionToken: 'test-remote-session-token',
+  }),
+  getRemoteSessionId: () => 'test-remote-session-id',
   getRemotePublicApiAuthHeaders: () => ({}),
   getRemoteSessionToken: () => null,
   getRemoteWorkspaceIdFromLocation: () => {
@@ -28,9 +37,17 @@ jest.mock('../config/api', () => ({
   REMOTE_USER_API_PREFIX: '/remote-access/user/api',
   clearPublicChatAuthSessionId: jest.fn(),
   clearPublicChatSessionOwnerToken: jest.fn(),
+  clearRemoteSessionId: jest.fn(),
+  clearRemoteSessionToken: jest.fn(),
+  REMOTE_SESSION_CLIENT_ID_STORAGE_KEY: 'test-remote-client-id',
+  REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT: 'test-remote-credentials-changed',
+  REMOTE_SESSION_TOKEN_STORAGE_KEY: 'test-remote-session-token',
   setDesktopDirectUrl: jest.fn(),
   setPublicChatAuthSessionId: jest.fn(),
   setPublicChatSessionOwnerToken: jest.fn(),
+  setRemoteSessionId: jest.fn(),
+  setRemoteSessionToken: jest.fn(),
+  setRemoteUserEmail: jest.fn(),
 }));
 
 jest.mock('../config/remote-runtime', () => ({
@@ -42,7 +59,8 @@ jest.mock('../config/remote-runtime', () => ({
     const workspaceId = queryWorkspaceId ?? pathWorkspaceId;
     const authReady = typeof (window as any).__AGLIT_REMOTE_USER_TOKEN__ === 'string';
     const apiBasePath =
-      workspaceId || !authReady ? '/remote-access/api' : '/remote-access/user/api';
+      (window as any).__TEST_REMOTE_API_BASE_PATH__ ??
+      (workspaceId || !authReady ? '/remote-access/api' : '/remote-access/user/api');
     return {
       enabled: true,
       workspaceId,
@@ -102,14 +120,17 @@ jest.mock('@aglit-ai/public-api-client', () => ({
       decryptPayload: jest.fn(async envelope => envelope),
       decryptPayloadWithAesKeyBase64: jest.fn(async envelope => envelope),
       encryptBinary: jest.fn(),
-      encryptPayload: jest.fn(async payload => payload),
-      getDerivedAesKeyBase64: jest.fn().mockResolvedValue(null),
-      getEncryptionKeyInfo: jest.fn().mockResolvedValue(null),
+      encryptPayload: jest.fn(async payload => {
+        const override = (globalThis as any).__TEST_REMOTE_ENCRYPT_PAYLOAD__;
+        return typeof override === 'function' ? override(payload) : payload;
+      }),
+      getDerivedAesKeyBase64: jest.fn().mockResolvedValue('test-derived-key'),
+      getEncryptionKeyInfo: jest.fn().mockResolvedValue({ hasServerKey: true }),
       getSigningHeaders: jest.fn().mockResolvedValue(null),
       getStoredServerPublicKey: jest.fn().mockResolvedValue(null),
       hasSigningKey: jest.fn().mockResolvedValue(false),
       importAndStoreSigningKeyPair: jest.fn(),
-      isE2EEncryptionReady: jest.fn().mockResolvedValue(false),
+      isE2EEncryptionReady: jest.fn().mockResolvedValue(true),
       isEncryptedEnvelope: jest.fn().mockReturnValue(false),
       setServerEncryptionPublicKey: jest.fn(),
       signUrl: jest.fn(async url => url),
@@ -128,7 +149,7 @@ jest.mock('@aglit-ai/public-api-client', () => ({
 }));
 
 import { RuntimeAPI, getExplicitAgentIdFromLocation } from './runtime-api';
-import { encryptPayload } from '@aglit-ai/crypto';
+import { RuntimeApiEndpoint } from '@aglit-ai/types';
 
 const createMockResponse = (status: number, body: unknown) =>
   ({
@@ -147,6 +168,8 @@ describe('RuntimeAPI remote routing', () => {
     delete (window as any).__AGLIT_REMOTE_USER_TOKEN__;
     delete (window as any).__AGLIT_EMBEDDED_AGENT_ID__;
     delete (window as any).__AGLIT_EMBEDDED_CHAT_TARGET__;
+    delete (window as any).__TEST_REMOTE_API_BASE_PATH__;
+    delete (globalThis as any).__TEST_REMOTE_ENCRYPT_PAYLOAD__;
     document.querySelector('meta[name="aglit-remote-agent-id"]')?.remove();
     window.history.replaceState({}, '', '/devices/device_demo_123/chats');
     jest.clearAllMocks();
@@ -224,6 +247,44 @@ describe('RuntimeAPI remote routing', () => {
     expect(String(url)).not.toContain('agentId=');
   });
 
+  it.each([
+    {
+      label: 'approve',
+      endpoint: RuntimeApiEndpoint.APPROVE_TOOL_PUBLIC,
+      params: { toolExecutionId: 'approval_demo_123' },
+      pathname: '/remote-access/api/tools/approval/approval_demo_123/approve',
+    },
+    {
+      label: 'reject',
+      endpoint: RuntimeApiEndpoint.REJECT_TOOL_PUBLIC,
+      params: { toolExecutionId: 'approval_demo_123' },
+      pathname: '/remote-access/api/tools/approval/approval_demo_123/reject',
+    },
+    {
+      label: 'approve all',
+      endpoint: RuntimeApiEndpoint.APPROVE_ALL_TOOLS_PUBLIC,
+      params: undefined,
+      pathname: '/remote-access/api/tools/approval/approve-all',
+    },
+  ])('keeps the exact canonical $label URL when runtime state contains a page base', entry => {
+    (window as any).__TEST_REMOTE_API_BASE_PATH__ = '/remote-access';
+    window.history.replaceState(
+      {},
+      '',
+      '/devices/device_demo_123/workspaces/ws_demo_123/chats/session_demo_123'
+    );
+
+    const api = new RuntimeAPI({ context: 'remote', agentId: 'workspace-agent-1' });
+    const routePath = (api as any).getRoutePath(entry.endpoint, entry.params);
+    const rawUrl = (api as any).withRemoteApprovalScope(routePath);
+    const url = new URL(String(rawUrl), window.location.origin);
+
+    expect(url.pathname).toBe(entry.pathname);
+    expect(url.searchParams.get('deviceId')).toBe('device_demo_123');
+    expect(url.searchParams.get('workspaceId')).toBe('ws_demo_123');
+    expect(url.searchParams.has('agentId')).toBe(false);
+  });
+
   it('does not add the public /api namespace to desktop local runtime init calls', async () => {
     (global.fetch as jest.Mock).mockResolvedValue(
       createMockResponse(200, { success: true, sessionId: 'session_demo_123' })
@@ -240,13 +301,13 @@ describe('RuntimeAPI remote routing', () => {
   });
 
   it('sends scoped remote messages with explicit body agentId and no agentId query param', async () => {
-    (encryptPayload as jest.Mock).mockImplementation(async payload => ({
+    (globalThis as any).__TEST_REMOTE_ENCRYPT_PAYLOAD__ = async (payload: unknown) => ({
       _aglitEncrypted: true,
       algorithm: 'test',
       ciphertext: 'ciphertext',
       nonce: 'nonce',
       originalPayload: payload,
-    }));
+    });
     (global.fetch as jest.Mock).mockResolvedValue(
       createMockResponse(200, { success: true, sessionId: 'session_demo_123' })
     );
@@ -377,11 +438,11 @@ describe('RuntimeAPI remote routing', () => {
     );
     const [url] = liveStreamStateCall ?? [];
     expect(String(url)).toContain(
-      '/remote-access/api/session-assets/workspace-agent-1/session_demo_123/live-streams/state.json'
+      '/remote-access/api/session-assets/sessions/session_demo_123/live-streams/state.json'
     );
     expect(String(url)).toContain('workspaceId=ws_demo_123');
     expect(String(url)).toContain('deviceId=device_demo_123');
-    expect(String(url)).not.toContain('agentId=workspace-agent-1');
+    expect(String(url)).toContain('agentId=workspace-agent-1');
   });
 
   it('uses the browser API namespace for localhost browser desktop runtime tool execution', async () => {
@@ -459,7 +520,7 @@ describe('RuntimeAPI remote routing', () => {
     );
 
     const [url] = (global.fetch as jest.Mock).mock.calls[0] ?? [];
-    expect(String(url)).toContain('/remote-access/user/api/agents/root-agent/tools/execute');
+    expect(String(url)).toContain('/remote-access/user/api/tools/execute');
     expect(String(url)).toContain('deviceId=device_demo_123');
   });
 
