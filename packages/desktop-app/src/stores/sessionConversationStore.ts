@@ -1,7 +1,11 @@
 import type { SessionConversation, SessionMessage, ToolExecutionRecord } from '@aglit-ai/types';
 import { create } from 'zustand';
 
-import { mergeByIdentity } from './mergeByIdentity';
+import {
+  dedupeSessionMessages,
+  getExplicitMessageId,
+  getMessageIdentityKeys,
+} from './dedupeSessionMessages';
 import { reconcileAuthoritativeApprovalClear } from './reconcileAuthoritativeApprovalClear';
 import { resolveConversationAgentIdentity } from './resolveConversationAgentIdentity';
 
@@ -394,28 +398,6 @@ export const mergeSessionContext = (
   };
 };
 
-const getExplicitMessageId = (message: SessionMessage): string => {
-  return typeof (message as { id?: unknown }).id === 'string'
-    ? ((message as { id?: string }).id ?? '').trim()
-    : '';
-};
-
-const buildMessageMergeKey = (message: SessionMessage): string => {
-  const clientMessageId =
-    typeof message.clientMessageId === 'string' ? message.clientMessageId.trim() : '';
-  if (clientMessageId) {
-    return `client:${clientMessageId}`;
-  }
-  const explicitId = getExplicitMessageId(message);
-  if (explicitId) {
-    return `id:${explicitId}`;
-  }
-  const toolUseId = typeof message.toolUseId === 'string' ? message.toolUseId.trim() : '';
-  const timestamp = normalizeDialogTimestamp(message.timestamp);
-  const content = extractMessageText(message).trim();
-  return `${message.role}:${message.messageType ?? ''}:${toolUseId}:${timestamp}:${content}`;
-};
-
 const preferMessageForDuplicate = (
   existing: SessionMessage,
   candidate: SessionMessage
@@ -447,10 +429,8 @@ const preferMessageForDuplicate = (
   };
 };
 
-const dedupeSessionMessages = (messages: SessionMessage[]): SessionMessage[] => {
-  // Text and timestamps are content, not cross-event identity.
-  return mergeByIdentity(messages, buildMessageMergeKey, preferMessageForDuplicate);
-};
+const dedupeMessages = (messages: SessionMessage[]): SessionMessage[] =>
+  dedupeSessionMessages(messages, preferMessageForDuplicate);
 
 const buildToolExecutionMergeKey = (execution: ToolExecutionRecord): string => {
   const explicitId = typeof execution.id === 'string' ? execution.id.trim() : '';
@@ -539,14 +519,14 @@ export const mergeConversationPreservingLocalState = (
   if (!existing) {
     return {
       ...sanitizedConversation,
-      messages: dedupeSessionMessages(sanitizedConversation.messages ?? []),
+      messages: dedupeMessages(sanitizedConversation.messages ?? []),
       ...(mergedSessionContext ? { sessionContext: mergedSessionContext } : {}),
     };
   }
 
-  const nextMessages = dedupeSessionMessages(sanitizedConversation.messages ?? []);
+  let nextMessages = dedupeMessages(sanitizedConversation.messages ?? []);
   const existingMessages = existing.messages ?? [];
-  const incomingKeys = new Set(nextMessages.map(buildMessageMergeKey));
+  const incomingKeys = new Set(nextMessages.flatMap(getMessageIdentityKeys));
   const incomingClientIds = new Set<string>();
   nextMessages.forEach(message => {
     if (message.clientMessageId) {
@@ -566,7 +546,17 @@ export const mergeConversationPreservingLocalState = (
     if (message.clientMessageId && incomingClientIds.has(message.clientMessageId)) {
       return false;
     }
-    if (incomingKeys.has(buildMessageMergeKey(message))) {
+    const messageIdentities = getMessageIdentityKeys(message);
+    if (messageIdentities.some(identity => incomingKeys.has(identity))) {
+      const matchingIndex = nextMessages.findIndex(candidate => {
+        const candidateIdentities = new Set(getMessageIdentityKeys(candidate));
+        return messageIdentities.some(identity => candidateIdentities.has(identity));
+      });
+      if (matchingIndex >= 0) {
+        nextMessages = nextMessages.map((candidate, index) =>
+          index === matchingIndex ? preferMessageForDuplicate(message, candidate) : candidate
+        );
+      }
       return false;
     }
     if (message.status === 'queued' || (message.role === 'user' && message.clientMessageId)) {
@@ -584,7 +574,7 @@ export const mergeConversationPreservingLocalState = (
     // previous newest page that would freeze the transcript at an earlier point.
     return timestamp < incomingWindowStart || timestamp > incomingWindowEnd;
   });
-  const mergedMessages = dedupeSessionMessages(
+  const mergedMessages = dedupeMessages(
     preservedMessages.length === 0
       ? nextMessages
       : [...nextMessages, ...preservedMessages]
@@ -772,7 +762,7 @@ export const useSessionConversationStore = create<SessionConversationState>()((s
         ...existing,
         ...(nextAgentId && !existing.agentId?.trim() ? { agentId: nextAgentId } : {}),
         ...(nextAgentName && !existing.agentName?.trim() ? { agentName: nextAgentName } : {}),
-        messages: dedupeSessionMessages(nextMessages),
+        messages: dedupeMessages(nextMessages),
         lastActivity: new Date(),
         ...(mergedSessionContext ? { sessionContext: mergedSessionContext } : {}),
       };

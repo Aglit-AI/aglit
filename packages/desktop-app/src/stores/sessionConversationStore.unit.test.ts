@@ -202,6 +202,40 @@ describe('mergeConversationPreservingLocalState newest-page windows', () => {
 });
 
 describe('mergeConversationPreservingLocalState user messages', () => {
+  it('uses the canonical message id even when only one copy has a client message id', () => {
+    const canonicalId = 'session-1:aglit-agle-agent:message:1';
+    const content = 'one exact event';
+    const merged = mergeConversationPreservingLocalState(
+      buildConversation([], {
+        messages: [
+          {
+            id: canonicalId,
+            clientMessageId: 'remote-new-chat-session-1',
+            role: 'user',
+            content,
+            timestamp: new Date('2026-08-29T09:59:46.251Z'),
+          },
+        ],
+      }),
+      buildConversation([], {
+        messages: [
+          {
+            id: canonicalId,
+            role: 'user',
+            content,
+            timestamp: new Date('2026-08-29T09:59:46.251Z'),
+          },
+        ],
+      })
+    );
+
+    expect(merged.messages).toHaveLength(1);
+    expect(merged.messages?.[0]).toMatchObject({
+      id: canonicalId,
+      clientMessageId: 'remote-new-chat-session-1',
+    });
+  });
+
   it('collapses launch, live, and history copies of the same user turn', () => {
     const content =
       'can you debug why the other employees are not working? When I click on Milly, it just gets stuck on loading screen infinitely';
