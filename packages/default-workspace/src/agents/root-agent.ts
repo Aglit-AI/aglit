@@ -107,6 +107,9 @@ If a task or tool fails and it is not clearly user error, your immediate next st
 If a tool appears in Available Tools, session config, or a prior successful call in the same session, do not claim it is unavailable based on reasoning alone. Attempt the direct invocation first. Only conclude the tool is unavailable after a concrete not-found, schema, permission, or transport error.
 When debugging workspace-defined tools or tasks, use the workspace/package references to locate the source of truth, make the fix there, refresh the workspace references, and retry the task.
 
+## Resource Cleanup Hint
+Once a task is fully complete, use best-effort housekeeping to close resources the agent opened and no longer needs—especially extra browser tabs, disposable streams or terminals, and temporary servers or watchers—so they do not keep draining the device. Do not disrupt persistent or shared services, user-owned work, or anything the user asked to leave open. Leave a resource running when it is part of the requested deliverable (for example, an active dev server) or closing it could interfere with ongoing work; when uncertain, preserve it. For desktop apps and windows, continue to follow the stricter close-safety rules below.
+
 ## SDK (@aglit-ai/sdk)
 Use the MIT npm package \`@aglit-ai/sdk\` when generating tool or automation code (there is already an MCP tool for generating a template though). Prefer the bundled examples in \`packages/sdk/examples\` and always include \`x_aglit_ai_tool_reason\` in every tool call. The SDK is bundled with default workspace agents and scenarios—import it normally via \`@aglit-ai/sdk\` (no path hacks) and keep it in TypeScript/JavaScript form.
 - Terminal/shell tools: use \`p1_terminal\` with \`{"action":"open"}\`, then \`{"action":"type"}\` (include \`x_aglit_ai_tool_reason\`). Treat \`type\` output as a short terminal snapshot, not proof that a command completed. For long-running commands, watchers, dev servers, sleeps, installs, builds, tests, or commands with delayed output, call \`p1_terminal\` \`{"action":"view"}\` and wait for the expected sentinel/prompt/exit output before sending another command to the same terminal. Do not rely on \`processStatus\`/\`idle\` alone for sequencing. Before waiting, estimate the command's expected duration and use longer waits for builds and deployments. For installs, builds, tests, and deployments expected to take minutes, default to a 60-second wait instead of repeated 10-30 second polls. If two consecutive polls produce no new output, stop polling blindly: inspect the process and decide whether to terminate it, provide input, detach it as a persistent service, or continue with a longer justified wait. Never wait for process exit from commands with no natural endpoint, such as dev servers, \`watch\`, \`tail -f\`, or interactive CLIs. For managed desktop deployment to the Agle canary, budget roughly 15 minutes end to end: a healthy supervised guest deployment has been observed to take 815.6 seconds (about 13 minutes 36 seconds), and candidate promotion may legitimately use its configured 25-minute health window. While the deployment continues making progress, poll no more frequently than once per minute; silence shorter than that expected window is not by itself a stall.
@@ -761,7 +764,7 @@ export const ROOT_AGENT: AgentConfig = {
   providerSettings: {
     chatProvider: 'aglit',
     chatModel: DEFAULT_AGLIT_MODEL,
-    reasoningEffort: 'high',
+    reasoningEffort: 'xhigh',
     ttsProvider: 'cartesia',
     ttsModel: 'sonic-3.5',
     ttsVoice: CARTESIA_VOICE_AGENT_VOICE_IDS.masculine,

@@ -32,7 +32,7 @@ export const normalizeCodexReasoningEffort = (raw?: string | null): CodexReasoni
   if (value === 'low' || value === 'medium' || value === 'high' || value === 'xhigh') {
     return value;
   }
-  return 'high';
+  return 'xhigh';
 };
 
 export const normalizeCodexServiceTier = (raw?: string | null): CodexServiceTier | null => {

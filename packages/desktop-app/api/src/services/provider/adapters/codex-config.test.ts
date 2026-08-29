@@ -7,9 +7,9 @@ import {
 } from './codex-config';
 
 describe('codex-config', () => {
-  it('defaults to high reasoning and fast service tier', () => {
+  it('defaults to extra-high reasoning and fast service tier', () => {
     expect(resolveCodexDefaultSettings({})).toEqual({
-      reasoningEffort: 'high',
+      reasoningEffort: 'xhigh',
       serviceTier: 'fast',
     });
   });
@@ -31,7 +31,7 @@ describe('codex-config', () => {
   });
 
   it('falls back on invalid inputs', () => {
-    expect(normalizeCodexReasoningEffort('turbo')).toBe('high');
+    expect(normalizeCodexReasoningEffort('turbo')).toBe('xhigh');
     expect(normalizeCodexServiceTier('turbo')).toBe('fast');
   });
 });
