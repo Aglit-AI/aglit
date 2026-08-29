@@ -206,6 +206,7 @@ export function TaskListPanel({
         <RecentConversationsPanel
           title="Tasks"
           emptyStateMessage="No recent tasks or chats"
+          includeTaskConversations={true}
           onConversationClick={onTaskClick}
           isConversationHighlighted={summary => isTaskSummaryFocused(summary, focusedTaskId)}
         />

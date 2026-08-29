@@ -6,6 +6,7 @@ import React, { memo } from 'react';
 import {
   ConversationSearchResult,
   P1ChatConversationSummary,
+  P1ChatSessionContext,
   SessionContext,
   SessionConversation,
   ToolExecutionRecord,
@@ -40,6 +41,7 @@ import {
   resolveConversationDisplayTitle,
 } from '../utils/conversationDisplayTitle';
 import { scheduleForegroundResume } from '../utils/foregroundResume';
+import { resolveSessionTaskId } from '../utils/persistedTaskTitle';
 import { projectCanonicalSessionMetadata } from '../utils/sessionMetadataProjection';
 import { isTaskBackedSessionId } from '../utils/sessionStreaming';
 import { stripPastedTags } from './chat/PastedContentInput';
@@ -141,17 +143,17 @@ const isPageActiveForRecentConversationPolling = (): boolean => {
 };
 
 const resolveConversationChannel = (
-  sessionContext?: SessionContext,
+  sessionContext?: SessionContext | P1ChatSessionContext | null,
   activeEntry?: ActiveSessionEntry
 ): ConversationChannel => {
   const contextRecord = sessionContext as Record<string, any> | undefined;
   const provider =
-    normalizeMetadataValue(sessionContext?.providerSettings?.chatProvider) ??
+    normalizeMetadataValue(contextRecord?.providerSettings?.chatProvider) ??
     normalizeMetadataValue(activeEntry?.provider);
   const mode = normalizeMetadataValue(contextRecord?.mode);
   const sourceValue = normalizeMetadataValue(contextRecord?.source);
   const channelLabel = normalizeMetadataValue(
-    sessionContext?.channel ?? (contextRecord?.channel as string | undefined)
+    contextRecord?.channel as string | undefined
   );
 
   if (channelLabel === 'task' || mode === 'task_builder' || sourceValue === 'task_builder') {
@@ -182,6 +184,24 @@ const resolveConversationChannel = (
   }
 
   return 'local';
+};
+
+export const isTaskLinkedConversation = (
+  summary: Pick<P1ChatConversationSummary, 'id' | 'sessionContext'>,
+  conversation?: Pick<SessionConversation, 'taskId' | 'sessionContext'> | null
+): boolean => {
+  if (isTaskBackedSessionId(summary.id)) {
+    return true;
+  }
+  if (
+    resolveSessionTaskId({
+      taskId: conversation?.taskId,
+      sessionContext: conversation?.sessionContext ?? summary.sessionContext,
+    })
+  ) {
+    return true;
+  }
+  return resolveConversationChannel(summary.sessionContext) === 'task';
 };
 
 const collapseDisplayText = (value?: string | null): string =>
@@ -813,6 +833,7 @@ interface RecentConversationsPanelProps {
   customEntries?: CustomConversationEntry[];
   includeRecentHistory?: boolean;
   includeActiveSessions?: boolean;
+  includeTaskConversations?: boolean;
   hideHeader?: boolean;
   compact?: boolean;
 }
@@ -832,6 +853,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   customEntries = [],
   includeRecentHistory = true,
   includeActiveSessions = true,
+  includeTaskConversations = false,
   hideHeader = false,
   compact = false,
 }: RecentConversationsPanelProps) {
@@ -891,7 +913,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       const normalizedOffset = Math.max(0, offset);
       const nextLoadedCount = normalizedOffset + limit;
       setRequestedLimit(prev => (prev === nextLoadedCount ? prev : nextLoadedCount));
-      console.log('[RecentConversationsPanel] fetchSummaries:start', {
+      console.debug('[RecentConversationsPanel] fetchSummaries:start', {
         requestId,
         limit,
         normalizedOffset,
@@ -908,7 +930,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           normalizedOffset,
           options?.force ? { force: true } : undefined
         );
-        console.log('[RecentConversationsPanel] fetchSummaries:done', {
+        console.debug('[RecentConversationsPanel] fetchSummaries:done', {
           requestId,
           limit,
           normalizedOffset,
@@ -977,7 +999,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     if (process.env.NODE_ENV === 'production') {
       return;
     }
-    console.log('[RecentConversationsPanel] render-state', {
+    console.debug('[RecentConversationsPanel] render-state', {
       summariesCount: summaries.length,
       runningSessionsCount: runningSessionEntries.length,
       customEntriesCount: customEntries.length,
@@ -1037,7 +1059,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   React.useEffect(() => {
     if (!includeRecentHistory || (isSharedRemoteWorkspaceContext && !remoteWorkspaceAuthReady)) {
       if (includeRecentHistory && isSharedRemoteWorkspaceContext && !remoteWorkspaceAuthReady) {
-        console.log('[RecentConversationsPanel] initial recents fetch skipped: auth not ready', {
+        console.debug('[RecentConversationsPanel] initial recents fetch skipped: auth not ready', {
           runtime: getRemoteRuntime(),
         });
       }
@@ -1051,7 +1073,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     const normalizedAgentId = agentId?.trim() || null;
     if (!normalizedAgentId && summaries.length > 0 && !isRemoteWorkspaceContext) {
       lastIdentityFetchKeyRef.current = recentConversationsIdentityKey;
-      console.log('[RecentConversationsPanel] initial recents fetch skipped: using cached data', {
+      console.debug('[RecentConversationsPanel] initial recents fetch skipped: using cached data', {
         summariesCount: summaries.length,
         requestedLimit,
         isRemoteWorkspaceContext,
@@ -1376,6 +1398,12 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const visibleDisplaySummaries = React.useMemo(
     () =>
       displaySummaries.filter(entry => {
+        if (
+          !includeTaskConversations &&
+          isTaskLinkedConversation(entry.summary, conversations[entry.summary.id])
+        ) {
+          return false;
+        }
         const title = resolveRowTitle(entry.summary);
         if (title) {
           return true;
@@ -1392,7 +1420,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         );
         return Boolean(previewText);
       }),
-    [conversations, displaySummaries]
+    [conversations, displaySummaries, includeTaskConversations]
   );
   const [failedPreviewFrameSrcBySessionId, setFailedPreviewFrameSrcBySessionId] = React.useState<
     Record<string, string>

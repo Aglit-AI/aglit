@@ -1959,6 +1959,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const onRefreshRemoteHeaderDevices = useRemoteBootstrapStore(
     state => state.onRefreshRemoteHeaderDevices
   );
+  const onRetryRemoteBootstrap = useRemoteBootstrapStore(state => state.onRetry);
   const onSelectRemoteHeaderDevice = useRemoteBootstrapStore(
     state => state.onSelectRemoteHeaderDevice
   );
@@ -7649,6 +7650,17 @@ export const NewChatPage = React.memo(function NewChatPage() {
         return;
       }
 
+      // Clear the controlled composer before any session or overlay work so the
+      // submitted text disappears as soon as the user sends it. If launching
+      // fails, restore only when the user has not started a new draft.
+      setDraft('');
+      const restoreSubmittedDraft = () => {
+        if (!effectiveDraft) {
+          return;
+        }
+        setDraft(currentDraft => (currentDraft.length === 0 ? effectiveDraft : currentDraft));
+      };
+
       if (!canUseWindowedOverlay) {
         setLaunchingText(true);
         try {
@@ -7691,7 +7703,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
             });
           }
           useAttachmentStore.getState().clearPendingAttachment(attachmentSessionId);
-          setDraft('');
           setQueuedMessages([]);
           setDraftSessionId(null);
           console.log('[NewChatPage] handleSubmit:navigate', {
@@ -7701,6 +7712,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           });
           openLaunchedTextChat(resolvedSessionId, launchAgentId);
         } catch (error) {
+          restoreSubmittedDraft();
           console.error('[NewChatPage] Failed to launch scoped remote chat:', {
             agentId: sessionLaunchAgentId,
             draftLength: effectiveDraft.trim().length,
@@ -7730,6 +7742,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
       const sessionId = await ensureDraftSession();
       if (!sessionId) {
+        restoreSubmittedDraft();
         return;
       }
 
@@ -7757,15 +7770,18 @@ export const NewChatPage = React.memo(function NewChatPage() {
           opened,
         });
         if (!opened) {
+          restoreSubmittedDraft();
           return;
         }
         useAttachmentStore.getState().clearPendingAttachment(sessionId);
         if (attachmentSessionId !== sessionId) {
           useAttachmentStore.getState().clearPendingAttachment(attachmentSessionId);
         }
-        setDraft('');
         setQueuedMessages([]);
         setDraftSessionId(null);
+      } catch (error) {
+        restoreSubmittedDraft();
+        throw error;
       } finally {
         setLaunchingText(false);
       }
@@ -8276,6 +8292,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
                   type="button"
                   className="rounded-full bg-neutral-950 px-5 py-3 text-sm font-semibold text-white"
                   onClick={() => {
+                    if (onRetryRemoteBootstrap) {
+                      onRetryRemoteBootstrap();
+                      return;
+                    }
                     void onRefreshRemoteHeaderDevices?.();
                   }}
                 >

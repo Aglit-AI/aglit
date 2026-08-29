@@ -1,4 +1,9 @@
-import type { SessionConversation } from '@aglit-ai/types';
+import type { P1ChatSessionContext, SessionConversation } from '@aglit-ai/types';
+
+type SessionTaskIdentitySource = {
+  taskId?: SessionConversation['taskId'];
+  sessionContext?: SessionConversation['sessionContext'] | P1ChatSessionContext;
+};
 
 const readRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' && !Array.isArray(value)
@@ -14,7 +19,7 @@ export const readPersistedTaskTitle = (task: unknown): string => {
 };
 
 export const resolveSessionTaskId = (
-  conversation?: Pick<SessionConversation, 'taskId' | 'sessionContext'> | null
+  conversation?: SessionTaskIdentitySource | null
 ): string => {
   const context = readRecord(conversation?.sessionContext);
   const contextTask = readRecord(context?.task);
