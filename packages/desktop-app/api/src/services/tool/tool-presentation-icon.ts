@@ -5,16 +5,9 @@ const CANONICAL_BROWSER_ICON_BY_APP = [
   { match: 'edge', icon: 'https://cdn.simpleicons.org/microsoftedge' },
 ] as const;
 
-const isLegacyBrowserFavicon = (value: string): boolean =>
-  value.includes('www.google.com/s2/favicons') &&
-  (value.includes('google.com%2Fchrome') ||
-    value.includes('apple.com%2Fsafari') ||
-    value.includes('mozilla.org%2Ffirefox') ||
-    value.includes('microsoft.com%2Fedge'));
-
 export const resolveCanonicalToolAppIcon = (
-  appId: unknown,
-  candidateIcon: unknown
+  appId: string | null | undefined,
+  candidateIcon: string | null | undefined
 ): string | null => {
   const normalizedIcon =
     typeof candidateIcon === 'string' && candidateIcon.trim().length > 0
@@ -28,8 +21,8 @@ export const resolveCanonicalToolAppIcon = (
   if (!browserIcon) {
     return normalizedIcon;
   }
-  if (!normalizedIcon || isLegacyBrowserFavicon(normalizedIcon)) {
-    return browserIcon;
-  }
-  return normalizedIcon;
+  // A browser tool represents the browser application, not the current page.
+  // Keep this backend-owned and deterministic so a Google page favicon can never
+  // replace the Google Chrome application icon in chat/tool presentation.
+  return browserIcon;
 };

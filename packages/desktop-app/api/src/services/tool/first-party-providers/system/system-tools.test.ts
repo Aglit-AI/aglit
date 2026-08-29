@@ -1972,6 +1972,7 @@ describe('SystemToolsProvider approval gating', () => {
         expect.objectContaining({
           id: 'waiting-user-exec',
           pausedType: 'manual',
+          manualActions: [],
           sessionId,
           arguments: expect.objectContaining({ action: 'request_clarification' }),
         })

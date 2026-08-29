@@ -40,6 +40,7 @@ import {
 } from '../../config/api';
 import { getRemoteRuntime } from '../../config/remote-runtime';
 import { useRemoteScopeStore } from '../../stores/remoteScopeStore';
+import { shouldUseAuthenticatedSessionAssetFetch } from './secureMediaRouting';
 
 // Cache secure asset data URLs by asset ID so repeated renders do not re-download/decode
 const SECURE_ASSET_CACHE_LIMIT = 100;
@@ -1921,7 +1922,12 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
 
     const resolveImageSource = async () => {
       const signedUrlRetryKey = cacheKey ?? resolvedSrc;
+      const useAuthenticatedSessionAssetFetch = shouldUseAuthenticatedSessionAssetFetch(
+        resolvedSrc,
+        getRemoteMediaRouting().isWorkspace
+      );
       if (
+        !useAuthenticatedSessionAssetFetch &&
         !isDeviceLatestFrameRequest(resolvedSrc) &&
         !signedUrlFailedSourcesRef.current.has(signedUrlRetryKey)
       ) {

@@ -923,7 +923,7 @@ export const MessageItem = memo(function MessageItem({
       messageMetadata?.fromRequestClarificationTool === true ||
       tools.some(isResponseOnlySystemExecution));
   const completedTodoProofItems =
-    isFinalMessage && !truncateToOneLine && !hasAttachedResponseOnlyFinalization
+    isFinalMessage && !truncateToOneLine
       ? resolveCompletedTodoProofItemsFromMetadata(messageMetadata)
       : [];
   const isExplicitThought =
@@ -1010,6 +1010,7 @@ export const MessageItem = memo(function MessageItem({
     [buildExecutionFromPendingApproval, isLatestAssistant, pendingToolApproval]
   );
   const isResponseOnlyCard =
+    isFinalMessage ||
     hasAttachedResponseOnlyFinalization ||
     isResponseOnlySystemExecution(pendingResponseOnlyExecution);
   const previousToolCountRef = useRef<number>(0);

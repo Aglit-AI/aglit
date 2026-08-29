@@ -43,6 +43,65 @@ const validateExecutionEnvelope = (
     });
   }
   delete actionArgs.x_aglit_ai_risk_score;
+
+  const approvalRequest = actionArgs.x_aglit_ai_approval_request;
+  if (
+    approvalRequest !== undefined &&
+    (typeof approvalRequest !== 'string' || approvalRequest.trim().length === 0)
+  ) {
+    issues.push({
+      path: 'x_aglit_ai_approval_request',
+      code: 'invalid_type',
+      message: 'must be a non-empty string',
+    });
+  }
+  delete actionArgs.x_aglit_ai_approval_request;
+
+  const approvalImage = actionArgs.x_aglit_ai_tool_approval_image;
+  if (
+    approvalImage !== undefined &&
+    (typeof approvalImage !== 'string' || approvalImage.trim().length === 0)
+  ) {
+    issues.push({
+      path: 'x_aglit_ai_tool_approval_image',
+      code: 'invalid_type',
+      message: 'must be a non-empty string',
+    });
+  }
+  delete actionArgs.x_aglit_ai_tool_approval_image;
+
+  const requestedChatTitle = actionArgs.x_aglit_ai_set_chat_title;
+  if (
+    requestedChatTitle !== undefined &&
+    (typeof requestedChatTitle !== 'string' || requestedChatTitle.trim().length === 0)
+  ) {
+    issues.push({
+      path: 'x_aglit_ai_set_chat_title',
+      code: 'invalid_type',
+      message: 'must be a non-empty string',
+    });
+  }
+  delete actionArgs.x_aglit_ai_set_chat_title;
+
+  const userInitiated = actionArgs.__userInitiated;
+  if (userInitiated !== undefined && typeof userInitiated !== 'boolean') {
+    issues.push({
+      path: '__userInitiated',
+      code: 'invalid_type',
+      message: 'must be boolean',
+    });
+  }
+  delete actionArgs.__userInitiated;
+
+  const customToolInvokeReadOnly = actionArgs.__customToolInvokeReadOnly;
+  if (customToolInvokeReadOnly !== undefined && typeof customToolInvokeReadOnly !== 'boolean') {
+    issues.push({
+      path: '__customToolInvokeReadOnly',
+      code: 'invalid_type',
+      message: 'must be boolean',
+    });
+  }
+  delete actionArgs.__customToolInvokeReadOnly;
   return actionArgs;
 };
 

@@ -256,7 +256,7 @@ export function MiniChatSettingsPopover({
         ? createPortal(
             <div
               ref={panelRef}
-              className={`fixed z-[80] flex flex-col overflow-hidden rounded-lg border border-neutral-200 bg-white text-neutral-950 shadow-[0_16px_40px_rgba(15,23,42,0.18)] ${
+              className={`fixed z-[2147483646] flex flex-col overflow-hidden rounded-lg border border-neutral-200 bg-white text-neutral-950 shadow-[0_16px_40px_rgba(15,23,42,0.18)] ${
                 isMini ? 'w-[260px]' : 'w-[300px]'
               }`}
               style={panelStyle}
