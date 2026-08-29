@@ -38,6 +38,7 @@ const {
   releaseApprovalRunStateIfInactive,
   shouldReleaseApprovalRunState,
   resolveAuthoritativePausedAction,
+  hasPersistedPendingApproval,
 } = require('./chatDialogStateHelpers');
 const {
   shouldQueueTextInputForPendingApproval,
@@ -54,6 +55,60 @@ describe('resolveAuthoritativePausedAction', () => {
   it('preserves the exact pending approval identity supplied by chat history', () => {
     const pausedAction = { id: 'approval-123', status: 'pending' };
     expect(resolveAuthoritativePausedAction({ pausedAction })).toBe(pausedAction);
+  });
+});
+
+describe('hasPersistedPendingApproval', () => {
+  const staleApproval = {
+    id: 'approval-stale',
+    status: 'pending',
+    type: 'tool',
+  };
+
+  it('lets an authoritative null pausedAction clear stale props and tool records', () => {
+    expect(
+      hasPersistedPendingApproval({
+        authoritativeConversation: {
+          id: 'session-1',
+          pausedAction: null,
+          toolExecutions: [
+            {
+              id: 'approval-stale',
+              requiresApproval: true,
+              approvalStatus: 'pending',
+            },
+          ],
+        },
+        authoritativeHydratedAt: 123,
+        fallbackConversations: [
+          {
+            id: 'session-1',
+            pausedAction: staleApproval,
+            sessionContext: { hasPendingApproval: true },
+          },
+        ],
+      })
+    ).toBe(false);
+  });
+
+  it('preserves the exact authoritative pending approval', () => {
+    expect(
+      hasPersistedPendingApproval({
+        authoritativeConversation: { id: 'session-1', pausedAction: staleApproval },
+        authoritativeHydratedAt: 123,
+        fallbackConversations: [],
+      })
+    ).toBe(true);
+  });
+
+  it('uses persisted fallback signals only before authoritative hydration completes', () => {
+    expect(
+      hasPersistedPendingApproval({
+        authoritativeConversation: { id: 'session-1', pausedAction: null },
+        authoritativeHydratedAt: 0,
+        fallbackConversations: [{ id: 'session-1', sessionContext: { hasPendingApproval: true } }],
+      })
+    ).toBe(true);
   });
 });
 

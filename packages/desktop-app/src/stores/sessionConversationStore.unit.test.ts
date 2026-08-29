@@ -73,6 +73,38 @@ describe('mergeConversationPreservingLocalState tool executions', () => {
       status: 'completed',
     });
   });
+
+  it('removes only the exact stale pending execution cleared by authoritative pausedAction', () => {
+    const existing = buildConversation(
+      [
+        buildTool('approval-stale', {
+          requiresApproval: true,
+          approvalStatus: 'pending',
+        }),
+        buildTool('historical-execution', {
+          metadata: { isExecuting: false, status: 'completed' },
+        }),
+      ],
+      {
+        pausedAction: {
+          id: 'approval-stale',
+          status: 'pending',
+          type: 'tool',
+        },
+        sessionContext: { hasPendingApproval: true },
+      }
+    );
+    const incoming = buildConversation([], {
+      pausedAction: null,
+      sessionContext: {},
+    });
+
+    const merged = mergeConversationPreservingLocalState(existing, incoming);
+
+    expect(merged.pausedAction).toBeNull();
+    expect(merged.sessionContext?.hasPendingApproval).toBe(false);
+    expect(merged.toolExecutions?.map(execution => execution.id)).toEqual(['historical-execution']);
+  });
 });
 
 describe('mergeConversationPreservingLocalState agent identity', () => {

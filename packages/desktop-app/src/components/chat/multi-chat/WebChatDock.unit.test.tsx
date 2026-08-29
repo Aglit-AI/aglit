@@ -1,6 +1,6 @@
 import { useLayoutEffect } from 'react';
 
-import { fireEvent, render } from '@testing-library/react';
+import { act, fireEvent, render, waitFor } from '@testing-library/react';
 
 import { useRemoteNewChatLaunchStore } from '../../../stores/remoteNewChatLaunchStore';
 import type { MiniChatDescriptor } from '../../../stores/webChatDockStore';
@@ -13,6 +13,8 @@ const mockGetChat = jest.fn().mockResolvedValue({ success: false });
 let mockConversation: Record<string, unknown> | undefined;
 let mockCachedConversation: Record<string, unknown> | undefined = { messages: [{}] };
 let mockStoredAgentName = 'Agent';
+const mockUpdateConversation = jest.fn();
+const mockMarkConversationHydrated = jest.fn();
 
 jest.mock('../dialog/ChatDialog', () => ({
   ChatDialog: (props: {
@@ -70,12 +72,20 @@ jest.mock('../../../stores/agentStore', () => ({
 jest.mock('../../../stores/sessionConversationStore', () => ({
   useSessionConversationStore: Object.assign(
     (selector: (state: unknown) => unknown) =>
-      selector({ conversations: mockConversation ? { 'session-1': mockConversation } : {} }),
+      selector({
+        conversations: mockConversation
+          ? {
+              'session-1': mockConversation,
+              'session-2': { ...mockConversation, id: 'session-2' },
+              'session-3': { ...mockConversation, id: 'session-3' },
+            }
+          : {},
+      }),
     {
       getState: () => ({
         getConversation: () => mockCachedConversation,
-        updateConversation: jest.fn(),
-        markConversationHydrated: jest.fn(),
+        updateConversation: mockUpdateConversation,
+        markConversationHydrated: mockMarkConversationHydrated,
       }),
     }
   ),
@@ -111,6 +121,8 @@ describe('WebChatDock presentation handoff', () => {
     mockAutoLaunchCount = 0;
     mockUpdateChat.mockReset();
     mockGetChat.mockClear();
+    mockUpdateConversation.mockReset();
+    mockMarkConversationHydrated.mockReset();
     mockConversation = undefined;
     mockCachedConversation = { messages: [{}] };
     mockStoredAgentName = 'Agent';
@@ -127,6 +139,119 @@ describe('WebChatDock presentation handoff', () => {
       expect.objectContaining({ includeMessages: true }),
       'workspace-1'
     );
+  });
+
+  it('revalidates a populated session cache against the authoritative runtime', async () => {
+    const hydrated = {
+      id: 'session-1',
+      agentId: 'agent-1',
+      agentName: 'Agent',
+      messages: [{ id: 'fresh-message' }],
+    };
+    mockCachedConversation = {
+      agentName: 'Agent',
+      messages: [{ id: 'stale-message' }],
+    };
+    mockGetChat.mockResolvedValueOnce({ success: true, conversation: hydrated });
+
+    render(<WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />);
+
+    await waitFor(() => {
+      expect(mockGetChat).toHaveBeenCalledWith(
+        'session-1',
+        'agent-1',
+        expect.objectContaining({ includeMessages: true }),
+        'workspace-1'
+      );
+      expect(mockUpdateConversation).toHaveBeenCalledWith('session-1', hydrated);
+      expect(mockMarkConversationHydrated).toHaveBeenCalledWith('session-1');
+    });
+  });
+
+  it('renders a bounded cached transcript immediately while revalidation is pending', () => {
+    mockConversation = {
+      id: 'session-1',
+      agentId: 'agent-1',
+      agentName: 'Agent',
+      messages: [{ id: 'cached-message', role: 'assistant', content: 'Cached reply' }],
+      sessionContext: {},
+      title: 'Persistent stream chat',
+    };
+    mockGetChat.mockReturnValueOnce(new Promise(() => undefined));
+
+    const { getByTestId } = render(
+      <WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />
+    );
+
+    expect(getByTestId('chat-dialog-probe')).toBeTruthy();
+  });
+
+  it('keeps a newly launched chat mounted after the launch payload is consumed', () => {
+    mockConversation = undefined;
+    mockCachedConversation = { messages: [] };
+    mockGetChat.mockReturnValueOnce(new Promise(() => undefined));
+    useRemoteNewChatLaunchStore.getState().setPendingLaunch({
+      sessionId: 'session-1',
+      agentId: 'agent-1',
+      workspaceId: 'workspace-1',
+      message: 'Start this chat',
+      clientMessageId: 'client-message-1',
+      dispatchState: 'retryable',
+      createdAt: Date.now(),
+    });
+
+    const { getByTestId } = render(
+      <WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />
+    );
+
+    expect(mockAutoLaunchCount).toBe(1);
+    expect(useRemoteNewChatLaunchStore.getState().peekLaunch('session-1')).toBeNull();
+    expect(getByTestId('chat-dialog-probe')).toBeTruthy();
+  });
+
+  it('does not restart hydration across repeated presentation and parent callback updates', () => {
+    mockConversation = {
+      id: 'session-1',
+      agentId: 'agent-1',
+      agentName: 'Agent',
+      messages: [{ id: 'cached-message', role: 'assistant', content: 'Cached reply' }],
+      sessionContext: {},
+      title: 'Persistent stream chat',
+    };
+    mockGetChat.mockReturnValue(new Promise(() => undefined));
+    const { rerender } = render(
+      <WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />
+    );
+
+    for (let revision = 0; revision < 64; revision += 1) {
+      rerender(
+        <WebChatDock
+          chats={[
+            {
+              ...chat,
+              title: `Updated task title ${revision}`,
+              ticketLabel: `AGLE-${revision}`,
+            },
+          ]}
+          onClose={jest.fn()}
+          onExpand={jest.fn()}
+        />
+      );
+    }
+
+    expect(mockGetChat).toHaveBeenCalledTimes(1);
+  });
+
+  it('removes a persisted blank shell when its authoritative runtime no longer has the session', async () => {
+    const onClose = jest.fn();
+    mockCachedConversation = { messages: [] };
+    mockGetChat.mockRejectedValueOnce(
+      Object.assign(new Error('Conversation not found'), { status: 404 })
+    );
+
+    render(<WebChatDock chats={[chat]} onClose={onClose} onExpand={jest.fn()} />);
+
+    await waitFor(() => expect(onClose).toHaveBeenCalledWith(chat));
   });
 
   it('preserves the known agent participant while reconciling missing backend agent metadata', () => {
@@ -207,11 +332,16 @@ describe('WebChatDock presentation handoff', () => {
     );
   });
 
-  it('keeps dock chats compact and delegates expansion to routed navigation', () => {
+  it('keeps dock chats compact and delegates expansion to routed navigation', async () => {
     const onExpand = jest.fn();
+    mockGetChat.mockResolvedValueOnce({
+      success: true,
+      conversation: { id: 'session-1', agentId: 'agent-1', agentName: 'Agent', messages: [] },
+    });
     const { getByTestId, getByRole } = render(
       <WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={onExpand} />
     );
+    await waitFor(() => expect(getByTestId('chat-dialog-probe')).toBeTruthy());
     const dialog = getByTestId('chat-dialog-probe');
 
     expect(dialog.getAttribute('data-layout')).toBe('desktop');
@@ -223,7 +353,11 @@ describe('WebChatDock presentation handoff', () => {
     expect(onExpand).toHaveBeenCalledWith(chat);
   });
 
-  it('does not retain a full dialog for a header-only minimized chat', () => {
+  it('does not retain a full dialog for a header-only minimized chat', async () => {
+    mockGetChat.mockResolvedValue({
+      success: true,
+      conversation: { id: 'session-1', agentId: 'agent-1', agentName: 'Agent', messages: [] },
+    });
     const { queryByTestId, rerender } = render(
       <WebChatDock
         chats={[{ ...chat, minimized: true }]}
@@ -237,7 +371,7 @@ describe('WebChatDock presentation handoff', () => {
 
     rerender(<WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />);
 
-    expect(queryByTestId('chat-dialog-probe')).not.toBeNull();
+    await waitFor(() => expect(queryByTestId('chat-dialog-probe')).not.toBeNull());
     expect(mockDialogMountCount).toBe(1);
   });
 
@@ -282,7 +416,39 @@ describe('WebChatDock presentation handoff', () => {
     ).toBeNull();
   });
 
-  it('keeps independently visible mini chats mounted for simultaneous clients', () => {
+  it('keeps a persisted-only launch snapshot referentially stable across rerenders', () => {
+    const persistedLaunch = {
+      sessionId: chat.sessionId,
+      agentId: chat.agentId,
+      workspaceId: chat.workspaceId ?? null,
+      message: 'restore this once',
+      attachments: null,
+      clientMessageId: `remote-new-chat-${chat.sessionId}`,
+      dispatchState: 'retryable' as const,
+      createdAt: Date.now(),
+    };
+    window.sessionStorage.setItem(
+      `aglit:remote-new-chat-launch:${chat.sessionId}`,
+      JSON.stringify(persistedLaunch)
+    );
+    const first = useRemoteNewChatLaunchStore.getState().peekLaunch(chat.sessionId);
+    const second = useRemoteNewChatLaunchStore.getState().peekLaunch(chat.sessionId);
+
+    expect(first).toBe(second);
+
+    const { rerender } = render(
+      <WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />
+    );
+    rerender(<WebChatDock chats={[{ ...chat }]} onClose={jest.fn()} onExpand={jest.fn()} />);
+
+    expect(mockAutoLaunchCount).toBe(1);
+  });
+
+  it('keeps independently visible mini chats mounted for simultaneous clients', async () => {
+    mockGetChat.mockResolvedValue({
+      success: true,
+      conversation: { id: 'session-1', agentId: 'agent-1', agentName: 'Agent', messages: [] },
+    });
     const secondChat: MiniChatDescriptor = {
       ...chat,
       sessionId: 'session-2',
@@ -292,8 +458,96 @@ describe('WebChatDock presentation handoff', () => {
       <WebChatDock chats={[chat, secondChat]} onClose={jest.fn()} onExpand={jest.fn()} />
     );
 
-    expect(getAllByTestId('chat-dialog-probe')).toHaveLength(2);
+    await waitFor(() => expect(getAllByTestId('chat-dialog-probe')).toHaveLength(2));
     expect(mockDialogMountCount).toBe(2);
+  });
+
+  it('mounts heavyweight chat runtimes only for cards intersecting the dock viewport', async () => {
+    mockConversation = {
+      id: 'session-1',
+      agentId: 'agent-1',
+      agentName: 'Agent',
+      messages: [{ id: 'cached-message', role: 'assistant', content: 'Cached reply' }],
+      sessionContext: {},
+      title: 'Persistent stream chat',
+    };
+    const originalIntersectionObserver = window.IntersectionObserver;
+    const observed: Array<{
+      callback: IntersectionObserverCallback;
+      target: Element;
+    }> = [];
+    class TestIntersectionObserver implements IntersectionObserver {
+      readonly root = null;
+      readonly rootMargin = '0px';
+      readonly thresholds = [0];
+      constructor(private readonly callback: IntersectionObserverCallback) {}
+      disconnect = jest.fn();
+      observe = (target: Element) => {
+        observed.push({ callback: this.callback, target });
+      };
+      takeRecords = () => [];
+      unobserve = jest.fn();
+    }
+    window.IntersectionObserver = TestIntersectionObserver;
+    const chats = [chat, { ...chat, sessionId: 'session-2' }, { ...chat, sessionId: 'session-3' }];
+    const view = render(<WebChatDock chats={chats} onClose={jest.fn()} onExpand={jest.fn()} />);
+
+    try {
+      expect(observed).toHaveLength(3);
+      expect(view.queryAllByTestId('chat-dialog-probe')).toHaveLength(0);
+
+      act(() => {
+        observed[1].callback(
+          [{ isIntersecting: true, target: observed[1].target } as IntersectionObserverEntry],
+          {} as IntersectionObserver
+        );
+      });
+
+      await waitFor(() => expect(view.queryAllByTestId('chat-dialog-probe')).toHaveLength(1));
+      expect(
+        view.container
+          .querySelector('[aria-label="Persistent stream chat"]')
+          ?.getAttribute('data-chat-runtime-mounted')
+      ).toBe('false');
+    } finally {
+      view.unmount();
+      window.IntersectionObserver = originalIntersectionObserver;
+    }
+  });
+
+  it('keeps hidden browser tabs cache-only until the document becomes visible', async () => {
+    mockConversation = {
+      id: 'session-1',
+      agentId: 'agent-1',
+      agentName: 'Agent',
+      messages: [{ id: 'cached-message', role: 'assistant', content: 'Cached reply' }],
+      sessionContext: {},
+      title: 'Persistent stream chat',
+    };
+    const originalVisibility = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    const view = render(<WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />);
+
+    try {
+      expect(mockGetChat).not.toHaveBeenCalled();
+      expect(view.queryByTestId('chat-dialog-probe')).toBeNull();
+      expect(
+        view.container
+          .querySelector('[aria-label="Persistent stream chat"]')
+          ?.getAttribute('data-chat-runtime-mounted')
+      ).toBe('false');
+
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+      act(() => document.dispatchEvent(new Event('visibilitychange')));
+
+      await waitFor(() => expect(mockGetChat).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(view.getByTestId('chat-dialog-probe')).toBeTruthy());
+    } finally {
+      view.unmount();
+      if (originalVisibility) {
+        Object.defineProperty(document, 'visibilityState', originalVisibility);
+      }
+    }
   });
 
   it('reveals a newly appended chat at the right edge of the dock', () => {

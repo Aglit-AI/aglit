@@ -193,7 +193,17 @@ const normalizeHttpBaseUrl = (raw: string): string | null => {
   }
 };
 
-const resolveConfiguredHttpBaseUrls = (): string[] => {
+const readPublishedHttpBaseUrl = (configPath?: string): string | null => {
+  try {
+    const raw = fs.readFileSync(resolveLocalSdkConfigPath(configPath), 'utf8');
+    const parsed = JSON.parse(raw) as { httpBaseUrl?: unknown };
+    return typeof parsed.httpBaseUrl === 'string' ? parsed.httpBaseUrl : null;
+  } catch {
+    return null;
+  }
+};
+
+const resolveConfiguredHttpBaseUrls = (configPath?: string): string[] => {
   const urls: string[] = [];
   const add = (raw: string | undefined) => {
     if (!raw) {
@@ -205,6 +215,9 @@ const resolveConfiguredHttpBaseUrls = (): string[] => {
     }
   };
 
+  // sdk-ipc.json is republished by the owning runtime. Prefer that current endpoint over an
+  // environment value captured by a long-lived MCP process before a dev/runtime transition.
+  add(readPublishedHttpBaseUrl(configPath) ?? undefined);
   add(process.env.AGLIT_SDK_HTTP_BASE_URL);
   const supervisorPort = process.env.AGLIT_RUNTIME_SUPERVISOR_PORT?.trim();
   if (supervisorPort && /^\d+$/.test(supervisorPort)) {
@@ -221,8 +234,8 @@ const resolveConfiguredHttpBaseUrls = (): string[] => {
   return urls;
 };
 
-const resolveHttpFallbackBaseUrls = (): string[] => {
-  const urls = resolveConfiguredHttpBaseUrls();
+const resolveHttpFallbackBaseUrls = (configPath?: string): string[] => {
+  const urls = resolveConfiguredHttpBaseUrls(configPath);
   const add = (raw: string | undefined) => {
     if (!raw) {
       return;
@@ -275,12 +288,13 @@ export async function callLocalSdkHttp(
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const authTokens = resolveHttpAuthTokens(options.configPath);
   const authCandidates: Array<string | null> = authTokens.length > 0 ? authTokens : [null];
-  const baseUrls = resolveHttpFallbackBaseUrls();
+  const baseUrls = resolveHttpFallbackBaseUrls(options.configPath);
   if (baseUrls.length === 0) {
     throw new Error('Local SDK HTTP transport has no candidate base URLs.');
   }
 
   let lastError: unknown;
+  let transportError: unknown;
   const method = request.method.toUpperCase();
   const isIdempotent = IDEMPOTENT_HTTP_METHODS.has(method);
   const isReplaySafe = isIdempotent || isReadOnlyToolExecutionRequest(request);
@@ -336,6 +350,10 @@ export async function callLocalSdkHttp(
         if (error && typeof error === 'object' && 'httpResponseReceived' in error) {
           throw error;
         }
+        // A response from a later, stale credential must not hide the fact that an earlier
+        // credential reached the selected runtime and timed out or lost its connection. Keep
+        // the transport failure as the diagnostic source of truth if every fallback fails.
+        transportError ??= error;
         // A mutating request that timed out or lost its connection may already
         // have been accepted. Replaying it against fallback localhost ports can
         // duplicate chat messages, tasks, approvals, and notifications.
@@ -348,9 +366,10 @@ export async function callLocalSdkHttp(
     }
   }
 
-  throw lastError instanceof Error
-    ? lastError
-    : new Error(`Local SDK HTTP transport failed: ${String(lastError)}`);
+  const finalError = transportError ?? lastError;
+  throw finalError instanceof Error
+    ? finalError
+    : new Error(`Local SDK HTTP transport failed: ${String(finalError)}`);
 }
 
 const normalizeHeaders = (value?: HeadersInit): Record<string, string> => {

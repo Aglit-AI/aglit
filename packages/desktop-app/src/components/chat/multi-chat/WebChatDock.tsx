@@ -1,4 +1,13 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  type RefObject,
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import type { SessionConversation } from '@aglit-ai/types';
 
@@ -24,12 +33,25 @@ import {
 import { ChatDialog } from '../dialog/ChatDialog';
 import { CompactChatHeader, type MiniChatAttention } from './CompactChatHeader';
 import { chatPresentationTransitionName } from './chatPresentationTransition';
+import { IdentityBoundedQueue } from './identityBoundedQueue';
 import { WEB_CHAT_DOCK_ROW_CLASS_NAME, WEB_CHAT_DOCK_SCROLL_CLASS_NAME } from './webChatDockLayout';
 
 export { MIN_FLOATING_CHAT_VIEWPORT_WIDTH };
 
 const isGenericAgentName = (value: string): boolean =>
   value.toLowerCase() === 'agent' || value.toLowerCase() === 'assistant';
+
+export const isMissingMiniChatConversationError = (error: unknown): boolean => {
+  const status =
+    error && typeof error === 'object' && 'status' in error
+      ? Number((error as { status?: unknown }).status)
+      : NaN;
+  if (status === 404) {
+    return true;
+  }
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return /\b404\b|conversation not found|session not found/i.test(message);
+};
 
 export const resolveMiniChatAgentName = (options: {
   conversationAgentName?: string | null;
@@ -56,6 +78,8 @@ type WebChatDockProps = {
 
 const MiniChat = memo(function MiniChat({
   chat,
+  hydrationQueue,
+  viewportRootRef,
   minimized,
   onClose,
   onExpand,
@@ -63,6 +87,8 @@ const MiniChat = memo(function MiniChat({
   onRestore,
 }: {
   chat: MiniChatDescriptor;
+  hydrationQueue: IdentityBoundedQueue;
+  viewportRootRef: RefObject<HTMLElement | null>;
   minimized: boolean;
   onClose: (chat: MiniChatDescriptor) => void;
   onExpand: (chat: MiniChatDescriptor) => void;
@@ -87,10 +113,78 @@ const MiniChat = memo(function MiniChat({
     deviceId: chat.deviceId,
   });
   const [hasUnreadReply, setHasUnreadReply] = useState(false);
+  const articleRef = useRef<HTMLElement | null>(null);
+  const [isDocumentVisible, setIsDocumentVisible] = useState(
+    () => typeof document === 'undefined' || document.visibilityState !== 'hidden'
+  );
+  const [isRuntimeSurfaceVisible, setIsRuntimeSurfaceVisible] = useState(
+    () => typeof window === 'undefined' || typeof window.IntersectionObserver === 'undefined'
+  );
+  const [authoritativeHydrationScopeKey, setAuthoritativeHydrationScopeKey] = useState<
+    string | null
+  >(null);
+  const [hydrationAttempt, setHydrationAttempt] = useState(0);
   const lastObservedMessageCountRef = useRef<number | null>(null);
   const pendingLaunch = useRemoteNewChatLaunchStore(
     state => state.pendingBySessionId[chat.sessionId] ?? state.peekLaunch(chat.sessionId)
   );
+  const hydrationScopeKey = JSON.stringify([
+    chat.deviceId ?? null,
+    chat.sessionId,
+    chat.agentId,
+    chat.workspaceId ?? null,
+  ]);
+  const hasAuthoritativeConversation = authoritativeHydrationScopeKey === hydrationScopeKey;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  // ChatDialog clears the launch payload as soon as it accepts the initial message. Keep the
+  // shell alive across that handoff: the authoritative conversation/live echo can arrive on a
+  // later render, especially through a remote runtime.
+  const launchInitiatedRef = useRef(Boolean(pendingLaunch));
+  if (pendingLaunch) {
+    launchInitiatedRef.current = true;
+  }
+  const hasPendingLaunch = Boolean(pendingLaunch);
+  const hasCachedTranscript = (conversation?.messages?.length ?? 0) > 0;
+  const hasRenderableConversation =
+    hasAuthoritativeConversation ||
+    hasPendingLaunch ||
+    launchInitiatedRef.current ||
+    hasCachedTranscript;
+
+  useEffect(() => {
+    if (typeof document === 'undefined') {
+      return;
+    }
+    const updateVisibility = () => setIsDocumentVisible(document.visibilityState !== 'hidden');
+    document.addEventListener('visibilitychange', updateVisibility);
+    updateVisibility();
+    return () => document.removeEventListener('visibilitychange', updateVisibility);
+  }, []);
+
+  useEffect(() => {
+    const target = articleRef.current;
+    if (!target || typeof window.IntersectionObserver === 'undefined') {
+      setIsRuntimeSurfaceVisible(true);
+      return;
+    }
+
+    const observer = new window.IntersectionObserver(
+      entries => {
+        const entry = entries[0];
+        setIsRuntimeSurfaceVisible(Boolean(entry?.isIntersecting));
+      },
+      {
+        root: viewportRootRef.current,
+        // Pre-mount only the immediately adjacent card so horizontal scrolling feels instant
+        // without activating every persisted mini chat in the dock.
+        rootMargin: '0px 160px',
+        threshold: 0,
+      }
+    );
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [viewportRootRef]);
 
   const attention = useMemo<MiniChatAttention>(() => {
     if (!minimized) return null;
@@ -140,53 +234,83 @@ const MiniChat = memo(function MiniChat({
   }, [conversation?.messages?.length, minimized]);
 
   useEffect(() => {
-    let cancelled = false;
-    const cachedConversation = useSessionConversationStore
-      .getState()
-      .getConversation(chat.sessionId);
-    const cachedAgentName = cachedConversation?.agentName?.trim() || '';
-    if ((cachedConversation?.messages?.length ?? 0) > 0 && cachedAgentName) {
+    if (!isDocumentVisible) {
       return;
     }
-
-    void getRuntimeAPI()
-      .getChat(
-        chat.sessionId,
-        chat.agentId,
-        {
-          includeMessages: true,
-          includeToolExecutions: true,
-          includeFullToolData: false,
-          messageLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
-          messageOffset: 0,
-          toolExecutionLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
-          toolExecutionOffset: 0,
-        },
-        chat.workspaceId
+    let cancelled = false;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    // A persisted dock descriptor and sessionStorage transcript are display caches,
+    // not proof that the selected runtime still owns the session. Always perform one
+    // no-store hydration on mount so refreshes pick up durable history and stale dock
+    // shells receive the authoritative 404 needed for cleanup.
+    void hydrationQueue
+      .run(hydrationScopeKey, () =>
+        getRuntimeAPI().getChat(
+          chat.sessionId,
+          chat.agentId,
+          {
+            includeMessages: true,
+            includeToolExecutions: true,
+            includeFullToolData: false,
+            messageLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
+            messageOffset: 0,
+            toolExecutionLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
+            toolExecutionOffset: 0,
+          },
+          chat.workspaceId
+        )
       )
       .then(result => {
-        if (cancelled || result.success === false) {
+        if (cancelled) {
           return;
+        }
+        if (result.success === false) {
+          throw new Error(result.error || 'Mini chat hydration failed');
         }
         const hydrated = (result.conversation ?? result.chat) as SessionConversation | undefined;
         if (!hydrated) {
           return;
         }
+        setAuthoritativeHydrationScopeKey(hydrationScopeKey);
         const store = useSessionConversationStore.getState();
         store.updateConversation(chat.sessionId, hydrated);
         store.markConversationHydrated(chat.sessionId);
       })
       .catch(error => {
+        if (
+          !cancelled &&
+          !launchInitiatedRef.current &&
+          isMissingMiniChatConversationError(error)
+        ) {
+          // Dock descriptors outlive runtime generations in localStorage. If the selected
+          // device/runtime authoritatively does not own that session, retaining the descriptor
+          // creates a permanent blank chat shell that can never hydrate.
+          onCloseRef.current(chat);
+          return;
+        }
         console.warn('[WebChatDock] Failed to hydrate mini chat', {
           sessionId: chat.sessionId,
           error: error instanceof Error ? error.message : String(error),
         });
+        const cachedMessages =
+          useSessionConversationStore.getState().getConversation(chat.sessionId)?.messages
+            ?.length ?? 0;
+        const retryDelays = cachedMessages > 0 ? [] : [1_000, 2_000, 5_000, 10_000];
+        if (hydrationAttempt < retryDelays.length) {
+          retryTimer = setTimeout(
+            () => setHydrationAttempt(attempt => attempt + 1),
+            retryDelays[hydrationAttempt]
+          );
+        }
       });
 
     return () => {
       cancelled = true;
+      if (retryTimer) {
+        clearTimeout(retryTimer);
+      }
     };
-  }, [chat.agentId, chat.sessionId, chat.workspaceId]);
+  }, [hydrationScopeKey, hydrationAttempt, isDocumentVisible]);
 
   useEffect(() => {
     if (!conversation) return;
@@ -285,8 +409,16 @@ const MiniChat = memo(function MiniChat({
     };
   }, [chat.examplePhrases, chat.participants, renderedChat.agentId, storedAgent, storedAgentName]);
 
+  if (!hasRenderableConversation) {
+    return null;
+  }
+
   return (
     <article
+      ref={articleRef}
+      data-chat-runtime-mounted={
+        !minimized && isDocumentVisible && isRuntimeSurfaceVisible ? 'true' : 'false'
+      }
       style={{ viewTransitionName: chatPresentationTransitionName(chat.sessionId) }}
       className={`aglit-web-mini-chat aglit-remote-chat-light-theme pointer-events-auto flex shrink-0 flex-col overflow-hidden rounded-[4px] border border-neutral-200 bg-white shadow-[0_12px_40px_rgba(15,23,42,0.18)] ${
         minimized
@@ -309,7 +441,7 @@ const MiniChat = memo(function MiniChat({
         className={`min-h-0 flex-1 bg-white ${minimized ? 'invisible h-0 overflow-hidden' : ''}`}
         aria-hidden={minimized}
       >
-        {!minimized ? (
+        {!minimized && isDocumentVisible && isRuntimeSurfaceVisible && hasRenderableConversation ? (
           <ChatDialog
             isOpen={true}
             onClose={() => onClose(renderedChat)}
@@ -348,6 +480,7 @@ const MiniChat = memo(function MiniChat({
 
 export function WebChatDock({ chats, onClose, onExpand }: WebChatDockProps) {
   const updateChat = useWebChatDockStore(state => state.updateChat);
+  const [hydrationQueue] = useState(() => new IdentityBoundedQueue(2));
   const scrollContainerRef = useRef<HTMLElement | null>(null);
   const previousChatIdsRef = useRef(new Set(chats.map(chat => chat.sessionId)));
   const handleMinimize = useCallback(
@@ -387,6 +520,8 @@ export function WebChatDock({ chats, onClose, onExpand }: WebChatDockProps) {
           <MiniChat
             key={chat.sessionId}
             chat={chat}
+            hydrationQueue={hydrationQueue}
+            viewportRootRef={scrollContainerRef}
             minimized={chat.minimized === true}
             onClose={onClose}
             onExpand={onExpand}

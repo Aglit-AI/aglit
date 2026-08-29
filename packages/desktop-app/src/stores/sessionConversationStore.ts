@@ -2,6 +2,8 @@ import type { SessionConversation, SessionMessage, ToolExecutionRecord } from '@
 import { create } from 'zustand';
 
 import { mergeByIdentity } from './mergeByIdentity';
+import { reconcileAuthoritativeApprovalClear } from './reconcileAuthoritativeApprovalClear';
+import { resolveConversationAgentIdentity } from './resolveConversationAgentIdentity';
 
 type SessionContext = SessionConversation['sessionContext'];
 type LastDialogKind = SessionContext['lastDialogKind'];
@@ -616,23 +618,21 @@ export const mergeConversationPreservingLocalState = (
     existing.toolExecutions ?? [],
     sanitizedConversation.toolExecutions ?? []
   );
-
-  const incomingAgentId =
-    typeof sanitizedConversation.agentId === 'string' ? sanitizedConversation.agentId.trim() : '';
-  const existingAgentId = typeof existing.agentId === 'string' ? existing.agentId.trim() : '';
-  const incomingAgentName =
-    typeof sanitizedConversation.agentName === 'string'
-      ? sanitizedConversation.agentName.trim()
-      : '';
-  const existingAgentName = typeof existing.agentName === 'string' ? existing.agentName.trim() : '';
+  const reconciledApprovalState = reconcileAuthoritativeApprovalClear(
+    existing,
+    sanitizedConversation,
+    mergedSessionContext,
+    mergedToolExecutions
+  );
 
   return {
     ...sanitizedConversation,
-    agentId: incomingAgentId || existingAgentId,
-    agentName: incomingAgentName || existingAgentName,
+    ...resolveConversationAgentIdentity(existing, sanitizedConversation),
     messages: mergedMessages,
-    toolExecutions: mergedToolExecutions,
-    ...(mergedSessionContext ? { sessionContext: mergedSessionContext } : {}),
+    toolExecutions: reconciledApprovalState.toolExecutions,
+    ...(reconciledApprovalState.sessionContext
+      ? { sessionContext: reconciledApprovalState.sessionContext }
+      : {}),
   };
 };
 

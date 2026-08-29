@@ -129,6 +129,7 @@ import {
   ensureDate,
   forwardEventToAvatarOverlay,
   getConversationHistoryHydrationSignature,
+  hasPersistedPendingApproval,
   isAuthErrorMessage,
   isConversationHistoryFullyHydrated,
   isExecuteToolsPendingExecution,
@@ -1362,20 +1363,74 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const conversationFromStore = useSessionConversationStore(state =>
     conversationSessionKey ? (state.conversations[conversationSessionKey] ?? null) : null
   );
+  const conversationHydratedAt = useSessionConversationStore(state =>
+    conversationSessionKey ? (state.hydratedAtBySessionId[conversationSessionKey] ?? 0) : 0
+  );
 
   const sessionHasPersistedPendingApproval = useMemo(() => {
-    const sessionCandidates = [currentSession, conversationFromStore, initialSession];
-    return sessionCandidates.some(sessionCandidate => {
-      if (!sessionCandidate) {
-        return false;
-      }
-      return (
-        sessionCandidate.pausedAction?.status === 'pending' ||
-        sessionCandidate.sessionContext?.hasPendingApproval === true ||
-        (sessionCandidate.toolExecutions ?? []).some(isPendingApprovalExecution)
-      );
+    return hasPersistedPendingApproval({
+      authoritativeConversation: conversationFromStore,
+      authoritativeHydratedAt: conversationHydratedAt,
+      fallbackConversations: [currentSession, conversationFromStore, initialSession],
     });
-  }, [conversationFromStore, currentSession, initialSession]);
+  }, [conversationFromStore, conversationHydratedAt, currentSession, initialSession]);
+
+  useEffect(() => {
+    if (!conversationFromStore || conversationHydratedAt <= 0) {
+      return;
+    }
+    const authoritativeSessionId = conversationFromStore.id;
+    if (!authoritativeSessionId || authoritativeSessionId !== conversationSessionKey) {
+      return;
+    }
+
+    const authoritativeApproval = conversationFromStore.pausedAction;
+    if (authoritativeApproval?.status === 'pending') {
+      setPendingToolApproval(previous =>
+        previous?.id === authoritativeApproval.id &&
+        previous.status === authoritativeApproval.status
+          ? previous
+          : authoritativeApproval
+      );
+      return;
+    }
+
+    // Clear only the exact hydrated session. A pending approval for another mounted chat is
+    // independent state and must remain untouched.
+    setPendingToolApproval(previous => {
+      if (!previous) {
+        return previous;
+      }
+      if (previous.sessionId && previous.sessionId !== authoritativeSessionId) {
+        return previous;
+      }
+      return null;
+    });
+    clearPausedAction(authoritativeSessionId);
+    setCurrentSession(previous => {
+      if (!previous || previous.id !== authoritativeSessionId) {
+        return previous;
+      }
+      if (previous.pausedAction == null && previous.sessionContext?.hasPendingApproval !== true) {
+        return previous;
+      }
+      return {
+        ...previous,
+        pausedAction: null,
+        sessionContext: {
+          ...(previous.sessionContext ?? {}),
+          hasPendingApproval: false,
+        },
+      };
+    });
+  }, [
+    clearPausedAction,
+    conversationFromStore,
+    conversationHydratedAt,
+    conversationSessionKey,
+    setCurrentSession,
+    setPendingToolApproval,
+  ]);
 
   useEffect(() => {
     const targetSessionId =
@@ -1387,6 +1442,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       storeSessionKey ??
       null;
     if (!targetSessionId) {
+      return;
+    }
+    if (conversationFromStore?.id === targetSessionId && conversationHydratedAt > 0) {
+      // An authoritative pausedAction snapshot has already reconciled this exact session. Do not
+      // recreate an approval from older timeline records retained for display/history.
       return;
     }
     if (
@@ -1451,6 +1511,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [
     agentId,
     conversationFromStore,
+    conversationHydratedAt,
     currentSession,
     initialSession,
     pendingToolApproval?.id,
@@ -5318,7 +5379,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
   }, [currentSession?.id, isVoiceMode]);
 
-  const isVoiceModeInitializedRef = useRef(false);
   const lastPersistedVoiceModeRef = useRef<{ sessionId: string; voiceMode: boolean } | null>(null);
   useEffect(() => {
     const targetSessionId =
@@ -5327,11 +5387,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return;
     }
 
-    if (!isVoiceModeInitializedRef.current) {
-      isVoiceModeInitializedRef.current = true;
-      if (!isVoiceMode) {
-        return;
-      }
+    // Hydration is authoritative state, not a user mutation. Baseline every newly mounted or
+    // newly selected session without POSTing its existing value back to the runtime. Only a
+    // subsequent voice-mode transition for the same session is persisted.
+    if (lastPersistedVoiceModeRef.current?.sessionId !== targetSessionId) {
+      lastPersistedVoiceModeRef.current = { sessionId: targetSessionId, voiceMode: isVoiceMode };
+      return;
     }
 
     if (

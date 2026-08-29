@@ -53,6 +53,30 @@ const sanitizeExecutionResult = (execution: ToolExecutionRecord): ToolExecutionR
   const metadataRequiresApproval = execution.metadata?.requiresApproval === true;
   const topLevelRequiresApproval = execution.requiresApproval === true;
   const actuallyRequiresApproval = metadataRequiresApproval || topLevelRequiresApproval;
+  const topLevelApprovalStatus = normalizeApprovalStatus(execution.approvalStatus);
+  const metadataApprovalStatus = normalizeApprovalStatus(
+    typeof execution.metadata?.approvalStatus === 'string'
+      ? execution.metadata.approvalStatus
+      : undefined
+  );
+  // Persisted tool-use metadata is updated atomically when an approval resolves,
+  // while an older timeline entry can still say `pending`. A terminal status from
+  // either source must win so hydration cannot resurrect active controls.
+  const terminalApprovalStatus =
+    topLevelApprovalStatus && topLevelApprovalStatus !== 'pending'
+      ? topLevelApprovalStatus
+      : metadataApprovalStatus && metadataApprovalStatus !== 'pending'
+        ? metadataApprovalStatus
+        : undefined;
+
+  if (terminalApprovalStatus) {
+    return {
+      ...execution,
+      result: isPlaceholderResult(execution.result) ? undefined : execution.result,
+      approvalStatus: terminalApprovalStatus,
+      requiresApproval: false,
+    };
+  }
 
   if (isPlaceholderResult(execution.result)) {
     return {
@@ -81,15 +105,18 @@ const sanitizeExecutionResult = (execution: ToolExecutionRecord): ToolExecutionR
 
 export const isPendingApprovalExecution = (execution: ToolExecutionRecord): boolean => {
   const normalizedExecutionStatus = normalizeApprovalStatus(execution.approvalStatus);
-  if (normalizedExecutionStatus && normalizedExecutionStatus !== 'pending') {
+  const metadataStatus =
+    typeof execution.metadata?.approvalStatus === 'string' ? execution.metadata.approvalStatus : '';
+  const normalizedMetadataStatus = normalizeApprovalStatus(metadataStatus);
+  if (
+    (normalizedExecutionStatus && normalizedExecutionStatus !== 'pending') ||
+    (normalizedMetadataStatus && normalizedMetadataStatus !== 'pending')
+  ) {
     return false;
   }
   if (normalizedExecutionStatus === 'pending') {
     return true;
   }
-  const metadataStatus =
-    typeof execution.metadata?.approvalStatus === 'string' ? execution.metadata.approvalStatus : '';
-  const normalizedMetadataStatus = normalizeApprovalStatus(metadataStatus);
   if (normalizedMetadataStatus && normalizedMetadataStatus !== 'pending') {
     return false;
   }
@@ -131,17 +158,50 @@ export const isPendingApprovalExecution = (execution: ToolExecutionRecord): bool
   return resultStatus === 'pending_approval' || resultMeta?.approvalRequired === true;
 };
 
+export const hasPersistedPendingApproval = ({
+  authoritativeConversation,
+  authoritativeHydratedAt,
+  fallbackConversations,
+}: {
+  authoritativeConversation?: SessionConversation | null;
+  authoritativeHydratedAt?: number | null;
+  fallbackConversations: Array<SessionConversation | null | undefined>;
+}): boolean => {
+  // Once the exact session has completed an authoritative hydration, pausedAction is the
+  // canonical approval snapshot. Historical tool records and pre-hydration component props are
+  // timeline data, not current approval state, and must not resurrect a resolved approval.
+  if (
+    authoritativeConversation &&
+    typeof authoritativeHydratedAt === 'number' &&
+    Number.isFinite(authoritativeHydratedAt) &&
+    authoritativeHydratedAt > 0
+  ) {
+    return authoritativeConversation.pausedAction?.status === 'pending';
+  }
+
+  return fallbackConversations.some(conversation => {
+    if (!conversation) {
+      return false;
+    }
+    return (
+      conversation.pausedAction?.status === 'pending' ||
+      conversation.sessionContext?.hasPendingApproval === true ||
+      (conversation.toolExecutions ?? []).some(isPendingApprovalExecution)
+    );
+  });
+};
+
 export const isResolvedApprovalExecution = (execution: ToolExecutionRecord): boolean => {
   const executionStatus = normalizeApprovalStatus(execution.approvalStatus);
-  if (executionStatus) {
-    return executionStatus !== 'pending';
-  }
   const metadataStatus = normalizeApprovalStatus(
     typeof execution.metadata?.approvalStatus === 'string'
       ? execution.metadata.approvalStatus
       : undefined
   );
-  return Boolean(metadataStatus && metadataStatus !== 'pending');
+  return Boolean(
+    (executionStatus && executionStatus !== 'pending') ||
+    (metadataStatus && metadataStatus !== 'pending')
+  );
 };
 
 const isExecuteToolsWrapper = (

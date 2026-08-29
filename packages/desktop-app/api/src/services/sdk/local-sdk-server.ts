@@ -17,6 +17,7 @@ type LocalSdkIpcConfig = {
   helperPath?: string;
   xpcEndpointPath?: string;
   xpcServiceName?: string;
+  httpBaseUrl?: string;
   createdAt: string;
   updatedAt: string;
 };
@@ -98,7 +99,8 @@ const resolvePipeName = (seed: string): string => {
 };
 
 const resolveEndpointName = (generationIdOverride?: string): string => {
-  const generationId = generationIdOverride?.trim() || process.env.AGLIT_DEPLOY_GENERATION_ID?.trim();
+  const generationId =
+    generationIdOverride?.trim() || process.env.AGLIT_DEPLOY_GENERATION_ID?.trim();
   if (!generationId) {
     return 'sdk';
   }
@@ -228,6 +230,7 @@ const ensureConfigOnDisk = (config: LocalSdkIpcConfig): void => {
       'helperPath',
       'xpcEndpointPath',
       'xpcServiceName',
+      'httpBaseUrl',
     ];
     const isSame = fields.every(field => existing[field] === payload[field]);
     if (isSame) {
@@ -254,6 +257,7 @@ const buildClientConfig = (
   helperPath,
   xpcEndpointPath,
   xpcServiceName,
+  httpBaseUrl: base.httpBaseUrl,
   createdAt: base.createdAt,
   updatedAt: base.updatedAt,
 });
@@ -287,6 +291,7 @@ const createConflictRecoveryConfig = (
     endpoint,
     token,
     helperPath,
+    httpBaseUrl: previous.httpBaseUrl,
     xpcEndpointPath: isXpcOnly() ? resolveXpcEndpointPath(ipcDir) : undefined,
     xpcServiceName: isXpcOnly() ? resolveXpcServiceName() : undefined,
     createdAt: options.preserveCreatedAt === false ? now : previous.createdAt || now,
@@ -305,6 +310,10 @@ const loadOrCreateConfig = (
   const xpcServiceName = resolveXpcServiceName();
   const existing = loadConfig(configPath);
   const now = new Date().toISOString();
+  const configuredHttpPort = (process.env.SERVER_PORT || process.env.PORT || '').trim();
+  const httpBaseUrl = /^\d+$/.test(configuredHttpPort)
+    ? `http://127.0.0.1:${configuredHttpPort}`
+    : undefined;
   const forceNewToken = options.forceNewToken === true;
   const publishConfig = options.publishConfig !== false;
   let helperPath: string | undefined;
@@ -324,6 +333,7 @@ const loadOrCreateConfig = (
         endpoint: desiredEndpoint.endpoint,
         token: persistedToken,
         helperPath,
+        httpBaseUrl,
         updatedAt: now,
       };
       if (publishConfig) {
@@ -341,6 +351,7 @@ const loadOrCreateConfig = (
         endpoint,
         token,
         helperPath,
+        httpBaseUrl,
         createdAt: existing.createdAt || now,
         updatedAt: now,
       };
@@ -358,6 +369,7 @@ const loadOrCreateConfig = (
         transport: desiredEndpoint.transport,
         endpoint: desiredEndpoint.endpoint,
         helperPath,
+        httpBaseUrl,
         updatedAt: now,
       };
       if (publishConfig) {
@@ -369,6 +381,7 @@ const loadOrCreateConfig = (
       const updated: LocalSdkIpcConfig = {
         ...existing,
         helperPath,
+        httpBaseUrl,
         updatedAt: now,
       };
       if (publishConfig) {
@@ -380,6 +393,18 @@ const loadOrCreateConfig = (
       const { helperPath: _staleHelperPath, ...updatedWithoutHelperPath } = existing;
       const updated: LocalSdkIpcConfig = {
         ...updatedWithoutHelperPath,
+        httpBaseUrl,
+        updatedAt: now,
+      };
+      if (publishConfig) {
+        writeConfig(configPath, updated);
+      }
+      return updated;
+    }
+    if (existing.httpBaseUrl !== httpBaseUrl) {
+      const updated: LocalSdkIpcConfig = {
+        ...existing,
+        httpBaseUrl,
         updatedAt: now,
       };
       if (publishConfig) {
@@ -402,6 +427,7 @@ const loadOrCreateConfig = (
     endpoint,
     token,
     helperPath,
+    httpBaseUrl,
     xpcEndpointPath: isXpcOnly() ? xpcEndpointPath : undefined,
     createdAt: existing?.createdAt ?? now,
     updatedAt: now,

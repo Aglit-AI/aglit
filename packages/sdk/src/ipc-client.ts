@@ -25,6 +25,7 @@ type LocalSdkIpcConfig = {
   helperPath?: string;
   xpcEndpointPath?: string;
   xpcServiceName?: string;
+  httpBaseUrl?: string;
 };
 
 type IpcEnvelope = {

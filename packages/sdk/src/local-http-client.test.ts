@@ -87,6 +87,41 @@ test('tries the stable supervisor credential before the generation credential', 
   }
 });
 
+test('prefers the owning runtime endpoint republished in sdk-ipc.json over stale MCP env', async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sdk-http-owner-endpoint-'));
+  const configPath = path.join(tempDir, 'sdk-ipc.json');
+  fs.writeFileSync(
+    configPath,
+    JSON.stringify({
+      token: 'owner-token',
+      httpBaseUrl: 'http://127.0.0.1:55217',
+    })
+  );
+
+  const previousBaseUrl = process.env.AGLIT_SDK_HTTP_BASE_URL;
+  process.env.AGLIT_SDK_HTTP_BASE_URL = 'http://127.0.0.1:49118';
+  const seenUrls: string[] = [];
+  try {
+    const result = await callLocalSdkHttp(
+      { method: 'GET', path: '/health' },
+      {
+        configPath,
+        fetch: async input => {
+          seenUrls.push(String(input));
+          return new Response('{"status":"ok"}', { status: 200 });
+        },
+      }
+    );
+
+    assert.deepEqual(result, { status: 'ok' });
+    assert.deepEqual(seenUrls, ['http://127.0.0.1:55217/health']);
+  } finally {
+    if (previousBaseUrl === undefined) delete process.env.AGLIT_SDK_HTTP_BASE_URL;
+    else process.env.AGLIT_SDK_HTTP_BASE_URL = previousBaseUrl;
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
 test('falls back to the active generation credential after supervisor authorization fails', async () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sdk-http-auth-'));
   const configPath = path.join(tempDir, 'sdk-ipc.json');
@@ -115,6 +150,46 @@ test('falls back to the active generation credential after supervisor authorizat
 
     assert.deepEqual(result, { generation: 'active' });
     assert.deepEqual(seenTokens, ['stable-token', 'generation-token']);
+  } finally {
+    if (previousBaseUrl === undefined) delete process.env.AGLIT_SDK_HTTP_BASE_URL;
+    else process.env.AGLIT_SDK_HTTP_BASE_URL = previousBaseUrl;
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('does not let a later stale-credential 401 hide an earlier runtime timeout', async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sdk-http-error-priority-'));
+  const configPath = path.join(tempDir, 'sdk-ipc.json');
+  fs.writeFileSync(configPath, JSON.stringify({ token: 'generation-token' }));
+  fs.writeFileSync(path.join(tempDir, 'sdk-token.json'), JSON.stringify({ token: 'stable-token' }));
+
+  const previousBaseUrl = process.env.AGLIT_SDK_HTTP_BASE_URL;
+  process.env.AGLIT_SDK_HTTP_BASE_URL = 'http://127.0.0.1:49217';
+  const seenTokens: string[] = [];
+  try {
+    await assert.rejects(
+      callLocalSdkHttp(
+        { method: 'GET', path: '/user/tools' },
+        {
+          configPath,
+          timeoutMs: 5,
+          fetch: async (_input, init) => {
+            const token = new Headers(init?.headers).get('x-aglit-sdk-authorization') ?? '';
+            seenTokens.push(token);
+            if (token === 'stable-token') {
+              return await new Promise<Response>((_resolve, reject) => {
+                init?.signal?.addEventListener('abort', () => {
+                  reject(new DOMException('This operation was aborted', 'AbortError'));
+                });
+              });
+            }
+            return new Response('{"message":"unauthorized"}', { status: 401 });
+          },
+        }
+      ),
+      error => error instanceof Error && error.name === 'AbortError'
+    );
+    assert.deepEqual(seenTokens.slice(0, 2), ['stable-token', 'generation-token']);
   } finally {
     if (previousBaseUrl === undefined) delete process.env.AGLIT_SDK_HTTP_BASE_URL;
     else process.env.AGLIT_SDK_HTTP_BASE_URL = previousBaseUrl;
