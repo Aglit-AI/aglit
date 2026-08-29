@@ -13,7 +13,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { LiveStream, SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
-import { createToolPresentation, deriveStreamTitle, getToolSchema } from '@aglit-ai/types';
+import {
+  createToolPresentation,
+  deriveStreamTitle,
+  getToolSchema,
+  isNativeApprovalPausedAction,
+} from '@aglit-ai/types';
 import { deriveStreamTargetHints, getStreamTitle } from '../../../stores/liveStreamStore';
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { normalizeToolIdentifier } from '../toolIdentifiers';
@@ -162,7 +167,7 @@ export function useToolApprovalUI({
   const normalizedApprovalOwnerSessionId = approvalOwnerSessionId?.trim() || null;
   const normalizedPendingApprovalSessionId = pendingToolApproval?.sessionId?.trim() || null;
   const effectivePendingApproval =
-    pendingToolApproval?.type !== 'manual' &&
+    isNativeApprovalPausedAction(pendingToolApproval) &&
     normalizedApprovalOwnerSessionId !== null &&
     normalizedPendingApprovalSessionId === normalizedApprovalOwnerSessionId
       ? pendingToolApproval
@@ -526,12 +531,11 @@ export function useToolApprovalUI({
       pendingTool && pendingTool.arguments && typeof pendingTool.arguments === 'object'
         ? (pendingTool.arguments as Record<string, unknown>)
         : null;
-    const isManualApproval = effectivePendingApproval.type === 'manual';
-    if (!pendingArguments && !isManualApproval) return null;
+    if (!pendingArguments) return null;
     const toolId =
       pendingTool?.presentation?.resolvedToolId ??
       pendingTool?.name ??
-      (isManualApproval ? 'manual_action' : 'pending_tool');
+      'pending_tool';
     const schema = typeof toolId === 'string' ? getToolSchema(toolId) : null;
     const schemaDisplayName =
       schema?.displayName && typeof schema.displayName === 'string'
@@ -568,13 +572,11 @@ export function useToolApprovalUI({
       createToolPresentation({
         toolName,
         resolvedToolId: pendingTool?.presentation?.resolvedToolId ?? pendingTool?.name ?? toolId,
-        displayName: schemaDisplayName ?? (isManualApproval ? 'Manual action' : 'Tool'),
+        displayName: schemaDisplayName ?? 'Tool',
         actionLabel:
           typeof pendingMetadata?.actionLabel === 'string'
             ? pendingMetadata.actionLabel
-            : isManualApproval
-              ? (effectivePendingApproval.manualActions?.[0]?.label ?? 'Continue')
-              : undefined,
+            : undefined,
         appIcon: effectivePendingApproval?.appIcon,
         appId: effectivePendingApproval?.appId,
       });
@@ -582,12 +584,7 @@ export function useToolApprovalUI({
       id: effectivePendingApproval.id,
       toolName,
       presentation,
-      arguments:
-        pendingArguments ??
-        ({
-          message: effectivePendingApproval.message,
-          manualActions: effectivePendingApproval.manualActions ?? [],
-        } satisfies Record<string, unknown>),
+      arguments: pendingArguments,
       result: null,
       isError: false,
       timestamp: effectivePendingApproval.createdAt,
@@ -619,13 +616,8 @@ export function useToolApprovalUI({
     if (!effectivePendingApproval || !handleApproveTool) {
       return;
     }
-    const manualActionId =
-      effectivePendingApproval.type === 'manual'
-        ? (effectivePendingApproval.manualActions?.[0]?.id ?? undefined)
-        : undefined;
     void handleApproveTool(effectivePendingApproval.id, {
       pendingApproval: effectivePendingApproval,
-      manualActionId,
     });
   }, [effectivePendingApproval, handleApproveTool]);
 

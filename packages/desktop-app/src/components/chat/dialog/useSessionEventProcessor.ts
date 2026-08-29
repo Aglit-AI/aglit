@@ -5,6 +5,7 @@ import type {
   SessionPausedAction,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
+import { isNativeApprovalPausedAction } from '@aglit-ai/types';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import {
@@ -244,7 +245,7 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
       setPendingToolApproval(prev => (prev?.id === storePausedAction.id ? null : prev));
     }
     if (
-      storePausedAction &&
+      isNativeApprovalPausedAction(storePausedAction) &&
       !storePausedActionWasResolved &&
       storePausedAction.status === 'pending' &&
       !wasResolvedApproval(storePausedAction.id)
@@ -263,6 +264,11 @@ export const useSessionEventProcessor = (params: UseSessionEventProcessorParams)
         setPendingToolApproval(normalizedStorePausedAction);
       }
       return;
+    }
+    if (storePausedAction?.type === 'manual') {
+      setPendingToolApproval(previous =>
+        previous?.sessionId === targetSessionId ? null : previous
+      );
     }
 
     const pendingExecutionCandidates = (() => {

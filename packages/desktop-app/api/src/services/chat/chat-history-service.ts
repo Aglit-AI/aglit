@@ -3,6 +3,7 @@ import {
   ConversationLogEntry,
   HIDDEN_SESSION_ID,
   isHiddenAgentId,
+  isNativeApprovalPausedAction,
   ProviderModelSettings,
   SessionBugReport,
   SessionConversation,
@@ -2085,7 +2086,7 @@ export class ChatHistoryService {
     let aggregatedNextMessageOffset = 0;
     let aggregatedNextToolExecutionOffset = 0;
     let aggregatedHasError = false;
-    let aggregatedHasPendingApproval = Boolean(pausedAction);
+    let aggregatedHasPendingApproval = isNativeApprovalPausedAction(pausedAction);
     let bestPreviewFramePath: string | undefined;
     let bestPreviewPriority = Number.NEGATIVE_INFINITY;
     let mergedFirstUserMessage: string | undefined;
@@ -3608,7 +3609,7 @@ export class ChatHistoryService {
         );
       });
 
-    if (livePausedAction && !livePausedActionIsStale) {
+    if (isNativeApprovalPausedAction(livePausedAction) && !livePausedActionIsStale) {
       pausedAction = livePausedAction;
     }
 

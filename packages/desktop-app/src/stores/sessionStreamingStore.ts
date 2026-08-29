@@ -13,7 +13,7 @@
  * receive updates via BroadcastChannel.
  */
 
-import type { SessionPausedAction } from '@aglit-ai/types';
+import { isNativeApprovalPausedAction, type SessionPausedAction } from '@aglit-ai/types';
 import { create } from 'zustand';
 
 import { sessionEventsManager } from '../hooks/internal/sessionEventsManager';
@@ -102,6 +102,11 @@ interface SessionStreamingState {
  */
 const toActiveSessionEntry = (session: ActiveSession): ActiveSessionEntry => {
   const isStopped = session.status === 'stopped' || session.status === 'ended';
+  const pausedAction = isStopped ? null : (session.pausedAction ?? null);
+  const hasNativePendingApproval =
+    !isStopped &&
+    session.hasPendingApproval === true &&
+    (pausedAction == null || isNativeApprovalPausedAction(pausedAction));
   return {
     startedAt: session.startTime,
     agentId: session.agentId,
@@ -119,11 +124,12 @@ const toActiveSessionEntry = (session: ActiveSession): ActiveSessionEntry => {
     // to this presentation flag; authoritative status owns whether the run is active.
     isStreaming: !isStopped && Boolean(session.messageStreamActive),
     // Use hasPendingApproval from backend SSE data
-    hasPendingApproval: !isStopped && (session.hasPendingApproval ?? false),
+    hasPendingApproval: hasNativePendingApproval,
     prewarm: session.prewarm ?? false,
     showInRecentConversations: false,
-    awaitingUserMessage: !isStopped && (session.awaitingUserMessage ?? false),
-    pausedAction: isStopped ? null : (session.pausedAction ?? null),
+    awaitingUserMessage:
+      !isStopped && (session.awaitingUserMessage === true || pausedAction?.type === 'manual'),
+    pausedAction,
     recentPreviewFramePath: session.recentPreviewFramePath ?? null,
     previewFramePath: session.previewFramePath ?? null,
     screenshotPath: session.screenshotPath ?? null,

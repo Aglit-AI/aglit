@@ -7,9 +7,9 @@ import Database from 'better-sqlite3';
 import { container, inject, singleton } from 'tsyringe';
 import { Agent } from 'undici';
 import {
-  clearSessionPausedByUser,
-  isSessionPersistentlyPausedByUser,
-} from './session-pause-state-service';
+  clearSessionTerminalState,
+  isSessionPersistentlyTerminal,
+} from './session-lifecycle-state-service';
 
 // Performance timing helper for provider invocation debugging
 const TIMING_ENABLED = process.env.AGLIT_PROVIDER_TIMING === '1';
@@ -3217,7 +3217,7 @@ export function terminatePausedSession(
     entry.pausedAt = undefined;
     persistActiveInvocationRecord(streamId, entry);
     if (reason === 'resume') {
-      void clearSessionPausedByUser(sessionId, entry.agentId, entry.sessionPath);
+      void clearSessionTerminalState(sessionId, entry.agentId, entry.sessionPath);
     }
 
     const pid = entry.pid;
@@ -3276,7 +3276,7 @@ export function resumePausedSession(sessionId: string, message?: string): { resu
       entry.lastUserMessageAt = now;
     }
     persistActiveInvocationRecord(streamId, entry);
-    void clearSessionPausedByUser(sessionId, entry.agentId, entry.sessionPath);
+    void clearSessionTerminalState(sessionId, entry.agentId, entry.sessionPath);
 
     const pid = entry.pid;
     if (pid && process.platform !== 'win32') {
@@ -3933,14 +3933,15 @@ export function setSessionPendingApproval(
       const nextPausedAction = hasPendingApproval
         ? (options?.pausedAction ?? entry.pausedAction ?? null)
         : null;
+      const hasNativePendingApproval = hasPendingApproval && nextPausedAction?.type !== 'manual';
       if (
-        entry.hasPendingApproval === hasPendingApproval &&
+        entry.hasPendingApproval === hasNativePendingApproval &&
         (entry.pausedAction?.id ?? null) === (nextPausedAction?.id ?? null) &&
         (entry.pausedAction?.status ?? null) === (nextPausedAction?.status ?? null)
       ) {
         return true;
       }
-      entry.hasPendingApproval = hasPendingApproval;
+      entry.hasPendingApproval = hasNativePendingApproval;
       entry.pausedAction = nextPausedAction;
       if (hasPendingApproval && nextPausedAction?.type === 'manual') {
         entry.status = 'active';
@@ -3955,7 +3956,7 @@ export function setSessionPendingApproval(
       // Broadcast the change to SSE clients
       notifyActiveSessionsChanged('session-refresh');
       if (entry.agentId) {
-        void adjustDesktopCapturesForSession(entry.agentId, sessionId, hasPendingApproval);
+        void adjustDesktopCapturesForSession(entry.agentId, sessionId, hasNativePendingApproval);
       }
       if (!hasPendingApproval && entry.syntheticPendingApproval) {
         for (const [streamId, candidate] of activeProviderInvocations.entries()) {
@@ -3989,7 +3990,7 @@ export function setSessionPendingApproval(
         (pausedAction?.createdAt instanceof Date ? pausedAction.createdAt.getTime() : Date.now()),
       lastActivity: options?.lastActivity ?? Date.now(),
       status: 'active',
-      hasPendingApproval: true,
+      hasPendingApproval: pausedAction?.type !== 'manual',
       pausedAction,
       awaitingUserMessage: pausedAction?.type === 'manual',
       syntheticPendingApproval: true,
@@ -5086,9 +5087,9 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
     signal,
   } = options;
 
-  if (isRecoverySession && isSessionPersistentlyPausedByUser(sessionId, agentId)) {
+  if (isRecoverySession && isSessionPersistentlyTerminal(sessionId, agentId)) {
     console.log(
-      `[ChatOrchestratorService] Skipping recovery dispatch for durably paused session ${sessionId}`
+      `[ChatOrchestratorService] Skipping recovery dispatch for terminal session ${sessionId}`
     );
     return false;
   }
@@ -6609,7 +6610,7 @@ export class ChatOrchestratorService {
         : {};
       const userCancelled =
         wasSessionUserCancelled(sessionId) ||
-        isSessionPersistentlyPausedByUser(sessionId, agentId, sessionPath);
+        isSessionPersistentlyTerminal(sessionId, agentId, sessionPath);
       const isUserInitiatedStop = code === 143 || userCancelled;
       const isUnexpectedSigtermTermination = signal === 'SIGTERM' && !userCancelled;
       const isErrorExitForRetry =

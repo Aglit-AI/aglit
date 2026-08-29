@@ -166,6 +166,39 @@ describe('Session Recovery Mechanism', () => {
       setSessionPendingApproval(testSessionId, false);
       unregisterProviderInvocation(replacementStreamId, { persist: false });
     });
+
+    it('keeps a manual input waiter out of native approval state', () => {
+      const pausedAction = {
+        id: 'clarification-1',
+        type: 'manual',
+        status: 'pending',
+        createdAt: new Date(),
+        agentId: 'test-agent',
+        sessionId: testSessionId,
+        message: 'Which deployment scope?',
+        manualActions: [],
+      } as any;
+
+      registerProviderInvocation(
+        testStreamId,
+        {
+          sessionId: testSessionId,
+          agentId: 'test-agent',
+          provider: 'mock',
+          status: 'active',
+          startTime: Date.now(),
+        },
+        { persist: false }
+      );
+      setSessionPendingApproval(testSessionId, true, { pausedAction });
+
+      const invocation = getActiveProviderInvocations().find(
+        candidate => candidate.streamId === testStreamId
+      );
+      expect(invocation?.hasPendingApproval).toBe(false);
+      expect(invocation?.awaitingUserMessage).toBe(true);
+      expect(invocation?.pausedAction?.id).toBe(pausedAction.id);
+    });
   });
 
   describe('Recovery Conditions', () => {
@@ -473,15 +506,12 @@ describe('Session Recovery Mechanism', () => {
     it('recognizes a durable provider-exit promoted assistant reply after restart', () => {
       const sessionPath = fs.mkdtempSync(path.join(os.tmpdir(), 'provider-exit-finalized-'));
       ensureSessionTimeline(sessionPath);
-      appendSessionTimelineEntry(
-        sessionPath,
-        {
-          role: 'assistant',
-          content: 'The completed result.',
-          timestamp: new Date().toISOString(),
-          metadata: { providerExitAutoFinalized: true, messageType: 'message' },
-        } as any
-      );
+      appendSessionTimelineEntry(sessionPath, {
+        role: 'assistant',
+        content: 'The completed result.',
+        timestamp: new Date().toISOString(),
+        metadata: { providerExitAutoFinalized: true, messageType: 'message' },
+      } as any);
 
       try {
         expect(hasExplicitSessionFinishToolCall(sessionPath)).toBe(true);

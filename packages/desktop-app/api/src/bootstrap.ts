@@ -52,6 +52,7 @@ import { StreamStateRepository } from './services/live-stream/stream-state-repos
 import { LiveStreamControllerService } from './services/live-stream/live-stream-controller-service';
 
 import { PausedToolService } from './services/agent/paused-tool-service';
+import { TaskEmailApprovalNotifier } from './services/agent/tool-approval-notifier';
 import { ToolsProviderService } from './services/tool/tools-provider-service';
 import { ToolMetricsService } from './services/tool/tool-metrics-service';
 import { LocalToolsProviderService } from './services/tool/local-tools-provider-service';
@@ -291,7 +292,10 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   container.registerInstance('BrowserProvider', browserProvider);
 
   // Initialize tool approval service
-  const toolApprovalService = new PausedToolService(storageManager);
+  const toolApprovalService = new PausedToolService(
+    storageManager,
+    new TaskEmailApprovalNotifier()
+  );
   container.registerInstance('PausedToolService', toolApprovalService);
   container.registerInstance(PausedToolService, toolApprovalService);
 

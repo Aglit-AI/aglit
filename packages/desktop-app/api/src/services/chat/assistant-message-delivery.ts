@@ -1,0 +1,122 @@
+import { FileStorageManager } from '../core/file-storage-manager';
+import { emitEventToSession } from './chat-orchestrator-service';
+import { getCanonicalSessionPath } from './session-path-resolver';
+import {
+  appendSessionTimelineEntry,
+  ensureSessionTimeline,
+  readRecentSessionTimelineEntries,
+  type SessionTimelineLogEntry,
+} from './session-timeline-log';
+
+type AssistantTimelineProof = {
+  imageAssetUri: string;
+  caption?: string;
+};
+
+type DeliverAssistantTimelineMessageOptions = {
+  agentId?: string;
+  sessionId?: string;
+  content: string;
+  source: string;
+  metadata?: Record<string, unknown>;
+  proof?: AssistantTimelineProof;
+};
+
+const assistantTimelineStorageManager = new FileStorageManager();
+
+const normalizeAssistantTimelineContent = (value: string): string =>
+  value.trim().toLowerCase().replace(/\s+/g, ' ');
+
+const resolveProofImageMimeType = (imageAssetUri: string): string => {
+  const extension = imageAssetUri.split('?')[0]?.split('.').pop()?.toLowerCase();
+  if (extension === 'jpg' || extension === 'jpeg') return 'image/jpeg';
+  if (extension === 'webp') return 'image/webp';
+  if (extension === 'gif') return 'image/gif';
+  return 'image/png';
+};
+
+export const deliverAssistantTimelineMessage = (
+  options: DeliverAssistantTimelineMessageOptions
+): SessionTimelineLogEntry | null => {
+  const agentId = options.agentId?.trim();
+  const sessionId = options.sessionId?.trim();
+  const content = options.content.trim();
+  const source = options.source.trim();
+  if (!agentId || !sessionId || !content || !source) {
+    return null;
+  }
+
+  const sessionPath = getCanonicalSessionPath(assistantTimelineStorageManager, sessionId, {
+    ensureDirectory: true,
+  });
+  const normalizedContent = normalizeAssistantTimelineContent(content);
+
+  try {
+    ensureSessionTimeline(sessionPath);
+    const recentEntries = readRecentSessionTimelineEntries(sessionPath, { limit: 20 });
+    const existingEntry = recentEntries.find(entry => {
+      if (entry.role !== 'assistant' || typeof entry.content !== 'string') {
+        return false;
+      }
+      const metadata =
+        entry.metadata && typeof entry.metadata === 'object'
+          ? (entry.metadata as Record<string, unknown>)
+          : {};
+      return (
+        metadata.source === source &&
+        normalizeAssistantTimelineContent(entry.content) === normalizedContent
+      );
+    });
+    if (existingEntry) {
+      return existingEntry;
+    }
+
+    const timestamp = new Date().toISOString();
+    const proofMetadata = options.proof
+      ? {
+          proofImageUrl: options.proof.imageAssetUri,
+          attachments: [
+            {
+              name: options.proof.caption?.trim() || 'Progress proof',
+              mimeType: resolveProofImageMimeType(options.proof.imageAssetUri),
+              renderAs: 'image',
+              sessionAssetUri: options.proof.imageAssetUri,
+              previewSessionAssetUri: options.proof.imageAssetUri,
+            },
+          ],
+        }
+      : {};
+    const metadata = {
+      messageType: 'message',
+      source,
+      ...(options.metadata ?? {}),
+      ...proofMetadata,
+    };
+
+    const entry = appendSessionTimelineEntry(sessionPath, {
+      role: 'assistant',
+      content,
+      timestamp,
+      metadata,
+    });
+    const messageId = `${sessionId}:${agentId}:message:${entry.sequence}`;
+    emitEventToSession(sessionId, {
+      type: 'message_added',
+      message: {
+        id: messageId,
+        role: 'assistant',
+        content,
+        timestamp: entry.timestamp,
+        messageType: 'message',
+        metadata: {
+          ...metadata,
+          timelineSequence: entry.sequence,
+        },
+      },
+    });
+    return entry;
+  } catch (error) {
+    console.warn('[AssistantTimelineDelivery] Failed to deliver assistant message:', error);
+    return null;
+  }
+};

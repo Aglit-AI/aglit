@@ -23,6 +23,7 @@ import {
   RespondToUserAttachmentInput,
   SessionBugReport,
   SessionMessageAttachment,
+  type Task,
   type VisualFrame,
   WebsiteMemoryUpdate,
   WELL_KNOWN_APP_IDS,
@@ -97,7 +98,6 @@ import {
   ChatOrchestratorService,
   emitEventToSession,
   isDesktopAppFocused,
-  pauseSessionById,
   releaseProviderInvocationsForSession,
   sendDesktopSessionCompletedNotification,
   setSessionAutoApproveTools,
@@ -107,7 +107,7 @@ import {
   wasSessionFinalized,
 } from '../../../chat/chat-orchestrator-service';
 import { PendingUserMessageService } from '../../../chat/pending-user-message-service';
-import { persistSessionPausedByUser } from '../../../chat/session-pause-state-service';
+import { persistSessionTerminalState } from '../../../chat/session-lifecycle-state-service';
 import { ConversationSearchService } from '../../../chat/conversation-search-service';
 import { SessionTodoService } from '../../../chat/session-todo-service';
 import { buildHomePersonalizationScopeId } from '../../../../utils/home-personalization-scope';
@@ -2950,8 +2950,9 @@ export class SystemToolsProvider {
         );
       }
 
+      let completedLinkedTask: Task | null = null;
       if (context?.sessionId) {
-        await this.taskService
+        completedLinkedTask = await this.taskService
           .applyChatSessionTaskLifecycleEvent(
             context.sessionId,
             'respond_to_user',
@@ -2959,7 +2960,18 @@ export class SystemToolsProvider {
           )
           .catch(error => {
             console.warn('[SystemTools] Failed to complete linked chat task:', error);
+            return null;
           });
+        if (completedLinkedTask) {
+          await persistSessionTerminalState(context.sessionId, 'completed', {
+            agentId: targetAgentId,
+          });
+          this.agentService.cancelActiveToolExecutions(
+            context.sessionId,
+            'Tool execution cancelled after the task completion handoff',
+            context.id
+          );
+        }
       }
 
       if (context?.sessionId && targetAgentId !== 'unknown') {
@@ -3203,9 +3215,9 @@ export class SystemToolsProvider {
         followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
         bugs,
       };
-      const linkedTask = await this.taskService
-        .resolveTaskBySessionId(context.sessionId)
-        .catch(() => null);
+      const linkedTask =
+        completedLinkedTask ??
+        (await this.taskService.resolveTaskBySessionId(context.sessionId).catch(() => null));
       if (linkedTask) {
         this.toolApprovalService.consumePendingApproval(registeredWaitingInteraction.id, {
           status: 'approved',
@@ -5879,7 +5891,6 @@ export class SystemToolsProvider {
     }
 
     try {
-      pauseSessionById(sessionId, { reason: 'user_stopped' });
       const cancelledToolExecutions = this.agentService.cancelActiveToolExecutions(
         sessionId,
         'Tool execution cancelled due to session stop',
@@ -5915,13 +5926,12 @@ export class SystemToolsProvider {
 
       const targetAgentId = context?.agentId ?? 'root-agent';
       const { sessionPath } = this.ensureSessionPaths(targetAgentId, sessionId);
-      await persistSessionPausedByUser(sessionId, targetAgentId);
+      await persistSessionTerminalState(sessionId, 'stopped', { agentId: targetAgentId });
       await updateSessionAgentMode(sessionPath, { autoApproveTools: false });
       setSessionAutoApproveTools(sessionId, false);
 
       const release = await releaseProviderInvocationsForSession(sessionId, {
         reason: 'stop_session',
-        pausedByUser: true,
       });
       if (!release.success) {
         return {
@@ -5938,7 +5948,7 @@ export class SystemToolsProvider {
           result: {
             success: true,
             sessionId,
-            message: 'Session paused',
+            message: 'Session stopped',
             cancelledToolExecutions,
             releasedInvocations: release.releasedInvocations,
           },

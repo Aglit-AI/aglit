@@ -19,7 +19,7 @@ import type {
   SessionConversation,
   SessionMessage,
 } from '@aglit-ai/types';
-import { normalizeProviderInput } from '@aglit-ai/types';
+import { isNativeApprovalPausedAction, normalizeProviderInput } from '@aglit-ai/types';
 import { Loader2, X } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
@@ -1385,7 +1385,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
 
     const authoritativeApproval = conversationFromStore.pausedAction;
-    if (authoritativeApproval?.status === 'pending') {
+    if (
+      isNativeApprovalPausedAction(authoritativeApproval) &&
+      authoritativeApproval.status === 'pending'
+    ) {
       setPendingToolApproval(previous =>
         previous?.id === authoritativeApproval.id &&
         previous.status === authoritativeApproval.status
@@ -3852,7 +3855,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     effectivePendingApproval,
     approvalLoadingState,
     handleRejectTool,
-    handleApproveTool,
     onRejectionComplete: clearStickyApproval,
   });
 
@@ -3862,12 +3864,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         const approval =
           effectivePendingApproval?.id === data.toolExecutionId ? effectivePendingApproval : null;
         if (approval) {
-          const manualActionId =
-            approval.type === 'manual' ? (approval.manualActions?.[0]?.id ?? undefined) : undefined;
           void handleApproveTool(data.toolExecutionId, {
             silent: true,
             pendingApproval: approval,
-            manualActionId,
           });
           return;
         }

@@ -457,11 +457,21 @@ const getTaskRunActivityAt = (
 ): string | undefined => run?.finishedAt ?? run?.startedAt;
 
 const getTaskAwareLatestRun = (task: Task, run: TaskRunDetail): TaskRunDetail => {
-  void task;
-  // Persisted run truth is authoritative. A completed task paired with a running run is a
-  // lifecycle inconsistency to repair, not permission for list reads to fabricate a successful
-  // or cancelled run that never happened.
-  return run;
+  if (task.status !== 'completed' || run.status !== 'running') {
+    return run;
+  }
+
+  // The task is the canonical lifecycle record. A stale running projection must never reopen a
+  // terminal task; only an explicit task transition back to active can make a run visible as
+  // running again. Keep the original run identity and evidence while projecting its terminal
+  // state from the exact typed task resolution.
+  const terminalStatus =
+    task.resolution && task.resolution !== 'completed' ? 'cancelled' : 'succeeded';
+  return {
+    ...run,
+    status: terminalStatus,
+    finishedAt: run.finishedAt ?? task.lastRunAt ?? task.updatedAt,
+  };
 };
 
 const readTodoSummaryForSessionPath = (sessionPath: string): Record<string, unknown> | null => {
@@ -1952,6 +1962,9 @@ export class TaskService {
       case 'respond_to_user':
         return this.syncChatSessionTaskMetadata(sessionId, {
           latestUpdate,
+          status: 'completed',
+          resolution: 'completed',
+          resolutionNote: latestUpdate ?? 'The agent delivered its final response.',
         });
       case 'session_stopped':
         return this.syncChatSessionTaskMetadata(sessionId, {
@@ -2293,8 +2306,7 @@ export class TaskService {
     const hasTaskScopedSession = Boolean(latestRunSessionId?.startsWith(`task-${task.id}-`));
     const blockedByUnresolvedTodos = Boolean(
       resultMetadata?.awaitFinalMessageBlockedByUnresolvedTodos === true ||
-      resultMetadata?.await_final_message_blocked_by_unresolved_todos === true ||
-      readNonEmptyString(latestRun?.summary)?.toLowerCase().includes('unresolved todos')
+      resultMetadata?.await_final_message_blocked_by_unresolved_todos === true
     );
     if (
       latestRun?.status !== 'succeeded' ||
@@ -3905,6 +3917,11 @@ export class TaskService {
       logs: partialRun.logs ?? [],
       ...(resolvedChatSessionId ? { chatSessionId: resolvedChatSessionId } : {}),
     } as TaskRunDetail);
+
+    const compactExistingRun = existingRun ? compactTaskRunForPersistence(existingRun) : null;
+    if (compactExistingRun && JSON.stringify(compactExistingRun) === JSON.stringify(run)) {
+      return compactExistingRun;
+    }
 
     await this.storageManager.put(runsDb, this.getRunKey(runId), run);
 

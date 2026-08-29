@@ -250,6 +250,31 @@ describe('TaskService email trigger runtime state', () => {
     });
   });
 
+  it('does not rewrite task timestamps for an identical terminal run record', async () => {
+    const task = await taskService.createTask({
+      name: 'Idempotent terminal run',
+      status: 'active',
+      workspaceId: 'ws_aglit',
+    } as any);
+    const terminalRun = {
+      id: 'idempotent-terminal-run',
+      taskId: task.id,
+      status: 'succeeded' as const,
+      startedAt: '2026-08-08T16:00:00.000Z',
+      finishedAt: '2026-08-08T16:01:00.000Z',
+      chatSessionId: 'session-idempotent-terminal-run',
+      summary: 'Done once.',
+      logs: [],
+    };
+
+    await taskService.recordTaskRun(task.id, terminalRun);
+    const afterFirstWrite = await taskService.getTask(task.id);
+    await taskService.recordTaskRun(task.id, terminalRun);
+    const afterSecondWrite = await taskService.getTask(task.id);
+
+    expect(afterSecondWrite?.updatedAt).toBe(afterFirstWrite?.updatedAt);
+  });
+
   it('limits bundled managed workspace tasks to the current device workspace ids', async () => {
     const bundleRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-managed-workspaces-'));
     writeBundledWorkspace(bundleRoot, {
@@ -371,7 +396,7 @@ describe('TaskService email trigger runtime state', () => {
     expect(maxActive).toBe(8);
   });
 
-  it('preserves a stale running durable run instead of fabricating successful completion', async () => {
+  it('projects a stale running durable run as terminal when the canonical task is completed', async () => {
     const runningRun = {
       id: 'stale-completed-run',
       taskId: 'completed-task',
@@ -399,12 +424,40 @@ describe('TaskService email trigger runtime state', () => {
       lastRunAt: '2026-07-16T16:34:05.501Z',
     });
 
-    expect(projected.latestRunStatus).toBe('running');
-    expect(projected.latestRunFinishedAt).toBeUndefined();
-    expect(fullyHydrated.latestRun.status).toBe('running');
-    expect(fullyHydrated.latestRunStatus).toBe('running');
-    expect(fullyHydrated.latestRunFinishedAt).toBeUndefined();
+    expect(projected.latestRunStatus).toBe('succeeded');
+    expect(projected.latestRunFinishedAt).toBe('2026-07-16T16:34:05.501Z');
+    expect(fullyHydrated.latestRun.status).toBe('succeeded');
+    expect(fullyHydrated.latestRunStatus).toBe('succeeded');
+    expect(fullyHydrated.latestRunFinishedAt).toBe('2026-07-16T16:34:05.501Z');
     expect(runningRun.status).toBe('running');
+  });
+
+  it('shows a running run only after an explicit task continuation reactivates the task', async () => {
+    const task = await taskService.createTask({
+      name: 'Explicit continuation',
+      status: 'completed',
+      resolution: 'completed',
+      workspaceId: 'ws_aglit',
+    } as any);
+    const runningRun = {
+      id: 'explicit-continuation-run',
+      taskId: task.id,
+      status: 'running',
+      startedAt: '2026-07-16T16:27:03.324Z',
+      logs: [],
+    };
+    jest
+      .spyOn(taskService as any, 'listTaskRunsForCanonicalTaskId')
+      .mockResolvedValue([runningRun]);
+
+    const terminalProjection = await (taskService as any).attachFastRunState(task);
+    expect(terminalProjection.latestRunStatus).toBe('succeeded');
+
+    const reactivated = await taskService.updateTask(task.id, { status: 'active' });
+    const activeProjection = await (taskService as any).attachFastRunState(reactivated);
+    expect(activeProjection.status).toBe('active');
+    expect(activeProjection.resolution).toBeUndefined();
+    expect(activeProjection.latestRunStatus).toBe('running');
   });
 
   it('allocates workspace task tickets atomically from the configured workspace prefix', async () => {
@@ -884,7 +937,7 @@ describe('TaskService email trigger runtime state', () => {
     );
   });
 
-  it('records a chat response without treating the reply itself as task completion', async () => {
+  it('atomically completes the linked task on the exact respond_to_user handoff', async () => {
     const sourceTask = await taskService.createTask({
       name: 'Fix tracked chat completion semantics',
       status: 'active',
@@ -906,12 +959,12 @@ describe('TaskService email trigger runtime state', () => {
 
     expect(updated).toEqual(
       expect.objectContaining({
-        status: 'active',
+        status: 'completed',
+        resolution: 'completed',
+        resolutionNote: 'USB authorization is still required.',
         description: 'USB authorization is still required.',
       })
     );
-    expect((updated as any)?.resolution).toBeUndefined();
-    expect((updated as any)?.resolutionNote).toBeUndefined();
   });
 
   it('closes a manually stopped chat-session task as cancelled instead of leaving it active', async () => {
@@ -1258,7 +1311,7 @@ describe('TaskService email trigger runtime state', () => {
     expect(secondPass.reconciled).toBe(0);
   });
 
-  it('reopens completed tasks in explicit checkpointed maintenance', async () => {
+  it('never reopens a completed task during checkpointed maintenance', async () => {
     const task = await taskService.createTask({
       name: 'Reconcile failed completion',
       status: 'active',
@@ -1285,26 +1338,20 @@ describe('TaskService email trigger runtime state', () => {
     const maintenance = await taskService.runTaskTruthReconciliationMaintenance();
     const reconciled = (await taskService.listTasks()).find(candidate => candidate.id === task.id);
 
-    expect(maintenance.reconciled).toBe(1);
+    expect(maintenance.reconciled).toBe(0);
     expect(reconciled).toEqual(
       expect.objectContaining({
-        status: 'active',
+        status: 'completed',
         latestRunStatus: 'failed',
       })
     );
-    expect((reconciled as any)?.resolution).toBeUndefined();
-    expect((reconciled as any)?.lifecycleReconciliationHistory).toEqual([
-      expect.objectContaining({
-        priorStatus: 'completed',
-        priorResolution: 'completed',
-        latestRunStatus: 'failed',
-      }),
-    ]);
+    expect((reconciled as any)?.resolution).toBe('completed');
+    expect((reconciled as any)?.lifecycleReconciliationHistory).toBeUndefined();
     const persisted = await storageManager.get<any>('tasks', `task:${task.id}`);
     expect(persisted).toEqual(
       expect.objectContaining({
-        status: 'active',
-        lifecycleReconciliationHistory: expect.any(Array),
+        status: 'completed',
+        resolution: 'completed',
       })
     );
   });
@@ -2280,7 +2327,7 @@ describe('TaskService email trigger runtime state', () => {
     expect(persisted.status).toBe('active');
   });
 
-  it('reopens explicit completion when required todos remain unresolved', async () => {
+  it('never reopens explicit completion from unresolved todo projections', async () => {
     const task = await taskService.createTask({
       name: 'Succeeded with unfinished todos',
       status: 'active',
@@ -2356,14 +2403,9 @@ describe('TaskService email trigger runtime state', () => {
     const normalized = tasks.find(candidate => candidate.id === task.id) as any;
     const persisted = (await storageManager.get('tasks', `task:${task.id}`)) as any;
 
-    expect(normalized.status).toBe('active');
-    expect(persisted.status).toBe('active');
-    expect(persisted.lifecycleReconciliationHistory).toEqual([
-      expect.objectContaining({
-        priorStatus: 'completed',
-        unresolvedTodoIds: ['todo-2'],
-      }),
-    ]);
+    expect(normalized.status).toBe('completed');
+    expect(persisted.status).toBe('completed');
+    expect(persisted.lifecycleReconciliationHistory).toBeUndefined();
   });
 
   it('does not attribute one shared native session todo list to multiple tasks', async () => {

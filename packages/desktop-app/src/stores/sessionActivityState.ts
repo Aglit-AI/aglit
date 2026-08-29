@@ -1,4 +1,4 @@
-import type { SessionPausedAction } from '@aglit-ai/types';
+import { isNativeApprovalPausedAction, type SessionPausedAction } from '@aglit-ai/types';
 
 export interface SessionActivityEntry {
   status?: 'active' | 'stopped' | 'ended';
@@ -25,8 +25,10 @@ export const deriveSessionActivityState = (
   const isStopped = entry?.status === 'stopped';
   const isEnded = entry?.status === 'ended';
   const canShowRunControls = options?.optimisticRunActive === true || (!isStopped && !isEnded);
-  const hasActiveStatus = entry?.status === 'active' && entry?.prewarm !== true;
-  const hasActivePausedAction = entry?.pausedAction != null;
+  const isAwaitingUserMessage = !isStopped && !isEnded && entry?.awaitingUserMessage === true;
+  const hasActiveStatus =
+    entry?.status === 'active' && entry?.prewarm !== true && !isAwaitingUserMessage;
+  const hasActivePausedAction = isNativeApprovalPausedAction(entry?.pausedAction);
   const isRunActive =
     canShowRunControls &&
     Boolean(
@@ -35,14 +37,14 @@ export const deriveSessionActivityState = (
       entry?.isStreaming === true ||
       entry?.hasPendingApproval === true ||
       hasActivePausedAction ||
-      entry?.awaitingUserMessage === true
+      false
     );
 
   return {
     hasSessionRecord: Boolean(entry),
     isStopped,
     isEnded,
-    isAwaitingUserMessage: !isStopped && !isEnded && entry?.awaitingUserMessage === true,
+    isAwaitingUserMessage,
     isRunActive,
     canShowRunControls,
   };

@@ -109,12 +109,12 @@ public class AppDelegate: ExpoAppDelegate {
         options: []),
       UNNotificationCategory(
         identifier: "task_actions",
-        actions: [addTodo, sendClarification, viewSession],
+        actions: [reply, addTodo, sendClarification, viewSession],
         intentIdentifiers: [],
         options: []),
       UNNotificationCategory(
         identifier: "todo_actions",
-        actions: [reopenTodo, addTodo, sendClarification, viewSession],
+        actions: [reply, reopenTodo, addTodo, sendClarification],
         intentIdentifiers: [],
         options: []),
     ])

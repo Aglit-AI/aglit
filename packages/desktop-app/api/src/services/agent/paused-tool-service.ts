@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
 import type { SessionPausedAction, ToolPresentation } from '@aglit-ai/types';
-import { container, inject, singleton } from 'tsyringe';
+import { inject, singleton } from 'tsyringe';
 import { setSessionPendingApproval, wasSessionFinalized } from '../chat/chat-orchestrator-service';
 import { resolveSessionPath } from '../chat/session-path-resolver';
 import { readRecentSessionTimelineEntries } from '../chat/session-timeline-log';
@@ -48,6 +48,10 @@ export interface PendingApprovalEntry {
   chosenActionId?: string;
 }
 
+export interface PendingApprovalNotifier {
+  notifyPendingApproval(entry: PendingApprovalEntry): Promise<void>;
+}
+
 const STORAGE_NAMESPACE = 'tool-approvals';
 const MAX_PENDING_APPROVAL_AGE_MS = 1000 * 60 * 60 * 72; // 72 hours
 const RESOLVED_APPROVAL_TOMBSTONE_TTL_MS = 1000 * 60 * 5;
@@ -55,6 +59,16 @@ const RESOLVED_APPROVAL_TOMBSTONE_TTL_MS = 1000 * 60 * 5;
 interface ApprovalResolver {
   resolve: (value: PendingApprovalEntry) => void;
   reject: (reason?: any) => void;
+}
+
+interface ExactIdToolUseRecord {
+  filePath: string;
+  record: Record<string, any>;
+}
+
+interface ExactIdToolUseResolution {
+  records: ExactIdToolUseRecord[];
+  terminal: ExactIdToolUseRecord | null;
 }
 
 type ApprovalPollerKind = 'execution_owner' | 'dependency_waiter';
@@ -87,7 +101,10 @@ export class PausedToolService {
   // Promise that resolves when storage loading is complete
   private storageLoadedPromise: Promise<void>;
 
-  constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
+  constructor(
+    @inject('StorageManager') private storageManager: FileStorageManager,
+    private approvalNotifier?: PendingApprovalNotifier
+  ) {
     this.storageLoadedPromise = this.loadFromStorage();
   }
 
@@ -97,33 +114,6 @@ export class PausedToolService {
     }
     const trimmed = value.trim();
     return trimmed.length > 0 ? trimmed : null;
-  }
-  private normalizeApprovalArgumentsForComparison(value: unknown): unknown {
-    if (Array.isArray(value)) {
-      return value.map(item => this.normalizeApprovalArgumentsForComparison(item));
-    }
-    if (!value || typeof value !== 'object') {
-      return value;
-    }
-    const normalized: Record<string, unknown> = {};
-    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
-      if (key.startsWith('x_aglit_') || key.startsWith('__')) {
-        continue;
-      }
-      normalized[key] = this.normalizeApprovalArgumentsForComparison(
-        (value as Record<string, unknown>)[key]
-      );
-    }
-    return normalized;
-  }
-  private approvalRequestSignature(toolName: unknown, args: unknown): string | null {
-    const normalizedToolName = this.normalizeNonEmptyString(toolName);
-    if (!normalizedToolName || !args || typeof args !== 'object' || Array.isArray(args)) {
-      return null;
-    }
-    return `${normalizedToolName}:${JSON.stringify(
-      this.normalizeApprovalArgumentsForComparison(args)
-    )}`;
   }
   private isPendingApprovalExpired(
     entry: Pick<PendingApprovalEntry, 'requestedAt'> & { pausedType?: PausedActionType }
@@ -208,116 +198,19 @@ export class PausedToolService {
     }
   }
 
-  private async reconcileSupersededToolUseApproval(
-    toolUseFilePath: string,
-    parsed: Record<string, any>,
-    toolExecutionId: string,
-    sessionId?: string
-  ): Promise<void> {
-    const resolvedAt = new Date().toISOString();
-    const metadata =
-      parsed.metadata && typeof parsed.metadata === 'object'
-        ? (parsed.metadata as Record<string, any>)
-        : {};
-    parsed.metadata = {
-      ...metadata,
-      status: 'rejected',
-      approvalStatus: 'rejected',
-      isExecuting: false,
-      resolvedAt,
-      resolutionReason: 'Superseded by a newer completed equivalent tool execution.',
-    };
-    parsed.response = {
-      status: 'rejected',
-      error: 'Approval was superseded by a newer completed equivalent tool execution.',
-      resolvedAt,
-    };
-    try {
-      await this.atomicWriteToolUseJson(toolUseFilePath, parsed);
-    } finally {
-      this.pendingApprovals.delete(toolExecutionId);
-      await this.deleteFromStorage(toolExecutionId);
-      if (sessionId) {
-        const remaining = Array.from(this.pendingApprovals.values()).some(
-          entry => entry.sessionId === sessionId && entry.status === 'pending'
-        );
-        if (!remaining) {
-          setSessionPendingApproval(sessionId, false, { pausedAction: null });
-        }
-      }
-    }
-  }
-
-  private findNewerEquivalentResolvedToolUse(
-    toolUseFilePath: string,
-    parsed: Record<string, any>
-  ): string | null {
-    const request =
-      parsed.request && typeof parsed.request === 'object'
-        ? (parsed.request as Record<string, unknown>)
-        : null;
-    const signature = this.approvalRequestSignature(request?.toolName, request?.arguments);
-    if (!signature) {
-      return null;
-    }
-    const toolUseDir = path.dirname(toolUseFilePath);
-    const currentFileName = path.basename(toolUseFilePath);
-    let laterFiles: string[] = [];
-    try {
-      laterFiles = fs
-        .readdirSync(toolUseDir)
-        .filter(fileName => fileName.endsWith('.json') && fileName > currentFileName)
-        .sort();
-    } catch {
-      return null;
-    }
-    for (const fileName of laterFiles) {
-      try {
-        const candidate = JSON.parse(
-          fs.readFileSync(path.join(toolUseDir, fileName), 'utf8')
-        ) as Record<string, unknown>;
-        if (candidate.isError === true || !this.isResolvedApprovalRecord(candidate)) {
-          continue;
-        }
-        const candidateRequest =
-          candidate.request && typeof candidate.request === 'object'
-            ? (candidate.request as Record<string, unknown>)
-            : null;
-        const candidateSignature = this.approvalRequestSignature(
-          candidateRequest?.toolName,
-          candidateRequest?.arguments
-        );
-        if (candidateSignature === signature) {
-          return path.join(toolUseDir, fileName);
-        }
-      } catch {
-        continue;
-      }
-    }
-    return null;
-  }
-
-  private pruneSupersededSessionApprovals(sessionId: string): boolean {
+  private pruneResolvedDuplicateSessionApprovals(sessionId: string): boolean {
     const pendingEntries = Array.from(this.pendingApprovals.values()).filter(
       entry => entry.sessionId === sessionId && entry.status === 'pending'
     );
     let pruned = false;
     for (const entry of pendingEntries) {
-      const toolUseFilePath = this.findPendingApprovalToolUseFile(entry.id, sessionId);
-      if (!toolUseFilePath) {
+      const resolution = this.findExactIdToolUseResolution(entry.id, sessionId);
+      if (!resolution?.terminal) {
         continue;
       }
-      try {
-        const parsed = JSON.parse(fs.readFileSync(toolUseFilePath, 'utf8')) as Record<string, any>;
-        if (!this.findNewerEquivalentResolvedToolUse(toolUseFilePath, parsed)) {
-          continue;
-        }
-        this.pendingApprovals.delete(entry.id);
-        pruned = true;
-        void this.reconcileSupersededToolUseApproval(toolUseFilePath, parsed, entry.id, sessionId);
-      } catch {
-        continue;
-      }
+      this.pendingApprovals.delete(entry.id);
+      pruned = true;
+      void this.reconcileExactIdToolUseDuplicates(entry.id, sessionId, resolution);
     }
     if (pruned) {
       const remaining = Array.from(this.pendingApprovals.values()).some(
@@ -698,7 +591,7 @@ export class PausedToolService {
     try {
       matchingFiles = fs
         .readdirSync(toolUseDir)
-        .filter(fileName => fileName.endsWith('.json') && fileName.includes(`_${entry.id}`));
+        .filter(fileName => fileName.endsWith(`_${entry.id}.json`));
     } catch {
       return true;
     }
@@ -806,7 +699,14 @@ export class PausedToolService {
     if (metadataStatus === 'pending') {
       return false;
     }
-    if (metadataStatus === 'approved' || metadataStatus === 'rejected') {
+    if (
+      metadataStatus === 'approved' ||
+      metadataStatus === 'rejected' ||
+      metadataStatus === 'completed' ||
+      metadataStatus === 'expired' ||
+      metadataStatus === 'cancelled' ||
+      metadataStatus === 'failed'
+    ) {
       return true;
     }
 
@@ -820,7 +720,9 @@ export class PausedToolService {
     if (
       approvalStatus === 'approved' ||
       approvalStatus === 'rejected' ||
-      approvalStatus === 'not_required'
+      approvalStatus === 'not_required' ||
+      approvalStatus === 'expired' ||
+      approvalStatus === 'cancelled'
     ) {
       return true;
     }
@@ -838,6 +740,94 @@ export class PausedToolService {
     }
 
     return false;
+  }
+
+  private findExactIdToolUseResolution(
+    toolExecutionId: string,
+    sessionId?: string
+  ): ExactIdToolUseResolution | null {
+    const filePaths = this.findToolUseFilesForExactExecutionId(toolExecutionId, sessionId);
+    if (filePaths.length === 0) {
+      return null;
+    }
+    const records: ExactIdToolUseRecord[] = [];
+    for (const filePath of filePaths) {
+      try {
+        const record = JSON.parse(fs.readFileSync(filePath, 'utf8')) as Record<string, any>;
+        records.push({ filePath, record });
+      } catch {
+        // An unreadable sibling cannot prove terminal state. Keep scanning exact-ID records.
+      }
+    }
+    if (records.length === 0) {
+      return null;
+    }
+    const terminal = [...records].reverse().find(({ record }) =>
+      this.isResolvedApprovalRecord(record)
+    );
+    return { records, terminal: terminal ?? null };
+  }
+
+  private async reconcileExactIdToolUseDuplicates(
+    toolExecutionId: string,
+    sessionId: string | undefined,
+    resolution: ExactIdToolUseResolution
+  ): Promise<void> {
+    const terminal = resolution.terminal;
+    if (!terminal) {
+      return;
+    }
+    const terminalMetadata =
+      terminal.record.metadata && typeof terminal.record.metadata === 'object'
+        ? (terminal.record.metadata as Record<string, any>)
+        : {};
+    const terminalResponse =
+      terminal.record.response && typeof terminal.record.response === 'object'
+        ? (terminal.record.response as Record<string, any>)
+        : terminal.record.response;
+    const terminalStatus =
+      this.normalizeNonEmptyString(terminalMetadata.status) ??
+      this.normalizeNonEmptyString(terminalResponse?.status) ??
+      'completed';
+    const terminalApprovalStatus =
+      this.normalizeNonEmptyString(terminalMetadata.approvalStatus) ??
+      (terminalStatus === 'rejected' || terminalStatus === 'expired'
+        ? terminalStatus
+        : 'approved');
+
+    for (const sibling of resolution.records) {
+      if (sibling.filePath === terminal.filePath || this.isResolvedApprovalRecord(sibling.record)) {
+        continue;
+      }
+      const siblingMetadata =
+        sibling.record.metadata && typeof sibling.record.metadata === 'object'
+          ? (sibling.record.metadata as Record<string, any>)
+          : {};
+      const reconciled = {
+        ...sibling.record,
+        response: terminalResponse,
+        isError: terminal.record.isError === true,
+        metadata: {
+          ...siblingMetadata,
+          status: terminalStatus,
+          approvalStatus: terminalApprovalStatus,
+          isExecuting: false,
+          ...(this.normalizeNonEmptyString(terminalMetadata.completedAt)
+            ? { completedAt: terminalMetadata.completedAt }
+            : {}),
+          ...(this.normalizeNonEmptyString(terminalMetadata.resolvedAt)
+            ? { resolvedAt: terminalMetadata.resolvedAt }
+            : {}),
+          resolutionSourceToolUseFile: path.basename(terminal.filePath),
+        },
+      };
+      await this.atomicWriteToolUseJson(sibling.filePath, reconciled);
+    }
+
+    this.pendingApprovals.delete(toolExecutionId);
+    await this.deleteFromStorage(toolExecutionId);
+    this.resolvedApprovalTombstones.set(toolExecutionId, Date.now());
+    this.syncSessionPendingApproval(sessionId);
   }
 
   private hasPersistedRespondToUser(sessionPath: string, afterRequestedAt?: string): boolean {
@@ -1099,52 +1089,14 @@ export class PausedToolService {
     if (
       entry.status !== 'pending' ||
       !entry.sessionId ||
+      !this.approvalNotifier ||
       this.emailApprovalNotificationsSent.has(entry.id)
     ) {
       return;
     }
     this.emailApprovalNotificationsSent.add(entry.id);
     try {
-      const { TaskEmailRelayService } = await import('../task/task-email-relay-service');
-      const emailRelayService = container.resolve(TaskEmailRelayService);
-      const result = await emailRelayService.postToolApprovalRequest(
-        entry.sessionId,
-        {
-          id: entry.id,
-          agentId: entry.agentId,
-          toolName: entry.toolName,
-          presentation: entry.presentation,
-          ...(entry.approvalRequest ? { approvalRequest: entry.approvalRequest } : {}),
-          ...(typeof entry.riskScore === 'number' ? { riskScore: entry.riskScore } : {}),
-          ...(entry.previewPayload ? { previewPayload: entry.previewPayload } : {}),
-          ...(entry.preview ? { preview: entry.preview } : {}),
-        },
-        {
-          sessionPath: entry.sessionPath,
-        }
-      );
-      if (result.sent) {
-        console.log('📨 [PausedToolService] Emailed pending approval:', {
-          id: entry.id.slice(0, 8),
-          sessionId: entry.sessionId,
-          toolName: entry.toolName,
-        });
-      } else if (result.reason === 'no_target') {
-        console.warn('⚠️ [PausedToolService] No email relay target for pending approval:', {
-          id: entry.id.slice(0, 8),
-          sessionId: entry.sessionId,
-          sessionPath: entry.sessionPath,
-          toolName: entry.toolName,
-        });
-      } else if (result.reason) {
-        console.warn('⚠️ [PausedToolService] Failed to email pending approval:', {
-          id: entry.id.slice(0, 8),
-          sessionId: entry.sessionId,
-          reason: result.reason,
-          statusCode: result.statusCode,
-          error: result.error,
-        });
-      }
+      await this.approvalNotifier.notifyPendingApproval(entry);
     } catch (error) {
       console.warn('⚠️ [PausedToolService] Failed to notify email relay for pending approval:', {
         id: entry.id.slice(0, 8),
@@ -1164,6 +1116,7 @@ export class PausedToolService {
   getPendingApproval(toolExecutionId: string): PendingApprovalEntry | undefined {
     const entry = this.pendingApprovals.get(toolExecutionId);
     if (entry?.sessionId) {
+      this.pruneResolvedDuplicateSessionApprovals(entry.sessionId);
       this.pruneFinalizedSessionApprovals(entry.sessionId);
     }
     return this.pendingApprovals.get(toolExecutionId);
@@ -1186,6 +1139,21 @@ export class PausedToolService {
     options?: { sessionId?: string }
   ): Promise<PendingApprovalEntry | null> {
     if (this.hasRecentResolvedApprovalTombstone(toolExecutionId)) {
+      return null;
+    }
+    const exactIdResolution = this.findExactIdToolUseResolution(
+      toolExecutionId,
+      options?.sessionId
+    );
+    if (exactIdResolution?.terminal) {
+      const resolvedSessionId =
+        options?.sessionId ??
+        path.basename(path.dirname(path.dirname(exactIdResolution.terminal.filePath)));
+      await this.reconcileExactIdToolUseDuplicates(
+        toolExecutionId,
+        resolvedSessionId,
+        exactIdResolution
+      );
       return null;
     }
     const existing = this.pendingApprovals.get(toolExecutionId);
@@ -1233,27 +1201,6 @@ export class PausedToolService {
         metadataStatus === 'pending' ||
         approvalStatus === 'pending';
       if (!isStillPending) {
-        return null;
-      }
-
-      const newerEquivalentToolUse = this.findNewerEquivalentResolvedToolUse(
-        toolUseFilePath,
-        parsed
-      );
-      if (newerEquivalentToolUse) {
-        const sessionPath = path.dirname(path.dirname(toolUseFilePath));
-        const sessionId = path.basename(sessionPath);
-        await this.reconcileSupersededToolUseApproval(
-          toolUseFilePath,
-          parsed,
-          toolExecutionId,
-          sessionId
-        );
-        console.log('[PausedToolService] Reconciled superseded pending approval', {
-          toolExecutionId,
-          sessionId,
-          newerEquivalentToolUse,
-        });
         return null;
       }
 
@@ -1510,7 +1457,7 @@ export class PausedToolService {
     if (!sessionId) {
       return [];
     }
-    this.pruneSupersededSessionApprovals(sessionId);
+    this.pruneResolvedDuplicateSessionApprovals(sessionId);
     this.pruneFinalizedSessionApprovals(sessionId);
     const all = Array.from(this.pendingApprovals.values());
     let filtered = all.filter(entry => entry.sessionId === sessionId && entry.status === 'pending');
@@ -1533,7 +1480,7 @@ export class PausedToolService {
     if (!sessionId) {
       return null;
     }
-    this.pruneSupersededSessionApprovals(sessionId);
+    this.pruneResolvedDuplicateSessionApprovals(sessionId);
     this.pruneFinalizedSessionApprovals(sessionId);
     const latestPendingEntry =
       Array.from(this.pendingApprovals.values())
@@ -1695,13 +1642,25 @@ export class PausedToolService {
     toolExecutionId: string,
     sessionId?: string
   ): string | null {
+    const resolution = this.findExactIdToolUseResolution(toolExecutionId, sessionId);
+    if (!resolution || resolution.terminal) {
+      return null;
+    }
+    return resolution.records[resolution.records.length - 1]?.filePath ?? null;
+  }
+
+  private findToolUseFilesForExactExecutionId(
+    toolExecutionId: string,
+    sessionId?: string
+  ): string[] {
     const userDataPath = this.normalizeNonEmptyString(
       (this.storageManager as unknown as { userDataPath?: unknown }).userDataPath
     );
     if (!userDataPath) {
-      return null;
+      return [];
     }
     const agentsRoot = path.join(userDataPath, 'agents');
+    const suffix = `_${toolExecutionId}.json`;
     try {
       const agentIds = fs.readdirSync(agentsRoot);
       const matches: string[] = [];
@@ -1713,9 +1672,7 @@ export class PausedToolService {
           }
           const files = fs
             .readdirSync(toolUseDir)
-            .filter(
-              fileName => fileName.endsWith('.json') && fileName.includes(`_${toolExecutionId}`)
-            )
+            .filter(fileName => fileName.endsWith(suffix))
             .sort();
           for (const fileName of files) {
             matches.push(path.join(toolUseDir, fileName));
@@ -1735,18 +1692,16 @@ export class PausedToolService {
           }
           const files = fs
             .readdirSync(toolUseDir)
-            .filter(
-              fileName => fileName.endsWith('.json') && fileName.includes(`_${toolExecutionId}`)
-            )
+            .filter(fileName => fileName.endsWith(suffix))
             .sort();
           for (const fileName of files) {
             matches.push(path.join(toolUseDir, fileName));
           }
         }
       }
-      return matches.length > 0 ? matches[matches.length - 1]! : null;
+      return matches.sort();
     } catch {
-      return null;
+      return [];
     }
   }
 }

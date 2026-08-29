@@ -60,6 +60,17 @@ export function configureMobileNotificationSetup(): void {
 
   void Notifications.setNotificationCategoryAsync('task_actions', [
     {
+      identifier: 'reply',
+      buttonTitle: 'Reply',
+      options: {
+        opensAppToForeground: false,
+      },
+      textInput: {
+        submitButtonTitle: 'Send',
+        placeholder: 'Type your reply...',
+      },
+    },
+    {
       identifier: 'add_todo',
       buttonTitle: 'Add Todo',
       options: { opensAppToForeground: false },
@@ -86,6 +97,17 @@ export function configureMobileNotificationSetup(): void {
 
   void Notifications.setNotificationCategoryAsync('todo_actions', [
     {
+      identifier: 'reply',
+      buttonTitle: 'Reply',
+      options: {
+        opensAppToForeground: false,
+      },
+      textInput: {
+        submitButtonTitle: 'Send',
+        placeholder: 'Type your reply...',
+      },
+    },
+    {
       identifier: 'reopen_todo',
       buttonTitle: 'Reopen Todo',
       options: { opensAppToForeground: false },
@@ -111,11 +133,6 @@ export function configureMobileNotificationSetup(): void {
         submitButtonTitle: 'Send',
         placeholder: 'Clarify what the agent should do…',
       },
-    },
-    {
-      identifier: 'view_session',
-      buttonTitle: 'View Session',
-      options: { opensAppToForeground: true },
     },
   ]);
 }

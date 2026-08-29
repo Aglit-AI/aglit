@@ -3,6 +3,7 @@ import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { memo, useCallback } from 'react';
 
 import type { SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
+import { isNativeApprovalPausedAction } from '@aglit-ai/types';
 
 import { ToolDetailDialog } from '../ToolDetailDialog';
 
@@ -80,7 +81,7 @@ export const ChatToolApprovalDialog = memo(function ChatToolApprovalDialog({
   }, [onDismiss, pendingApproval, trackChatInteraction]);
 
   const handleApprove = useCallback(() => {
-    if (!pendingApproval) {
+    if (!isNativeApprovalPausedAction(pendingApproval)) {
       return;
     }
     const approvalId = pendingApproval.id;
@@ -91,13 +92,9 @@ export const ChatToolApprovalDialog = memo(function ChatToolApprovalDialog({
         pendingApproval.tool?.presentation?.resolvedToolId ??
         undefined,
     });
-    handleClose();
-    const manualActionId =
-      pendingApproval.type === 'manual'
-        ? (pendingApproval.manualActions?.[0]?.id ?? undefined)
-        : undefined;
-    void onApproveTool(approvalId, { pendingApproval, manualActionId });
-  }, [handleClose, onApproveTool, pendingApproval, trackChatInteraction]);
+    onDismiss();
+    void onApproveTool(approvalId, { pendingApproval });
+  }, [onApproveTool, onDismiss, pendingApproval, trackChatInteraction]);
 
   const handleReject = useCallback(() => {
     if (!pendingApproval) {
@@ -110,11 +107,11 @@ export const ChatToolApprovalDialog = memo(function ChatToolApprovalDialog({
         pendingApproval.tool?.presentation?.resolvedToolId ??
         undefined,
     });
-    handleClose();
+    onDismiss();
     void onRequestToolRejection(pendingApproval.id, {
       pendingApproval,
     });
-  }, [handleClose, onRequestToolRejection, pendingApproval, trackChatInteraction]);
+  }, [onDismiss, onRequestToolRejection, pendingApproval, trackChatInteraction]);
 
   if (!pendingApproval || !shouldShow || !approvalExecution) {
     return null;

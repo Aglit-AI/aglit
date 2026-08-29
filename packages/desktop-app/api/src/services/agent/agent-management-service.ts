@@ -38,6 +38,7 @@ import {
   persistSessionAgentSnapshot,
 } from '../chat/session-agent-snapshot';
 import { writeSessionConfigFile } from '../chat/session-config-utils';
+import { isSessionPersistentlyTerminal } from '../chat/session-lifecycle-state-service';
 import { stampDeferredToolSoftTimeout } from '../tool/deferred-tool-execution-hints';
 import { buildDeferredPendingReceipt } from '../tool/deferred-tool-result-contract';
 import { appendSessionTimelineEntry, ensureSessionTimeline } from '../chat/session-timeline-log';
@@ -94,6 +95,15 @@ type SystemSettingsServiceLike = {
   getToolApprovalMode(): Promise<ToolApprovalMode>;
   isBiometricToolApprovalEnabled(): Promise<boolean>;
 };
+
+class DuplicateToolExecutionIdError extends Error {
+  readonly code = 'DUPLICATE_TOOL_EXECUTION_ID';
+
+  constructor(readonly toolExecutionId: string) {
+    super(`Tool execution id already exists: ${toolExecutionId}`);
+    this.name = 'DuplicateToolExecutionIdError';
+  }
+}
 import {
   ApprovalIntentClassifier,
   type ApprovalIntentClassification,
@@ -1756,9 +1766,13 @@ export class AgentManagementService {
       return remaining > 0 ? remaining : 1000;
     }
 
-    // For infinite-timeout tools, only auto-recover quick-turn p1_custom invokes.
+    // A deferred execution must always have a bounded recovery path. The provider-facing
+    // response has already returned at this point, so leaving the execution registered forever
+    // strands retired runtime generations and retains the tool/provider resources they own.
+    // Explicitly long-running custom tools are handled below; ordinary first-party actions use
+    // the default recovery budget.
     if (toolId !== 'p1_custom') {
-      return null;
+      return Math.max(5_000, DEFERRED_TOOL_RECOVERY_TIMEOUT_SECONDS * 1000);
     }
     const action = typeof toolArgs?.action === 'string' ? toolArgs.action.trim() : '';
     if (action !== 'invoke') {
@@ -5294,224 +5308,26 @@ export class AgentManagementService {
       const isPausedByUser = pauseState?.pausedByUser === true && pauseState.status === 'stopped';
 
       if (isPausedByUser && !userInitiated) {
-        sessionAutoApprove = false;
-
-        if (!requiresApproval) {
-          const customToolId =
-            toolName === 'p1_custom' && typeof args.x_aglit_tool_name === 'string'
-              ? args.x_aglit_tool_name.trim()
-              : '';
-          let resolvedToolId =
-            customToolId || (typeof tool.name === 'string' && tool.name ? tool.name : toolName);
-          let toolDisplayName = tool.displayName || toolName;
-          let pendingToolAppIcon =
-            normalizeOptionalString(tool.appIcon) ??
-            resolveWebsiteFaviconUrl(normalizeOptionalString(tool.website));
-          if (customToolId) {
-            try {
-              const toolsProvider = this.requireToolsProviderService();
-              const customTool = await toolsProvider.getTool(customToolId);
-              const resolvedCustomName =
-                customTool?.displayName?.trim() || customTool?.name?.trim() || customToolId;
-              toolDisplayName = resolvedCustomName || toolDisplayName;
-              pendingToolAppIcon =
-                normalizeOptionalString(customTool?.appIcon) ??
-                pendingToolAppIcon ??
-                resolveWebsiteFaviconUrl(normalizeOptionalString(customTool?.website));
-            } catch {
-              // Fall back to the gateway display name if resolution fails.
-            }
-          }
-          const toolPresentation = await this.applySchemaActionPresentation({
-            toolName,
-            args,
-            displayName: toolDisplayName,
-            resolvedToolId,
-            appIcon: pendingToolAppIcon,
-          });
-          toolDisplayName = toolPresentation.displayName;
-          resolvedToolId = toolPresentation.resolvedToolId;
-          pendingToolAppIcon = toolPresentation.appIcon;
-          const pendingToolAppId =
-            toolPresentation.appId ?? toolPresentation.desktopAppleBundleId ?? null;
-
-          const streamIdentityHints = await this.resolvePendingApprovalStreamIdentity({
-            agentId,
-            sessionId: requestSessionId,
-            toolName,
-            resolvedToolId,
-            args,
-          });
-
-          let argsWithPreview = args;
-          let pendingToolPreviewPayload: Record<string, unknown> | null = null;
-          const hasExplicitApprovalImage = Boolean(
-            normalizeOptionalString(args.x_aglit_ai_tool_approval_image)
-          );
-          if (!hasExplicitApprovalImage) {
-            try {
-              const toolsProvider = this.requireToolsProviderService();
-              const previewMeta = await toolsProvider.getToolPreview(
-                resolvedToolId,
-                args,
-                requestSessionId
-              );
-              if (previewMeta) {
-                customToolPreviewDebugLog('single-tool pending preview hit', {
-                  toolName,
-                  resolvedToolId,
-                  previewKeys: Object.keys(previewMeta),
-                });
-                const { previewPayload, argsPatch } = splitToolPreviewPayloadMeta(previewMeta);
-                if (previewPayload) {
-                  pendingToolPreviewPayload = previewPayload;
-                }
-                if (argsPatch) {
-                  argsWithPreview = { ...args, ...argsPatch };
-                }
-              }
-              if (!previewMeta) {
-                customToolPreviewDebugLog('single-tool pending preview miss', {
-                  toolName,
-                  resolvedToolId,
-                });
-              }
-            } catch {
-              // Preview computation is best-effort, ignore failures
-              customToolPreviewDebugLog('single-tool pending preview error', {
-                toolName,
-                resolvedToolId,
-              });
-            }
-          }
-          argsWithPreview = await this.enrichPendingApprovalPreviewArgs({
-            agentId,
-            sessionId: requestSessionId,
-            resolvedToolId,
-            args,
-            previewArgs: argsWithPreview,
-          });
-          pendingToolPreviewPayload = await this.enrichPendingApprovalPreviewPayload({
-            agentId,
-            sessionId: requestSessionId,
-            resolvedToolId,
-            args,
-            previewPayload: pendingToolPreviewPayload,
-          });
-
-          const pendingEntry: PendingApprovalEntry = {
-            id: effectiveRequestedToolExecutionId ?? crypto.randomUUID(),
-            agentId,
-            toolName,
-            presentation: createToolPresentation({
-              toolName,
-              resolvedToolId,
-              displayName: toolDisplayName,
-              actionLabel: toolPresentation.actionLabel,
-              appIcon: pendingToolAppIcon,
-              appId: pendingToolAppId,
-            }),
-            arguments: argsWithPreview,
-            sessionId: requestSessionId,
-            sessionPath,
-            requestedAt: new Date().toISOString(),
-            status: 'pending',
-            message: 'Session paused by user',
-            approvalRequest: 'Session paused by user. Resume to continue.',
-            ...(typeof normalizedToolRiskScore === 'number'
-              ? { riskScore: normalizedToolRiskScore }
-              : {}),
-            ...(pendingToolAppId ? { appId: pendingToolAppId } : {}),
-            ...(pendingToolPreviewPayload ? { previewPayload: pendingToolPreviewPayload } : {}),
-            isRemoteSession: Boolean((req as any).remoteSession),
-            pausedType: 'manual',
-            manualActions: [
-              { id: 'resume', label: 'Resume' },
-              { id: 'keep_paused', label: 'Keep Paused' },
-            ],
-            ...streamIdentityHints,
-          };
-
-          if (sessionPath) {
-            await this.logPendingApproval(
-              agentId,
-              toolName,
-              argsWithPreview,
-              pendingEntry,
-              sessionPath
-            );
-          }
-
-          this.toolApprovalService.registerUserInputRequest(pendingEntry);
-
-          if (requestSessionId) {
-            setSessionPendingApproval(requestSessionId, true);
-          }
-
-          verboseLog('⏸️ [AgentManagementService] Session stopped; pausing tool execution:', {
-            toolName,
-            agentId,
-            sessionId: requestSessionId,
-            toolExecutionId: pendingEntry.id,
-          });
-
-          const approvalResult = await this.toolApprovalService.waitForApprovalResolution(
-            pendingEntry.id,
+        const stoppedResult: CallToolResult = {
+          content: [
             {
-              pollIntervalMs: 500,
-            }
-          );
-
-          if (approvalResult.status === 'rejected') {
-            const notCompletedResult: CallToolResult = {
-              content: [
-                {
-                  type: 'text',
-                  text: 'Tool execution was not completed because the session is paused.',
-                },
-              ],
-              isError: false,
-              _meta: {
-                approvalRejected: true,
-                toolNotCompleted: true,
-                pausedByUser: true,
-              },
-            };
-            const rejectionResponse: JSONRPCResponse = {
-              jsonrpc: '2.0',
-              id: req.body.id || null,
-              result: notCompletedResult,
-            };
-            res.status(200).json(rejectionResponse);
-            return;
-          }
-
-          if (approvalResult.status === 'aborted') {
-            const notCompletedResult: CallToolResult = {
-              content: [
-                {
-                  type: 'text',
-                  text: 'Tool execution was not completed because approval was aborted.',
-                },
-              ],
-              isError: false,
-              _meta: {
-                approvalAborted: true,
-                toolNotCompleted: true,
-                pausedByUser: true,
-              },
-            };
-            const abortedResponse: JSONRPCResponse = {
-              jsonrpc: '2.0',
-              id: req.body.id || null,
-              result: notCompletedResult,
-            };
-            res.status(200).json(abortedResponse);
-            return;
-          }
-
-          pendingToolExecutionIdFromApproval = pendingEntry.id;
-        }
+              type: 'text',
+              text: 'Tool execution was cancelled because the session was stopped.',
+            },
+          ],
+          isError: false,
+          _meta: {
+            toolNotCompleted: true,
+            sessionStopped: true,
+          },
+        };
+        const stoppedResponse: JSONRPCResponse = {
+          jsonrpc: '2.0',
+          id: req.body.id || null,
+          result: stoppedResult,
+        };
+        res.status(200).json(stoppedResponse);
+        return;
       }
       if (requiresRuntimeApproval) {
         const customToolId =
@@ -6352,6 +6168,7 @@ export class AgentManagementService {
 
       let timeoutHandle: NodeJS.Timeout | null = null;
       let timeoutPromise: Promise<CallToolResult> | null = null;
+      let cancellationController: AbortController | null = null;
       if (toolTimeoutMs !== null) {
         timeoutPromise = new Promise<CallToolResult>((_, reject) => {
           timeoutHandle = setTimeout(() => {
@@ -6359,6 +6176,7 @@ export class AgentManagementService {
             console.error(
               `⏱️  [AgentManagementService] Tool timeout: ${toolName} (${timeoutLabel})`
             );
+            cancellationController?.abort(new ToolExecutionCancelledError(errorMessage));
             reject(new Error(errorMessage));
           }, toolTimeoutMs);
         });
@@ -6366,7 +6184,7 @@ export class AgentManagementService {
 
       this.throwIfSessionStopped(requestSessionId, 'Tool execution cancelled due to session stop');
 
-      const cancellationController = this.registerActiveToolExecution(
+      cancellationController = this.registerActiveToolExecution(
         requestSessionId,
         toolExecutionId,
         toolName,
@@ -7405,16 +7223,6 @@ export class AgentManagementService {
     if (!requestedId) {
       return null;
     }
-    if (
-      !this.isExecuteToolsWrapperAction({
-        toolName: params.toolName,
-        resolvedToolId: params.resolvedToolId ?? params.toolName,
-        args: params.args,
-      })
-    ) {
-      return requestedId;
-    }
-
     const inActiveExecutionMap = this.isToolExecutionActive(requestedId);
     const inActiveStartMap = this.toolExecutionFileMap.has(requestedId);
     const inPendingApprovals = Boolean(this.toolApprovalService.getPendingApproval(requestedId));
@@ -7424,6 +7232,15 @@ export class AgentManagementService {
     );
     if (!inActiveExecutionMap && !inActiveStartMap && !inPendingApprovals && !inSessionHistory) {
       return requestedId;
+    }
+
+    const isExecuteToolsWrapper = this.isExecuteToolsWrapperAction({
+      toolName: params.toolName,
+      resolvedToolId: params.resolvedToolId ?? params.toolName,
+      args: params.args,
+    });
+    if (!isExecuteToolsWrapper) {
+      throw new DuplicateToolExecutionIdError(requestedId);
     }
 
     const remappedId = crypto.randomUUID();
@@ -10694,8 +10511,13 @@ export class AgentManagementService {
       resolvedToolId,
       toolArgs
     );
+    const approvedExecutionTimeoutMs =
+      toolTimeoutMs ??
+      this.resolveDeferredToolRecoveryTimeoutMillis(resolvedToolId, toolArgs, null, 0);
     const toolTimeoutSeconds =
-      toolTimeoutMs === null ? null : Math.max(1, Math.round(toolTimeoutMs / 1000));
+      approvedExecutionTimeoutMs === null
+        ? null
+        : Math.max(1, Math.round(approvedExecutionTimeoutMs / 1000));
     const timeoutLabel = toolTimeoutSeconds === null ? '∞' : `${toolTimeoutSeconds}s`;
     // Check if we have an SSE response stored for this approval
     const sseResponse = this.sseResponseRegistry.get(toolExecutionId);
@@ -10735,20 +10557,25 @@ export class AgentManagementService {
       const toolStartTime = Date.now();
       let timeoutHandle: NodeJS.Timeout | null = null;
       let timeoutPromise: Promise<CallToolResult> | null = null;
-      if (toolTimeoutMs !== null) {
+      let cancellationController: AbortController | null = null;
+      if (approvedExecutionTimeoutMs !== null) {
         timeoutPromise = new Promise<CallToolResult>((_, reject) => {
           timeoutHandle = setTimeout(() => {
+            const timeoutError = new ToolExecutionCancelledError(
+              `Approved tool execution timed out after ${timeoutLabel}`
+            );
             console.error(
               `⏱️  [AgentManagementService] Approved tool timed out: ${resolvedToolId} (${timeoutLabel})`
             );
-            reject(new Error(`Tool execution timed out after ${timeoutLabel}`));
-          }, toolTimeoutMs);
+            cancellationController?.abort(timeoutError);
+            reject(timeoutError);
+          }, approvedExecutionTimeoutMs);
         });
       }
 
       this.throwIfSessionStopped(sessionId, 'Tool execution cancelled due to session stop');
 
-      const cancellationController = this.registerActiveToolExecution(
+      cancellationController = this.registerActiveToolExecution(
         sessionId,
         toolExecutionId,
         resolvedToolId,
@@ -11947,7 +11774,11 @@ export class AgentManagementService {
   }): Promise<void> {
     const { agentId, sessionId, sessionPath, toolName, toolResult } = options;
 
-    if (wasSessionFinalized(sessionId) || wasSessionClarificationRequested(sessionId)) {
+    if (
+      wasSessionFinalized(sessionId) ||
+      wasSessionClarificationRequested(sessionId) ||
+      isSessionPersistentlyTerminal(sessionId, agentId, sessionPath)
+    ) {
       verboseLog('🔄 [AgentManagementService] Skipping resume for already-finalized session', {
         agentId,
         sessionId,
@@ -12040,7 +11871,11 @@ export class AgentManagementService {
       return;
     }
 
-    if (wasSessionFinalized(sessionId) || wasSessionClarificationRequested(sessionId)) {
+    if (
+      wasSessionFinalized(sessionId) ||
+      wasSessionClarificationRequested(sessionId) ||
+      isSessionPersistentlyTerminal(sessionId, agentId, sessionPath)
+    ) {
       verboseLog(
         '🔄 [AgentManagementService] Skipping deferred resume for already-finalized session',
         {

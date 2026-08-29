@@ -101,6 +101,23 @@ describe('hasPersistedPendingApproval', () => {
     ).toBe(true);
   });
 
+  it('does not classify a raw user-input waiter as a persisted approval', () => {
+    expect(
+      hasPersistedPendingApproval({
+        authoritativeConversation: {
+          id: 'session-1',
+          pausedAction: {
+            id: 'clarification-1',
+            status: 'pending',
+            type: 'manual',
+          },
+        },
+        authoritativeHydratedAt: 123,
+        fallbackConversations: [],
+      })
+    ).toBe(false);
+  });
+
   it('uses persisted fallback signals only before authoritative hydration completes', () => {
     expect(
       hasPersistedPendingApproval({
@@ -277,6 +294,20 @@ describe('isPendingApprovalExecution', () => {
     expect(isResolvedApprovalExecution(execution)).toBe(true);
     expect(isPendingApprovalExecution(execution)).toBe(false);
   });
+
+  it.each(['request_clarification', 'respond_to_user'])(
+    'does not rebuild a %s input waiter as an approval',
+    action => {
+      const execution = buildExecution({
+        toolName: 'p1_system',
+        arguments: { action },
+        approvalStatus: 'pending',
+        result: 'PENDING_APPROVAL',
+        requiresApproval: true,
+      });
+      expect(isPendingApprovalExecution(execution)).toBe(false);
+    }
+  );
 });
 
 describe('shouldQueueTextInputForPendingApproval', () => {

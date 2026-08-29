@@ -31,7 +31,7 @@ import {
   type ActiveSessionsChangeReason,
 } from '../services/chat/chat-orchestrator-service';
 import { coldStopResidentProviderProcessesForSession } from '../services/chat/provider-process-tree-service';
-import { persistSessionPausedByUser } from '../services/chat/session-pause-state-service';
+import { persistSessionTerminalState } from '../services/chat/session-lifecycle-state-service';
 import { updateSessionVoiceMode } from '../services/chat/chat-history-service';
 import { PendingUserMessageService } from '../services/chat/pending-user-message-service';
 import { SessionTodoService } from '../services/chat/session-todo-service';
@@ -1141,7 +1141,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       }
 
       markSessionAsUserCancelled(sessionId);
-      await persistSessionPausedByUser(sessionId, resolvedAgentId);
+      await persistSessionTerminalState(sessionId, 'stopped', { agentId: resolvedAgentId });
       const coldStoppedProviders = coldStopPersistedProviderInvocationsForSession(sessionId);
       const coldStoppedResidentTrees = await coldStopResidentProviderProcessesForSession(sessionId);
       const killed = killProcessBySessionId(sessionId, 'SIGTERM');

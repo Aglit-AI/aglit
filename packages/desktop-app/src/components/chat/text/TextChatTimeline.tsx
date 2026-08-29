@@ -16,6 +16,7 @@ import type {
   SubsessionSummary,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
+import { isNativeApprovalPausedAction } from '@aglit-ai/types';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   AlertCircle,
@@ -55,6 +56,7 @@ import {
   isToolHiddenFromConversation,
   mergeTimelineToolExecutions as mergeTimelineToolExecutionRecord,
   resolveToolTimelineTimestamp,
+  sortTimelineRecordsByTimestamp,
   toTimelineTimestampValue as toTimestampValue,
 } from '../timelineModel';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
@@ -231,6 +233,19 @@ const isAssistantFinalMessage = (
   );
 };
 
+const isAssistantSpeakMessage = (
+  message: SessionConversation['messages'][number] | null | undefined
+): boolean => {
+  if (!message || message.role !== 'assistant') {
+    return false;
+  }
+  const metadata =
+    message.metadata && typeof message.metadata === 'object'
+      ? (message.metadata as Record<string, unknown>)
+      : undefined;
+  return metadata?.fromSpeakTool === true;
+};
+
 const assistantFinalPreference = (
   message: SessionConversation['messages'][number] | null | undefined
 ): number => {
@@ -371,30 +386,9 @@ export function buildTimelineItems(
   const visibleMessages = includeHiddenMessages
     ? allMessages
     : allMessages.filter(message => message.hidden !== true);
-  // Provider clocks can precede the user event they causally follow. Preserve that user boundary
-  // while still allowing a later user interruption to slot ahead of subsequent assistant output.
-  let precedingUserTimestamp: number | null = null;
-  const orderedVisibleMessages = visibleMessages
-    .map((message, index) => {
-      const timestamp = toTimestampValue(message.timestamp) ?? index;
-      if (message.role === 'user') {
-        precedingUserTimestamp = timestamp;
-        return { message, index, orderTimestamp: timestamp };
-      }
-      const orderTimestamp =
-        message.role === 'assistant' &&
-        precedingUserTimestamp !== null &&
-        timestamp < precedingUserTimestamp
-          ? precedingUserTimestamp + (index + 1) / 10_000
-          : timestamp;
-      return { message, index, orderTimestamp };
-    })
-    .sort((left, right) =>
-      left.orderTimestamp === right.orderTimestamp
-        ? left.index - right.index
-        : left.orderTimestamp - right.orderTimestamp
-    )
-    .map(entry => entry.message);
+  // Timestamps are authoritative across same-session follow-up runs. Provider timeline
+  // sequences can restart at one, so they are only used to break exact timestamp ties.
+  const orderedVisibleMessages = sortTimelineRecordsByTimestamp(visibleMessages);
   const userIndices = orderedVisibleMessages
     .map((message, index) => (message.role === 'user' ? index : -1))
     .filter(index => index >= 0);
@@ -2076,6 +2070,19 @@ export const collapseAssistantTimelineItems = (
 
     const message = item.data as AssistantChainMessage;
     if (message?.role === 'assistant') {
+      const latestActiveMessage =
+        activeAssistant?.chainEntries[activeAssistant.chainEntries.length - 1] ?? null;
+      if (
+        activeAssistant &&
+        activeAssistant.chainEntries.some(entry =>
+          isAssistantSpeakMessage(entry as SessionMessage)
+        ) &&
+        !isSameAssistantMessage(latestActiveMessage, message)
+      ) {
+        // A speak action is a visible progress update, not the end of the active run. Keep later
+        // thoughts and tools in a new card so they can continue appearing live beneath it.
+        flushAssistantChain();
+      }
       const activeChainHasToolActivity = activeAssistant?.chainEntries.some(entry =>
         Array.isArray(entry.tools)
           ? (entry.tools as ToolExecutionRecord[]).some(tool => {
@@ -3857,7 +3864,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   }, [streamingPreviewVisible, trackTimelineEvent]);
 
   const pendingApprovalBannerElement =
-    pendingApproval && canOpenApprovalDialog ? (
+    isNativeApprovalPausedAction(pendingApproval) && canOpenApprovalDialog ? (
       <div
         className={`mt-4 flex w-full justify-start ${timelineMessagePaddingClass}`}
         data-testid="tool-approval-banner"
@@ -3865,14 +3872,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         <div className="chat-message-agent-bubble chat-message-font w-full max-w-[720px] flex items-center gap-3 rounded-3xl border px-4 py-4 !border-black !bg-black !text-white">
           <div className="min-w-0 flex-1">
             <p className="text-sm font-semibold text-white">
-              {pendingApproval.type === 'manual'
-                ? t('chat.timeline.manualActionRequired')
-                : t('chat.timeline.toolApprovalPending')}
+              {t('chat.timeline.toolApprovalPending')}
             </p>
             <p className="text-xs text-white/75">
-              {pendingApproval.type === 'manual'
-                ? t('chat.timeline.completeManualStep')
-                : t('chat.timeline.reviewRequestApproveReject')}
+              {t('chat.timeline.reviewRequestApproveReject')}
             </p>
           </div>
           <button

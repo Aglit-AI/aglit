@@ -420,6 +420,92 @@ describe('PausedToolService pending-approval session sync', () => {
     fs.rmSync(tempRoot, { recursive: true, force: true });
   });
 
+  it('makes terminal state dominate a later pending duplicate with the same exact id', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'paused-tool-exact-id-terminal-'));
+    const toolExecutionId = 'c270a444-41cb-49fa-a2c1-43d09f281560';
+    const sessionId = 'session-exact-id-terminal';
+    const toolUsePath = path.join(tempRoot, 'agents', 'agent-1', 'sessions', sessionId, 'tool-use');
+    fs.mkdirSync(toolUsePath, { recursive: true });
+    const completedPath = path.join(
+      toolUsePath,
+      `2026-08-29T10-00-12Z_${toolExecutionId}.json`
+    );
+    const duplicatePendingPath = path.join(
+      toolUsePath,
+      `2026-08-29T10-01-03Z_${toolExecutionId}.json`
+    );
+    const request = {
+      toolName: 'p1_terminal',
+      arguments: { command: 'POST_DEPLOY_FINAL_APPROVAL_E2E_1787997600' },
+    };
+    fs.writeFileSync(
+      completedPath,
+      JSON.stringify({
+        request,
+        response: { content: [{ type: 'text', text: 'completed' }], isError: false },
+        metadata: {
+          id: toolExecutionId,
+          agentId: 'agent-1',
+          status: 'completed',
+          approvalStatus: 'approved',
+          completedAt: '2026-08-29T10:00:13.000Z',
+          isExecuting: false,
+        },
+      }),
+      'utf8'
+    );
+    fs.writeFileSync(
+      duplicatePendingPath,
+      JSON.stringify({
+        request,
+        response: { status: 'pending_approval' },
+        metadata: {
+          id: toolExecutionId,
+          agentId: 'agent-1',
+          requestedAt: new Date().toISOString(),
+          status: 'pending',
+          approvalStatus: 'pending',
+          isExecuting: true,
+          presentation: { resolvedToolId: 'p1_terminal', displayName: 'Terminal' },
+        },
+      }),
+      'utf8'
+    );
+
+    const staleEntry = buildEntry({
+      id: toolExecutionId,
+      agentId: 'agent-1',
+      toolName: 'p1_terminal',
+      sessionId,
+      sessionPath: path.dirname(toolUsePath),
+      requestedAt: new Date().toISOString(),
+    });
+    const { storage } = createStorageMock({ [toolExecutionId]: staleEntry });
+    const service = new PausedToolService({ ...storage, userDataPath: tempRoot } as any);
+    await service.ensureStorageLoaded();
+
+    const entry = await service.rehydratePendingApproval(toolExecutionId, { sessionId });
+    const sessionEntries = await service.rehydratePendingApprovalsForSession(sessionId);
+    const reconciledDuplicate = JSON.parse(fs.readFileSync(duplicatePendingPath, 'utf8'));
+
+    expect(entry).toBeNull();
+    expect(sessionEntries).toEqual([]);
+    expect(service.getPendingApproval(toolExecutionId)).toBeUndefined();
+    expect(reconciledDuplicate.metadata).toEqual(
+      expect.objectContaining({
+        status: 'completed',
+        approvalStatus: 'approved',
+        isExecuting: false,
+        resolutionSourceToolUseFile: path.basename(completedPath),
+      })
+    );
+    expect(reconciledDuplicate.response).toEqual(
+      expect.objectContaining({ isError: false })
+    );
+
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  });
+
   it('does not resurrect a just-consumed approval from stale tool-use state', async () => {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'paused-tool-consumed-race-'));
     const toolExecutionId = 'approval-consumed';

@@ -11,6 +11,7 @@ import type {
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { deliverAssistantTimelineMessage } from '../../../../chat/assistant-message-delivery';
 import { ChatHistoryService } from '../../../../chat/chat-history-service';
 import { SessionTodoService } from '../../../../chat/session-todo-service';
 import { PathManager } from '../../../../../utils/path-manager';
@@ -465,6 +466,24 @@ export class TodoTool extends BaseTool {
       const proofFrameSummary = proof.proof.framePath
         ? `\nScreenshot: ${proof.proof.framePath}`
         : '';
+      deliverAssistantTimelineMessage({
+        agentId,
+        sessionId,
+        content: `✅ ${updatedItem.content}\n${trimmedCompletionSummary!}`,
+        source: 'todo_completed',
+        metadata: {
+          todoId: updatedItem.id,
+          completionSummary: trimmedCompletionSummary!,
+        },
+        ...(proof.proof.framePath
+          ? {
+              proof: {
+                imageAssetUri: proof.proof.framePath,
+                caption: updatedItem.content,
+              },
+            }
+          : {}),
+      });
       await this.notifyProofBackedTodoCompleted(
         agentId,
         sessionId,

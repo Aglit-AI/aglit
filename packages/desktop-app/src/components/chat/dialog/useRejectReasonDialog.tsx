@@ -7,6 +7,7 @@
 import { useCallback } from 'react';
 
 import type { SessionPausedAction } from '@aglit-ai/types';
+import { isNativeApprovalPausedAction } from '@aglit-ai/types';
 
 import { Dialog } from '../../Dialog';
 
@@ -34,14 +35,6 @@ interface UseRejectReasonDialogProps {
     reason: string,
     pendingApproval?: SessionPausedAction
   ) => Promise<boolean>;
-  /** Handler to approve/reject manual actions via approvals tool */
-  handleApproveTool: (
-    toolExecutionId: string,
-    options?: {
-      pendingApproval?: SessionPausedAction;
-      manualActionId?: string;
-    }
-  ) => Promise<void>;
   /** Callback to clear sticky pending approval after successful rejection */
   onRejectionComplete?: () => void;
 }
@@ -71,7 +64,6 @@ export function useRejectReasonDialog({
   effectivePendingApproval,
   approvalLoadingState,
   handleRejectTool,
-  handleApproveTool,
   onRejectionComplete,
 }: UseRejectReasonDialogProps): UseRejectReasonDialogResult {
   const handleShowRejectDialog = useCallback(() => {
@@ -122,13 +114,7 @@ export function useRejectReasonDialog({
         options?.pendingApproval ??
         (effectivePendingApproval?.id === toolExecutionId ? effectivePendingApproval : null);
 
-      if (approval && approval.type === 'manual') {
-        const manualActionId =
-          approval.manualActions?.[1]?.id ?? approval.manualActions?.[0]?.id ?? undefined;
-        await handleApproveTool(toolExecutionId, {
-          pendingApproval: approval,
-          manualActionId,
-        });
+      if (approval && !isNativeApprovalPausedAction(approval)) {
         return;
       }
 
@@ -142,7 +128,6 @@ export function useRejectReasonDialog({
     },
     [
       effectivePendingApproval,
-      handleApproveTool,
       handleRejectTool,
       handleShowRejectDialog,
       setRejectReason,

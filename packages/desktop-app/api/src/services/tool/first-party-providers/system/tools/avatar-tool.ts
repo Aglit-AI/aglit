@@ -20,11 +20,7 @@ import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { DesktopService } from '../../../../core/desktop-automation-service';
 import { formatFrontmostWindowSummary } from '../../../../core/window/window-recording-service';
 import { emitEventToSession } from '../../../../chat/chat-orchestrator-service';
-import {
-  appendSessionTimelineEntry,
-  ensureSessionTimeline,
-  readRecentSessionTimelineEntries,
-} from '../../../../chat/session-timeline-log';
+import { deliverAssistantTimelineMessage } from '../../../../chat/assistant-message-delivery';
 import { getCanonicalSessionPath } from '../../../../chat/session-path-resolver';
 import { resolveOsLabel } from '../../../../agent/agent-system-prompt-service';
 import { resolveSessionScopedApprovalImage } from '../../../../agent/approval-image-policy';
@@ -58,20 +54,22 @@ const emitTaskProgressNotification = async (
   context: ToolExecutionContext | undefined,
   statusText: string,
   imageUrl?: string
-): Promise<void> => {
+): Promise<boolean> => {
   const agentId = context?.agentId?.trim();
   const sessionId = context?.sessionId?.trim();
   const body = statusText.trim();
-  if (!agentId || !sessionId || !body || !container.isRegistered(DurableTaskRuntimeStore)) return;
+  if (!agentId || !sessionId || !body || !container.isRegistered(DurableTaskRuntimeStore)) {
+    return false;
+  }
 
   try {
     const runtime = container.resolve(DurableTaskRuntimeStore);
     const checkpoint = await resolveTaskProgressCheckpoint(runtime, context);
-    if (!checkpoint) return;
+    if (!checkpoint) return false;
 
     const taskService = container.resolve(TaskService);
     const task = await taskService.getTaskForExecution(checkpoint.taskId);
-    if (!task) return;
+    if (!task) return false;
     const taskRecord = task as typeof task & { ticketId?: string };
     const ticketId = taskRecord.ticketId?.trim() || undefined;
     const contentEventKey = buildTaskProgressContentEventKey({
@@ -104,7 +102,7 @@ const emitTaskProgressNotification = async (
           contentEventKey,
         },
       });
-      return;
+      return false;
     }
 
     const agentManagement = container.resolve(AgentManagementService);
@@ -136,7 +134,7 @@ const emitTaskProgressNotification = async (
           interval: checkpoint.interval,
         }
       );
-      return;
+      return false;
     }
     await runtime.appendEvent({
       runId: checkpoint.runId,
@@ -156,8 +154,10 @@ const emitTaskProgressNotification = async (
       taskName: task.name,
       content: body,
     });
+    return true;
   } catch (error) {
     console.warn('[AvatarTool] Failed to emit task progress notification:', error);
+    return false;
   }
 };
 
@@ -358,90 +358,12 @@ function estimateSpeechDurationSeconds(text: string): number {
   return Math.max(1.5, Math.min(12, estimated));
 }
 
-function normalizeSpeechTimelineText(text: string): string {
-  return text.trim().toLowerCase().replace(/\s+/g, ' ');
-}
-
 const avatarSessionStorageManager = new FileStorageManager();
 
 function resolveCanonicalAvatarSessionPath(sessionId: string): string {
   return getCanonicalSessionPath(avatarSessionStorageManager, sessionId, {
     ensureDirectory: true,
   });
-}
-
-function persistAvatarSpeechToTimeline(options: {
-  agentId?: string;
-  sessionId?: string;
-  text: string;
-  audioPath?: string | null;
-  source?: string;
-  proof?: { imageAssetUri: string; caption?: string };
-}): void {
-  const { agentId, sessionId, text, audioPath, source = 'avatar_speak', proof } = options;
-  const displayText = text.trim();
-  if (!agentId || !sessionId || !displayText) {
-    return;
-  }
-
-  const sessionPath = resolveCanonicalAvatarSessionPath(sessionId);
-  const normalized = normalizeSpeechTimelineText(displayText);
-
-  try {
-    ensureSessionTimeline(sessionPath);
-    const recentEntries = readRecentSessionTimelineEntries(sessionPath, { limit: 20 });
-    const alreadyLogged = recentEntries.some(entry => {
-      if (entry.role !== 'assistant' || typeof entry.content !== 'string') {
-        return false;
-      }
-      return normalizeSpeechTimelineText(entry.content) === normalized;
-    });
-    if (alreadyLogged) {
-      return;
-    }
-
-    appendSessionTimelineEntry(sessionPath, {
-      role: 'assistant',
-      content: displayText,
-      timestamp: new Date().toISOString(),
-      metadata: {
-        messageType: 'message',
-        fromVoiceSpeech: true,
-        source,
-        ...(audioPath ? { audioPath } : {}),
-        ...(proof
-          ? {
-              proofImageUrl: proof.imageAssetUri,
-              attachments: [
-                {
-                  name: proof.caption?.trim() || 'Progress proof',
-                  mimeType: resolveProofImageMimeType(proof.imageAssetUri),
-                  renderAs: 'image',
-                  sessionAssetUri: proof.imageAssetUri,
-                  previewSessionAssetUri: proof.imageAssetUri,
-                },
-              ],
-            }
-          : {}),
-      },
-    });
-  } catch (error) {
-    console.warn('[AvatarTool] Failed to persist speech to session timeline:', error);
-  }
-}
-
-function resolveProofImageMimeType(imageAssetUri: string): string {
-  switch (path.extname(imageAssetUri.split('?')[0] ?? '').toLowerCase()) {
-    case '.jpg':
-    case '.jpeg':
-      return 'image/jpeg';
-    case '.webp':
-      return 'image/webp';
-    case '.gif':
-      return 'image/gif';
-    default:
-      return 'image/png';
-  }
 }
 
 const DEFAULT_AVATAR_FILE_TTS_TIMEOUT_MS = 20_000;
@@ -1664,16 +1586,21 @@ export class AvatarTool extends BaseTool {
               updatedAt: Date.now(),
             });
           }
-          persistAvatarSpeechToTimeline({
+          deliverAssistantTimelineMessage({
             agentId: context?.agentId,
             sessionId: context?.sessionId,
-            text: displayText,
-            audioPath: streamed || audioSkipped || ttsDegradedReason ? null : audioPath,
+            content: displayText,
             source: force_file
               ? 'avatar_speak_file'
               : streamed
                 ? 'avatar_speak_stream'
                 : 'avatar_speak',
+            metadata: {
+              fromVoiceSpeech: true,
+              ...(streamed || audioSkipped || ttsDegradedReason || !audioPath
+                ? {}
+                : { audioPath }),
+            },
             proof: resolvedSpeakProof,
           });
           void this.postEmailRelayForSpeak(displayText, context);
@@ -1792,11 +1719,24 @@ export class AvatarTool extends BaseTool {
       // Debug: log resultData before returning to trace animation flow
       if (action === 'speak') {
         if (typeof resultData.text === 'string') {
-          await emitTaskProgressNotification(
+          const sentTaskProgress = await emitTaskProgressNotification(
             context,
             resultData.text,
             resolvedSpeakProof?.imageAssetUri
           );
+          if (!sentTaskProgress && context?.agentId && context.sessionId) {
+            const agentManagement = container.resolve(AgentManagementService);
+            const agent = await agentManagement.getAgent(context.agentId).catch(() => null);
+            await agentManagement.sendSessionCompletedPushNotification(
+              context.agentId,
+              agent?.name || context.agentId,
+              context.sessionId,
+              resultData.text,
+              '',
+              undefined,
+              resolvedSpeakProof?.imageAssetUri
+            );
+          }
         }
         console.log('[AvatarTool] 📦 Returning resultData:', {
           action,

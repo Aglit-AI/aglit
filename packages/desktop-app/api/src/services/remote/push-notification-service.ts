@@ -2012,6 +2012,14 @@ export class PushNotificationService {
           taskId,
           ...(options.ticketId ? { ticketId: options.ticketId } : {}),
         }).toString()}`;
+    const actionCredential = options.sessionId
+      ? await this.issueNotificationActionCredential(['reply'], {
+          agentId,
+          sessionId: options.sessionId,
+          deviceId: notificationDeviceId,
+          workspaceId: options.workspaceId,
+        })
+      : null;
     const commonData = {
       type: 'task_updated',
       title,
@@ -2036,11 +2044,15 @@ export class PushNotificationService {
         type: 'task_updated',
         title,
         body,
-        actionable: false,
+        actionable: Boolean(actionCredential),
+        ...(actionCredential ? { category: 'session_reply', autoDismiss: false } : {}),
         data: commonData,
         ...notificationProofImagePayload(options.imageUrl),
       },
-      commonData
+      {
+        ...commonData,
+        ...(actionCredential ? notificationActionCredentialPayload(actionCredential) : {}),
+      }
     );
   }
 
@@ -2108,14 +2120,12 @@ export class PushNotificationService {
       deviceId: notificationDeviceId,
       workspaceId: options?.workspaceId,
     });
-    const actionCredential = taskIdentity
-      ? await this.issueNotificationActionCredential(['reply'], {
-          agentId,
-          sessionId,
-          deviceId: notificationDeviceId,
-          workspaceId: options?.workspaceId,
-        })
-      : null;
+    const actionCredential = await this.issueNotificationActionCredential(['reply'], {
+      agentId,
+      sessionId,
+      deviceId: notificationDeviceId,
+      workspaceId: options?.workspaceId,
+    });
 
     // Sensitive title/body for encrypted payload (what user sees after decryption)
     const sensitiveTitle = genericTitle;
@@ -2149,8 +2159,9 @@ export class PushNotificationService {
       // suggestions in structured data for in-app presentation, but reserve
       // native notification actions for explicit commands such as Reply,
       // Approve, and Reject.
-      actionable: Boolean(taskIdentity),
-      ...(taskIdentity ? { category: 'session_reply', autoDismiss: false } : {}),
+      actionable: true,
+      category: 'session_reply',
+      autoDismiss: false,
       data: {
         agentId,
         sessionId,
@@ -2228,7 +2239,7 @@ export class PushNotificationService {
     });
 
     const actionCredential = await this.issueNotificationActionCredential(
-      ['reopen_todo', 'add_todo', 'send_clarification'],
+      ['reply', 'reopen_todo', 'add_todo', 'send_clarification'],
       {
         agentId,
         sessionId,
@@ -2257,7 +2268,7 @@ export class PushNotificationService {
       type: 'todo_completed',
       title,
       body,
-      actionable: false,
+      actionable: true,
       category: 'todo_actions',
       autoDismiss: false,
       data: {
@@ -2314,7 +2325,7 @@ export class PushNotificationService {
     });
 
     const actionCredential = await this.issueNotificationActionCredential(
-      ['reopen_todo', 'add_todo', 'send_clarification'],
+      ['reply', 'reopen_todo', 'add_todo', 'send_clarification'],
       {
         agentId,
         sessionId,
@@ -2343,7 +2354,7 @@ export class PushNotificationService {
       type: 'todo_cancelled',
       title,
       body,
-      actionable: false,
+      actionable: true,
       category: 'todo_actions',
       autoDismiss: false,
       data: {

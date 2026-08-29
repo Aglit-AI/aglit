@@ -1551,6 +1551,38 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
     }
   });
 
+  it('rejects a duplicate canonical execution id before a non-wrapper tool can run again', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+    const sessionPath = fs.mkdtempSync(path.join(process.cwd(), '.tmp-canonical-tool-id-'));
+    const toolUseDir = path.join(sessionPath, 'tool-use');
+    fs.mkdirSync(toolUseDir, { recursive: true });
+    const duplicateId = 'canonical-execution-id';
+    fs.writeFileSync(
+      path.join(toolUseDir, `2026-08-29T10-00-00Z_${duplicateId}.json`),
+      JSON.stringify({ metadata: { status: 'completed' } })
+    );
+
+    try {
+      await expect(
+        service.resolveRequestedToolExecutionId({
+          requestedToolExecutionId: duplicateId,
+          sessionPath,
+          requestSessionId: 'session-1',
+          toolName: 'p1_terminal',
+          resolvedToolId: 'p1_terminal',
+          args: { command: 'echo should-not-run' },
+        })
+      ).rejects.toMatchObject({
+        name: 'DuplicateToolExecutionIdError',
+        code: 'DUPLICATE_TOOL_EXECUTION_ID',
+        toolExecutionId: duplicateId,
+      });
+    } finally {
+      fs.rmSync(sessionPath, { recursive: true, force: true });
+    }
+  });
+
   it('normalizes MCP execute_tools child ids for schema action presentation', async () => {
     const harness = await createDesktopAppTestHarness();
     const service = harness.agentManagementService as any;

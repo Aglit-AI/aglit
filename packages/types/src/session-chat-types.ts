@@ -215,6 +215,15 @@ export interface SessionPausedAction extends AttachmentIdentity {
 }
 
 /**
+ * Native approvals are the only paused actions that may render approval controls.
+ * Manual actions are durable user-input waiters and must stay on the normal chat-input path.
+ */
+export const isNativeApprovalPausedAction = (
+  action: SessionPausedAction | null | undefined
+): action is SessionPausedAction & { type: 'tool' | 'permission' } =>
+  action?.type === 'tool' || action?.type === 'permission';
+
+/**
  * Recording information for browser/desktop sessions
  */
 export interface SessionRecording {

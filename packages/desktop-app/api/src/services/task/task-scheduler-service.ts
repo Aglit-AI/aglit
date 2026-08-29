@@ -22,6 +22,8 @@ import {
   getResidentProviderInvocations,
   invokeSession,
   isResidentProviderCapacityBlocking,
+  killProcessBySessionId,
+  markSessionAsFinalized,
   recordSessionActivity,
   reserveAutomaticProviderStart,
   resumePausedSession,
@@ -31,9 +33,9 @@ import { getAutomaticProviderConcurrencyLimit } from '../chat/automatic-provider
 import { updateSessionAgentMode } from '../chat/chat-history-service';
 import { writeSessionConfigFile } from '../chat/session-config-utils';
 import {
-  clearSessionPausedByUser,
-  persistSessionPausedByUser,
-} from '../chat/session-pause-state-service';
+  clearSessionTerminalState,
+  persistSessionTerminalState,
+} from '../chat/session-lifecycle-state-service';
 import {
   hasSessionTimelineEntries,
   readRecentSessionTimelineEntries,
@@ -2318,7 +2320,7 @@ export class TaskSchedulerService {
     );
 
     clearUserCancelledFlag(sessionId);
-    await clearSessionPausedByUser(sessionId, agentId).catch(() => false);
+    await clearSessionTerminalState(sessionId, agentId).catch(() => false);
     setSessionAutoApproveTools(sessionId, taskExecution.autoApproveTools);
     await updateSessionAgentMode(sessionPath, {
       autoApproveTools: taskExecution.autoApproveTools,
@@ -3929,7 +3931,7 @@ export class TaskSchedulerService {
       });
       clearUserCancelledFlag(sessionId);
       resumePausedSession(sessionId);
-      await clearSessionPausedByUser(sessionId, configuredAgentId);
+      await clearSessionTerminalState(sessionId, configuredAgentId);
     }
 
     const durableRuns = await this.durableRuntime.list(500);
@@ -4200,7 +4202,7 @@ export class TaskSchedulerService {
       });
       clearUserCancelledFlag(run.sessionId);
       resumePausedSession(run.sessionId);
-      await clearSessionPausedByUser(run.sessionId, getConfiguredTaskAgentId(task));
+      await clearSessionTerminalState(run.sessionId, getConfiguredTaskAgentId(task));
     }
     let persistedRun: TaskRunDetail | null;
     try {
@@ -4383,32 +4385,64 @@ export class TaskSchedulerService {
       ].filter((value): value is string => Boolean(value))
     );
     const configuredAgentId = getConfiguredTaskAgentId(task);
-    const durablePauseResults = await Promise.all(
+    const terminalReason = task.status === 'completed' ? 'completed' : 'cancelled';
+    const durableTerminalResults = await Promise.all(
       [...linkedSessionIds].map(sessionId =>
-        persistSessionPausedByUser(sessionId, configuredAgentId)
+        persistSessionTerminalState(sessionId, terminalReason, { agentId: configuredAgentId })
       )
     );
-    const durablyPausedSessionCount = durablePauseResults.filter(Boolean).length;
+    const durablyTerminalSessionCount = durableTerminalResults.filter(Boolean).length;
     const cancelRequested = this.requestCancel(task.id);
-    const providerTerminated = false;
-    appendTaskSchedulerDebugLog('task.terminal_status.sessions_paused', {
+    let providerTerminated = false;
+    let cancelledToolExecutions = 0;
+    let agentManagementService:
+      | { cancelActiveToolExecutions(sessionId: string, reason?: string): number }
+      | null = null;
+    try {
+      const { AgentManagementService } = await import('../agent/agent-management-service');
+      agentManagementService = container.isRegistered(AgentManagementService)
+        ? container.resolve(AgentManagementService)
+        : null;
+    } catch {
+      agentManagementService = null;
+    }
+    for (const sessionId of linkedSessionIds) {
+      markSessionAsFinalized(sessionId);
+      cancelledToolExecutions +=
+        agentManagementService?.cancelActiveToolExecutions(
+          sessionId,
+          `Tool execution cancelled because task ${task.id} became terminal`
+        ) ?? 0;
+      providerTerminated =
+        killProcessBySessionId(sessionId, 'SIGTERM', {
+          markUserCancelled: task.status !== 'completed',
+        }) || providerTerminated;
+    }
+    appendTaskSchedulerDebugLog('task.terminal_status.sessions_finalized', {
       taskId: task.id,
       ticketId: task.ticketId,
       status: task.status,
       linkedSessionCount: linkedSessionIds.size,
-      durablyPausedSessionCount,
+      durablyTerminalSessionCount,
+      cancelledToolExecutions,
+      providerTerminated,
     });
     if (!latestRun || latestRun.status !== 'running') {
       return { cancelRequested, providerTerminated, runReconciled: false };
     }
     const finishedAt = new Date().toISOString();
+    const runStatus = task.resolution === 'completed' ? 'succeeded' : 'cancelled';
     await this.taskService.recordTaskRun(task.id, {
       ...latestRun,
-      status: 'cancelled',
+      status: runStatus,
       finishedAt,
       summary: `Task "${task.name || task.id}" finalized as ${task.status}.`,
-      errorDetails:
-        'The task entered a terminal status; its durable provider owner and running task record were stopped together.',
+      ...(runStatus === 'cancelled'
+        ? {
+            errorDetails:
+              'The task entered a terminal status; its durable provider owner and running task record were stopped together.',
+          }
+        : { errorDetails: undefined }),
     });
     appendTaskSchedulerDebugLog('task.run.terminal_status_reconciled', {
       taskId: task.id,
@@ -5375,8 +5409,10 @@ export class TaskSchedulerService {
         if (task.nextRunAt) {
           await this.taskService.updateTask(task.id, { nextRunAt: null });
         }
-        // Terminal task state blocks future admission. A provider already completing its final
-        // handoff exits naturally; scheduler bookkeeping must not kill it.
+        // Terminal task state is the hard execution boundary. Reconcile the exact linked
+        // session/provider lease on every recovery generation so a stale owner cannot keep
+        // generating or pin a draining runtime after the task has finished.
+        await this.stopTaskForTerminalStatus(task);
         if (task.nextRunAt && Date.parse(task.nextRunAt) <= now.getTime()) {
           dueCandidates.push({
             taskId: task.id,

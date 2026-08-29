@@ -75,4 +75,18 @@ describe('AgentManagementService tool response soft-timeouts', () => {
       })
     ).toBeNull();
   });
+
+  it('bounds recovery for ordinary deferred tools so exact executions cannot drain forever', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+
+    expect(
+      service.resolveDeferredToolRecoveryTimeoutMillis(
+        'p1_terminal',
+        { action: 'type' },
+        null,
+        10_000
+      )
+    ).toBe(45_000);
+  });
 });

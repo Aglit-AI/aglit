@@ -4,7 +4,11 @@ import type {
   SessionPausedAction,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
-import { createToolPresentation, sanitizeBugReports } from '@aglit-ai/types';
+import {
+  createToolPresentation,
+  isNativeApprovalPausedAction,
+  sanitizeBugReports,
+} from '@aglit-ai/types';
 import { normalizeToolIdentifier } from '../toolIdentifiers';
 import { normalizeApprovalStatus } from './chatDialogStateCore';
 
@@ -104,6 +108,21 @@ const sanitizeExecutionResult = (execution: ToolExecutionRecord): ToolExecutionR
 };
 
 export const isPendingApprovalExecution = (execution: ToolExecutionRecord): boolean => {
+  const normalizedToolName = normalizeToolIdentifier(execution.toolName ?? '');
+  const executionArguments =
+    execution.arguments && typeof execution.arguments === 'object'
+      ? (execution.arguments as Record<string, unknown>)
+      : null;
+  const action =
+    typeof executionArguments?.action === 'string'
+      ? executionArguments.action.trim().toLowerCase()
+      : '';
+  if (
+    (normalizedToolName === 'p1_system' || normalizedToolName.startsWith('p1_system_')) &&
+    (action === 'request_clarification' || action === 'respond_to_user')
+  ) {
+    return false;
+  }
   const normalizedExecutionStatus = normalizeApprovalStatus(execution.approvalStatus);
   const metadataStatus =
     typeof execution.metadata?.approvalStatus === 'string' ? execution.metadata.approvalStatus : '';
@@ -176,7 +195,10 @@ export const hasPersistedPendingApproval = ({
     Number.isFinite(authoritativeHydratedAt) &&
     authoritativeHydratedAt > 0
   ) {
-    return authoritativeConversation.pausedAction?.status === 'pending';
+    return (
+      isNativeApprovalPausedAction(authoritativeConversation.pausedAction) &&
+      authoritativeConversation.pausedAction.status === 'pending'
+    );
   }
 
   return fallbackConversations.some(conversation => {
@@ -184,7 +206,8 @@ export const hasPersistedPendingApproval = ({
       return false;
     }
     return (
-      conversation.pausedAction?.status === 'pending' ||
+      (isNativeApprovalPausedAction(conversation.pausedAction) &&
+        conversation.pausedAction.status === 'pending') ||
       conversation.sessionContext?.hasPendingApproval === true ||
       (conversation.toolExecutions ?? []).some(isPendingApprovalExecution)
     );

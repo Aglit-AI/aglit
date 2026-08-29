@@ -1,6 +1,7 @@
 import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
 
 import type { SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
+import { isNativeApprovalPausedAction } from '@aglit-ai/types';
 import { requireTouchId, shouldRequireTouchId } from '../../../utils/touchId';
 import {
   approvePendingToolRequest,
@@ -312,8 +313,7 @@ export const useToolApprovals = ({
     async (
       toolExecutionId: string,
       reason?: string,
-      pendingApprovalOverride?: SessionPausedAction,
-      manualActionIdOverride?: string
+      pendingApprovalOverride?: SessionPausedAction
     ) => {
       const approval = pendingApprovalOverride ?? pendingToolApproval;
       if (!approval) {
@@ -321,20 +321,8 @@ export const useToolApprovals = ({
       }
       const approvalSessionId = resolveApprovalSessionId(approval);
 
-      if (approval.type === 'manual') {
-        const targetActionId =
-          manualActionIdOverride ||
-          approval.manualActions?.[1]?.id ||
-          approval.manualActions?.[0]?.id ||
-          undefined;
-        await handleApproveTool(toolExecutionId, {
-          pendingApproval: approval,
-          manualActionId: targetActionId,
-          silent: true,
-          skipBiometric: !biometricToolApprovalEnabled,
-        });
-        setRejectingToolId(null);
-        return true;
+      if (!isNativeApprovalPausedAction(approval)) {
+        return false;
       }
 
       setRejectingToolId(toolExecutionId);

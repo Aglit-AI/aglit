@@ -1559,6 +1559,22 @@ export class TaskTool extends BaseTool {
       return this.createErrorResult('Provide at least one field to update.');
     }
 
+    const callerSessionId = parseOptionalNonEmptyString(args._contextSessionId);
+    const existingTaskRecord = existingTask as unknown as Record<string, unknown>;
+    const linkedSessionIds = new Set(
+      [existingTaskRecord.chatSessionId, existingTaskRecord.latestRunChatSessionId]
+        .map(parseOptionalNonEmptyString)
+        .filter((value): value is string => Boolean(value))
+    );
+    const requestsTerminalState =
+      updateRequest.status === 'completed' ||
+      (updateRequest.resolution !== undefined && updateRequest.resolution !== null);
+    if (callerSessionId && linkedSessionIds.has(callerSessionId) && requestsTerminalState) {
+      return this.createErrorResult(
+        'The task-owning session must finish with p1_system respond_to_user. That exact handoff atomically completes the task and releases its provider; do not mark your own task terminal first.'
+      );
+    }
+
     const task = materializeTaskForOutput(
       await this.taskService.updateTask(existingTask.id, updateRequest)
     );
