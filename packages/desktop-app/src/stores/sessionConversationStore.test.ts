@@ -158,7 +158,7 @@ describe('sessionConversationStore', () => {
     expect(updated.messages?.length).toBe(2);
   });
 
-  it('collapses consecutive assistant finals onto the respond_to_user copy', () => {
+  it('preserves distinct assistant events instead of collapsing them by content or time', () => {
     const sessionId = 'session-triple-final';
     const firstTimestamp = new Date('2026-08-28T03:52:00.000Z');
     const messages: SessionMessage[] = [
@@ -198,9 +198,12 @@ describe('sessionConversationStore', () => {
     const updated = useSessionConversationStore.getState().conversations[sessionId];
     const assistantMessages =
       updated.messages?.filter(message => message.role === 'assistant') ?? [];
-    expect(assistantMessages).toHaveLength(1);
-    expect(assistantMessages[0]?.content).toContain('feat(chat): show prompts in blank mini chats');
-    expect(assistantMessages[0]?.metadata).toMatchObject({ source: 'respond_to_user' });
+    expect(assistantMessages).toHaveLength(3);
+    expect(assistantMessages.map(message => message.content)).toEqual([
+      'Implemented and pushed as `522e7f180` with files changed.',
+      'Implemented and pushed as `522e7f180` (`feat(chat): show prompts in blank mini chats`).',
+      'Implemented and pushed in commit `522e7f180`.',
+    ]);
   });
 
   it('preserves assistant message timestamp when updating content', () => {

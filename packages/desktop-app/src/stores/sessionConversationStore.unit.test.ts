@@ -266,7 +266,7 @@ describe('mergeConversationPreservingLocalState user messages', () => {
     ]);
   });
 
-  it('collapses live and history copies of the same assistant turn', () => {
+  it('preserves assistant events with distinct identities instead of matching by text proximity', () => {
     const content = 'Hi Allen — good to see you.';
     const existing = buildConversation([], {
       messages: [
@@ -301,9 +301,12 @@ describe('mergeConversationPreservingLocalState user messages', () => {
       message => message.role === 'assistant'
     );
 
-    expect(assistantMessages).toHaveLength(1);
-    expect(assistantMessages[0]?.id).toBe('session-1:aglit-agle-agent:respond-to-user:tool-1');
-    expect(assistantMessages[0]?.content).toBe(`${content} What can I help with?`);
+    expect(assistantMessages).toHaveLength(3);
+    expect(assistantMessages.map(message => message.id ?? null)).toEqual([
+      null,
+      'client-asst-1',
+      'session-1:aglit-agle-agent:respond-to-user:tool-1',
+    ]);
   });
 
   it('keeps two intentional user sends with distinct client message ids', () => {

@@ -1,6 +1,7 @@
 import type {
   Provider,
   ProviderModelSettings,
+  SessionConversation,
   SessionTodoItem,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
@@ -186,6 +187,10 @@ const BORDER_DRAWING_TOOLS = new Set([
 ]);
 export const SESSION_HYDRATION_FORCE_COOLDOWN_MS = 1200;
 export const SESSION_CONVERSATION_CACHE_TTL_MS = 120_000;
+
+export const resolveAuthoritativePausedAction = (conversation: {
+  pausedAction?: SessionConversation['pausedAction'];
+}): SessionConversation['pausedAction'] => conversation.pausedAction ?? null;
 
 export const shouldSkipSessionHydrationFetch = ({
   cachedMessageCount,

@@ -37,12 +37,25 @@ const {
   shouldSkipSessionHydrationFetch,
   releaseApprovalRunStateIfInactive,
   shouldReleaseApprovalRunState,
+  resolveAuthoritativePausedAction,
 } = require('./chatDialogStateHelpers');
 const {
   shouldQueueTextInputForPendingApproval,
   isStalePendingApprovalError,
 } = require('./useToolApproval');
 const { sanitizeConversationUserMessages } = require('./chatDialogStateText');
+
+describe('resolveAuthoritativePausedAction', () => {
+  it('turns an omitted or null hydrated approval snapshot into an authoritative clear', () => {
+    expect(resolveAuthoritativePausedAction({})).toBeNull();
+    expect(resolveAuthoritativePausedAction({ pausedAction: null })).toBeNull();
+  });
+
+  it('preserves the exact pending approval identity supplied by chat history', () => {
+    const pausedAction = { id: 'approval-123', status: 'pending' };
+    expect(resolveAuthoritativePausedAction({ pausedAction })).toBe(pausedAction);
+  });
+});
 
 describe('isTerminalCapacityMessage', () => {
   it('returns true for terminal capacity indicators', () => {
@@ -190,6 +203,20 @@ describe('isPendingApprovalExecution', () => {
         approvalStatus: 'pending',
         status: 'error',
         errorText: 'Terminal attached but emitted no initial shell output',
+      },
+    });
+    expect(isResolvedApprovalExecution(execution)).toBe(true);
+    expect(isPendingApprovalExecution(execution)).toBe(false);
+  });
+
+  it('does not resurrect a stale top-level pending status over rejected metadata', () => {
+    const execution = buildExecution({
+      approvalStatus: 'pending',
+      result: 'PENDING_APPROVAL',
+      requiresApproval: true,
+      metadata: {
+        approvalStatus: 'rejected',
+        status: 'rejected',
       },
     });
     expect(isResolvedApprovalExecution(execution)).toBe(true);

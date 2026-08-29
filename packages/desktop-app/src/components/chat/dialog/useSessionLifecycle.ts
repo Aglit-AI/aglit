@@ -28,6 +28,7 @@ import {
   dedupeToolExecutions,
   ensureDate,
   logRecentChatDebug,
+  resolveAuthoritativePausedAction,
   resolveLatestAssistantFinalMessageMs,
   resolveTimestampMs,
   sanitizeConversationUserMessages,
@@ -487,7 +488,9 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
                 ? existingConversation!.messages
                 : (baseConversation.messages ?? []),
             toolExecutions: mergedTools,
-            pausedAction: toolChunk.pausedAction ?? baseConversation.pausedAction ?? null,
+            // Chat history is the authoritative approval snapshot. In particular, an explicit
+            // null must invalidate an older sessionStorage approval after refresh.
+            pausedAction: resolveAuthoritativePausedAction(toolChunk),
             sessionContext: mergedContext,
             followUpSuggestions:
               baseConversation.followUpSuggestions ?? toolChunk.followUpSuggestions,
