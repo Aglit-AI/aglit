@@ -28,6 +28,8 @@ const restoreEnv = () => {
 
 let RuntimeGenerationSupervisor: RuntimeGenerationSupervisorModule['RuntimeGenerationSupervisor'];
 let isLongLivedRemoteProxyRequest: RuntimeGenerationSupervisorModule['isLongLivedRemoteProxyRequest'];
+let shouldHonorGenerationPinForRequest: RuntimeGenerationSupervisorModule['shouldHonorGenerationPinForRequest'];
+let hasShortProxyCapacityForGeneration: RuntimeGenerationSupervisorModule['hasShortProxyCapacityForGeneration'];
 let requiresLocalSdkAuthorization: RuntimeGenerationSupervisorModule['requiresLocalSdkAuthorization'];
 let shouldInstallManagedAppViaCanonicalPath: RuntimeGenerationSupervisorModule['shouldInstallManagedAppViaCanonicalPath'];
 let selectAvailableRuntimeGenerationPortPair: RuntimeGenerationSupervisorModule['selectAvailableRuntimeGenerationPortPair'];
@@ -51,6 +53,8 @@ beforeEach(async () => {
   ({
     RuntimeGenerationSupervisor,
     isLongLivedRemoteProxyRequest,
+    shouldHonorGenerationPinForRequest,
+    hasShortProxyCapacityForGeneration,
     requiresLocalSdkAuthorization,
     shouldInstallManagedAppViaCanonicalPath,
     selectAvailableRuntimeGenerationPortPair,
@@ -243,7 +247,7 @@ describe('RuntimeGenerationSupervisor managed app paths', () => {
     );
     expect(Date.now() - startedAt).toBeLessThan(50);
     expect(respond).toEqual(expect.any(Function));
-    respond?.();
+    (respond as (() => void) | null)?.();
   });
 
   it('coalesces pending pointer moves without delaying reliable input', async () => {
@@ -505,7 +509,7 @@ describe('RuntimeGenerationSupervisor process handoff', () => {
     ).toBe(false);
   });
 
-  it('does not protect detached non-active candidates after supervisor restart', async () => {
+  it('protects a fresh starting candidate across supervisor restart but not an unowned ready candidate', async () => {
     const supervisor = new RuntimeGenerationSupervisor({
       autostartGeneration: false,
       startTunnel: false,
@@ -518,12 +522,19 @@ describe('RuntimeGenerationSupervisor process handoff', () => {
       mainPort: 49237,
       remotePort: 49238,
       pid: livePid,
-      status: 'ready',
+      status: 'starting',
       startedAt: Date.now(),
     };
     supervisor.state.activeGenerationId = null;
     supervisor.state.generations = { [detached.id]: detached };
 
+    expect(supervisor.getTrackedAppRootPids().has(livePid)).toBe(true);
+
+    detached.startedAt = Date.now() - 3 * 60_000;
+    expect(supervisor.getTrackedAppRootPids().has(livePid)).toBe(false);
+
+    detached.status = 'ready';
+    detached.startedAt = Date.now();
     expect(supervisor.getTrackedAppRootPids().has(livePid)).toBe(false);
 
     supervisor.state.activeGenerationId = detached.id;
@@ -833,6 +844,70 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
       url,
       headers: { host: '127.0.0.1:49118', ...headers },
     }) as any;
+
+  it('routes durable chat history and proof assets through the promoted generation', async () => {
+    const supervisor = makeSupervisor();
+    supervisor.state = {
+      activeGenerationId: 'next',
+      updatedAt: Date.now(),
+      sessionPins: { 'sessionId:chat-old': 'old' },
+      generations: {
+        old: {
+          id: 'old',
+          appPath: '/Applications/Aglit AI.app',
+          mainPort: 49217,
+          remotePort: 49218,
+          status: 'draining',
+          startedAt: Date.now() - 60_000,
+          lastHealth: {
+            ok: true,
+            mainOk: true,
+            remoteOk: true,
+            checkedAt: Date.now(),
+          },
+        },
+        next: {
+          id: 'next',
+          appPath: '/Applications/Aglit AI.app',
+          mainPort: 49237,
+          remotePort: 49238,
+          status: 'ready',
+          startedAt: Date.now(),
+          desktopCaptureReady: true,
+          lastHealth: {
+            ok: true,
+            mainOk: true,
+            remoteOk: true,
+            checkedAt: Date.now(),
+          },
+        },
+      },
+    };
+
+    await expect(
+      supervisor.selectGeneration(request('/remote-access/api/chats/chat-old'))
+    ).resolves.toMatchObject({ id: 'next' });
+    await expect(
+      supervisor.selectGeneration(
+        request('/remote-access/api/session-assets/root-agent/chat-old/proof.png')
+      )
+    ).resolves.toMatchObject({ id: 'next' });
+  });
+
+  it('keeps process-local approval and stream routes on their exact pinned owner', () => {
+    expect(
+      shouldHonorGenerationPinForRequest('POST', '/remote-access/api/tools/approval/tool-1/approve')
+    ).toBe(true);
+    expect(
+      shouldHonorGenerationPinForRequest('GET', '/remote-access/api/chats/chat-old/events/stream')
+    ).toBe(true);
+    expect(shouldHonorGenerationPinForRequest('GET', '/remote-access/api/chats/chat-old')).toBe(
+      false
+    );
+    expect(
+      shouldHonorGenerationPinForRequest('POST', '/remote-access/api/chats/chat-old/voice-mode')
+    ).toBe(false);
+  });
 
   it('keeps the remote API origin healthy before the first desktop capture session', async () => {
     const supervisor = makeSupervisor();
@@ -4466,6 +4541,16 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
 });
 
 describe('runtime generation supervisor proxy timeouts', () => {
+  it('isolates admission capacity by exact generation id', () => {
+    const oldGenerationBacklog = Array.from({ length: 64 }, (_, index) => ({
+      generationId: 'old',
+      id: `old-${index}`,
+    }));
+
+    expect(hasShortProxyCapacityForGeneration(oldGenerationBacklog, 'old', 64)).toBe(false);
+    expect(hasShortProxyCapacityForGeneration(oldGenerationBacklog, 'next', 64)).toBe(true);
+  });
+
   it('treats remote chat event streams as long-lived proxy requests', () => {
     expect(
       isLongLivedRemoteProxyRequest(

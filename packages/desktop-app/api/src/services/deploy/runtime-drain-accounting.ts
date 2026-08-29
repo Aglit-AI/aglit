@@ -11,14 +11,18 @@ export interface RuntimeToolDrainSummary {
   activeToolExecutionDetails?: readonly ActiveToolExecutionSummary[];
 }
 
+const DURABLE_USER_INPUT_HANDOFF_ACTIONS = new Set(['request_clarification', 'respond_to_user']);
+
 const isDurableUserInputHandoff = (execution: ActiveToolExecutionSummary): boolean =>
-  execution.toolName === 'p1_system' && execution.action === 'request_clarification';
+  execution.toolName === 'p1_system' &&
+  execution.action !== null &&
+  DURABLE_USER_INPUT_HANDOFF_ACTIONS.has(execution.action);
 
 /**
- * A clarification request stops blocking once its durable prompt has been
- * persisted. The user reply resumes the task/session through lifecycle reconciliation, so
- * retaining the provider generation only duplicates ownership and can strand old generations
- * indefinitely. All other in-flight tools remain drain-blocking until they unregister.
+ * Input handoffs stop blocking once their visible message and waiting state have been persisted.
+ * A later user reply resumes the task/session through lifecycle reconciliation, so retaining the
+ * provider generation only duplicates ownership and can strand old generations indefinitely.
+ * All other in-flight tools remain drain-blocking until they unregister.
  */
 export const filterDrainBlockingToolExecutions = <T extends ActiveToolExecutionSummary>(
   executions: readonly T[]

@@ -111,12 +111,17 @@ jest.mock('../config/api', () => ({
   getPublicChatSessionOwnerToken: jest.fn(() => null),
   getRemoteDeviceId: jest.fn(() => 'device-test'),
   getRemotePublicApiAuthHeaders: jest.fn(() => ({ 'X-Aglit-User-Email': 'qa@example.com' })),
+  getRemoteSessionBinding: jest.fn(() => {
+    const raw = window.localStorage.getItem('aglit.remoteSession.binding.v1');
+    return raw ? JSON.parse(raw) : null;
+  }),
   getRemoteSessionClientId: jest.fn(() => 'test-client-id'),
   getRemoteSessionId: jest.fn(() => mockRemoteSessionId),
   getRemoteSessionToken: jest.fn(() => mockRemoteSessionToken),
   getRemoteUserAuthHeaders: jest.fn(() => ({ 'X-Aglit-User-Email': 'qa@example.com' })),
   getRemoteWorkspaceIdFromLocation: jest.fn(() => 'workspace-test'),
   REMOTE_SESSION_CLIENT_ID_STORAGE_KEY: 'aglit.remoteSession.clientId',
+  REMOTE_SESSION_BINDING_STORAGE_KEY: 'aglit.remoteSession.binding.v1',
   REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT: 'aglit:remote-session-credentials-changed',
   REMOTE_SESSION_TOKEN_STORAGE_KEY: 'aglit.remoteSession.token',
   REMOTE_API_PREFIX: '/remote-access/api',
@@ -125,6 +130,13 @@ jest.mock('../config/api', () => ({
   setPublicChatSessionOwnerToken: jest.fn(),
   setRemoteSessionId: jest.fn((value: string) => {
     mockRemoteSessionId = value;
+  }),
+  setRemoteSessionBinding: jest.fn((value: unknown) => {
+    if (value) {
+      window.localStorage.setItem('aglit.remoteSession.binding.v1', JSON.stringify(value));
+    } else {
+      window.localStorage.removeItem('aglit.remoteSession.binding.v1');
+    }
   }),
   setRemoteSessionToken: jest.fn((value: string) => {
     mockRemoteSessionToken = value;
@@ -320,7 +332,19 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
           'initial-token'
         );
         mockRemoteSessionToken = 'token-from-other-tab';
+        mockRemoteSessionId = 'session-from-other-tab';
         mockAesKeyBase64 = 'aes-token-from-other-tab';
+        window.localStorage.setItem(
+          'aglit.remoteSession.binding.v1',
+          JSON.stringify({
+            version: 1,
+            deviceId: 'device-test',
+            workspaceId: 'workspace-test',
+            clientInstanceId: 'test-client-id',
+            sessionId: mockRemoteSessionId,
+            sessionToken: mockRemoteSessionToken,
+          })
+        );
         return createMockResponse(401, {
           authenticated: false,
           reason: 'invalid_session',
@@ -340,7 +364,7 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
     expect(mockSecurity.authenticateAndCommitBootstrap).not.toHaveBeenCalled();
   });
 
-  it('attempts a challenge-gated proactive binding only once per client binding', async () => {
+  it('adopts existing startup credentials without rotating them in a newly opened tab', async () => {
     window.dispatchEvent(
       new CustomEvent('aglit:remote-session-credentials-changed', {
         detail: { key: 'aglit.remoteSession.clientId' },
@@ -363,7 +387,17 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
     await expect(api.fetchJson('GET', '/system/settings')).resolves.toEqual({ ok: true });
     await expect(api.fetchJson('GET', '/system/settings')).resolves.toEqual({ ok: true });
 
-    expect(mockSecurity.authenticateAndCommitBootstrap).toHaveBeenCalledTimes(1);
+    expect(mockSecurity.authenticateAndCommitBootstrap).not.toHaveBeenCalled();
+    expect(
+      JSON.parse(window.localStorage.getItem('aglit.remoteSession.binding.v1') ?? '{}')
+    ).toEqual({
+      version: 1,
+      deviceId: 'device-test',
+      workspaceId: 'workspace-test',
+      clientInstanceId: 'test-client-id',
+      sessionId: 'initial-session',
+      sessionToken: 'initial-token',
+    });
   });
 
   it('suppresses repeated missing-session repairs while a device challenge is pending', async () => {
@@ -742,6 +776,58 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
       id: 'tool:1',
       result: { ok: true, encryptedRequestNonce: 'nonce-token-1' },
     });
+  });
+
+  it('repairs a genuine missing_session once and completes the encrypted approval POST', async () => {
+    let approvalAttempt = 0;
+    (global.fetch as jest.Mock).mockImplementation(async (url: string, init: RequestInit) => {
+      if (String(url).includes('/remote-access/api/auth')) {
+        const next = Math.max(1, mockAuthBootstrapCount);
+        return createMockResponse(200, {
+          authenticated: true,
+          authenticatedEmail: 'qa@example.com',
+          sessionId: `session-${next}`,
+          sessionToken: `token-${next}`,
+          serverEncryptionPublicKey: `server-public-${next}`,
+        });
+      }
+
+      if (String(url).includes('/remote-access/api/tools/approval/approval-test/approve')) {
+        approvalAttempt += 1;
+        const body = JSON.parse(String(init.body ?? '{}'));
+        expect(body._aglitEncrypted).toBe(true);
+        expect(body.originalPayload).toEqual({
+          agentId: 'agent-test',
+          targetSessionId: 'session-test',
+        });
+        if (approvalAttempt === 1) {
+          expect((init.headers as Record<string, string>)['X-Aglit-Remote-Session']).toBe(
+            'initial-token'
+          );
+          return createMockResponse(401, {
+            authenticated: false,
+            reason: 'missing_session',
+          });
+        }
+        expect((init.headers as Record<string, string>)['X-Aglit-Remote-Session']).toBe('token-1');
+        expect(body.nonce).toBe('nonce-token-1');
+        return createMockResponse(200, {
+          success: true,
+          toolExecutionId: 'approval-test',
+          status: 'approved',
+        });
+      }
+
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const api = new RuntimeAPI({ context: 'remote', agentId: 'agent-test' });
+    await expect(
+      api.approvePendingTool('approval-test', { sessionId: 'session-test' })
+    ).resolves.toMatchObject({ success: true, status: 'approved' });
+
+    expect(approvalAttempt).toBe(2);
+    expect(mockSecurity.authenticateAndCommitBootstrap).toHaveBeenCalledTimes(1);
   });
 
   it('repairs and retries desktop stream start after web remote invalid_session', async () => {

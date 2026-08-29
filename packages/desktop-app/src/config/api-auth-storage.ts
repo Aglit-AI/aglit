@@ -19,10 +19,69 @@ const PUBLIC_CHAT_AUTH_SESSION_KEY_PREFIX = 'aglit.publicChat.authSessionId.';
 export const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit.remoteSession.token';
 const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit.remoteSession.sessionId';
 export const REMOTE_SESSION_CLIENT_ID_STORAGE_KEY = 'aglit.remoteSession.clientId';
+export const REMOTE_SESSION_BINDING_STORAGE_KEY = 'aglit.remoteSession.binding.v1';
 const REMOTE_USER_EMAIL_STORAGE_KEY = 'aglit.remoteUser.email';
 const ACCESS_TOKEN_COOKIE = 'aglit_access_token';
 
 export const REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT = 'aglit:remote-session-credentials-changed';
+
+export interface RemoteSessionBinding {
+  version: 1;
+  deviceId: string;
+  workspaceId: string;
+  clientInstanceId: string;
+  sessionId: string;
+  sessionToken: string;
+}
+
+const readRequiredBindingString = (value: unknown): string | null =>
+  typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+
+export const getRemoteSessionBinding = (): RemoteSessionBinding | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  try {
+    const raw = window.localStorage.getItem(REMOTE_SESSION_BINDING_STORAGE_KEY);
+    if (!raw) {
+      return null;
+    }
+    const candidate = JSON.parse(raw) as Partial<RemoteSessionBinding>;
+    const deviceId = readRequiredBindingString(candidate.deviceId);
+    const workspaceId = readRequiredBindingString(candidate.workspaceId);
+    const clientInstanceId = readRequiredBindingString(candidate.clientInstanceId);
+    const sessionId = readRequiredBindingString(candidate.sessionId);
+    const sessionToken = readRequiredBindingString(candidate.sessionToken);
+    if (
+      candidate.version !== 1 ||
+      !deviceId ||
+      !workspaceId ||
+      !clientInstanceId ||
+      !sessionId ||
+      !sessionToken
+    ) {
+      return null;
+    }
+    return { version: 1, deviceId, workspaceId, clientInstanceId, sessionId, sessionToken };
+  } catch {
+    return null;
+  }
+};
+
+export const setRemoteSessionBinding = (binding: RemoteSessionBinding | null): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  try {
+    if (!binding) {
+      window.localStorage.removeItem(REMOTE_SESSION_BINDING_STORAGE_KEY);
+      return;
+    }
+    window.localStorage.setItem(REMOTE_SESSION_BINDING_STORAGE_KEY, JSON.stringify(binding));
+  } catch (error) {
+    console.warn('⚠️ Failed to persist remote session binding:', error);
+  }
+};
 
 const notifyRemoteSessionCredentialsChanged = (key: string): void => {
   if (typeof window === 'undefined') {

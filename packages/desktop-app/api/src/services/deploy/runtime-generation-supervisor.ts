@@ -254,6 +254,14 @@ type PrepareGenerationAppPathOptions = {
   preserveCanonicalApp?: boolean;
 };
 
+export type ActiveShortProxyRequestRecord = {
+  id: string;
+  generationId: string;
+  method: string;
+  pathname: string;
+  startedAt: number;
+};
+
 const CONTROL_PREFIX = '/__aglit/deploy';
 const SDK_HTTP_AUTH_HEADER = 'x-aglit-sdk-authorization';
 const DEFAULT_MAIN_PORT = 49217;
@@ -388,7 +396,6 @@ async function prewarmRuntimeBundleForRecovery(appPath: string): Promise<void> {
 const ACTIVE_GENERATION_RESTART_WINDOW_MS = 5 * 60_000;
 const MISSING_ACTIVE_RECOVERY_RETRY_MS = 15_000;
 const PINNED_GENERATION_HEALTH_MAX_AGE_MS = 10_000;
-const MANAGED_GENERATION_PRIORITY_REFRESH_MS = 15_000;
 const ACTIVE_GENERATION_HEALTH_FAILURE_RECOVERY_THRESHOLD = 3;
 const ACTIVE_GENERATION_REMOTE_ONLY_HEALTH_FAILURE_RECOVERY_THRESHOLD = 6;
 const ACTIVE_GENERATION_HEALTH_FAILURE_WINDOW_MS = 5 * 60_000;
@@ -418,6 +425,62 @@ export const isLongLivedRemoteProxyRequest = (requestUrl: string): boolean => {
   } catch {
     return requestUrl.includes('/events/stream');
   }
+};
+
+/**
+ * Generation pins protect process-local, in-flight state during a managed handoff. They must not
+ * route shared, durable reads back to a retired process merely because the URL contains a chat or
+ * session id. Doing that lets a page containing many historical chats concentrate all hydration
+ * and media traffic on an old generation and starve the promoted runtime.
+ *
+ * Keep this list explicit: every entry below is backed by shared on-disk state and is safe to
+ * serve from the active generation. All unlisted session-scoped routes remain deny-by-default and
+ * continue honoring their generation pin.
+ */
+export const shouldHonorGenerationPinForRequest = (
+  methodValue: string | undefined,
+  requestUrl: string
+): boolean => {
+  const method = (methodValue || 'GET').toUpperCase();
+  let pathname: string;
+  try {
+    pathname = new URL(requestUrl || '/', 'http://127.0.0.1').pathname;
+  } catch {
+    return true;
+  }
+  const apiPath = pathname.replace(/^\/remote-access\/api(?=\/|$)/, '');
+  if (apiPath.startsWith('/session-assets/')) {
+    return false;
+  }
+  if (method === 'GET' && /^\/chats\/[^/]+$/.test(apiPath)) {
+    return false;
+  }
+  if (
+    method === 'POST' &&
+    (/^\/chats\/[^/]+\/voice-mode$/.test(apiPath) ||
+      /^\/chats\/[^/]+\/proactive-example-phrases$/.test(apiPath))
+  ) {
+    return false;
+  }
+  return true;
+};
+
+export const hasShortProxyCapacityForGeneration = (
+  activeRequests: Iterable<Pick<ActiveShortProxyRequestRecord, 'generationId'>>,
+  generationId: string,
+  maxInFlight = MAX_IN_FLIGHT_SHORT_PROXY_REQUESTS
+): boolean => {
+  let generationRequestCount = 0;
+  for (const request of activeRequests) {
+    if (request.generationId !== generationId) {
+      continue;
+    }
+    generationRequestCount += 1;
+    if (generationRequestCount >= maxInFlight) {
+      return false;
+    }
+  }
+  return true;
 };
 
 const isRemoteBootstrapProxyRequest = (req: http.IncomingMessage): boolean => {
@@ -796,19 +859,14 @@ const isGenerationEligibleForFallback = (generation: RuntimeGeneration): boolean
   return wasPromoted && captureReady;
 };
 
-const listChildPids = (pid: number): number[] => {
-  const pgrepPath = fs.existsSync('/usr/bin/pgrep') ? '/usr/bin/pgrep' : 'pgrep';
-  const result = spawnSync(pgrepPath, ['-P', String(pid)], { encoding: 'utf8' });
-  if (result.status !== 0) {
-    return [];
-  }
-  return String(result.stdout || '')
-    .split(/\r?\n/)
-    .map(line => Number.parseInt(line.trim(), 10))
-    .filter(childPid => Number.isFinite(childPid) && childPid > 0);
-};
-
 const listProcessTreePids = (rootPid: number): number[] => {
+  const processList = parseProcessList();
+  const childrenByParent = new Map<number, number[]>();
+  for (const processEntry of processList) {
+    const children = childrenByParent.get(processEntry.ppid) ?? [];
+    children.push(processEntry.pid);
+    childrenByParent.set(processEntry.ppid, children);
+  }
   const seen = new Set<number>();
   const pending = [rootPid];
   while (pending.length > 0) {
@@ -817,28 +875,9 @@ const listProcessTreePids = (rootPid: number): number[] => {
       continue;
     }
     seen.add(pid);
-    pending.push(...listChildPids(pid));
+    pending.push(...(childrenByParent.get(pid) ?? []));
   }
   return Array.from(seen);
-};
-
-const applyManagedGenerationPriority = (rootPid: number | undefined, niceValue: number): void => {
-  if (process.platform !== 'darwin' || !rootPid || !isPidAlive(rootPid)) {
-    return;
-  }
-  const pids = listProcessTreePids(rootPid);
-  const taskPolicyPath = hasTaskPolicy() ? '/usr/sbin/taskpolicy' : null;
-  for (const pid of pids) {
-    if (!isPidAlive(pid)) {
-      continue;
-    }
-    spawnSync('/usr/bin/renice', ['-n', String(niceValue), '-p', String(pid)], {
-      stdio: 'ignore',
-    });
-    if (taskPolicyPath && niceValue > 0) {
-      spawnSync(taskPolicyPath, ['-b', '-p', String(pid)], { stdio: 'ignore' });
-    }
-  }
 };
 
 const terminateProcessTree = async (
@@ -938,7 +977,10 @@ const isCloudflaredTunnelRunCommand = (command: string): boolean => {
 };
 
 const listDirectSupervisorCloudflaredConnectorPids = (): number[] =>
-  listChildPids(process.pid).filter(pid => isCloudflaredTunnelRunCommand(getCommandForPid(pid)));
+  parseProcessList()
+    .filter(processEntry => processEntry.ppid === process.pid)
+    .map(processEntry => processEntry.pid)
+    .filter(pid => isCloudflaredTunnelRunCommand(getCommandForPid(pid)));
 
 const listCloudflaredConnectorPidsForToken = (token: string): number[] => {
   const trimmedToken = token.trim();
@@ -1837,13 +1879,12 @@ export class RuntimeGenerationSupervisor {
     null;
   private reapTimer: NodeJS.Timeout | null = null;
   private reapPromise: Promise<void> | null = null;
-  private managedGenerationPriorityTimer: NodeJS.Timeout | null = null;
   private activeRecoveryPromise: Promise<void> | null = null;
   private promotionInFlightGenerationId: string | null = null;
   private readonly generationHealthChecks = new Map<string, Promise<RuntimeHealth>>();
   private readonly unreadableDrainSince = new Map<string, number>();
   private readonly retiringGenerationIds = new Set<string>();
-  private activeShortProxyRequests = 0;
+  private readonly activeShortProxyRequests = new Map<string, ActiveShortProxyRequestRecord>();
   private activeRestartAttempts: number[] = [];
   private readonly activeHealthFailures = new Map<
     string,
@@ -2213,14 +2254,6 @@ export class RuntimeGenerationSupervisor {
       void this.reapDrainedGenerations();
     }, 10_000);
     this.reapTimer.unref?.();
-
-    if (getManagedGenerationNiceValue() !== null) {
-      this.enforceManagedGenerationPriority();
-      this.managedGenerationPriorityTimer = setInterval(() => {
-        this.enforceManagedGenerationPriority();
-      }, MANAGED_GENERATION_PRIORITY_REFRESH_MS);
-      this.managedGenerationPriorityTimer.unref?.();
-    }
   }
 
   private async listenOnStablePort(): Promise<void> {
@@ -2392,10 +2425,6 @@ export class RuntimeGenerationSupervisor {
     if (this.reapTimer) {
       clearInterval(this.reapTimer);
       this.reapTimer = null;
-    }
-    if (this.managedGenerationPriorityTimer) {
-      clearInterval(this.managedGenerationPriorityTimer);
-      this.managedGenerationPriorityTimer = null;
     }
     if (this.tunnelMonitorTimer) {
       clearInterval(this.tunnelMonitorTimer);
@@ -2991,7 +3020,6 @@ export class RuntimeGenerationSupervisor {
     this.children.set(id, child);
     this.state.generations[id] = generation;
     this.persistState();
-    setTimeout(() => this.enforceManagedGenerationPriority(), 2_000).unref?.();
 
     return generation;
   }
@@ -5129,6 +5157,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
 
   private async selectGeneration(req: http.IncomingMessage): Promise<RuntimeGeneration | null> {
     const requestUrl = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
+    const honorGenerationPin = shouldHonorGenerationPinForRequest(req.method, req.url || '/');
     if (isWebRtcViewerSessionCreationRequest(req)) {
       // A fresh viewer connection must target the promoted generation. Keeping the creation
       // request on a draining session pin reconnects the viewer to the retired host forever, so
@@ -5145,18 +5174,20 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       }
     }
 
-    for (const key of resolveRoutingPinKeys(req)) {
-      const pinnedGenerationId = this.state.sessionPins[key];
-      if (!pinnedGenerationId || pinnedGenerationId === this.state.activeGenerationId) {
-        continue;
-      }
-      const pinnedGeneration = this.state.generations[pinnedGenerationId];
-      if (
-        pinnedGeneration &&
-        this.isGenerationRoutable(pinnedGeneration) &&
-        (await this.isPinnedGenerationHealthy(pinnedGeneration))
-      ) {
-        return pinnedGeneration;
+    if (honorGenerationPin) {
+      for (const key of resolveRoutingPinKeys(req)) {
+        const pinnedGenerationId = this.state.sessionPins[key];
+        if (!pinnedGenerationId || pinnedGenerationId === this.state.activeGenerationId) {
+          continue;
+        }
+        const pinnedGeneration = this.state.generations[pinnedGenerationId];
+        if (
+          pinnedGeneration &&
+          this.isGenerationRoutable(pinnedGeneration) &&
+          (await this.isPinnedGenerationHealthy(pinnedGeneration))
+        ) {
+          return pinnedGeneration;
+        }
       }
     }
 
@@ -5185,7 +5216,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       }
     }
     // the resulting routing hints. Authentication remains enforced by the selected generation.
-    const routeIds = extractRuntimeRouteIds(req);
+    const routeIds = honorGenerationPin ? extractRuntimeRouteIds(req) : [];
     if (routeIds.length > 0) {
       const drainingGenerations = Object.values(this.state.generations)
         .filter(
@@ -5349,6 +5380,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           },
           cloudflareTunnel: this.getCloudflareTunnelState(),
           persistentPublisher: this.options.persistentPublisherLifecycle?.getStatus() ?? null,
+          proxyAdmission: {
+            activeShortRequestCount: this.activeShortProxyRequests.size,
+            activeShortRequests: Array.from(this.activeShortProxyRequests.values()),
+          },
         },
       });
       return;
@@ -5863,23 +5898,30 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       !requiresLocalSdkAuthorization(url.pathname) && !isLongLivedRequest;
     if (
       isShortRemoteRequest &&
-      this.activeShortProxyRequests >= MAX_IN_FLIGHT_SHORT_PROXY_REQUESTS
+      !hasShortProxyCapacityForGeneration(this.activeShortProxyRequests.values(), generation.id)
     ) {
       res.setHeader('Retry-After', '2');
       jsonResponse(res, 503, {
         error: 'runtime_busy',
-        message: 'The runtime is draining an existing request backlog. Retry with backoff.',
+        message: 'The selected runtime generation is draining an existing request backlog.',
       });
       return;
     }
     let releaseAdmission = () => {};
     if (isShortRemoteRequest) {
-      this.activeShortProxyRequests += 1;
+      const requestId = crypto.randomUUID();
+      this.activeShortProxyRequests.set(requestId, {
+        id: requestId,
+        generationId: generation.id,
+        method: (req.method || 'GET').toUpperCase(),
+        pathname: url.pathname,
+        startedAt: now(),
+      });
       let released = false;
       releaseAdmission = () => {
         if (released) return;
         released = true;
-        this.activeShortProxyRequests = Math.max(0, this.activeShortProxyRequests - 1);
+        this.activeShortProxyRequests.delete(requestId);
       };
       res.once('finish', releaseAdmission);
       res.once('close', releaseAdmission);
@@ -6071,12 +6113,19 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       if (childPid && isPidAlive(childPid)) {
         pids.add(childPid);
       }
-      // A child handle proves this supervisor launched and still owns the candidate. After a
-      // supervisor restart, only the active generation and explicit drains are legitimate
-      // detached roots. A persisted non-active `starting`/`ready` candidate cannot be promoted by
-      // the replacement supervisor and must not be protected forever merely because its PID lives.
+      // A child handle proves this supervisor launched and still owns the candidate. A freshly
+      // persisted `starting` candidate must also survive a supervisor watchdog handoff: the deploy
+      // client reconnects to the stable control endpoint and completes the same exact generation
+      // promotion. Reaping that PID during startup turns a recoverable supervisor handoff into a
+      // guaranteed failed rollout. Non-active `ready` candidates remain unprotected, and detached
+      // starts are bounded by the same explicit startup window used by generation reaping below.
+      const isRecoverableDetachedStart =
+        generation.status === 'starting' &&
+        now() - generation.startedAt < STALE_STARTING_GENERATION_REAP_MS;
       const maySurviveSupervisorRestart =
-        generation.id === this.state.activeGenerationId || generation.status === 'draining';
+        generation.id === this.state.activeGenerationId ||
+        generation.status === 'draining' ||
+        isRecoverableDetachedStart;
       if (maySurviveSupervisorRestart && generation.pid && isPidAlive(generation.pid)) {
         pids.add(generation.pid);
       }
@@ -6142,20 +6191,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       console.warn(`[DeploySupervisor] Removed ${removed} orphan generation profile(s).`);
     }
     return removed;
-  }
-
-  private enforceManagedGenerationPriority(): void {
-    const niceValue = getManagedGenerationNiceValue();
-    if (niceValue === null) {
-      return;
-    }
-    for (const generation of Object.values(this.state.generations)) {
-      if (generation.status === 'stopped' || generation.status === 'failed') {
-        continue;
-      }
-      const pid = this.children.get(generation.id)?.pid || generation.pid;
-      applyManagedGenerationPriority(pid, niceValue);
-    }
   }
 
   private async reapUntrackedAglitAppRoots(reason: string): Promise<number> {

@@ -237,10 +237,12 @@ function requestMobileRemoteSessionMaterial(
 
 const getResolvedRemoteApiPrefix = (): string => {
   const runtime = getRemoteRuntime();
-  const apiBasePath = runtime.apiBasePath?.trim();
-  return apiBasePath && apiBasePath.length > 0
-    ? apiBasePath.replace(/\/+$/, '')
-    : REMOTE_API_PREFIX;
+  const apiBasePath = runtime.apiBasePath?.trim().replace(/\/+$/, '');
+  // Generated remote routes already use the canonical /remote-access/api prefix. Only replace
+  // it with a runtime value that is itself an API namespace. A page base such as
+  // /remote-access must never be allowed to turn an approval request into
+  // /remote-access/tools/approval/... (which is a page route and returns 404).
+  return apiBasePath && /\/api$/.test(apiBasePath) ? apiBasePath : REMOTE_API_PREFIX;
 };
 
 const rewriteRemotePathForRuntime = (path: string): string => {
@@ -271,11 +273,13 @@ import {
   clearRemoteSessionToken,
   getPublicChatSessionOwnerToken,
   getRemoteDeviceId,
+  getRemoteSessionBinding,
   getRemoteSessionClientId,
   getRemoteSessionId,
   getRemoteSessionToken,
   getRemotePublicApiAuthHeaders,
   REMOTE_SESSION_CLIENT_ID_STORAGE_KEY,
+  REMOTE_SESSION_BINDING_STORAGE_KEY,
   REMOTE_SESSION_CREDENTIALS_CHANGED_EVENT,
   REMOTE_SESSION_TOKEN_STORAGE_KEY,
   REMOTE_API_PREFIX,
@@ -285,6 +289,7 @@ import {
   setPublicChatAuthSessionId,
   setPublicChatSessionOwnerToken,
   setRemoteSessionId,
+  setRemoteSessionBinding,
   setRemoteSessionToken,
   setRemoteUserEmail,
 } from '../config/api';
@@ -1445,7 +1450,6 @@ const isRuntimeRemoteSessionSetupRequiredReason = (reason: string | null): boole
 
 let remoteSessionRepairInflight: Promise<boolean> | null = null;
 let remoteSessionFreshBindingInflight: Promise<boolean> | null = null;
-let remoteSessionFreshBindingKey: string | null = null;
 let remoteSessionRepairFailure: {
   bindingKey: string;
   retryAfter: number;
@@ -1461,8 +1465,10 @@ if (typeof window !== 'undefined') {
       clearDerivedKeyCache();
       remoteSessionRepairFailure = null;
     }
-    if (changedKey === REMOTE_SESSION_CLIENT_ID_STORAGE_KEY) {
-      remoteSessionFreshBindingKey = null;
+    if (
+      changedKey === REMOTE_SESSION_CLIENT_ID_STORAGE_KEY ||
+      changedKey === REMOTE_SESSION_BINDING_STORAGE_KEY
+    ) {
       remoteSessionRepairFailure = null;
     }
   });
@@ -1518,6 +1524,50 @@ const readRemoteAuthPayload = async (response: Response): Promise<Record<string,
   }
 };
 
+interface RemoteSessionBindingContext {
+  deviceId: string;
+  workspaceId: string;
+  clientInstanceId: string;
+}
+
+const getRemoteSessionBindingContext = (): RemoteSessionBindingContext | null => {
+  const deviceId = getRemoteDeviceId();
+  const workspaceId = getScopedAglitReferenceId();
+  const clientInstanceId = getRemoteSessionClientId();
+  return deviceId && workspaceId && clientInstanceId
+    ? { deviceId, workspaceId, clientInstanceId }
+    : null;
+};
+
+const hasCurrentRemoteSessionBinding = (): boolean => {
+  const context = getRemoteSessionBindingContext();
+  const binding = getRemoteSessionBinding();
+  return Boolean(
+    context &&
+    binding &&
+    binding.deviceId === context.deviceId &&
+    binding.workspaceId === context.workspaceId &&
+    binding.clientInstanceId === context.clientInstanceId &&
+    binding.sessionId === getRemoteSessionId() &&
+    binding.sessionToken === getRemoteSessionToken()
+  );
+};
+
+const runWithRemoteSessionRepairLock = async <T>(
+  bindingKey: string,
+  operation: () => Promise<T>
+): Promise<T> => {
+  const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
+  if (!locks) {
+    return operation();
+  }
+  return locks.request(
+    `aglit:remote-session-repair:${bindingKey}`,
+    { mode: 'exclusive' },
+    operation
+  );
+};
+
 const repairRemoteSessionAuth = async (
   context: ChatContext,
   reason: string,
@@ -1543,6 +1593,7 @@ const repairRemoteSessionAuth = async (
   const deviceId = getRemoteDeviceId();
   const clientInstanceId = getRemoteSessionClientId();
   const repairBindingKey = `${deviceId ?? ''}:${workspaceId ?? ''}:${clientInstanceId}`;
+  const credentialSnapshot = `${getRemoteSessionId() ?? ''}\u0000${getRemoteSessionToken() ?? ''}`;
   if (
     remoteSessionRepairFailure?.bindingKey === repairBindingKey &&
     remoteSessionRepairFailure.retryAfter > Date.now()
@@ -1557,11 +1608,18 @@ const repairRemoteSessionAuth = async (
     return remoteSessionRepairInflight;
   }
 
-  remoteSessionRepairInflight = (async (): Promise<boolean> => {
+  remoteSessionRepairInflight = runWithRemoteSessionRepairLock(repairBindingKey, async () => {
+    const currentCredentialSnapshot = `${getRemoteSessionId() ?? ''}\u0000${getRemoteSessionToken() ?? ''}`;
+    if (currentCredentialSnapshot !== credentialSnapshot && hasCurrentRemoteSessionBinding()) {
+      clearDerivedKeyCache();
+      await tryGetDerivedAesKeyBase64().catch(() => null);
+      return true;
+    }
+
     const runtimeSessionId = extractSessionIdFromPath(sourcePath);
     let authFailureReason: string | null = null;
 
-    console.warn('[RuntimeAPI] Repairing remote session auth binding', {
+    console.debug('[RuntimeAPI] Repairing remote session auth binding', {
       reason,
       path: sourcePath,
       hasWorkspaceId: Boolean(workspaceId),
@@ -1626,6 +1684,18 @@ const repairRemoteSessionAuth = async (
 
     const repaired = Boolean(result?.bootstrap?.sessionId && result?.bootstrap?.sessionToken);
     if (repaired) {
+      const committedSessionId = result?.bootstrap?.sessionId ?? null;
+      const committedSessionToken = result?.bootstrap?.sessionToken ?? null;
+      if (deviceId && workspaceId && committedSessionId && committedSessionToken) {
+        setRemoteSessionBinding({
+          version: 1,
+          deviceId,
+          workspaceId,
+          clientInstanceId,
+          sessionId: committedSessionId,
+          sessionToken: committedSessionToken,
+        });
+      }
       remoteSessionRepairFailure = null;
       clearDerivedKeyCache();
       // Pre-warm the derived AES key under the (possibly new) storage key so the
@@ -1636,7 +1706,7 @@ const repairRemoteSessionAuth = async (
       } catch {
         // Non-fatal; the retry path will derive on demand.
       }
-      console.warn('[RuntimeAPI] Remote session auth repair committed', {
+      console.debug('[RuntimeAPI] Remote session auth repair committed', {
         reason,
         path: sourcePath,
         repaired: true,
@@ -1655,7 +1725,7 @@ const repairRemoteSessionAuth = async (
       };
     }
     return repaired;
-  })()
+  })
     .catch(error => {
       remoteSessionRepairFailure = {
         bindingKey: repairBindingKey,
@@ -1681,7 +1751,7 @@ const waitForStableRemoteSessionCredentials = async (
 
   const activeRepair = remoteSessionRepairInflight;
   if (activeRepair) {
-    console.warn('[RuntimeAPI] Waiting for remote session repair before request', {
+    console.debug('[RuntimeAPI] Waiting for remote session repair before request', {
       phase,
       path,
       before: await collectRemoteCryptoLogContext(),
@@ -1720,7 +1790,23 @@ const ensureFreshRemoteSessionBindingForRequest = async (
   }
 
   const bindingKey = getRemoteSessionFreshBindingKey();
-  if (!bindingKey || remoteSessionFreshBindingKey === bindingKey) {
+  if (!bindingKey || hasCurrentRemoteSessionBinding()) {
+    return;
+  }
+
+  // Migrate credentials created before binding metadata existed without rotating the shared
+  // token. A stale or wrong-scope credential is still rejected by the protected endpoint and
+  // repaired through the normal 401 path.
+  const bindingContext = getRemoteSessionBindingContext();
+  const existingSessionId = getRemoteSessionId();
+  const existingSessionToken = getRemoteSessionToken();
+  if (bindingContext && !getRemoteSessionBinding() && existingSessionId && existingSessionToken) {
+    setRemoteSessionBinding({
+      version: 1,
+      ...bindingContext,
+      sessionId: existingSessionId,
+      sessionToken: existingSessionToken,
+    });
     return;
   }
 
@@ -1731,15 +1817,9 @@ const ensureFreshRemoteSessionBindingForRequest = async (
       path
     )
       .then(repaired => {
-        // This is a proactive, best-effort refresh. Record the attempt even when
-        // auth requires an explicit challenge so every chat/state poll does not
-        // repeat the same failed bootstrap forever. A protected-request 401 still
-        // follows the normal repair/auth-required path below.
-        remoteSessionFreshBindingKey = bindingKey;
         return repaired;
       })
       .catch(error => {
-        remoteSessionFreshBindingKey = bindingKey;
         console.warn('[RuntimeAPI] Fresh remote session binding failed before request:', {
           path,
           error,
@@ -1975,7 +2055,7 @@ const makeRequest = async <T>(
       if (requestAgentId && payload && typeof payload === 'object' && !Array.isArray(payload)) {
         (payload as { agentId?: string }).agentId = requestAgentId;
       }
-      console.log('[RuntimeAPI] remote request encrypted', {
+      console.debug('[RuntimeAPI] remote request encrypted', {
         method,
         path,
         hasOriginalPayload: originalPayload !== undefined,
@@ -2061,7 +2141,7 @@ const makeRequest = async <T>(
     }
   }
   if (isRemoteSessionContext) {
-    console.log('[RuntimeAPI] remote request headers', {
+    console.debug('[RuntimeAPI] remote request headers', {
       method,
       path,
       encryptedHeader: headers['X-Aglit-Encrypted'] ?? headers['x-aglit-encrypted'] ?? null,
@@ -2120,7 +2200,6 @@ const makeRequest = async <T>(
       currentRemoteSessionToken &&
       requestRemoteSessionToken !== currentRemoteSessionToken
     ) {
-      remoteSessionFreshBindingKey = getRemoteSessionFreshBindingKey();
       console.warn('[RuntimeAPI] Retrying stale request with current remote session credentials', {
         method,
         path,
@@ -2605,7 +2684,6 @@ const makeRawRequest = async (
       currentRemoteSessionToken &&
       requestRemoteSessionToken !== currentRemoteSessionToken
     ) {
-      remoteSessionFreshBindingKey = getRemoteSessionFreshBindingKey();
       console.warn(
         '[RuntimeAPI] Retrying stale raw request with current remote session credentials',
         { method, path }
@@ -3087,7 +3165,7 @@ export class RuntimeAPI {
     const queryString = queryParams.toString();
     const path = queryString.length > 0 ? `${routePath}?${queryString}` : routePath;
     if (isScopedRemoteAccessRoute && typeof window !== 'undefined') {
-      console.log('[RuntimeAPI] getChat scoped request', {
+      console.debug('[RuntimeAPI] getChat scoped request', {
         sessionId: targetSessionId,
         agentId: normalizeRuntimeAgentId(agentId ?? this.agentId ?? null),
         workspaceId: workspaceId ?? null,
@@ -3099,6 +3177,10 @@ export class RuntimeAPI {
     return coalesceChatRead(`${this.context}:${scopedPath}`, () =>
       makeRequest<GetChatResponse>(this.context, 'GET', scopedPath, undefined, {
         sessionId: targetSessionId,
+        // A route refresh must rehydrate from the persisted runtime timeline. Browser HTTP
+        // caches can otherwise replay a successful but old transcript long after new messages
+        // were committed, which makes the chat appear to jump back in time after refresh.
+        cache: 'no-store',
       })
     );
   }
@@ -4102,11 +4184,21 @@ export class RuntimeAPI {
 
   async approvePendingTool(
     toolExecutionId: string,
-    options?: { sessionId?: string; reason?: string; manualActionId?: string }
+    options?: {
+      agentId?: string;
+      sessionId?: string;
+      reason?: string;
+      manualActionId?: string;
+    }
   ): Promise<PendingToolApprovalResponse> {
     const normalizedToolExecutionId = toolExecutionId.trim();
     if (!normalizedToolExecutionId) {
       throw new Error('Tool execution ID is required');
+    }
+
+    const targetAgentId = normalizeRuntimeAgentId(options?.agentId ?? this.agentId);
+    if (this.context === 'remote' && !targetAgentId) {
+      throw new Error('Agent ID is required to approve a remote tool');
     }
 
     const path = this.withRemoteApprovalScope(
@@ -4119,6 +4211,7 @@ export class RuntimeAPI {
       'POST',
       path,
       {
+        ...(targetAgentId ? { agentId: targetAgentId } : {}),
         ...(options?.sessionId ? { targetSessionId: options.sessionId } : {}),
         ...(options?.reason ? { reason: options.reason } : {}),
         ...(options?.manualActionId ? { manualActionId: options.manualActionId } : {}),
@@ -4131,11 +4224,16 @@ export class RuntimeAPI {
 
   async rejectPendingTool(
     toolExecutionId: string,
-    options: { sessionId?: string; reason: string }
+    options: { agentId?: string; sessionId?: string; reason: string }
   ): Promise<{ success: boolean }> {
     const normalizedToolExecutionId = toolExecutionId.trim();
     if (!normalizedToolExecutionId) {
       throw new Error('Tool execution ID is required');
+    }
+
+    const targetAgentId = normalizeRuntimeAgentId(options.agentId ?? this.agentId);
+    if (this.context === 'remote' && !targetAgentId) {
+      throw new Error('Agent ID is required to reject a remote tool');
     }
 
     const path = this.withRemoteApprovalScope(
@@ -4148,6 +4246,7 @@ export class RuntimeAPI {
       'POST',
       path,
       {
+        ...(targetAgentId ? { agentId: targetAgentId } : {}),
         ...(options.sessionId ? { targetSessionId: options.sessionId } : {}),
         reason: options.reason,
       },
@@ -4159,11 +4258,16 @@ export class RuntimeAPI {
 
   async approveAllPendingTools(
     sessionId: string,
-    options?: { reason?: string; skipTouchId?: boolean }
+    options?: { agentId?: string; reason?: string; skipTouchId?: boolean }
   ): Promise<{ success: boolean }> {
     const normalizedSessionId = sessionId.trim();
     if (!normalizedSessionId) {
       throw new Error('Session ID is required');
+    }
+
+    const targetAgentId = normalizeRuntimeAgentId(options?.agentId ?? this.agentId);
+    if (this.context === 'remote' && !targetAgentId) {
+      throw new Error('Agent ID is required to approve remote tools');
     }
 
     const path = this.withRemoteApprovalScope(
@@ -4174,6 +4278,7 @@ export class RuntimeAPI {
       'POST',
       path,
       {
+        ...(targetAgentId ? { agentId: targetAgentId } : {}),
         sessionId: normalizedSessionId,
         ...(options?.reason ? { reason: options.reason } : {}),
         ...(options?.skipTouchId ? { skipTouchId: true } : {}),
@@ -4668,21 +4773,26 @@ export const runtimeAPI = {
 
   approvePendingTool(
     toolExecutionId: string,
-    options?: { sessionId?: string; reason?: string; manualActionId?: string }
+    options?: {
+      agentId?: string;
+      sessionId?: string;
+      reason?: string;
+      manualActionId?: string;
+    }
   ): Promise<PendingToolApprovalResponse> {
     return getRuntimeAPI().approvePendingTool(toolExecutionId, options);
   },
 
   rejectPendingTool(
     toolExecutionId: string,
-    options: { sessionId?: string; reason: string }
+    options: { agentId?: string; sessionId?: string; reason: string }
   ): Promise<{ success: boolean }> {
     return getRuntimeAPI().rejectPendingTool(toolExecutionId, options);
   },
 
   approveAllPendingTools(
     sessionId: string,
-    options?: { reason?: string; skipTouchId?: boolean }
+    options?: { agentId?: string; reason?: string; skipTouchId?: boolean }
   ): Promise<{ success: boolean }> {
     return getRuntimeAPI().approveAllPendingTools(sessionId, options);
   },

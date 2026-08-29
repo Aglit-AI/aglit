@@ -12,17 +12,17 @@ const execution = (action: string, toolName = 'p1_system') => ({
 });
 
 describe('runtime drain accounting', () => {
-  it.each(['respond_to_user', 'release_provider'])(
-    'keeps system handoff action %s blocking until its execution unregisters',
+  it('keeps ordinary system actions blocking until their execution unregisters', () => {
+    const activeExecution = execution('release_provider');
+    expect(filterDrainBlockingToolExecutions([activeExecution])).toEqual([activeExecution]);
+  });
+
+  it.each(['request_clarification', 'respond_to_user'])(
+    'does not retain a generation for durable user-input handoff %s',
     action => {
-      const activeExecution = execution(action);
-      expect(filterDrainBlockingToolExecutions([activeExecution])).toEqual([activeExecution]);
+      expect(filterDrainBlockingToolExecutions([execution(action)])).toEqual([]);
     }
   );
-
-  it('does not retain a generation for a durable clarification handoff', () => {
-    expect(filterDrainBlockingToolExecutions([execution('request_clarification')])).toEqual([]);
-  });
 
   it('reconciles legacy aggregate counts from execution details', () => {
     const terminal = execution('type', 'p1_terminal');
@@ -31,7 +31,7 @@ describe('runtime drain accounting', () => {
         activeToolExecutions: 5,
         activeToolExecutionDetails: [
           execution('request_clarification'),
-          execution('request_clarification'),
+          execution('respond_to_user'),
           terminal,
         ],
       })
