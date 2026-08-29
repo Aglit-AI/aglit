@@ -893,7 +893,7 @@ describe('CodexAdapter prepareSession', () => {
     });
 
     expect(config).toContain('web_search = "disabled"');
-    expect(config).not.toContain('service_tier =');
+    expect(config).toContain('service_tier = "fast"');
     expect(config).toContain('tools_view_image = true');
     expect(config).toContain('computer_use = false');
     expect(config).toContain('memories = true');
@@ -1289,6 +1289,61 @@ describe('CodexAdapter prepareSession', () => {
     );
     expect(Object.values(env).join('\n')).not.toContain('default');
     expect(Object.values(env).join('\n')).not.toContain('filesystem');
+  });
+
+  it('keeps unsupervised source-dev MCP traffic on its owning runtime', () => {
+    const previousServerPort = process.env.SERVER_PORT;
+    const previousSupervisorFlag = process.env.AGLIT_SUPERVISED_GENERATION;
+    const previousHttpBaseUrl = process.env.AGLIT_SDK_HTTP_BASE_URL;
+    process.env.SERVER_PORT = '49317';
+    delete process.env.AGLIT_SUPERVISED_GENERATION;
+    delete process.env.AGLIT_SDK_HTTP_BASE_URL;
+    try {
+      const env = new CodexAdapter().buildEnvironment({
+        agentId: 'aglit-agle-agent',
+        sessionId: 'source-dev-chat',
+        sessionPath: path.join(tempRoot, 'source-dev-chat'),
+        workingDirectory: '/tmp/project',
+        terminalProfileSummary: '',
+      });
+      expect(env.AGLIT_SDK_HTTP_BASE_URL).toBe('http://127.0.0.1:49317');
+    } finally {
+      if (previousServerPort === undefined) delete process.env.SERVER_PORT;
+      else process.env.SERVER_PORT = previousServerPort;
+      if (previousSupervisorFlag === undefined) delete process.env.AGLIT_SUPERVISED_GENERATION;
+      else process.env.AGLIT_SUPERVISED_GENERATION = previousSupervisorFlag;
+      if (previousHttpBaseUrl === undefined) delete process.env.AGLIT_SDK_HTTP_BASE_URL;
+      else process.env.AGLIT_SDK_HTTP_BASE_URL = previousHttpBaseUrl;
+    }
+  });
+
+  it('does not let an inherited supervisor URL steal unsupervised source-dev MCP traffic', () => {
+    const previousServerPort = process.env.SERVER_PORT;
+    const previousSupervisorFlag = process.env.AGLIT_SUPERVISED_GENERATION;
+    const previousHttpBaseUrl = process.env.AGLIT_SDK_HTTP_BASE_URL;
+    process.env.SERVER_PORT = '49317';
+    delete process.env.AGLIT_SUPERVISED_GENERATION;
+    process.env.AGLIT_SDK_HTTP_BASE_URL = 'http://127.0.0.1:49118';
+    try {
+      const env = new CodexAdapter().buildEnvironment({
+        agentId: 'aglit-agle-agent',
+        sessionId: 'source-dev-owner-chat',
+        sessionPath: path.join(tempRoot, 'source-dev-owner-chat'),
+        workingDirectory: '/tmp/project',
+        terminalProfileSummary: '',
+      });
+      expect(env.AGLIT_SDK_HTTP_BASE_URL).toBe('http://127.0.0.1:49317');
+      expect(env.AGLIT_SDK_IPC_CONFIG_PATH).toBe(
+        path.join(PathManager.getUserDataPath(), 'ipc', 'sdk-ipc.json')
+      );
+    } finally {
+      if (previousServerPort === undefined) delete process.env.SERVER_PORT;
+      else process.env.SERVER_PORT = previousServerPort;
+      if (previousSupervisorFlag === undefined) delete process.env.AGLIT_SUPERVISED_GENERATION;
+      else process.env.AGLIT_SUPERVISED_GENERATION = previousSupervisorFlag;
+      if (previousHttpBaseUrl === undefined) delete process.env.AGLIT_SDK_HTTP_BASE_URL;
+      else process.env.AGLIT_SDK_HTTP_BASE_URL = previousHttpBaseUrl;
+    }
   });
 
   it('forwards packaged Node module roots to the Codex MCP server environment', () => {

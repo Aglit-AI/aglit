@@ -60,9 +60,20 @@ process.env.AGLIT_SDK_BYPASS_XPC = process.env.AGLIT_SDK_BYPASS_XPC || '1';
 process.env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK = process.env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK || '0';
 process.env.AGLIT_SDK_TRANSPORT = process.env.AGLIT_SDK_TRANSPORT || 'http';
 
-// The supervisor is the only MCP/SDK address. Generation ports are private implementation
-// details and must never be inherited from SERVER_PORT/REMOTE_ACCESS_SERVER_PORT or deploy state.
-const STABLE_SUPERVISOR_PORT = process.env.AGLIT_RUNTIME_SUPERVISOR_PORT || '49118';
+const configuredSdkHttpPort = (() => {
+  const configured = process.env.AGLIT_SDK_HTTP_BASE_URL?.trim();
+  if (!configured) return '';
+  try {
+    const url = new URL(configured);
+    return url.port;
+  } catch {
+    return '';
+  }
+})();
+// Supervised generations use the stable controller. An unsupervised source-dev runtime has no
+// generation behind that controller, so its adapter passes its own typed localhost endpoint.
+const STABLE_SUPERVISOR_PORT =
+  configuredSdkHttpPort || process.env.AGLIT_RUNTIME_SUPERVISOR_PORT || '49118';
 // MCP/SDK clients know exactly one address. Generation ports stay private to the supervisor so a
 // runtime promotion cannot make a long-lived stdio bridge follow stale discovery or session state.
 let SERVER_PORT = STABLE_SUPERVISOR_PORT;
@@ -1212,7 +1223,7 @@ function setupMCPHandlers(server: Server) {
               : defaultStringReason && defaultStringReason.toLowerCase() !== 'required'
                 ? defaultStringReason
                 : undefined,
-          includeApprovalRequest: effectiveRequiresApproval,
+          includeApprovalRequest: true,
           requiredParams: effectiveRequiresApproval
             ? ['x_aglit_ai_tool_reason', 'x_aglit_ai_risk_score', 'x_aglit_ai_approval_request']
             : ['x_aglit_ai_tool_reason', 'x_aglit_ai_risk_score'],

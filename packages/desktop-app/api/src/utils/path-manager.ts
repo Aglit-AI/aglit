@@ -1057,10 +1057,35 @@ export class PathManager {
 
   /**
    * Resolve the MCP standalone server JS file.
-   * - Dev: dist-electron/desktop-app/standalone/mcp-stdio-server.js in workspace.
+   * - Dev: the current workspace build, never the runtime-emulation cache.
    * - Prod: dist-electron/... or app.asar.unpacked/dist-electron/... under resources.
    */
   static getMCPStandalonePath(): string {
+    if (process.env.NODE_ENV !== 'production' && process.env.AGLIT_SUPERVISED_GENERATION !== '1') {
+      const workspaceRoot = this.findWorkspaceRoot();
+      if (workspaceRoot) {
+        const desktopPackageRoot = path.join(workspaceRoot, 'packages', 'desktop-app');
+        const configuredDist = process.env.AGLIT_ELECTRON_DIST_DIR?.trim();
+        const distDirectories = [configuredDist, 'dist-electron', 'dist-dev-electron'].filter(
+          (value, index, values): value is string =>
+            Boolean(value) && values.indexOf(value) === index
+        );
+
+        for (const distDirectory of distDirectories) {
+          const workspaceCandidate = path.resolve(
+            desktopPackageRoot,
+            distDirectory,
+            'desktop-app',
+            'standalone',
+            'mcp-stdio-server.js'
+          );
+          if (fs.existsSync(workspaceCandidate)) {
+            return workspaceCandidate;
+          }
+        }
+      }
+    }
+
     const candidate = this.getRuntimePath(
       'dist-electron',
       'desktop-app',

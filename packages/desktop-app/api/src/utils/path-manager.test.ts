@@ -103,6 +103,44 @@ describe('PathManager.getCanonicalRuntimeRoot', () => {
   });
 });
 
+describe('PathManager.getMCPStandalonePath', () => {
+  const originalNodeEnv = process.env.NODE_ENV;
+  const originalSupervisedGeneration = process.env.AGLIT_SUPERVISED_GENERATION;
+  const originalElectronDistDir = process.env.AGLIT_ELECTRON_DIST_DIR;
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = originalNodeEnv;
+    if (originalSupervisedGeneration === undefined) delete process.env.AGLIT_SUPERVISED_GENERATION;
+    else process.env.AGLIT_SUPERVISED_GENERATION = originalSupervisedGeneration;
+    if (originalElectronDistDir === undefined) delete process.env.AGLIT_ELECTRON_DIST_DIR;
+    else process.env.AGLIT_ELECTRON_DIST_DIR = originalElectronDistDir;
+  });
+
+  it('uses the current workspace MCP build instead of a stale runtime-emulation copy in dev', () => {
+    const workspaceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-mcp-workspace-'));
+    const workspaceMcpPath = path.join(
+      workspaceRoot,
+      'packages',
+      'desktop-app',
+      'dist-dev-electron',
+      'desktop-app',
+      'standalone',
+      'mcp-stdio-server.js'
+    );
+    fs.mkdirSync(path.dirname(workspaceMcpPath), { recursive: true });
+    fs.writeFileSync(workspaceMcpPath, 'workspace mcp');
+
+    process.env.NODE_ENV = 'development';
+    delete process.env.AGLIT_SUPERVISED_GENERATION;
+    process.env.AGLIT_ELECTRON_DIST_DIR = 'dist-dev-electron';
+    jest.spyOn(PathManager, 'findWorkspaceRoot').mockReturnValue(workspaceRoot);
+
+    expect(PathManager.getMCPStandalonePath()).toBe(workspaceMcpPath);
+  });
+});
+
 describe('PathManager.getScreenCaptureHelperPath', () => {
   const originalRuntimeRoot = process.env.AGLIT_RUNTIME_ROOT;
   const originalNodeEnv = process.env.NODE_ENV;

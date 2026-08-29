@@ -1238,8 +1238,16 @@ trust_level = "${projectTrustLevel}"
         process.env.REMOTE_ACCESS_SERVER_PORT ||
         ''
       ).trim() || '49118';
+    const isSupervisedGeneration = process.env.AGLIT_SUPERVISED_GENERATION === '1';
+    const unsupervisedRuntimeBaseUrl = `http://127.0.0.1:${serverPort}`;
+    // An unsupervised source-dev API owns the provider process it launches. Do not let an
+    // inherited packaged-supervisor default silently move that provider's MCP traffic to a
+    // different runtime/userData tree. Supervised generations intentionally use the stable
+    // controller because it owns promotion and draining.
     const localSdkHttpBaseUrl =
-      process.env.AGLIT_SDK_HTTP_BASE_URL?.trim() || `http://127.0.0.1:${stableSupervisorPort}`;
+      !isSupervisedGeneration && serverPort !== '49117'
+        ? unsupervisedRuntimeBaseUrl
+        : process.env.AGLIT_SDK_HTTP_BASE_URL?.trim() || `http://127.0.0.1:${stableSupervisorPort}`;
 
     // Set MCP timeouts to ~24 days (max safe value for 32-bit signed int setTimeout)
     // JavaScript setTimeout uses 32-bit signed int, max is 2^31-1 = 2147483647ms (~24.8 days)
@@ -1287,6 +1295,7 @@ trust_level = "${projectTrustLevel}"
       AGLIT_SDK_ALLOW_SOCKET_FALLBACK: '1',
       AGLIT_SDK_TRANSPORT: 'http',
       AGLIT_SDK_HTTP_BASE_URL: localSdkHttpBaseUrl,
+      AGLIT_SDK_IPC_CONFIG_PATH: path.join(PathManager.getUserDataPath(), 'ipc', 'sdk-ipc.json'),
       // Pass the server port so MCP stdio server connects to the right backend
       SERVER_PORT: serverPort,
       // Set MCP timeouts to effectively infinite to allow long-running operations
