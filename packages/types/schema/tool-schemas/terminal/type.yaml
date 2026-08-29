@@ -9,12 +9,14 @@ $defs:
         type: string
       submit_command:
         type: boolean
+      interpret_escape_sequences:
+        type: boolean
       windowId:
         type: string
     required:
       - action
       - text
-    additionalProperties: true
+    additionalProperties: false
   P1TerminalTypeOutput:
     type: object
     properties:

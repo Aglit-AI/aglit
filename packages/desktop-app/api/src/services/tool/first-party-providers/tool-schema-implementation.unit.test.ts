@@ -1,4 +1,4 @@
-import { getAllToolIds, getToolSchema } from '@aglit-ai/types';
+import { getAllToolIds, getToolActionInputSchema, getToolSchema } from '@aglit-ai/types';
 import { collectFirstPartyToolIds } from './tool-manifest';
 
 /**
@@ -100,6 +100,15 @@ describe('First-party tool schema coverage', () => {
     const camelCaseProperties = inputProperties.filter(property => /[A-Z]/.test(property));
 
     expect(camelCaseProperties).toEqual([]);
+  });
+
+  it('keeps request_clarification on the raw text reply contract', () => {
+    const inputSchema = getToolActionInputSchema('p1_system', 'request_clarification');
+    const properties = inputSchema?.properties ?? {};
+
+    expect(properties.actions).toBeUndefined();
+    expect(inputSchema?.additionalProperties).toBe(false);
+    expect(properties.summary?.description).toContain('raw text');
   });
 
   it('documents tools that are implemented but intentionally not in schema', () => {

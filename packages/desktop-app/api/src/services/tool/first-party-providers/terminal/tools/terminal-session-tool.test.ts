@@ -14,6 +14,7 @@ if (!(global as any).MessageChannel) {
 import { TerminalSessionTool } from './terminal-session-tool';
 import { container } from 'tsyringe';
 import { OpenTerminalTool } from './open-terminal';
+import { validateGeneratedToolInput } from '../../../tool-input-schema-validation';
 
 describe('TerminalSessionTool type argument normalization', () => {
   const makeResult = () => ({
@@ -49,32 +50,15 @@ describe('TerminalSessionTool type argument normalization', () => {
     );
   });
 
-  it('maps submitCommand alias to submit_command', async () => {
-    const tool = new TerminalSessionTool();
-    const executeMock = jest
-      .spyOn((tool as any).typeTool, 'execute')
-      .mockResolvedValue(makeResult());
-
-    await tool.execute(
-      {} as any,
-      {
+  it('rejects the unsupported submitCommand alias', () => {
+    expect(
+      validateGeneratedToolInput('p1_terminal', {
         action: 'type',
         text: 'echo "alias"',
         submitCommand: false,
         windowId: 'terminal-2',
-      },
-      { sessionId: 'session-2' } as any
-    );
-
-    expect(executeMock).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        text: 'echo "alias"',
-        submit_command: false,
-        windowId: 'terminal-2',
-      }),
-      { sessionId: 'session-2' }
-    );
+      })
+    ).toMatchObject({ ok: false, unknownFields: ['submitCommand'] });
   });
 
   it('passes explicit windowId through open so configured PTYs can be reused', async () => {
@@ -166,45 +150,15 @@ describe('TerminalSessionTool type argument normalization', () => {
     );
   });
 
-  it('rejects conflicting submit flags', async () => {
-    const tool = new TerminalSessionTool();
-    expect(() =>
-      tool.validateArgs({
+  it('rejects unknown compatibility fields at the generated boundary', () => {
+    expect(
+      validateGeneratedToolInput('p1_terminal', {
         action: 'type',
         text: 'echo test',
         submit_command: true,
         submitCommand: false,
-      } as any)
-    ).toThrow('conflict');
-  });
-
-  it('maps run_command compatibility calls to query', async () => {
-    const tool = new TerminalSessionTool();
-    const executeMock = jest
-      .spyOn((tool as any).queryTool, 'execute')
-      .mockResolvedValue(makeResult());
-
-    await tool.execute(
-      {
-        getSession: jest.fn().mockReturnValue({ shell: '/bin/zsh' }),
-      } as any,
-      {
-        action: 'run_command',
-        command: 'rg -n "linkedin" packages',
-        path: '/Users/allen/Projects/aglit-ai',
-        windowId: 'terminal-3',
-      },
-      { sessionId: 'session-3' } as any
-    );
-
-    expect(executeMock).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({
-        command: 'cd "/Users/allen/Projects/aglit-ai" && rg -n "linkedin" packages',
-        windowId: 'terminal-3',
-      }),
-      { sessionId: 'session-3' }
-    );
+      })
+    ).toMatchObject({ ok: false, unknownFields: ['submitCommand'] });
   });
 
   it('lists terminal IDs scoped to the current session', async () => {

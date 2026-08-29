@@ -136,9 +136,58 @@ describe('TypeTool atomic command input', () => {
     );
     expect(result.isError).toBe(true);
     expect(result._meta?.commandExitCode).toBe(7);
-    expect(result.content[0]).toMatchObject({
+    expect((result.content as Array<{ type: string; text: string }>)[0]).toMatchObject({
       type: 'text',
       text: expect.stringContaining('Command Status: completed (exit 7)'),
+    });
+  });
+
+  it('uses the completed command entry when the prompt returns before the first status check', async () => {
+    const idleSessionBefore = {
+      isActive: true,
+      activeCommandEntryId: undefined,
+      commandHistory: [],
+      agentId: 'root-agent',
+    };
+    const completedEntry = {
+      id: 'command-fast',
+      command: 'printf FAST_APPROVAL_RESULT\r',
+      output: 'FAST_APPROVAL_RESULT',
+      rawOutput: 'FAST_APPROVAL_RESULT',
+      exitCode: 0,
+    };
+    const idleSessionAfter = {
+      ...idleSessionBefore,
+      commandHistory: [completedEntry],
+    };
+    const terminalService = {
+      getSession: jest
+        .fn()
+        .mockReturnValueOnce(idleSessionBefore)
+        .mockReturnValue(idleSessionAfter),
+      sendInput: jest.fn().mockResolvedValue({ output: 'printf', duration: 1 }),
+      waitForCommandCompletion: jest.fn(),
+    };
+
+    const result = await new TypeTool().execute(
+      terminalService as any,
+      {
+        text: 'printf FAST_APPROVAL_RESULT',
+        windowId: 'terminal-fast',
+        submit_command: true,
+        x_aglit_ai_tool_reason: 'Verify fast completion',
+      },
+      { sessionId: 'session-fast' } as any
+    );
+
+    expect(terminalService.waitForCommandCompletion).not.toHaveBeenCalled();
+    expect(result._meta?.result).toMatchObject({
+      output: 'FAST_APPROVAL_RESULT',
+      commandExitCode: 0,
+    });
+    expect((result.content as Array<{ type: string; text: string }>)[0]).toMatchObject({
+      type: 'text',
+      text: expect.stringContaining('FAST_APPROVAL_RESULT'),
     });
   });
 

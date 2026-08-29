@@ -7,10 +7,12 @@ $defs:
         const: change_directory
       path:
         type: string
+      windowId:
+        type: string
     required:
       - action
       - path
-    additionalProperties: true
+    additionalProperties: false
   P1TerminalChangeDirectoryOutput:
     type: object
     properties:

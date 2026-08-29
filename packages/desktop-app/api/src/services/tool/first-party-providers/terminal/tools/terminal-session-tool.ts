@@ -1,10 +1,6 @@
 import { CallToolResult, ExtendedJSONSchema, getToolSchema } from '@aglit-ai/types';
 import { container, singleton } from 'tsyringe';
 
-import {
-  detectShellFlavor,
-  quoteShellToken,
-} from '../../../../core/terminal/terminal-shell-command';
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { ChangeDirectoryTool } from './change-directory-tool';
@@ -29,7 +25,7 @@ type TerminalSessionAction =
   | 'close'
   | 'change_directory'
   | 'query';
-type TerminalSessionRequestedAction = TerminalSessionAction | 'run_command';
+type TerminalSessionRequestedAction = TerminalSessionAction;
 
 function assertNever(x: never): never {
   throw new Error(`Unexpected terminal session action: ${x}`);
@@ -90,17 +86,11 @@ export class TerminalSessionTool {
         'close',
         'change_directory',
         'query',
-        'run_command',
       ].includes(action)
     ) {
       throw new Error(
         'action must be one of: open, type, list, view, snapshot, close, change_directory, query.'
       );
-    }
-    if (action === 'run_command') {
-      if (typeof args.command !== 'string' || args.command.length === 0) {
-        throw new Error('command is required and must be a non-empty string for query action.');
-      }
     }
     if (action === 'change_directory') {
       if (typeof args.path !== 'string' || args.path.length === 0) {
@@ -115,16 +105,6 @@ export class TerminalSessionTool {
       }
       if (args.submit_command !== undefined && typeof args.submit_command !== 'boolean') {
         throw new Error('submit_command must be a boolean for type action when provided.');
-      }
-      if (args.submitCommand !== undefined && typeof args.submitCommand !== 'boolean') {
-        throw new Error('submitCommand must be a boolean for type action when provided.');
-      }
-      if (
-        typeof args.submit_command === 'boolean' &&
-        typeof args.submitCommand === 'boolean' &&
-        args.submit_command !== args.submitCommand
-      ) {
-        throw new Error('submit_command and submitCommand conflict for type action.');
       }
     }
     if (action === 'query') {
@@ -149,48 +129,9 @@ export class TerminalSessionTool {
 
   private normalizeTypeArgs(args: Record<string, any>): Record<string, any> {
     const normalized = { ...args };
-    if (
-      typeof normalized.submit_command !== 'boolean' &&
-      typeof normalized.submitCommand === 'boolean'
-    ) {
-      normalized.submit_command = normalized.submitCommand;
-    }
     if (typeof normalized.submit_command !== 'boolean') {
       normalized.submit_command = true;
     }
-    if ('submitCommand' in normalized) {
-      delete normalized.submitCommand;
-    }
-    return normalized;
-  }
-
-  private normalizeRunCommandArgs(
-    terminalService: TerminalService,
-    args: Record<string, any>
-  ): Record<string, any> {
-    const normalized = { ...args };
-    const rawCommand = typeof normalized.command === 'string' ? normalized.command.trim() : '';
-    const rawPath = typeof normalized.path === 'string' ? normalized.path.trim() : '';
-
-    if (!rawPath) {
-      return normalized;
-    }
-
-    const sessionShell = (() => {
-      const windowId =
-        typeof normalized.windowId === 'string' || typeof normalized.windowId === 'number'
-          ? String(normalized.windowId)
-          : '';
-      if (!windowId) {
-        return undefined;
-      }
-      return terminalService.getSession(windowId)?.shell;
-    })();
-
-    const shellFlavor = detectShellFlavor(sessionShell, process.platform);
-    const quotedPath = quoteShellToken(rawPath, shellFlavor);
-    normalized.command = `cd ${quotedPath} && ${rawCommand}`;
-    delete normalized.path;
     return normalized;
   }
 
@@ -267,7 +208,7 @@ export class TerminalSessionTool {
     this.validateArgs(args);
 
     const { action: rawAction, ...rest } = args;
-    const action = rawAction === 'run_command' ? 'query' : (rawAction as TerminalSessionAction);
+    const action = rawAction as TerminalSessionAction;
     let result: CallToolResult;
 
     switch (action) {
@@ -367,11 +308,7 @@ export class TerminalSessionTool {
         result = await this.changeDirectoryTool.execute(terminalService, rest, context);
         break;
       case 'query':
-        result = await this.queryTool.execute(
-          terminalService,
-          rawAction === 'run_command' ? this.normalizeRunCommandArgs(terminalService, rest) : rest,
-          context
-        );
+        result = await this.queryTool.execute(terminalService, rest, context);
         break;
       default:
         assertNever(action);

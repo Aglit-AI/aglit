@@ -90,24 +90,11 @@ export class TypeTool {
         'submit_command must be a boolean when provided (true to execute, false for partial input).'
       );
     }
-    if (args.submitCommand !== undefined && typeof args.submitCommand !== 'boolean') {
-      throw new Error('submitCommand must be a boolean when provided.');
-    }
-    if (
-      typeof args.submit_command === 'boolean' &&
-      typeof args.submitCommand === 'boolean' &&
-      args.submit_command !== args.submitCommand
-    ) {
-      throw new Error('submit_command and submitCommand conflict.');
-    }
   }
 
   private resolveSubmitCommand(rawArgs: Record<string, unknown>, rawText: string): boolean {
     if (typeof rawArgs.submit_command === 'boolean') {
       return rawArgs.submit_command;
-    }
-    if (typeof rawArgs.submitCommand === 'boolean') {
-      return rawArgs.submitCommand;
     }
     // Default to execution for command-like input to avoid stalled terminal loops.
     if (rawText.includes('\n') || rawText.includes('\r')) {
@@ -196,8 +183,7 @@ export class TypeTool {
       // Keep absolute paths as-is so shell commands work correctly.
       const rawText = rawTextInput;
       const submitCommand = this.resolveSubmitCommand(rawArgs, rawText);
-      const submitCommandExplicitlyDisabled =
-        rawArgs.submit_command === false || rawArgs.submitCommand === false;
+      const submitCommandExplicitlyDisabled = rawArgs.submit_command === false;
       // Append \r to execute the command when submit_command is true
       const textToProcess = submitCommand ? `${rawText}\r` : rawText;
       const processedInput = interpretEscapeSequences
@@ -221,6 +207,9 @@ export class TypeTool {
 
       // Check if a command is already running BEFORE sending input
       const commandAlreadyRunning = !!session.activeCommandEntryId;
+      const commandHistoryIdsBeforeSend = new Set(
+        (session.commandHistory ?? []).map(entry => entry.id)
+      );
 
       if (commandAlreadyRunning && submitCommand && !userInitiated) {
         const message = `**Terminal Command Blocked**
@@ -316,19 +305,24 @@ Use \`p1_terminal\` with \`{"action":"view","windowId":"${resolvedTerminalId}"}\
       // command completed. Keep the tool execution alive until this exact command returns to a
       // prompt. AgentManagementService will soft-timeout long commands and automatically resume
       // the owning session with the real terminal result when this promise settles.
-      const submittedCommandEntryId = updatedSession?.activeCommandEntryId;
+      const submittedCommandEntry = [...(updatedSession?.commandHistory ?? [])]
+        .reverse()
+        .find(entry => !commandHistoryIdsBeforeSend.has(entry.id));
+      const submittedCommandEntryId =
+        updatedSession?.activeCommandEntryId ?? submittedCommandEntry?.id;
       if (
         !uiStreamStartup &&
         submitCommand &&
         !userInitiated &&
-        isProcessRunning &&
         submittedCommandEntryId
       ) {
-        const completedEntry = await terminalService.waitForCommandCompletion(
-          resolvedTerminalId,
-          submittedCommandEntryId,
-          { abortSignal: context?.abortSignal }
-        );
+        const completedEntry = isProcessRunning
+          ? await terminalService.waitForCommandCompletion(
+              resolvedTerminalId,
+              submittedCommandEntryId,
+              { abortSignal: context?.abortSignal }
+            )
+          : submittedCommandEntry;
         updatedSession = terminalService.getSession(resolvedTerminalId);
         isProcessRunning = updatedSession?.activeCommandEntryId === submittedCommandEntryId;
         processStatus = isProcessRunning ? 'running' : 'idle';
@@ -626,8 +620,7 @@ Use \`p1_terminal\` \`{"action":"list"}\` to find available terminals, then atta
 
     // Process the text for OSA
     const submitCommand = this.resolveSubmitCommand(args, rawText);
-    const submitCommandExplicitlyDisabled =
-      args.submit_command === false || args.submitCommand === false;
+    const submitCommandExplicitlyDisabled = args.submit_command === false;
     const interpretEscapeSequences = args.interpret_escape_sequences !== false;
     // Append \r to execute the command when submit_command is true
     const textToProcess = submitCommand ? `${rawText}\r` : rawText;
