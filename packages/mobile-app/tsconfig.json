@@ -3,29 +3,13 @@
   "compilerOptions": {
     "jsx": "react-native",
     "paths": {
-      "react-native-webview": [
-        "../../node_modules/react-native-webview/index.d.ts"
-      ]
+      "@aglit-ai/types": ["packages/types/src/index"],
+      "react-native-webview": ["../../node_modules/react-native-webview/index.d.ts"]
     },
-    "lib": [
-      "ESNext",
-      "DOM"
-    ],
-    "types": [
-      "react",
-      "expo-auth-session"
-    ],
-    "typeRoots": [
-      "./types",
-      "./node_modules/@types",
-      "../../node_modules/@types"
-    ],
+    "lib": ["ESNext", "DOM"],
+    "types": ["react", "expo-auth-session"],
+    "typeRoots": ["./types", "./node_modules/@types", "../../node_modules/@types"],
     "resolveJsonModule": true
   },
-  "include": [
-    "**/*.ts",
-    "**/*.tsx",
-    "**/*.d.ts",
-    "app.json"
-  ]
+  "include": ["**/*.ts", "**/*.tsx", "**/*.d.ts", "app.json"]
 }

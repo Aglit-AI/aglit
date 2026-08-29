@@ -1,5 +1,9 @@
 import { AppState, Platform } from 'react-native';
 import { useMemo } from 'react';
+import {
+  MOBILE_REMOTE_ROUTE_CHANGED_MESSAGE_TYPE,
+  REMOTE_ROUTE_CHANGED_EVENT,
+} from '@aglit-ai/types';
 
 import { inferSigningAlgorithm } from '../config/mobileAppConstants';
 
@@ -106,6 +110,33 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       return false;
     }
   };
+  var installRemoteRouteBridge = function () {
+    if (window.__aglitMobileRemoteRouteBridgeInstalled) {
+      return;
+    }
+    window.__aglitMobileRemoteRouteBridgeInstalled = true;
+    window.addEventListener(${JSON.stringify(REMOTE_ROUTE_CHANGED_EVENT)}, function (event) {
+      var detail = event && event.detail;
+      var route = detail && detail.route;
+      if (!route || typeof route !== 'object') {
+        return;
+      }
+      postToNative({
+        type: ${JSON.stringify(MOBILE_REMOTE_ROUTE_CHANGED_MESSAGE_TYPE)},
+        route: {
+          deviceId: typeof route.deviceId === 'string' ? route.deviceId : null,
+          workspaceId: typeof route.workspaceId === 'string' ? route.workspaceId : null,
+          view: route.view,
+          sessionId: typeof route.sessionId === 'string' ? route.sessionId : null,
+          mode: route.mode,
+          agentId: typeof route.agentId === 'string' ? route.agentId : null,
+          sessionInitAgentId:
+            typeof route.sessionInitAgentId === 'string' ? route.sessionInitAgentId : null
+        }
+      });
+    });
+  };
+  installRemoteRouteBridge();
   var apply = function () {
     try {
       var embeddedSnapshotAgentId = ${JSON.stringify(embeddedSnapshotAgentId)};

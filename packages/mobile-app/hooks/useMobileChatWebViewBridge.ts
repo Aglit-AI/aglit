@@ -18,6 +18,7 @@ import { upsertMobileCachedConversation } from '../stores/mobile-home-resource-s
 import { reconcileNotificationChatTargetForSession } from '../utils/mobileNotificationChatTarget';
 import { shouldIgnoreRemoteSessionAuthEventForChat } from '../utils/mobileRemoteSessionAuthEvents';
 import { resolveTargetDeviceId } from '../utils/mobileRemoteSessionTarget';
+import { deliverMobileEmployeeRouteTarget } from '../utils/mobileRemoteRouteChange';
 
 const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit_remote_session_token';
 const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit_remote_session_id';
@@ -61,6 +62,7 @@ export function useMobileChatWebViewBridge(props: any) {
     setWebViewDebugLabel,
     onMobileDesktopStreamStateChange,
     onMobileSessionReplyResult,
+    onMobileRemoteRouteChanged,
   } = props;
   const activeWebViewRef = webViewRef ?? chatWebViewRef;
   const runtimeErrorRecoveryKeyRef = useRef<string | null>(null);
@@ -229,6 +231,10 @@ export function useMobileChatWebViewBridge(props: any) {
       }
 
       if (!parsed || typeof parsed !== 'object' || typeof parsed.type !== 'string') {
+        return;
+      }
+
+      if (deliverMobileEmployeeRouteTarget(parsed, onMobileRemoteRouteChanged)) {
         return;
       }
 
@@ -1479,6 +1485,7 @@ export function useMobileChatWebViewBridge(props: any) {
       notificationsEnabled,
       openedAnywhereAccessDialogRef,
       onMobileDesktopStreamStateChange,
+      onMobileRemoteRouteChanged,
       onMobileSessionReplyResult,
       pendingSilentTwoFactorRequestRef,
       reconnectAttemptRef,

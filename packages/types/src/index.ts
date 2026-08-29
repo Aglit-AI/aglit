@@ -185,6 +185,7 @@ export * from './aglit-widget-types';
 export * from './home-personalization';
 export * from './personalization-inspirations';
 export * from './local-dev-origins';
+export * from './mobile-remote-route-types';
 
 // i18n exports (translations, language utilities)
 export {

@@ -110,6 +110,10 @@ import {
   matchesNotificationChatScope,
   reconcileNotificationChatTargetForUrl,
 } from './utils/mobileNotificationChatTarget';
+import {
+  type MobileEmployeeRouteTarget,
+  isMobileEmployeeRouteTargetChange,
+} from './utils/mobileRemoteRouteChange';
 import { injectMobileWebViewBridgeRepair } from './utils/mobileWebViewBridgeRepair';
 
 const MOBILE_KEEP_AWAKE_TAG = 'aglit-mobile-app-keep-awake';
@@ -359,6 +363,7 @@ function AppContent(): React.JSX.Element {
   const setSelectedWorkspaceId = useMobileRemoteSelectionStore(
     state => state.setSelectedWorkspaceId
   );
+  const setRemoteSelection = useMobileRemoteSelectionStore(state => state.setSelection);
   const activeRemoteDeviceIdRef = useRef<string | null>(null);
   const lastAppliedScopedChatRouteRef = useRef<string | null>(null);
   const webViewAuthVersionRef = useRef(0);
@@ -886,12 +891,32 @@ function AppContent(): React.JSX.Element {
         return;
       }
 
+      const previousDeviceId = activeRemoteDeviceIdRef.current;
+      const switchedDevice = Boolean(previousDeviceId && previousDeviceId !== deviceId);
       activeRemoteDeviceIdRef.current = deviceId;
       setActiveRemoteDeviceId(deviceId);
       void SecureStore.setItemAsync(ACTIVE_REMOTE_DEVICE_STORAGE_KEY, deviceId).catch(() => {});
 
       if (!session) {
-        if (options?.reloadWebView === true) {
+        if (switchedDevice) {
+          remoteSessionIdRef.current = null;
+          remoteSessionTokenRef.current = null;
+          derivedAesKeyRef.current = null;
+          const currentEncryptionKeys = encryptionKeysRef.current;
+          if (currentEncryptionKeys?.serverPublicKeyBase64) {
+            const { serverPublicKeyBase64: _discardedServerKey, ...clientEncryptionKeys } =
+              currentEncryptionKeys;
+            encryptionKeysRef.current = clientEncryptionKeys;
+            void SecureStore.setItemAsync(
+              ENCRYPTION_KEYS_STORAGE_KEY,
+              JSON.stringify(clientEncryptionKeys)
+            ).catch(() => {});
+          }
+          void SecureStore.deleteItemAsync(REMOTE_SESSION_ID_STORAGE_KEY).catch(() => {});
+          void SecureStore.deleteItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY).catch(() => {});
+          setRemoteSessionCookieResetKey(value => value + 1);
+        }
+        if (options?.reloadWebView === true || switchedDevice) {
           setWebViewReloadKey(value => value + 1);
         }
         return;
@@ -1135,10 +1160,8 @@ function AppContent(): React.JSX.Element {
         surfaceMode: 'chat',
         remoteDeviceId: mobileWebChatDeviceId,
         parseCompositeAgentId,
-        remoteSessionIdToRestore:
-          mobileWebRemoteSession?.sessionId ?? remoteSessionIdRef.current ?? null,
-        remoteSessionTokenToRestore:
-          mobileWebRemoteSession?.sessionToken ?? remoteSessionTokenRef.current ?? null,
+        remoteSessionIdToRestore: mobileWebRemoteSession?.sessionId ?? null,
+        remoteSessionTokenToRestore: mobileWebRemoteSession?.sessionToken ?? null,
         remoteSessionCookieResetKey,
         remoteApiBaseUrl: mobileWebRemoteApiBaseUrl,
         clientInstanceIdToRestore: clientInstanceIdRef.current,
@@ -1360,7 +1383,7 @@ function AppContent(): React.JSX.Element {
           ...remoteSessionByDeviceRef.current,
           [deviceId]: session,
         });
-        applyRemoteSessionForDevice(deviceId, session, { reloadWebView: false });
+        applyRemoteSessionForDevice(deviceId, session, { reloadWebView: true });
         console.log('[mobile-web-shell] Remote session repair succeeded', {
           deviceId,
           workspaceId,
@@ -1895,6 +1918,62 @@ function AppContent(): React.JSX.Element {
     []
   );
 
+  const handleMobileRemoteRouteChanged = useCallback(
+    (route: MobileEmployeeRouteTarget) => {
+      const currentSelection = useMobileRemoteSelectionStore.getState();
+      if (
+        !isMobileEmployeeRouteTargetChange(route, {
+          deviceId: currentSelection.selectedDeviceId,
+          workspaceId: normalizeMobileWebWorkspaceId(currentSelection.selectedWorkspaceId),
+        })
+      ) {
+        return;
+      }
+      const previousDeviceId = activeRemoteDeviceIdRef.current;
+      activeRemoteDeviceIdRef.current = route.deviceId;
+      setRemoteSelection({ deviceId: route.deviceId, workspaceId: route.workspaceId });
+      void SecureStore.setItemAsync(ACTIVE_REMOTE_DEVICE_STORAGE_KEY, route.deviceId).catch(
+        () => {}
+      );
+
+      const remoteSession = remoteSessionByDeviceRef.current[route.deviceId] ?? null;
+      const completeRemoteSession =
+        remoteSession?.sessionId && remoteSession.sessionToken && remoteSession.serverPublicKey
+          ? {
+              sessionId: remoteSession.sessionId,
+              sessionToken: remoteSession.sessionToken,
+              serverPublicKey: remoteSession.serverPublicKey,
+            }
+          : null;
+      applyRemoteSessionForDevice(route.deviceId, completeRemoteSession, { reloadWebView: true });
+
+      const agentId = route.sessionInitAgentId ?? route.agentId ?? '';
+      setScopedChatTarget({
+        agentId,
+        title: 'Chat',
+        deviceId: route.deviceId,
+        workspaceId: route.workspaceId,
+        ...(route.sessionId ? { sessionId: route.sessionId } : {}),
+        mode: route.mode,
+        surface: 'chat',
+      });
+      setNotificationChatTarget(previous => {
+        if (
+          previous &&
+          previous.deviceId.trim() === route.deviceId &&
+          normalizeMobileWebWorkspaceId(previous.workspaceId) === route.workspaceId
+        ) {
+          return previous;
+        }
+        return null;
+      });
+      if (previousDeviceId !== route.deviceId) {
+        coldRemoteSessionRepairKeyRef.current = null;
+      }
+    },
+    [applyRemoteSessionForDevice, setRemoteSelection]
+  );
+
   const runtime = {
     ...anywhereAccess,
     remoteSessionTokenRef,
@@ -1973,6 +2052,7 @@ function AppContent(): React.JSX.Element {
         fullscreen ? 'mobile-desktop-stream-fullscreen' : 'mobile-desktop-stream-inline'
       );
     },
+    onMobileRemoteRouteChanged: handleMobileRemoteRouteChanged,
     runtime,
   });
 

@@ -13,6 +13,7 @@ type MobileRemoteSelectionState = {
     deviceId: string | null | ((current: string | null) => string | null)
   ) => void;
   setSelectedWorkspaceId: (workspaceId: string | ((current: string) => string)) => void;
+  setSelection: (selection: { deviceId: string; workspaceId: string }) => void;
 };
 
 const normalizeDeviceId = (deviceId: string | null): string | null => {
@@ -49,5 +50,12 @@ export const useMobileRemoteSelectionStore = create<MobileRemoteSelectionState>(
       );
       persistSelectedWorkspaceId(selectedWorkspaceId);
       return { selectedWorkspaceId };
+    }),
+  setSelection: selection =>
+    set(() => {
+      const selectedDeviceId = normalizeDeviceId(selection.deviceId);
+      const selectedWorkspaceId = normalizeWorkspaceId(selection.workspaceId);
+      persistSelectedWorkspaceId(selectedWorkspaceId);
+      return { selectedDeviceId, selectedWorkspaceId };
     }),
 }));

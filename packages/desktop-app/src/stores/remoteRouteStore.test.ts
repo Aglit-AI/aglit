@@ -25,6 +25,8 @@ jest.mock('../config/api', () => ({
     }`,
 }));
 
+import { REMOTE_ROUTE_CHANGED_EVENT } from '@aglit-ai/types';
+
 import { parseRemoteRouteFromWindow, useRemoteRouteStore } from './remoteRouteStore';
 
 describe('parseRemoteRouteFromWindow', () => {
@@ -203,5 +205,48 @@ describe('useRemoteRouteStore', () => {
       agentId: 'aglit-agle-agent',
       sessionInitAgentId: null,
     });
+  });
+
+  it('emits one exact normalized identity event after an employee route change', () => {
+    window.history.replaceState(null, '', '/devices/device-old/workspaces/workspace-old/chats');
+    useRemoteRouteStore.setState({
+      deviceId: 'device-old',
+      workspaceId: 'workspace-old',
+      view: 'new-chat',
+      sessionId: null,
+      mode: 'text',
+      agentId: 'agent-old',
+      sessionInitAgentId: 'agent-old',
+      remoteSurfaceChatOpen: false,
+    });
+    const listener = jest.fn();
+    window.addEventListener(REMOTE_ROUTE_CHANGED_EVENT, listener);
+
+    useRemoteRouteStore.getState().pushRoute({
+      deviceId: 'device-new',
+      workspaceId: 'workspace-new',
+      sessionId: null,
+      agentId: null,
+      sessionInitAgentId: null,
+    });
+
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect((listener.mock.calls[0]?.[0] as CustomEvent).detail).toEqual({
+      navigation: 'push',
+      route: {
+        deviceId: 'device-new',
+        workspaceId: 'workspace-new',
+        view: 'new-chat',
+        sessionId: null,
+        mode: 'text',
+        agentId: null,
+        sessionInitAgentId: null,
+      },
+    });
+    expect(window.location.pathname).toBe('/devices/device-new/workspaces/workspace-new/new-chat');
+
+    useRemoteRouteStore.getState().pushRoute({ deviceId: 'device-new' });
+    expect(listener).toHaveBeenCalledTimes(1);
+    window.removeEventListener(REMOTE_ROUTE_CHANGED_EVENT, listener);
   });
 });

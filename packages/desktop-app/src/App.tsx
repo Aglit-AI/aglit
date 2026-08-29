@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
   P1DesktopInput,
+  type RemoteRouteChangedEventDetail,
   RemoteSessionSummary,
   RemoteTwoFactorChallenge,
   type TranslationKey,
@@ -87,6 +88,7 @@ import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
 import { useVoiceServiceStore } from './stores/voiceServiceStore';
 import {
   type MiniChatDescriptor,
+  filterDockChatsForEmployee,
   filterUniversalDockChats,
   useWebChatDockStore,
 } from './stores/webChatDockStore';
@@ -458,8 +460,15 @@ function AppShell({
   const dockEmployeeWorkspaceId =
     remoteRouteWorkspaceId?.trim() || remoteScopeWorkspaceId?.trim() || null;
   const visibleDockChats = useMemo(
-    () => filterUniversalDockChats(dockChats, { excludeSessionId: remoteRouteSessionId }),
-    [dockChats, remoteRouteSessionId]
+    () =>
+      remoteScoped
+        ? filterDockChatsForEmployee(dockChats, {
+            deviceId: dockEmployeeDeviceId,
+            workspaceId: dockEmployeeWorkspaceId,
+            excludeSessionId: remoteRouteSessionId,
+          })
+        : filterUniversalDockChats(dockChats, { excludeSessionId: remoteRouteSessionId }),
+    [dockChats, dockEmployeeDeviceId, dockEmployeeWorkspaceId, remoteRouteSessionId, remoteScoped]
   );
   useEffect(() => {
     if (!remoteScoped || !dockEmployeeDeviceId || !dockEmployeeWorkspaceId) {
@@ -705,7 +714,7 @@ function AppShell({
 
   // Hide HTML splash when app is ready (APIs loaded)
   useEffect(() => {
-    console.warn('[AppStartup] bootstrapping state changed', {
+    console.debug('[AppStartup] bootstrapping state changed', {
       initialSetupChecked,
       dependencyInstallChecked,
       isBootstrapping,
@@ -715,13 +724,13 @@ function AppShell({
         (window as any).__AGLIT_HIDE_STARTUP_SPLASH__ ??
         (window as any).__AGLIT_REQUEST_STARTUP_HIDE__;
       if (typeof requestHide === 'function') {
-        console.warn('[AppStartup] requesting startup splash hide');
+        console.debug('[AppStartup] requesting startup splash hide');
         requestHide();
         return;
       }
       const splash = document.getElementById('initial-startup-screen');
       if (splash) {
-        console.warn('[AppStartup] hiding startup splash directly');
+        console.debug('[AppStartup] hiding startup splash directly');
         splash.classList.add('startup-hidden');
         setTimeout(() => splash.remove(), 900);
       }
@@ -844,14 +853,12 @@ function AppShell({
     const syncRemoteRouteStoreChange = (event: Event) => {
       const detail =
         event instanceof CustomEvent
-          ? (event.detail as { nextUrl?: unknown; nextState?: unknown } | undefined)
+          ? (event.detail as RemoteRouteChangedEventDetail | undefined)
           : undefined;
-      if (detail?.nextState) {
-        const nextUrl =
-          typeof detail.nextUrl === 'string' && detail.nextUrl.trim().length > 0
-            ? detail.nextUrl
-            : `${window.location.pathname}${window.location.search}${window.location.hash}`;
-        setRemoteLocationHref(nextUrl);
+      if (detail?.route) {
+        setRemoteLocationHref(
+          `${window.location.pathname}${window.location.search}${window.location.hash}`
+        );
         return;
       }
       syncRemoteRoute();

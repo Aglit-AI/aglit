@@ -1,4 +1,11 @@
-import { buildRemoteBrowserRoutePath, type ChatUIMode } from '@aglit-ai/types';
+import {
+  buildRemoteBrowserRoutePath,
+  REMOTE_ROUTE_CHANGED_EVENT,
+  type ChatUIMode,
+  type RemoteRouteChangedEventDetail,
+  type RemoteRouteIdentity,
+  type RemoteRouteView,
+} from '@aglit-ai/types';
 import { create } from 'zustand';
 
 import {
@@ -10,15 +17,7 @@ import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
 import { matchRemoteRoute } from '../config/remote-route-paths';
 import { useRemoteScopeStore } from './remoteScopeStore';
 
-export type RemoteRouteView =
-  | 'new-chat'
-  | 'home'
-  | 'chat'
-  | 'tasks'
-  | 'container'
-  | 'computer'
-  | 'terminal'
-  | 'file-editor';
+export type { RemoteRouteView } from '@aglit-ai/types';
 
 export type RemoteRouteState = {
   deviceId: string | null;
@@ -63,10 +62,18 @@ export type RemoteRouteState = {
   ) => void;
 };
 
-type RemoteRouteSnapshot = Pick<
-  RemoteRouteState,
-  'deviceId' | 'workspaceId' | 'view' | 'sessionId' | 'mode' | 'agentId' | 'sessionInitAgentId'
->;
+type RemoteRouteSnapshot = RemoteRouteIdentity;
+
+const dispatchRemoteRouteChanged = (
+  route: RemoteRouteSnapshot,
+  navigation: RemoteRouteChangedEventDetail['navigation']
+): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  const detail: RemoteRouteChangedEventDetail = { route, navigation };
+  window.dispatchEvent(new CustomEvent(REMOTE_ROUTE_CHANGED_EVENT, { detail }));
+};
 
 const writeRemoteRouteDebug = (action: string, payload: Record<string, unknown>): void => {
   if (typeof window === 'undefined') {
@@ -348,15 +355,6 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
   } else {
     window.history.pushState(currentHistoryState, '', nextUrl);
   }
-  window.dispatchEvent(
-    new CustomEvent('aglit:remote-route-change', {
-      detail: {
-        nextState,
-        nextUrl,
-        replace,
-      },
-    })
-  );
 };
 
 const initialState = parseRemoteRouteFromWindow();
@@ -420,6 +418,7 @@ export const useRemoteRouteStore = create<RemoteRouteState>((set, get) => ({
       remoteSurfaceChatOpen:
         shouldPreserveRemoteSurfaceChatOpen(current, nextState) && current.remoteSurfaceChatOpen,
     }));
+    dispatchRemoteRouteChanged(nextState, 'hydrate');
   },
   setSessionInitAgentId: agentId => {
     const normalizedAgentId = normalizeSessionInitAgentId(agentId);
@@ -485,6 +484,9 @@ export const useRemoteRouteStore = create<RemoteRouteState>((set, get) => ({
       }));
     }
     writeRemoteRouteToHistory(nextState, true);
+    if (!areRemoteRouteSnapshotsEqual(currentSnapshot, nextState)) {
+      dispatchRemoteRouteChanged(nextState, 'replace');
+    }
   },
   pushRoute: patch => {
     const currentSnapshot = toRemoteRouteSnapshot(get());
@@ -513,5 +515,8 @@ export const useRemoteRouteStore = create<RemoteRouteState>((set, get) => ({
       }));
     }
     writeRemoteRouteToHistory(nextState, false);
+    if (!areRemoteRouteSnapshotsEqual(currentSnapshot, nextState)) {
+      dispatchRemoteRouteChanged(nextState, 'push');
+    }
   },
 }));
