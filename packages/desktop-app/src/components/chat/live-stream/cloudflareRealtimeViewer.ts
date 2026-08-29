@@ -1098,6 +1098,8 @@ export class CloudflareRealtimeViewer {
     })()
       .catch(error => {
         console.warn('[CloudflareRealtimeViewer] Failed to grant input channel reply', error);
+        this.emitDisconnectDiagnostic('input-reply-grant-failed', { error });
+        void this.restartControlPlane('input-reply-grant-failed');
       })
       .finally(() => {
         this.grantReplyPromise = null;

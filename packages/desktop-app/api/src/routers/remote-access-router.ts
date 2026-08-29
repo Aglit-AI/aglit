@@ -448,6 +448,7 @@ const getRemoteSessionTokenFromRequest = (req: Request): string | null => {
 const decryptRemoteBodyIfNeeded = async (req: Request, res: Response): Promise<boolean> => {
   const remoteReq = req as RemoteAccessRequest;
   const remoteSessionService = container.resolve(RemoteSessionService);
+  let sessionValidationReason: string | null = null;
   if (!remoteSessionService.isEncryptedEnvelope(req.body)) {
     return true;
   }
@@ -460,6 +461,7 @@ const decryptRemoteBodyIfNeeded = async (req: Request, res: Response): Promise<b
         userAgent: req.get('user-agent') ?? undefined,
         ipAddress: req.ip || req.socket.remoteAddress || undefined,
       });
+      sessionValidationReason = sessionResult.reason ?? null;
       if (sessionResult.session?.sessionId) {
         const encryptionContext = await remoteSessionService.getEncryptionContext(
           sessionResult.session.sessionId
@@ -478,7 +480,7 @@ const decryptRemoteBodyIfNeeded = async (req: Request, res: Response): Promise<b
     res.status(401).json({
       authenticated: false,
       requiresTwoFactor: twoFactorRequired,
-      reason: 'missing_session',
+      reason: sessionValidationReason ?? 'missing_session',
       message: 'Remote session is required to decrypt payload.',
     });
     return false;

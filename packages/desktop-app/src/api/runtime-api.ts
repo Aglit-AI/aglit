@@ -665,10 +665,17 @@ const getRemoteTunnelRetryLimit = (options?: RuntimeRequestOptions): number => {
   );
 };
 
-const sleepForRemoteTunnelRetry = async (delayMs: number, signal?: AbortSignal): Promise<void> => {
+const throwIfRequestAborted = (signal?: AbortSignal): void => {
   if (signal?.aborted) {
+    if (signal.reason instanceof Error) {
+      throw signal.reason;
+    }
     throw new DOMException('The operation was aborted.', 'AbortError');
   }
+};
+
+const sleepForRemoteTunnelRetry = async (delayMs: number, signal?: AbortSignal): Promise<void> => {
+  throwIfRequestAborted(signal);
   await new Promise<void>((resolve, reject) => {
     const timeoutId = window.setTimeout(() => {
       signal?.removeEventListener('abort', onAbort);
@@ -676,7 +683,11 @@ const sleepForRemoteTunnelRetry = async (delayMs: number, signal?: AbortSignal):
     }, delayMs);
     const onAbort = () => {
       window.clearTimeout(timeoutId);
-      reject(new DOMException('The operation was aborted.', 'AbortError'));
+      try {
+        throwIfRequestAborted(signal);
+      } catch (error) {
+        reject(error);
+      }
     };
     signal?.addEventListener('abort', onAbort, { once: true });
   });
@@ -1960,6 +1971,7 @@ const makeRequest = async <T>(
   options?: RuntimeRequestOptions,
   retryState?: RuntimeRequestRetryState
 ): Promise<T> => {
+  throwIfRequestAborted(options?.signal);
   // In desktop context, use IPC if available
   if (
     context === 'desktop' &&
@@ -2179,6 +2191,7 @@ const makeRequest = async <T>(
       ...(options?.signal ? { signal: options.signal } : {}),
     });
   } catch (fetchError) {
+    throwIfRequestAborted(options?.signal);
     const message = fetchError instanceof Error ? fetchError.message : String(fetchError);
     throw new Error(`Fetch failed for ${method} ${url}: ${message}`);
   }

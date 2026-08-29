@@ -183,7 +183,7 @@ export function setupCSRFMiddleware(app: any): void {
 }
 
 // Clean up old session secrets periodically (basic memory management)
-setInterval(() => {
+const sessionSecretCleanupTimer = setInterval(() => {
   if (sessionSecrets.size > 10000) {
     // Keep only the last 5000 secrets
     const entries = Array.from(sessionSecrets.entries());
@@ -193,5 +193,8 @@ setInterval(() => {
     });
   }
 }, 60 * 60 * 1000); // Clean up every hour
+// Maintenance must not own the process lifetime. In CLI/test contexts this module is imported
+// transitively even though no HTTP server was started.
+sessionSecretCleanupTimer.unref?.();
 
 export { CSRF_CONFIG };

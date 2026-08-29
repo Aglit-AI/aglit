@@ -122,6 +122,54 @@ describe('Cloudflare Realtime SFU adapter', () => {
       )
     ).rejects.toThrow('Cloudflare Realtime request timed out after 5ms');
   });
+
+  it('absorbs transient SFU reply-grant conflicts for idempotent DataChannel updates', async () => {
+    const fetchMock = jest
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ errorCode: 'binding_transition' }), {
+          status: 503,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ dataChannels: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      );
+
+    await expect(
+      callCloudflareRealtime(
+        createEnv(),
+        {
+          action: 'update-datachannels',
+          realtimeSessionId: 'viewer-session',
+          body: { dataChannels: [{ id: 7, canReply: true }] },
+        },
+        fetchMock
+      )
+    ).resolves.toEqual({ dataChannels: [] });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not replay non-idempotent SFU mutations after a provider rejection', async () => {
+    const fetchMock = jest.fn<typeof fetch>(async () =>
+      new Response(JSON.stringify({ errorCode: 'provider_unavailable' }), {
+        status: 503,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    );
+
+    await expect(
+      callCloudflareRealtime(
+        createEnv(),
+        { action: 'add-tracks', realtimeSessionId: 'viewer-session', body: { tracks: [] } },
+        fetchMock
+      )
+    ).rejects.toMatchObject({ providerStatus: 503 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
   it('fails closed without both app bindings', async () => {
     await expect(
       callCloudflareRealtime(

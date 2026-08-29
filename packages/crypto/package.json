@@ -27,6 +27,9 @@
       ],
       "request-signing": [
         "dist/request-signing.d.ts"
+      ],
+      "managed-device-request": [
+        "dist/managed-device-request.d.ts"
       ]
     }
   },
@@ -84,6 +87,12 @@
       "import": "./dist/esm/request-signing.js",
       "require": "./dist/request-signing.js",
       "default": "./dist/request-signing.js"
+    },
+    "./managed-device-request": {
+      "types": "./dist/managed-device-request.d.ts",
+      "import": "./dist/esm/managed-device-request.js",
+      "require": "./dist/managed-device-request.js",
+      "default": "./dist/managed-device-request.js"
     }
   },
   "scripts": {

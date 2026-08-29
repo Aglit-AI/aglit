@@ -1,4 +1,5 @@
 import { RSAOperations, derivePublicKeyFingerprint, deriveSubdomainHash } from '@aglit-ai/crypto';
+import { signedManagedDeviceRequest } from '@aglit-ai/crypto/managed-device-request';
 import type {
   DeviceTunnelTokenApiResponse,
   DeviceTunnelTokenResponse,
@@ -34,20 +35,6 @@ import { computeApiKeyHint, SymmetricSessionCrypto } from './session-crypto';
 const PUBLIC_API_REMOTE_AUTH_SESSION_COOKIE = 'aglit_public_chat_session';
 import { TryCloudflareTunnelProvider, TunnelProvider } from './tunnel-providers';
 import type { AglitReferenceAccess } from '../package/aglit-reference-api-key-service';
-
-const { signedManagedDeviceRequest } =
-  require('../../../../electron/persistent-desktop-publisher-signing') as {
-    signedManagedDeviceRequest: (options: {
-      baseUrl: string;
-      body?: Record<string, unknown>;
-      deviceId: string;
-      fetchImpl?: typeof fetch;
-      timeoutMs?: number;
-      method: 'GET' | 'POST' | 'PUT';
-      path: string;
-      privateKey: string;
-    }) => Promise<Record<string, unknown>>;
-  };
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS

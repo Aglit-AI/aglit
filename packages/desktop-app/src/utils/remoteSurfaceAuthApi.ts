@@ -38,7 +38,7 @@ type RemoteSurfaceAuthRequestOptions = {
   body?: Record<string, unknown>;
 };
 
-const REMOTE_SURFACE_AUTH_TIMEOUT_MS = 10_000;
+const REMOTE_SURFACE_AUTH_TIMEOUT_MS = 30_000;
 
 const createRemoteSurfaceAuthSignal = (): {
   signal: AbortSignal | undefined;
@@ -48,7 +48,16 @@ const createRemoteSurfaceAuthSignal = (): {
     return { signal: undefined, cleanup: () => {} };
   }
   const controller = new AbortController();
-  const timeoutId = globalThis.setTimeout(() => controller.abort(), REMOTE_SURFACE_AUTH_TIMEOUT_MS);
+  const timeoutId = globalThis.setTimeout(
+    () =>
+      controller.abort(
+        new DOMException(
+          `Remote authentication timed out after ${REMOTE_SURFACE_AUTH_TIMEOUT_MS}ms.`,
+          'TimeoutError'
+        )
+      ),
+    REMOTE_SURFACE_AUTH_TIMEOUT_MS
+  );
   return {
     signal: controller.signal,
     cleanup: () => globalThis.clearTimeout(timeoutId),

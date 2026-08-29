@@ -602,7 +602,7 @@ type RealtimeOperation =
   | { action: 'update-datachannels'; realtimeSessionId: string; body: Record<string, unknown> }
   | { action: 'close-datachannels'; realtimeSessionId: string; body: Record<string, unknown> };
 
-export const callCloudflareRealtime = async (
+const callCloudflareRealtimeOnce = async (
   env: CloudflareRealtimeEnv,
   operation: RealtimeOperation,
   fetchImpl: typeof fetch = fetch,
@@ -700,5 +700,49 @@ export const callCloudflareRealtime = async (
     return payload;
   } finally {
     clearTimeout(timeout);
+  }
+};
+
+const CLOUDFLARE_REALTIME_IDEMPOTENT_UPDATE_RETRY_DELAYS_MS = [150, 500] as const;
+const CLOUDFLARE_REALTIME_TRANSIENT_PROVIDER_STATUSES = new Set([
+  409,
+  425,
+  429,
+  500,
+  502,
+  503,
+  504,
+]);
+
+/**
+ * DataChannel reply grants are idempotent and can race the SFU releasing the replaced viewer's
+ * binding during a browser-tab reconnect. Keep that provider transition behind the public API so
+ * the browser observes one operation instead of a transient 502 and a disconnected mouse.
+ */
+export const callCloudflareRealtime = async (
+  env: CloudflareRealtimeEnv,
+  operation: RealtimeOperation,
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs = CLOUDFLARE_REALTIME_REQUEST_TIMEOUT_MS
+): Promise<Record<string, unknown>> => {
+  const retryDelays =
+    operation.action === 'update-datachannels'
+      ? CLOUDFLARE_REALTIME_IDEMPOTENT_UPDATE_RETRY_DELAYS_MS
+      : [];
+
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await callCloudflareRealtimeOnce(env, operation, fetchImpl, timeoutMs);
+    } catch (error) {
+      const retryDelay = retryDelays[attempt];
+      if (
+        retryDelay === undefined ||
+        !(error instanceof CloudflareRealtimeApiError) ||
+        !CLOUDFLARE_REALTIME_TRANSIENT_PROVIDER_STATUSES.has(error.providerStatus)
+      ) {
+        throw error;
+      }
+      await new Promise(resolve => setTimeout(resolve, retryDelay));
+    }
   }
 };

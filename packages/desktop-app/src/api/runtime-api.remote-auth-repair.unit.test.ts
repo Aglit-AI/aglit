@@ -1125,6 +1125,28 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
     });
   });
 
+  it('does not retry a transient tunnel failure after its request signal aborts', async () => {
+    const controller = new AbortController();
+    (global.fetch as jest.Mock).mockImplementation(async () => {
+      controller.abort(new DOMException('Remote authentication timed out.', 'TimeoutError'));
+      return createMockResponse(503, {
+        code: 'tunnel_unreachable',
+        message: 'The runtime is unavailable.',
+      });
+    });
+
+    const api = new RuntimeAPI({ context: 'remote', agentId: 'agent-test' });
+    await expect(
+      api.fetchJson('GET', '/remote-access/api/chats/session-test', undefined, {
+        signal: controller.signal,
+      })
+    ).rejects.toMatchObject({
+      name: 'TimeoutError',
+      message: 'Remote authentication timed out.',
+    });
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+  });
+
   it('bootstraps mobile remote auth instead of replaying stale material after encrypted response decrypt failure', async () => {
     (detectMobileEmbed as jest.Mock).mockReturnValue(true);
     (hasMobileRemoteAuthMaterial as jest.Mock).mockReturnValue(true);

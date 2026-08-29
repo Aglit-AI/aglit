@@ -21,6 +21,7 @@ describe('Cloudflare Realtime media reconnect policy', () => {
     'input-channel-closed',
     'input-channel-error',
     'input-foreground-stale',
+    'input-reply-grant-failed',
   ])('replaces the media session when %s', reason => {
     expect(shouldReplaceCloudflareRealtimeMediaSession(reason)).toBe(true);
   });
@@ -78,6 +79,9 @@ describe('Cloudflare Realtime media reconnect policy', () => {
     expect(shouldDisposeCloudflareRealtimeInputOnControlFailure('input-foreground-stale')).toBe(
       true
     );
+    expect(
+      shouldDisposeCloudflareRealtimeInputOnControlFailure('input-reply-grant-failed')
+    ).toBe(true);
   });
 
   it('drops only stale reliable acks so burst typing cannot tear down the stream', () => {

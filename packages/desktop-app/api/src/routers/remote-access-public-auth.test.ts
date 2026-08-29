@@ -508,6 +508,36 @@ describe('remote-access-public-auth email login (e2e)', () => {
     );
   });
 
+  it('preserves the exact session validation reason for encrypted mutations', async () => {
+    mockRemoteSessionService.validateSessionTokenByToken.mockResolvedValueOnce({
+      session: null,
+      reason: 'expired',
+    });
+    const app = express();
+    app.use(express.json());
+    const { apiRouter } = createRemoteAccessRouter();
+    app.use('/remote-access/api', apiRouter);
+
+    const response = await request(app)
+      .post('/remote-access/api/tools/execute')
+      .set('X-Aglit-Remote-Session', 'expired-session-token')
+      .send({
+        _aglitEncrypted: true,
+        algorithm: 'AES-256-GCM',
+        nonce: 'nonce',
+        ciphertext: 'ciphertext',
+      });
+
+    expect(response.status).toBe(401);
+    expect(response.body).toEqual(
+      expect.objectContaining({
+        authenticated: false,
+        reason: 'expired',
+      })
+    );
+    expect(mockAgentManagementService.executeAgentTool).not.toHaveBeenCalled();
+  });
+
   it('does not issue a challenge from trusted device auth state when two-factor is not required', async () => {
     const app = express();
     app.use(express.json());

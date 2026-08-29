@@ -12,6 +12,9 @@ const MEDIA_SESSION_REPLACE_REASONS = new Set([
   'input-never-opened',
   'input-channel-closed',
   'input-channel-error',
+  // A rejected canReply grant leaves video connected but makes the input channel permanently
+  // one-way. Replace the viewer session after the public API exhausts its idempotent SFU retries.
+  'input-reply-grant-failed',
   // A hidden tab can freeze SCTP while readyState stays "open". After the user
   // returns, a silent probe replaces only this subscriber session.
   'input-foreground-stale',
@@ -20,6 +23,7 @@ const MEDIA_SESSION_REPLACE_REASONS = new Set([
 const CONTROL_PLANE_FAILURE_REASONS = new Set([
   'input-channel-closed',
   'input-channel-error',
+  'input-reply-grant-failed',
   'input-control-ready-timeout',
   'input-ack-timeout',
   'input-heartbeat-timeout',
@@ -30,6 +34,7 @@ const INPUT_CHANNEL_DEAD_REASONS = new Set([
   'input-channel-closed',
   'input-channel-error',
   'input-foreground-stale',
+  'input-reply-grant-failed',
 ]);
 
 /**
