@@ -646,7 +646,7 @@ class ApiClient {
         typeof window !== 'undefined' &&
         normalizedResolvedPath.includes('/live-streams/desktop/start')
       ) {
-        console.log('[apiClient] desktop-start request headers', {
+        console.debug('[apiClient] desktop-start request headers', {
           path: normalizedResolvedPath,
           pathname: window.location.pathname,
           search: window.location.search,
