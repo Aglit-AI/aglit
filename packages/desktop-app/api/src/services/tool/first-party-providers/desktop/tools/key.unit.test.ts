@@ -84,10 +84,10 @@ describe('DesktopKeyTool background chords', () => {
 
     expect(result.isError).toBe(false);
     expect(desktopService.sendKeyAction).toHaveBeenCalledWith({
-      keys: ['command', 'v'],
+      keys: ['v'],
       action: 'press',
       holdMs: undefined,
-      modifiers: undefined,
+      modifiers: { command: true },
     });
     expect(desktopService.sendKeyToProcess).not.toHaveBeenCalled();
   });

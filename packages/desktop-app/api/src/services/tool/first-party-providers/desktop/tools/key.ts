@@ -100,7 +100,7 @@ const MODIFIER_KEYS: Record<string, keyof KeyModifierState> = {
   meta: 'command',
 };
 
-const resolveBackgroundKeyInput = (
+const resolveKeyChordInput = (
   keys: string[],
   explicitModifiers?: KeyModifierState
 ): { key: string; modifiers?: KeyModifierState } => {
@@ -117,7 +117,7 @@ const resolveBackgroundKeyInput = (
   }
 
   if (nonModifierKeys.length > 1) {
-    throw new Error('Background key input supports one key plus optional modifier keys');
+    throw new Error('Key input supports one key plus optional modifier keys');
   }
 
   // Preserve a single standalone modifier key as an ordinary key press.
@@ -365,18 +365,19 @@ export class DesktopKeyTool extends BaseDesktopTool {
 
       const keyAction = async () => {
         if (isDesktopTarget || targetIsFrontmost) {
+          const foregroundInput = resolveKeyChordInput(keys, modifiers);
           await this.desktopService.sendKeyAction({
-            keys,
+            keys: [foregroundInput.key],
             action: event,
             holdMs,
-            modifiers,
+            modifiers: foregroundInput.modifiers,
           });
           method = this.desktopService.getAutomationMethod();
           inputMode = 'foreground';
           return;
         }
         if (canUseBackgroundKey) {
-          const backgroundInput = resolveBackgroundKeyInput(keys, modifiers);
+          const backgroundInput = resolveKeyChordInput(keys, modifiers);
           const result = await this.desktopService.sendKeyToProcess(
             targetPid!,
             resolveMacBackgroundKeyCode(backgroundInput.key),

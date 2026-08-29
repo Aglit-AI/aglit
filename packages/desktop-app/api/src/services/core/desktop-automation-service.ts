@@ -38,7 +38,10 @@ import {
 } from '../tool/first-party-providers/desktop/types';
 import { WindowRecordingService } from './window/window-recording-service';
 import { FileStorageManager } from './file-storage-manager';
-import { WindowManagementService, listRunningApplications as listWindowRunningApplications } from './window';
+import {
+  WindowManagementService,
+  listRunningApplications as listWindowRunningApplications,
+} from './window';
 import { SCREEN_CAPTURE_WINDOW_NOT_FOUND_CODE } from './screen-capture-kit-worker';
 import { PathManager } from '../../utils/path-manager';
 import { getSessionIdFromContext } from '../../utils/logging-context';
@@ -3766,35 +3769,46 @@ export class DesktopService {
 
     const action = options.action ?? 'press';
     const modifiers = options.modifiers;
+    const hasModifiers = Boolean(
+      modifiers?.shift || modifiers?.control || modifiers?.option || modifiers?.command
+    );
     const holdMs = Math.max(0, Math.round(options.holdMs ?? DEFAULT_KEY_HOLD_MS));
 
     if (action === 'down') {
-      await this.sendModifierEvents('down', modifiers);
+      if (!hasModifiers) {
+        await this.sendModifierEvents('down', modifiers);
+      }
       for (const key of keys) {
-        await this.automation.keyEvent(key, 'down');
+        await this.automation.keyEvent(key, 'down', hasModifiers ? modifiers : undefined);
       }
       return;
     }
 
     if (action === 'up') {
       for (const key of [...keys].reverse()) {
-        await this.automation.keyEvent(key, 'up');
+        await this.automation.keyEvent(key, 'up', hasModifiers ? modifiers : undefined);
       }
-      await this.sendModifierEvents('up', modifiers);
+      if (!hasModifiers) {
+        await this.sendModifierEvents('up', modifiers);
+      }
       return;
     }
 
-    await this.sendModifierEvents('down', modifiers);
+    if (!hasModifiers) {
+      await this.sendModifierEvents('down', modifiers);
+    }
     for (const key of keys) {
-      await this.automation.keyEvent(key, 'down');
+      await this.automation.keyEvent(key, 'down', hasModifiers ? modifiers : undefined);
     }
     if (holdMs > 0) {
       await new Promise(resolve => setTimeout(resolve, holdMs));
     }
     for (const key of [...keys].reverse()) {
-      await this.automation.keyEvent(key, 'up');
+      await this.automation.keyEvent(key, 'up', hasModifiers ? modifiers : undefined);
     }
-    await this.sendModifierEvents('up', modifiers);
+    if (!hasModifiers) {
+      await this.sendModifierEvents('up', modifiers);
+    }
   }
 
   // =============================================================================
