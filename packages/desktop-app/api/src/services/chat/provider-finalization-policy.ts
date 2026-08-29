@@ -80,6 +80,12 @@ export function isSuccessfulTerminalSystemToolResult(input: {
   if (!text || text === 'PENDING_EXECUTION') {
     return false;
   }
+  // A waiting interaction can resolve by returning the next user message instead of a
+  // conventional JSON success payload. The tool boundary persists this explicit marker
+  // only after the wait has completed, so it is the durable success signal for that path.
+  if (input.metadata?.waitingForUserResolved === true) {
+    return true;
+  }
   if (SUCCESSFUL_SYSTEM_TOOL_RESULT.test(text)) {
     return true;
   }

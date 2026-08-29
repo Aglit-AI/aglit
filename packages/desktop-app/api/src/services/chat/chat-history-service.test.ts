@@ -38,7 +38,6 @@ const createService = async (
   jest.doMock('../core/warm-session-manager', () => ({
     WarmSessionManager: class WarmSessionManager {},
   }));
-
   const { ChatHistoryService } = await import('./chat-history-service');
   const storageManager = {
     userDataPath: tmpRoot,
@@ -252,7 +251,14 @@ describe('ChatHistoryService', () => {
     });
 
     const service = await createService(tmpRoot);
-    const conversation = await service.getConversationById(sessionId, agentId);
+    const conversation = await service.getConversationById(sessionId, agentId, {
+      includeMessages: true,
+      includeToolExecutions: true,
+      messageLimit: 20,
+      messageOffset: 0,
+      toolExecutionLimit: 20,
+      toolExecutionOffset: 0,
+    });
 
     expect(conversation?.sessionPath).toBe(agentPath);
     expect(conversation?.messages.map(message => message.content)).toEqual(['Agent-owned content']);
@@ -1078,6 +1084,76 @@ describe('ChatHistoryService', () => {
     expect(result.conversations[0]?.sessionContext?.recentPreviewLatestKind).toBe(
       'respond_to_user'
     );
+  });
+
+  it('projects completed speak output as a non-final assistant reply card', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const agentId = 'workspace-agent';
+    const sessionId = 'session-hidden-speak';
+    const sessionPath = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify({
+        agentId,
+        providerSettings: { chatProvider: 'codex', chatModel: 'test' },
+      }),
+      'utf-8'
+    );
+
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
+    ensureSessionTimeline(sessionPath);
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'user',
+      content: 'Please keep validating this same session.',
+      timestamp: '2026-08-28T21:20:43.419Z',
+    });
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'tool',
+      tool_name: 'p1_system',
+      tool_use_id: 'speak-ack',
+      content: 'OK',
+      timestamp: '2026-08-28T21:21:28.308Z',
+      hiddenFromConversation: true,
+      metadata: { hiddenFromConversation: true, isExecuting: false },
+      arguments: {
+        action: 'speak',
+        text: 'I received your follow-up and I am continuing validation now.',
+      },
+    } as any);
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'assistant',
+      content: 'The persisted timeline is correct; I am checking the reply-card projection.',
+      timestamp: '2026-08-28T21:21:29.000Z',
+      metadata: { messageType: 'thought' },
+    });
+
+    const service = await createService(tmpRoot);
+    const conversation = await service.getConversationById(sessionId, agentId, {
+      includeMessages: true,
+      includeToolExecutions: false,
+      messageLimit: 20,
+      messageOffset: 0,
+    });
+
+    expect(conversation?.messages.map(message => message.content)).toEqual([
+      'Please keep validating this same session.',
+      'I received your follow-up and I am continuing validation now.',
+      'The persisted timeline is correct; I am checking the reply-card projection.',
+    ]);
+    expect(conversation?.messages[1]).toMatchObject({
+      role: 'assistant',
+      messageType: 'message',
+      toolUseId: 'speak-ack',
+      metadata: {
+        source: 'speak',
+        toolName: 'p1_system',
+        spoken: true,
+      },
+    });
+    expect(conversation?.messages[1]?.metadata).not.toHaveProperty('providerExitAutoFinalized');
   });
 
   it('projects only the successful respond_to_user final when retries and auto-finals exist', async () => {

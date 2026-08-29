@@ -184,6 +184,8 @@ describe('mergeConversationPreservingLocalState user messages', () => {
           status: 'queued',
         },
         {
+          id: 'remote-new-chat-session-1',
+          clientMessageId: 'remote-new-chat-session-1',
           role: 'user',
           content,
           timestamp: new Date('2026-08-22T07:42:59.900Z'),
@@ -193,7 +195,8 @@ describe('mergeConversationPreservingLocalState user messages', () => {
     const incoming = buildConversation([], {
       messages: [
         {
-          id: 'session-1:aglit-agle-agent:message:3',
+          id: 'remote-new-chat-session-1',
+          clientMessageId: 'remote-new-chat-session-1',
           role: 'user',
           content,
           timestamp: new Date('2026-08-22T07:42:59.654Z'),
@@ -212,12 +215,12 @@ describe('mergeConversationPreservingLocalState user messages', () => {
     const userMessages = (merged.messages ?? []).filter(message => message.role === 'user');
 
     expect(userMessages).toHaveLength(1);
-    expect(userMessages[0]?.id).toBe('session-1:aglit-agle-agent:message:3');
+    expect(userMessages[0]?.id).toBe('remote-new-chat-session-1');
     expect(userMessages[0]?.clientMessageId).toBe('remote-new-chat-session-1');
     expect(userMessages[0]?.content).toBe(content);
   });
 
-  it('collapses launch, local optimistic, and history copies with distinct ids', () => {
+  it('preserves user turns that carry distinct ids', () => {
     const content = 'hi there';
     const existing = buildConversation([], {
       messages: [
@@ -255,9 +258,12 @@ describe('mergeConversationPreservingLocalState user messages', () => {
     const merged = mergeConversationPreservingLocalState(existing, incoming);
     const userMessages = (merged.messages ?? []).filter(message => message.role === 'user');
 
-    expect(userMessages).toHaveLength(1);
-    expect(userMessages[0]?.id).toBe('session-1:aglit-agle-agent:message:5');
-    expect(userMessages[0]?.content).toBe(content);
+    expect(userMessages).toHaveLength(3);
+    expect(userMessages.map(message => message.id)).toEqual([
+      'remote-new-chat-session-1',
+      'local-optimistic-session-1-abc',
+      'session-1:aglit-agle-agent:message:5',
+    ]);
   });
 
   it('collapses live and history copies of the same assistant turn', () => {

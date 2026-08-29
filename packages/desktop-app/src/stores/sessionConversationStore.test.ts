@@ -39,7 +39,12 @@ describe('sessionConversationStore', () => {
   });
 
   beforeEach(() => {
-    useSessionConversationStore.setState({ conversations: {} });
+    window.sessionStorage.clear();
+    useSessionConversationStore.setState({ conversations: {}, hydratedAtBySessionId: {} });
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
   });
 
   it('preserves local client messages when server conversation is empty', () => {
@@ -77,9 +82,11 @@ describe('sessionConversationStore', () => {
       status: 'sent',
     };
     const serverMessage: SessionMessage = {
+      id: 'client-2',
       role: 'user',
       content: 'Same content',
       timestamp: new Date(timestamp.getTime() + 250),
+      clientMessageId: 'client-2',
     };
 
     useSessionConversationStore.setState({
@@ -95,10 +102,10 @@ describe('sessionConversationStore', () => {
     const updated = useSessionConversationStore.getState().conversations[sessionId];
     expect(updated.messages?.length).toBe(1);
     expect(updated.messages?.[0].content).toBe('Same content');
-    expect(updated.messages?.[0].clientMessageId).toBeUndefined();
+    expect(updated.messages?.[0].clientMessageId).toBe('client-2');
   });
 
-  it('dedupes repeated incoming user echoes within the duplicate window', () => {
+  it('preserves repeated incoming user messages when the backend omitted identity', () => {
     const sessionId = 'session-duplicate-incoming';
     const firstTimestamp = new Date('2026-06-12T16:00:00.000Z');
     const messages: SessionMessage[] = [
@@ -124,11 +131,10 @@ describe('sessionConversationStore', () => {
       .updateConversation(sessionId, makeConversation(sessionId, messages));
 
     const updated = useSessionConversationStore.getState().conversations[sessionId];
-    expect(updated.messages?.length).toBe(1);
-    expect(updated.messages?.[0].content).toBe('Also I see my same message rendered 3 times');
+    expect(updated.messages?.length).toBe(3);
   });
 
-  it('keeps intentional repeated user messages outside the duplicate window', () => {
+  it('keeps intentional repeated user messages', () => {
     const sessionId = 'session-intentional-repeat';
     const firstTimestamp = new Date('2026-06-12T16:00:00.000Z');
     const messages: SessionMessage[] = [
@@ -220,5 +226,53 @@ describe('sessionConversationStore', () => {
     expect(updated.messages?.length).toBe(1);
     expect(updated.messages?.[0].content).toBe('Updated response');
     expect(updated.messages?.[0].timestamp).toBe(originalTimestamp);
+  });
+
+  it('persists a newly appended stream message without waiting for full hydration', () => {
+    jest.useFakeTimers();
+    const sessionId = 'session-stream-cache';
+
+    useSessionConversationStore.getState().appendMessage(sessionId, {
+      role: 'assistant',
+      content: 'Fresh streamed response',
+      timestamp: new Date('2026-08-28T20:00:00.000Z'),
+    });
+    jest.advanceTimersByTime(251);
+
+    const cached = JSON.parse(
+      window.sessionStorage.getItem('aglit:session-conversation-cache:v1') || '{}'
+    ) as { conversations?: Record<string, SessionConversation> };
+    expect(cached.conversations?.[sessionId]?.messages?.[0]?.content).toBe(
+      'Fresh streamed response'
+    );
+  });
+
+  it('persists incremental assistant text updates from stream events', () => {
+    jest.useFakeTimers();
+    const sessionId = 'session-stream-update-cache';
+    useSessionConversationStore.setState({
+      conversations: {
+        [sessionId]: makeConversation(sessionId, [
+          {
+            role: 'assistant',
+            content: 'Partial',
+            timestamp: new Date('2026-08-28T20:00:00.000Z'),
+          },
+        ]),
+      },
+      hydratedAtBySessionId: {},
+    });
+
+    useSessionConversationStore
+      .getState()
+      .updateLastAssistantMessage(sessionId, 'Partial response completed');
+    jest.advanceTimersByTime(251);
+
+    const cached = JSON.parse(
+      window.sessionStorage.getItem('aglit:session-conversation-cache:v1') || '{}'
+    ) as { conversations?: Record<string, SessionConversation> };
+    expect(cached.conversations?.[sessionId]?.messages?.[0]?.content).toBe(
+      'Partial response completed'
+    );
   });
 });

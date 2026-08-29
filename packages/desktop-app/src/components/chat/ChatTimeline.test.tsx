@@ -3,6 +3,7 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 
 import { describe, expect, it, jest } from '@jest/globals';
+import { fireEvent } from '@testing-library/react';
 
 import { ChatTimeline } from './ChatTimeline';
 import {
@@ -217,6 +218,19 @@ describe('ChatTimeline', () => {
     const { host, cleanup } = await renderTimeline(
       <ChatTimeline
         {...baseProps()}
+        sessionProp={
+          {
+            id: 'session-1',
+            agentId: 'test-agent',
+            agentName: 'Test Agent',
+            title: 'New Chat',
+            startTime: new Date(),
+            lastActivity: new Date(),
+            messages: [],
+            toolExecutions: [],
+            sessionContext: {},
+          } as any
+        }
         showExampleChipsInEmptyState={true}
         onExamplePhraseSelect={onExamplePhraseSelect}
       />
@@ -225,11 +239,9 @@ describe('ChatTimeline', () => {
     const phraseButton = Array.from(host.querySelectorAll('button')).find(button =>
       button.textContent?.includes('"Run tests"')
     );
-    expect(phraseButton).not.toBeNull();
+    expect(phraseButton).toBeDefined();
 
-    flushSync(() => {
-      phraseButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    });
+    fireEvent.click(phraseButton!);
     await new Promise(resolve => setTimeout(resolve, 0));
 
     expect(onExamplePhraseSelect).toHaveBeenCalledWith('Run tests');
@@ -248,7 +260,7 @@ describe('ChatTimeline', () => {
     );
 
     expect(host.textContent).not.toContain('"Run tests"');
-    expect(host.textContent).toContain('Test Agent');
+    expect(host.textContent).toContain('Test Session');
 
     await cleanup();
   });
@@ -463,7 +475,7 @@ describe('ChatTimeline', () => {
     expect(collapsed[2].data.content).toBe('next question');
   });
 
-  it('dedupes repeated user messages that reload with nearby timestamps', () => {
+  it('preserves repeated user messages without stable identity', () => {
     const session = {
       id: 'session-1',
       agentId: 'test-agent',
@@ -498,6 +510,7 @@ describe('ChatTimeline', () => {
     );
 
     expect(userMessages.map(item => item.data.content)).toEqual([
+      'reload duplicate',
       'reload duplicate',
       'next real turn',
     ]);
@@ -711,7 +724,7 @@ describe('ChatTimeline', () => {
     await cleanup();
   });
 
-  it('preserves completed tool pills attached to a respond_to_user final message', async () => {
+  it('keeps a respond_to_user final message isolated from tool pills and previews', async () => {
     const session = {
       id: 'session-1',
       agentId: 'test-agent',
@@ -752,9 +765,62 @@ describe('ChatTimeline', () => {
     );
 
     expect(host.textContent).toContain('Text-only reply verified.');
-    expect(host.textContent).toContain('p1_browser');
+    expect(host.textContent).not.toContain('p1_browser');
+    expect(host.querySelector('[data-testid="formatted-tool-preview"]')).toBeNull();
 
     await cleanup();
+  });
+
+  it('keeps detached terminal activity separate from the final response card', () => {
+    const session = {
+      id: 'session-terminal-final-isolation',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      sessionPath: '',
+      startTime: new Date('2026-08-28T20:00:00.000Z'),
+      lastActivity: new Date('2026-08-28T20:00:05.000Z'),
+      title: 'Terminal isolation',
+      messages: [
+        {
+          role: 'user',
+          content: 'Run the check',
+          timestamp: new Date('2026-08-28T20:00:01.000Z'),
+        },
+        {
+          role: 'assistant',
+          content: 'The terminal check completed.',
+          timestamp: new Date('2026-08-28T20:00:05.000Z'),
+          messageType: 'message',
+        },
+      ],
+      toolExecutions: [
+        {
+          id: 'terminal-type-1',
+          toolName: 'p1_terminal',
+          toolId: 'p1_terminal',
+          arguments: { action: 'type', text: 'printf ok' },
+          status: 'completed',
+          timestamp: new Date('2026-08-28T20:00:03.000Z'),
+        },
+      ],
+      sessionContext: {},
+    };
+
+    const items = buildTimelineItems(session as any);
+    const assistantItems = items.filter(
+      item => item.type === 'message' && item.data?.role === 'assistant'
+    );
+    const finalItem = assistantItems.find(
+      item => item.data?.content === 'The terminal check completed.'
+    );
+    const terminalItem = assistantItems.find(item =>
+      item.data?.tools?.some((tool: any) => tool.toolId === 'p1_terminal')
+    );
+
+    expect(finalItem).toBeDefined();
+    expect(finalItem?.data?.tools).toBeUndefined();
+    expect(terminalItem).toBeDefined();
+    expect(terminalItem).not.toBe(finalItem);
   });
 
   it('keeps a standalone completed file preview visible after the final response', async () => {
@@ -1212,8 +1278,14 @@ describe('ChatTimeline', () => {
             finalMessage: 'Hi Allen! What can I help you with today?',
             x_aglit_ai_tool_reason: "Reply to Allen's greeting",
           },
+          result:
+            '[INSTRUCTIONS] The user replied while this tool was waiting.\n\n[USER MESSAGE] Continue with the same session.',
           timestamp: new Date('2026-08-22T22:49:34.165Z'),
-          metadata: { resolvedToolId: 'p1_system', isExecuting: false },
+          metadata: {
+            resolvedToolId: 'p1_system',
+            isExecuting: false,
+            waitingForUserResolved: true,
+          },
         },
       ],
       sessionContext: {},

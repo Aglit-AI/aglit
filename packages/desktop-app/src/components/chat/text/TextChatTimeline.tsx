@@ -55,7 +55,6 @@ import {
   isToolHiddenFromConversation,
   mergeTimelineToolExecutions as mergeTimelineToolExecutionRecord,
   resolveToolTimelineTimestamp,
-  sortTimelineRecordsByTimestamp,
   toTimelineTimestampValue as toTimestampValue,
 } from '../timelineModel';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
@@ -372,7 +371,30 @@ export function buildTimelineItems(
   const visibleMessages = includeHiddenMessages
     ? allMessages
     : allMessages.filter(message => message.hidden !== true);
-  const orderedVisibleMessages = sortTimelineRecordsByTimestamp(visibleMessages);
+  // Provider clocks can precede the user event they causally follow. Preserve that user boundary
+  // while still allowing a later user interruption to slot ahead of subsequent assistant output.
+  let precedingUserTimestamp: number | null = null;
+  const orderedVisibleMessages = visibleMessages
+    .map((message, index) => {
+      const timestamp = toTimestampValue(message.timestamp) ?? index;
+      if (message.role === 'user') {
+        precedingUserTimestamp = timestamp;
+        return { message, index, orderTimestamp: timestamp };
+      }
+      const orderTimestamp =
+        message.role === 'assistant' &&
+        precedingUserTimestamp !== null &&
+        timestamp < precedingUserTimestamp
+          ? precedingUserTimestamp + (index + 1) / 10_000
+          : timestamp;
+      return { message, index, orderTimestamp };
+    })
+    .sort((left, right) =>
+      left.orderTimestamp === right.orderTimestamp
+        ? left.index - right.index
+        : left.orderTimestamp - right.orderTimestamp
+    )
+    .map(entry => entry.message);
   const userIndices = orderedVisibleMessages
     .map((message, index) => (message.role === 'user' ? index : -1))
     .filter(index => index >= 0);
@@ -615,6 +637,11 @@ export function buildTimelineItems(
       status === 'running'
     ) {
       return false;
+    }
+    const waitingForUserResolved =
+      (tool.metadata as Record<string, unknown> | undefined)?.waitingForUserResolved === true;
+    if (waitingForUserResolved) {
+      return true;
     }
     if (!resultText) {
       return status === 'completed' || status === 'success' || status === '';
@@ -1139,6 +1166,11 @@ export function buildTimelineItems(
       }
       const existingAssistantIndex = items.findIndex(item => {
         if (item.type !== 'message' || item.data?.role !== 'assistant') {
+          return false;
+        }
+        // Final responses are standalone cards. Tool activity in the same user turn belongs in
+        // its own progress card so terminal/browser previews and pills never trail the answer.
+        if (isAssistantFinalMessage(item.data as SessionMessage)) {
           return false;
         }
         const messageMs = item.timestamp instanceof Date ? item.timestamp.getTime() : 0;
@@ -2044,6 +2076,43 @@ export const collapseAssistantTimelineItems = (
 
     const message = item.data as AssistantChainMessage;
     if (message?.role === 'assistant') {
+      const activeChainHasToolActivity = activeAssistant?.chainEntries.some(entry =>
+        Array.isArray(entry.tools)
+          ? (entry.tools as ToolExecutionRecord[]).some(tool => {
+              const metadata =
+                tool.metadata && typeof tool.metadata === 'object'
+                  ? (tool.metadata as Record<string, unknown>)
+                  : null;
+              const toolId =
+                typeof tool.toolId === 'string'
+                  ? tool.toolId
+                  : typeof tool.toolName === 'string'
+                    ? tool.toolName
+                    : '';
+              const action = resolveSystemToolAction(
+                toolId,
+                (tool.arguments as Record<string, unknown> | undefined) ?? null,
+                metadata
+              );
+              return !(
+                normalizeToolIdentifier(toolId) === 'p1_system' &&
+                (action === 'set_chat_title' ||
+                  action === 'respond_to_user' ||
+                  action === 'request_clarification' ||
+                  action === 'speak')
+              );
+            })
+          : false
+      );
+      if (
+        activeAssistant &&
+        activeChainHasToolActivity &&
+        isAssistantFinalMessage(message as SessionMessage)
+      ) {
+        // Tool activity owns its progress card. Never fold it into the terminal response card,
+        // where response-only rendering would either hide the proof or trail pills after the answer.
+        flushAssistantChain();
+      }
       // A final response closes its assistant turn. During remote hydration the next thought can
       // arrive before the user's just-sent message is persisted into the timeline; without this
       // boundary it is merged into the previous assistant card until the user event catches up.
@@ -2676,8 +2745,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const [isNarrowWidth, setIsNarrowWidth] = useState(false);
   const [carouselViewportReady, setCarouselViewportReady] = useState(false);
   const shouldUseSwipeableCarousel =
-    carouselViewportReady &&
-    (isNarrowWidth || isCompactExampleCarousel || examplePhraseCount > 3);
+    carouselViewportReady && (isNarrowWidth || isCompactExampleCarousel || examplePhraseCount > 3);
 
   useEffect(() => {
     const container = exampleCarouselContainerRef.current;
@@ -3383,6 +3451,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   ): React.JSX.Element | null => {
     const messageData = item.data as AssistantMessageWithChain;
     const isAssistant = messageData?.role === 'assistant';
+    const hasToolActivity = Array.isArray(messageData?.tools) && messageData.tools.length > 0;
     const isLatest = Boolean(
       isAssistant &&
       latestAssistantMessage &&
@@ -3398,7 +3467,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       !isFinalAnswer &&
       isAssistantThoughtMessage(messageData as SessionMessage) &&
       !isActivelyStreaming &&
-      !effectiveShowHiddenMessages
+      !effectiveShowHiddenMessages &&
+      !hasToolActivity
     ) {
       let lastUserBefore = -1;
       for (let scanIndex = index - 1; scanIndex >= 0; scanIndex -= 1) {
@@ -3424,7 +3494,11 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       }
     }
     const shouldTruncate =
-      isAssistant && !isFinalAnswer && !isActivelyStreaming && !effectiveShowHiddenMessages;
+      isAssistant &&
+      !isFinalAnswer &&
+      !isActivelyStreaming &&
+      !effectiveShowHiddenMessages &&
+      !hasToolActivity;
 
     return (
       <MessageItem

@@ -2397,6 +2397,12 @@ export class ChatHistoryService {
       sessionId,
       ...(requestedAgentId ? { agentId: requestedAgentId } : {}),
     });
+    const canonicalSessionPath = this.storageManager.getFullFilePath(['sessions', sessionId], {
+      ensureParent: false,
+    });
+    const canonicalAgentId = fs.existsSync(canonicalSessionPath)
+      ? readSessionAgentIdFromPath(canonicalSessionPath)
+      : null;
     const resolvedAgentId = readSessionAgentIdFromPath(sessionPath) ?? requestedAgentId;
 
     logRecentChatHistoryDebug('getConversationById request', {
@@ -2432,18 +2438,32 @@ export class ChatHistoryService {
         requestedAgentId ?? resolvedAgentId,
         sessionId
       );
+      const metadataCandidates = candidateAgentIds.map(candidateAgentId => ({
+        agentId: candidateAgentId,
+        sessionPath: this.storageManager.getFullFilePath([
+          'agents',
+          candidateAgentId,
+          'sessions',
+          sessionId,
+        ]),
+      }));
+      // Some active task sessions still persist audited user/assistant handoffs in the canonical
+      // session tree while provider/tool activity remains in the agent-owned tree. When the
+      // canonical record proves the same owner, merge it as another timeline slice so neither
+      // side of the conversation disappears during remote hydration.
+      if (
+        canonicalSessionPath !== sessionPath &&
+        canonicalAgentId === (requestedAgentId ?? resolvedAgentId) &&
+        hasSessionTimelineEntries(canonicalSessionPath)
+      ) {
+        metadataCandidates.push({
+          agentId: canonicalAgentId,
+          sessionPath: canonicalSessionPath,
+        });
+      }
       metadataGroup = await Promise.all(
-        candidateAgentIds.map(candidateAgentId =>
-          this.parseSessionMetadataAsync(
-            this.storageManager.getFullFilePath([
-              'agents',
-              candidateAgentId,
-              'sessions',
-              sessionId,
-            ]),
-            candidateAgentId,
-            sessionId
-          )
+        metadataCandidates.map(candidate =>
+          this.parseSessionMetadataAsync(candidate.sessionPath, candidate.agentId, sessionId)
         )
       );
     }
@@ -4598,11 +4618,17 @@ ${toolsList}
       if (isSyntheticChatHistoryReplay(entry)) {
         return false;
       }
-      if (this.isConversationEntryHidden(entry)) {
-        return isDisplayableHiddenUserEntry(entry);
-      }
+      // Completed user-facing system responses are persisted as hidden tool entries because
+      // their transport payload is not a normal chat message. Project them before applying the
+      // generic hidden-entry filter so bounded mini-chat hydration can still render the reply.
       if (this.extractCompletedRespondToUserText(entry) !== null) {
         return true;
+      }
+      if (this.extractCompletedSpeakText(entry) !== null) {
+        return true;
+      }
+      if (this.isConversationEntryHidden(entry)) {
+        return isDisplayableHiddenUserEntry(entry);
       }
       if (entry.role === 'tool') {
         return false;
@@ -4671,6 +4697,38 @@ ${toolsList}
             metadata: {
               source: 'respond_to_user',
               toolName: 'p1_system',
+              ...(timelineSequence !== null ? { timelineSequence } : {}),
+            },
+          });
+          continue;
+        }
+        const speakContent = this.extractCompletedSpeakText(entry);
+        if (speakContent) {
+          if (!hasVisibleUserMessageInTimeline) {
+            continue;
+          }
+          const toolUseId =
+            typeof (entry as any).tool_use_id === 'string' &&
+            (entry as any).tool_use_id.trim().length > 0
+              ? (entry as any).tool_use_id.trim()
+              : undefined;
+          const timelineSequence =
+            typeof (entry as ConversationLogEntry & { sequence?: unknown }).sequence === 'number' &&
+            Number.isFinite((entry as ConversationLogEntry & { sequence?: number }).sequence)
+              ? Math.trunc((entry as ConversationLogEntry & { sequence: number }).sequence)
+              : null;
+          messages.push({
+            id: `${sessionId}:${agentId}:speak:${toolUseId ?? entry.timestamp}`,
+            sessionId,
+            role: 'assistant',
+            content: speakContent,
+            timestamp: new Date(entry.timestamp),
+            ...(toolUseId ? { toolUseId } : {}),
+            messageType: 'message',
+            metadata: {
+              source: 'speak',
+              toolName: 'p1_system',
+              spoken: true,
               ...(timelineSequence !== null ? { timelineSequence } : {}),
             },
           });
@@ -4825,6 +4883,13 @@ ${toolsList}
           ...(messageType ? { messageType } : {}),
           ...(Object.keys(preservedMetadata).length > 0 ? { metadata: preservedMetadata } : {}),
         };
+        const clientMessageId =
+          typeof preservedMetadata.clientMessageId === 'string'
+            ? preservedMetadata.clientMessageId.trim()
+            : '';
+        if (clientMessageId) {
+          message.clientMessageId = clientMessageId;
+        }
         if (entry.hidden === true) {
           message.hidden = true;
         }
@@ -6745,6 +6810,38 @@ ${toolsList}
           ? args.summary
           : '';
     const trimmed = finalMessage.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+
+  private extractCompletedSpeakText(entry: ConversationLogEntry): string | null {
+    if (!entry || entry.role !== 'tool') {
+      return null;
+    }
+    const entryToolName = entry.tool_name || entry.toolName;
+    if (entryToolName !== 'p1_system') {
+      return null;
+    }
+    const args = (entry as any).arguments as Record<string, unknown> | undefined;
+    const action = typeof args?.action === 'string' ? args.action : '';
+    if (action !== 'speak') {
+      return null;
+    }
+    const metadata =
+      entry.metadata && typeof entry.metadata === 'object'
+        ? (entry.metadata as Record<string, unknown>)
+        : undefined;
+    if (
+      !isSuccessfulTerminalSystemToolResult({
+        content: entry.content,
+        is_error: entry.is_error,
+        isError: (entry as ConversationLogEntry & { isError?: boolean }).isError,
+        metadata,
+      })
+    ) {
+      return null;
+    }
+    const text = typeof args?.text === 'string' ? args.text : '';
+    const trimmed = text.trim();
     return trimmed.length > 0 ? trimmed : null;
   }
 
