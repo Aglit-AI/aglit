@@ -13,26 +13,18 @@ set -e
 SESSION_NAME="aglit-dev"
 PROJECT_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 export TERM="${TERM:-xterm-256color}"
-# Keep a local Electron runtime outside the managed generation pool (49217 + n*20).
-# Packaged managed Aglit stays alive on those ports. When Electron is disabled,
-# the local web/public-api stack must use the packaged remote-access server or
-# device bootstrap fails with tunnel_unreachable.
+# Keep local source runtime traffic outside the packaged supervisor and managed
+# generation pool (49117 and 49217 + n*20). Even when Electron is disabled, the
+# API dev server remains the source-of-truth for local chat/session data. Routing
+# app.aglit.dev through the packaged supervisor mixes prod and Dev userData and
+# makes cold chat hydration depend on an unrelated managed generation.
 export AGLIT_DEV_WITH_ELECTRON="${AGLIT_DEV_WITH_ELECTRON:-1}"
-if [[ "$AGLIT_DEV_WITH_ELECTRON" == "0" ]]; then
-  default_local_remote_access_origin="http://127.0.0.1:49118"
-  export SERVER_PORT="${AGLIT_LOCAL_DESKTOP_RUNTIME_PORT:-${SERVER_PORT:-49217}}"
-  export REMOTE_CHAT_PORT="${REMOTE_CHAT_PORT:-49219}"
-  export REMOTE_WEBHOOK_PORT="${REMOTE_WEBHOOK_PORT:-49220}"
-  export ELECTRON_BRIDGE_PORT="${ELECTRON_BRIDGE_PORT:-49221}"
-  export MODEL_PROXY_PORT="${MODEL_PROXY_PORT:-55280}"
-else
-  default_local_remote_access_origin="http://127.0.0.1:55218"
-  export SERVER_PORT="${SERVER_PORT:-55217}"
-  export REMOTE_CHAT_PORT="${REMOTE_CHAT_PORT:-55219}"
-  export REMOTE_WEBHOOK_PORT="${REMOTE_WEBHOOK_PORT:-55220}"
-  export ELECTRON_BRIDGE_PORT="${ELECTRON_BRIDGE_PORT:-55221}"
-  export MODEL_PROXY_PORT="${MODEL_PROXY_PORT:-55280}"
-fi
+default_local_remote_access_origin="http://127.0.0.1:55218"
+export SERVER_PORT="${SERVER_PORT:-55217}"
+export REMOTE_CHAT_PORT="${REMOTE_CHAT_PORT:-55219}"
+export REMOTE_WEBHOOK_PORT="${REMOTE_WEBHOOK_PORT:-55220}"
+export ELECTRON_BRIDGE_PORT="${ELECTRON_BRIDGE_PORT:-55221}"
+export MODEL_PROXY_PORT="${MODEL_PROXY_PORT:-55280}"
 local_remote_access_config="$({ node -e '
   const value = process.argv[1];
   const url = new URL(value);

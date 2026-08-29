@@ -760,6 +760,20 @@ test('managed supervisor watchdog recovers a running process with an unavailable
   }
 });
 
+test('managed supervisor never blocks its listener with periodic process-tree reprioritization', () => {
+  const supervisorSource = fs.readFileSync(
+    path.join(
+      repoRoot,
+      'packages/desktop-app/api/src/services/deploy/runtime-generation-supervisor.ts'
+    ),
+    'utf8'
+  );
+  assert.doesNotMatch(supervisorSource, /MANAGED_GENERATION_PRIORITY_REFRESH_MS/);
+  assert.doesNotMatch(supervisorSource, /managedGenerationPriorityTimer/);
+  assert.doesNotMatch(supervisorSource, /enforceManagedGenerationPriority/);
+  assert.doesNotMatch(supervisorSource, /spawnSync\([^\n]*renice/);
+});
+
 test('successful managed promotion refreshes watchdog without restarting the supervisor', () => {
   const refreshCalls = macDeployScript.match(
     /install_guest_managed_launch_agent\([\s\S]*?preserve_running_supervisor=True,[\s\S]*?\)/g

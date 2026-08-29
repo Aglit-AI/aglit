@@ -240,6 +240,8 @@ const enableWebAppWatch = String(env.AGLIT_DEV_WATCH_WEB_APP || '0') !== '0';
 // root tmux stack can explicitly disable it and keep a single owner for ports 8787-8789.
 const enablePublicApiDev = String(env.AGLIT_DEV_WITH_PUBLIC_API ?? '1') === '1';
 const enableElectronDev = String(env.AGLIT_DEV_WITH_ELECTRON || '1') !== '0';
+const enableStandaloneApiDev =
+  !enableElectronDev && String(env.AGLIT_DEV_WITH_API ?? '1') !== '0';
 
 if (enablePublicApiDev) {
   env.AGLIT_DEV_WITH_PUBLIC_API = '1';
@@ -255,13 +257,19 @@ const commands = [
   'node scripts/run-dev-service.js --label desktop-vite --port 5174 --host 127.0.0.1 -- pnpm run dev:web',
 ];
 
+if (enableStandaloneApiDev) {
+  commands.push(
+    `node scripts/run-dev-service.js --label desktop-api --port ${env.SERVER_PORT || '49117'} --host 127.0.0.1 -- pnpm run dev:api`
+  );
+}
+
 if (enableElectronDev) {
   commands.push(
     'node scripts/wait-for-dev-service.js --label desktop-vite --port 5174 --host 127.0.0.1 --timeout-ms 180000 && pnpm run dev:electron'
   );
 } else {
   console.log(
-    '[run-dev] Dev Electron disabled. Set AGLIT_DEV_WITH_ELECTRON=1 when actively editing desktop main/preload/API behavior.'
+    '[run-dev] Dev Electron disabled; the source API remains enabled for hosted chat/runtime validation.'
   );
 }
 

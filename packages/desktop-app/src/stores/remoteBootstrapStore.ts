@@ -24,6 +24,7 @@ type RemoteBootstrapStoreState = {
   remoteHeaderDevices: RemoteHeaderDeviceOption[];
   remoteHeaderSelectedDeviceId: string | null;
   onRefreshRemoteHeaderDevices: (() => void | Promise<void>) | null;
+  onRetry: (() => void) | null;
   onSelectRemoteHeaderDevice: ((deviceId: string) => void) | null;
   onDeleteRemoteHeaderDevice: ((deviceId: string) => void | Promise<void>) | null;
   onSelectRemoteHeaderWorkspace: ((workspaceId: string) => void) | null;
@@ -58,6 +59,7 @@ const DEFAULT_REMOTE_BOOTSTRAP_STATE: Omit<
   remoteHeaderDevices: [],
   remoteHeaderSelectedDeviceId: null,
   onRefreshRemoteHeaderDevices: null,
+  onRetry: null,
   onSelectRemoteHeaderDevice: null,
   onDeleteRemoteHeaderDevice: null,
   onSelectRemoteHeaderWorkspace: null,

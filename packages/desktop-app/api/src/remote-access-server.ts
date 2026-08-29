@@ -2404,8 +2404,8 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           }
           const toolExecutionId = scope.toolExecutionId;
           if (!toolExecutionId) throw new Error('Tool approval scope is missing');
-          const pausedTools = container.resolve(PausedToolService);
-          const agents = container.resolve(AgentManagementService);
+          const pausedTools = container.resolve<PausedToolService>('PausedToolService');
+          const agents = container.resolve<AgentManagementService>('AgentManagementService');
           await pausedTools.ensureStorageLoaded();
           const pending =
             pausedTools.getPendingApproval(toolExecutionId) ??
@@ -2889,7 +2889,8 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       });
     }
     try {
-      const agentManagementService = container.resolve(AgentManagementService);
+      const agentManagementService =
+        container.resolve<AgentManagementService>('AgentManagementService');
       activeToolExecutionDetails = filterDrainBlockingToolExecutions(
         agentManagementService.getActiveToolExecutionSummaries()
       );
@@ -3795,6 +3796,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       });
     }
 
+    const targetAgentId =
+      typeof req.body?.agentId === 'string' && req.body.agentId.trim().length > 0
+        ? req.body.agentId.trim()
+        : undefined;
     const targetSessionId =
       typeof req.body?.targetSessionId === 'string' && req.body.targetSessionId.trim().length > 0
         ? req.body.targetSessionId.trim()
@@ -3802,9 +3807,20 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
           ? req.body.sessionId.trim()
           : undefined;
 
+    if (!targetAgentId) {
+      return res.status(400).json({
+        success: false,
+        error: 'Agent ID is required for tool approval decisions',
+      });
+    }
+
     try {
-      const pausedToolService = container.resolve(PausedToolService);
-      const agentManagementService = container.resolve(AgentManagementService);
+      // The remote HTTP server stays alive across service HMR. String tokens point at the
+      // replacement bootstrap graph; class constructor tokens can silently auto-construct a
+      // detached AgentManagementService with no PausedToolService and strand approvals.
+      const pausedToolService = container.resolve<PausedToolService>('PausedToolService');
+      const agentManagementService =
+        container.resolve<AgentManagementService>('AgentManagementService');
       await pausedToolService.ensureStorageLoaded();
 
       const buildFallbackToolInfo = (entry: {
@@ -3896,6 +3912,13 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
             toolExecutionId: String(toolExecutionId),
             message: `Tool execution ID "${toolExecutionId}" is already resolved; no pending approval remains.`,
           },
+        });
+      }
+
+      if (pendingEntry.agentId !== targetAgentId) {
+        return res.status(403).json({
+          success: false,
+          error: 'Pending approval does not belong to the requested agent scope',
         });
       }
 

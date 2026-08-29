@@ -16,8 +16,30 @@ const shouldForceBootstrap = String(process.env.AGLIT_DEV_BOOTSTRAP || '0') === 
 const missingMarkers = bootstrapMarkers.filter(markerPath => !fs.existsSync(markerPath));
 
 if (!shouldForceBootstrap && missingMarkers.length === 0) {
+  // The standalone API can run without Electron, so its MCP bridge is not covered by the
+  // Electron nodemon build. Rebuild this small source-dev artifact on every dev start rather
+  // than letting provider configs keep pointing at an old runtime-emulation snapshot.
+  const mcpBuild = spawnSync(
+    process.execPath,
+    [path.join(__dirname, 'build-mcp-stdio-server.js')],
+    {
+      cwd: projectRoot,
+      stdio: 'inherit',
+      env: {
+        ...process.env,
+        NODE_ENV: 'development',
+        AGLIT_ELECTRON_DIST_DIR: process.env.AGLIT_ELECTRON_DIST_DIR || 'dist-dev-electron',
+      },
+    }
+  );
+  if (mcpBuild.error) {
+    throw mcpBuild.error;
+  }
+  if (mcpBuild.status !== 0) {
+    process.exit(mcpBuild.status ?? 1);
+  }
   console.log(
-    '[predev] Skipping heavy desktop bootstrap. Set AGLIT_DEV_BOOTSTRAP=1 or run `pnpm run dev:bootstrap` after native/runtime changes.'
+    '[predev] Refreshed the source-dev MCP bridge; skipping heavy desktop bootstrap. Set AGLIT_DEV_BOOTSTRAP=1 or run `pnpm run dev:bootstrap` after native/runtime changes.'
   );
   process.exit(0);
 }

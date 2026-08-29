@@ -97,6 +97,24 @@ class RouterHotSwapRegistry {
 
 const routerHotSwap = new RouterHotSwapRegistry();
 
+function attachRemoteGatewayToCurrentServices(
+  services: any,
+  context: string
+): void {
+  if (!remoteAccessHttpServer?.listening) {
+    return;
+  }
+
+  const remoteAccessService = services?.remoteAccessService;
+  if (typeof remoteAccessService?.markRemoteGatewayReady !== 'function') {
+    console.warn(`[HMR] Remote access service missing during gateway handoff (${context})`);
+    return;
+  }
+
+  remoteAccessService.markRemoteGatewayReady('ready');
+  console.log(`[HMR] 🔐 Remote access gateway attached to current services (${context})`);
+}
+
 function resetHmrBootstrapState(reason: string): void {
   try {
     const { resetBootstrap } = require('./src/bootstrap');
@@ -543,6 +561,12 @@ async function reloadServices(changedFiles: string[]): Promise<boolean> {
     replacementTaskScheduler?.start();
     cachedServices = nextServices;
     innerApp = nextApp;
+    // The remote HTTP server survives service HMR. Its original RemoteAccessService instance
+    // does not: resetHmrBootstrapState() clears the dependency container and bootstrapServices()
+    // creates a replacement whose gateway readiness starts as `initializing`. Explicitly attach
+    // the still-listening gateway to the replacement graph so remote routes do not remain on a
+    // permanent 503 after an unrelated source edit.
+    attachRemoteGatewayToCurrentServices(nextServices, 'service reload');
     if (previousTaskScheduler && previousTaskScheduler !== nextServices.taskScheduler) {
       previousTaskScheduler.stop('service_handoff');
     }

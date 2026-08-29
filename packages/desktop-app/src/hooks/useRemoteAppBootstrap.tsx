@@ -102,6 +102,7 @@ const getTimingNow = (): number =>
 const getElapsedMs = (startedAt: number): number => Math.round(getTimingNow() - startedAt);
 
 const REMOTE_BOOTSTRAP_STALL_TIMEOUT_MS = 8000;
+const TRANSIENT_REMOTE_BOOTSTRAP_RETRY_DELAYS_MS = [1_000, 2_000, 5_000, 10_000] as const;
 
 const resolveCurrentRemoteRouteTarget = (fallback: {
   view: RemoteRouteView;
@@ -1625,6 +1626,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   const latestAuthCheckIdRef = useRef(0);
   const authCheckInFlightScopeRef = useRef<string | null>(null);
   const lastLiveRouteDeviceIdRef = useRef<string | null>(null);
+  const transientBootstrapRetryAttemptRef = useRef(0);
 
   const getCurrentRouteDeviceId = useCallback((): string | null => {
     if (typeof window !== 'undefined') {
@@ -3004,6 +3006,42 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   ]);
 
   useEffect(() => {
+    if (!isSelectedDeviceUnavailableError(error)) {
+      transientBootstrapRetryAttemptRef.current = 0;
+      return;
+    }
+    if (isInitializing || showLoginDialog || showTwoFactorPage) {
+      return;
+    }
+
+    const retryIndex = Math.min(
+      transientBootstrapRetryAttemptRef.current,
+      TRANSIENT_REMOTE_BOOTSTRAP_RETRY_DELAYS_MS.length - 1
+    );
+    const retryDelayMs = TRANSIENT_REMOTE_BOOTSTRAP_RETRY_DELAYS_MS[retryIndex];
+    const timer = window.setTimeout(() => {
+      transientBootstrapRetryAttemptRef.current += 1;
+      console.info('[RemoteSurface] Retrying transient device bootstrap failure', {
+        attempt: transientBootstrapRetryAttemptRef.current,
+        deviceId: getCurrentRouteDeviceId(),
+        workspaceId: workspaceReferenceId,
+      });
+      setIsInitializing(true);
+      setIsRemoteScopeSwitching(false);
+      void runAuthCheckRef.current();
+    }, retryDelayMs);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    error,
+    getCurrentRouteDeviceId,
+    isInitializing,
+    showLoginDialog,
+    showTwoFactorPage,
+    workspaceReferenceId,
+  ]);
+
+  useEffect(() => {
     if (typeof window === 'undefined') {
       return;
     }
@@ -3543,6 +3581,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         workspaceId: normalizedWorkspaceId,
         view: nextView,
         sessionId: null,
+        agentId: null,
+        sessionInitAgentId: null,
       });
     },
     [
@@ -3598,6 +3638,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       remoteHeaderDevices: effectiveRemoteHeaderDevices,
       remoteHeaderSelectedDeviceId: effectiveRemoteHeaderSelectedDeviceId,
       onRefreshRemoteHeaderDevices: refreshRemoteHeaderDevices,
+      onRetry: handleRetry,
       onSelectRemoteHeaderDevice: handleRemoteHeaderDeviceSelect,
       onDeleteRemoteHeaderDevice: handleRemoteHeaderDeviceDelete,
       onSelectRemoteHeaderWorkspace: handleRemoteHeaderWorkspaceSelect,
@@ -3625,6 +3666,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     handleRemoteHeaderDeviceWorkspaceSelect,
     handleRemoteHeaderWorkspaceSelect,
     refreshRemoteHeaderDevices,
+    handleRetry,
     handleTwoFactorComplete,
     hasAuthorizedWorkspaceShell,
     hasOptimisticRemoteShellContext,

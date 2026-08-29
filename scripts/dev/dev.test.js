@@ -92,12 +92,15 @@ test('only normal dev opts into cleanup and every mobile dev alias keeps native 
   assert.match(scripts.dev, /AGLIT_DEV_LEAN_VM_PREFLIGHT=1/);
   assert.match(scripts.dev, /AGLIT_DEV_WITH_PUBLIC_API=1/);
   assert.match(scripts.dev, /AGLIT_DEV_WITH_WEB=1/);
+  assert.match(scripts.dev, /AGLIT_DEV_WITH_MOBILE=1/);
+  assert.match(scripts.dev, /AGLIT_DEV_BOOT_MOBILE_SIMULATOR=0/);
   assert.match(scripts['dev:web'], /AGLIT_DEV_WITH_PUBLIC_API=1/);
   assert.match(scripts['dev:lean'], /AGLIT_DEV_WITH_PUBLIC_API=0/);
   assert.match(scripts['dev:lean'], /AGLIT_DEV_WITH_WEB=0/);
   assert.doesNotMatch(scripts['dev:all'], /AGLIT_DEV_LEAN_VM_PREFLIGHT/);
   assert.doesNotMatch(scripts['dev:mobile-sim'], /AGLIT_DEV_LEAN_VM_PREFLIGHT/);
   assert.match(scripts['dev:all'], /AGLIT_DEV_WITH_MOBILE=1/);
+  assert.match(scripts['dev:full'], /AGLIT_DEV_WITH_MOBILE=1/);
   assert.match(scripts['dev:mobile'], /AGLIT_DEV_BOOT_MOBILE_SIMULATOR=0/);
   assert.match(scripts['dev:mobile-sim'], /AGLIT_DEV_BOOT_MOBILE_SIMULATOR=0/);
   assert.match(scripts['dev:web-mobile'], /AGLIT_DEV_DESKTOP_ONLY=1/);
@@ -217,8 +220,10 @@ test('shared dev ports do not overlap the managed generation pool', () => {
   );
   assert.match(tmuxScript, /SERVER_PORT="\$\{SERVER_PORT:-55217\}"/);
   assert.match(tmuxScript, /default_local_remote_access_origin="http:\/\/127\.0\.0\.1:55218"/);
-  assert.match(tmuxScript, /AGLIT_DEV_WITH_ELECTRON" == "0"/);
-  assert.match(tmuxScript, /default_local_remote_access_origin="http:\/\/127\.0\.0\.1:49118"/);
+  assert.doesNotMatch(
+    tmuxScript,
+    /default_local_remote_access_origin="http:\/\/127\.0\.0\.1:49118"/
+  );
   assert.match(tmuxScript, /AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN/);
   assert.match(tmuxScript, /local_remote_access_origin_matches/);
   assert.match(desktopOnlyScript, /devEnv\.SERVER_PORT \|\|= '55217'/);
@@ -283,6 +288,9 @@ test('desktop and Electron launchers refuse live duplicate owners', () => {
   assert.match(desktopDevScript, /flag: 'wx'/);
   assert.match(desktopDevScript, /Existing desktop dev instance owns the workspace/);
   assert.doesNotMatch(desktopDevScript, /killProcessTree/);
+  assert.match(desktopDevScript, /const enableStandaloneApiDev =/);
+  assert.match(desktopDevScript, /--label desktop-api/);
+  assert.match(desktopDevScript, /pnpm run dev:api/);
   assert.match(electronLaunchScript, /aglit-ai-dev-electron-launch\.lock/);
   assert.match(electronLaunchScript, /Reusing dev Electron owned by launcher/);
   assert.match(electronLaunchScript, /if \(isDevMode && !acquireDevLauncherLock\(\)\)/);
