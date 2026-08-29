@@ -154,7 +154,11 @@ export function useToolApprovalUI({
   );
   const [showAvatarApprovalDialog, setShowAvatarApprovalDialog] = useState(false);
 
-  const effectivePendingApproval = pendingToolApproval;
+  // Manual interactions are raw chat-input waiters, not tool approvals. This also rejects stale
+  // persisted request_clarification records that still contain the legacy synthetic "Continue"
+  // action; those choices must never revive the approval dialog.
+  const effectivePendingApproval =
+    pendingToolApproval?.type === 'manual' ? null : pendingToolApproval;
   const effectivePendingApprovalId = effectivePendingApproval?.id ?? null;
   const lastAutoOpenedApprovalIdRef = useRef<string | null>(null);
 
@@ -291,19 +295,15 @@ export function useToolApprovalUI({
     pendingToolApproval,
   ]);
 
-  const isPendingApprovalActionInFlight = Boolean(
-    effectivePendingApprovalId &&
-    (approvingToolId === effectivePendingApprovalId ||
-      rejectingToolId === effectivePendingApprovalId)
-  );
   const isPendingApprovalSuppressed =
     Boolean(effectivePendingApproval) &&
     effectivePendingApproval?.status === 'pending' &&
     suppressedPendingApprovalId === effectivePendingApprovalId;
-  const visiblePendingApproval =
-    isPendingApprovalActionInFlight || isPendingApprovalSuppressed
-      ? null
-      : effectivePendingApproval;
+  // Keep the authoritative approval visible while the decision request is in flight. The dialog
+  // owns its loading/disabled state through approvalLoadingState and should disappear only after
+  // the backend confirms the decision. This makes request failures retryable instead of looking
+  // successful while the approval remains pending server-side.
+  const visiblePendingApproval = isPendingApprovalSuppressed ? null : effectivePendingApproval;
 
   const shouldShowApprovalDialog = useMemo(
     () =>

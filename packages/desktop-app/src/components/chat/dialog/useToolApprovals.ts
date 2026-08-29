@@ -223,20 +223,10 @@ export const useToolApprovals = ({
         }
 
         setApprovingToolId(toolExecutionId);
-        setPendingToolApproval(prev =>
-          prev && prev.id === toolExecutionId ? { ...prev, status: 'approved' as const } : prev
-        );
-        updateLocalApprovalExecution(approval, toolExecutionId, 'approved');
-        if (approval.sessionId) {
-          clearPausedAction(approval.sessionId);
-        } else if (currentSessionId) {
-          clearPausedAction(currentSessionId);
-        } else if (storeSessionKey) {
-          clearPausedAction(storeSessionKey);
-        }
 
         const approveResult = (await approvePendingToolRequest({
           toolExecutionId,
+          agentId: approval.agentId,
           sessionId: approvalSessionId ?? undefined,
           ...(options?.manualActionId ? { manualActionId: options.manualActionId } : {}),
         })) as ExecuteToolResult;
@@ -256,6 +246,7 @@ export const useToolApprovals = ({
           throw new Error(approveResult.error || 'Tool approval request failed');
         }
 
+        updateLocalApprovalExecution(approval, toolExecutionId, 'approved');
         onApproveSuccess?.(approveResult);
         setApprovingToolId(null);
         setRejectingToolId(null);
@@ -366,6 +357,7 @@ export const useToolApprovals = ({
       try {
         const rejectResult = (await rejectPendingToolRequest({
           toolExecutionId,
+          agentId: approval.agentId,
           sessionId: approvalSessionId ?? undefined,
           reason: reason?.trim() || 'Rejected by user',
         })) as ExecuteToolResult;

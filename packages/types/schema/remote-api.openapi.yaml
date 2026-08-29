@@ -1139,6 +1139,26 @@ paths:
           required: true
           schema:
             type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - agentId
+                - targetSessionId
+              properties:
+                agentId:
+                  type: string
+                  description: Explicit agent scope that owns the pending approval.
+                targetSessionId:
+                  type: string
+                  description: Explicit chat session scope that owns the pending approval.
+                reason:
+                  type: string
+                manualActionId:
+                  type: string
       responses:
         '200':
           description: Approval result
@@ -1162,12 +1182,21 @@ paths:
           schema:
             type: string
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
               type: object
+              required:
+                - agentId
+                - targetSessionId
               properties:
+                agentId:
+                  type: string
+                  description: Explicit agent scope that owns the pending approval.
+                targetSessionId:
+                  type: string
+                  description: Explicit chat session scope that owns the pending approval.
                 reason:
                   type: string
       responses:
@@ -1186,6 +1215,26 @@ paths:
       summary: Approve all pending tool executions for the session
       tags:
         - Session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - agentId
+                - sessionId
+              properties:
+                agentId:
+                  type: string
+                  description: Explicit agent scope that owns the pending approvals.
+                sessionId:
+                  type: string
+                  description: Explicit chat session scope whose pending approvals are resolved.
+                reason:
+                  type: string
+                skipTouchId:
+                  type: boolean
       responses:
         '200':
           description: Bulk approval result

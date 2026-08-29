@@ -39,6 +39,7 @@ describe('approvePendingToolRequest', () => {
     await expect(
       approvePendingToolRequest({
         toolExecutionId: 'approval-1',
+        agentId: 'agent-1',
         sessionId: 'session-1',
       })
     ).resolves.toEqual({
@@ -50,6 +51,13 @@ describe('approvePendingToolRequest', () => {
         providerActive: false,
         toolExecutionId: 'approval-1',
       },
+    });
+
+    expect(approvePendingTool).toHaveBeenCalledWith('approval-1', {
+      agentId: 'agent-1',
+      sessionId: 'session-1',
+      manualActionId: undefined,
+      reason: undefined,
     });
   });
 

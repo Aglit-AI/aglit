@@ -53,4 +53,64 @@ describe('useToolApprovalUI', () => {
     expect(result.current.visiblePendingApproval).toBeNull();
     expect(result.current.shouldShowApprovalDialog).toBe(false);
   });
+
+  it.each([
+    { approvingToolId: pendingApproval.id, rejectingToolId: null },
+    { approvingToolId: null, rejectingToolId: pendingApproval.id },
+  ])(
+    'keeps the approval visible until an in-flight decision is confirmed',
+    ({ approvingToolId, rejectingToolId }) => {
+      const { result } = renderHook(() =>
+        useToolApprovalUI({
+          ...buildOptions(pendingApproval),
+          approvingToolId,
+          rejectingToolId,
+        })
+      );
+
+      expect(result.current.visiblePendingApproval?.id).toBe(pendingApproval.id);
+      expect(result.current.shouldShowApprovalDialog).toBe(true);
+      expect(result.current.approvalLoadingState).toEqual({
+        isApproving: approvingToolId === pendingApproval.id,
+        isRejecting: rejectingToolId === pendingApproval.id,
+      });
+    }
+  );
+
+  it.each([
+    { label: 'raw input waiter', manualActions: [] },
+    {
+      label: 'stale clarification with a legacy Continue action',
+      manualActions: [{ id: 'continue', label: 'Continue' }],
+    },
+  ])('never presents a manual $label as a tool approval', ({ manualActions }) => {
+    const manualWaiter = {
+      id: 'legacy-request-clarification',
+      type: 'manual',
+      status: 'pending',
+      sessionId: pendingApproval.sessionId,
+      agentId: pendingApproval.agentId,
+      createdAt: new Date('2026-08-28T18:00:00.000Z'),
+      message: 'Choose deployment scope',
+      manualActions,
+      tool: {
+        name: 'p1_system',
+        presentation: createToolPresentation({
+          toolName: 'p1_system',
+          displayName: 'Waiting for your answer',
+        }),
+        arguments: {
+          action: 'request_clarification',
+          summary: 'Choose deployment scope',
+        },
+      },
+    } satisfies SessionPausedAction;
+
+    const { result } = renderHook(() => useToolApprovalUI(buildOptions(manualWaiter)));
+
+    expect(result.current.effectivePendingApproval).toBeNull();
+    expect(result.current.visiblePendingApproval).toBeNull();
+    expect(result.current.shouldShowApprovalDialog).toBe(false);
+    expect(result.current.approvalMockExecution).toBeNull();
+  });
 });

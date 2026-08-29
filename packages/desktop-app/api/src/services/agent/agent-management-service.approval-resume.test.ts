@@ -234,6 +234,50 @@ describe('AgentManagementService approval resume handling', () => {
     expect(service.toolApprovalService.getPendingApproval(pendingEntry.id)).toBeUndefined();
   });
 
+  it('does not resume a deferred continuation before the approved execution owner finishes', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+    jest.spyOn(service, 'logApprovedToolExecutionStart').mockResolvedValue(undefined);
+    jest.spyOn(service, 'reactivateChatTaskAfterApproval').mockImplementation(() => undefined);
+    jest.spyOn(service.toolApprovalService, 'hasExecutionOwnerPoller').mockReturnValue(true);
+    const sendSessionResumeRequestSpy = jest
+      .spyOn(service, 'sendSessionResumeRequest')
+      .mockResolvedValue(undefined);
+
+    const pendingEntry: PendingApprovalEntry = {
+      id: 'approval-owner-before-resume',
+      agentId: 'root-agent',
+      toolName: 'p1_terminal',
+      presentation: {
+        resolvedToolId: 'p1_terminal',
+        displayName: 'Terminal',
+      },
+      arguments: {
+        action: 'type',
+        windowId: 'terminal-approval-owner',
+        text: 'printf approval-owner-before-resume',
+        submit_command: true,
+      },
+      sessionId: 'task-approval-owner-before-resume',
+      sessionPath: '/tmp/task-approval-owner-before-resume',
+      requestedAt: new Date().toISOString(),
+      status: 'pending',
+    };
+    service.toolApprovalService.registerPendingApproval(pendingEntry);
+    service.deferredAutoContinueRequests.set(pendingEntry.sessionId, {
+      agentId: pendingEntry.agentId,
+      sessionId: pendingEntry.sessionId,
+      sessionPath: pendingEntry.sessionPath,
+      resumeMessage: 'Continue after the approved tool result is durable.',
+    });
+
+    const result = await service.approvePendingTool(pendingEntry.agentId, pendingEntry.id);
+
+    expect(result.content?.[0]?.text).toContain('delegated to polling handler');
+    expect(sendSessionResumeRequestSpy).not.toHaveBeenCalled();
+    expect(service.deferredAutoContinueRequests.has(pendingEntry.sessionId)).toBe(true);
+  });
+
   it('delivers a normal user message to the active waiting interaction', async () => {
     const harness = await createDesktopAppTestHarness();
     const service = harness.agentManagementService as any;

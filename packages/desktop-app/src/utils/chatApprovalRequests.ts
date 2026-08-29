@@ -4,6 +4,7 @@ import { executeTool, type ToolExecutionResult } from '../hooks/useToolsAPI';
 
 type ApprovePendingToolOptions = {
   toolExecutionId: string;
+  agentId?: string;
   sessionId?: string;
   manualActionId?: string;
   reason?: string;
@@ -12,12 +13,14 @@ type ApprovePendingToolOptions = {
 
 type RejectPendingToolOptions = {
   toolExecutionId: string;
+  agentId?: string;
   sessionId?: string;
   reason: string;
 };
 
 type ApproveAllPendingToolsOptions = {
   sessionId: string;
+  agentId?: string;
   reason?: string;
   skipTouchId?: boolean;
 };
@@ -47,7 +50,7 @@ const executeIdempotentRemoteApproval = async <T>(request: () => Promise<T>): Pr
 export async function approvePendingToolRequest(
   options: ApprovePendingToolOptions
 ): Promise<ToolExecutionResult & Pick<PendingToolApprovalResponse, 'result'>> {
-  const { toolExecutionId, sessionId, manualActionId, reason } = options;
+  const { toolExecutionId, agentId, sessionId, manualActionId, reason } = options;
 
   if (isRemoteApprovalContext()) {
     // Approval endpoints are idempotent: once consumed, the same ID returns
@@ -55,6 +58,7 @@ export async function approvePendingToolRequest(
     // does not leave the UI showing a false failure for an approved tool.
     const response = await executeIdempotentRemoteApproval(() =>
       runtimeAPI.approvePendingTool(toolExecutionId, {
+        agentId,
         sessionId,
         manualActionId,
         reason,
@@ -80,11 +84,11 @@ export async function approvePendingToolRequest(
 export async function rejectPendingToolRequest(
   options: RejectPendingToolOptions
 ): Promise<ToolExecutionResult> {
-  const { toolExecutionId, sessionId, reason } = options;
+  const { toolExecutionId, agentId, sessionId, reason } = options;
 
   if (isRemoteApprovalContext()) {
     await executeIdempotentRemoteApproval(() =>
-      runtimeAPI.rejectPendingTool(toolExecutionId, { sessionId, reason })
+      runtimeAPI.rejectPendingTool(toolExecutionId, { agentId, sessionId, reason })
     );
     return { success: true };
   }
@@ -105,10 +109,10 @@ export async function rejectPendingToolRequest(
 export async function approveAllPendingToolsRequest(
   options: ApproveAllPendingToolsOptions
 ): Promise<ToolExecutionResult> {
-  const { sessionId, reason, skipTouchId } = options;
+  const { agentId, sessionId, reason, skipTouchId } = options;
 
   if (isRemoteApprovalContext()) {
-    await runtimeAPI.approveAllPendingTools(sessionId, { reason, skipTouchId });
+    await runtimeAPI.approveAllPendingTools(sessionId, { agentId, reason, skipTouchId });
     return { success: true };
   }
 

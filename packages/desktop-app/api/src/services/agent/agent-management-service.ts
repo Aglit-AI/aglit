@@ -59,6 +59,7 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import { SessionManager } from '../core/session-manager';
 import { normalizeToolName, ProviderTool } from '../tool/tool-provider-types';
 import { ToolsProviderService } from '../tool/tools-provider-service';
+import { validateGeneratedToolInput } from '../tool/tool-input-schema-validation';
 import { TaskService } from '../task/task-service';
 import { requireBiometricToolApproval } from '../tool/first-party-providers/system/tools/biometric-approval';
 import { validateToolInputArgs } from '../tool/first-party-providers/system/tools/execute-tools';
@@ -4725,6 +4726,27 @@ export class AgentManagementService {
         return;
       }
 
+      const generatedInputValidation = stableId.startsWith('p1_')
+        ? validateGeneratedToolInput(stableId, args)
+        : null;
+      if (generatedInputValidation && !generatedInputValidation.ok) {
+        const errorResponse = {
+          jsonrpc: '2.0',
+          id: req.body.id || null,
+          error: {
+            code: -32602,
+            message: `Invalid arguments for ${stableId}`,
+            data: {
+              action: generatedInputValidation.action,
+              issues: generatedInputValidation.issues,
+              unknownFields: generatedInputValidation.unknownFields,
+            },
+          },
+        };
+        res.status(400).json(errorResponse);
+        return;
+      }
+
       const { override: toolContextOverride, defaultOverride: defaultToolContextOverride } =
         this.resolveToolContextOverrides(agentConfig, tool, toolName);
       requestToolContext =
@@ -6132,6 +6154,28 @@ export class AgentManagementService {
             ? resultMeta.displayName.trim()
             : toolDisplayName;
 
+        // Persist the terminal tool result before publishing completion or starting a provider
+        // continuation. Approval owners can outlive the provider process that requested the tool;
+        // resuming from an event that raced this write reconstructs the stale PENDING_EXECUTION
+        // state and makes a completed approval appear permanently stuck.
+        if (sessionPath) {
+          const logStart = Date.now();
+          await this.logToolExecution(agentId, toolName, args, deferredResult, sessionPath, {
+            toolExecutionId,
+            hiddenFromConversation: hideToolExecutionFromConversation,
+            displayName: toolDisplayName,
+            metadata: toolMetadataForLogs,
+          }).catch(error => {
+            console.warn('⚠️ [AgentManagementService] Failed to log tool execution:', error);
+          });
+          const logMs = Date.now() - logStart;
+          if (logMs > 250) {
+            console.log(
+              `[ToolLatency] tool_log session=${requestSessionId ?? 'unknown'} tool=${toolName} durationMs=${logMs}`
+            );
+          }
+        }
+
         const toolDurationMs = Date.now() - toolStartTimeMs;
         console.log(
           `[ToolLatency] tool_complete session=${requestSessionId ?? 'unknown'} tool=${toolName} durationMs=${toolDurationMs} toolExecutionId=${toolExecutionId}`
@@ -6189,27 +6233,6 @@ export class AgentManagementService {
             errorMessage: deferredErrorMessage,
             toolReason: normalizedToolReason,
           });
-        }
-
-        if (sessionPath) {
-          const logStart = Date.now();
-          void this.logToolExecution(agentId, toolName, args, deferredResult, sessionPath, {
-            toolExecutionId,
-            hiddenFromConversation: hideToolExecutionFromConversation,
-            displayName: toolDisplayName,
-            metadata: toolMetadataForLogs,
-          })
-            .then(() => {
-              const logMs = Date.now() - logStart;
-              if (logMs > 250) {
-                console.log(
-                  `[ToolLatency] tool_log session=${requestSessionId ?? 'unknown'} tool=${toolName} durationMs=${logMs}`
-                );
-              }
-            })
-            .catch(error => {
-              console.warn('⚠️ [AgentManagementService] Failed to log tool execution:', error);
-            });
         }
 
         if (
@@ -6448,6 +6471,7 @@ export class AgentManagementService {
           metadata: {
             ..._meta,
             hiddenFromConversation: hideToolExecutionFromConversation,
+            userInitiated,
           },
           source: typeof _meta?.source === 'string' ? _meta.source : undefined,
         };
@@ -10580,9 +10604,13 @@ export class AgentManagementService {
     },
     manualActionId?: string
   ): Promise<CallToolResult> {
-    await this.toolApprovalService.ensureStorageLoaded();
+    const toolApprovalService = this.getToolApprovalService();
+    if (!toolApprovalService) {
+      throw new Error('Tool approval service is unavailable');
+    }
+    await toolApprovalService.ensureStorageLoaded();
 
-    const pendingApproval = this.toolApprovalService.getPendingApproval(toolExecutionId);
+    const pendingApproval = toolApprovalService.getPendingApproval(toolExecutionId);
     // Approval state is authoritative. Validate it before consuming so a stale or misrouted
     // request can neither execute caller-supplied fallback data nor remove another agent's entry.
     if (!pendingApproval || pendingApproval.agentId !== agentId) {
@@ -10621,9 +10649,9 @@ export class AgentManagementService {
     // If we check after consuming, the poller may have already unregistered,
     // causing us to execute the tool here even though executeAgentTool will also execute it.
     const hasExecutionOwnerPollerBeforeConsume =
-      this.toolApprovalService.hasExecutionOwnerPoller(toolExecutionId);
+      toolApprovalService.hasExecutionOwnerPoller(toolExecutionId);
 
-    const entry = this.toolApprovalService.consumePendingApproval(toolExecutionId, {
+    const entry = toolApprovalService.consumePendingApproval(toolExecutionId, {
       status: 'approved',
       resolvedAt: new Date().toISOString(),
       ...(manualActionId ? { chosenActionId: manualActionId } : {}),
@@ -10639,8 +10667,6 @@ export class AgentManagementService {
     // Without this write, a refresh can rehydrate the old PENDING_APPROVAL tool-use record and
     // present the same approval again while its command is already running.
     await this.logApprovedToolExecutionStart(agentId, entry);
-
-    void this.maybeResumeDeferredAutoContinue(entry.sessionId);
 
     const { arguments: toolArgs, sessionId, sessionPath } = entry;
     if (sessionId) {
@@ -11262,13 +11288,17 @@ export class AgentManagementService {
       };
     }
   ): Promise<void> {
-    await this.toolApprovalService.ensureStorageLoaded();
+    const toolApprovalService = this.getToolApprovalService();
+    if (!toolApprovalService) {
+      throw new Error('Tool approval service is unavailable');
+    }
+    await toolApprovalService.ensureStorageLoaded();
 
     const hideReasonFromConversation = options?.hideReasonFromConversation === true;
     const fallbackToolInfo = options?.fallbackToolInfo;
     const rejectedAt = new Date().toISOString();
     const rejectionReason = reason?.trim();
-    const entry = this.toolApprovalService.consumePendingApproval(toolExecutionId, {
+    const entry = toolApprovalService.consumePendingApproval(toolExecutionId, {
       status: 'rejected',
       resolvedAt: rejectedAt,
       message: reason,

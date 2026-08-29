@@ -75,7 +75,10 @@ export class PausedToolService {
   // Tool-use and storage persistence finish asynchronously after approval. Keep a short-lived
   // tombstone so a duplicate request cannot resurrect the just-consumed pending record.
   private resolvedApprovalTombstones = new Map<string, number>();
-  private approvalResolvers = new Map<string, ApprovalResolver>();
+  // One approval can block both the original tool execution and later same-session calls.
+  // Keep every waiter: replacing the original resolver with a dependency waiter leaves the
+  // approved tool request hung forever even though the approval card has been cleared.
+  private approvalResolvers = new Map<string, Set<ApprovalResolver>>();
   // Track active waiters by approval id. Multiple waiters may exist for the same id.
   private activePollerCounts = new Map<string, number>();
   // Track only pollers that own execution of the originally-paused tool call.
@@ -512,18 +515,95 @@ export class PausedToolService {
     };
     this.pendingApprovals.set(toolExecutionId, resolvedEntry);
     this.saveToStorage(resolvedEntry);
+    // The tool-use record is also a rehydration source. Persist the terminal decision there
+    // immediately; otherwise a later list/read after the in-memory tombstone expires can revive
+    // the old pending_approval record and block every subsequent tool in the session again.
+    try {
+      this.persistToolUseApprovalResolution(resolvedEntry);
+    } catch (error) {
+      console.warn('[PausedToolService] Failed to persist approval resolution to tool-use state', {
+        toolExecutionId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
 
     // Clear the pending approval status on the active session
     if (entry.sessionId) {
       this.syncSessionPendingApproval(entry.sessionId);
     }
 
-    const resolver = this.approvalResolvers.get(toolExecutionId);
-    if (resolver) {
-      resolver.resolve(resolvedEntry);
+    const resolvers = this.approvalResolvers.get(toolExecutionId);
+    if (resolvers && resolvers.size > 0) {
+      for (const resolver of resolvers) {
+        resolver.resolve(resolvedEntry);
+      }
       this.approvalResolvers.delete(toolExecutionId);
     } else {
       console.log(`ℹ️ [PausedToolService] No active listener for approval: ${toolExecutionId}`);
+    }
+  }
+
+  private persistToolUseApprovalResolution(entry: PendingApprovalEntry): void {
+    const sessionPath = this.resolveSessionPath(entry);
+    if (!sessionPath) {
+      return;
+    }
+    const toolUseDir = path.join(sessionPath, 'tool-use');
+    let matchingFileName: string | undefined;
+    try {
+      matchingFileName = fs
+        .readdirSync(toolUseDir)
+        .find(fileName => fileName.endsWith('.json') && fileName.includes(`_${entry.id}`));
+    } catch (error: any) {
+      if (error?.code === 'ENOENT') {
+        return;
+      }
+      throw error;
+    }
+    if (!matchingFileName) {
+      return;
+    }
+    const toolUseFilePath = path.join(toolUseDir, matchingFileName);
+
+    const raw = fs.readFileSync(toolUseFilePath, 'utf8');
+    const parsed = JSON.parse(raw) as Record<string, any>;
+    const resolvedAt = entry.resolvedAt ?? new Date().toISOString();
+    const metadata =
+      parsed.metadata && typeof parsed.metadata === 'object'
+        ? (parsed.metadata as Record<string, any>)
+        : {};
+    parsed.metadata = {
+      ...metadata,
+      status: entry.status,
+      approvalStatus: entry.status,
+      isExecuting: entry.status === 'approved' && this.hasExecutionOwnerPoller(entry.id),
+      resolvedAt,
+    };
+    parsed.response = {
+      ...(parsed.response && typeof parsed.response === 'object' ? parsed.response : {}),
+      status: entry.status,
+      resolvedAt,
+      ...(entry.message ? { message: entry.message } : {}),
+    };
+    const temporaryPath = path.join(
+      toolUseDir,
+      `.${path.basename(toolUseFilePath)}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`
+    );
+    try {
+      fs.writeFileSync(temporaryPath, `${JSON.stringify(parsed, null, 2)}\n`, {
+        encoding: 'utf8',
+        flag: 'wx',
+        mode: 0o600,
+      });
+      fs.renameSync(temporaryPath, toolUseFilePath);
+    } finally {
+      try {
+        fs.unlinkSync(temporaryPath);
+      } catch (error: any) {
+        if (error?.code !== 'ENOENT') {
+          throw error;
+        }
+      }
     }
   }
 
@@ -1518,6 +1598,8 @@ export class PausedToolService {
       this.incrementPollerCount(this.executionOwnerPollerCounts, toolExecutionId);
     }
 
+    let registeredResolver: ApprovalResolver | null = null;
+    let abortListener: (() => void) | null = null;
     try {
       // Check if already resolved (entry consumed before we started waiting)
       const existingEntry = this.pendingApprovals.get(toolExecutionId);
@@ -1540,18 +1622,27 @@ export class PausedToolService {
       // Register a resolver to receive the actual resolution when it happens
       // This avoids the race condition where polling might miss the status change
       const resolutionPromise = new Promise<PendingApprovalEntry>((resolve, reject) => {
-        this.approvalResolvers.set(toolExecutionId, { resolve, reject });
+        registeredResolver = { resolve, reject };
+        let resolvers = this.approvalResolvers.get(toolExecutionId);
+        if (!resolvers) {
+          resolvers = new Set<ApprovalResolver>();
+          this.approvalResolvers.set(toolExecutionId, resolvers);
+        }
+        resolvers.add(registeredResolver);
 
         // Handle abort signal
         if (options.abortSignal) {
-          options.abortSignal.addEventListener(
-            'abort',
-            () => {
-              this.approvalResolvers.delete(toolExecutionId);
-              reject(new Error('Aborted'));
-            },
-            { once: true }
-          );
+          abortListener = () => {
+            const currentResolvers = this.approvalResolvers.get(toolExecutionId);
+            if (registeredResolver && currentResolvers) {
+              currentResolvers.delete(registeredResolver);
+              if (currentResolvers.size === 0) {
+                this.approvalResolvers.delete(toolExecutionId);
+              }
+            }
+            reject(new Error('Aborted'));
+          };
+          options.abortSignal.addEventListener('abort', abortListener, { once: true });
         }
       });
 
@@ -1571,8 +1662,18 @@ export class PausedToolService {
       if (pollerKind === 'execution_owner') {
         this.decrementPollerCount(this.executionOwnerPollerCounts, toolExecutionId);
       }
-      // Clean up resolver if still registered (e.g., on abort)
-      this.approvalResolvers.delete(toolExecutionId);
+      if (abortListener && options.abortSignal) {
+        options.abortSignal.removeEventListener('abort', abortListener);
+      }
+      // Remove only this waiter. Another owner/dependency waiter for the same approval must
+      // remain registered until it receives the same decision or its own abort signal fires.
+      const currentResolvers = this.approvalResolvers.get(toolExecutionId);
+      if (registeredResolver && currentResolvers) {
+        currentResolvers.delete(registeredResolver);
+        if (currentResolvers.size === 0) {
+          this.approvalResolvers.delete(toolExecutionId);
+        }
+      }
     }
   }
 

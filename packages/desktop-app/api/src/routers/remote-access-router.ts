@@ -596,12 +596,24 @@ const handleToolApproval = async (
   }
 
   const body = getRequestBodyRecord(req);
+  const targetAgentId = normalizeRequestString(body.agentId);
   const targetSessionId =
     normalizeRequestString(body.targetSessionId) ?? normalizeRequestString(body.sessionId);
 
+  if (!targetAgentId) {
+    return res.status(400).json({
+      success: false,
+      error: 'Agent ID is required for tool approval decisions',
+    });
+  }
+
   try {
-    const pausedToolService = container.resolve(PausedToolService);
-    const agentManagementService = container.resolve(AgentManagementService);
+    // Remote router instances can outlive a service HMR graph. Resolve stable bootstrap tokens
+    // instead of constructor identities so approval decisions always reach the current owner
+    // service and its in-memory approval waiter.
+    const pausedToolService = container.resolve<PausedToolService>('PausedToolService');
+    const agentManagementService =
+      container.resolve<AgentManagementService>('AgentManagementService');
     await pausedToolService.ensureStorageLoaded();
 
     const buildFallbackToolInfo = (entry: {
@@ -694,6 +706,13 @@ const handleToolApproval = async (
           toolExecutionId: approvalId,
           message: `Tool execution ID "${approvalId}" is already resolved; no pending approval remains.`,
         },
+      });
+    }
+
+    if (pendingEntry.agentId !== targetAgentId) {
+      return res.status(403).json({
+        success: false,
+        error: 'Pending approval does not belong to the requested agent scope',
       });
     }
 
@@ -1107,7 +1126,7 @@ const createSurfaceApiRouter = (): Router => {
     const workspaceId = getRemoteWorkspaceIdFromRequest(req);
     const agents = await (async () => {
       if (!workspaceId) {
-        return container.resolve(AgentManagementService).getAllAgents(true);
+        return container.resolve<AgentManagementService>('AgentManagementService').getAllAgents(true);
       }
       const snapshot = await getManagedResourcesSnapshot(storageManager);
       const scopedAgents = snapshot.agents
@@ -1122,7 +1141,7 @@ const createSurfaceApiRouter = (): Router => {
           return [];
         }
         const primaryAgent = await container
-          .resolve(AgentManagementService)
+          .resolve<AgentManagementService>('AgentManagementService')
           .getAgent(primaryAgentId, { skipProviderHydration: true });
         return primaryAgent ? [primaryAgent] : [];
       }
@@ -1146,7 +1165,7 @@ const createSurfaceApiRouter = (): Router => {
     if (!agentId) {
       return res.status(400).json({ success: false, error: 'agentId is required' });
     }
-    const agentService = container.resolve(AgentManagementService);
+    const agentService = container.resolve<AgentManagementService>('AgentManagementService');
     const workspaceId = getRemoteWorkspaceIdFromRequest(req);
     // Workspace package resources are authoritative and are intentionally not copied into the
     // mutable global agent registry. Resolve the scoped code-backed agent first so a registry
@@ -1170,7 +1189,9 @@ const createSurfaceApiRouter = (): Router => {
       getFirstQueryValue(req.query.remoteAuthUserEmail)?.trim().toLowerCase() ?? '';
     const remoteAuthUserEmail = requestedRemoteAuthUserEmail || undefined;
     const workspaceId = getRemoteWorkspaceIdFromRequest(req) ?? undefined;
-    const result = await container.resolve(ChatHistoryService).getRecentConversations({
+    const result = await container
+      .resolve<ChatHistoryService>('ChatHistoryService')
+      .getRecentConversations({
       ...(agentId ? { agentId } : {}),
       ...(workspaceId ? { workspaceId } : {}),
       limit: getPositiveIntQueryValue(req.query, 'limit', 20),
@@ -1203,7 +1224,7 @@ const createSurfaceApiRouter = (): Router => {
     }
 
     const conversation = await container
-      .resolve(ChatHistoryService)
+      .resolve<ChatHistoryService>('ChatHistoryService')
       .getConversationById(sessionId, agentId, {
         includeMessages: getBooleanQueryValue(req.query, 'includeMessages') ?? true,
         includeToolExecutions: getBooleanQueryValue(req.query, 'includeToolExecutions') ?? true,
@@ -1222,7 +1243,9 @@ const createSurfaceApiRouter = (): Router => {
     if (await tryHandleWorkspaceTaskFastPath(req, res)) {
       return;
     }
-    return container.resolve(AgentManagementService).executeAgentTool(req, res);
+    return container
+      .resolve<AgentManagementService>('AgentManagementService')
+      .executeAgentTool(req, res);
   });
   router.post('/tools/execute', async (req, res) => {
     if (await tryHandleWorkspaceTaskFastPath(req, res)) {
@@ -1232,7 +1255,9 @@ const createSurfaceApiRouter = (): Router => {
       ...(req.params ?? {}),
       agentId: await resolveRemoteToolExecutionAgentId(req),
     };
-    return container.resolve(AgentManagementService).executeAgentTool(req, res);
+    return container
+      .resolve<AgentManagementService>('AgentManagementService')
+      .executeAgentTool(req, res);
   });
   router.post('/tools/approval/:toolExecutionId/approve', async (req, res) => {
     return handleToolApproval(req, res, 'approve');

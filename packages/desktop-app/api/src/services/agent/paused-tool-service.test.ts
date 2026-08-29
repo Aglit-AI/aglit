@@ -293,6 +293,85 @@ describe('PausedToolService pending-approval session sync', () => {
     expect(service.hasExecutionOwnerPoller(approvalId)).toBe(false);
   });
 
+  it('resolves both the execution owner and a same-approval dependency waiter', async () => {
+    const { storage } = createStorageMock();
+    const service = new PausedToolService(storage as any);
+    await service.ensureStorageLoaded();
+
+    const approvalId = 'approval-owner-and-dependency';
+    service.registerPendingApproval(buildEntry({ id: approvalId }));
+
+    const ownerWait = service.waitForApprovalResolution(approvalId);
+    const dependencyWait = service.waitForApprovalResolution(approvalId, {
+      pollerKind: 'dependency_waiter',
+    });
+
+    expect(service.hasExecutionOwnerPoller(approvalId)).toBe(true);
+    expect(service.hasActivePoller(approvalId)).toBe(true);
+
+    service.consumePendingApproval(approvalId, { status: 'approved' });
+
+    await expect(Promise.all([ownerWait, dependencyWait])).resolves.toEqual([
+      expect.objectContaining({ status: 'approved' }),
+      expect.objectContaining({ status: 'approved' }),
+    ]);
+    expect(service.hasActivePoller(approvalId)).toBe(false);
+    expect(service.hasExecutionOwnerPoller(approvalId)).toBe(false);
+  });
+
+  it('rejects both the execution owner and a same-approval dependency waiter', async () => {
+    const { storage } = createStorageMock();
+    const service = new PausedToolService(storage as any);
+    await service.ensureStorageLoaded();
+
+    const approvalId = 'rejection-owner-and-dependency';
+    service.registerPendingApproval(buildEntry({ id: approvalId }));
+
+    const ownerWait = service.waitForApprovalResolution(approvalId);
+    const dependencyWait = service.waitForApprovalResolution(approvalId, {
+      pollerKind: 'dependency_waiter',
+    });
+
+    service.consumePendingApproval(approvalId, {
+      status: 'rejected',
+      message: 'User declined the command.',
+    });
+
+    await expect(Promise.all([ownerWait, dependencyWait])).resolves.toEqual([
+      expect.objectContaining({
+        status: 'rejected',
+        entry: expect.objectContaining({ message: 'User declined the command.' }),
+      }),
+      expect.objectContaining({
+        status: 'rejected',
+        entry: expect.objectContaining({ message: 'User declined the command.' }),
+      }),
+    ]);
+  });
+
+  it('keeps the execution owner registered when a dependency waiter aborts', async () => {
+    const { storage } = createStorageMock();
+    const service = new PausedToolService(storage as any);
+    await service.ensureStorageLoaded();
+
+    const approvalId = 'approval-aborted-dependency';
+    service.registerPendingApproval(buildEntry({ id: approvalId }));
+    const dependencyAbort = new AbortController();
+    const ownerWait = service.waitForApprovalResolution(approvalId);
+    const dependencyWait = service.waitForApprovalResolution(approvalId, {
+      pollerKind: 'dependency_waiter',
+      abortSignal: dependencyAbort.signal,
+    });
+
+    dependencyAbort.abort();
+    await expect(dependencyWait).resolves.toEqual({ status: 'aborted' });
+    expect(service.hasExecutionOwnerPoller(approvalId)).toBe(true);
+
+    service.consumePendingApproval(approvalId, { status: 'approved' });
+    await expect(ownerWait).resolves.toEqual(expect.objectContaining({ status: 'approved' }));
+    expect(service.hasActivePoller(approvalId)).toBe(false);
+  });
+
   it('rehydrates a pending approval from tool-use files for a known session', async () => {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'paused-tool-service-rehydrate-file-'));
     const toolExecutionId = 'approval-rehydrate';
@@ -347,8 +426,9 @@ describe('PausedToolService pending-approval session sync', () => {
     const sessionId = 'session-consumed';
     const toolUsePath = path.join(tempRoot, 'agents', 'agent-1', 'sessions', sessionId, 'tool-use');
     fs.mkdirSync(toolUsePath, { recursive: true });
+    const toolUseFilePath = path.join(toolUsePath, `2026-03-25T08-35-13Z_${toolExecutionId}.json`);
     fs.writeFileSync(
-      path.join(toolUsePath, `2026-03-25T08-35-13Z_${toolExecutionId}.json`),
+      toolUseFilePath,
       JSON.stringify({
         request: { toolName: 'p1_task', arguments: { name: 'Consumed approval' } },
         response: { status: 'pending_approval' },
@@ -375,6 +455,19 @@ describe('PausedToolService pending-approval session sync', () => {
 
     expect(rehydrated).toBeNull();
     expect(service.getPendingApproval(toolExecutionId)).toBeUndefined();
+
+    const persisted = JSON.parse(fs.readFileSync(toolUseFilePath, 'utf8')) as Record<string, any>;
+    expect(persisted?.metadata).toEqual(
+      expect.objectContaining({
+        status: 'approved',
+        approvalStatus: 'approved',
+      })
+    );
+    expect(persisted?.response).toEqual(
+      expect.objectContaining({
+        status: 'approved',
+      })
+    );
     fs.rmSync(tempRoot, { recursive: true, force: true });
   });
 
