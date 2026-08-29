@@ -84,6 +84,7 @@ export const nextRemoteDesktopControlOwner = (input: {
 };
 
 export const viewerReclaimsRemoteDesktopControlOnHello = (input: {
+  connectedEmails?: readonly string[];
   ownerEmail: string | null;
   ownerViewerSessionId: string | null;
   viewerEmail?: string | null;
@@ -95,7 +96,14 @@ export const viewerReclaimsRemoteDesktopControlOnHello = (input: {
   const viewerEmail = normalizeRemoteDesktopViewerEmail(input.viewerEmail);
   const ownerEmail = normalizeRemoteDesktopViewerEmail(input.ownerEmail);
   if (input.ownerViewerSessionId) {
-    return false;
+    const connectedEmails = uniqueRemoteDesktopViewerEmails(input.connectedEmails ?? []);
+    return Boolean(
+      ownerEmail &&
+      viewerEmail &&
+      ownerEmail.toLowerCase() === viewerEmail.toLowerCase() &&
+      connectedEmails.length === 1 &&
+      connectedEmails[0]?.toLowerCase() === ownerEmail.toLowerCase()
+    );
   }
   return (
     !ownerEmail || Boolean(viewerEmail && ownerEmail.toLowerCase() === viewerEmail.toLowerCase())

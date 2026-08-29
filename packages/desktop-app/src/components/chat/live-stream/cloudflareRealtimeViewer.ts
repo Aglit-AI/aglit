@@ -1057,6 +1057,7 @@ export class CloudflareRealtimeViewer {
       return true;
     }
     return viewerReclaimsRemoteDesktopControlOnHello({
+      connectedEmails: state.connectedEmails,
       ownerEmail: state.ownerEmail ?? null,
       ownerViewerSessionId: state.ownerViewerSessionId,
       viewerEmail: this.options.viewerEmail,

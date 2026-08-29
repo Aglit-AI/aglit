@@ -164,6 +164,27 @@ describe('remote desktop input control', () => {
     ).toBe(false);
   });
 
+  it('lets the sole account reclaim control when a reconnect has a new viewer session', () => {
+    expect(
+      viewerReclaimsRemoteDesktopControlOnHello({
+        connectedEmails: ['allen@aglit.ai'],
+        ownerEmail: 'allen@aglit.ai',
+        ownerViewerSessionId: 'viewer-before-background',
+        viewerEmail: 'Allen@aglit.ai',
+        viewerSessionId: 'viewer-after-foreground',
+      })
+    ).toBe(true);
+    expect(
+      viewerReclaimsRemoteDesktopControlOnHello({
+        connectedEmails: ['allen@aglit.ai', 'maya@aglit.ai'],
+        ownerEmail: 'allen@aglit.ai',
+        ownerViewerSessionId: 'viewer-before-background',
+        viewerEmail: 'allen@aglit.ai',
+        viewerSessionId: 'viewer-after-foreground',
+      })
+    ).toBe(false);
+  });
+
   it('keeps Take control from being overwritten by a stale not-controller snapshot', () => {
     expect(
       nextRemoteDesktopInputControlUiState({

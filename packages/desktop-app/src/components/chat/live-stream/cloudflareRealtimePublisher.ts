@@ -39,7 +39,9 @@ import {
 } from './cloudflareRealtimeReconnectPolicy';
 
 const RECONNECT_DELAY_MS = 1_500;
-const SHARED_INPUT_VIEWER_GRACE_MS = 120_000;
+// Keep inactive viewer leases long enough for a backgrounded browser tab to thaw and
+// reconnect without turning one authenticated account into a competing controller.
+const SHARED_INPUT_VIEWER_GRACE_MS = 10 * 60_000;
 
 type PendingVolatileInput = {
   packet: RemoteDesktopInputPacket;
@@ -324,6 +326,7 @@ export class CloudflareRealtimePublisher {
           );
           this.sendInputControlReady(channel);
           const reclaim = viewerReclaimsRemoteDesktopControlOnHello({
+            connectedEmails: [...this.viewerEmails.values()],
             ownerEmail: this.inputOwnerEmail,
             ownerViewerSessionId: this.liveOwnerViewerSessionId(),
             viewerEmail: this.viewerEmails.get(viewerSessionId) ?? null,
