@@ -1328,6 +1328,18 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     [isInteractive, interaction, convertToImageCoordinates, resolveInteractionPoints, onScrollEvent]
   );
 
+  useEffect(() => {
+    const node = mediaContainerRef.current;
+    if (!node || !isInteractive) {
+      return;
+    }
+    const handleNativeWheel = (event: globalThis.WheelEvent) => {
+      handleWheel(event as unknown as WheelEvent<HTMLDivElement>);
+    };
+    node.addEventListener('wheel', handleNativeWheel, { passive: false });
+    return () => node.removeEventListener('wheel', handleNativeWheel);
+  }, [handleWheel, isInteractive]);
+
   const handleTouchStart = useCallback(
     (event: TouchEvent<HTMLDivElement>) => {
       if (!isInteractive || !interaction.isReady) {
@@ -1346,7 +1358,6 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
           initialDistance: getTouchDistance(firstTouch, secondTouch),
           initialZoom: zoomRef.current,
         };
-        event.preventDefault();
         return;
       }
 
@@ -1387,7 +1398,6 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
         if (nextDistance > 0 && activeGesture.initialDistance > 0) {
           updateZoom(activeGesture.initialZoom * (nextDistance / activeGesture.initialDistance));
         }
-        event.preventDefault();
         return;
       }
 
@@ -1637,10 +1647,10 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   // Only show for app streams (not desktop/display-level streams)
   const canFocusWindow = Boolean(
     sessionId &&
-      agentId &&
-      ((appId === WELL_KNOWN_APP_IDS.DESKTOP && desktopDisplayId != null) ||
-        (isExtensionBrowserStream && browserTabId != null) ||
-        extractNumericId(windowId, { prefix: 'window' }) != null)
+    agentId &&
+    ((appId === WELL_KNOWN_APP_IDS.DESKTOP && desktopDisplayId != null) ||
+      (isExtensionBrowserStream && browserTabId != null) ||
+      extractNumericId(windowId, { prefix: 'window' }) != null)
   );
   const handleOpenChat = useCallback(() => {
     if (onOpenChat) {
@@ -1879,7 +1889,6 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                 }
                 onDoubleClick={isInteractive ? handleDoubleClick : undefined}
                 onContextMenu={isInteractive ? handleContextMenu : undefined}
-                onWheel={isInteractive ? handleWheel : undefined}
                 onTouchStart={isInteractive ? handleTouchStart : undefined}
                 onTouchMove={isInteractive ? handleTouchMove : undefined}
                 onTouchEnd={isInteractive ? handleTouchEnd : undefined}

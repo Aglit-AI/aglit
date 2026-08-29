@@ -362,6 +362,49 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     isInteractive
   );
   const localCursorCss = resolveLocalCursorCss(localCursorOverlay, isInteractive);
+  useEffect(() => {
+    const node = interactiveContainerRef.current;
+    if (!node || !isInteractive) {
+      return;
+    }
+
+    const handleNativeWheel = (event: globalThis.WheelEvent) => {
+      onWheel?.(event as unknown as WheelEvent<HTMLDivElement>);
+    };
+    const handleNativeTouchStart = (event: globalThis.TouchEvent) => {
+      onTouchStart?.(event as unknown as TouchEvent<HTMLDivElement>);
+    };
+    const handleNativeTouchMove = (event: globalThis.TouchEvent) => {
+      onTouchMove?.(event as unknown as TouchEvent<HTMLDivElement>);
+    };
+    const handleNativeTouchEnd = (event: globalThis.TouchEvent) => {
+      onTouchEnd?.(event as unknown as TouchEvent<HTMLDivElement>);
+    };
+    const handleNativeTouchCancel = (event: globalThis.TouchEvent) => {
+      onTouchCancel?.(event as unknown as TouchEvent<HTMLDivElement>);
+    };
+
+    node.addEventListener('wheel', handleNativeWheel, { passive: false });
+    node.addEventListener('touchstart', handleNativeTouchStart, { passive: false });
+    node.addEventListener('touchmove', handleNativeTouchMove, { passive: false });
+    node.addEventListener('touchend', handleNativeTouchEnd, { passive: false });
+    node.addEventListener('touchcancel', handleNativeTouchCancel, { passive: false });
+    return () => {
+      node.removeEventListener('wheel', handleNativeWheel);
+      node.removeEventListener('touchstart', handleNativeTouchStart);
+      node.removeEventListener('touchmove', handleNativeTouchMove);
+      node.removeEventListener('touchend', handleNativeTouchEnd);
+      node.removeEventListener('touchcancel', handleNativeTouchCancel);
+    };
+  }, [
+    interactiveContainerRef,
+    isInteractive,
+    onTouchCancel,
+    onTouchEnd,
+    onTouchMove,
+    onTouchStart,
+    onWheel,
+  ]);
   const preservedFrameKey = buildPreservedWebRtcFrameKey(stream.sessionId, stream.streamId);
   const preservedFrameKeyRef = useRef(preservedFrameKey);
   const videoFrameKeyRef = useRef(preservedFrameKey);
@@ -1705,11 +1748,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         onLostPointerCapture={onLostPointerCapture}
         onDoubleClick={onDoubleClick}
         onContextMenu={onContextMenu}
-        onWheelCapture={isInteractive ? onWheel : undefined}
-        onTouchStart={onTouchStart}
-        onTouchMove={onTouchMove}
-        onTouchEnd={onTouchEnd}
-        onTouchCancel={onTouchCancel}
         onKeyDown={onKeyDown}
         onDragOver={
           isInteractive && onDropFiles
