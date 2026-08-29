@@ -436,13 +436,18 @@ export class ChatTool extends ChatInvocationTool {
       ? this.resolveExistingSession(requestedAgentId, sessionId)
       : null;
     const agentId = resolvedSession?.agentId ?? requestedAgentId;
+    const executionMetadata = context?.metadata as Record<string, unknown> | undefined;
+    const userInitiated = executionMetadata?.userInitiated === true;
+    // The UI hides the p1_chat transport execution itself, but a user-authored
+    // follow-up must remain visible. Keep explicit hidden messages private while
+    // separating tool-call presentation from the queued user turn's visibility.
     const hiddenFromConversation =
       args.hidden === true ||
-      context?.hiddenFromConversation === true ||
-      (context?.metadata as Record<string, unknown> | undefined)?.hiddenFromConversation === true;
+      (!userInitiated &&
+        (context?.hiddenFromConversation === true ||
+          executionMetadata?.hiddenFromConversation === true));
     const queuedMessageSource = hiddenFromConversation
-      ? (context?.metadata as Record<string, unknown> | undefined)?.recoveredProviderRestart ===
-        true
+      ? executionMetadata?.recoveredProviderRestart === true
         ? 'task_provider_recovery'
         : 'hidden_queued_user_message'
       : 'queued_user_message';

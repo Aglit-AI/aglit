@@ -71,4 +71,34 @@ describe('session pause state', () => {
     }
     expect(isSessionPersistentlyPausedByUser(sessionId, agentId)).toBe(true);
   });
+
+  it('does not let a stale legacy global pause override the agent-scoped source of truth', () => {
+    const sessionId = 'session-split-brain';
+    const agentId = 'agent-split-brain';
+    const agentConfigPath = path.join(
+      userDataPath,
+      'agents',
+      agentId,
+      'sessions',
+      sessionId,
+      'session-config.json'
+    );
+    const globalConfigPath = path.join(userDataPath, 'sessions', sessionId, 'session-config.json');
+    fs.mkdirSync(path.dirname(agentConfigPath), { recursive: true });
+    fs.mkdirSync(path.dirname(globalConfigPath), { recursive: true });
+    fs.writeFileSync(
+      agentConfigPath,
+      JSON.stringify({ pausedByUser: false, updatedAt: '2026-08-29T01:00:00.000Z' })
+    );
+    fs.writeFileSync(
+      globalConfigPath,
+      JSON.stringify({
+        pausedByUser: true,
+        pauseReason: 'user_stop',
+        updatedAt: '2026-08-28T22:58:00.000Z',
+      })
+    );
+
+    expect(isSessionPersistentlyPausedByUser(sessionId, agentId)).toBe(false);
+  });
 });

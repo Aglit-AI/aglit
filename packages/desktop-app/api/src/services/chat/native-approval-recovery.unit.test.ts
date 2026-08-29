@@ -28,4 +28,20 @@ describe('native-approval recovery guards', () => {
     );
     expect(source).toContain('!sessionHasPendingNativeApproval()');
   });
+
+  it('parks provider-exit recovery until the identified native approval resolves', () => {
+    const source = fs.readFileSync(path.join(__dirname, 'chat-orchestrator-service.ts'), 'utf8');
+    expect(source).toContain('const shouldResumeAfterPendingApproval =');
+    expect(source).toContain('while (listPendingNativeApprovalSessionIds().has(sessionId))');
+    expect(source).toContain('shouldResumeAfterPendingApproval ||');
+  });
+
+  it('uses the queued user-turn id to reset cancellation and recovery state', () => {
+    const source = fs.readFileSync(
+      path.join(__dirname, '../provider/provider-request-handler.ts'),
+      'utf8'
+    );
+    expect(source).toContain('(Boolean(queuedMessageId) || recordUserMessage !== false)');
+    expect(source).toContain('resetSessionRecoveryAttempts(sessionId);');
+  });
 });

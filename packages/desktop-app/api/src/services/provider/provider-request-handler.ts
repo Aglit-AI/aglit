@@ -161,6 +161,7 @@ import {
   ProviderInvocationHandle,
   resumePausedSession,
   registerProviderInvocation,
+  resetSessionRecoveryAttempts,
   setProviderNativeSessionId,
   setSessionHiddenUntilUserMessage,
   setSessionAutoApproveTools,
@@ -169,10 +170,7 @@ import {
   wasSessionFinalized,
   wasSessionUserCancelled,
 } from '../chat/chat-orchestrator-service';
-import {
-  hasDurableVisibleAssistantReplyAfterLatestUserMessage,
-  shouldPromoteCompletedProviderMessage,
-} from '../chat/provider-finalization-policy';
+import { hasDurableVisibleAssistantReplyAfterLatestUserMessage } from '../chat/provider-finalization-policy';
 
 import type { PendingUserMessageService } from '../chat/pending-user-message-service';
 import type { SessionTodoService } from '../chat/session-todo-service';
@@ -2621,12 +2619,19 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const disableToolsRequested = disableTools === true || disableTools === 'true';
       const isPrewarmInvocation = prewarm === true;
       const trimmedIncomingQuery = typeof query === 'string' ? query.trim() : '';
+      const queuedMessageId =
+        typeof req.body?.queuedMessageId === 'string' && req.body.queuedMessageId.trim().length > 0
+          ? req.body.queuedMessageId.trim()
+          : undefined;
       const isExplicitUserFollowUp =
         Boolean(sessionId && trimmedIncomingQuery) &&
-        recordUserMessage !== false &&
+        (Boolean(queuedMessageId) || recordUserMessage !== false) &&
         suppressUserMessageLog !== true &&
         !hiddenInvocation &&
         !isRecoverySession;
+      if (sessionId && isExplicitUserFollowUp) {
+        resetSessionRecoveryAttempts(sessionId);
+      }
       if (sessionId && wasSessionUserCancelled(sessionId)) {
         if (isExplicitUserFollowUp) {
           clearUserCancelledFlag(sessionId);
@@ -2831,6 +2836,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           const queuedMessageMetadata = {
             source: 'queued_user_message',
             sourceDetail,
+            messageId: userTurnId,
+            clientMessageId: userTurnId,
           } as const;
           try {
             const chatHistoryService = container.resolve(ChatHistoryService);
@@ -2849,6 +2856,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           emitEventToSession(targetSessionId, {
             type: 'message_added',
             message: {
+              id: userTurnId,
+              clientMessageId: userTurnId,
               role: 'user',
               content: trimmedQuery,
               timestamp: queuedAt.toISOString(),
@@ -2876,10 +2885,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }
       };
 
-      const queuedMessageId =
-        typeof req.body?.queuedMessageId === 'string' && req.body.queuedMessageId.trim().length > 0
-          ? req.body.queuedMessageId.trim()
-          : undefined;
+      // One stable identity follows the user turn through persistence, stream reconciliation,
+      // and refresh hydration. Callers normally provide it; non-UI callers receive a server ID.
+      const userTurnId = queuedMessageId ?? `user-${crypto.randomUUID()}`;
 
       // Check for API key if x-api-key header is present (for remote access)
       const apiKey = req.headers['x-api-key'] as string | undefined;
@@ -3039,15 +3047,25 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                     await chatHistoryService.logUserMessage(sessionId, agentId, {
                       content: trimmedQuery,
                       timestamp: repliedAt,
-                      metadata: { source: 'waiting_user_reply' },
+                      metadata: {
+                        source: 'waiting_user_reply',
+                        messageId: userTurnId,
+                        clientMessageId: userTurnId,
+                      },
                     });
                     emitEventToSession(sessionId, {
                       type: 'message_added',
                       message: {
+                        id: userTurnId,
+                        clientMessageId: userTurnId,
                         role: 'user',
                         content: trimmedQuery,
                         timestamp: repliedAt.toISOString(),
-                        metadata: { source: 'waiting_user_reply' },
+                        metadata: {
+                          source: 'waiting_user_reply',
+                          messageId: userTurnId,
+                          clientMessageId: userTurnId,
+                        },
                       },
                     });
                   } catch (replyLogError) {
@@ -5404,10 +5422,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // Log user message to the session timeline (unless suppressed or hidden mode)
       if (!hidden && !suppressUserMessageLog && !prewarmMessageConsumed) {
         const userLogEntry = {
+          id: userTurnId,
           role: 'user',
           content: query,
           timestamp: new Date(userMessageTimestamp).toISOString(),
           metadata: {
+            messageId: userTurnId,
+            clientMessageId: userTurnId,
             provider: selectedProviderForSession ?? effectiveProviderForAgent,
             mode: 'one-shot',
             ...((selectedModelForSession ?? effectiveModelForAgent)
@@ -7015,15 +7036,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                     error
                   );
                 }
-                const shouldPromoteFinalMessage = shouldPromoteCompletedProviderMessage({
-                  providerTurnCompleted: code === 0 && signal == null,
-                  finalMessage: trimmedAssistantResponse,
-                  hasUnresolvedTodos,
-                  hasCompletedTerminalHandoff:
-                    hasDurableVisibleAssistantReply || hasPendingInputRequest,
-                  hasPendingApproval,
-                  hasPendingInputRequest,
-                });
+                // Provider prose is reasoning evidence, not an audited terminal handoff.
+                // If respond_to_user was unavailable or omitted, let the orchestrator resume
+                // the same native thread so the provider can close through the real tool.
+                const shouldPromoteFinalMessage = false;
 
                 if (!shouldPromoteFinalMessage && !observedProviderSessionFinalized) {
                   const finalizationBlockers = [

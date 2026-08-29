@@ -89,10 +89,14 @@ export const isSessionPersistentlyPausedByUser = (
   agentId?: string | null,
   explicitSessionPath?: string | null
 ): boolean => {
+  // Session IDs can still have a legacy global compatibility copy in addition to the
+  // agent-scoped source of truth. Read the first existing config in canonical precedence order;
+  // combining booleans across copies lets an old global `true` override a newer agent-scoped
+  // `false` forever and makes an active task look user-cancelled.
   for (const configPath of getSessionConfigPaths(sessionId, agentId, explicitSessionPath)) {
     try {
       const config = JSON.parse(fs.readFileSync(configPath, 'utf8')) as Record<string, unknown>;
-      if (config.pausedByUser === true) return true;
+      return config.pausedByUser === true;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
         console.warn(`[SessionPauseState] Failed to read stop state ${configPath}:`, error);

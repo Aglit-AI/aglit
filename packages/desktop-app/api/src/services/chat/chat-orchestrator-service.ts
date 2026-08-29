@@ -5260,6 +5260,13 @@ export function getAndIncrementRestartAttempts(sessionId: string): number {
   return next;
 }
 
+/** A new identified user turn starts a new recovery budget for the same durable chat. */
+export function resetSessionRecoveryAttempts(sessionId: string): void {
+  sessionRestartAttempts.delete(sessionId);
+  sessionErrorRetryAttempts.delete(sessionId);
+  recoveryDispatchSessionIds.delete(sessionId);
+}
+
 /**
  * Get and increment the abnormal-exit retry attempt count for a session.
  * Returns the current attempt number (1-indexed).
@@ -6628,6 +6635,9 @@ export class ChatOrchestratorService {
         provider: request.provider,
         nativeCodexSessionId,
       });
+      const hasPendingNativeApproval = listPendingNativeApprovalSessionIds().has(sessionId);
+      const shouldResumeAfterPendingApproval =
+        hasPendingNativeApproval && !userCancelled && recoveryStrategy.kind !== 'none';
 
       // Check if session exited cleanly (code 0) but without a safe handoff to the user
       // (missing respond_to_user OR unresolved todos), or if it was terminated by an
@@ -6662,7 +6672,9 @@ export class ChatOrchestratorService {
         recoveryStrategy.kind !== 'none' &&
         !hasProviderQuotaFailure &&
         !hasProviderAuthFailure &&
-        (shouldRestartForFinalizationFlow || shouldRetryErrorOnce);
+        (shouldResumeAfterPendingApproval ||
+          shouldRestartForFinalizationFlow ||
+          shouldRetryErrorOnce);
 
       const finalizationBlockers = [
         !hasStructuredTerminalCompletion ? 'missing_structured_terminal_completion' : null,
@@ -6688,6 +6700,8 @@ export class ChatOrchestratorService {
         userCancelled,
         recoveryStrategy: recoveryStrategy.kind,
         shouldRestartForFinalizationFlow,
+        hasPendingNativeApproval,
+        shouldResumeAfterPendingApproval,
         shouldRetryErrorOnce,
         shouldRestart,
       });
@@ -6745,9 +6759,11 @@ export class ChatOrchestratorService {
           return;
         }
         const isErrorRetry = shouldRetryErrorOnce;
-        const attemptNumber = isErrorRetry
-          ? getAndIncrementErrorRetryAttempts(sessionId)
-          : getAndIncrementRestartAttempts(sessionId);
+        const attemptNumber = shouldResumeAfterPendingApproval
+          ? 1
+          : isErrorRetry
+            ? getAndIncrementErrorRetryAttempts(sessionId)
+            : getAndIncrementRestartAttempts(sessionId);
         const maxAttempts = isErrorRetry
           ? MAX_ERROR_RETRY_ATTEMPTS
           : hasUnresolvedTodos
@@ -6818,6 +6834,16 @@ export class ChatOrchestratorService {
         setTimeout(
           async () => {
             try {
+              // Codex can emit turn.completed while its MCP call is still awaiting approval.
+              // Keep the durable invocation owner parked until the identified approval resolves;
+              // restarting earlier creates an incomplete native tool-call state and consumes the
+              // bounded recovery budget before the user can click Approve or Reject.
+              while (listPendingNativeApprovalSessionIds().has(sessionId)) {
+                if (skipScheduledRecoveryRestartIfUserCancelled(sessionId, doUnregister)) {
+                  return;
+                }
+                await new Promise(resolve => setTimeout(resolve, 250));
+              }
               if (skipScheduledRecoveryRestartIfUserCancelled(sessionId, doUnregister)) {
                 return;
               }

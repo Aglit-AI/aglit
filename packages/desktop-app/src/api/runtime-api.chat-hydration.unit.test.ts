@@ -47,6 +47,14 @@ describe('persisted chat hydration contract', () => {
     );
   });
 
+  it('bypasses browser caches when hydrating persisted chat history', () => {
+    const methodStart = runtimeApiSource.indexOf('async getChat(');
+    const methodEnd = runtimeApiSource.indexOf('async listChats(', methodStart);
+    const methodSource = runtimeApiSource.slice(methodStart, methodEnd);
+
+    expect(methodSource).toContain("cache: 'no-store'");
+  });
+
   it('uses the native chat route session on the desktop root path', () => {
     expect(remoteChatPageSource).toContain(
       "remoteRouteView === 'chat' || isRemoteAccessPagePath(window.location.pathname)"
