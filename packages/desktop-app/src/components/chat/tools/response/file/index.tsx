@@ -168,17 +168,17 @@ export const FileViewResponse = memo(
           {isTruncated ? <span>truncated</span> : null}
           {mimeType ? <span>{mimeType}</span> : null}
         </div>
-        {content && !show3dPreview ? (
-          <pre className="max-h-[160px] w-full min-w-0 overflow-auto rounded-lg bg-muted/35 px-3 py-2 font-mono text-[10px] text-foreground">
-            {content.length > 1000 ? content.slice(0, 1000) + '\n...' : content}
-          </pre>
-        ) : sourceUrl && hasSourcePreview && !show3dPreview ? (
+        {sourceUrl && hasSourcePreview && !show3dPreview ? (
           <FilePreviewSurface
             filePath={filePath}
             sourceUrl={sourceUrl}
             mimeType={mimeType}
             maxHeightClassName="max-h-[240px]"
           />
+        ) : content && !show3dPreview ? (
+          <pre className="max-h-[160px] w-full min-w-0 overflow-auto rounded-lg bg-muted/35 px-3 py-2 font-mono text-[10px] text-foreground">
+            {content.length > 1000 ? content.slice(0, 1000) + '\n...' : content}
+          </pre>
         ) : null}
         {show3dPreview && filePath && (
           <Model3DPreview filePath={filePath} mimeType={mimeType} height={280} />
