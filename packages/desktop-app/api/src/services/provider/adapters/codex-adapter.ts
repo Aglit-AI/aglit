@@ -1638,6 +1638,7 @@ class CodexInvocationRuntime {
 
     const codexLogPath = path.join(sessionPath, 'codex-cli.log');
     try {
+      this.closeProviderLogStream();
       const stream = fs.createWriteStream(codexLogPath, { flags: 'a' });
       runtimeState.providerLogStream = stream;
       stream.write(`\n=== Codex invocation started ${new Date().toISOString()} ===\n`);
@@ -1697,6 +1698,26 @@ class CodexInvocationRuntime {
       stream.write(`${prefix} ${redacted.endsWith('\n') ? redacted : `${redacted}\n`}`);
     } catch (error) {
       console.warn('⚠️ [CodexAdapter] Failed to write provider diagnostic log:', error);
+    }
+  }
+
+  private closeProviderLogStream(): void {
+    const stream = this.context.runtimeState.providerLogStream as
+      | { end?: () => void; destroy?: () => void }
+      | null
+      | undefined;
+    this.context.runtimeState.providerLogStream = null;
+    if (!stream) {
+      return;
+    }
+    try {
+      if (typeof stream.end === 'function') {
+        stream.end();
+      } else if (typeof stream.destroy === 'function') {
+        stream.destroy();
+      }
+    } catch (error) {
+      console.warn('⚠️ [CodexAdapter] Failed to close provider diagnostic log:', error);
     }
   }
 
@@ -2243,6 +2264,7 @@ class CodexInvocationRuntime {
     }
 
     this.writeProviderLog('[EXIT]', `Codex process exited ${new Date().toISOString()}`);
+    this.closeProviderLogStream();
 
     if (this.codexPendingTool && this.codexPendingTool.resultLines.length > 0) {
       const parsed = this.safeParseJson(this.codexPendingTool.resultLines.join('\n'));

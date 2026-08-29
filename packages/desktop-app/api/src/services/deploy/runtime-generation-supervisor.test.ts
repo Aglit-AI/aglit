@@ -3618,6 +3618,43 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     expect(supervisor.state.generations.old.status).toBe('draining');
   });
 
+  it('retires an unreadable draining generation after bounded grace when it owns no provider', async () => {
+    const supervisor = makeSupervisor();
+    supervisor.state = {
+      activeGenerationId: 'next',
+      updatedAt: Date.now(),
+      sessionPins: {},
+      generations: {
+        old: {
+          id: 'old',
+          appPath: '/Applications/Aglit AI.app',
+          mainPort: 49217,
+          remotePort: 49218,
+          status: 'draining',
+          startedAt: Date.now() - 10 * 60_000,
+          drainingSince: Date.now() - 10 * 60_000,
+        },
+        next: {
+          id: 'next',
+          appPath: '/Applications/Aglit AI.app',
+          mainPort: 49237,
+          remotePort: 49238,
+          status: 'ready',
+          startedAt: Date.now() - 5 * 60_000,
+          desktopCaptureReady: true,
+        },
+      },
+    };
+    supervisor.previousActiveGenerationId = null;
+    supervisor.lastPromoteTimestamp = 0;
+    supervisor.getDrainStatus = jest.fn().mockResolvedValue(null);
+    supervisor.unreadableDrainSince.set('old', Date.now() - 3 * 60_000);
+
+    await supervisor.reapDrainedGenerations();
+
+    expect(supervisor.state.generations.old.status).toBe('stopped');
+  });
+
   it('does not retain a disconnected peer owner beyond fixed swap grace', async () => {
     const supervisor = makeSupervisor();
     const child = { kill: jest.fn() };

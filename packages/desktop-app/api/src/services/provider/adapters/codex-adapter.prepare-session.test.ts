@@ -1407,6 +1407,28 @@ describe('CodexAdapter prepareSession', () => {
     expect(logAssistantMessage).toHaveBeenCalledWith('2+2=4');
   });
 
+  it('closes the exact provider log stream on process exit', () => {
+    const adapter = new CodexAdapter();
+    const activeLogStream = { write: jest.fn(), end: jest.fn() };
+    const context = {
+      agentId: 'agent-test',
+      sessionId: 'session-test',
+      sessionPath: tempRoot,
+      toolUseDir: path.join(tempRoot, 'tool-use'),
+      safeWrite: jest.fn(),
+      logAssistantMessage: jest.fn(),
+      appendAssistantOutput: jest.fn(),
+      getAssistantOutput: () => '',
+      requestAbortDueToToolError: jest.fn(),
+      verboseLog: jest.fn(),
+      runtimeState: { providerLogStream: activeLogStream },
+    } as any;
+
+    adapter.handleProcessExit(context);
+    expect(activeLogStream.end).toHaveBeenCalledTimes(1);
+    expect(context.runtimeState.providerLogStream).toBeNull();
+  });
+
   it('mirrors completed native Codex file changes into Aglit file previews', () => {
     (mirrorProviderReadTool as jest.Mock).mockClear();
     const adapter = new CodexAdapter();

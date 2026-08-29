@@ -141,6 +141,20 @@ const child = spawn(childCommand, childArgs, {
   },
 });
 
+// The workload uses its own process group so normal signals can reach every compiler/test child.
+// Detached groups otherwise survive if this wrapper is killed abruptly (for example, when a tool
+// session or terminal owner disappears). A separately detached watchdog binds that group to this
+// exact parent process and tears it down even when this wrapper cannot run its signal handlers.
+let ownerWatchdog = null;
+if (!isWin && !alreadyActive && child.pid) {
+  ownerWatchdog = spawn(
+    process.execPath,
+    [require.resolve('./process-owner-watchdog'), String(process.pid), String(child.pid)],
+    { stdio: 'ignore', detached: true }
+  );
+  ownerWatchdog.unref();
+}
+
 if (!alreadyActive) {
   reniceGroup(child.pid, niceLevel);
 }
@@ -330,6 +344,13 @@ child.on('exit', (code, signal) => {
   if (childStopped) {
     signalChildGroup('SIGCONT');
     childStopped = false;
+  }
+  if (ownerWatchdog?.pid) {
+    try {
+      ownerWatchdog.kill('SIGTERM');
+    } catch {
+      // The watchdog exits independently when the owned group disappears.
+    }
   }
   const terminalSignal = shutdownSignal || signal;
   if (terminalSignal) {

@@ -291,6 +291,12 @@ test('desktop and Electron launchers refuse live duplicate owners', () => {
   assert.match(desktopDevScript, /const enableStandaloneApiDev =/);
   assert.match(desktopDevScript, /--label desktop-api/);
   assert.match(desktopDevScript, /pnpm run dev:api/);
+  const devServiceScript = fs.readFileSync(
+    path.join(__dirname, '..', '..', 'packages', 'desktop-app', 'scripts', 'run-dev-service.js'),
+    'utf8'
+  );
+  assert.match(devServiceScript, /Service exited without a live listener/);
+  assert.match(devServiceScript, /AGLIT_DEV_SERVICE_RESTART_TRIES/);
   assert.match(electronLaunchScript, /aglit-ai-dev-electron-launch\.lock/);
   assert.match(electronLaunchScript, /Reusing dev Electron owned by launcher/);
   assert.match(electronLaunchScript, /if \(isDevMode && !acquireDevLauncherLock\(\)\)/);

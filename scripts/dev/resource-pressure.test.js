@@ -1,6 +1,8 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const { spawn, spawnSync } = require('node:child_process');
 const test = require('node:test');
 
 const {
@@ -92,4 +94,49 @@ test('low-resource runner refuses admission before spawning under pressure', () 
   );
   assert.equal(result.status, 75);
   assert.match(result.stderr, /Refusing to start under memory pressure/);
+});
+
+test('low-resource runner tears down its detached workload when its owner is killed', async t => {
+  if (process.platform === 'win32') {
+    t.skip('POSIX process-group ownership regression');
+    return;
+  }
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-low-resource-owner-'));
+  const childPidPath = path.join(tempDir, 'child.pid');
+  const runner = path.join(__dirname, 'low-resource-run.js');
+  const wrapper = spawn(
+    process.execPath,
+    [
+      runner,
+      '--',
+      process.execPath,
+      '-e',
+      `require('node:fs').writeFileSync(${JSON.stringify(childPidPath)}, String(process.pid)); setInterval(() => {}, 1000)`,
+    ],
+    { stdio: 'ignore' }
+  );
+  t.after(() => {
+    try { process.kill(wrapper.pid, 'SIGKILL'); } catch {}
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  const deadline = Date.now() + 5_000;
+  while (!fs.existsSync(childPidPath) && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  assert.equal(fs.existsSync(childPidPath), true, 'owned workload did not start');
+  const childPid = Number.parseInt(fs.readFileSync(childPidPath, 'utf8'), 10);
+  process.kill(wrapper.pid, 'SIGKILL');
+
+  let childAlive = true;
+  const exitDeadline = Date.now() + 7_000;
+  while (childAlive && Date.now() < exitDeadline) {
+    await new Promise(resolve => setTimeout(resolve, 50));
+    try {
+      process.kill(childPid, 0);
+    } catch {
+      childAlive = false;
+    }
+  }
+  assert.equal(childAlive, false, `owned workload ${childPid} survived wrapper death`);
 });

@@ -111,46 +111,82 @@ async function main() {
     ? `"${process.execPath}" "${lowResourceRunner}" -- ${command}`
     : command;
 
-  const child = spawn(childCommand, {
-    stdio: ['inherit', 'pipe', 'pipe'],
-    shell: true,
-    env: process.env,
-  });
+  const maxRestartAttempts = Math.max(
+    0,
+    Number.parseInt(process.env.AGLIT_DEV_SERVICE_RESTART_TRIES || '5', 10) || 0
+  );
+  let restartAttempt = 0;
+  let activeChild = null;
+  let stopping = false;
 
-  let recentOutput = '';
-  const appendRecent = chunk => {
-    recentOutput = `${recentOutput}${chunk}`;
-    if (recentOutput.length > 8000) {
-      recentOutput = recentOutput.slice(-8000);
+  const stopChild = signal => {
+    stopping = true;
+    if (activeChild && activeChild.exitCode === null) {
+      activeChild.kill(signal);
     }
   };
+  process.once('SIGINT', () => stopChild('SIGINT'));
+  process.once('SIGTERM', () => stopChild('SIGTERM'));
 
-  child.stdout.on('data', data => {
-    const text = data.toString();
-    appendRecent(text);
-    process.stdout.write(text);
-  });
+  const launch = () => {
+    let recentOutput = '';
+    const appendRecent = chunk => {
+      recentOutput = `${recentOutput}${chunk}`;
+      if (recentOutput.length > 8000) {
+        recentOutput = recentOutput.slice(-8000);
+      }
+    };
 
-  child.stderr.on('data', data => {
-    const text = data.toString();
-    appendRecent(text);
-    process.stderr.write(text);
-  });
+    const child = spawn(childCommand, {
+      stdio: ['inherit', 'pipe', 'pipe'],
+      shell: true,
+      env: process.env,
+    });
+    activeChild = child;
 
-  child.on('exit', async code => {
-    if ((code ?? 0) === 0) {
-      process.exit(0);
-    }
+    child.stdout.on('data', data => {
+      const text = data.toString();
+      appendRecent(text);
+      process.stdout.write(text);
+    });
 
-    if (isConflictOutput(recentOutput) && (await isServiceReachable(host, port))) {
-      console.log(
-        `[${label}] Existing listener on ${host}:${port} is healthy; treating startup conflict as recovered`
-      );
-      process.exit(0);
-    }
+    child.stderr.on('data', data => {
+      const text = data.toString();
+      appendRecent(text);
+      process.stderr.write(text);
+    });
 
-    process.exit(code ?? 1);
-  });
+    child.on('exit', async code => {
+      activeChild = null;
+      if (stopping) {
+        process.exit(code ?? 0);
+        return;
+      }
+
+      if (await isServiceReachable(host, port)) {
+        if (isConflictOutput(recentOutput)) {
+          console.log(
+            `[${label}] Existing listener on ${host}:${port} is healthy; treating startup conflict as recovered`
+          );
+        }
+        process.exit(0);
+        return;
+      }
+
+      if (restartAttempt < maxRestartAttempts) {
+        restartAttempt += 1;
+        console.warn(
+          `[${label}] Service exited without a live listener (code ${code ?? 'unknown'}); restarting ${restartAttempt}/${maxRestartAttempts}`
+        );
+        setTimeout(launch, Math.min(2000, 250 * restartAttempt));
+        return;
+      }
+
+      process.exit(code && code !== 0 ? code : 1);
+    });
+  };
+
+  launch();
 }
 
 main().catch(error => {

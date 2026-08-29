@@ -1,4 +1,5 @@
 import { RSAOperations, derivePublicKeyFingerprint } from '@aglit-ai/crypto';
+import { signedManagedDeviceRequest } from '@aglit-ai/crypto/managed-device-request';
 import type { DeviceTunnelTokenApiResponse } from '@aglit-ai/types';
 import * as http from 'http';
 import * as crypto from 'crypto';
@@ -26,20 +27,6 @@ import {
   type ManagedChromeExtensionMetadata,
 } from './managed-chrome-extension';
 import { countDrainBlockingToolExecutions } from './runtime-drain-accounting';
-
-const { signedManagedDeviceRequest } =
-  require('../../../../electron/persistent-desktop-publisher-signing') as {
-    signedManagedDeviceRequest: (options: {
-      baseUrl: string;
-      body?: Record<string, unknown>;
-      deviceId: string;
-      fetchImpl?: typeof fetch;
-      timeoutMs?: number;
-      method: 'GET' | 'POST' | 'PUT';
-      path: string;
-      privateKey: string;
-    }) => Promise<Record<string, unknown>>;
-  };
 
 type GenerationStatus = 'starting' | 'ready' | 'draining' | 'stopped' | 'failed';
 
@@ -320,6 +307,11 @@ const DESKTOP_CAPTURE_READY_VERIFY_TIMEOUT_MS = 60_000;
 // journey itself and could leave the supervisor with no live fallback.
 const GENERATION_SWAP_GRACE_MS = 60_000;
 const PROVIDER_IDLE_HANDOFF_GRACE_MS = 15_000;
+// A generation whose drain endpoint has disappeared cannot be retained forever: doing so leaves
+// a complete Electron/runtime tree resident after every rollout. Preserve uncertainty long enough
+// for transient startup and tunnel pressure to clear, then fall back to process ownership. The
+// provider-process scan below remains authoritative and still prevents terminating live work.
+const UNREADABLE_DRAIN_OWNERSHIP_GRACE_MS = 2 * 60_000;
 const STALE_STARTING_GENERATION_REAP_MS = 2 * 60_000;
 const ORPHAN_GENERATION_PROFILE_MIN_AGE_MS = 30 * 60_000;
 const ORPHAN_GENERATION_PROFILE_CLEANUP_LIMIT = 64;
@@ -6345,11 +6337,19 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           const unreadableSince = this.unreadableDrainSince.get(generation.id) ?? now();
           this.unreadableDrainSince.set(generation.id, unreadableSince);
           const unreadableForMs = now() - unreadableSince;
+          if (unreadableForMs < UNREADABLE_DRAIN_OWNERSHIP_GRACE_MS) {
+            console.warn(
+              `[DeploySupervisor] Drain status is unreadable for ${generation.id}; ` +
+                `preserving it for ${Math.ceil(
+                  (UNREADABLE_DRAIN_OWNERSHIP_GRACE_MS - unreadableForMs) / 1000
+                )}s before process-ownership fallback.`
+            );
+            continue;
+          }
           console.warn(
-            `[DeploySupervisor] Drain status is unreadable for ${generation.id}; ` +
-              `preserving it after ${Math.round(unreadableForMs / 1000)}s because work ownership is unknown.`
+            `[DeploySupervisor] Drain status for ${generation.id} remained unreadable for ` +
+              `${Math.round(unreadableForMs / 1000)}s; using provider process ownership to finish retirement.`
           );
-          continue;
         } else {
           this.unreadableDrainSince.delete(generation.id);
         }
