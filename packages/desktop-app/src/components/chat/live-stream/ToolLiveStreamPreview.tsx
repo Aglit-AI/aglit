@@ -725,8 +725,11 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
                   chunkRevision={terminalPreviewState.incrementalChunkRevision}
                   className="h-full w-full"
                   variant="compact"
-                  title={streamLabel || t('liveStream.preview.terminalTitle')}
-                  showHeader={false}
+                  title={
+                    liveStreamEntry?.displayName ||
+                    streamLabel ||
+                    t('liveStream.preview.terminalTitle')
+                  }
                   autoScroll={true}
                   disableScroll
                   autoFocusTerminal={false}

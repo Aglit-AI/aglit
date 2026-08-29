@@ -301,39 +301,29 @@ Use \`p1_terminal\` with \`{"action":"view","windowId":"${resolvedTerminalId}"}\
         rawText,
       });
 
-      // A one-second PTY snapshot only proves that input was accepted, not that the submitted
-      // command completed. Keep the tool execution alive until this exact command returns to a
-      // prompt. AgentManagementService will soft-timeout long commands and automatically resume
-      // the owning session with the real terminal result when this promise settles.
+      // `type` owns input dispatch, not the lifetime of the spawned shell command. Keeping this
+      // promise open until a prompt returned made watchers and dev servers permanent active tool
+      // executions. Report an already-observed fast completion when available; otherwise return
+      // the exact terminal/command state immediately and let callers inspect it with `view`.
       const submittedCommandEntry = [...(updatedSession?.commandHistory ?? [])]
         .reverse()
         .find(entry => !commandHistoryIdsBeforeSend.has(entry.id));
       const submittedCommandEntryId =
         updatedSession?.activeCommandEntryId ?? submittedCommandEntry?.id;
       if (
-        !uiStreamStartup &&
         submitCommand &&
-        !userInitiated &&
-        submittedCommandEntryId
+        submittedCommandEntryId &&
+        !isProcessRunning &&
+        submittedCommandEntry
       ) {
-        const completedEntry = isProcessRunning
-          ? await terminalService.waitForCommandCompletion(
-              resolvedTerminalId,
-              submittedCommandEntryId,
-              { abortSignal: context?.abortSignal }
-            )
-          : submittedCommandEntry;
-        updatedSession = terminalService.getSession(resolvedTerminalId);
-        isProcessRunning = updatedSession?.activeCommandEntryId === submittedCommandEntryId;
-        processStatus = isProcessRunning ? 'running' : 'idle';
-        if (completedEntry) {
-          const completedOutput = completedEntry.rawOutput ?? completedEntry.output;
-          if (typeof completedOutput === 'string' && completedOutput.trim().length > 0) {
-            normalizedOutput = sanitizeTerminalOutput(completedOutput, rawText);
-          }
-          commandExitCode =
-            typeof completedEntry.exitCode === 'number' ? completedEntry.exitCode : null;
+        const completedOutput = submittedCommandEntry.rawOutput ?? submittedCommandEntry.output;
+        if (typeof completedOutput === 'string' && completedOutput.trim().length > 0) {
+          normalizedOutput = sanitizeTerminalOutput(completedOutput, rawText);
         }
+        commandExitCode =
+          typeof submittedCommandEntry.exitCode === 'number'
+            ? submittedCommandEntry.exitCode
+            : null;
       }
 
       let outputSection = '';

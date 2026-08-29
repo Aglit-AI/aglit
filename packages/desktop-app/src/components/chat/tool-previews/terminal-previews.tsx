@@ -47,6 +47,17 @@ export const TerminalSnapshotPreview = memo(
     const previewTitle = title ?? t('toolPreviews.terminal.snapshot');
     const fallbackContent = content?.trim();
 
+    // Timeline previews are persisted snapshots, not live terminal clients. A terminal/window id
+    // by itself proves identity, not that preview content exists. Rendering ToolLiveStreamPreview
+    // for an empty historical stream leaves a black card promising that content will arrive even
+    // though the terminal action has already settled.
+    const resolvedStream =
+      streamId && resolveStreamById ? resolveStreamById(streamId) : null;
+    const hasResolvedFrames = Boolean(resolvedStream?.frames?.length);
+    if (isTimelinePreview && !fallbackContent && !frame && !hasResolvedFrames) {
+      return null;
+    }
+
     if (emptyWhenNoContent && !fallbackContent) {
       return (
         <div className="py-1">

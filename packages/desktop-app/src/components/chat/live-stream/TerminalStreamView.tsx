@@ -13,6 +13,7 @@ import {
   hasVisibleTerminalText,
   isPromptLikeTerminalLine,
   sanitizeTerminalContentForDisplay,
+  stripTerminalFormatting,
 } from './terminalTextUtils';
 
 type TerminalStreamVariant = 'full' | 'compact';
@@ -35,6 +36,8 @@ interface TerminalStreamViewProps {
   disableScroll?: boolean;
   autoFocusTerminal?: boolean;
   hideFromAccessibility?: boolean;
+  /** Expand the passive compact preview into its full terminal surface. */
+  onExpand?: () => void;
   /** For registering dropped files as chat attachments (same as webrtc/desktop streams). */
   attachmentSessionId?: string;
 }
@@ -47,7 +50,6 @@ const HEADER_CLASSES =
 // overflow-hidden prevents terminal from overflowing container bounds
 const BODY_BASE_CLASSES = 'relative flex-1 min-h-0 overflow-hidden bg-[#181a1e]';
 const TERMINAL_HOST_BASE_CLASSES = 'h-full w-full min-w-0 overflow-hidden text-left';
-const TERMINAL_HOST_COMPACT_CLASSES = 'terminal-stream-host--compact flex flex-col';
 const CONTROL_COLORS = ['#ff5f56', '#ffbd2e', '#27c93f'];
 const COMPACT_PREVIEW_UPWARD_LINE_OFFSET = 5;
 
@@ -88,6 +90,17 @@ export function trimTrailingInvisibleLines(value: string): string {
   }
   if (end <= 0) return '';
   return lines.slice(0, end).join('\n');
+}
+
+export function getCompactTerminalPreviewContent(value: string): string {
+  const readableLines = value
+    .split(/\r\n|\n|\r/)
+    .map(line => stripTerminalFormatting(line))
+    .join('\n');
+  return trimTrailingInvisibleLines(readableLines)
+    .split('\n')
+    .slice(-12)
+    .join('\n');
 }
 
 type ScrollAnchorReason = 'empty-buffer' | 'no-visible-lines' | 'anchored';
@@ -216,6 +229,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
   disableScroll = false,
   autoFocusTerminal = true,
   hideFromAccessibility = false,
+  onExpand,
   attachmentSessionId,
 }: TerminalStreamViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -245,6 +259,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
     return normalizeTerminalLineEndingsForXterm(cappedContent);
   }, [content, isCompact, variant]);
   const memoizedContent = useMemo(() => normalizedContent, [normalizedContent]);
+  const compactPreviewContent = useMemo(() => getCompactTerminalPreviewContent(content), [content]);
   const resolvedStreamId = streamId ?? 'terminal';
   const shouldLogPreviewDebug = useMemo(() => {
     if (typeof window === 'undefined') {
@@ -838,14 +853,30 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       onTouchMove={handleTouchMove}
       aria-hidden={hideFromAccessibility ? true : undefined}
     >
-      {showHeader ? (
-        <div
-          className={
-            isCompact
-              ? 'flex items-center gap-2 border-b border-[#252830] bg-[#202226] px-3 py-1.5 text-[#b7bac2]'
-              : HEADER_CLASSES
-          }
-        >
+      {isCompact ? (
+        <div className="flex h-6 shrink-0 items-center gap-1.5 border-b border-[#252830] bg-[#202226] px-2">
+          <span className="h-2 w-2 rounded-full bg-[#ff5f56]" aria-hidden="true" />
+          <span className="h-2 w-2 rounded-full bg-[#ffbd2e]" aria-hidden="true" />
+          {onExpand ? (
+            <button
+              type="button"
+              onClick={event => {
+                event.stopPropagation();
+                onExpand();
+              }}
+              className="h-2 w-2 rounded-full bg-[#27c93f] ring-offset-1 ring-offset-[#202226] hover:ring-1 hover:ring-[#72e386] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#72e386]"
+              aria-label={`Expand ${title}`}
+              title={`Expand ${title}`}
+            />
+          ) : (
+            <span className="h-2 w-2 rounded-full bg-[#27c93f]" aria-hidden="true" />
+          )}
+          <span className="ml-1 min-w-0 truncate text-[9px] font-medium text-[#b7bac2]">
+            {title}
+          </span>
+        </div>
+      ) : showHeader ? (
+        <div className={HEADER_CLASSES}>
           <div className="flex items-center gap-1.5">
             {CONTROL_COLORS.map(color => (
               <span
@@ -865,14 +896,19 @@ export const TerminalStreamView = memo(function TerminalStreamView({
         onDragOver={interactive ? handleDragOver : undefined}
         onDrop={interactive ? handleDrop : undefined}
       >
-        <div
-          ref={containerRef}
-          className={`${TERMINAL_HOST_BASE_CLASSES} ${
-            isCompact ? TERMINAL_HOST_COMPACT_CLASSES : 'flex flex-col'
-          }`}
-        />
-        {/* Only show loading spinner if terminal hasn't initialized yet (no terminal ref) */}
-        {!terminal && (!memoizedContent || memoizedContent.trim().length === 0) ? (
+        {isCompact ? (
+          <pre
+            data-testid="terminal-compact-preview-content"
+            className="h-full w-full overflow-hidden whitespace-pre-wrap break-words px-2 py-1 text-left font-mono text-[9px] leading-[1.05] text-[#d4d4d4]"
+          >
+            {compactPreviewContent}
+          </pre>
+        ) : (
+          <div ref={containerRef} className={`${TERMINAL_HOST_BASE_CLASSES} flex flex-col`} />
+        )}
+        {/* Compact previews render a static <pre> and intentionally never create a terminal
+            instance. Waiting for one there leaves completed/empty thumbnails spinning forever. */}
+        {!isCompact && !terminal && (!memoizedContent || memoizedContent.trim().length === 0) ? (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/40 backdrop-blur-sm">
             <Loader2 className="h-5 w-5 animate-spin text-sky-300" />
           </div>

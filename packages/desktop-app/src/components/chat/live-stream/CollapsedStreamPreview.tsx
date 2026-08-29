@@ -436,12 +436,13 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
             content={terminalContent || ''}
             className="h-full w-full"
             variant="compact"
-            showHeader={false}
+            title={previewDisplayName ?? 'Terminal'}
             autoScroll
             disableScroll
             streamId={previewEntry?.streamId ?? streamId}
             autoFocusTerminal={false}
             hideFromAccessibility
+            onExpand={onExpand}
           />
         ) : displayFrameSrc ? (
           <SecureImage

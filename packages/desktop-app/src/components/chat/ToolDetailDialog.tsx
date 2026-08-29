@@ -5,7 +5,12 @@ import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
 import { memo, useEffect, useMemo, useState } from 'react';
 import ReactDOM from 'react-dom';
 
-import { LiveStream, SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
+import {
+  isNativeApprovalPausedAction,
+  LiveStream,
+  SessionPausedAction,
+  ToolExecutionRecord,
+} from '@aglit-ai/types';
 import { Code2, FileText, Image } from 'lucide-react';
 
 import { useLiveStreamStore } from '../../stores/liveStreamStore';
@@ -181,12 +186,10 @@ function ToolDetailDialogComponent({
   });
 
   // Determine if we're showing an approval or a completed execution
-  const isApprovalMode = Boolean(pendingApproval && !execution?.result);
-  const isManualApproval = isApprovalMode && pendingApproval?.type === 'manual';
-  const manualActions = isManualApproval ? (pendingApproval?.manualActions ?? []) : [];
-  const secondaryActionLabel = isManualApproval
-    ? (manualActions[1]?.label ?? manualActions[0]?.label ?? 'Find alternative')
-    : t('common.toolDetail.approval.reject');
+  const isApprovalMode = Boolean(
+    isNativeApprovalPausedAction(pendingApproval) && !execution?.result
+  );
+  const secondaryActionLabel = t('common.toolDetail.approval.reject');
 
   const buildExecutionFromPendingApproval = useToolPresentationStore(
     (state: {
@@ -319,9 +322,7 @@ function ToolDetailDialogComponent({
   const isSystemTool = rawToolName.startsWith('p1_system_');
   const primaryActionLabel = isExecuteToolsBatch
     ? 'Approve All'
-    : isManualApproval
-      ? (manualActions[0]?.label ?? 'Done')
-      : t('common.toolDetail.approval.approve');
+    : t('common.toolDetail.approval.approve');
   const approvalButtonBase =
     'inline-flex flex-1 basis-0 min-w-0 items-center justify-center rounded-full px-4 py-2 text-[11px] font-semibold transition disabled:opacity-60';
   const secondaryFooterButtonClass =
@@ -585,7 +586,6 @@ function ToolDetailDialogComponent({
     if (isApproving || isRejecting) {
       return;
     }
-    onClose();
     onApprove?.();
   };
 
@@ -593,7 +593,6 @@ function ToolDetailDialogComponent({
     if (isApproving || isRejecting) {
       return;
     }
-    onClose();
     onReject?.();
   };
 

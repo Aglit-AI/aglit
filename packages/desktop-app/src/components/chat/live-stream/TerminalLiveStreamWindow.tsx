@@ -531,6 +531,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
           onInput={handleInput}
           attachmentSessionId={attachmentSessionId}
           streamId={streamId}
+          title={title}
           autoScroll={isPreview || isRunning || isInteractive}
           disableScroll={isPreview}
           hideFromAccessibility={isPreview}

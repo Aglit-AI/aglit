@@ -16,8 +16,8 @@ describe('p1_terminal timeline preview routing', () => {
   });
 
   it('uses terminal-native surfaces for text responses and explicit view snapshots', () => {
-    expect(source).toContain('<TerminalTypeResponse');
     expect(source).toContain('<TerminalSnapshotPreview');
+    expect(source).toContain('return renderTerminalPreview();');
   });
 
   it('uses the sole persisted terminal stream for legacy calls that only stored the chat id', () => {
@@ -30,7 +30,7 @@ describe('p1_terminal timeline preview routing', () => {
   it('keeps terminal type and successful query output on terminal-native response paths', () => {
     expect(source).toContain("case 'type':");
     expect(source).toContain("case 'query':");
-    expect(source).toContain('<TerminalTypeResponse');
+    expect(source).toContain('return renderTerminalPreview();');
     expect(source).toContain('if (execution.isError)');
     expect(source).toContain('return null;');
   });

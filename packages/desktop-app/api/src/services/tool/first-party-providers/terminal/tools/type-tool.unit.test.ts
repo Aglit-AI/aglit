@@ -93,7 +93,7 @@ describe('TypeTool atomic command input', () => {
     );
   });
 
-  it('waits for a submitted command and reports its nonzero exit', async () => {
+  it('returns after dispatch without owning the submitted command lifetime', async () => {
     const idleSession = {
       isActive: true,
       activeCommandEntryId: undefined,
@@ -107,8 +107,7 @@ describe('TypeTool atomic command input', () => {
       getSession: jest
         .fn()
         .mockReturnValueOnce(idleSession)
-        .mockReturnValueOnce(runningSession)
-        .mockReturnValueOnce(idleSession),
+        .mockReturnValueOnce(runningSession),
       sendInput: jest.fn().mockResolvedValue({ output: 'starting', duration: 1 }),
       waitForCommandCompletion: jest.fn().mockResolvedValue({
         id: 'command-1',
@@ -129,16 +128,13 @@ describe('TypeTool atomic command input', () => {
       { sessionId: 'session-1' } as any
     );
 
-    expect(terminalService.waitForCommandCompletion).toHaveBeenCalledWith(
-      'terminal-1',
-      'command-1',
-      { abortSignal: undefined }
-    );
-    expect(result.isError).toBe(true);
-    expect(result._meta?.commandExitCode).toBe(7);
+    expect(terminalService.waitForCommandCompletion).not.toHaveBeenCalled();
+    expect(result.isError).toBe(false);
+    expect(result._meta?.commandExitCode).toBeNull();
+    expect(result._meta?.isProcessRunning).toBe(true);
     expect((result.content as Array<{ type: string; text: string }>)[0]).toMatchObject({
       type: 'text',
-      text: expect.stringContaining('Command Status: completed (exit 7)'),
+      text: expect.stringContaining('Process Status: RUNNING'),
     });
   });
 

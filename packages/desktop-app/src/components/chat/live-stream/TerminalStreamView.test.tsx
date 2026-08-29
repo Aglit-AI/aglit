@@ -4,6 +4,7 @@ import path from 'node:path';
 
 import {
   findLastAnchorableBufferLine,
+  getCompactTerminalPreviewContent,
   scrollToLatestMeaningfulLine,
   trimTrailingInvisibleLines,
 } from './TerminalStreamView';
@@ -49,6 +50,13 @@ describe('TerminalStreamView helpers', () => {
   it('trims trailing invisible lines for compact previews', () => {
     expect(trimTrailingInvisibleLines('echo hello\nhello\n\n')).toBe('echo hello\nhello');
     expect(trimTrailingInvisibleLines('value\n\u001b[0m\n')).toBe('value');
+  });
+
+  it('renders the latest readable terminal lines without ANSI formatting in compact previews', () => {
+    const lines = Array.from({ length: 14 }, (_, index) => `line ${index + 1}`);
+    const content = `\u001b[32m${lines.join('\n')}\u001b[0m\n\n`;
+
+    expect(getCompactTerminalPreviewContent(content)).toBe(lines.slice(-12).join('\n'));
   });
 
   it('anchors to the previous line when the trailing line is an idle shell prompt', () => {

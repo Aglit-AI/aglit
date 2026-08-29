@@ -215,7 +215,6 @@ import {
   SpeakRequest,
   SpeakResponse,
   TerminalTypeRequest,
-  TerminalTypeResponse,
   TestAgentRequest,
   TestAgentResponse,
   TestToolRequest,
@@ -1350,14 +1349,7 @@ function FormattedToolRequestAndResponseComponent({
         case 'type':
         case 'run_command':
           if (showResponse) {
-            return (
-              <TerminalTypeResponse
-                args={args}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            );
+            return renderTerminalPreview();
           }
           return <TerminalTypeRequest args={args} />;
         case 'query':
@@ -1368,14 +1360,7 @@ function FormattedToolRequestAndResponseComponent({
             if (execution.isError) {
               return null;
             }
-            return (
-              <TerminalTypeResponse
-                args={args}
-                result={result}
-                isError={execution.isError}
-                _meta={componentPreviewMeta}
-              />
-            );
+            return renderTerminalPreview();
           }
           return <TerminalTypeRequest args={args} />;
         case 'view':

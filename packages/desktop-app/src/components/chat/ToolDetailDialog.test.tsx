@@ -257,8 +257,7 @@ describe('ToolDetailDialog', () => {
     await cleanup();
   });
 
-  it('handles approval actions and closes the dialog', async () => {
-    // Approval mode should invoke callbacks and close.
+  it('delegates approval actions to the owning dialog without closing twice', async () => {
     const onClose = jest.fn();
     const onApprove = jest.fn();
     const onReject = jest.fn();
@@ -294,7 +293,7 @@ describe('ToolDetailDialog', () => {
     });
     await new Promise<void>(resolve => setTimeout(resolve, 0));
 
-    expect(onClose).toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
     expect(onReject).toHaveBeenCalled();
 
     await cleanup();
