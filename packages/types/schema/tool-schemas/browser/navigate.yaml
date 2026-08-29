@@ -7,17 +7,60 @@ $defs:
         const: navigate
       url:
         type: string
+        format: uri
       tabId:
         oneOf:
           - type: integer
           - type: string
             pattern: '^\\d+$'
-        description: Exact browser tab identifier returned by open_tab or list_tabs.
+        description: Optional exact browser tab identifier returned by open_tab or list_tabs. Omit it to open a new tab.
+      windowId:
+        oneOf:
+          - type: integer
+          - type: string
+        description: Optional browser window identifier. A window without tabId still opens a new tab.
+      runtime:
+        type: string
+        enum:
+          - chrome
+          - electron-automation
+      timeout_ms:
+        type: number
+        minimum: 1000
+      background:
+        type: boolean
+      openInBackground:
+        type: boolean
+      active:
+        type: boolean
+      browserProfileId:
+        type: string
+      browserType:
+        type: string
+        enum:
+          - chrome
+          - safari
+          - firefox
+          - edge
+      displayNumber:
+        oneOf:
+          - type: integer
+          - type: string
+      forcePlaywright:
+        type: boolean
+      initialCookies:
+        type: array
+        items:
+          type: object
+          additionalProperties: true
+      agentId:
+        type: string
+      initiatedBy:
+        type: string
     required:
       - action
       - url
-      - tabId
-    additionalProperties: true
+    additionalProperties: false
   P1BrowserNavigateOutput:
     type: object
     properties:

@@ -1,4 +1,5 @@
 /// <reference types="jest" />
+import 'reflect-metadata';
 import { ReadableStream } from 'node:stream/web';
 import { MessageChannel, MessagePort } from 'node:worker_threads';
 import fs from 'fs';
@@ -13,6 +14,13 @@ import { BrowserProfileService } from '../../../profile/browser-profile-service'
 import { SessionManager } from '../../../core/session-manager';
 import { ChromeExtensionService } from '../../../core/browser/chrome-extension-service';
 import { ToolExecutionContext } from '../../tool-provider-types';
+
+jest.mock('mime', () => ({
+  __esModule: true,
+  default: {
+    getType: () => 'application/octet-stream',
+  },
+}));
 
 (globalThis as { ReadableStream?: typeof ReadableStream }).ReadableStream ??= ReadableStream;
 (globalThis as { MessagePort?: typeof MessagePort }).MessagePort ??= MessagePort;
@@ -461,7 +469,7 @@ describe('BrowserProvider untargeted navigate session handling', () => {
       'https://app.aglit.ai/',
       'p1_browser',
       'aglit-agle-agent',
-      undefined
+      'browser-1'
     );
 
     resolveSpy.mockRestore();
@@ -470,6 +478,24 @@ describe('BrowserProvider untargeted navigate session handling', () => {
   it('does not inject stale implicit tab/window targets into untargeted list_tabs', async () => {
     const browserSessionTool = createFakeTool('p1_browser');
     const browserActionTool = createFakeTool('p1_browser_action');
+    browserSessionTool.execute.mockResolvedValue({
+      content: [
+        { type: 'text', text: 'Duplicated verbose tab inventory.' },
+        {
+          type: 'resource_link',
+          name: 'Browser frame',
+          uri: '/session-assets/root-agent/chat-session-123/browser/frame.png',
+        },
+      ],
+      isError: false,
+      _meta: {
+        action: 'list_tabs',
+        sessionId: 'chat-session-123',
+        tabs: [{ tabId: 17, title: 'Aglit Workspace', url: 'https://app.aglit.dev/' }],
+        totalTabs: 1,
+        activeTabIndex: 0,
+      },
+    });
     const resolveSpy = jest.spyOn(container, 'resolve').mockImplementation((token: unknown) => {
       const tokenName =
         typeof token === 'function' ? token.name : typeof token === 'string' ? token : '';
@@ -520,7 +546,7 @@ describe('BrowserProvider untargeted navigate session handling', () => {
       sessionId: 'chat-session-123',
     };
 
-    await provider.callTool(
+    const result = await provider.callTool(
       'p1_browser',
       {
         action: 'list_tabs',
@@ -542,6 +568,23 @@ describe('BrowserProvider untargeted navigate session handling', () => {
     expect(context.sessionId).toBe('chat-session-123');
     expect(context.tabId).toBeUndefined();
     expect(context.windowId).toBeUndefined();
+    expect(result.content).toEqual([
+      { type: 'text', text: 'Found 1 browser tab(s).' },
+      {
+        type: 'resource_link',
+        name: 'Browser frame',
+        uri: '/session-assets/root-agent/chat-session-123/browser/frame.png',
+      },
+    ]);
+    expect(result.structuredContent).toMatchObject({
+      action: 'list_tabs',
+      success: true,
+      target: { sessionId: 'chat-session-123' },
+      result: {
+        totalTabs: 1,
+        activeTabIndex: 0,
+      },
+    });
 
     resolveSpy.mockRestore();
   });
@@ -1269,7 +1312,7 @@ describe('BrowserProvider untargeted navigate session handling', () => {
     );
     expect(result.isError).toBe(true);
     const resultText = (result.content?.[0] as { text?: string } | undefined)?.text ?? '';
-    expect(resultText).toContain('tabId must be a number');
+    expect(resultText).toContain('tabId must be a valid numeric browser tab identifier');
     expect(browserService.ensureSessionForAgent).not.toHaveBeenCalled();
     expect(browserSessionTool.execute).not.toHaveBeenCalled();
     expect(browserActionTool.execute).not.toHaveBeenCalled();
@@ -1277,7 +1320,7 @@ describe('BrowserProvider untargeted navigate session handling', () => {
     resolveSpy.mockRestore();
   });
 
-  it('ignores a non-numeric tabId when the current browser session can be recovered', async () => {
+  it('rejects a non-numeric tabId even when the current browser session can be recovered', async () => {
     const browserSessionTool = createFakeTool('p1_browser');
     const browserActionTool = createFakeTool('p1_browser_action');
     const resolveSpy = jest.spyOn(container, 'resolve').mockImplementation((token: unknown) => {
@@ -1356,17 +1399,11 @@ describe('BrowserProvider untargeted navigate session handling', () => {
       context
     );
 
-    expect(result.isError).toBe(false);
-    const executedCalls =
-      browserActionTool.execute.mock.calls.length > 0
-        ? browserActionTool.execute.mock.calls
-        : browserSessionTool.execute.mock.calls;
-    expect(executedCalls).toHaveLength(1);
-    expect(executedCalls[0]?.[0]).toMatchObject({
-      action: 'execute_javascript',
-      code: 'return 1;',
-    });
-    expect(executedCalls[0]?.[0]).not.toHaveProperty('tabId');
+    expect(result.isError).toBe(true);
+    const resultText = (result.content?.[0] as { text?: string } | undefined)?.text ?? '';
+    expect(resultText).toContain('tabId must be a valid numeric browser tab identifier');
+    expect(browserSessionTool.execute).not.toHaveBeenCalled();
+    expect(browserActionTool.execute).not.toHaveBeenCalled();
 
     resolveSpy.mockRestore();
   });
@@ -1736,8 +1773,7 @@ describe('BrowserProvider getToolPreview', () => {
       url: 'https://suno.com/home',
       domain: 'suno.com',
       website: 'suno.com',
-      appIcon:
-        'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fwww.google.com%2Fchrome',
+      appIcon: 'https://cdn.simpleicons.org/googlechrome',
       tabName: 'Suno',
       windowName: 'Suno',
       title: 'Suno',
@@ -1773,8 +1809,7 @@ describe('BrowserProvider getToolPreview', () => {
       url: 'https://news.ycombinator.com',
       domain: 'news.ycombinator.com',
       website: 'news.ycombinator.com',
-      appIcon:
-        'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fwww.google.com%2Fchrome',
+      appIcon: 'https://cdn.simpleicons.org/googlechrome',
       tabName: 'Hacker News',
       windowName: 'Hacker News',
       title: 'Hacker News',
@@ -1803,8 +1838,7 @@ describe('BrowserProvider getToolPreview', () => {
       appName: 'Chrome',
       appId: 'com.google.Chrome',
       actionLabel: 'List Browser Windows',
-      appIcon:
-        'https://www.google.com/s2/favicons?sz=64&domain_url=https%3A%2F%2Fwww.google.com%2Fchrome',
+      appIcon: 'https://cdn.simpleicons.org/googlechrome',
     });
 
     resolveSpy.mockRestore();

@@ -27,6 +27,7 @@ import {
 } from '../../tool-provider-types';
 import { BrowserActionTool } from './tools/browser-action';
 import { BrowserSessionTool } from './tools/browser-session';
+import { shapeBrowserReadResponse } from './browser-read-response-shaper';
 import { shapeBrowserActionResponse } from './browser-response-shaper';
 
 @singleton()
@@ -44,7 +45,6 @@ export class BrowserProvider {
     'org.mozilla.firefox',
   ]);
   private static readonly TAB_SCOPED_ACTIONS_REQUIRING_TAB_ID = new Set([
-    'navigate',
     'switch_tab',
     'close_tab',
     'click',
@@ -1545,7 +1545,12 @@ export class BrowserProvider {
         }
       }
 
-      return shapeBrowserActionResponse(normalizedRequestedAction, result, toolArgsWithContext);
+      const actionResponse = shapeBrowserActionResponse(
+        normalizedRequestedAction,
+        result,
+        toolArgsWithContext
+      );
+      return shapeBrowserReadResponse(actionResponse, toolArgsWithContext, resolvedSessionId);
     } catch (error) {
       console.error(`❌ [BrowserProvider] Error in ${toolName}:`, error);
       return {

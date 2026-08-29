@@ -232,10 +232,10 @@ describe('BaseBrowserTool extension stream metadata', () => {
       expect(payload.streamId).toBe('644907453');
       expect(payload.toolResult._meta?.streamId).toBe('644907453');
       expect(payload.toolResult._meta?.appId).toBe('com.google.Chrome');
-      expect(payload.toolResult._meta?.appIcon).toBe('chrome-icon-data');
+      expect(payload.toolResult._meta?.appIcon).toBe('https://cdn.simpleicons.org/googlechrome');
       expect(payload.toolResult._meta?.windowId).toBe('644907453');
       expect(payload.toolResult._meta?.tabId).toBe('644907453');
-      expect(payload.toolResult.metadata?.appIcon).toBe('chrome-icon-data');
+      expect(payload.toolResult.metadata?.appIcon).toBe('https://cdn.simpleicons.org/googlechrome');
       expect(payload.toolResult.metadata?.tabId).toBe('644907453');
     } finally {
       resolveSpy.mockRestore();
@@ -349,9 +349,9 @@ describe('BaseBrowserTool extension stream metadata', () => {
       const meta = payload.toolResult._meta as Record<string, unknown>;
       const metadata = payload.toolResult.metadata as Record<string, unknown>;
 
-      expect(meta.appId).toBe('com.google.Chrome');
-      expect(meta.appIcon).toBe('chrome-app-icon');
-      expect(metadata.appIcon).toBe('chrome-app-icon');
+      expect(metadata.appId).toBe('com.google.Chrome');
+      expect(meta.appIcon).toBe('https://cdn.simpleicons.org/googlechrome');
+      expect(metadata.appIcon).toBe('https://cdn.simpleicons.org/googlechrome');
       expect(metadata.displayName).toBe('Example');
       expect(metadata.actionLabel).toBe('Switch Tab in Example');
     } finally {
@@ -456,10 +456,10 @@ describe('BaseBrowserTool extension stream metadata', () => {
       const meta = result._meta as Record<string, unknown>;
       const metadata = result.metadata as Record<string, unknown>;
 
-      expect(meta.appId).toBe('com.google.Chrome');
+      expect(metadata.appId).toBe('com.google.Chrome');
       expect(metadata.displayName).toBe('Browser');
       expect(metadata.actionLabel).toBe('List Tabs');
-      expect(String(metadata.appIcon)).toContain('google.com/s2/favicons');
+      expect(metadata.appIcon).toBe('https://cdn.simpleicons.org/googlechrome');
     } finally {
       resolveSpy.mockRestore();
     }
@@ -515,7 +515,7 @@ describe('BaseBrowserTool extension stream metadata', () => {
 
       expect(metadata.displayName).toBe('Chrome');
       expect(metadata.actionLabel).toBe('List Browser Windows');
-      expect(String(metadata.appIcon)).toContain('google.com/s2/favicons');
+      expect(metadata.appIcon).toBe('https://cdn.simpleicons.org/googlechrome');
     } finally {
       resolveSpy.mockRestore();
     }

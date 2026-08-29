@@ -86,16 +86,13 @@ export function getBrowserAppName(browserType: SupportedBrowserType): string {
 }
 
 export function getBrowserAppIcon(browserType: SupportedBrowserType): string {
-  const productUrl =
-    browserType === 'safari'
-      ? 'https://www.apple.com/safari'
-      : browserType === 'firefox'
-        ? 'https://www.mozilla.org/firefox'
-        : browserType === 'edge'
-          ? 'https://www.microsoft.com/edge'
-          : 'https://www.google.com/chrome';
-
-  return `https://www.google.com/s2/favicons?sz=64&domain_url=${encodeURIComponent(productUrl)}`;
+  const iconSlugByBrowser: Record<SupportedBrowserType, string> = {
+    chrome: 'googlechrome',
+    safari: 'safari',
+    firefox: 'firefoxbrowser',
+    edge: 'microsoftedge',
+  };
+  return `https://cdn.simpleicons.org/${iconSlugByBrowser[browserType]}`;
 }
 
 interface DesktopTabEntry {
