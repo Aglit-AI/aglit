@@ -164,7 +164,7 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
     expect(discoverSpy).not.toHaveBeenCalled();
   });
 
-  it('rejects a trusted cross-install native host in dev discovery', async () => {
+  it('uses a trusted connected packaged host from dev discovery', async () => {
     process.env.AGLIT_USER_DATA_PATH = path.join(tempRoot, 'Aglit AI (Dev)');
     const service = new ChromeExtensionService() as unknown as PrivateChromeExtensionService;
     const expectedUserDataPath = path.join(tempRoot, 'Aglit AI (Dev)');
@@ -172,21 +172,17 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
 
     const findHealthySpy = jest
       .spyOn(service, 'findHealthyNativeHostPorts')
-      .mockImplementation(async (startPort, _endPort) => {
-        if (startPort === 49300) {
-          return [];
-        }
-        return [
-          {
-            port: 49305,
-            probe: {
-              ok: true,
-              userDataPath: trustedForeignPath,
-              runtimeNodePath: '/tmp/prod-runtime/node',
-            },
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([
+        {
+          port: 49305,
+          probe: {
+            ok: true,
+            userDataPath: trustedForeignPath,
+            runtimeNodePath: '/tmp/prod-runtime/node',
           },
-        ];
-      });
+        },
+      ]);
 
     jest.spyOn(service, 'getNativeHostPortRange').mockReturnValue({ start: 49300, end: 49304 });
     jest
@@ -198,12 +194,12 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
 
     const resolvedPort = await service.discoverNativeHostPort();
 
-    expect(resolvedPort).toBeNull();
+    expect(resolvedPort).toBe(49305);
     expect(findHealthySpy).toHaveBeenCalledWith(49300, 49304);
     expect(findHealthySpy).toHaveBeenCalledWith(49300, 49310);
   });
 
-  it('rejects a trusted cross-install port file in dev and re-discovers', async () => {
+  it('uses a trusted packaged host port file in dev', async () => {
     process.env.AGLIT_USER_DATA_PATH = path.join(tempRoot, 'Aglit AI (Dev)');
     const service = new ChromeExtensionService() as unknown as PrivateChromeExtensionService;
     const expectedUserDataPath = path.join(tempRoot, 'Aglit AI (Dev)');
@@ -228,8 +224,8 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
 
     const resolvedPort = await service.resolveNativeHostPort();
 
-    expect(resolvedPort).toBeNull();
-    expect(discoverSpy).toHaveBeenCalled();
+    expect(resolvedPort).toBe(49305);
+    expect(discoverSpy).not.toHaveBeenCalled();
   });
 
   it('installs only dev-owned native host names in dev mode', async () => {
@@ -428,7 +424,7 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
     expect(persistSpy).toHaveBeenCalledWith(portFilePath, 49300);
   });
 
-  it('does not select a connected trusted cross-install host in dev when no exact host exists', async () => {
+  it('selects a connected trusted packaged host in dev when no exact host exists', async () => {
     process.env.AGLIT_USER_DATA_PATH = path.join(tempRoot, 'Aglit AI (Dev)');
     const service = new ChromeExtensionService() as unknown as PrivateChromeExtensionService;
     const expectedUserDataPath = path.join(tempRoot, 'Aglit AI (Dev)');
@@ -456,8 +452,8 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
 
     const resolvedPort = await service.discoverConnectedNativeHostPort();
 
-    expect(resolvedPort).toBeNull();
-    expect(persistSpy).not.toHaveBeenCalled();
+    expect(resolvedPort).toBe(49305);
+    expect(persistSpy).toHaveBeenCalledWith(portFilePath, 49305);
   });
 
   it('skips manifest refresh in smoke userData mode to avoid cross-install conflicts', async () => {

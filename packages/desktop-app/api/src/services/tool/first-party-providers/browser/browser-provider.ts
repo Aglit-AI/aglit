@@ -1104,7 +1104,7 @@ export class BrowserProvider {
         toolArgs.browserProfileId
       );
 
-      if (browserProfileId && context.sessionId) {
+      if (context.persistExecution !== false && browserProfileId && context.sessionId) {
         const sessionPath = this.sessionManager.getSessionPath(context.agentId, context.sessionId);
         await updateSessionProfiles(sessionPath, { browserProfileId });
       }

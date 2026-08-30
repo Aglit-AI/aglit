@@ -3630,7 +3630,11 @@ if [ -d "$deploy_root/generations" ]; then
       if grep -Fxq "$generation_dir" "$keep_file"; then
         continue
       fi
-      if pgrep -f "$generation_dir/Aglit AI.app/Contents/MacOS/Aglit AI" >/dev/null 2>&1; then
+      # Chrome owns the native-messaging bridge process, so it can outlive the Electron app that
+      # launched its generation. Preserve every generation referenced by a live process; deleting
+      # that executable tree leaves Chrome connected to a half-removed bridge.
+      escaped_generation_dir="$(printf '%s' "$generation_dir/" | sed 's/[][(){}.^$*+?|\/]/\\&/g')"
+      if pgrep -f "$escaped_generation_dir" >/dev/null 2>&1; then
         continue
       fi
       rm -rf "$generation_dir"
@@ -3667,7 +3671,9 @@ trap 'rm -rf "$lock_dir"' EXIT HUP INT TERM
 /usr/bin/renice 15 -p "$$" >/dev/null 2>&1 || true
 
 path_is_running() {{
-  escaped_path="$(printf '%s' "$1/Aglit AI.app/Contents/MacOS/Aglit AI" | sed 's/[][(){{}}.^$*+?|\\/]/\\\\&/g')"
+  # Chrome owns its native-messaging bridge, so a generation remains live while any process
+  # references that generation rather than only while the Electron main binary is running.
+  escaped_path="$(printf '%s' "$1/" | sed 's/[][(){{}}.^$*+?|\\/]/\\\\&/g')"
   pgrep -f "$escaped_path" >/dev/null 2>&1
 }}
 
@@ -6607,19 +6613,16 @@ done''',
                 )
                 if handoff.get('updateRequired'):
                     candidate_fingerprint = (handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
-                    # launchd caches ProgramArguments. Updating the plist without reloading it leaves
-                    # the old supervisor running indefinitely, so activate the promoted controller
-                    # and verify that it restored the same durable generation. Provider/Codex trees
-                    # are independently parented and are not targeted by this LaunchAgent reload.
+                    # Persist the promoted controller for the next natural LaunchAgent start, but do
+                    # not reload the healthy supervisor here. The supervisor owns the live Cloudflare
+                    # tunnel, so a deploy-time reload creates a user-visible alias outage while the
+                    # replacement tunnel registers. The active generation is already promoted and
+                    # healthy; deferring controller activation preserves both traffic and durability.
                     set_managed_supervisor_app_path(vm_name, generation_app_path)
-                    reload_managed_supervisor_launch_agent(vm_name)
-                    verify_managed_supervisor_handoff(
-                        vm_name,
-                        supervisor_port,
-                        generation_id,
-                        candidate_fingerprint,
+                    print(
+                        'deferred changed supervisor activation until the next natural LaunchAgent '
+                        f'start ({candidate_fingerprint})'
                     )
-                    print(f'activated changed supervisor {candidate_fingerprint}')
                 else:
                     current_fingerprint = (handoff.get('currentBuild') or {}).get('supervisorFingerprint')
                     # The supervisor owns the stable localhost listener used by native provider
@@ -8236,7 +8239,11 @@ if [ -d "$deploy_root/generations" ]; then
       if grep -Fxq "$generation_dir" "$keep_file"; then
         continue
       fi
-      if pgrep -f "$generation_dir/Aglit AI.app/Contents/MacOS/Aglit AI" >/dev/null 2>&1; then
+      # Chrome owns the native-messaging bridge process, so it can outlive the Electron app that
+      # launched its generation. Preserve every generation referenced by a live process; deleting
+      # that executable tree leaves Chrome connected to a half-removed bridge.
+      escaped_generation_dir="$(printf '%s' "$generation_dir/" | sed 's/[][(){}.^$*+?|\/]/\\&/g')"
+      if pgrep -f "$escaped_generation_dir" >/dev/null 2>&1; then
         continue
       fi
       rm -rf "$generation_dir"
@@ -8273,7 +8280,9 @@ trap 'rm -rf "$lock_dir"' EXIT HUP INT TERM
 /usr/bin/renice 15 -p "$$" >/dev/null 2>&1 || true
 
 path_is_running() {{
-  escaped_path="$(printf '%s' "$1/Aglit AI.app/Contents/MacOS/Aglit AI" | sed 's/[][(){{}}.^$*+?|\\/]/\\\\&/g')"
+  # Chrome owns its native-messaging bridge, so a generation remains live while any process
+  # references that generation rather than only while the Electron main binary is running.
+  escaped_path="$(printf '%s' "$1/" | sed 's/[][(){{}}.^$*+?|\\/]/\\\\&/g')"
   pgrep -f "$escaped_path" >/dev/null 2>&1
 }}
 
@@ -11195,19 +11204,16 @@ done''',
                 )
                 if handoff.get('updateRequired'):
                     candidate_fingerprint = (handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
-                    # launchd caches ProgramArguments. Updating the plist without reloading it leaves
-                    # the old supervisor running indefinitely, so activate the promoted controller
-                    # and verify that it restored the same durable generation. Provider/Codex trees
-                    # are independently parented and are not targeted by this LaunchAgent reload.
+                    # Persist the promoted controller for the next natural LaunchAgent start, but do
+                    # not reload the healthy supervisor here. The supervisor owns the live Cloudflare
+                    # tunnel, so a deploy-time reload creates a user-visible alias outage while the
+                    # replacement tunnel registers. The active generation is already promoted and
+                    # healthy; deferring controller activation preserves both traffic and durability.
                     set_managed_supervisor_app_path(vm_name, generation_app_path)
-                    reload_managed_supervisor_launch_agent(vm_name)
-                    verify_managed_supervisor_handoff(
-                        vm_name,
-                        supervisor_port,
-                        generation_id,
-                        candidate_fingerprint,
+                    print(
+                        'deferred changed supervisor activation until the next natural LaunchAgent '
+                        f'start ({candidate_fingerprint})'
                     )
-                    print(f'activated changed supervisor {candidate_fingerprint}')
                 else:
                     current_fingerprint = (handoff.get('currentBuild') or {}).get('supervisorFingerprint')
                     # The supervisor owns the stable localhost listener used by native provider

@@ -49,6 +49,13 @@ describe('MacOSDesktopAutomation native input helper routing', () => {
     expect(automation.getAutomationMethod()).toBe('macos_input_helper');
   });
 
+  it('surfaces native typing failures instead of reporting false success', async () => {
+    jest.mocked(dispatchMacWebRtcInput).mockRejectedValueOnce(new Error('input unavailable'));
+    const automation = new MacOSDesktopAutomation();
+
+    await expect(automation.type('hello')).rejects.toThrow('input unavailable');
+  });
+
   it('routes process-scoped clicks through the native helper without global fallback', async () => {
     const automation = new MacOSDesktopAutomation();
 

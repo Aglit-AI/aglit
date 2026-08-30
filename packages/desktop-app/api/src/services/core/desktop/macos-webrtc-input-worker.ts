@@ -211,6 +211,7 @@ const startWorker = (): Promise<void> => {
       AGLIT_SCK_HELPER_VERBOSE: process.env.AGLIT_SCK_HELPER_VERBOSE ?? '',
     },
   });
+  const startedWorker = worker;
   if (worker.stdin?.setDefaultEncoding) {
     worker.stdin.setDefaultEncoding('utf8');
   }
@@ -254,11 +255,15 @@ const startWorker = (): Promise<void> => {
     }
   });
 
-  worker.on('error', error => {
-    resetWorker(error);
+  startedWorker.on('error', error => {
+    if (worker === startedWorker) {
+      resetWorker(error);
+    }
   });
-  worker.on('exit', (code, signal) => {
-    resetWorker(new Error(`macOS input helper exited (code=${code}, signal=${signal})`));
+  startedWorker.on('exit', (code, signal) => {
+    if (worker === startedWorker) {
+      resetWorker(new Error(`macOS input helper exited (code=${code}, signal=${signal})`));
+    }
   });
 
   return workerStartPromise;
@@ -271,6 +276,48 @@ export const prewarmMacWebRtcInputWorker = (): void => {
   void startWorker().catch(error => {
     console.warn('[macos-webrtc-input-worker] Failed to prewarm helper', error);
   });
+};
+
+export const restartMacWebRtcInputWorker = async (): Promise<void> => {
+  if (process.platform !== 'darwin') {
+    return;
+  }
+
+  const activeWorker = worker;
+  if (activeWorker && !activeWorker.killed) {
+    await new Promise<void>(resolve => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
+      const forceTimer = setTimeout(() => {
+        try {
+          activeWorker.kill('SIGKILL');
+        } catch {
+          // The helper may already have exited.
+        }
+        finish();
+      }, 1_000);
+      forceTimer.unref?.();
+      activeWorker.once('exit', () => {
+        clearTimeout(forceTimer);
+        finish();
+      });
+      try {
+        activeWorker.kill('SIGTERM');
+      } catch {
+        clearTimeout(forceTimer);
+        finish();
+      }
+    });
+  }
+
+  if (worker === activeWorker) {
+    resetWorker(new Error('macOS input helper restarted'));
+  }
+  await startWorker();
 };
 
 export const getMacWebRtcCursorSnapshot = async (): Promise<MacWebRtcCursorSnapshot> => {

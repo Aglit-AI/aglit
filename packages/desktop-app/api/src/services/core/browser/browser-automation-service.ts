@@ -3116,12 +3116,10 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
                 'switchTab',
                 { tabId: target.id, focusWindow: options?.focusWindow === true },
                 5000
-              ).then(
-                response => {
-                  const payload = response.result as { ok?: boolean } | undefined;
-                  return { success: response.ok && payload?.ok !== false };
-                }
-              );
+              ).then(response => {
+                const payload = response.result as { ok?: boolean } | undefined;
+                return { success: response.ok && payload?.ok !== false };
+              });
             })()
           : this.chromeExtensionService.activateTab(
               target.id,
@@ -4666,6 +4664,22 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
             throw new Error(result.error || `Failed to dispatch CDP key event (${params.type})`);
           }
         };
+        const dispatchText =
+          activeEditablePayload?.isEditable === true
+            ? async (textChunk: string): Promise<void> => {
+                throwIfAbortRequested();
+                const result = await this.chromeExtensionService.insertText({
+                  ...controllerMetadata,
+                  tabId: resolvedTabId,
+                  text: textChunk,
+                  skipAvailabilityCheck: true,
+                });
+                updateResolvedTabId(result.tabId);
+                if (!result.success) {
+                  throw new Error(result.error || 'Failed to insert text via CDP');
+                }
+              }
+            : undefined;
         const resolvedTypingDelayMs = Number(process.env.AGLIT_BROWSER_TYPING_DELAY_MS);
         const keyDelayMs =
           Number.isFinite(resolvedTypingDelayMs) && resolvedTypingDelayMs >= 0
@@ -4685,6 +4699,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
             specialKeys,
             throwIfCancelled: throwIfAbortRequested,
             dispatchKeyEvent,
+            dispatchText,
             keyDelayMs,
             keyDelayJitterMs,
           });
@@ -4692,7 +4707,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           return {
             success: true,
             typedText: text,
-            typingMethod: 'cdp-dispatch',
+            typingMethod: dispatchText ? 'cdp-insert-text' : 'cdp-dispatch',
             tabId: resolvedTabId,
           };
         } catch (error) {

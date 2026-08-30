@@ -9,6 +9,7 @@ export type RemoteDesktopInputTargetScope = {
 type DirectWebRtcSessionScope = {
   chatSessionId: string;
   streamId: string;
+  target?: { streamType?: string };
 };
 
 const readString = (value: unknown): string | null =>
@@ -38,7 +39,8 @@ export const isAuthorizedRemoteDesktopInputTarget = (input: {
   if (input.directSession) {
     return (
       input.directSession.chatSessionId === input.chatSessionId &&
-      input.directSession.streamId === input.target.streamId
+      input.directSession.streamId === input.target.streamId &&
+      input.directSession.target?.streamType === input.target.streamType
     );
   }
 

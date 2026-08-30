@@ -25,6 +25,7 @@ import { DesktopKeyTool } from './key';
 import { DesktopTypeTool } from './type';
 import { DesktopViewTool } from './view-application';
 import { DesktopAccessibilityTreeTool } from './get-accessibility-tree';
+import { restartMacWebRtcInputWorker } from '../../../../core/desktop/macos-webrtc-input-worker';
 
 /**
  * Check for macOS Gatekeeper dialogs (e.g., "App downloaded from Internet" prompts)
@@ -1093,6 +1094,7 @@ export class DesktopWindowTool extends BaseDesktopTool {
           return this.createErrorResult('Screen capture helper not available.');
         }
         await this.desktopService.desktopCapturerService.restartScreenCaptureHelper();
+        await restartMacWebRtcInputWorker();
         return this.createSuccessResult({
           success: true,
           operation: 'restart_capture_helper',

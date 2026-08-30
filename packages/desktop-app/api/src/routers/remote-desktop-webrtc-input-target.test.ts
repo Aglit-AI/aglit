@@ -12,7 +12,11 @@ describe('remote desktop WebRTC input target authorization', () => {
       isAuthorizedRemoteDesktopInputTarget({
         activeStream: null,
         chatSessionId: 'chat-1',
-        directSession: { chatSessionId: 'chat-1', streamId: 'display-1' },
+        directSession: {
+          chatSessionId: 'chat-1',
+          streamId: 'display-1',
+          target: { streamType: 'desktop' },
+        },
         requestAgentId: 'agent-1',
         target,
       })
@@ -73,9 +77,29 @@ describe('remote desktop WebRTC input target authorization', () => {
       isAuthorizedRemoteDesktopInputTarget({
         activeStream: { ...target, agentId: 'agent-1', status: 'running' },
         chatSessionId: 'chat-1',
-        directSession: { chatSessionId: 'chat-2', streamId: 'display-1' },
+        directSession: {
+          chatSessionId: 'chat-2',
+          streamId: 'display-1',
+          target: { streamType: 'desktop' },
+        },
         requestAgentId: 'agent-1',
         target,
+      })
+    ).toBe(false);
+  });
+
+  it('rejects app-isolated input against a desktop WebRTC session', () => {
+    expect(
+      isAuthorizedRemoteDesktopInputTarget({
+        activeStream: null,
+        chatSessionId: 'chat-1',
+        directSession: {
+          chatSessionId: 'chat-1',
+          streamId: 'display-1',
+          target: { streamType: 'desktop' },
+        },
+        requestAgentId: 'agent-1',
+        target: { ...target, streamType: 'app' },
       })
     ).toBe(false);
   });

@@ -862,6 +862,12 @@ test('runtime-only rollout prunes abandoned stages and refuses unsafe low-disk s
       definition,
       /if \[ "\$generations_keep" -gt 0 \]; then[\s\S]*?head -n "\$generations_keep"/
     );
+    assert.match(definition, /escaped_generation_dir=.*\$generation_dir\//);
+    assert.match(definition, /pgrep -f "\$escaped_generation_dir"/);
+    assert.doesNotMatch(
+      definition,
+      /pgrep -f "\$generation_dir\/Aglit AI\.app\/Contents\/MacOS\/Aglit AI"/
+    );
   }
   const lowDiskRecovery = macDeployScript.match(
     /required_free_kib = \([\s\S]*?guest_runtime_delta_min_free_kib[\s\S]*?delta_unpacked_runtime_only[\s\S]*?guest_full_bundle_min_free_kib[\s\S]*?if free_kib < required_free_kib:\s*print\([\s\S]*?generations_keep_override=0\)[\s\S]*?free_kib = guest_free_kib\(vm_name\)/g
@@ -876,6 +882,19 @@ test('runtime-only rollout prunes abandoned stages and refuses unsafe low-disk s
     2
   );
   assert.doesNotMatch(macDeployScript, /guest free space is low[\s\S]{0,200}continuing with supervised staged promotion/);
+});
+
+test('managed generation pruning preserves Chrome-owned native bridge generations', () => {
+  const scheduledPruneDefinitions = macDeployScript.match(
+    /def schedule_guest_deploy_cache_prune[\s\S]*?(?=\ndef sync_host_app_to_guest)/g
+  );
+  assert.equal(scheduledPruneDefinitions?.length, 2);
+  for (const definition of scheduledPruneDefinitions) {
+    const pathGuard = definition.match(/path_is_running\(\) \{\{[\s\S]*?\n\}\}/)?.[0] || '';
+    assert.match(pathGuard, /printf '%s' "\$1\/"/);
+    assert.match(pathGuard, /pgrep -f "\$escaped_path"/);
+    assert.doesNotMatch(pathGuard, /Aglit AI\.app\/Contents\/MacOS\/Aglit AI/);
+  }
 });
 
 test('runtime-only desktop rollout preserves only a healthy source-matching host iOS bridge', () => {

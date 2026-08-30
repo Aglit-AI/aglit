@@ -699,7 +699,8 @@ private func verifyAXTextMutation(
             usleep(100_000)
         }
         guard let window = exactAXWindow(pid: pid, windowNumber: windowNumber),
-              let element = editableAXDescendant(from: window),
+              let element = rememberedProcessInputElement(pid: pid, windowNumber: windowNumber)
+                ?? editableAXDescendant(from: window),
               copyAXWindowNumber(element) == windowNumber else {
             consecutiveMatches = 0
             if attempt < 11 {

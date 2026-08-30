@@ -116,7 +116,18 @@ export class DesktopTypeTool extends BaseDesktopTool {
         args?.initiatedBy === 'user' || args?.source === 'user' || args?.__userInitiated === true;
 
       const textProcessor = new AppleScriptTextProcessor();
-      const processedText = textProcessor.process(text);
+      const textSegments = textProcessor.splitTextWithSpecialKeys(text);
+      const replacementText = textSegments
+        .filter(segment => segment.type === 'text')
+        .map(segment => segment.value)
+        .join('');
+      const replacementKeySegments = textSegments.filter(segment => segment.type === 'key');
+      const replacementEnterIndex = replacementKeySegments.findIndex(
+        segment => segment.keyCode === 36 || segment.value.toLowerCase() === 'enter'
+      );
+      const postReplacementKeySegments = replacementKeySegments.filter(
+        (_segment, index) => index !== replacementEnterIndex
+      );
 
       if (isDesktopTarget) {
         if (replaceExisting || focusAddressBar) {
@@ -125,7 +136,7 @@ export class DesktopTypeTool extends BaseDesktopTool {
           );
         }
         return this.executeDesktopSurfaceType({
-          text: processedText,
+          textSegments,
           rawText: text,
           delay,
           dismissAutocomplete,
@@ -186,8 +197,6 @@ export class DesktopTypeTool extends BaseDesktopTool {
               : ''
         }: "${text.substring(0, 50)}${text.length > 50 ? '...' : ''}"`
       );
-
-      const textSegments = textProcessor.splitTextWithSpecialKeys(text);
 
       let targetPid =
         typeof targetWindow?.ownerProcessId === 'number' && targetWindow.ownerProcessId > 0
@@ -277,17 +286,17 @@ export class DesktopTypeTool extends BaseDesktopTool {
         for (let attempt = 0; attempt < replacementAttempts; attempt += 1) {
           const replacementOptions = {
             windowNumber: Number(windowId),
-            pressEnter: submitCommand,
+            pressEnter: replacementEnterIndex >= 0 && !focusAddressBar,
           };
           replacementResult = focusAddressBar
             ? await this.desktopService.replaceBrowserAddressInProcess(
                 targetPid,
-                args.text,
+                replacementText,
                 replacementOptions
               )
             : await this.desktopService.replaceTextInProcess(
                 targetPid,
-                args.text,
+                replacementText,
                 replacementOptions
               );
           if (replacementResult.success) {
@@ -305,9 +314,68 @@ export class DesktopTypeTool extends BaseDesktopTool {
         }
         method = 'verified_accessibility';
         inputMode = replacementTargetIsFrontmost ? 'direct' : 'background';
+        if (focusAddressBar && replacementEnterIndex >= 0) {
+          const submissionTarget = await this.desktopService.getFrontmostWindow().catch(() => null);
+          if (
+            !submissionTarget ||
+            submissionTarget.appId !== appId ||
+            Number(submissionTarget.id) !== Number(windowId)
+          ) {
+            throw new Error(
+              `Address-bar submission lost the verified target; expected ${appName} window ${windowId}.`
+            );
+          }
+          await this.desktopService.sendKeyAction({
+            keys: ['Enter'],
+            modifiers: { shift: false, control: false, option: false, command: false },
+          });
+        }
+        if (postReplacementKeySegments.length > 0) {
+          await this.typeUsingBackgroundProcess(
+            targetPid,
+            Number(windowId),
+            postReplacementKeySegments,
+            delay
+          );
+        }
         console.log(
           `✅ [DesktopType] Verified complete text replacement in exact window ${windowId}`
         );
+      } else if (targetIsFrontmost) {
+        await sendAutocompleteEscape('before');
+        for (const segment of textSegments) {
+          if (segment.type === 'text') {
+            await this.desktopService.type(segment.value, delay);
+          } else {
+            const modifierSet = segment.modifiers ?? [];
+            await this.desktopService.sendKeyAction({
+              keys: [segment.value],
+              modifiers: {
+                shift: modifierSet.includes('shift'),
+                control: modifierSet.includes('control'),
+                option: modifierSet.includes('option'),
+                command: modifierSet.includes('command'),
+              },
+            });
+          }
+        }
+        await sendAutocompleteEscape('after');
+
+        const finalFrontmostWindow = await this.desktopService
+          .getFrontmostWindow()
+          .catch(() => null);
+        if (
+          !finalFrontmostWindow ||
+          finalFrontmostWindow.appId !== appId ||
+          Number(finalFrontmostWindow.id) !== Number(targetWindow.id)
+        ) {
+          throw new Error(
+            `Foreground typing lost the exact target; expected ${appName} window ${windowId}.`
+          );
+        }
+        method = this.desktopService.getAutomationMethod();
+        inputMode = 'global_event';
+        console.log('✅ [DesktopType] Text typed into the verified frontmost window');
       } else if (canUseBackgroundTyping) {
         await this.executeWithoutFrontmostActivation('Background typing', async () => {
           await sendAutocompleteEscape('before');
@@ -522,7 +590,7 @@ export class DesktopTypeTool extends BaseDesktopTool {
   }
 
   private async executeDesktopSurfaceType(params: {
-    text: string;
+    textSegments: ReturnType<AppleScriptTextProcessor['splitTextWithSpecialKeys']>;
     rawText: string;
     delay: number;
     dismissAutocomplete: boolean;
@@ -531,8 +599,16 @@ export class DesktopTypeTool extends BaseDesktopTool {
     initiatedBy?: string;
     context?: ToolExecutionContext;
   }): Promise<CallToolResult> {
-    const { text, rawText, delay, dismissAutocomplete, displayId, reason, initiatedBy, context } =
-      params;
+    const {
+      textSegments,
+      rawText,
+      delay,
+      dismissAutocomplete,
+      displayId,
+      reason,
+      initiatedBy,
+      context,
+    } = params;
 
     const requestedDisplayId = this.resolveDisplayId(displayId);
     let resolvedDisplayId = requestedDisplayId ?? '1';
@@ -577,7 +653,22 @@ export class DesktopTypeTool extends BaseDesktopTool {
     let method = this.desktopService.getAutomationMethod();
 
     await sendAutocompleteEscape('before');
-    await this.desktopService.type(text, delay);
+    for (const segment of textSegments) {
+      if (segment.type === 'text') {
+        await this.desktopService.type(segment.value, delay);
+      } else {
+        const modifierSet = segment.modifiers ?? [];
+        await this.desktopService.sendKeyAction({
+          keys: [segment.value],
+          modifiers: {
+            shift: modifierSet.includes('shift'),
+            control: modifierSet.includes('control'),
+            option: modifierSet.includes('option'),
+            command: modifierSet.includes('command'),
+          },
+        });
+      }
+    }
     await sendAutocompleteEscape('after');
 
     method = this.desktopService.getAutomationMethod();
@@ -619,7 +710,7 @@ export class DesktopTypeTool extends BaseDesktopTool {
     };
 
     const result = this.formatSuccessResult(
-      `Typed into desktop (${text.length} characters)\n\n` +
+      `Typed into desktop (${rawText.length} characters)\n\n` +
         `**Display:** ${resolvedDisplayId}\n` +
         `**Method:** ${method}\n` +
         (reason ? `**Reason:** ${reason}\n` : '') +

@@ -127,6 +127,29 @@ export class AppleScriptTextProcessor extends TextInputProcessor {
     // Pattern to match <Key> or <Modifier+Key> notation
     const specialKeyPattern = /<((?:Cmd|Ctrl|Shift|Alt|Option)\+)?([A-Za-z]+|[^>]+)>/g;
 
+    const pushTextAndControlKeys = (value: string) => {
+      let buffer = '';
+      const flushBuffer = () => {
+        if (!buffer) return;
+        segments.push({ type: 'text', value: buffer });
+        buffer = '';
+      };
+      for (const character of value) {
+        if (character === '\r' || character === '\n' || character === '\t') {
+          flushBuffer();
+          const keyName = character === '\t' ? 'Tab' : 'Enter';
+          segments.push({
+            type: 'key',
+            value: keyName,
+            keyCode: this.getKeyCode(keyName),
+          });
+        } else {
+          buffer += character;
+        }
+      }
+      flushBuffer();
+    };
+
     let lastIndex = 0;
     let match;
 
@@ -134,9 +157,7 @@ export class AppleScriptTextProcessor extends TextInputProcessor {
       // Add text before this match
       if (match.index > lastIndex) {
         const textSegment = processed.slice(lastIndex, match.index);
-        if (textSegment) {
-          segments.push({ type: 'text', value: textSegment });
-        }
+        if (textSegment) pushTextAndControlKeys(textSegment);
       }
 
       // Parse modifiers and key
@@ -168,9 +189,7 @@ export class AppleScriptTextProcessor extends TextInputProcessor {
     // Add remaining text
     if (lastIndex < processed.length) {
       const textSegment = processed.slice(lastIndex);
-      if (textSegment) {
-        segments.push({ type: 'text', value: textSegment });
-      }
+      if (textSegment) pushTextAndControlKeys(textSegment);
     }
 
     return segments;

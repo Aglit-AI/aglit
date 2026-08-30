@@ -101,6 +101,12 @@ export const createRemoteDesktopRealtimeHandlers = (
   } = dependencies;
 
   const REMOTE_DESKTOP_REALTIME_INPUT_CHANNEL = 'aglit-remote-desktop-input-v1';
+  const PUBLISHER_WAKE_SUCCESS_COOLDOWN_MS = 5_000;
+  const PUBLISHER_WAKE_FAILURE_COOLDOWN_MS = 30_000;
+  const publisherWakeStateByEnvironment = new WeakMap<
+    object,
+    Map<string, { inFlight: Promise<void> | null; retryAfterMs: number }>
+  >();
 
   const resolveManagedDeviceRequestAuth = async (
     c: HonoRequestContext,
@@ -219,22 +225,53 @@ export const createRemoteDesktopRealtimeHandlers = (
       if (typeof resolved !== 'string') return;
       targetOrigin = resolved;
     }
+
+    const environment = getRemoteEnv(input.c);
+    let publisherWakeStateByScope = publisherWakeStateByEnvironment.get(environment);
+    if (!publisherWakeStateByScope) {
+      publisherWakeStateByScope = new Map();
+      publisherWakeStateByEnvironment.set(environment, publisherWakeStateByScope);
+    }
+    const now = Date.now();
+    for (const [key, state] of publisherWakeStateByScope) {
+      if (!state.inFlight && state.retryAfterMs <= now) {
+        publisherWakeStateByScope.delete(key);
+      }
+    }
+    const streamId = input.record.streamId || DEFAULT_REMOTE_DESKTOP_REALTIME_STREAM_ID;
+    const wakeKey = [input.record.deviceId, streamId, input.viewerSessionId || 'source'].join(':');
+    const existingWake = publisherWakeStateByScope.get(wakeKey);
+    if (existingWake?.inFlight || (existingWake?.retryAfterMs ?? 0) > now) {
+      return;
+    }
+
+    const state = { inFlight: null as Promise<void> | null, retryAfterMs: 0 };
     const promise = orchestratePersistentRemoteDesktopPublisher({
       authenticatedUser: input.authenticatedUser,
-      env: getRemoteEnv(input.c),
+      env: environment,
       forceRestart: input.forceRestart,
       record: input.record,
       registeredUserId: input.registeredUserId,
       targetOrigin,
       viewerSessionId: input.viewerSessionId,
-    }).catch(error => {
-      console.warn('[RemoteDesktopRealtime] Persistent publisher wake failed', {
-        deviceId: input.record.deviceId,
-        streamId: input.record.streamId,
-        forceRestart: Boolean(input.forceRestart),
-        message: error instanceof Error ? error.message : String(error),
+    })
+      .then(() => {
+        state.retryAfterMs = Date.now() + PUBLISHER_WAKE_SUCCESS_COOLDOWN_MS;
+      })
+      .catch(error => {
+        state.retryAfterMs = Date.now() + PUBLISHER_WAKE_FAILURE_COOLDOWN_MS;
+        console.warn('[RemoteDesktopRealtime] Persistent publisher wake failed', {
+          deviceId: input.record.deviceId,
+          streamId,
+          forceRestart: Boolean(input.forceRestart),
+          message: error instanceof Error ? error.message : String(error),
+        });
+      })
+      .finally(() => {
+        state.inFlight = null;
       });
-    });
+    state.inFlight = promise;
+    publisherWakeStateByScope.set(wakeKey, state);
     scheduleBackgroundWork(input.c, promise);
   };
 
@@ -474,9 +511,9 @@ export const createRemoteDesktopRealtimeHandlers = (
         timestamp: new Date().toISOString(),
       });
       if (participantRole === 'viewer' && authenticatedUser) {
-        const orchestrationPromise = orchestratePersistentRemoteDesktopPublisher({
+        await wakePersistentPublisher({
+          c,
           authenticatedUser,
-          env,
           record: {
             realtimeSessionId,
             participantId,
@@ -496,28 +533,7 @@ export const createRemoteDesktopRealtimeHandlers = (
           // creation and post-channel renegotiation below. Attaching it here races those mutations
           // and Cloudflare rejects one side with not_found_track_error. The renegotiation handler
           // hands this exact viewer id to the publisher only after the local channel is persisted.
-        }).catch(error => {
-          console.warn('[RemoteDesktopRealtime] Persistent publisher orchestration failed', {
-            deviceId,
-            workspaceId,
-            chatSessionId: sessionId,
-            agentId,
-            streamId,
-            message: error instanceof Error ? error.message : String(error),
-          });
         });
-        const executionCtx = (() => {
-          try {
-            return (c.executionCtx as { waitUntil?: (promise: Promise<unknown>) => void }) || null;
-          } catch {
-            return null;
-          }
-        })();
-        if (executionCtx?.waitUntil) {
-          executionCtx.waitUntil(orchestrationPromise);
-        } else {
-          await orchestrationPromise;
-        }
       }
       return respond(
         {

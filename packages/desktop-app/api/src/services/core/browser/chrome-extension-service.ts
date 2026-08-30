@@ -1710,7 +1710,11 @@ export class ChromeExtensionService {
   }
 
   private allowCrossInstallNativeHostFallback(): boolean {
-    return !this.isDevUserDataPath();
+    // Chrome owns one native-messaging connection per extension profile. When local dev and the
+    // packaged runtime coexist, whichever runtime the extension connected to is the shared browser
+    // bridge. Both endpoints are local, user-owned Aglit installations, so dev must be able to use
+    // that already-connected bridge instead of reporting the extension as unavailable.
+    return true;
   }
 
   private getExpectedUserDataPathForHost(): string {
@@ -1984,16 +1988,6 @@ export class ChromeExtensionService {
       console.warn('⚠️ [ChromeExtensionService] Invalid native host port:', port);
       this.clearNativeHostPortFile();
       void this.ensureNativeHostInstalled('invalid-port');
-      return await this.discoverNativeHostPort();
-    }
-
-    const preferredRange = this.getNativeHostPortRange();
-    if (port < preferredRange.start || port > preferredRange.end) {
-      console.warn('[ChromeExtensionService] Native host port outside preferred range:', {
-        port,
-        preferredRange,
-      });
-      this.clearNativeHostPortFile();
       return await this.discoverNativeHostPort();
     }
 

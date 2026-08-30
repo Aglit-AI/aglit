@@ -248,7 +248,8 @@ describe('remote desktop Cloudflare Realtime routes', () => {
       });
     });
     try {
-      const response = await createApp().request(
+      const app = createApp();
+      const response = await app.request(
         requestUrl,
         {
           method: 'POST',
@@ -324,7 +325,8 @@ describe('remote desktop Cloudflare Realtime routes', () => {
           'X-Aglit-Encrypted': '1',
         },
       };
-      const response = await createApp().request(
+      const app = createApp();
+      const response = await app.request(
         `https://app.aglit.ai${basePath}`,
         request,
         env,
@@ -353,6 +355,17 @@ describe('remote desktop Cloudflare Realtime routes', () => {
       });
       await Promise.all(backgroundPromises);
       expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(orchestrationAttempts).toBe(1);
+      const repeatedResponse = await app.request(
+        `https://app.aglit.ai${basePath}`,
+        request,
+        env,
+        executionCtx
+      );
+      expect(repeatedResponse.status).toBe(201);
+      await repeatedResponse.json();
+      await Promise.all(backgroundPromises);
+      expect(fetchSpy).toHaveBeenCalledTimes(3);
       expect(orchestrationAttempts).toBe(1);
       expect(fetchSpy.mock.calls.some(([input]) => String(input).includes('/api/chats/'))).toBe(
         false

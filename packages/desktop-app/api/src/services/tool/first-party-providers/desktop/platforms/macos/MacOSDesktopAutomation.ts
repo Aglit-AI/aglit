@@ -186,7 +186,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
       return; // FIX: Return void
     } catch (error) {
       console.error(`❌ [MacOSDesktopAutomation] Type failed for text "${text}":`, error);
-      return; // FIX: Return void
+      throw error;
     }
   }
 
@@ -626,19 +626,6 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     // same-name process it happens to return first.
     const targetWindow = (await this.getWindows(appId)).find(window => window.id === windowId);
     const targetProcessId = processId ?? targetWindow?.ownerProcessId ?? 0;
-
-    if (targetProcessId > 0) {
-      const result = await this.executeAppleScript(
-        [
-          'tell application "System Events"',
-          `  set frontmost of first application process whose unix id is ${targetProcessId} to true`,
-          'end tell',
-          'return true',
-        ].join('\n'),
-        7000
-      );
-      return normalizeBoolean(result);
-    }
 
     const scriptLines = [
       `set targetWindowId to ${windowId}`,
@@ -1867,19 +1854,20 @@ JSON.stringify(result);
 
       const workspace = $.NSWorkspace.sharedWorkspace;
       const apps = workspace.runningApplications;
+      let matchedPid = -1;
       for (let i = 0; i < apps.count; i++) {
         const app = apps.objectAtIndex(i);
         const bid = ObjC.unwrap(app.bundleIdentifier);
         if (bid === '${appId.replace(/'/g, "\\'")}') {
-          writeLine(app.processIdentifier);
-          $.exit(0);
+          matchedPid = app.processIdentifier;
+          break;
         }
       }
-      writeLine(-1);
+      writeLine(matchedPid);
     `;
 
     try {
-      const { stdout } = await execAsync(`osascript -l JavaScript -e '${script}'`, {
+      const { stdout } = await execFileAsync('osascript', ['-l', 'JavaScript', '-e', script], {
         timeout: 5000,
       });
       const pid = parseInt(stdout.trim(), 10);
