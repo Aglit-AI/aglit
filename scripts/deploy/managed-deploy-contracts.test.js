@@ -1091,6 +1091,10 @@ test('supervisor updates are keyed independently from UI and API build fingerpri
     buildInfoScript,
     /trackedSupervisorSourceFiles = \[[\s\S]*runtime-generation-supervisor\.ts[\s\S]*\]/
   );
+  assert.match(
+    buildInfoScript,
+    /trackedSupervisorSourceFiles = \[[\s\S]*runtime-drain-accounting\.ts[\s\S]*runtime-generation-supervisor\.ts[\s\S]*\]/
+  );
   assert.doesNotMatch(buildInfoScript, /runtime-supervisor-launch\.ts/);
   assert.match(buildInfoScript, /supervisorFingerprint,/);
   const identityReaders = macDeployScript.match(
