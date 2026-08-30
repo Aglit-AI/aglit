@@ -37,7 +37,6 @@ import { BaseTool } from '../../base-tool';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { createHash } from 'node:crypto';
 import { ChatHistoryService } from '../../../../chat/chat-history-service';
-import { enrichTasksWithRecentPreviews } from '../../../../task/task-preview-enrichment';
 import {
   resolveTaskImageAttachments,
   type TaskImageAttachment,
@@ -69,13 +68,14 @@ type TaskToolRuntimeArgs = {
   rangeStartMs?: number;
   rangeEndMs?: number;
   rangeLabel?: string;
+  default_workspace_id?: string;
+  strict_workspace_scope?: boolean;
+  prioritize_actionable?: boolean;
 };
 
 type TaskToolArgs = FlattenGeneratedInput<P1TaskInput> &
   TaskToolRuntimeArgs & {
     autoApproveTools?: boolean;
-    _defaultWorkspaceId?: string;
-    _strictWorkspaceScope?: boolean;
     _contextAgentId?: string;
     _contextSessionId?: string;
     _publicApiAccessToken?: string;
@@ -248,13 +248,10 @@ const getScopedWorkspaceId = (args: TaskToolArgs): string | undefined =>
   parseOptionalNonEmptyString((args as Record<string, unknown>).workspace_id);
 
 const getDefaultWorkspaceId = (args: TaskToolArgs): string | undefined =>
-  parseOptionalNonEmptyString(args._defaultWorkspaceId);
+  parseOptionalNonEmptyString(args.default_workspace_id);
 
 const shouldUseStrictWorkspaceScope = (args: TaskToolArgs): boolean =>
-  args._strictWorkspaceScope === true;
-
-const shouldUseFastTaskList = (args: TaskToolArgs): boolean =>
-  (args as Record<string, unknown>)._fastList !== false;
+  args.strict_workspace_scope === true;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
@@ -707,7 +704,7 @@ export class TaskTool extends BaseTool {
         ...inputArgs,
         ...(effectiveWorkspaceId ? { workspaceId: effectiveWorkspaceId } : {}),
         ...(workspaceScope.defaultWorkspaceId
-          ? { _defaultWorkspaceId: workspaceScope.defaultWorkspaceId }
+          ? { default_workspace_id: workspaceScope.defaultWorkspaceId }
           : {}),
         ...(context?.agentId ? { _contextAgentId: context.agentId } : {}),
         ...(context?.sessionId ? { _contextSessionId: context.sessionId } : {}),
@@ -1814,14 +1811,10 @@ export class TaskTool extends BaseTool {
       `${this.formatContinuationSummary(decision, candidates, rationale)}${
         decision === 'continued' && top
           ? `\nMatched task: ${top.name}\nTask ID: ${top.taskId}${
-              followUpQueued
-                ? `\nFollow-up sent: ${JSON.stringify(followUpMessage)}`
-                : ''
+              followUpQueued ? `\nFollow-up sent: ${JSON.stringify(followUpMessage)}` : ''
             }`
           : ''
-      }${
-        scopeGuidance ? `\n${scopeGuidance}` : ''
-      }`
+      }${scopeGuidance ? `\n${scopeGuidance}` : ''}`
     );
   }
 
@@ -2216,20 +2209,15 @@ export class TaskTool extends BaseTool {
     const scopedWorkspaceId = getScopedWorkspaceId(args);
     const defaultWorkspaceId = getDefaultWorkspaceId(args);
     const strictWorkspaceScope = shouldUseStrictWorkspaceScope(args);
-    const fastList = shouldUseFastTaskList(args);
     // Task status is durable state. The board's hot list path must not inspect every task run or
     // session timeline: large task stores can otherwise exceed the remote generation proxy
     // deadline and render the board empty. Detail/run requests hydrate that evidence on demand.
     const tasks = await this.taskService.listTasks({
       ...(scopedWorkspaceId ? { workspaceId: scopedWorkspaceId } : {}),
       ...(defaultWorkspaceId && !strictWorkspaceScope ? { defaultWorkspaceId } : {}),
-      ...(fastList
-        ? {
-            includeLatestRuns: false,
-            includeFastRunState: false,
-            includeSessionMetadata: false,
-          }
-        : {}),
+      includeLatestRuns: false,
+      includeFastRunState: false,
+      includeSessionMetadata: false,
     });
     const filtered = tasks.filter(task => {
       if (
@@ -2249,7 +2237,7 @@ export class TaskTool extends BaseTool {
     });
 
     const prioritized =
-      (args as Record<string, unknown>)._prioritizeActionable === true
+      args.prioritize_actionable === true
         ? prioritizeTaskList(filtered, task => {
             if (task.status === 'active') return 0;
             if (task.status === 'paused') return 1;
@@ -2268,16 +2256,7 @@ export class TaskTool extends BaseTool {
     }
     const { page, total, hasMore, nextCursor } = pagination;
 
-    const enriched =
-      scopedWorkspaceId && !fastList
-        ? await enrichTasksWithRecentPreviews(page, {
-            chatHistoryService: container.resolve(ChatHistoryService),
-            workspaceId: scopedWorkspaceId,
-            agentId:
-              parseOptionalNonEmptyString(args._contextAgentId) ??
-              parseOptionalNonEmptyString((args as Record<string, unknown>).agentId),
-          })
-        : page;
+    const enriched = page;
 
     return this.createSuccessResult(
       {

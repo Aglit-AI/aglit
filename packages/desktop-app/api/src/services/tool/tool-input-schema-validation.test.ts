@@ -1,6 +1,45 @@
 import { validateGeneratedToolInput } from './tool-input-schema-validation';
 
 describe('generated tool input validation', () => {
+  it('uses a consolidated generated schema when an older tool has no action map', () => {
+    expect(
+      validateGeneratedToolInput('p1_memory', {
+        action: 'search',
+        query: 'approval lifecycle',
+      })
+    ).toEqual({ ok: true });
+
+    const invalid = validateGeneratedToolInput('p1_memory', {
+      action: 'search',
+      query: 'approval lifecycle',
+      session_id_typo: 'must-not-be-accepted',
+    });
+    expect(invalid.ok).toBe(false);
+    if (!invalid.ok) {
+      expect(invalid.unknownFields).toContain('session_id_typo');
+    }
+  });
+
+  it('accepts canonical profile get input through the generated action contract', () => {
+    expect(
+      validateGeneratedToolInput('p1_profile', {
+        profile: 'browser',
+        action: 'get',
+        args: { profileId: 'default-browser' },
+      })
+    ).toEqual({ ok: true });
+  });
+
+  it('rejects unknown nested profile arguments before execution', () => {
+    const validation = validateGeneratedToolInput('p1_profile', {
+      profile: 'browser',
+      action: 'get',
+      args: { profileId: 'default-browser', profileID: 'misspelled' },
+    });
+
+    expect(validation).toMatchObject({ ok: false, unknownFields: ['args.profileID'] });
+  });
+
   it('accepts canonical terminal and approval framework fields', () => {
     expect(
       validateGeneratedToolInput('p1_terminal', {

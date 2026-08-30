@@ -557,6 +557,7 @@ export class ChatTool extends ChatInvocationTool {
                   isRecoverySession: Boolean(taskRunIdentity),
                   taskRunIdentity: taskRunIdentity ?? undefined,
                   codexResumeSessionId,
+                  returnAfterStart: true,
                 }).catch(error => {
                   console.warn(
                     `⚠️ [ChatTool] Failed to trigger follow-up for inactive session ${sessionId}:`,

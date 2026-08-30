@@ -1365,7 +1365,7 @@ describe('SystemToolsProvider approval gating', () => {
     jest.restoreAllMocks();
   });
 
-  it('clears awaiting-user state after respond_to_user receives the next reply', async () => {
+  it('completes respond_to_user without registering a manual waiting interaction', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `respond-to-user-${Date.now()}-`));
     const agentId = 'root-agent';
     const sessionId = 'session-awaiting-followup';
@@ -1380,7 +1380,11 @@ describe('SystemToolsProvider approval gating', () => {
         'utf-8'
       );
 
-      const provider = createProviderWithStubs();
+      const registerUserInputRequest = jest.fn();
+      const waitForApprovalResolution = jest.fn();
+      const provider = createProviderWithStubs({
+        pausedToolService: { registerUserInputRequest, waitForApprovalResolution },
+      });
       const result = await provider.executeTool(
         'p1_system',
         {
@@ -1405,6 +1409,9 @@ describe('SystemToolsProvider approval gating', () => {
       expect(sessionConfig.awaitingUserMessage).toBe(false);
       expect(sessionConfig.hiddenUntilUserMessage).toBe(false);
       expect(sessionConfig.autoApproveTools).toBe(false);
+      expect(sessionConfig.terminalReason).toBe('completed');
+      expect(registerUserInputRequest).not.toHaveBeenCalled();
+      expect(waitForApprovalResolution).not.toHaveBeenCalled();
     } finally {
       userDataSpy.mockRestore();
       fs.rmSync(tmpRoot, { recursive: true, force: true });
@@ -1455,6 +1462,7 @@ describe('SystemToolsProvider approval gating', () => {
       expect(sessionConfig.awaitingUserMessage).toBe(false);
       expect(sessionConfig.hiddenUntilUserMessage).toBe(false);
       expect(sessionConfig.autoApproveTools).toBe(false);
+      expect(sessionConfig.terminalReason).toBe('completed');
       expect(applyChatSessionTaskLifecycleEvent).toHaveBeenCalledWith(
         sessionId,
         'respond_to_user',
@@ -1497,7 +1505,9 @@ describe('SystemToolsProvider approval gating', () => {
   it('requires image proof when the session contains tracked todos', async () => {
     const provider = createProviderWithStubs({
       sessionTodoService: {
-        list: jest.fn().mockResolvedValue([{ id: 'todo-1', content: 'Verify result' }]),
+        list: jest
+          .fn()
+          .mockResolvedValue([{ id: 'todo-1', content: 'Verify result', type: 'todo' }]),
       },
     });
 
@@ -2049,6 +2059,17 @@ describe('SystemToolsProvider approval gating', () => {
   });
 
   it('speaks a concise local acknowledgement for email-backed request_clarification', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `clarification-voice-${Date.now()}-`));
+    const agentId = 'agent-clarify-email';
+    const sessionId = `session-email-clarify-${Date.now()}`;
+    const sessionDir = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+    fs.mkdirSync(sessionDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionDir, 'session-config.json'),
+      JSON.stringify({ voiceMode: true }),
+      'utf-8'
+    );
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tmpRoot);
     const getSummary = jest.fn().mockResolvedValue({
       unresolvedItems: [
         {
@@ -2067,7 +2088,6 @@ describe('SystemToolsProvider approval gating', () => {
       .spyOn((provider as any).avatarTool, 'execute')
       .mockResolvedValue({ content: [], isError: false } as any);
 
-    const sessionId = `session-email-clarify-${Date.now()}`;
     const realResolve = container.resolve.bind(container);
     jest.spyOn(container, 'resolve').mockImplementation((token: any) => {
       if (token === TaskEmailRelayService) {
@@ -2103,7 +2123,7 @@ describe('SystemToolsProvider approval gating', () => {
       {
         id: 'exec-request-clarification-email',
         sessionId,
-        agentId: 'agent-clarify-email',
+        agentId,
       } as any
     );
 
@@ -2117,6 +2137,8 @@ describe('SystemToolsProvider approval gating', () => {
         sessionId,
       })
     );
+    userDataSpy.mockRestore();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
   });
 
   it('persists a visible assistant clarification message before waiting for the user reply', async () => {

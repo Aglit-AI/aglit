@@ -260,9 +260,10 @@ export function validateGeneratedToolInput(
 ): GeneratedToolInputValidation {
   const action =
     typeof args.action === 'string' && args.action.trim() ? args.action.trim() : undefined;
+  const toolSchema = getToolSchema(toolId);
   const schema = action
-    ? getToolActionInputSchema(toolId, action)
-    : getToolSchema(toolId)?.inputSchema;
+    ? (getToolActionInputSchema(toolId, action) ?? toolSchema?.inputSchema)
+    : toolSchema?.inputSchema;
   if (!schema) {
     return {
       ok: false,

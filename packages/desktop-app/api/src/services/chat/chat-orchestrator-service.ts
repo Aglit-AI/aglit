@@ -4837,6 +4837,12 @@ export interface InvokeSessionOptions {
   };
   /** Cancels an invocation that has not reached a usable provider stream in time. */
   signal?: AbortSignal;
+  /**
+   * Resolve once the internal stream emits its first accepted provider event while continuing to
+   * drain that same stream in the background. Use this only for enqueue/resume acknowledgements;
+   * callers that own completion must keep the default full-stream behavior.
+   */
+  returnAfterStart?: boolean;
   /** Hidden mode: skip file I/O, capture response from stream. Returns response in result. */
   hidden?: boolean;
 }
@@ -5085,6 +5091,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
     codexResumeSessionId = null,
     taskRunIdentity,
     signal,
+    returnAfterStart = false,
   } = options;
 
   if (isRecoverySession && isSessionPersistentlyTerminal(sessionId, agentId)) {
@@ -5227,6 +5234,26 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
       }
       void drainPromise.catch(() => undefined);
       return false;
+    }
+    if (returnAfterStart) {
+      void drainPromise
+        .then(async drainResult => {
+          if (!drainResult.stopped) {
+            return;
+          }
+          try {
+            await reader.cancel();
+          } catch {
+            // The provider may close the stream between the terminal event and cancellation.
+          }
+        })
+        .catch(error => {
+          console.warn(
+            `[invokeSession] Background stream drain failed for started session ${sessionId}:`,
+            error
+          );
+        });
+      return true;
     }
     const drainResult = await drainPromise;
     if (launchRejected) {

@@ -3,6 +3,26 @@ export type ProviderFinalizationRecoveryStrategy =
   | { kind: 'native_resume'; nativeSessionId: string }
   | { kind: 'fresh_once' };
 
+export type InvalidCodexNativeResumeReason =
+  | 'native_resume_missing_custom_tool_output'
+  | 'native_resume_rollout_missing';
+
+/**
+ * Classify only authoritative native-thread corruption/missing-state errors. Generic provider
+ * failures must keep the original thread so retries cannot silently fork a valid conversation.
+ */
+export function classifyInvalidCodexNativeResume(
+  text: string
+): InvalidCodexNativeResumeReason | null {
+  if (text.includes('Custom tool call output is missing for call id:')) {
+    return 'native_resume_missing_custom_tool_output';
+  }
+  if (/thread\/resume(?:\s+failed)?:.*\bno rollout found for thread id\b/i.test(text)) {
+    return 'native_resume_rollout_missing';
+  }
+  return null;
+}
+
 export function resolveProviderFinalizationRecoveryStrategy(input: {
   provider: string;
   nativeCodexSessionId: string | null;

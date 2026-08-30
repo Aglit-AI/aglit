@@ -2447,7 +2447,6 @@ export class SystemToolsProvider {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    let waitingInteraction: PendingApprovalEntry | null = null;
     try {
       const targetAgentId = (context?.agentId || 'unknown').toString();
       const sessionId = context?.sessionId?.toString();
@@ -2461,7 +2460,10 @@ export class SystemToolsProvider {
               return [];
             })
           : [];
-      const requiresCompletionProof = sessionTodos.length > 0;
+      // Queued follow-up messages share the same persistence file as tracked todos, but they are
+      // delivery state rather than completion work. Requiring visual proof for a plain reply can
+      // strand the session after the model has already produced its answer.
+      const requiresCompletionProof = sessionTodos.some(item => item.type === 'todo');
       const explicitProof =
         args.proof && typeof args.proof === 'object' && !Array.isArray(args.proof)
           ? (args.proof as Record<string, unknown>)
@@ -2785,14 +2787,6 @@ export class SystemToolsProvider {
           'The explicit proof image could not be validated. Use an exact non-black /session-assets/... image from this agent session.'
         );
       }
-      const registeredWaitingInteraction = this.registerWaitingUserReply(
-        'respond_to_user',
-        args,
-        context as ToolExecutionContext,
-        resolvedFinalMessage.trim()
-      );
-      waitingInteraction = registeredWaitingInteraction;
-
       // A reply is not finalized until its visible assistant row is durable. Persist before
       // session_finalized or relay work so a terminal tool/process teardown cannot strand the
       // full finalMessage only inside the hidden tool-use record.
@@ -2878,11 +2872,6 @@ export class SystemToolsProvider {
               console.log(`ðŸ“ [SystemTools] Persisted response message to session timeline`);
             } catch (error) {
               console.warn('âš ï¸ [SystemTools] Failed to persist response message:', error);
-              this.toolApprovalService.consumePendingApproval(registeredWaitingInteraction.id, {
-                status: 'rejected',
-                resolvedAt: new Date().toISOString(),
-                message: 'The final response could not be persisted.',
-              });
               return this.createErrorResult(
                 'The final response could not be persisted. The session remains open for recovery.'
               );
@@ -2950,9 +2939,8 @@ export class SystemToolsProvider {
         );
       }
 
-      let completedLinkedTask: Task | null = null;
       if (context?.sessionId) {
-        completedLinkedTask = await this.taskService
+        const completedLinkedTask = await this.taskService
           .applyChatSessionTaskLifecycleEvent(
             context.sessionId,
             'respond_to_user',
@@ -2962,10 +2950,10 @@ export class SystemToolsProvider {
             console.warn('[SystemTools] Failed to complete linked chat task:', error);
             return null;
           });
+        await persistSessionTerminalState(context.sessionId, 'completed', {
+          agentId: targetAgentId,
+        });
         if (completedLinkedTask) {
-          await persistSessionTerminalState(context.sessionId, 'completed', {
-            agentId: targetAgentId,
-          });
           this.agentService.cancelActiveToolExecutions(
             context.sessionId,
             'Tool execution cancelled after the task completion handoff',
@@ -2978,7 +2966,7 @@ export class SystemToolsProvider {
         const { sessionPath } = this.ensureSessionPaths(targetAgentId, context.sessionId);
         await updateSessionAgentMode(sessionPath, { autoApproveTools: false });
         await updateSessionPrewarmState(sessionPath, {
-          awaitingUserMessage: true,
+          awaitingUserMessage: false,
           hiddenUntilUserMessage: false,
         });
         await updateSessionLearningState(sessionPath, {
@@ -3215,38 +3203,19 @@ export class SystemToolsProvider {
         followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
         bugs,
       };
-      const linkedTask =
-        completedLinkedTask ??
-        (await this.taskService.resolveTaskBySessionId(context.sessionId).catch(() => null));
-      if (linkedTask) {
-        this.toolApprovalService.consumePendingApproval(registeredWaitingInteraction.id, {
-          status: 'approved',
-          resolvedAt: new Date().toISOString(),
-          message: 'Task handoff recorded.',
-        });
-        return {
-          content: [{ type: 'text', text: 'Response delivered to the user.' }],
-          isError: false,
-          _meta: {
-            ...responseResultMetadata,
-            action: 'respond_to_user',
-          },
-        };
-      }
-
-      return this.waitForUserReply(
-        registeredWaitingInteraction,
-        context as ToolExecutionContext,
-        responseResultMetadata
-      );
+      // A completed response ends this provider turn. The next user message starts a new
+      // invocation against the same persisted provider thread. Keeping respond_to_user blocked
+      // on a synthetic "manual" approval left providers alive indefinitely, replayed completed
+      // replies as action dialogs after restarts, and consumed quota without a user turn.
+      return {
+        content: [{ type: 'text', text: 'Response delivered to the user.' }],
+        isError: false,
+        _meta: {
+          ...responseResultMetadata,
+          action: 'respond_to_user',
+        },
+      };
     } catch (error) {
-      if (waitingInteraction) {
-        this.toolApprovalService.consumePendingApproval(waitingInteraction.id, {
-          status: 'rejected',
-          resolvedAt: new Date().toISOString(),
-          message: 'The waiting interaction could not be started.',
-        });
-      }
       return {
         content: [
           {
@@ -4755,13 +4724,13 @@ export class SystemToolsProvider {
         const relative = path.relative(root, normalizedExplicitPath);
         return relative === sessionId;
       });
-    const topLevelSessionPath = path.join(userDataPath, 'sessions', sessionId);
     const agentSessionPath = path.join(userDataPath, 'agents', agentId, 'sessions', sessionId);
-    const sessionPath = isAllowedExplicitPath
-      ? normalizedExplicitPath
-      : fs.existsSync(topLevelSessionPath)
-        ? topLevelSessionPath
-        : agentSessionPath;
+    // Agent-scoped storage is canonical. Merely finding a legacy top-level directory must never
+    // redirect writes away from the agent timeline: that split one logical chat into two histories
+    // and left request_clarification waiting in a different copy than the user's raw reply.
+    // A caller that genuinely owns a legacy top-level session may still pass that exact validated
+    // path explicitly while it is migrated.
+    const sessionPath = isAllowedExplicitPath ? normalizedExplicitPath : agentSessionPath;
     try {
       if (!fs.existsSync(sessionPath)) {
         fs.mkdirSync(sessionPath, { recursive: true });

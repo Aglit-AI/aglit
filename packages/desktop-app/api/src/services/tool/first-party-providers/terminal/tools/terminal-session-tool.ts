@@ -77,16 +77,9 @@ export class TerminalSessionTool {
     const action = args.action as TerminalSessionRequestedAction | undefined;
     if (
       !action ||
-      ![
-        'open',
-        'type',
-        'list',
-        'view',
-        'snapshot',
-        'close',
-        'change_directory',
-        'query',
-      ].includes(action)
+      !['open', 'type', 'list', 'view', 'snapshot', 'close', 'change_directory', 'query'].includes(
+        action
+      )
     ) {
       throw new Error(
         'action must be one of: open, type, list, view, snapshot, close, change_directory, query.'
@@ -98,6 +91,9 @@ export class TerminalSessionTool {
           'path is required and must be a non-empty string for change_directory action.'
         );
       }
+    }
+    if (action === 'open' && (typeof args.name !== 'string' || args.name.trim().length === 0)) {
+      throw new Error('name is required and must be a non-empty string for open action.');
     }
     if (action === 'type') {
       if (typeof args.text !== 'string' || args.text.length === 0) {

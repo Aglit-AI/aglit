@@ -1,8 +1,21 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
 type StoredDatabase = Map<string, any>;
 
 export class InMemoryStorageManager {
   private databases = new Map<string, StoredDatabase>();
   private childMap = new Map<string, Set<string>>();
+  private readonly fileRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-test-storage-'));
+
+  getFullFilePath(segments: string[], options: { ensureParent?: boolean } = {}): string {
+    const fullPath = path.join(this.fileRoot, ...segments);
+    if (options.ensureParent !== false) {
+      fs.mkdirSync(path.dirname(fullPath), { recursive: true });
+    }
+    return fullPath;
+  }
 
   private ensureDatabase(database: string): StoredDatabase {
     let store = this.databases.get(database);

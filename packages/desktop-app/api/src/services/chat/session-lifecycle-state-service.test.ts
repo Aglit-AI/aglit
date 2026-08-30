@@ -38,9 +38,9 @@ describe('session lifecycle state', () => {
       );
     }
 
-    await expect(
-      persistSessionTerminalState(sessionId, 'completed', { agentId })
-    ).resolves.toBe(true);
+    await expect(persistSessionTerminalState(sessionId, 'completed', { agentId })).resolves.toBe(
+      true
+    );
 
     for (const configPath of configPaths) {
       const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
@@ -67,10 +67,7 @@ describe('session lifecycle state', () => {
       'session-config.json'
     );
     fs.mkdirSync(path.dirname(configPath), { recursive: true });
-    fs.writeFileSync(
-      configPath,
-      JSON.stringify({ terminalReason: 'stopped', terminalAt: 123 })
-    );
+    fs.writeFileSync(configPath, JSON.stringify({ terminalReason: 'stopped', terminalAt: 123 }));
 
     await expect(clearSessionTerminalState(sessionId, agentId)).resolves.toBe(true);
 
@@ -79,6 +76,35 @@ describe('session lifecycle state', () => {
       terminalAt: null,
     });
     expect(isSessionPersistentlyTerminal(sessionId, agentId)).toBe(false);
+  });
+
+  it('keeps repeated terminal writes byte-for-byte inert', async () => {
+    const sessionId = 'session-terminal-idempotent';
+    const agentId = 'agent-terminal-idempotent';
+    const configPath = path.join(
+      userDataPath,
+      'agents',
+      agentId,
+      'sessions',
+      sessionId,
+      'session-config.json'
+    );
+    fs.mkdirSync(path.dirname(configPath), { recursive: true });
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify({
+        createdAt: '2026-08-29T12:00:00.000Z',
+        updatedAt: '2026-08-29T12:05:00.000Z',
+        terminalReason: 'completed',
+        terminalAt: 1788024300000,
+      })
+    );
+    const before = fs.readFileSync(configPath, 'utf8');
+
+    await expect(persistSessionTerminalState(sessionId, 'completed', { agentId })).resolves.toBe(
+      false
+    );
+    expect(fs.readFileSync(configPath, 'utf8')).toBe(before);
   });
 
   it('uses the agent-scoped source of truth when a stale global copy disagrees', () => {

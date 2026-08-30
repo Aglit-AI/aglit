@@ -54,16 +54,25 @@ const updateSessionTerminalState = async (
         pausedAt: _legacyPausedAt,
         ...withoutLegacyPause
       } = parsed;
+      const nextReason = options.reason ?? null;
+      const hasLegacyPauseState =
+        'pausedByUser' in parsed || 'pauseReason' in parsed || 'pausedAt' in parsed;
+      if (parsed.terminalReason === nextReason && !hasLegacyPauseState) {
+        continue;
+      }
       await writeSessionConfigFile(configPath, {
         ...withoutLegacyPause,
-        terminalReason: options.reason ?? null,
-        terminalAt: options.reason ? Date.now() : null,
+        terminalReason: nextReason,
+        terminalAt: nextReason ? Date.now() : null,
         updatedAt: new Date().toISOString(),
       });
       updated = true;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-        console.warn(`[SessionLifecycleState] Failed to persist terminal state ${configPath}:`, error);
+        console.warn(
+          `[SessionLifecycleState] Failed to persist terminal state ${configPath}:`,
+          error
+        );
       }
     }
   }

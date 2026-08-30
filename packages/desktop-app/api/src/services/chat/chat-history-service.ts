@@ -139,6 +139,10 @@ const UPL_RECENT_RESPONSE_CACHE_MS = Number.parseInt(
   process.env.AGLIT_UPL_RECENT_RESPONSE_CACHE_MS || '120000',
   10
 );
+const RECENT_LIVE_REVALIDATE_MS = Number.parseInt(
+  process.env.AGLIT_RECENT_LIVE_REVALIDATE_MS || '1000',
+  10
+);
 const UPL_RECENT_SLOW_RESPONSE_MS = Number.parseInt(
   process.env.AGLIT_UPL_RECENT_SLOW_RESPONSE_MS || '900',
   10
@@ -1089,10 +1093,19 @@ export class ChatHistoryService {
     if (!cached) {
       return null;
     }
-    // A live session updates its timeline continuously. Invalidating the entire recent-chat list
-    // on any session mtime change turns every drawer poll into a full archive scan and routinely
-    // exceeds the UI timeout on long-lived installs. Active state is overlaid from the provider
-    // registry by the route, so the bounded list projection can safely use its short TTL.
+    const entry = this.recentConversationResponseCache.get(cacheKey);
+    const ageMs = entry ? Date.now() - entry.timestamp : Number.POSITIVE_INFINITY;
+    const pressureFallbackActive =
+      this.isUnderUplPressure() || Date.now() < this.recentConversationSlowUntil;
+    if (
+      !pressureFallbackActive &&
+      ageMs >= Math.max(250, positiveNumberOr(RECENT_LIVE_REVALIDATE_MS, 1000))
+    ) {
+      // Serve the bounded projection immediately, but revalidate it after one short freshness
+      // window. The prior implementation returned this cache for up to two minutes without ever
+      // starting a refresh, leaving finished approvals and new chat turns stale across reloads.
+      this.refreshRecentConversationResponseInBackground(query, cacheKey);
+    }
     return cached;
   }
 
@@ -2394,7 +2407,7 @@ export class ChatHistoryService {
       toolExecutionOffset: options.toolExecutionOffset,
     };
     const requestedAgentId = agentId?.trim() || null;
-    const sessionPath = resolveSessionPath(this.storageManager, {
+    let sessionPath = resolveSessionPath(this.storageManager, {
       sessionId,
       ...(requestedAgentId ? { agentId: requestedAgentId } : {}),
     });
@@ -2404,7 +2417,13 @@ export class ChatHistoryService {
     const canonicalAgentId = fs.existsSync(canonicalSessionPath)
       ? readSessionAgentIdFromPath(canonicalSessionPath)
       : null;
-    const resolvedAgentId = readSessionAgentIdFromPath(sessionPath) ?? requestedAgentId;
+    if (!fs.existsSync(sessionPath) && canonicalAgentId) {
+      // An agent id is only a lookup hint. Migrated/canonical sessions remain addressable by
+      // their stable session id even when a stale caller supplies the wrong agent scope.
+      sessionPath = canonicalSessionPath;
+    }
+    const resolvedAgentId =
+      readSessionAgentIdFromPath(sessionPath) ?? canonicalAgentId ?? requestedAgentId;
 
     logRecentChatHistoryDebug('getConversationById request', {
       sessionId,
@@ -3376,6 +3395,27 @@ export class ChatHistoryService {
       }
       return latest;
     })();
+    const lastClarificationRequestTimestamp = (() => {
+      let latest: number | null = null;
+      for (const execution of allToolExecutions) {
+        if (execution.toolName !== 'p1_system' || execution.isError === true) {
+          continue;
+        }
+        const args =
+          execution.arguments && typeof execution.arguments === 'object'
+            ? (execution.arguments as Record<string, unknown>)
+            : {};
+        if (args.action !== 'request_clarification') {
+          continue;
+        }
+        const timestamp =
+          execution.timestamp instanceof Date ? execution.timestamp.getTime() : null;
+        if (timestamp !== null && (latest === null || timestamp > latest)) {
+          latest = timestamp;
+        }
+      }
+      return latest;
+    })();
     const lastUserMessageTimestamp = (() => {
       let latest: number | null = null;
       for (const msg of allMessages) {
@@ -3425,6 +3465,18 @@ export class ChatHistoryService {
     }
     if (effectiveAwaitingUserMessage && !hasUserMessages) {
       effectiveHiddenUntilUserMessage = true;
+    }
+    if (
+      effectiveAwaitingUserMessage &&
+      lastRespondToUserTimestamp !== null &&
+      (lastClarificationRequestTimestamp === null ||
+        lastRespondToUserTimestamp >= lastClarificationRequestTimestamp)
+    ) {
+      // Legacy respond_to_user registered a synthetic waiter and then persisted the session as
+      // awaiting another message. The ordered lifecycle events are authoritative: a later final
+      // response closes the turn, while only a newer request_clarification may keep it waiting.
+      effectiveAwaitingUserMessage = false;
+      effectiveHiddenUntilUserMessage = false;
     }
     if (
       effectiveAwaitingUserMessage &&
@@ -4818,6 +4870,9 @@ ${toolsList}
           continue;
         }
         if (this.isConversationEntryHidden(entry) && entry.role === 'user') {
+          if (entry.metadata?.source === 'task_provider_recovery') {
+            continue;
+          }
           const displayContent = this.resolveDisplayUserRequestText(entry.content ?? '');
           if (!displayContent) {
             continue;
@@ -6434,8 +6489,9 @@ ${toolsList}
    * Refresh a specific session conversation
    */
   async refreshSession(agentId: string, sessionId: string): Promise<void> {
-    // No-op now that sessions are read directly from disk
-    verboseLog('ℹ️ [SessionHistoryService] refreshSession no longer caches results', {
+    await this.invalidateRecentConversationResponses();
+    this.clearCache();
+    verboseLog('🔄 [SessionHistoryService] Invalidated session history caches', {
       agentId,
       sessionId,
     });
@@ -6789,16 +6845,18 @@ ${toolsList}
       message.metadata && typeof message.metadata === 'object'
         ? ({ ...(message.metadata as Record<string, unknown>) } as Record<string, unknown>)
         : {};
+    const isProviderRecovery = baseMetadata.source === 'task_provider_recovery';
     const hiddenFromConversation =
       (baseMetadata as any)?.hidden_from_conversation === true ||
-      (baseMetadata as any)?.hiddenFromConversation === true;
+      (baseMetadata as any)?.hiddenFromConversation === true ||
+      isProviderRecovery;
     delete (baseMetadata as any).hidden_from_conversation;
     delete (baseMetadata as any).hiddenFromConversation;
 
     const isQueuedUserMessage =
       baseMetadata.source === 'queued_user_message' ||
       baseMetadata.source === 'hidden_queued_user_message' ||
-      baseMetadata.source === 'task_provider_recovery';
+      isProviderRecovery;
     const isResumeUserMessage = baseMetadata.source === 'resume_user_message';
     const excludeFromLLM =
       typeof (baseMetadata as any).excludeFromLLM === 'boolean'
@@ -7428,44 +7486,65 @@ export async function updateSessionPrewarmState(
     }
 
     let changed = false;
-    if (hiddenUntilUserMessage !== undefined) {
+    if (
+      hiddenUntilUserMessage !== undefined &&
+      config.hiddenUntilUserMessage !== hiddenUntilUserMessage
+    ) {
       config.hiddenUntilUserMessage = hiddenUntilUserMessage;
       changed = true;
     }
-    if (awaitingUserMessage !== undefined) {
+    if (awaitingUserMessage !== undefined && config.awaitingUserMessage !== awaitingUserMessage) {
       config.awaitingUserMessage = awaitingUserMessage;
       changed = true;
     }
-    if (context !== undefined) {
+    if (context !== undefined && config.context !== context) {
       config.context = context;
       changed = true;
     }
-    if (prewarmClaimedAt !== undefined) {
+    if (prewarmClaimedAt !== undefined && config.prewarmClaimedAt !== prewarmClaimedAt) {
       config.prewarmClaimedAt = prewarmClaimedAt;
       changed = true;
     }
     if (prewarmGreeting !== undefined) {
-      if (prewarmGreeting === null || prewarmGreeting.trim?.() === '') {
-        delete config.prewarmGreeting;
-      } else {
-        config.prewarmGreeting = prewarmGreeting;
+      const nextPrewarmGreeting =
+        prewarmGreeting === null || prewarmGreeting.trim?.() === '' ? undefined : prewarmGreeting;
+      if (config.prewarmGreeting !== nextPrewarmGreeting) {
+        if (nextPrewarmGreeting === undefined) {
+          delete config.prewarmGreeting;
+        } else {
+          config.prewarmGreeting = nextPrewarmGreeting;
+        }
+        changed = true;
       }
-      changed = true;
     }
     if (prewarmExamplePhrases !== undefined) {
-      if (!Array.isArray(prewarmExamplePhrases) || prewarmExamplePhrases.length === 0) {
-        delete config.prewarmExamplePhrases;
-      } else {
-        const trimmed = prewarmExamplePhrases
-          .map(phrase => (typeof phrase === 'string' ? phrase.trim() : ''))
-          .filter((phrase): phrase is string => phrase.length > 0);
-        if (trimmed.length === 0) {
+      const nextPrewarmExamplePhrases =
+        !Array.isArray(prewarmExamplePhrases) || prewarmExamplePhrases.length === 0
+          ? undefined
+          : prewarmExamplePhrases
+              .map(phrase => (typeof phrase === 'string' ? phrase.trim() : ''))
+              .filter((phrase): phrase is string => phrase.length > 0);
+      const normalizedNextPhrases =
+        nextPrewarmExamplePhrases && nextPrewarmExamplePhrases.length > 0
+          ? nextPrewarmExamplePhrases
+          : undefined;
+      const currentPhrases = Array.isArray(config.prewarmExamplePhrases)
+        ? config.prewarmExamplePhrases
+        : undefined;
+      const phrasesMatch =
+        currentPhrases === normalizedNextPhrases ||
+        (currentPhrases !== undefined &&
+          normalizedNextPhrases !== undefined &&
+          currentPhrases.length === normalizedNextPhrases.length &&
+          currentPhrases.every((phrase, index) => phrase === normalizedNextPhrases[index]));
+      if (!phrasesMatch) {
+        if (normalizedNextPhrases === undefined) {
           delete config.prewarmExamplePhrases;
         } else {
-          config.prewarmExamplePhrases = trimmed;
+          config.prewarmExamplePhrases = normalizedNextPhrases;
         }
+        changed = true;
       }
-      changed = true;
     }
 
     if (!changed) {

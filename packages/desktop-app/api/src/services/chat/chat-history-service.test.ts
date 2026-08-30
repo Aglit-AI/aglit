@@ -8,20 +8,17 @@ import * as path from 'path';
 import { ReadableStream, TransformStream } from 'stream/web';
 import { MessageChannel, MessagePort } from 'worker_threads';
 
-(globalThis as typeof globalThis & { ReadableStream?: typeof ReadableStream }).ReadableStream ??=
-  ReadableStream;
-(globalThis as typeof globalThis & { TransformStream?: typeof TransformStream }).TransformStream ??=
-  TransformStream;
-(globalThis as typeof globalThis & { MessageChannel?: typeof MessageChannel }).MessageChannel ??=
-  MessageChannel;
-(globalThis as typeof globalThis & { MessagePort?: typeof MessagePort }).MessagePort ??=
-  MessagePort;
+const testGlobals = globalThis as any;
+testGlobals.ReadableStream ??= ReadableStream;
+testGlobals.TransformStream ??= TransformStream;
+testGlobals.MessageChannel ??= MessageChannel;
+testGlobals.MessagePort ??= MessagePort;
 
 const createService = async (
   tmpRoot: string,
   liveStreamControllerOverride?: { getStreamState: (agentId: string, sessionId: string) => any },
   taskServiceOverride?: {
-    syncChatSessionTaskMetadata: jest.Mock;
+    syncChatSessionTaskMetadata?: jest.Mock;
     applyChatSessionTaskLifecycleEvent?: jest.Mock;
   },
   storageOverride?: Record<string, unknown>
@@ -818,7 +815,7 @@ describe('ChatHistoryService', () => {
     const result = await service.getRecentConversations({ agentId, limit: 10 });
 
     expect(result.conversations).toHaveLength(1);
-    expect(result.conversations[0]?.messageCount).toBe(4);
+    expect((result.conversations[0] as any)?.messageCount).toBe(4);
   });
 
   it('uses a hidden task title instead of a session id for recent chats', async () => {
@@ -1074,8 +1071,8 @@ describe('ChatHistoryService', () => {
         toolName: 'p1_system',
       },
     });
-    expect(result.conversations[0]?.messageCount).toBe(3);
-    expect(result.conversations[0]?.preview).toBe(
+    expect((result.conversations[0] as any)?.messageCount).toBe(3);
+    expect((result.conversations[0] as any)?.preview).toBe(
       'Done. The restart mechanism now resumes correctly.'
     );
     expect(result.conversations[0]?.sessionContext?.recentPreviewLatestMessage).toBe(
@@ -1437,6 +1434,59 @@ describe('ChatHistoryService', () => {
     expect(result.conversations.map(conversation => conversation.id)).toContain(sessionId);
   });
 
+  it('repairs legacy awaiting flags when a later respond_to_user event completed the turn', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const agentId = 'agent-test';
+    const sessionId = 'session-legacy-respond-waiter';
+    const sessionPath = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(sessionPath + '/agents.md', '- **Agent Name**: Test Agent\n', 'utf-8');
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify({
+        updatedAt: '2026-03-10T12:00:02.000Z',
+        hiddenUntilUserMessage: true,
+        awaitingUserMessage: true,
+        firstUserMessage: 'Finish this turn.',
+      }),
+      'utf-8'
+    );
+
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
+    ensureSessionTimeline(sessionPath);
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'user',
+      content: 'Finish this turn.',
+      timestamp: '2026-03-10T12:00:00.000Z',
+    });
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'tool',
+      tool_name: 'p1_system',
+      tool_use_id: 'respond-complete',
+      content: 'Response delivered to the user.',
+      arguments: { action: 'respond_to_user', finalMessage: 'Done.' },
+      is_error: false,
+      timestamp: '2026-03-10T12:00:01.000Z',
+      metadata: { isExecuting: false },
+    });
+
+    const service = await createService(tmpRoot);
+    const conversation = await service.getConversationById(sessionId, agentId);
+    expect(conversation?.sessionContext?.awaitingUserMessage).toBeUndefined();
+    expect(conversation?.sessionContext?.hiddenUntilUserMessage).toBeUndefined();
+
+    let config = JSON.parse(
+      fs.readFileSync(path.join(sessionPath, 'session-config.json'), 'utf-8')
+    );
+    for (let attempt = 0; attempt < 40 && config.awaitingUserMessage !== false; attempt += 1) {
+      await new Promise(resolve => setTimeout(resolve, 25));
+      config = JSON.parse(fs.readFileSync(path.join(sessionPath, 'session-config.json'), 'utf-8'));
+    }
+    expect(config.awaitingUserMessage).toBe(false);
+    expect(config.hiddenUntilUserMessage).toBe(false);
+  });
+
   it('filters recent conversations by exact remote auth user email', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
     const agentId = 'agent-test';
@@ -1708,7 +1758,7 @@ describe('ChatHistoryService', () => {
 
     expect(result.totalCount).toBe(1);
     expect(conversation).toBeTruthy();
-    expect(conversation!.sessionContext?.recentPreviewFramePath).toBe(
+    expect((conversation!.sessionContext as any)?.recentPreviewFramePath).toBe(
       toExpectedHostFilePreviewUri('root-agent', sessionId, previewFilePath)
     );
     expect(conversation!.sessionContext?.participantAgentIds).toEqual([agentId, 'root-agent']);
@@ -1789,7 +1839,7 @@ describe('ChatHistoryService', () => {
     const conversation = result.conversations.find(item => item.id === sessionId);
 
     expect(conversation).toBeTruthy();
-    expect(conversation?.sessionContext?.recentPreviewFramePath).toBe(
+    expect((conversation?.sessionContext as any)?.recentPreviewFramePath).toBe(
       toExpectedHostFilePreviewUri(secondaryAgentId, sessionId, previewFilePath)
     );
     expect(conversation?.sessionContext?.participantAgentIds).toEqual(
@@ -1955,7 +2005,7 @@ describe('ChatHistoryService', () => {
 
     const conversation = await service.getConversationById(sessionId, agentId);
 
-    expect(conversation?.sessionContext?.recentPreviewFramePath).toBe(
+    expect((conversation?.sessionContext as any)?.recentPreviewFramePath).toBe(
       toExpectedHostFilePreviewUri(agentId, sessionId, previewFilePath)
     );
   });
@@ -2050,7 +2100,7 @@ describe('ChatHistoryService', () => {
     const result = await service.getRecentConversations({ agentId, limit: 10 });
     const conversation = result.conversations.find(item => item.id === sessionId);
 
-    expect(conversation?.sessionContext?.recentPreviewFramePath).toBe(
+    expect((conversation?.sessionContext as any)?.recentPreviewFramePath).toBe(
       toExpectedHostFilePreviewUri(agentId, sessionId, hostFilePreviewPath)
     );
   });

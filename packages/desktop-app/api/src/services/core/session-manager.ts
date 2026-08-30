@@ -21,11 +21,15 @@ export class SessionManager {
   /**
    * Get the full session path for a given agent and session ID
    */
-  getSessionPath(agentId: string, sessionId: string): string {
+  getSessionPath(
+    agentId: string,
+    sessionId: string,
+    options: { ensureDirectory?: boolean } = {}
+  ): string {
     return resolveSessionPath(this.storageManager, {
       agentId,
       sessionId,
-      ensureDirectory: true,
+      ensureDirectory: options.ensureDirectory ?? true,
     });
   }
 

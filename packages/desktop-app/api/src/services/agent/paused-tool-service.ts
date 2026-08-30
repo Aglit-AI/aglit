@@ -115,6 +115,9 @@ export class PausedToolService {
     const trimmed = value.trim();
     return trimmed.length > 0 ? trimmed : null;
   }
+  private isLegacyRespondToUserWait(entry: Pick<PendingApprovalEntry, 'pausedType' | 'arguments'>) {
+    return entry.pausedType === 'manual' && entry.arguments?.action === 'respond_to_user';
+  }
   private isPendingApprovalExpired(
     entry: Pick<PendingApprovalEntry, 'requestedAt'> & { pausedType?: PausedActionType }
   ): boolean {
@@ -221,6 +224,21 @@ export class PausedToolService {
       }
     }
     return pruned;
+  }
+
+  private pruneLegacyRespondToUserWaits(sessionId: string): boolean {
+    const staleEntries = Array.from(this.pendingApprovals.values()).filter(
+      entry =>
+        entry.sessionId === sessionId &&
+        entry.status === 'pending' &&
+        this.isLegacyRespondToUserWait(entry)
+    );
+    for (const entry of staleEntries) {
+      this.resolvedApprovalTombstones.set(entry.id, Date.now());
+      this.pendingApprovals.delete(entry.id);
+      void this.deleteFromStorage(entry.id);
+    }
+    return staleEntries.length > 0;
   }
 
   private isValidPresentation(value: unknown): value is ToolPresentation {
@@ -482,6 +500,7 @@ export class PausedToolService {
       toolUseDir,
       `.${path.basename(toolUseFilePath)}.${process.pid}.${Date.now()}.${randomUUID()}.tmp`
     );
+    let writeError: unknown;
     try {
       fs.writeFileSync(temporaryPath, `${JSON.stringify(parsed, null, 2)}\n`, {
         encoding: 'utf8',
@@ -489,15 +508,19 @@ export class PausedToolService {
         mode: 0o600,
       });
       fs.renameSync(temporaryPath, toolUseFilePath);
-    } finally {
-      try {
-        fs.unlinkSync(temporaryPath);
-      } catch (error: any) {
-        if (error?.code !== 'ENOENT') {
-          throw error;
-        }
+    } catch (error) {
+      writeError = error;
+    }
+    let cleanupError: unknown;
+    try {
+      fs.unlinkSync(temporaryPath);
+    } catch (error: any) {
+      if (error?.code !== 'ENOENT') {
+        cleanupError = error;
       }
     }
+    if (writeError) throw writeError;
+    if (cleanupError) throw cleanupError;
   }
 
   private async loadFromStorage(): Promise<void> {
@@ -518,16 +541,20 @@ export class PausedToolService {
               clearedCount++;
               continue;
             }
+            if (this.isLegacyRespondToUserWait(entry)) {
+              await this.storageManager.delete(STORAGE_NAMESPACE, key);
+              clearedCount++;
+              continue;
+            }
             if (
               entry &&
               entry.status === 'pending' &&
               this.shouldRestorePendingApproval(entry) &&
-              (entry.pausedType === 'manual' ||
-                !this.isSessionPersistedFinalized(
-                  entry.sessionId,
-                  this.resolveSessionPath(entry),
-                  entry.requestedAt
-                ))
+              !this.isSessionPersistedFinalized(
+                entry.sessionId,
+                this.resolveSessionPath(entry),
+                entry.requestedAt
+              )
             ) {
               // Restore pending approvals so they can be approved after restart
               this.pendingApprovals.set(key, entry);
@@ -762,9 +789,9 @@ export class PausedToolService {
     if (records.length === 0) {
       return null;
     }
-    const terminal = [...records].reverse().find(({ record }) =>
-      this.isResolvedApprovalRecord(record)
-    );
+    const terminal = [...records]
+      .reverse()
+      .find(({ record }) => this.isResolvedApprovalRecord(record));
     return { records, terminal: terminal ?? null };
   }
 
@@ -791,9 +818,7 @@ export class PausedToolService {
       'completed';
     const terminalApprovalStatus =
       this.normalizeNonEmptyString(terminalMetadata.approvalStatus) ??
-      (terminalStatus === 'rejected' || terminalStatus === 'expired'
-        ? terminalStatus
-        : 'approved');
+      (terminalStatus === 'rejected' || terminalStatus === 'expired' ? terminalStatus : 'approved');
 
     for (const sibling of resolution.records) {
       if (sibling.filePath === terminal.filePath || this.isResolvedApprovalRecord(sibling.record)) {
@@ -1038,6 +1063,13 @@ export class PausedToolService {
 
   registerPendingApproval(entry: PendingApprovalEntry): void {
     this.resolvedApprovalTombstones.delete(entry.id);
+    if (this.isLegacyRespondToUserWait(entry)) {
+      console.log(
+        `ℹ️ [PausedToolService] Ignoring obsolete respond_to_user wait ${entry.id} for ${entry.sessionId ?? 'unknown session'}`
+      );
+      void this.deleteFromStorage(entry.id);
+      return;
+    }
     if (
       entry.pausedType !== 'manual' &&
       entry.sessionId &&
@@ -1107,6 +1139,12 @@ export class PausedToolService {
   }
 
   registerUserInputRequest(entry: PendingApprovalEntry): void {
+    if (entry.arguments?.action !== 'request_clarification') {
+      console.warn(
+        `[PausedToolService] Refusing non-clarification manual interaction ${entry.id}: ${String(entry.arguments?.action ?? 'unknown')}`
+      );
+      return;
+    }
     this.registerPendingApproval({
       ...entry,
       pausedType: 'manual',
@@ -1457,6 +1495,7 @@ export class PausedToolService {
     if (!sessionId) {
       return [];
     }
+    this.pruneLegacyRespondToUserWaits(sessionId);
     this.pruneResolvedDuplicateSessionApprovals(sessionId);
     this.pruneFinalizedSessionApprovals(sessionId);
     const all = Array.from(this.pendingApprovals.values());
@@ -1480,6 +1519,7 @@ export class PausedToolService {
     if (!sessionId) {
       return null;
     }
+    this.pruneLegacyRespondToUserWaits(sessionId);
     this.pruneResolvedDuplicateSessionApprovals(sessionId);
     this.pruneFinalizedSessionApprovals(sessionId);
     const latestPendingEntry =

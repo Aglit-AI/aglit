@@ -14,6 +14,7 @@ module.exports = {
   preset: 'ts-jest',
   testEnvironment: 'node',
   rootDir: path.resolve(__dirname, '../../..'),
+  roots: ['<rootDir>/packages/desktop-app/api/src'],
   setupFilesAfterEnv: ['<rootDir>/packages/desktop-app/api/jest.integration.setup.js'],
   testMatch: runTvE2E
     ? [
@@ -46,7 +47,14 @@ module.exports = {
   maxWorkers: runTvE2E ? 3 : process.env.CI ? 1 : '50%',
   forceExit: true,
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'json', 'node'],
-  modulePathIgnorePatterns: ['<rootDir>/extracted-asar/', '<rootDir>/tmp-home/'],
+  modulePathIgnorePatterns: [
+    '<rootDir>/extracted-asar/',
+    '<rootDir>/tmp-home/',
+    '<rootDir>/.build-locks/',
+    '<rootDir>/.deploy-state/',
+    '<rootDir>/.deploy-locks/',
+    '<rootDir>/.deploy-logs/',
+  ],
   // Look for modules in both root and desktop-app node_modules
   modulePaths: ['<rootDir>/node_modules', '<rootDir>/packages/desktop-app/node_modules'],
   moduleNameMapper: {

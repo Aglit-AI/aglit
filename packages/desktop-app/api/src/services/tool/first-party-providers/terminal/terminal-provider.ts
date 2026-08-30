@@ -226,7 +226,7 @@ export class TerminalProvider {
           );
         }
 
-        if (context?.agentId && context?.sessionId) {
+        if (context?.persistExecution !== false && context?.agentId && context?.sessionId) {
           const sessionPath = this.sessionManager.getSessionPath(
             context.agentId,
             context.sessionId

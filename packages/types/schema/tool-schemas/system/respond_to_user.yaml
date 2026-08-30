@@ -5,7 +5,6 @@ $defs:
     required:
       - action
       - finalMessage
-      - proof
     properties:
       action:
         type: string
@@ -16,7 +15,7 @@ $defs:
         description: Final message that is displayed to the user. Make sure the users request is fully addressed here and include all details the user requested.
       proof:
         type: object
-        description: Required explicit image proof for this reply. The image must be an existing agent/session-scoped asset; ambient/latest stream frames are never inferred.
+        description: Optional explicit image proof for this reply. Todo-backed completion policy may require it at runtime. The image must be an existing agent/session-scoped asset; ambient/latest stream frames are never inferred.
         required:
           - imageAssetUri
         properties:
@@ -65,7 +64,7 @@ $defs:
         description: Score between 0-100.
       followUpSuggestions:
         type: array
-        minItems: 1
+        minItems: 0
         maxItems: 6
         items:
           type: string

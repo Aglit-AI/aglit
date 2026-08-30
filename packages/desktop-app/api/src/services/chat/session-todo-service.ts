@@ -61,7 +61,7 @@ export class SessionTodoService {
   constructor(@inject('SessionManager') private sessionManager: SessionManager) {}
 
   getSessionPath(agentId: string, sessionId: string): string {
-    return this.sessionManager.getSessionPath(agentId, sessionId);
+    return this.sessionManager.getSessionPath(agentId, sessionId, { ensureDirectory: false });
   }
 
   private getTodoPath(agentId: string, sessionId: string): string {
@@ -70,12 +70,6 @@ export class SessionTodoService {
   }
 
   private async loadTodoList(todoPath: string): Promise<TodoListFile> {
-    try {
-      await fs.promises.mkdir(path.dirname(todoPath), { recursive: true });
-    } catch (error) {
-      console.warn('⚠️ [SessionTodo] Failed to ensure todo directory:', error);
-    }
-
     try {
       const data = await fs.promises.readFile(todoPath, 'utf-8');
       const parsed = JSON.parse(data) as TodoListFile;
@@ -100,6 +94,7 @@ export class SessionTodoService {
 
   private async saveTodoList(todoPath: string, todoList: TodoListFile): Promise<void> {
     const serialized = JSON.stringify(todoList, null, 2);
+    await fs.promises.mkdir(path.dirname(todoPath), { recursive: true });
     await fs.promises.writeFile(todoPath, serialized, 'utf-8');
   }
 

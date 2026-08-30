@@ -1265,7 +1265,7 @@ export class ChatHistoryTool extends BaseTool {
       );
     }
 
-    this.chatHistoryService.clearCache();
+    await this.chatHistoryService.refreshSession(agentId ?? '', sessionId ?? '');
     return this.createSuccessResult(
       { success: true, action: 'refresh', message: 'Session history cache cleared' },
       'system',

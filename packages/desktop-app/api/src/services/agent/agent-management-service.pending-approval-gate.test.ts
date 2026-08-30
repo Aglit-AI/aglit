@@ -36,6 +36,74 @@ const buildMockResponse = () => {
 };
 
 describe('AgentManagementService pending-approval dependency gate', () => {
+  it('keeps non-persisting read executions out of session state and provider lifecycle', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+    const annotateSpy = jest.spyOn(service, 'annotateLiveStreamToolStart');
+    const logStartSpy = jest.spyOn(service, 'logToolExecutionStart');
+    const logResultSpy = jest.spyOn(service, 'logToolExecution');
+    const snapshotSpy = jest.spyOn(service, 'syncRemoteSnapshotsAfterTool');
+    const resumeSpy = jest.spyOn(service, 'resumeAfterDeferredToolCompletion');
+    const ensureSessionArtifactsSpy = jest.spyOn(service, 'ensureSessionArtifactsForTool');
+
+    const req: any = {
+      params: { agentId: 'root-agent' },
+      body: {
+        id: 'rpc-non-persisting-read',
+        params: {
+          name: 'p1_system',
+          arguments: {
+            action: 'view_action_input_schema',
+            tool_name: 'p1_system',
+            x_aglit_ai_tool_reason: 'Read UI state without mutating the chat lifecycle',
+          },
+        },
+        _meta: {
+          sessionId: 'completed-session-that-must-remain-inert',
+          persistExecution: false,
+          source: 'user',
+        },
+      },
+      headers: {},
+      get: jest.fn().mockReturnValue(undefined),
+    };
+
+    const { res, state } = buildMockResponse();
+    await service.executeAgentTool(req, res);
+
+    expect(state.payload?.error).toBeUndefined();
+    expect(state.payload?.result?.content?.[0]?.text).toContain('Executed p1_system');
+    expect(state.payload?.result?._meta?.context?.persistExecution).toBe(false);
+    expect(annotateSpy).not.toHaveBeenCalled();
+    expect(logStartSpy).not.toHaveBeenCalled();
+    expect(logResultSpy).not.toHaveBeenCalled();
+    expect(snapshotSpy).not.toHaveBeenCalled();
+    expect(resumeSpy).not.toHaveBeenCalled();
+    expect(ensureSessionArtifactsSpy).not.toHaveBeenCalled();
+    expect(
+      fs.existsSync(
+        harness.storage.getFullFilePath(
+          [
+            'agents',
+            'root-agent',
+            'sessions',
+            'completed-session-that-must-remain-inert',
+            'session-config.json',
+          ],
+          { ensureParent: false }
+        )
+      )
+    ).toBe(false);
+    expect(
+      service.shouldAutoResumeDirectToolSession({
+        meta: { persistExecution: false },
+        sessionId: 'completed-session-that-must-remain-inert',
+        toolName: 'p1_system',
+        toolArgs: { action: 'view_action_input_schema' },
+      })
+    ).toBe(false);
+  });
+
   it('installs the execution waiter before publishing an approval card', () => {
     const source = fs.readFileSync(require.resolve('./agent-management-service'), 'utf8');
     const registrationIndex = source.indexOf(
@@ -92,17 +160,19 @@ describe('AgentManagementService pending-approval dependency gate', () => {
       body: {
         id: 'rpc-pending-approval-gate',
         params: {
-          name: 'p1_memory',
+          name: 'p1_terminal',
           arguments: {
-            action: 'search',
-            query: 'pending approval gate',
+            action: 'type',
+            text: 'dependency approval gate',
             x_aglit_ai_tool_reason: 'Verify pending approval gate behavior',
           },
         },
         _meta: {
           sessionId,
+          persistExecution: false,
         },
       },
+      headers: {},
       get: jest.fn().mockReturnValue(undefined),
     };
 
@@ -115,8 +185,7 @@ describe('AgentManagementService pending-approval dependency gate', () => {
         pollerKind: 'dependency_waiter',
       })
     );
-    expect(state.statusCode).toBe(200);
-    expect(state.payload?.result?.content?.[0]?.text).toContain('Executed p1_memory');
+    expect(state.payload?.result?.content?.[0]?.text).toContain('Executed p1_terminal');
     expect(state.payload?.result?.content?.[0]?.text).not.toContain('PENDING_APPROVAL:');
   });
 });

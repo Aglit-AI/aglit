@@ -5,6 +5,10 @@ $defs:
       action:
         type: string
         const: open
+      name:
+        type: string
+        minLength: 1
+        description: Human-readable name for this terminal and its live-stream thumbnail.
       command:
         type: string
         description: Optional command to submit exactly once after the terminal is ready.
@@ -13,6 +17,7 @@ $defs:
         description: Stable terminal window ID to create or reuse.
     required:
       - action
+      - name
     additionalProperties: false
   P1TerminalOpenOutput:
     type: object

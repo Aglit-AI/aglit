@@ -22,7 +22,7 @@ $defs:
         description: 'Optional: Wait until the specified tool execution finishes (success or error). Intended for deferred/background tool executions that returned PENDING_EXECUTION/isExecuting=true.'
       stream_id:
         type: string
-        description: 'Optional: Live stream to show in the wait preview while this call is active. The stream is presentation context only and does not change wait completion semantics.'
+        description: 'Live stream to show in the wait preview while this call is active. Populate this whenever the work being awaited has an associated browser, desktop, terminal, camera, or other live stream; omit it only when no relevant stream exists. The stream is presentation context only and does not change wait completion semantics.'
       poll_interval_ms:
         type: number
         description: 'Optional: Polling interval in milliseconds when waiting for tool_execution_id (25-5000).'

@@ -4153,9 +4153,11 @@ export class TaskSchedulerService {
   }
 
   /**
-   * Reopen the exact paused durable run bound to a chat before a direct chat follow-up launches
-   * its provider. The durable state and owner identity must be published first; otherwise the
-   * provider starts against a `paused` row and is immediately rejected by ownership attachment.
+   * Reopen the exact durable run bound to a chat before a direct chat follow-up launches its
+   * provider. A follow-up is an explicit lifecycle event: even if the prior turn completed, the
+   * same task/run/session must become active before the provider owns the continuation. Publishing
+   * the durable state and owner identity first also prevents a paused row from rejecting the new
+   * provider during attachment.
    */
   public async resumePausedTaskRunForSession(sessionId: string): Promise<{
     taskId: string;
@@ -4166,13 +4168,20 @@ export class TaskSchedulerService {
     if (!normalizedSessionId) return null;
     const run = (await this.durableRuntime.list(500))
       .filter(
-        candidate => candidate.sessionId === normalizedSessionId && candidate.state === 'paused'
+        candidate =>
+          candidate.sessionId === normalizedSessionId &&
+          (candidate.state === 'paused' ||
+            candidate.state === 'succeeded' ||
+            candidate.state === 'failed')
       )
       .sort((a, b) => b.updatedAt - a.updatedAt)[0];
     if (!run) return null;
     const task = await this.taskService.getTask(run.taskId);
     if (!task) return null;
-    const resumedRun = await this.resumeTaskRun(task, run.id);
+    const resumedRun = await this.resumeTaskRun(task, run.id, {
+      explicitContinuation: true,
+      deferTick: true,
+    });
     return resumedRun
       ? { taskId: task.id, runId: resumedRun.id, ownerId: this.leaseOwnerId }
       : null;
@@ -4395,9 +4404,9 @@ export class TaskSchedulerService {
     const cancelRequested = this.requestCancel(task.id);
     let providerTerminated = false;
     let cancelledToolExecutions = 0;
-    let agentManagementService:
-      | { cancelActiveToolExecutions(sessionId: string, reason?: string): number }
-      | null = null;
+    let agentManagementService: {
+      cancelActiveToolExecutions(sessionId: string, reason?: string): number;
+    } | null = null;
     try {
       const { AgentManagementService } = await import('../agent/agent-management-service');
       agentManagementService = container.isRegistered(AgentManagementService)
@@ -5409,10 +5418,10 @@ export class TaskSchedulerService {
         if (task.nextRunAt) {
           await this.taskService.updateTask(task.id, { nextRunAt: null });
         }
-        // Terminal task state is the hard execution boundary. Reconcile the exact linked
-        // session/provider lease on every recovery generation so a stale owner cannot keep
-        // generating or pin a draining runtime after the task has finished.
-        await this.stopTaskForTerminalStatus(task);
+        // Polling is observation-only for terminal tasks. Provider ownership is released by the
+        // explicit task terminal transition or the provider's finalization event. Re-running that
+        // side effect from a scheduler refresh can race the owning task's final reply and kill a
+        // legitimate provider after it has persisted completion.
         if (task.nextRunAt && Date.parse(task.nextRunAt) <= now.getTime()) {
           dueCandidates.push({
             taskId: task.id,

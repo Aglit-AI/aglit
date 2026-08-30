@@ -761,6 +761,13 @@ export interface ConversationLogEntry {
   // Shared fields
   arguments?: Record<string, unknown>; // Tool arguments
   metadata?: {
+    /** Stable producer classification used by lifecycle and presentation filters. */
+    source?: string;
+    /** Exclude internal bookkeeping entries from provider conversation context. */
+    excludeFromLLM?: boolean;
+    /** Exclude internal bookkeeping entries from user-visible conversation history. */
+    hidden_from_conversation?: boolean;
+    hiddenFromConversation?: boolean;
     toolUse?: string; // Tool name if this message triggered tool use
     sessionId?: string;
     agentId?: string;

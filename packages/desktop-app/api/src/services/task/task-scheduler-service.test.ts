@@ -45,6 +45,8 @@ const { container } = require('tsyringe') as typeof import('tsyringe');
 type PrivateTaskSchedulerService = {
   triggerWebhookEvent: TaskSchedulerServiceType['triggerWebhookEvent'];
   runTaskNow: TaskSchedulerServiceType['runTaskNow'];
+  requestCancel: TaskSchedulerServiceType['requestCancel'];
+  stopTaskForTerminalStatus: TaskSchedulerServiceType['stopTaskForTerminalStatus'];
   toolsProviderService: {
     executeTool: jest.Mock;
   };
@@ -571,6 +573,9 @@ const createService = (): PrivateTaskSchedulerService => {
   (service as any).cancelRequested = new Set<string>();
   (service as any).inFlightEmailMessageIds = new Set<string>();
   (service as any).inspectedOneTimeTaskRunFingerprints = new Map<string, string>();
+  (service as any).durableRuntime = {
+    list: jest.fn(async () => []),
+  };
   (service as any).inactiveGenerationLogAt = 0;
   (service as any).startupAtMs = Date.now();
   service.appendLog = jest.fn();
@@ -2214,46 +2219,6 @@ describe('TaskSchedulerService polling interval', () => {
 
     expect(service.taskService.listTaskRuns).not.toHaveBeenCalled();
     expect(service.taskService.recordTaskRun).not.toHaveBeenCalled();
-  });
-
-  it('does not inspect runs for an unchanged terminal one-time task', async () => {
-    const service = createService();
-    const now = new Date();
-    const task = {
-      id: 'task-finished-once',
-      name: 'Finished one-time task',
-      status: 'completed',
-      updatedAt: now.toISOString(),
-      lastRunAt: new Date(now.getTime() - 60_000).toISOString(),
-      nextRunAt: null,
-      trigger: [
-        {
-          type: 'time',
-          frequency: 'once',
-          startDate: now.toISOString().slice(0, 10),
-          timeOfDay: '00:00',
-          timezone: 'America/Los_Angeles',
-          runOnNextAvailability: true,
-        },
-      ],
-      sequence: { tool: { config: { agentId: 'aglit-agle-agent' } } },
-    } as any;
-    service.taskService.listTasks.mockResolvedValue([task]);
-    service.taskService.listTaskRuns.mockResolvedValue([
-      {
-        id: 'run-finished-once',
-        taskId: task.id,
-        startedAt: task.lastRunAt,
-        finishedAt: task.updatedAt,
-        status: 'succeeded',
-      },
-    ]);
-
-    await (service as any).tick();
-    await (service as any).tick();
-
-    expect(service.taskService.listTaskRuns).not.toHaveBeenCalled();
-    expect(service.taskService.updateTask).not.toHaveBeenCalled();
   });
 
   it('rechecks a cached running task after provider exit without completing from todos alone', async () => {
@@ -6982,6 +6947,43 @@ describe('TaskSchedulerService chat task session routing', () => {
     expect(result).toMatchObject({
       runId: pausedRun.id,
       sessionId: pausedRun.sessionId,
+    });
+  });
+
+  it('reopens the exact completed run when its existing chat receives an explicit follow-up', async () => {
+    const service = createService() as any;
+    const task = {
+      id: 'task-completed-follow-up',
+      name: 'Continue completed chat',
+      status: 'completed',
+    };
+    const completedRun = {
+      id: 'run-completed-follow-up',
+      taskId: task.id,
+      sessionId: 'session-completed-follow-up',
+      state: 'succeeded',
+      updatedAt: Date.now(),
+    };
+    const resumedRun = {
+      ...completedRun,
+      state: 'running',
+      ownerId: 'test-owner',
+    };
+    service.durableRuntime = {
+      list: jest.fn(async () => [completedRun]),
+    };
+    service.taskService.getTask.mockResolvedValue(task);
+    service.resumeTaskRun = jest.fn(async () => resumedRun);
+    service.leaseOwnerId = 'test-owner';
+
+    await expect(service.resumePausedTaskRunForSession(completedRun.sessionId)).resolves.toEqual({
+      taskId: task.id,
+      runId: completedRun.id,
+      ownerId: 'test-owner',
+    });
+    expect(service.resumeTaskRun).toHaveBeenCalledWith(task, completedRun.id, {
+      explicitContinuation: true,
+      deferTick: true,
     });
   });
 

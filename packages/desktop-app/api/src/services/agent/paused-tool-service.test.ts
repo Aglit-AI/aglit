@@ -103,7 +103,48 @@ describe('PausedToolService pending-approval session sync', () => {
     );
   });
 
-  it('keeps manual waiting interactions authoritative after a reply was rendered', async () => {
+  it('drops obsolete respond_to_user manual waits instead of restoring completed chats', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'paused-tool-legacy-response-wait-'));
+    const sessionPath = path.join(tempRoot, 'agents', 'agent-1', 'sessions', 'session-1');
+    fs.mkdirSync(sessionPath, { recursive: true });
+    const entry = buildEntry({
+      id: 'legacy-response-wait',
+      pausedType: 'manual',
+      arguments: { action: 'respond_to_user', finalMessage: 'Already delivered.' },
+      sessionPath,
+    });
+    const { storage } = createStorageMock({ [entry.id]: entry });
+
+    const service = new PausedToolService(storage as any);
+    await service.ensureStorageLoaded();
+
+    expect(service.listPendingApprovalsForSession('session-1')).toHaveLength(0);
+    expect(storage.delete).toHaveBeenCalledWith('tool-approvals', entry.id);
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  });
+
+  it('accepts only request_clarification as a manual interaction', async () => {
+    const { storage } = createStorageMock();
+    const service = new PausedToolService(storage as any);
+    await service.ensureStorageLoaded();
+
+    service.registerUserInputRequest(
+      buildEntry({
+        id: 'invalid-manual-response',
+        pausedType: 'manual',
+        arguments: { action: 'respond_to_user' },
+      })
+    );
+
+    expect(service.getPendingApproval('invalid-manual-response')).toBeUndefined();
+    expect(storage.put).not.toHaveBeenCalledWith(
+      'tool-approvals',
+      'invalid-manual-response',
+      expect.anything()
+    );
+  });
+
+  it('keeps clarification interactions authoritative while awaiting raw user input', async () => {
     const { storage } = createStorageMock();
     const service = new PausedToolService(storage as any);
     await service.ensureStorageLoaded();
@@ -113,7 +154,7 @@ describe('PausedToolService pending-approval session sync', () => {
       buildEntry({
         id: 'waiting-for-user-reply',
         pausedType: 'manual',
-        arguments: { action: 'respond_to_user', finalMessage: 'Ready for your next instruction.' },
+        arguments: { action: 'request_clarification', summary: 'Which target should I use?' },
         manualActions: [],
       })
     );
@@ -426,10 +467,7 @@ describe('PausedToolService pending-approval session sync', () => {
     const sessionId = 'session-exact-id-terminal';
     const toolUsePath = path.join(tempRoot, 'agents', 'agent-1', 'sessions', sessionId, 'tool-use');
     fs.mkdirSync(toolUsePath, { recursive: true });
-    const completedPath = path.join(
-      toolUsePath,
-      `2026-08-29T10-00-12Z_${toolExecutionId}.json`
-    );
+    const completedPath = path.join(toolUsePath, `2026-08-29T10-00-12Z_${toolExecutionId}.json`);
     const duplicatePendingPath = path.join(
       toolUsePath,
       `2026-08-29T10-01-03Z_${toolExecutionId}.json`
@@ -499,9 +537,7 @@ describe('PausedToolService pending-approval session sync', () => {
         resolutionSourceToolUseFile: path.basename(completedPath),
       })
     );
-    expect(reconciledDuplicate.response).toEqual(
-      expect.objectContaining({ isError: false })
-    );
+    expect(reconciledDuplicate.response).toEqual(expect.objectContaining({ isError: false }));
 
     fs.rmSync(tempRoot, { recursive: true, force: true });
   });

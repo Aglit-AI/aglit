@@ -4386,9 +4386,12 @@ export class AgentManagementService {
     let normalizedToolRiskScore: number | null = null;
     let requestedChatTitle: string | null = null;
     let tool: ProviderTool | null | undefined;
+    let persistToolExecutionForNonStreaming = true;
 
     // Extract _meta at function scope so it's accessible in catch block
     const _meta: AglitToolRequestMeta = (req.body as any)?._meta ?? {};
+    const persistToolExecutionRequested = _meta.persistExecution !== false;
+    persistToolExecutionForNonStreaming = persistToolExecutionRequested;
 
     try {
       // Parse MCP-compliant request body
@@ -4957,7 +4960,7 @@ export class AgentManagementService {
         });
       }
 
-      if (requestSessionId && sessionPath) {
+      if (persistToolExecutionRequested && requestSessionId && sessionPath) {
         await this.ensureSessionArtifactsForTool(
           agentConfig,
           agentId,
@@ -5047,7 +5050,7 @@ export class AgentManagementService {
         args.desktopAppProfileId = inheritedDesktopAppProfileId;
       }
 
-      if (sessionPath) {
+      if (persistToolExecutionRequested && sessionPath) {
         await updateSessionProfiles(sessionPath, {
           browserProfileId:
             typeof args.browserProfileId === 'string' && args.browserProfileId.trim().length > 0
@@ -5750,6 +5753,8 @@ export class AgentManagementService {
         args,
         sessionPath
       );
+      const persistToolExecution = persistToolExecutionRequested;
+      persistToolExecutionForNonStreaming = persistToolExecution;
       const shouldAutoResumeAfterDirectToolExecution = this.shouldAutoResumeDirectToolSession({
         meta: _meta,
         sessionId: requestSessionId,
@@ -5886,6 +5891,9 @@ export class AgentManagementService {
         eventType: 'tool_start' | 'tool_complete' | 'tool_error',
         data: Record<string, unknown>
       ) => {
+        if (!persistToolExecution) {
+          return;
+        }
         // Skip SSE events for hidden tool executions (e.g., MCP internal calls)
         if (hideToolExecutionFromConversation) {
           return;
@@ -5919,19 +5927,21 @@ export class AgentManagementService {
           metadata: { ...baseMetadata },
         });
       }
-      await this.annotateLiveStreamToolStart({
-        agentId,
-        sessionId: requestSessionId,
-        toolName,
-        resolvedToolId: resolvedToolIdForMetadata,
-        args,
-        toolExecutionId,
-        toolDisplayName,
-        baseMetadata,
-      });
+      if (persistToolExecution) {
+        await this.annotateLiveStreamToolStart({
+          agentId,
+          sessionId: requestSessionId,
+          toolName,
+          resolvedToolId: resolvedToolIdForMetadata,
+          args,
+          toolExecutionId,
+          toolDisplayName,
+          baseMetadata,
+        });
+      }
 
       // Write initial tool-use file with isExecuting: true
-      if (sessionPath) {
+      if (sessionPath && persistToolExecution) {
         await this.logToolExecutionStart(agentId, toolName, args, sessionPath, {
           toolExecutionId,
           timestamp: toolStartIso,
@@ -5974,7 +5984,7 @@ export class AgentManagementService {
         // continuation. Approval owners can outlive the provider process that requested the tool;
         // resuming from an event that raced this write reconstructs the stale PENDING_EXECUTION
         // state and makes a completed approval appear permanently stuck.
-        if (sessionPath) {
+        if (sessionPath && persistToolExecution) {
           const logStart = Date.now();
           await this.logToolExecution(agentId, toolName, args, deferredResult, sessionPath, {
             toolExecutionId,
@@ -6012,23 +6022,30 @@ export class AgentManagementService {
           },
         });
 
-        verboseLog(`🔄 [AgentManagementService] Syncing remote snapshots for: ${toolName}`);
-        const snapshotSyncStart = Date.now();
-        void this.syncRemoteSnapshotsAfterTool(agentId, requestSessionId, toolName, deferredResult)
-          .then(() => {
-            const syncMs = Date.now() - snapshotSyncStart;
-            if (syncMs > 250) {
-              console.log(
-                `[ToolLatency] remote_snapshot_sync session=${requestSessionId ?? 'unknown'} tool=${toolName} durationMs=${syncMs}`
-              );
-            }
-            verboseLog(`✅ [AgentManagementService] Remote snapshots synced for: ${toolName}`);
-          })
-          .catch(() => {
-            // syncRemoteSnapshotsAfterTool already logs failures
-          });
+        if (persistToolExecution) {
+          verboseLog(`🔄 [AgentManagementService] Syncing remote snapshots for: ${toolName}`);
+          const snapshotSyncStart = Date.now();
+          void this.syncRemoteSnapshotsAfterTool(
+            agentId,
+            requestSessionId,
+            toolName,
+            deferredResult
+          )
+            .then(() => {
+              const syncMs = Date.now() - snapshotSyncStart;
+              if (syncMs > 250) {
+                console.log(
+                  `[ToolLatency] remote_snapshot_sync session=${requestSessionId ?? 'unknown'} tool=${toolName} durationMs=${syncMs}`
+                );
+              }
+              verboseLog(`✅ [AgentManagementService] Remote snapshots synced for: ${toolName}`);
+            })
+            .catch(() => {
+              // syncRemoteSnapshotsAfterTool already logs failures
+            });
+        }
 
-        if (deferredResult?.isError && this.agentLearningService) {
+        if (persistToolExecution && deferredResult?.isError && this.agentLearningService) {
           const deferredErrorMessage = (() => {
             const contentArray = Array.isArray(deferredResult.content)
               ? deferredResult.content
@@ -6072,7 +6089,7 @@ export class AgentManagementService {
         const deferredErrorMessage =
           deferredError instanceof Error ? deferredError.message : 'Failed to execute tool';
 
-        if (this.agentLearningService && tool) {
+        if (persistToolExecution && this.agentLearningService && tool) {
           void this.agentLearningService.handleToolFailure({
             agentId,
             sessionId: requestSessionId,
@@ -6118,7 +6135,7 @@ export class AgentManagementService {
           });
         }
 
-        if (sessionPath) {
+        if (sessionPath && persistToolExecution) {
           const errorResult = {
             isError: true,
             content: [
@@ -6264,6 +6281,7 @@ export class AgentManagementService {
               : undefined;
         const executionContext = {
           id: toolExecutionId,
+          persistExecution: persistToolExecutionRequested,
           agentId,
           toolContext: requestToolContext,
           sessionId: requestSessionId,
@@ -6525,26 +6543,28 @@ export class AgentManagementService {
         },
       });
 
-      verboseLog(`🔄 [AgentManagementService] Syncing remote snapshots for: ${toolName}`);
-      const snapshotSyncStart = Date.now();
-      void this.syncRemoteSnapshotsAfterTool(agentId, requestSessionId, toolName, result)
-        .then(() => {
-          const syncMs = Date.now() - snapshotSyncStart;
-          if (syncMs > 250) {
-            console.log(
-              `[ToolLatency] remote_snapshot_sync session=${requestSessionId ?? 'unknown'} tool=${toolName} durationMs=${syncMs}`
-            );
-          }
-          verboseLog(`✅ [AgentManagementService] Remote snapshots synced for: ${toolName}`);
-        })
-        .catch(() => {
-          // syncRemoteSnapshotsAfterTool already logs failures
-        });
+      if (persistToolExecution) {
+        verboseLog(`🔄 [AgentManagementService] Syncing remote snapshots for: ${toolName}`);
+        const snapshotSyncStart = Date.now();
+        void this.syncRemoteSnapshotsAfterTool(agentId, requestSessionId, toolName, result)
+          .then(() => {
+            const syncMs = Date.now() - snapshotSyncStart;
+            if (syncMs > 250) {
+              console.log(
+                `[ToolLatency] remote_snapshot_sync session=${requestSessionId ?? 'unknown'} tool=${toolName} durationMs=${syncMs}`
+              );
+            }
+            verboseLog(`✅ [AgentManagementService] Remote snapshots synced for: ${toolName}`);
+          })
+          .catch(() => {
+            // syncRemoteSnapshotsAfterTool already logs failures
+          });
+      }
 
       // Result should already be in MCP format
       const mcpResult: CallToolResult = result;
 
-      if (mcpResult?.isError && this.agentLearningService) {
+      if (persistToolExecution && mcpResult?.isError && this.agentLearningService) {
         const errorMessage = (() => {
           const contentArray = Array.isArray(mcpResult.content) ? mcpResult.content : [];
           const textBlock = contentArray.find(
@@ -6570,9 +6590,9 @@ export class AgentManagementService {
         hasMeta: !!_meta,
         requestSessionId,
         sessionPath,
-        willLog: !!sessionPath,
+        willLog: !!sessionPath && persistToolExecution,
       });
-      if (sessionPath) {
+      if (sessionPath && persistToolExecution) {
         const logStart = Date.now();
         void this.logToolExecution(agentId, toolName, args, mcpResult, sessionPath, {
           toolExecutionId,
@@ -6591,7 +6611,7 @@ export class AgentManagementService {
           .catch(error => {
             console.warn('⚠️ [AgentManagementService] Failed to log tool execution:', error);
           });
-      } else {
+      } else if (persistToolExecution) {
         console.warn(
           '⚠️ [AgentManagementService] Missing session path for tool logging (non-streaming).',
           {
@@ -6663,7 +6683,7 @@ export class AgentManagementService {
           ? ({ ...baseMetadataForNonStreaming } as Record<string, unknown>)
           : undefined;
 
-      if (this.agentLearningService && tool) {
+      if (persistToolExecutionForNonStreaming && this.agentLearningService && tool) {
         void this.agentLearningService.handleToolFailure({
           agentId,
           sessionId: requestSessionId,
@@ -6678,7 +6698,12 @@ export class AgentManagementService {
       }
 
       const toolExecutionId = toolExecutionIdForNonStreaming;
-      if (requestSessionId && toolExecutionId && emitToolEventFn) {
+      if (
+        persistToolExecutionForNonStreaming &&
+        requestSessionId &&
+        toolExecutionId &&
+        emitToolEventFn
+      ) {
         const errorMetadata: Record<string, unknown> = {
           provider: 'mcp',
           agentId,
@@ -6718,7 +6743,7 @@ export class AgentManagementService {
         });
       }
 
-      if (sessionPath && toolExecutionIdForNonStreaming) {
+      if (persistToolExecutionForNonStreaming && sessionPath && toolExecutionIdForNonStreaming) {
         const errorResult = {
           isError: true,
           content: [
@@ -12270,6 +12295,9 @@ export class AgentManagementService {
     const { meta, sessionId, toolName, toolArgs, hiddenFromConversation } = options;
 
     if (!sessionId || sessionId === 'hidden') {
+      return false;
+    }
+    if (meta?.persistExecution === false) {
       return false;
     }
     if (hiddenFromConversation === true || meta?.hiddenFromConversation === true) {

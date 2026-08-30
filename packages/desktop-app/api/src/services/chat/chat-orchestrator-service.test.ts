@@ -662,6 +662,51 @@ describe('chat-orchestrator invokeSession', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('acknowledges an accepted resume stream without waiting for provider completion', async () => {
+    const encoder = new TextEncoder();
+    let closeTimer: NodeJS.Timeout | null = null;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          encoder.encode(
+            `data: ${JSON.stringify({
+              type: 'message_added',
+              message: { role: 'assistant', content: 'working' },
+            })}\n\n`
+          )
+        );
+        closeTimer = setTimeout(() => controller.close(), 250);
+      },
+      cancel() {
+        if (closeTimer) {
+          clearTimeout(closeTimer);
+          closeTimer = null;
+        }
+      },
+    });
+
+    jest.spyOn(globalThis, 'fetch' as any).mockResolvedValue({
+      ok: true,
+      status: 200,
+      body: stream,
+    } as unknown as Response);
+
+    await expect(
+      Promise.race([
+        orchestrator.invokeSession({
+          agentId: 'root-agent',
+          sessionId: 'inactive-resume-session',
+          query: 'continue',
+          provider: 'codex',
+          returnAfterStart: true,
+        }),
+        new Promise<boolean>((_, reject) =>
+          setTimeout(() => reject(new Error('resume acknowledgement did not resolve')), 100)
+        ),
+      ])
+    ).resolves.toBe(true);
+  });
+
   it('stops sub-invocations on p1_system respond_to_user completion without waiting for session_stop', async () => {
     const encoder = new TextEncoder();
     const stream = new ReadableStream<Uint8Array>({

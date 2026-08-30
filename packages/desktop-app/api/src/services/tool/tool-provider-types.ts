@@ -53,6 +53,12 @@ export type ProviderTool = MCPTool & {
 export type ToolExecutionContext = {
   /** Unique ID for this specific tool execution */
   id: string;
+  /**
+   * Whether this request may persist conversation/session execution state.
+   * Read-only UI hydration sets this to false so providers cannot mutate or
+   * resurrect the session merely by resolving presentation context.
+   */
+  persistExecution?: boolean;
   /** Session ID this execution belongs to */
   sessionId?: string;
   /** Window ID for desktop/browser context */

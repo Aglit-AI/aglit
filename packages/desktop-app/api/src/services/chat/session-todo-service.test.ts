@@ -24,6 +24,15 @@ describe('SessionTodoService', () => {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   });
 
+  it('does not create a missing session directory when listing todos', async () => {
+    const service = createService();
+    const sessionDir = path.join(tmpRoot, 'agents', 'agent-1', 'sessions', 'missing-session');
+
+    await expect(service.list('agent-1', 'missing-session')).resolves.toEqual([]);
+
+    expect(fs.existsSync(sessionDir)).toBe(false);
+  });
+
   it('blocks finalization when a todo is still processing', async () => {
     const service = createService();
     const agentId = 'agent-1';

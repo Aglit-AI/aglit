@@ -170,7 +170,12 @@ import {
   wasSessionFinalized,
   wasSessionUserCancelled,
 } from '../chat/chat-orchestrator-service';
-import { hasDurableVisibleAssistantReplyAfterLatestUserMessage } from '../chat/provider-finalization-policy';
+import {
+  classifyInvalidCodexNativeResume,
+  hasDurableVisibleAssistantReplyAfterLatestUserMessage,
+  shouldPromoteCompletedProviderMessage,
+} from '../chat/provider-finalization-policy';
+import { clearSessionTerminalState } from '../chat/session-lifecycle-state-service';
 
 import type { PendingUserMessageService } from '../chat/pending-user-message-service';
 import type { SessionTodoService } from '../chat/session-todo-service';
@@ -5237,6 +5242,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       if (hasConversationHistory && !isRecoverySession) {
         clearFinalizedFlag(actualSessionId);
         clearClarificationFlag(actualSessionId);
+        if (isExplicitUserFollowUp) {
+          await clearSessionTerminalState(actualSessionId, agentId, sessionPath);
+        }
         verboseLog(
           `ðŸ”„ [ProviderInvocationRouter] Cleared finalized flag for follow-up on session ${actualSessionId}`
         );
@@ -5494,9 +5502,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         ? nativeResumePrompt
         : effectivePrompt;
       let codexInvalidNativeResumeObserved = false;
+      let codexInvalidNativeResumeReason: ReturnType<typeof classifyInvalidCodexNativeResume> =
+        null;
       let codexInvalidNativeResumeTerminationRequested = false;
       let codexFreshRecoveryAttempted = false;
-      const codexMissingToolOutputMessage = 'Custom tool call output is missing for call id:';
       appendSessionProviderDebugLog(sessionPath, 'provider_dispatch_prepared', {
         agentId,
         sessionId: actualSessionId,
@@ -6006,10 +6015,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 }
               };
               const detectInvalidCodexNativeResume = (text: string): void => {
-                if (
-                  !codexResumeSessionIdForAttempt ||
-                  !text.includes(codexMissingToolOutputMessage)
-                ) {
+                if (!codexResumeSessionIdForAttempt) {
+                  return;
+                }
+                const invalidReason = classifyInvalidCodexNativeResume(text);
+                if (!invalidReason) {
                   return;
                 }
                 if (sessionHasPendingNativeApproval()) {
@@ -6019,6 +6029,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   return;
                 }
                 codexInvalidNativeResumeObserved = true;
+                codexInvalidNativeResumeReason = invalidReason;
                 if (codexInvalidNativeResumeTerminationRequested) {
                   return;
                 }
@@ -6725,7 +6736,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                       JSON.stringify(
                         {
                           disposition: 'fresh_recovery_after_invalid_native_state',
-                          reason: 'native_resume_missing_custom_tool_output',
+                          reason:
+                            codexInvalidNativeResumeReason ??
+                            'native_resume_missing_custom_tool_output',
                           invalidCodexSessionId,
                           historyReplay: false,
                           toolsReattached: disableToolsRequested !== true,
@@ -6743,7 +6756,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                     );
                   }
                   console.warn(
-                    `⚠️ [ProviderInvocationRouter] Codex native session ${invalidCodexSessionId} has incomplete tool state; retrying session ${actualSessionId} once with bounded fresh recovery`
+                    `⚠️ [ProviderInvocationRouter] Codex native session ${invalidCodexSessionId} is unavailable (${codexInvalidNativeResumeReason ?? 'invalid_native_state'}); retrying session ${actualSessionId} once with bounded fresh recovery`
                   );
                   setTimeout(() => {
                     startInvocationAttempt(capacityRetryAttempt, transientProviderRetryAttempt);
@@ -7036,10 +7049,20 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                     error
                   );
                 }
-                // Provider prose is reasoning evidence, not an audited terminal handoff.
-                // If respond_to_user was unavailable or omitted, let the orchestrator resume
-                // the same native thread so the provider can close through the real tool.
-                const shouldPromoteFinalMessage = false;
+                // A cleanly completed provider turn with a usable final answer must not trigger a
+                // second paid model invocation merely because the provider omitted the preferred
+                // respond_to_user tool. Promote it only when there is no unfinished work, pending
+                // approval/input, or existing durable reply. The promoted timeline entry becomes
+                // the single explicit terminal event consumed by history, refresh, and recovery.
+                const shouldPromoteFinalMessage = shouldPromoteCompletedProviderMessage({
+                  providerTurnCompleted: code === 0 && signal == null,
+                  finalMessage: trimmedAssistantResponse,
+                  hasUnresolvedTodos,
+                  hasCompletedTerminalHandoff:
+                    observedProviderSessionFinalized || hasDurableVisibleAssistantReply,
+                  hasPendingApproval,
+                  hasPendingInputRequest,
+                });
 
                 if (!shouldPromoteFinalMessage && !observedProviderSessionFinalized) {
                   const finalizationBlockers = [

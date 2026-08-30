@@ -132,6 +132,8 @@ export interface TerminalSecurityOptions {
   allowedCommands?: string[]; // Use ["*"] for all commands
   workingDirectory?: string;
   windowId?: string;
+  /** Stable user-facing label for terminal stream cards and persisted snapshots. */
+  displayName?: string;
   sessionId?: string;
   enableNetworking?: boolean;
   environmentVariables?: Record<string, string>;
@@ -170,6 +172,8 @@ export interface PortMapping {
 
 export interface TerminalSession {
   windowId: string;
+  /** Stable user-facing label. Legacy restored sessions may not have one. */
+  displayName?: string;
   sessionId: string;
   process?: ChildProcess;
   pty?: PtyProcess;
@@ -1171,6 +1175,9 @@ export class TerminalService {
     if (existingSession && existingSession.isActive) {
       console.log(`🔗 [TerminalService] Reusing existing terminal: ${windowId}`);
       existingSession.lastActivity = new Date();
+      if (typeof options.displayName === 'string' && options.displayName.trim().length > 0) {
+        existingSession.displayName = options.displayName.trim();
+      }
       if (existingSession.sessionId !== sessionId) {
         existingSession.sessionId = sessionId;
       }
@@ -1372,6 +1379,7 @@ export class TerminalService {
       // Create session object
       const session: TerminalSession = {
         windowId,
+        displayName: options.displayName?.trim() || windowId,
         sessionId,
         workingDirectory: resolvedWorkingDirectory,
         executionMode,
@@ -2245,6 +2253,7 @@ export class TerminalService {
     try {
       const metadata = {
         sessionId: session.sessionId,
+        displayName: session.displayName,
         agentId: session.agentId,
         profileId: session.profileId,
         workingDirectory: session.workingDirectory,
@@ -2646,10 +2655,7 @@ This README is generated once per session and provides guidance for analyzing te
       const streamContext = this.getTerminalStreamContext(session);
       if (streamContext && session.privacyMode !== 'private') {
         const now = Date.now();
-        const windowName =
-          session.workingDirectory ||
-          session.shell ||
-          `Terminal ${(session.terminalSequence ?? 0) + 1}`;
+        const windowName = session.displayName?.trim() || session.windowId;
 
         // Write backlog to asset file and get path
         const backlogPath = this.writeTerminalBacklogAsset(
@@ -4567,8 +4573,7 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
       return;
     }
 
-    // Use terminal session ID as windowId, cwd or shell as windowName
-    const windowName = session.workingDirectory || session.shell || 'Terminal';
+    const windowName = session.displayName?.trim() || session.windowId;
     const timestamp = event.timestamp ?? Date.now();
 
     // Write backlog to asset file and get path
@@ -4644,10 +4649,7 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
       // Persist terminal stream to state.json so it survives app restarts
       if (context.agentId && context.sessionId) {
         const now = Date.now();
-        const windowName =
-          session.workingDirectory ||
-          session.shell ||
-          `Terminal ${(session.terminalSequence ?? 0) + 1}`;
+        const windowName = session.displayName?.trim() || session.windowId;
 
         // Write initial chunk to asset file and get path
         const chunkPath = this.writeTerminalBacklogAsset(
@@ -4799,10 +4801,7 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
     // Persist the final state as "ended"
     if (context.agentId && context.sessionId) {
       const now = Date.now();
-      const windowName =
-        session.workingDirectory ||
-        session.shell ||
-        `Terminal ${(session.terminalSequence ?? 0) + 1}`;
+      const windowName = session.displayName?.trim() || session.windowId;
 
       // Write backlog to asset file and get path
       const backlogPath = session.ptyBacklog
@@ -5600,6 +5599,10 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
 
             const session: TerminalSession = {
               windowId,
+              displayName:
+                typeof metadata?.displayName === 'string' && metadata.displayName.trim().length > 0
+                  ? metadata.displayName.trim()
+                  : windowId,
               sessionId,
               agentId,
               commandHistory: [],

@@ -1,4 +1,5 @@
 import {
+  classifyInvalidCodexNativeResume,
   hasAuditedSessionHandoff,
   hasDurableVisibleAssistantReplyAfterLatestUserMessage,
   resolveProviderFinalizationRecoveryStrategy,
@@ -6,6 +7,20 @@ import {
 } from './provider-finalization-policy';
 
 describe('provider finalization recovery policy', () => {
+  it('classifies only authoritative invalid native Codex thread errors', () => {
+    expect(
+      classifyInvalidCodexNativeResume(
+        'thread/resume: thread/resume failed: no rollout found for thread id 019f-test'
+      )
+    ).toBe('native_resume_rollout_missing');
+    expect(
+      classifyInvalidCodexNativeResume('Custom tool call output is missing for call id: call_123')
+    ).toBe('native_resume_missing_custom_tool_output');
+    expect(classifyInvalidCodexNativeResume('thread/resume failed: temporary network error')).toBe(
+      null
+    );
+  });
+
   it('selects native resume for an exited Codex provider with a valid thread', () => {
     expect(
       resolveProviderFinalizationRecoveryStrategy({

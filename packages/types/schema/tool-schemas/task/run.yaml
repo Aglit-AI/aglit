@@ -13,6 +13,12 @@ $defs:
       workspaceId:
         type: string
         description: Optional workspace ID. When omitted, defaults to the current session workspace or default user workspace.
+      default_workspace_id:
+        type: string
+        description: Optional default workspace used only when no explicit workspace scope is active.
+      strict_workspace_scope:
+        type: boolean
+        description: Require the task to belong to the explicit workspace scope before starting it.
       taskId:
         type: string
         description: Task ID to execute immediately.

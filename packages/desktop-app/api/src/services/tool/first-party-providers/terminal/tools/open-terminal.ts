@@ -130,6 +130,7 @@ export class OpenTerminalTool {
 
       const securityOptions: any = {
         workingDirectory: resolvedWorkingDirectory,
+        displayName: args.name.trim(),
         environmentVariables: {},
         profileId: args.terminalProfileId,
         ...(requestedWindowId ? { windowId: requestedWindowId } : {}),
@@ -304,6 +305,7 @@ export class OpenTerminalTool {
 
 **Shell:** ${session.shell}
 **Working Directory:** ${formatWorkingDirectoryForDisplay(session.workingDirectory)}
+**Name:** ${session.displayName}
 **Path Hint:** File paths resolve relative to this working directory. Prefer \`p1_file\` with \`action="patch"\` or \`action="update"\` for file edits; use \`action="write"\` only for new files or intentional full-file replacement.
 **Created:** ${session.createdAt.toISOString()}
 **Execution Mode:** ${session.executionMode}
@@ -323,6 +325,7 @@ Available terminal apps on this system: ${availableApps.join(', ')}
           ...buildWorkingDirectoryMetadata(session.workingDirectory),
           shell: session.shell,
           executionMode: session.executionMode,
+          displayName: session.displayName,
           browserProfile: browserProfile, // Include browserProfile from agent context for security section display
           action: 'open',
           reason,
@@ -335,13 +338,14 @@ Available terminal apps on this system: ${availableApps.join(', ')}
             shell: session.shell,
             workingDirectory: session.workingDirectory,
             executionMode: session.executionMode,
+            displayName: session.displayName,
           },
         },
       };
 
       applyTerminalReasonMetadata(baseResult, reason, 'open', {
         toolId: TERMINAL_SESSION_TOOL_ID,
-        displayName: reason,
+        displayName: session.displayName,
       });
 
       const augmentedResult = augmentResultWithTerminalHistory(

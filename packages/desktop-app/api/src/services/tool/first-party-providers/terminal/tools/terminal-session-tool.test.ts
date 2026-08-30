@@ -76,6 +76,7 @@ describe('TerminalSessionTool type argument normalization', () => {
         {} as any,
         {
           action: 'open',
+          name: 'Web development server',
           windowId: 'aglit-web-dev',
         },
         { sessionId: 'session-open' } as any
@@ -87,6 +88,7 @@ describe('TerminalSessionTool type argument normalization', () => {
     expect(executeMock).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
+        name: 'Web development server',
         windowId: 'aglit-web-dev',
       }),
       { sessionId: 'session-open' }
@@ -121,6 +123,7 @@ describe('TerminalSessionTool type argument normalization', () => {
         {} as any,
         {
           action: 'open',
+          name: 'Approval verification',
           command: "printf 'approved-once'",
         },
         { sessionId: 'session-open-command' } as any
@@ -159,6 +162,21 @@ describe('TerminalSessionTool type argument normalization', () => {
         submitCommand: false,
       })
     ).toMatchObject({ ok: false, unknownFields: ['submitCommand'] });
+  });
+
+  it('requires a non-empty terminal name at both generated and runtime boundaries', () => {
+    expect(validateGeneratedToolInput('p1_terminal', { action: 'open' })).toMatchObject({
+      ok: false,
+    });
+    expect(() => new TerminalSessionTool().validateArgs({ action: 'open', name: '  ' })).toThrow(
+      'name is required and must be a non-empty string for open action.'
+    );
+    expect(
+      validateGeneratedToolInput('p1_terminal', {
+        action: 'open',
+        name: 'Release monitor',
+      })
+    ).toMatchObject({ ok: true });
   });
 
   it('lists terminal IDs scoped to the current session', async () => {
