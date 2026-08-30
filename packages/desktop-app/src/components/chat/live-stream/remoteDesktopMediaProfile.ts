@@ -1,20 +1,23 @@
 /**
- * One detail-first media profile for the persistent desktop publisher.
+ * One bounded media profile for the persistent desktop publisher.
  *
- * The capture source is the authority for resolution. Capping display media here can
- * turn a Retina desktop into its logical 1x dimensions and makes text permanently
- * blurry when the viewer is enlarged. CPU/network adaptation belongs to WebRTC's
- * frame cadence, not a destructive source-resolution cap.
+ * ScreenCaptureKit may expose Retina-sized frames even when the remote surface is
+ * rendered much smaller. Bounding the source avoids paying capture and encode cost
+ * for pixels no viewer can use while retaining enough detail for desktop text.
  */
 export const REMOTE_DESKTOP_MEDIA_PROFILE = {
-  idealFrameRate: 24,
-  maxFrameRate: 30,
-  maxBitrate: 20_000_000,
+  maxWidth: 1920,
+  maxHeight: 1200,
+  idealFrameRate: 20,
+  maxFrameRate: 24,
+  maxBitrate: 10_000_000,
 } as const;
 
 export const buildRemoteDesktopDisplayMediaOptions = (): DisplayMediaStreamOptions => ({
   audio: false,
   video: {
+    width: { max: REMOTE_DESKTOP_MEDIA_PROFILE.maxWidth },
+    height: { max: REMOTE_DESKTOP_MEDIA_PROFILE.maxHeight },
     frameRate: {
       ideal: REMOTE_DESKTOP_MEDIA_PROFILE.idealFrameRate,
       max: REMOTE_DESKTOP_MEDIA_PROFILE.maxFrameRate,
@@ -26,6 +29,5 @@ export const buildRemoteDesktopSendEncodings = (): RTCRtpEncodingParameters[] =>
   {
     maxBitrate: REMOTE_DESKTOP_MEDIA_PROFILE.maxBitrate,
     maxFramerate: REMOTE_DESKTOP_MEDIA_PROFILE.maxFrameRate,
-    scaleResolutionDownBy: 1,
   },
 ];

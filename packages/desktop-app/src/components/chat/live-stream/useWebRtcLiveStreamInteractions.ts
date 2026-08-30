@@ -631,7 +631,14 @@ export const useWebRtcLiveStreamInteractions = ({
       tabId:
         typeof browserTabId === 'number' && Number.isFinite(browserTabId) ? browserTabId : null,
     });
-  }, [appId, browserInteractionWindowId, browserTabId, sessionId, streamId, streamType]);
+  }, [
+    appId,
+    browserInteractionWindowId,
+    browserTabId,
+    sessionId,
+    streamId,
+    streamType,
+  ]);
 
   const platformModifierKeys = useMemo(() => {
     const platform = remoteDesktopPlatform === 'mac' ? 'mac' : 'windows';
@@ -1804,17 +1811,10 @@ export const useWebRtcLiveStreamInteractions = ({
         coordSet.screen ?? coordSet.display ?? coordSet.window ?? coordSet.viewport ?? null;
 
       if (streamType === 'desktop') {
-        // Display coordinates describe the full desktop surface, not an application window.
-        // Keep this coordinate space intact so a capture-resolution or Retina scale change does
-        // not reinterpret logical display pixels as absolute backing-store pixels. The native
-        // runtime applies the selected display origin exactly once and clicks remain global.
-        if (desktopDisplayId != null && coordSet.display) {
-          return {
-            target: coordSet.display,
-            screen: screenPoint,
-            coordinateSystem: 'display',
-          };
-        }
+        // A full-desktop stream owns the global input seat. Resolve the display offset while
+        // mapping the decoded frame, then send one absolute screen point end to end. Re-resolving
+        // a display- or window-relative point in the runtime can use stale capture metadata and
+        // shift a Dock click into a neighboring application.
         return {
           target: screenPoint,
           screen: screenPoint,
