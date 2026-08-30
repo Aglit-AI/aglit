@@ -1,3 +1,7 @@
+import fs from 'fs';
+import path from 'path';
+import { PathManager } from '../../utils/path-manager';
+
 export type PersistentPublisherOrchestrationRequest = {
   agentId: string;
   deviceId: string;
@@ -13,6 +17,62 @@ export type PersistentPublisherOrchestrationRequest = {
   viewerSessionId?: string;
   forceRestart?: boolean;
   publicApiBaseUrl?: string;
+};
+
+const PUBLISHER_REQUEST_KEYS = new Set<keyof PersistentPublisherOrchestrationRequest>([
+  'agentId',
+  'deviceId',
+  'displayId',
+  'streamId',
+  'streamType',
+  'sessionId',
+  'workspaceId',
+  'appId',
+  'appName',
+  'windowId',
+  'windowTitle',
+  'viewerSessionId',
+  'forceRestart',
+  'publicApiBaseUrl',
+]);
+
+export const parsePersistentPublisherOrchestrationRequest = (
+  value: unknown
+): PersistentPublisherOrchestrationRequest | null => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const candidate = value as Record<string, unknown>;
+  if (
+    Object.keys(candidate).some(
+      key => !PUBLISHER_REQUEST_KEYS.has(key as keyof PersistentPublisherOrchestrationRequest)
+    )
+  ) {
+    return null;
+  }
+  for (const key of ['agentId', 'deviceId', 'streamId', 'sessionId', 'workspaceId'] as const) {
+    if (typeof candidate[key] !== 'string' || !candidate[key].trim()) return null;
+  }
+  if (!['desktop', 'app', 'browser'].includes(String(candidate.streamType))) return null;
+  if (
+    candidate.displayId !== undefined &&
+    candidate.displayId !== null &&
+    (typeof candidate.displayId !== 'number' || !Number.isInteger(candidate.displayId))
+  ) {
+    return null;
+  }
+  for (const key of [
+    'appId',
+    'appName',
+    'windowId',
+    'windowTitle',
+    'viewerSessionId',
+    'publicApiBaseUrl',
+  ] as const) {
+    if (candidate[key] !== undefined && typeof candidate[key] !== 'string') return null;
+  }
+  if (candidate.forceRestart !== undefined && typeof candidate.forceRestart !== 'boolean') {
+    return null;
+  }
+  return candidate as PersistentPublisherOrchestrationRequest;
 };
 
 type PersistentPublisherOrchestrator = (
@@ -33,4 +93,51 @@ export const orchestrateLocalPersistentPublisher = async (
   if (!localOrchestrator) return false;
   await localOrchestrator(request);
   return true;
+};
+
+const readLocalSdkToken = (): string | null => {
+  const configPath =
+    process.env.AGLIT_API_SDK_IPC_CONFIG_PATH?.trim() ||
+    process.env.AGLIT_SDK_IPC_CONFIG_PATH?.trim() ||
+    path.join(PathManager.getUserDataPath(), 'ipc', 'sdk-ipc.json');
+  try {
+    const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8')) as { token?: unknown };
+    return typeof parsed.token === 'string' && parsed.token.trim() ? parsed.token.trim() : null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Standalone dev API and Electron main are separate processes. Forward publisher lifecycle work
+ * over the authenticated localhost bridge instead of relying on a process-local singleton.
+ */
+export const orchestrateElectronBridgePersistentPublisher = async (
+  request: PersistentPublisherOrchestrationRequest,
+  fetchImpl: typeof fetch = fetch
+): Promise<boolean> => {
+  if (process.env.NODE_ENV === 'production' || process.env.AGLIT_SUPERVISED_GENERATION === '1') {
+    return false;
+  }
+  const token = readLocalSdkToken();
+  const port = Number.parseInt(process.env.ELECTRON_BRIDGE_PORT || '', 10);
+  if (!token || !Number.isFinite(port) || port <= 0) {
+    return false;
+  }
+  try {
+    const response = await fetchImpl(
+      `http://127.0.0.1:${port}/bridge/persistent-publisher/orchestrate`,
+      {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-aglit-bridge-token': token,
+        },
+        body: JSON.stringify(request),
+      }
+    );
+    return response.ok;
+  } catch {
+    return false;
+  }
 };

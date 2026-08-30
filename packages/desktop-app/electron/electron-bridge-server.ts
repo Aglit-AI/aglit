@@ -20,7 +20,12 @@
 
 import express, { type Express, type Request, type Response } from 'express';
 import http from 'http';
+import { timingSafeEqual } from 'crypto';
 import { app, BrowserWindow, Notification, dialog, shell, systemPreferences } from 'electron';
+import {
+  parsePersistentPublisherOrchestrationRequest,
+  type PersistentPublisherOrchestrationRequest,
+} from '../api/src/services/remote/persistent-publisher-orchestrator';
 
 // Use 49121 to avoid conflict with Remote Access Server (49118), Remote Chat Server (49119),
 // and Remote Webhook Server (49120).
@@ -39,6 +44,10 @@ export interface ElectronBridgeOptions {
     hideLiveStreams?: boolean;
     focus?: boolean;
   }) => Promise<void>;
+  orchestratePersistentPublisher?: (
+    request: PersistentPublisherOrchestrationRequest
+  ) => Promise<void>;
+  getLocalBridgeToken?: () => string | null;
 }
 
 export interface ElectronBridgeServer {
@@ -64,12 +73,25 @@ export async function startElectronBridgeServer(
   let mainWindow = options.mainWindow || null;
   let autoUpdaterService = options.autoUpdaterService || null;
   const openChatSession = options.openChatSession;
+  const orchestratePersistentPublisher = options.orchestratePersistentPublisher;
   const executeJsBridgeEnabled =
     !app.isPackaged || (process.env.AGLIT_ENABLE_EXECUTE_JS_BRIDGE || '').trim() === '1';
   const executeJsBridgeToken = (process.env.AGLIT_ELECTRON_BRIDGE_TOKEN || '').trim();
 
   const bridgeApp = express();
   bridgeApp.use(express.json());
+
+  const hasValidLocalBridgeToken = (req: Request): boolean => {
+    const expected = options.getLocalBridgeToken?.()?.trim() || '';
+    const received = String(req.headers['x-aglit-bridge-token'] || '').trim();
+    if (!expected || !received) return false;
+    const expectedBuffer = Buffer.from(expected);
+    const receivedBuffer = Buffer.from(received);
+    return (
+      expectedBuffer.length === receivedBuffer.length &&
+      timingSafeEqual(expectedBuffer, receivedBuffer)
+    );
+  };
 
   // Health check
   bridgeApp.get('/bridge/health', (req: Request, res: Response) => {
@@ -83,6 +105,34 @@ export async function startElectronBridgeServer(
       },
     });
   });
+
+  bridgeApp.post(
+    '/bridge/persistent-publisher/orchestrate',
+    async (req: Request, res: Response) => {
+      if (!hasValidLocalBridgeToken(req)) {
+        res.status(401).json({ success: false, error: 'Unauthorized' });
+        return;
+      }
+      if (!orchestratePersistentPublisher) {
+        res.status(503).json({ success: false, error: 'Publisher lifecycle unavailable' });
+        return;
+      }
+      const request = parsePersistentPublisherOrchestrationRequest(req.body);
+      if (!request) {
+        res.status(400).json({ success: false, error: 'Invalid publisher request' });
+        return;
+      }
+      try {
+        await orchestratePersistentPublisher(request);
+        res.json({ success: true });
+      } catch (error) {
+        res.status(503).json({
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+  );
 
   // App info endpoint
   bridgeApp.get('/bridge/app-info', (req: Request, res: Response) => {
@@ -479,12 +529,7 @@ export async function startElectronBridgeServer(
     }
 
     try {
-      const {
-        code,
-        timeout = 30000,
-        targetWindow: targetWindowType = 'main',
-        windowId,
-      } = req.body;
+      const { code, timeout = 30000, targetWindow: targetWindowType = 'main', windowId } = req.body;
 
       if (!code || typeof code !== 'string') {
         return res.status(400).json({

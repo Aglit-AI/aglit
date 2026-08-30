@@ -11442,6 +11442,28 @@ if (shouldRunRuntimeSupervisor) {
             host: '127.0.0.1',
             mainWindow,
             autoUpdaterService,
+            orchestratePersistentPublisher: request => {
+              if (!localPersistentPublisherLifecycle) {
+                throw new Error('Publisher lifecycle unavailable');
+              }
+              return localPersistentPublisherLifecycle.orchestrate(request);
+            },
+            getLocalBridgeToken: () => {
+              const configPath =
+                process.env.AGLIT_API_SDK_IPC_CONFIG_PATH?.trim() ||
+                process.env.AGLIT_SDK_IPC_CONFIG_PATH?.trim() ||
+                path.join(PathManager.getUserDataPath(), 'ipc', 'sdk-ipc.json');
+              try {
+                const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8')) as {
+                  token?: unknown;
+                };
+                return typeof parsed.token === 'string' && parsed.token.trim()
+                  ? parsed.token.trim()
+                  : null;
+              } catch {
+                return null;
+              }
+            },
             openChatSession: async ({
               sessionId,
               agentId,

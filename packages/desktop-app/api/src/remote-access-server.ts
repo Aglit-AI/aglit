@@ -3348,6 +3348,12 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         res.json({ success: true, mode: 'local' });
         return;
       }
+      const { orchestrateElectronBridgePersistentPublisher } =
+        await import('./services/remote/persistent-publisher-orchestrator');
+      if (await orchestrateElectronBridgePersistentPublisher(req.body)) {
+        res.json({ success: true, mode: 'electron-bridge' });
+        return;
+      }
       const supervisorPort = Number.parseInt(process.env.AGLIT_RUNTIME_SUPERVISOR_PORT || '', 10);
       if (!Number.isFinite(supervisorPort) || supervisorPort <= 0) {
         res.status(503).json({
