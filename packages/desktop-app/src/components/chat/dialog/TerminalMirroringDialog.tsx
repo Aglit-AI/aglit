@@ -421,6 +421,7 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
       toolName: 'p1_terminal',
       args: {
         action: 'open',
+        name: dialogTitle,
       },
       agentId: shouldResolveWorkspaceAgent ? undefined : (agentId ?? undefined),
       sessionId,
@@ -455,6 +456,7 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
     handleTerminalSessionChange(descriptor);
     return descriptor;
   }, [
+    dialogTitle,
     agentId,
     allowSessionActions,
     ensureSessionId,

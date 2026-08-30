@@ -129,6 +129,16 @@ describe('isToolExecutionHiddenFromPill', () => {
     expect(isToolExecutionHiddenFromPill(tool)).toBe(true);
   });
 
+  it('hides terminal executions because their dedicated terminal card owns presentation', () => {
+    const tool = {
+      toolName: 'p1_terminal',
+      toolId: 'p1_terminal',
+      arguments: { action: 'type', text: 'pnpm test' },
+    } as unknown as ToolExecutionRecord;
+
+    expect(isToolExecutionHiddenFromPill(tool)).toBe(true);
+  });
+
   it('hides normalized p1_system_speak tool id executions', () => {
     const tool = {
       toolName: 'p1_system_speak',

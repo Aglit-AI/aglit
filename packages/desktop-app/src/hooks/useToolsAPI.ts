@@ -110,6 +110,8 @@ export interface ToolExecutionMetaOptions {
   terminalSessionId?: string;
   /** Whether to hide user actions from agent */
   hiddenFromConversation?: boolean;
+  /** Execute a read-only UI query without appending session audit or timeline records. */
+  persistExecution?: boolean;
   /** Optional profile overrides for tool execution */
   profiles?: {
     browser?: string;
@@ -158,6 +160,7 @@ interface ToolExecutionRequest<
     source?: string;
     terminalSessionId?: string;
     hiddenFromConversation?: boolean;
+    persistExecution?: boolean;
   };
   profiles?: {
     browser?: string;
@@ -225,6 +228,7 @@ export async function executeTool<
     source = 'user', // Default to 'user' for UI-initiated calls
     terminalSessionId,
     hiddenFromConversation = true, // Default to true to hide UI tools from recents
+    persistExecution = true,
     profiles,
     x_aglit_ai_risk_score = 20,
   } = options;
@@ -275,6 +279,7 @@ export async function executeTool<
       stream: false,
       source, // Always include source (defaults to 'user')
       hiddenFromConversation, // Always include (defaults to true for UI tools)
+      persistExecution,
       ...(terminalSessionId && { terminalSessionId }),
     },
     ...(profiles ? { profiles } : {}),

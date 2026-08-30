@@ -69,7 +69,11 @@ jest.mock('./TerminalStreamView', () => ({
 
 jest.mock('./WebRTCLiveStreamWindow', () => ({
   WebRTCLiveStreamWindow: ({ event }: { event: LiveStream }) => (
-    <div data-testid="collapsed-webrtc-preview" data-stream-id={event.streamId} />
+    <div data-testid="collapsed-webrtc-preview" data-stream-id={event.streamId}>
+      <button type="button" data-testid="nested-stream-control">
+        Stream control
+      </button>
+    </div>
   ),
 }));
 
@@ -229,6 +233,33 @@ describe('CollapsedStreamPreview', () => {
 
   afterEach(() => {
     global.Image = originalImage;
+  });
+
+  it('does not nest stream controls inside a native button', async () => {
+    const desktopStream = buildDesktopStream();
+    mockLiveStreamState = {
+      streams: {
+        'session-1': {
+          'desktop-stream': desktopStream,
+        },
+      },
+    };
+
+    const onExpand = jest.fn();
+    const { container, getByTestId, cleanup } = await renderCollapsedStreamPreview({
+      sessionId: 'session-1',
+      streamId: 'desktop-stream',
+      selected: true,
+      onExpand,
+    });
+
+    expect(container.querySelector('button button')).toBeNull();
+    expect(container.querySelector('.stream-preview-card')?.getAttribute('role')).toBe('button');
+    getByTestId('nested-stream-control').click();
+    expect(onExpand).not.toHaveBeenCalled();
+    (container.querySelector('.stream-preview-card') as HTMLElement).click();
+    expect(onExpand).toHaveBeenCalledTimes(1);
+    await cleanup();
   });
 
   it('uses the terminal opening purpose and rejects filesystem paths as labels', async () => {
@@ -509,7 +540,7 @@ describe('CollapsedStreamPreview', () => {
     await flushEffects();
     expect(queryByTestId('collapsed-preview-frame')).toBeNull();
     expect(queryByTestId('collapsed-terminal-pty')).toBeNull();
-    expect(container.textContent).toContain('Connecting');
+    expect(container.textContent).toBe('');
     expect(container.textContent).not.toContain('Terminal output that should not appear');
     await cleanup();
   });
@@ -911,7 +942,7 @@ describe('CollapsedStreamPreview', () => {
     await cleanup();
   });
 
-  it('connects a selected restored desktop preview even when persisted status is stale', async () => {
+  it('does not reconnect a selected desktop preview after its persisted lifecycle ended', async () => {
     mockLiveStreamState = {
       streams: {
         'session-1': {
@@ -923,14 +954,15 @@ describe('CollapsedStreamPreview', () => {
       },
     };
 
-    const { getByTestId, cleanup } = await renderCollapsedStreamPreview({
+    const { getByTestId, queryByTestId, cleanup } = await renderCollapsedStreamPreview({
       sessionId: 'session-1',
       streamId: 'desktop-stream',
       selected: true,
     });
 
-    expect(getByTestId('collapsed-webrtc-preview').getAttribute('data-stream-id')).toBe(
-      'desktop-stream'
+    expect(queryByTestId('collapsed-webrtc-preview')).toBeNull();
+    expect(getByTestId('collapsed-preview-frame').getAttribute('src')).toBe(
+      '/frames/desktop-restored-frame.png'
     );
     await cleanup();
   });

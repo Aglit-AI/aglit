@@ -349,6 +349,16 @@ const shouldPreferImageOnlyToolPreview = (tool: ToolExecutionRecord): boolean =>
   );
 };
 
+const isDedicatedTerminalPreviewExecution = (tool: ToolExecutionRecord): boolean => {
+  const metadata = getRecord(tool.metadata);
+  const normalizedToolId = normalizeToolIdentifier(
+    tool.toolId ||
+      tool.toolName ||
+      (typeof metadata?.resolvedToolId === 'string' ? metadata.resolvedToolId : '')
+  );
+  return normalizedToolId === 'p1_terminal' || normalizedToolId.startsWith('p1_terminal_');
+};
+
 const ASSISTANT_CARD_SESSION_TOOL_PREVIEW_LOOKBACK_MS = 10 * 60 * 1000;
 const ASSISTANT_CARD_SESSION_TOOL_PREVIEW_LOOKAHEAD_MS = 2 * 60 * 1000;
 
@@ -379,7 +389,11 @@ const resolveSessionLevelAssistantPreviewTool = (
   let bestTool: ToolExecutionRecord | null = null;
   let bestDelta = Number.POSITIVE_INFINITY;
   for (const tool of session.toolExecutions ?? []) {
-    if (!tool || !hasFormattedView(tool) || isToolExecutionHiddenFromPill(tool)) {
+    if (
+      !tool ||
+      !hasFormattedView(tool) ||
+      (isToolExecutionHiddenFromPill(tool) && !isDedicatedTerminalPreviewExecution(tool))
+    ) {
       continue;
     }
     const toolTimestamp = resolveToolExecutionTimestamp(tool);

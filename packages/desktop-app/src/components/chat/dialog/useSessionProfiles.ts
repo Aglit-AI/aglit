@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { AgentSecurityConfig, SessionConversation } from '@aglit-ai/types';
 
@@ -49,24 +49,34 @@ export function useSessionProfiles({
   isPublicLayout,
 }: UseSessionProfilesParams) {
   const sessionSecuritySnapshot = currentSession?.sessionContext?.securitySnapshot;
+  const sessionSecuritySnapshotFingerprint = JSON.stringify(sessionSecuritySnapshot ?? null);
+  const stableSessionSecuritySnapshotRef = useRef<
+    SessionConversation['sessionContext']['securitySnapshot'] | undefined
+  >(sessionSecuritySnapshot);
+  const stableSessionSecuritySnapshotFingerprintRef = useRef(sessionSecuritySnapshotFingerprint);
+  if (stableSessionSecuritySnapshotFingerprintRef.current !== sessionSecuritySnapshotFingerprint) {
+    stableSessionSecuritySnapshotFingerprintRef.current = sessionSecuritySnapshotFingerprint;
+    stableSessionSecuritySnapshotRef.current = sessionSecuritySnapshot;
+  }
+  const stableSessionSecuritySnapshot = stableSessionSecuritySnapshotRef.current;
 
   const sessionProfileIds = useMemo<SessionProfileIds>(() => {
     const profiles = currentSession?.sessionContext?.profiles;
     const browserProfileId =
       profiles?.browserProfileId ??
-      sessionSecuritySnapshot?.browserProfile?.id ??
+      stableSessionSecuritySnapshot?.browserProfile?.id ??
       (currentSession as any)?.profiles?.browserProfileId ??
       agentSecurityConfig?.browserProfileId ??
       undefined;
     const terminalProfileId =
       profiles?.terminalProfileId ??
-      sessionSecuritySnapshot?.terminalProfile?.id ??
+      stableSessionSecuritySnapshot?.terminalProfile?.id ??
       (currentSession as any)?.profiles?.terminalProfileId ??
       agentSecurityConfig?.terminalProfileId ??
       undefined;
     const desktopAppProfileId =
       profiles?.desktopAppProfileId ??
-      sessionSecuritySnapshot?.desktopAppProfile?.id ??
+      stableSessionSecuritySnapshot?.desktopAppProfile?.id ??
       (currentSession as any)?.profiles?.desktopAppProfileId ??
       agentSecurityConfig?.desktopAppProfileId ??
       undefined;
@@ -75,7 +85,7 @@ export function useSessionProfiles({
       terminalProfileId,
       desktopAppProfileId,
     };
-  }, [agentSecurityConfig, currentSession, sessionSecuritySnapshot]);
+  }, [agentSecurityConfig, currentSession, stableSessionSecuritySnapshot]);
 
   const [fetchedProfiles, setFetchedProfiles] = useState<FetchedProfiles>({});
 
@@ -85,9 +95,9 @@ export function useSessionProfiles({
       return;
     }
 
-    const browserSnap = sessionSecuritySnapshot?.browserProfile;
-    const terminalSnap = sessionSecuritySnapshot?.terminalProfile;
-    const desktopSnap = sessionSecuritySnapshot?.desktopAppProfile;
+    const browserSnap = stableSessionSecuritySnapshot?.browserProfile;
+    const terminalSnap = stableSessionSecuritySnapshot?.terminalProfile;
+    const desktopSnap = stableSessionSecuritySnapshot?.desktopAppProfile;
     const snapshotSeedProfiles: FetchedProfiles = {
       browserProfile: browserSnap?.id
         ? {
@@ -117,7 +127,7 @@ export function useSessionProfiles({
         : undefined,
     };
 
-    if (sessionSecuritySnapshot) {
+    if (stableSessionSecuritySnapshot) {
       // Show snapshot data immediately, then upgrade with fetched profile details if needed.
       setFetchedProfiles(snapshotSeedProfiles);
     }
@@ -127,7 +137,7 @@ export function useSessionProfiles({
       !sessionProfileIds.terminalProfileId &&
       !sessionProfileIds.desktopAppProfileId
     ) {
-      if (!sessionSecuritySnapshot) {
+      if (!stableSessionSecuritySnapshot) {
         setFetchedProfiles({});
       }
       return;
@@ -144,7 +154,8 @@ export function useSessionProfiles({
               action: 'get' as const,
               args: { profileId: sessionProfileIds.browserProfileId },
             },
-            'Fetching browser profile for session'
+            'Fetching browser profile for session',
+            { persistExecution: false }
           );
           const profile = (result.data as { profile?: unknown } | undefined)?.profile as any;
           if (result.success && profile) {
@@ -168,7 +179,8 @@ export function useSessionProfiles({
               action: 'get' as const,
               args: { profileId: sessionProfileIds.terminalProfileId },
             },
-            'Fetching terminal profile for session'
+            'Fetching terminal profile for session',
+            { persistExecution: false }
           );
           const profile = (result.data as { profile?: unknown } | undefined)?.profile as any;
           if (result.success && profile) {
@@ -194,7 +206,8 @@ export function useSessionProfiles({
               action: 'get' as const,
               args: { profileId: sessionProfileIds.desktopAppProfileId },
             },
-            'Fetching desktop app profile for session'
+            'Fetching desktop app profile for session',
+            { persistExecution: false }
           );
           const profile = (result.data as { profile?: unknown } | undefined)?.profile as any;
           if (result.success && profile) {
@@ -219,7 +232,7 @@ export function useSessionProfiles({
     sessionProfileIds.browserProfileId,
     sessionProfileIds.terminalProfileId,
     sessionProfileIds.desktopAppProfileId,
-    sessionSecuritySnapshot,
+    sessionSecuritySnapshotFingerprint,
   ]);
 
   return { sessionProfileIds, fetchedProfiles };

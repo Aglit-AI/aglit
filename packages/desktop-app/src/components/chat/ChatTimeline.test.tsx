@@ -616,18 +616,21 @@ describe('ChatTimeline', () => {
           role: 'user',
           content: 'show me the desktop',
           timestamp: new Date('2026-02-25T16:52:30.000Z'),
+          metadata: { timelineSequence: 1 },
         },
         {
           role: 'assistant',
           content: 'Opening the desktop stream now.',
           timestamp: new Date('2026-02-25T16:52:20.000Z'),
           messageType: 'thought',
+          metadata: { timelineSequence: 2 },
         },
         {
           role: 'assistant',
           content: 'The desktop stream is open.',
           timestamp: new Date('2026-02-25T16:52:21.000Z'),
           messageType: 'message',
+          metadata: { timelineSequence: 3 },
         },
       ],
       toolExecutions: [],
@@ -1399,6 +1402,70 @@ describe('ChatTimeline', () => {
 
     expect(host.textContent).toContain('Reading example.txt');
 
+    await cleanup();
+  });
+
+  it('keeps an attached speak execution as a card in the main timeline', async () => {
+    const speakTool = {
+      id: 'speak-1',
+      toolUseId: 'speak-use-1',
+      toolName: 'p1_system',
+      toolId: 'p1_system',
+      arguments: {
+        action: 'speak',
+        text: 'I heard your update and will continue.',
+      },
+      result: { text: 'I heard your update and will continue.' },
+      status: 'completed',
+      timestamp: new Date('2026-08-29T16:52:22.000Z'),
+    };
+    const session = {
+      id: 'session-speak-card',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      sessionPath: '',
+      startTime: new Date('2026-08-29T16:52:10.000Z'),
+      lastActivity: new Date('2026-08-29T16:52:25.000Z'),
+      title: 'Speak card',
+      messages: [
+        {
+          role: 'user',
+          content: 'Here is an update',
+          timestamp: new Date('2026-08-29T16:52:15.000Z'),
+        },
+        {
+          role: 'assistant',
+          content: 'I should acknowledge the interruption before continuing.',
+          timestamp: new Date('2026-08-29T16:52:20.000Z'),
+          messageType: 'thought',
+          metadata: { isReasoning: true },
+          tools: [speakTool],
+        },
+      ],
+      toolExecutions: [speakTool],
+      sessionContext: {},
+    };
+
+    const collapsed = collapseAssistantTimelineItems(buildTimelineItems(session as any));
+    const speakCards = collapsed.filter(
+      item =>
+        item.type === 'message' &&
+        item.data?.metadata?.fromSpeakTool === true &&
+        item.data?.content === 'I heard your update and will continue.'
+    );
+
+    expect(speakCards).toHaveLength(1);
+    expect(
+      speakCards[0]?.data?.__assistantChain?.some(
+        (message: any) =>
+          message.content === 'I should acknowledge the interruption before continuing.'
+      )
+    ).toBe(true);
+
+    const { host, cleanup } = await renderTimeline(
+      <ChatTimeline {...baseProps()} sessionProp={session as any} />
+    );
+    expect(host.textContent).toContain('I heard your update and will continue.');
     await cleanup();
   });
 

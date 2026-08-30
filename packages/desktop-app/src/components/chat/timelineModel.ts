@@ -47,17 +47,17 @@ export const sortTimelineRecordsByTimestamp = <
   records
     .map((record, index) => ({ record, index }))
     .sort((left, right) => {
+      const leftSequence = resolveTimelineCausalSequence(left.record);
+      const rightSequence = resolveTimelineCausalSequence(right.record);
+      if (leftSequence !== null && rightSequence !== null && leftSequence !== rightSequence) {
+        return leftSequence - rightSequence;
+      }
       const leftTimestamp = toTimelineTimestampValue(left.record.timestamp);
       const rightTimestamp = toTimelineTimestampValue(right.record.timestamp);
       if (leftTimestamp !== null && rightTimestamp !== null) {
         const delta = leftTimestamp - rightTimestamp;
         if (delta !== 0) {
           return delta;
-        }
-        const leftSequence = resolveTimelineCausalSequence(left.record);
-        const rightSequence = resolveTimelineCausalSequence(right.record);
-        if (leftSequence !== null && rightSequence !== null && leftSequence !== rightSequence) {
-          return leftSequence - rightSequence;
         }
         return left.index - right.index;
       }

@@ -386,8 +386,8 @@ export function buildTimelineItems(
   const visibleMessages = includeHiddenMessages
     ? allMessages
     : allMessages.filter(message => message.hidden !== true);
-  // Timestamps are authoritative across same-session follow-up runs. Provider timeline
-  // sequences can restart at one, so they are only used to break exact timestamp ties.
+  // Causal event sequence is authoritative when persisted; timestamps only order legacy records
+  // that predate explicit sequence metadata.
   const orderedVisibleMessages = sortTimelineRecordsByTimestamp(visibleMessages);
   const userIndices = orderedVisibleMessages
     .map((message, index) => (message.role === 'user' ? index : -1))
@@ -836,15 +836,6 @@ export function buildTimelineItems(
         if (!hasSeenDisplayUserMessage) {
           return;
         }
-        const messageTimestamp = toTimestampValue(displayMessage.timestamp);
-        if (
-          hidePrewarmGreeting &&
-          firstUserMessageTimestamp !== null &&
-          messageTimestamp !== null &&
-          messageTimestamp < firstUserMessageTimestamp
-        ) {
-          return;
-        }
       }
       let messageText = resolveContentText(displayMessage.content).trim();
       if (displayMessage.role === 'user') {
@@ -913,6 +904,33 @@ export function buildTimelineItems(
         }
       }
 
+      if (displayMessage.role === 'assistant' && messageText.length > 0) {
+        const attachedTools = Array.isArray((displayMessage as AssistantChainMessage).tools)
+          ? ((displayMessage as AssistantChainMessage).tools as ToolExecutionRecord[])
+          : [];
+        const representedSpeakTool = attachedTools.find(tool => {
+          const speakText = resolveSpeakText(tool);
+          return Boolean(speakText && speakText.trim() === messageText.trim());
+        });
+        if (representedSpeakTool) {
+          const proofAttachments = resolveSpeakProofAttachments(representedSpeakTool);
+          const hasExistingAttachments =
+            Array.isArray(displayMessage.attachments) && displayMessage.attachments.length > 0;
+          displayMessage = {
+            ...displayMessage,
+            messageType: 'message',
+            metadata: {
+              ...(displayMessage.metadata ?? {}),
+              fromSpeakTool: true,
+              messageType: 'message',
+            },
+            ...(proofAttachments && proofAttachments.length > 0 && !hasExistingAttachments
+              ? { attachments: proofAttachments }
+              : {}),
+          };
+        }
+      }
+
       // Deduplicate assistant messages with overlapping content
       if (displayMessage.role === 'assistant' && messageText.length > 0) {
         const isDuplicate = seenAssistantContent.some(existing =>
@@ -950,9 +968,20 @@ export function buildTimelineItems(
         seenAssistantContent.push(messageText);
       }
 
+      const rawTimestamp = new Date(message.timestamp);
+      const previousTimestamp = items[items.length - 1]?.timestamp;
+      const rawTimestampMs = rawTimestamp.getTime();
+      const previousTimestampMs = previousTimestamp?.getTime() ?? Number.NEGATIVE_INFINITY;
+      // Persisted timeline order is canonical. Provider clocks and delayed flushes can move an
+      // event timestamp backwards, but that must never reorder a later assistant event ahead of
+      // the user event it answers.
+      const timelineTimestamp =
+        Number.isFinite(rawTimestampMs) && rawTimestampMs > previousTimestampMs
+          ? rawTimestamp
+          : new Date(Number.isFinite(previousTimestampMs) ? previousTimestampMs + 1 : Date.now());
       items.push({
         type: 'message',
-        timestamp: new Date(message.timestamp),
+        timestamp: timelineTimestamp,
         data: displayMessage,
       });
     });
@@ -968,13 +997,15 @@ export function buildTimelineItems(
       (message): message is { text: string; timestamp: number } =>
         Boolean(message.text) && message.timestamp !== null
     );
-  const attachedTerminalToolKeys = new Set<string>();
+  const attachedFinalizationToolKeys = new Set<string>();
   items.forEach(item => {
     if (item.type !== 'message' || !Array.isArray(item.data?.tools)) {
       return;
     }
     (item.data.tools as ToolExecutionRecord[]).forEach((tool, toolIndex) => {
-      attachedTerminalToolKeys.add(resolveToolExecutionKey(tool, `terminal-attached-${toolIndex}`));
+      attachedFinalizationToolKeys.add(
+        resolveToolExecutionKey(tool, `finalization-attached-${toolIndex}`)
+      );
     });
   });
   const userMessageTimestamps = sourceMessages
@@ -1036,12 +1067,32 @@ export function buildTimelineItems(
       if (!messageText) {
         return;
       }
-      if (
-        attachedTerminalToolKeys.has(
-          resolveToolExecutionKey(tool, `terminal-synthesized-${toolIndex}`)
-        )
-      ) {
-        return;
+      const synthesizedToolKey = resolveToolExecutionKey(tool, `terminal-synthesized-${toolIndex}`);
+      if (attachedFinalizationToolKeys.has(synthesizedToolKey)) {
+        // A speak execution attached to a reasoning entry still needs its own visible timeline
+        // card. Only suppress it when that attached entry already represents the spoken text.
+        const attachedToolAlreadyRepresented =
+          Boolean(speakText) &&
+          items.some(item => {
+            if (item.type !== 'message' || item.data?.role !== 'assistant') {
+              return false;
+            }
+            const metadata =
+              item.data.metadata && typeof item.data.metadata === 'object'
+                ? (item.data.metadata as Record<string, unknown>)
+                : null;
+            if (metadata?.fromSpeakTool !== true || !Array.isArray(item.data.tools)) {
+              return false;
+            }
+            return (item.data.tools as ToolExecutionRecord[]).some(
+              (attachedTool, attachedIndex) =>
+                synthesizedToolKey ===
+                resolveToolExecutionKey(attachedTool, `represented-speak-${attachedIndex}`)
+            );
+          });
+        if (!speakText || attachedToolAlreadyRepresented) {
+          return;
+        }
       }
       const toolTimestamp = resolveToolTimestamp(tool);
       if (
@@ -3874,9 +3925,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
             <p className="text-sm font-semibold text-white">
               {t('chat.timeline.toolApprovalPending')}
             </p>
-            <p className="text-xs text-white/75">
-              {t('chat.timeline.reviewRequestApproveReject')}
-            </p>
+            <p className="text-xs text-white/75">{t('chat.timeline.reviewRequestApproveReject')}</p>
           </div>
           <button
             type="button"

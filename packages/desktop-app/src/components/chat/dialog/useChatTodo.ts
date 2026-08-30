@@ -129,6 +129,7 @@ export const useChatTodo = ({
               sessionId: activeSessionId,
               source: 'user',
               userInitiated: true,
+              persistExecution: false,
             });
             if (!result.success || !result.data) {
               return null;

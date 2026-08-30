@@ -81,6 +81,11 @@ export const isToolExecutionHiddenFromPill = (
       : typeof metadata?.action === 'string'
         ? metadata.action.trim().toLowerCase()
         : undefined;
+  // Terminal output owns a dedicated timeline card/live surface. Rendering the same execution as
+  // a pill or formatted preview duplicates the action and leaves controls trailing the terminal.
+  if (normalizedToolId === 'p1_terminal' || normalizedToolId.startsWith('p1_terminal_')) {
+    return true;
+  }
   if (normalizedToolId === 'p1_chat' && (action === 'send_message' || action === 'send_messages')) {
     return true;
   }
@@ -108,7 +113,12 @@ export const isToolExecutionHiddenFromPill = (
   ) {
     return true;
   }
-  if (normalizedToolId === 'p1_system' && action === 'speak') {
+  if (
+    (normalizedToolId === 'p1_system' && action === 'speak') ||
+    normalizedToolId === 'p1_system_speak' ||
+    (normalizedToolId === 'p1_avatar' && action === 'speak') ||
+    normalizedToolId === 'p1_avatar_speak'
+  ) {
     return true;
   }
   if (

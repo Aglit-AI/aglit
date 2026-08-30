@@ -1128,7 +1128,9 @@ const createSurfaceApiRouter = (): Router => {
     const workspaceId = getRemoteWorkspaceIdFromRequest(req);
     const agents = await (async () => {
       if (!workspaceId) {
-        return container.resolve<AgentManagementService>('AgentManagementService').getAllAgents(true);
+        return container
+          .resolve<AgentManagementService>('AgentManagementService')
+          .getAllAgents(true);
       }
       const snapshot = await getManagedResourcesSnapshot(storageManager);
       const scopedAgents = snapshot.agents
@@ -1191,9 +1193,7 @@ const createSurfaceApiRouter = (): Router => {
       getFirstQueryValue(req.query.remoteAuthUserEmail)?.trim().toLowerCase() ?? '';
     const remoteAuthUserEmail = requestedRemoteAuthUserEmail || undefined;
     const workspaceId = getRemoteWorkspaceIdFromRequest(req) ?? undefined;
-    const result = await container
-      .resolve<ChatHistoryService>('ChatHistoryService')
-      .getRecentConversations({
+    const result = await container.resolve(ChatHistoryService).getRecentConversations({
       ...(agentId ? { agentId } : {}),
       ...(workspaceId ? { workspaceId } : {}),
       limit: getPositiveIntQueryValue(req.query, 'limit', 20),
@@ -1226,7 +1226,7 @@ const createSurfaceApiRouter = (): Router => {
     }
 
     const conversation = await container
-      .resolve<ChatHistoryService>('ChatHistoryService')
+      .resolve(ChatHistoryService)
       .getConversationById(sessionId, agentId, {
         includeMessages: getBooleanQueryValue(req.query, 'includeMessages') ?? true,
         includeToolExecutions: getBooleanQueryValue(req.query, 'includeToolExecutions') ?? true,

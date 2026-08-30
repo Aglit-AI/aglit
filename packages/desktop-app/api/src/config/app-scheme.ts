@@ -10,6 +10,13 @@ export const APP_SCHEME =
   process.env.AGLIT_APP_SCHEME ||
   (process.env.NODE_ENV === 'development' ? 'aglit-ai-dev' : 'aglit-ai');
 
+/**
+ * Mobile notifications always target the installed mobile app. Keep that scheme
+ * independent from the desktop development scheme so notifications sent by a
+ * local desktop runtime still open the physical mobile app.
+ */
+export const MOBILE_APP_SCHEME = process.env.AGLIT_MOBILE_APP_SCHEME || 'aglit-ai';
+
 /** Full scheme prefix for session assets (e.g., "aglit-ai://session/") */
 export const SESSION_ASSET_SCHEME = `${APP_SCHEME}://session/`;
 

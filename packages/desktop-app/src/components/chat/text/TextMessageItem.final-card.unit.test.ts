@@ -13,5 +13,8 @@ describe('assistant final response card presentation', () => {
     );
     expect(source).toContain('if (isResponseOnlyCard) {');
     expect(source).toMatch(/if \(isResponseOnlyCard\) \{\s*return null;\s*\}/);
+    expect(source).toContain(
+      '(isToolExecutionHiddenFromPill(tool) && !isDedicatedTerminalPreviewExecution(tool))'
+    );
   });
 });

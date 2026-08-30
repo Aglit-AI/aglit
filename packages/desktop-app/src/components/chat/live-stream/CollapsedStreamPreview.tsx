@@ -1,4 +1,6 @@
 import {
+  type KeyboardEvent,
+  type MouseEvent,
   type ReactNode,
   type RefCallback,
   memo,
@@ -52,6 +54,48 @@ interface CollapsedStreamPreviewProps {
   workspaceId?: string | null;
   deviceId?: string | null;
   liveSurfaceTargetRef?: RefCallback<HTMLDivElement>;
+}
+
+function StreamPreviewInteractiveCard({
+  children,
+  onExpand,
+  selected,
+}: {
+  children: ReactNode;
+  onExpand: () => void;
+  selected: boolean;
+}) {
+  const handleClick = (event: MouseEvent<HTMLDivElement>) => {
+    const target = event.target;
+    if (
+      target instanceof Element &&
+      target !== event.currentTarget &&
+      target.closest('button, a, input, select, textarea, [role="button"]')
+    ) {
+      return;
+    }
+    onExpand();
+  };
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) {
+      return;
+    }
+    event.preventDefault();
+    onExpand();
+  };
+
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={handleClick}
+      onKeyDown={handleKeyDown}
+      aria-pressed={selected}
+      className="stream-preview-card group relative flex flex-shrink-0 items-center overflow-hidden rounded-lg transition-all duration-200 focus:outline-none"
+    >
+      {children}
+    </div>
+  );
 }
 
 const INNER_WIDTH = 260;
@@ -244,11 +288,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
       height: COLLAPSED_PREVIEW_HEIGHT,
     };
     return (
-      <button
-        onClick={onExpand}
-        aria-pressed={selected}
-        className="stream-preview-card group relative flex flex-shrink-0 items-center overflow-hidden rounded-lg transition-all duration-200 focus:outline-none"
-      >
+      <StreamPreviewInteractiveCard onExpand={onExpand} selected={selected}>
         <div className="stream-preview-label pointer-events-none absolute left-1 top-1.5 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md shadow-sm">
           <CollapsedPreviewIconBox>
             <Files className="h-full w-full shrink-0 text-slate-100" />
@@ -267,47 +307,13 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
         >
           <SessionFileActivityCollapsedPreview items={sessionFileActivityItems} />
         </div>
-      </button>
+      </StreamPreviewInteractiveCard>
     );
   }
   const displayTerminalEntry = displayEntry && isTerminalStream(displayEntry) ? displayEntry : null;
   const shouldRenderTerminalPreview = Boolean(displayTerminalEntry);
   if (!displayEntry && !displayFrameSrc && !displayTerminalFramePath) {
-    if (!previewDisplayName) {
-      return null;
-    }
-    const scale = emphasized ? EMPHASIZED_SCALE : DEFAULT_SCALE;
-    const frameStyle = {
-      width: Math.ceil(INNER_WIDTH * scale),
-      height: COLLAPSED_PREVIEW_HEIGHT,
-    };
-    return (
-      <button
-        onClick={onExpand}
-        aria-pressed={selected}
-        className="stream-preview-card group relative flex flex-shrink-0 items-center overflow-hidden rounded-lg transition-all duration-200 focus:outline-none"
-      >
-        <div className="stream-preview-label pointer-events-none absolute left-1 top-1.5 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md shadow-sm">
-          <CollapsedPreviewIconBox>
-            <MonitorSmartphone className="h-full w-full shrink-0 text-slate-100" />
-          </CollapsedPreviewIconBox>
-          <span className="stream-preview-label-text min-w-0 truncate text-[10px] font-semibold leading-none">
-            {previewDisplayName}
-          </span>
-        </div>
-        <div
-          className={`stream-preview-frame pointer-events-none relative flex flex-shrink-0 items-center justify-center overflow-hidden rounded-lg border bg-neutral-950 text-white ${
-            selected ? 'border-sky-400/90' : 'border-slate-700/70'
-          }`}
-          style={frameStyle}
-        >
-          <div className="flex flex-col items-center gap-2 text-[10px] font-semibold uppercase tracking-normal text-white/70">
-            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-            <span>Connecting</span>
-          </div>
-        </div>
-      </button>
-    );
+    return null;
   }
 
   const { appIcon } = displayEntry ?? {};
@@ -321,11 +327,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
 
   if ((shouldRenderLiveWebRtcPreview || liveSurfaceTargetRef) && displayEntry) {
     return (
-      <button
-        onClick={onExpand}
-        aria-pressed={selected}
-        className="stream-preview-card group relative flex flex-shrink-0 items-center overflow-hidden rounded-lg transition-all duration-200 focus:outline-none"
-      >
+      <StreamPreviewInteractiveCard onExpand={onExpand} selected={selected}>
         <div className="stream-preview-label pointer-events-none absolute left-1 top-1.5 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md shadow-sm">
           {isDesktopPreviewStream ? (
             <CollapsedPreviewIconBox>
@@ -376,31 +378,16 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
             />
           )}
         </div>
-      </button>
+      </StreamPreviewInteractiveCard>
     );
   }
 
   if (!displayFrameSrc && !shouldRenderTerminalPreview) {
-    if (!previewDisplayName) {
-      return null;
-    }
-    return (
-      <CollapsedStreamLoadingPreview
-        displayName={previewDisplayName}
-        emphasized={emphasized}
-        selected={selected}
-        onExpand={onExpand}
-        appIcon={appIcon}
-      />
-    );
+    return null;
   }
 
   return (
-    <button
-      onClick={onExpand}
-      aria-pressed={selected}
-      className="stream-preview-card group relative flex flex-shrink-0 items-center overflow-hidden rounded-lg transition-all duration-200 focus:outline-none"
-    >
+    <StreamPreviewInteractiveCard onExpand={onExpand} selected={selected}>
       <div className="stream-preview-label pointer-events-none absolute left-1 top-1.5 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md shadow-sm">
         {isDesktopPreviewStream ? (
           <CollapsedPreviewIconBox>
@@ -455,7 +442,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
           />
         ) : null}
       </div>
-    </button>
+    </StreamPreviewInteractiveCard>
   );
 });
 
@@ -463,6 +450,9 @@ function shouldUseCollapsedWebRtcPreview(
   entry: NonNullable<SessionStreamMap[string]>,
   selected: boolean
 ): boolean {
+  if (entry.status !== 'running') {
+    return false;
+  }
   const type = typeof entry.type === 'string' ? entry.type.trim().toLowerCase() : '';
   const appId = typeof entry.appId === 'string' ? entry.appId.trim().toLowerCase() : '';
   const isBrowserPreview =
@@ -503,58 +493,6 @@ function CollapsedFrameLoadingState() {
         <span>Connecting</span>
       </div>
     </div>
-  );
-}
-
-function CollapsedStreamLoadingPreview({
-  displayName,
-  emphasized,
-  selected,
-  onExpand,
-  appIcon,
-}: {
-  displayName: string;
-  emphasized: boolean;
-  selected: boolean;
-  onExpand: () => void;
-  appIcon?: string | null;
-}) {
-  const scale = emphasized ? EMPHASIZED_SCALE : DEFAULT_SCALE;
-  const frameStyle = {
-    width: Math.ceil(INNER_WIDTH * scale),
-    height: COLLAPSED_PREVIEW_HEIGHT,
-  };
-  return (
-    <button
-      onClick={onExpand}
-      aria-pressed={selected}
-      className="stream-preview-card group relative flex flex-shrink-0 items-center overflow-hidden rounded-lg transition-all duration-200 focus:outline-none"
-    >
-      <div className="stream-preview-label pointer-events-none absolute left-1 top-1.5 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md shadow-sm">
-        <CollapsedPreviewIconBox>
-          <ToolPillIcon
-            src={appIcon}
-            sizeClassName="h-full w-full"
-            fallback={<MonitorSmartphone className="h-full w-full shrink-0 text-slate-100" />}
-            className="rounded-sm"
-          />
-        </CollapsedPreviewIconBox>
-        <span className="stream-preview-label-text min-w-0 truncate text-[10px] font-semibold leading-none">
-          {displayName}
-        </span>
-      </div>
-      <div
-        className={`stream-preview-frame pointer-events-none relative flex flex-shrink-0 items-center justify-center overflow-hidden rounded-lg border bg-neutral-950 text-white ${
-          selected ? 'border-sky-400/90' : 'border-slate-700/70'
-        }`}
-        style={frameStyle}
-      >
-        <div className="flex flex-col items-center gap-2 text-[10px] font-semibold uppercase tracking-normal text-white/70">
-          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-          <span>Connecting</span>
-        </div>
-      </div>
-    </button>
   );
 }
 

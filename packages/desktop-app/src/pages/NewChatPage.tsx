@@ -2019,7 +2019,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
   const appendConversationMessage = useSessionConversationStore(state => state.appendMessage);
   const queuePendingRemoteNewChatLaunch = React.useCallback(
-    (input: {
+    async (input: {
       sessionId: string;
       agentId: string;
       workspaceId: string | null;
@@ -2068,40 +2068,40 @@ export const NewChatPage = React.memo(function NewChatPage() {
         dispatchState: 'dispatching',
         createdAt: Date.now(),
       });
-      void runtimeAPI
-        .sendMessage(trimmedMessage, input.agentId, input.sessionId, {
-          attachments: attachments ?? null,
-          workspaceId: input.workspaceId,
-          clientMessageId,
-        })
-        .then(sendResult => {
-          if (!sendResult?.success) {
-            throw new Error('Failed to persist the new chat message');
-          }
-          if (clientMessageId) {
-            useSessionConversationStore
-              .getState()
-              .markMessageAsSent(input.sessionId, clientMessageId);
-          }
-          useRemoteNewChatLaunchStore.getState().clearLaunch(input.sessionId);
-        })
-        .catch(error => {
-          useRemoteNewChatLaunchStore.getState().setPendingLaunch({
-            sessionId: input.sessionId,
-            agentId: input.agentId,
-            workspaceId: input.workspaceId,
-            message: trimmedMessage,
+      try {
+        const sendResult = await runtimeAPI.sendMessage(
+          trimmedMessage,
+          input.agentId,
+          input.sessionId,
+          {
             attachments: attachments ?? null,
+            workspaceId: input.workspaceId,
             clientMessageId,
-            dispatchState: 'retryable',
-            createdAt: Date.now(),
-          });
-          console.warn('[NewChatPage] New chat dispatch is awaiting retry', {
-            sessionId: input.sessionId,
-            clientMessageId,
-            error: error instanceof Error ? error.message : String(error),
-          });
+          }
+        );
+        if (!sendResult?.success) {
+          throw new Error('Failed to persist the new chat message');
+        }
+        useSessionConversationStore.getState().markMessageAsSent(input.sessionId, clientMessageId);
+        useRemoteNewChatLaunchStore.getState().clearLaunch(input.sessionId);
+      } catch (error) {
+        useRemoteNewChatLaunchStore.getState().setPendingLaunch({
+          sessionId: input.sessionId,
+          agentId: input.agentId,
+          workspaceId: input.workspaceId,
+          message: trimmedMessage,
+          attachments: attachments ?? null,
+          clientMessageId,
+          dispatchState: 'retryable',
+          createdAt: Date.now(),
         });
+        console.warn('[NewChatPage] New chat dispatch is awaiting retry', {
+          sessionId: input.sessionId,
+          clientMessageId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        throw error;
+      }
     },
     [appendConversationMessage]
   );
@@ -7334,6 +7334,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           sessionId: activeSessionId,
           source: 'user',
           userInitiated: true,
+          persistExecution: false,
         });
         if (!result.success || !result.data) {
           setQueuedMessages([]);
@@ -7515,7 +7516,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
               launchAgentId ?? targetAgentId,
               launchAgentId === agentId ? agentDisplayName : null
             );
-            queuePendingRemoteNewChatLaunch({
+            await queuePendingRemoteNewChatLaunch({
               sessionId: launchSessionId,
               agentId: launchAgentId ?? targetAgentId,
               workspaceId:
@@ -7691,7 +7692,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           });
           markOptimisticRemoteSessionActive(resolvedSessionId, launchAgentId, agentDisplayName);
           if (trimmedDraft.length > 0 || (initialAttachments?.length ?? 0) > 0) {
-            queuePendingRemoteNewChatLaunch({
+            await queuePendingRemoteNewChatLaunch({
               sessionId: resolvedSessionId,
               agentId: launchAgentId,
               workspaceId:
