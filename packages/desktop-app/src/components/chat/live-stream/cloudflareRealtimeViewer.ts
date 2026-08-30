@@ -45,10 +45,9 @@ const TAKE_CONTROL_RETRY_MS = 750;
 const INPUT_CHANNEL_OPEN_TIMEOUT_MS = 5_000;
 const FOREGROUND_INPUT_PROBE_MS = 1_500;
 // A browser fetch can remain pending indefinitely when the local tunnel, worker, or SFU drops
-// while a tab is backgrounded. The reconnect loop must never wait forever on that abandoned
-// generation: bound cleanup tightly, then give each new negotiation phase a larger budget.
+// while a tab is backgrounded. Explicit close uses a bounded wait, while reconnect cleanup
+// relies on the API transport timeout so provider mutations remain strictly serialized.
 const SESSION_CLEANUP_TIMEOUT_MS = 5_000;
-const RECONNECT_SESSION_CLEANUP_TIMEOUT_MS = 750;
 const NEGOTIATION_PHASE_TIMEOUT_MS = 15_000;
 
 const isMissingPublisherTrackError = (error: unknown): boolean => {
@@ -103,7 +102,7 @@ export class CloudflareRealtimeViewer {
   private sessionId: string | null = null;
   private publisherSessionId: string | null = null;
   private canReplyGranted = false;
-  private grantReplyPromise: Promise<void> | null = null;
+  private grantReplyOperation: { sessionId: string; promise: Promise<void> } | null = null;
   private lastControlState: RemoteDesktopInputControlState | null = null;
   private controlPlanePromise: Promise<void> | null = null;
   private reconnectTimer: number | null = null;
@@ -324,16 +323,20 @@ export class CloudflareRealtimeViewer {
     this.sessionId = null;
     this.disposePeer();
     if (previousSessionId) {
-      await this.withTimeout(
-        this.options.api.closeSession?.(previousSessionId) ?? Promise.resolve(),
-        RECONNECT_SESSION_CLEANUP_TIMEOUT_MS,
-        'close previous viewer session'
-      ).catch(error => {
-        console.warn(
-          '[CloudflareRealtimeViewer] Previous viewer cleanup did not finish before reconnect',
-          { previousSessionId, error }
-        );
-      });
+      // Cloudflare serializes mutations per realtime session. Starting the replacement while
+      // close is still in flight lets a late canReply grant or renegotiation target the retired
+      // session and can make the SFU reject both generations. The public API request already has
+      // its own network timeout, so await its actual settlement instead of racing it with a short
+      // client-only timeout that leaves the request running in the background.
+      await this.grantReplyOperation?.promise;
+      await (this.options.api.closeSession?.(previousSessionId) ?? Promise.resolve()).catch(
+        error => {
+          console.warn(
+            '[CloudflareRealtimeViewer] Previous viewer cleanup failed before reconnect',
+            { previousSessionId, error }
+          );
+        }
+      );
     }
     const sourcePromise = this.resolveSourceAfterSession();
     // Source discovery intentionally overlaps viewer-session creation. If session creation fails,
@@ -1071,9 +1074,12 @@ export class CloudflareRealtimeViewer {
   ): Promise<void> {
     if (this.closed || !this.shouldGrantInputReply(state)) return;
     if (this.canReplyGranted && !options?.force) return;
-    if (this.grantReplyPromise) {
-      await this.grantReplyPromise;
-      if (this.closed || (this.canReplyGranted && !options?.force)) return;
+    const existingGrant = this.grantReplyOperation;
+    if (existingGrant?.sessionId === this.sessionId) {
+      // `force` means a settled grant may be refreshed. It must never duplicate the same
+      // in-flight provider mutation, which was the source of paired 502s and reconnect storms.
+      await existingGrant.promise;
+      return;
     }
     const update = this.options.api.updateDataChannels;
     const publisherSessionId = this.publisherSessionId;
@@ -1082,7 +1088,11 @@ export class CloudflareRealtimeViewer {
       this.canReplyGranted = true;
       return;
     }
-    this.grantReplyPromise = (async () => {
+    const operation = {
+      sessionId,
+      promise: Promise.resolve(),
+    };
+    operation.promise = (async () => {
       await update({
         sessionId,
         dataChannels: [
@@ -1094,17 +1104,25 @@ export class CloudflareRealtimeViewer {
           },
         ],
       });
-      this.canReplyGranted = true;
+      if (!this.closed && this.sessionId === sessionId) {
+        this.canReplyGranted = true;
+      }
     })()
       .catch(error => {
+        if (this.closed || this.sessionId !== sessionId) {
+          return;
+        }
         console.warn('[CloudflareRealtimeViewer] Failed to grant input channel reply', error);
         this.emitDisconnectDiagnostic('input-reply-grant-failed', { error });
         void this.restartControlPlane('input-reply-grant-failed');
       })
       .finally(() => {
-        this.grantReplyPromise = null;
+        if (this.grantReplyOperation === operation) {
+          this.grantReplyOperation = null;
+        }
       });
-    await this.grantReplyPromise;
+    this.grantReplyOperation = operation;
+    await operation.promise;
   }
 
   private restartControlPlane(reason: string): Promise<void> {
@@ -1234,7 +1252,6 @@ export class CloudflareRealtimeViewer {
     this.inputControlProtocolEnabled = false;
     this.helloSendCount = 0;
     this.canReplyGranted = false;
-    this.grantReplyPromise = null;
     this.lastControlState = null;
     this.options.onInputStateChange?.(false);
     this.pendingReliableInputAcks.clear();
