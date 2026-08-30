@@ -278,4 +278,67 @@ describe('sessionConversationStore', () => {
       'Partial response completed'
     );
   });
+
+  it('does not notify subscribers for an equivalent conversation rebuild', () => {
+    const sessionId = 'session-idempotent-rebuild';
+    const original = makeConversation(sessionId, [
+      {
+        id: `${sessionId}:agent-1:message:1`,
+        role: 'assistant',
+        content: 'Already rendered',
+        timestamp: new Date('2026-08-30T17:00:00.000Z'),
+        metadata: { timelineSequence: 1 },
+      },
+    ]);
+    useSessionConversationStore.getState().updateConversation(sessionId, original);
+    const listener = jest.fn();
+    const unsubscribe = useSessionConversationStore.subscribe(listener);
+
+    useSessionConversationStore.getState().updateConversation(sessionId, {
+      ...original,
+      startTime: new Date(original.startTime),
+      lastActivity: new Date(original.lastActivity),
+      messages: original.messages.map(message => ({
+        ...message,
+        timestamp: new Date(message.timestamp),
+        metadata: { ...(message.metadata as Record<string, unknown>) },
+      })),
+      sessionContext: { ...original.sessionContext },
+    });
+
+    expect(listener).not.toHaveBeenCalled();
+    unsubscribe();
+  });
+
+  it('orders a final reply after older reasoning by canonical timeline sequence', () => {
+    const sessionId = 'session-causal-final';
+    useSessionConversationStore.getState().updateConversation(
+      sessionId,
+      makeConversation(sessionId, [
+        {
+          id: `${sessionId}:agent-1:message:11`,
+          role: 'assistant',
+          content: 'Final reply to the user',
+          timestamp: new Date('2026-08-30T17:00:00.000Z'),
+          messageType: 'message',
+          metadata: { timelineSequence: 11, source: 'respond_to_user' },
+        },
+        {
+          id: `${sessionId}:agent-1:message:10`,
+          role: 'assistant',
+          content: 'Older thinking text',
+          timestamp: new Date('2026-08-30T17:00:01.000Z'),
+          messageType: 'thought',
+          metadata: { timelineSequence: 10 },
+        },
+      ])
+    );
+
+    const messages = useSessionConversationStore.getState().conversations[sessionId].messages;
+    expect(messages.map(message => message.content)).toEqual([
+      'Older thinking text',
+      'Final reply to the user',
+    ]);
+    expect(messages.at(-1)?.metadata).toMatchObject({ source: 'respond_to_user' });
+  });
 });

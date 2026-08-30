@@ -8,6 +8,8 @@ import {
 } from './dedupeSessionMessages';
 import { reconcileAuthoritativeApprovalClear } from './reconcileAuthoritativeApprovalClear';
 import { resolveConversationAgentIdentity } from './resolveConversationAgentIdentity';
+import { sortMessagesByCausalOrder } from './sessionMessageOrder';
+import { areStructurallyEqual } from './structuralEqual';
 
 type SessionContext = SessionConversation['sessionContext'];
 type LastDialogKind = SessionContext['lastDialogKind'];
@@ -142,7 +144,7 @@ const reviveConversation = (value: unknown): SessionConversation | null => {
     id: sessionId,
     startTime: reviveDate(record.startTime),
     lastActivity: reviveDate(record.lastActivity),
-    messages,
+    messages: sortMessagesByCausalOrder(messages),
     toolExecutions,
   };
 };
@@ -312,10 +314,10 @@ const resolveDialogKindFromMessage = (message: SessionMessage): LastDialogKind =
 };
 
 const dialogKindPriority: Record<string, number> = {
-  spoken: 4,
-  tool: 3,
+  spoken: 5,
+  assistant: 4,
   reasoning: 2,
-  assistant: 1,
+  tool: 1,
   system: 0,
   other: 0,
 };
@@ -368,7 +370,12 @@ export const mergeSessionContext = (
       resolvedDialogKind = existing.lastDialogKind ?? undefined;
       resolvedDialogUpdatedAt = existing.lastDialogUpdatedAt ?? undefined;
       resolvedDialogAudioPath = existing.lastDialogAudioPath ?? null;
-    } else if (incomingUpdatedAt >= existingUpdatedAt) {
+    } else if (
+      incomingUpdatedAt > existingUpdatedAt ||
+      (incomingUpdatedAt === existingUpdatedAt &&
+        getDialogKindPriority(incoming.lastDialogKind) >=
+          getDialogKindPriority(existing.lastDialogKind))
+    ) {
       resolvedDialogContent = incoming.lastDialogContent ?? null;
       resolvedDialogKind = incoming.lastDialogKind ?? undefined;
       resolvedDialogUpdatedAt = incoming.lastDialogUpdatedAt ?? undefined;
@@ -418,14 +425,15 @@ const preferMessageForDuplicate = (
     : typeof preferred.clientMessageId === 'string'
       ? preferred.clientMessageId.trim()
       : '';
+  const resolvedStatus =
+    preferred.status === 'queued' && candidate.status !== 'queued'
+      ? candidate.status
+      : preferred.status;
   return {
     ...preferred,
     ...(explicitId ? { id: explicitId } : {}),
     ...(clientMessageId ? { clientMessageId } : {}),
-    status:
-      preferred.status === 'queued' && candidate.status !== 'queued'
-        ? candidate.status
-        : preferred.status,
+    ...(resolvedStatus !== undefined ? { status: resolvedStatus } : {}),
   };
 };
 
@@ -519,12 +527,14 @@ export const mergeConversationPreservingLocalState = (
   if (!existing) {
     return {
       ...sanitizedConversation,
-      messages: dedupeMessages(sanitizedConversation.messages ?? []),
+      messages: sortMessagesByCausalOrder(dedupeMessages(sanitizedConversation.messages ?? [])),
       ...(mergedSessionContext ? { sessionContext: mergedSessionContext } : {}),
     };
   }
 
-  let nextMessages = dedupeMessages(sanitizedConversation.messages ?? []);
+  let nextMessages = sortMessagesByCausalOrder(
+    dedupeMessages(sanitizedConversation.messages ?? [])
+  );
   const existingMessages = existing.messages ?? [];
   const incomingKeys = new Set(nextMessages.flatMap(getMessageIdentityKeys));
   const incomingClientIds = new Set<string>();
@@ -574,35 +584,10 @@ export const mergeConversationPreservingLocalState = (
     // previous newest page that would freeze the transcript at an earlier point.
     return timestamp < incomingWindowStart || timestamp > incomingWindowEnd;
   });
-  const mergedMessages = dedupeMessages(
-    preservedMessages.length === 0
-      ? nextMessages
-      : [...nextMessages, ...preservedMessages]
-          .map((message, index) => ({ message, index }))
-          .sort((left, right) => {
-            const leftTimestamp = normalizeDialogTimestamp(left.message.timestamp);
-            const rightTimestamp = normalizeDialogTimestamp(right.message.timestamp);
-            if (leftTimestamp !== rightTimestamp) {
-              return leftTimestamp - rightTimestamp;
-            }
-            const resolveSequence = (message: SessionMessage): number | null => {
-              const metadata = message.metadata as Record<string, unknown> | undefined;
-              const explicitSequence = metadata?.timelineSequence ?? metadata?.sequence;
-              if (typeof explicitSequence === 'number' && Number.isFinite(explicitSequence)) {
-                return Math.trunc(explicitSequence);
-              }
-              const messageId = getExplicitMessageId(message);
-              const match = messageId.match(/:message:(\d+)$/);
-              return match ? Number.parseInt(match[1]!, 10) : null;
-            };
-            const leftSequence = resolveSequence(left.message);
-            const rightSequence = resolveSequence(right.message);
-            if (leftSequence !== null && rightSequence !== null && leftSequence !== rightSequence) {
-              return leftSequence - rightSequence;
-            }
-            return left.index - right.index;
-          })
-          .map(entry => entry.message)
+  const mergedMessages = sortMessagesByCausalOrder(
+    dedupeMessages(
+      preservedMessages.length === 0 ? nextMessages : [...nextMessages, ...preservedMessages]
+    )
   );
   const mergedToolExecutions = mergeSessionToolExecutions(
     existing.toolExecutions ?? [],
@@ -682,6 +667,9 @@ export const useSessionConversationStore = create<SessionConversationState>()((s
     set(state => {
       const existing = state.conversations[sessionId];
       const nextConversation = mergeConversationPreservingLocalState(existing, conversation);
+      if (existing && areStructurallyEqual(existing, nextConversation)) {
+        return state;
+      }
       const conversations = upsertConversationWithLru(
         state.conversations,
         sessionId,
