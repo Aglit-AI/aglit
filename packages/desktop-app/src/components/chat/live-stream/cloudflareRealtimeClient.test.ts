@@ -119,7 +119,86 @@ const makeMediaStream = (): MediaStream =>
   ({ getVideoTracks: () => [{ kind: 'video' }] }) as unknown as MediaStream;
 
 describe('Cloudflare Realtime remote desktop client', () => {
-  it('publishes one simulcast track and attaches multiple viewer input channels', async () => {
+  it('delivers mouse movement from a newly attached viewer to the native publisher', async () => {
+    jest.useFakeTimers();
+    try {
+      const publisherApi = makeApi();
+      const viewerApi = makeApi();
+      const publisherPeer = new FakePeer();
+      const viewerPeer = new FakePeer();
+      const onInput = jest.fn().mockResolvedValue(undefined);
+      const publisher = new CloudflareRealtimePublisher({
+        api: publisherApi,
+        correlationId: 'publisher:mouse-movement-e2e',
+        createPeer: () => publisherPeer as unknown as RTCPeerConnection,
+        onInput,
+      });
+      const viewer = new CloudflareRealtimeViewer({
+        api: viewerApi,
+        correlationId: 'viewer:mouse-movement-e2e',
+        createPeer: () => viewerPeer as unknown as RTCPeerConnection,
+        getSource: async () => ({
+          publisherSessionId: 'publisher-session',
+          videoTrackName: 'desktop-video',
+        }),
+        viewerEmail: 'allen@aglit.ai',
+      });
+
+      await publisher.connect(makeMediaStream());
+      await viewer.connect();
+      await publisher.attachViewerInput('session-1');
+      const publisherChannel = publisherPeer.channels.find(
+        channel => channel.label === 'aglit-remote-desktop-input-v1'
+      )!;
+      const viewerChannel = viewerPeer.channels.find(
+        channel => channel.label === 'aglit-remote-desktop-input-v1'
+      )!;
+      publisherChannel.send = payload => {
+        publisherChannel.sent.push(payload);
+        void Promise.resolve().then(() => viewerChannel.emit('message', { data: payload }));
+      };
+      viewerChannel.send = payload => {
+        viewerChannel.sent.push(payload);
+        void Promise.resolve().then(() => publisherChannel.emit('message', { data: payload }));
+      };
+
+      viewer.nudgeInputHandshake({ recoverStaleInput: false });
+      for (
+        let attempt = 0;
+        attempt < 30 && viewer.inputTransport.readyState !== 'open';
+        attempt += 1
+      ) {
+        await Promise.resolve();
+      }
+      expect(viewerApi.addDataChannels).toHaveBeenCalledWith({
+        sessionId: 'session-1',
+        dataChannels: [
+          {
+            location: 'remote',
+            sessionId: 'publisher-session',
+            dataChannelName: 'aglit-remote-desktop-input-v1',
+            canReply: true,
+          },
+        ],
+      });
+      expect(viewer.inputTransport.readyState).toBe('open');
+
+      viewer.inputTransport.send(JSON.stringify({ type: 'move', seq: 42, x: 321, y: 654 }));
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(onInput).toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'move', seq: 42, x: 321, y: 654 }),
+        'session-1'
+      );
+      await viewer.close();
+      await publisher.close();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('publishes one video track and routes multiple viewers through one shared input channel', async () => {
     const api = makeApi();
     const peer = new FakePeer();
     const onInput = jest.fn().mockResolvedValue(undefined);
@@ -135,37 +214,24 @@ describe('Cloudflare Realtime remote desktop client', () => {
     await publisher.attachViewerInput('viewer-2');
 
     expect(api.addTracks).toHaveBeenCalledTimes(1);
-    expect(api.addDataChannels).toHaveBeenCalledWith(
-      expect.objectContaining({
-        dataChannels: [
-          {
-            location: 'remote',
-            sessionId: 'viewer-1',
-            dataChannelName: 'aglit-remote-desktop-input-v1',
-          },
-        ],
-      })
-    );
-    expect(api.addDataChannels).toHaveBeenCalledWith(
-      expect.objectContaining({
-        dataChannels: [
-          {
-            location: 'remote',
-            sessionId: 'viewer-2',
-            dataChannelName: 'aglit-remote-desktop-input-v1',
-          },
-        ],
-      })
-    );
+    expect(api.addDataChannels).toHaveBeenCalledTimes(1);
+    expect(api.addDataChannels).toHaveBeenCalledWith({
+      sessionId: 'session-1',
+      dataChannels: [
+        { location: 'local', dataChannelName: 'aglit-remote-desktop-cursor-v1' },
+        { location: 'local', dataChannelName: 'aglit-remote-desktop-input-v1' },
+      ],
+    });
 
     const inputChannels = peer.channels.filter(
       channel => channel.label === 'aglit-remote-desktop-input-v1'
     );
-    const viewerOneChannel = inputChannels[0]!;
-    const viewerTwoChannel = inputChannels[1]!;
-    viewerOneChannel.emit('open');
-    viewerOneChannel.emit('message', { data: JSON.stringify({ type: 'click', x: 10, y: 20 }) });
-    expect(viewerOneChannel.sent).toEqual(
+    const sharedInputChannel = inputChannels[0]!;
+    sharedInputChannel.emit('open');
+    sharedInputChannel.emit('message', {
+      data: JSON.stringify({ type: 'click', viewerSessionId: 'viewer-1', x: 10, y: 20 }),
+    });
+    expect(sharedInputChannel.sent).toEqual(
       expect.arrayContaining([
         'ack',
         JSON.stringify({
@@ -178,26 +244,30 @@ describe('Cloudflare Realtime remote desktop client', () => {
     );
     expect(onInput).toHaveBeenCalledWith({ type: 'click', x: 10, y: 20 }, 'viewer-1');
 
-    viewerOneChannel.emit('message', {
+    sharedInputChannel.emit('message', {
       data: JSON.stringify({
         type: 'inputControlHello',
+        viewerSessionId: 'viewer-1',
         protocolVersion: 2,
         sentAt: Date.now(),
         email: 'allen@aglit.ai',
       }),
     });
-    viewerTwoChannel.emit('message', {
+    sharedInputChannel.emit('message', {
       data: JSON.stringify({
         type: 'inputControlHello',
+        viewerSessionId: 'viewer-2',
         protocolVersion: 2,
         sentAt: Date.now(),
         email: 'maya@aglit.ai',
       }),
     });
-    viewerTwoChannel.emit('message', { data: JSON.stringify({ type: 'click', x: 40, y: 50 }) });
+    sharedInputChannel.emit('message', {
+      data: JSON.stringify({ type: 'click', viewerSessionId: 'viewer-2', x: 40, y: 50 }),
+    });
     expect(onInput).not.toHaveBeenCalledWith({ type: 'click', x: 40, y: 50 }, 'viewer-2');
     expect(
-      viewerTwoChannel.sent
+      sharedInputChannel.sent
         .map(value => {
           try {
             return JSON.parse(value);
@@ -208,13 +278,20 @@ describe('Cloudflare Realtime remote desktop client', () => {
         .some(value => value?.type === 'inputAck' && value.status === 'not-controller')
     ).toBe(true);
 
-    viewerTwoChannel.emit('message', {
-      data: JSON.stringify({ type: 'takeControl', sentAt: Date.now(), email: 'maya@aglit.ai' }),
+    sharedInputChannel.emit('message', {
+      data: JSON.stringify({
+        type: 'takeControl',
+        viewerSessionId: 'viewer-2',
+        sentAt: Date.now(),
+        email: 'maya@aglit.ai',
+      }),
     });
-    viewerTwoChannel.emit('message', { data: JSON.stringify({ type: 'click', x: 60, y: 70 }) });
+    sharedInputChannel.emit('message', {
+      data: JSON.stringify({ type: 'click', viewerSessionId: 'viewer-2', x: 60, y: 70 }),
+    });
     expect(onInput).toHaveBeenCalledWith({ type: 'click', x: 60, y: 70 }, 'viewer-2');
     expect(
-      viewerOneChannel.sent
+      sharedInputChannel.sent
         .map(value => {
           try {
             return JSON.parse(value);
@@ -247,44 +324,43 @@ describe('Cloudflare Realtime remote desktop client', () => {
     const inputChannels = peer.channels.filter(
       channel => channel.label === 'aglit-remote-desktop-input-v1'
     );
-    const ownerChannel = inputChannels[0]!;
-    const otherChannel = inputChannels[1]!;
-    ownerChannel.emit('open');
-    otherChannel.emit('open');
-    ownerChannel.emit('message', {
+    const sharedInputChannel = inputChannels[0]!;
+    sharedInputChannel.emit('open');
+    sharedInputChannel.emit('message', {
       data: JSON.stringify({
         type: 'inputControlHello',
+        viewerSessionId: 'viewer-1',
         protocolVersion: 2,
         sentAt: Date.now(),
         email: 'allen@aglit.ai',
       }),
     });
-    otherChannel.emit('message', {
+    sharedInputChannel.emit('message', {
       data: JSON.stringify({
         type: 'inputControlHello',
+        viewerSessionId: 'viewer-2',
         protocolVersion: 2,
         sentAt: Date.now(),
         email: 'maya@aglit.ai',
       }),
     });
 
-    ownerChannel.readyState = 'closed';
-    ownerChannel.emit('close');
     await publisher.attachViewerInput('viewer-1-reconnect');
-    const reconnectChannel = peer.channels
-      .filter(channel => channel.label === 'aglit-remote-desktop-input-v1')
-      .at(-1)!;
-    reconnectChannel.emit('open');
-    reconnectChannel.emit('message', {
+    sharedInputChannel.emit('message', {
       data: JSON.stringify({
         type: 'inputControlHello',
+        viewerSessionId: 'viewer-1-reconnect',
         protocolVersion: 2,
         sentAt: Date.now(),
         email: 'allen@aglit.ai',
       }),
     });
-    reconnectChannel.emit('message', { data: JSON.stringify({ type: 'move', x: 8, y: 9 }) });
-    otherChannel.emit('message', { data: JSON.stringify({ type: 'move', x: 3, y: 4 }) });
+    sharedInputChannel.emit('message', {
+      data: JSON.stringify({ type: 'move', viewerSessionId: 'viewer-1-reconnect', x: 8, y: 9 }),
+    });
+    sharedInputChannel.emit('message', {
+      data: JSON.stringify({ type: 'move', viewerSessionId: 'viewer-2', x: 3, y: 4 }),
+    });
     await Promise.resolve();
     await Promise.resolve();
 
@@ -466,7 +542,7 @@ describe('Cloudflare Realtime remote desktop client', () => {
     }
 
     expect(api.addTracks).toHaveBeenCalledTimes(1);
-    expect(api.establishDataChannelTransport).toHaveBeenCalledWith({ sessionId: 'session-2' });
+    expect(api.establishDataChannelTransport).toHaveBeenCalledWith({ sessionId: 'session-1' });
     expect(api.addDataChannels).toHaveBeenCalledTimes(1);
     expect(viewer.inputTransport.readyState).toBe('open');
   });

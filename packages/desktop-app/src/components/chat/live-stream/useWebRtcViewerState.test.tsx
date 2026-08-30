@@ -1,8 +1,13 @@
+/** @jest-environment jsdom */
 import { useEffect } from 'react';
 
 import { act, render } from '@testing-library/react';
 
-import { WEBRTC_HIDDEN_TAB_GRACE_MS, useWebRtcViewerState } from './useWebRtcViewerState';
+import {
+  WEBRTC_HIDDEN_IDLE_TIMEOUT_MS,
+  WEBRTC_VIEWER_ACTIVITY_EVENT,
+  useWebRtcViewerState,
+} from './useWebRtcViewerState';
 
 type ViewerStateControls = ReturnType<typeof useWebRtcViewerState>;
 
@@ -98,43 +103,57 @@ describe('useWebRtcViewerState visibility lifecycle', () => {
     );
   };
 
-  it('keeps a healthy viewer connected during a brief tab switch', () => {
+  it('keeps a hidden viewer alive until its idle lease expires', () => {
     renderHarness();
 
     act(() => {
       visibilityState = 'hidden';
       document.dispatchEvent(new Event('visibilitychange'));
-      jest.advanceTimersByTime(WEBRTC_HIDDEN_TAB_GRACE_MS - 1);
     });
 
     expect(controls?.webRtcClientActive).toBe(true);
-  });
-
-  it('cancels hidden-tab teardown when the viewer returns before the grace period', () => {
-    renderHarness();
 
     act(() => {
-      visibilityState = 'hidden';
-      document.dispatchEvent(new Event('visibilitychange'));
-      jest.advanceTimersByTime(WEBRTC_HIDDEN_TAB_GRACE_MS - 1);
-      visibilityState = 'visible';
-      document.dispatchEvent(new Event('visibilitychange'));
+      jest.advanceTimersByTime(WEBRTC_HIDDEN_IDLE_TIMEOUT_MS - 1);
+    });
+    expect(controls?.webRtcClientActive).toBe(true);
+
+    act(() => {
       jest.advanceTimersByTime(1);
     });
-
-    expect(controls?.webRtcClientActive).toBe(true);
+    expect(controls?.webRtcClientActive).toBe(false);
   });
 
-  it('releases the viewer after the hidden-tab grace period expires', () => {
+  it('renews the hidden idle lease when background automation is active', () => {
     renderHarness();
 
     act(() => {
       visibilityState = 'hidden';
       document.dispatchEvent(new Event('visibilitychange'));
-      jest.advanceTimersByTime(WEBRTC_HIDDEN_TAB_GRACE_MS);
+      jest.advanceTimersByTime(WEBRTC_HIDDEN_IDLE_TIMEOUT_MS - 1);
+      window.dispatchEvent(new Event(WEBRTC_VIEWER_ACTIVITY_EVENT));
+      jest.advanceTimersByTime(WEBRTC_HIDDEN_IDLE_TIMEOUT_MS - 1);
     });
 
+    expect(controls?.webRtcClientActive).toBe(true);
+
+    act(() => {
+      jest.advanceTimersByTime(1);
+    });
     expect(controls?.webRtcClientActive).toBe(false);
+  });
+
+  it('reactivates the viewer when the tab becomes visible again', () => {
+    renderHarness();
+
+    act(() => {
+      visibilityState = 'hidden';
+      document.dispatchEvent(new Event('visibilitychange'));
+      visibilityState = 'visible';
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+
+    expect(controls?.webRtcClientActive).toBe(true);
   });
 
   it('releases immediately for a true document unload', () => {

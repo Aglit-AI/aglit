@@ -588,8 +588,23 @@ export class CloudflareRealtimePublisher {
     this.volatileInputPending.delete(coalesceKey);
     this.volatileInputInFlight.add(coalesceKey);
     const { packet, viewerSessionId } = pending;
+    const acknowledge = (status: RemoteDesktopInputAck['status']): void => {
+      const channel = this.inputChannel;
+      if (!channel || channel.readyState !== 'open') return;
+      channel.send(
+        JSON.stringify({
+          type: 'inputAck',
+          status,
+          hostReceivedAt: Date.now(),
+          ...(typeof packet.inputDebugId === 'string' ? { inputDebugId: packet.inputDebugId } : {}),
+          ...(typeof packet.seq === 'number' ? { seq: packet.seq } : {}),
+        } satisfies RemoteDesktopInputAck)
+      );
+    };
     return Promise.resolve(this.options.onInput(packet, viewerSessionId))
+      .then(() => acknowledge('accepted'))
       .catch(error => {
+        acknowledge('failed');
         console.warn('[CloudflareRealtimePublisher] Input dispatch failed', {
           viewerSessionId,
           type: packet.type,

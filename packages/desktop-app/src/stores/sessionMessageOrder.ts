@@ -12,7 +12,7 @@ const toTimestamp = (value: unknown): number => {
   return Number.isNaN(parsed) ? 0 : parsed;
 };
 
-const resolveSequence = (message: SessionMessage): number | null => {
+export const resolveMessageTimelineSequence = (message: SessionMessage): number | null => {
   const metadata = message.metadata as Record<string, unknown> | undefined;
   const candidates = [
     (message as SequencedSessionMessage).sequence,
@@ -33,8 +33,8 @@ export const sortMessagesByCausalOrder = (messages: SessionMessage[]): SessionMe
   messages
     .map((message, index) => ({ message, index }))
     .sort((left, right) => {
-      const leftSequence = resolveSequence(left.message);
-      const rightSequence = resolveSequence(right.message);
+      const leftSequence = resolveMessageTimelineSequence(left.message);
+      const rightSequence = resolveMessageTimelineSequence(right.message);
       if (leftSequence !== null && rightSequence !== null && leftSequence !== rightSequence) {
         return leftSequence - rightSequence;
       }

@@ -9,12 +9,11 @@ type UseWebRtcViewerStateOptions = {
   streamId?: string | null;
 };
 
-// A decoded desktop stream is one of the most expensive things a background tab can
-// retain. Keep it alive for ten minutes after a tab becomes hidden so ordinary tab
-// switches do not tear down the viewer. The player captures its current frame before
-// this expires, so a later return still has an immediate visual placeholder while a
-// fresh viewer attaches to the warm publisher.
-export const WEBRTC_HIDDEN_TAB_GRACE_MS = 10 * 60_000;
+// Background automation must be able to keep using a live desktop stream, but an abandoned
+// mini-chat must not decode video indefinitely. Any real or synthetic interaction renews this
+// lease; a true unload still tears the viewer down immediately.
+export const WEBRTC_HIDDEN_IDLE_TIMEOUT_MS = 2 * 60_000;
+export const WEBRTC_VIEWER_ACTIVITY_EVENT = 'aglitRemoteDesktopViewerActivity';
 
 export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerStateOptions) => {
   const [webRtcRemoteStream, setWebRtcRemoteStream] = useState<MediaStream | null>(null);
@@ -44,7 +43,7 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
   const webRtcVideoRef = useRef<HTMLVideoElement | null>(null);
   const webRtcConnectTimeoutRef = useRef<number | null>(null);
   const webRtcRestartTimerRef = useRef<number | null>(null);
-  const webRtcHiddenTabTimerRef = useRef<number | null>(null);
+  const webRtcHiddenIdleTimerRef = useRef<number | null>(null);
   const webRtcInstanceTokenRef = useRef(0);
   const webRtcSoftRetryCountRef = useRef(0);
   const webRtcStateKey = useMemo(
@@ -88,41 +87,49 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
       });
     };
 
-    const cancelHiddenTabTeardown = () => {
-      if (webRtcHiddenTabTimerRef.current === null) {
+    const cancelHiddenIdleTimer = () => {
+      if (webRtcHiddenIdleTimerRef.current === null) {
         return;
       }
-      window.clearTimeout(webRtcHiddenTabTimerRef.current);
-      webRtcHiddenTabTimerRef.current = null;
+      window.clearTimeout(webRtcHiddenIdleTimerRef.current);
+      webRtcHiddenIdleTimerRef.current = null;
     };
 
-    const scheduleHiddenTabTeardown = () => {
-      if (webRtcHiddenTabTimerRef.current !== null) {
+    const renewHiddenIdleLease = () => {
+      cancelHiddenIdleTimer();
+      if (document.visibilityState === 'visible') {
+        setWebRtcClientActive(computeIsActive());
         return;
       }
-      webRtcHiddenTabTimerRef.current = window.setTimeout(() => {
-        webRtcHiddenTabTimerRef.current = null;
-        if (!computeIsActive()) {
+      setWebRtcClientActive(true);
+      webRtcHiddenIdleTimerRef.current = window.setTimeout(() => {
+        webRtcHiddenIdleTimerRef.current = null;
+        if (document.visibilityState !== 'visible') {
           setWebRtcClientActive(false);
         }
-      }, WEBRTC_HIDDEN_TAB_GRACE_MS);
+      }, WEBRTC_HIDDEN_IDLE_TIMEOUT_MS);
     };
 
     const updateActiveState = () => {
       if (computeIsActive()) {
-        cancelHiddenTabTeardown();
+        cancelHiddenIdleTimer();
         setWebRtcClientActive(true);
         return;
       }
-      scheduleHiddenTabTeardown();
+      if (document.visibilityState !== 'visible') {
+        renewHiddenIdleLease();
+        return;
+      }
+      cancelHiddenIdleTimer();
+      setWebRtcClientActive(false);
     };
 
     const handlePageHide = (event: PageTransitionEvent) => {
       if (event.persisted) {
-        scheduleHiddenTabTeardown();
+        renewHiddenIdleLease();
         return;
       }
-      cancelHiddenTabTeardown();
+      cancelHiddenIdleTimer();
       setWebRtcClientActive(false);
     };
 
@@ -131,17 +138,31 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
     window.addEventListener('pagehide', handlePageHide);
     window.addEventListener('pageshow', updateActiveState);
     window.addEventListener('focus', updateActiveState);
+    window.addEventListener('pointermove', renewHiddenIdleLease, { passive: true });
+    window.addEventListener('pointerdown', renewHiddenIdleLease, { passive: true });
+    window.addEventListener('keydown', renewHiddenIdleLease);
+    window.addEventListener('wheel', renewHiddenIdleLease, { passive: true });
+    window.addEventListener('touchstart', renewHiddenIdleLease, { passive: true });
+    window.addEventListener('input', renewHiddenIdleLease);
+    window.addEventListener(WEBRTC_VIEWER_ACTIVITY_EVENT, renewHiddenIdleLease);
     window.addEventListener(
       'aglitMobileAppStateChange',
       updateActiveState as unknown as EventListener
     );
 
     return () => {
-      cancelHiddenTabTeardown();
+      cancelHiddenIdleTimer();
       document.removeEventListener('visibilitychange', updateActiveState);
       window.removeEventListener('pagehide', handlePageHide);
       window.removeEventListener('pageshow', updateActiveState);
       window.removeEventListener('focus', updateActiveState);
+      window.removeEventListener('pointermove', renewHiddenIdleLease);
+      window.removeEventListener('pointerdown', renewHiddenIdleLease);
+      window.removeEventListener('keydown', renewHiddenIdleLease);
+      window.removeEventListener('wheel', renewHiddenIdleLease);
+      window.removeEventListener('touchstart', renewHiddenIdleLease);
+      window.removeEventListener('input', renewHiddenIdleLease);
+      window.removeEventListener(WEBRTC_VIEWER_ACTIVITY_EVENT, renewHiddenIdleLease);
       window.removeEventListener(
         'aglitMobileAppStateChange',
         updateActiveState as unknown as EventListener

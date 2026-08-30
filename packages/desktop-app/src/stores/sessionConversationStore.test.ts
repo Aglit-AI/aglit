@@ -341,4 +341,41 @@ describe('sessionConversationStore', () => {
     ]);
     expect(messages.at(-1)?.metadata).toMatchObject({ source: 'respond_to_user' });
   });
+
+  it('does not let late stale hydration replace a cached terminal reply', () => {
+    const sessionId = 'session-terminal-wins-over-stale-hydration';
+    const terminal = makeConversation(sessionId, [
+      {
+        id: `${sessionId}:agent-1:message:20`,
+        role: 'assistant',
+        content: 'Terminal reply reached last night',
+        timestamp: new Date('2026-08-30T06:00:00.000Z'),
+        messageType: 'message',
+        metadata: { timelineSequence: 20, source: 'respond_to_user' },
+      },
+    ]);
+    useSessionConversationStore.getState().updateConversation(sessionId, terminal);
+
+    useSessionConversationStore.getState().updateConversation(
+      sessionId,
+      makeConversation(sessionId, [
+        {
+          id: `${sessionId}:agent-1:message:19`,
+          role: 'assistant',
+          content: 'Earlier reasoning state',
+          timestamp: new Date('2026-08-30T06:00:01.000Z'),
+          messageType: 'thought',
+          metadata: { timelineSequence: 19 },
+        },
+      ])
+    );
+
+    const refreshed = useSessionConversationStore.getState().conversations[sessionId];
+    expect(refreshed.messages.at(-1)?.content).toBe('Terminal reply reached last night');
+    expect(refreshed.messages.at(-1)?.metadata).toMatchObject({
+      timelineSequence: 20,
+      source: 'respond_to_user',
+    });
+    expect(refreshed.lastActivity).toEqual(terminal.lastActivity);
+  });
 });

@@ -8,7 +8,7 @@ import {
 } from './dedupeSessionMessages';
 import { reconcileAuthoritativeApprovalClear } from './reconcileAuthoritativeApprovalClear';
 import { resolveConversationAgentIdentity } from './resolveConversationAgentIdentity';
-import { sortMessagesByCausalOrder } from './sessionMessageOrder';
+import { resolveMessageTimelineSequence, sortMessagesByCausalOrder } from './sessionMessageOrder';
 import { areStructurallyEqual } from './structuralEqual';
 
 type SessionContext = SessionConversation['sessionContext'];
@@ -520,11 +520,11 @@ export const mergeConversationPreservingLocalState = (
   const sanitizedConversation = stripConversationHeavyToolData(
     stripConversationSnapshots(incoming)
   );
-  const mergedSessionContext = mergeSessionContext(
-    existing?.sessionContext,
-    sanitizedConversation.sessionContext
-  );
   if (!existing) {
+    const mergedSessionContext = mergeSessionContext(
+      undefined,
+      sanitizedConversation.sessionContext
+    );
     return {
       ...sanitizedConversation,
       messages: sortMessagesByCausalOrder(dedupeMessages(sanitizedConversation.messages ?? [])),
@@ -536,6 +536,20 @@ export const mergeConversationPreservingLocalState = (
     dedupeMessages(sanitizedConversation.messages ?? [])
   );
   const existingMessages = existing.messages ?? [];
+  const maxSequence = (messages: SessionMessage[]): number | null =>
+    messages.reduce<number | null>((highest, message) => {
+      const sequence = resolveMessageTimelineSequence(message);
+      return sequence !== null && (highest === null || sequence > highest) ? sequence : highest;
+    }, null);
+  const incomingMaxSequence = maxSequence(nextMessages);
+  const existingMaxSequence = maxSequence(existingMessages);
+  const incomingSnapshotPrecedesExisting =
+    incomingMaxSequence !== null &&
+    existingMaxSequence !== null &&
+    incomingMaxSequence < existingMaxSequence;
+  const mergedSessionContext = incomingSnapshotPrecedesExisting
+    ? mergeSessionContext(sanitizedConversation.sessionContext, existing.sessionContext)
+    : mergeSessionContext(existing.sessionContext, sanitizedConversation.sessionContext);
   const incomingKeys = new Set(nextMessages.flatMap(getMessageIdentityKeys));
   const incomingClientIds = new Set<string>();
   nextMessages.forEach(message => {
@@ -551,7 +565,9 @@ export const mergeConversationPreservingLocalState = (
   const incomingWindowEnd = incomingTimestamps.length > 0 ? Math.max(...incomingTimestamps) : 0;
   const incomingIsPartialNewestPage = hasPartialMessageWindow(sanitizedConversation);
   const shouldPreserveExistingMessages =
-    existingMessages.length > nextMessages.length || incomingIsPartialNewestPage;
+    existingMessages.length > nextMessages.length ||
+    incomingIsPartialNewestPage ||
+    incomingSnapshotPrecedesExisting;
   const preservedMessages = existingMessages.filter(message => {
     if (message.clientMessageId && incomingClientIds.has(message.clientMessageId)) {
       return false;
@@ -602,6 +618,7 @@ export const mergeConversationPreservingLocalState = (
 
   return {
     ...sanitizedConversation,
+    ...(incomingSnapshotPrecedesExisting ? { lastActivity: existing.lastActivity } : {}),
     ...resolveConversationAgentIdentity(existing, sanitizedConversation),
     messages: mergedMessages,
     toolExecutions: reconciledApprovalState.toolExecutions,

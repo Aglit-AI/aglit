@@ -29,10 +29,7 @@ import {
   shouldReconnectCloudflareRealtimeOnIceDisconnected,
   shouldReplaceCloudflareRealtimeMediaSession,
 } from './cloudflareRealtimeReconnectPolicy';
-import {
-  viewerHasRemoteDesktopControl,
-  viewerReclaimsRemoteDesktopControlOnHello,
-} from './remoteDesktopInputControl';
+import { viewerHasRemoteDesktopControl } from './remoteDesktopInputControl';
 
 const RECONNECT_DELAY_MS = 1_500;
 const RECONNECT_MAX_DELAY_MS = 15_000;
@@ -103,7 +100,6 @@ export class CloudflareRealtimeViewer {
   private sessionId: string | null = null;
   private publisherSessionId: string | null = null;
   private canReplyGranted = false;
-  private grantReplyOperation: { sessionId: string; promise: Promise<void> } | null = null;
   private lastControlState: RemoteDesktopInputControlState | null = null;
   private controlPlanePromise: Promise<void> | null = null;
   private reconnectTimer: number | null = null;
@@ -381,12 +377,8 @@ export class CloudflareRealtimeViewer {
     this.sessionId = null;
     this.disposePeer();
     if (previousSessionId) {
-      // Cloudflare serializes mutations per realtime session. Starting the replacement while
-      // close is still in flight lets a late canReply grant or renegotiation target the retired
-      // session and can make the SFU reject both generations. The public API request already has
-      // its own network timeout, so await its actual settlement instead of racing it with a short
-      // client-only timeout that leaves the request running in the background.
-      await this.grantReplyOperation?.promise;
+      // Cloudflare serializes mutations per realtime session. Finish closing the old subscriber
+      // before creating its replacement so late renegotiation cannot target both generations.
       await (this.options.api.closeSession?.(previousSessionId) ?? Promise.resolve()).catch(
         error => {
           console.warn(
@@ -544,12 +536,12 @@ export class CloudflareRealtimeViewer {
       if (!publisherSessionId) {
         throw new Error('Cloudflare Realtime publisher source is not ready');
       }
-      // Attach without claiming the publisher channel's single reply slot. A different
-      // browser may already control this desktop, and Cloudflare rejects a second remote
-      // attachment that asks for canReply during creation. Once this negotiated channel is
-      // open, maybeGrantInputReply uses the existing ownership flow to claim or transfer
-      // control independently of the video subscription.
-      const claimReply = false;
+      // Cloudflare drops subscriber DataChannel writes unless canReply is enabled on the
+      // initial remote attachment. Do not depend on a later updateDataChannels mutation:
+      // that leaves video connected while every hello, heartbeat, click, and key is silently
+      // discarded when the mutation is rejected or races a reconnect. Product-level input
+      // ownership remains enforced by the publisher's viewerSessionId control state.
+      const claimReply = true;
       const channelResponse = await this.options.api.addDataChannels({
         sessionId,
         dataChannels: [
@@ -607,16 +599,7 @@ export class CloudflareRealtimeViewer {
           globalThis.clearTimeout(this.inputControlHelloTimer);
           this.inputControlHelloTimer = null;
         }
-        if (!this.canReplyGranted) {
-          if (!this.shouldGrantInputReply(this.lastControlState)) {
-            return;
-          }
-          // canReply controls the publisher-to-viewer response direction, not the
-          // viewer-to-publisher input path. Grant it in parallel so the host can
-          // receive the first hello (and accept input) immediately when SCTP opens
-          // instead of waiting for another public API round trip first.
-          void this.maybeGrantInputReply(this.lastControlState);
-        }
+        if (!this.canReplyGranted) return;
         const hello: RemoteDesktopInputControlHello = {
           type: 'inputControlHello',
           protocolVersion: 2,
@@ -812,25 +795,14 @@ export class CloudflareRealtimeViewer {
               bufferedAmount: channel.bufferedAmount,
               idleChannel,
             });
-            // readyState=open only proves that the browser accepted the local SCTP write.
-            // Cloudflare can revoke this viewer session's reply grant when another tab attaches,
-            // while send() keeps succeeding and silently drops every click/key before the host.
-            // A nonce-matched pong is the authoritative viewer -> publisher delivery proof.
-            // Disable this transport immediately so input uses the authenticated HTTP fallback
-            // while the exact viewer-session grant is refreshed.
+            // readyState=open only proves that the browser accepted the local SCTP write. A
+            // nonce-matched pong is the authoritative delivery proof. Replace this subscriber
+            // session instead of mutating canReply in place: provider update races were the source
+            // of paired 502s and permanently silent input channels.
             this.canReplyGranted = false;
             this.inputDeliveryReady = false;
             this.options.onInputStateChange?.(false);
-            void this.maybeGrantInputReply(this.lastControlState, { force: true }).then(() => {
-              if (
-                !this.closed &&
-                this.canReplyGranted &&
-                channel === this.inputChannel &&
-                channel.readyState === 'open'
-              ) {
-                this.startInputHeartbeat(channel);
-              }
-            });
+            void this.restartControlPlane('input-foreground-stale');
           }, INPUT_HEARTBEAT_TIMEOUT_MS);
         } catch (error) {
           console.warn('[CloudflareRealtimeViewer] Input heartbeat send failed', {
@@ -974,11 +946,9 @@ export class CloudflareRealtimeViewer {
         this.clearTakeControlRetry();
       }
       this.options.onInputControlState?.({ ...state, hasControl });
-      void this.maybeGrantInputReply(state).then(() => {
-        if (this.canReplyGranted && this.inputControlProtocolEnabled && this.inputChannel) {
-          this.startInputHeartbeat(this.inputChannel);
-        }
-      });
+      if (this.canReplyGranted && this.inputControlProtocolEnabled && this.inputChannel) {
+        this.startInputHeartbeat(this.inputChannel);
+      }
     }
   }
 
@@ -993,13 +963,11 @@ export class CloudflareRealtimeViewer {
       channelState: this.inputChannel?.readyState ?? null,
       protocolEnabled: this.inputControlProtocolEnabled,
     });
-    void this.maybeGrantInputReply(this.lastControlState).then(() => {
-      this.flushTakeControl();
-      this.scheduleTakeControlRetry();
-      if (this.canReplyGranted && this.inputControlProtocolEnabled && this.inputChannel) {
-        this.startInputHeartbeat(this.inputChannel);
-      }
-    });
+    this.flushTakeControl();
+    this.scheduleTakeControlRetry();
+    if (this.canReplyGranted && this.inputControlProtocolEnabled && this.inputChannel) {
+      this.startInputHeartbeat(this.inputChannel);
+    }
   }
 
   nudgeInputHandshake(options?: { recoverStaleInput?: boolean }): void {
@@ -1046,11 +1014,8 @@ export class CloudflareRealtimeViewer {
       void this.restartControlPlane('input-channel-error');
       return;
     }
-    if (this.shouldGrantInputReply(this.lastControlState)) {
-      void this.maybeGrantInputReply(this.lastControlState, { force: true });
-    }
     this.flushTakeControl();
-    if (this.canReplyGranted || this.shouldGrantInputReply(this.lastControlState)) {
+    if (this.canReplyGranted) {
       this.startInputHeartbeat(channel);
     }
     if (!recoverStaleInput) {
@@ -1134,80 +1099,6 @@ export class CloudflareRealtimeViewer {
     } catch {
       return payload;
     }
-  }
-
-  private shouldGrantInputReply(state: RemoteDesktopInputControlState | null): boolean {
-    if (this.pendingTakeControl) return true;
-    if (!state) {
-      // First handshake has to claim reply access so hello/heartbeats can leave
-      // this subscriber. Later state from the publisher revokes that if another
-      // viewer already owns the mouse.
-      return true;
-    }
-    return viewerReclaimsRemoteDesktopControlOnHello({
-      connectedEmails: state.connectedEmails,
-      ownerEmail: state.ownerEmail ?? null,
-      ownerViewerSessionId: state.ownerViewerSessionId,
-      viewerEmail: this.options.viewerEmail,
-      viewerSessionId: this.sessionId ?? '',
-    });
-  }
-
-  private async maybeGrantInputReply(
-    state: RemoteDesktopInputControlState | null,
-    options?: { force?: boolean }
-  ): Promise<void> {
-    if (this.closed || !this.shouldGrantInputReply(state)) return;
-    if (this.canReplyGranted && !options?.force) return;
-    const existingGrant = this.grantReplyOperation;
-    if (existingGrant?.sessionId === this.sessionId) {
-      // `force` means a settled grant may be refreshed. It must never duplicate the same
-      // in-flight provider mutation, which was the source of paired 502s and reconnect storms.
-      await existingGrant.promise;
-      return;
-    }
-    const update = this.options.api.updateDataChannels;
-    const publisherSessionId = this.publisherSessionId;
-    const sessionId = this.sessionId;
-    if (!update || !publisherSessionId || !sessionId) {
-      this.canReplyGranted = true;
-      return;
-    }
-    const operation = {
-      sessionId,
-      promise: Promise.resolve(),
-    };
-    operation.promise = (async () => {
-      await update({
-        sessionId,
-        dataChannels: [
-          {
-            location: 'remote',
-            sessionId: publisherSessionId,
-            dataChannelName: CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL,
-            canReply: true,
-          },
-        ],
-      });
-      if (!this.closed && this.sessionId === sessionId) {
-        this.canReplyGranted = true;
-      }
-    })()
-      .catch(error => {
-        if (this.closed || this.sessionId !== sessionId) {
-          return;
-        }
-        console.warn('[CloudflareRealtimeViewer] Failed to grant input channel reply', error);
-        this.emitDisconnectDiagnostic('input-reply-grant-failed', { error });
-        void this.restartControlPlane('input-reply-grant-failed');
-      })
-      .finally(() => {
-        if (this.grantReplyOperation === operation) {
-          this.grantReplyOperation = null;
-        }
-      });
-    this.grantReplyOperation = operation;
-    await operation.promise;
   }
 
   private restartControlPlane(reason: string): Promise<void> {
