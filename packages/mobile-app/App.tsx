@@ -671,12 +671,12 @@ function AppContent(): React.JSX.Element {
 
   usePushNotifications({
     hasSession,
+    remoteAuthBootstrapReady,
     userEmail,
     accessTokenVersion,
     getAuthHeaders: buildAuthHeaders,
-    encryptionKeysRef,
+    encryptionPublicKey: encryptionKeysRef.current?.publicKeyBase64?.trim() || null,
     pushTokenStorageKey: PUSH_TOKEN_STORAGE_KEY,
-    encryptionKeysStorageKey: ENCRYPTION_KEYS_STORAGE_KEY,
     apiBaseUrl: API_BASE_URL,
     appVersion: APP_VERSION,
     onNotificationsEnabledChange: setNotificationsEnabled,
@@ -1914,7 +1914,14 @@ function AppContent(): React.JSX.Element {
   ]);
 
   const repairMobileWebRemoteSessionAuthViaBindings = useCallback(
-    (reason?: string) => bootstrapOrRepairAnywhereAccessSession(reason),
+    (reason?: string, requestedDeviceId?: string) => {
+      const normalizedRequestedDeviceId = requestedDeviceId?.trim() || null;
+      if (normalizedRequestedDeviceId) {
+        activeRemoteDeviceIdRef.current = normalizedRequestedDeviceId;
+        setActiveRemoteDeviceId(normalizedRequestedDeviceId);
+      }
+      return bootstrapOrRepairAnywhereAccessSession(reason);
+    },
     []
   );
 

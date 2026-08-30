@@ -190,6 +190,13 @@ export async function registerDeviceWithBackend(
 ): Promise<boolean> {
   const { registration, authHeaders, userEmail, encryptionPublicKey, apiBaseUrl, appVersion } =
     options;
+  const normalizedEncryptionPublicKey = encryptionPublicKey?.trim() ?? '';
+  if (!normalizedEncryptionPublicKey) {
+    console.warn(
+      '[PushNotifications] Refusing to register a native push device without an encryption key'
+    );
+    return false;
+  }
   try {
     const publicApiClient = createMobilePublicApiClient(apiBaseUrl);
     const installationId = await getOrCreatePushInstallationId();
@@ -209,7 +216,7 @@ export async function registerDeviceWithBackend(
         deviceLabel,
         installationId,
         apnsEnvironment,
-        encryptionPublicKey: encryptionPublicKey ?? undefined,
+        encryptionPublicKey: normalizedEncryptionPublicKey,
         appVersion,
         osVersion: Platform.Version?.toString() ?? 'unknown',
       },

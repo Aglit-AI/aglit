@@ -519,11 +519,11 @@ export function useMobileChatWebViewBridge(props: any) {
             : null;
         const targetRemoteDeviceId =
           requestedRemoteDeviceId ?? resolveTargetDeviceId(mountedChatTarget, activeRemoteDeviceId);
-        const deviceRemoteSession =
+        let deviceRemoteSession =
           targetRemoteDeviceId && runtime.remoteSessionByDeviceRef?.current
             ? runtime.remoteSessionByDeviceRef.current[targetRemoteDeviceId]
             : null;
-        const hasCompleteDeviceRemoteSession = Boolean(
+        let hasCompleteDeviceRemoteSession = Boolean(
           deviceRemoteSession &&
           typeof deviceRemoteSession.sessionId === 'string' &&
           deviceRemoteSession.sessionId.trim().length > 0 &&
@@ -532,6 +532,25 @@ export function useMobileChatWebViewBridge(props: any) {
           typeof deviceRemoteSession.serverPublicKey === 'string' &&
           deviceRemoteSession.serverPublicKey.trim().length > 0
         );
+        if (
+          targetRemoteDeviceId &&
+          !hasCompleteDeviceRemoteSession &&
+          typeof repairRemoteSessionAuth === 'function'
+        ) {
+          const repaired = await repairRemoteSessionAuth('missing_session', targetRemoteDeviceId);
+          deviceRemoteSession =
+            runtime.remoteSessionByDeviceRef?.current?.[targetRemoteDeviceId] ?? null;
+          hasCompleteDeviceRemoteSession = Boolean(
+            repaired &&
+            deviceRemoteSession &&
+            typeof deviceRemoteSession.sessionId === 'string' &&
+            deviceRemoteSession.sessionId.trim().length > 0 &&
+            typeof deviceRemoteSession.sessionToken === 'string' &&
+            deviceRemoteSession.sessionToken.trim().length > 0 &&
+            typeof deviceRemoteSession.serverPublicKey === 'string' &&
+            deviceRemoteSession.serverPublicKey.trim().length > 0
+          );
+        }
         if (targetRemoteDeviceId && !hasCompleteDeviceRemoteSession) {
           injectSafeMobileJavaScript(
             responseWebViewRef.current,

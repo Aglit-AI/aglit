@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 
 import * as Notifications from 'expo-notifications';
@@ -10,18 +10,14 @@ import {
   registerForPushNotificationsAsync as registerForPushNotificationsAsyncWithContext,
 } from '../notifications/mobilePushRegistration';
 
-type EncryptionKeys = {
-  publicKeyBase64?: string;
-} | null;
-
 type UsePushNotificationsProps = {
   hasSession: boolean;
+  remoteAuthBootstrapReady: boolean;
   userEmail: string | null;
   accessTokenVersion: number;
   getAuthHeaders: () => Record<string, string>;
-  encryptionKeysRef: MutableRefObject<EncryptionKeys>;
+  encryptionPublicKey: string | null;
   pushTokenStorageKey: string;
-  encryptionKeysStorageKey: string;
   apiBaseUrl: string;
   appVersion: string;
   onNotificationsEnabledChange?: (enabled: boolean) => void;
@@ -30,22 +26,25 @@ type UsePushNotificationsProps = {
 export function usePushNotifications(props: UsePushNotificationsProps) {
   const {
     hasSession,
+    remoteAuthBootstrapReady,
     userEmail,
     accessTokenVersion,
     getAuthHeaders,
-    encryptionKeysRef,
+    encryptionPublicKey,
     pushTokenStorageKey,
-    encryptionKeysStorageKey,
     apiBaseUrl,
     appVersion,
     onNotificationsEnabledChange,
   } = props;
 
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
-  const updateNotificationsEnabled = useCallback((enabled: boolean) => {
-    setNotificationsEnabled(enabled);
-    onNotificationsEnabledChange?.(enabled);
-  }, [onNotificationsEnabledChange]);
+  const updateNotificationsEnabled = useCallback(
+    (enabled: boolean) => {
+      setNotificationsEnabled(enabled);
+      onNotificationsEnabledChange?.(enabled);
+    },
+    [onNotificationsEnabledChange]
+  );
   const pushRegistrationStateRef = useRef<{
     inFlight: boolean;
     completedKey: string | null;
@@ -53,60 +52,35 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
     inFlight: false,
     completedKey: null,
   });
-
   useEffect(() => {
-    if (!hasSession || !userEmail) {
+    if (!hasSession || !userEmail || !remoteAuthBootstrapReady) {
       pushRegistrationStateRef.current.completedKey = null;
       return;
     }
 
-    const registrationKey = `${userEmail}::${Platform.OS}`;
     if (pushRegistrationStateRef.current.inFlight) {
-      return;
-    }
-    if (pushRegistrationStateRef.current.completedKey === registrationKey) {
       return;
     }
 
     const setupPushNotifications = async () => {
       pushRegistrationStateRef.current.inFlight = true;
       try {
-        const storedToken = await SecureStore.getItemAsync(pushTokenStorageKey);
-        let storedRegistration: PushRegistration | null = null;
-        if (storedToken) {
-          try {
-            const parsed = JSON.parse(storedToken) as Partial<PushRegistration>;
-            if (
-              typeof parsed?.token === 'string' &&
-              (parsed.platform === 'ios' || parsed.platform === 'android')
-            ) {
-              storedRegistration = {
-                token: parsed.token,
-                platform: parsed.platform,
-                service: parsed.service === 'fcm' && parsed.platform === 'android' ? 'fcm' : 'apns',
-                apnsEnvironment:
-                  parsed.apnsEnvironment === 'development' ||
-                  parsed.apnsEnvironment === 'production'
-                    ? parsed.apnsEnvironment
-                    : undefined,
-              };
-            } else {
-              storedRegistration = {
-                token: storedToken,
-                platform: 'ios',
-                service: 'apns',
-              };
-            }
-          } catch {
-            storedRegistration = {
-              token: storedToken,
-              platform: 'ios',
-              service: 'apns',
-            };
-          }
-        }
         const authHeaders = getAuthHeaders();
         if (Object.keys(authHeaders).length === 0) {
+          return;
+        }
+
+        const normalizedEncryptionPublicKey = encryptionPublicKey?.trim() ?? '';
+        if (!normalizedEncryptionPublicKey) {
+          console.warn(
+            '[PushNotifications] Remote auth bootstrap completed without an encryption public key'
+          );
+          updateNotificationsEnabled(false);
+          return;
+        }
+
+        const registrationKey = `${userEmail}::${Platform.OS}::${normalizedEncryptionPublicKey}`;
+        if (pushRegistrationStateRef.current.completedKey === registrationKey) {
           return;
         }
 
@@ -120,28 +94,11 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
           return;
         }
 
-        let encryptionPublicKey: string | null = encryptionKeysRef.current?.publicKeyBase64 ?? null;
-        if (!encryptionPublicKey) {
-          const storedEncryptionKeys = await SecureStore.getItemAsync(encryptionKeysStorageKey);
-          if (storedEncryptionKeys) {
-            try {
-              const parsed = JSON.parse(storedEncryptionKeys) as {
-                publicKeyBase64?: string;
-              };
-              if (typeof parsed.publicKeyBase64 === 'string') {
-                encryptionPublicKey = parsed.publicKeyBase64;
-              }
-            } catch (error) {
-              console.warn('[PushNotifications] Failed to parse stored encryption keys:', error);
-            }
-          }
-        }
-
         const success = await registerDeviceWithBackendWithContext({
           registration,
           authHeaders,
           userEmail,
-          encryptionPublicKey,
+          encryptionPublicKey: normalizedEncryptionPublicKey,
           apiBaseUrl,
           appVersion,
         });
@@ -170,14 +127,14 @@ export function usePushNotifications(props: UsePushNotificationsProps) {
     void setupPushNotifications();
   }, [
     accessTokenVersion,
-    encryptionKeysRef,
-    encryptionKeysStorageKey,
+    encryptionPublicKey,
     hasSession,
     getAuthHeaders,
     pushTokenStorageKey,
     apiBaseUrl,
     appVersion,
     onNotificationsEnabledChange,
+    remoteAuthBootstrapReady,
     updateNotificationsEnabled,
     userEmail,
   ]);

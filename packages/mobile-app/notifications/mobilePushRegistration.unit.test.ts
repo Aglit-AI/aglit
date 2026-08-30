@@ -87,6 +87,7 @@ describe('mobilePushRegistration', () => {
         'X-AGLIT-CSRF': 'csrf-token',
       },
       userEmail: 'user@example.com',
+      encryptionPublicKey: 'mobile-encryption-public-key',
       apiBaseUrl: 'https://app.aglit.ai/api',
       appVersion: '1.0.214',
     };
@@ -126,14 +127,13 @@ describe('mobilePushRegistration', () => {
           'X-AGLIT-CSRF': 'csrf-token',
         },
         userEmail: 'user@example.com',
+        encryptionPublicKey: 'mobile-encryption-public-key',
         apiBaseUrl: 'https://app.aglit.ai/api',
         appVersion: '1.0.214',
       })
     ).resolves.toBe(true);
 
-    const registrationCall = invoke.mock.calls.find(
-      call => call[0] === '/users/me/push/devices'
-    );
+    const registrationCall = invoke.mock.calls.find(call => call[0] === '/users/me/push/devices');
     expect(registrationCall?.[1]).toEqual(
       expect.objectContaining({ apnsEnvironment: 'development' })
     );
@@ -152,5 +152,31 @@ describe('mobilePushRegistration', () => {
 
     expect(invoke.mock.calls.some(call => call[0] === '/users/me/push/devices')).toBe(false);
     consoleError.mockRestore();
+  });
+
+  it('refuses to create a keyless native push registration', async () => {
+    const consoleWarn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    await expect(
+      registerDeviceWithBackend({
+        registration: {
+          token: 'apns-token',
+          platform: 'ios',
+          service: 'apns',
+          apnsEnvironment: 'development',
+        },
+        authHeaders: {
+          Cookie: 'aglit_session_id=session-id',
+          'X-AGLIT-CSRF': 'csrf-token',
+        },
+        userEmail: 'user@example.com',
+        encryptionPublicKey: null,
+        apiBaseUrl: 'https://app.aglit.ai/api',
+        appVersion: '1.0.214',
+      })
+    ).resolves.toBe(false);
+
+    expect(invoke.mock.calls.some(call => call[0] === '/users/me/push/devices')).toBe(false);
+    consoleWarn.mockRestore();
   });
 });
