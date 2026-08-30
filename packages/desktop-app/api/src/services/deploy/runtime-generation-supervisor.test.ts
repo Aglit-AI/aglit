@@ -609,6 +609,31 @@ describe('RuntimeGenerationSupervisor process handoff', () => {
     expect(supervisor.reapUntrackedAglitAppRoots).not.toHaveBeenCalled();
   });
 
+  it('keeps the core runtime alive when managed Chrome extension startup fails', async () => {
+    const supervisor = new RuntimeGenerationSupervisor({
+      autostartGeneration: false,
+      startTunnel: false,
+    }) as any;
+    await supervisor.stateLoadPromise;
+    supervisor.listenOnStablePort = jest.fn().mockResolvedValue(undefined);
+    supervisor.startManagedChromeExtensionUpdater = jest
+      .fn()
+      .mockRejectedValue(new Error('extension content changed without a version bump'));
+    supervisor.reapUntrackedAglitAppRoots = jest.fn();
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    await expect(supervisor.start()).resolves.toBeUndefined();
+
+    expect(supervisor.listenOnStablePort).toHaveBeenCalledTimes(1);
+    expect(supervisor.startManagedChromeExtensionUpdater).toHaveBeenCalledTimes(1);
+    expect(supervisor.reapUntrackedAglitAppRoots).toHaveBeenCalledTimes(2);
+    expect(consoleError).toHaveBeenCalledWith(
+      expect.stringContaining('continuing core runtime'),
+      expect.any(Error)
+    );
+    consoleError.mockRestore();
+  });
+
   it('coalesces overlapping generation reaps into one cleanup pass', async () => {
     const supervisor = new RuntimeGenerationSupervisor({
       autostartGeneration: false,

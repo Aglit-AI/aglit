@@ -2190,7 +2190,18 @@ export class RuntimeGenerationSupervisor {
     // canonical supervisor; doing cleanup first can kill the healthy runtime and trigger a
     // self-amplifying orphan/recovery loop.
     await this.listenOnStablePort();
-    await this.startManagedChromeExtensionUpdater();
+    try {
+      await this.startManagedChromeExtensionUpdater();
+    } catch (error) {
+      // Browser-extension packaging is an auxiliary managed service. A stale CRX version or
+      // policy failure must never take down the runtime supervisor, stable device alias, or
+      // remote input path. Keep serving the core runtime and let the next correctly versioned
+      // deployment repair the extension updater.
+      console.error(
+        '[DeploySupervisor] Managed Chrome extension updater failed; continuing core runtime:',
+        error
+      );
+    }
 
     // Do not kill existing Cloudflare connectors during supervisor startup. They may be
     // the only live origin for the named tunnel while this replacement supervisor is
