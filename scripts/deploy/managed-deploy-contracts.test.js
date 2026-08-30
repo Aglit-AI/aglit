@@ -272,6 +272,14 @@ test('full mac bundle host transfer is resumable and atomically promoted', () =>
   assert.doesNotMatch(macDeployScript, /Copying \$reason to host staging area with tar stream/);
 });
 
+test('managed Tart guests prefer a verified local host gateway over DERP', () => {
+  assert.match(macDeployScript, /RUNNING_INSIDE_TART_GUEST.*== "1"/);
+  assert.match(macDeployScript, /route -n get default/);
+  assert.match(macDeployScript, /gateway_tailscale_dns/);
+  assert.match(macDeployScript, /gateway_tailscale_dns.*==.*host_endpoint/);
+  assert.match(macDeployScript, /Using verified Tart host gateway/);
+});
+
 test('full managed rollout never reuses a stale bundle when app inputs changed', () => {
   assert.match(
     deployScript,

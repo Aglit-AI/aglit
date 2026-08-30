@@ -553,6 +553,36 @@ SSH_BASE_ARGS=(
   -o ServerAliveCountMax=2
 )
 
+# A managed Tart guest and its owning physical host share a vmnet gateway. Sending a large
+# signed bundle from that guest back to its own host through MagicDNS can hairpin through DERP,
+# turning a local transfer into a 30+ minute upload. Prefer the gateway only after its Tailscale
+# self identity exactly matches the registry-selected host; identifiers remain routing context,
+# while SSH authentication still protects the transport boundary.
+if [[ "$HOST_LOCAL_MODE" != "1" && "$RUNNING_INSIDE_TART_GUEST" == "1" ]]; then
+  host_gateway="$(/sbin/route -n get default 2>/dev/null | awk '/gateway:/{print $2; exit}')"
+  if [[ "$host_gateway" =~ ^[0-9A-Fa-f:.]+$ ]]; then
+    host_ssh_user_prefix=""
+    if [[ "$TAILSCALE_HOST" == *@* ]]; then
+      host_ssh_user_prefix="${TAILSCALE_HOST%%@*}@"
+    fi
+    registry_host_keys="$(ssh-keyscan -T 5 "$host_endpoint" 2>/dev/null | awk '$2 ~ /^(ssh-|ecdsa-)/ {print $2 " " $3}' | sort -u)"
+    gateway_host_keys="$(ssh-keyscan -T 5 "$host_gateway" 2>/dev/null | awk '$2 ~ /^(ssh-|ecdsa-)/ {print $2 " " $3}' | sort -u)"
+    gateway_tailscale_dns="$(
+      ssh "${SSH_BASE_ARGS[@]}" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+        "${host_ssh_user_prefix}${host_gateway}" \
+        "'/Applications/Tailscale.app/Contents/MacOS/Tailscale' status --json 2>/dev/null | python3 -c 'import json,sys; print(str(((json.load(sys.stdin).get(\"Self\") or {}).get(\"DNSName\") or \"\")).rstrip(\".\"))'" \
+        2>/dev/null || true
+    )"
+    if [[ -n "$registry_host_keys" && "$registry_host_keys" == "$gateway_host_keys" &&
+      -n "$gateway_tailscale_dns" && "$gateway_tailscale_dns" == "${host_endpoint%.}" ]]; then
+      TAILSCALE_HOST="${host_ssh_user_prefix}${host_gateway}"
+      SSH_BASE_ARGS+=( -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null )
+      echo "Using verified Tart host gateway $host_gateway for managed host transport."
+    fi
+  fi
+fi
+export RSYNC_RSH="ssh ${SSH_BASE_ARGS[*]}"
+
 echo "Deploy host: $TAILSCALE_HOST"
 echo "Host identifier: ${HOST_ID:-$HOST_IDENTIFIER}"
 echo "Guest targets: $GUEST_TARGET_LABELS"
@@ -1220,8 +1250,7 @@ copy_full_bundle_to_host_cache() {
     printf '%s\\n' \"\$expected_hash\" > $archive_sha256_q
   " >/dev/null
   local host_transfer_io_timeout_seconds="${AGLIT_MANAGED_HOST_TRANSFER_IO_TIMEOUT_SECONDS:-60}"
-  RSYNC_RSH="ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4" \
-    "${RSYNC_BASE_CMD[@]}" -a --inplace --append --partial \
+  "${RSYNC_BASE_CMD[@]}" -a --inplace --append --partial \
       --timeout="$host_transfer_io_timeout_seconds" \
       "$local_archive" \
       "${TAILSCALE_HOST}:$(printf '%q' "$host_payload_cache_root/$archive_name")"
