@@ -152,6 +152,7 @@ import {
   clearClarificationFlag,
   clearFinalizedFlag,
   emitEventToSession,
+  extractLatestCodexSessionIdFromLog,
   getActiveProviderInvocations,
   getActiveToolCount,
   hasProviderInvocationOwnerForSession,
@@ -5492,7 +5493,15 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         throw new Error('No provider configured for agent or request.');
       }
 
-      const effectiveCodexResumeSessionId = normalizedCodexResumeSessionId;
+      // Ordinary chat follow-ups do not need the renderer to know or resend a
+      // provider-native thread id. Recover it from the canonical agent-owned
+      // session before dispatch so one Aglit session always resumes one Codex
+      // thread across refreshes and exited provider processes.
+      const effectiveCodexResumeSessionId =
+        normalizedCodexResumeSessionId ??
+        (effectiveProviderForAgent === 'codex' && hasSessionTimelineEntries(sessionPath)
+          ? extractLatestCodexSessionIdFromLog(path.join(sessionPath, 'codex-cli.log'))
+          : null);
       const nativeResumePrompt = buildCodexNativeRecoveryResumePrompt({
         attachmentPromptSection,
         userQuery,

@@ -8,6 +8,7 @@ import * as path from 'path';
 import { ALWAYS_ENABLED_TOOL_IDS, DEFAULT_TERMINAL_PROFILE_IDS } from '@aglit-ai/types';
 
 import { initializeAgentSession } from './session-init-service';
+import { resolveSessionPath } from './session-path-resolver';
 
 type StorageManagerStub = {
   getFullFilePath: (
@@ -31,20 +32,27 @@ const createStorageManager = (root: string): StorageManagerStub => ({
 
 const readSessionConfig = async (
   root: string,
-  _agentId: string,
+  agentId: string,
   sessionId: string
 ): Promise<Record<string, any>> => {
-  const configPath = path.join(root, 'sessions', sessionId, 'session-config.json');
+  const configPath = path.join(
+    root,
+    'agents',
+    agentId,
+    'sessions',
+    sessionId,
+    'session-config.json'
+  );
   const raw = await fsPromises.readFile(configPath, 'utf-8');
   return JSON.parse(raw) as Record<string, any>;
 };
 
 const readSessionAgentSnapshot = async (
   root: string,
-  _agentId: string,
+  agentId: string,
   sessionId: string
 ): Promise<Record<string, any>> => {
-  const agentPath = path.join(root, 'sessions', sessionId, 'agent.json');
+  const agentPath = path.join(root, 'agents', agentId, 'sessions', sessionId, 'agent.json');
   const raw = await fsPromises.readFile(agentPath, 'utf-8');
   return JSON.parse(raw) as Record<string, any>;
 };
@@ -55,7 +63,7 @@ const writeSessionConfig = async (
   sessionId: string,
   sessionConfig: Record<string, any>
 ): Promise<void> => {
-  const sessionDir = path.join(root, 'sessions', sessionId);
+  const sessionDir = path.join(root, 'agents', agentId, 'sessions', sessionId);
   await fsPromises.mkdir(sessionDir, { recursive: true });
   await fsPromises.writeFile(
     path.join(sessionDir, 'session-config.json'),
@@ -220,11 +228,11 @@ describe('initializeAgentSession', () => {
     expect(result.status).toBe(200);
     expect(result.body.success).toBe(true);
     expect(result.body.provider).toBe('codex');
-    expect(result.body.model).toBe('gpt-5-mini');
+    expect(result.body.model).toBe('gpt-5.6-sol');
 
     const sessionConfig = await readSessionConfig(root, 'agent-xyz', result.body.sessionId);
     expect(sessionConfig.providerSettings.chatProvider).toBe('codex');
-    expect(sessionConfig.providerSettings.chatModel).toBe('gpt-5-mini');
+    expect(sessionConfig.providerSettings.chatModel).toBe('gpt-5.6-sol');
     expect(sessionConfig.providerSource).toBe('session');
     expect(sessionConfig.context).toBe('write an email');
     expect(sessionConfig.userInitiated).toBe(true);
@@ -233,7 +241,7 @@ describe('initializeAgentSession', () => {
     expect(result.body.task).toBeUndefined();
     expect(deps.taskService.ensureTaskForChatSession).not.toHaveBeenCalled();
     expect(sessionConfig.agentFilePath).toBe(
-      path.join(root, 'sessions', result.body.sessionId, 'agent.json')
+      path.join(root, 'agents', 'agent-xyz', 'sessions', result.body.sessionId, 'agent.json')
     );
 
     expect(sessionConfig.toolIds).toEqual(
@@ -245,7 +253,7 @@ describe('initializeAgentSession', () => {
     expect(agentSnapshot.version).toBe(11);
   });
 
-  it('creates a new UUID without scanning agent-owned session directories', async () => {
+  it('creates a new UUID directly in the agent-owned session directory', async () => {
     const baseStorageManager = createStorageManager(root);
     const getFullFilePath = jest.fn(baseStorageManager.getFullFilePath);
     const deps = {
@@ -263,10 +271,20 @@ describe('initializeAgentSession', () => {
 
     expect(result.status).toBe(200);
     expect(result.body.success).toBe(true);
-    expect(getFullFilePath).not.toHaveBeenCalledWith(
-      expect.arrayContaining(['agents']),
-      expect.anything()
+    expect(getFullFilePath).toHaveBeenCalledWith(
+      ['agents', 'agent-1', 'sessions', result.body.sessionId],
+      { ensureParent: true }
     );
+    expect(fs.existsSync(path.join(root, 'sessions', result.body.sessionId))).toBe(false);
+    expect(
+      resolveSessionPath(deps.storageManager as any, {
+        agentId: 'agent-1',
+        sessionId: result.body.sessionId,
+      })
+    ).toBe(path.join(root, 'agents', 'agent-1', 'sessions', result.body.sessionId));
+    expect(
+      resolveSessionPath(deps.storageManager as any, { sessionId: result.body.sessionId })
+    ).toBe(path.join(root, 'agents', 'agent-1', 'sessions', result.body.sessionId));
   });
 
   it('persists remoteLaunched on remotely initiated sessions', async () => {

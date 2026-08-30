@@ -24,7 +24,7 @@ import type { PendingUserMessageService } from './pending-user-message-service';
 import { persistSessionAgentSnapshot } from './session-agent-snapshot';
 import { writeSessionConfigFile } from './session-config-utils';
 import { ensureSessionTimeline } from './session-timeline-log';
-import { getCanonicalSessionPath } from './session-path-resolver';
+import { getAgentSessionPath } from './session-path-resolver';
 import { perfLog } from '../../utils/perf-log';
 import { normalizeCodexCompatibleModel } from '../provider/codex-model-compat';
 
@@ -268,19 +268,11 @@ const findReusableRemoteDesktopSession = async (
     autoApproveTools?: boolean;
   }
 ): Promise<ReusableRemoteDesktopSession | null> => {
-  const sessionsRoot = storageManager.getFullFilePath(['sessions'], {
-    ensureParent: false,
-  });
-
-  let sessionEntries: Dirent[] = [];
-  try {
-    sessionEntries = await fs.readdir(sessionsRoot, { withFileTypes: true });
-  } catch (error: any) {
-    if (error?.code === 'ENOENT') {
-      return null;
-    }
-    throw error;
-  }
+  const sessionRoots = [
+    storageManager.getFullFilePath(['agents', agentId, 'sessions'], { ensureParent: false }),
+    // Compatibility for sessions created before chat initialization became agent-owned.
+    storageManager.getFullFilePath(['sessions'], { ensureParent: false }),
+  ];
 
   let newestMatch:
     | (ReusableRemoteDesktopSession & {
@@ -290,66 +282,78 @@ const findReusableRemoteDesktopSession = async (
       })
     | null = null;
 
-  for (const entry of sessionEntries) {
-    if (!entry.isDirectory()) {
-      continue;
-    }
-
-    const sessionId = entry.name.trim();
-    if (!sessionId) {
-      continue;
-    }
-
-    const configPath = path.join(sessionsRoot, sessionId, 'session-config.json');
-    let sessionConfig: Record<string, any> | null = null;
+  for (const sessionsRoot of sessionRoots) {
+    let sessionEntries: Dirent[] = [];
     try {
-      const rawConfig = await fs.readFile(configPath, 'utf-8');
-      sessionConfig = JSON.parse(rawConfig) as Record<string, any>;
-    } catch {
-      continue;
+      sessionEntries = await fs.readdir(sessionsRoot, { withFileTypes: true });
+    } catch (error: any) {
+      if (error?.code === 'ENOENT') {
+        continue;
+      }
+      throw error;
     }
 
-    if (sessionConfig?.workspaceId !== workspaceId) {
-      continue;
-    }
-    if (typeof sessionConfig?.agentId === 'string' && sessionConfig.agentId !== agentId) {
-      continue;
-    }
-    if (sessionConfig?.context !== REMOTE_DESKTOP_SESSION_CONTEXT) {
-      continue;
-    }
-    if (sessionConfig?.remotelyInitiated !== true) {
-      continue;
-    }
+    for (const entry of sessionEntries) {
+      if (!entry.isDirectory()) {
+        continue;
+      }
 
-    const updatedAtTimestamp = Date.parse(
-      typeof sessionConfig.updatedAt === 'string' ? sessionConfig.updatedAt : ''
-    );
-    const createdAtTimestamp = Date.parse(
-      typeof sessionConfig.createdAt === 'string' ? sessionConfig.createdAt : ''
-    );
-    const sortTimestamp = Number.isFinite(updatedAtTimestamp)
-      ? updatedAtTimestamp
-      : Number.isFinite(createdAtTimestamp)
-        ? createdAtTimestamp
-        : 0;
+      const sessionId = entry.name.trim();
+      if (!sessionId) {
+        continue;
+      }
 
-    const provider = normalizeProvider(sessionConfig?.providerSettings?.chatProvider);
-    const model =
-      typeof sessionConfig?.providerSettings?.chatModel === 'string' &&
-      sessionConfig.providerSettings.chatModel.trim().length > 0
-        ? sessionConfig.providerSettings.chatModel.trim()
-        : null;
+      const configPath = path.join(sessionsRoot, sessionId, 'session-config.json');
+      let sessionConfig: Record<string, any> | null = null;
+      try {
+        const rawConfig = await fs.readFile(configPath, 'utf-8');
+        sessionConfig = JSON.parse(rawConfig) as Record<string, any>;
+      } catch {
+        continue;
+      }
 
-    if (!newestMatch || sortTimestamp >= newestMatch.sortTimestamp) {
-      newestMatch = {
-        sessionId,
-        provider,
-        model,
-        sortTimestamp,
-        configPath,
-        sessionConfig,
-      };
+      if (sessionConfig?.workspaceId !== workspaceId) {
+        continue;
+      }
+      if (typeof sessionConfig?.agentId === 'string' && sessionConfig.agentId !== agentId) {
+        continue;
+      }
+      if (sessionConfig?.context !== REMOTE_DESKTOP_SESSION_CONTEXT) {
+        continue;
+      }
+      if (sessionConfig?.remotelyInitiated !== true) {
+        continue;
+      }
+
+      const updatedAtTimestamp = Date.parse(
+        typeof sessionConfig.updatedAt === 'string' ? sessionConfig.updatedAt : ''
+      );
+      const createdAtTimestamp = Date.parse(
+        typeof sessionConfig.createdAt === 'string' ? sessionConfig.createdAt : ''
+      );
+      const sortTimestamp = Number.isFinite(updatedAtTimestamp)
+        ? updatedAtTimestamp
+        : Number.isFinite(createdAtTimestamp)
+          ? createdAtTimestamp
+          : 0;
+
+      const provider = normalizeProvider(sessionConfig?.providerSettings?.chatProvider);
+      const model =
+        typeof sessionConfig?.providerSettings?.chatModel === 'string' &&
+        sessionConfig.providerSettings.chatModel.trim().length > 0
+          ? sessionConfig.providerSettings.chatModel.trim()
+          : null;
+
+      if (!newestMatch || sortTimestamp >= newestMatch.sortTimestamp) {
+        newestMatch = {
+          sessionId,
+          provider,
+          model,
+          sortTimestamp,
+          configPath,
+          sessionConfig,
+        };
+      }
     }
   }
 
@@ -577,10 +581,9 @@ export async function initializeAgentSession(
     }
 
     const sessionId = crypto.randomUUID();
-    // This UUID was generated above, so it cannot refer to a legacy agent-owned session.
-    // Resolve the canonical creation path directly instead of synchronously scanning every
-    // installed agent directory through resolveSessionPath.
-    const sessionPath = getCanonicalSessionPath(storageManager, sessionId, {
+    // A session has one durable owner from creation onward. Provider execution, scoped history,
+    // approvals, and native resume all resolve this same agent-owned path.
+    const sessionPath = getAgentSessionPath(storageManager, agentId, sessionId, {
       ensureParent: true,
     });
     await fs.mkdir(sessionPath, { recursive: true });
