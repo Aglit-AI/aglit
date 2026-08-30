@@ -782,6 +782,8 @@ const MANAGED_RUNTIME_ONLY_TRACKED_PREFIXES = [
   'packages/desktop-app/scripts/build-electron-main.js',
   'packages/desktop-app/scripts/write-build-info.js',
   'packages/desktop-app/scripts/build-mcp-stdio-server.js',
+  'packages/desktop-app/scripts/build-screen-capture-helper.js',
+  'packages/desktop-app/native/screen-capture-helper/',
   'packages/desktop-app/scripts/bundle-node.js',
   'packages/desktop-app/scripts/sync-runtime-scripts.js',
   'packages/desktop-app/scripts/sync-managed-unpacked-runtime.js',

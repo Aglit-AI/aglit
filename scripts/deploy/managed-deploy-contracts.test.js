@@ -49,6 +49,22 @@ test('fast canary aliases target only the Agle device ID', () => {
   }
 });
 
+test('runtime-only managed rollouts retain native screen-capture helper changes', () => {
+  const runtimeOnlyPrefixes = deployScript.slice(
+    deployScript.indexOf('const MANAGED_RUNTIME_ONLY_TRACKED_PREFIXES = ['),
+    deployScript.indexOf('const MANAGED_FAST_PATH_BLOCKED_PREFIXES = [')
+  );
+  assert.match(runtimeOnlyPrefixes, /packages\/desktop-app\/native\/screen-capture-helper\//);
+  assert.match(
+    runtimeOnlyPrefixes,
+    /packages\/desktop-app\/scripts\/build-screen-capture-helper\.js/
+  );
+  assert.match(
+    deployScript,
+    /shouldRunManagedDesktopTarget\('build-screen-capture-helper', targetChangedFiles\)/
+  );
+});
+
 test('managed mac deploys preflight SSH before building and bound every host command', () => {
   const hostResolution = deployScript.indexOf(
     'const rolloutHosts = resolveManagedRolloutHosts({'
