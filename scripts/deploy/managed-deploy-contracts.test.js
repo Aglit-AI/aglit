@@ -1103,6 +1103,10 @@ test('supervisor updates are keyed from the exact packaged process artifacts', (
     buildInfoScript,
     /const publisherFingerprint = fingerprintRuntimeFiles\(publisherRuntimeFiles\)/
   );
+  assert.match(
+    buildInfoScript,
+    /if \(files\.length !== relativePaths\.length\) return null;/
+  );
   assert.doesNotMatch(buildInfoScript, /trackedSupervisorSourceFiles/);
   assert.doesNotMatch(buildInfoScript, /trackedPublisherSourceFiles/);
   assert.match(buildInfoScript, /supervisorFingerprint,/);

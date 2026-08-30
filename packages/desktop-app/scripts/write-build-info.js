@@ -147,13 +147,10 @@ const buildFiles = [...runtimeFiles, ...nativeArtifactFiles].sort((a, b) =>
 
 const fingerprintRuntimeFiles = relativePaths => {
   const filesByPath = new Map(buildFiles.map(file => [file.path, file]));
-  const files = relativePaths.map(relativePath => {
-    const file = filesByPath.get(relativePath);
-    if (!file) {
-      throw new Error(`Required managed runtime artifact is missing: ${relativePath}`);
-    }
-    return file;
-  });
+  const files = relativePaths.map(relativePath => filesByPath.get(relativePath)).filter(Boolean);
+  // build:api writes an intermediate manifest before build:electron has produced these files.
+  // The final Electron build rewrites the manifest with the complete executable identity.
+  if (files.length !== relativePaths.length) return null;
   return sha256(JSON.stringify(files.map(file => [file.path, file.sha256, file.bytes])));
 };
 
