@@ -30,7 +30,6 @@ const USER_ACTION_MAX_PERSISTED_ENTRIES = 500;
 const INPUT_DEBUG_ID_DEDUP_TTL_MS = 2 * 60_000;
 const INPUT_DEBUG_ID_DEDUP_MAX_ENTRIES = 4096;
 const shouldLogWebRtcInputDebug = (): boolean => process.env.AGLIT_WEBRTC_INPUT_DEBUG === '1';
-const AGLIT_DESKTOP_APP_ID = 'ai.aglit.desktop';
 
 // Helper stdin is already ordered. Waiting for each key ACK serializes every
 // keystroke behind a helper round-trip and makes rapid input feel broken.
@@ -40,19 +39,7 @@ const MAC_TYPE_DISPATCH_OPTIONS = { waitForResponse: false } as const;
 // samples, which leaves the remote button held and makes click-and-hold overshoot.
 const MAC_POINTER_BUTTON_DISPATCH_OPTIONS = { waitForResponse: false } as const;
 
-type DesktopInputBinding = {
-  appId: string;
-  windowId: number;
-  processId: number;
-  ownerName: string;
-};
-
-const desktopInputBindings = new Map<string, DesktopInputBinding>();
-const desktopInputBindingGenerations = new Map<string, number>();
-const desktopInputBindingCaptures = new Map<string, Promise<void>>();
 const desktopInputSeatAuthorizations = new Set<string>();
-const DESKTOP_INPUT_BINDING_WARN_MS = 250;
-const DESKTOP_INPUT_BINDING_WAIT_MS = 1_500;
 const RELIABLE_WEBRTC_INPUT_MAX_AGE_MS = 3_000;
 const recentInputDispatches = new Map<
   string,
@@ -133,21 +120,6 @@ export type WebRtcInputTarget = {
   resolvedProcessId?: number;
 };
 
-const getDesktopInputBindingKey = (sessionId: string, target: WebRtcInputTarget): string => {
-  const chatSessionId = target.chatSessionId?.trim();
-  const streamId = target.streamId?.trim();
-  const webrtcSessionId = target.webrtcSessionId?.trim();
-  if (!chatSessionId || !streamId || !webrtcSessionId) {
-    throw new Error('WebRTC input requires explicit chatSessionId, streamId, and webrtcSessionId');
-  }
-  if (chatSessionId !== sessionId.trim()) {
-    throw new Error('WebRTC input chatSessionId does not match the dispatch session');
-  }
-  // Window/PID binding stays tied to the live WebRTC transport session so a
-  // replacement viewer cannot inherit another controller's exact window.
-  return `${chatSessionId}\u0000${streamId}\u0000${webrtcSessionId}`;
-};
-
 const getDesktopInputSeatKey = (sessionId: string, target: WebRtcInputTarget): string => {
   const chatSessionId = target.chatSessionId?.trim();
   const streamId = target.streamId?.trim();
@@ -167,22 +139,6 @@ const authorizeDesktopInputSeat = (sessionId: string, target: WebRtcInputTarget)
   desktopInputSeatAuthorizations.add(getDesktopInputSeatKey(sessionId, target));
 };
 
-const isAglitDesktopWindow = (appId: string): boolean =>
-  appId.trim().toLowerCase() === AGLIT_DESKTOP_APP_ID;
-
-const invalidateDesktopInputBinding = (
-  sessionId: string,
-  target: WebRtcInputTarget
-): { key: string; generation: number } => {
-  const key = getDesktopInputBindingKey(sessionId, target);
-  const generation = (desktopInputBindingGenerations.get(key) ?? 0) + 1;
-  desktopInputBindingGenerations.set(key, generation);
-  desktopInputBindings.delete(key);
-  desktopInputBindingCaptures.delete(key);
-  desktopInputSeatAuthorizations.delete(key);
-  return { key, generation };
-};
-
 const requireDesktopInputSeatAuthorization = (
   sessionId: string,
   target: WebRtcInputTarget
@@ -191,110 +147,6 @@ const requireDesktopInputSeatAuthorization = (
   if (!desktopInputSeatAuthorizations.has(key)) {
     throw new Error('Desktop keyboard input requires a click from this stream session');
   }
-};
-
-const startDesktopInputBindingCapture = (
-  sessionId: string,
-  target: WebRtcInputTarget,
-  invalidation: { key: string; generation: number },
-  clickedPoint: { x: number; y: number }
-): void => {
-  const startedAt = Date.now();
-  const capture: Promise<void> = (async () => {
-    // Resolve ownership from the click coordinate and the CGWindowList z-order,
-    // not from whichever window happens to be frontmost while macOS is still
-    // processing the click. The old frontmost lookup could bind typing to the
-    // previously active window during an immediate click-then-type sequence.
-    const windows = await getDesktopService().getWindows();
-    const window = windows.find(candidate => {
-      const processId = candidate.ownerProcessId;
-      const bounds = candidate.bounds;
-      return (
-        typeof processId === 'number' &&
-        processId > 0 &&
-        !isAglitDesktopWindow(candidate.appId) &&
-        !!bounds &&
-        clickedPoint.x >= bounds.x &&
-        clickedPoint.x < bounds.x + bounds.width &&
-        clickedPoint.y >= bounds.y &&
-        clickedPoint.y < bounds.y + bounds.height
-      );
-    });
-    if (desktopInputBindingGenerations.get(invalidation.key) !== invalidation.generation) {
-      return;
-    }
-    const processId = window?.ownerProcessId;
-    if (!window || typeof processId !== 'number' || processId <= 0) {
-      throw new Error(
-        `No exact input window exists at ${Math.round(clickedPoint.x)},${Math.round(clickedPoint.y)}`
-      );
-    }
-    desktopInputBindings.set(invalidation.key, {
-      appId: window.appId,
-      windowId: window.id,
-      processId,
-      ownerName: window.ownerName || window.appId,
-    });
-    target.resolvedAppId = window.appId;
-    target.resolvedWindowId = window.id;
-    target.resolvedProcessId = processId;
-  })()
-    .catch(error => {
-      console.warn('[remote-desktop-webrtc-input] could not bind clicked desktop window', {
-        sessionId,
-        target,
-        generation: invalidation.generation,
-        elapsedMs: Date.now() - startedAt,
-        error,
-      });
-    })
-    .finally(() => {
-      if (desktopInputBindingCaptures.get(invalidation.key) === capture) {
-        desktopInputBindingCaptures.delete(invalidation.key);
-      }
-      const elapsedMs = Date.now() - startedAt;
-      if (elapsedMs >= DESKTOP_INPUT_BINDING_WARN_MS) {
-        console.warn('[remote-desktop-webrtc-input] slow desktop input binding capture', {
-          sessionId,
-          target,
-          generation: invalidation.generation,
-          elapsedMs,
-          bound: desktopInputBindings.has(invalidation.key),
-        });
-      }
-    });
-  desktopInputBindingCaptures.set(invalidation.key, capture);
-};
-
-const resolveDesktopInputBinding = async (
-  sessionId: string,
-  target: WebRtcInputTarget
-): Promise<DesktopInputBinding> => {
-  const key = getDesktopInputBindingKey(sessionId, target);
-  let binding = desktopInputBindings.get(key);
-  const pendingCapture = desktopInputBindingCaptures.get(key);
-  if (!binding && pendingCapture) {
-    await Promise.race([
-      pendingCapture,
-      new Promise<void>(resolve => {
-        const timer = setTimeout(resolve, DESKTOP_INPUT_BINDING_WAIT_MS);
-        timer.unref?.();
-      }),
-    ]);
-    binding = desktopInputBindings.get(key);
-  }
-  if (!binding) {
-    throw new Error('Desktop keyboard input requires a window selected by this stream session');
-  }
-  // The click which created this binding already resolved and validated the
-  // explicit chat/stream/WebRTC target. Keep subsequent keyboard packets pinned
-  // to that PID instead of enumerating every desktop window for each small type
-  // batch. Posting directly to the captured PID also prevents a transient
-  // frontmost-window change from redirecting input to another application.
-  target.resolvedAppId = binding.appId;
-  target.resolvedWindowId = binding.windowId;
-  target.resolvedProcessId = binding.processId;
-  return binding;
 };
 
 export type WebRtcInputCoordinateSystem = 'viewport' | 'window' | 'display' | 'screen';
@@ -1363,13 +1215,6 @@ const dispatchWebRtcInputOnceUnarbitratedBody = async (
 
   if (message.type === 'click') {
     const point = await toScreenPoint(message.target, message, message.coordinateSystem);
-    const bindingInvalidation =
-      message.target.streamType === 'desktop' &&
-      message.target.chatSessionId?.trim() &&
-      message.target.streamId?.trim() &&
-      message.target.webrtcSessionId?.trim()
-        ? invalidateDesktopInputBinding(sessionId, message.target)
-        : null;
     if (shouldLogWebRtcInputDebug()) {
       console.log('[remote-desktop-webrtc-input] desktop click', {
         sessionId,
@@ -1384,7 +1229,7 @@ const dispatchWebRtcInputOnceUnarbitratedBody = async (
       });
     }
     await desktopService.click(point.x, point.y, message.clickType ?? 'left');
-    if (bindingInvalidation) {
+    if (message.target.streamType === 'desktop') {
       authorizeDesktopInputSeat(sessionId, message.target);
     }
     persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
@@ -1942,9 +1787,6 @@ export const dispatchWebRtcInput = (
 };
 
 export const resetRemoteDesktopWebRtcInputDispatchForTests = (): void => {
-  desktopInputBindings.clear();
-  desktopInputBindingGenerations.clear();
-  desktopInputBindingCaptures.clear();
   desktopInputSeatAuthorizations.clear();
   recentInputDispatches.clear();
   orderedInputDispatchQueues.clear();
@@ -2163,17 +2005,10 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
 
   if (message.type === 'click') {
     const point = await toScreenPoint(message.target, message, message.coordinateSystem);
-    // A click is the authorization boundary for keyboard ownership. Clear the
-    // old PID before injection, then discover the new target outside the host's
-    // ordered reliable-input queue. A generation check prevents an older slow
-    // lookup from overwriting a newer click's binding. Legacy unscoped pointer
-    // packets remain clickable but cannot authorize keyboard input.
-    const bindingInvalidation =
-      message.target.chatSessionId?.trim() &&
-      message.target.streamId?.trim() &&
-      message.target.webrtcSessionId?.trim()
-        ? invalidateDesktopInputBinding(sessionId, message.target)
-        : null;
+    // Full-desktop control owns the global OS input seat. The click changes OS
+    // focus; it must never be constrained to a window/PID discovered from the
+    // coordinate (menu bar, Dock, desktop, and transient system UI have no
+    // application window at the clicked point).
     if (shouldLogWebRtcInputDebug()) {
       console.log('[remote-desktop-webrtc-input] direct desktop click', {
         sessionId,
@@ -2190,13 +2025,7 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
         clickType: message.clickType ?? 'left',
         forceHid: true,
       });
-      if (bindingInvalidation) {
-        // Full-desktop WebRTC control follows the global macOS input seat: the click changes
-        // focus and all subsequent keyboard input follows that focus in wire order. Keep the
-        // exact-window capture only for targeted/fallback delivery; it is not the keyboard route.
-        authorizeDesktopInputSeat(sessionId, message.target);
-        startDesktopInputBindingCapture(sessionId, message.target, bindingInvalidation, point);
-      }
+      authorizeDesktopInputSeat(sessionId, message.target);
       return true;
     } catch (error) {
       console.warn(

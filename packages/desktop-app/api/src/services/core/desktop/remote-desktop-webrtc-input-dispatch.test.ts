@@ -501,7 +501,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       { waitForResponse: false }
     );
     expect(dispatchMacWebRtcInput).toHaveBeenCalledTimes(2);
-    expect(desktopService.getWindows).toHaveBeenCalledTimes(1);
+    expect(desktopService.getWindows).not.toHaveBeenCalled();
   });
 
   it('preserves type write ordering per stream while independent streams continue', async () => {
@@ -663,7 +663,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       undefined,
       { waitForResponse: false }
     );
-    expect(desktopService.getWindows).toHaveBeenCalledTimes(1);
+    expect(desktopService.getWindows).not.toHaveBeenCalled();
   });
 
   it('dispatches repeated macOS desktop Backspace without waiting for helper acknowledgements', async () => {
@@ -855,149 +855,6 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
     expect(interruptCalls).toHaveLength(2);
   });
 
-  it('does not hold click completion behind slow desktop binding discovery', async () => {
-    setProcessPlatform('darwin');
-    let resolveWindow: ((window: Record<string, unknown>) => void) | undefined;
-    const windowLookup = new Promise<Record<string, unknown>>(resolve => {
-      resolveWindow = resolve;
-    });
-    const desktopService = {
-      getDisplays: jest.fn(async () => [
-        { id: '1', bounds: { x: 0, y: 0, width: 1440, height: 900 } },
-      ]),
-      getWindows: jest.fn(async () => [await windowLookup]),
-    };
-    (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
-      if (token === BrowserService) return {};
-      if (token === DesktopService) return desktopService;
-      throw new Error(`Unexpected resolve token: ${String(token)}`);
-    });
-
-    const target = {
-      streamType: 'desktop' as const,
-      chatSessionId: 'session-1',
-      streamId: 'display-1',
-      webrtcSessionId: 'webrtc-slow-binding',
-      displayId: 1,
-    };
-    let clickCompleted = false;
-    await dispatchWebRtcInput('agent-1', 'session-1', {
-      type: 'click',
-      target,
-      x: 10,
-      y: 20,
-      clickType: 'left',
-      coordinateSystem: 'display',
-    }).then(() => {
-      clickCompleted = true;
-    });
-    expect(clickCompleted).toBe(true);
-
-    let typeCompleted = false;
-    const typeDispatch = dispatchWebRtcInput('agent-1', 'session-1', {
-      type: 'type',
-      target,
-      text: 'after click',
-    }).then(() => {
-      typeCompleted = true;
-    });
-    await typeDispatch;
-    expect(typeCompleted).toBe(true);
-
-    resolveWindow?.({
-      id: 78,
-      title: 'Delayed routing target',
-      appId: 'com.apple.TextEdit',
-      ownerName: 'TextEdit',
-      ownerProcessId: 4848,
-      bounds: { x: 0, y: 0, width: 800, height: 600 },
-      isFrontmost: true,
-    });
-    expect(dispatchMacWebRtcInput).toHaveBeenLastCalledWith(
-      {
-        type: 'type',
-        text: 'after click',
-      },
-      undefined,
-      { waitForResponse: false }
-    );
-  });
-
-  it('does not let an older slow click capture overwrite a newer binding', async () => {
-    setProcessPlatform('darwin');
-    let resolveFirst: ((window: Record<string, unknown>) => void) | undefined;
-    let resolveSecond: ((window: Record<string, unknown>) => void) | undefined;
-    const firstLookup = new Promise<Record<string, unknown>>(resolve => {
-      resolveFirst = resolve;
-    });
-    const secondLookup = new Promise<Record<string, unknown>>(resolve => {
-      resolveSecond = resolve;
-    });
-    const desktopService = {
-      getDisplays: jest.fn(async () => [
-        { id: '1', bounds: { x: 0, y: 0, width: 1440, height: 900 } },
-      ]),
-      getWindows: jest
-        .fn()
-        .mockImplementationOnce(async () => [await firstLookup])
-        .mockImplementationOnce(async () => [await secondLookup]),
-    };
-    (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
-      if (token === BrowserService) return {};
-      if (token === DesktopService) return desktopService;
-      throw new Error(`Unexpected resolve token: ${String(token)}`);
-    });
-
-    const target = {
-      streamType: 'desktop' as const,
-      chatSessionId: 'session-1',
-      streamId: 'display-1',
-      webrtcSessionId: 'webrtc-capture-generation',
-      displayId: 1,
-    };
-    const click = {
-      type: 'click' as const,
-      target,
-      x: 10,
-      y: 20,
-      clickType: 'left' as const,
-      coordinateSystem: 'display' as const,
-    };
-    await dispatchWebRtcInput('agent-1', 'session-1', click);
-    await dispatchWebRtcInput('agent-1', 'session-1', { ...click, x: 30 });
-
-    resolveSecond?.({
-      id: 80,
-      appId: 'com.apple.TextEdit',
-      ownerName: 'TextEdit',
-      ownerProcessId: 5050,
-      bounds: { x: 0, y: 0, width: 800, height: 600 },
-    });
-    await Promise.resolve();
-    resolveFirst?.({
-      id: 79,
-      appId: 'com.apple.Notes',
-      ownerName: 'Notes',
-      ownerProcessId: 4949,
-      bounds: { x: 0, y: 0, width: 800, height: 600 },
-    });
-    await Promise.resolve();
-    await dispatchWebRtcInput('agent-1', 'session-1', {
-      type: 'type',
-      target,
-      text: 'newest target',
-    });
-
-    expect(dispatchMacWebRtcInput).toHaveBeenLastCalledWith(
-      {
-        type: 'type',
-        text: 'newest target',
-      },
-      undefined,
-      { waitForResponse: false }
-    );
-  });
-
   it('routes desktop text and special keys through the global seat after a stream click', async () => {
     setProcessPlatform('darwin');
     const selectedWindow = {
@@ -1037,7 +894,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       clickType: 'left',
       coordinateSystem: 'display',
     });
-    expect(desktopService.getWindows).toHaveBeenCalledTimes(1);
+    expect(desktopService.getWindows).not.toHaveBeenCalled();
 
     desktopService.getWindows.mockRejectedValue(new Error('typing must not enumerate windows'));
     await dispatchWebRtcInput('agent-1', 'session-1', {
@@ -1051,7 +908,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       key: 'ArrowUp',
     });
 
-    expect(desktopService.getWindows).toHaveBeenCalledTimes(1);
+    expect(desktopService.getWindows).not.toHaveBeenCalled();
     expect(dispatchMacWebRtcInput).toHaveBeenCalledWith(
       {
         type: 'type',
@@ -1263,23 +1120,15 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
     );
   });
 
-  it('keeps desktop seat input authorized when optional window discovery fails', async () => {
+  it('treats a menu-bar click as global desktop input without enumerating windows', async () => {
     setProcessPlatform('darwin');
     const desktopService = {
       getDisplays: jest.fn(async () => [
         { id: '1', bounds: { x: 0, y: 0, width: 1440, height: 900 } },
       ]),
-      getWindows: jest.fn(async () => [
-        {
-          id: 76,
-          title: 'Initial routing target',
-          appId: 'com.apple.TextEdit',
-          ownerName: 'TextEdit',
-          ownerProcessId: 4646,
-          bounds: { x: 0, y: 0, width: 800, height: 600 },
-          isFrontmost: true,
-        },
-      ]),
+      getWindows: jest.fn(async () => {
+        throw new Error('full-desktop input must not enumerate windows');
+      }),
     };
     (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
       if (token === BrowserService) return {};
@@ -1297,14 +1146,13 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
     const click = {
       type: 'click' as const,
       target,
-      x: 10,
-      y: 20,
+      x: 12,
+      y: 7,
       clickType: 'left' as const,
       coordinateSystem: 'display' as const,
     };
     await dispatchWebRtcInput('agent-1', 'session-1', click);
-    desktopService.getWindows.mockRejectedValueOnce(new Error('window lookup failed'));
-    await dispatchWebRtcInput('agent-1', 'session-1', click);
+    expect(desktopService.getWindows).not.toHaveBeenCalled();
     (dispatchMacWebRtcInput as jest.Mock).mockClear();
 
     await dispatchWebRtcInput('agent-1', 'session-1', {
@@ -1317,6 +1165,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       undefined,
       { waitForResponse: false }
     );
+    expect(desktopService.getWindows).not.toHaveBeenCalled();
   });
 
   it('does not special-case the Aglit window for full-desktop seat input', async () => {
@@ -1370,6 +1219,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
     ).toEqual([
       [{ type: 'type', text: 'desktop-seat-text' }, undefined, { waitForResponse: false }],
     ]);
+    expect(desktopService.getWindows).not.toHaveBeenCalled();
   });
 
   it('does not direct-dispatch critical macOS input from preflight callers', async () => {
