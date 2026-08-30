@@ -12,10 +12,6 @@ const MEDIA_SESSION_REPLACE_REASONS = new Set([
   'input-never-opened',
   'input-channel-closed',
   'input-channel-error',
-  // An open SCTP channel is not proof that the current publisher still owns the
-  // other end. Require the publisher's protocol-ready reply; otherwise replace
-  // the orphaned subscriber session and resolve the current publisher source.
-  'input-control-ready-timeout',
   // A rejected canReply grant leaves video connected but makes the input channel permanently
   // one-way. Replace the viewer session after the public API exhausts its idempotent SFU retries.
   'input-reply-grant-failed',
@@ -37,7 +33,6 @@ const CONTROL_PLANE_FAILURE_REASONS = new Set([
 const INPUT_CHANNEL_DEAD_REASONS = new Set([
   'input-channel-closed',
   'input-channel-error',
-  'input-control-ready-timeout',
   'input-foreground-stale',
   'input-reply-grant-failed',
 ]);

@@ -20,7 +20,6 @@ describe('Cloudflare Realtime media reconnect policy', () => {
     'input-never-opened',
     'input-channel-closed',
     'input-channel-error',
-    'input-control-ready-timeout',
     'input-foreground-stale',
     'input-reply-grant-failed',
   ])('replaces the media session when %s', reason => {
@@ -30,6 +29,7 @@ describe('Cloudflare Realtime media reconnect policy', () => {
   it.each([
     'peer-connection-disconnected',
     'input-ack-timeout',
+    'input-control-ready-timeout',
     'input-heartbeat-timeout',
     'input-heartbeat-send-failed',
   ])('keeps decoded video when %s', reason => {
@@ -71,7 +71,7 @@ describe('Cloudflare Realtime media reconnect policy', () => {
   it('only disposes the input DataChannel when that channel is actually dead', () => {
     expect(
       shouldDisposeCloudflareRealtimeInputOnControlFailure('input-control-ready-timeout')
-    ).toBe(true);
+    ).toBe(false);
     expect(shouldDisposeCloudflareRealtimeInputOnControlFailure('input-heartbeat-timeout')).toBe(
       false
     );

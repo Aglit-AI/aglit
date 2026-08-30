@@ -99,7 +99,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
     }
   });
 
-  it('replaces an orphaned viewer when the publisher never confirms protocol readiness', async () => {
+  it('keeps decoded video when input never becomes protocol-ready', async () => {
     jest.useFakeTimers();
     try {
       const firstPeer = makePeer();
@@ -151,18 +151,17 @@ describe('CloudflareRealtimeViewer control plane', () => {
       await viewer.connect();
       expect(getInputChannel(firstPeer)).toBeDefined();
 
-      await jest.advanceTimersByTimeAsync(5_999);
+      await jest.advanceTimersByTimeAsync(4_999);
       expect(api.createSession).toHaveBeenCalledTimes(1);
 
       await jest.advanceTimersByTimeAsync(1);
-      await jest.advanceTimersByTimeAsync(0);
       await jest.advanceTimersByTimeAsync(5_000);
       for (let attempt = 0; attempt < 30 && api.createSession.mock.calls.length < 2; attempt += 1) {
         await Promise.resolve();
       }
 
-      expect(api.createSession).toHaveBeenCalledTimes(2);
-      expect(firstPeer.close).toHaveBeenCalledTimes(1);
+      expect(api.createSession).toHaveBeenCalledTimes(1);
+      expect(firstPeer.close).not.toHaveBeenCalled();
       await viewer.close();
     } finally {
       jest.useRealTimers();
