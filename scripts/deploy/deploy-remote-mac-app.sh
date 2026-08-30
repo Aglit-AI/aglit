@@ -3633,7 +3633,7 @@ if [ -d "$deploy_root/generations" ]; then
       # Chrome owns the native-messaging bridge process, so it can outlive the Electron app that
       # launched its generation. Preserve every generation referenced by a live process; deleting
       # that executable tree leaves Chrome connected to a half-removed bridge.
-      escaped_generation_dir="$(printf '%s' "$generation_dir/" | sed 's/[][(){}.^$*+?|\/]/\\&/g')"
+      escaped_generation_dir="$(printf '%s' "$generation_dir/" | sed 's/[][(){{}}.^$*+?|\/]/\\&/g')"
       if pgrep -f "$escaped_generation_dir" >/dev/null 2>&1; then
         continue
       fi
@@ -8242,7 +8242,7 @@ if [ -d "$deploy_root/generations" ]; then
       # Chrome owns the native-messaging bridge process, so it can outlive the Electron app that
       # launched its generation. Preserve every generation referenced by a live process; deleting
       # that executable tree leaves Chrome connected to a half-removed bridge.
-      escaped_generation_dir="$(printf '%s' "$generation_dir/" | sed 's/[][(){}.^$*+?|\/]/\\&/g')"
+      escaped_generation_dir="$(printf '%s' "$generation_dir/" | sed 's/[][(){{}}.^$*+?|\/]/\\&/g')"
       if pgrep -f "$escaped_generation_dir" >/dev/null 2>&1; then
         continue
       fi
