@@ -1434,7 +1434,12 @@ const dispatchWebRtcInputOnceUnarbitratedBody = async (
       requireDesktopInputSeatAuthorization(sessionId, message.target);
       if (process.platform === 'darwin') {
         await dispatchMacWebRtcInput(
-          { type: 'type', text: message.text },
+          {
+            type: 'type',
+            text: message.text,
+            forceHid: true,
+            globalSeatAuthorized: true,
+          },
           undefined,
           MAC_TYPE_DISPATCH_OPTIONS
         );
@@ -1484,6 +1489,8 @@ const dispatchWebRtcInputOnceUnarbitratedBody = async (
               key,
               keyEvent: message.keyEvent ?? 'press',
               modifiers: message.modifiers,
+              forceHid: true,
+              globalSeatAuthorized: true,
             },
             undefined,
             MAC_KEY_DISPATCH_OPTIONS
@@ -2120,6 +2127,8 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
         {
           type: 'type',
           text: message.text,
+          forceHid: true,
+          globalSeatAuthorized: true,
         },
         undefined,
         MAC_TYPE_DISPATCH_OPTIONS
@@ -2153,6 +2162,8 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
           key: message.key,
           keyEvent: message.keyEvent ?? 'press',
           modifiers: message.modifiers,
+          forceHid: true,
+          globalSeatAuthorized: true,
         };
         await dispatchMacWebRtcInput(command, undefined, MAC_KEY_DISPATCH_OPTIONS);
       }

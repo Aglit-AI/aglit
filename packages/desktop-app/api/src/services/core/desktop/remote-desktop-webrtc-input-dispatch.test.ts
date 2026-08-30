@@ -496,6 +496,8 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       {
         type: 'type',
         text: 'hello',
+        forceHid: true,
+        globalSeatAuthorized: true,
       },
       undefined,
       { waitForResponse: false }
@@ -659,6 +661,8 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
         key: 'enter',
         keyEvent: 'press',
         modifiers: { shift: true },
+        forceHid: true,
+        globalSeatAuthorized: true,
       },
       undefined,
       { waitForResponse: false }
@@ -721,6 +725,8 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
         key: 'backspace',
         keyEvent: 'press',
         modifiers: undefined,
+        forceHid: true,
+        globalSeatAuthorized: true,
       },
       undefined,
       { waitForResponse: false },
@@ -786,6 +792,8 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
         key: 'c',
         keyEvent: 'press',
         modifiers: { control: true },
+        forceHid: true,
+        globalSeatAuthorized: true,
       },
       undefined,
       { waitForResponse: false },
@@ -913,6 +921,8 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       {
         type: 'type',
         text: 'fast path',
+        forceHid: true,
+        globalSeatAuthorized: true,
       },
       undefined,
       { waitForResponse: false }
@@ -923,6 +933,8 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
         key: 'ArrowUp',
         keyEvent: 'press',
         modifiers: undefined,
+        forceHid: true,
+        globalSeatAuthorized: true,
       },
       undefined,
       { waitForResponse: false }
@@ -1014,6 +1026,8 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
         key: 'enter',
         keyEvent: 'press',
         modifiers: undefined,
+        forceHid: true,
+        globalSeatAuthorized: true,
       },
       undefined,
       { waitForResponse: false }
@@ -1070,6 +1084,8 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       {
         type: 'type',
         text: 'still typing',
+        forceHid: true,
+        globalSeatAuthorized: true,
       },
       undefined,
       { waitForResponse: false }
@@ -1114,6 +1130,8 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       {
         type: 'type',
         text: 'after hold',
+        forceHid: true,
+        globalSeatAuthorized: true,
       },
       undefined,
       { waitForResponse: false }
@@ -1161,7 +1179,12 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       text: 'follows desktop focus',
     });
     expect(dispatchMacWebRtcInput).toHaveBeenCalledWith(
-      { type: 'type', text: 'follows desktop focus' },
+      {
+        type: 'type',
+        text: 'follows desktop focus',
+        forceHid: true,
+        globalSeatAuthorized: true,
+      },
       undefined,
       { waitForResponse: false }
     );
@@ -1217,7 +1240,16 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
         ([command]) => command.type === 'type'
       )
     ).toEqual([
-      [{ type: 'type', text: 'desktop-seat-text' }, undefined, { waitForResponse: false }],
+      [
+        {
+          type: 'type',
+          text: 'desktop-seat-text',
+          forceHid: true,
+          globalSeatAuthorized: true,
+        },
+        undefined,
+        { waitForResponse: false },
+      ],
     ]);
     expect(desktopService.getWindows).not.toHaveBeenCalled();
   });

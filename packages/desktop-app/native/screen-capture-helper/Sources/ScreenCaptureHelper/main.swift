@@ -152,6 +152,7 @@ struct InputCommand: Decodable {
     let clickType: String?
     let forceHid: Bool?
     let clickAuthorized: Bool?
+    let globalSeatAuthorized: Bool?
     let pressEnter: Bool?
     let text: String?
     let key: String?
@@ -1573,10 +1574,15 @@ private func sendKeyCommand(_ command: InputCommand) throws {
     let dispatcherAuthorizedTarget = command.clickAuthorized == true
         && command.pid.map { $0 > 0 } == true
         && command.windowNumber.map { $0 > 0 } == true
+    let globalSeatAuthorized = command.globalSeatAuthorized == true
+        && command.pid == nil
+        && command.windowNumber == nil
     let forceHid = command.forceHid == true
-        && (secureTarget || focusedEditableTarget || frontmostExactWindow || recentlyAuthorizedTarget || dispatcherAuthorizedTarget)
+        && (globalSeatAuthorized || secureTarget || focusedEditableTarget || frontmostExactWindow || recentlyAuthorizedTarget || dispatcherAuthorizedTarget)
     if forceHid {
-        let targetKind = secureTarget
+        let targetKind = globalSeatAuthorized
+            ? "global desktop seat"
+            : secureTarget
             ? "secure"
             : focusedEditableTarget
                 ? "focused editable"
@@ -1799,10 +1805,15 @@ private func dispatchInput(_ command: InputCommand) throws {
         let dispatcherAuthorizedTarget = command.clickAuthorized == true
             && command.pid.map { $0 > 0 } == true
             && command.windowNumber.map { $0 > 0 } == true
+        let globalSeatAuthorized = command.globalSeatAuthorized == true
+            && command.pid == nil
+            && command.windowNumber == nil
         let forceHid = command.forceHid == true
-            && (secureTarget || focusedEditableTarget || frontmostExactWindow || recentlyAuthorizedTarget || dispatcherAuthorizedTarget)
+            && (globalSeatAuthorized || secureTarget || focusedEditableTarget || frontmostExactWindow || recentlyAuthorizedTarget || dispatcherAuthorizedTarget)
         if forceHid {
-            let targetKind = secureTarget
+            let targetKind = globalSeatAuthorized
+                ? "global desktop seat"
+                : secureTarget
                 ? "secure"
                 : focusedEditableTarget
                     ? "focused editable"

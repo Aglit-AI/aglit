@@ -31,6 +31,7 @@ type MacWebRtcInputCommand = {
   clickType?: 'left' | 'right' | 'double';
   forceHid?: boolean;
   clickAuthorized?: boolean;
+  globalSeatAuthorized?: boolean;
   pressEnter?: boolean;
   pid?: number;
   windowNumber?: number;
