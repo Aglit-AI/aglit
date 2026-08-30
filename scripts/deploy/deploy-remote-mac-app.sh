@@ -6573,14 +6573,15 @@ done''',
                     raise RuntimeError('managed supervisor has no active generation before promotion')
                 if not active_before_handoff:
                     print('promoting the staged recovery candidate as the first active generation')
+                candidate_app_path = target_app if supervised_canonical_replaced else stage_app
                 pre_promotion_handoff = preflight_managed_supervisor_handoff(
-                    vm_name, stage_app, supervisor_port, active_before_handoff or ''
+                    vm_name, candidate_app_path, supervisor_port, active_before_handoff or ''
                 )
                 supervisor_fingerprint_changed = bool(pre_promotion_handoff.get('updateRequired'))
                 supervisor_lacks_safe_promotion = not supervisor_supports_safe_promotion(
                     vm_name, supervisor_port
                 )
-                promotion_app_path = stage_app
+                promotion_app_path = candidate_app_path
                 if supervisor_lacks_safe_promotion:
                     if not supervisor_fingerprint_changed:
                         raise RuntimeError(
@@ -6594,10 +6595,11 @@ done''',
                         'bootstrapping the current safe-promotion readiness contract from the staged '
                         f'supervisor ({previous_fingerprint} -> {candidate_fingerprint})'
                     )
-                    install_staged_app_for_supervised_promotion(
-                        vm_name, stage_app, target_app, backup_app
-                    )
-                    supervised_canonical_replaced = True
+                    if os.path.normpath(candidate_app_path) != os.path.normpath(target_app):
+                        install_staged_app_for_supervised_promotion(
+                            vm_name, candidate_app_path, target_app, backup_app
+                        )
+                        supervised_canonical_replaced = True
                     promotion_app_path = target_app
                     set_managed_supervisor_app_path(vm_name, target_app)
                     try:
@@ -11181,14 +11183,15 @@ done''',
                     raise RuntimeError('managed supervisor has no active generation before promotion')
                 if not active_before_handoff:
                     print('promoting the staged recovery candidate as the first active generation')
+                candidate_app_path = target_app if supervised_canonical_replaced else stage_app
                 pre_promotion_handoff = preflight_managed_supervisor_handoff(
-                    vm_name, stage_app, supervisor_port, active_before_handoff or ''
+                    vm_name, candidate_app_path, supervisor_port, active_before_handoff or ''
                 )
                 supervisor_fingerprint_changed = bool(pre_promotion_handoff.get('updateRequired'))
                 supervisor_lacks_safe_promotion = not supervisor_supports_safe_promotion(
                     vm_name, supervisor_port
                 )
-                promotion_app_path = stage_app
+                promotion_app_path = candidate_app_path
                 if supervisor_lacks_safe_promotion:
                     if not supervisor_fingerprint_changed:
                         raise RuntimeError(
@@ -11202,10 +11205,11 @@ done''',
                         'bootstrapping the current safe-promotion readiness contract from the staged '
                         f'supervisor ({previous_fingerprint} -> {candidate_fingerprint})'
                     )
-                    install_staged_app_for_supervised_promotion(
-                        vm_name, stage_app, target_app, backup_app
-                    )
-                    supervised_canonical_replaced = True
+                    if os.path.normpath(candidate_app_path) != os.path.normpath(target_app):
+                        install_staged_app_for_supervised_promotion(
+                            vm_name, candidate_app_path, target_app, backup_app
+                        )
+                        supervised_canonical_replaced = True
                     promotion_app_path = target_app
                     set_managed_supervisor_app_path(vm_name, target_app)
                     try:

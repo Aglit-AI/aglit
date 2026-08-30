@@ -1010,6 +1010,14 @@ test('runtime-only rollout can recover a loaded but unhealthy canonical supervis
     /if supervisor_recovery_required:[\s\S]*?basing runtime delta recovery on the canonical signed app because/g
   );
   assert.equal(canonicalRecoveryBases?.length, 2);
+  const promotedRecoveryCandidates = macDeployScript.match(
+    /candidate_app_path = target_app if supervised_canonical_replaced else stage_app/g
+  );
+  assert.equal(promotedRecoveryCandidates?.length, 2);
+  assert.doesNotMatch(
+    macDeployScript,
+    /preflight_managed_supervisor_handoff\(\s*vm_name, stage_app, supervisor_port/
+  );
 });
 
 test('supervisor handoff preflight is deterministic and defers launch verification to canonical handoff', () => {
