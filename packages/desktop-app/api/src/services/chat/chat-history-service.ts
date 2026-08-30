@@ -3350,7 +3350,9 @@ export class ChatHistoryService {
       allMessages.length === 0 &&
       allToolExecutions.length === 0 &&
       !hasToolUseData &&
-      !hasTerminalData
+      !hasTerminalData &&
+      extractedInfo.hiddenUntilUserMessage !== true &&
+      extractedInfo.awaitingUserMessage !== true
     ) {
       return null;
     }

@@ -214,6 +214,46 @@ describe('ChatHistoryService', () => {
     }
   });
 
+  it('hydrates an initialized hidden session by exact id before its first user message', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const agentId = 'aglit-agle-agent';
+    const sessionId = 'canonical-initialized-hidden-session';
+    const sessionPath = path.join(tmpRoot, 'sessions', sessionId);
+
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify(
+        {
+          agentId,
+          providerSettings: { chatProvider: 'codex', chatModel: 'test' },
+          createdAt: '2026-08-30T15:30:00.000Z',
+          updatedAt: '2026-08-30T15:30:00.000Z',
+          hiddenUntilUserMessage: true,
+          userInitiated: true,
+        },
+        null,
+        2
+      ),
+      'utf-8'
+    );
+
+    const { ensureSessionTimeline } = await import('./session-timeline-log');
+    ensureSessionTimeline(sessionPath);
+
+    const service = await createService(tmpRoot);
+    const conversation = await service.getConversationById(sessionId, agentId);
+    const recents = await service.getRecentConversations({ agentId, limit: 10 });
+
+    expect(conversation).not.toBeNull();
+    expect(conversation?.id).toBe(sessionId);
+    expect(conversation?.agentId).toBe(agentId);
+    expect(conversation?.messages).toEqual([]);
+    expect(conversation?.toolExecutions).toEqual([]);
+    expect(conversation?.sessionContext?.hiddenUntilUserMessage).toBe(true);
+    expect(recents.conversations.map(item => item.id)).not.toContain(sessionId);
+  });
+
   it('prefers the requested agent session over a canonical mirror', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
     const agentId = 'aglit-agle-agent';
