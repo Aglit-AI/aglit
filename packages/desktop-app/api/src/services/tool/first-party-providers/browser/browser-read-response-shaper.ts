@@ -76,6 +76,45 @@ const resolveAction = (args: Record<string, unknown>, result: CallToolResult): s
   return typeof meta.action === 'string' ? meta.action.trim().toLowerCase() : '';
 };
 
+const readStructuredTextPayload = (result: CallToolResult): Record<string, unknown> => {
+  if (!Array.isArray(result.content)) {
+    return {};
+  }
+  for (const entry of result.content) {
+    if (!entry || entry.type !== 'text' || typeof entry.text !== 'string') {
+      continue;
+    }
+    const text = entry.text.trim();
+    if (!text.startsWith('{')) {
+      continue;
+    }
+    try {
+      const parsed = JSON.parse(text) as unknown;
+      if (isRecord(parsed)) {
+        return parsed;
+      }
+    } catch {
+      // The text is presentation prose rather than the tool's structured JSON contract.
+    }
+  }
+  return {};
+};
+
+const resolveStructuredSource = (result: CallToolResult): Record<string, unknown> => {
+  const contentPayload = readStructuredTextPayload(result);
+  const structuredContent = isRecord(result.structuredContent) ? result.structuredContent : {};
+  const structuredResult = isRecord(structuredContent.result) ? structuredContent.result : {};
+  const meta = isRecord(result._meta) ? result._meta : {};
+  const nestedMetaResult = isRecord(meta.result) ? meta.result : {};
+  return {
+    ...contentPayload,
+    ...structuredResult,
+    ...structuredContent,
+    ...nestedMetaResult,
+    ...meta,
+  };
+};
+
 const resolveTarget = (
   meta: Record<string, unknown>,
   sessionIdentifier?: string | string[]
@@ -204,7 +243,7 @@ export function shapeBrowserReadResponse(
   }
 
   const readAction = action as BrowserReadAction;
-  const sourceMeta = isRecord(result._meta) ? result._meta : {};
+  const sourceMeta = resolveStructuredSource(result);
   const actionResult = selectActionResult(readAction, sourceMeta, args);
   const target = resolveTarget(sourceMeta, sessionIdentifier);
   const imageAssetUri = sourceMeta.imageAssetUri;

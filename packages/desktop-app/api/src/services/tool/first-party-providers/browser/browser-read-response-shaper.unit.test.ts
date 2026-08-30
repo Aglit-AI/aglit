@@ -126,6 +126,36 @@ describe('shapeBrowserReadResponse', () => {
     expect(shapeBrowserReadResponse(error, { action: 'navigate' })).toBe(error);
   });
 
+  it('projects the structured text contract when annotation metadata omits read results', () => {
+    const shaped = shapeBrowserReadResponse(
+      {
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              action: 'list_tabs',
+              tabs: [{ tabId: 42, title: 'Aglit Workspace' }],
+              totalTabs: 1,
+              activeTabIndex: 0,
+            }),
+          },
+        ],
+        isError: false,
+        _meta: { action: 'list', sessionId: 'browser-session', tabId: 42 },
+      },
+      { action: 'list_tabs' }
+    );
+
+    expect(shaped.structuredContent).toMatchObject({
+      result: {
+        tabs: [{ tabId: 42, title: 'Aglit Workspace' }],
+        totalTabs: 1,
+        activeTabIndex: 0,
+      },
+    });
+    expect(shaped.content?.[0]).toEqual({ type: 'text', text: 'Found 1 browser tab(s).' });
+  });
+
   it('does not alter mutating browser actions', () => {
     const click = baseResult('click', { clicked: true });
     expect(shapeBrowserReadResponse(click, { action: 'click' })).toBe(click);
