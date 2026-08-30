@@ -20,7 +20,6 @@ import { RemoteSessionService } from '../api/src/services/remote/remote-session-
 import { registerLocalPersistentPublisherOrchestrator } from '../api/src/services/remote/persistent-publisher-orchestrator';
 import {
   dispatchWebRtcInput,
-  tryDispatchDirectDesktopWebRtcInput,
   type WebRtcInputMessage,
 } from '../api/src/services/core/desktop/remote-desktop-webrtc-input-dispatch';
 import {
@@ -6203,15 +6202,6 @@ const registerAppLevelIpcHandlers = () => {
             target: payload.message.target,
           });
         }
-        if (await tryDispatchDirectDesktopWebRtcInput(sessionId, payload.message)) {
-          if (shouldLogInputDispatch) {
-            console.log('[remote-desktop:dispatch-webrtc-input] handled by direct preflight path', {
-              sessionId,
-              type: payload.message.type,
-            });
-          }
-          return { success: true, directDesktop: true };
-        }
         await dispatchWebRtcInput(agentId || null, sessionId, payload.message);
         if (shouldLogInputDispatch) {
           console.log('[remote-desktop:dispatch-webrtc-input] handled by dispatch path', {
@@ -11028,13 +11018,6 @@ if (shouldRunRuntimeSupervisor) {
             if (!message?.type || !message.target) {
               throw new Error('Cloudflare Realtime input packet is missing type or target');
             }
-            if (
-              await tryDispatchDirectDesktopWebRtcInput(request.sessionId, message, {
-                allowCriticalInput: true,
-              })
-            ) {
-              return;
-            }
             await dispatchWebRtcInput(request.agentId, request.sessionId, message);
           },
         });
@@ -11374,13 +11357,6 @@ if (shouldRunRuntimeSupervisor) {
               const message = packet as WebRtcInputMessage;
               if (!message?.type || !message.target) {
                 throw new Error('Cloudflare Realtime input packet is missing type or target');
-              }
-              if (
-                await tryDispatchDirectDesktopWebRtcInput(request.sessionId, message, {
-                  allowCriticalInput: true,
-                })
-              ) {
-                return;
               }
               await dispatchWebRtcInput(request.agentId, request.sessionId, message);
             },

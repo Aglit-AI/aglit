@@ -31,15 +31,15 @@ const INPUT_DEBUG_ID_DEDUP_TTL_MS = 2 * 60_000;
 const INPUT_DEBUG_ID_DEDUP_MAX_ENTRIES = 4096;
 const shouldLogWebRtcInputDebug = (): boolean => process.env.AGLIT_WEBRTC_INPUT_DEBUG === '1';
 
-// Helper stdin is already ordered. Waiting for each key ACK serializes every
-// keystroke behind a helper round-trip and makes rapid input feel broken.
-const MAC_KEY_DISPATCH_OPTIONS = { waitForResponse: false } as const;
-const MAC_TYPE_DISPATCH_OPTIONS = { waitForResponse: false } as const;
-// Same for mouse buttons: an ACK-waited mouseUp can land after later mouseDrag
-// samples, which leaves the remote button held and makes click-and-hold overshoot.
-const MAC_POINTER_BUTTON_DISPATCH_OPTIONS = { waitForResponse: false } as const;
+// Reliable input is acknowledged only after the native helper has dispatched it.
+// The viewer uses that completion signal to decide whether an exact inputDebugId
+// must be replayed over HTTP, so acknowledging a stdin write would silently lose
+// clicks and keystrokes whenever the helper rejects or stalls the command.
+const MAC_KEY_DISPATCH_OPTIONS = { waitForResponse: true } as const;
+const MAC_TYPE_DISPATCH_OPTIONS = { waitForResponse: true } as const;
+const MAC_POINTER_BUTTON_DISPATCH_OPTIONS = { waitForResponse: true } as const;
+const MAC_POINTER_DRAG_DISPATCH_OPTIONS = { waitForResponse: false } as const;
 
-const desktopInputSeatAuthorizations = new Set<string>();
 const RELIABLE_WEBRTC_INPUT_MAX_AGE_MS = 3_000;
 const recentInputDispatches = new Map<
   string,
@@ -120,7 +120,7 @@ export type WebRtcInputTarget = {
   resolvedProcessId?: number;
 };
 
-const getDesktopInputSeatKey = (sessionId: string, target: WebRtcInputTarget): string => {
+const validateDesktopInputSession = (sessionId: string, target: WebRtcInputTarget): void => {
   const chatSessionId = target.chatSessionId?.trim();
   const streamId = target.streamId?.trim();
   if (!chatSessionId || !streamId) {
@@ -128,24 +128,6 @@ const getDesktopInputSeatKey = (sessionId: string, target: WebRtcInputTarget): s
   }
   if (chatSessionId !== sessionId.trim()) {
     throw new Error('WebRTC input chatSessionId does not match the dispatch session');
-  }
-  // Keyboard seat is the chat stream, not the transport session. Video reconnects
-  // mint a new webrtcSessionId; requiring another click made typing die while the
-  // desktop picture came back.
-  return `${chatSessionId}\u0000${streamId}`;
-};
-
-const authorizeDesktopInputSeat = (sessionId: string, target: WebRtcInputTarget): void => {
-  desktopInputSeatAuthorizations.add(getDesktopInputSeatKey(sessionId, target));
-};
-
-const requireDesktopInputSeatAuthorization = (
-  sessionId: string,
-  target: WebRtcInputTarget
-): void => {
-  const key = getDesktopInputSeatKey(sessionId, target);
-  if (!desktopInputSeatAuthorizations.has(key)) {
-    throw new Error('Desktop keyboard input requires a click from this stream session');
   }
 };
 
@@ -1230,7 +1212,7 @@ const dispatchWebRtcInputOnceUnarbitratedBody = async (
     }
     await desktopService.click(point.x, point.y, message.clickType ?? 'left');
     if (message.target.streamType === 'desktop') {
-      authorizeDesktopInputSeat(sessionId, message.target);
+      validateDesktopInputSession(sessionId, message.target);
     }
     persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
       directDesktop: false,
@@ -1242,7 +1224,7 @@ const dispatchWebRtcInputOnceUnarbitratedBody = async (
     const point = await toScreenPoint(message.target, message, message.coordinateSystem);
     // Avoid hot-path logging for input dispatch.
     await desktopService.mouseDown(point.x, point.y, message.clickType ?? 'left');
-    authorizeDesktopInputSeat(sessionId, message.target);
+    validateDesktopInputSession(sessionId, message.target);
     persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
       directDesktop: false,
     });
@@ -1431,7 +1413,7 @@ const dispatchWebRtcInputOnceUnarbitratedBody = async (
 
   if (message.type === 'type') {
     if (message.target.streamType === 'desktop') {
-      requireDesktopInputSeatAuthorization(sessionId, message.target);
+      validateDesktopInputSession(sessionId, message.target);
       if (process.platform === 'darwin') {
         await dispatchMacWebRtcInput(
           {
@@ -1479,7 +1461,7 @@ const dispatchWebRtcInputOnceUnarbitratedBody = async (
   if (message.type === 'key') {
     const repeat = message.repeat ?? 1;
     if (message.target.streamType === 'desktop') {
-      requireDesktopInputSeatAuthorization(sessionId, message.target);
+      validateDesktopInputSession(sessionId, message.target);
       if (process.platform === 'darwin') {
         for (let index = 0; index < repeat; index += 1) {
           const key = message.key.trim().toLowerCase();
@@ -1794,7 +1776,6 @@ export const dispatchWebRtcInput = (
 };
 
 export const resetRemoteDesktopWebRtcInputDispatchForTests = (): void => {
-  desktopInputSeatAuthorizations.clear();
   recentInputDispatches.clear();
   orderedInputDispatchQueues.clear();
   unorderedInputCoalesceLanes.clear();
@@ -1878,10 +1859,12 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
             pid: target.processId,
           },
           undefined,
-          MAC_POINTER_BUTTON_DISPATCH_OPTIONS
+          message.type === 'mouseDrag'
+            ? MAC_POINTER_DRAG_DISPATCH_OPTIONS
+            : MAC_POINTER_BUTTON_DISPATCH_OPTIONS
         );
         if (message.type === 'mouseDown') {
-          authorizeDesktopInputSeat(sessionId, message.target);
+          validateDesktopInputSession(sessionId, message.target);
         }
         return true;
       }
@@ -2032,7 +2015,7 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
         clickType: message.clickType ?? 'left',
         forceHid: true,
       });
-      authorizeDesktopInputSeat(sessionId, message.target);
+      validateDesktopInputSession(sessionId, message.target);
       return true;
     } catch (error) {
       console.warn(
@@ -2062,10 +2045,12 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
           clickType: message.clickType ?? 'left',
         },
         undefined,
-        MAC_POINTER_BUTTON_DISPATCH_OPTIONS
+        message.type === 'mouseDrag'
+          ? MAC_POINTER_DRAG_DISPATCH_OPTIONS
+          : MAC_POINTER_BUTTON_DISPATCH_OPTIONS
       );
       if (message.type === 'mouseDown') {
-        authorizeDesktopInputSeat(sessionId, message.target);
+        validateDesktopInputSession(sessionId, message.target);
       }
       return true;
     } catch (error) {
@@ -2122,7 +2107,7 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
 
   if (message.type === 'type') {
     try {
-      requireDesktopInputSeatAuthorization(sessionId, message.target);
+      validateDesktopInputSession(sessionId, message.target);
       await dispatchMacWebRtcInput(
         {
           type: 'type',
@@ -2155,7 +2140,7 @@ export const tryDispatchDirectDesktopWebRtcInput = async (
 
   if (message.type === 'key') {
     try {
-      requireDesktopInputSeatAuthorization(sessionId, message.target);
+      validateDesktopInputSession(sessionId, message.target);
       for (let index = 0; index < (message.repeat ?? 1); index += 1) {
         const command = {
           type: 'key' as const,

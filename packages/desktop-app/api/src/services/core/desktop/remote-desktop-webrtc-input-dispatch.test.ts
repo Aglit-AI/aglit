@@ -500,7 +500,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
         globalSeatAuthorized: true,
       },
       undefined,
-      { waitForResponse: false }
+      { waitForResponse: true }
     );
     expect(dispatchMacWebRtcInput).toHaveBeenCalledTimes(2);
     expect(desktopService.getWindows).not.toHaveBeenCalled();
@@ -573,7 +573,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
         forceHid: true,
       },
       undefined,
-      { waitForResponse: false }
+      { waitForResponse: true }
     );
     expect(dispatchMacWebRtcInput).toHaveBeenNthCalledWith(
       2,
@@ -585,7 +585,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
         forceHid: true,
       },
       undefined,
-      { waitForResponse: false }
+      { waitForResponse: true }
     );
 
     releaseFirst?.();
@@ -600,7 +600,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
         forceHid: true,
       },
       undefined,
-      { waitForResponse: false }
+      { waitForResponse: true }
     );
   });
 
@@ -665,12 +665,12 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
         globalSeatAuthorized: true,
       },
       undefined,
-      { waitForResponse: false }
+      { waitForResponse: true }
     );
     expect(desktopService.getWindows).not.toHaveBeenCalled();
   });
 
-  it('dispatches repeated macOS desktop Backspace without waiting for helper acknowledgements', async () => {
+  it('dispatches repeated macOS desktop Backspace with native helper acknowledgements', async () => {
     setProcessPlatform('darwin');
     const selectedWindow = {
       id: 73,
@@ -729,11 +729,11 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
         globalSeatAuthorized: true,
       },
       undefined,
-      { waitForResponse: false },
+      { waitForResponse: true },
     ]);
   });
 
-  it('dispatches macOS keys without waiting for helper acknowledgements', async () => {
+  it('dispatches macOS keys with native helper acknowledgements', async () => {
     setProcessPlatform('darwin');
     const selectedWindow = {
       id: 73,
@@ -796,7 +796,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
         globalSeatAuthorized: true,
       },
       undefined,
-      { waitForResponse: false },
+      { waitForResponse: true },
     ]);
   });
 
@@ -863,7 +863,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
     expect(interruptCalls).toHaveLength(2);
   });
 
-  it('routes desktop text and special keys through the global seat after a stream click', async () => {
+  it('routes authenticated desktop text and special keys through the global OS seat', async () => {
     setProcessPlatform('darwin');
     const selectedWindow = {
       id: 74,
@@ -894,14 +894,6 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       webrtcSessionId: 'webrtc-pinned-type',
       displayId: 1,
     };
-    await dispatchWebRtcInput('agent-1', 'session-1', {
-      type: 'click',
-      target,
-      x: 10,
-      y: 20,
-      clickType: 'left',
-      coordinateSystem: 'display',
-    });
     expect(desktopService.getWindows).not.toHaveBeenCalled();
 
     desktopService.getWindows.mockRejectedValue(new Error('typing must not enumerate windows'));
@@ -925,7 +917,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
         globalSeatAuthorized: true,
       },
       undefined,
-      { waitForResponse: false }
+      { waitForResponse: true }
     );
     expect(dispatchMacWebRtcInput).toHaveBeenCalledWith(
       {
@@ -937,7 +929,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
         globalSeatAuthorized: true,
       },
       undefined,
-      { waitForResponse: false }
+      { waitForResponse: true }
     );
   });
 
@@ -967,7 +959,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
     expect(dispatchMacWebRtcInput).not.toHaveBeenCalled();
   });
 
-  it('does not reuse a desktop keyboard binding across stream identities', async () => {
+  it('does not bind authenticated global keyboard input to a transport stream identity', async () => {
     setProcessPlatform('darwin');
     const desktopService = {
       getDisplays: jest.fn(async () => [
@@ -999,22 +991,10 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       displayId: 1,
     };
     await dispatchWebRtcInput('agent-1', 'session-1', {
-      type: 'click',
-      target: boundTarget,
-      x: 10,
-      y: 20,
-      clickType: 'left',
-      coordinateSystem: 'display',
+      type: 'type',
+      target: { ...boundTarget, streamId: 'display-2' },
+      text: 'global text',
     });
-    (dispatchMacWebRtcInput as jest.Mock).mockClear();
-
-    await expect(
-      dispatchWebRtcInput('agent-1', 'session-1', {
-        type: 'type',
-        target: { ...boundTarget, streamId: 'display-2' },
-        text: 'wrong stream',
-      })
-    ).rejects.toThrow('requires a click from this stream session');
     await dispatchWebRtcInput('agent-1', 'session-1', {
       type: 'key',
       target: { ...boundTarget, webrtcSessionId: 'webrtc-reconnected' },
@@ -1030,7 +1010,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
         globalSeatAuthorized: true,
       },
       undefined,
-      { waitForResponse: false }
+      { waitForResponse: true }
     );
   });
 
@@ -1088,7 +1068,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
         globalSeatAuthorized: true,
       },
       undefined,
-      { waitForResponse: false }
+      { waitForResponse: true }
     );
   });
 
@@ -1134,7 +1114,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
         globalSeatAuthorized: true,
       },
       undefined,
-      { waitForResponse: false }
+      { waitForResponse: true }
     );
   });
 
@@ -1186,7 +1166,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
         globalSeatAuthorized: true,
       },
       undefined,
-      { waitForResponse: false }
+      { waitForResponse: true }
     );
     expect(desktopService.getWindows).not.toHaveBeenCalled();
   });
@@ -1248,7 +1228,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
           globalSeatAuthorized: true,
         },
         undefined,
-        { waitForResponse: false },
+        { waitForResponse: true },
       ],
     ]);
     expect(desktopService.getWindows).not.toHaveBeenCalled();
@@ -1363,7 +1343,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
     );
   });
 
-  it('dispatches macOS mouseDown and mouseUp without waiting for helper ACKs', async () => {
+  it('dispatches macOS mouseDown and mouseUp with native helper ACKs', async () => {
     setProcessPlatform('darwin');
     const desktopService = {
       getDisplays: jest.fn(async () => [
@@ -1423,13 +1403,13 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       1,
       { type: 'mouseDown', x: 110, y: 70, clickType: 'left' },
       undefined,
-      { waitForResponse: false }
+      { waitForResponse: true }
     );
     expect(dispatchMacWebRtcInput).toHaveBeenNthCalledWith(
       2,
       { type: 'mouseUp', x: 140, y: 100, clickType: 'left' },
       undefined,
-      { waitForResponse: false }
+      { waitForResponse: true }
     );
   });
 
@@ -1551,7 +1531,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       1,
       { type: 'mouseUp', x: 110, y: 70, clickType: 'left' },
       undefined,
-      { waitForResponse: false }
+      { waitForResponse: true }
     );
     expect(dispatchMacWebRtcInput).toHaveBeenNthCalledWith(
       2,
@@ -1618,7 +1598,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
     expect(dispatchMacWebRtcInput.mock.calls[0]).toEqual([
       { type: 'mouseUp', x: 140, y: 100, clickType: 'left' },
       undefined,
-      { waitForResponse: false },
+      { waitForResponse: true },
     ]);
     expect(dispatchMacWebRtcInput).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1687,7 +1667,7 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
     expect(dispatchMacWebRtcInput).toHaveBeenCalledWith(
       { type: 'mouseUp', x: 140, y: 100, clickType: 'left' },
       undefined,
-      { waitForResponse: false }
+      { waitForResponse: true }
     );
     expect(dispatchMacWebRtcInput).not.toHaveBeenCalledWith(
       expect.objectContaining({ type: 'mouseUp', x: 180, y: 140 })
