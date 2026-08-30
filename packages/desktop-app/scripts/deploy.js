@@ -10806,8 +10806,12 @@ async function main() {
       ) {
         // Upload the signed payload exactly once before starting host queues. Every physical host
         // then downloads the same private object concurrently and fans it out to its own guests.
-        process.env.CLOUDFLARE_API_TOKEN = resolveCloudflareApiToken();
-        process.env.CLOUDFLARE_ACCOUNT_ID = resolveDesktopReleaseR2AccountId();
+        const skipDesktopReleaseR2Publish =
+          (process.env.AGLIT_SKIP_DESKTOP_RELEASE_R2_PUBLISH || '').trim() === '1';
+        if (!skipDesktopReleaseR2Publish) {
+          process.env.CLOUDFLARE_API_TOKEN = resolveCloudflareApiToken();
+          process.env.CLOUDFLARE_ACCOUNT_ID = resolveDesktopReleaseR2AccountId();
+        }
         preparedManagedMacSecureArtifact = await prepareManagedMacSecureReleaseArtifact({
           appPath: payloadsByPlatform.mac.sourceApp,
           releaseDir: getReleaseDir(),

@@ -1142,6 +1142,10 @@ copy_full_bundle_to_host_cache() {
   local archive_sha256
   local archive_sha256_name
   local archive_sha256_q
+  local extracted_sha256_q
+  local source_build_info
+  local source_build_info_sha256
+  local host_cache_status
   local local_archive
   local extract_root
   local extract_root_q
@@ -1159,6 +1163,13 @@ copy_full_bundle_to_host_cache() {
   archive_q="$(shell_quote "$host_payload_cache_root/$archive_name")"
   archive_sha256_name="$archive_name.sha256"
   archive_sha256_q="$(shell_quote "$host_payload_cache_root/$archive_sha256_name")"
+  extracted_sha256_q="$(shell_quote "$host_payload_cache_root/.$source_name.extracted.sha256")"
+  source_build_info="$SOURCE_APP/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/build-info.json"
+  if [[ ! -f "$source_build_info" ]]; then
+    source_build_info="$SOURCE_APP/Contents/Resources/app/dist-electron/desktop-app/build-info.json"
+  fi
+  [[ -f "$source_build_info" ]] || die "Managed source bundle is missing build-info.json: $SOURCE_APP"
+  source_build_info_sha256="$(shasum -a 256 "$source_build_info" | awk '{print $1}')"
   local_archive="${TMPDIR:-/tmp}/aglit-managed-${HOST_IDENTIFIER//[^A-Za-z0-9._-]/-}.tar.gz"
   extract_root="$host_payload_cache_root/.bundle-extract-$deploy_id"
   extract_root_q="$(shell_quote "$extract_root")"
@@ -1172,6 +1183,31 @@ copy_full_bundle_to_host_cache() {
   echo "Preparing deterministic compressed archive for $reason..."
   COPYFILE_DISABLE=1 tar -C "$source_parent" -cf - "$source_name" | gzip -1n > "$local_archive"
   archive_sha256="$(shasum -a 256 "$local_archive" | awk '{print $1}')"
+  host_cache_status="$(run_host_shell "
+    set -e
+    mkdir -p $host_payload_cache_root_q
+    expected_hash='$archive_sha256'
+    expected_build_info_hash='$source_build_info_sha256'
+    previous_extracted_hash=\$(cat $extracted_sha256_q 2>/dev/null || true)
+    previous_transfer_hash=\$(cat $archive_sha256_q 2>/dev/null || true)
+    remote_build_info=$host_payload_app_q/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/build-info.json
+    if [ ! -f \"\$remote_build_info\" ]; then
+      remote_build_info=$host_payload_app_q/Contents/Resources/app/dist-electron/desktop-app/build-info.json
+    fi
+    remote_build_info_hash=\$(shasum -a 256 \"\$remote_build_info\" 2>/dev/null | awk '{print \$1}')
+    if { [ \"\$previous_extracted_hash\" = \"\$expected_hash\" ] ||
+         [ \"\$previous_transfer_hash\" = \"\$expected_hash\" ]; } &&
+       [ \"\$remote_build_info_hash\" = \"\$expected_build_info_hash\" ] &&
+       codesign --verify --deep --strict $host_payload_app_q >/dev/null 2>&1; then
+      printf '%s\\n' \"\$expected_hash\" > $extracted_sha256_q
+      printf 'ready\\n'
+    fi
+  ")"
+  if [[ "$host_cache_status" == "ready" ]]; then
+    rm -f "$local_archive"
+    echo "Reusing verified extracted $reason from managed host cache."
+    return 0
+  fi
   echo "Copying $reason to host staging area with resumable archive transfer..."
   run_host_shell "
     set -e
@@ -1209,6 +1245,7 @@ copy_full_bundle_to_host_cache() {
     rm -rf \"\$target\"
     mv \"\$incoming\" \"\$target\"
     touch \"\$target\"
+    printf '%s\\n' \"\$expected_hash\" > $extracted_sha256_q
     rm -f \"\$archive\" \"\$archive_hash_file\"
   "
 }
@@ -3486,8 +3523,10 @@ def supervisor_python(vm_name, argv, script_bytes, *, timeout=None, allow_tart_f
             except Exception as exc:
                 if not allow_tart_fallback:
                     raise
+                probe_detail = str(exc).strip().splitlines()[-1] if str(exc).strip() else type(exc).__name__
                 print(
-                    f'direct supervisor ssh probe failed for {vm_name} via {ssh_target}: {exc}; falling back to tart exec',
+                    f'direct supervisor ssh probe failed for {vm_name} via {ssh_target}: '
+                    f'{type(exc).__name__}: {probe_detail[:300]}; falling back to tart exec',
                     file=sys.stderr,
                 )
     encoded_script = base64.b64encode(script_bytes).decode('ascii')
@@ -4230,18 +4269,27 @@ with urllib.request.urlopen(req, timeout=30) as response:
         )
         return json.loads(result.stdout.decode('utf-8'))
     except Exception as exc:
-        print(f'supervisor status probe failed for {vm_name} on port {remote_port}: {exc}', file=sys.stderr)
+        probe_detail = str(exc).strip().splitlines()[-1] if str(exc).strip() else type(exc).__name__
+        print(
+            f'supervisor status probe failed for {vm_name} on port {remote_port}: '
+            f'{type(exc).__name__}: {probe_detail[:300]}',
+            file=sys.stderr,
+        )
         return None
 
 def supervisor_available(vm_name, remote_port, wait_seconds=None):
-    deadline = time.time() + (wait_seconds if wait_seconds is not None else max(30, smoke_wait_seconds))
+    wait_budget = wait_seconds if wait_seconds is not None else max(30, smoke_wait_seconds)
+    deadline = time.time() + wait_budget
+    max_attempts = 2 if wait_seconds is not None and wait_seconds <= 8 else None
+    attempts = 0
     while True:
+        attempts += 1
         status = supervisor_status(vm_name, remote_port)
         if status and status.get('success') and status.get('supervisor'):
             return True
-        if time.time() >= deadline:
+        if time.time() >= deadline or (max_attempts is not None and attempts >= max_attempts):
             return False
-        time.sleep(3)
+        time.sleep(min(3, max(0, deadline - time.time())))
 
 def assert_no_aglit_tcc_policy_rows(vm_name):
     result = tart_shell(
@@ -8097,8 +8145,10 @@ def supervisor_python(vm_name, argv, script_bytes, *, timeout=None, allow_tart_f
             except Exception as exc:
                 if not allow_tart_fallback:
                     raise
+                probe_detail = str(exc).strip().splitlines()[-1] if str(exc).strip() else type(exc).__name__
                 print(
-                    f'direct supervisor ssh probe failed for {vm_name} via {ssh_target}: {exc}; falling back to tart exec',
+                    f'direct supervisor ssh probe failed for {vm_name} via {ssh_target}: '
+                    f'{type(exc).__name__}: {probe_detail[:300]}; falling back to tart exec',
                     file=sys.stderr,
                 )
     encoded_script = base64.b64encode(script_bytes).decode('ascii')
@@ -8837,18 +8887,27 @@ with urllib.request.urlopen(req, timeout=5) as response:
         )
         return json.loads(result.stdout.decode('utf-8'))
     except Exception as exc:
-        print(f'supervisor status probe failed for {vm_name} on port {remote_port}: {exc}', file=sys.stderr)
+        probe_detail = str(exc).strip().splitlines()[-1] if str(exc).strip() else type(exc).__name__
+        print(
+            f'supervisor status probe failed for {vm_name} on port {remote_port}: '
+            f'{type(exc).__name__}: {probe_detail[:300]}',
+            file=sys.stderr,
+        )
         return None
 
 def supervisor_available(vm_name, remote_port, wait_seconds=None):
-    deadline = time.time() + (wait_seconds if wait_seconds is not None else max(30, smoke_wait_seconds))
+    wait_budget = wait_seconds if wait_seconds is not None else max(30, smoke_wait_seconds)
+    deadline = time.time() + wait_budget
+    max_attempts = 2 if wait_seconds is not None and wait_seconds <= 8 else None
+    attempts = 0
     while True:
+        attempts += 1
         status = supervisor_status(vm_name, remote_port)
         if status and status.get('success') and status.get('supervisor'):
             return True
-        if time.time() >= deadline:
+        if time.time() >= deadline or (max_attempts is not None and attempts >= max_attempts):
             return False
-        time.sleep(3)
+        time.sleep(min(3, max(0, deadline - time.time())))
 
 def assert_no_aglit_tcc_policy_rows(vm_name):
     result = tart_shell(

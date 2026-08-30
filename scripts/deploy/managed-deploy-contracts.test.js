@@ -261,8 +261,14 @@ test('full mac bundle host transfer is resumable and atomically promoted', () =>
   assert.match(macDeployScript, /AGLIT_MANAGED_HOST_TRANSFER_IO_TIMEOUT_SECONDS:-60/);
   assert.match(macDeployScript, /actual_hash=.*shasum -a 256/);
   assert.match(macDeployScript, /test .*actual_hash.*expected_hash/);
+  assert.match(macDeployScript, /previous_extracted_hash=.*extracted_sha256_q/);
+  assert.match(macDeployScript, /previous_transfer_hash=.*archive_sha256_q/);
+  assert.match(macDeployScript, /remote_build_info_hash=.*shasum -a 256/);
+  assert.match(macDeployScript, /codesign --verify --deep --strict \$host_payload_app_q/);
+  assert.match(macDeployScript, /Reusing verified extracted \$reason from managed host cache/);
   assert.match(macDeployScript, /gunzip -c \\\"\\\$archive\\\" \| tar -xf -/);
   assert.match(macDeployScript, /mv \\\"\\\$incoming\\\" \\\"\\\$target\\\"/);
+  assert.match(macDeployScript, /printf '%s\\\\n'.*expected_hash.*extracted_sha256_q/);
   assert.doesNotMatch(macDeployScript, /Copying \$reason to host staging area with tar stream/);
 });
 
@@ -527,6 +533,30 @@ test('supervisor status falls back directly to Tart when guest SSH is saturated'
       /\[tart, 'exec', vm_name, 'python3', '-c', runner, encoded_script, \*argv\]/
     );
     assert.doesNotMatch(definition, /return tart_python\(/);
+  }
+});
+
+test('unhealthy supervisor probes are concise and bounded before canonical recovery', () => {
+  const availabilityDefinitions = macDeployScript.match(
+    /def supervisor_available[\s\S]*?(?=\ndef assert_no_aglit_tcc_policy_rows)/g
+  );
+  assert.equal(availabilityDefinitions?.length, 2);
+  for (const definition of availabilityDefinitions) {
+    assert.match(definition, /max_attempts = 2 if wait_seconds is not None and wait_seconds <= 8/);
+    assert.match(definition, /attempts >= max_attempts/);
+    assert.match(definition, /time\.sleep\(min\(3, max\(0, deadline - time\.time\(\)\)\)\)/);
+  }
+
+  const supervisorDefinitions = macDeployScript.match(
+    /def supervisor_python[\s\S]*?(?=\ndef guest_deploy_lock_dir)/g
+  );
+  assert.equal(supervisorDefinitions?.length, 2);
+  for (const definition of supervisorDefinitions) {
+    assert.match(definition, /probe_detail\[:300\]/);
+    assert.doesNotMatch(
+      definition,
+      /direct supervisor ssh probe failed[^\n]*\{exc\}/
+    );
   }
 });
 
@@ -1296,4 +1326,19 @@ test('private R2 descriptor is metadata-only and restricted on local disk', () =
   assert.match(prepare, /format: 'aglit-managed-mac-r2-v1'/);
   assert.match(prepare, /mode: 0o600/);
   assert.doesNotMatch(prepare, /CLOUDFLARE_API_TOKEN/);
+});
+
+test('skipping the private R2 publish does not require Secret Manager access', () => {
+  const managedPublish = deployScript.match(
+    /const shouldPublishManagedMacSecureFeed =[\s\S]*?(?=\n\s*if \(\n\s*!skipPublicApiRemoteAccessDeploy)/
+  )?.[0];
+  assert.ok(managedPublish, 'managed secure-feed publish block must exist');
+  assert.match(
+    managedPublish,
+    /const skipDesktopReleaseR2Publish =[\s\S]*?AGLIT_SKIP_DESKTOP_RELEASE_R2_PUBLISH/
+  );
+  assert.match(
+    managedPublish,
+    /if \(!skipDesktopReleaseR2Publish\) \{[\s\S]*?resolveCloudflareApiToken\(\)/
+  );
 });
