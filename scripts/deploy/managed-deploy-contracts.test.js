@@ -162,6 +162,23 @@ test('managed fast deploys use low priority and cannot enable the SIGSTOP guard'
   assert.match(deployScript, /the guest preserves UI assets from its canonical app/);
 });
 
+test('managed mac adapter retries reuse the verified prepared delta without rebuilding', () => {
+  assert.match(deployScript, /const reuseManagedFastPayload = args\.includes\('--reuse-managed-fast-payload'\)/);
+  assert.match(
+    deployScript,
+    /!reuseManagedFastPayload &&[\s\S]*?hasTrackedWorkingTreeChanges\(\)/
+  );
+  assert.match(
+    deployScript,
+    /payloadsByPlatform = reuseManagedFastPayload[\s\S]*?reusePreparedManagedFastPayloads/
+  );
+  assert.match(
+    deployScript,
+    /Reusing prepared managed macOS runtime delta .* for adapter-only retry/
+  );
+  assert.match(deployScript, /TeamIdentifier=8DVJD3J343/);
+});
+
 test('managed Mac guest payload transfer discovers Tart vmnet gateways and keeps stdin attached', () => {
   assert.match(macDeployScript, /def discover_host_vmnet_gateways\(/);
   assert.match(macDeployScript, /def discover_guest_default_gateway\(/);

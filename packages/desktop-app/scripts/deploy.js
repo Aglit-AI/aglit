@@ -7202,6 +7202,63 @@ async function prepareManagedFastPayloads({
   return payloads;
 }
 
+function reusePreparedManagedFastPayloads({ hosts, preferUnpackedRuntimeOnly = false } = {}) {
+  if (!preferUnpackedRuntimeOnly) {
+    throw new Error(
+      '--reuse-managed-fast-payload is supported only with --managed-unpacked-runtime-only.'
+    );
+  }
+  const platforms = new Set(hosts.map(host => host.platform));
+  const payloads = {};
+  if (platforms.has('mac')) {
+    const buildInfoPath = path.join(
+      MANAGED_FAST_MAC_RUNTIME_APP_PATH,
+      'Contents',
+      'Resources',
+      'app.asar.unpacked',
+      'dist-electron',
+      'desktop-app',
+      'build-info.json'
+    );
+    const helperPath = path.join(path.dirname(buildInfoPath), 'bin', 'screen-capture-helper.app');
+    if (!fs.existsSync(buildInfoPath) || !fs.existsSync(helperPath)) {
+      throw new Error(
+        'No complete prepared managed macOS runtime delta is available. Run the normal managed fast deploy once before retrying.'
+      );
+    }
+    const buildInfo = JSON.parse(fs.readFileSync(buildInfoPath, 'utf8'));
+    if (!normalizeOptionalString(buildInfo.fingerprint)) {
+      throw new Error(
+        `Prepared managed macOS runtime delta has invalid build metadata: ${buildInfoPath}`
+      );
+    }
+    const helperSignature = readManagedMacBundleSignature(helperPath) || '';
+    if (
+      /Signature=adhoc/i.test(helperSignature) ||
+      !/TeamIdentifier=8DVJD3J343/.test(helperSignature)
+    ) {
+      throw new Error(
+        `Prepared managed macOS runtime delta helper is not signed with the managed team identity: ${helperPath}`
+      );
+    }
+    log(
+      `Reusing prepared managed macOS runtime delta ${buildInfo.fingerprint.slice(0, 12)} for adapter-only retry.`
+    );
+    payloads.mac = {
+      sourceApp: MANAGED_FAST_MAC_RUNTIME_APP_PATH,
+      mode: 'fast-patch',
+      patchMode: 'unpacked-runtime-only',
+      extraArgs: ['--unpacked-runtime-only', '--sign-identity', MANAGED_MAC_TCC_SIGN_IDENTITY],
+    };
+  }
+  if (platforms.has('win') || platforms.has('linux')) {
+    throw new Error(
+      '--reuse-managed-fast-payload currently supports macOS targets only; rebuild the target-native Windows/Linux payload.'
+    );
+  }
+  return payloads;
+}
+
 function prepareManagedLinuxFastPayload() {
   const startedAt = Date.now();
   const buildSources = prepareManagedPlatformBuildSources('linux');
@@ -10326,6 +10383,7 @@ async function main() {
   const managedOs = managedOsIndex >= 0 ? normalizeOptionalString(args[managedOsIndex + 1]) : null;
   const forceRebuildManaged = args.includes('--force-rebuild-managed');
   const managedUnpackedRuntimeOnly = args.includes('--managed-unpacked-runtime-only');
+  const reuseManagedFastPayload = args.includes('--reuse-managed-fast-payload');
   const managedFullBundle = args.includes('--managed-full-bundle');
   const allowManagedMacActiveWorkPromotion = args.includes('--allow-active-work-promotion');
   const allowManagedLinuxDisruptiveCutover = args.includes('--allow-disruptive-linux-cutover');
@@ -10561,6 +10619,7 @@ async function main() {
       );
       if (
         process.env.AGLIT_DEPLOY_COMMITTED_SOURCE !== '1' &&
+        !reuseManagedFastPayload &&
         (committedSourceRequested || hasTrackedWorkingTreeChanges())
       ) {
         await runManagedRolloutFromCommittedSource({ args, managedBundleMetadata });
@@ -10697,13 +10756,18 @@ async function main() {
         } else {
           success('Using managed fast-path rollout (delta patch mode)');
         }
-        payloadsByPlatform = await prepareManagedFastPayloads({
-          hosts: rolloutHosts,
-          changedFiles: managedRolloutChangedFiles,
-          forceRebuild: forceRebuildManaged,
-          preferUnpackedRuntimeOnly: managedUnpackedRuntimeOnly,
-          skipChecks,
-        });
+        payloadsByPlatform = reuseManagedFastPayload
+          ? reusePreparedManagedFastPayloads({
+              hosts: rolloutHosts,
+              preferUnpackedRuntimeOnly: managedUnpackedRuntimeOnly,
+            })
+          : await prepareManagedFastPayloads({
+              hosts: rolloutHosts,
+              changedFiles: managedRolloutChangedFiles,
+              forceRebuild: forceRebuildManaged,
+              preferUnpackedRuntimeOnly: managedUnpackedRuntimeOnly,
+              skipChecks,
+            });
       } else {
         if (rolloutHosts.some(host => host.platform === 'win')) {
           throw new Error(
