@@ -90,13 +90,22 @@ const defineRect = (element: Element, rect: TestRect): void => {
 
 const makeDataChannel = (
   payloads: SentInputPayload[],
-  backpressure?: { bufferedAmount: number }
+  backpressure?: { bufferedAmount: number },
+  onDeliveryFailureSubscription?: (
+    handler: (payload: Record<string, unknown>) => void
+  ) => void
 ): RTCDataChannel => {
   const channel = {
     readyState: 'open' as const,
     send: jest.fn((raw: string) => {
       payloads.push(JSON.parse(raw) as SentInputPayload);
     }),
+    subscribeReliableDeliveryFailures: jest.fn(
+      (handler: (payload: Record<string, unknown>) => void) => {
+        onDeliveryFailureSubscription?.(handler);
+        return () => undefined;
+      }
+    ),
   };
   Object.defineProperty(channel, 'bufferedAmount', {
     configurable: true,
@@ -136,6 +145,7 @@ const InteractionHarness = ({
   workspaceId,
   volatileBackpressure,
   isInteractive = true,
+  onDeliveryFailureSubscription,
 }: {
   payloads: SentInputPayload[];
   remotePlatform?: string;
@@ -155,9 +165,14 @@ const InteractionHarness = ({
   workspaceId?: string;
   volatileBackpressure?: { bufferedAmount: number };
   isInteractive?: boolean;
+  onDeliveryFailureSubscription?: (
+    handler: (payload: Record<string, unknown>) => void
+  ) => void;
 }) => {
   const reliableChannelRef = useRef<RTCDataChannel | null>(
-    directInputReady ? makeDataChannel(payloads) : null
+    directInputReady
+      ? makeDataChannel(payloads, undefined, onDeliveryFailureSubscription)
+      : null
   );
   const volatileChannelRef = useRef<RTCDataChannel | null>(
     !directInputReady || volatileInputMode === 'unavailable'
@@ -388,6 +403,43 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     expect(runtimeAPI.requestEndpoint).not.toHaveBeenCalled();
   });
 
+  it('replays the same delivery ID over authenticated HTTP when dispatch is not acknowledged', async () => {
+    const payloads: SentInputPayload[] = [];
+    let reportDeliveryFailure: ((payload: Record<string, unknown>) => void) | undefined;
+    render(
+      createElement(InteractionHarness, {
+        payloads,
+        deviceId: 'device-1',
+        workspaceId: 'workspace-1',
+        onDeliveryFailureSubscription: handler => {
+          reportDeliveryFailure = handler;
+        },
+      })
+    );
+    await waitFor(() => expect(reportDeliveryFailure).toBeDefined());
+    fireEvent.click(screen.getByTestId('stream'), { button: 0, clientX: 50, clientY: 60 });
+    const original = payloads.find(payload => payload.type === 'click');
+    expect(original?.inputDebugId).toEqual(expect.stringMatching(/^click-/));
+
+    reportDeliveryFailure?.(original!);
+    await waitFor(() => expect(runtimeAPI.requestEndpoint).toHaveBeenCalledTimes(1));
+    expect(runtimeAPI.requestEndpoint).toHaveBeenCalledWith(
+      RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT,
+      expect.objectContaining({
+        input: {
+          sessionId: 'session-1',
+          body: { ...original, agentId: 'agent-1' },
+        },
+        query: {
+          agentId: 'agent-1',
+          workspaceId: 'workspace-1',
+          deviceId: 'device-1',
+        },
+        transport: 'http',
+      })
+    );
+  });
+
   it('keeps a printable keyboard batch intact across interaction rerenders', () => {
     jest.useFakeTimers();
     try {
@@ -536,7 +588,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     expect(payloads.filter(payload => payload.type === 'type' || payload.type === 'key')).toEqual([]);
   });
 
-  it('forwards special keys from the hidden keyboard capture without duplicating text', async () => {
+  it('forwards hardware printable and special keys from the hidden keyboard capture', async () => {
     const payloads: SentInputPayload[] = [];
     render(createElement(InteractionHarness, { payloads }));
     const stream = screen.getByTestId('stream');
@@ -548,7 +600,6 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     fireEvent.keyDown(keyboardCapture, { key: 'Backspace', code: 'Backspace' });
     fireEvent.keyDown(keyboardCapture, { key: 'Delete', code: 'Delete' });
     fireEvent.keyDown(keyboardCapture, { key: 'a', code: 'KeyA' });
-    fireEvent.input(keyboardCapture, { target: { value: 'a' } });
 
     await waitFor(() => {
       expect(payloads).toEqual(
@@ -563,6 +614,29 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     expect(
       payloads.filter(payload => payload.type === 'type' && payload.text === 'a')
     ).toHaveLength(1);
+  });
+
+  it('uses committed input text instead of keydown while composing', async () => {
+    const payloads: SentInputPayload[] = [];
+    render(createElement(InteractionHarness, { payloads }));
+    const stream = screen.getByTestId('stream');
+    const keyboardCapture = screen.getByTestId('keyboard-capture');
+
+    clickStreamToAcquireKeyboardOwnership(stream);
+    keyboardCapture.focus();
+    fireEvent.keyDown(keyboardCapture, {
+      key: 'Process',
+      code: 'KeyA',
+      isComposing: true,
+      keyCode: 229,
+    });
+    fireEvent.input(keyboardCapture, { target: { value: 'あ' } });
+
+    await waitFor(() => {
+      expect(payloads.filter(payload => payload.type === 'type')).toEqual([
+        expect.objectContaining({ type: 'type', text: 'あ' }),
+      ]);
+    });
   });
 
   it('forwards desktop capture text when stream-only metadata has no display id', async () => {
@@ -719,7 +793,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     });
   });
 
-  it('lets hidden capture Space emit exactly one native input payload', async () => {
+  it('lets hidden capture Space emit exactly one hardware-key payload', async () => {
     const payloads: SentInputPayload[] = [];
     render(createElement(InteractionHarness, { payloads }));
     const stream = screen.getByTestId('stream');
@@ -728,7 +802,6 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     clickStreamToAcquireKeyboardOwnership(stream);
     keyboardCapture.focus();
     fireEvent.keyDown(keyboardCapture, { key: ' ', code: 'Space' });
-    fireEvent.input(keyboardCapture, { target: { value: ' ' } });
 
     await waitFor(() => {
       expect(

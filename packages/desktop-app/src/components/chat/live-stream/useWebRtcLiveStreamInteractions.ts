@@ -816,6 +816,9 @@ export const useWebRtcLiveStreamInteractions = ({
           return false;
         }
       },
+      subscribeReliableDeliveryFailures: handler =>
+        webRtcInputReliableChannelRef.current?.subscribeReliableDeliveryFailures?.(handler) ??
+        (() => undefined),
       sendVolatile: payload => {
         const volatileChannel = webRtcInputVolatileChannelRef.current;
         const reliableChannel = webRtcInputReliableChannelRef.current;
@@ -4826,13 +4829,26 @@ export const useWebRtcLiveStreamInteractions = ({
         !event.metaKey &&
         !event.ctrlKey &&
         !event.altKey;
-      // The hidden capture input is the native/mobile text path. Printable characters arrive
-      // through its `input` event and must not also be forwarded from keydown, but editing and
-      // submit keys and modified chords never arrive as ordinary text and therefore have to use
-      // this key path. In particular, Ctrl+C must not be mistaken for printable "c".
+      const nativeKeyboardEvent = 'nativeEvent' in event ? event.nativeEvent : event;
+      const isComposing =
+        ('isComposing' in event && event.isComposing === true) ||
+        ('isComposing' in nativeKeyboardEvent && nativeKeyboardEvent.isComposing === true) ||
+        ('keyCode' in nativeKeyboardEvent && nativeKeyboardEvent.keyCode === 229);
+      const requiresTextInputEvent =
+        isComposing ||
+        event.key === 'Dead' ||
+        event.key === 'Process' ||
+        event.key === 'Unidentified';
+      // Ordinary hardware keys have one authoritative, cancelable keydown. Dispatching that
+      // event and preventing its DOM default gives us exact-once remote text even when Chromium,
+      // native automation, or a focus transition never produces a later `input` event. IME/dead
+      // keys deliberately remain on the composition/input path because only that event contains
+      // the committed text. Mobile virtual keyboards commonly emit input without keydown and are
+      // handled by handleKeyboardCaptureInput below.
       if (
         (isRemoteKeyboardCaptureTarget || allowNativeCapture) &&
-        (isUnmodifiedPrintable || isUnmodifiedSpace)
+        (isUnmodifiedPrintable || isUnmodifiedSpace) &&
+        requiresTextInputEvent
       ) {
         return;
       }
