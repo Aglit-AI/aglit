@@ -6076,15 +6076,29 @@ async function prepareManagedMacFastPayload({
     ) {
       const payloadBinDir = path.join(unpackedDir, 'dist-electron', 'desktop-app', 'bin');
       const reusableBundle = tryReuseManagedMacBundle({ allowDirtyWorkingTree: true });
+      const findSignedNativeHelperRuntimeRoot = appPath =>
+        [
+          path.join(appPath, 'Contents', 'Resources', 'app.asar.unpacked'),
+          path.join(appPath, 'Contents', 'Resources', 'app'),
+        ].find(candidate => {
+          const helperBinary = path.join(
+            candidate,
+            'dist-electron',
+            'desktop-app',
+            'bin',
+            'screen-capture-helper'
+          );
+          const helperApp = path.join(
+            candidate,
+            'dist-electron',
+            'desktop-app',
+            'bin',
+            'screen-capture-helper.app'
+          );
+          return fs.existsSync(helperBinary) && hasStableManagedMacTccSignature(helperApp);
+        });
       const reusableBundleRuntimeRoot = reusableBundle
-        ? [
-            path.join(reusableBundle.appPath, 'Contents', 'Resources', 'app.asar.unpacked'),
-            path.join(reusableBundle.appPath, 'Contents', 'Resources', 'app'),
-          ].find(candidate =>
-            fs.existsSync(
-              path.join(candidate, 'dist-electron', 'desktop-app', 'bin', 'screen-capture-helper')
-            )
-          )
+        ? findSignedNativeHelperRuntimeRoot(reusableBundle.appPath)
         : null;
       // A public-API-only committed-source rollout has no packaged desktop bundle. Do not let it
       // poison the next runtime delta: when the deploy is running inside the managed Tart guest,
@@ -6097,14 +6111,7 @@ async function prepareManagedMacFastPayload({
       const canonicalGuestRuntimeRoot = tartGuestAgentPaths.some(agentPath =>
         fs.existsSync(agentPath)
       )
-        ? [
-            path.join(canonicalGuestAppPath, 'Contents', 'Resources', 'app.asar.unpacked'),
-            path.join(canonicalGuestAppPath, 'Contents', 'Resources', 'app'),
-          ].find(candidate =>
-            fs.existsSync(
-              path.join(candidate, 'dist-electron', 'desktop-app', 'bin', 'screen-capture-helper')
-            )
-          )
+        ? findSignedNativeHelperRuntimeRoot(canonicalGuestAppPath)
         : null;
       const baselineRuntimeRoot = reusableBundleRuntimeRoot ?? canonicalGuestRuntimeRoot;
       if (!reusableBundleRuntimeRoot && canonicalGuestRuntimeRoot) {

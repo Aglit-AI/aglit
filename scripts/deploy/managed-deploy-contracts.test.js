@@ -1279,6 +1279,8 @@ test('packaged Windows sqlite worker can resolve unpacked bindings next to bette
 test('managed runtime delta recovers its signed helper from the canonical guest install', () => {
   assert.match(deployScript, /const canonicalGuestAppPath = '\/Applications\/Aglit AI\.app'/);
   assert.match(deployScript, /tartGuestAgentPaths\.some\(agentPath =>/);
+  assert.match(deployScript, /const findSignedNativeHelperRuntimeRoot = appPath =>/);
+  assert.match(deployScript, /hasStableManagedMacTccSignature\(helperApp\)/);
   assert.match(
     deployScript,
     /const baselineRuntimeRoot = reusableBundleRuntimeRoot \?\? canonicalGuestRuntimeRoot/
