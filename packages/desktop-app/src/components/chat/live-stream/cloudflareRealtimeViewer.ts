@@ -41,7 +41,6 @@ const RELIABLE_INPUT_ACK_TIMEOUT_MS = 750;
 const INPUT_CONTROL_HELLO_RETRY_MS = 1_000;
 const TAKE_CONTROL_RETRY_MS = 750;
 const INPUT_CHANNEL_OPEN_TIMEOUT_MS = 5_000;
-const FOREGROUND_INPUT_PROBE_MS = 1_500;
 // A browser fetch can remain pending indefinitely when the local tunnel, worker, or SFU drops
 // while a tab is backgrounded. Explicit close uses a bounded wait, while reconnect cleanup
 // relies on the API transport timeout so provider mutations remain strictly serialized.
@@ -123,7 +122,6 @@ export class CloudflareRealtimeViewer {
   private lastHostMessageAt = 0;
   private missedHeartbeats = 0;
   private heartbeatWatchdog: ReturnType<typeof setTimeout> | null = null;
-  private foregroundInputProbeTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingReliableInputAcks = new Map<string, number>();
   private pendingReliableInputPayloads = new Map<string, Record<string, unknown>>();
   private pendingReliableInputAckTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -795,14 +793,9 @@ export class CloudflareRealtimeViewer {
               bufferedAmount: channel.bufferedAmount,
               idleChannel,
             });
-            // readyState=open only proves that the browser accepted the local SCTP write. A
-            // nonce-matched pong is the authoritative delivery proof. Replace this subscriber
-            // session instead of mutating canReply in place: provider update races were the source
-            // of paired 502s and permanently silent input channels.
-            this.canReplyGranted = false;
-            this.inputDeliveryReady = false;
-            this.options.onInputStateChange?.(false);
-            void this.restartControlPlane('input-foreground-stale');
+            // Browser throttling, a busy host, and dropped unordered liveness traffic can all
+            // delay a pong while media and input remain usable. Liveness is diagnostic only:
+            // never replace a healthy media session based on elapsed time or missing messages.
           }, INPUT_HEARTBEAT_TIMEOUT_MS);
         } catch (error) {
           console.warn('[CloudflareRealtimeViewer] Input heartbeat send failed', {
@@ -970,11 +963,10 @@ export class CloudflareRealtimeViewer {
     }
   }
 
-  nudgeInputHandshake(options?: { recoverStaleInput?: boolean }): void {
+  nudgeInputHandshake(): void {
     if (this.closed) {
       return;
     }
-    const recoverStaleInput = options?.recoverStaleInput !== false;
     const channel = this.inputChannel;
     const peerState = this.peer?.connectionState ?? null;
     console.info('[CloudflareRealtimeViewer] Nudging input handshake', {
@@ -984,7 +976,6 @@ export class CloudflareRealtimeViewer {
       connectionState: peerState,
       protocolEnabled: this.inputControlProtocolEnabled,
       pendingTakeControl: this.pendingTakeControl,
-      recoverStaleInput,
     });
     if (peerState === 'failed') {
       this.scheduleReconnect(0, 'peer-connection-failed');
@@ -1018,30 +1009,6 @@ export class CloudflareRealtimeViewer {
     if (this.canReplyGranted) {
       this.startInputHeartbeat(channel);
     }
-    if (!recoverStaleInput) {
-      return;
-    }
-    const hostMessageAtNudge = this.lastHostMessageAt;
-    if (this.foregroundInputProbeTimer != null) {
-      globalThis.clearTimeout(this.foregroundInputProbeTimer);
-    }
-    this.foregroundInputProbeTimer = globalThis.setTimeout(() => {
-      this.foregroundInputProbeTimer = null;
-      if (this.closed || this.inputChannel !== channel) {
-        return;
-      }
-      if (this.lastHostMessageAt > hostMessageAtNudge) {
-        return;
-      }
-      console.warn('[CloudflareRealtimeViewer] Input stayed silent after foreground nudge', {
-        correlationId: this.options.correlationId,
-        sessionId: this.sessionId,
-        channelState: channel.readyState,
-        bufferedAmount: channel.bufferedAmount,
-        connectionState: this.peer?.connectionState ?? null,
-      });
-      void this.restartControlPlane('input-foreground-stale');
-    }, FOREGROUND_INPUT_PROBE_MS);
   }
 
   private flushTakeControl(): void {
@@ -1082,7 +1049,7 @@ export class CloudflareRealtimeViewer {
       if (this.closed || !this.pendingTakeControl) {
         return;
       }
-      this.nudgeInputHandshake({ recoverStaleInput: false });
+      this.nudgeInputHandshake();
       this.scheduleTakeControlRetry();
     }, TAKE_CONTROL_RETRY_MS);
   }
@@ -1221,10 +1188,6 @@ export class CloudflareRealtimeViewer {
       this.inputChannelOpenTimer = null;
     }
     this.clearInputHeartbeat();
-    if (this.foregroundInputProbeTimer != null) {
-      globalThis.clearTimeout(this.foregroundInputProbeTimer);
-      this.foregroundInputProbeTimer = null;
-    }
     this.inputControlProtocolEnabled = false;
     this.inputDeliveryReady = false;
     this.helloSendCount = 0;
@@ -1252,10 +1215,6 @@ export class CloudflareRealtimeViewer {
   async close(): Promise<void> {
     this.closed = true;
     this.clearTakeControlRetry();
-    if (this.foregroundInputProbeTimer != null) {
-      globalThis.clearTimeout(this.foregroundInputProbeTimer);
-      this.foregroundInputProbeTimer = null;
-    }
     this.reconnectAttempt = 0;
     if (this.reconnectTimer != null) {
       globalThis.clearTimeout(this.reconnectTimer);

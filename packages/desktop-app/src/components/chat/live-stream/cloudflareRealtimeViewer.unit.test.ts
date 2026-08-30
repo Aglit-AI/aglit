@@ -680,8 +680,8 @@ describe('CloudflareRealtimeViewer control plane', () => {
       ],
     });
     expect(api.updateDataChannels).not.toHaveBeenCalled();
-    viewer.nudgeInputHandshake({ recoverStaleInput: false });
-    viewer.nudgeInputHandshake({ recoverStaleInput: false });
+    viewer.nudgeInputHandshake();
+    viewer.nudgeInputHandshake();
     await Promise.resolve();
     expect(api.updateDataChannels).not.toHaveBeenCalled();
     expect(getInputChannel(mediaPeer)?.send).toHaveBeenCalledWith(
@@ -1058,7 +1058,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
     }
   });
 
-  it('replaces a subscriber after a missed input heartbeat', async () => {
+  it('keeps a healthy media session after a missed input heartbeat', async () => {
     jest.useFakeTimers({ now: 1_700_000_000_000 });
     try {
       const firstPeer = makePeer();
@@ -1091,17 +1091,15 @@ describe('CloudflareRealtimeViewer control plane', () => {
       );
 
       await jest.advanceTimersByTimeAsync(3_000);
-      await waitForReplacementSession(api);
-
-      expect(api.createSession).toHaveBeenCalledTimes(2);
-      expect(firstPeer.close).toHaveBeenCalled();
+      expect(api.createSession).toHaveBeenCalledTimes(1);
+      expect(firstPeer.close).not.toHaveBeenCalled();
       await viewer.close();
     } finally {
       jest.useRealTimers();
     }
   });
 
-  it('requires a nonce-matched pong and replaces a silent subscriber without a grant mutation', async () => {
+  it('requires a nonce-matched pong without replacing a silent subscriber', async () => {
     jest.useFakeTimers({ now: 1_700_000_000_000 });
     try {
       const peer = makePeer();
@@ -1161,12 +1159,10 @@ describe('CloudflareRealtimeViewer control plane', () => {
       onInputStateChange.mockClear();
       await jest.advanceTimersByTimeAsync(1_000);
       await jest.advanceTimersByTimeAsync(3_000);
-      await waitForReplacementSession(api);
-
-      expect(onInputStateChange).toHaveBeenCalledWith(false);
+      expect(onInputStateChange).not.toHaveBeenCalledWith(false);
       expect(api.updateDataChannels).not.toHaveBeenCalled();
-      expect(api.createSession).toHaveBeenCalledTimes(2);
-      expect(peer.close).toHaveBeenCalled();
+      expect(api.createSession).toHaveBeenCalledTimes(1);
+      expect(peer.close).not.toHaveBeenCalled();
       await viewer.close();
     } finally {
       jest.useRealTimers();
@@ -1320,7 +1316,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
     }
   });
 
-  it('replaces a silent subscriber session after returning from a hidden tab', async () => {
+  it('keeps a silent subscriber session after returning from a hidden tab', async () => {
     jest.useFakeTimers({ now: 1_700_000_000_000 });
     try {
       const firstPeer = makePeer();
@@ -1351,10 +1347,8 @@ describe('CloudflareRealtimeViewer control plane', () => {
 
       viewer.nudgeInputHandshake();
       await jest.advanceTimersByTimeAsync(1_500);
-      await waitForReplacementSession(api);
-
-      expect(api.createSession).toHaveBeenCalledTimes(2);
-      expect(firstPeer.close).toHaveBeenCalled();
+      expect(api.createSession).toHaveBeenCalledTimes(1);
+      expect(firstPeer.close).not.toHaveBeenCalled();
       await viewer.close();
     } finally {
       jest.useRealTimers();

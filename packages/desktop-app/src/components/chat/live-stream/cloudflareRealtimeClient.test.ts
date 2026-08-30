@@ -162,7 +162,7 @@ describe('Cloudflare Realtime remote desktop client', () => {
         void Promise.resolve().then(() => publisherChannel.emit('message', { data: payload }));
       };
 
-      viewer.nudgeInputHandshake({ recoverStaleInput: false });
+      viewer.nudgeInputHandshake();
       for (
         let attempt = 0;
         attempt < 30 && viewer.inputTransport.readyState !== 'open';
