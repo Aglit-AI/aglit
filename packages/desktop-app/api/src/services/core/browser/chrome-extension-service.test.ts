@@ -3,7 +3,11 @@ import 'reflect-metadata';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { ChromeExtensionService, isUsableLinuxChromeExecutable } from './chrome-extension-service';
+import {
+  buildDarwinNativeHostWrapper,
+  ChromeExtensionService,
+  isUsableLinuxChromeExecutable,
+} from './chrome-extension-service';
 
 interface NativeHostProbeResultShape {
   ok: boolean;
@@ -15,6 +19,22 @@ type PrivateChromeExtensionService = any;
 
 const normalizePath = (candidate: string): string =>
   path.normalize(candidate).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+
+describe('buildDarwinNativeHostWrapper', () => {
+  it('selects the newest valid managed generation at process start', () => {
+    const wrapper = buildDarwinNativeHostWrapper({
+      fallbackNodePath: "/tmp/old generation/node's runtime",
+      hostScriptPath: '/tmp/chrome-native-host.js',
+      userDataPath: '/tmp/Aglit AI',
+    });
+
+    expect(wrapper).toContain('current/*.app-path');
+    expect(wrapper).toContain('marker_mtime');
+    expect(wrapper).toContain('/generations/*/Aglit\\ AI.app');
+    expect(wrapper).toContain("fallback_node='/tmp/old generation/node'\"'\"'s runtime'");
+    expect(wrapper).toContain('exec "$runtime_node" "$host_script"');
+  });
+});
 
 describe('ChromeExtensionService cross-install native host fallback', () => {
   let tempRoot: string;

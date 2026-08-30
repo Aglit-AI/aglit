@@ -58,6 +58,61 @@ const LINUX_CHROME_EXECUTABLE_CANDIDATES = [
 ] as const;
 const LINUX_CHROMIUM_SNAP_COMMON_ROOT = path.join(os.homedir(), 'snap', 'chromium', 'common');
 
+const shellSingleQuote = (value: string): string => `'${value.replace(/'/g, `'"'"'`)}'`;
+
+export const buildDarwinNativeHostWrapper = (options: {
+  fallbackNodePath: string;
+  hostScriptPath: string;
+  userDataPath: string;
+}): string => {
+  const managedDeployRoot = path.join(path.sep, 'Applications', '.aglit-deploys');
+  const managedRuntimeRelativePath = path.join(
+    'Contents',
+    'Resources',
+    'app.asar.unpacked',
+    'dist-electron',
+    'runtime',
+    'node'
+  );
+
+  return (
+    `#!/bin/bash\n` +
+    `set -euo pipefail\n` +
+    `export AGLIT_ENV="production"\n` +
+    `export NODE_ENV="production"\n` +
+    `export AGLIT_USER_DATA_PATH=${shellSingleQuote(options.userDataPath)}\n` +
+    `managed_deploy_root=${shellSingleQuote(managedDeployRoot)}\n` +
+    `fallback_node=${shellSingleQuote(options.fallbackNodePath)}\n` +
+    `host_script=${shellSingleQuote(options.hostScriptPath)}\n` +
+    `runtime_node=''\n` +
+    `latest_mtime=-1\n` +
+    `for marker in "$managed_deploy_root"/current/*.app-path; do\n` +
+    `  [ -f "$marker" ] || continue\n` +
+    `  app_path="$(/usr/bin/sed -n '1p' "$marker" 2>/dev/null || true)"\n` +
+    `  case "$app_path" in\n` +
+    `    "$managed_deploy_root"/generations/*/Aglit\\ AI.app) ;;\n` +
+    `    *) continue ;;\n` +
+    `  esac\n` +
+    `  candidate="$app_path/${managedRuntimeRelativePath}"\n` +
+    `  [ -x "$candidate" ] || continue\n` +
+    `  marker_mtime="$(/usr/bin/stat -f '%m' "$marker" 2>/dev/null || echo 0)"\n` +
+    `  case "$marker_mtime" in ''|*[!0-9]*) marker_mtime=0 ;; esac\n` +
+    `  if [ "$marker_mtime" -gt "$latest_mtime" ]; then\n` +
+    `    runtime_node="$candidate"\n` +
+    `    latest_mtime="$marker_mtime"\n` +
+    `  fi\n` +
+    `done\n` +
+    `if [ -z "$runtime_node" ] && [ -x "$fallback_node" ]; then\n` +
+    `  runtime_node="$fallback_node"\n` +
+    `fi\n` +
+    `if [ -z "$runtime_node" ]; then\n` +
+    `  echo "Aglit native host runtime is unavailable" >&2\n` +
+    `  exit 1\n` +
+    `fi\n` +
+    `exec "$runtime_node" "$host_script"\n`
+  );
+};
+
 const isExecutableFile = (candidatePath: string): boolean => {
   try {
     const stats = fs.statSync(candidatePath);
@@ -2512,12 +2567,18 @@ export class ChromeExtensionService {
 
         const wrapperPath = path.join(hostDir, 'chrome-native-host.sh');
         const contents =
-          `#!/bin/bash\n` +
-          `set -euo pipefail\n` +
-          `export AGLIT_ENV=\"production\"\n` +
-          `export NODE_ENV=\"production\"\n` +
-          `export AGLIT_USER_DATA_PATH=\"${userDataPath}\"\n` +
-          `exec \"${nodePath}\" \"${effectiveHostScriptPath}\"\n`;
+          platform === 'darwin'
+            ? buildDarwinNativeHostWrapper({
+                fallbackNodePath: nodePath,
+                hostScriptPath: effectiveHostScriptPath,
+                userDataPath,
+              })
+            : `#!/bin/bash\n` +
+              `set -euo pipefail\n` +
+              `export AGLIT_ENV=\"production\"\n` +
+              `export NODE_ENV=\"production\"\n` +
+              `export AGLIT_USER_DATA_PATH=\"${userDataPath}\"\n` +
+              `exec \"${nodePath}\" \"${effectiveHostScriptPath}\"\n`;
         fs.writeFileSync(wrapperPath, contents, { mode: 0o755 });
         hostExecutablePath = wrapperPath;
 
