@@ -49,6 +49,32 @@ test('fast canary aliases target only the Agle device ID', () => {
   }
 });
 
+test('managed mac deploys preflight SSH before building and bound every host command', () => {
+  const hostResolution = deployScript.indexOf(
+    'const rolloutHosts = resolveManagedRolloutHosts({'
+  );
+  const transportPreflight = deployScript.indexOf(
+    'preflightManagedRolloutTransports({ hosts: rolloutHosts })',
+    hostResolution
+  );
+  const fastPayloadBuild = deployScript.indexOf(
+    'payloadsByPlatform = await prepareManagedFastPayloads({',
+    hostResolution
+  );
+  assert.ok(hostResolution >= 0);
+  assert.ok(transportPreflight > hostResolution);
+  assert.ok(transportPreflight < fastPayloadBuild);
+  assert.match(deployScript, /Managed host transport is unreachable before build/);
+  assert.match(macDeployScript, /SSH_BASE_ARGS=\(/);
+  assert.match(macDeployScript, /ConnectTimeout=\$SSH_CONNECT_TIMEOUT_SECONDS/);
+  assert.match(macDeployScript, /ConnectionAttempts=\$SSH_CONNECTION_ATTEMPTS/);
+  assert.match(
+    macDeployScript,
+    /ssh "\$\{SSH_BASE_ARGS\[@\]\}" "\$TAILSCALE_HOST" "\$host_path_prefix \$command"/
+  );
+  assert.doesNotMatch(macDeployScript, /\n\s*ssh "\$TAILSCALE_HOST" "\$host_path_prefix \$command"/);
+});
+
 test('managed fast deploys use low priority and cannot enable the SIGSTOP guard', () => {
   assert.doesNotMatch(deployScript, /AGLIT_DEPLOY_GUARD_RESOURCES === '1'/);
   assert.match(deployScript, /AGLIT_DEPLOY_CPU_GOVERNOR = '0'/);

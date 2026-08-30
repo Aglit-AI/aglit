@@ -7462,6 +7462,85 @@ function resolveManagedRolloutHosts({
   }));
 }
 
+function preflightManagedRolloutTransports({ hosts }) {
+  const remoteMacHosts = new Map();
+  for (const host of hosts) {
+    if (host.platform !== 'mac') {
+      continue;
+    }
+    const endpoint = normalizeOptionalString(host.endpoint);
+    if (!endpoint) {
+      throw new Error('Managed macOS rollout target is missing its transport endpoint.');
+    }
+    const user = normalizeOptionalString(host.user) || 'aglit';
+    remoteMacHosts.set(`${user}@${endpoint}`, host);
+  }
+  if (remoteMacHosts.size === 0) {
+    return;
+  }
+
+  const connectTimeoutSeconds = Math.max(
+    1,
+    Math.floor(parseDeployNumber(process.env.AGLIT_MANAGED_HOST_SSH_CONNECT_TIMEOUT_SECONDS, 8))
+  );
+  const attempts = Math.max(
+    1,
+    Math.floor(parseDeployNumber(process.env.AGLIT_MANAGED_HOST_PREFLIGHT_ATTEMPTS, 3))
+  );
+  const retryDelayMs = Math.max(
+    0,
+    Math.floor(parseDeployNumber(process.env.AGLIT_MANAGED_HOST_PREFLIGHT_RETRY_DELAY_MS, 3000))
+  );
+
+  for (const [target] of remoteMacHosts) {
+    let lastError = '';
+    let reachable = false;
+    for (let attempt = 1; attempt <= attempts; attempt += 1) {
+      const result = spawnSync(
+        'ssh',
+        [
+          '-o',
+          'BatchMode=yes',
+          '-o',
+          `ConnectTimeout=${connectTimeoutSeconds}`,
+          '-o',
+          'ConnectionAttempts=1',
+          '-o',
+          'ServerAliveInterval=15',
+          '-o',
+          'ServerAliveCountMax=2',
+          target,
+          'true',
+        ],
+        {
+          cwd: REPO_ROOT,
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+          timeout: (connectTimeoutSeconds + 3) * 1000,
+        }
+      );
+      if (result.status === 0) {
+        reachable = true;
+        break;
+      }
+      lastError = normalizeOptionalString(result.stderr) || result.error?.message || 'SSH failed';
+      if (attempt < attempts && retryDelayMs > 0) {
+        warn(
+          `Managed host transport preflight ${attempt}/${attempts} failed for ${target}; retrying in ${retryDelayMs}ms.`
+        );
+        sleepSync(retryDelayMs);
+      }
+    }
+    if (!reachable) {
+      throw new Error(
+        `Managed host transport is unreachable before build: ${target}. ` +
+          `No bundle was built or promoted. Last SSH error: ${lastError}`
+      );
+    }
+    success(`Managed host transport preflight passed: ${target}`);
+  }
+}
+
 function runManagedEmailGroupSanityCheck({
   managedHostId = null,
   managedDeviceId = null,
@@ -10557,6 +10636,9 @@ async function main() {
         managedOs,
         managedAll,
       });
+      if (!isDryRun) {
+        preflightManagedRolloutTransports({ hosts: rolloutHosts });
+      }
       const continuousHealthSampler = watchCanaryHealth
         ? startManagedDeviceHealthSampler({
             hosts: rolloutHosts,

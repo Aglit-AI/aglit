@@ -543,6 +543,15 @@ if pgrep -f '[t]art-guest-agent' >/dev/null 2>&1; then
 fi
 
 RSYNC_BASE_CMD=(rsync)
+SSH_CONNECT_TIMEOUT_SECONDS="${AGLIT_MANAGED_HOST_SSH_CONNECT_TIMEOUT_SECONDS:-8}"
+SSH_CONNECTION_ATTEMPTS="${AGLIT_MANAGED_HOST_SSH_CONNECTION_ATTEMPTS:-1}"
+SSH_BASE_ARGS=(
+  -o BatchMode=yes
+  -o "ConnectTimeout=$SSH_CONNECT_TIMEOUT_SECONDS"
+  -o "ConnectionAttempts=$SSH_CONNECTION_ATTEMPTS"
+  -o ServerAliveInterval=15
+  -o ServerAliveCountMax=2
+)
 
 echo "Deploy host: $TAILSCALE_HOST"
 echo "Host identifier: ${HOST_ID:-$HOST_IDENTIFIER}"
@@ -564,7 +573,7 @@ run_host_shell() {
   if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
     /bin/sh -lc "$host_path_prefix $command"
   else
-    ssh "$TAILSCALE_HOST" "$host_path_prefix $command"
+    ssh "${SSH_BASE_ARGS[@]}" "$TAILSCALE_HOST" "$host_path_prefix $command"
   fi
 }
 
