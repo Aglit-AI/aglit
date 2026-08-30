@@ -32,6 +32,7 @@ interface SelectorResolution {
   id?: string;
   className?: string;
   obstructed?: boolean;
+  activated?: boolean;
 }
 
 @singleton()
@@ -81,6 +82,7 @@ export class BrowserClickTool extends BaseBrowserTool {
     selector: string;
     matchIndex: number;
     visibleOnly: boolean;
+    activate: boolean;
   }): string {
     const payload = JSON.stringify(params);
     return `(() => {
@@ -196,6 +198,27 @@ export class BrowserClickTool extends BaseBrowserTool {
         const y = clickablePoint?.y ?? candidatePoints[0].y;
         const obstructed = !clickablePoint;
 
+        if (params.activate && !obstructed) {
+          try {
+            if (!(target instanceof HTMLElement)) {
+              return {
+                ok: false,
+                error: 'Target element cannot be activated',
+                totalMatched: allMatches.length,
+                candidateCount: candidates.length,
+              };
+            }
+            target.click();
+          } catch (error) {
+            return {
+              ok: false,
+              error: error instanceof Error ? error.message : String(error),
+              totalMatched: allMatches.length,
+              candidateCount: candidates.length,
+            };
+          }
+        }
+
         return {
           ok: true,
           x,
@@ -209,6 +232,7 @@ export class BrowserClickTool extends BaseBrowserTool {
           id: target.id || '',
           className: typeof target.className === 'string' ? target.className : '',
           obstructed,
+          activated: params.activate && !obstructed,
         };
       } catch (error) {
         return {
@@ -225,11 +249,13 @@ export class BrowserClickTool extends BaseBrowserTool {
     selector: string;
     matchIndex: number;
     visibleOnly: boolean;
+    activate: boolean;
   }): Promise<{ ok: true; resolution: SelectorResolution } | { ok: false; error: string }> {
     const script = this.buildSelectorResolutionScript({
       selector: options.selector,
       matchIndex: options.matchIndex,
       visibleOnly: options.visibleOnly,
+      activate: options.activate,
     });
     const jsResult = await this.browserService.executeJavaScript(options.windowId, script, {
       tabId: options.tabId,
@@ -282,6 +308,7 @@ export class BrowserClickTool extends BaseBrowserTool {
         id: typeof payload.id === 'string' ? payload.id : undefined,
         className: typeof payload.className === 'string' ? payload.className : undefined,
         obstructed: typeof payload.obstructed === 'boolean' ? payload.obstructed : undefined,
+        activated: typeof payload.activated === 'boolean' ? payload.activated : undefined,
       },
     };
   }
@@ -380,6 +407,7 @@ export class BrowserClickTool extends BaseBrowserTool {
         selector,
         matchIndex,
         visibleOnly,
+        activate: clickType === 'left',
       });
       if (!resolved.ok) {
         const result: CallToolResult = {
@@ -451,10 +479,12 @@ export class BrowserClickTool extends BaseBrowserTool {
 
     let clickResult: any;
     try {
-      clickResult = await this.browserService.clickAtCoordinates(sessionId, x, y, {
-        tabId: resolvedTabId,
-        clickType,
-      });
+      clickResult = selectorResolution?.activated
+        ? { success: true, tabId: resolvedTabId, deliveryMethod: 'selector-dom-activation' }
+        : await this.browserService.clickAtCoordinates(sessionId, x, y, {
+            tabId: resolvedTabId,
+            clickType,
+          });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const result: CallToolResult = {
@@ -535,6 +565,9 @@ export class BrowserClickTool extends BaseBrowserTool {
         ...(selectorResolution ? { selector: selectorResolution.selector } : {}),
         ...(selectorResolution !== undefined
           ? { matchIndex: selectorResolution.matchIndex, selectorResolution }
+          : {}),
+        ...(typeof clickResult?.deliveryMethod === 'string'
+          ? { deliveryMethod: clickResult.deliveryMethod }
           : {}),
       },
     };

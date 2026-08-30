@@ -61,7 +61,7 @@ describe('BrowserClickTool', () => {
     );
   });
 
-  it('resolves selector to coordinates and performs a real CDP click', async () => {
+  it('atomically activates an unobstructed left-click selector', async () => {
     const { tool, browserService } = buildTool();
     browserService.executeJavaScript.mockResolvedValue({
       success: true,
@@ -75,6 +75,8 @@ describe('BrowserClickTool', () => {
         totalMatched: 1,
         candidateCount: 1,
         tagName: 'button',
+        obstructed: false,
+        activated: true,
       },
     });
 
@@ -98,13 +100,53 @@ describe('BrowserClickTool', () => {
     expect(selectorScript).toContain("scrollIntoView({ block: 'nearest', inline: 'nearest' })");
     expect(selectorScript).toContain('if (isOutsideViewport)');
     expect(selectorScript).not.toContain("scrollIntoView({ block: 'center'");
-    expect(browserService.clickAtCoordinates).toHaveBeenCalledWith('session-1', 111, 223, {
-      tabId: 644920543,
-      clickType: 'left',
+    expect(selectorScript).toContain('target.click()');
+    expect(browserService.clickAtCoordinates).not.toHaveBeenCalled();
+    expect(runResult.result._meta).toMatchObject({
+      deliveryMethod: 'selector-dom-activation',
     });
     expect((runResult.result.content as Array<{ text: string }>)[0]?.text).toContain(
       'Clicked selector'
     );
+  });
+
+  it('keeps non-left selector clicks on the native coordinate path', async () => {
+    const { tool, browserService } = buildTool();
+    browserService.executeJavaScript.mockResolvedValue({
+      success: true,
+      returnValue: {
+        ok: true,
+        x: 111.4,
+        y: 222.6,
+        selector: 'button[data-action="menu"]',
+        matchIndex: 0,
+        visibleOnly: true,
+        totalMatched: 1,
+        candidateCount: 1,
+        tagName: 'button',
+        obstructed: false,
+        activated: false,
+      },
+    });
+
+    const runResult = await (tool as any).executeWithBrowser(
+      {
+        selector: 'button[data-action="menu"]',
+        clickType: 'right',
+        tabId: 644920543,
+        windowId: '644920543',
+        agentId: 'agent-1',
+      },
+      { sessionId: 'session-1', agentId: 'agent-1' } as ToolExecutionContext
+    );
+
+    expect(runResult.result.isError).toBe(false);
+    expect(browserService.clickAtCoordinates).toHaveBeenCalledWith('session-1', 111, 223, {
+      tabId: 644920543,
+      clickType: 'right',
+    });
+    const selectorScript = browserService.executeJavaScript.mock.calls[0]?.[1] as string;
+    expect(selectorScript).toContain('"activate":false');
   });
 
   it('rejects an obstructed selector before dispatching any click', async () => {
