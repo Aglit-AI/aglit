@@ -1553,27 +1553,10 @@ else
       fi
     fi
   else
-    reuse_host_cache=0
-    if [[ "${AGLIT_MANAGED_MAC_REUSE_HOST_PAYLOAD_CACHE:-0}" == "1" ]]; then
-      local_build_info="$SOURCE_APP/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/build-info.json"
-      host_build_info="$host_payload_app/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/build-info.json"
-      if [[ ! -f "$local_build_info" && -f "$SOURCE_APP/Contents/Resources/app/dist-electron/desktop-app/build-info.json" ]]; then
-        local_build_info="$SOURCE_APP/Contents/Resources/app/dist-electron/desktop-app/build-info.json"
-        host_build_info="$host_payload_app/Contents/Resources/app/dist-electron/desktop-app/build-info.json"
-      fi
-      if [[ -f "$local_build_info" ]]; then
-        local_build_sha="$(jq -r '.fingerprint // empty' "$local_build_info")"
-        host_build_info_q="$(shell_quote "$host_build_info")"
-        host_build_sha="$(run_host_shell "test -f $host_build_info_q && jq -r '.fingerprint // empty' $host_build_info_q" 2>/dev/null || true)"
-        if [[ -n "$local_build_sha" && "$local_build_sha" == "$host_build_sha" ]]; then
-          echo "Reusing fingerprint-matched full bundle from managed host cache."
-          reuse_host_cache=1
-        fi
-      fi
-    fi
-    if [[ "$reuse_host_cache" != "1" ]]; then
-      copy_full_bundle_to_host_cache "full bundle"
-    fi
+    # Build metadata does not identify every byte or nested signature in an app bundle.
+    # Reuse only through the deterministic archive path, which validates the exact archive,
+    # extracted build metadata, and deep code signature before accepting the host cache.
+    copy_full_bundle_to_host_cache "full bundle"
   fi
 fi
 
@@ -5820,7 +5803,6 @@ while [ "$SECONDS" -lt "$deadline" ]; do
   sleep 2
 done
 launchctl print "gui/$uid/$label" >/dev/null
-prioritize_managed_app
 pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" >/dev/null
 ''',
         timeout=75,
@@ -10428,7 +10410,6 @@ while [ "$SECONDS" -lt "$deadline" ]; do
   sleep 2
 done
 launchctl print "gui/$uid/$label" >/dev/null
-prioritize_managed_app
 pgrep -f "$managed_app_path/Contents/MacOS/Aglit AI" >/dev/null
 ''',
         timeout=75,

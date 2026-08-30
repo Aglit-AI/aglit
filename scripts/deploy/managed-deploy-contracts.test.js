@@ -270,14 +270,30 @@ test('full mac bundle host transfer is resumable and atomically promoted', () =>
   assert.match(macDeployScript, /mv \\\"\\\$incoming\\\" \\\"\\\$target\\\"/);
   assert.match(macDeployScript, /printf '%s\\\\n'.*expected_hash.*extracted_sha256_q/);
   assert.doesNotMatch(macDeployScript, /Copying \$reason to host staging area with tar stream/);
+  assert.doesNotMatch(macDeployScript, /Reusing fingerprint-matched full bundle/);
+  assert.doesNotMatch(macDeployScript, /AGLIT_MANAGED_MAC_REUSE_HOST_PAYLOAD_CACHE/);
+});
+
+test('managed LaunchAgent fallback probe is self-contained', () => {
+  const fallbackProbes = macDeployScript.match(
+    /def assert_guest_managed_launch_agent[\s\S]*?def install_guest_managed_launch_agent/g
+  );
+  assert.equal(fallbackProbes?.length, 2);
+  for (const probe of fallbackProbes) {
+    assert.doesNotMatch(probe, /prioritize_managed_app/);
+  }
 });
 
 test('managed Tart guests prefer a verified local host gateway over DERP', () => {
   assert.match(macDeployScript, /RUNNING_INSIDE_TART_GUEST.*== "1"/);
   assert.match(macDeployScript, /route -n get default/);
+  assert.match(macDeployScript, /registry_host_keys=.*ssh-keyscan/);
+  assert.match(macDeployScript, /gateway_host_keys=.*ssh-keyscan/);
+  assert.match(macDeployScript, /registry_host_keys.*==.*gateway_host_keys/);
   assert.match(macDeployScript, /gateway_tailscale_dns/);
   assert.match(macDeployScript, /gateway_tailscale_dns.*==.*host_endpoint/);
   assert.match(macDeployScript, /Using verified Tart host gateway/);
+  assert.match(macDeployScript, /export RSYNC_RSH=/);
 });
 
 test('full managed rollout never reuses a stale bundle when app inputs changed', () => {
