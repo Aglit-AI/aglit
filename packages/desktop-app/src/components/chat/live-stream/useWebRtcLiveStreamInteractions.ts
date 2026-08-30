@@ -598,14 +598,10 @@ export const useWebRtcLiveStreamInteractions = ({
     if (!normalizedSessionId || !normalizedStreamId) {
       return null;
     }
-    if (
-      streamType === 'desktop' &&
-      (typeof desktopDisplayId !== 'number' ||
-        !Number.isFinite(desktopDisplayId) ||
-        desktopDisplayId <= 0)
-    ) {
-      return null;
-    }
+    // Full-desktop control owns the global OS input seat. A display id is capture metadata,
+    // not keyboard identity: stream-only sessions can legitimately omit it while the desktop
+    // video and input channel are already live. Requiring it here silently focused the hidden
+    // capture textarea but prevented its text from ever reaching the WebRTC input lane.
     if (
       streamType === 'app' &&
       !(
@@ -630,7 +626,6 @@ export const useWebRtcLiveStreamInteractions = ({
       chatSessionId: normalizedSessionId,
       streamId: normalizedStreamId,
       streamType,
-      displayId: streamType === 'desktop' ? desktopDisplayId : null,
       appId: appId?.trim() || null,
       windowId: browserInteractionWindowId?.trim() || null,
       tabId:
@@ -640,7 +635,6 @@ export const useWebRtcLiveStreamInteractions = ({
     appId,
     browserInteractionWindowId,
     browserTabId,
-    desktopDisplayId,
     sessionId,
     streamId,
     streamType,
@@ -1814,13 +1808,10 @@ export const useWebRtcLiveStreamInteractions = ({
         coordSet.screen ?? coordSet.display ?? coordSet.window ?? coordSet.viewport ?? null;
 
       if (streamType === 'desktop') {
-        if (coordSet.display) {
-          return {
-            target: coordSet.display,
-            screen: screenPoint,
-            coordinateSystem: 'display',
-          };
-        }
+        // A full-desktop stream owns the global input seat. Resolve the display offset while
+        // mapping the decoded frame, then send one absolute screen point end to end. Re-resolving
+        // a display- or window-relative point in the runtime can use stale capture metadata and
+        // shift a Dock click into a neighboring application.
         return {
           target: screenPoint,
           screen: screenPoint,

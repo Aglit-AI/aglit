@@ -132,6 +132,7 @@ const InteractionHarness = ({
   sessionId = 'session-1',
   streamId = 'stream-1',
   webrtcSessionId = 'webrtc-1',
+  desktopDisplayId = 1,
   workspaceId,
   volatileBackpressure,
   isInteractive = true,
@@ -150,6 +151,7 @@ const InteractionHarness = ({
   sessionId?: string;
   streamId?: string;
   webrtcSessionId?: string;
+  desktopDisplayId?: number;
   workspaceId?: string;
   volatileBackpressure?: { bufferedAmount: number };
   isInteractive?: boolean;
@@ -170,7 +172,7 @@ const InteractionHarness = ({
     agentId: 'agent-1',
     appId: 'desktop',
     currentFrame,
-    desktopDisplayId: 1,
+    desktopDisplayId,
     deviceId,
     hasInteractionContext: true,
     isInteractive,
@@ -325,7 +327,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     jest.mocked(runtimeAPI.requestEndpoint).mockResolvedValue({} as never);
   });
 
-  it('does not replay clicks over HTTP when the media input channel is unavailable', async () => {
+  it('falls back exactly once to the authenticated runtime input route when the media channel is unavailable', async () => {
     const payloads: SentInputPayload[] = [];
     render(
       createElement(InteractionHarness, {
@@ -338,10 +340,31 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
 
     fireEvent.click(screen.getByTestId('stream'), { button: 0, clientX: 50, clientY: 60 });
 
-    await act(async () => {
-      await Promise.resolve();
+    await waitFor(() => {
+      expect(runtimeAPI.requestEndpoint).toHaveBeenCalledTimes(1);
+      expect(runtimeAPI.requestEndpoint).toHaveBeenCalledWith(
+        RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT,
+        expect.objectContaining({
+          input: {
+            sessionId: 'session-1',
+            body: expect.objectContaining({
+              agentId: 'agent-1',
+              type: 'click',
+              x: 50,
+              y: 60,
+              coordinateSystem: 'screen',
+              inputDebugId: expect.stringMatching(/^click-/),
+            }),
+          },
+          query: {
+            agentId: 'agent-1',
+            workspaceId: 'workspace-1',
+            deviceId: 'device-1',
+          },
+          transport: 'http',
+        })
+      );
     });
-    expect(runtimeAPI.requestEndpoint).not.toHaveBeenCalled();
     expect(payloads).toHaveLength(0);
   });
 
@@ -414,7 +437,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     }
   });
 
-  it('does not replay a printable batch over HTTP when the input channel is down', async () => {
+  it('falls back a printable batch exactly once when the input channel is down', async () => {
     jest.useFakeTimers();
     try {
       const payloads: SentInputPayload[] = [];
@@ -437,13 +460,38 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
       });
 
       expect(payloads.filter(payload => payload.type === 'type')).toHaveLength(0);
-      expect(runtimeAPI.requestEndpoint).not.toHaveBeenCalled();
+      expect(runtimeAPI.requestEndpoint).toHaveBeenCalledTimes(1);
+      expect(runtimeAPI.requestEndpoint).toHaveBeenCalledWith(
+        RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT,
+        expect.objectContaining({
+          input: expect.objectContaining({
+            body: expect.objectContaining({
+              type: 'type',
+              text: 'keep',
+              inputDebugId: expect.stringMatching(/^type-/),
+            }),
+          }),
+          transport: 'http',
+        })
+      );
     } finally {
       jest.useRealTimers();
     }
   });
 
-  it('does not replay typed text or Enter over HTTP when the input channel is down', async () => {
+  it('keeps typed text before Enter on the ordered HTTP recovery path', async () => {
+    let resolveTypeRequest: ((value: unknown) => void) | null = null;
+    jest.mocked(runtimeAPI.requestEndpoint).mockImplementation((endpoint, options: any) => {
+      if (
+        endpoint === RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT &&
+        options?.input?.body?.type === 'type'
+      ) {
+        return new Promise(resolve => {
+          resolveTypeRequest = resolve;
+        }) as never;
+      }
+      return Promise.resolve({}) as never;
+    });
     const payloads: SentInputPayload[] = [];
     render(
       createElement(InteractionHarness, {
@@ -459,15 +507,33 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     fireEvent.keyDown(stream, { key: 'a', bubbles: true, cancelable: true });
     fireEvent.keyDown(stream, { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true });
 
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
+    await waitFor(() => {
+      expect(runtimeAPI.requestEndpoint).toHaveBeenCalledTimes(1);
+      expect(runtimeAPI.requestEndpoint).toHaveBeenCalledWith(
+        RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT,
+        expect.objectContaining({
+          input: expect.objectContaining({
+            body: expect.objectContaining({ type: 'type', text: 'a' }),
+          }),
+        })
+      );
     });
 
-    expect(runtimeAPI.requestEndpoint).not.toHaveBeenCalled();
-    expect(payloads.filter(payload => payload.type === 'type' || payload.type === 'key')).toEqual(
-      []
-    );
+    resolveTypeRequest?.({});
+
+    await waitFor(() => {
+      expect(runtimeAPI.requestEndpoint).toHaveBeenCalledTimes(2);
+      expect(runtimeAPI.requestEndpoint).toHaveBeenNthCalledWith(
+        2,
+        RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT,
+        expect.objectContaining({
+          input: expect.objectContaining({
+            body: expect.objectContaining({ type: 'key', key: 'enter' }),
+          }),
+        })
+      );
+    });
+    expect(payloads.filter(payload => payload.type === 'type' || payload.type === 'key')).toEqual([]);
   });
 
   it('forwards special keys from the hidden keyboard capture without duplicating text', async () => {
@@ -497,6 +563,25 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     expect(
       payloads.filter(payload => payload.type === 'type' && payload.text === 'a')
     ).toHaveLength(1);
+  });
+
+  it('forwards desktop capture text when stream-only metadata has no display id', async () => {
+    const payloads: SentInputPayload[] = [];
+    render(createElement(InteractionHarness, { payloads, desktopDisplayId: undefined }));
+    const stream = screen.getByTestId('stream');
+    const keyboardCapture = screen.getByTestId('keyboard-capture');
+
+    clickStreamToAcquireKeyboardOwnership(stream);
+    keyboardCapture.focus();
+    fireEvent.input(keyboardCapture, { target: { value: 'global text' } });
+
+    await waitFor(() => {
+      expect(payloads).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ type: 'type', text: 'global text' }),
+        ])
+      );
+    });
   });
 
   it('proxies physical special keys while the native keyboard capture owns focus', async () => {
@@ -905,7 +990,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         x: 50,
         y: 60,
         clickType: 'left',
-        coordinateSystem: 'display',
+        coordinateSystem: 'screen',
       })
     );
   });
@@ -976,14 +1061,14 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         type: 'move',
         x: 30,
         y: 35,
-        coordinateSystem: 'display',
+        coordinateSystem: 'screen',
       }),
       expect.objectContaining({
         type: 'click',
         x: 50,
         y: 60,
         clickType: 'left',
-        coordinateSystem: 'display',
+        coordinateSystem: 'screen',
       }),
     ]);
   });
@@ -1026,7 +1111,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         type: 'click',
         x: 50,
         y: 50,
-        coordinateSystem: 'display',
+        coordinateSystem: 'screen',
       })
     );
   });
@@ -1082,7 +1167,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         type: 'click',
         x: 720,
         y: 450,
-        coordinateSystem: 'display',
+        coordinateSystem: 'screen',
       })
     );
   });
@@ -1138,7 +1223,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         type: 'click',
         x: 720,
         y: 450,
-        coordinateSystem: 'display',
+        coordinateSystem: 'screen',
       })
     );
   });
@@ -1187,7 +1272,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         type: 'click',
         x: 20,
         y: 20,
-        coordinateSystem: 'display',
+        coordinateSystem: 'screen',
       })
     );
   });
@@ -1243,7 +1328,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         type: 'click',
         x: 418,
         y: 450,
-        coordinateSystem: 'display',
+        coordinateSystem: 'screen',
       })
     );
   });
@@ -1281,8 +1366,8 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     });
 
     expect(payloads.filter(payload => payload.type === 'click')).toEqual([
-      expect.objectContaining({ x: 25, y: 25, coordinateSystem: 'display' }),
-      expect.objectContaining({ x: 75, y: 75, coordinateSystem: 'display' }),
+      expect.objectContaining({ x: 25, y: 25, coordinateSystem: 'screen' }),
+      expect.objectContaining({ x: 75, y: 75, coordinateSystem: 'screen' }),
     ]);
     expect(
       payloads.filter(payload => ['drag', 'mouseDown', 'mouseUp'].includes(payload.type))
@@ -1328,7 +1413,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         type: 'click',
         x: 1720,
         y: 450,
-        coordinateSystem: 'display',
+        coordinateSystem: 'screen',
       })
     );
   });
@@ -1353,7 +1438,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
           x: 52,
           y: 61,
           clickType: 'double',
-          coordinateSystem: 'display',
+          coordinateSystem: 'screen',
         }),
       ])
     );
@@ -2040,7 +2125,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
           type: 'move',
           x: 48,
           y: 52,
-          coordinateSystem: 'display',
+          coordinateSystem: 'screen',
         }),
       ])
     );
@@ -2071,7 +2156,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
           type: 'move',
           x: 30,
           y: 35,
-          coordinateSystem: 'display',
+          coordinateSystem: 'screen',
         }),
       ])
     );
@@ -2103,7 +2188,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         type: 'move',
         x: 70,
         y: 80,
-        coordinateSystem: 'display',
+        coordinateSystem: 'screen',
       }),
     ]);
   });
@@ -2126,7 +2211,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
           type: 'move',
           x: 30,
           y: 35,
-          coordinateSystem: 'display',
+          coordinateSystem: 'screen',
         }),
       ])
     );
@@ -2162,7 +2247,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         deltaY: 18,
         x: 40,
         y: 45,
-        coordinateSystem: 'display',
+        coordinateSystem: 'screen',
       }),
       expect.objectContaining({
         type: 'scroll',
@@ -2170,7 +2255,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         deltaY: 22,
         x: 41,
         y: 46,
-        coordinateSystem: 'display',
+        coordinateSystem: 'screen',
       }),
     ]);
   });
@@ -2393,7 +2478,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
           x: 50,
           y: 55,
           clickType: 'left',
-          coordinateSystem: 'display',
+          coordinateSystem: 'screen',
         })
       );
     } finally {
@@ -2481,14 +2566,14 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         x: 44,
         y: 55,
         clickType: 'left',
-        coordinateSystem: 'display',
+        coordinateSystem: 'screen',
       }),
       expect.objectContaining({
         type: 'click',
         x: 44,
         y: 55,
         clickType: 'double',
-        coordinateSystem: 'display',
+        coordinateSystem: 'screen',
       }),
     ]);
   });
