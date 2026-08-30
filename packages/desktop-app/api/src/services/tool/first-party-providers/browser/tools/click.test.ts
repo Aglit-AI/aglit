@@ -94,12 +94,51 @@ describe('BrowserClickTool', () => {
       expect.stringContaining('document.querySelectorAll'),
       { tabId: 644920543 }
     );
+    const selectorScript = browserService.executeJavaScript.mock.calls[0]?.[1] as string;
+    expect(selectorScript).toContain("scrollIntoView({ block: 'nearest', inline: 'nearest' })");
+    expect(selectorScript).toContain('if (isOutsideViewport)');
+    expect(selectorScript).not.toContain("scrollIntoView({ block: 'center'");
     expect(browserService.clickAtCoordinates).toHaveBeenCalledWith('session-1', 111, 223, {
       tabId: 644920543,
       clickType: 'left',
     });
     expect((runResult.result.content as Array<{ text: string }>)[0]?.text).toContain(
       'Clicked selector'
+    );
+  });
+
+  it('rejects an obstructed selector before dispatching any click', async () => {
+    const { tool, browserService } = buildTool();
+    browserService.executeJavaScript.mockResolvedValue({
+      success: true,
+      returnValue: {
+        ok: true,
+        x: 547.4,
+        y: 629.6,
+        selector: 'button[aria-label="Send message"]',
+        matchIndex: 0,
+        visibleOnly: true,
+        totalMatched: 1,
+        candidateCount: 1,
+        tagName: 'button',
+        obstructed: true,
+      },
+    });
+
+    const runResult = await (tool as any).executeWithBrowser(
+      {
+        selector: 'button[aria-label="Send message"]',
+        tabId: 644920543,
+        windowId: '644920543',
+        agentId: 'agent-1',
+      },
+      { sessionId: 'session-1', agentId: 'agent-1' } as ToolExecutionContext
+    );
+
+    expect(runResult.result.isError).toBe(true);
+    expect(browserService.clickAtCoordinates).not.toHaveBeenCalled();
+    expect((runResult.result.content as Array<{ text: string }>)[0]?.text).toContain(
+      'is obstructed at every tested point'
     );
   });
 

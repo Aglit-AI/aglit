@@ -119,15 +119,32 @@ export class BrowserClickTool extends BaseBrowserTool {
           };
         }
 
-        try {
-          if (target instanceof HTMLElement) {
-            target.scrollIntoView({ block: 'center', inline: 'center' });
+        let rect = target.getBoundingClientRect();
+        const initialViewportWidth =
+          Number(window.innerWidth) ||
+          Number(document.documentElement?.clientWidth) ||
+          0;
+        const initialViewportHeight =
+          Number(window.innerHeight) ||
+          Number(document.documentElement?.clientHeight) ||
+          0;
+        const isOutsideViewport =
+          rect.bottom <= 0 ||
+          rect.right <= 0 ||
+          (initialViewportWidth > 0 && rect.left >= initialViewportWidth) ||
+          (initialViewportHeight > 0 && rect.top >= initialViewportHeight);
+
+        if (isOutsideViewport) {
+          try {
+            if (target instanceof HTMLElement) {
+              target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+              rect = target.getBoundingClientRect();
+            }
+          } catch {
+            // Ignore scroll failures and validate the resulting bounds below.
           }
-        } catch {
-          // Ignore scroll failures.
         }
 
-        const rect = target.getBoundingClientRect();
         if (
           !rect ||
           !Number.isFinite(rect.left) ||
@@ -154,19 +171,30 @@ export class BrowserClickTool extends BaseBrowserTool {
           Number(document.documentElement?.clientHeight) ||
           0;
 
-        const centerX = rect.left + rect.width / 2;
-        const centerY = rect.top + rect.height / 2;
-        const maxX = viewportWidth > 0 ? viewportWidth - 1 : centerX;
-        const maxY = viewportHeight > 0 ? viewportHeight - 1 : centerY;
-        const x = clampCoordinate(centerX, 0, maxX);
-        const y = clampCoordinate(centerY, 0, maxY);
-
-        const topElement = document.elementFromPoint(x, y);
-        const obstructed =
-          !!topElement &&
-          topElement !== target &&
-          !target.contains(topElement) &&
-          !topElement.contains(target);
+        const maxX = viewportWidth > 0 ? viewportWidth - 1 : rect.right;
+        const maxY = viewportHeight > 0 ? viewportHeight - 1 : rect.bottom;
+        const left = clampCoordinate(rect.left, 0, maxX);
+        const right = clampCoordinate(rect.right, 0, maxX);
+        const top = clampCoordinate(rect.top, 0, maxY);
+        const bottom = clampCoordinate(rect.bottom, 0, maxY);
+        const pointForRatio = (xRatio, yRatio) => ({
+          x: left + Math.max(0, right - left) * xRatio,
+          y: top + Math.max(0, bottom - top) * yRatio,
+        });
+        const candidatePoints = [
+          pointForRatio(0.5, 0.5),
+          pointForRatio(0.25, 0.25),
+          pointForRatio(0.75, 0.25),
+          pointForRatio(0.25, 0.75),
+          pointForRatio(0.75, 0.75),
+        ];
+        const clickablePoint = candidatePoints.find((point) => {
+          const topElement = document.elementFromPoint(point.x, point.y);
+          return topElement === target || (!!topElement && target.contains(topElement));
+        });
+        const x = clickablePoint?.x ?? candidatePoints[0].x;
+        const y = clickablePoint?.y ?? candidatePoints[0].y;
+        const obstructed = !clickablePoint;
 
         return {
           ok: true,
@@ -371,6 +399,29 @@ export class BrowserClickTool extends BaseBrowserTool {
         return { result, sessionId, skipAutomaticCapture: true };
       }
       selectorResolution = resolved.resolution;
+      if (selectorResolution.obstructed === true) {
+        const result: CallToolResult = {
+          content: [
+            {
+              type: 'text',
+              text: `Browser click failed: selector \`${selectorResolution.selector}\` is obstructed at every tested point`,
+            },
+          ],
+          isError: true,
+          _meta: {
+            action: 'click',
+            agentId,
+            ...(resolvedTabId === undefined ? { windowId: resolvedWindowId } : {}),
+            tabId: resolvedTabId,
+            clickType,
+            selector: selectorResolution.selector,
+            matchIndex: selectorResolution.matchIndex,
+            visibleOnly,
+            selectorResolution,
+          },
+        };
+        return { result, sessionId, skipAutomaticCapture: true };
+      }
       x = Math.round(resolved.resolution.x);
       y = Math.round(resolved.resolution.y);
     } else if (screenshotWidth !== null && screenshotHeight !== null) {
