@@ -13,7 +13,7 @@
  * 1. Loads environment from .env.development (default) or .env.production (--prod)
  * 2. Starts multiple wrangler dev instances for each worker
  * 3. Assigns different ports to avoid conflicts
- * 4. Runs the worker locally so device auth can reach 127.0.0.1:49118
+ * 4. Runs the worker locally so device auth can reach the shared dev runtime on 127.0.0.1:55218
  * 5. Default KV is local. `--prod` uses production KV bindings.
  */
 
@@ -100,7 +100,7 @@ const LOCAL_DESKTOP_RUNTIME_PORT = Number.parseInt(
   10
 );
 const LOCAL_REMOTE_ACCESS_ORIGIN = (() => {
-  const value = process.env.AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN || 'http://127.0.0.1:49118';
+  const value = process.env.AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN || 'http://127.0.0.1:55218';
   const url = new URL(value);
   if (
     !/^https?:$/.test(url.protocol) ||

@@ -20,6 +20,7 @@ const IGNORED_SEGMENTS = new Set([
   '.cache',
   '.expo',
   '.next',
+  '.wrangler',
   'release',
   'ios',
   'android',
@@ -75,7 +76,15 @@ const resolveExtensionlessTarget = (filePath, specifierWithoutJs) => {
 };
 
 const rewriteFile = filePath => {
-  const original = fs.readFileSync(filePath, 'utf8');
+  let original;
+  try {
+    original = fs.readFileSync(filePath, 'utf8');
+  } catch (error) {
+    if (error && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) {
+      return false;
+    }
+    throw error;
+  }
   let changed = false;
 
   const rewrite = (_match, prefix, specifier, suffix) => {
