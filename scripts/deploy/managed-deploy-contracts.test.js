@@ -1086,16 +1086,25 @@ test('canonical promotion never restarts an unchanged session-owning supervisor'
   }
 });
 
-test('supervisor updates are keyed independently from UI and API build fingerprints', () => {
+test('supervisor updates are keyed from the exact packaged process artifacts', () => {
   assert.match(
     buildInfoScript,
-    /trackedSupervisorSourceFiles = \[[\s\S]*runtime-generation-supervisor\.ts[\s\S]*\]/
+    /supervisorRuntimeFiles = \['electron\/main\.js', 'electron\/runtime-supervisor\.js'\]/
   );
   assert.match(
     buildInfoScript,
-    /trackedSupervisorSourceFiles = \[[\s\S]*runtime-drain-accounting\.ts[\s\S]*runtime-generation-supervisor\.ts[\s\S]*\]/
+    /publisherRuntimeFiles = \[[\s\S]*persistent-desktop-publisher\.html[\s\S]*persistent-desktop-publisher-preload\.js[\s\S]*persistent-desktop-publisher-renderer\.js[\s\S]*\]/
   );
-  assert.doesNotMatch(buildInfoScript, /runtime-supervisor-launch\.ts/);
+  assert.match(
+    buildInfoScript,
+    /const supervisorFingerprint = fingerprintRuntimeFiles\(supervisorRuntimeFiles\)/
+  );
+  assert.match(
+    buildInfoScript,
+    /const publisherFingerprint = fingerprintRuntimeFiles\(publisherRuntimeFiles\)/
+  );
+  assert.doesNotMatch(buildInfoScript, /trackedSupervisorSourceFiles/);
+  assert.doesNotMatch(buildInfoScript, /trackedPublisherSourceFiles/);
   assert.match(buildInfoScript, /supervisorFingerprint,/);
   const identityReaders = macDeployScript.match(
     /parsed\.get\('supervisorFingerprint'\) or main_bundle\.get\('sha256'\)/g

@@ -10,34 +10,15 @@ const distDesktopDir = path.join(packageDir, 'dist-electron', 'desktop-app');
 const distUiDir = path.join(packageDir, 'dist');
 const outputPath = path.join(distDesktopDir, 'build-info.json');
 
-const trackedSupervisorSourceFiles = [
-  'api/src/services/deploy/managed-chrome-extension.ts',
-  'api/src/services/deploy/runtime-drain-accounting.ts',
-  'api/src/services/deploy/runtime-generation-supervisor.ts',
-  'electron/runtime-supervisor.ts',
-  'electron-bootstrap.js',
+// These are process identities, so derive them from the exact packaged bytes that execute.
+// Hand-maintained source allowlists are unsafe here: a transitive input dependency can change
+// without changing the allowlist, leaving the managed rollout running stale supervisor code.
+const supervisorRuntimeFiles = ['electron/main.js', 'electron/runtime-supervisor.js'];
+const publisherRuntimeFiles = [
+  'electron/persistent-desktop-publisher.html',
+  'electron/persistent-desktop-publisher-preload.js',
+  'electron/persistent-desktop-publisher-renderer.js',
 ];
-
-const publisherSourceRoots = [
-  path.join(packageDir, 'electron'),
-  path.join(packageDir, 'src', 'components', 'chat', 'live-stream'),
-];
-
-const trackedPublisherSourceFiles = publisherSourceRoots
-  .flatMap(root =>
-    fs.existsSync(root)
-      ? fs
-          .readdirSync(root)
-          .filter(filename =>
-            /(?:persistent-desktop-publisher|persistentCloudflareRealtimePublisher|cloudflareRealtime(?:Peer|Protocol|Publisher))/i.test(
-              filename
-            )
-          )
-          .map(filename => path.relative(packageDir, path.join(root, filename)))
-      : []
-  )
-  .filter(relativePath => !/\.(?:test|spec)\.[cm]?[jt]sx?$/i.test(relativePath))
-  .sort();
 
 const trackedRuntimeRoots = ['api', 'electron'];
 
@@ -56,27 +37,6 @@ const trackedUiRootFiles = [
 ];
 
 const sha256 = data => crypto.createHash('sha256').update(data).digest('hex');
-
-const supervisorFingerprint = sha256(
-  JSON.stringify(
-    trackedSupervisorSourceFiles.map(relativePath => {
-      const bytes = fs.readFileSync(path.join(packageDir, relativePath));
-      return [relativePath, sha256(bytes), bytes.length];
-    })
-  )
-);
-
-const publisherFingerprint =
-  trackedPublisherSourceFiles.length > 0
-    ? sha256(
-        JSON.stringify(
-          trackedPublisherSourceFiles.map(relativePath => {
-            const bytes = fs.readFileSync(path.join(packageDir, relativePath));
-            return [relativePath, sha256(bytes), bytes.length];
-          })
-        )
-      )
-    : null;
 
 const tryExec = command => {
   try {
@@ -184,6 +144,21 @@ const nativeArtifactFiles = trackedNativeArtifactFiles
 const buildFiles = [...runtimeFiles, ...nativeArtifactFiles].sort((a, b) =>
   a.path.localeCompare(b.path)
 );
+
+const fingerprintRuntimeFiles = relativePaths => {
+  const filesByPath = new Map(buildFiles.map(file => [file.path, file]));
+  const files = relativePaths.map(relativePath => {
+    const file = filesByPath.get(relativePath);
+    if (!file) {
+      throw new Error(`Required managed runtime artifact is missing: ${relativePath}`);
+    }
+    return file;
+  });
+  return sha256(JSON.stringify(files.map(file => [file.path, file.sha256, file.bytes])));
+};
+
+const supervisorFingerprint = fingerprintRuntimeFiles(supervisorRuntimeFiles);
+const publisherFingerprint = fingerprintRuntimeFiles(publisherRuntimeFiles);
 
 const uiFiles = collectUiBuildFiles()
   .map(entry => {
