@@ -4604,6 +4604,18 @@ export const NewChatPage = React.memo(function NewChatPage() {
       if (!trimmedSessionId) {
         return;
       }
+      // A remote new-chat launch must atomically upgrade the canonical route to
+      // the session returned by /chats/init. The concrete route is what mounts
+      // RemoteChatPage and starts history hydration. Opening only a dock entry
+      // leaves the page on /chats/new, producing a blank mini-chat and stale
+      // state after refresh even though the provider timeline was persisted.
+      if (isRemoteScopedLocation()) {
+        openChatViewForSession(trimmedSessionId, {
+          mode: 'text',
+          agentId: trimmedAgentId,
+        });
+        return;
+      }
       if (shouldOpenNewChatAsMiniChat()) {
         openMiniChat({
           sessionId: trimmedSessionId,

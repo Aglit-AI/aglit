@@ -84,16 +84,21 @@ describe('NewChatPage stream and composer layout', () => {
     expect(newChatPageSource).toContain('Choose another device');
   });
 
-  it('opens a mini chat instead of the exclusive chat page when sending from new chat on a wide screen', () => {
+  it('upgrades remote new chat to its concrete route before considering a local mini chat', () => {
     expect(newChatPageSource).toContain('const shouldOpenNewChatAsMiniChat = React.useCallback(');
     expect(newChatPageSource).toContain('isFloatingChatViewport(window)');
     expect(newChatPageSource).toContain('const openLaunchedTextChat = React.useCallback(');
+    expect(newChatPageSource).toContain(
+      "if (isRemoteScopedLocation()) {\n        openChatViewForSession(trimmedSessionId, {"
+    );
     expect(newChatPageSource).toContain('if (shouldOpenNewChatAsMiniChat())');
     expect(newChatPageSource).toContain('openLaunchedTextChat(resolvedSessionId, launchAgentId)');
     expect(newChatPageSource).toContain(
       "openChatViewForSession(trimmedSessionId, {\n        mode: 'text',\n        agentId: trimmedAgentId,\n      });"
     );
-    expect(webChatDockSource).toContain('autoLaunch={Boolean(pendingLaunch?.message?.trim())}');
+    expect(webChatDockSource).toContain(
+      "pendingLaunch?.dispatchState === 'retryable' && Boolean(pendingLaunch.message.trim())"
+    );
   });
 
   it('labels a launched mini chat from the canonical session agent id', () => {
