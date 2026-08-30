@@ -278,29 +278,21 @@ class AppiumIphoneBackend {
       if ((this.activeCommands.get(udid) || 0) > 0 || now - lastCommandAt < 15_000) continue;
       this.activeCommands.set(udid, 1);
       try {
-        const result = await this.client.callTool('appium_orientation', {
-          action: 'get',
-          sessionId: session.sessionId,
-        });
-        const error = resultError(result);
-        if (error) throw new Error(error);
+        // Keep the physical WDA transport warm without issuing an Appium
+        // session command. Orientation reads intermittently reset the WDA
+        // proxy on real iPhones, which made a healthy persistent session get
+        // replaced between taps and added several seconds to every QA step.
+        // A bounded readiness probe exercises the same usbmux/iproxy path and
+        // leaves the Appium session untouched. Real user commands remain the
+        // authority for deciding whether that session needs recovery.
+        await this.waitForWda(session.port, 1_500);
       } catch (error) {
-        if (isRecoverableSessionError(error)) {
-          this.lastRecoveries.set(udid, {
-            at: new Date().toISOString(),
-            action: 'keepAlive',
-            error: error?.message || String(error),
-          });
-          try {
-            await this.startSession(udid, session.bundleId, { reuseRunningWda: true });
-          } catch {
-            try {
-              await this.ensureSession(udid, session.bundleId);
-            } catch {
-              // The next timer tick or user action retains the same bootstrap.
-            }
-          }
-        }
+        this.lastRecoveries.set(udid, {
+          at: new Date().toISOString(),
+          action: 'keepAlive',
+          error: error?.message || String(error),
+        });
+        await this.invalidate(udid);
       } finally {
         this.activeCommands.set(udid, 0);
         this.lastCommands.set(udid, new Date().toISOString());

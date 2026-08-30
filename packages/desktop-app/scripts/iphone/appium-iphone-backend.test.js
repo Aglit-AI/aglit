@@ -134,19 +134,16 @@ test('keeps an idle physical session warm without changing device state', async 
   });
   backend.sessions.set('phone-1', { sessionId: 'session-1', bundleId: null, port: 18100 });
   backend.lastCommands.set('phone-1', new Date(Date.now() - 20_000).toISOString());
+  backend.waitForWda = async (port, timeoutMs) => calls.push({ port, timeoutMs });
 
   await backend.keepAliveIdleSessions();
 
-  assert.deepEqual(calls, [
-    {
-      name: 'appium_orientation',
-      args: { action: 'get', sessionId: 'session-1' },
-    },
-  ]);
+  assert.deepEqual(calls, [{ port: 18100, timeoutMs: 1_500 }]);
+  assert.equal(backend.sessions.get('phone-1').sessionId, 'session-1');
   assert.equal(backend.activeCommands.get('phone-1'), 0);
 });
 
-test('restores an idle session in the background when the keepalive transport resets', async () => {
+test('invalidates an idle session when the WDA transport is unavailable', async () => {
   const backend = new AppiumIphoneBackend({
     client: {
       async callTool() {
@@ -157,18 +154,13 @@ test('restores an idle session in the background when the keepalive transport re
   });
   backend.sessions.set('phone-1', { sessionId: 'session-1', bundleId: null, port: 18100 });
   backend.lastCommands.set('phone-1', new Date(Date.now() - 20_000).toISOString());
-  backend.startSession = async () => {
-    backend.sessions.delete('phone-1');
-    throw new Error('running WDA unavailable');
+  backend.waitForWda = async () => {
+    throw new Error('WDA proxy did not become ready: read ECONNRESET');
   };
-  backend.ensureSession = async udid => {
-    const session = { sessionId: 'session-2', bundleId: null, port: 18100 };
-    backend.sessions.set(udid, session);
-    return session;
-  };
+  backend.invalidate = async udid => backend.sessions.delete(udid);
 
   await backend.keepAliveIdleSessions();
 
-  assert.equal(backend.sessions.get('phone-1').sessionId, 'session-2');
+  assert.equal(backend.sessions.has('phone-1'), false);
   assert.equal(backend.lastRecoveries.get('phone-1').action, 'keepAlive');
 });
