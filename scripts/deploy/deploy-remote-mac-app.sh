@@ -6427,46 +6427,53 @@ mkdir -p {q(stage_dir)}
                 try:
                     delta_base_app_path = target_app
                     if delta_unpacked_runtime_only:
-                        base_status = supervisor_status(vm_name, supervisor_port) or {}
-                        base_supervisor = base_status.get('supervisor') or base_status
-                        base_active_id = base_supervisor.get('activeGenerationId')
-                        base_active = (
-                            (base_supervisor.get('generations') or {}).get(base_active_id) or {}
-                        )
-                        candidate_base_path = base_active.get('appPath')
-                        candidate_base_label = base_active_id
-                        if not candidate_base_path and not base_active_id:
-                            supervisor_process = base_supervisor.get('process') or {}
-                            supervisor_app_path = supervisor_process.get('appPath')
+                        if supervisor_recovery_required:
+                            missing_active_recovery_base = True
+                            print(
+                                'basing runtime delta recovery on the canonical signed app because '
+                                'the supervisor has no healthy active generation'
+                            )
+                        else:
+                            base_status = supervisor_status(vm_name, supervisor_port) or {}
+                            base_supervisor = base_status.get('supervisor') or base_status
+                            base_active_id = base_supervisor.get('activeGenerationId')
+                            base_active = (
+                                (base_supervisor.get('generations') or {}).get(base_active_id) or {}
+                            )
+                            candidate_base_path = base_active.get('appPath')
+                            candidate_base_label = base_active_id
+                            if not candidate_base_path and not base_active_id:
+                                supervisor_process = base_supervisor.get('process') or {}
+                                supervisor_app_path = supervisor_process.get('appPath')
+                                if (
+                                    isinstance(supervisor_app_path, str)
+                                    and '/.aglit-deploys/generations/' in supervisor_app_path
+                                ):
+                                    candidate_base_path = supervisor_app_path
+                                    candidate_base_label = 'live immutable supervisor bundle'
+                                    missing_active_recovery_base = True
                             if (
-                                isinstance(supervisor_app_path, str)
-                                and '/.aglit-deploys/generations/' in supervisor_app_path
+                                not candidate_base_path
+                                or (
+                                    base_active_id
+                                    and base_active.get('status') not in ('ready', 'draining')
+                                )
                             ):
-                                candidate_base_path = supervisor_app_path
-                                candidate_base_label = 'live immutable supervisor bundle'
-                                missing_active_recovery_base = True
-                        if (
-                            not candidate_base_path
-                            or (
-                                base_active_id
-                                and base_active.get('status') not in ('ready', 'draining')
+                                raise RuntimeError(
+                                    'runtime delta requires the supervisor active generation as its '
+                                    f'base; status did not provide a ready immutable app path '
+                                    f'(activeGenerationId={base_active_id!r})'
+                                )
+                            if not guest_path_exists(vm_name, candidate_base_path):
+                                raise RuntimeError(
+                                    'runtime delta active-generation base is missing from the guest: '
+                                    f'{candidate_base_path}'
+                                )
+                            delta_base_app_path = candidate_base_path
+                            print(
+                                'basing runtime delta on active immutable generation '
+                                f'{candidate_base_label} instead of stale canonical app'
                             )
-                        ):
-                            raise RuntimeError(
-                                'runtime delta requires the supervisor active generation as its '
-                                f'base; status did not provide a ready immutable app path '
-                                f'(activeGenerationId={base_active_id!r})'
-                            )
-                        if not guest_path_exists(vm_name, candidate_base_path):
-                            raise RuntimeError(
-                                'runtime delta active-generation base is missing from the guest: '
-                                f'{candidate_base_path}'
-                            )
-                        delta_base_app_path = candidate_base_path
-                        print(
-                            'basing runtime delta on active immutable generation '
-                            f'{candidate_base_label} instead of stale canonical app'
-                        )
                     sync_host_app_to_guest(
                         vm_name,
                         stage_dir,
@@ -11030,46 +11037,53 @@ mkdir -p {q(stage_dir)}
                 try:
                     delta_base_app_path = target_app
                     if delta_unpacked_runtime_only:
-                        base_status = supervisor_status(vm_name, supervisor_port) or {}
-                        base_supervisor = base_status.get('supervisor') or base_status
-                        base_active_id = base_supervisor.get('activeGenerationId')
-                        base_active = (
-                            (base_supervisor.get('generations') or {}).get(base_active_id) or {}
-                        )
-                        candidate_base_path = base_active.get('appPath')
-                        candidate_base_label = base_active_id
-                        if not candidate_base_path and not base_active_id:
-                            supervisor_process = base_supervisor.get('process') or {}
-                            supervisor_app_path = supervisor_process.get('appPath')
+                        if supervisor_recovery_required:
+                            missing_active_recovery_base = True
+                            print(
+                                'basing runtime delta recovery on the canonical signed app because '
+                                'the supervisor has no healthy active generation'
+                            )
+                        else:
+                            base_status = supervisor_status(vm_name, supervisor_port) or {}
+                            base_supervisor = base_status.get('supervisor') or base_status
+                            base_active_id = base_supervisor.get('activeGenerationId')
+                            base_active = (
+                                (base_supervisor.get('generations') or {}).get(base_active_id) or {}
+                            )
+                            candidate_base_path = base_active.get('appPath')
+                            candidate_base_label = base_active_id
+                            if not candidate_base_path and not base_active_id:
+                                supervisor_process = base_supervisor.get('process') or {}
+                                supervisor_app_path = supervisor_process.get('appPath')
+                                if (
+                                    isinstance(supervisor_app_path, str)
+                                    and '/.aglit-deploys/generations/' in supervisor_app_path
+                                ):
+                                    candidate_base_path = supervisor_app_path
+                                    candidate_base_label = 'live immutable supervisor bundle'
+                                    missing_active_recovery_base = True
                             if (
-                                isinstance(supervisor_app_path, str)
-                                and '/.aglit-deploys/generations/' in supervisor_app_path
+                                not candidate_base_path
+                                or (
+                                    base_active_id
+                                    and base_active.get('status') not in ('ready', 'draining')
+                                )
                             ):
-                                candidate_base_path = supervisor_app_path
-                                candidate_base_label = 'live immutable supervisor bundle'
-                                missing_active_recovery_base = True
-                        if (
-                            not candidate_base_path
-                            or (
-                                base_active_id
-                                and base_active.get('status') not in ('ready', 'draining')
+                                raise RuntimeError(
+                                    'runtime delta requires the supervisor active generation as its '
+                                    f'base; status did not provide a ready immutable app path '
+                                    f'(activeGenerationId={base_active_id!r})'
+                                )
+                            if not guest_path_exists(vm_name, candidate_base_path):
+                                raise RuntimeError(
+                                    'runtime delta active-generation base is missing from the guest: '
+                                    f'{candidate_base_path}'
+                                )
+                            delta_base_app_path = candidate_base_path
+                            print(
+                                'basing runtime delta on active immutable generation '
+                                f'{candidate_base_label} instead of stale canonical app'
                             )
-                        ):
-                            raise RuntimeError(
-                                'runtime delta requires the supervisor active generation as its '
-                                f'base; status did not provide a ready immutable app path '
-                                f'(activeGenerationId={base_active_id!r})'
-                            )
-                        if not guest_path_exists(vm_name, candidate_base_path):
-                            raise RuntimeError(
-                                'runtime delta active-generation base is missing from the guest: '
-                                f'{candidate_base_path}'
-                            )
-                        delta_base_app_path = candidate_base_path
-                        print(
-                            'basing runtime delta on active immutable generation '
-                            f'{candidate_base_label} instead of stale canonical app'
-                        )
                     sync_host_app_to_guest(
                         vm_name,
                         stage_dir,
