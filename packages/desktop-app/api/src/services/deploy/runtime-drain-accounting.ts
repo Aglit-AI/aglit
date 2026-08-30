@@ -13,6 +13,16 @@ export interface RuntimeToolDrainSummary {
 
 const DURABLE_USER_INPUT_HANDOFF_ACTIONS = new Set(['request_clarification', 'respond_to_user']);
 
+/**
+ * Terminal `type` submits bytes to an already-owned terminal and returns a short snapshot. The
+ * terminal session/process is durable state owned outside the HTTP tool invocation, so this
+ * one-shot input command never owns a runtime generation after dispatch. Treating an orphaned
+ * request promise as generation ownership leaves an entire retired Electron tree (and its macOS
+ * input/capture helpers) alive indefinitely after a deploy.
+ */
+const isDurableTerminalInputDispatch = (execution: ActiveToolExecutionSummary): boolean =>
+  execution.toolName === 'p1_terminal' && execution.action === 'type';
+
 const isDurableUserInputHandoff = (execution: ActiveToolExecutionSummary): boolean =>
   execution.toolName === 'p1_system' &&
   execution.action !== null &&
@@ -26,7 +36,10 @@ const isDurableUserInputHandoff = (execution: ActiveToolExecutionSummary): boole
  */
 export const filterDrainBlockingToolExecutions = <T extends ActiveToolExecutionSummary>(
   executions: readonly T[]
-): T[] => executions.filter(execution => !isDurableUserInputHandoff(execution));
+): T[] =>
+  executions.filter(
+    execution => !isDurableUserInputHandoff(execution) && !isDurableTerminalInputDispatch(execution)
+  );
 
 /**
  * Prefer detailed execution records when a generation reports them. This lets a promoted

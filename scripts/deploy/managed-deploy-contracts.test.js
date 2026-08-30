@@ -448,6 +448,23 @@ test('successful promotion defers changed supervisor activation without interrup
   }
 });
 
+test('managed promotion does not retain a retired runtime for one-shot terminal input', () => {
+  const drainAccounting = fs.readFileSync(
+    path.join(
+      repoRoot,
+      'packages/desktop-app/api/src/services/deploy/runtime-drain-accounting.ts'
+    ),
+    'utf8'
+  );
+
+  assert.match(drainAccounting, /execution\.toolName === 'p1_terminal'/);
+  assert.match(drainAccounting, /execution\.action === 'type'/);
+  assert.match(
+    drainAccounting,
+    /!isDurableUserInputHandoff\(execution\)[\s\S]*!isDurableTerminalInputDispatch\(execution\)/
+  );
+});
+
 test('supervisor status falls back directly to Tart when guest SSH is saturated', () => {
   const statusDefinitions = macDeployScript.match(
     /def supervisor_status[\s\S]*?(?=\ndef supervisor_available)/g

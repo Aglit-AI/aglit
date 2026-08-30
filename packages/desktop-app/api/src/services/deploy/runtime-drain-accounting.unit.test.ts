@@ -35,7 +35,7 @@ describe('runtime drain accounting', () => {
           terminal,
         ],
       })
-    ).toBe(1);
+    ).toBe(0);
   });
 
   it('preserves the aggregate count when a legacy runtime omits details', () => {
@@ -51,8 +51,12 @@ describe('runtime drain accounting', () => {
     ).toBe(1);
   });
 
-  it('keeps ordinary in-flight tools drain-blocking', () => {
-    const terminal = execution('type', 'p1_terminal');
+  it('does not retain a generation for a dispatched terminal input command', () => {
+    expect(filterDrainBlockingToolExecutions([execution('type', 'p1_terminal')])).toEqual([]);
+  });
+
+  it('keeps terminal ownership actions drain-blocking', () => {
+    const terminal = execution('open', 'p1_terminal');
 
     expect(filterDrainBlockingToolExecutions([terminal])).toEqual([terminal]);
   });
