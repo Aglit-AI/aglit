@@ -39,6 +39,7 @@ const INPUT_HEARTBEAT_INTERVAL_MS = 1_000;
 const INPUT_HEARTBEAT_TIMEOUT_MS = 3_000;
 const RELIABLE_INPUT_ACK_TIMEOUT_MS = 750;
 const INPUT_CONTROL_HELLO_RETRY_MS = 1_000;
+const INPUT_CONTROL_READY_TIMEOUT_MS = 6_000;
 const TAKE_CONTROL_RETRY_MS = 750;
 const INPUT_CHANNEL_OPEN_TIMEOUT_MS = 5_000;
 const FOREGROUND_INPUT_PROBE_MS = 1_500;
@@ -648,6 +649,26 @@ export class CloudflareRealtimeViewer {
         this.options.onInputStateChange?.(false);
         sendControlHello();
         this.flushTakeControl();
+        if (this.inputControlReadyTimer != null) {
+          globalThis.clearTimeout(this.inputControlReadyTimer);
+        }
+        this.inputControlReadyTimer = globalThis.setTimeout(() => {
+          this.inputControlReadyTimer = null;
+          if (
+            this.closed ||
+            inputChannel !== this.inputChannel ||
+            this.inputDeliveryReady
+          ) {
+            return;
+          }
+          console.warn('[CloudflareRealtimeViewer] Publisher did not confirm input readiness', {
+            correlationId: this.options.correlationId,
+            sessionId: this.sessionId,
+            channelState: inputChannel.readyState,
+            lastHostMessageAt: this.lastHostMessageAt || null,
+          });
+          void this.restartControlPlane('input-control-ready-timeout');
+        }, INPUT_CONTROL_READY_TIMEOUT_MS);
       };
       if (inputChannel.readyState === 'open') {
         startControlHandshake();
