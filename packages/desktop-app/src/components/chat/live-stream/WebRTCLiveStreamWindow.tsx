@@ -560,6 +560,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     }) &&
     hasInteractionContext &&
     webRtcConnected &&
+    webRtcInputReady &&
     canDispatchDesktopInput;
   useEffect(() => {
     if (streamType !== 'desktop' || !shouldAttachOwnedDedicatedWebRtc) {

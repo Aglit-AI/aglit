@@ -91,9 +91,7 @@ const defineRect = (element: Element, rect: TestRect): void => {
 const makeDataChannel = (
   payloads: SentInputPayload[],
   backpressure?: { bufferedAmount: number },
-  onDeliveryFailureSubscription?: (
-    handler: (payload: Record<string, unknown>) => void
-  ) => void
+  onDeliveryFailureSubscription?: (handler: (payload: Record<string, unknown>) => void) => void
 ): RTCDataChannel => {
   const channel = {
     readyState: 'open' as const,
@@ -165,14 +163,10 @@ const InteractionHarness = ({
   workspaceId?: string;
   volatileBackpressure?: { bufferedAmount: number };
   isInteractive?: boolean;
-  onDeliveryFailureSubscription?: (
-    handler: (payload: Record<string, unknown>) => void
-  ) => void;
+  onDeliveryFailureSubscription?: (handler: (payload: Record<string, unknown>) => void) => void;
 }) => {
   const reliableChannelRef = useRef<RTCDataChannel | null>(
-    directInputReady
-      ? makeDataChannel(payloads, undefined, onDeliveryFailureSubscription)
-      : null
+    directInputReady ? makeDataChannel(payloads, undefined, onDeliveryFailureSubscription) : null
   );
   const volatileChannelRef = useRef<RTCDataChannel | null>(
     !directInputReady || volatileInputMode === 'unavailable'
@@ -367,7 +361,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
               type: 'click',
               x: 50,
               y: 60,
-              coordinateSystem: 'screen',
+              coordinateSystem: 'display',
               inputDebugId: expect.stringMatching(/^click-/),
             }),
           },
@@ -585,7 +579,9 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         })
       );
     });
-    expect(payloads.filter(payload => payload.type === 'type' || payload.type === 'key')).toEqual([]);
+    expect(payloads.filter(payload => payload.type === 'type' || payload.type === 'key')).toEqual(
+      []
+    );
   });
 
   it('forwards hardware printable and special keys from the hidden keyboard capture', async () => {
@@ -651,9 +647,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
 
     await waitFor(() => {
       expect(payloads).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({ type: 'type', text: 'global text' }),
-        ])
+        expect.arrayContaining([expect.objectContaining({ type: 'type', text: 'global text' })])
       );
     });
   });
@@ -1063,7 +1057,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         x: 50,
         y: 60,
         clickType: 'left',
-        coordinateSystem: 'screen',
+        coordinateSystem: 'display',
       })
     );
   });
@@ -1134,14 +1128,14 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         type: 'move',
         x: 30,
         y: 35,
-        coordinateSystem: 'screen',
+        coordinateSystem: 'display',
       }),
       expect.objectContaining({
         type: 'click',
         x: 50,
         y: 60,
         clickType: 'left',
-        coordinateSystem: 'screen',
+        coordinateSystem: 'display',
       }),
     ]);
   });
@@ -1184,7 +1178,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         type: 'click',
         x: 50,
         y: 50,
-        coordinateSystem: 'screen',
+        coordinateSystem: 'display',
       })
     );
   });
@@ -1240,7 +1234,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         type: 'click',
         x: 720,
         y: 450,
-        coordinateSystem: 'screen',
+        coordinateSystem: 'display',
       })
     );
   });
@@ -1296,7 +1290,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         type: 'click',
         x: 720,
         y: 450,
-        coordinateSystem: 'screen',
+        coordinateSystem: 'display',
       })
     );
   });
@@ -1345,7 +1339,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         type: 'click',
         x: 20,
         y: 20,
-        coordinateSystem: 'screen',
+        coordinateSystem: 'display',
       })
     );
   });
@@ -1401,7 +1395,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         type: 'click',
         x: 418,
         y: 450,
-        coordinateSystem: 'screen',
+        coordinateSystem: 'display',
       })
     );
   });
@@ -1439,8 +1433,8 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     });
 
     expect(payloads.filter(payload => payload.type === 'click')).toEqual([
-      expect.objectContaining({ x: 25, y: 25, coordinateSystem: 'screen' }),
-      expect.objectContaining({ x: 75, y: 75, coordinateSystem: 'screen' }),
+      expect.objectContaining({ x: 25, y: 25, coordinateSystem: 'display' }),
+      expect.objectContaining({ x: 75, y: 75, coordinateSystem: 'display' }),
     ]);
     expect(
       payloads.filter(payload => ['drag', 'mouseDown', 'mouseUp'].includes(payload.type))
@@ -1486,7 +1480,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         type: 'click',
         x: 1720,
         y: 450,
-        coordinateSystem: 'screen',
+        coordinateSystem: 'display',
       })
     );
   });
@@ -1511,7 +1505,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
           x: 52,
           y: 61,
           clickType: 'double',
-          coordinateSystem: 'screen',
+          coordinateSystem: 'display',
         }),
       ])
     );
@@ -2198,7 +2192,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
           type: 'move',
           x: 48,
           y: 52,
-          coordinateSystem: 'screen',
+          coordinateSystem: 'display',
         }),
       ])
     );
@@ -2229,7 +2223,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
           type: 'move',
           x: 30,
           y: 35,
-          coordinateSystem: 'screen',
+          coordinateSystem: 'display',
         }),
       ])
     );
@@ -2261,7 +2255,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         type: 'move',
         x: 70,
         y: 80,
-        coordinateSystem: 'screen',
+        coordinateSystem: 'display',
       }),
     ]);
   });
@@ -2284,7 +2278,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
           type: 'move',
           x: 30,
           y: 35,
-          coordinateSystem: 'screen',
+          coordinateSystem: 'display',
         }),
       ])
     );
@@ -2320,7 +2314,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         deltaY: 18,
         x: 40,
         y: 45,
-        coordinateSystem: 'screen',
+        coordinateSystem: 'display',
       }),
       expect.objectContaining({
         type: 'scroll',
@@ -2328,7 +2322,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         deltaY: 22,
         x: 41,
         y: 46,
-        coordinateSystem: 'screen',
+        coordinateSystem: 'display',
       }),
     ]);
   });
@@ -2551,7 +2545,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
           x: 50,
           y: 55,
           clickType: 'left',
-          coordinateSystem: 'screen',
+          coordinateSystem: 'display',
         })
       );
     } finally {
@@ -2639,14 +2633,14 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         x: 44,
         y: 55,
         clickType: 'left',
-        coordinateSystem: 'screen',
+        coordinateSystem: 'display',
       }),
       expect.objectContaining({
         type: 'click',
         x: 44,
         y: 55,
         clickType: 'double',
-        coordinateSystem: 'screen',
+        coordinateSystem: 'display',
       }),
     ]);
   });

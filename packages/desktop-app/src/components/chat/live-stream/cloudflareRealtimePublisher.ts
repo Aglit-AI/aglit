@@ -209,6 +209,22 @@ export class CloudflareRealtimePublisher {
       throw new Error('Cloudflare Realtime did not answer the publisher offer');
     }
     await peer.setRemoteDescription(tracksResponse.sessionDescription);
+    // Resolution preference is an optional browser capability. Apply it after negotiation so
+    // the sender has a complete parameter set, but never take down an otherwise healthy stream
+    // when an older Electron/Chromium build does not expose the setter yet.
+    if (
+      typeof transceiver.sender.getParameters === 'function' &&
+      typeof transceiver.sender.setParameters === 'function'
+    ) {
+      const senderParameters = transceiver.sender.getParameters();
+      senderParameters.degradationPreference = 'maintain-resolution';
+      await transceiver.sender.setParameters(senderParameters).catch(error => {
+        console.warn(
+          '[CloudflareRealtimePublisher] Unable to prefer full desktop resolution',
+          error
+        );
+      });
+    }
     const source = {
       publisherSessionId: session.sessionId,
       videoTrackName: CLOUDFLARE_REMOTE_DESKTOP_VIDEO_TRACK,
