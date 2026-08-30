@@ -4,6 +4,7 @@ type BuildPayload = (payload: Record<string, unknown>) => Record<string, unknown
 type FallbackJob = {
   kind: 'reliable' | 'volatile';
   payload: Record<string, unknown>;
+  prepared?: boolean;
   queuedAt: number;
   order: number;
   resolves: Array<(sent: boolean) => void>;
@@ -57,6 +58,7 @@ const keyRepeat = (payload: Record<string, unknown>): number =>
 export type RemoteDesktopInputFallbackScheduler = {
   update(fallback: FallbackInput | undefined, buildPayload: BuildPayload): void;
   sendReliable(payload: Record<string, unknown>): Promise<boolean>;
+  sendPreparedReliable(payload: Record<string, unknown>): Promise<boolean>;
   queueVolatile(payload: Record<string, unknown>): boolean;
 };
 
@@ -101,7 +103,7 @@ export const createRemoteDesktopInputFallbackScheduler = (
       job.resolves.forEach(resolve => resolve(false));
       return false;
     }
-    const enrichedPayload = buildPayload(job.payload);
+    const enrichedPayload = job.prepared ? job.payload : buildPayload(job.payload);
     const telemetry = {
       queuedAgeMs: Math.max(0, Date.now() - job.queuedAt),
       inputDebugId:
@@ -165,36 +167,93 @@ export const createRemoteDesktopInputFallbackScheduler = (
     }
   };
 
-  const drainVolatile = (): void => {
+  const drainVolatile = (dispatchImmediately = false): void => {
     if (volatileInFlight) return;
     volatileInFlight = true;
     const dispatchLatest = (): void => {
-      const waitMs = Math.max(
-        0,
-        volatileLastDispatchedAt + VOLATILE_FALLBACK_DISPATCH_INTERVAL_MS - Date.now()
-      );
+      const waitMs = dispatchImmediately
+        ? 0
+        : Math.max(
+            0,
+            volatileLastDispatchedAt + VOLATILE_FALLBACK_DISPATCH_INTERVAL_MS - Date.now()
+          );
       if (waitMs > 0) {
         setTimeout(dispatchLatest, waitMs);
         return;
       }
-      try {
-        const job = volatilePending;
-        volatilePending = null;
-        if (!job) return;
-        // Volatile pointer and wheel state must not be paced by an HTTP response. The host drops
-        // stale volatile packets and each later sample supersedes earlier state. Still cap fallback
-        // traffic to one packet per animation interval so a wheel gesture cannot flood the tunnel,
-        // native helper, and OS event queue with a growing backlog.
-        volatileLastDispatchedAt = Date.now();
-        void dispatch(job);
-      } finally {
+      const job = volatilePending;
+      volatilePending = null;
+      if (!job) {
         volatileInFlight = false;
-        if (volatilePending) {
-          drainVolatile();
-        }
+        return;
       }
+      // Volatile pointer and wheel state must not block reliable clicks and keys, but only one
+      // volatile HTTP request may be in flight. While it is pending, keep replacing the queued
+      // motion sample so tunnel recovery cannot fan out a stale pointer backlog.
+      volatileLastDispatchedAt = Date.now();
+      void dispatch(job).finally(() => {
+        volatileInFlight = false;
+        if (volatilePending) drainVolatile(true);
+      });
     };
     dispatchLatest();
+  };
+
+  const enqueueReliable = (
+    payload: Record<string, unknown>,
+    prepared: boolean
+  ): Promise<boolean> => {
+    if (!fallback) return Promise.resolve(false);
+    return new Promise(resolve => {
+      const lastJob = reliableQueue[reliableQueue.length - 1];
+      if (
+        !prepared &&
+        !lastJob?.prepared &&
+        payload.type === 'type' &&
+        typeof payload.text === 'string' &&
+        lastJob?.kind === 'reliable' &&
+        lastJob.payload.type === 'type' &&
+        typeof lastJob.payload.text === 'string' &&
+        lastJob.payload.sensitive === payload.sensitive
+      ) {
+        lastJob.payload = {
+          ...lastJob.payload,
+          text: `${lastJob.payload.text}${payload.text}`,
+        };
+        lastJob.resolves.push(resolve);
+      } else if (
+        !prepared &&
+        !lastJob?.prepared &&
+        isPlainBackspace(payload) &&
+        lastJob?.kind === 'reliable' &&
+        isPlainBackspace(lastJob.payload) &&
+        keyRepeat(lastJob.payload) + keyRepeat(payload) <= MAX_KEY_REPEAT
+      ) {
+        lastJob.payload = {
+          ...lastJob.payload,
+          repeat: keyRepeat(lastJob.payload) + keyRepeat(payload),
+        };
+        lastJob.resolves.push(resolve);
+        emit('coalesced', lastJob);
+      } else {
+        const job: FallbackJob = {
+          kind: 'reliable',
+          payload,
+          prepared,
+          queuedAt: Date.now(),
+          order: nextOrder++,
+          resolves: [resolve],
+        };
+        if (reliableQueue.length >= RELIABLE_FALLBACK_MAX_QUEUE_DEPTH) {
+          resolve(false);
+          emit('dropped', job, { queuedAgeMs: 0 });
+          return;
+        }
+        reliableQueue.push(job);
+        emit('queued', job);
+      }
+      void drainReliable();
+    });
   };
 
   return {
@@ -203,52 +262,10 @@ export const createRemoteDesktopInputFallbackScheduler = (
       buildPayload = nextBuildPayload;
     },
     sendReliable(payload) {
-      if (!fallback) return Promise.resolve(false);
-      return new Promise(resolve => {
-        const lastJob = reliableQueue[reliableQueue.length - 1];
-        if (
-          payload.type === 'type' &&
-          typeof payload.text === 'string' &&
-          lastJob?.kind === 'reliable' &&
-          lastJob.payload.type === 'type' &&
-          typeof lastJob.payload.text === 'string' &&
-          lastJob.payload.sensitive === payload.sensitive
-        ) {
-          lastJob.payload = {
-            ...lastJob.payload,
-            text: `${lastJob.payload.text}${payload.text}`,
-          };
-          lastJob.resolves.push(resolve);
-        } else if (
-          isPlainBackspace(payload) &&
-          lastJob?.kind === 'reliable' &&
-          isPlainBackspace(lastJob.payload) &&
-          keyRepeat(lastJob.payload) + keyRepeat(payload) <= MAX_KEY_REPEAT
-        ) {
-          lastJob.payload = {
-            ...lastJob.payload,
-            repeat: keyRepeat(lastJob.payload) + keyRepeat(payload),
-          };
-          lastJob.resolves.push(resolve);
-          emit('coalesced', lastJob);
-        } else {
-          const job: FallbackJob = {
-            kind: 'reliable',
-            payload,
-            queuedAt: Date.now(),
-            order: nextOrder++,
-            resolves: [resolve],
-          };
-          if (reliableQueue.length >= RELIABLE_FALLBACK_MAX_QUEUE_DEPTH) {
-            resolve(false);
-            emit('dropped', job, { queuedAgeMs: 0 });
-            return;
-          }
-          reliableQueue.push(job);
-          emit('queued', job);
-        }
-        void drainReliable();
-      });
+      return enqueueReliable(payload, false);
+    },
+    sendPreparedReliable(payload) {
+      return enqueueReliable(payload, true);
     },
     queueVolatile(payload) {
       if (!fallback) return false;

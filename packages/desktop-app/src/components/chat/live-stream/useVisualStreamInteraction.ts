@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 
 import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
 
@@ -53,6 +53,9 @@ export interface UseVisualStreamInteractionParams {
     isReady: (transport?: 'reliable' | 'volatile') => boolean;
     sendReliable: (payload: Record<string, unknown>) => boolean;
     sendVolatile?: (payload: Record<string, unknown>) => boolean;
+    subscribeReliableDeliveryFailures?: (
+      handler: (payload: Record<string, unknown>) => void
+    ) => () => void;
   };
   /** Optional fallback when WebRTC direct input transport is unavailable */
   directInputFallback?: (payload: Record<string, unknown>) => Promise<void>;
@@ -61,8 +64,6 @@ export interface UseVisualStreamInteractionParams {
    * WebRTC stream controls use this to guarantee that input never crosses the HTTP fallback path.
    */
   requireDirectInputTransport?: boolean;
-  /** Force reliable inputs through the fallback path while keeping volatile move traffic direct. */
-  forceReliableInputFallback?: boolean;
 }
 
 /** Click event parameters */
@@ -301,7 +302,6 @@ export function useVisualStreamInteraction({
   directInputTransport,
   directInputFallback,
   requireDirectInputTransport = false,
-  forceReliableInputFallback = false,
 }: UseVisualStreamInteractionParams): UseVisualStreamInteractionResult {
   const directInputSequenceRef = useRef(0);
   const effectiveDirectInputStreamType = useMemo<VisualStreamType>(() => {
@@ -425,15 +425,20 @@ export function useVisualStreamInteraction({
     []
   );
   fallbackInputScheduler.update(directInputFallback, buildDirectInputPayload);
+  useEffect(() => {
+    if (!directInputTransport?.subscribeReliableDeliveryFailures) {
+      return;
+    }
+    return directInputTransport.subscribeReliableDeliveryFailures(payload => {
+      void fallbackInputScheduler.sendPreparedReliable(payload);
+    });
+  }, [directInputTransport, fallbackInputScheduler]);
 
   const sendDirectInput = useCallback(
     (
       payload: Record<string, unknown>,
       options: { transport?: 'reliable' | 'volatile' } = {}
     ): boolean => {
-      if (forceReliableInputFallback && options.transport !== 'volatile') {
-        return false;
-      }
       if (!directInputTransport?.isReady(options.transport)) {
         return false;
       }
@@ -454,7 +459,7 @@ export function useVisualStreamInteraction({
         return false;
       }
     },
-    [buildDirectInputPayload, directInputTransport, forceReliableInputFallback]
+    [buildDirectInputPayload, directInputTransport]
   );
 
   const sendFallbackInput = useCallback(

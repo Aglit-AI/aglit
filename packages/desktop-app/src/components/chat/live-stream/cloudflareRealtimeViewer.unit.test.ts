@@ -694,6 +694,24 @@ describe('CloudflareRealtimeViewer control plane', () => {
         heartbeatTimeoutMs: 3_000,
       }),
     });
+    expect(viewer.inputTransport.readyState).toBe('connecting');
+    const inputPing = getInputChannel(mediaPeer)
+      ?.send.mock.calls.map(([payload]) => {
+        try {
+          return JSON.parse(String(payload));
+        } catch {
+          return null;
+        }
+      })
+      .find(payload => payload?.type === 'inputPing');
+    getInputChannel(mediaPeer)?.emit('message', {
+      data: JSON.stringify({
+        type: 'inputPong',
+        nonce: inputPing?.nonce,
+        sentAt: inputPing?.sentAt,
+        hostReceivedAt: Date.now(),
+      }),
+    });
     expect(viewer.inputTransport.readyState).toBe('open');
     expect(getInputChannel(mediaPeer)?.send).toHaveBeenCalledWith(
       expect.stringContaining('"type":"inputControlHello"')
@@ -898,11 +916,28 @@ describe('CloudflareRealtimeViewer control plane', () => {
         }
       };
       answerLatestHeartbeat();
+      const deliveryFailures: Array<Record<string, unknown>> = [];
+      viewer.inputTransport.subscribeReliableDeliveryFailures?.(payload => {
+        deliveryFailures.push(payload);
+      });
       viewer.inputTransport.send(
-        JSON.stringify({ type: 'click', inputDebugId: 'missing-ack-click', seq: 1 })
+        JSON.stringify({
+          type: 'click',
+          inputDebugId: 'missing-ack-click',
+          seq: 1,
+          target: { streamId: 'display-1' },
+        })
       );
 
       await jest.advanceTimersByTimeAsync(1_000);
+      expect(deliveryFailures).toEqual([
+        {
+          type: 'click',
+          inputDebugId: 'missing-ack-click',
+          seq: 1,
+          target: { streamId: 'display-1' },
+        },
+      ]);
       answerLatestHeartbeat();
       await jest.advanceTimersByTimeAsync(1_000);
       answerLatestHeartbeat();
@@ -1058,6 +1093,79 @@ describe('CloudflareRealtimeViewer control plane', () => {
 
       expect(api.createSession).toHaveBeenCalledTimes(1);
       expect(firstPeer.close).not.toHaveBeenCalled();
+      await viewer.close();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('requires a nonce-matched pong for input readiness and refreshes a silent reply grant', async () => {
+    jest.useFakeTimers({ now: 1_700_000_000_000 });
+    try {
+      const peer = makePeer();
+      const api = {
+        ...createViewerSessionApi(),
+        updateDataChannels: jest.fn(async () => ({})),
+      };
+      const onInputStateChange = jest.fn();
+      const viewer = new CloudflareRealtimeViewer({
+        api,
+        correlationId: 'viewer:reply-proof',
+        createPeer: () => peer as unknown as RTCPeerConnection,
+        getSource: async () => ({
+          publisherSessionId: 'publisher-media',
+          videoTrackName: 'desktop-video',
+        }),
+        onInputStateChange,
+      });
+
+      await viewer.connect();
+      const channel = getInputChannel(peer)!;
+      channel.emit('message', {
+        data: JSON.stringify({
+          type: 'inputControlReady',
+          protocolVersion: 2,
+          heartbeatIntervalMs: 1_000,
+          heartbeatTimeoutMs: 3_000,
+        }),
+      });
+      expect(onInputStateChange).not.toHaveBeenCalledWith(true);
+      expect(viewer.inputTransport.readyState).toBe('connecting');
+      expect(() => viewer.inputTransport.send(JSON.stringify({ type: 'click', seq: 1 }))).toThrow(
+        'Cloudflare Realtime input delivery is not ready'
+      );
+
+      const firstPing = channel.send.mock.calls
+        .map(([payload]) => {
+          try {
+            return JSON.parse(String(payload));
+          } catch {
+            return null;
+          }
+        })
+        .find(payload => payload?.type === 'inputPing');
+      expect(firstPing?.nonce).toEqual(expect.any(String));
+      channel.emit('message', {
+        data: JSON.stringify({
+          type: 'inputPong',
+          nonce: firstPing.nonce,
+          sentAt: firstPing.sentAt,
+          hostReceivedAt: Date.now(),
+        }),
+      });
+      expect(onInputStateChange).toHaveBeenLastCalledWith(true);
+      expect(viewer.inputTransport.readyState).toBe('open');
+
+      onInputStateChange.mockClear();
+      await jest.advanceTimersByTimeAsync(1_000);
+      await jest.advanceTimersByTimeAsync(3_000);
+      await Promise.resolve();
+
+      expect(onInputStateChange).toHaveBeenCalledWith(false);
+      expect(viewer.inputTransport.readyState).toBe('connecting');
+      expect(api.updateDataChannels.mock.calls.length).toBeGreaterThanOrEqual(2);
+      expect(api.createSession).toHaveBeenCalledTimes(1);
+      expect(peer.close).not.toHaveBeenCalled();
       await viewer.close();
     } finally {
       jest.useRealTimers();

@@ -185,7 +185,7 @@ export type RemoteDesktopInputAck = {
   type: 'inputAck';
   inputDebugId?: string;
   seq?: number;
-  status: 'accepted' | 'dropped-stale' | 'failed' | 'not-controller';
+  status: 'received' | 'accepted' | 'dropped-stale' | 'failed' | 'not-controller';
   hostReceivedAt: number;
 };
 
@@ -193,6 +193,9 @@ export interface RemoteDesktopInputTransport {
   readonly readyState: RTCDataChannelState;
   readonly bufferedAmount: number;
   send(payload: string): void;
+  subscribeReliableDeliveryFailures?(
+    handler: (payload: Record<string, unknown>) => void
+  ): () => void;
   close(): void;
 }
 

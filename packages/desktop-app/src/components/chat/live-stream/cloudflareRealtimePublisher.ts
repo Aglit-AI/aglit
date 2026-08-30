@@ -410,35 +410,55 @@ export class CloudflareRealtimePublisher {
           this.volatileInputPending.set(coalesceKey, { packet, viewerSessionId });
           void this.flushVolatileInput(coalesceKey);
         } else {
-          const relayInput = (): Promise<void> =>
-            Promise.resolve(this.options.onInput(packet, viewerSessionId));
-          const dispatch = this.inputDispatchTail.catch(() => undefined).then(relayInput);
-          this.inputDispatchTail = dispatch.catch(() => undefined);
-          void dispatch.catch(error => {
-            console.warn('[CloudflareRealtimePublisher] Input dispatch failed', {
-              viewerSessionId,
-              type: packet.type,
-              error,
-            });
-          });
-        }
-        if (
-          packet.type !== 'type' &&
-          packet.type !== 'key' &&
-          packet.type !== 'move' &&
-          packet.type !== 'mouseDrag' &&
-          packet.type !== 'scroll'
-        ) {
-          const ack: RemoteDesktopInputAck = {
+          // Receipt and completion are separate facts. Receipt stops the viewer from
+          // replaying a packet over HTTP while native dispatch is still in progress;
+          // the final ACK still reports whether the OS helper accepted the action.
+          const receivedAck: RemoteDesktopInputAck = {
             type: 'inputAck',
-            status: 'accepted',
+            status: 'received',
             hostReceivedAt,
             ...(typeof packet.inputDebugId === 'string'
               ? { inputDebugId: packet.inputDebugId }
               : {}),
             ...(typeof packet.seq === 'number' ? { seq: packet.seq } : {}),
           };
-          if (channel.readyState === 'open') channel.send(JSON.stringify(ack));
+          if (channel.readyState === 'open') channel.send(JSON.stringify(receivedAck));
+          const relayInput = (): Promise<void> =>
+            Promise.resolve(this.options.onInput(packet, viewerSessionId));
+          const dispatch = this.inputDispatchTail.catch(() => undefined).then(relayInput);
+          this.inputDispatchTail = dispatch.catch(() => undefined);
+          void dispatch.then(
+            () => {
+              const ack: RemoteDesktopInputAck = {
+                type: 'inputAck',
+                status: 'accepted',
+                hostReceivedAt,
+                ...(typeof packet.inputDebugId === 'string'
+                  ? { inputDebugId: packet.inputDebugId }
+                  : {}),
+                ...(typeof packet.seq === 'number' ? { seq: packet.seq } : {}),
+              };
+              if (channel.readyState === 'open') channel.send(JSON.stringify(ack));
+            },
+            error => {
+              console.warn('[CloudflareRealtimePublisher] Input dispatch failed', {
+                viewerSessionId,
+                type: packet.type,
+                inputDebugId: packet.inputDebugId,
+                error,
+              });
+              const ack: RemoteDesktopInputAck = {
+                type: 'inputAck',
+                status: 'failed',
+                hostReceivedAt,
+                ...(typeof packet.inputDebugId === 'string'
+                  ? { inputDebugId: packet.inputDebugId }
+                  : {}),
+                ...(typeof packet.seq === 'number' ? { seq: packet.seq } : {}),
+              };
+              if (channel.readyState === 'open') channel.send(JSON.stringify(ack));
+            }
+          );
         }
       } catch (error) {
         console.warn('[CloudflareRealtimePublisher] Invalid input packet', error);

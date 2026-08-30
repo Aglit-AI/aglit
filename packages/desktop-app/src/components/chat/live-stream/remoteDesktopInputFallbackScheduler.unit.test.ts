@@ -120,6 +120,26 @@ describe('remoteDesktopInputFallbackScheduler', () => {
     ]);
   });
 
+  it('replays a prepared packet without replacing its delivery identity', async () => {
+    const dispatched: Array<Record<string, unknown>> = [];
+    const scheduler = createRemoteDesktopInputFallbackScheduler();
+    scheduler.update(
+      async payload => {
+        dispatched.push(payload);
+      },
+      payload => ({ ...payload, inputDebugId: 'incorrect-rebuilt-id', seq: 999 })
+    );
+    const packet = {
+      type: 'type',
+      text: 'reliable',
+      inputDebugId: 'type-original-42',
+      seq: 42,
+    };
+
+    await expect(scheduler.sendPreparedReliable(packet)).resolves.toBe(true);
+    expect(dispatched).toEqual([packet]);
+  });
+
   it('bounds the reliable fallback queue instead of accumulating an input tail', async () => {
     let releaseFirst: (() => void) | undefined;
     const firstBlocked = new Promise<void>(resolve => {

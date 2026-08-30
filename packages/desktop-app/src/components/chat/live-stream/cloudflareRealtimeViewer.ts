@@ -40,6 +40,7 @@ const SOURCE_RETRY_DELAYS_MS = [0, 150, 350, 700, 1_400, 2_800, 5_000, 8_000] as
 const MISSING_TRACK_RETRY_DELAYS_MS = [250, 750, 1_500, 3_000, 6_000, 10_000] as const;
 const INPUT_HEARTBEAT_INTERVAL_MS = 1_000;
 const INPUT_HEARTBEAT_TIMEOUT_MS = 3_000;
+const RELIABLE_INPUT_ACK_TIMEOUT_MS = 750;
 const INPUT_CONTROL_HELLO_RETRY_MS = 1_000;
 const TAKE_CONTROL_RETRY_MS = 750;
 const INPUT_CHANNEL_OPEN_TIMEOUT_MS = 5_000;
@@ -118,6 +119,7 @@ export class CloudflareRealtimeViewer {
   private controlRestartPromise: Promise<void> | null = null;
   private inputHeartbeatSequence = 0;
   private inputControlProtocolEnabled = false;
+  private inputDeliveryReady = false;
   private pendingTakeControl = false;
   private takeControlRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private helloSendCount = 0;
@@ -127,6 +129,10 @@ export class CloudflareRealtimeViewer {
   private heartbeatWatchdog: ReturnType<typeof setTimeout> | null = null;
   private foregroundInputProbeTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingReliableInputAcks = new Map<string, number>();
+  private pendingReliableInputPayloads = new Map<string, Record<string, unknown>>();
+  private pendingReliableInputAckTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private receivedReliableInputAcks = new Set<string>();
+  private reliableDeliveryFailureHandlers = new Set<(payload: Record<string, unknown>) => void>();
 
   get lastHostMessageAtMs(): number {
     return this.lastHostMessageAt;
@@ -176,7 +182,7 @@ export class CloudflareRealtimeViewer {
         if (viewer.closed) {
           return 'closed';
         }
-        if (viewer.inputChannel?.readyState === 'open') {
+        if (viewer.inputChannel?.readyState === 'open' && viewer.inputDeliveryReady) {
           return 'open';
         }
         if (viewer.inputChannel && viewer.inputChannel.readyState !== 'closed') {
@@ -185,33 +191,85 @@ export class CloudflareRealtimeViewer {
         return 'closed';
       },
       send(payload: string) {
-        if (viewer.inputChannel?.readyState !== 'open') {
-          throw new Error('Cloudflare Realtime input channel is not open');
+        if (viewer.inputChannel?.readyState !== 'open' || !viewer.inputDeliveryReady) {
+          throw new Error('Cloudflare Realtime input delivery is not ready');
         }
         const stamped = viewer.stampViewerIdentity(payload);
         viewer.inputChannel.send(stamped);
         if (viewer.inputControlProtocolEnabled) {
           try {
-            const packet = JSON.parse(stamped) as Record<string, unknown>;
+            // Keep the caller's schema-valid packet for authenticated fallback. The stamped
+            // DataChannel envelope includes viewer ownership fields that are transport metadata
+            // and must never be replayed across the strict HTTP tool boundary.
+            const packet = JSON.parse(payload) as Record<string, unknown>;
             if (
               typeof packet.inputDebugId === 'string' &&
               packet.type !== 'move' &&
               packet.type !== 'mouseDrag' &&
-              packet.type !== 'scroll' &&
-              packet.type !== 'type' &&
-              packet.type !== 'key'
+              packet.type !== 'scroll'
             ) {
-              viewer.pendingReliableInputAcks.set(packet.inputDebugId, Date.now());
+              viewer.trackReliableInput(packet.inputDebugId, packet);
             }
           } catch {
             // Non-JSON control payloads are not reliable input packets.
           }
         }
       },
+      subscribeReliableDeliveryFailures(handler) {
+        viewer.reliableDeliveryFailureHandlers.add(handler);
+        return () => viewer.reliableDeliveryFailureHandlers.delete(handler);
+      },
       close() {
         void viewer.close();
       },
     };
+  }
+
+  private trackReliableInput(inputDebugId: string, payload: Record<string, unknown>): void {
+    this.clearReliableInputTracking(inputDebugId);
+    this.pendingReliableInputAcks.set(inputDebugId, Date.now());
+    this.pendingReliableInputPayloads.set(inputDebugId, payload);
+    const timer = globalThis.setTimeout(() => {
+      if (!this.pendingReliableInputPayloads.has(inputDebugId)) return;
+      const pendingPayload = this.pendingReliableInputPayloads.get(inputDebugId);
+      this.clearReliableInputTracking(inputDebugId);
+      console.warn('[CloudflareRealtimeViewer] Reliable input dispatch acknowledgement timed out', {
+        correlationId: this.options.correlationId,
+        sessionId: this.sessionId,
+        inputDebugId,
+        type: pendingPayload?.type,
+      });
+      if (pendingPayload) this.emitReliableDeliveryFailure(pendingPayload);
+    }, RELIABLE_INPUT_ACK_TIMEOUT_MS);
+    timer.unref?.();
+    this.pendingReliableInputAckTimers.set(inputDebugId, timer);
+  }
+
+  private markReliableInputReceived(inputDebugId: string): void {
+    if (!this.pendingReliableInputPayloads.has(inputDebugId)) return;
+    this.receivedReliableInputAcks.add(inputDebugId);
+    const timer = this.pendingReliableInputAckTimers.get(inputDebugId);
+    if (timer != null) globalThis.clearTimeout(timer);
+    this.pendingReliableInputAckTimers.delete(inputDebugId);
+  }
+
+  private clearReliableInputTracking(inputDebugId: string): void {
+    this.pendingReliableInputAcks.delete(inputDebugId);
+    this.pendingReliableInputPayloads.delete(inputDebugId);
+    const timer = this.pendingReliableInputAckTimers.get(inputDebugId);
+    if (timer != null) globalThis.clearTimeout(timer);
+    this.pendingReliableInputAckTimers.delete(inputDebugId);
+    this.receivedReliableInputAcks.delete(inputDebugId);
+  }
+
+  private emitReliableDeliveryFailure(payload: Record<string, unknown>): void {
+    for (const handler of this.reliableDeliveryFailureHandlers) {
+      try {
+        handler(payload);
+      } catch (error) {
+        console.warn('[CloudflareRealtimeViewer] Reliable input fallback handler failed', error);
+      }
+    }
   }
 
   get isReusable(): boolean {
@@ -233,7 +291,7 @@ export class CloudflareRealtimeViewer {
       handlers.onSession?.(this.sessionId);
     }
     handlers.onStream?.(this.remoteStream);
-    handlers.onInputStateChange?.(this.inputChannel?.readyState === 'open');
+    handlers.onInputStateChange?.(this.inputDeliveryReady);
     if (this.lastControlState) {
       handlers.onInputControlState?.(this.lastControlState);
     }
@@ -603,7 +661,8 @@ export class CloudflareRealtimeViewer {
           hasViewerEmail: Boolean(this.options.viewerEmail),
           pendingTakeControl: this.pendingTakeControl,
         });
-        this.options.onInputStateChange?.(true);
+        this.inputDeliveryReady = false;
+        this.options.onInputStateChange?.(false);
         sendControlHello();
         this.flushTakeControl();
       };
@@ -753,9 +812,25 @@ export class CloudflareRealtimeViewer {
               bufferedAmount: channel.bufferedAmount,
               idleChannel,
             });
-            if (this.missedHeartbeats >= 2 || idleChannel) {
-              this.pendingInputHeartbeat = null;
-            }
+            // readyState=open only proves that the browser accepted the local SCTP write.
+            // Cloudflare can revoke this viewer session's reply grant when another tab attaches,
+            // while send() keeps succeeding and silently drops every click/key before the host.
+            // A nonce-matched pong is the authoritative viewer -> publisher delivery proof.
+            // Disable this transport immediately so input uses the authenticated HTTP fallback
+            // while the exact viewer-session grant is refreshed.
+            this.canReplyGranted = false;
+            this.inputDeliveryReady = false;
+            this.options.onInputStateChange?.(false);
+            void this.maybeGrantInputReply(this.lastControlState, { force: true }).then(() => {
+              if (
+                !this.closed &&
+                this.canReplyGranted &&
+                channel === this.inputChannel &&
+                channel.readyState === 'open'
+              ) {
+                this.startInputHeartbeat(channel);
+              }
+            });
           }, INPUT_HEARTBEAT_TIMEOUT_MS);
         } catch (error) {
           console.warn('[CloudflareRealtimeViewer] Input heartbeat send failed', {
@@ -807,7 +882,6 @@ export class CloudflareRealtimeViewer {
       }
       this.inputControlProtocolEnabled = true;
       this.noteHostMessage();
-      this.options.onInputStateChange?.(true);
       console.info('[CloudflareRealtimeViewer] Input heartbeat protocol enabled', {
         correlationId: this.options.correlationId,
         sessionId: this.sessionId,
@@ -822,8 +896,17 @@ export class CloudflareRealtimeViewer {
     if (message.type === 'inputAck') {
       this.noteHostMessage();
       const ack = message as RemoteDesktopInputAck;
-      if (typeof ack.inputDebugId === 'string') {
-        this.pendingReliableInputAcks.delete(ack.inputDebugId);
+      if (ack.status === 'received' && typeof ack.inputDebugId === 'string') {
+        this.markReliableInputReceived(ack.inputDebugId);
+        return;
+      }
+      const failedPayload =
+        typeof ack.inputDebugId === 'string'
+          ? this.pendingReliableInputPayloads.get(ack.inputDebugId)
+          : undefined;
+      if (typeof ack.inputDebugId === 'string') this.clearReliableInputTracking(ack.inputDebugId);
+      if (ack.status === 'failed' && failedPayload) {
+        this.emitReliableDeliveryFailure(failedPayload);
       }
       if (ack.status === 'dropped-stale') {
         console.warn('[CloudflareRealtimeViewer] Host dropped stale reliable input', {
@@ -858,6 +941,8 @@ export class CloudflareRealtimeViewer {
     ) {
       this.noteHostMessage();
       this.pendingInputHeartbeat = null;
+      this.inputDeliveryReady = true;
+      this.options.onInputStateChange?.(true);
       return;
     }
     if (message.type === 'inputControlState') {
@@ -1250,11 +1335,25 @@ export class CloudflareRealtimeViewer {
       this.foregroundInputProbeTimer = null;
     }
     this.inputControlProtocolEnabled = false;
+    this.inputDeliveryReady = false;
     this.helloSendCount = 0;
     this.canReplyGranted = false;
     this.lastControlState = null;
     this.options.onInputStateChange?.(false);
+    for (const [inputDebugId, payload] of this.pendingReliableInputPayloads) {
+      // A packet with a receipt ACK is already owned by the publisher. Replaying it
+      // during control-plane replacement can duplicate typing across app processes.
+      if (!this.receivedReliableInputAcks.has(inputDebugId)) {
+        this.emitReliableDeliveryFailure(payload);
+      }
+    }
     this.pendingReliableInputAcks.clear();
+    this.pendingReliableInputPayloads.clear();
+    this.receivedReliableInputAcks.clear();
+    for (const timer of this.pendingReliableInputAckTimers.values()) {
+      globalThis.clearTimeout(timer);
+    }
+    this.pendingReliableInputAckTimers.clear();
     this.inputChannel?.close();
     this.inputChannel = null;
   }
@@ -1274,6 +1373,7 @@ export class CloudflareRealtimeViewer {
     const sessionId = this.sessionId;
     this.sessionId = null;
     this.disposePeer();
+    this.reliableDeliveryFailureHandlers.clear();
     if (sessionId) {
       await this.withTimeout(
         this.options.api.closeSession?.(sessionId) ?? Promise.resolve(),
