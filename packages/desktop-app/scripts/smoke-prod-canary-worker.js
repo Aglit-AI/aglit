@@ -3305,6 +3305,7 @@ async function runToolApprovalLifecycleCanary({ local, agentId, smokeUserData })
           name: toolId,
           arguments: {
             requires_approval: true,
+            x_aglit_ai_risk_score: 90,
             x_aglit_ai_tool_reason: 'Smoke: verify pending approval lifecycle behavior',
             x_aglit_ai_approval_request: approvalRequest,
           },
