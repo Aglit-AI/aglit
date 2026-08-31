@@ -109,7 +109,7 @@ SIGN_IDENTITY="${AGLIT_MANAGED_MAC_SIGN_IDENTITY:-Developer ID Application: Agli
 REMOTE_PORT="49118"
 TAILSCALE_HOST=""
 HOST_LOCAL_MODE=0
-GUEST_SIGN_TIMEOUT_SECONDS=900
+GUEST_SIGN_TIMEOUT_SECONDS=600
 REMOTE_LOCK_TTL_SECONDS="${AGLIT_MANAGED_MAC_DEPLOY_LOCK_TTL_SECONDS:-1200}"
 GUEST_LOCK_TTL_SECONDS="${AGLIT_MANAGED_MAC_GUEST_DEPLOY_LOCK_TTL_SECONDS:-1800}"
 PROMOTE_TIMEOUT_SECONDS="${AGLIT_MANAGED_MAC_PROMOTE_TIMEOUT_SECONDS:-1500}"
@@ -2436,7 +2436,7 @@ def resolve_http_gateway_candidates(vm_name=None):
     return list(dict.fromkeys(filter(None, candidates)))
 
 http_gateway_candidates = resolve_http_gateway_candidates()
-GUEST_SIGN_TIMEOUT_SECONDS = 900
+GUEST_SIGN_TIMEOUT_SECONDS = 600
 GUEST_DEPLOY_LOCK_TTL_SECONDS = int(os.environ.get('HOST_FANOUT_GUEST_LOCK_TTL_SECONDS', '1800') or '1800')
 PROMOTE_TIMEOUT_SECONDS = int(os.environ.get('HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS', '150') or '150')
 GUEST_METADATA_TIMEOUT_SECONDS = int(os.environ.get('HOST_FANOUT_GUEST_METADATA_TIMEOUT_SECONDS', '60') or '60')
@@ -6485,7 +6485,9 @@ mkdir -p {q(stage_dir)}
                         # bundle and could saturate a managed guest for many minutes.
                         f'''set -e
 /usr/bin/renice 15 -p $$ >/dev/null 2>&1 || true
-/usr/sbin/taskpolicy -b -p $$ >/dev/null 2>&1 || true
+# Signing is I/O-bound and must finish inside the bounded SSH operation. Darwin background I/O
+# can reduce hashing of the multi-gigabyte app bundle to a few megabytes per minute, exhausting the
+# timeout while the live runtime remains healthy. Keep CPU priority low, but use normal I/O policy.
 find {q(os.path.join(stage_app, 'Contents', 'MacOS'))} -mindepth 1 -maxdepth 1 ! -name 'Aglit AI' -exec rm -rf {{}} +
 # libvips delta replacement keeps rollback material beside Contents/Frameworks.
 # That sibling is not a valid app-bundle subcomponent and must never reach
@@ -7061,7 +7063,7 @@ def resolve_http_gateway_candidates(vm_name=None):
     return list(dict.fromkeys(filter(None, candidates)))
 
 http_gateway_candidates = resolve_http_gateway_candidates()
-GUEST_SIGN_TIMEOUT_SECONDS = 900
+GUEST_SIGN_TIMEOUT_SECONDS = 600
 GUEST_DEPLOY_LOCK_TTL_SECONDS = int(os.environ.get('HOST_FANOUT_GUEST_LOCK_TTL_SECONDS', '1800') or '1800')
 PROMOTE_TIMEOUT_SECONDS = int(os.environ.get('HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS', '150') or '150')
 GUEST_METADATA_TIMEOUT_SECONDS = int(os.environ.get('HOST_FANOUT_GUEST_METADATA_TIMEOUT_SECONDS', '60') or '60')
@@ -11085,7 +11087,9 @@ mkdir -p {q(stage_dir)}
                         # signatures and refresh only the outer bundle seal.
                         f'''set -e
 /usr/bin/renice 15 -p $$ >/dev/null 2>&1 || true
-/usr/sbin/taskpolicy -b -p $$ >/dev/null 2>&1 || true
+# Signing is I/O-bound and must finish inside the bounded SSH operation. Darwin background I/O
+# can reduce hashing of the multi-gigabyte app bundle to a few megabytes per minute, exhausting the
+# timeout while the live runtime remains healthy. Keep CPU priority low, but use normal I/O policy.
 find {q(os.path.join(stage_app, 'Contents', 'MacOS'))} -mindepth 1 -maxdepth 1 ! -name 'Aglit AI' -exec rm -rf {{}} +
 # libvips delta replacement keeps rollback material beside Contents/Frameworks.
 # That sibling is not a valid app-bundle subcomponent and must never reach

@@ -49,6 +49,17 @@ test('fast canary aliases target only the Agle device ID', () => {
   }
 });
 
+test('managed mac signing keeps normal I/O priority inside a bounded timeout', () => {
+  assert.equal((macDeployScript.match(/GUEST_SIGN_TIMEOUT_SECONDS(?:\s*=)?\s*600/g) || []).length, 3);
+  const signingBlocks = macDeployScript.match(
+    /# Signing is I\/O-bound[\s\S]*?find \{q\(os\.path\.join\(stage_app, 'Contents', 'MacOS'\)\)/g
+  );
+  assert.equal(signingBlocks?.length, 2);
+  for (const block of signingBlocks || []) {
+    assert.doesNotMatch(block, /taskpolicy -b/);
+  }
+});
+
 test('runtime-only managed rollouts retain native screen-capture helper changes', () => {
   const runtimeOnlyPrefixes = deployScript.slice(
     deployScript.indexOf('const MANAGED_RUNTIME_ONLY_TRACKED_PREFIXES = ['),
