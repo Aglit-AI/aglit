@@ -895,20 +895,16 @@ test('post-deploy readiness accepts healthy stable alias when guest shell is sat
   );
 });
 
-test('managed supervisor watchdog preserves healthy streams and confirms full failure before restart', () => {
+test('managed supervisor watchdog only restores LaunchAgent registration', () => {
   const watchdogDefinitions = macDeployScript.match(
     /cat > "\$watchdog_script" <<'WATCHDOG'[\s\S]*?\nWATCHDOG/g
   );
   assert.equal(watchdogDefinitions?.length, 2);
   for (const definition of watchdogDefinitions) {
-    assert.match(definition, /for attempt in 1 2 3/);
-    assert.match(definition, /http:\/\/127\.0\.0\.1:49118\/__aglit\/deploy\/status/);
-    assert.match(definition, /http:\/\/127\.0\.0\.1:49217\/health/);
-    assert.match(definition, /http:\/\/127\.0\.0\.1:49218\/remote-access\/api\/health/);
-    assert.match(definition, /runtime is healthy; preserving streams/);
-    assert.match(definition, /failure_count.*-lt 2/);
-    assert.match(definition, /remain unavailable; kickstarting/);
-    assert.match(definition, /launchctl kickstart -k/);
+    assert.match(definition, /launchctl enable/);
+    assert.match(definition, /launchctl bootstrap/);
+    assert.doesNotMatch(definition, /\/health|\/__aglit\/deploy\/status/);
+    assert.doesNotMatch(definition, /curl|kickstart -k|failure_count/);
   }
 });
 
