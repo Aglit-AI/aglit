@@ -2069,12 +2069,12 @@ export const CreateOrUpdateTaskRequest = memo(({ args }: ToolRequestProps) => {
     action === 'create_ephemeral_native_link_task'
       ? 'Create Link Task'
       : action === 'continue'
-        ? 'Task Continue'
+        ? 'Check Existing Tasks'
         : action === 'clone'
-        ? t('toolRequest.cloneTask')
-        : taskId
-          ? t('toolRequest.updateTask')
-          : t('toolRequest.createTask');
+          ? t('toolRequest.cloneTask')
+          : taskId
+            ? t('toolRequest.updateTask')
+            : t('toolRequest.createTask');
   return (
     <div className="space-y-3 rounded-lg border border-border/70 bg-muted/25 p-3 text-foreground">
       <div className="flex flex-wrap items-center gap-2 text-foreground">
@@ -2131,6 +2131,33 @@ export const CreateOrUpdateTaskRequest = memo(({ args }: ToolRequestProps) => {
   );
 });
 CreateOrUpdateTaskRequest.displayName = 'CreateOrUpdateTaskRequest';
+
+export const InspectTaskRunsRequest = memo(({ args }: ToolRequestProps) => {
+  const action = args.action as string | undefined;
+  const taskId = args.taskId as string | undefined;
+  const runId = args.runId as string | undefined;
+  const reason = args.x_aglit_ai_tool_reason as string | undefined;
+  const isSingleRun = action === 'get_run';
+
+  return (
+    <div className="space-y-3 rounded-lg border border-border/70 bg-muted/25 p-3 text-foreground">
+      <div className="flex items-center gap-2 text-foreground">
+        <Eye size={14} />
+        <span className="text-sm font-medium">
+          {isSingleRun ? 'Inspect Task Run' : 'Inspect Task Runs'}
+        </span>
+      </div>
+      {reason ? <div className="text-xs italic text-muted-foreground">{reason}</div> : null}
+      <KeyValueGrid
+        rows={[
+          { label: 'Task', value: taskId, mono: true },
+          { label: 'Run', value: runId, mono: true },
+        ]}
+      />
+    </div>
+  );
+});
+InspectTaskRunsRequest.displayName = 'InspectTaskRunsRequest';
 
 export const ListTasksRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();

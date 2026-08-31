@@ -3138,6 +3138,12 @@ export const CreateOrUpdateTaskResponse = memo(
       task?: unknown;
       taskId?: string;
       clonedFrom?: string;
+      decision?: 'continued' | 'create_new' | 'needs_review';
+      rationale?: string;
+      selectedTaskId?: string;
+      selectedTicketId?: string;
+      selectedTaskName?: string;
+      candidates?: unknown[];
     }>(result, _meta);
     const requestedAction =
       typeof args.action === 'string'
@@ -3146,12 +3152,18 @@ export const CreateOrUpdateTaskResponse = memo(
           ? output.action
           : undefined;
     const followUp = typeof args.message === 'string' ? args.message.trim() : '';
-    const fallbackTask = toTaskRecord({
-      id: args.taskId ?? output?.taskId,
-      name: args.name ?? args.title,
-      description: args.description,
-      status: args.status,
-    });
+    const fallbackTaskId = output?.selectedTaskId ?? args.taskId ?? output?.taskId;
+    const fallbackTaskName = output?.selectedTaskName ?? args.name ?? args.title;
+    const fallbackTask =
+      fallbackTaskId || fallbackTaskName
+        ? toTaskRecord({
+            id: fallbackTaskId,
+            ticketId: output?.selectedTicketId,
+            name: fallbackTaskName,
+            description: args.description,
+            status: args.status,
+          })
+        : null;
     const task = output?.task ? toTaskRecord(output.task) : fallbackTask;
     const operation =
       output?.operation ||
@@ -3169,8 +3181,12 @@ export const CreateOrUpdateTaskResponse = memo(
     const isPending = isContinue && !output && !hasError;
     const headline = isContinue
       ? isPending
-        ? 'Task Continue'
-        : 'Task Continued'
+        ? 'Checking Existing Tasks'
+        : output?.decision === 'continued'
+          ? 'Continued Existing Task'
+          : output?.decision === 'needs_review'
+            ? 'Review Related Tasks'
+            : 'No Existing Task Matched'
       : operation === 'cloned'
         ? t('toolResponse.taskCloned')
         : operation === 'updated'
@@ -3200,12 +3216,103 @@ export const CreateOrUpdateTaskResponse = memo(
             {followUp}
           </div>
         ) : null}
+        {isContinue && output?.rationale ? (
+          <div className="rounded border border-border/70 bg-muted/25 px-2 py-1.5 text-[10px] leading-relaxed text-muted-foreground">
+            {output.rationale}
+          </div>
+        ) : null}
         {task && <TaskCard task={task} accent={hasError ? 'rose' : 'slate'} />}
       </div>
     );
   }
 );
 CreateOrUpdateTaskResponse.displayName = 'CreateOrUpdateTaskResponse';
+
+type TaskRunPreview = {
+  id?: string;
+  taskId?: string;
+  status?: string;
+  startedAt?: string;
+  finishedAt?: string;
+  summary?: string;
+  errorDetails?: string;
+};
+
+const TaskRunCard = ({ run }: { run: TaskRunPreview }) => (
+  <div className="space-y-1 rounded border border-border/70 bg-muted/25 px-2 py-1.5 text-foreground">
+    <div className="flex min-w-0 items-center gap-1.5">
+      <span className="text-[11px] font-medium">Run</span>
+      {run.id ? (
+        <span className="truncate font-mono text-[10px] text-muted-foreground" title={run.id}>
+          {run.id}
+        </span>
+      ) : null}
+      {run.status ? (
+        <span className="ml-auto text-[10px] text-muted-foreground">{run.status}</span>
+      ) : null}
+    </div>
+    {run.summary ? (
+      <div className="line-clamp-3 text-[10px] text-muted-foreground">{run.summary}</div>
+    ) : null}
+    {run.errorDetails ? (
+      <div className="line-clamp-3 text-[10px] text-rose-400">{run.errorDetails}</div>
+    ) : null}
+    <KeyValueGrid
+      rows={[
+        { label: 'Started', value: run.startedAt },
+        { label: 'Finished', value: run.finishedAt },
+      ]}
+    />
+  </div>
+);
+
+export const InspectTaskRunsResponse = memo(
+  ({ args, isError, result, _meta }: ToolResponseProps) => {
+    const output = extractTypedOutput<{
+      success?: boolean;
+      action?: string;
+      taskId?: string;
+      agentId?: string;
+      runs?: TaskRunPreview[];
+      run?: TaskRunPreview;
+    }>(result, _meta);
+    const action =
+      (typeof args.action === 'string' ? args.action : undefined) ?? output?.action ?? 'list_runs';
+    const runs = output?.run ? [output.run] : Array.isArray(output?.runs) ? output.runs : [];
+    const taskId = output?.taskId ?? (args.taskId as string | undefined);
+    const hasError = output?.success === false || isError;
+    const isSingleRun = action === 'get_run';
+
+    return (
+      <div className="space-y-1.5">
+        <ToolPreviewHeader
+          icon={hasError ? <XCircle size={12} /> : <Eye size={12} />}
+          title={
+            hasError
+              ? 'Task Run Inspection Failed'
+              : isSingleRun
+                ? 'Task Run Details'
+                : `${runs.length} Task Run${runs.length === 1 ? '' : 's'}`
+          }
+          tone={hasError ? 'error' : 'success'}
+        />
+        <KeyValueGrid
+          rows={[
+            { label: 'Task', value: taskId, mono: true },
+            { label: 'Agent', value: output?.agentId, mono: true },
+          ]}
+        />
+        {runs.map((run, index) => (
+          <TaskRunCard key={run.id ?? `${taskId ?? 'task'}-${index}`} run={run} />
+        ))}
+        {!hasError && runs.length === 0 ? (
+          <div className="text-[10px] text-muted-foreground">No runs recorded for this task.</div>
+        ) : null}
+      </div>
+    );
+  }
+);
+InspectTaskRunsResponse.displayName = 'InspectTaskRunsResponse';
 
 export const ListTasksResponse = memo(({ isError, result, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();

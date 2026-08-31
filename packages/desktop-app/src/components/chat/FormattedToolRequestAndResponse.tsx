@@ -175,6 +175,8 @@ import {
   GetTerminalProfileSessionsResponse,
   InitializeTaskRequest,
   InitializeTaskResponse,
+  InspectTaskRunsRequest,
+  InspectTaskRunsResponse,
   IntegrateWithMcpRequest,
   IntegrateWithMcpResponse,
   LaunchBrowserProfileRequest,
@@ -2926,6 +2928,19 @@ function FormattedToolRequestAndResponseComponent({
     // System - Task (unified: create, update, delete, clone, list, get)
     case 'p1_task': {
       const taskAction = (args as { action?: string }).action;
+      if (taskAction === 'list_runs' || taskAction === 'get_run') {
+        if (showResponse) {
+          return (
+            <InspectTaskRunsResponse
+              args={args}
+              result={result}
+              isError={execution.isError}
+              _meta={componentPreviewMeta}
+            />
+          );
+        }
+        return <InspectTaskRunsRequest args={args} />;
+      }
       // For list action
       if (taskAction === 'list') {
         if (showResponse) {

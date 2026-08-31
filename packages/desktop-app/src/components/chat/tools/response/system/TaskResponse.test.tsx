@@ -1,8 +1,9 @@
-import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server.node';
 
-import { CreateOrUpdateTaskResponse, ExecuteToolsResponse } from './index';
+import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+
+import { CreateOrUpdateTaskResponse, ExecuteToolsResponse, InspectTaskRunsResponse } from './index';
 
 const mockBuildExecuteToolsChildren = jest.fn<() => unknown[]>(() => []);
 
@@ -126,5 +127,52 @@ describe('Task response previews', () => {
 
     expect(markup).toContain('PRD Draft Ready');
     expect(markup).toContain('Open the draft and review the outlined milestones.');
+  });
+
+  it('renders task run status, timing, and summary instead of a UUID-only task card', () => {
+    const markup = renderResponse(
+      <InspectTaskRunsResponse
+        args={{ action: 'get_run', taskId: 'task-uuid', runId: 'run-uuid' }}
+        result={{
+          success: true,
+          action: 'get_run',
+          taskId: 'task-uuid',
+          agentId: 'aglit-agle-agent',
+          run: {
+            id: 'run-uuid',
+            taskId: 'task-uuid',
+            status: 'succeeded',
+            startedAt: '2026-08-30T20:00:00.000Z',
+            finishedAt: '2026-08-30T20:01:00.000Z',
+            summary: 'Validated the task timeline.',
+          },
+        }}
+        isError={false}
+      />
+    );
+
+    expect(markup).toContain('Task Run Details');
+    expect(markup).toContain('succeeded');
+    expect(markup).toContain('Validated the task timeline.');
+    expect(markup).toContain('2026-08-30T20:00:00.000Z');
+    expect(markup).toContain('aglit-agle-agent');
+  });
+
+  it('explains a continuation check that found no unfinished match', () => {
+    const markup = renderResponse(
+      <CreateOrUpdateTaskResponse
+        args={{ action: 'continue', objective: 'Fix the timeline' }}
+        result={{
+          success: true,
+          action: 'continue',
+          decision: 'create_new',
+          rationale: 'No sufficiently similar unfinished task was found.',
+          candidates: [],
+        }}
+      />
+    );
+
+    expect(markup).toContain('No Existing Task Matched');
+    expect(markup).toContain('No sufficiently similar unfinished task was found.');
   });
 });
