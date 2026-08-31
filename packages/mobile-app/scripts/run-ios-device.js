@@ -194,6 +194,30 @@ const HOST_IOS_DEVICE_CLIENT_PATH = path.join(
   'iphone',
   'host-ios-device-client.js'
 );
+const DEFAULT_MANAGED_DEVICE_ID = '6274c588cc041450';
+
+function readManagedHostIosBridgeUrl() {
+  const managedDeviceId = (
+    process.env.AGLIT_MANAGED_DEVICE_ID ||
+    process.env.AGLIT_DEVICE_ID ||
+    DEFAULT_MANAGED_DEVICE_ID
+  ).trim();
+  const registryPath =
+    process.env.AGLIT_MANAGED_DEVICE_REGISTRY_PATH ||
+    path.join(ROOT_DIR, 'packages', 'public-api', 'src', 'worker', 'managed-device-registry.json');
+  try {
+    const registry = JSON.parse(fs.readFileSync(registryPath, 'utf8'));
+    const device = Array.isArray(registry)
+      ? registry.find(entry => entry?.deviceId === managedDeviceId)
+      : null;
+    const bridgeUrl = device?.iosDevices?.find(
+      entry => typeof entry?.bridgeUrl === 'string' && entry.bridgeUrl.trim()
+    )?.bridgeUrl;
+    return typeof bridgeUrl === 'string' ? bridgeUrl.trim().replace(/\/$/, '') : null;
+  } catch {
+    return null;
+  }
+}
 const {
   deviceName,
   deviceUdid,
@@ -239,7 +263,8 @@ const METRO_STATUS_ENDPOINT =
 const SHOULD_SKIP_SERVER = process.env.EXPO_SKIP_AUTO_DEV_SERVER === '1';
 const HOST_TYPE = process.env.EXPO_DEV_SERVER_HOST ?? 'localhost';
 const EXPLICIT_DEVICE = process.env.EXPO_IOS_DEVICE ?? process.env.EXPO_DEVICE ?? null;
-const HOST_IOS_BRIDGE_URL = process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL;
+const HOST_IOS_BRIDGE_URL =
+  process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL || readManagedHostIosBridgeUrl();
 const IOS_BUILD_CONFIGURATION =
   process.env.AGLIT_IOS_BUILD_CONFIGURATION ||
   (process.env.AGLIT_IOS_EMBEDDED_BUNDLE === '1' ? 'Release' : 'Debug');
@@ -732,6 +757,36 @@ function getHostOnlyIPv4Address() {
   return null;
 }
 
+function getBridgeAdjacentIPv4Address() {
+  if (!HOST_IOS_BRIDGE_URL) {
+    return null;
+  }
+  let bridgeHost = '';
+  try {
+    bridgeHost = new URL(HOST_IOS_BRIDGE_URL).hostname;
+  } catch {
+    return null;
+  }
+  const bridgeParts = bridgeHost.split('.');
+  if (bridgeParts.length !== 4 || bridgeParts.some(part => !/^\d+$/.test(part))) {
+    return null;
+  }
+  const bridgeSubnet = bridgeParts.slice(0, 3).join('.');
+  for (const entries of Object.values(os.networkInterfaces())) {
+    for (const entry of entries || []) {
+      if (
+        entry.family === 'IPv4' &&
+        !entry.internal &&
+        entry.address.startsWith(`${bridgeSubnet}.`) &&
+        entry.address !== bridgeHost
+      ) {
+        return entry.address;
+      }
+    }
+  }
+  return null;
+}
+
 function getTailscaleIPv4Address() {
   try {
     const result = spawnSync('tailscale', ['ip', '-4'], { encoding: 'utf8' });
@@ -768,6 +823,7 @@ async function startHostBridgeMetroProxy(udid) {
   const targetHosts = [
     explicitTargetHost,
     getTailscaleIPv4Address(),
+    getBridgeAdjacentIPv4Address(),
     getHostOnlyIPv4Address(),
   ].filter((value, index, values) => value && values.indexOf(value) === index);
   if (targetHosts.length === 0) {
@@ -785,28 +841,15 @@ async function startHostBridgeMetroProxy(udid) {
 
   for (const targetHost of targetHosts) {
     for (const listenPort of candidateListenPorts) {
-      const hostBridgeHost = (() => {
-        try {
-          return new URL(HOST_IOS_BRIDGE_URL).hostname;
-        } catch {
-          return '';
-        }
-      })();
-      const defaultIphoneReachableHost =
-        hostBridgeHost && hostBridgeHost !== '192.168.64.1' ? hostBridgeHost : '';
       const payload = {
         targetHost,
         targetPort,
         listenPort,
         udid,
-        ...(HOST_IOS_METRO_PROXY_BIND || defaultIphoneReachableHost
-          ? { listenHost: HOST_IOS_METRO_PROXY_BIND || defaultIphoneReachableHost }
-          : {}),
+        ...(HOST_IOS_METRO_PROXY_BIND ? { listenHost: HOST_IOS_METRO_PROXY_BIND } : {}),
         ...(HOST_IOS_METRO_PROXY_ADVERTISE_HOST
           ? { advertisedHost: HOST_IOS_METRO_PROXY_ADVERTISE_HOST }
-          : defaultIphoneReachableHost
-            ? { advertisedHost: defaultIphoneReachableHost }
-            : {}),
+          : {}),
       };
 
       try {

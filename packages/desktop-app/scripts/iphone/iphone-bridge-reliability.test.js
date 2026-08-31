@@ -10,6 +10,7 @@ const {
   isSafeWdaRetryAction,
   isTartHostOnlyBind,
   isWdaTransportFailure,
+  selectSupersededMetroProxyKeys,
 } = require('./iphone-bridge-reliability');
 
 test('bounded keyed resources allow reuse but reject an unbounded new listener', () => {
@@ -23,6 +24,60 @@ test('bounded keyed resources allow reuse but reject an unbounded new listener',
   assert.throws(
     () => assertBoundedKeyedResourceCapacity(resources, '0.0.0.0:9999', 2, 'proxy listener'),
     /more than 2 proxy listener entries/
+  );
+});
+
+test('replaces a superseded USB listener for the same phone and prunes closed listeners', () => {
+  const states = new Map([
+    [
+      'fd-old::8081',
+      {
+        server: { listening: true },
+        transport: 'usb-developer-tunnel',
+        udid: 'phone-a',
+      },
+    ],
+    [
+      'fd-other::8081',
+      {
+        server: { listening: true },
+        transport: 'usb-developer-tunnel',
+        udid: 'phone-b',
+      },
+    ],
+    ['192.168.2.1:8081', { server: { listening: false }, transport: 'network' }],
+  ]);
+
+  assert.deepEqual(
+    selectSupersededMetroProxyKeys(states, {
+      proxyKey: 'fd-new::8081',
+      transport: 'usb-developer-tunnel',
+      udid: 'phone-a',
+    }),
+    ['fd-old::8081', '192.168.2.1:8081']
+  );
+});
+
+test('does not collapse intentional network listeners or another phone USB listener', () => {
+  const states = new Map([
+    [
+      'fd-other::8081',
+      {
+        server: { listening: true },
+        transport: 'usb-developer-tunnel',
+        udid: 'phone-b',
+      },
+    ],
+    ['192.168.2.1:8081', { server: { listening: true }, transport: 'network' }],
+  ]);
+
+  assert.deepEqual(
+    selectSupersededMetroProxyKeys(states, {
+      proxyKey: 'fd-new::8081',
+      transport: 'usb-developer-tunnel',
+      udid: 'phone-a',
+    }),
+    []
   );
 });
 

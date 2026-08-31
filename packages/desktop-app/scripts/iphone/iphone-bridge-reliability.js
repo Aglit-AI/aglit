@@ -64,6 +64,22 @@ function assertBoundedKeyedResourceCapacity(resources, key, maxEntries, label = 
   }
 }
 
+function selectSupersededMetroProxyKeys(states, { proxyKey, transport, udid }) {
+  const normalizedUdid = String(udid || '').trim();
+  const keys = [];
+  for (const [key, state] of states) {
+    if (key === proxyKey) continue;
+    const listenerClosed = state?.server && state.server.listening === false;
+    const supersededUsbListener =
+      transport === 'usb-developer-tunnel' &&
+      state?.transport === transport &&
+      normalizedUdid &&
+      state.udid === normalizedUdid;
+    if (listenerClosed || supersededUsbListener) keys.push(key);
+  }
+  return keys;
+}
+
 module.exports = {
   assertBoundedKeyedResourceCapacity,
   createDeadline,
@@ -72,4 +88,5 @@ module.exports = {
   isSafeWdaRetryAction,
   isTartHostOnlyBind,
   isWdaTransportFailure,
+  selectSupersededMetroProxyKeys,
 };

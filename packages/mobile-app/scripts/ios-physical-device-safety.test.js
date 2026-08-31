@@ -22,6 +22,21 @@ test('all default iOS scripts are Metro-only or use the physical-device runner',
   }
 });
 
+test('physical iOS scripts resolve the managed host bridge instead of pinning a stale address', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
+  assert.doesNotMatch(pkg.scripts['dev:physical-ios'], /192\.168\.64\.1/);
+  assert.doesNotMatch(pkg.scripts['ios:device:physical'], /192\.168\.64\.1/);
+
+  const source = fs.readFileSync(path.join(__dirname, 'run-ios-device.js'), 'utf8');
+  assert.match(source, /readManagedHostIosBridgeUrl\(\)/);
+  assert.match(source, /getBridgeAdjacentIPv4Address\(\)/);
+  assert.doesNotMatch(source, /defaultIphoneReachableHost/);
+  assert.match(
+    source,
+    /\.\.\.\(HOST_IOS_METRO_PROXY_BIND \? \{ listenHost: HOST_IOS_METRO_PROXY_BIND \} : \{\}\)/
+  );
+});
+
 test('root mobile dev aliases and orchestrators are Metro-only', () => {
   const rootPackage = JSON.parse(fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
   for (const name of ['dev:mobile', 'dev:mobile-sim']) {

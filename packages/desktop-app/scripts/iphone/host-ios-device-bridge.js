@@ -24,6 +24,7 @@ const {
   isSafeWdaRetryAction,
   isTartHostOnlyBind,
   isWdaTransportFailure,
+  selectSupersededMetroProxyKeys,
 } = require('./iphone-bridge-reliability');
 const { AppiumIphoneBackend } = require('./appium-iphone-backend');
 
@@ -131,6 +132,7 @@ const screenshotRefreshByUdid = new Map();
 const wdaRunnerByUdid = new Map();
 const activeMobileActionUdids = new Set();
 const runDeviceOperation = createKeyedOperationGate();
+const runMetroProxyOperation = createKeyedOperationGate();
 const metroProxyStates = new Map();
 const MAX_METRO_PROXY_LISTENERS = Math.max(
   1,
@@ -758,7 +760,7 @@ function proxyUpgrade(req, socket, head, targetHost, targetPort) {
   });
 }
 
-async function startMetroProxy(payload) {
+async function startMetroProxyUnlocked(payload) {
   const targetHost = String(payload.targetHost || '').trim();
   const targetPort = Number.parseInt(String(payload.targetPort || '8081'), 10);
   const listenHost = String(
@@ -828,6 +830,14 @@ async function startMetroProxy(payload) {
     };
   }
 
+  for (const supersededKey of selectSupersededMetroProxyKeys(metroProxyStates, {
+    proxyKey,
+    transport,
+    udid: normalizedUdid,
+  })) {
+    await closeMetroProxyState(supersededKey, metroProxyStates.get(supersededKey));
+  }
+
   assertBoundedKeyedResourceCapacity(
     metroProxyStates,
     proxyKey,
@@ -893,6 +903,10 @@ async function startMetroProxy(payload) {
     validated: await validateMetroProxyState(state),
     transport,
   };
+}
+
+async function startMetroProxy(payload) {
+  return await runMetroProxyOperation('metro-proxy', () => startMetroProxyUnlocked(payload));
 }
 
 function safeCacheUdid(udid) {

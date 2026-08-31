@@ -50,6 +50,8 @@ test('Metro proxy replaces listeners for an incompatible transport or device', (
     /function isMetroProxyStateCompatible\(state, \{ transport, udid \}\)/
   );
   assert.match(bridgeSource, /await closeMetroProxyState\(proxyKey, existingState\)/);
+  assert.match(bridgeSource, /selectSupersededMetroProxyKeys\(metroProxyStates/);
+  assert.match(bridgeSource, /runMetroProxyOperation\('metro-proxy'/);
 });
 
 test('interactive control and screenshots are Appium-only', () => {
