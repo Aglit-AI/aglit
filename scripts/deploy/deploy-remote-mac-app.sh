@@ -5227,7 +5227,6 @@ def supervisor_supports_safe_promotion(vm_name, remote_port, status=None):
     return (
         capabilities.get('preservesUnpromotedCandidates') is True
         and capabilities.get('durablePromotionState') is True
-        and capabilities.get('preservesProviderOwnedRuntimeTrees') is True
         and int(capabilities.get('mcpCanaryVerifyTimeoutMs') or 0) >= 120000
     )
 
@@ -9844,7 +9843,6 @@ def supervisor_supports_safe_promotion(vm_name, remote_port, status=None):
     return (
         capabilities.get('preservesUnpromotedCandidates') is True
         and capabilities.get('durablePromotionState') is True
-        and capabilities.get('preservesProviderOwnedRuntimeTrees') is True
         and int(capabilities.get('mcpCanaryVerifyTimeoutMs') or 0) >= 120000
     )
 

@@ -1084,6 +1084,7 @@ test('supervisor handoff preflight is deterministic and defers launch verificati
 
 test('managed mac rollout upgrades changed supervisor only to bootstrap safe promotion', () => {
   assert.match(macDeployScript, /capabilities\.get\('mcpCanaryVerifyTimeoutMs'\) or 0\) >= 120000/);
+  assert.doesNotMatch(macDeployScript, /capabilities\.get\('preservesProviderOwnedRuntimeTrees'\)/);
   const fingerprintPreflights = macDeployScript.match(
     /pre_promotion_handoff = preflight_managed_supervisor_handoff\([\s\S]*?supervisor_fingerprint_changed = bool\(pre_promotion_handoff\.get\('updateRequired'\)\)/g
   );
