@@ -65,6 +65,24 @@ test('runtime-only managed rollouts retain native screen-capture helper changes'
   );
 });
 
+test('managed mac staging yields CPU and I/O to the serving runtime', () => {
+  const backgroundPolicies = macDeployScript.match(
+    /\/usr\/sbin\/taskpolicy -b -p \$\$ >\/dev\/null 2>&1 \|\| true/g
+  );
+  assert.equal(backgroundPolicies?.length, 8);
+  for (const marker of [
+    'rm -rf {q(stage_app_path)}',
+    'target_asar={q(target_asar)}',
+    "find {q(os.path.join(stage_app, 'Contents', 'MacOS'))}",
+    'for runtime_file in',
+  ]) {
+    const markerIndex = macDeployScript.indexOf(marker);
+    assert.ok(markerIndex >= 0, `missing staging marker: ${marker}`);
+    const policyIndex = macDeployScript.lastIndexOf('/usr/sbin/taskpolicy -b -p $$', markerIndex);
+    assert.ok(policyIndex >= 0 && markerIndex - policyIndex < 300, `missing policy before ${marker}`);
+  }
+});
+
 test('managed mac deploys preflight SSH before building and bound every host command', () => {
   const hostResolution = deployScript.indexOf(
     'const rolloutHosts = resolveManagedRolloutHosts({'

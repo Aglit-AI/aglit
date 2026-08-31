@@ -3808,6 +3808,8 @@ def sync_host_app_to_guest(vm_name, guest_stage_dir, http_port, delta_base_app_p
         tart_shell(
             vm_name,
             f'''set -e
+/usr/bin/renice 15 -p $$ >/dev/null 2>&1 || true
+/usr/sbin/taskpolicy -b -p $$ >/dev/null 2>&1 || true
 rm -rf {q(stage_app_path)}
 mkdir -p {q(guest_stage_dir)}
 if ! /bin/cp -cR {q(base_app_path)} {q(stage_app_path)}; then
@@ -3960,6 +3962,8 @@ def patch_guest_staged_app(vm_name, app_path, http_port, deploy_id):
         vm_name,
         f'''
 set -e
+/usr/bin/renice 15 -p $$ >/dev/null 2>&1 || true
+/usr/sbin/taskpolicy -b -p $$ >/dev/null 2>&1 || true
 target_asar={q(target_asar)}
 target_app_path={q(app_path)}
 temp_asar={q(temp_asar)}
@@ -6498,6 +6502,8 @@ mkdir -p {q(stage_dir)}
                         # signatures; --deep here recursively re-signed the whole Electron
                         # bundle and could saturate a managed guest for many minutes.
                         f'''set -e
+/usr/bin/renice 15 -p $$ >/dev/null 2>&1 || true
+/usr/sbin/taskpolicy -b -p $$ >/dev/null 2>&1 || true
 find {q(os.path.join(stage_app, 'Contents', 'MacOS'))} -mindepth 1 -maxdepth 1 ! -name 'Aglit AI' -exec rm -rf {{}} +
 # libvips delta replacement keeps rollback material beside Contents/Frameworks.
 # That sibling is not a valid app-bundle subcomponent and must never reach
@@ -6532,6 +6538,8 @@ codesign --verify --deep --strict {q(stage_app)}''',
                     tart_shell(
                         vm_name,
                         f'''set -e
+/usr/bin/renice 15 -p $$ >/dev/null 2>&1 || true
+/usr/sbin/taskpolicy -b -p $$ >/dev/null 2>&1 || true
 for runtime_file in \
   {q(os.path.join(stage_app, 'Contents', 'MacOS', 'Aglit AI'))} \
   {q(os.path.join(stage_app, 'Contents', 'Frameworks', 'Electron Framework.framework', 'Versions', 'A', 'Electron Framework'))} \
@@ -8436,6 +8444,8 @@ def sync_host_app_to_guest(vm_name, guest_stage_dir, http_port, delta_base_app_p
         tart_shell(
             vm_name,
             f'''set -e
+/usr/bin/renice 15 -p $$ >/dev/null 2>&1 || true
+/usr/sbin/taskpolicy -b -p $$ >/dev/null 2>&1 || true
 rm -rf {q(stage_app_path)}
 mkdir -p {q(guest_stage_dir)}
 if ! /bin/cp -cR {q(base_app_path)} {q(stage_app_path)}; then
@@ -8588,6 +8598,8 @@ def patch_guest_staged_app(vm_name, app_path, http_port, deploy_id):
         vm_name,
         f'''
 set -e
+/usr/bin/renice 15 -p $$ >/dev/null 2>&1 || true
+/usr/sbin/taskpolicy -b -p $$ >/dev/null 2>&1 || true
 target_asar={q(target_asar)}
 target_app_path={q(app_path)}
 temp_asar={q(temp_asar)}
@@ -11108,6 +11120,8 @@ mkdir -p {q(stage_dir)}
                         # the already Developer-ID-signed canonical app. Preserve its nested
                         # signatures and refresh only the outer bundle seal.
                         f'''set -e
+/usr/bin/renice 15 -p $$ >/dev/null 2>&1 || true
+/usr/sbin/taskpolicy -b -p $$ >/dev/null 2>&1 || true
 find {q(os.path.join(stage_app, 'Contents', 'MacOS'))} -mindepth 1 -maxdepth 1 ! -name 'Aglit AI' -exec rm -rf {{}} +
 # libvips delta replacement keeps rollback material beside Contents/Frameworks.
 # That sibling is not a valid app-bundle subcomponent and must never reach
@@ -11142,6 +11156,8 @@ codesign --verify --deep --strict {q(stage_app)}''',
                     tart_shell(
                         vm_name,
                         f'''set -e
+/usr/bin/renice 15 -p $$ >/dev/null 2>&1 || true
+/usr/sbin/taskpolicy -b -p $$ >/dev/null 2>&1 || true
 for runtime_file in \
   {q(os.path.join(stage_app, 'Contents', 'MacOS', 'Aglit AI'))} \
   {q(os.path.join(stage_app, 'Contents', 'Frameworks', 'Electron Framework.framework', 'Versions', 'A', 'Electron Framework'))} \
