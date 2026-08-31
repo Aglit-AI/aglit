@@ -3019,6 +3019,7 @@ def build_http_payload():
     run(
         [
             'tar',
+            '--no-mac-metadata',
             '-cf',
             http_unpack_archive_path,
             '-C',
@@ -4013,7 +4014,7 @@ if [ "$fetched" != "1" ]; then
   echo "failed to fetch dist-electron unpacked archive from managed host" >&2
   exit 1
 fi
-tar -xf "$temp_unpack_tar" -C "$temp_unpack_root"
+COPYFILE_DISABLE=1 tar --no-mac-metadata -xf "$temp_unpack_tar" -C "$temp_unpack_root"
 test -d "$temp_unpack_root/dist-electron"
 if [ {q('1' if delta_unpacked_runtime_only else '0')} = "1" ]; then
   # Preserve native/runtime subtrees that runtime deltas do not own.
@@ -7638,6 +7639,7 @@ def build_http_payload():
     run(
         [
             'tar',
+            '--no-mac-metadata',
             '-cf',
             http_unpack_archive_path,
             '-C',
@@ -8630,7 +8632,7 @@ if [ "$fetched" != "1" ]; then
   echo "failed to fetch dist-electron unpacked archive from managed host" >&2
   exit 1
 fi
-tar -xf "$temp_unpack_tar" -C "$temp_unpack_root"
+COPYFILE_DISABLE=1 tar --no-mac-metadata -xf "$temp_unpack_tar" -C "$temp_unpack_root"
 test -d "$temp_unpack_root/dist-electron"
 if [ {q('1' if delta_unpacked_runtime_only else '0')} = "1" ]; then
   # Preserve native/runtime subtrees that runtime deltas do not own.
