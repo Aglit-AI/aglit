@@ -146,10 +146,7 @@ export const assertManagedDeviceRegistryInvariants = (
     }
 
     const configuredAgentName = workspaces[0]?.primaryAssistantName?.trim();
-    if (
-      configuredAgentName &&
-      normalizeRegistryIdentity(configuredAgentName) !== deviceNameKey
-    ) {
+    if (configuredAgentName && normalizeRegistryIdentity(configuredAgentName) !== deviceNameKey) {
       throw new Error(
         `Managed employee agent name must match its device name: "${configuredAgentName}" does not match "${device.deviceName}".`
       );
