@@ -403,12 +403,18 @@ describe('cross-generation task process discovery', () => {
 
     service.taskService.listTaskRuns.mockResolvedValue([persistedRun]);
     service.readPersistedProviderInvocationPid = jest.fn(() => null);
+    service.leaseOwnerId = 'test-continuation-owner';
     service.durableRuntime = {
       get: jest
         .fn()
         .mockResolvedValueOnce(run)
         .mockResolvedValueOnce({ ...run, state: 'waiting' }),
       requeueProviderlessActiveRun: jest.fn(async () => true),
+      claim: jest.fn(async () => ({
+        ...run,
+        state: 'starting',
+        ownerId: service.leaseOwnerId,
+      })),
     };
     service.toolsProviderService.executeTool.mockResolvedValue({ isError: false, content: [] });
     service.tick = jest.fn();
@@ -429,6 +435,28 @@ describe('cross-generation task process discovery', () => {
       taskId: task.id,
       sessionId: run.sessionId,
     });
+    expect(service.durableRuntime.claim).toHaveBeenCalledWith(
+      run.id,
+      service.leaseOwnerId,
+      expect.any(Number)
+    );
+    expect(service.toolsProviderService.executeTool).toHaveBeenCalledWith(
+      'p1_chat',
+      expect.objectContaining({
+        action: 'queue_message',
+        session_id: run.sessionId,
+        resume_inactive_session: true,
+      }),
+      expect.objectContaining({
+        sessionId: run.sessionId,
+        metadata: expect.objectContaining({
+          taskId: task.id,
+          taskRunId: run.id,
+          taskRunOwnerId: service.leaseOwnerId,
+          explicitTaskContinuation: true,
+        }),
+      })
+    );
     expect(service.tick).toHaveBeenCalled();
   });
 
