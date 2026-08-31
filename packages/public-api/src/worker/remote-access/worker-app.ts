@@ -1882,9 +1882,7 @@ const listAvailablePublishedWorkspaceDevices = async (
 // retry once through freshly resolved device registration before reporting the
 // device unreachable. A single stale edge/origin response must not mark a
 // healthy managed device offline.
-const TRANSIENT_TUNNEL_STATUSES = new Set([
-  502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 530,
-]);
+const TRANSIENT_TUNNEL_STATUSES = new Set([502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 530]);
 // Establishing a signed desktop stream includes remote-session validation before the route can
 // flush its first SSE comment. Keep this below the general proxy timeout, but leave enough room
 // for a busy desktop runtime; aborting an otherwise healthy streaming fetch tears down the local
@@ -5645,35 +5643,37 @@ const createProxiedRequest = async (
     headers.delete('Transfer-Encoding');
   }
 
-  console.log('[RemoteChatProxy] Proxied request auth context', {
-    method: original.method.toUpperCase(),
-    originalPathname: originalUrl.pathname,
-    originalHasSearch: originalUrl.search.length > 0,
-    targetPathname: targetUrlObj.pathname,
-    targetHasSearch: targetUrlObj.search.length > 0,
-    targetOrigin: targetUrlObj.origin,
-    isBootstrapAuthRequest,
-    wantsEventStream,
-    attachesRemoteWorkerIdentity,
-    suppressUserAuthHeaders,
-    suppressUserAuthHeadersOption: options?.suppressUserAuthHeaders === true,
-    hasAuthenticatedUser: Boolean(user),
-    authenticatedUserEmail: maskEmailForLog(user?.email),
-    authenticatedUserEmailDomain: emailDomainForLog(user?.email),
-    workerIdentityEmail: maskEmailForLog(workerIdentityEmail),
-    workerIdentityEmailDomain: emailDomainForLog(workerIdentityEmail),
-    workerIdentityDeviceId,
-    workerIdentityAuthMode: options?.workerIdentity?.authMode ?? null,
-    hasWorkerIdentityUserToken: Boolean(workerIdentityUserToken),
-    hasScopedModelProxyToken: Boolean(scopedModelProxyToken),
-    hasRemoteSessionHeader: Boolean(remoteSessionHeader),
-    hasRemoteSessionCookie: Boolean(remoteSessionCookie),
-    stripRemoteSessionHeader,
-    forwardsRemoteSessionHeader: !stripRemoteSessionHeader && Boolean(effectiveRemoteSession),
-    hasForwardedCookies: Boolean(forwardedCookies),
-    forwardedHost: effectiveProxyHost,
-    preservedForwardedHost,
-  });
+  const isLoopbackProxyTarget = isLoopbackHostname(targetUrlObj.hostname);
+  if (!isLoopbackProxyTarget)
+    console.log('[RemoteChatProxy] Proxied request auth context', {
+      method: original.method.toUpperCase(),
+      originalPathname: originalUrl.pathname,
+      originalHasSearch: originalUrl.search.length > 0,
+      targetPathname: targetUrlObj.pathname,
+      targetHasSearch: targetUrlObj.search.length > 0,
+      targetOrigin: targetUrlObj.origin,
+      isBootstrapAuthRequest,
+      wantsEventStream,
+      attachesRemoteWorkerIdentity,
+      suppressUserAuthHeaders,
+      suppressUserAuthHeadersOption: options?.suppressUserAuthHeaders === true,
+      hasAuthenticatedUser: Boolean(user),
+      authenticatedUserEmail: maskEmailForLog(user?.email),
+      authenticatedUserEmailDomain: emailDomainForLog(user?.email),
+      workerIdentityEmail: maskEmailForLog(workerIdentityEmail),
+      workerIdentityEmailDomain: emailDomainForLog(workerIdentityEmail),
+      workerIdentityDeviceId,
+      workerIdentityAuthMode: options?.workerIdentity?.authMode ?? null,
+      hasWorkerIdentityUserToken: Boolean(workerIdentityUserToken),
+      hasScopedModelProxyToken: Boolean(scopedModelProxyToken),
+      hasRemoteSessionHeader: Boolean(remoteSessionHeader),
+      hasRemoteSessionCookie: Boolean(remoteSessionCookie),
+      stripRemoteSessionHeader,
+      forwardsRemoteSessionHeader: !stripRemoteSessionHeader && Boolean(effectiveRemoteSession),
+      hasForwardedCookies: Boolean(forwardedCookies),
+      forwardedHost: effectiveProxyHost,
+      preservedForwardedHost,
+    });
 
   const init: RequestInit = {
     method: original.method,
@@ -5710,15 +5710,16 @@ const createProxiedRequest = async (
       bodyHash,
     });
     const signerKeyFingerprint = await computeRemoteWorkerIdentityPublicKeyFingerprint(env);
-    console.log('[RemoteChatProxy] Signing remote worker identity request', {
-      method: original.method.toUpperCase(),
-      path: identityPath,
-      email: maskEmailForLog(workerIdentityEmail),
-      emailDomain: emailDomainForLog(workerIdentityEmail),
-      authMode: workerIdentityMode,
-      bodyHash,
-      signerKeyFingerprint,
-    });
+    if (!isLoopbackProxyTarget)
+      console.log('[RemoteChatProxy] Signing remote worker identity request', {
+        method: original.method.toUpperCase(),
+        path: identityPath,
+        email: maskEmailForLog(workerIdentityEmail),
+        emailDomain: emailDomainForLog(workerIdentityEmail),
+        authMode: workerIdentityMode,
+        bodyHash,
+        signerKeyFingerprint,
+      });
     const signature = await crypto.subtle.sign(
       { name: 'RSASSA-PKCS1-v1_5' },
       privateKey,
@@ -8037,14 +8038,15 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   const forwardedPath = pageEntryMatch
     ? REMOTE_ACCESS_PAGE_PREFIX
     : canonicalizeRemoteAccessPath(url.pathname || '/');
-  infoLog('[RemoteChatProxy] Prepared upstream route', {
-    method: c.req.raw.method.toUpperCase(),
-    path: url.pathname,
-    forwardedPath,
-    requestedWorkspaceId,
-    requestedDeviceId,
-    agentBaseUrl,
-  });
+  if (!localDevRemoteProxyBaseUrl)
+    infoLog('[RemoteChatProxy] Prepared upstream route', {
+      method: c.req.raw.method.toUpperCase(),
+      path: url.pathname,
+      forwardedPath,
+      requestedWorkspaceId,
+      requestedDeviceId,
+      agentBaseUrl,
+    });
 
   const shouldServePageEntry =
     (forwardedPath === REMOTE_ACCESS_PAGE_PREFIX ||
@@ -8559,23 +8561,28 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   }
 
   while (true) {
-    const allowTunnelRefreshRetry = !tunnelRefreshAttempted;
+    // Local desktop HMR briefly closes the loopback origin. Retrying every open mini-chat inside
+    // Wrangler amplifies that normal gap into a CPU/log storm. Fail one request quickly and let
+    // the browser's existing retry reconnect after the single desktop runtime is listening again.
+    const allowTunnelRefreshRetry = !tunnelRefreshAttempted && !localDevRemoteProxyBaseUrl;
     const proxyAgentOrigin = currentAgentBaseUrl.replace(/\/$/, '');
     const upstreamForwardedPath = resolveUpstreamForwardedPath(forwardedPath);
     const target = new URL(`${proxyAgentOrigin}${upstreamForwardedPath}${forwardedSearch}`);
     const targetUrl = target.toString();
-    infoLog('[RemoteChatProxy] Forwarding to agent URL', {
-      targetUrl: urlForLog(targetUrl),
-      forwardedPath,
-      originalPath: url.pathname,
-      queryKeys: Array.from(target.searchParams.keys()),
-    });
-    infoLog('[RemoteChatProxy] Proxying request', {
-      targetUrl: urlForLog(targetUrl),
-      agentBaseUrl: currentAgentBaseUrl,
-      userEmail: proxiedAuthenticatedUser?.email ?? null,
-      authSource: proxiedAuthenticatedUser?.source ?? 'workspace-public',
-    });
+    if (!localDevRemoteProxyBaseUrl)
+      infoLog('[RemoteChatProxy] Forwarding to agent URL', {
+        targetUrl: urlForLog(targetUrl),
+        forwardedPath,
+        originalPath: url.pathname,
+        queryKeys: Array.from(target.searchParams.keys()),
+      });
+    if (!localDevRemoteProxyBaseUrl)
+      infoLog('[RemoteChatProxy] Proxying request', {
+        targetUrl: urlForLog(targetUrl),
+        agentBaseUrl: currentAgentBaseUrl,
+        userEmail: proxiedAuthenticatedUser?.email ?? null,
+        authSource: proxiedAuthenticatedUser?.source ?? 'workspace-public',
+      });
 
     try {
       // Buffer body for retry support - ReadableStream can only be consumed once
@@ -8645,30 +8652,32 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         const fetchStartedAt = Date.now();
         try {
           const response = await fetch(request, fetchOptions);
-          infoLog('[RemoteChatProxy] Upstream fetch timing', {
-            method,
-            forwardedPath,
-            targetUrl: urlForLog(overrideTargetUrl ?? targetUrl),
-            requestBuildMs,
-            fetchMs: elapsedMs(fetchStartedAt),
-            totalMs: elapsedMs(requestBuildStartedAt),
-            status: response.status,
-            isEventStream,
-            upstreamTimeoutMs,
-          });
+          if (!localDevRemoteProxyBaseUrl)
+            infoLog('[RemoteChatProxy] Upstream fetch timing', {
+              method,
+              forwardedPath,
+              targetUrl: urlForLog(overrideTargetUrl ?? targetUrl),
+              requestBuildMs,
+              fetchMs: elapsedMs(fetchStartedAt),
+              totalMs: elapsedMs(requestBuildStartedAt),
+              status: response.status,
+              isEventStream,
+              upstreamTimeoutMs,
+            });
           return response;
         } catch (error) {
-          infoLog('[RemoteChatProxy] Upstream fetch timing', {
-            method,
-            forwardedPath,
-            targetUrl: urlForLog(overrideTargetUrl ?? targetUrl),
-            requestBuildMs,
-            fetchMs: elapsedMs(fetchStartedAt),
-            totalMs: elapsedMs(requestBuildStartedAt),
-            error: error instanceof Error ? error.message : String(error),
-            isEventStream,
-            upstreamTimeoutMs,
-          });
+          if (!localDevRemoteProxyBaseUrl)
+            infoLog('[RemoteChatProxy] Upstream fetch timing', {
+              method,
+              forwardedPath,
+              targetUrl: urlForLog(overrideTargetUrl ?? targetUrl),
+              requestBuildMs,
+              fetchMs: elapsedMs(fetchStartedAt),
+              totalMs: elapsedMs(requestBuildStartedAt),
+              error: error instanceof Error ? error.message : String(error),
+              isEventStream,
+              upstreamTimeoutMs,
+            });
           throw error;
         } finally {
           clearTimeout(timeoutId);
@@ -8689,7 +8698,11 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         .toLowerCase()
         .includes('text/event-stream');
 
-      const retryDelays = allowSignedTransportRetry ? REMOTE_PROXY_IDEMPOTENT_RETRY_DELAYS_MS : [0];
+      const retryDelays = localDevRemoteProxyBaseUrl
+        ? []
+        : allowSignedTransportRetry
+          ? REMOTE_PROXY_IDEMPOTENT_RETRY_DELAYS_MS
+          : [0];
       let response: Response | null = null;
       let lastFetchError: unknown = null;
       for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {

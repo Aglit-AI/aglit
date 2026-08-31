@@ -28,18 +28,23 @@ generations fail closed and leave recovery to the promoted owner.
 
 ## Retirement invariants
 
-A draining generation is eligible for retirement only when its loopback drain report is readable,
-all generation-scoped provider, task-run, and tool counts are zero, the most recent provider
-activity is older than the bounded idle grace, and no WebRTC peer remains connected.
+The stable supervisor has one promoted-generation pointer. Promotion atomically moves all new
+HTTP, websocket, SDK, MCP, task, stream, and input admissions to that target. Requests are never
+rediscovered or pinned back onto a draining generation, and the proxy does not reject work based
+on a per-generation backlog counter.
 
-The supervisor fails closed. Active tools never age out. Pending approval or input state remains
-provider work. Missing or unreadable drain/activity state never becomes idle because a timeout
-elapsed. Before changing generation state or clearing routing pins, the supervisor captures the
-generation process tree. If that tree still contains a provider CLI, MCP bridge, or provider-owned
-tool descendant, the entire generation remains running; retaining only an orphaned child is not a
-valid handoff because the runtime still owns event delivery and finalization. After the provider
-tree drains, the supervisor requests generation termination and verifies that every captured PID
-has exited.
+The previous generation receives one fixed 60-second grace for sockets and responses that were
+already in flight. The supervisor then terminates and verifies the complete old process tree.
+Provider and task continuation is recovered from durable session, native-resume, task, approval,
+and todo state by the promoted generation; stale activity counters, unreadable drain probes,
+connected viewers, provider CLIs, and MCP descendants cannot extend the old Electron runtime's
+lifetime. MCP clients continue using the stable supervisor endpoint, so their target changes with
+the promoted pointer rather than with a durable generation-specific URL.
+
+A missed health probe while the promoted runtime process is alive never creates another Electron
+generation. Automatic replacement is process-exit driven. This prevents scheduler pressure from
+creating a recovery loop in which each extra runtime makes the next health probe more likely to
+time out.
 
 Candidate readiness is also controller-versioned. The supervisor status capability includes the
 effective MCP canary timeout, and managed rollout treats controllers below the current 120-second
@@ -82,17 +87,11 @@ sequenceDiagram
         System-->>Provider: resumable success (or structured failure)
     end
 
-    Runtime->>Provider: SIGTERM after successful handoff
-    Provider-->>Runtime: process exit
-    Runtime->>Runtime: release admission and memory
-    Supervisor->>Runtime: read generation-scoped drain status
-    alt active, recent, unreadable, or provider process still resident
-        Supervisor->>Supervisor: preserve generation and pins
-    else proven idle after grace
-        Supervisor->>Runtime: terminate old generation tree
-        Supervisor->>Supervisor: verify captured PIDs exited
-        Supervisor->>Supervisor: clear generation pins
-    end
+    Supervisor->>Supervisor: atomically promote one routing pointer
+    Supervisor->>Runtime: route every new request to promoted runtime
+    Supervisor->>Runtime: allow fixed 60-second in-flight grace
+    Supervisor->>Runtime: terminate old generation tree
+    Supervisor->>Supervisor: verify captured PIDs exited and clear old pins
     Runtime->>Runtime: reap bridge after provider-parent exit
     Supervisor->>Runtime: promoted-generation recovery sweep
     Runtime->>Provider: resume native Codex session

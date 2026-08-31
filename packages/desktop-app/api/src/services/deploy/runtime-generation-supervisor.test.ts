@@ -29,14 +29,12 @@ const restoreEnv = () => {
 let RuntimeGenerationSupervisor: RuntimeGenerationSupervisorModule['RuntimeGenerationSupervisor'];
 let isLongLivedRemoteProxyRequest: RuntimeGenerationSupervisorModule['isLongLivedRemoteProxyRequest'];
 let shouldHonorGenerationPinForRequest: RuntimeGenerationSupervisorModule['shouldHonorGenerationPinForRequest'];
-let hasShortProxyCapacityForGeneration: RuntimeGenerationSupervisorModule['hasShortProxyCapacityForGeneration'];
 let requiresLocalSdkAuthorization: RuntimeGenerationSupervisorModule['requiresLocalSdkAuthorization'];
 let shouldInstallManagedAppViaCanonicalPath: RuntimeGenerationSupervisorModule['shouldInstallManagedAppViaCanonicalPath'];
 let selectAvailableRuntimeGenerationPortPair: RuntimeGenerationSupervisorModule['selectAvailableRuntimeGenerationPortPair'];
 let isAglitAppRootCommand: RuntimeGenerationSupervisorModule['isAglitAppRootCommand'];
 let getPersistentPublisherInputTimeoutMs: RuntimeGenerationSupervisorModule['getPersistentPublisherInputTimeoutMs'];
 let resolveBundledPackageResourcesRootForAppPath: RuntimeGenerationSupervisorModule['resolveBundledPackageResourcesRootForAppPath'];
-let listProviderOwnedProcessPids: RuntimeGenerationSupervisorModule['listProviderOwnedProcessPids'];
 let tempSdkRoot = '';
 
 beforeEach(async () => {
@@ -54,39 +52,13 @@ beforeEach(async () => {
     RuntimeGenerationSupervisor,
     isLongLivedRemoteProxyRequest,
     shouldHonorGenerationPinForRequest,
-    hasShortProxyCapacityForGeneration,
     requiresLocalSdkAuthorization,
     shouldInstallManagedAppViaCanonicalPath,
     selectAvailableRuntimeGenerationPortPair,
     isAglitAppRootCommand,
     getPersistentPublisherInputTimeoutMs,
     resolveBundledPackageResourcesRootForAppPath,
-    listProviderOwnedProcessPids,
   } = await import('./runtime-generation-supervisor'));
-});
-
-describe('RuntimeGenerationSupervisor provider preservation', () => {
-  it('preserves provider roots and their descendants during a generation swap', () => {
-    const commands = new Map([
-      [100, '/Applications/Aglit AI.app/Contents/MacOS/Aglit AI'],
-      [101, '/usr/local/bin/codex exec --session-id task-session'],
-      [102, 'node mcp-stdio-server.js --session-id task-session'],
-      [103, '/bin/zsh -lc pnpm test'],
-      [104, 'cloudflared tunnel --url http://127.0.0.1:49118'],
-    ]);
-    const trees = new Map([
-      [101, [101, 102, 103]],
-      [102, [102, 103]],
-    ]);
-
-    expect(
-      listProviderOwnedProcessPids(
-        [100, 101, 102, 103, 104],
-        pid => commands.get(pid) ?? '',
-        pid => trees.get(pid) ?? [pid]
-      )
-    ).toEqual(new Set([101, 102, 103]));
-  });
 });
 
 afterEach(() => {
@@ -757,7 +729,7 @@ describe('RuntimeGenerationSupervisor process handoff', () => {
 
     const body = JSON.parse(res.end.mock.calls[0][0]);
     expect(body.supervisor.capabilities.standbyPreflight).toBe(true);
-    expect(body.supervisor.capabilities.preservesProviderOwnedRuntimeTrees).toBe(true);
+    expect(body.supervisor.capabilities.boundedGenerationHandoff).toBe(true);
     expect(body.supervisor.capabilities.mcpCanaryVerifyTimeoutMs).toBeGreaterThanOrEqual(120_000);
     expect(body.supervisor.process).toMatchObject({ pid: process.pid, standby: true });
     expect(body.supervisor.process).toHaveProperty('appPath');
@@ -4603,16 +4575,6 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
 });
 
 describe('runtime generation supervisor proxy timeouts', () => {
-  it('isolates admission capacity by exact generation id', () => {
-    const oldGenerationBacklog = Array.from({ length: 64 }, (_, index) => ({
-      generationId: 'old',
-      id: `old-${index}`,
-    }));
-
-    expect(hasShortProxyCapacityForGeneration(oldGenerationBacklog, 'old', 64)).toBe(false);
-    expect(hasShortProxyCapacityForGeneration(oldGenerationBacklog, 'next', 64)).toBe(true);
-  });
-
   it('treats remote chat event streams as long-lived proxy requests', () => {
     expect(
       isLongLivedRemoteProxyRequest(

@@ -15,7 +15,6 @@ import { PathManager } from '../../utils/path-manager';
 import { TryCloudflareTunnelProvider } from '../remote/tunnel-providers/try-cloudflare-tunnel-provider';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { publishLocalSdkConfigForGeneration } from '../sdk/local-sdk-generation-config';
-import { isProviderProcessCommand } from '../chat/provider-process-tree-service';
 import { getDesktopBuildInfo } from '../../build-info';
 import {
   addManagedExtensionOriginToNativeHosts,
@@ -241,14 +240,6 @@ type PrepareGenerationAppPathOptions = {
   preserveCanonicalApp?: boolean;
 };
 
-export type ActiveShortProxyRequestRecord = {
-  id: string;
-  generationId: string;
-  method: string;
-  pathname: string;
-  startedAt: number;
-};
-
 const CONTROL_PREFIX = '/__aglit/deploy';
 const SDK_HTTP_AUTH_HEADER = 'x-aglit-sdk-authorization';
 const DEFAULT_MAIN_PORT = 49217;
@@ -260,17 +251,7 @@ const ACTIVE_ROUTING_HEALTH_MAX_AGE_MS = 2_000;
 const ACTIVE_ROUTING_STALE_HEALTH_GRACE_MS = 60_000;
 const ROUTING_HEALTH_TIMEOUT_MS = 2_500;
 const PROXY_REQUEST_TIMEOUT_MS = 30_000;
-const STALE_SHORT_PROXY_ADMISSION_MS = PROXY_REQUEST_TIMEOUT_MS + 5_000;
 const REMOTE_BOOTSTRAP_PROXY_TIMEOUT_MS = 5_000;
-const configuredMaxInFlightShortProxyRequests = Number.parseInt(
-  process.env.AGLIT_MAX_IN_FLIGHT_SHORT_PROXY_REQUESTS || '',
-  10
-);
-const MAX_IN_FLIGHT_SHORT_PROXY_REQUESTS =
-  Number.isFinite(configuredMaxInFlightShortProxyRequests) &&
-  configuredMaxInFlightShortProxyRequests > 0
-    ? configuredMaxInFlightShortProxyRequests
-    : 64;
 const configuredPromoteTimeoutMs = Number.parseInt(
   process.env.AGLIT_DEPLOY_PROMOTE_TIMEOUT_MS || '',
   10
@@ -307,12 +288,10 @@ const DESKTOP_CAPTURE_READY_VERIFY_TIMEOUT_MS = 60_000;
 // exit or a tool/runtime handoff failure). Fifteen seconds was shorter than the audited failure
 // journey itself and could leave the supervisor with no live fallback.
 const GENERATION_SWAP_GRACE_MS = 60_000;
-const PROVIDER_IDLE_HANDOFF_GRACE_MS = 15_000;
 // A generation whose drain endpoint has disappeared cannot be retained forever: doing so leaves
 // a complete Electron/runtime tree resident after every rollout. Preserve uncertainty long enough
 // for transient startup and tunnel pressure to clear, then fall back to process ownership. The
 // provider-process scan below remains authoritative and still prevents terminating live work.
-const UNREADABLE_DRAIN_OWNERSHIP_GRACE_MS = 2 * 60_000;
 const STALE_STARTING_GENERATION_REAP_MS = 2 * 60_000;
 const ORPHAN_GENERATION_PROFILE_MIN_AGE_MS = 30 * 60_000;
 const ORPHAN_GENERATION_PROFILE_CLEANUP_LIMIT = 64;
@@ -469,24 +448,6 @@ export const shouldHonorGenerationPinForRequest = (
       /^\/chats\/[^/]+\/proactive-example-phrases$/.test(apiPath))
   ) {
     return false;
-  }
-  return true;
-};
-
-export const hasShortProxyCapacityForGeneration = (
-  activeRequests: Iterable<Pick<ActiveShortProxyRequestRecord, 'generationId'>>,
-  generationId: string,
-  maxInFlight = MAX_IN_FLIGHT_SHORT_PROXY_REQUESTS
-): boolean => {
-  let generationRequestCount = 0;
-  for (const request of activeRequests) {
-    if (request.generationId !== generationId) {
-      continue;
-    }
-    generationRequestCount += 1;
-    if (generationRequestCount >= maxInFlight) {
-      return false;
-    }
   }
   return true;
 };
@@ -918,26 +879,6 @@ const terminateProcessTree = async (
     }
   }
   await waitForPidsToExit(pids, 500);
-};
-
-export const listProviderOwnedProcessPids = (
-  generationTreePids: readonly number[],
-  readCommand: (pid: number) => string = getCommandForPid,
-  readProcessTree: (pid: number) => number[] = listProcessTreePids
-): Set<number> => {
-  const generationTree = new Set(generationTreePids);
-  const preserved = new Set<number>();
-  for (const pid of generationTreePids) {
-    if (!isProviderProcessCommand(readCommand(pid))) {
-      continue;
-    }
-    for (const ownedPid of readProcessTree(pid)) {
-      if (generationTree.has(ownedPid)) {
-        preserved.add(ownedPid);
-      }
-    }
-  }
-  return preserved;
 };
 
 const terminateCloudflaredDescendants = async (rootPid: number | undefined): Promise<void> => {
@@ -1892,7 +1833,6 @@ export class RuntimeGenerationSupervisor {
   private readonly generationHealthChecks = new Map<string, Promise<RuntimeHealth>>();
   private readonly unreadableDrainSince = new Map<string, number>();
   private readonly retiringGenerationIds = new Set<string>();
-  private readonly activeShortProxyRequests = new Map<string, ActiveShortProxyRequestRecord>();
   private activeRestartAttempts: number[] = [];
   private readonly activeHealthFailures = new Map<
     string,
@@ -3284,6 +3224,18 @@ export class RuntimeGenerationSupervisor {
     if (this.state.activeGenerationId !== failedGeneration.id) {
       return;
     }
+    // Health probes run on the same pressured scheduler as the runtime. A timeout proves neither
+    // process death nor corruption and must never multiply Electron generations. Keep the single
+    // promoted pointer while the process is alive; the child-exit handler is the only automatic
+    // recovery path allowed to spawn a replacement generation.
+    if (isPidAlive(failedGeneration.pid)) {
+      failedGeneration.lastHealth = health;
+      this.persistState();
+      console.warn(
+        `[DeploySupervisor] Active generation ${failedGeneration.id} missed health probes but its process is alive; keeping the single promoted runtime.`
+      );
+      return;
+    }
     if (!this.shouldRecoverActiveGenerationAfterHealthFailure(failedGeneration, health)) {
       return;
     }
@@ -3767,14 +3719,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         generation.status !== 'starting' &&
         recoveryMode !== 'none'
       ) {
-        if (recoveryMode === 'immediate') {
-          void this.recoverActiveGeneration(
-            generation,
-            `fresh route health failed: ${health.error || 'main or remote health check failed'}`
-          );
-        } else {
-          void this.recoverActiveGenerationAfterHealthFailure(generation, health);
-        }
+        void this.recoverActiveGenerationAfterHealthFailure(generation, health);
       }
       return health;
     })();
@@ -5105,227 +5050,17 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     return null;
   }
 
-  private async selectSdkGeneration(): Promise<RuntimeGeneration | null> {
-    const active = this.getActiveGeneration();
-    if (!active || !this.isGenerationRoutable(active)) {
-      this.maybeRecoverMissingActiveGeneration('local SDK request routing');
-      return null;
-    }
-
-    const cachedHealth = active.lastHealth;
-    const health =
-      cachedHealth && now() - cachedHealth.checkedAt <= SUPERVISOR_HEALTH_REFRESH_MS
-        ? cachedHealth
-        : await this.checkGenerationHealth(active, {
-            includePublicAlias: false,
-            timeoutMs: ROUTING_HEALTH_TIMEOUT_MS,
-            recoveryMode: 'none',
-          }).catch(() => null);
-    if (health?.mainOk === true) {
-      return active;
-    }
-
-    const fallback = await this.selectHealthyFallbackGeneration(active.id, 'main');
-    if (fallback) {
-      console.warn(
-        `[DeploySupervisor] Routing SDK request to healthy fallback ${fallback.id}; active ${active.id} failed main health`
-      );
-      void this.recoverActiveGenerationAfterHealthFailure(
-        active,
-        health ?? {
-          ok: false,
-          mainOk: false,
-          remoteOk: false,
-          checkedAt: now(),
-          error: 'main health probe failed',
-        }
-      );
-      return fallback;
-    }
-
-    // A localhost health deadline can be missed while the VM is signing/copying a candidate or
-    // while a provider/tool is consuming the event loop. The active process is still the only
-    // authoritative owner of those in-flight calls. Keep routing new SDK requests to it and let
-    // the upstream request timeout communicate a real handler failure; returning
-    // `runtime_unavailable` here turns transient pressure into a false controller outage.
-    if (active.status === 'ready' && this.isGenerationRoutable(active)) {
-      this.refreshActiveGenerationHealthInBackground(active);
-      console.warn(
-        `[DeploySupervisor] Routing SDK request to live active generation ${active.id} during transient main-health uncertainty: ${health?.error || 'main health probe failed'}`
-      );
-      return active;
-    }
-
-    // The supervisor still owns the untouched request body here. Start exactly one replacement,
-    // wait for its atomic promotion, and dispatch the request once to the new main server.
-    await this.recoverActiveGeneration(
-      active,
-      `main tool server unavailable: ${health?.error || 'main health failed'}`
-    );
-    const recovered = this.getActiveGeneration();
-    if (!recovered || !this.isGenerationRoutable(recovered)) {
-      return null;
-    }
-    const recoveredHealth = await this.checkGenerationHealth(recovered, {
-      includePublicAlias: false,
-      timeoutMs: ROUTING_HEALTH_TIMEOUT_MS,
-      recoveryMode: 'none',
-    }).catch(() => null);
-    return recoveredHealth?.mainOk === true ? recovered : null;
-  }
-
   private async selectGeneration(req: http.IncomingMessage): Promise<RuntimeGeneration | null> {
-    const requestUrl = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
-    const honorGenerationPin = shouldHonorGenerationPinForRequest(req.method, req.url || '/');
-    if (isWebRtcViewerSessionCreationRequest(req)) {
-      // A fresh viewer connection must target the promoted generation. Keeping the creation
-      // request on a draining session pin reconnects the viewer to the retired host forever, so
-      // the replacement peer can never come up and the old generation can never reap. Move the
-      // session pin with the creation request so its following offer/answer exchange stays on the
-      // same active host; already-established viewers keep their old pin until they reconnect.
-      const active = this.getActiveGeneration();
-      if (active && this.isGenerationRoutable(active)) {
-        for (const key of resolveRoutingPinKeys(req)) {
-          this.state.sessionPins[key] = active.id;
-        }
-        this.persistState();
-        return active;
-      }
-    }
-
-    if (honorGenerationPin) {
-      for (const key of resolveRoutingPinKeys(req)) {
-        const pinnedGenerationId = this.state.sessionPins[key];
-        if (!pinnedGenerationId || pinnedGenerationId === this.state.activeGenerationId) {
-          continue;
-        }
-        const pinnedGeneration = this.state.generations[pinnedGenerationId];
-        if (
-          pinnedGeneration &&
-          this.isGenerationRoutable(pinnedGeneration) &&
-          (await this.isPinnedGenerationHealthy(pinnedGeneration))
-        ) {
-          return pinnedGeneration;
-        }
-      }
-    }
-
-    // Native provider ownership stays with the generation that launched the process. A
-    // supervisor handoff may occur after promotion, so persisted pins alone are insufficient:
-    // rediscover ownership from each draining generation's loopback-only drain status and cache
-    if (isRemoteDesktopInputRequest(req)) {
-      // Cloudflare Realtime viewers and their control sessions rotate independently of the
-      // persistent publisher. A refresh can therefore leave the chat pin pointing at a reaped
-      // generation even though the publisher is still alive. Preserve a valid draining pin for
-      // an established direct peer above, but never rediscover stale provider ownership for an
-      // input request: bind it to the promoted runtime that owns native dispatch instead.
-      const active = this.getActiveGeneration();
-      if (active && this.isGenerationRoutable(active)) {
-        if (!(await this.isActiveGenerationHealthyForRouting(active))) {
-          console.warn(
-            `[DeploySupervisor] Refusing to route desktop input to unhealthy active generation ${active.id}`
-          );
-          return null;
-        }
-        for (const key of resolveRoutingPinKeys(req)) {
-          this.state.sessionPins[key] = active.id;
-        }
-        this.persistState();
-        return active;
-      }
-    }
-    // the resulting routing hints. Authentication remains enforced by the selected generation.
-    const routeIds = honorGenerationPin ? extractRuntimeRouteIds(req) : [];
-    if (routeIds.length > 0) {
-      const drainingGenerations = Object.values(this.state.generations)
-        .filter(
-          generation => generation.status === 'draining' && this.isGenerationRoutable(generation)
-        )
-        .sort((a, b) => (b.drainingSince ?? 0) - (a.drainingSince ?? 0));
-      for (const generation of drainingGenerations) {
-        const drainStatus = await this.getDrainStatus(generation, ROUTING_HEALTH_TIMEOUT_MS).catch(
-          () => null
-        );
-        const ownedSessionIds = new Set([
-          ...(drainStatus?.activeProviderSessionIds ?? []),
-          ...(drainStatus?.activeSessionIds ?? []),
-        ]);
-        const matchedId = routeIds.find(routeId => ownedSessionIds.has(routeId));
-        if (!matchedId) {
-          continue;
-        }
-        for (const key of buildRoutingPinKeysForId(matchedId)) {
-          this.state.sessionPins[key] = generation.id;
-        }
-        this.persistState();
-        return generation;
-      }
-    }
-
-    if (requiresLocalSdkAuthorization(requestUrl.pathname)) {
-      // Session-scoped MCP/SDK traffic must stay with the generation that owns the provider.
-      // Tool approvals, pending-message waiters, and in-flight tool execution state are owned by
-      // that generation until the provider exits. Unscoped SDK calls still follow the atomically
-      // promoted target, but routing each scoped tool call through a different health fallback
-      // strands approvals and makes a live Codex turn appear frozen after a deployment.
-      return this.selectSdkGeneration();
-    }
-
     const active = this.getActiveGeneration();
     if (active && this.isGenerationRoutable(active)) {
-      const activeHealth = active.lastHealth;
-      const activeHealthAgeMs = activeHealth
-        ? now() - activeHealth.checkedAt
-        : Number.POSITIVE_INFINITY;
-      if (
-        isRemoteBootstrapProxyRequest(req) &&
-        activeHealth?.remoteOk === false &&
-        activeHealthAgeMs <= ACTIVE_ROUTING_STALE_HEALTH_GRACE_MS
-      ) {
-        const fallback = await this.selectHealthyFallbackGeneration(active.id, 'remote');
-        if (fallback) {
-          console.warn(
-            `[DeploySupervisor] Routing auth bootstrap to healthy fallback ${fallback.id}; active ${active.id} failed remote health`
-          );
-          this.refreshActiveGenerationHealthInBackground(active);
-          return fallback;
-        }
+      // The stable supervisor is the only routing identity. Every new HTTP, websocket, SDK, MCP,
+      // stream, and input request follows its single promoted-generation pointer. Existing
+      // upgraded sockets may finish inside the bounded swap grace, but no new request is pinned
+      // or rediscovered onto a draining runtime.
+      for (const key of resolveRoutingPinKeys(req)) {
+        this.state.sessionPins[key] = active.id;
       }
-      if (isDesktopCaptureRequest(req)) {
-        const persistentPublisherAlive =
-          this.options.persistentPublisherLifecycle?.getStatus()?.alive === true;
-        const activeCaptureReady = active.desktopCaptureReady === true;
-        // Route the first real viewer to the active generation so its WebRTC host
-        // can establish capture and report readiness. Probing the native frame
-        // helper here blocks request routing on ScreenCaptureKit and can wedge a
-        // pressured VM before the lighter renderer-host path gets a chance to run.
-        if (
-          !persistentPublisherAlive &&
-          !activeCaptureReady &&
-          !isLongLivedRemoteProxyRequest(req.url || '')
-        ) {
-          const captureReadyGeneration = await this.selectCaptureReadyGeneration(active.id);
-          if (captureReadyGeneration) {
-            console.warn(
-              `[DeploySupervisor] Routing desktop capture request to capture-ready generation ${captureReadyGeneration.id}; active ${active.id} has not reported desktop capture ready.`
-            );
-            return captureReadyGeneration;
-          }
-        }
-      }
-      if (!(await this.isActiveGenerationHealthyForRouting(active))) {
-        const fallback = await this.selectHealthyFallbackGeneration(active.id, 'remote');
-        if (fallback) {
-          console.warn(
-            `[DeploySupervisor] Routing remote request to healthy fallback ${fallback.id}; active ${active.id} failed remote health`
-          );
-          return fallback;
-        }
-        console.warn(
-          `[DeploySupervisor] Refusing to route request to unhealthy active generation ${active.id}`
-        );
-        return null;
-      }
+      this.persistState();
       return active;
     }
 
@@ -5387,7 +5122,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           capabilities: {
             preservesUnpromotedCandidates: true,
             durablePromotionState: true,
-            preservesProviderOwnedRuntimeTrees: true,
+            boundedGenerationHandoff: true,
             standbyPreflight: true,
             mcpCanaryVerifyTimeoutMs: MCP_CANARY_VERIFY_TIMEOUT_MS,
           },
@@ -5399,10 +5134,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           },
           cloudflareTunnel: this.getCloudflareTunnelState(),
           persistentPublisher: this.options.persistentPublisherLifecycle?.getStatus() ?? null,
-          proxyAdmission: {
-            activeShortRequestCount: this.activeShortProxyRequests.size,
-            activeShortRequests: Array.from(this.activeShortProxyRequests.values()),
-          },
         },
       });
       return;
@@ -5908,51 +5639,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
   private proxyHttp(
     req: http.IncomingMessage,
     res: http.ServerResponse,
-    generation: RuntimeGeneration,
-    bootstrapFailoverAttempt = 0
+    generation: RuntimeGeneration
   ): void {
     const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
     const isLongLivedRequest = isLongLivedRemoteProxyRequest(req.url || '', req.headers.accept);
-    const isShortRemoteRequest =
-      !requiresLocalSdkAuthorization(url.pathname) && !isLongLivedRequest;
-    if (isShortRemoteRequest) {
-      const staleBefore = now() - STALE_SHORT_PROXY_ADMISSION_MS;
-      for (const [requestId, activeRequest] of this.activeShortProxyRequests) {
-        if (activeRequest.startedAt < staleBefore) {
-          this.activeShortProxyRequests.delete(requestId);
-        }
-      }
-    }
-    if (
-      isShortRemoteRequest &&
-      !hasShortProxyCapacityForGeneration(this.activeShortProxyRequests.values(), generation.id)
-    ) {
-      res.setHeader('Retry-After', '2');
-      jsonResponse(res, 503, {
-        error: 'runtime_busy',
-        message: 'The selected runtime generation is draining an existing request backlog.',
-      });
-      return;
-    }
-    let releaseAdmission = () => {};
-    if (isShortRemoteRequest) {
-      const requestId = crypto.randomUUID();
-      this.activeShortProxyRequests.set(requestId, {
-        id: requestId,
-        generationId: generation.id,
-        method: (req.method || 'GET').toUpperCase(),
-        pathname: url.pathname,
-        startedAt: now(),
-      });
-      let released = false;
-      releaseAdmission = () => {
-        if (released) return;
-        released = true;
-        this.activeShortProxyRequests.delete(requestId);
-      };
-      res.once('finish', releaseAdmission);
-      res.once('close', releaseAdmission);
-    }
     const targetPort = requiresLocalSdkAuthorization(url.pathname)
       ? generation.mainPort
       : generation.remotePort;
@@ -5992,7 +5682,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         // NSAlert, which blocks the supervisor event loop and makes every tool unavailable while
         // the listening socket misleadingly remains open.
         pipeline(upstreamRes, res, error => {
-          releaseAdmission();
           if (error && !clientClosed && !isExpectedProxyDisconnectError(error)) {
             console.warn('[DeploySupervisor] Generation response stream failed:', error);
           }
@@ -6019,7 +5708,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       });
     }
     upstream.on('error', error => {
-      releaseAdmission();
       if (!clientClosed && this.state.activeGenerationId === generation.id) {
         const message = proxyTimedOut
           ? `generation proxy timed out after ${proxyTimeoutMs}ms`
@@ -6042,34 +5730,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           message: error.message,
         });
       };
-      if (
-        proxyTimedOut &&
-        !responded &&
-        bootstrapFailoverAttempt === 0 &&
-        isIdempotentRemoteBootstrapProxyRequest(req)
-      ) {
-        void this.selectHealthyFallbackGeneration(generation.id, 'remote')
-          .then(fallback => {
-            if (!fallback || res.destroyed || res.headersSent) {
-              respondWithProxyError();
-              return;
-            }
-            console.warn(
-              `[DeploySupervisor] Retrying timed-out auth bootstrap on healthy fallback ${fallback.id}`
-            );
-            if (this.state.activeGenerationId === generation.id) {
-              this.refreshActiveGenerationHealthInBackground(generation);
-            }
-            this.proxyHttp(req, res, fallback, bootstrapFailoverAttempt + 1);
-          })
-          .catch(() => respondWithProxyError());
-        return;
-      }
       respondWithProxyError();
     });
     res.on('close', () => {
       clientClosed = true;
-      releaseAdmission();
       if (!res.writableEnded) {
         upstream.destroy();
       }
@@ -6296,99 +5960,11 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       if (!force && !alreadyTerminal && !graceElapsed) {
         continue;
       }
-      if (isDraining && !alreadyTerminal) {
-        const drainStatus = await this.getDrainStatus(generation).catch(() => null);
-        const connectedWebRtcPeerSessionIds = generation.connectedWebRtcPeerSessionIds ?? [];
-        const reportedWebRtcSessionIds = drainStatus?.activeWebRtcSessionIds;
-        const reportedWebRtcSessionCount = drainStatus?.activeWebRtcSessions;
-        if (
-          connectedWebRtcPeerSessionIds.length > 0 &&
-          (Array.isArray(reportedWebRtcSessionIds) || reportedWebRtcSessionCount === 0)
-        ) {
-          const livePeerIds = new Set(reportedWebRtcSessionIds ?? []);
-          const reconciledPeerIds = connectedWebRtcPeerSessionIds.filter(peerId =>
-            livePeerIds.has(peerId)
-          );
-          if (reconciledPeerIds.length !== connectedWebRtcPeerSessionIds.length) {
-            const stalePeerIds = connectedWebRtcPeerSessionIds.filter(
-              peerId => !livePeerIds.has(peerId)
-            );
-            generation.connectedWebRtcPeerSessionIds = reconciledPeerIds;
-            if (reconciledPeerIds.length === 0) {
-              generation.requiresReplacementWebRtcPeer = false;
-            }
-            this.clearRoutingPinsForGeneration(
-              generation.id,
-              stalePeerIds.flatMap(buildRoutingPinKeysForId)
-            );
-          }
-        }
-        const connectedWebRtcPeerCount = generation.connectedWebRtcPeerSessionIds?.length ?? 0;
-        if (connectedWebRtcPeerCount > 0) {
-          console.log(
-            `[DeploySupervisor] Preserving draining generation ${generation.id}; ` +
-              `${connectedWebRtcPeerCount} desktop WebRTC peer(s) are still connected.`
-          );
-          continue;
-        }
-        const reportedProviderSessionIds = drainStatus?.activeProviderSessionIds ?? [];
-        const activeProviderInvocations = drainStatus
-          ? reportedProviderSessionIds.length > 0
-            ? countLiveProviderSessionsOwnedByGeneration(generation, reportedProviderSessionIds)
-            : (drainStatus.activeProviderInvocations ?? 0)
-          : 0;
-        const reportedTaskRuns = drainStatus?.activeTaskRuns ?? 0;
-        const activeTaskRuns = drainStatus ? reportedTaskRuns : 0;
-        const activeToolExecutions = drainStatus
-          ? countDrainBlockingToolExecutions(drainStatus)
-          : 0;
-        const activeWorkCount = drainStatus
-          ? activeProviderInvocations + activeTaskRuns + activeToolExecutions
-          : null;
-        if (activeWorkCount !== null && activeWorkCount > 0) {
-          this.unreadableDrainSince.delete(generation.id);
-          console.log(
-            `[DeploySupervisor] Preserving draining generation ${generation.id}; ` +
-              `${activeWorkCount} provider/task/tool operation(s) are still active.`
-          );
-          continue;
-        }
-        // Older generation binaries do not report provider activity. Their retirement timestamp
-        // is the compatibility floor; newly started generations always report the precise value.
-        const lastProviderActivityAt =
-          Number.isFinite(drainStatus?.lastProviderActivityAt) &&
-          Number(drainStatus?.lastProviderActivityAt) > 0
-            ? Number(drainStatus?.lastProviderActivityAt)
-            : retiredAt;
-        const providerIdleForMs = now() - lastProviderActivityAt;
-        if (providerIdleForMs < PROVIDER_IDLE_HANDOFF_GRACE_MS) {
-          console.log(
-            `[DeploySupervisor] Preserving draining generation ${generation.id} for ` +
-              `${Math.ceil((PROVIDER_IDLE_HANDOFF_GRACE_MS - providerIdleForMs) / 1000)}s of provider idle grace.`
-          );
-          continue;
-        }
-        if (!drainStatus) {
-          const unreadableSince = this.unreadableDrainSince.get(generation.id) ?? now();
-          this.unreadableDrainSince.set(generation.id, unreadableSince);
-          const unreadableForMs = now() - unreadableSince;
-          if (unreadableForMs < UNREADABLE_DRAIN_OWNERSHIP_GRACE_MS) {
-            console.warn(
-              `[DeploySupervisor] Drain status is unreadable for ${generation.id}; ` +
-                `preserving it for ${Math.ceil(
-                  (UNREADABLE_DRAIN_OWNERSHIP_GRACE_MS - unreadableForMs) / 1000
-                )}s before process-ownership fallback.`
-            );
-            continue;
-          }
-          console.warn(
-            `[DeploySupervisor] Drain status for ${generation.id} remained unreadable for ` +
-              `${Math.round(unreadableForMs / 1000)}s; using provider process ownership to finish retirement.`
-          );
-        } else {
-          this.unreadableDrainSince.delete(generation.id);
-        }
-      }
+      // Promotion is the handoff boundary. New HTTP, SDK, MCP, task, and stream admissions route
+      // only to the promoted generation. The retired generation gets one fixed grace period for
+      // responses that were already in flight, then its complete process tree is retired. Durable
+      // provider/task state is recovered by the promoted generation; stale counters, unreadable
+      // drain probes, connected viewers, and MCP descendants must never pin an Electron runtime.
       // Health/drain probes above are asynchronous. Promotion may have changed the active pointer
       // while they were pending, so re-read the canonical state before the first destructive step.
       const currentGeneration = this.state.generations[generation.id];
@@ -6407,20 +5983,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       try {
         const generationRootPid = child?.pid || generation.pid;
         const processTreePids = generationRootPid ? listProcessTreePids(generationRootPid) : [];
-        // A managed generation swap changes the API/UI owner, not the provider invocation owner.
-        // Keep the whole owning runtime alive while any provider CLI or its MCP/tool descendants
-        // remain. Orphaning only the child process is not sufficient: the old runtime owns its
-        // event stream, finalization, approvals, and durable task handoff, and its shutdown hooks
-        // may terminate children even if the supervisor skips their PIDs. A force-reap may bypass
-        // drain grace, but it must not bypass live provider ownership.
-        const providerOwnedPids = listProviderOwnedProcessPids(processTreePids);
-        if (providerOwnedPids.size > 0) {
-          console.log(
-            `[DeploySupervisor] Preserving generation ${generation.id}; ` +
-              `${providerOwnedPids.size} provider-owned process(es) remain in its runtime tree.`
-          );
-          continue;
-        }
         await terminateCloudflaredDescendants(generationRootPid);
         await terminateProcessTree(generationRootPid);
         const remainingProcessPids = processTreePids.filter(isPidAlive);
@@ -6442,7 +6004,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           }
         }
         console.log(
-          `[DeploySupervisor] Stopped retired generation ${generation.id} after its swap grace and provider drain.`
+          `[DeploySupervisor] Stopped retired generation ${generation.id} after its bounded swap grace.`
         );
       } finally {
         this.retiringGenerationIds.delete(generation.id);
