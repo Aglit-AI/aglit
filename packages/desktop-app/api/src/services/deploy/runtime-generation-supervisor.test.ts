@@ -4619,6 +4619,11 @@ describe('runtime generation supervisor proxy timeouts', () => {
         '/remote-access/api/chats/session-1/events/stream?agentId=agent-1'
       )
     ).toBe(true);
+    expect(isLongLivedRemoteProxyRequest('/remote-access/api/chats/active')).toBe(true);
+    expect(isLongLivedRemoteProxyRequest('/remote-access/api/chats/stream')).toBe(true);
+    expect(isLongLivedRemoteProxyRequest('/remote-access/api/other', 'text/event-stream')).toBe(
+      true
+    );
   });
 
   it('keeps ordinary remote API calls on the bounded proxy timeout path', () => {

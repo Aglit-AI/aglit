@@ -260,6 +260,7 @@ const ACTIVE_ROUTING_HEALTH_MAX_AGE_MS = 2_000;
 const ACTIVE_ROUTING_STALE_HEALTH_GRACE_MS = 60_000;
 const ROUTING_HEALTH_TIMEOUT_MS = 2_500;
 const PROXY_REQUEST_TIMEOUT_MS = 30_000;
+const STALE_SHORT_PROXY_ADMISSION_MS = PROXY_REQUEST_TIMEOUT_MS + 5_000;
 const REMOTE_BOOTSTRAP_PROXY_TIMEOUT_MS = 5_000;
 const configuredMaxInFlightShortProxyRequests = Number.parseInt(
   process.env.AGLIT_MAX_IN_FLIGHT_SHORT_PROXY_REQUESTS || '',
@@ -407,15 +408,30 @@ const PROMOTION_ACTIVE_RECOVERY_SUPPRESSION_MS =
   30_000;
 const DESKTOP_CAPTURE_READY_GATE_TIMEOUT_ENV = 'AGLIT_DEPLOY_DESKTOP_CAPTURE_READY_TIMEOUT_MS';
 
-export const isLongLivedRemoteProxyRequest = (requestUrl: string): boolean => {
+export const isLongLivedRemoteProxyRequest = (
+  requestUrl: string,
+  acceptHeader?: string | string[]
+): boolean => {
+  const acceptedTypes = Array.isArray(acceptHeader) ? acceptHeader.join(',') : acceptHeader;
+  if (acceptedTypes?.toLowerCase().includes('text/event-stream')) {
+    return true;
+  }
   if (!requestUrl) {
     return false;
   }
   try {
     const url = new URL(requestUrl, 'http://127.0.0.1');
-    return url.pathname.endsWith('/events/stream');
+    return (
+      url.pathname.endsWith('/events/stream') ||
+      url.pathname.endsWith('/chats/active') ||
+      url.pathname.endsWith('/chats/stream')
+    );
   } catch {
-    return requestUrl.includes('/events/stream');
+    return (
+      requestUrl.includes('/events/stream') ||
+      requestUrl.includes('/chats/active') ||
+      requestUrl.includes('/chats/stream')
+    );
   }
 };
 
@@ -5896,9 +5912,17 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     bootstrapFailoverAttempt = 0
   ): void {
     const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
-    const isLongLivedRequest = isLongLivedRemoteProxyRequest(req.url || '');
+    const isLongLivedRequest = isLongLivedRemoteProxyRequest(req.url || '', req.headers.accept);
     const isShortRemoteRequest =
       !requiresLocalSdkAuthorization(url.pathname) && !isLongLivedRequest;
+    if (isShortRemoteRequest) {
+      const staleBefore = now() - STALE_SHORT_PROXY_ADMISSION_MS;
+      for (const [requestId, activeRequest] of this.activeShortProxyRequests) {
+        if (activeRequest.startedAt < staleBefore) {
+          this.activeShortProxyRequests.delete(requestId);
+        }
+      }
+    }
     if (
       isShortRemoteRequest &&
       !hasShortProxyCapacityForGeneration(this.activeShortProxyRequests.values(), generation.id)
