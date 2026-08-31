@@ -61,21 +61,28 @@ if (!bootstrapResources || typeof bootstrapResources !== 'object') {
 }
 
 const taskEntries = Array.isArray(bootstrapResources.tasks) ? bootstrapResources.tasks : [];
-if (taskEntries.length === 0) {
-  fail('Aglit workspace must expose bootstrap task resources.');
+if (taskEntries.length !== 0) {
+  fail('Aglit workspace must not expose legacy bootstrap task resources.');
 }
 
 const agentEntries = Array.isArray(bootstrapResources.agents) ? bootstrapResources.agents : [];
-if (!agentEntries.some(entry => entry && entry.name === 'Agle')) {
-  fail('Aglit workspace bootstrap agents must include Agle.');
+if (agentEntries.length !== 1 || agentEntries[0]?.name !== 'Agle') {
+  fail('Aglit workspace bootstrap agents must contain only the stable Agle base agent.');
 }
-const unexpectedAglitAgentNames = ['Lucas', 'Dwight', 'Gilfoyle'].filter(name =>
-  agentEntries.some(entry => entry && entry.name === name)
-);
-if (unexpectedAglitAgentNames.length > 0) {
-  fail(
-    `Aglit workspace bootstrap agents must only include Agle; found ${unexpectedAglitAgentNames.join(', ')}.`
-  );
+
+for (const resourceType of [
+  'customTools',
+  'widgets',
+  'browserProfiles',
+  'containerProfiles',
+  'desktopAppProfiles',
+]) {
+  const entries = Array.isArray(bootstrapResources[resourceType])
+    ? bootstrapResources[resourceType]
+    : [];
+  if (entries.length !== 0) {
+    fail(`Aglit workspace must not expose legacy ${resourceType} resources.`);
+  }
 }
 
 if (!mikiWorkspace) {
@@ -113,5 +120,5 @@ if (!mikiTasks.some(entry => entry?.id === 'miki-account-bootstrap-smoke')) {
 }
 
 console.log(
-  '[validate-generated-workspaces] PASS: agent names are unique and aglit/miki workspaces include expected bootstrap resources'
+  '[validate-generated-workspaces] PASS: agent names are unique and aglit/miki workspaces expose expected bootstrap resources'
 );

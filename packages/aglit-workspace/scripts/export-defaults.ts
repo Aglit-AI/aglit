@@ -1,17 +1,11 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  AGLIT_AGLIT_PACKAGE,
-  AGLIT_SKILLS,
-  AGLIT_MANAGED_DEVICE_CANARY_PRD_PLACEHOLDER,
-  AGLIT_MANAGED_DEVICE_CANARY_PRD_TASK_ID,
-} from '@aglit-ai/aglit-workspace';
+import { AGLIT_AGLIT_PACKAGE } from '@aglit-ai/aglit-workspace';
 import { assertExportSanity } from '../../../scripts/workspaces/export-sanity-checks.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const repoRoot = path.resolve(__dirname, '..', '..', '..');
 
 async function writeJson(filePath: string, value: unknown): Promise<void> {
   await fs.mkdir(path.dirname(filePath), { recursive: true });
@@ -39,47 +33,10 @@ async function copyDirectoryIfExists(sourceDir: string, targetDir: string): Prom
   }
 }
 
-async function readManagedDeviceCanaryPrd(): Promise<string> {
-  const prdPath = path.join(repoRoot, 'PRD.md');
-  const prd = await fs.readFile(prdPath, 'utf8');
-  const trimmed = prd.trim();
-  if (!trimmed) {
-    throw new Error(`Managed-device canary PRD is empty: ${prdPath}`);
-  }
-  return [
-    'Run the Aglit managed-device canary exactly as defined below.',
-    '',
-    'Important execution rules:',
-    '- Treat this PRD content as the source of truth for the task.',
-    '- Start by launching or selecting the Aglit App/workspace through the normal product UI.',
-    '- Run production web and production mobile first.',
-    '- Use local desktop/mobile dev only to debug production failures.',
-    '- End with the required summary and feature evidence tables from the PRD.',
-    '',
-    '--- BEGIN PRD.md ---',
-    trimmed,
-    '--- END PRD.md ---',
-  ].join('\n');
-}
-
 async function buildExportResources(): Promise<typeof AGLIT_AGLIT_PACKAGE.resources> {
-  const resources = JSON.parse(
+  return JSON.parse(
     JSON.stringify(AGLIT_AGLIT_PACKAGE.resources)
   ) as typeof AGLIT_AGLIT_PACKAGE.resources;
-  const prdTask = resources.tasks.find(task => task.id === AGLIT_MANAGED_DEVICE_CANARY_PRD_TASK_ID);
-  if (!prdTask) {
-    throw new Error(
-      `Missing PRD-backed managed-device canary task: ${AGLIT_MANAGED_DEVICE_CANARY_PRD_TASK_ID}`
-    );
-  }
-  const args = prdTask.task.sequence.tool.config.arguments as Record<string, unknown>;
-  if (args.message !== AGLIT_MANAGED_DEVICE_CANARY_PRD_PLACEHOLDER) {
-    throw new Error(
-      'PRD-backed managed-device canary task message must use the export placeholder.'
-    );
-  }
-  args.message = await readManagedDeviceCanaryPrd();
-  return resources;
 }
 
 async function run(): Promise<void> {
@@ -160,7 +117,7 @@ async function run(): Promise<void> {
       desktopAppProfiles: resources.desktopAppProfiles.length,
       customTools: resources.customTools.length,
       tasks: resources.tasks.length,
-      skills: AGLIT_SKILLS.length,
+      skills: 0,
       widgets: Array.isArray(resources.widgets) ? resources.widgets.length : 0,
       agentOverrides: Array.isArray(resources.agentOverrides) ? resources.agentOverrides.length : 0,
     },
@@ -180,7 +137,7 @@ async function run(): Promise<void> {
     resources.desktopAppProfiles
   );
   await writeJson(path.join(outputRoot, 'tools/custom-tools.json'), resources.customTools);
-  await writeJson(path.join(outputRoot, 'skills/skills.json'), AGLIT_SKILLS);
+  await writeJson(path.join(outputRoot, 'skills/skills.json'), []);
   await writeJson(path.join(outputRoot, 'widgets/widgets.json'), resources.widgets || []);
   await writeJson(path.join(outputRoot, 'tasks/tasks.json'), resources.tasks);
   await copyDirectoryIfExists(
