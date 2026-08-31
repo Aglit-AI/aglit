@@ -1090,11 +1090,6 @@ export class ChatHistoryTool extends BaseTool {
         ? Math.min(Math.max(Math.trunc(args.limit), 1), 100)
         : 20;
 
-    // Search must see newly appended durable timeline entries, not merely whatever happened to
-    // be present during the first index pass after startup. This scan is incremental and joins
-    // any pass already in flight.
-    await this.conversationSearchService.indexAllConversations();
-
     const results = await this.conversationSearchService.search(query, limit);
     const normalized = results.map(result => ({
       sessionId: result.sessionId,

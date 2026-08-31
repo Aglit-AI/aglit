@@ -8,6 +8,7 @@ import {
   getSessionTimelineLastModified,
   hasSessionTimelineEntries,
   readRecentSessionTimelineEntries,
+  subscribeToSessionTimelineChanges,
 } from './session-timeline-log';
 
 const VERBOSE_SEARCH_LOGS = process.env.AGLIT_VERBOSE_SEARCH_LOGS === 'true';
@@ -19,6 +20,9 @@ const SEARCH_INDEX_SCHEMA_VERSION = 2;
 const MAX_INDEXED_ENTRIES_PER_SESSION = 512;
 const MAX_INDEXED_ENTRY_CHARS = 8 * 1024;
 const MAX_INDEXED_SESSION_CHARS = 512 * 1024;
+const SESSION_INDEX_DEBOUNCE_MS = 250;
+const BACKFILL_YIELD_EVERY = 1;
+const BACKFILL_YIELD_MS = 20;
 
 export interface SearchResult {
   sessionId: string;
@@ -51,9 +55,73 @@ export class ConversationSearchService {
     null;
   private lastIndexTime: Date | null = null;
   private dbInitFailed: { error: unknown; loggedAt: number } | null = null;
+  private readonly pendingSessionPaths = new Set<string>();
+  private pendingSessionTimer: NodeJS.Timeout | null = null;
+  private backgroundBackfillStarted = false;
+  private readonly unsubscribeTimelineChanges: () => void;
 
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
     this.dbPath = path.join(this.storageManager.userDataPath, 'search-index.db');
+    this.unsubscribeTimelineChanges = subscribeToSessionTimelineChanges(sessionPath => {
+      this.scheduleSessionIndex(sessionPath);
+    });
+  }
+
+  private scheduleSessionIndex(sessionPath: string): void {
+    this.pendingSessionPaths.add(sessionPath);
+    if (this.pendingSessionTimer) return;
+    this.pendingSessionTimer = setTimeout(() => {
+      this.pendingSessionTimer = null;
+      const sessionPaths = [...this.pendingSessionPaths];
+      this.pendingSessionPaths.clear();
+      void this.indexSessionPaths(sessionPaths);
+    }, SESSION_INDEX_DEBOUNCE_MS);
+    this.pendingSessionTimer.unref?.();
+  }
+
+  private async indexSessionPaths(sessionPaths: string[]): Promise<void> {
+    const db = this.ensureDatabase();
+    if (!db) return;
+    for (const sessionPath of sessionPaths) {
+      const sessionId = path.basename(sessionPath);
+      const agentId = this.resolveAgentIdFromSessionPath(sessionPath);
+      if (!sessionId || !agentId) continue;
+      await this.indexSession(db, agentId, sessionId, sessionPath).catch(error => {
+        console.warn(
+          `⚠️ [ConversationSearchService] Failed to incrementally index ${agentId}/${sessionId}:`,
+          error
+        );
+      });
+    }
+  }
+
+  private resolveAgentIdFromSessionPath(sessionPath: string): string | null {
+    const configPath = path.join(sessionPath, 'session-config.json');
+    try {
+      const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8')) as { agentId?: unknown };
+      if (typeof parsed.agentId === 'string' && parsed.agentId.trim()) {
+        return parsed.agentId.trim();
+      }
+    } catch {
+      // Fall through to deterministic agents/<agentId>/sessions/<sessionId> parsing.
+    }
+    const segments = path.resolve(sessionPath).split(path.sep);
+    const sessionsIndex = segments.lastIndexOf('sessions');
+    if (sessionsIndex > 1 && segments[sessionsIndex - 2] === 'agents') {
+      return segments[sessionsIndex - 1] || null;
+    }
+    return null;
+  }
+
+  private startBackgroundBackfill(): void {
+    if (this.backgroundBackfillStarted) return;
+    this.backgroundBackfillStarted = true;
+    const timer = setTimeout(() => {
+      void this.indexAllConversations().catch(error => {
+        console.warn('[ConversationSearchService] Background index backfill failed', error);
+      });
+    }, 0);
+    timer.unref?.();
   }
 
   /**
@@ -134,6 +202,9 @@ export class ConversationSearchService {
     if (!db) {
       return [];
     }
+    // Search the durable index immediately. Older unindexed sessions are backfilled once in a
+    // paced background pass; live writes arrive through the timeline change subscription above.
+    this.startBackgroundBackfill();
     const searchQuery = this.sanitizeQuery(query);
 
     if (!searchQuery) {
@@ -242,10 +313,11 @@ export class ConversationSearchService {
         return stats;
       }
 
-      const agents = fs.readdirSync(agentsPath).filter(name => {
-        const agentPath = path.join(agentsPath, name);
-        return fs.statSync(agentPath).isDirectory();
-      });
+      const agents = (await fs.promises.readdir(agentsPath, { withFileTypes: true }))
+        .filter(entry => entry.isDirectory())
+        .map(entry => entry.name);
+
+      let visitedSessions = 0;
 
       for (const agentId of agents) {
         const sessionsPath = path.join(agentsPath, agentId, 'sessions');
@@ -253,10 +325,9 @@ export class ConversationSearchService {
           continue;
         }
 
-        const sessionDirs = fs.readdirSync(sessionsPath).filter(name => {
-          const sessionPath = path.join(sessionsPath, name);
-          return fs.statSync(sessionPath).isDirectory();
-        });
+        const sessionDirs = (await fs.promises.readdir(sessionsPath, { withFileTypes: true }))
+          .filter(entry => entry.isDirectory())
+          .map(entry => entry.name);
 
         for (const sessionId of sessionDirs) {
           try {
@@ -265,6 +336,10 @@ export class ConversationSearchService {
               stats.indexed++;
             } else if (result === 'skipped') {
               stats.skipped++;
+            }
+            visitedSessions += 1;
+            if (visitedSessions % BACKFILL_YIELD_EVERY === 0) {
+              await new Promise(resolve => setTimeout(resolve, BACKFILL_YIELD_MS));
             }
           } catch (error) {
             stats.errors++;
@@ -293,14 +368,12 @@ export class ConversationSearchService {
   private async indexSession(
     db: DatabaseType,
     agentId: string,
-    sessionId: string
+    sessionId: string,
+    explicitSessionPath?: string
   ): Promise<'indexed' | 'skipped'> {
-    const sessionPath = this.storageManager.getFullFilePath([
-      'agents',
-      agentId,
-      'sessions',
-      sessionId,
-    ]);
+    const sessionPath =
+      explicitSessionPath ??
+      this.storageManager.getFullFilePath(['agents', agentId, 'sessions', sessionId]);
     if (!hasSessionTimelineEntries(sessionPath)) {
       return 'skipped';
     }
@@ -567,6 +640,11 @@ export class ConversationSearchService {
    * Close the database connection
    */
   close(): void {
+    this.unsubscribeTimelineChanges();
+    if (this.pendingSessionTimer) {
+      clearTimeout(this.pendingSessionTimer);
+      this.pendingSessionTimer = null;
+    }
     if (this.db) {
       this.db.close();
       this.db = null;

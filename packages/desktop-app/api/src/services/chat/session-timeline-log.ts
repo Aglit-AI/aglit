@@ -56,6 +56,26 @@ type ReadTimelineOptions = {
   predicate?: (entry: SessionTimelineLogEntry) => boolean;
 };
 
+type SessionTimelineChangedListener = (sessionPath: string) => void;
+const sessionTimelineChangedListeners = new Set<SessionTimelineChangedListener>();
+
+export const subscribeToSessionTimelineChanges = (
+  listener: SessionTimelineChangedListener
+): (() => void) => {
+  sessionTimelineChangedListeners.add(listener);
+  return () => sessionTimelineChangedListeners.delete(listener);
+};
+
+const notifySessionTimelineChanged = (sessionPath: string): void => {
+  for (const listener of sessionTimelineChangedListeners) {
+    try {
+      listener(sessionPath);
+    } catch (error) {
+      console.warn('[SessionTimelineLog] Timeline change listener failed', error);
+    }
+  }
+};
+
 const emptyCounts = (): TimelineRoleCounts => ({
   user: 0,
   assistant: 0,
@@ -470,6 +490,8 @@ export const appendSessionTimelineEntry = (
     activeChunkId: updatedChunk.chunkId,
     chunks: updatedChunks,
   });
+
+  notifySessionTimelineChanged(sessionPath);
 
   return normalizedEntry;
 };
