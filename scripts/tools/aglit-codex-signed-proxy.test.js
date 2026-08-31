@@ -614,3 +614,112 @@ test('signed Codex proxy cancels an upstream HTTP/2 stream when the downstream c
     await close(upstream);
   }
 });
+
+test('signed Codex proxy keeps concurrent HTTP/2 streams alive when one downstream client disconnects', async () => {
+  let sessionCount = 0;
+  let resolveCancelledStreamStarted;
+  let resolveCancelledStreamClosed;
+  let resolveSurvivingStreamStarted;
+  const cancelledStreamStarted = new Promise(resolve => {
+    resolveCancelledStreamStarted = resolve;
+  });
+  const cancelledStreamClosed = new Promise(resolve => {
+    resolveCancelledStreamClosed = resolve;
+  });
+  const survivingStreamStarted = new Promise(resolve => {
+    resolveSurvivingStreamStarted = resolve;
+  });
+  const upstream = http2.createServer();
+  upstream.on('session', () => {
+    sessionCount += 1;
+  });
+  upstream.on('stream', (stream, headers) => {
+    if (headers[':path'] === '/cancel-before-headers') {
+      stream.once('close', resolveCancelledStreamClosed);
+      resolveCancelledStreamStarted();
+      return;
+    }
+    if (headers[':path'] === '/must-survive') {
+      resolveSurvivingStreamStarted();
+      setTimeout(() => {
+        if (stream.closed || stream.destroyed) return;
+        stream.respond({ ':status': 200, 'content-type': 'application/json' });
+        stream.end(JSON.stringify({ ok: true }));
+      }, 100);
+    }
+  });
+  await listen(upstream);
+
+  const proxyPort = await getFreePort();
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const privateKeyBase64 = privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64');
+  const proxy = spawn(process.execPath, ['scripts/tools/aglit-codex-signed-proxy.js'], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY: privateKeyBase64,
+      AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2: '1',
+      AGLIT_CODEX_SIGNED_PROXY_HTTP2_SESSION_COUNT: '1',
+      AGLIT_CODEX_SIGNED_PROXY_PORT: String(proxyPort),
+      MODEL_WORKER_BASE_URL: `http://127.0.0.1:${upstream.address().port}`,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+  let stderr = '';
+  proxy.stderr.on('data', chunk => {
+    stderr += chunk.toString();
+  });
+
+  try {
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(
+        () => reject(new Error(`proxy startup timed out: ${stderr}`)),
+        5_000
+      );
+      proxy.stdout.on('data', chunk => {
+        if (chunk.toString().includes(`http://127.0.0.1:${proxyPort}`)) {
+          clearTimeout(timeout);
+          resolve();
+        }
+      });
+      proxy.once('exit', code => {
+        clearTimeout(timeout);
+        reject(new Error(`proxy exited early with code ${code}: ${stderr}`));
+      });
+    });
+
+    const cancelledRequest = http.get(
+      `http://127.0.0.1:${proxyPort}/cancel-before-headers`
+    );
+    cancelledRequest.on('error', () => {
+      // Expected after the test deliberately disconnects this downstream client.
+    });
+    await cancelledStreamStarted;
+
+    const survivingResponse = fetch(`http://127.0.0.1:${proxyPort}/must-survive`);
+    await survivingStreamStarted;
+    cancelledRequest.destroy();
+    await Promise.race([
+      cancelledStreamClosed,
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error('cancelled upstream stream stayed open')), 2_000)
+      ),
+    ]);
+
+    const response = await survivingResponse;
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { ok: true });
+    assert.equal(sessionCount, 1);
+
+    const health = await fetch(`http://127.0.0.1:${proxyPort}/health`).then(result =>
+      result.json()
+    );
+    assert.equal(health.upstreamConnectedSessionCount, 1);
+    assert.equal(health.upstreamActiveStreams, 0);
+    assert.equal(health.upstreamQueuedRequests, 0);
+  } finally {
+    proxy.kill('SIGTERM');
+    await close(upstream);
+  }
+});

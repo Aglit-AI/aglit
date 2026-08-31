@@ -469,7 +469,8 @@ function createHttp2SessionPool(targetBaseUrl, options = {}) {
             }
           } catch (error) {
             lastRequestError = error;
-            invalidate(client);
+            if (signal?.aborted) throw error;
+            if (client.closed || client.destroyed) invalidate(client, error);
           }
         }
         throw lastRequestError || new Error('HTTP/2 upstream request failed.');
