@@ -31,3 +31,8 @@ export const shouldStopIdlePersistentPublisher = (input: {
   orchestrationScopeCount: number;
   requestedViewerCount: number;
 }): boolean => input.orchestrationScopeCount === 0 && input.requestedViewerCount === 0;
+
+export const isPersistentPublisherScopeExpired = (
+  lastSeenAt: number | undefined,
+  expiryCutoff: number
+): boolean => (lastSeenAt ?? 0) < expiryCutoff;

@@ -17,6 +17,7 @@ import type { PersistentDesktopPublisherBridge } from './persistent-desktop-publ
 import { capturePersistentDesktopWithRetry } from './persistent-desktop-publisher-capture';
 import type { PersistentDesktopPublisherOrchestration } from './persistent-desktop-publisher-lifecycle';
 import {
+  isPersistentPublisherScopeExpired,
   selectPersistentPublisherViewersToKeep,
   shouldStopIdlePersistentPublisher,
 } from './persistent-desktop-publisher-viewers';
@@ -354,7 +355,7 @@ const pollOrchestration = async () => {
     const discoveredViewerSessionIds = new Set<string>();
     const scopeExpiry = Date.now() - ORCHESTRATION_SCOPE_TTL_MS;
     for (const scopeKey of [...orchestrationScopes.keys()]) {
-      if ((orchestrationScopeSeenAt.get(scopeKey) ?? 0) >= scopeExpiry) {
+      if (isPersistentPublisherScopeExpired(orchestrationScopeSeenAt.get(scopeKey), scopeExpiry)) {
         const stillRequested = [...requestedViewers.values()].some(
           request => orchestrationScopeKey(request) === scopeKey
         );

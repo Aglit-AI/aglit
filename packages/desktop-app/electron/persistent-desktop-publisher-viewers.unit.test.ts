@@ -1,4 +1,5 @@
 import {
+  isPersistentPublisherScopeExpired,
   selectPersistentPublisherViewersToKeep,
   shouldStopIdlePersistentPublisher,
 } from './persistent-desktop-publisher-viewers';
@@ -84,5 +85,14 @@ describe('selectPersistentPublisherViewersToKeep', () => {
         requestedViewerCount: 0,
       })
     ).toBe(true);
+  });
+});
+
+describe('isPersistentPublisherScopeExpired', () => {
+  it('keeps fresh scopes and expires only timestamps older than the cutoff', () => {
+    expect(isPersistentPublisherScopeExpired(10_000, 9_000)).toBe(false);
+    expect(isPersistentPublisherScopeExpired(9_000, 9_000)).toBe(false);
+    expect(isPersistentPublisherScopeExpired(8_999, 9_000)).toBe(true);
+    expect(isPersistentPublisherScopeExpired(undefined, 9_000)).toBe(true);
   });
 });
