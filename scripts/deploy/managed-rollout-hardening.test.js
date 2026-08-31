@@ -189,6 +189,28 @@ test('committed-source dependency reuse prefers completed trees over interrupted
     /Number\(right\.completed\) - Number\(left\.completed\) \|\| right\.mtimeMs - left\.mtimeMs/
   );
   assert.match(selection, /completed: candidate\.completed/);
+  assert.match(selection, /buildOutputsCompleted: candidate\.buildOutputsCompleted/);
+});
+
+test('committed-source reuse seeds managed build outputs beside dependencies', () => {
+  const seeding = deployScript.match(
+    /const COMMITTED_SOURCE_REUSABLE_BUILD_OUTPUTS[\s\S]*?(?=\nfunction readCommittedSourceManifest)/
+  )?.[0];
+  assert.ok(seeding, 'committed-source build output seeding helper must exist');
+  assert.match(seeding, /packages\/desktop-app\/dist-electron/);
+  assert.match(seeding, /packages\/desktop-app\/dist/);
+  assert.match(seeding, /packages\/types\/dist/);
+  assert.match(seeding, /spawnSync\('cp', \['-cR'/);
+  assert.match(deployScript, /seedCommittedSourceBuildOutputs\(\{/);
+});
+
+test('runtime-only managed deltas can skip UI in a clean committed-source checkout', () => {
+  const build = deployScript.match(
+    /function buildManagedFastPathArtifacts[\s\S]*?(?=\nfunction isManagedUnpackedRuntimeOnlyEligible)/
+  )?.[0];
+  assert.ok(build, 'managed fast-path builder must exist');
+  assert.match(build, /!fs\.existsSync\(existingUiIndex\) && !useUnpackedRuntimeOnly/);
+  assert.match(build, /the guest preserves its active UI/);
 });
 
 test('committed-source retention keeps one reusable tree beside the active rollout', () => {
@@ -197,7 +219,12 @@ test('committed-source retention keeps one reusable tree beside the active rollo
     /function pruneCommittedSourcePayloads[\s\S]*?(?=\nfunction pruneCommittedSourceCacheForDiskPressure)/
   )?.[0];
   assert.ok(pruning, 'committed-source pruning helper must exist');
-  assert.match(pruning, /retainedSources\.add\(activeStageId\)/);
+  assert.match(pruning, /new Set\(\[activeStageId\]\)/);
+  assert.match(pruning, /entry\.name !== activeStageId/);
+  assert.match(pruning, /source', 'node_modules'/);
+  assert.match(pruning, /Number\(right\.manifest\?\.status === 'completed'\)/);
+  assert.match(pruning, /slice\(0, COMMITTED_SOURCE_CACHE_ENTRIES_TO_KEEP\)/);
+  assert.match(pruning, /retainedSources\.add\(entry\.name\)/);
 });
 
 test('managed public API recovery skips guest packaging after committed-source handoff', () => {

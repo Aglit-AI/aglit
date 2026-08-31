@@ -4496,12 +4496,16 @@ function buildManagedFastPathArtifacts({
   const skipManagedUiBuild = process.env.AGLIT_MANAGED_FAST_SKIP_UI_BUILD === '1';
   if (skipManagedUiBuild) {
     const existingUiIndex = path.join(DESKTOP_APP_DIR, 'dist', 'index.html');
-    if (!fs.existsSync(existingUiIndex)) {
+    if (!fs.existsSync(existingUiIndex) && !useUnpackedRuntimeOnly) {
       throw new Error(
         'AGLIT_MANAGED_FAST_SKIP_UI_BUILD=1 requires an existing desktop dist/index.html.'
       );
     }
-    log('Skipping build-ui for managed fast path by explicit API-only deploy override.');
+    log(
+      useUnpackedRuntimeOnly && !fs.existsSync(existingUiIndex)
+        ? 'Skipping build-ui for runtime-only managed delta; the guest preserves its active UI.'
+        : 'Skipping build-ui for managed fast path by explicit API-only deploy override.'
+    );
   } else if (shouldRunManagedDesktopTarget('build-ui', targetChangedFiles)) {
     run('pnpm run clean:dist', { env, cwd: DESKTOP_APP_DIR });
     cleanedDist = true;
@@ -9633,6 +9637,7 @@ function findReusableCommittedSourceDependencies({
         stageRoot,
         manifest,
         completed: manifest?.status === 'completed' || manifest?.dependenciesStatus === 'completed',
+        buildOutputsCompleted: manifest?.status === 'completed',
         mtimeMs: fs.statSync(stageRoot).mtimeMs,
       };
     })
@@ -9663,6 +9668,7 @@ function findReusableCommittedSourceDependencies({
     ? {
         sourceRoot: candidate.manifest.sourceRoot,
         completed: candidate.completed,
+        buildOutputsCompleted: candidate.buildOutputsCompleted,
       }
     : null;
 }
@@ -9700,6 +9706,43 @@ function seedCommittedSourceDependencies({ sourceRoot, reusableSourceRoot }) {
       warn(
         `Unable to clone reusable dependency tree ${relativePath}; pnpm will repair it normally.`
       );
+      fs.rmSync(destination, { recursive: true, force: true });
+      continue;
+    }
+    seeded += 1;
+  }
+  return seeded;
+}
+
+const COMMITTED_SOURCE_REUSABLE_BUILD_OUTPUTS = [
+  'packages/types/dist',
+  'packages/crypto/dist',
+  'packages/sdk/dist',
+  'packages/public-api-client/dist',
+  'packages/aglit-workspace/dist',
+  'packages/enterprise-workspace/dist',
+  'packages/desktop-app/dist',
+  'packages/desktop-app/api/dist',
+  'packages/desktop-app/dist-electron',
+];
+
+function seedCommittedSourceBuildOutputs({ sourceRoot, reusableSourceRoot }) {
+  if (!reusableSourceRoot || process.platform !== 'darwin') {
+    return 0;
+  }
+  let seeded = 0;
+  for (const relativePath of COMMITTED_SOURCE_REUSABLE_BUILD_OUTPUTS) {
+    const reusableOutput = path.join(reusableSourceRoot, relativePath);
+    const destination = path.join(sourceRoot, relativePath);
+    if (!fs.existsSync(reusableOutput) || fs.existsSync(destination)) {
+      continue;
+    }
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
+    const clone = spawnSync('cp', ['-cR', reusableOutput, destination], {
+      stdio: 'ignore',
+    });
+    if (clone.status !== 0) {
+      warn(`Unable to clone reusable build output ${relativePath}; it will be rebuilt.`);
       fs.rmSync(destination, { recursive: true, force: true });
       continue;
     }
@@ -9924,16 +9967,33 @@ function pruneCommittedSourcePayloads(committedSourceRoot, activeStageId) {
     .filter(entry => entry.isDirectory() && !entry.name.endsWith('.lock'))
     .map(entry => {
       const stageRoot = path.join(committedSourceRoot, entry.name);
-      return { entry, stageRoot, mtimeMs: fs.statSync(stageRoot).mtimeMs };
+      return {
+        entry,
+        stageRoot,
+        manifest: readCommittedSourceManifest(
+          path.join(stageRoot, 'committed-source-manifest.json')
+        ),
+        mtimeMs: fs.statSync(stageRoot).mtimeMs,
+      };
     })
     .sort((left, right) => right.mtimeMs - left.mtimeMs);
-  const retainedSources = new Set(
-    stages
-      .filter(({ entry }) => entry.name === activeStageId || entry.name.startsWith('cache-'))
-      .slice(0, COMMITTED_SOURCE_CACHE_ENTRIES_TO_KEEP)
-      .map(({ entry }) => entry.name)
-  );
-  retainedSources.add(activeStageId);
+  const retainedSources = new Set([activeStageId]);
+  const reusableStages = stages
+    .filter(
+      ({ entry, stageRoot, manifest }) =>
+        entry.name !== activeStageId &&
+        entry.name.startsWith('cache-') &&
+        (manifest?.status === 'completed' || manifest?.dependenciesStatus === 'completed') &&
+        fs.existsSync(path.join(stageRoot, 'source', 'node_modules'))
+    )
+    .sort(
+      (left, right) =>
+        Number(right.manifest?.status === 'completed') -
+          Number(left.manifest?.status === 'completed') || right.mtimeMs - left.mtimeMs
+    );
+  for (const { entry } of reusableStages.slice(0, COMMITTED_SOURCE_CACHE_ENTRIES_TO_KEEP)) {
+    retainedSources.add(entry.name);
+  }
   const detachedRemovalPaths = [];
   for (const { entry, stageRoot } of stages) {
     if (!retainedSources.has(entry.name)) {
@@ -10195,6 +10255,12 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
         sourceRoot,
         reusableSourceRoot: reusableDependencies?.sourceRoot,
       });
+      const seededBuildOutputs = seedCommittedSourceBuildOutputs({
+        sourceRoot,
+        reusableSourceRoot: reusableDependencies?.buildOutputsCompleted
+          ? reusableDependencies.sourceRoot
+          : null,
+      });
       reusedDependencyTree =
         reusableDependencies?.completed === true &&
         seededDependencyTrees > 0 &&
@@ -10204,6 +10270,11 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
           `Seeded ${seededDependencyTrees} isolated dependency trees from a ${
             reusableDependencies?.completed ? 'completed' : 'recoverable interrupted'
           } committed-source cache with the same lockfile.`
+        );
+      }
+      if (seededBuildOutputs > 0) {
+        log(
+          `Seeded ${seededBuildOutputs} managed build output trees from the reusable committed-source cache.`
         );
       }
       archivedDeployScriptSha256 = sha256Path(sourceDeployScript);
@@ -10774,10 +10845,10 @@ async function main() {
           !skipPublicApiRemoteAccessDeploy &&
           shouldDeployPublicApiRemoteAccessBundleForManagedRollout(managedRolloutChangedFiles)
         ) {
-        deployPublicApiRemoteAccessBundle({
-          isDryRun: true,
-          changedFiles: managedRolloutChangedFiles,
-        });
+          deployPublicApiRemoteAccessBundle({
+            isDryRun: true,
+            changedFiles: managedRolloutChangedFiles,
+          });
         }
         log('Would sync managed device registry to KV');
         log('Would sync model proxy allowlist to KV');
