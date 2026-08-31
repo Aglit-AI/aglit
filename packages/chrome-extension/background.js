@@ -4290,7 +4290,6 @@ chrome.downloads.onChanged.addListener(delta => {
 // Listen for messages from the desktop app via native messaging
 
 const NATIVE_HOSTS = {
-  legacy: 'com.aglit.ai.chrome_bridge',
   dev: 'com.aglit.ai.chrome_bridge.dev',
   prod: 'com.aglit.ai.chrome_bridge.prod',
 };
@@ -4337,9 +4336,7 @@ function purgeExpiredNativeMessageResultCache(now = Date.now()) {
 function getNativeHostCandidates() {
   const manifest = chrome.runtime.getManifest();
   const isStoreBuild = typeof manifest?.update_url === 'string' && manifest.update_url.length > 0;
-  return isStoreBuild
-    ? [NATIVE_HOSTS.prod, NATIVE_HOSTS.legacy, NATIVE_HOSTS.dev]
-    : [NATIVE_HOSTS.dev, NATIVE_HOSTS.legacy, NATIVE_HOSTS.prod];
+  return isStoreBuild ? [NATIVE_HOSTS.prod] : [NATIVE_HOSTS.dev];
 }
 
 function getConnectedNativeHostNames() {

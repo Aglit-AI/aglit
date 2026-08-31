@@ -26,6 +26,7 @@ describe('buildDarwinNativeHostWrapper', () => {
       fallbackNodePath: "/tmp/old generation/node's runtime",
       hostScriptPath: '/tmp/chrome-native-host.js',
       userDataPath: '/tmp/Aglit AI',
+      mode: 'prod',
     });
 
     expect(wrapper).toContain('current/*.app-path');
@@ -33,6 +34,18 @@ describe('buildDarwinNativeHostWrapper', () => {
     expect(wrapper).toContain('/generations/*/Aglit\\ AI.app');
     expect(wrapper).toContain("fallback_node='/tmp/old generation/node'\"'\"'s runtime'");
     expect(wrapper).toContain('exec "$runtime_node" "$host_script"');
+  });
+
+  it('keeps dev wrappers pinned to the dev runtime', () => {
+    const wrapper = buildDarwinNativeHostWrapper({
+      fallbackNodePath: '/tmp/dev/runtime/node',
+      hostScriptPath: '/tmp/chrome-native-host.js',
+      userDataPath: '/tmp/Aglit AI (Dev)',
+      mode: 'dev',
+    });
+
+    expect(wrapper).not.toContain('current/*.app-path');
+    expect(wrapper).toContain("fallback_node='/tmp/dev/runtime/node'");
   });
 });
 
@@ -43,6 +56,8 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
   let originalDarwinChromeBootstrap: string | undefined;
   let originalPreferredChromeProfileEmail: string | undefined;
   let originalPreferredChromeProfileDirectory: string | undefined;
+  let originalCrossInstallNativeHost: string | undefined;
+  let originalNativeHostOwner: string | undefined;
 
   beforeEach(() => {
     tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chrome-host-fallback-'));
@@ -51,11 +66,15 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
     originalDarwinChromeBootstrap = process.env.AGLIT_ALLOW_DARWIN_CHROME_BOOTSTRAP;
     originalPreferredChromeProfileEmail = process.env.AGLIT_PREFERRED_CHROME_PROFILE_EMAIL;
     originalPreferredChromeProfileDirectory = process.env.AGLIT_CHROME_PROFILE_DIRECTORY;
+    originalCrossInstallNativeHost = process.env.AGLIT_ALLOW_CROSS_INSTALL_NATIVE_HOST;
+    originalNativeHostOwner = process.env.AGLIT_NATIVE_HOST_OWNER;
     process.env.AGLIT_USER_DATA_PATH = path.join(tempRoot, 'Aglit AI');
     delete process.env.AGLIT_SMOKE_ALLOW_NATIVE_HOST_MANIFEST_REFRESH;
     delete process.env.AGLIT_ALLOW_DARWIN_CHROME_BOOTSTRAP;
     delete process.env.AGLIT_PREFERRED_CHROME_PROFILE_EMAIL;
     delete process.env.AGLIT_CHROME_PROFILE_DIRECTORY;
+    delete process.env.AGLIT_ALLOW_CROSS_INSTALL_NATIVE_HOST;
+    delete process.env.AGLIT_NATIVE_HOST_OWNER;
   });
 
   afterEach(() => {
@@ -83,6 +102,16 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
       delete process.env.AGLIT_CHROME_PROFILE_DIRECTORY;
     } else {
       process.env.AGLIT_CHROME_PROFILE_DIRECTORY = originalPreferredChromeProfileDirectory;
+    }
+    if (originalCrossInstallNativeHost === undefined) {
+      delete process.env.AGLIT_ALLOW_CROSS_INSTALL_NATIVE_HOST;
+    } else {
+      process.env.AGLIT_ALLOW_CROSS_INSTALL_NATIVE_HOST = originalCrossInstallNativeHost;
+    }
+    if (originalNativeHostOwner === undefined) {
+      delete process.env.AGLIT_NATIVE_HOST_OWNER;
+    } else {
+      process.env.AGLIT_NATIVE_HOST_OWNER = originalNativeHostOwner;
     }
     fs.rmSync(tempRoot, { recursive: true, force: true });
     jest.restoreAllMocks();
@@ -119,6 +148,7 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
   });
 
   it('discovers a trusted cross-install native host in legacy range when preferred range is empty', async () => {
+    process.env.AGLIT_ALLOW_CROSS_INSTALL_NATIVE_HOST = '1';
     const service = new ChromeExtensionService() as unknown as PrivateChromeExtensionService;
     const expectedUserDataPath = path.join(tempRoot, 'Aglit AI');
     const trustedForeignPath = path.join(tempRoot, 'Aglit AI (Dev)');
@@ -157,6 +187,7 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
   });
 
   it('keeps an in-range trusted cross-install port from port file instead of rejecting it', async () => {
+    process.env.AGLIT_ALLOW_CROSS_INSTALL_NATIVE_HOST = '1';
     const service = new ChromeExtensionService() as unknown as PrivateChromeExtensionService;
     const expectedUserDataPath = path.join(tempRoot, 'Aglit AI');
     const trustedForeignPath = path.join(tempRoot, 'Aglit AI (Dev)');
@@ -185,6 +216,7 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
   });
 
   it('uses a trusted connected packaged host from dev discovery', async () => {
+    process.env.AGLIT_ALLOW_CROSS_INSTALL_NATIVE_HOST = '1';
     process.env.AGLIT_USER_DATA_PATH = path.join(tempRoot, 'Aglit AI (Dev)');
     const service = new ChromeExtensionService() as unknown as PrivateChromeExtensionService;
     const expectedUserDataPath = path.join(tempRoot, 'Aglit AI (Dev)');
@@ -219,7 +251,7 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
     expect(findHealthySpy).toHaveBeenCalledWith(49300, 49310);
   });
 
-  it('uses a trusted packaged host port file in dev', async () => {
+  it('rejects a foreign packaged host port file in dev by default', async () => {
     process.env.AGLIT_USER_DATA_PATH = path.join(tempRoot, 'Aglit AI (Dev)');
     const service = new ChromeExtensionService() as unknown as PrivateChromeExtensionService;
     const expectedUserDataPath = path.join(tempRoot, 'Aglit AI (Dev)');
@@ -244,27 +276,22 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
 
     const resolvedPort = await service.resolveNativeHostPort();
 
-    expect(resolvedPort).toBe(49305);
-    expect(discoverSpy).not.toHaveBeenCalled();
+    expect(resolvedPort).toBeNull();
+    expect(discoverSpy).toHaveBeenCalled();
   });
 
   it('installs only dev-owned native host names in dev mode', async () => {
+    process.env.AGLIT_NATIVE_HOST_OWNER = 'dev';
     process.env.AGLIT_USER_DATA_PATH = path.join(tempRoot, 'Aglit AI (Dev)');
     const service = new ChromeExtensionService() as unknown as PrivateChromeExtensionService;
 
-    expect(service.getNativeHostNamesForInstall()).toEqual([
-      'com.aglit.ai.chrome_bridge.dev',
-      'com.aglit.ai.chrome_bridge',
-    ]);
+    expect(service.getNativeHostNamesForInstall()).toEqual(['com.aglit.ai.chrome_bridge.dev']);
   });
 
   it('installs only prod-owned native host names in prod mode', async () => {
     const service = new ChromeExtensionService() as unknown as PrivateChromeExtensionService;
 
-    expect(service.getNativeHostNamesForInstall()).toEqual([
-      'com.aglit.ai.chrome_bridge.prod',
-      'com.aglit.ai.chrome_bridge',
-    ]);
+    expect(service.getNativeHostNamesForInstall()).toEqual(['com.aglit.ai.chrome_bridge.prod']);
   });
 
   it('matches the stable managed unpacked extension id when selecting a Chrome profile', () => {
@@ -393,6 +420,7 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
   });
 
   it('discovers a connected legacy host when preferred-range host is healthy but disconnected', async () => {
+    process.env.AGLIT_ALLOW_CROSS_INSTALL_NATIVE_HOST = '1';
     const service = new ChromeExtensionService() as unknown as PrivateChromeExtensionService;
     const expectedUserDataPath = path.join(tempRoot, 'Aglit AI');
     const trustedForeignPath = path.join(tempRoot, 'Aglit AI (Dev)');
@@ -445,6 +473,7 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
   });
 
   it('selects a connected trusted packaged host in dev when no exact host exists', async () => {
+    process.env.AGLIT_ALLOW_CROSS_INSTALL_NATIVE_HOST = '1';
     process.env.AGLIT_USER_DATA_PATH = path.join(tempRoot, 'Aglit AI (Dev)');
     const service = new ChromeExtensionService() as unknown as PrivateChromeExtensionService;
     const expectedUserDataPath = path.join(tempRoot, 'Aglit AI (Dev)');

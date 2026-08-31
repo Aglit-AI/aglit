@@ -33,10 +33,10 @@ const MANAGED_EXTENSION_METADATA_RELATIVE_PATH = path.join(
   'metadata.json'
 );
 const NATIVE_HOST_NAMES = {
-  legacy: 'com.aglit.ai.chrome_bridge',
   dev: 'com.aglit.ai.chrome_bridge.dev',
   prod: 'com.aglit.ai.chrome_bridge.prod',
 } as const;
+const LEGACY_NATIVE_HOST_NAME = 'com.aglit.ai.chrome_bridge';
 const SECRET_FILE_NAME = '.extension-secret';
 const EXTENSION_NAMES = ['Aglit AI', 'Aglit AI (Dev)'];
 const NATIVE_HOST_PORT_RANGE = {
@@ -64,6 +64,7 @@ export const buildDarwinNativeHostWrapper = (options: {
   fallbackNodePath: string;
   hostScriptPath: string;
   userDataPath: string;
+  mode: 'dev' | 'prod';
 }): string => {
   const managedDeployRoot = path.join(path.sep, 'Applications', '.aglit-deploys');
   const managedRuntimeRelativePath = path.join(
@@ -74,6 +75,26 @@ export const buildDarwinNativeHostWrapper = (options: {
     'runtime',
     'node'
   );
+
+  const resolveManagedRuntime =
+    options.mode === 'prod'
+      ? `for marker in "$managed_deploy_root"/current/*.app-path; do\n` +
+        `  [ -f "$marker" ] || continue\n` +
+        `  app_path="$(/usr/bin/sed -n '1p' "$marker" 2>/dev/null || true)"\n` +
+        `  case "$app_path" in\n` +
+        `    "$managed_deploy_root"/generations/*/Aglit\\ AI.app) ;;\n` +
+        `    *) continue ;;\n` +
+        `  esac\n` +
+        `  candidate="$app_path/${managedRuntimeRelativePath}"\n` +
+        `  [ -x "$candidate" ] || continue\n` +
+        `  marker_mtime="$(/usr/bin/stat -f '%m' "$marker" 2>/dev/null || echo 0)"\n` +
+        `  case "$marker_mtime" in ''|*[!0-9]*) marker_mtime=0 ;; esac\n` +
+        `  if [ "$marker_mtime" -gt "$latest_mtime" ]; then\n` +
+        `    runtime_node="$candidate"\n` +
+        `    latest_mtime="$marker_mtime"\n` +
+        `  fi\n` +
+        `done\n`
+      : '';
 
   return (
     `#!/bin/bash\n` +
@@ -86,22 +107,7 @@ export const buildDarwinNativeHostWrapper = (options: {
     `host_script=${shellSingleQuote(options.hostScriptPath)}\n` +
     `runtime_node=''\n` +
     `latest_mtime=-1\n` +
-    `for marker in "$managed_deploy_root"/current/*.app-path; do\n` +
-    `  [ -f "$marker" ] || continue\n` +
-    `  app_path="$(/usr/bin/sed -n '1p' "$marker" 2>/dev/null || true)"\n` +
-    `  case "$app_path" in\n` +
-    `    "$managed_deploy_root"/generations/*/Aglit\\ AI.app) ;;\n` +
-    `    *) continue ;;\n` +
-    `  esac\n` +
-    `  candidate="$app_path/${managedRuntimeRelativePath}"\n` +
-    `  [ -x "$candidate" ] || continue\n` +
-    `  marker_mtime="$(/usr/bin/stat -f '%m' "$marker" 2>/dev/null || echo 0)"\n` +
-    `  case "$marker_mtime" in ''|*[!0-9]*) marker_mtime=0 ;; esac\n` +
-    `  if [ "$marker_mtime" -gt "$latest_mtime" ]; then\n` +
-    `    runtime_node="$candidate"\n` +
-    `    latest_mtime="$marker_mtime"\n` +
-    `  fi\n` +
-    `done\n` +
+    resolveManagedRuntime +
     `if [ -z "$runtime_node" ] && [ -x "$fallback_node" ]; then\n` +
     `  runtime_node="$fallback_node"\n` +
     `fi\n` +
@@ -164,6 +170,7 @@ const resolveLinuxChromeExecutablePath = (): string | null =>
 
 type NativeHostPortRange = { start: number; end: number };
 type NativeHostPortRangeKey = keyof typeof NATIVE_HOST_PORT_RANGE;
+type NativeHostOwnerMode = 'dev' | 'prod';
 
 interface NativeHostProbeResult {
   ok: boolean;
@@ -1765,15 +1772,41 @@ export class ChromeExtensionService {
   }
 
   private allowCrossInstallNativeHostFallback(): boolean {
-    // Chrome owns one native-messaging connection per extension profile. When local dev and the
-    // packaged runtime coexist, whichever runtime the extension connected to is the shared browser
-    // bridge. Both endpoints are local, user-owned Aglit installations, so dev must be able to use
-    // that already-connected bridge instead of reporting the extension as unavailable.
-    return true;
+    // Cross-install routing is never inferred from a path that merely looks trusted. Smoke probes
+    // may opt in explicitly; normal dev/prod traffic must resolve its own named host and userData.
+    return process.env.AGLIT_ALLOW_CROSS_INSTALL_NATIVE_HOST === '1';
   }
 
   private getExpectedUserDataPathForHost(): string {
-    return this.normalizePathForComparison(PathManager.getUserDataPath());
+    const currentUserDataPath = PathManager.getUserDataPath();
+    const normalizedCurrentUserDataPath = this.normalizePathForComparison(currentUserDataPath);
+    // Smoke runtimes own isolated port ranges and must never be redirected to the shared
+    // production owner. Keeping their expected path local is what makes the manifest-mutation
+    // guard below deterministic during canary/release validation.
+    if (
+      normalizedCurrentUserDataPath.includes('aglit-smoke-canary-userdata') ||
+      normalizedCurrentUserDataPath.includes('aglit smoke canary userdata') ||
+      normalizedCurrentUserDataPath.includes('aglit-smoke-release-userdata') ||
+      normalizedCurrentUserDataPath.includes('aglit smoke release userdata')
+    ) {
+      return normalizedCurrentUserDataPath;
+    }
+    const currentMode: NativeHostOwnerMode = this.isDevUserDataPath() ? 'dev' : 'prod';
+    if (this.getNativeHostOwnerMode() === currentMode) {
+      return normalizedCurrentUserDataPath;
+    }
+    return this.normalizePathForComparison(path.join(path.dirname(currentUserDataPath), 'Aglit AI'));
+  }
+
+  private getNativeHostOwnerMode(): NativeHostOwnerMode {
+    const configured = process.env.AGLIT_NATIVE_HOST_OWNER?.trim().toLowerCase();
+    if (configured === 'dev' || configured === 'prod') {
+      return configured;
+    }
+    // The authenticated shared Chrome profile uses the signed store extension. Its stable native
+    // host is production-owned even while the local dev API is the caller. Unpacked extension
+    // development opts into the isolated dev host explicitly with AGLIT_NATIVE_HOST_OWNER=dev.
+    return 'prod';
   }
 
   private getNativeHostPortRangeKey(): NativeHostPortRangeKey {
@@ -1790,7 +1823,7 @@ export class ChromeExtensionService {
     ) {
       return 'smokeRelease';
     }
-    return this.isDevUserDataPath() ? 'dev' : 'prod';
+    return this.getNativeHostOwnerMode();
   }
 
   private getNativeHostPortRange(): NativeHostPortRange {
@@ -1798,14 +1831,11 @@ export class ChromeExtensionService {
   }
 
   private getPreferredNativeHostName(): string {
-    return this.isDevUserDataPath() ? NATIVE_HOST_NAMES.dev : NATIVE_HOST_NAMES.prod;
+    return this.getNativeHostOwnerMode() === 'dev' ? NATIVE_HOST_NAMES.dev : NATIVE_HOST_NAMES.prod;
   }
 
   private getNativeHostNamesForInstall(): string[] {
-    if (this.isDevUserDataPath()) {
-      return [NATIVE_HOST_NAMES.dev, NATIVE_HOST_NAMES.legacy];
-    }
-    return [NATIVE_HOST_NAMES.prod, NATIVE_HOST_NAMES.legacy];
+    return [this.getPreferredNativeHostName()];
   }
 
   private async findHealthyNativeHostPorts(
@@ -2532,6 +2562,14 @@ export class ChromeExtensionService {
         return { success: true };
       }
 
+      const currentMode: NativeHostOwnerMode = this.isDevUserDataPath() ? 'dev' : 'prod';
+      if (this.getNativeHostOwnerMode() !== currentMode) {
+        console.log(
+          `🔒 [ChromeExtensionService] Native host is owned by ${this.getNativeHostOwnerMode()}; ${currentMode} caller will not overwrite its manifest`
+        );
+        return { success: true };
+      }
+
       const platform = process.platform;
 
       // Path to the native messaging host script
@@ -2572,6 +2610,7 @@ export class ChromeExtensionService {
                 fallbackNodePath: nodePath,
                 hostScriptPath: effectiveHostScriptPath,
                 userDataPath,
+                mode: currentMode,
               })
             : `#!/bin/bash\n` +
               `set -euo pipefail\n` +
@@ -2686,6 +2725,28 @@ export class ChromeExtensionService {
           const manifestDir = path.dirname(manifestPath);
           await fs.promises.mkdir(manifestDir, { recursive: true });
           await fs.promises.writeFile(manifestPath, JSON.stringify(manifest, null, 2), 'utf-8');
+        }
+      }
+
+      // The extension now selects one explicit dev/prod host. Remove the former shared manifest so
+      // an old install cannot silently redirect either mode into whichever app wrote it last.
+      if (platform === 'darwin' || platform === 'linux') {
+        const legacyPaths = Array.from(manifestPathMap.values())
+          .flat()
+          .map(manifestPath => path.join(path.dirname(manifestPath), `${LEGACY_NATIVE_HOST_NAME}.json`));
+        await Promise.all(legacyPaths.map(legacyPath => fs.promises.rm(legacyPath, { force: true })));
+      } else if (platform === 'win32') {
+        const legacyManifestPath = path.join(
+          this.storageManager.getFullFilePath(['chrome-native-host'], { ensureDirectory: true }),
+          `${LEGACY_NATIVE_HOST_NAME}.json`
+        );
+        await fs.promises.rm(legacyManifestPath, { force: true });
+        for (const hive of ['HKCU', 'HKLM']) {
+          try {
+            await execAsync(`reg delete \"${hive}\\Software\\Google\\Chrome\\NativeMessagingHosts\\${LEGACY_NATIVE_HOST_NAME}\" /f`);
+          } catch {
+            // Missing migration key is the expected steady state.
+          }
         }
       }
 
