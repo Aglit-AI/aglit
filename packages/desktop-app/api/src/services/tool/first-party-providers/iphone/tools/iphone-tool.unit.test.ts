@@ -19,6 +19,7 @@ const resultText = (result: Awaited<ReturnType<IphoneTool['execute']>>): string 
 describe('IphoneTool device access', () => {
   const originalFetch = global.fetch;
   const originalManagedDeviceId = process.env.AGLIT_MANAGED_DEVICE_ID;
+  const originalManagedDeviceRegistryFile = process.env.AGLIT_MANAGED_DEVICE_REGISTRY_FILE;
   const originalUserDataPath = process.env.AGLIT_USER_DATA_PATH;
 
   afterEach(() => {
@@ -27,6 +28,11 @@ describe('IphoneTool device access', () => {
       delete process.env.AGLIT_MANAGED_DEVICE_ID;
     } else {
       process.env.AGLIT_MANAGED_DEVICE_ID = originalManagedDeviceId;
+    }
+    if (originalManagedDeviceRegistryFile === undefined) {
+      delete process.env.AGLIT_MANAGED_DEVICE_REGISTRY_FILE;
+    } else {
+      process.env.AGLIT_MANAGED_DEVICE_REGISTRY_FILE = originalManagedDeviceRegistryFile;
     }
     if (originalUserDataPath === undefined) {
       delete process.env.AGLIT_USER_DATA_PATH;
@@ -92,6 +98,45 @@ describe('IphoneTool device access', () => {
       'http://192.168.2.1:51873/devices',
       expect.any(Object)
     );
+  });
+
+  it('loads the managed registry from the supervised runtime path', async () => {
+    const runtimeDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-iphone-registry-test-'));
+    const registryPath = path.join(runtimeDirectory, 'managed-device-registry.json');
+    fs.writeFileSync(
+      registryPath,
+      JSON.stringify([
+        {
+          deviceId: 'supervised-device',
+          iosDevices: [
+            {
+              udid: 'supervised-udid',
+              bridgeUrl: 'http://192.168.2.1:51873',
+            },
+          ],
+        },
+      ])
+    );
+    process.env.AGLIT_MANAGED_DEVICE_ID = 'supervised-device';
+    process.env.AGLIT_MANAGED_DEVICE_REGISTRY_FILE = registryPath;
+    global.fetch = jest.fn(async () =>
+      textResponse({
+        ok: true,
+        devices: [{ udid: 'supervised-udid', name: 'Physical iPhone' }],
+      })
+    ) as typeof fetch;
+
+    try {
+      const result = await new IphoneTool().execute({ action: 'list' });
+
+      expect(result.isError).toBe(false);
+      expect((result._meta as any)?.result).toMatchObject({
+        bridgeUrl: 'http://192.168.2.1:51873',
+        devices: [{ udid: 'supervised-udid', name: 'Physical iPhone' }],
+      });
+    } finally {
+      fs.rmSync(runtimeDirectory, { recursive: true, force: true });
+    }
   });
 
   it('fails device actions when the host bridge has no connected iPhone', async () => {

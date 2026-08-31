@@ -676,7 +676,9 @@ export class IphoneTool extends BaseTool {
   }
 
   private readManagedDeviceRegistry(): Array<Record<string, any>> {
+    const configuredRegistryPath = process.env.AGLIT_MANAGED_DEVICE_REGISTRY_FILE?.trim();
     const candidates = [
+      ...(configuredRegistryPath ? [path.resolve(configuredRegistryPath)] : []),
       path.resolve(
         __dirname,
         '..',
