@@ -100,11 +100,14 @@ describe('TasksPage responsive controls', () => {
     );
   });
 
-  it('opens New Chat as a mini chat on wide screens and keeps page navigation for small screens', () => {
-    expect(tasksPageSource).toContain('isFloatingChatViewport(window)');
-    expect(tasksPageSource).toContain('runtimeAPI\n        .initSession({');
-    expect(tasksPageSource).toContain('focus: false,');
-    expect(tasksPageSource).toContain("returnView: 'tasks'");
+  it('opens the blank New Chat composer immediately on every viewport', () => {
+    const handlerStart = tasksPageSource.indexOf('const handleOpenNewChatPage');
+    const handlerEnd = tasksPageSource.indexOf('const handleNewTask', handlerStart);
+    const handlerSource = tasksPageSource.slice(handlerStart, handlerEnd);
+
+    expect(handlerSource).not.toContain('isFloatingChatViewport(window)');
+    expect(handlerSource).not.toContain('.initSession({');
+    expect(handlerSource).not.toContain('openMiniChat({');
     expect(tasksPageSource).toContain("view: 'new-chat'");
   });
 
