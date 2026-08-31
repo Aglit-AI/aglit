@@ -1,7 +1,18 @@
 $ErrorActionPreference = 'Stop'
 
 $password = ConvertTo-SecureString 'REDACTED_GUEST_PASSWORD' -AsPlainText -Force
-$credential = New-Object System.Management.Automation.PSCredential('User', $password)
+$credential = $null
+foreach ($candidate in @('User', 'aglit')) {
+  try {
+    $candidateCredential = New-Object System.Management.Automation.PSCredential($candidate, $password)
+    Invoke-Command -VMName 'Aglit-Windows-VM' -Credential $candidateCredential -ScriptBlock { $env:USERNAME } -ErrorAction Stop | Out-Null
+    $credential = $candidateCredential
+    break
+  } catch {}
+}
+if ($null -eq $credential) {
+  throw 'Unable to authenticate to the managed Windows guest as User or aglit'
+}
 
 Invoke-Command -VMName 'Aglit-Windows-VM' -Credential $credential -ScriptBlock {
   $ErrorActionPreference = 'Stop'
@@ -15,7 +26,7 @@ Invoke-Command -VMName 'Aglit-Windows-VM' -Credential $credential -ScriptBlock {
   $script = @'
 const crypto = require('crypto');
 const fs = require('fs');
-const net = require('net');
+const http = require('http');
 
 const configPath = process.env.AGLIT_SDK_IPC_CONFIG_PATH;
 const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
@@ -26,58 +37,50 @@ function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
-function callIpc(request, timeoutMs = 30000) {
+function callHttp(request, timeoutMs = 30000) {
   return new Promise((resolve, reject) => {
-    const id = crypto.randomUUID ? crypto.randomUUID() : crypto.randomBytes(16).toString('hex');
-    const socket = net.createConnection(config.endpoint);
-    let buffer = '';
     let settled = false;
-    let ready = false;
-
-    const finish = (error, result) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      socket.destroy();
-      error ? reject(error) : resolve(result);
-    };
-
-    const timer = setTimeout(() => {
-      finish(new Error(`IPC timeout after ${timeoutMs}ms`));
-    }, timeoutMs);
-
-    socket.setEncoding('utf8');
-    socket.on('connect', () => {
-      socket.write(`${JSON.stringify({ type: 'handshake', token: config.token })}\n`);
-    });
-    socket.on('error', error => finish(error));
-    socket.on('data', chunk => {
-      buffer += chunk;
-      const lines = buffer.split('\n');
-      buffer = lines.pop() || '';
-      for (const raw of lines) {
-        if (!raw.trim()) continue;
-        const message = JSON.parse(raw);
-        if (message.type === 'handshake') {
-          if (message.ok !== true) {
-            finish(new Error(message.error || 'IPC handshake rejected'));
-            return;
-          }
-          ready = true;
-          socket.write(`${JSON.stringify({ id, request })}\n`);
-          continue;
-        }
-        if (!ready || message.id !== id) continue;
-        if (message.ok === false) {
-          finish(new Error(message.error || 'IPC request failed'));
+    const body = JSON.stringify(request.body);
+    const req = http.request({
+      hostname: '127.0.0.1',
+      port: 49117,
+      method: request.method,
+      path: request.path,
+      headers: {
+        Authorization: `Bearer ${config.token}`,
+        'Content-Type': 'application/json',
+        'Content-Length': Buffer.byteLength(body),
+      },
+      timeout: timeoutMs,
+    }, response => {
+      const chunks = [];
+      response.on('data', chunk => chunks.push(chunk));
+      response.on('end', () => {
+        if (settled) return;
+        settled = true;
+        const text = Buffer.concat(chunks).toString('utf8');
+        if ((response.statusCode || 500) >= 300) {
+          reject(new Error(`HTTP ${response.statusCode}: ${text.slice(0, 500)}`));
           return;
         }
-        finish(null, message.result);
-      }
+        try {
+          resolve(JSON.parse(text));
+        } catch (error) {
+          reject(new Error(`Invalid localhost SDK JSON: ${text.slice(0, 500)}`));
+        }
+      });
     });
+    req.on('timeout', () => req.destroy(new Error(`HTTP timeout after ${timeoutMs}ms`)));
+    req.on('error', error => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    });
+    req.end(body);
   });
 }
 
+const timings = [];
 async function executeDesktop(args, reason, timeoutMs = 60000) {
   const request = {
     method: 'POST',
@@ -99,7 +102,12 @@ async function executeDesktop(args, reason, timeoutMs = 60000) {
       },
     },
   };
-  const response = await callIpc(request, timeoutMs);
+  const startedAt = performance.now();
+  const response = await callHttp(request, timeoutMs);
+  timings.push({
+    action: args.action,
+    durationMs: Math.round((performance.now() - startedAt) * 10) / 10,
+  });
   if (response && response.error) {
     throw new Error(response.error.message || JSON.stringify(response.error));
   }
@@ -257,6 +265,7 @@ async function main() {
     before: { windowId: beforeWindow.windowId, title: beforeWindow.title, bounds: before },
     after: { windowId: afterWindow.windowId, title: afterWindow.title, bounds: after },
     delta,
+    timings,
     dragMeta: extractMeta(drag).result || extractMeta(drag),
     typeMeta: extractMeta(type).result || extractMeta(type),
     scrollMeta: extractMeta(scroll).result || extractMeta(scroll),

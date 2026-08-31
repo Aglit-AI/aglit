@@ -6,6 +6,7 @@ param(
   [string]$RepairPackageSource = '',
   [string]$GuestUser = 'aglit',
   [string]$GuestPassword = 'REDACTED_GUEST_PASSWORD',
+  [string]$ExpectedRuntimeUser = 'User',
   [string]$ManagedDeviceId = '',
   [string]$ManagedDeviceName = '',
   [string]$ManagedWorkspaceIds = '',
@@ -789,6 +790,14 @@ $guestStartupDir = [string]$guestState.startupDir
 
 if ([string]::IsNullOrWhiteSpace($guestTemp) -or [string]::IsNullOrWhiteSpace($guestDest) -or [string]::IsNullOrWhiteSpace($guestAppExe) -or [string]::IsNullOrWhiteSpace($guestUnpackedDistElectron) -or [string]::IsNullOrWhiteSpace($guestRuntimeUserName) -or [string]::IsNullOrWhiteSpace($guestRuntimeProfileRoot) -or [string]::IsNullOrWhiteSpace($guestStartupDir) -or [string]::IsNullOrWhiteSpace($guestCredentialStartupDir)) {
   throw "Guest path discovery failed. appExe='$guestAppExe' appAsar='$guestDest' unpacked='$guestUnpackedDistElectron' runtimeUser='$guestRuntimeUserName' runtimeProfile='$guestRuntimeProfileRoot' startupDir='$guestStartupDir' credentialStartupDir='$guestCredentialStartupDir' tempPath='$guestTemp'"
+}
+$expectedRuntimeProfileRoot = "C:\Users\$ExpectedRuntimeUser"
+if (
+  $guestRuntimeUserName -ine $ExpectedRuntimeUser -or
+  $guestRuntimeProfileRoot -ine $expectedRuntimeProfileRoot -or
+  $guestAppExe -ine (Join-Path $expectedRuntimeProfileRoot 'Apps\Aglit AI Prod\Aglit AI.exe')
+) {
+  throw "Managed Windows runtime identity is non-canonical. expectedUser='$ExpectedRuntimeUser' expectedProfile='$expectedRuntimeProfileRoot' actualUser='$guestRuntimeUserName' actualProfile='$guestRuntimeProfileRoot' appExe='$guestAppExe'"
 }
 
 $stepStartedAt = Get-Date
@@ -2740,6 +2749,50 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
   } while ((Get-Date) -lt $healthDeadline)
   Add-GuestTiming -Name 'wait-health-endpoint' -StartedAt $guestStepStartedAt -Details "ready=$([bool]$health),timeoutSeconds=$guestHealthWaitSeconds"
 
+  $browserReadiness = $null
+  if ($health) {
+    $browserDeadline = (Get-Date).AddSeconds([Math]::Max(30, $guestHealthWaitSeconds))
+    try {
+      Invoke-WebRequest -UseBasicParsing -Method POST -Uri 'http://127.0.0.1:49117/system/chrome-extension-ensure' -TimeoutSec 10 | Out-Null
+    } catch {}
+    do {
+      try {
+        $browserReadiness = Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:49117/system/chrome-extension-status' -TimeoutSec 5 |
+          Select-Object -ExpandProperty Content |
+          ConvertFrom-Json
+        if (
+          [bool]$browserReadiness.chromeInstalled -and
+          [bool]$browserReadiness.extensionInstalled -and
+          [bool]$browserReadiness.extensionEnabled -and
+          [bool]$browserReadiness.nativeHostManifestExists -and
+          [bool]$browserReadiness.connected
+        ) {
+          break
+        }
+      } catch {
+        $browserReadiness = $null
+      }
+      Start-Sleep -Seconds 2
+    } while ((Get-Date) -lt $browserDeadline)
+  }
+  $browserReady = (
+    $null -ne $browserReadiness -and
+    [bool]$browserReadiness.chromeInstalled -and
+    [bool]$browserReadiness.extensionInstalled -and
+    [bool]$browserReadiness.extensionEnabled -and
+    [bool]$browserReadiness.nativeHostManifestExists -and
+    [bool]$browserReadiness.connected
+  )
+  Add-GuestTiming -Name 'verify-chrome-extension-readiness' -StartedAt $guestStepStartedAt -Details "ready=$browserReady"
+  if (-not $browserReady) {
+    $browserContext = if ($null -ne $browserReadiness) {
+      $browserReadiness | ConvertTo-Json -Depth 6 -Compress
+    } else {
+      'no status response'
+    }
+    throw "Managed Windows browser readiness failed. Chrome, the Aglit extension, native host, and live extension connection are mandatory. status=$browserContext"
+  }
+
   if ($launchProcess -and $null -ne $launchSessionId -and -not ($explorerSessionIds -contains $launchSessionId)) {
     throw "Aglit AI launched outside an interactive Explorer desktop session. pid=$($launchProcess.Id) sessionId=$launchSessionId explorerSessionIds=$($explorerSessionIds -join ',')"
   }
@@ -2942,6 +2995,25 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
       $_.path -eq $exePath
     }).Count -eq 3)
   )
+  $displayModes = @()
+  $displayDiagnosticsError = $null
+  try {
+    $displayModes = @(
+      Get-CimInstance Win32_VideoController -ErrorAction Stop |
+        Where-Object { $_.CurrentHorizontalResolution -gt 0 -and $_.CurrentVerticalResolution -gt 0 } |
+        ForEach-Object {
+          [ordered]@{
+            name = [string]$_.Name
+            width = [int]$_.CurrentHorizontalResolution
+            height = [int]$_.CurrentVerticalResolution
+            refreshRate = [int]$_.CurrentRefreshRate
+          }
+        }
+    )
+  } catch {
+    $displayDiagnosticsError = $_.Exception.Message
+  }
+  $displayReady = @($displayModes | Where-Object { $_.width -eq 1440 -and $_.height -eq 900 }).Count -gt 0
   $startupGates = [ordered]@{
     activeConsoleUser = $activeConsoleUserName
     activeConsoleSessionId = $activeConsoleSessionId
@@ -2950,6 +3022,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
     launchSessionId = $launchSessionId
     interactiveSessionReady = ($launchSessionId -eq 1 -and $activeConsoleSessionId -eq 1 -and $activeConsoleState -eq 'Active' -and $activeConsoleUserName -eq $runtimeUserName)
     runtimePortsReady = $runtimePortsReady
+    browserReady = $browserReady
+    browserReadiness = $browserReadiness
+    displayReady = $displayReady
+    displayModes = $displayModes
+    displayDiagnosticsError = $displayDiagnosticsError
     runtimePortOwners = $runtimePortOwners
     runtimePortDiagnosticsError = $runtimePortDiagnosticsError
     durableStartupTaskExists = $startupTaskExists
@@ -2962,6 +3039,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
   }
   if (-not $startupGates.runtimePortsReady) {
     throw "Aglit AI runtime port verification failed: expected ports 49117/49118/49119 owned by one Aglit AI.exe in session 1 at $exePath. owners=$($runtimePortOwners | ConvertTo-Json -Depth 5 -Compress) error=$runtimePortDiagnosticsError"
+  }
+  if (-not $startupGates.displayReady) {
+    throw "Managed Windows display verification failed: required 1440x900. modes=$($displayModes | ConvertTo-Json -Depth 4 -Compress) error=$displayDiagnosticsError"
   }
   if (-not $startupGates.temporaryRecoveryTaskAbsent) {
     throw "Temporary recovery scheduled task still exists after install: Aglit AI Prod Interactive Recovery state=$recoveryTaskState"
@@ -2994,7 +3074,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
     }
   }
   $installStatus = 'health_not_ready'
-  if ([bool]$health -and $startupGates.interactiveSessionReady -and $startupGates.runtimePortsReady -and $startupGates.temporaryRecoveryTaskAbsent -and $startupGates.durableStartupTaskRunning) {
+  if ([bool]$health -and $startupGates.interactiveSessionReady -and $startupGates.runtimePortsReady -and $startupGates.browserReady -and $startupGates.displayReady -and $startupGates.temporaryRecoveryTaskAbsent -and $startupGates.durableStartupTaskRunning) {
     $installStatus = 'ok'
   }
   $launchPid = $null

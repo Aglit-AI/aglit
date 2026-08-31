@@ -7,6 +7,8 @@ Managed Windows runtimes disable RobotJS and inject full-desktop input from the 
 - Full-desktop clicks, pointer movement, scrolling, drags, typing, and key chords follow the Windows session's current OS focus.
 - App- or window-isolated automation continues to resolve and verify an exact HWND before dispatch. It does not fall back to the full-desktop target.
 - The full-desktop hot path uses one resident PowerShell process. It loads the User32 and SendKeys helpers once, accepts base64-encoded commands over stdin, and acknowledges every command by ID.
+- Windows WebRTC desktop capture excludes the native OS cursor. The interactive viewer is the sole cursor owner and renders its locally predicted cursor immediately; carrying both the captured cursor and prediction produces a visibly separated double cursor whenever a Windows video frame is late. macOS retains its existing captured-cursor behavior.
+- User32 click dispatch has no artificial pre-focus sleep and uses an 8 ms minimum button hold. Do not add human-scale sleeps to this path; responsiveness is determined by viewer-to-host transport and the resident bridge acknowledgement.
 - A command timeout or bridge exit rejects all in-flight commands and tears down the bridge. The caller does not automatically replay an uncertain click or key action, because the first dispatch may already have reached Windows; the next explicit input starts a fresh bridge.
 
 ```mermaid
@@ -17,6 +19,7 @@ sequenceDiagram
   participant Win as Interactive Windows session
 
   Viewer->>Host: click / key / type
+  Note over Viewer: Render predicted cursor immediately
   Host->>Bridge: command ID + base64 script
   Bridge->>Win: User32 / SendKeys input
   Win-->>Bridge: dispatch returns

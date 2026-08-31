@@ -3,7 +3,9 @@ param(
   [string]$VmName,
   [string]$GuestUser = 'aglit',
   [string]$GuestPassword = 'REDACTED_GUEST_PASSWORD',
-  [int]$TargetDiskSizeGb = 200
+  [int]$TargetDiskSizeGb = 200,
+  [int]$TargetDisplayWidth = 1440,
+  [int]$TargetDisplayHeight = 900
 )
 
 $ErrorActionPreference = 'Stop'
@@ -185,6 +187,17 @@ $guestService = Get-VMIntegrationService -VMName $VmName -Name 'Guest Service In
 if (-not $guestService.Enabled) {
   Enable-VMIntegrationService -VMName $VmName -Name 'Guest Service Interface'
 }
+
+if ($TargetDisplayWidth -le 0 -or $TargetDisplayHeight -le 0) {
+  throw "Managed Windows display dimensions must be positive: ${TargetDisplayWidth}x${TargetDisplayHeight}"
+}
+Write-Output ("[windows-bootstrap] enforcing Hyper-V display contract {0}x{1}" -f $TargetDisplayWidth, $TargetDisplayHeight)
+Set-VMVideo `
+  -VMName $VmName `
+  -ResolutionType Single `
+  -HorizontalResolution $TargetDisplayWidth `
+  -VerticalResolution $TargetDisplayHeight `
+  -ErrorAction Stop
 
 Ensure-ManagedWindowsVmDiskSize -VmName $VmName -TargetSizeGb $TargetDiskSizeGb
 Ensure-ManagedWindowsVmRunning -VmName $VmName

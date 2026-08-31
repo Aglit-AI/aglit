@@ -206,7 +206,6 @@ function Set-AglitForegroundWindowAtPoint {
   }
   [NativeAutomation.User32]::BringWindowToTop($rootWindow) | Out-Null
   [NativeAutomation.User32]::SetForegroundWindow($rootWindow) | Out-Null
-  Start-Sleep -Milliseconds 35
 }
 
 function Invoke-AglitMouseInput {
@@ -674,7 +673,10 @@ export class WindowsDesktopAutomation implements IDesktopAutomation {
     const roundedY = Math.round(y);
     const clickButton = clickType === 'right' ? 'right' : 'left';
     const clickCount = clickType === 'double' ? 2 : 1;
-    const holdDuration = Math.max(45, Math.round(holdMs));
+    // SendInput does not need the human-sized delays used by RobotJS. Those
+    // sleeps were on the critical path of every managed Windows click and made
+    // a single click 100ms slower than the macOS native helper.
+    const holdDuration = Math.max(8, Math.round(holdMs));
 
     console.log('[WindowsAutomation] click:start', {
       x: roundedX,
@@ -691,7 +693,6 @@ $y = [Int32]${roundedY}
 $buttonDown = [uint32]${clickButton === 'right' ? 0x0008 : 0x0002}
 $buttonUp = [uint32]${clickButton === 'right' ? 0x0010 : 0x0004}
 [NativeAutomation.User32]::SetCursorPos($x, $y) | Out-Null
-Start-Sleep -Milliseconds 20
 Set-AglitForegroundWindowAtPoint -x $x -y $y
 for ($i = 0; $i -lt ${clickCount}; $i++) {
   Invoke-AglitMouseInput -flags @($buttonDown)
@@ -806,7 +807,6 @@ for ($i = 0; $i -lt ${clickCount}; $i++) {
     const clickButton = clickType === 'right' ? 'right' : 'left';
     const powerShellMouseDownSucceeded = await this.runPowerShellUser32Script(String.raw`
 [NativeAutomation.User32]::SetCursorPos([Int32]${roundedX}, [Int32]${roundedY}) | Out-Null
-Start-Sleep -Milliseconds 10
 Set-AglitForegroundWindowAtPoint -x ([Int32]${roundedX}) -y ([Int32]${roundedY})
 Invoke-AglitMouseInput -flags @([uint32]${clickButton === 'right' ? 0x0008 : 0x0002})
 `);
@@ -831,7 +831,6 @@ Invoke-AglitMouseInput -flags @([uint32]${clickButton === 'right' ? 0x0008 : 0x0
     const clickButton = clickType === 'right' ? 'right' : 'left';
     const powerShellMouseUpSucceeded = await this.runPowerShellUser32Script(String.raw`
 [NativeAutomation.User32]::SetCursorPos([Int32]${roundedX}, [Int32]${roundedY}) | Out-Null
-Start-Sleep -Milliseconds 10
 Set-AglitForegroundWindowAtPoint -x ([Int32]${roundedX}) -y ([Int32]${roundedY})
 Invoke-AglitMouseInput -flags @([uint32]${clickButton === 'right' ? 0x0010 : 0x0004})
 `);
