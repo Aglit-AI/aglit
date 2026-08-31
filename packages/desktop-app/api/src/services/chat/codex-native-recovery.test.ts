@@ -47,7 +47,18 @@ describe('Codex native stale invocation recovery', () => {
       role: 'tool',
       toolName: 'p1_system',
       arguments: { action: 'respond_to_user' },
+      content: JSON.stringify({ success: true, action: 'respond_to_user' }),
       timestamp: new Date().toISOString(),
+    });
+  };
+
+  const writeProviderExitFinalizedTimeline = (sessionPath: string): void => {
+    writeUserTimeline(sessionPath);
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'assistant',
+      content: 'The provider completed the requested work.',
+      timestamp: new Date().toISOString(),
+      metadata: { providerExitAutoFinalized: true, messageType: 'message' },
     });
   };
 
@@ -659,6 +670,35 @@ describe('Codex native stale invocation recovery', () => {
 
     const fetchMock = jest.spyOn(globalThis, 'fetch' as any);
 
+    const { recoverStaleCodexProviderInvocations } = await import('./chat-orchestrator-service');
+    const result = await recoverStaleCodexProviderInvocations();
+
+    expect(result).toEqual({ attempted: 0, nativeStarted: 0, fallbackStarted: 0, failed: 0 });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('does not recover inactive sessions after provider-exit auto-finalization', async () => {
+    const sessionPath = path.join(tempHome, 'sessions', 'session-provider-finalized');
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify({
+        agentId: 'root-agent',
+        providerSettings: { chatModel: 'smart-auto' },
+        updatedAt: new Date().toISOString(),
+        hiddenUntilUserMessage: false,
+        awaitingUserMessage: false,
+      }),
+      'utf8'
+    );
+    writeProviderExitFinalizedTimeline(sessionPath);
+    fs.writeFileSync(
+      path.join(sessionPath, 'codex-cli.log'),
+      '{"event":"thread.started","thread_id":"eeeeeeee-ffff-0000-1111-222222222222"}\n',
+      'utf8'
+    );
+
+    const fetchMock = jest.spyOn(globalThis, 'fetch' as any);
     const { recoverStaleCodexProviderInvocations } = await import('./chat-orchestrator-service');
     const result = await recoverStaleCodexProviderInvocations();
 

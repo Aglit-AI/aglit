@@ -474,6 +474,7 @@ interface ChatOrchestratorHMRState {
   inactiveCodexRecoveryTimer?: NodeJS.Timeout;
   inactiveCodexRecoveryRunning: boolean;
   persistedInvocationRecordsCache?: Map<string, PersistedInvocationEntry>;
+  persistedInvocationRecordsCacheDirectory?: string;
   persistedInvocationRecordsCacheReady?: boolean;
   persistedInvocationRecordsDirtyFiles?: Set<string>;
   persistedInvocationRecordsFullRefreshNeeded?: boolean;
@@ -506,6 +507,7 @@ if (!globalAny[HMR_STATE_KEY]) {
     recoveryDispatchSessionIds: new Set<string>(),
     inactiveCodexRecoveryRunning: false,
     persistedInvocationRecordsCache: new Map<string, PersistedInvocationEntry>(),
+    persistedInvocationRecordsCacheDirectory: undefined,
     persistedInvocationRecordsCacheReady: false,
     persistedInvocationRecordsDirtyFiles: new Set<string>(),
     persistedInvocationRecordsFullRefreshNeeded: true,
@@ -1168,6 +1170,22 @@ const ACTIVE_INVOCATIONS_DIR =
     ? process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR.trim()
     : path.join(os.homedir(), '.aglit-ai', 'runtime', 'active-provider-invocations');
 
+if (hmrState.persistedInvocationRecordsCacheDirectory !== ACTIVE_INVOCATIONS_DIR) {
+  // HMR normally keeps the same userData root, but test/smoke runtimes deliberately swap roots
+  // inside one process. A cache from the former directory is not valid ownership evidence for
+  // the new runtime and can either suppress a real recovery or resurrect an unrelated session.
+  hmrState.persistedInvocationRecordsWatcher?.close();
+  hmrState.persistedInvocationRecordsWatcher = undefined;
+  hmrState.persistedInvocationRecordsRefreshPromise = undefined;
+  hmrState.persistedInvocationRecordsCache = new Map<string, PersistedInvocationEntry>();
+  hmrState.persistedInvocationRecordsDirtyFiles = new Set<string>();
+  hmrState.persistedInvocationRecordsCacheReady = false;
+  hmrState.persistedInvocationRecordsFullRefreshNeeded = true;
+  hmrState.persistedInvocationRecordsLastIncrementalRefreshAt = 0;
+  hmrState.persistedInvocationRecordsLastFullRefreshAt = 0;
+  hmrState.persistedInvocationRecordsCacheDirectory = ACTIVE_INVOCATIONS_DIR;
+}
+
 const PERSISTED_INVOCATION_INCREMENTAL_REFRESH_MIN_MS = 50;
 const PERSISTED_INVOCATION_FULL_REFRESH_INTERVAL_MS = 60_000;
 
@@ -1446,14 +1464,17 @@ const readPersistedInvocationFileAsync = async (
   }
 };
 
-const refreshAllPersistedInvocationRecords = (): void => {
-  if (hmrState.persistedInvocationRecordsRefreshPromise) return;
+const refreshAllPersistedInvocationRecords = (): Promise<void> | undefined => {
+  if (hmrState.persistedInvocationRecordsRefreshPromise) {
+    return hmrState.persistedInvocationRecordsRefreshPromise;
+  }
 
   // Provider history can contain hundreds of tiny records. On pressured APFS volumes, opening
   // those files synchronously can take tens of milliseconds each and freeze Electron's main
   // thread long enough to fail runtime health, input, stream, and task requests. Refresh through
   // libuv instead; callers use the last complete snapshot while the coalesced scan is in flight.
   const refreshStartedAt = Date.now();
+  const refreshDirectory = ACTIVE_INVOCATIONS_DIR;
   const refresh = (async () => {
     const files = (await fs.promises.readdir(ACTIVE_INVOCATIONS_DIR)).filter(filename =>
       filename.endsWith('.json')
@@ -1467,6 +1488,10 @@ const refreshAllPersistedInvocationRecords = (): void => {
     const nextCache = new Map<string, PersistedInvocationEntry>();
     for (const { filename, record } of records) {
       if (record) nextCache.set(filename, record);
+    }
+
+    if (hmrState.persistedInvocationRecordsCacheDirectory !== refreshDirectory) {
+      return;
     }
 
     // Writes that raced the scan are already reflected in the in-memory cache and are also kept
@@ -1495,6 +1520,7 @@ const refreshAllPersistedInvocationRecords = (): void => {
       }
     });
   hmrState.persistedInvocationRecordsRefreshPromise = refresh;
+  return refresh;
 };
 
 const refreshChangedPersistedInvocationRecords = (now: number): void => {
@@ -2551,6 +2577,10 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
     return { attempted: 0, nativeStarted: 0, fallbackStarted: 0, failed: 0 };
   }
 
+  // Recovery is ownership-sensitive and runs infrequently. Wait for the first asynchronous
+  // directory snapshot instead of treating an empty warming cache as authoritative; subsequent
+  // synchronous callers can still use the last complete snapshot without blocking the UI.
+  await refreshAllPersistedInvocationRecords();
   const records = readPersistedInvocationRecords();
   console.log(`[ProviderInvocationRegistry] Codex recovery scan started records=${records.length}`);
   let attempted = 0;
