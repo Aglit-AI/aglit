@@ -4200,7 +4200,9 @@ export class TaskSchedulerService {
           candidate.taskId === task.id &&
           (candidate.state === 'paused' ||
             (Boolean(runId) &&
-              (candidate.state === 'failed' || candidate.state === 'succeeded'))) &&
+              (candidate.state === 'failed' ||
+                candidate.state === 'succeeded' ||
+                (options.explicitContinuation === true && candidate.state === 'cancelled')))) &&
           (!runId || candidate.id === runId)
       )
       .sort((a, b) => b.updatedAt - a.updatedAt)[0];

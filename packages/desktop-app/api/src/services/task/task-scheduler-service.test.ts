@@ -460,6 +460,87 @@ describe('cross-generation task process discovery', () => {
     expect(service.tick).toHaveBeenCalled();
   });
 
+  it('reopens an existing cancelled row for an explicit continuation', async () => {
+    const service = createService() as any;
+    const task = {
+      id: 'task-cancelled-continuation',
+      name: 'Resume cancelled task chat',
+      status: 'paused',
+      sequence: { tool: { config: { agentId: 'aglit-agle-agent' } } },
+    } as any;
+    const run = {
+      id: 'run-cancelled-continuation',
+      taskId: task.id,
+      sessionId: 'session-cancelled-continuation',
+      state: 'cancelled',
+      updatedAt: Date.now(),
+    } as any;
+    const persistedRun = {
+      id: run.id,
+      taskId: task.id,
+      chatSessionId: run.sessionId,
+      status: 'cancelled',
+      finishedAt: new Date().toISOString(),
+    } as any;
+
+    service.taskService.listTaskRuns.mockResolvedValue([persistedRun]);
+    service.taskService.getTaskRun = jest.fn(async () => persistedRun);
+    service.taskService.recordTaskRun.mockImplementation(
+      async (_taskId: string, value: any) => value
+    );
+    service.taskService.updateTask.mockResolvedValue({ ...task, status: 'active' });
+    service.pendingUserMessageService.discardMatching = jest.fn();
+    service.durableRuntime = {
+      get: jest
+        .fn()
+        .mockResolvedValueOnce(run)
+        .mockResolvedValueOnce(run)
+        .mockResolvedValueOnce({ ...run, state: 'waiting', ownerId: 'continuation-owner' })
+        .mockResolvedValueOnce({ ...run, state: 'waiting', ownerId: 'continuation-owner' }),
+      resume: jest.fn(async () => true),
+      claim: jest.fn(async () => ({
+        ...run,
+        state: 'starting',
+        ownerId: 'continuation-owner',
+      })),
+    };
+    service.toolsProviderService.executeTool.mockResolvedValue({ isError: false, content: [] });
+    service.tick = jest.fn();
+
+    await expect(
+      service.continueTaskRun(task, {
+        sessionId: run.sessionId,
+        runId: run.id,
+        message: 'Resume the exact cancelled run.',
+      })
+    ).resolves.toEqual({
+      runId: run.id,
+      sessionId: run.sessionId,
+      agentId: 'aglit-agle-agent',
+    });
+    expect(service.durableRuntime.resume).toHaveBeenCalledWith(run.id);
+    expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
+      task.id,
+      expect.objectContaining({ id: run.id, status: 'running' })
+    );
+    expect(service.toolsProviderService.executeTool).toHaveBeenCalledWith(
+      'p1_chat',
+      expect.objectContaining({
+        action: 'queue_message',
+        session_id: run.sessionId,
+        resume_inactive_session: true,
+      }),
+      expect.objectContaining({
+        sessionId: run.sessionId,
+        metadata: expect.objectContaining({
+          taskId: task.id,
+          taskRunId: run.id,
+          explicitTaskContinuation: true,
+        }),
+      })
+    );
+  });
+
   it('does not let a dependency-blocked P0 recovery starve unrelated work', () => {
     const service = createService();
     (service as any).dependencyBlockedDurableRunIds = new Set(['blocked-p0-run']);

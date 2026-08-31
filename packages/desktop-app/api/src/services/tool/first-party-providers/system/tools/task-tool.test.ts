@@ -1241,6 +1241,7 @@ describe('TaskTool', () => {
         objective: 'finish it',
         task_id: 'DEF-8',
         session_id: 'original-task-session',
+        run_id: 'original-run',
         send_follow_up: true,
         focus: false,
       },
@@ -1266,6 +1267,7 @@ describe('TaskTool', () => {
       expect.objectContaining({ id: task.id }),
       expect.objectContaining({
         sessionId: 'original-task-session',
+        runId: 'original-run',
         message: 'finish it',
         focus: false,
       })

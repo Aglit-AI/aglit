@@ -30,6 +30,19 @@ describe('generated tool input validation', () => {
     ).toEqual({ ok: true });
   });
 
+  it('accepts an exact durable run for a task continuation', () => {
+    expect(
+      validateGeneratedToolInput('p1_task', {
+        action: 'continue',
+        objective: 'Finish the existing task run.',
+        task_id: 'task-123',
+        session_id: 'task-session-123',
+        run_id: 'run-123',
+        send_follow_up: true,
+      })
+    ).toEqual({ ok: true });
+  });
+
   it('rejects unknown nested profile arguments before execution', () => {
     const validation = validateGeneratedToolInput('p1_profile', {
       profile: 'browser',

@@ -254,6 +254,8 @@ const validateValue = (
   }
 };
 
+// Action schemas are the deny-by-default execution boundary. Exact routing fields such as a
+// task continuation's run_id must be declared there before the handler can safely consume them.
 export function validateGeneratedToolInput(
   toolId: string,
   args: Record<string, unknown>

@@ -34,6 +34,9 @@ $defs:
       session_id:
         type: string
         description: Optional exact canonical chat session ID to continue. When provided with task_id, both identifiers must resolve to the same unfinished task.
+      run_id:
+        type: string
+        description: Optional exact durable run ID to reopen for the matched task and chat session.
       max_candidates:
         type: integer
         minimum: 1
