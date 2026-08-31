@@ -1945,13 +1945,21 @@ export class TaskService {
     latestUpdate?: string | null
   ): Promise<Task | null> {
     switch (event) {
-      case 'user_message':
+      case 'user_message': {
+        const currentTask = await this.resolveTaskBySessionId(sessionId);
+        if (currentTask?.status === 'completed') {
+          // A chat follow-up is not a task lifecycle transition. Completed work must remain
+          // terminal until p1_task resume/continue explicitly reopens it; otherwise unrelated
+          // continuation probes and ordinary conversation revive quota-bearing task runs.
+          return this.syncChatSessionTaskMetadata(sessionId, { latestUpdate });
+        }
         return this.syncChatSessionTaskMetadata(sessionId, {
           latestUpdate,
           status: 'active',
           resolution: null,
           resolutionNote: null,
         });
+      }
       case 'request_clarification':
         return this.syncChatSessionTaskMetadata(sessionId, {
           latestUpdate,

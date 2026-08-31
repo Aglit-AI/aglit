@@ -967,6 +967,39 @@ describe('TaskService email trigger runtime state', () => {
     );
   });
 
+  it('does not reopen a completed task for an ordinary chat follow-up', async () => {
+    const sourceTask = await taskService.createTask({
+      name: 'Keep terminal chat task closed',
+      status: 'active',
+      workspaceId: 'ws_aglit',
+    } as any);
+    await taskService.ensureTaskForChatSession({
+      taskId: sourceTask.id,
+      sessionId: 'completed-chat-follow-up-session',
+      agentId: 'aglit-agle-agent',
+      workspaceId: 'ws_aglit',
+      title: sourceTask.name,
+    });
+    await taskService.applyChatSessionTaskLifecycleEvent(
+      'completed-chat-follow-up-session',
+      'respond_to_user',
+      'The original work is complete.'
+    );
+
+    const updated = await taskService.applyChatSessionTaskLifecycleEvent(
+      'completed-chat-follow-up-session',
+      'user_message',
+      'Acknowledge this continuation without resuming the task.'
+    );
+
+    expect(updated).toEqual(
+      expect.objectContaining({
+        status: 'completed',
+        resolution: 'completed',
+      })
+    );
+  });
+
   it('closes a manually stopped chat-session task as cancelled instead of leaving it active', async () => {
     const sourceTask = await taskService.createTask({
       name: 'Run bounded native search probe',
