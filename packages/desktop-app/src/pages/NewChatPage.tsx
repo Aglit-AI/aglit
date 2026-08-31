@@ -120,7 +120,10 @@ import {
   normalizeTodos,
 } from '../components/chat/new-chat/newChatUtils';
 import { TodoListDialog } from '../components/chat/shared/TodoListDialog';
-import { isFloatingChatViewport } from '../constants/responsiveLayout';
+import {
+  isFloatingChatViewport,
+  MIN_FLOATING_CHAT_VIEWPORT_WIDTH,
+} from '../constants/responsiveLayout';
 import {
   p1_browserTools,
   p1_desktopTools,
@@ -4570,7 +4573,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
     ]
   );
   const shouldOpenNewChatAsMiniChat = React.useCallback(
-    (): boolean => typeof window !== 'undefined' && isFloatingChatViewport(window),
+    (): boolean =>
+      typeof window !== 'undefined' && window.innerWidth >= MIN_FLOATING_CHAT_VIEWPORT_WIDTH,
     []
   );
   const resolveLaunchedAgentName = React.useCallback(

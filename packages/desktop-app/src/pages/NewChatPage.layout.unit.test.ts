@@ -90,7 +90,9 @@ describe('NewChatPage stream and composer layout', () => {
       newChatPageSource.indexOf('const handleRecentConversationClick = React.useCallback(')
     );
     expect(newChatPageSource).toContain('const shouldOpenNewChatAsMiniChat = React.useCallback(');
-    expect(newChatPageSource).toContain('isFloatingChatViewport(window)');
+    expect(newChatPageSource).toContain(
+      'window.innerWidth >= MIN_FLOATING_CHAT_VIEWPORT_WIDTH'
+    );
     expect(newChatPageSource).toContain('const openLaunchedTextChat = React.useCallback(');
     expect(launchHandlerSource).toContain('if (shouldOpenNewChatAsMiniChat())');
     expect(newChatPageSource).toContain('openLaunchedTextChat(resolvedSessionId, launchAgentId)');
