@@ -152,7 +152,10 @@ const UPL_RECENT_SLOW_COOLDOWN_MS = Number.parseInt(
   10
 );
 const RECENT_PERSISTED_RESPONSE_CACHE_MS = Number.parseInt(
-  process.env.AGLIT_RECENT_PERSISTED_RESPONSE_CACHE_MS || '30000',
+  // This snapshot is only the immediate stale-while-revalidate response; canonical session
+  // files are still scanned in the background. Keep it across normal runtime restarts so opening
+  // recents never blocks on statting a large historical session archive.
+  process.env.AGLIT_RECENT_PERSISTED_RESPONSE_CACHE_MS || '86400000',
   10
 );
 const RECENT_PERSISTED_RESPONSE_CACHE_MAX_LIMIT = 100;
