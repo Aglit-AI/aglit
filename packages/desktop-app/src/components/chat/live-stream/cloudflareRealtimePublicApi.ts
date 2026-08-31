@@ -110,11 +110,9 @@ const invokeWithPublicAuthRecovery = async <T>(operation: () => Promise<T>): Pro
     if (!(error instanceof PublicApiClientError)) {
       throw error;
     }
-    if (error.status === 401) {
-      dispatchPublicSessionAuthRequired('public_session_expired');
-      throw error;
-    }
-    if (error.status !== 403 || !isInvalidCsrfPayload(error.payload)) {
+    const isExpiredPublicSession = error.status === 401;
+    const isInvalidCsrf = error.status === 403 && isInvalidCsrfPayload(error.payload);
+    if (!isExpiredPublicSession && !isInvalidCsrf) {
       throw error;
     }
 
@@ -134,7 +132,9 @@ const invokeWithPublicAuthRecovery = async <T>(operation: () => Promise<T>): Pro
       }
     }
     dispatchPublicSessionAuthRequired(
-      repairResponse?.status === 401 ? 'public_session_expired' : 'csrf_invalid'
+      isExpiredPublicSession || repairResponse?.status === 401
+        ? 'public_session_expired'
+        : 'csrf_invalid'
     );
     throw error;
   }
@@ -390,12 +390,21 @@ export const createCloudflareRealtimeViewerBindings = (
     scope,
   }),
   async getViewerSource(requestScope) {
-    const response = await fetch(buildViewerSourceUrl(requestScope, apiBaseUrl), {
-      credentials: 'include',
-      headers: getRemotePublicApiAuthHeaders(),
-    });
+    const requestUrl = buildViewerSourceUrl(requestScope, apiBaseUrl);
+    const fetchViewerSource = () =>
+      fetch(requestUrl, {
+        credentials: 'include',
+        headers: getRemotePublicApiAuthHeaders(),
+      });
+    let response = await fetchViewerSource();
     if (response.status === 401) {
-      dispatchPublicSessionAuthRequired('public_session_expired');
+      const repairResponse = await repairPublicAuth(requestUrl);
+      if (repairResponse?.ok) {
+        response = await fetchViewerSource();
+      }
+      if (response.status === 401) {
+        dispatchPublicSessionAuthRequired('public_session_expired');
+      }
     }
     const payload = (await response.json().catch(() => ({}))) as {
       error?: string;

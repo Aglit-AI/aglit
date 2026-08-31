@@ -1099,6 +1099,13 @@ export function buildMobileWebViewBridgeScript(params: any): string {
       if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
         var detail = event && event.detail && typeof event.detail === 'object' ? event.detail : {};
         var reason = typeof detail.reason === 'string' ? detail.reason : null;
+        // Public-session recovery is owned by the mounted web app. Forwarding it to the
+        // native remote-session/2FA bridge creates duplicate repair noise without changing
+        // public auth state, and can make one transient Realtime 401 look like many mobile
+        // disconnects.
+        if (reason === 'csrf_invalid' || reason === 'public_session_expired') {
+          return;
+        }
         var canRepairInWebView =
           reason === 'missing_session' ||
           reason === 'invalid_session' ||

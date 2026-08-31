@@ -151,7 +151,6 @@ export const shouldReconnectWebRtcOnForegroundDespiteConnectedVideo = (_input: {
 
 export const shouldRebuildWebRtcViewerOnForeground = ({
   brokenViewer,
-  disconnectedAfterBackground,
   hasUnavailableState,
   missingViewer,
 }: {
@@ -160,7 +159,7 @@ export const shouldRebuildWebRtcViewerOnForeground = ({
   hasUnavailableState: boolean;
   inputDeadDespiteVideo?: boolean;
   missingViewer: boolean;
-}): boolean => missingViewer || brokenViewer || disconnectedAfterBackground || hasUnavailableState;
+}): boolean => missingViewer || brokenViewer || hasUnavailableState;
 
 export const shouldReconnectWebRtcAfterConnectedInputStall = (_input: {
   connected: boolean;

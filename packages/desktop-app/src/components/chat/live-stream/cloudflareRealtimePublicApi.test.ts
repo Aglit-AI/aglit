@@ -275,11 +275,13 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
   });
 
   it('signals bootstrap recovery when the public host session has expired', async () => {
+    const originalFetch = globalThis.fetch;
     const fetchMock: typeof fetch = async () =>
       new Response(JSON.stringify({ error: 'Unauthorized' }), {
         status: 401,
         headers: { 'Content-Type': 'application/json' },
       });
+    globalThis.fetch = fetchMock;
     const client = createPublicApiClient({ baseUrl: 'https://app.aglit.ai', fetch: fetchMock });
     const bindings = createCloudflareRealtimeViewerBindings(client, {
       agentId: 'agent-1',
@@ -302,6 +304,56 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
       });
     } finally {
       window.removeEventListener('remoteSessionAuthRequired', authRequired);
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('repairs an expired public host session and replays realtime creation once', async () => {
+    const originalFetch = globalThis.fetch;
+    let createAttempts = 0;
+    globalThis.fetch = (async input => {
+      const url = String(input);
+      if (url.endsWith('/api/users/me')) {
+        return new Response(JSON.stringify({ user: { email: 'allen@aglit.ai' } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      createAttempts += 1;
+      if (createAttempts === 1) {
+        return new Response(JSON.stringify({ error: 'Unauthorized' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ sessionId: 'viewer-session-repaired' }), {
+        status: 201,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
+    const client = createPublicApiClient({
+      baseUrl: 'https://app.aglit.ai',
+      fetch: globalThis.fetch,
+    });
+    const bindings = createCloudflareRealtimeViewerBindings(client, {
+      agentId: 'agent-1',
+      deviceId: 'device-1',
+      sessionId: 'chat-1',
+      streamId: 'stream-1',
+      workspaceId: 'workspace-1',
+    });
+    const authRequired = jest.fn();
+    window.addEventListener('remoteSessionAuthRequired', authRequired);
+
+    try {
+      await expect(
+        bindings.api.createSession({ correlationId: 'corr-expired-repaired', role: 'viewer' })
+      ).resolves.toEqual({ iceServers: undefined, sessionId: 'viewer-session-repaired' });
+      expect(createAttempts).toBe(2);
+      expect(authRequired).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener('remoteSessionAuthRequired', authRequired);
+      globalThis.fetch = originalFetch;
     }
   });
 

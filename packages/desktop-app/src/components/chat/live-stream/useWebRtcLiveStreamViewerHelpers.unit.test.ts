@@ -54,12 +54,12 @@ describe('WebRTC viewer visibility lifecycle', () => {
   });
 
   it('never bypasses reconnect cooldown from the one-second Cloudflare poll', () => {
-    expect(
-      shouldBypassWebRtcActiveReconnectCooldown({ hasPeer: false, hasSessionId: false })
-    ).toBe(false);
-    expect(
-      shouldBypassWebRtcActiveReconnectCooldown({ hasPeer: true, hasSessionId: true })
-    ).toBe(false);
+    expect(shouldBypassWebRtcActiveReconnectCooldown({ hasPeer: false, hasSessionId: false })).toBe(
+      false
+    );
+    expect(shouldBypassWebRtcActiveReconnectCooldown({ hasPeer: true, hasSessionId: true })).toBe(
+      false
+    );
   });
 });
 
@@ -131,7 +131,7 @@ describe('WebRTC input-channel recovery', () => {
     ).toBe(false);
   });
 
-  it('rebuilds on return from background when ICE dropped or input never opened', () => {
+  it('preserves transiently disconnected media after backgrounding', () => {
     expect(
       shouldRebuildWebRtcViewerOnForeground({
         missingViewer: false,
@@ -140,7 +140,7 @@ describe('WebRTC input-channel recovery', () => {
         disconnectedAfterBackground: true,
         hasUnavailableState: false,
       })
-    ).toBe(true);
+    ).toBe(false);
     expect(
       shouldRebuildWebRtcViewerOnForeground({
         missingViewer: false,
