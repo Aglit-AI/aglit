@@ -1213,6 +1213,17 @@ export function buildTimelineItems(
         if (item.type !== 'message' || item.data?.role !== 'assistant') {
           return false;
         }
+        const metadata =
+          item.data.metadata && typeof item.data.metadata === 'object'
+            ? (item.data.metadata as Record<string, unknown>)
+            : null;
+        if (
+          metadata?.fromSpeakTool === true ||
+          metadata?.fromRespondToUserTool === true ||
+          metadata?.fromRequestClarificationTool === true
+        ) {
+          return false;
+        }
         // Final responses are standalone cards. Tool activity in the same user turn belongs in
         // its own progress card so terminal/browser previews and pills never trail the answer.
         if (isAssistantFinalMessage(item.data as SessionMessage)) {
@@ -3944,18 +3955,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       conversationLoading &&
       !(effectiveShowExampleChipsInEmptyState && trimmedExamplePhrases.length > 0);
 
-    const awaitingReplyBanner =
-      !shouldShowConversationLoadingState &&
-      effectiveIsAwaitingUserMessage &&
-      !prewarmGreeting &&
-      !pendingApprovalBannerElement ? (
-        <div className={`w-full max-w-2xl mx-auto ${timelineEmptyStateInnerPaddingClass}`}>
-          <div className="rounded-2xl border border-slate-800/70 bg-slate-900/80 px-4 py-3 text-sm text-slate-100 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
-            Waiting for your reply.
-          </div>
-        </div>
-      ) : null;
-
     // Use swipeable mode for compact/narrow layouts and whenever more than one page exists.
     const useSwipeableCarousel = shouldUseSwipeableCarousel;
 
@@ -3980,7 +3979,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
               </div>
             </div>
           ) : null}
-          {awaitingReplyBanner}
           {effectiveShowExampleChipsInEmptyState &&
           !shouldShowConversationLoadingState &&
           !showStreamingBanner &&

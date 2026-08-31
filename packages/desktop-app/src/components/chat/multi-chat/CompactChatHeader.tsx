@@ -82,16 +82,14 @@ export function CompactChatHeader({
   const title = chat.title.trim() || employeeName || 'Assistant';
   const ticketLabel = chat.ticketLabel?.trim() || chat.taskId?.trim() || '';
   const requesterEmail = chat.requestedByEmail?.trim().toLowerCase() || '';
-  const displayParticipants = requesterEmail
-    ? [{ id: requesterEmail, name: requesterEmail, imageUrl: null }]
-    : chat.participants;
-  const metaLabel = [requesterEmail, ticketLabel ? `Task ${ticketLabel}` : '']
+  const fixedMetaLabel = [ticketLabel ? `Task ${ticketLabel}` : '', employeeName]
     .filter(Boolean)
     .join(' • ');
+  const hasMetaLabel = Boolean(fixedMetaLabel || requesterEmail);
   const isMini = density === 'mini';
   const isMinimizedBar = Boolean(onRestore) && !onExpand && !onMinimize;
   const showAttention = isMinimizedBar && attention !== null;
-  const showActivity = isMinimizedBar && active && !showAttention;
+  const showActivity = active && !showAttention;
   const buttonClassName = isMini
     ? `inline-flex h-6 w-6 items-center justify-center rounded-full transition focus-visible:outline-none focus-visible:ring-2 ${
         showAttention
@@ -128,7 +126,7 @@ export function CompactChatHeader({
         : {})}
     >
       <ParticipantStack
-        participants={displayParticipants}
+        participants={chat.participants}
         density={density}
         inverted={showAttention}
       />
@@ -152,13 +150,23 @@ export function CompactChatHeader({
             {title}
           </span>
         )}
-        {metaLabel && !isMinimizedBar ? (
+        {hasMetaLabel && !isMinimizedBar ? (
           <span
-            className={`block truncate font-medium text-neutral-500 ${
+            className={`flex min-w-0 items-center font-medium text-neutral-500 ${
               isMini ? 'text-[11px] leading-tight' : 'text-[11px]'
             }`}
           >
-            {metaLabel}
+            {fixedMetaLabel ? <span className="shrink-0">{fixedMetaLabel}</span> : null}
+            {fixedMetaLabel && requesterEmail ? (
+              <span className="shrink-0 px-1" aria-hidden="true">
+                •
+              </span>
+            ) : null}
+            {requesterEmail ? (
+              <span className="min-w-0 truncate" title={requesterEmail}>
+                {requesterEmail}
+              </span>
+            ) : null}
           </span>
         ) : null}
       </div>

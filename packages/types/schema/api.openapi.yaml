@@ -6250,6 +6250,9 @@ components:
           type: integer
         hasPendingApproval:
           type: boolean
+        status:
+          type: string
+          enum: [active, paused, completed]
         sessionContext:
           $ref: '#/components/schemas/SanitizedSessionContext'
 

@@ -1469,6 +1469,58 @@ describe('ChatTimeline', () => {
     await cleanup();
   });
 
+  it('starts a new progress card for tools that run after a speak update', () => {
+    const speakTool = {
+      id: 'speak-boundary',
+      toolName: 'p1_system',
+      toolId: 'p1_system',
+      arguments: { action: 'speak', text: 'I heard your update.' },
+      result: { text: 'I heard your update.' },
+      status: 'completed',
+      timestamp: new Date('2026-08-29T16:52:20.000Z'),
+    };
+    const fileTool = {
+      id: 'file-after-speak',
+      toolName: 'p1_file',
+      toolId: 'p1_file',
+      arguments: {
+        action: 'view',
+        file_path: '/tmp/example.txt',
+        x_aglit_ai_tool_reason: 'Inspecting the file',
+      },
+      status: 'completed',
+      timestamp: new Date('2026-08-29T16:52:22.000Z'),
+    };
+    const session = {
+      id: 'session-speak-boundary',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      sessionPath: '',
+      startTime: new Date('2026-08-29T16:52:10.000Z'),
+      lastActivity: new Date('2026-08-29T16:52:23.000Z'),
+      title: 'Speak boundary',
+      messages: [
+        {
+          role: 'user',
+          content: 'Here is an update',
+          timestamp: new Date('2026-08-29T16:52:15.000Z'),
+        },
+      ],
+      toolExecutions: [speakTool, fileTool],
+      sessionContext: {},
+    };
+
+    const collapsed = collapseAssistantTimelineItems(buildTimelineItems(session as any));
+    const assistantCards = collapsed.filter(
+      item => item.type === 'message' && item.data?.role === 'assistant'
+    );
+
+    expect(assistantCards).toHaveLength(2);
+    expect(assistantCards[0]?.data?.metadata?.fromSpeakTool).toBe(true);
+    expect(assistantCards[0]?.data?.content).toBe('I heard your update.');
+    expect(assistantCards[1]?.data?.content).toBe('Inspecting the file');
+  });
+
   it('hides synthetic filler text when an assistant thought is already visible', async () => {
     const session = {
       id: 'session-1',

@@ -103,6 +103,7 @@ const MiniChat = memo(function MiniChat({
     state => state.agents.find(candidate => candidate.id === chat.agentId) ?? null
   );
   const activeSession = useSessionStreamingStore(state => state.activeSessions[chat.sessionId]);
+  const isSessionActive = useSessionStreamingStore(state => state.isActive(chat.sessionId));
   const linkedTaskId = resolveSessionTaskId(conversation) || chat.taskId || null;
   const { data: persistedTaskTitle = '' } = usePersistedTaskTitle({
     taskId: linkedTaskId,
@@ -429,7 +430,7 @@ const MiniChat = memo(function MiniChat({
         chat={renderedChat}
         density="mini"
         attention={attention}
-        active={minimized && activeSession?.status === 'active'}
+        active={isSessionActive}
         onExpand={minimized ? undefined : () => onExpand(renderedChat)}
         onMinimize={minimized ? undefined : () => onMinimize(renderedChat)}
         onRestore={minimized ? () => onRestore(renderedChat) : undefined}

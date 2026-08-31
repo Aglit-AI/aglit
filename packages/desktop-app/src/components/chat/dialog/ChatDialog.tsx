@@ -6643,6 +6643,21 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             await sendVoiceMessage(trimmedMessage);
           }
         } else {
+          const activeSessionId =
+            sessionIdForStreams ?? currentSession?.id ?? sessionId ?? sessionForTimeline.id ?? null;
+          if (activeSessionId) {
+            const localDispatchAt = Date.now();
+            markSessionActive(activeSessionId, {
+              agentId,
+              agentName: resolvedAgentName,
+              lastActivity: localDispatchAt,
+              isStreaming: true,
+            });
+            updateLocalSessionContext(activeSessionId, {
+              awaitingUserMessage: false,
+              hiddenUntilUserMessage: false,
+            });
+          }
           await handleSendMessage({
             message: trimmedMessage,
             ...(attachmentPayloads.length > 0 ? { attachments: attachmentPayloads } : {}),
@@ -6949,6 +6964,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     windowed,
   ]);
 
+  const isPersistentLiveStreamExpanded = Boolean(
+    livePublicPaneStream &&
+    !isRemoteScopedWorkspaceFileEditorSurface &&
+    !isTerminalVisibleInPublicPane &&
+    (shouldRenderPublicStreamOnlyLayout ||
+      shouldRenderPublicSplitLayout ||
+      shouldRenderPublicStackedStreamLayout)
+  );
+
   const chatPaneContent = (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
       <div className="relative flex flex-1 min-h-0 flex-col">
@@ -6981,8 +7005,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                       deviceId={remoteRouteDeviceId}
                       emphasized={useUniversalWindowedSizing && !isMiniChatDialog}
                       selected={stream.streamId === livePublicPaneStream?.streamId}
+                      allowLiveWebRtcPreview={!isPersistentLiveStreamExpanded}
                       liveSurfaceTargetRef={
-                        stream.streamId === livePublicPaneStream?.streamId
+                        stream.streamId === livePublicPaneStream?.streamId &&
+                        !isPersistentLiveStreamExpanded
                           ? setCollapsedLiveStreamTarget
                           : undefined
                       }
@@ -7283,14 +7309,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     </div>
   );
 
-  const isPersistentLiveStreamExpanded = Boolean(
-    livePublicPaneStream &&
-    !isRemoteScopedWorkspaceFileEditorSurface &&
-    !isTerminalVisibleInPublicPane &&
-    (shouldRenderPublicStreamOnlyLayout ||
-      shouldRenderPublicSplitLayout ||
-      shouldRenderPublicStackedStreamLayout)
-  );
   const persistentLiveStreamSurface =
     livePublicPaneStream && !suppressPublicStreamPaneResolved ? (
       <PersistentLiveStreamSurface

@@ -1254,11 +1254,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       };
       // Backend now provides status in conversation summaries - use it as a fallback
       // when SSE stream hasn't delivered the session yet (timing issue)
-      const summaryStatus = (summary as any).status as
-        | 'active'
-        | 'paused'
-        | 'completed'
-        | undefined;
+      const summaryStatus = summary.status;
       const isActiveFromSummary = summaryStatus === 'active' || summaryStatus === 'paused';
       entries.set(summary.id, {
         summary: normalizedSummary,
