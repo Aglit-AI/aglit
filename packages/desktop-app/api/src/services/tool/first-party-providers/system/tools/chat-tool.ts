@@ -1138,7 +1138,19 @@ export class ChatTool extends ChatInvocationTool {
       sessionPath
     );
     const prompt = this.buildCreatePrompt(message, attachments, normalizedSessionContext);
-    const imageAttachment = this.getFirstImageAttachment(attachments);
+    // Match follow-up delivery: an explicit image_attachment takes precedence over images
+    // discovered in the general attachments list. Completion-proof verification creates a new
+    // hidden session, so dropping this field here prevents the provider from seeing its proof.
+    let imageAttachment: { path: string; mimeType: string } | undefined =
+      this.getFirstImageAttachment(attachments);
+    if (args.image_attachment?.path) {
+      const imagePath = args.image_attachment.path;
+      const mimeType =
+        args.image_attachment.mime_type ||
+        inferMimeTypeFromPath(imagePath) ||
+        'application/octet-stream';
+      imageAttachment = { path: imagePath, mimeType };
+    }
 
     const attachmentMetadata = this.buildAttachmentMetadata(attachments);
     this.appendConversationEntry(

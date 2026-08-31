@@ -969,6 +969,38 @@ describe('ChatTool', () => {
       existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
     });
 
+    it('passes an explicit image attachment into a create_session_id invocation', async () => {
+      const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
+      (invokeSession as jest.Mock).mockResolvedValueOnce(true);
+
+      const result = await chatTool.execute(
+        {
+          action: 'send_message',
+          message: 'Verify the attached proof.',
+          create_session_id: 'proof-verifier-session',
+          agent_id: 'test-agent',
+          await_response: false,
+          image_attachment: {
+            path: '/tmp/proof.png',
+            mime_type: 'image/png',
+          },
+        } as any,
+        { agentId: 'root-agent' }
+      );
+
+      expect(result.isError).toBe(false);
+      expect(invokeSession).toHaveBeenCalledWith(
+        expect.objectContaining({
+          agentId: 'test-agent',
+          sessionId: 'proof-verifier-session',
+          imageAttachment: {
+            path: '/tmp/proof.png',
+            mimeType: 'image/png',
+          },
+        })
+      );
+    });
+
     it('passes explicit workspace scope into delegated chat task creation', async () => {
       const scheduleSpy = jest
         .spyOn(chatTool as any, 'scheduleBackgroundInvocation')
