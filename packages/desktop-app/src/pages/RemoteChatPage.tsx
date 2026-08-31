@@ -1359,7 +1359,7 @@ export function RemoteChatPage({
   }, []);
   const compactDockChat = useMemo<MiniChatDescriptor | null>(() => {
     const sessionId = sessionIdParam?.trim();
-    if (!sessionId || !floatingChatViewport) {
+    if (!sessionId) {
       return null;
     }
     const existing = dockChats.find(chat => chat.sessionId === sessionId);
@@ -6185,8 +6185,8 @@ export function RemoteChatPage({
               compactDockChat ? (
                 <CompactChatHeader
                   chat={compactDockChat}
-                  onMinimize={handleMinimizeCompactChat}
-                  onClose={handleCloseCompactChat}
+                  onMinimize={floatingChatViewport ? handleMinimizeCompactChat : undefined}
+                  onClose={floatingChatViewport ? handleCloseCompactChat : undefined}
                 />
               ) : undefined
             }

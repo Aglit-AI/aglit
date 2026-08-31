@@ -65,7 +65,7 @@ type CompactChatHeaderProps = {
   onExpand?: (chat: MiniChatDescriptor) => void;
   onMinimize?: (chat: MiniChatDescriptor) => void;
   onRestore?: (chat: MiniChatDescriptor) => void;
-  onClose: (chat: MiniChatDescriptor) => void;
+  onClose?: (chat: MiniChatDescriptor) => void;
 };
 
 export function CompactChatHeader({
@@ -207,18 +207,20 @@ export function CompactChatHeader({
           )}
         </button>
       ) : null}
-      <button
-        type="button"
-        onClick={event => {
-          event.stopPropagation();
-          onClose(chat);
-        }}
-        className={buttonClassName}
-        aria-label={title ? `Close ${title}` : 'Close chat'}
-        title="Close chat"
-      >
-        <X className={iconClassName} aria-hidden="true" />
-      </button>
+      {onClose ? (
+        <button
+          type="button"
+          onClick={event => {
+            event.stopPropagation();
+            onClose(chat);
+          }}
+          className={buttonClassName}
+          aria-label={title ? `Close ${title}` : 'Close chat'}
+          title="Close chat"
+        >
+          <X className={iconClassName} aria-hidden="true" />
+        </button>
+      ) : null}
     </header>
   );
 }
