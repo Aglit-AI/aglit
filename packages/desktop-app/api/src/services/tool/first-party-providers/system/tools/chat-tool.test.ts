@@ -415,6 +415,9 @@ describe('ChatTool', () => {
     mockEmailRelayService.postSessionMessage.mockResolvedValue({ sent: true });
     const chatOrchestratorModule = await import('../../../../chat/chat-orchestrator-service');
     (chatOrchestratorModule.invokeSession as jest.Mock).mockResolvedValue(true);
+    (chatOrchestratorModule.hasProviderInvocationOwnerForSession as jest.Mock)
+      .mockReset()
+      .mockReturnValue(false);
     (chatOrchestratorModule.wasSessionFinalized as jest.Mock).mockReturnValue(false);
     (chatOrchestratorModule.wasSessionClarificationRequested as jest.Mock).mockReturnValue(false);
     (chatOrchestratorModule.wasSessionUserCancelled as jest.Mock).mockReturnValue(false);
@@ -1168,6 +1171,63 @@ describe('ChatTool', () => {
       expect(result.isError).toBe(false);
 
       loadHistoryMock.mockImplementation(previousLoadHistoryImpl ?? (() => []));
+      existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
+    });
+
+    it('routes a follow-up into the active provider instead of starting a second invocation', async () => {
+      const chatOrchestratorModule = await import('../../../../chat/chat-orchestrator-service');
+      const invokeSession = chatOrchestratorModule.invokeSession as jest.Mock;
+      (chatOrchestratorModule.hasProviderInvocationOwnerForSession as jest.Mock).mockReturnValue(
+        true
+      );
+
+      const fsModule = jest.requireMock('fs') as typeof import('fs');
+      const existsSyncMock = fsModule.existsSync as jest.Mock;
+      const previousExistsSyncImpl = existsSyncMock.getMockImplementation();
+      existsSyncMock.mockImplementation((target: string) => {
+        if (target.includes('active-followup-session')) {
+          return true;
+        }
+        return previousExistsSyncImpl ? previousExistsSyncImpl(target) : false;
+      });
+      mockHasSessionTimelineEntries.mockImplementation((sessionPath: string) =>
+        sessionPath.includes('active-followup-session')
+      );
+      const scheduleSpy = jest
+        .spyOn(chatTool as any, 'scheduleBackgroundInvocation')
+        .mockImplementation(() => undefined);
+
+      const result: CallToolResult = await chatTool.execute(
+        {
+          action: 'send_message',
+          message: 'Use this updated direction.',
+          session_id: 'active-followup-session',
+          agent_id: 'test-agent',
+          client_message_id: 'active-followup-message-1',
+          await_response: false,
+        } as any,
+        { agentId: 'root-agent' }
+      );
+
+      expect(mockPendingUserMessageService.queue).toHaveBeenCalledWith(
+        'active-followup-session',
+        'Use this updated direction.',
+        {
+          source: 'send_message_follow_up',
+          idempotencyKey: 'active-followup-message-1',
+        }
+      );
+      expect(scheduleSpy).not.toHaveBeenCalled();
+      expect(invokeSession).not.toHaveBeenCalled();
+      expect(result.isError).toBe(false);
+      expect(result._meta).toEqual(
+        expect.objectContaining({
+          sessionId: 'active-followup-session',
+          queued: true,
+        })
+      );
+
+      scheduleSpy.mockRestore();
       existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
     });
 

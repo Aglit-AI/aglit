@@ -1170,11 +1170,20 @@ export class AvatarTool extends BaseTool {
           }
 
           // Get agent's TTS settings (SSOT for voice config)
+          const voiceSessionId = context?.sessionId;
+          const hasVoiceSession = voiceSessionId
+            ? voiceWebSocketService.hasVoiceSession(voiceSessionId)
+            : false;
+          const canStreamTTS =
+            !output_path && !force_file && Boolean(voiceSessionId && hasVoiceSession);
+          const shouldGenerateFileTts = Boolean(output_path || force_file);
+          const shouldSynthesizeAudio = canStreamTTS || shouldGenerateFileTts;
           let voice: string | undefined = explicitVoice;
           let agentSpeed: number | undefined;
 
-          // Agent config is the single source of truth for voice settings
-          if (context?.agentId) {
+          // Agent voice settings are irrelevant for the normal text-only acknowledgement path.
+          // Avoid a durable agent lookup when no audio will be synthesized.
+          if (shouldSynthesizeAudio && context?.agentId) {
             try {
               const agentService = container.resolve(AgentManagementService);
               const agent = await agentService.getAgent(context.agentId);
@@ -1228,16 +1237,6 @@ export class AvatarTool extends BaseTool {
             phonemes?: TTSPhoneme[];
           } | null = null;
           let streamed = false;
-          const voiceSessionId = context?.sessionId;
-          // Stream via WebSocket if voice session is active - caching is handled by voice-tts-service
-          const hasVoiceSession = voiceSessionId
-            ? voiceWebSocketService.hasVoiceSession(voiceSessionId)
-            : false;
-          // Don't stream if force_file is set (UI-initiated calls like intro phrases need file-based TTS)
-          const canStreamTTS =
-            !output_path && !force_file && Boolean(voiceSessionId && hasVoiceSession);
-          const shouldGenerateFileTts = Boolean(output_path || force_file);
-          const shouldSynthesizeAudio = canStreamTTS || shouldGenerateFileTts;
           let outputPath: string | null = null;
           let audioPath: string | null = null;
           if (shouldSynthesizeAudio) {
@@ -1597,9 +1596,7 @@ export class AvatarTool extends BaseTool {
                 : 'avatar_speak',
             metadata: {
               fromVoiceSpeech: true,
-              ...(streamed || audioSkipped || ttsDegradedReason || !audioPath
-                ? {}
-                : { audioPath }),
+              ...(streamed || audioSkipped || ttsDegradedReason || !audioPath ? {} : { audioPath }),
             },
             proof: resolvedSpeakProof,
           });
@@ -1719,24 +1716,37 @@ export class AvatarTool extends BaseTool {
       // Debug: log resultData before returning to trace animation flow
       if (action === 'speak') {
         if (typeof resultData.text === 'string') {
-          const sentTaskProgress = await emitTaskProgressNotification(
-            context,
-            resultData.text,
-            resolvedSpeakProof?.imageAssetUri
-          );
-          if (!sentTaskProgress && context?.agentId && context.sessionId) {
-            const agentManagement = container.resolve(AgentManagementService);
-            const agent = await agentManagement.getAgent(context.agentId).catch(() => null);
-            await agentManagement.sendSessionCompletedPushNotification(
-              context.agentId,
-              agent?.name || context.agentId,
-              context.sessionId,
-              resultData.text,
-              '',
-              undefined,
-              resolvedSpeakProof?.imageAssetUri
-            );
-          }
+          // The visible acknowledgement is already persisted by this point. Push delivery can
+          // involve durable-store and network work, so it must never delay the speak response.
+          setImmediate(() => {
+            void (async () => {
+              try {
+                const sentTaskProgress = await emitTaskProgressNotification(
+                  context,
+                  resultData.text,
+                  resolvedSpeakProof?.imageAssetUri
+                );
+                if (!sentTaskProgress && context?.agentId && context.sessionId) {
+                  const agentManagement = container.resolve(AgentManagementService);
+                  const agent = await agentManagement.getAgent(context.agentId).catch(() => null);
+                  await agentManagement.sendSessionCompletedPushNotification(
+                    context.agentId,
+                    agent?.name || context.agentId,
+                    context.sessionId,
+                    resultData.text,
+                    '',
+                    undefined,
+                    resolvedSpeakProof?.imageAssetUri
+                  );
+                }
+              } catch (notificationError) {
+                console.warn(
+                  '[AvatarTool] Failed to deliver speak notification:',
+                  notificationError
+                );
+              }
+            })();
+          });
         }
         console.log('[AvatarTool] 📦 Returning resultData:', {
           action,

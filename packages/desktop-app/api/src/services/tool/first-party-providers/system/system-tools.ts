@@ -142,6 +142,10 @@ import {
 import { TaskSlackRelayService } from '../../../task/task-slack-relay-service';
 import { TaskService } from '../../../task/task-service';
 import { TaskWebhookService } from '../../../task/task-webhook-service';
+import {
+  CompletionProofVerifier,
+  type CompletionProofVerdict,
+} from '../../../task/completion-proof-verifier';
 import { SemanticMatchingService } from '../../semantic-matching-service';
 import {
   ProviderTool,
@@ -377,6 +381,7 @@ export class SystemToolsProvider {
   private desktopSessionTool: DesktopSessionTool;
   private createApiKeyTool: CreateApiKeyTool;
   private previewAgentTool: PreviewAgentTool;
+  private readonly completionProofVerifier: CompletionProofVerifier;
 
   // Debug tools (for self-testing and debugging)
   private executeAppJsTool: ExecuteAppJsTool;
@@ -443,6 +448,10 @@ export class SystemToolsProvider {
     this.profileTool = new ProfileTool();
     this.deviceTool = new DeviceTool();
     this.anywhereAccessTool = new AnywhereAccessTool();
+    this.completionProofVerifier = new CompletionProofVerifier(
+      this.agentService,
+      () => this.toolsProviderService
+    );
 
     // Consolidated tools
     // ChatHistoryTool must be created first since ChatTool delegates to it
@@ -461,16 +470,16 @@ export class SystemToolsProvider {
       this.sessionTodoService,
       this.chatHistoryService,
       async ({ agentId, sessionId, todoId, todoContent, completionSummary, imageUrl }) => {
-        const agent = await this.agentService.getAgent(agentId).catch(() => null);
-        await this.agentService.sendTodoCompletedPushNotification(
+        void this.verifyCompletedTodo({
           agentId,
-          agent?.name || agentId,
           sessionId,
           todoId,
           todoContent,
           completionSummary,
-          imageUrl
-        );
+          imageUrl,
+        }).catch(error => {
+          console.warn('[SystemTools] Todo proof verification failed to run:', error);
+        });
       },
       async ({ agentId, sessionId, todoId, todoContent, cancelledReason, cancelledType }) => {
         const agent = await this.agentService.getAgent(agentId).catch(() => null);
@@ -490,7 +499,12 @@ export class SystemToolsProvider {
       this.toolApprovalService,
       this.systemSettingsService
     );
-    this.taskTool = new TaskTool(this.taskService, this.taskWebhookService, this.agentService);
+    this.taskTool = new TaskTool(
+      this.taskService,
+      this.taskWebhookService,
+      this.agentService,
+      details => this.verifyCompletedTask(details)
+    );
     this.aglitTool = new AglitTool();
     this.publicChatTool = new PublicChatTool(this.remoteAccessService);
     this.createApiKeyTool = new CreateApiKeyTool(this.apiKeyService);
@@ -521,6 +535,166 @@ export class SystemToolsProvider {
       undefined,
       this.chatHistoryService
     );
+  }
+
+  private formatProofCorrection(verdict: CompletionProofVerdict): string {
+    const missing =
+      verdict.missingEvidence.length > 0
+        ? `\nMissing evidence:\n${verdict.missingEvidence.map(item => `- ${item}`).join('\n')}`
+        : '';
+    return `[PROOF VERIFICATION FAILED]\nThe completion was rejected by the strict proof verifier: ${verdict.reason}${missing}\nThe item has been reopened. Correct the underlying work through the canonical product path, attach fresh direct proof, and complete it again. For a defect, address the root cause and include durable recurrence prevention proportionate to the issue.`;
+  }
+
+  private async sendProofCorrection(options: {
+    agentId: string;
+    sessionId?: string;
+    taskId?: string;
+    taskDescription?: string;
+    verdict: CompletionProofVerdict;
+  }): Promise<void> {
+    if (!this.toolsProviderService) {
+      console.warn(
+        '[SystemTools] Cannot send proof correction before tool runtime initialization.'
+      );
+      return;
+    }
+    const message = this.formatProofCorrection(options.verdict);
+    if (options.sessionId) {
+      await this.toolsProviderService.executeTool(
+        'p1_chat',
+        {
+          action: 'send_message',
+          message,
+          agent_id: options.agentId,
+          session_id: options.sessionId,
+          hidden: true,
+          focus: false,
+          completion_mode: 'queued',
+          resume_inactive_session: true,
+          client_message_id: `proof-correction-${randomUUID()}`,
+          x_aglit_ai_tool_reason: 'Send proof correction',
+          x_aglit_ai_risk_score: 35,
+        },
+        {
+          id: `proof-correction:${Date.now()}:${randomUUID()}`,
+          agentId: options.agentId,
+          sessionId: options.sessionId,
+          hiddenFromConversation: true,
+          metadata: { completionProofCorrection: true },
+        }
+      );
+      return;
+    }
+    if (options.taskId) {
+      await this.toolsProviderService.executeTool(
+        'p1_task',
+        {
+          action: 'update',
+          taskId: options.taskId,
+          status: 'active',
+          resolution: null,
+          resolutionNote: null,
+          description: [options.taskDescription?.trim(), message].filter(Boolean).join('\n\n'),
+          x_aglit_ai_tool_reason: 'Record proof correction',
+          x_aglit_ai_risk_score: 40,
+        },
+        {
+          id: `proof-task-correction:${Date.now()}:${randomUUID()}`,
+          agentId: options.agentId,
+          hiddenFromConversation: true,
+          metadata: { completionProofCorrection: true },
+        }
+      );
+    }
+  }
+
+  private async verifyCompletedTodo(options: {
+    agentId: string;
+    sessionId: string;
+    todoId: string;
+    todoContent: string;
+    completionSummary: string;
+    imageUrl?: string;
+  }): Promise<void> {
+    const verdict = await this.completionProofVerifier.verify({
+      kind: 'todo',
+      sourceAgentId: options.agentId,
+      sourceSessionId: options.sessionId,
+      itemId: options.todoId,
+      title: options.todoContent,
+      completionClaim: options.completionSummary,
+      proofImageAssetUri: options.imageUrl,
+    });
+    if (verdict.verdict === 'pass') {
+      const agent = await this.agentService.getAgent(options.agentId).catch(() => null);
+      await this.agentService.sendTodoCompletedPushNotification(
+        options.agentId,
+        agent?.name || options.agentId,
+        options.sessionId,
+        options.todoId,
+        options.todoContent,
+        options.completionSummary,
+        options.imageUrl
+      );
+      return;
+    }
+
+    const correction = this.formatProofCorrection(verdict);
+    await this.sessionTodoService.reopenTodo(
+      options.agentId,
+      options.sessionId,
+      options.todoId,
+      correction
+    );
+    const items = await this.sessionTodoService.list(options.agentId, options.sessionId);
+    const summary = await this.sessionTodoService.getSummary(options.agentId, options.sessionId);
+    emitEventToSession(options.sessionId, {
+      type: 'todos_updated',
+      data: { items, todos: items, pendingCount: summary.pending, summary },
+    });
+    await this.sendProofCorrection({
+      agentId: options.agentId,
+      sessionId: options.sessionId,
+      verdict,
+    });
+  }
+
+  private async verifyCompletedTask(options: {
+    task: Task;
+    agentId?: string;
+    sessionId?: string;
+    proofImageAssetUri?: string;
+  }): Promise<void> {
+    const agentId = options.agentId?.trim() || ROOT_AGENT_ID;
+    const taskRecord = options.task as Record<string, unknown>;
+    const completionClaim =
+      (typeof taskRecord.resolutionNote === 'string' && taskRecord.resolutionNote.trim()) ||
+      (typeof taskRecord.description === 'string' && taskRecord.description.trim()) ||
+      options.task.name;
+    const verdict = await this.completionProofVerifier.verify({
+      kind: 'task',
+      sourceAgentId: agentId,
+      sourceSessionId: options.sessionId,
+      itemId: options.task.id,
+      title: options.task.name,
+      completionClaim,
+      proofImageAssetUri: options.proofImageAssetUri,
+    });
+    if (verdict.verdict === 'pass') return;
+
+    await this.taskService.updateTask(options.task.id, {
+      status: 'active',
+      resolution: null,
+      resolutionNote: null,
+    });
+    await this.sendProofCorrection({
+      agentId,
+      sessionId: options.sessionId,
+      taskId: options.task.id,
+      taskDescription:
+        typeof taskRecord.description === 'string' ? taskRecord.description : undefined,
+      verdict,
+    });
   }
 
   getTools(): ProviderTool[] {
@@ -2954,6 +3128,14 @@ export class SystemToolsProvider {
           agentId: targetAgentId,
         });
         if (completedLinkedTask) {
+          void this.verifyCompletedTask({
+            task: completedLinkedTask,
+            agentId: targetAgentId,
+            sessionId: context.sessionId,
+            proofImageAssetUri: proofImageForRelays.url,
+          }).catch(error => {
+            console.warn('[SystemTools] Task proof verification failed to run:', error);
+          });
           this.agentService.cancelActiveToolExecutions(
             context.sessionId,
             'Tool execution cancelled after the task completion handoff',
@@ -5740,7 +5922,7 @@ export class SystemToolsProvider {
     const output = {
       action: 'set_chat_title' as const,
       success: true,
-      title,
+      title: appliedTitle,
       createTask,
       ...(linkedTaskId ? { taskId: linkedTaskId } : {}),
       ...(linkedTicketId ? { ticketId: linkedTicketId } : {}),

@@ -2898,6 +2898,60 @@ describe('SystemToolsProvider approval gating', () => {
     }
   });
 
+  it('preserves a user-owned title when the agent sets its automatic chat title', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `preserve-chat-title-${Date.now()}-`));
+    const agentId = 'root-agent';
+    const sessionId = 'session-user-owned-title';
+    const sessionDir = path.join(tmpRoot, 'sessions', sessionId);
+    const userTitle = 'Pinned by the user';
+
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tmpRoot);
+    try {
+      fs.mkdirSync(sessionDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(sessionDir, 'session-config.json'),
+        JSON.stringify(
+          {
+            createdAt: new Date().toISOString(),
+            title: userTitle,
+            titleSource: 'user',
+          },
+          null,
+          2
+        ),
+        'utf-8'
+      );
+
+      const provider = createProviderWithStubs();
+      const result = await provider.executeTool(
+        'p1_system',
+        { action: 'set_chat_title', title: 'Automatic agent title' },
+        {
+          id: 'exec-title-preserve-user',
+          sessionId,
+          agentId,
+          metadata: {
+            sessionPath: sessionDir,
+            conversationSessionPath: sessionDir,
+          },
+        } as any
+      );
+
+      expect(result.isError).toBe(false);
+      const sessionConfig = JSON.parse(
+        fs.readFileSync(path.join(sessionDir, 'session-config.json'), 'utf-8')
+      );
+      expect(sessionConfig.title).toBe(userTitle);
+      expect(sessionConfig.titleSource).toBe('user');
+      expect(result._meta?.result).toEqual(
+        expect.objectContaining({ success: true, title: userTitle })
+      );
+    } finally {
+      userDataSpy.mockRestore();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
   it('does not create a task for an ordinary chat title', async () => {
     const ensureTaskForChatSession = jest.fn();
     const resolveTaskBySessionId = jest.fn().mockResolvedValue(null);

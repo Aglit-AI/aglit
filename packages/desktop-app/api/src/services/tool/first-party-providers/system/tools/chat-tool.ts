@@ -1521,6 +1521,19 @@ export class ChatTool extends ChatInvocationTool {
     clearFinalizedFlag(sessionId);
     clearClarificationFlag(sessionId);
     const focusResult = await this.maybeFocusSession(agentId, sessionId, focusRequested, focusMode);
+    const activeProviderOwnsSession = hasProviderInvocationOwnerForSession(sessionId);
+    if (activeProviderOwnsSession) {
+      const clientMessageId = (
+        args as SendMessageTextInput & { client_message_id?: string }
+      ).client_message_id?.trim();
+      container.resolve(PendingUserMessageService).queue(sessionId, message, {
+        source: 'send_message_follow_up',
+        idempotencyKey: clientMessageId || undefined,
+      });
+      console.log(
+        `⏱️ [ChatTool] Routed follow-up into active provider session ${sessionId} (${message.length} chars)`
+      );
+    }
 
     if (awaitFinalMessage) {
       const finalization = await this.awaitFinalizedMessage({
@@ -1534,6 +1547,9 @@ export class ChatTool extends ChatInvocationTool {
           context
         ),
         start: async signal => {
+          if (activeProviderOwnsSession) {
+            return true;
+          }
           const success = await invokeSession({
             agentId,
             sessionId,
@@ -1611,20 +1627,22 @@ export class ChatTool extends ChatInvocationTool {
     }
 
     if (!awaitResponse) {
-      this.scheduleBackgroundInvocation({
-        agentId,
-        sessionId,
-        sessionPath,
-        prompt,
-        provider,
-        model,
-        agentConfig,
-        context,
-        taskRunIdentity,
-        imageAttachment,
-        reasoningEffort,
-        codexResumeSessionId,
-      });
+      if (!activeProviderOwnsSession) {
+        this.scheduleBackgroundInvocation({
+          agentId,
+          sessionId,
+          sessionPath,
+          prompt,
+          provider,
+          model,
+          agentConfig,
+          context,
+          taskRunIdentity,
+          imageAttachment,
+          reasoningEffort,
+          codexResumeSessionId,
+        });
+      }
 
       return {
         content: [
@@ -1642,6 +1660,7 @@ export class ChatTool extends ChatInvocationTool {
           awaitResponse: false,
           completionMode,
           queued: true,
+          routedToActiveProvider: activeProviderOwnsSession,
           focusRequested: focusResult.requested,
           focusMode,
           focusOpened: focusResult.opened,
@@ -1662,6 +1681,9 @@ export class ChatTool extends ChatInvocationTool {
         context
       ),
       start: async signal => {
+        if (activeProviderOwnsSession) {
+          return true;
+        }
         const success = await invokeSession({
           agentId,
           sessionId,

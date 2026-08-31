@@ -56,4 +56,36 @@ describe('writeSessionConfigFile', () => {
       taskId: 'task-2',
     });
   });
+
+  it('preserves a user-owned title across stale session config writes', async () => {
+    await writeSessionConfigFile(configPath, {
+      title: 'Pinned by the user',
+      titleSource: 'user',
+    });
+    await writeSessionConfigFile(configPath, {
+      providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.6-sol' },
+    });
+
+    expect(JSON.parse(fs.readFileSync(configPath, 'utf-8'))).toMatchObject({
+      title: 'Pinned by the user',
+      titleSource: 'user',
+      providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5.6-sol' },
+    });
+  });
+
+  it('rejects an agent title overwrite after a user-owned title is persisted', async () => {
+    await writeSessionConfigFile(configPath, {
+      title: 'Pinned by the user',
+      titleSource: 'user',
+    });
+    await writeSessionConfigFile(configPath, {
+      title: 'Automatic agent title',
+      titleSource: 'agent',
+    });
+
+    expect(JSON.parse(fs.readFileSync(configPath, 'utf-8'))).toMatchObject({
+      title: 'Pinned by the user',
+      titleSource: 'user',
+    });
+  });
 });

@@ -1654,6 +1654,52 @@ describe('ChatHistoryService', () => {
     expect(conversation!.sessionContext?.totalToolCalls).toBe(2);
   });
 
+  it('preserves requested-agent title and first message when a root follow-up is visible', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const agentId = 'delegated-agent';
+    const sessionId = 'session-interrupted-follow-up';
+    const delegatedSessionPath = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+    const rootSessionPath = path.join(tmpRoot, 'agents', 'root-agent', 'sessions', sessionId);
+
+    fs.mkdirSync(delegatedSessionPath, { recursive: true });
+    fs.mkdirSync(rootSessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(delegatedSessionPath, 'session-config.json'),
+      JSON.stringify({ title: 'Original explicit title' }, null, 2),
+      'utf-8'
+    );
+    fs.writeFileSync(path.join(rootSessionPath, 'session-config.json'), '{}', 'utf-8');
+
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
+    ensureSessionTimeline(delegatedSessionPath);
+    ensureSessionTimeline(rootSessionPath);
+    appendSessionTimelineEntry(delegatedSessionPath, {
+      role: 'user',
+      content: 'Original user request',
+      hidden: true,
+      timestamp: '2026-08-31T07:00:00.000Z',
+    });
+    appendSessionTimelineEntry(rootSessionPath, {
+      role: 'user',
+      content: 'Later interrupted follow-up',
+      timestamp: '2026-08-31T07:01:00.000Z',
+    });
+
+    const service = await createService(tmpRoot);
+    const conversation = await service.getConversationById(sessionId, agentId, {
+      includeMessages: false,
+      includeToolExecutions: false,
+    });
+
+    expect(conversation).not.toBeNull();
+    expect(conversation!.id).toBe(sessionId);
+    expect(conversation!.agentId).toBe(agentId);
+    expect(conversation!.title).toBe('Original explicit title');
+    expect(conversation!.sessionContext?.titleSource).toBe('explicit');
+    expect(conversation!.sessionContext?.firstUserMessage).toBe('Original user request');
+  });
+
   it('keeps the delegated agent as primary when a shared session is requested through root-agent', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
     const delegatedAgentId = 'gizmo-agent';

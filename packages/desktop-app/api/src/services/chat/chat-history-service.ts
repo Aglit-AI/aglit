@@ -1956,15 +1956,15 @@ export class ChatHistoryService {
     const sortedNonRootConversations = conversations
       .filter(conversation => conversation.agentId && conversation.agentId !== ROOT_AGENT_ID)
       .sort((left, right) => right.lastActivity.getTime() - left.lastActivity.getTime());
+    // The requested agent's slice owns the session metadata even when its timeline is empty.
+    // Follow-up turns can be persisted in a collaborating/root slice; choosing that contentful
+    // slice as primary would replace an explicit title and original first message.
     const primaryConversation =
-      (requestedAgentId !== ROOT_AGENT_ID
-        ? contentfulConversations.find(conversation => conversation.agentId === requestedAgentId)
-        : null) ??
-      sortedContentfulNonRootConversations[0] ??
-      contentfulConversations.find(conversation => conversation.agentId === ROOT_AGENT_ID) ??
       (requestedAgentId !== ROOT_AGENT_ID
         ? conversations.find(conversation => conversation.agentId === requestedAgentId)
         : null) ??
+      sortedContentfulNonRootConversations[0] ??
+      contentfulConversations.find(conversation => conversation.agentId === ROOT_AGENT_ID) ??
       sortedNonRootConversations[0] ??
       conversations.find(conversation => conversation.agentId === ROOT_AGENT_ID) ??
       conversations[0];
@@ -2102,8 +2102,16 @@ export class ChatHistoryService {
     let aggregatedHasPendingApproval = isNativeApprovalPausedAction(pausedAction);
     let bestPreviewFramePath: string | undefined;
     let bestPreviewPriority = Number.NEGATIVE_INFINITY;
-    let mergedFirstUserMessage: string | undefined;
-    let mergedRecentPreviewFirstMessage: string | undefined;
+    let mergedFirstUserMessage =
+      typeof primaryContext.firstUserMessage === 'string' &&
+      primaryContext.firstUserMessage.trim().length > 0
+        ? primaryContext.firstUserMessage.trim()
+        : undefined;
+    let mergedRecentPreviewFirstMessage =
+      typeof primaryContext.recentPreviewFirstMessage === 'string' &&
+      primaryContext.recentPreviewFirstMessage.trim().length > 0
+        ? primaryContext.recentPreviewFirstMessage.trim()
+        : undefined;
     let bestPreviewLatestMessage: string | undefined;
     let bestPreviewLatestKind: string | undefined;
     let bestPreviewLatestIsReasoning: boolean | undefined;
@@ -6556,6 +6564,7 @@ ${toolsList}
     }
 
     config.title = trimmedTitle;
+    config.titleSource = 'user';
     config.agentId =
       typeof config.agentId === 'string' && config.agentId.trim().length > 0
         ? config.agentId.trim()
@@ -7072,6 +7081,8 @@ export interface SessionConfigPayload {
   updatedAt?: string;
   prewarmed?: boolean;
   title?: string | null;
+  /** Ownership of the persisted title. User-owned titles must not be replaced by agent auto-title. */
+  titleSource?: 'user' | 'agent';
   userInitiated?: boolean;
   remotelyInitiated?: boolean;
   remoteLaunched?: boolean;
@@ -7188,8 +7199,15 @@ export async function updateSessionTitle(
       config = {};
     }
 
+    const existingTitle =
+      typeof config.title === 'string' ? stripPastedTags(config.title).trim() : '';
+    if (config.titleSource === 'user' && existingTitle) {
+      return existingTitle;
+    }
+
     const now = new Date().toISOString();
     config.title = trimmedTitle;
+    config.titleSource = 'agent';
     config.updatedAt = now;
     if (!config.createdAt) config.createdAt = now;
 
