@@ -13,6 +13,19 @@ metadata. A managed device's user-facing agent name is always its device name. R
 startup, dev-process orchestration, tasks, widgets, custom tools, and custom profiles do not belong
 in this workspace package.
 
+Email allowlists, mailbox aliases, and `emailTaskTriggers` remain in the managed-device registry.
+They feed the runtime's built-in email-task router and are intentionally independent of workspace
+task templates.
+
+```mermaid
+flowchart LR
+  Agent[Static base agent + prompt] --> Bootstrap[Small generated bootstrap summary]
+  Device[Managed device registry] -->|device name, identity, access, email| Access[Scoped device access]
+  Bootstrap --> Access
+  Access --> Product[Web / mobile / desktop]
+  Device --> Email[Built-in email-task router]
+```
+
 ```ts
 import { AGLIT_AGLIT_PACKAGE, AGLIT_BASE_SYSTEM_PROMPT } from '@aglit-ai/aglit-workspace';
 

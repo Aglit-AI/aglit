@@ -105,11 +105,6 @@ async function run(): Promise<void> {
     ...(AGLIT_AGLIT_PACKAGE.companyLogoUrl
       ? { companyLogoUrl: AGLIT_AGLIT_PACKAGE.companyLogoUrl }
       : {}),
-    ...(AGLIT_AGLIT_PACKAGE.runtime ? { runtime: AGLIT_AGLIT_PACKAGE.runtime } : {}),
-    ...(Array.isArray(resources.agentOverrides) && resources.agentOverrides.length > 0
-      ? { resources: { agentOverrides: resources.agentOverrides } }
-      : {}),
-    version: AGLIT_AGLIT_PACKAGE.version,
     counts: {
       agents: resources.agents.length,
       browserProfiles: resources.browserProfiles.length,
@@ -119,7 +114,7 @@ async function run(): Promise<void> {
       tasks: resources.tasks.length,
       skills: 0,
       widgets: Array.isArray(resources.widgets) ? resources.widgets.length : 0,
-      agentOverrides: Array.isArray(resources.agentOverrides) ? resources.agentOverrides.length : 0,
+      agentOverrides: 0,
     },
   });
 
