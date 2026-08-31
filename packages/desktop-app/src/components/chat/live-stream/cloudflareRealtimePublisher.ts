@@ -772,12 +772,11 @@ export class CloudflareRealtimePublisher {
     if (this.reconnectTimer != null) {
       return;
     }
-    this.options.onStateChange?.('reconnecting');
-    if (reason === 'reconnect-retry') {
-      this.emitDisconnectDiagnostic(reason, { delayMs });
-    }
-    this.reconnectTimer = window.setTimeout(() => {
+    this.reconnectTimer = globalThis.setTimeout(() => {
       this.reconnectTimer = null;
+      if (reason === 'reconnect-retry') {
+        this.emitDisconnectDiagnostic(reason, { delayMs });
+      }
       void this.connectInternal(true).catch(error => {
         console.warn('[CloudflareRealtimePublisher] Reconnect failed', error);
         this.reconnectAttempt += 1;

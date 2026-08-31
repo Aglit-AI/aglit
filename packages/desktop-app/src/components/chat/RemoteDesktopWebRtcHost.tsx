@@ -943,6 +943,11 @@ const getCaptureResolutionHintFromSource = (
   return displayHint;
 };
 
+const getDesktopCursorCaptureMode = (): 'always' | 'never' => {
+  const platform = typeof navigator === 'undefined' ? '' : navigator.platform || '';
+  return /win/i.test(platform) ? 'never' : 'always';
+};
+
 const buildDesktopVideoConstraints = (
   sourceId: string,
   streamType: RemoteDesktopWebRtcRequest['streamType'],
@@ -955,7 +960,10 @@ const buildDesktopVideoConstraints = (
     chromeMediaSourceId: sourceId,
     minFrameRate: DESKTOP_WEBRTC_MIN_FPS,
     maxFrameRate: DESKTOP_WEBRTC_MAX_FPS,
-    cursor: desktopCapture ? 'always' : 'never',
+    // Windows viewers own the low-latency synthetic cursor. Capturing the OS
+    // cursor there produces two cursors whenever a video frame trails local
+    // prediction. Preserve the established native cursor behavior on macOS.
+    cursor: desktopCapture ? getDesktopCursorCaptureMode() : 'never',
     ...(normalizedResolutionHint
       ? {
           minWidth: normalizedResolutionHint.width,
@@ -1024,7 +1032,7 @@ const buildDisplayMediaCaptureConstraints = (
         ideal: DESKTOP_WEBRTC_MAX_FPS,
         max: DESKTOP_WEBRTC_MAX_FPS,
       },
-      cursor: desktopCapture ? 'always' : 'never',
+      cursor: desktopCapture ? getDesktopCursorCaptureMode() : 'never',
     } as MediaTrackConstraints,
   } as DisplayMediaStreamOptions;
 };

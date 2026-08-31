@@ -54,6 +54,7 @@ interface CollapsedStreamPreviewProps {
   workspaceId?: string | null;
   deviceId?: string | null;
   liveSurfaceTargetRef?: RefCallback<HTMLDivElement>;
+  allowLiveWebRtcPreview?: boolean;
 }
 
 function StreamPreviewInteractiveCard({
@@ -119,6 +120,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   workspaceId,
   deviceId,
   liveSurfaceTargetRef,
+  allowLiveWebRtcPreview = true,
 }: CollapsedStreamPreviewProps) {
   const storedLiveEntry = useLiveStreamStore(
     useCallback(state => state.streams[sessionId]?.[streamId] ?? null, [sessionId, streamId])
@@ -318,7 +320,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
 
   const { appIcon } = displayEntry ?? {};
   const isDesktopPreviewStream = displayEntry ? isDesktopLiveStream(displayEntry) : false;
-  const shouldRenderLiveWebRtcPreview = displayEntry
+  const shouldRenderLiveWebRtcPreview = allowLiveWebRtcPreview && displayEntry
     ? shouldUseCollapsedWebRtcPreview(displayEntry, selected)
     : false;
   const scale = emphasized ? EMPHASIZED_SCALE : DEFAULT_SCALE;
@@ -382,10 +384,6 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
     );
   }
 
-  if (!displayFrameSrc && !shouldRenderTerminalPreview) {
-    return null;
-  }
-
   return (
     <StreamPreviewInteractiveCard onExpand={onExpand} selected={selected}>
       <div className="stream-preview-label pointer-events-none absolute left-1 top-1.5 z-20 flex h-6 max-w-[calc(100%-0.5rem)] items-center gap-1.5 rounded-md shadow-sm">
@@ -440,7 +438,9 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
             className="h-full w-full object-contain"
             fallback={<CollapsedFrameLoadingState />}
           />
-        ) : null}
+        ) : (
+          <CollapsedFrameLoadingState />
+        )}
       </div>
     </StreamPreviewInteractiveCard>
   );
@@ -487,7 +487,10 @@ function getCachedStablePreviewFrame(
 
 function CollapsedFrameLoadingState() {
   return (
-    <div className="flex h-full w-full items-center justify-center bg-neutral-950 text-white">
+    <div
+      data-testid="collapsed-preview-loading"
+      className="flex h-full w-full items-center justify-center bg-neutral-950 text-white"
+    >
       <div className="flex flex-col items-center gap-2 text-[10px] font-semibold uppercase tracking-normal text-white/70">
         <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
         <span>Connecting</span>

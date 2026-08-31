@@ -122,6 +122,11 @@ describe('PersistentLiveStreamSurface', () => {
         </PersistentLiveStreamSurface>
       );
     });
+    const surface = rootElement.querySelector<HTMLElement>(
+      '[data-aglit-persistent-live-stream-surface="true"]'
+    );
+    expect(surface?.style.visibility).toBe('hidden');
+    expect(surface?.style.pointerEvents).toBe('none');
     thumbnailTarget.remove();
     expect(originalVideo?.isConnected).toBe(true);
     flushSync(() => {
@@ -142,6 +147,8 @@ describe('PersistentLiveStreamSurface', () => {
     );
     expect(rootElement.querySelector('video')).toBe(originalVideo);
     expect(originalVideo?.isConnected).toBe(true);
+    expect(surface?.style.visibility).toBe('visible');
+    expect(surface?.style.pointerEvents).toBe('');
 
     flushSync(() => root.unmount());
     rectSpy.mockRestore();

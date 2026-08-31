@@ -97,14 +97,10 @@ export const viewerReclaimsRemoteDesktopControlOnHello = (input: {
   const viewerEmail = normalizeRemoteDesktopViewerEmail(input.viewerEmail);
   const ownerEmail = normalizeRemoteDesktopViewerEmail(input.ownerEmail);
   if (input.ownerViewerSessionId) {
-    const connectedEmails = uniqueRemoteDesktopViewerEmails(input.connectedEmails ?? []);
-    return Boolean(
-      ownerEmail &&
-      viewerEmail &&
-      ownerEmail.toLowerCase() === viewerEmail.toLowerCase() &&
-      connectedEmails.length === 1 &&
-      connectedEmails[0]?.toLowerCase() === ownerEmail.toLowerCase()
-    );
+    // A live viewer owns the input seat until it disconnects or another viewer explicitly
+    // requests Take control. Multiple tabs/devices commonly share one account email, so email
+    // equality must never let a background viewer steal the seat during its hello handshake.
+    return false;
   }
   return (
     !ownerEmail || Boolean(viewerEmail && ownerEmail.toLowerCase() === viewerEmail.toLowerCase())

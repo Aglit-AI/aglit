@@ -502,7 +502,7 @@ describe('CollapsedStreamPreview', () => {
     await cleanup();
   });
 
-  it('ignores html visual frame candidates and does not render terminal content for non-terminal streams', async () => {
+  it('shows a loading tile for non-terminal streams without a renderable visual frame', async () => {
     mockTerminalStreamContent = 'Terminal output that should not appear in a browser preview';
     mockLiveStreamState = {
       streams: {
@@ -540,7 +540,8 @@ describe('CollapsedStreamPreview', () => {
     await flushEffects();
     expect(queryByTestId('collapsed-preview-frame')).toBeNull();
     expect(queryByTestId('collapsed-terminal-pty')).toBeNull();
-    expect(container.textContent).toBe('');
+    expect(queryByTestId('collapsed-preview-loading')).not.toBeNull();
+    expect(container.textContent).toContain('Connecting');
     expect(container.textContent).not.toContain('Terminal output that should not appear');
     await cleanup();
   });
@@ -687,7 +688,7 @@ describe('CollapsedStreamPreview', () => {
     await second.cleanup();
   });
 
-  it('hides the preview when the latest visual thumbnail fails to load', async () => {
+  it('keeps a loading tile visible when the latest visual thumbnail fails to load', async () => {
     const createdImages: Array<{
       src: string;
       onload: (() => void) | null;
@@ -732,7 +733,7 @@ describe('CollapsedStreamPreview', () => {
       createdImages[0]?.onerror?.();
     });
     expect(queryByTestId('collapsed-preview-frame')).toBeNull();
-    expect(queryByTestId('collapsed-preview-fallback')).toBeNull();
+    expect(queryByTestId('collapsed-preview-loading')).not.toBeNull();
     await cleanup();
   });
 
@@ -938,6 +939,31 @@ describe('CollapsedStreamPreview', () => {
     expect(queryByTestId('collapsed-preview-frame')).toBeNull();
     expect(getByTestId('collapsed-webrtc-preview').getAttribute('data-stream-id')).toBe(
       'desktop-stream'
+    );
+    await cleanup();
+  });
+
+  it('keeps the selected expanded desktop stream on its stable thumbnail frame', async () => {
+    mockLiveStreamState = {
+      streams: {
+        'session-1': {
+          'desktop-stream': buildDesktopStream('/frames/desktop-last-frame.png'),
+        },
+      },
+    };
+
+    const { getByTestId, queryByTestId, cleanup } = await renderCollapsedStreamPreview({
+      sessionId: 'session-1',
+      streamId: 'desktop-stream',
+      workspaceId: 'workspace-1',
+      deviceId: 'device-1',
+      selected: true,
+      allowLiveWebRtcPreview: false,
+    });
+
+    expect(queryByTestId('collapsed-webrtc-preview')).toBeNull();
+    expect(getByTestId('collapsed-preview-frame').getAttribute('src')).toBe(
+      '/frames/desktop-last-frame.png'
     );
     await cleanup();
   });

@@ -166,11 +166,6 @@ const publishCurrentCapture = async (
         reason: diagnostic.reason,
         reconnectAttempt: diagnostic.reconnectAttempt,
       });
-      window.persistentDesktopPublisher.reportStatus({
-        state: 'reconnecting',
-        sessionId: currentRequest.sessionId,
-        disconnectDiagnostic: diagnostic,
-      });
     },
     onPublished: source => {
       const currentRequest = active ?? request;

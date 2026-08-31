@@ -70,15 +70,27 @@ export function PersistentLiveStreamSurface({
 
   useLayoutEffect(() => {
     const host = hostRef.current;
-    if (!host || !target) {
-      // Keep the last known surface in place if callback refs briefly clear between layouts. Its
-      // DOM and media connection remain intact until the replacement target is measurable.
+    if (!host) {
+      return;
+    }
+
+    const concealSurface = () => {
+      // Preserve the mounted media connection while making a stale layout slot both invisible and
+      // inert. Otherwise the host keeps its last absolute bounds and can intercept mobile taps
+      // after the corresponding thumbnail or expanded pane has left the layout.
+      host.style.visibility = 'hidden';
+      host.style.pointerEvents = 'none';
+    };
+
+    if (!target) {
+      concealSurface();
       return;
     }
 
     const syncBounds = (shouldAnimate: boolean) => {
       const bounds = readLocalTargetBounds(host, target);
       if (!bounds) {
+        concealSurface();
         return;
       }
 
@@ -88,6 +100,7 @@ export function PersistentLiveStreamSurface({
       host.style.width = `${bounds.width}px`;
       host.style.height = `${bounds.height}px`;
       host.style.visibility = 'visible';
+      host.style.removeProperty('pointer-events');
       hasPositionRef.current = true;
 
       if (
@@ -143,7 +156,7 @@ export function PersistentLiveStreamSurface({
       window.removeEventListener('resize', handleViewportChange);
       window.removeEventListener('scroll', handleViewportChange, true);
     };
-  }, [animate, target]);
+  }, [animate, passThroughPointerEvents, target]);
 
   useLayoutEffect(
     () => () => {

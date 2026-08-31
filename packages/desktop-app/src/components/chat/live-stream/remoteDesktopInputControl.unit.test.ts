@@ -164,7 +164,7 @@ describe('remote desktop input control', () => {
     ).toBe(false);
   });
 
-  it('lets the sole account reclaim control when a reconnect has a new viewer session', () => {
+  it('keeps a live viewer in control until another viewer explicitly takes control', () => {
     expect(
       viewerReclaimsRemoteDesktopControlOnHello({
         connectedEmails: ['allen@aglit.ai'],
@@ -173,7 +173,7 @@ describe('remote desktop input control', () => {
         viewerEmail: 'Allen@aglit.ai',
         viewerSessionId: 'viewer-after-foreground',
       })
-    ).toBe(true);
+    ).toBe(false);
     expect(
       viewerReclaimsRemoteDesktopControlOnHello({
         connectedEmails: ['allen@aglit.ai', 'maya@aglit.ai'],
@@ -183,6 +183,18 @@ describe('remote desktop input control', () => {
         viewerSessionId: 'viewer-after-foreground',
       })
     ).toBe(false);
+  });
+
+  it('allows the same account to reclaim an unoccupied reserved seat', () => {
+    expect(
+      viewerReclaimsRemoteDesktopControlOnHello({
+        connectedEmails: ['allen@aglit.ai'],
+        ownerEmail: 'allen@aglit.ai',
+        ownerViewerSessionId: null,
+        viewerEmail: 'Allen@aglit.ai',
+        viewerSessionId: 'viewer-after-owner-left',
+      })
+    ).toBe(true);
   });
 
   it('keeps Take control from being overwritten by a stale not-controller snapshot', () => {
