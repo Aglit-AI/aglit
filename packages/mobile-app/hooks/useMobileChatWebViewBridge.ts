@@ -19,6 +19,7 @@ import { reconcileNotificationChatTargetForSession } from '../utils/mobileNotifi
 import { shouldIgnoreRemoteSessionAuthEventForChat } from '../utils/mobileRemoteSessionAuthEvents';
 import { resolveTargetDeviceId } from '../utils/mobileRemoteSessionTarget';
 import { deliverMobileEmployeeRouteTarget } from '../utils/mobileRemoteRouteChange';
+import { applyMobileWebViewRuntimeFailureRecovery } from '../utils/mobileWebViewRuntimeRecovery';
 
 const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit_remote_session_token';
 const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit_remote_session_id';
@@ -177,37 +178,52 @@ export function useMobileChatWebViewBridge(props: any) {
 
   const recoverFromWebViewRuntimeFailure = useCallback(
     (kind: string, detail: unknown, sourceIsRemoteSurface = isRemoteSurface) => {
-      if (sourceIsRemoteSurface || !renderedChatTargetKey) {
-        return;
-      }
-      if (typeof setLoadedChatTargetKey === 'function') {
-        setLoadedChatTargetKey(renderedChatTargetKey);
-      }
-      if (typeof setChatReady === 'function') {
-        setChatReady(true);
-      }
-      const recoveryKey = `${renderedChatTargetKey}:${kind}:${String(detail ?? '').slice(0, 160)}`;
-      if (runtimeErrorRecoveryKeyRef.current === recoveryKey) {
-        return;
-      }
-      runtimeErrorRecoveryKeyRef.current = recoveryKey;
-      if (activeWebViewRef.current?.injectJavaScript) {
-        injectSafeMobileJavaScript(
-          activeWebViewRef.current,
-          'webview-runtime-failure-observed',
-          `
-            window.dispatchEvent(new CustomEvent('aglitMobileBridgeRuntimeUpdated', {
-              detail: {
-                source: 'webViewRuntimeFailureObserved',
-                kind: ${JSON.stringify(kind)}
-              }
-            }));
-            true;
-          `
-        );
-      }
+      runtimeErrorRecoveryKeyRef.current = applyMobileWebViewRuntimeFailureRecovery({
+        sourceIsRemoteSurface,
+        renderedChatTargetKey,
+        kind,
+        detail,
+        previousRecoveryKey: runtimeErrorRecoveryKeyRef.current,
+        markReady: () => {
+          if (typeof setLoadedChatTargetKey === 'function') {
+            setLoadedChatTargetKey(renderedChatTargetKey);
+          }
+          if (typeof setChatReady === 'function') {
+            setChatReady(true);
+          }
+        },
+        notifyWebView: () => {
+          if (activeWebViewRef.current?.injectJavaScript) {
+            injectSafeMobileJavaScript(
+              activeWebViewRef.current,
+              'webview-runtime-failure-observed',
+              `
+                window.dispatchEvent(new CustomEvent('aglitMobileBridgeRuntimeUpdated', {
+                  detail: {
+                    source: 'webViewRuntimeFailureObserved',
+                    kind: ${JSON.stringify(kind)}
+                  }
+                }));
+                true;
+              `
+            );
+          }
+        },
+        reloadWebView: () => {
+          if (typeof setWebViewReloadKey === 'function') {
+            setWebViewReloadKey((value: number) => value + 1);
+          }
+        },
+      });
     },
-    [activeWebViewRef, isRemoteSurface, renderedChatTargetKey, setChatReady, setLoadedChatTargetKey]
+    [
+      activeWebViewRef,
+      isRemoteSurface,
+      renderedChatTargetKey,
+      setChatReady,
+      setLoadedChatTargetKey,
+      setWebViewReloadKey,
+    ]
   );
 
   const handleWebViewMessage = useCallback(
