@@ -174,11 +174,18 @@ function managedUiBuildEnv(env = process.env) {
 }
 
 function runManagedUiBuild({ env, cwd, timeoutMs }) {
-  run('pnpm run build:ui', {
-    env: managedUiBuildEnv(env),
-    cwd,
-    timeoutMs,
-  });
+  // Nx restores the complete content-hashed UI bundle atomically on a cache hit. Calling the
+  // package script directly made every UI deploy launch Vite even when the exact same UI inputs
+  // had already been built. The deploy planner owns interface/workspace prerequisites, so do not
+  // run the target dependency graph a second time here.
+  run(
+    'pnpm exec nx run @aglit-ai/desktop-app:build-ui --excludeTaskDependencies --outputStyle=static',
+    {
+      env: managedUiBuildEnv(env),
+      cwd,
+      timeoutMs,
+    }
+  );
 }
 
 function parseDeployNumber(value, fallback) {

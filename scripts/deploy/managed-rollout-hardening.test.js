@@ -213,6 +213,26 @@ test('runtime-only managed deltas can skip UI in a clean committed-source checko
   assert.match(build, /the guest preserves its active UI/);
 });
 
+test('managed UI builds reuse the atomic Nx artifact cache without duplicate dependencies', () => {
+  const runner = deployScript.match(
+    /function runManagedUiBuild[\s\S]*?(?=\nfunction parseDeployNumber)/
+  )?.[0];
+  assert.ok(runner, 'managed UI build runner must exist');
+  assert.match(runner, /nx run @aglit-ai\/desktop-app:build-ui/);
+  assert.match(runner, /--excludeTaskDependencies/);
+  assert.doesNotMatch(runner, /run\('pnpm run build:ui'/);
+
+  const project = JSON.parse(
+    fs.readFileSync(path.join(__dirname, '../../packages/desktop-app/project.json'), 'utf8')
+  );
+  const uiInputs = project.namedInputs.uiInputs;
+  assert.ok(uiInputs.includes('sharedGlobals'));
+  assert.ok(uiInputs.includes('{projectRoot}/*.html'));
+  assert.ok(uiInputs.includes('{workspaceRoot}/packages/public-api/company-assets/**/*'));
+  assert.ok(uiInputs.includes('{workspaceRoot}/packages/aglit-workspace/src/**/*'));
+  assert.ok(uiInputs.includes('{workspaceRoot}/packages/enterprise-workspace/src/**/*'));
+});
+
 test('committed-source retention keeps one reusable tree beside the active rollout', () => {
   assert.match(deployScript, /const COMMITTED_SOURCE_CACHE_ENTRIES_TO_KEEP = 1;/);
   const pruning = deployScript.match(

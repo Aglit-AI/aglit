@@ -8,15 +8,23 @@
   ],
   "namedInputs": {
     "uiInputs": [
+      "sharedGlobals",
       "{projectRoot}/src/**/*",
-      "{projectRoot}/index.html",
+      "{projectRoot}/*.html",
+      "{projectRoot}/public/**/*",
+      "!{projectRoot}/public/remote-access/assets/company-assets/**/*",
       "{projectRoot}/vite.config.*",
       "{projectRoot}/tsconfig.json",
       "{projectRoot}/package.json",
+      "{projectRoot}/scripts/sync-bundled-workspaces.js",
+      "{projectRoot}/scripts/sync-public-company-assets.js",
       "{workspaceRoot}/packages/shared-ui/**/*",
       "{workspaceRoot}/packages/types/**/*",
       "{workspaceRoot}/packages/public-api-client/**/*",
-      "{workspaceRoot}/packages/crypto/**/*"
+      "{workspaceRoot}/packages/crypto/**/*",
+      "{workspaceRoot}/packages/public-api/company-assets/**/*",
+      "{workspaceRoot}/packages/aglit-workspace/src/**/*",
+      "{workspaceRoot}/packages/enterprise-workspace/src/**/*"
     ],
     "apiInputs": [
       "{projectRoot}/api/**/*",
