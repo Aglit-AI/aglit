@@ -64,7 +64,6 @@ import { useSettingsStore } from '../../stores/settingsStore';
 import { getAssetPath } from '../../utils/assets';
 import { isInternalAdminEmail } from '../../utils/internalAdmin';
 import { requireTouchId, shouldRequireTouchId } from '../../utils/touchId';
-import { AnchoredDialog } from '../AnchoredDialog';
 import { Dialog } from '../Dialog';
 import { ComputerMetricsCards } from '../home/HomeComputerMetricsCard';
 import { VoiceProviderSetupDialog } from '../setup/VoiceProviderSetupDialog';
@@ -3793,40 +3792,28 @@ export const SettingsDialog = memo(function SettingsDialog({
       <Dialog
         isOpen={isOpen}
         onClose={onClose}
-        variant="chromeless"
         maxWidth="5xl"
         showCloseButton={false}
         headerContent={null}
         contentScrollable={false}
-        contentClassName="p-0 overflow-visible"
-        overlayClassName="bg-black/72 backdrop-blur-sm"
+        contentClassName="p-0"
         overlayPaddingClassName="px-3 py-4 sm:px-6 sm:py-8"
         className="!max-w-[700px]"
       >
-        <AnchoredDialog
-          isOpen={isOpen}
+        <SettingsSectionShell
+          sectionLabel={selectedSettingsTabMeta.label}
+          activeItemId={selectedSettingsSectionMeta?.id || ''}
+          items={settingsSectionItems}
+          onItemSelect={setActiveSettingsSectionId}
           onClose={onClose}
-          title=""
-          widthClassName="w-full"
-          bodyClassName="p-0"
-          hideHeader
-          className="border-neutral-200 bg-white shadow-[0_24px_80px_-38px_rgba(15,23,42,0.32)]"
+          desktopSidebarColumnsClassName={
+            settingsTab === 'system'
+              ? 'md:grid-cols-[320px,minmax(0,1fr)]'
+              : 'md:grid-cols-[300px,minmax(0,1fr)]'
+          }
         >
-          <SettingsSectionShell
-            sectionLabel={selectedSettingsTabMeta.label}
-            activeItemId={selectedSettingsSectionMeta?.id || ''}
-            items={settingsSectionItems}
-            onItemSelect={setActiveSettingsSectionId}
-            onClose={onClose}
-            desktopSidebarColumnsClassName={
-              settingsTab === 'system'
-                ? 'md:grid-cols-[320px,minmax(0,1fr)]'
-                : 'md:grid-cols-[300px,minmax(0,1fr)]'
-            }
-          >
-            {renderActiveSettingsContent()}
-          </SettingsSectionShell>
-        </AnchoredDialog>
+          {renderActiveSettingsContent()}
+        </SettingsSectionShell>
       </Dialog>
       <SettingsLoginDialog
         isOpen={isLoginDialogOpen}

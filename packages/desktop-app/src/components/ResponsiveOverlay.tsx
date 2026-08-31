@@ -1,7 +1,7 @@
 import type { CSSProperties, HTMLAttributes, ReactNode } from 'react';
 
 export const RESPONSIVE_OVERLAY_PANEL_CLASS =
-  'overflow-hidden border border-blue-100/90 bg-[linear-gradient(180deg,rgba(239,246,255,0.98)_0%,rgba(255,255,255,0.99)_18%,rgba(255,255,255,0.99)_100%)] text-slate-950 shadow-[0_28px_84px_-34px_rgba(30,64,175,0.38)] ring-1 ring-blue-500/5 backdrop-blur-2xl';
+  'relative overflow-hidden rounded-[28px] border border-blue-100/90 bg-[linear-gradient(180deg,rgba(239,246,255,0.98)_0%,rgba(255,255,255,0.99)_18%,rgba(255,255,255,0.99)_100%)] text-slate-950 shadow-[0_28px_84px_-34px_rgba(30,64,175,0.38)] ring-1 ring-blue-500/5 backdrop-blur-2xl before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:z-20 before:h-1 before:bg-gradient-to-r before:from-blue-500 before:via-cyan-400 before:to-blue-600';
 
 export const RESPONSIVE_OVERLAY_BACKDROP_CLASS = 'bg-slate-950/45 backdrop-blur-sm';
 
