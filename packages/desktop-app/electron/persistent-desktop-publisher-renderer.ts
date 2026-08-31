@@ -353,9 +353,16 @@ const pollOrchestration = async () => {
   const pollRevision = orchestrationRevision;
   try {
     const discoveredViewerSessionIds = new Set<string>();
+    const liveInputViewerSessionIds = listPersistentCloudflareRealtimeViewerInputs();
     const scopeExpiry = Date.now() - ORCHESTRATION_SCOPE_TTL_MS;
     for (const scopeKey of [...orchestrationScopes.keys()]) {
-      if (isPersistentPublisherScopeExpired(orchestrationScopeSeenAt.get(scopeKey), scopeExpiry)) {
+      if (
+        isPersistentPublisherScopeExpired(
+          orchestrationScopeSeenAt.get(scopeKey),
+          scopeExpiry,
+          liveInputViewerSessionIds.length
+        )
+      ) {
         const stillRequested = [...requestedViewers.values()].some(
           request => orchestrationScopeKey(request) === scopeKey
         );
@@ -451,7 +458,7 @@ const pollOrchestration = async () => {
     const viewersToKeep = selectPersistentPublisherViewersToKeep({
       requestedViewerSessionIds: requestedViewers.keys(),
       discoveredViewerSessionIds,
-      openInputViewerSessionIds: listPersistentCloudflareRealtimeViewerInputs(),
+      openInputViewerSessionIds: liveInputViewerSessionIds,
       pendingViewerSessionIds: [...pendingExactViewers.keys(), ...exactViewerWaits.keys()],
     });
     prunePersistentCloudflareRealtimeViewerInputs(viewersToKeep);

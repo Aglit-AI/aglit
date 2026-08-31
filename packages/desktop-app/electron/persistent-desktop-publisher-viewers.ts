@@ -34,5 +34,6 @@ export const shouldStopIdlePersistentPublisher = (input: {
 
 export const isPersistentPublisherScopeExpired = (
   lastSeenAt: number | undefined,
-  expiryCutoff: number
-): boolean => (lastSeenAt ?? 0) < expiryCutoff;
+  expiryCutoff: number,
+  liveInputViewerCount = 0
+): boolean => liveInputViewerCount === 0 && (lastSeenAt ?? 0) < expiryCutoff;

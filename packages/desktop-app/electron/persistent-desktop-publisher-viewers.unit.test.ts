@@ -95,4 +95,8 @@ describe('isPersistentPublisherScopeExpired', () => {
     expect(isPersistentPublisherScopeExpired(8_999, 9_000)).toBe(true);
     expect(isPersistentPublisherScopeExpired(undefined, 9_000)).toBe(true);
   });
+
+  it('keeps the publisher scope warm while a shared-channel viewer is live', () => {
+    expect(isPersistentPublisherScopeExpired(8_999, 9_000, 1)).toBe(false);
+  });
 });
