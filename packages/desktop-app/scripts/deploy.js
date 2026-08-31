@@ -9703,12 +9703,17 @@ function seedCommittedSourceDependencies({ sourceRoot, reusableSourceRoot }) {
       continue;
     }
     fs.mkdirSync(path.dirname(destination), { recursive: true });
-    const clone = spawnSync('cp', ['-cR', reusableNodeModules, destination], {
-      stdio: 'ignore',
-    });
-    if (clone.status !== 0) {
+    try {
+      // A completed cache is no longer serving a build once the global heavy-deploy lease admits
+      // this rollout. Transfer ownership of its dependency trees with same-volume renames instead
+      // of clone-copying millions of pnpm entries. Even APFS clone copies must enumerate every
+      // inode, which drove fseventsd above two cores and made the interactive VM unusable.
+      fs.renameSync(reusableNodeModules, destination);
+    } catch (error) {
       warn(
-        `Unable to clone reusable dependency tree ${relativePath}; pnpm will repair it normally.`
+        `Unable to transfer reusable dependency tree ${relativePath}; pnpm will repair it normally. ${
+          error instanceof Error ? error.message : String(error)
+        }`
       );
       fs.rmSync(destination, { recursive: true, force: true });
       continue;
