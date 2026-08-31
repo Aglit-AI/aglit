@@ -5842,6 +5842,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     hasLiveStream: Boolean(livePublicPaneStream),
   });
   const shouldRenderPublicSplitLayout = Boolean(
+    allowPublicSidebarStreamPane &&
     !suppressPublicStreamPaneResolved &&
     !shouldRenderMobileFullscreenStreamLayout &&
     shouldUseDesktopSplitLayout &&

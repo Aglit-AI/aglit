@@ -6164,7 +6164,11 @@ export function RemoteChatPage({
             allowSessionActions={true}
             streamPreferencesOverride={streamPreferencesOverride ?? undefined}
             publicStreamSessionId={
-              publicStreamSessionIdOverride ?? persistedSnapshotConfig?.activeSessionId ?? null
+              sessionIdParam
+                ? null
+                : (publicStreamSessionIdOverride ??
+                  persistedSnapshotConfig?.activeSessionId ??
+                  null)
             }
             hideToolEvents={isAuditMode ? false : streamPreferencesOverride?.hideToolUse === true}
             showHiddenMessagesOverride={isAuditMode ? true : undefined}

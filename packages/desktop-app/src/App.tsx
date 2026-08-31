@@ -459,17 +459,28 @@ function AppShell({
   const dockEmployeeDeviceId = remoteRouteDeviceId?.trim() || remoteScopeDeviceId?.trim() || null;
   const dockEmployeeWorkspaceId =
     remoteRouteWorkspaceId?.trim() || remoteScopeWorkspaceId?.trim() || null;
-  const visibleDockChats = useMemo(
-    () =>
-      remoteScoped
-        ? filterDockChatsForEmployee(dockChats, {
-            deviceId: dockEmployeeDeviceId,
-            workspaceId: dockEmployeeWorkspaceId,
-            excludeSessionId: remoteRouteSessionId,
-          })
-        : filterUniversalDockChats(dockChats, { excludeSessionId: remoteRouteSessionId }),
-    [dockChats, dockEmployeeDeviceId, dockEmployeeWorkspaceId, remoteRouteSessionId, remoteScoped]
+  const suppressDockForConcreteRemoteChat = Boolean(
+    remoteScoped && remoteRouteView === 'chat' && remoteRouteSessionId?.trim()
   );
+  const visibleDockChats = useMemo(() => {
+    if (suppressDockForConcreteRemoteChat) {
+      return [];
+    }
+    return remoteScoped
+      ? filterDockChatsForEmployee(dockChats, {
+          deviceId: dockEmployeeDeviceId,
+          workspaceId: dockEmployeeWorkspaceId,
+          excludeSessionId: remoteRouteSessionId,
+        })
+      : filterUniversalDockChats(dockChats, { excludeSessionId: remoteRouteSessionId });
+  }, [
+    dockChats,
+    dockEmployeeDeviceId,
+    dockEmployeeWorkspaceId,
+    remoteRouteSessionId,
+    remoteScoped,
+    suppressDockForConcreteRemoteChat,
+  ]);
   useEffect(() => {
     if (!remoteScoped || !dockEmployeeDeviceId || !dockEmployeeWorkspaceId) {
       return;
