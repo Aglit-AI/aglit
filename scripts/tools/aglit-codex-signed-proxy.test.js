@@ -210,7 +210,7 @@ test('signed Codex proxy sends response input deltas and retries full on a cache
   }
 });
 
-test('signed Codex proxy grows its HTTP/2 session pool when every lane is occupied', async () => {
+test('signed Codex proxy multiplexes concurrent requests over its configured HTTP/2 session pool', async () => {
   let sessionCount = 0;
   let activeStreams = 0;
   let peakStreams = 0;
@@ -297,9 +297,9 @@ test('signed Codex proxy grows its HTTP/2 session pool when every lane is occupi
     );
     assert.equal(health.upstreamProtocol, 'h2');
     assert.equal(health.upstreamMaxConcurrentStreams, 8);
-    assert.equal(health.upstreamConnectedSessionCount, 8);
-    assert.equal(health.upstreamSessionCount, 8);
-    assert.equal(sessionCount, 8);
+    assert.equal(health.upstreamConnectedSessionCount, 1);
+    assert.equal(health.upstreamSessionCount, 1);
+    assert.equal(sessionCount, 1);
     assert.ok(peakStreams > 1, `expected multiplexed streams, saw peak=${peakStreams}`);
   } finally {
     proxy.kill('SIGTERM');
@@ -503,6 +503,112 @@ test('signed Codex proxy releases a request when its HTTP/2 session disconnects 
     assert.equal(health.upstreamSessionConnected, false);
     assert.equal(health.upstreamActiveStreams, 0);
     assert.equal(health.upstreamQueuedRequests, 0);
+  } finally {
+    proxy.kill('SIGTERM');
+    await close(upstream);
+  }
+});
+
+test('signed Codex proxy cancels an upstream HTTP/2 stream when the downstream client disconnects', async () => {
+  let sessionCount = 0;
+  let streamCount = 0;
+  let resolveFirstStreamClosed;
+  const firstStreamClosed = new Promise(resolve => {
+    resolveFirstStreamClosed = resolve;
+  });
+  const upstream = http2.createServer();
+  upstream.on('session', () => {
+    sessionCount += 1;
+  });
+  upstream.on('stream', stream => {
+    streamCount += 1;
+    stream.respond({ ':status': 200, 'content-type': 'text/event-stream' });
+    if (streamCount === 1) {
+      stream.once('close', resolveFirstStreamClosed);
+      stream.write('data: started\n\n');
+      return;
+    }
+    stream.end('data: done\n\n');
+  });
+  await listen(upstream);
+
+  const proxyPort = await getFreePort();
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const privateKeyBase64 = privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64');
+  const proxy = spawn(process.execPath, ['scripts/tools/aglit-codex-signed-proxy.js'], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY: privateKeyBase64,
+      AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2: '1',
+      AGLIT_CODEX_SIGNED_PROXY_HTTP2_SESSION_COUNT: '1',
+      AGLIT_CODEX_SIGNED_PROXY_PORT: String(proxyPort),
+      MODEL_WORKER_BASE_URL: `http://127.0.0.1:${upstream.address().port}`,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+  let stderr = '';
+  proxy.stderr.on('data', chunk => {
+    stderr += chunk.toString();
+  });
+
+  try {
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(
+        () => reject(new Error(`proxy startup timed out: ${stderr}`)),
+        5_000
+      );
+      proxy.stdout.on('data', chunk => {
+        if (chunk.toString().includes(`http://127.0.0.1:${proxyPort}`)) {
+          clearTimeout(timeout);
+          resolve();
+        }
+      });
+      proxy.once('exit', code => {
+        clearTimeout(timeout);
+        reject(new Error(`proxy exited early with code ${code}: ${stderr}`));
+      });
+    });
+
+    await new Promise((resolve, reject) => {
+      let receivedData = false;
+      const request = http.get(`http://127.0.0.1:${proxyPort}/v1/models`, response => {
+        response.once('data', () => {
+          receivedData = true;
+          response.destroy();
+          request.destroy();
+          resolve();
+        });
+      });
+      request.once('error', error => {
+        if (!receivedData) reject(error);
+      });
+    });
+
+    await Promise.race([
+      firstStreamClosed,
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error('upstream stream was not cancelled')), 2_000)
+      ),
+    ]);
+
+    let health;
+    const deadline = Date.now() + 2_000;
+    do {
+      health = await fetch(`http://127.0.0.1:${proxyPort}/health`).then(result => result.json());
+      if (health.upstreamActiveStreams === 0) break;
+      await new Promise(resolve => setTimeout(resolve, 20));
+    } while (Date.now() < deadline);
+
+    assert.equal(health.upstreamActiveStreams, 0);
+    assert.equal(health.upstreamQueuedRequests, 0);
+    assert.equal(health.upstreamConnectedSessionCount, 1);
+
+    const response = await fetch(`http://127.0.0.1:${proxyPort}/v1/models`);
+    assert.equal(response.status, 200);
+    assert.equal(await response.text(), 'data: done\n\n');
+    assert.equal(sessionCount, 1);
   } finally {
     proxy.kill('SIGTERM');
     await close(upstream);

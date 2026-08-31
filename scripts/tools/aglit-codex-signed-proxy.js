@@ -403,6 +403,10 @@ function createHttp2SessionPool(targetBaseUrl, options = {}) {
             const sessionFailure = new Promise((_, reject) => {
               rejectSessionFailure = reject;
             });
+            const abort = () => {
+              if (!stream.closed) stream.close(http2.constants.NGHTTP2_CANCEL);
+              if (!stream.destroyed) stream.destroy();
+            };
             const record = {
               stream,
               fail(error) {
@@ -413,6 +417,7 @@ function createHttp2SessionPool(targetBaseUrl, options = {}) {
               finish() {
                 if (finished) return;
                 finished = true;
+                signal?.removeEventListener('abort', abort);
                 records.delete(record);
                 if (records.size === 0) sessionStreams.delete(client);
                 if (countedActive) activeStreams = Math.max(0, activeStreams - 1);
@@ -446,8 +451,8 @@ function createHttp2SessionPool(targetBaseUrl, options = {}) {
               }
               record.finish();
             });
-            const abort = () => stream.close(http2.constants.NGHTTP2_CANCEL);
-            signal?.addEventListener('abort', abort, { once: true });
+            if (signal?.aborted) abort();
+            else signal?.addEventListener('abort', abort, { once: true });
             try {
               if (body.length > 0) stream.end(body);
               const [responseHeaders] = await Promise.race([
@@ -461,8 +466,6 @@ function createHttp2SessionPool(targetBaseUrl, options = {}) {
             } catch (error) {
               stream.destroy();
               throw error;
-            } finally {
-              signal?.removeEventListener('abort', abort);
             }
           } catch (error) {
             lastRequestError = error;
@@ -844,14 +847,15 @@ async function forwardHttp2Request(req, res, config, transport, prepared, upstre
       ({ stream, responseHeaders, sessionFailure } = await requestOnce('full'));
       status = Number(responseHeaders[':status'] || 502);
     }
-    const abortStream = () => stream.close(http2.constants.NGHTTP2_CANCEL);
-    transport.abortController.signal.addEventListener('abort', abortStream, { once: true });
     try {
       res.writeHead(status, http2ResponseHeaders(responseHeaders));
       await Promise.race([pipeHttp2ResponseBody(stream, res), sessionFailure]);
       return status;
     } finally {
-      transport.abortController.signal.removeEventListener('abort', abortStream);
+      if (res.destroyed || !res.writableEnded || !stream.readableEnded) {
+        if (!stream.closed) stream.close(http2.constants.NGHTTP2_CANCEL);
+        if (!stream.destroyed) stream.destroy();
+      }
     }
   } finally {
     release();
@@ -1018,13 +1022,6 @@ function main() {
           })
         )
       : null;
-  const createHttp2Pool = () =>
-    createHttp2SessionPool(config.targetBaseUrl, {
-      connectHost: config.http2ConnectHost,
-      connectPort: config.http2ConnectPort,
-      connectTimeoutMs: config.connectTimeoutMs,
-      upstreamIdleTimeoutMs: config.upstreamIdleTimeoutMs,
-    });
   let nextHttp2PoolIndex = 0;
   const sharedTransport = {
     gate: createConcurrencyGate(config.maxConcurrentStreams, config.maxQueuedRequests),
@@ -1041,12 +1038,6 @@ function main() {
           selectedIndex = candidateIndex;
           selectedLoad = candidateLoad;
         }
-      }
-      if (selectedLoad > 0 && http2Pools.length < config.maxConcurrentStreams) {
-        const pool = createHttp2Pool();
-        http2Pools.push(pool);
-        nextHttp2PoolIndex = http2Pools.length % config.maxConcurrentStreams;
-        return pool;
       }
       nextHttp2PoolIndex = (selectedIndex + 1) % http2Pools.length;
       return http2Pools[selectedIndex];
