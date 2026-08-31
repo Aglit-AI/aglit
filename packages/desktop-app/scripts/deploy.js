@@ -7266,8 +7266,7 @@ function reusePreparedManagedFastPayloads({ hosts, preferUnpackedRuntimeOnly = f
       'desktop-app',
       'build-info.json'
     );
-    const helperPath = path.join(path.dirname(buildInfoPath), 'bin', 'screen-capture-helper.app');
-    if (!fs.existsSync(buildInfoPath) || !fs.existsSync(helperPath)) {
+    if (!fs.existsSync(buildInfoPath)) {
       throw new Error(
         'No complete prepared managed macOS runtime delta is available. Run the normal managed fast deploy once before retrying.'
       );
@@ -7276,15 +7275,6 @@ function reusePreparedManagedFastPayloads({ hosts, preferUnpackedRuntimeOnly = f
     if (!normalizeOptionalString(buildInfo.fingerprint)) {
       throw new Error(
         `Prepared managed macOS runtime delta has invalid build metadata: ${buildInfoPath}`
-      );
-    }
-    const helperSignature = readManagedMacBundleSignature(helperPath) || '';
-    if (
-      /Signature=adhoc/i.test(helperSignature) ||
-      !/TeamIdentifier=8DVJD3J343/.test(helperSignature)
-    ) {
-      throw new Error(
-        `Prepared managed macOS runtime delta helper is not signed with the managed team identity: ${helperPath}`
       );
     }
     log(

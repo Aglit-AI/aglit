@@ -34,6 +34,15 @@ test('mac-only runtime deltas preserve installed UI without invoking Vite', () =
   );
 });
 
+test('adapter-only mac runtime retries require runtime metadata but reuse canonical native helpers', () => {
+  const reuseFunction = deploySource.match(
+    /function reusePreparedManagedFastPayloads\([\s\S]*?\n\}/
+  );
+  assert.ok(reuseFunction, 'expected prepared managed payload reuse function');
+  assert.match(reuseFunction[0], /fs\.existsSync\(buildInfoPath\)/);
+  assert.doesNotMatch(reuseFunction[0], /screen-capture-helper\.app/);
+});
+
 test('deploy-script-only changes preserve Windows-native guest packages', () => {
   const match = deploySource.match(
     /function shouldIncludeManagedWindowsUnpackedRootNodeModules\(changedFiles\) \{[\s\S]*?\n\}/
