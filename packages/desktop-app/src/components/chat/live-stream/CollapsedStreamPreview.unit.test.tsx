@@ -68,8 +68,18 @@ jest.mock('./TerminalStreamView', () => ({
 }));
 
 jest.mock('./WebRTCLiveStreamWindow', () => ({
-  WebRTCLiveStreamWindow: ({ event }: { event: LiveStream }) => (
-    <div data-testid="collapsed-webrtc-preview" data-stream-id={event.streamId}>
+  WebRTCLiveStreamWindow: ({
+    event,
+    allowPreviewWebRtc,
+  }: {
+    event: LiveStream;
+    allowPreviewWebRtc?: boolean;
+  }) => (
+    <div
+      data-allow-preview-webrtc={allowPreviewWebRtc ? 'true' : 'false'}
+      data-testid="collapsed-webrtc-preview"
+      data-stream-id={event.streamId}
+    >
       <button type="button" data-testid="nested-stream-control">
         Stream control
       </button>
@@ -857,6 +867,9 @@ describe('CollapsedStreamPreview', () => {
     expect(queryByTestId('collapsed-preview-frame')).toBeNull();
     expect(getByTestId('collapsed-webrtc-preview').getAttribute('data-stream-id')).toBe(
       'web-stream'
+    );
+    expect(getByTestId('collapsed-webrtc-preview').getAttribute('data-allow-preview-webrtc')).toBe(
+      'true'
     );
     await cleanup();
   });

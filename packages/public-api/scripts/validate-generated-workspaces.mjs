@@ -1,4 +1,5 @@
 import generatedEnterpriseWorkspaces from '../src/worker/generated-enterprise-workspaces.json' with { type: 'json' };
+import managedDeviceRegistry from '../src/worker/managed-device-registry.json' with { type: 'json' };
 
 const fail = message => {
   throw new Error(message);
@@ -28,6 +29,41 @@ for (const workspace of workspaces) {
     normalizedName,
     workspace.workspaceKey ?? workspace.workspaceId ?? 'unknown workspace'
   );
+}
+
+const managedDeviceNames = new Set();
+for (const device of managedDeviceRegistry) {
+  const deviceName = typeof device?.deviceName === 'string' ? device.deviceName.trim() : '';
+  if (!deviceName) {
+    fail('Every managed device must have a name.');
+  }
+  const normalizedDeviceName = deviceName.toLocaleLowerCase();
+  if (managedDeviceNames.has(normalizedDeviceName)) {
+    fail(`Managed device names must be unique: ${deviceName}.`);
+  }
+  managedDeviceNames.add(normalizedDeviceName);
+
+  if (!device.remoteAccessAllowedEmailPatterns?.includes('allen@aglit.ai')) {
+    fail(`${deviceName} must retain the fleet email allowlist.`);
+  }
+  if (!Array.isArray(device.workspaces) || device.workspaces.length !== 1) {
+    fail(`${deviceName} must have exactly one static workspace reference.`);
+  }
+  const workspace = device.workspaces[0];
+  if (!workspace.remoteAccessAllowedEmailPatterns?.includes('allen@aglit.ai')) {
+    fail(`${deviceName} workspace must retain the fleet email allowlist.`);
+  }
+  if (
+    typeof workspace.primaryAssistantName === 'string' &&
+    workspace.primaryAssistantName.trim().toLocaleLowerCase() !== normalizedDeviceName
+  ) {
+    fail(`${deviceName} agent name must match its device name.`);
+  }
+}
+
+const millyDevice = managedDeviceRegistry.find(device => device?.deviceName === 'Milly');
+if (millyDevice?.emailTaskTriggers?.enabled !== true) {
+  fail('Milly must retain default email-task triggers.');
 }
 
 const aglitWorkspace = workspaces.find(

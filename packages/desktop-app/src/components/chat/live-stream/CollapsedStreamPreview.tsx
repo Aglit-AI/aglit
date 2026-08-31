@@ -320,9 +320,10 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
 
   const { appIcon } = displayEntry ?? {};
   const isDesktopPreviewStream = displayEntry ? isDesktopLiveStream(displayEntry) : false;
-  const shouldRenderLiveWebRtcPreview = allowLiveWebRtcPreview && displayEntry
-    ? shouldUseCollapsedWebRtcPreview(displayEntry, selected)
-    : false;
+  const shouldRenderLiveWebRtcPreview =
+    allowLiveWebRtcPreview && displayEntry
+      ? shouldUseCollapsedWebRtcPreview(displayEntry, selected)
+      : false;
   const scale = emphasized ? EMPHASIZED_SCALE : DEFAULT_SCALE;
   const previewWidth = Math.ceil(INNER_WIDTH * scale);
   const frameStyle = { width: previewWidth, height: COLLAPSED_PREVIEW_HEIGHT };
@@ -365,7 +366,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
           ) : (
             <WebRTCLiveStreamWindow
               event={displayEntry}
-              allowPreviewWebRtc={isDesktopPreviewStream && selected}
+              allowPreviewWebRtc={selected}
               attachmentSessionId={displayEntry.sessionId ?? sessionId}
               workspaceId={workspaceId}
               deviceId={deviceId}

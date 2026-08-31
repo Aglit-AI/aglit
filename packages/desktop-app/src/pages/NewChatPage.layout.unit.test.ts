@@ -98,7 +98,9 @@ describe('NewChatPage stream and composer layout', () => {
       "openChatViewForSession(trimmedSessionId, {\n        mode: 'text',\n        agentId: trimmedAgentId,\n      });"
     );
     expect(launchHandlerSource.indexOf('if (shouldOpenNewChatAsMiniChat())')).toBeLessThan(
-      launchHandlerSource.indexOf("openChatViewForSession(trimmedSessionId, {\n        mode: 'text'")
+      launchHandlerSource.indexOf(
+        "openChatViewForSession(trimmedSessionId, {\n        mode: 'text'"
+      )
     );
     expect(webChatDockSource).toContain(
       "pendingLaunch?.dispatchState === 'retryable' && Boolean(pendingLaunch.message.trim())"
@@ -163,13 +165,12 @@ describe('NewChatPage stream and composer layout', () => {
     );
   });
 
-  it('opens an empty mini chat when New chat is pressed from the blank new-chat page', () => {
+  it('returns immediately to the blank composer when New chat is pressed', () => {
+    expect(newChatPageSource).not.toContain('newMiniChatPromiseRef');
+    expect(newChatPageSource).not.toContain('Failed to open empty mini chat');
     expect(newChatPageSource).toContain(
-      'if (shouldOpenNewChatAsMiniChat()) {\n      if (newMiniChatPromiseRef.current) {'
+      "pushRemoteRoute({\n      view: 'new-chat',\n      sessionId: null,\n      mode: 'text'"
     );
-    expect(newChatPageSource).toContain('const promise = createSession({ focus: false })');
-    expect(newChatPageSource).toContain('openLaunchedTextChat(nextSessionId, nextAgentId);');
-    expect(newChatPageSource).toContain('newMiniChatPromiseRef.current = promise;');
   });
 
   it('uses /tasks for the browser-hosted header Tasks link', () => {

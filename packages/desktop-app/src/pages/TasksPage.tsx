@@ -22,7 +22,6 @@ import {
 } from 'lucide-react';
 
 import { typedApi } from '../api/desktop-api';
-import { runtimeAPI } from '../api/runtime-api';
 import { RecentConversationsPanel } from '../components/RecentConversationsPanel';
 import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceSelector';
 import { RemoteWorkspaceDeviceSelector } from '../components/aglit/RemoteWorkspaceDeviceSelector';
@@ -2659,40 +2658,6 @@ export const TasksPage = React.memo(function TasksPage() {
     return '/';
   }, [selectedWorkspaceTaskScopeId, taskDeviceId]);
   const handleOpenNewChatPage = React.useCallback(() => {
-    if (typeof window !== 'undefined' && isFloatingChatViewport(window)) {
-      const resolvedAgentId = taskAgentId?.trim();
-      if (!resolvedAgentId) {
-        showError('The workspace assistant is still loading. Please try again.');
-        return;
-      }
-      void runtimeAPI
-        .initSession({
-          agentId: resolvedAgentId,
-          workspaceId: selectedWorkspaceTaskScopeId ?? undefined,
-          userInitiated: true,
-          focus: false,
-        })
-        .then(result => {
-          const sessionId = result.sessionId?.trim();
-          if (!result.success || !sessionId) {
-            throw new Error(result.error || 'Failed to initialize chat session');
-          }
-          openMiniChat({
-            sessionId,
-            agentId: resolvedAgentId,
-            title: '',
-            hasExplicitTitle: false,
-            participants: [{ id: resolvedAgentId, name: tasksAgentName }],
-            workspaceId: selectedWorkspaceTaskScopeId,
-            deviceId: taskDeviceId,
-            returnView: 'tasks',
-          });
-        })
-        .catch(error => {
-          showError(error instanceof Error ? error.message : 'Failed to start a new chat.');
-        });
-      return;
-    }
     pushRemoteRoute({
       view: 'new-chat',
       sessionId: null,
@@ -2700,16 +2665,7 @@ export const TasksPage = React.memo(function TasksPage() {
       agentId: null,
     });
     setCurrentView('new-chat');
-  }, [
-    openMiniChat,
-    pushRemoteRoute,
-    selectedWorkspaceTaskScopeId,
-    setCurrentView,
-    showError,
-    taskAgentId,
-    taskDeviceId,
-    tasksAgentName,
-  ]);
+  }, [pushRemoteRoute, setCurrentView]);
 
   const handleNewTask = React.useCallback((columnId?: TaskStatusBucket) => {
     setNewTaskDefaultColumnId(columnId ?? 'draft');
