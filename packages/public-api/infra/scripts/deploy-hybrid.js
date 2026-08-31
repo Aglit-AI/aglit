@@ -207,6 +207,15 @@ async function main() {
     throw error;
   }
 
+  if (process.env.AGLIT_PUBLIC_API_MAIN_WORKER_ONLY === '1') {
+    console.log('Skipping unchanged notification and subdomain proxy workers.');
+    console.log('\n' + '='.repeat(60));
+    console.log('DEPLOYMENT COMPLETE');
+    console.log('='.repeat(60));
+    console.log('\nPublic API worker deployed successfully using Wrangler.');
+    return;
+  }
+
   try {
     await runWrangler(['deploy', '--config', 'wrangler-notification.toml']);
     const notificationWorkerIdentity =

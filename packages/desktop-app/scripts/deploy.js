@@ -5243,10 +5243,33 @@ function shouldDeployPublicApiRemoteAccessBundleForManagedRollout(changedFiles) 
   );
 }
 
-function deployPublicApiRemoteAccessBundle({ isDryRun = false } = {}) {
+function canDeployOnlyPublicApiMainWorker(changedFiles) {
+  if (!Array.isArray(changedFiles) || changedFiles.length === 0) {
+    return false;
+  }
+  const publicApiChanges = changedFiles.filter(filePath =>
+    filePath.startsWith('packages/public-api/')
+  );
+  if (publicApiChanges.length === 0) {
+    // A desktop UI-only rollout changes assets served by the main worker only.
+    return true;
+  }
+  return publicApiChanges.every(
+    filePath =>
+      filePath.startsWith('packages/public-api/remote-access-dist/') ||
+      filePath.startsWith('packages/public-api/src/worker/remote-access/') ||
+      filePath === 'packages/public-api/src/worker/remote-access-api-worker.ts' ||
+      filePath.startsWith('packages/public-api/src/worker/__tests__/')
+  );
+}
+
+function deployPublicApiRemoteAccessBundle({ isDryRun = false, changedFiles = null } = {}) {
+  const mainWorkerOnly = canDeployOnlyPublicApiMainWorker(changedFiles);
   if (isDryRun) {
     log(
-      'Would deploy public API remote-access bundle so stable /devices/... aliases serve the rebuilt desktop UI.'
+      mainWorkerOnly
+        ? 'Would deploy only the changed public API worker; notification and subdomain workers are unchanged.'
+        : 'Would deploy public API remote-access bundle so stable /devices/... aliases serve the rebuilt desktop UI.'
     );
     return;
   }
@@ -5261,7 +5284,10 @@ function deployPublicApiRemoteAccessBundle({ isDryRun = false } = {}) {
     // API prepare step rebuild chat-dist so tracked HTML can never reference missing assets.
     // Public API uses its own lease family, so this nested worker deploy serializes with other
     // public-api deploys instead of waiting on unrelated desktop packaging.
-    env: process.env,
+    env: {
+      ...process.env,
+      ...(mainWorkerOnly ? { AGLIT_PUBLIC_API_MAIN_WORKER_ONLY: '1' } : {}),
+    },
   });
 }
 
@@ -10748,7 +10774,10 @@ async function main() {
           !skipPublicApiRemoteAccessDeploy &&
           shouldDeployPublicApiRemoteAccessBundleForManagedRollout(managedRolloutChangedFiles)
         ) {
-          deployPublicApiRemoteAccessBundle({ isDryRun: true });
+        deployPublicApiRemoteAccessBundle({
+          isDryRun: true,
+          changedFiles: managedRolloutChangedFiles,
+        });
         }
         log('Would sync managed device registry to KV');
         log('Would sync model proxy allowlist to KV');
@@ -10953,7 +10982,10 @@ async function main() {
         !skipPublicApiRemoteAccessDeploy &&
         shouldDeployPublicApiRemoteAccessBundleForManagedRollout(managedRolloutChangedFiles)
       ) {
-        deployPublicApiRemoteAccessBundle({ isDryRun: false });
+        deployPublicApiRemoteAccessBundle({
+          isDryRun: false,
+          changedFiles: managedRolloutChangedFiles,
+        });
       } else if (skipPublicApiRemoteAccessDeploy) {
         log(
           'Skipping public API remote-access bundle deploy (--skip-public-api-remote-access-deploy).'
@@ -11147,4 +11179,5 @@ module.exports = {
   uploadR2ObjectAsync,
   getTrackedWorkingTreeChanges,
   computeManagedFastBuildSignature,
+  canDeployOnlyPublicApiMainWorker,
 };

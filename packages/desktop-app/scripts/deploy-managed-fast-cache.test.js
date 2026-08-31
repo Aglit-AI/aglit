@@ -6,9 +6,36 @@ const path = require('node:path');
 const test = require('node:test');
 
 const {
+  canDeployOnlyPublicApiMainWorker,
   computeManagedFastBuildSignature,
   getTrackedWorkingTreeChanges,
 } = require('./deploy');
+
+test('managed UI and public proxy changes deploy only the main public worker', () => {
+  assert.equal(
+    canDeployOnlyPublicApiMainWorker([
+      'packages/desktop-app/src/App.tsx',
+      'packages/public-api/src/worker/remote-access/worker-app.ts',
+      'packages/public-api/remote-access-dist/index.html',
+    ]),
+    true
+  );
+});
+
+test('subdomain and notification changes keep the full public worker fanout', () => {
+  assert.equal(
+    canDeployOnlyPublicApiMainWorker([
+      'packages/public-api/src/worker/subdomain-proxy-worker.ts',
+    ]),
+    false
+  );
+  assert.equal(
+    canDeployOnlyPublicApiMainWorker([
+      'packages/public-api/wrangler-notification.toml',
+    ]),
+    false
+  );
+});
 
 const runGit = (repoRoot, args) =>
   execFileSync('git', args, { cwd: repoRoot, stdio: 'pipe' }).toString('utf8').trim();
