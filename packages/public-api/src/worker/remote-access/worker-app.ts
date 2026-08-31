@@ -1877,7 +1877,14 @@ const listAvailablePublishedWorkspaceDevices = async (
   return mergeUniqueDevicesById(devices);
 };
 
-const TRANSIENT_TUNNEL_STATUSES = new Set([502, 503, 504, 520, 521, 522, 523, 524, 525, 526]);
+// Cloudflare returns 530 when the stable device alias temporarily resolves to an
+// unavailable quick-tunnel origin. Treat it like the other transport failures:
+// retry once through freshly resolved device registration before reporting the
+// device unreachable. A single stale edge/origin response must not mark a
+// healthy managed device offline.
+const TRANSIENT_TUNNEL_STATUSES = new Set([
+  502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 530,
+]);
 // Establishing a signed desktop stream includes remote-session validation before the route can
 // flush its first SSE comment. Keep this below the general proxy timeout, but leave enough room
 // for a busy desktop runtime; aborting an otherwise healthy streaming fetch tears down the local
