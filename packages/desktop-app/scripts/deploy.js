@@ -4427,6 +4427,7 @@ function buildManagedFastPathArtifacts({
   forceRebuild = false,
   preferUnpackedRuntimeOnly = false,
   skipInterfaceSync = false,
+  preserveInstalledUi = false,
 }) {
   const currentSignature = computeManagedFastBuildSignature({ changedFiles, skipInterfaceSync });
   const previousSignature = readManagedFastBuildSignature();
@@ -4494,10 +4495,13 @@ function buildManagedFastPathArtifacts({
     log('Skipping sync-interfaces for managed fast path; no relevant tracked changes.');
   }
   let cleanedDist = false;
-  // Runtime-only payloads can update app.asar.unpacked/dist without replacing the signed app
-  // baseline. Let the normal changed-file graph decide whether Vite is needed, while preserving
-  // an explicit API-only override for callers that have already proven the UI is unchanged.
-  const skipManagedUiBuild = process.env.AGLIT_MANAGED_FAST_SKIP_UI_BUILD === '1';
+  // The macOS runtime-only payload updates app.asar.unpacked/dist-electron and deliberately keeps
+  // the signed app's existing Vite assets. Rebuilding UI here cannot affect the payload; it only
+  // consumes enough CPU/memory/disk to starve the live runtime. Windows runtime deltas can include
+  // changed desktop UI assets, so callers opt into this only for a mac-only rollout.
+  const skipManagedUiBuild =
+    (useUnpackedRuntimeOnly && preserveInstalledUi) ||
+    process.env.AGLIT_MANAGED_FAST_SKIP_UI_BUILD === '1';
   if (skipManagedUiBuild) {
     const existingUiIndex = path.join(DESKTOP_APP_DIR, 'dist', 'index.html');
     if (!fs.existsSync(existingUiIndex) && !useUnpackedRuntimeOnly) {
@@ -7212,6 +7216,7 @@ async function prepareManagedFastPayloads({
   delete env.APPLE_ID;
   delete env.APPLE_APP_SPECIFIC_PASSWORD;
   delete env.APPLE_TEAM_ID;
+  const platforms = new Set(hosts.map(host => host.platform));
   const buildStartMs = Date.now();
   buildManagedFastPathArtifacts({
     env,
@@ -7219,11 +7224,11 @@ async function prepareManagedFastPayloads({
     forceRebuild,
     preferUnpackedRuntimeOnly,
     skipInterfaceSync: preferUnpackedRuntimeOnly && skipChecks,
+    preserveInstalledUi: platforms.size === 1 && platforms.has('mac'),
   });
   log(`Managed fast-path build completed in ${((Date.now() - buildStartMs) / 1000).toFixed(1)}s`);
 
   const payloads = {};
-  const platforms = new Set(hosts.map(host => host.platform));
   if (platforms.has('mac')) {
     payloads.mac = await prepareManagedMacFastPayload({
       changedFiles,

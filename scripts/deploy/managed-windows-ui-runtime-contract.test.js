@@ -11,7 +11,7 @@ const deploySource = fs.readFileSync(
 test('managed Windows runtime deltas build and stage changed desktop UI assets', () => {
   assert.match(
     deploySource,
-    /const skipManagedUiBuild = process\.env\.AGLIT_MANAGED_FAST_SKIP_UI_BUILD === '1'/
+    /const skipManagedUiBuild =\s*\(useUnpackedRuntimeOnly && preserveInstalledUi\) \|\|\s*process\.env\.AGLIT_MANAGED_FAST_SKIP_UI_BUILD === '1'/
   );
   assert.match(
     deploySource,
@@ -20,6 +20,17 @@ test('managed Windows runtime deltas build and stage changed desktop UI assets',
   assert.match(
     deploySource,
     /Included desktop UI dist in the managed Windows runtime-only payload\./
+  );
+});
+
+test('mac-only runtime deltas preserve installed UI without invoking Vite', () => {
+  assert.match(
+    deploySource,
+    /preserveInstalledUi: platforms\.size === 1 && platforms\.has\('mac'\)/
+  );
+  assert.match(
+    deploySource,
+    /useUnpackedRuntimeOnly && preserveInstalledUi/
   );
 });
 
