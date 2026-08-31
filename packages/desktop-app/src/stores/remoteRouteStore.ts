@@ -329,14 +329,10 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
     url.searchParams.delete('mode');
   }
 
-  const agentId = trimString(nextState.agentId);
-  const sessionInitAgentId = trimString(nextState.sessionInitAgentId);
-  if (agentId) {
-    url.searchParams.set('agentId', agentId);
-  }
-  if (sessionInitAgentId && sessionInitAgentId !== agentId) {
-    url.searchParams.set('sessionInitAgentId', sessionInitAgentId);
-  }
+  // Agent identity belongs to typed route state, not the scoped browser URL. The concrete
+  // device/workspace/session path is sufficient routing context, while the in-memory state keeps
+  // the resolved agent available to the mounted chat. Parsing legacy query parameters above stays
+  // supported so old links can recover without continuing to emit metadata-bearing URLs.
 
   const nextUrl = `${url.pathname}${url.search}${url.hash}`;
   const currentPath = `${window.location.pathname}${window.location.search}${window.location.hash}`;
