@@ -4,10 +4,17 @@ const fs = require('node:fs');
 const http = require('node:http');
 const http2 = require('node:http2');
 const net = require('node:net');
+const os = require('node:os');
 const { spawn } = require('node:child_process');
 const path = require('node:path');
 const test = require('node:test');
 const { gzipSync } = require('node:zlib');
+
+const responsesCacheDir = fs.mkdtempSync(
+  path.join(os.tmpdir(), 'aglit-codex-signed-proxy-test-')
+);
+process.env.AGLIT_CODEX_SIGNED_PROXY_RESPONSES_CACHE_DIR = responsesCacheDir;
+test.after(() => fs.rmSync(responsesCacheDir, { recursive: true, force: true }));
 
 const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const close = server => new Promise(resolve => server.close(resolve));
@@ -103,6 +110,7 @@ test('signed Codex proxy preserves fast service tier when forwarding responses r
 
 test('signed Codex proxy sends response input deltas and retries full on a cache miss', async () => {
   const received = [];
+  let firstStream;
   const upstream = http2.createServer();
   upstream.on('stream', (stream, headers) => {
     const chunks = [];
@@ -110,6 +118,12 @@ test('signed Codex proxy sends response input deltas and retries full on a cache
     stream.on('end', () => {
       const body = Buffer.concat(chunks);
       received.push({ headers, body });
+      if (received.length === 1) {
+        firstStream = stream;
+        stream.respond({ ':status': 200, 'content-type': 'application/json' });
+        stream.write('{"started":true}');
+        return;
+      }
       if (headers['x-aglit-responses-transport'] === 'delta-v1') {
         stream.respond({
           ':status': 409,
@@ -179,7 +193,6 @@ test('signed Codex proxy sends response input deltas and retries full on a cache
       body: JSON.stringify({ ...common, input: priorInput }),
     });
     assert.equal(first.status, 200);
-    await first.text();
     const nextInput = [
       ...priorInput,
       { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'new turn' }] },
@@ -191,6 +204,8 @@ test('signed Codex proxy sends response input deltas and retries full on a cache
     });
     assert.equal(second.status, 200);
     await second.text();
+    firstStream.end();
+    await first.text();
 
     assert.deepEqual(
       received.map(entry => entry.headers['x-aglit-responses-transport']),
@@ -206,6 +221,124 @@ test('signed Codex proxy sends response input deltas and retries full on a cache
     );
   } finally {
     proxy.kill('SIGTERM');
+    await close(upstream);
+  }
+});
+
+test('signed Codex proxy restores response delta bases after a proxy restart', async () => {
+  const received = [];
+  const upstream = http2.createServer();
+  upstream.on('stream', (stream, headers) => {
+    const chunks = [];
+    stream.on('data', chunk => chunks.push(chunk));
+    stream.on('end', () => {
+      received.push({ headers, body: Buffer.concat(chunks) });
+      stream.respond({ ':status': 200, 'content-type': 'application/json' });
+      stream.end(JSON.stringify({ ok: true }));
+    });
+  });
+  await listen(upstream);
+
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const privateKeyBase64 = privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64');
+  const proxies = [];
+  const startProxy = async proxyPort => {
+    const proxy = spawn(process.execPath, ['scripts/tools/aglit-codex-signed-proxy.js'], {
+      cwd: process.cwd(),
+      env: {
+        ...process.env,
+        AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY: privateKeyBase64,
+        AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2: '1',
+        AGLIT_CODEX_SIGNED_PROXY_PORT: String(proxyPort),
+        MODEL_WORKER_BASE_URL: `http://127.0.0.1:${upstream.address().port}`,
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    proxies.push(proxy);
+    let stderr = '';
+    proxy.stderr.on('data', chunk => {
+      stderr += chunk.toString();
+    });
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(
+        () => reject(new Error(`proxy startup timed out: ${stderr}`)),
+        5_000
+      );
+      proxy.stdout.on('data', chunk => {
+        if (chunk.toString().includes(`http://127.0.0.1:${proxyPort}`)) {
+          clearTimeout(timeout);
+          resolve();
+        }
+      });
+      proxy.once('exit', code => {
+        clearTimeout(timeout);
+        reject(new Error(`proxy exited early with code ${code}: ${stderr}`));
+      });
+    });
+    return proxy;
+  };
+  const stopProxy = proxy =>
+    new Promise(resolve => {
+      if (proxy.exitCode !== null || proxy.signalCode !== null) {
+        resolve();
+        return;
+      }
+      proxy.once('exit', resolve);
+      proxy.kill('SIGTERM');
+    });
+
+  try {
+    const priorInput = Array.from({ length: 50 }, (_, index) => ({
+      type: 'message',
+      role: index % 2 === 0 ? 'user' : 'assistant',
+      content: [{ type: 'input_text', text: `${index}-${'persisted context '.repeat(50)}` }],
+    }));
+    const common = {
+      model: 'gpt-5.6-sol',
+      prompt_cache_key: 'delta-persistence-test',
+      stream: true,
+      store: false,
+    };
+
+    const firstPort = await getFreePort();
+    const firstProxy = await startProxy(firstPort);
+    const first = await fetch(`http://127.0.0.1:${firstPort}/backend-api/codex/responses`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...common, input: priorInput }),
+    });
+    assert.equal(first.status, 200);
+    await first.text();
+    await stopProxy(firstProxy);
+
+    const secondPort = await getFreePort();
+    await startProxy(secondPort);
+    const nextInput = [
+      ...priorInput,
+      { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'continue' }] },
+    ];
+    const second = await fetch(`http://127.0.0.1:${secondPort}/backend-api/codex/responses`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...common, input: nextInput }),
+    });
+    assert.equal(second.status, 200);
+    await second.text();
+
+    assert.deepEqual(
+      received.map(entry => entry.headers['x-aglit-responses-transport']),
+      ['full-v1', 'delta-v1']
+    );
+    const delta = JSON.parse(received[1].body.toString('utf8'));
+    assert.equal(delta.input_prefix_items, priorInput.length);
+    assert.deepEqual(delta.input_suffix, [nextInput.at(-1)]);
+    const persistedFiles = fs
+      .readdirSync(responsesCacheDir)
+      .filter(fileName => /^[a-f0-9]{64}\.json$/.test(fileName));
+    assert.ok(persistedFiles.length > 0);
+    assert.equal(fs.statSync(path.join(responsesCacheDir, persistedFiles.at(-1))).mode & 0o777, 0o600);
+  } finally {
+    for (const proxy of proxies) proxy.kill('SIGTERM');
     await close(upstream);
   }
 });

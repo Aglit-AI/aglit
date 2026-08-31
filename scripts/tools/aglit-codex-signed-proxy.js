@@ -21,7 +21,14 @@ const DEFAULT_UPSTREAM_IDLE_TIMEOUT_MS = 120_000;
 const DEFAULT_HTTP2_SESSION_COUNT = 1;
 const RESPONSES_BODY_CACHE_TTL_MS = 60 * 60 * 1000;
 const MAX_RESPONSES_BODY_CACHE_ENTRIES = 128;
+const MAX_PERSISTED_RESPONSES_BODY_CACHE_ENTRY_BYTES = 32 * 1024 * 1024;
 const CONFIG_FILE = path.join(os.homedir(), '.aglit-ai', 'codex-proxy.env');
+const DEFAULT_RESPONSES_BODY_CACHE_DIR = path.join(
+  os.homedir(),
+  '.aglit-ai',
+  'runtime',
+  'codex-responses-transport-cache'
+);
 
 function parseEnvFile(filePath) {
   const values = {};
@@ -177,6 +184,9 @@ function resolveConfig() {
       DEFAULT_HTTP2_SESSION_COUNT
     ),
     privateKey,
+    responsesBodyCacheDir:
+      get('AGLIT_CODEX_SIGNED_PROXY_RESPONSES_CACHE_DIR') ||
+      DEFAULT_RESPONSES_BODY_CACHE_DIR,
     sessionId: get('AGLIT_CODEX_SIGNED_PROXY_SESSION_ID'),
     targetBaseUrl: (get('MODEL_WORKER_BASE_URL') || DEFAULT_TARGET_BASE_URL).replace(/\/+$/, ''),
     forceHttp2: get('AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2') === '1',
@@ -688,7 +698,7 @@ function prepareResponsesTransport(body, requestPath, method, config, cache) {
   const bodySha256 = sha256Hex(normalizedBody);
   const key = responsesTransportCacheKey(config.deviceId, parsed.prompt_cache_key.trim());
   const prior = cache.get(key);
-  let prefixMatches = Boolean(prior && prior.input.length < currentInput.length);
+  let prefixMatches = Boolean(prior && prior.inputLength < currentInput.length);
   if (prefixMatches) {
     for (let index = 0; index < prior.inputItemJsons.length; index += 1) {
       if (prior.inputItemJsons[index] !== JSON.stringify(currentInput[index])) {
@@ -700,7 +710,7 @@ function prepareResponsesTransport(body, requestPath, method, config, cache) {
   const cacheUpdate = {
     key,
     bodySha256,
-    input: currentInput,
+    inputLength: currentInput.length,
     inputItemJsons: currentInput.map(item => JSON.stringify(item)),
     updatedAtMs: Date.now(),
   };
@@ -708,8 +718,8 @@ function prepareResponsesTransport(body, requestPath, method, config, cache) {
     const envelope = {
       version: 1,
       base_body_sha256: prior.bodySha256,
-      input_prefix_items: prior.input.length,
-      input_suffix: currentInput.slice(prior.input.length),
+      input_prefix_items: prior.inputLength,
+      input_suffix: currentInput.slice(prior.inputLength),
       body: bodyFields,
     };
     const deltaBody = Buffer.from(JSON.stringify(envelope));
@@ -732,19 +742,121 @@ function prepareResponsesTransport(body, requestPath, method, config, cache) {
   };
 }
 
-function rememberResponsesTransportBody(cache, entry) {
+function persistedResponsesBodyCachePath(cacheDir, key) {
+  return path.join(cacheDir, `${key}.json`);
+}
+
+function isValidResponsesBodyCacheEntry(entry, now = Date.now()) {
+  return Boolean(
+    entry &&
+      typeof entry === 'object' &&
+      /^[a-f0-9]{64}$/.test(entry.key) &&
+      /^[a-f0-9]{64}$/.test(entry.bodySha256) &&
+      Number.isInteger(entry.inputLength) &&
+      entry.inputLength >= 0 &&
+      Array.isArray(entry.inputItemJsons) &&
+      entry.inputItemJsons.length === entry.inputLength &&
+      entry.inputItemJsons.every(item => typeof item === 'string') &&
+      Number.isFinite(entry.updatedAtMs) &&
+      now - entry.updatedAtMs <= RESPONSES_BODY_CACHE_TTL_MS
+  );
+}
+
+function removePersistedResponsesBodyCacheEntry(cacheDir, key) {
+  try {
+    fs.unlinkSync(persistedResponsesBodyCachePath(cacheDir, key));
+  } catch (error) {
+    if (error?.code !== 'ENOENT') {
+      process.stderr.write(
+        `[aglit-codex-signed-proxy] Failed to remove stale responses cache entry: ${error instanceof Error ? error.message : String(error)}\n`
+      );
+    }
+  }
+}
+
+function persistResponsesBodyCacheEntry(cacheDir, entry) {
+  const serialized = Buffer.from(JSON.stringify({ version: 1, ...entry }));
+  if (serialized.length > MAX_PERSISTED_RESPONSES_BODY_CACHE_ENTRY_BYTES) return;
+  try {
+    fs.mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
+    const destination = persistedResponsesBodyCachePath(cacheDir, entry.key);
+    const temporary = `${destination}.${process.pid}.${randomUUID()}.tmp`;
+    try {
+      fs.writeFileSync(temporary, serialized, { mode: 0o600 });
+      fs.renameSync(temporary, destination);
+    } finally {
+      try {
+        fs.unlinkSync(temporary);
+      } catch (error) {
+        if (error?.code !== 'ENOENT') throw error;
+      }
+    }
+  } catch (error) {
+    process.stderr.write(
+      `[aglit-codex-signed-proxy] Failed to persist responses cache entry: ${error instanceof Error ? error.message : String(error)}\n`
+    );
+  }
+}
+
+function loadResponsesBodyCache(cacheDir) {
+  const now = Date.now();
+  let fileNames;
+  try {
+    fileNames = fs.readdirSync(cacheDir).filter(name => /^[a-f0-9]{64}\.json$/.test(name));
+  } catch (error) {
+    if (error?.code === 'ENOENT') return new Map();
+    process.stderr.write(
+      `[aglit-codex-signed-proxy] Failed to load responses cache: ${error instanceof Error ? error.message : String(error)}\n`
+    );
+    return new Map();
+  }
+
+  const entries = [];
+  for (const fileName of fileNames) {
+    const filePath = path.join(cacheDir, fileName);
+    try {
+      const stat = fs.statSync(filePath);
+      if (stat.size > MAX_PERSISTED_RESPONSES_BODY_CACHE_ENTRY_BYTES) continue;
+      const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+      if (!isValidResponsesBodyCacheEntry(parsed, now)) {
+        removePersistedResponsesBodyCacheEntry(cacheDir, fileName.slice(0, -5));
+        continue;
+      }
+      entries.push(parsed);
+    } catch {
+      removePersistedResponsesBodyCacheEntry(cacheDir, fileName.slice(0, -5));
+    }
+  }
+
+  entries.sort((left, right) => left.updatedAtMs - right.updatedAtMs);
+  const retained = entries.slice(-MAX_RESPONSES_BODY_CACHE_ENTRIES);
+  const retainedKeys = new Set(retained.map(entry => entry.key));
+  for (const entry of entries) {
+    if (!retainedKeys.has(entry.key)) {
+      removePersistedResponsesBodyCacheEntry(cacheDir, entry.key);
+    }
+  }
+  return new Map(retained.map(entry => [entry.key, entry]));
+}
+
+function rememberResponsesTransportBody(cache, entry, cacheDir) {
   if (!entry) return;
   const now = Date.now();
   cache.delete(entry.key);
   for (const [key, value] of cache) {
-    if (now - value.updatedAtMs > RESPONSES_BODY_CACHE_TTL_MS) cache.delete(key);
+    if (now - value.updatedAtMs > RESPONSES_BODY_CACHE_TTL_MS) {
+      cache.delete(key);
+      removePersistedResponsesBodyCacheEntry(cacheDir, key);
+    }
   }
   while (cache.size >= MAX_RESPONSES_BODY_CACHE_ENTRIES) {
     const oldestKey = cache.keys().next().value;
     if (!oldestKey) break;
     cache.delete(oldestKey);
+    removePersistedResponsesBodyCacheEntry(cacheDir, oldestKey);
   }
   cache.set(entry.key, entry);
+  persistResponsesBodyCacheEntry(cacheDir, entry);
 }
 
 function rewriteResponsesRequestPathForUpstream(requestPath, method) {
@@ -913,7 +1025,12 @@ async function handleRequest(req, res, config, sharedTransport) {
       if (!res.writableEnded) abort();
     });
     try {
-      const status = await forwardHttp2Request(
+      rememberResponsesTransportBody(
+        sharedTransport.responsesBodyCache,
+        prepared.cacheUpdate,
+        config.responsesBodyCacheDir
+      );
+      await forwardHttp2Request(
         req,
         res,
         config,
@@ -921,9 +1038,6 @@ async function handleRequest(req, res, config, sharedTransport) {
         prepared,
         upstreamRequestPath
       );
-      if (status < 400) {
-        rememberResponsesTransportBody(sharedTransport.responsesBodyCache, prepared.cacheUpdate);
-      }
     } finally {
       req.removeListener('aborted', abort);
     }
@@ -1027,7 +1141,7 @@ function main() {
   const sharedTransport = {
     gate: createConcurrencyGate(config.maxConcurrentStreams, config.maxQueuedRequests),
     http2Pools,
-    responsesBodyCache: new Map(),
+    responsesBodyCache: loadResponsesBodyCache(config.responsesBodyCacheDir),
     selectHttp2Pool: () => {
       if (!http2Pools?.length) throw new Error('HTTP/2 upstream pool is unavailable.');
       let selectedIndex = nextHttp2PoolIndex % http2Pools.length;
