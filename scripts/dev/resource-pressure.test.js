@@ -96,6 +96,64 @@ test('low-resource runner refuses admission before spawning under pressure', () 
   assert.match(result.stderr, /Refusing to start under memory pressure/);
 });
 
+test('low-resource runner serializes finite workloads in one workspace', async t => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-low-resource-lease-'));
+  const eventPath = path.join(tempDir, 'events.jsonl');
+  const runner = path.join(__dirname, 'low-resource-run.js');
+  const workload = label =>
+    `const fs=require('node:fs');const p=${JSON.stringify(eventPath)};` +
+    `fs.appendFileSync(p,JSON.stringify({label:${JSON.stringify(label)},event:'start',at:Date.now()})+'\\n');` +
+    `setTimeout(()=>{fs.appendFileSync(p,JSON.stringify({label:${JSON.stringify(label)},event:'end',at:Date.now()})+'\\n')},250)`;
+  const env = {
+    ...process.env,
+    AGLIT_LOW_RESOURCE_LOCK_ROOT: tempDir,
+  };
+  const first = spawn(
+    process.execPath,
+    [runner, '--', process.execPath, '-e', workload('first'), 'test'],
+    {
+      cwd: path.join(__dirname, '../..'),
+      env,
+      stdio: 'ignore',
+    }
+  );
+  await new Promise(resolve => setTimeout(resolve, 25));
+  const second = spawn(
+    process.execPath,
+    [runner, '--', process.execPath, '-e', workload('second'), 'test'],
+    { cwd: path.join(__dirname, '../..'), env, stdio: 'ignore' }
+  );
+  t.after(() => {
+    for (const child of [first, second]) {
+      try {
+        process.kill(child.pid, 'SIGKILL');
+      } catch {}
+    }
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  const waitForExit = child =>
+    new Promise((resolve, reject) => {
+      child.once('error', reject);
+      child.once('exit', code => (code === 0 ? resolve() : reject(new Error(`exit ${code}`))));
+    });
+  await Promise.all([waitForExit(first), waitForExit(second)]);
+
+  const events = fs
+    .readFileSync(eventPath, 'utf8')
+    .trim()
+    .split('\n')
+    .map(line => JSON.parse(line));
+  const at = (label, eventName) =>
+    events.find(event => event.label === label && event.event === eventName)?.at;
+  const firstStart = at('first', 'start');
+  const firstEnd = at('first', 'end');
+  const secondStart = at('second', 'start');
+  const secondEnd = at('second', 'end');
+  assert.ok(firstStart && firstEnd && secondStart && secondEnd, 'workload events were incomplete');
+  assert.ok(firstEnd <= secondStart || secondEnd <= firstStart, 'finite workloads overlapped');
+});
+
 test('low-resource runner tears down its detached workload when its owner is killed', async t => {
   if (process.platform === 'win32') {
     t.skip('POSIX process-group ownership regression');

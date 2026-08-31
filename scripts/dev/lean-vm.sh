@@ -300,6 +300,31 @@ preserve_chrome() {
   log 'Leaving Chrome running; authenticated browser state is never restarted by lean-vm'
 }
 
+disable_xcode_source_control_scans() {
+  if [ "$(uname -s)" != "Darwin" ]; then
+    return
+  fi
+  if [ "${AGLIT_KEEP_XCODE_SOURCE_CONTROL:-0}" = "1" ]; then
+    log 'Enabling Xcode source control because AGLIT_KEEP_XCODE_SOURCE_CONTROL=1'
+    run defaults write com.apple.dt.Xcode IDESourceControlEnableSourceControl_10_0 -bool true
+    return
+  fi
+
+  # Xcode's Git XPC helper repeatedly scans the entire monorepo after generated assets change.
+  # This VM uses the Git CLI for source control, so disable only Xcode's integration and leave
+  # Git repositories, credentials, and command-line behavior untouched.
+  local source_control_enabled
+  source_control_enabled="$(
+    defaults read com.apple.dt.Xcode IDESourceControlEnableSourceControl_10_0 2>/dev/null ||
+      printf '1'
+  )"
+  if [ "$source_control_enabled" != "0" ]; then
+    run defaults write com.apple.dt.Xcode IDESourceControlEnableSourceControl_10_0 -bool false
+  fi
+  log 'Stopping disposable Xcode Git helpers; the disabled preference is permanent after Xcode restarts'
+  run_shell "pkill -KILL -f 'com\.apple\.dt\.Xcode\.sourcecontrol\.Git' 2>/dev/null || true"
+}
+
 prune_stale_session_artifacts() {
   local prune_script="${project_root}/scripts/dev/prune-stale-sessions.js"
   if [ ! -f "$prune_script" ]; then
@@ -433,6 +458,7 @@ stop_packaged_managed_app
 stop_stale_probe_processes
 shutdown_simulators
 preserve_chrome
+disable_xcode_source_control_scans
 prune_stale_session_artifacts
 stop_screen_sharing_if_requested
 prioritize_managed_runtime

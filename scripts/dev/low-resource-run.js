@@ -3,9 +3,11 @@
 const { spawn } = require('child_process');
 const { execFile } = require('child_process');
 const fs = require('fs');
+const crypto = require('crypto');
 const http = require('http');
 const https = require('https');
 const os = require('os');
+const path = require('path');
 const { evaluateMemoryPressure, sampleMemoryPressure } = require('./resource-pressure');
 
 const separatorIndex = process.argv.indexOf('--');
@@ -24,6 +26,124 @@ const isWin = process.platform === 'win32';
 // steps indefinitely when Chrome, WindowServer, and task providers are active.
 const niceLevel = parseInt(process.env.AGLIT_LOW_RESOURCE_NICE || '10', 10);
 const alreadyActive = process.env.AGLIT_LOW_RESOURCE_ACTIVE === '1';
+
+function findWorkspaceRoot(startPath) {
+  let current = path.resolve(startPath);
+  while (true) {
+    if (
+      fs.existsSync(path.join(current, 'pnpm-workspace.yaml')) ||
+      fs.existsSync(path.join(current, '.git'))
+    ) {
+      return current;
+    }
+    const parent = path.dirname(current);
+    if (parent === current) return path.resolve(startPath);
+    current = parent;
+  }
+}
+
+function shouldSerializeCommand(args) {
+  if (process.env.AGLIT_LOW_RESOURCE_ALLOW_CONCURRENT === '1') return false;
+  if (process.env.AGLIT_LOW_RESOURCE_SERIALIZE === '0') return false;
+  if (process.env.AGLIT_LOW_RESOURCE_SERIALIZE === '1') return true;
+
+  const command = args.join(' ').toLowerCase();
+  // Development servers intentionally coexist and must never hold the finite-work lease forever.
+  if (
+    /(^|[\s:])(dev|watch|serve)(?=[:\s]|$)/.test(command) ||
+    /run-public-api-stack\.sh|metro-only|test:watch/.test(command)
+  ) {
+    return false;
+  }
+  return /(^|[\s:/])(jest|vitest|mocha|tsc|prettier|eslint|xcodebuild|gradle)(?=[\s:]|$)|(^|[\s:])(build|test|type-check|typecheck|lint|format|deploy)(?=[:\s]|$)/.test(
+    command
+  );
+}
+
+function pidIsAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code === 'EPERM';
+  }
+}
+
+function sleepSync(delayMs) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delayMs);
+}
+
+function acquireFiniteWorkLease() {
+  if (alreadyActive || !shouldSerializeCommand(commandArgs)) return null;
+
+  const workspaceRoot = findWorkspaceRoot(process.cwd());
+  const workspaceHash = crypto.createHash('sha256').update(workspaceRoot).digest('hex').slice(0, 16);
+  const lockRoot = process.env.AGLIT_LOW_RESOURCE_LOCK_ROOT || os.tmpdir();
+  const lockPath = path.join(lockRoot, `aglit-low-resource-${workspaceHash}.lock`);
+  const ownerPath = path.join(lockPath, 'owner.json');
+  const timeoutMs = Math.max(
+    1_000,
+    Number.parseInt(process.env.AGLIT_LOW_RESOURCE_LOCK_TIMEOUT_MS || '1800000', 10)
+  );
+  const deadline = Date.now() + timeoutMs;
+  let announcedWait = false;
+
+  fs.mkdirSync(lockRoot, { recursive: true });
+  while (Date.now() < deadline) {
+    try {
+      fs.mkdirSync(lockPath);
+      fs.writeFileSync(
+        ownerPath,
+        JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString(), command: commandArgs })
+      );
+      return { lockPath, ownerPath };
+    } catch (error) {
+      if (error?.code !== 'EEXIST') throw error;
+    }
+
+    let ownerPid = null;
+    try {
+      ownerPid = Number.parseInt(JSON.parse(fs.readFileSync(ownerPath, 'utf8')).pid, 10);
+    } catch {
+      // The owner may still be writing its metadata. A fresh incomplete lock is not stale.
+    }
+    let lockAgeMs = 0;
+    try {
+      lockAgeMs = Date.now() - fs.statSync(lockPath).mtimeMs;
+    } catch {
+      continue;
+    }
+    if ((!ownerPid && lockAgeMs > 5_000) || (ownerPid && !pidIsAlive(ownerPid))) {
+      fs.rmSync(lockPath, { recursive: true, force: true });
+      continue;
+    }
+    if (!announcedWait) {
+      console.error(
+        `[low-resource-run] Waiting for finite-work lease held by pid ${ownerPid || 'starting'}; ` +
+          'set AGLIT_LOW_RESOURCE_ALLOW_CONCURRENT=1 only for intentional overlap.'
+      );
+      announcedWait = true;
+    }
+    sleepSync(250);
+  }
+  console.error(`[low-resource-run] Timed out waiting for finite-work lease: ${lockPath}`);
+  process.exit(76);
+}
+
+function releaseFiniteWorkLease(lease) {
+  if (!lease) return;
+  try {
+    const owner = JSON.parse(fs.readFileSync(lease.ownerPath, 'utf8'));
+    if (owner.pid !== process.pid) return;
+  } catch {
+    return;
+  }
+  fs.rmSync(lease.lockPath, { recursive: true, force: true });
+}
+
+const finiteWorkLease = acquireFiniteWorkLease();
+process.on('exit', () => releaseFiniteWorkLease(finiteWorkLease));
 // This wrapper only lowers scheduling priority. Process-group suspension made unrelated runtime
 // work appear frozen and could deadlock builds holding shared leases, so legacy throttle flags are
 // intentionally ignored.
