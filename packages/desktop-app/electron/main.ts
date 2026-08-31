@@ -3562,13 +3562,14 @@ applyManagedRuntimeEnvFromSystemSettings();
 const hasProcessFlag = (flag: string): boolean => process.argv.includes(flag);
 
 const shouldStartHiddenForManagedRuntime = (): boolean => {
-  // Local Electron dev commonly runs on a managed VM beside the packaged app. The
-  // host-level managed settings and LaunchAgent environment belong to the packaged
-  // runtime; inheriting them makes the dev app become an accessory before its first
-  // window exists and macOS can terminate it during startup. Managed-runtime behavior
-  // in dev must therefore be an explicit opt-in.
-  if (isDevModeEarly() && process.env.AGLIT_DEV_MANAGED_RUNTIME !== '1') {
-    return false;
+  // The desktop app is a bridge/runtime, so local development should not steal focus
+  // merely because the dev stack restarted. Developers can opt into the local shell
+  // explicitly when they are working on it.
+  if (isDevModeEarly()) {
+    return (
+      !hasProcessFlag('--show-window') &&
+      !parseBoolEnv(process.env.AGLIT_DEV_CREATE_LOCAL_WINDOW, false)
+    );
   }
   const managedRuntime =
     parseBoolEnv(process.env.AGLIT_MANAGED_DEVICE, false) ||
@@ -11488,9 +11489,11 @@ if (shouldRunRuntimeSupervisor) {
         console.log('🔧 Running in MCP-only mode - no Electron window created');
       }
 
-      if (isSupervisedRuntimeGeneration) {
+      if (isSupervisedRuntimeGeneration || shouldStartHiddenForManagedRuntime()) {
         logStartupMilestone('initializeStatusTray_skipped', {
-          reason: 'supervised-runtime-generation',
+          reason: isSupervisedRuntimeGeneration
+            ? 'supervised-runtime-generation'
+            : 'background-runtime',
         });
       } else {
         logStartupMilestone('initializeStatusTray_start');
