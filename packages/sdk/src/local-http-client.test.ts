@@ -6,7 +6,41 @@ import path from 'node:path';
 import test from 'node:test';
 import { Agent, getGlobalDispatcher, setGlobalDispatcher } from 'undici';
 
+import { resolveLocalSdkConfigPath } from './ipc-client';
 import { callLocalSdkHttp } from './local-http-client';
+
+test('defaults unscoped SDK callers to the packaged supervisor config', () => {
+  const previousNodeEnv = process.env.NODE_ENV;
+  const previousUserDataPath = process.env.AGLIT_USER_DATA_PATH;
+  const previousConfigPath = process.env.AGLIT_SDK_IPC_CONFIG_PATH;
+  const previousConfigDir = process.env.AGLIT_SDK_IPC_DIR;
+  try {
+    delete process.env.NODE_ENV;
+    delete process.env.AGLIT_USER_DATA_PATH;
+    delete process.env.AGLIT_SDK_IPC_CONFIG_PATH;
+    delete process.env.AGLIT_SDK_IPC_DIR;
+
+    const packagedConfigPath = resolveLocalSdkConfigPath();
+    assert.equal(path.basename(packagedConfigPath), 'sdk-ipc.json');
+    assert.equal(path.basename(path.dirname(packagedConfigPath)), 'ipc');
+    assert.equal(path.basename(path.dirname(path.dirname(packagedConfigPath))), 'Aglit AI');
+
+    process.env.NODE_ENV = 'development';
+    const devConfigPath = resolveLocalSdkConfigPath();
+    assert.equal(path.basename(devConfigPath), 'sdk-ipc.json');
+    assert.equal(path.basename(path.dirname(devConfigPath)), 'ipc');
+    assert.equal(path.basename(path.dirname(path.dirname(devConfigPath))), 'Aglit AI (Dev)');
+  } finally {
+    if (previousNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousNodeEnv;
+    if (previousUserDataPath === undefined) delete process.env.AGLIT_USER_DATA_PATH;
+    else process.env.AGLIT_USER_DATA_PATH = previousUserDataPath;
+    if (previousConfigPath === undefined) delete process.env.AGLIT_SDK_IPC_CONFIG_PATH;
+    else process.env.AGLIT_SDK_IPC_CONFIG_PATH = previousConfigPath;
+    if (previousConfigDir === undefined) delete process.env.AGLIT_SDK_IPC_DIR;
+    else process.env.AGLIT_SDK_IPC_DIR = previousConfigDir;
+  }
+});
 
 test('keeps approval-style headerless responses alive beyond the global fetch header timeout', async () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sdk-http-approval-wait-'));

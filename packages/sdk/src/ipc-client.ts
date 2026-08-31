@@ -69,9 +69,12 @@ const resolveUserDataPath = (): string => {
     }
     return override;
   }
-  // Fallback: use Electron's standard userData path (macOS: ~/Library/Application Support/...)
-  // Prod uses "Aglit AI", dev uses "Aglit AI (Dev)"
-  const appName = process.env.NODE_ENV === 'production' ? 'Aglit AI' : 'Aglit AI (Dev)';
+  // Fallback: use Electron's standard userData path (macOS: ~/Library/Application Support/...).
+  // Development runtimes set AGLIT_USER_DATA_PATH, but retain the explicit NODE_ENV check for
+  // standalone dev callers. An unset/test NODE_ENV must resolve to the packaged supervisor:
+  // defaulting those callers to "Aglit AI (Dev)" can strand mutating SDK calls on a stale dev
+  // generation after local dev exits.
+  const appName = process.env.NODE_ENV === 'development' ? 'Aglit AI (Dev)' : 'Aglit AI';
   if (process.platform === 'darwin') {
     return path.join(os.homedir(), 'Library', 'Application Support', appName);
   } else if (process.platform === 'win32') {
