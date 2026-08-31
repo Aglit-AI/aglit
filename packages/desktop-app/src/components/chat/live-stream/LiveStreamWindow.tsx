@@ -266,15 +266,25 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
 
   const handleChangeStartFrame = useCallback(
     (nextStartFrame: StartFrameSpec | null) => {
-      if (nextStartFrame == null && eligibleForDedicatedWebRtcViewer) {
+      const resolvedStartFrame =
+        nextStartFrame == null && effectiveVisualStreamType !== 'desktop'
+          ? latestVisualFrameTimestamp
+          : nextStartFrame;
+      if (resolvedStartFrame == null && eligibleForDedicatedWebRtcViewer) {
         if (isWebRtcDisabledForStream(webRtcStreamKey)) {
           requestWebRtcRetryForStream(webRtcStreamKey);
         }
       }
-      setSelectedStartFrame(nextStartFrame);
-      onChangeStartFrame?.(nextStartFrame);
+      setSelectedStartFrame(resolvedStartFrame);
+      onChangeStartFrame?.(resolvedStartFrame);
     },
-    [eligibleForDedicatedWebRtcViewer, onChangeStartFrame, webRtcStreamKey]
+    [
+      effectiveVisualStreamType,
+      eligibleForDedicatedWebRtcViewer,
+      latestVisualFrameTimestamp,
+      onChangeStartFrame,
+      webRtcStreamKey,
+    ]
   );
 
   const shouldRenderDedicatedWebRtcViewer =
