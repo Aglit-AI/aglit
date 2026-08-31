@@ -313,25 +313,36 @@ test('signed Codex proxy restores response delta bases after a proxy restart', a
 
     const secondPort = await getFreePort();
     await startProxy(secondPort);
-    const nextInput = [
-      ...priorInput,
-      { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'continue' }] },
-    ];
     const second = await fetch(`http://127.0.0.1:${secondPort}/backend-api/codex/responses`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ ...common, input: nextInput }),
+      body: JSON.stringify({ ...common, input: priorInput }),
     });
     assert.equal(second.status, 200);
     await second.text();
 
+    const nextInput = [
+      ...priorInput,
+      { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'continue' }] },
+    ];
+    const third = await fetch(`http://127.0.0.1:${secondPort}/backend-api/codex/responses`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...common, input: nextInput }),
+    });
+    assert.equal(third.status, 200);
+    await third.text();
+
     assert.deepEqual(
       received.map(entry => entry.headers['x-aglit-responses-transport']),
-      ['full-v1', 'delta-v1']
+      ['full-v1', 'delta-v1', 'delta-v1']
     );
-    const delta = JSON.parse(received[1].body.toString('utf8'));
-    assert.equal(delta.input_prefix_items, priorInput.length);
-    assert.deepEqual(delta.input_suffix, [nextInput.at(-1)]);
+    const retryDelta = JSON.parse(received[1].body.toString('utf8'));
+    assert.equal(retryDelta.input_prefix_items, priorInput.length);
+    assert.deepEqual(retryDelta.input_suffix, []);
+    const appendedDelta = JSON.parse(received[2].body.toString('utf8'));
+    assert.equal(appendedDelta.input_prefix_items, priorInput.length);
+    assert.deepEqual(appendedDelta.input_suffix, [nextInput.at(-1)]);
     const persistedFiles = fs
       .readdirSync(responsesCacheDir)
       .filter(fileName => /^[a-f0-9]{64}\.json$/.test(fileName));

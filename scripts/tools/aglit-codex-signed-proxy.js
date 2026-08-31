@@ -698,7 +698,7 @@ function prepareResponsesTransport(body, requestPath, method, config, cache) {
   const bodySha256 = sha256Hex(normalizedBody);
   const key = responsesTransportCacheKey(config.deviceId, parsed.prompt_cache_key.trim());
   const prior = cache.get(key);
-  let prefixMatches = Boolean(prior && prior.inputLength < currentInput.length);
+  let prefixMatches = Boolean(prior && prior.inputLength <= currentInput.length);
   if (prefixMatches) {
     for (let index = 0; index < prior.inputItemJsons.length; index += 1) {
       if (prior.inputItemJsons[index] !== JSON.stringify(currentInput[index])) {
