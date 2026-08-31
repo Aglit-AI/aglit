@@ -89,7 +89,7 @@ describe('NewChatPage stream and composer layout', () => {
     expect(newChatPageSource).toContain('isFloatingChatViewport(window)');
     expect(newChatPageSource).toContain('const openLaunchedTextChat = React.useCallback(');
     expect(newChatPageSource).toContain(
-      "if (isRemoteScopedLocation()) {\n        openChatViewForSession(trimmedSessionId, {"
+      'if (isRemoteScopedLocation()) {\n        openChatViewForSession(trimmedSessionId, {'
     );
     expect(newChatPageSource).toContain('if (shouldOpenNewChatAsMiniChat())');
     expect(newChatPageSource).toContain('openLaunchedTextChat(resolvedSessionId, launchAgentId)');
@@ -410,6 +410,7 @@ describe('NewChatPage stream and composer layout', () => {
     expect(frameRule).toContain('position: relative');
     expect(frameRule).toContain('display: flex');
     expect(frameRule).toContain('flex-direction: column');
+    expect(frameRule).toContain('border-radius: 12px !important');
     expect(stageRule).toContain('position: relative');
     expect(stageRule).toContain('inset: auto');
     expect(stageRule).toContain('flex: 1 1 auto');

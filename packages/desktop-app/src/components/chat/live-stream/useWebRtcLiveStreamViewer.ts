@@ -1246,6 +1246,7 @@ export const useWebRtcLiveStreamViewer = ({
                       ? null
                       : undefined,
                 viewerEmail: getRemoteUserEmail(),
+                viewerSessionId: webRtcSessionIdRef.current,
               },
               takeControlRequestedAt: takeControlRequestedAtRef.current,
             });

@@ -2997,7 +2997,7 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
     min-height: 0;
     flex-direction: column;
     overflow: hidden !important;
-    border-radius: 0 !important;
+    border-radius: 12px !important;
   }
 
   .aglit-new-chat-desktop-frame.has-mobile-stream:not(.is-mobile-stream-expanded)

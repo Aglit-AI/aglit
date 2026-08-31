@@ -10,6 +10,7 @@ export type RemoteDesktopInputControlUiState = {
   ownerEmail: string | null;
   ownerViewerSessionId?: string | null;
   viewerEmail?: string | null;
+  viewerSessionId?: string | null;
 };
 
 export const viewerHasRemoteDesktopControl = (input: {
@@ -151,7 +152,13 @@ export const formatRemoteDesktopControlBanner = (
   const sameAccountController = Boolean(
     owner && viewer && owner.toLowerCase() === viewer.toLowerCase()
   );
-  if (!state.hasControl) {
+  const viewerOwnsControl = Boolean(
+    state.hasControl ||
+    (state.ownerViewerSessionId &&
+      state.viewerSessionId &&
+      state.ownerViewerSessionId === state.viewerSessionId)
+  );
+  if (!viewerOwnsControl) {
     if (owner) {
       return {
         showTakeControl: true,
@@ -165,13 +172,13 @@ export const formatRemoteDesktopControlBanner = (
       };
     }
   }
-  if (state.hasControl && connectedEmails.length >= 2) {
+  if (viewerOwnsControl && connectedEmails.length >= 2) {
     return {
       showTakeControl: false,
       warning: `Multiple accounts are connected: ${connectedEmails.join(', ')}`,
     };
   }
-  if (state.hasControl && connectedViewerCount > 1 && connectedEmails.length <= 1) {
+  if (viewerOwnsControl && connectedViewerCount > 1 && connectedEmails.length <= 1) {
     return {
       showTakeControl: false,
       warning: 'This desktop is also open in another tab',

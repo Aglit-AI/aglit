@@ -254,10 +254,25 @@ describe('remote desktop input control', () => {
         ownerEmail: 'allen@aglit.ai',
         ownerViewerSessionId: 'viewer-web',
         viewerEmail: 'allen@aglit.ai',
+        viewerSessionId: 'viewer-mobile',
       })
     ).toEqual({
       showTakeControl: true,
       warning: 'allen@aglit.ai is controlling this desktop',
+    });
+    expect(
+      formatRemoteDesktopControlBanner({
+        connectedEmails: ['allen@aglit.ai'],
+        connectedViewerCount: 2,
+        hasControl: false,
+        ownerEmail: 'allen@aglit.ai',
+        ownerViewerSessionId: 'viewer-mobile',
+        viewerEmail: 'allen@aglit.ai',
+        viewerSessionId: 'viewer-mobile',
+      })
+    ).toEqual({
+      showTakeControl: false,
+      warning: 'This desktop is also open in another tab',
     });
   });
 });
