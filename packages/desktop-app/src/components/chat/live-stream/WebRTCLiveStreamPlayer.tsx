@@ -1997,10 +1997,10 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       </div>
 
       {showTimeline && !(streamType === 'desktop' && hideWindowChrome) ? (
-        <div className="flex-shrink-0 border-t border-slate-700/85 bg-[linear-gradient(180deg,rgba(15,23,42,0.74),rgba(2,6,23,0.92))] backdrop-blur-xl">
-          <div className="flex gap-1 overflow-x-auto px-2 py-2.5 scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-slate-900">
+        <div className="flex-shrink-0 border-t border-neutral-200 bg-white">
+          <div className="flex gap-1 overflow-x-auto px-2 py-2.5 scrollbar-thin scrollbar-thumb-neutral-300 scrollbar-track-neutral-100">
             {visualFrames.length === 0 ? (
-              <div className="flex min-h-[43px] items-center px-2 text-[11px] text-slate-400">
+              <div className="flex min-h-[43px] items-center px-2 text-[11px] text-neutral-500">
                 No audit frames yet
               </div>
             ) : null}
@@ -2013,7 +2013,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                   onClick={() => onSelectFrame?.(frame.timestamp)}
                   className="flex-shrink-0 cursor-pointer transition-all opacity-60 hover:opacity-100 hover:scale-105"
                 >
-                  <div className="text-center text-[7px] text-slate-500 mb-0.5 font-mono">
+                  <div className="mb-0.5 text-center font-mono text-[7px] text-neutral-500">
                     {formatTimestamp(frame.timestamp).slice(3)}
                   </div>
                   <div className="relative" style={{ width: 56, height: 35 }}>
@@ -2034,8 +2034,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                 onClick={onSelectLive}
                 className="flex-shrink-0 transition-all opacity-90 hover:opacity-100 hover:scale-105"
               >
-                <div className="text-center text-[7px] text-emerald-400 mb-0.5 font-mono">LIVE</div>
-                <div className="flex h-[35px] w-[56px] items-center justify-center rounded border border-black/15 bg-white/55 text-[10px] font-semibold uppercase tracking-[0.14em] text-black ring-1 ring-black/10">
+                <div className="mb-0.5 text-center font-mono text-[7px] text-neutral-500">LIVE</div>
+                <div className="flex h-[35px] w-[56px] items-center justify-center rounded border border-neutral-300 bg-white text-[10px] font-semibold uppercase tracking-[0.14em] text-neutral-950 ring-1 ring-black/5">
                   Live
                 </div>
               </button>

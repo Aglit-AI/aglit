@@ -2044,12 +2044,12 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
 
       {/* Frame timeline (full variant only, with multiple frames) */}
       {showTimeline && (
-        <div className="stream-window-footer-theme flex-shrink-0 backdrop-blur-xl">
+        <div className="flex-shrink-0 border-t border-neutral-200 bg-white">
           {/* Frame thumbnails */}
           <div
             ref={frameStripRef}
             onScroll={handleFrameStripScroll}
-            className="flex gap-1 overflow-x-auto px-2 py-2.5 scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-slate-900"
+            className="flex gap-1 overflow-x-auto px-2 py-2.5 scrollbar-thin scrollbar-thumb-neutral-300 scrollbar-track-neutral-100"
           >
             {filteredFrames.map((frame, idx) => {
               const thumbSrc = resolveSessionAssetSrc([frame.path], {
@@ -2072,16 +2072,18 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                   }}
                   className={`flex-shrink-0 cursor-pointer transition-all ${
                     isActive
-                      ? 'stream-window-active-frame'
+                      ? 'scale-105 opacity-100'
                       : 'opacity-60 hover:opacity-100 hover:scale-105'
                   }`}
                 >
                   {/* Timestamp above thumbnail */}
-                  <div className="stream-window-muted-text mb-0.5 text-center text-[7px] font-mono">
+                  <div className="mb-0.5 text-center font-mono text-[7px] text-neutral-500">
                     {formatTimestamp(frame.timestamp).slice(3)}
                   </div>
                   <div
-                    className="relative rounded border border-slate-500/45 bg-slate-950/80 shadow-[inset_0_0_0_1px_rgba(15,23,42,0.85)]"
+                    className={`relative rounded border bg-black ${
+                      isActive ? 'border-neutral-950 ring-1 ring-neutral-950' : 'border-neutral-300'
+                    }`}
                     style={{ width: 56, height: 35 }}
                     data-frame-index={originalFrameIndex}
                   >
@@ -2151,7 +2153,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                   </div>
                   {/* Action description below thumbnail */}
                   {frameAction ? (
-                    <div className="stream-window-accent-text mt-0.5 max-w-[56px] truncate text-center text-[8px]">
+                    <div className="mt-0.5 max-w-[56px] truncate text-center text-[8px] text-neutral-700">
                       {(
                         frameAction.toolReason?.replace(/^(Click|Navigate|Scroll|Type):\s*/i, '') ||
                         frameAction.action ||
@@ -2176,12 +2178,12 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                 }}
                 className="flex-shrink-0 transition-all opacity-90 hover:opacity-100 hover:scale-105"
               >
-                <div className="stream-window-muted-text mb-0.5 text-center text-[7px] font-mono">
-                  LIVE
-                </div>
+                <div className="mb-0.5 text-center font-mono text-[7px] text-neutral-500">LIVE</div>
                 <div
-                  className={`stream-window-live-chip flex h-[35px] w-[56px] items-center justify-center rounded text-[10px] font-semibold uppercase tracking-[0.14em] ${
-                    pinnedFrameTimestamp === null ? 'stream-window-live-chip-active' : ''
+                  className={`flex h-[35px] w-[56px] items-center justify-center rounded border bg-white text-[10px] font-semibold uppercase tracking-[0.14em] text-neutral-950 ${
+                    pinnedFrameTimestamp === null
+                      ? 'border-neutral-950 ring-1 ring-neutral-950'
+                      : 'border-neutral-300 ring-1 ring-black/5'
                   }`}
                 >
                   Live
