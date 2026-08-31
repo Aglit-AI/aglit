@@ -1,7 +1,14 @@
+import { useEscapeToClose } from '@/hooks/useEscapeToClose';
+
 import { type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 
-import { AnchoredDialog } from './AnchoredDialog';
+import {
+  ResponsiveOverlayBody,
+  ResponsiveOverlayGrabber,
+  ResponsiveOverlayHeader,
+  ResponsiveOverlaySurface,
+} from './ResponsiveOverlay';
 
 type AnchoredMenuSide = 'top' | 'bottom';
 type AnchoredMenuAlign = 'start' | 'end';
@@ -19,6 +26,8 @@ interface AnchoredMenuProps {
   bodyClassName?: string;
   compact?: boolean;
   hideHeader?: boolean;
+  title?: ReactNode;
+  description?: ReactNode;
   children: ReactNode;
   zIndex?: number;
 }
@@ -44,14 +53,35 @@ export function AnchoredMenu({
   bodyClassName = 'px-0 py-0.5',
   compact = true,
   hideHeader = true,
+  title,
+  description,
   children,
   zIndex = 100120,
 }: AnchoredMenuProps) {
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [position, setPosition] = useState<MenuPosition | null>(null);
+  const [isMobileSheet, setIsMobileSheet] = useState(false);
+  useEscapeToClose(isOpen, onClose, zIndex);
 
   useLayoutEffect(() => {
     if (!isOpen || typeof window === 'undefined') {
+      return;
+    }
+    const updateLayout = () => {
+      const viewport = window.visualViewport;
+      setIsMobileSheet((viewport?.width ?? window.innerWidth) < 640);
+    };
+    updateLayout();
+    window.addEventListener('resize', updateLayout);
+    window.visualViewport?.addEventListener('resize', updateLayout);
+    return () => {
+      window.removeEventListener('resize', updateLayout);
+      window.visualViewport?.removeEventListener('resize', updateLayout);
+    };
+  }, [isOpen]);
+
+  useLayoutEffect(() => {
+    if (!isOpen || typeof window === 'undefined' || isMobileSheet) {
       setPosition(null);
       return;
     }
@@ -89,7 +119,7 @@ export function AnchoredMenu({
       window.removeEventListener('resize', updatePosition);
       window.removeEventListener('scroll', updatePosition, true);
     };
-  }, [align, anchorRef, isOpen, offset, side, viewportPadding]);
+  }, [align, anchorRef, isMobileSheet, isOpen, offset, side, viewportPadding]);
 
   useLayoutEffect(() => {
     if (!isOpen || typeof document === 'undefined') {
@@ -118,32 +148,49 @@ export function AnchoredMenu({
     return null;
   }
 
+  const panel = (
+    <ResponsiveOverlaySurface
+      mobileSheet={isMobileSheet}
+      className={`flex max-h-full min-h-0 flex-col ${
+        isMobileSheet ? 'max-w-none rounded-b-none rounded-t-[28px] border-b-0' : 'rounded-2xl'
+      } ${className ?? ''}`}
+    >
+      {isMobileSheet ? <ResponsiveOverlayGrabber /> : null}
+      {!hideHeader && title ? (
+        <ResponsiveOverlayHeader title={title} description={description} compact={compact} />
+      ) : null}
+      <ResponsiveOverlayBody className={bodyClassName}>{children}</ResponsiveOverlayBody>
+    </ResponsiveOverlaySurface>
+  );
+
   return ReactDOM.createPortal(
-    <div className="fixed inset-0" style={{ zIndex }}>
+    <div
+      className={`fixed inset-0 ${isMobileSheet ? 'bg-slate-950/35 backdrop-blur-[2px]' : ''}`}
+      style={{ zIndex }}
+      onPointerDown={event => {
+        if (event.target === event.currentTarget) {
+          onClose();
+        }
+      }}
+    >
       <div
         ref={panelRef}
-        className="absolute"
-        style={{
-          left: position?.left ?? -9999,
-          top: position?.top ?? -9999,
-          visibility: position ? 'visible' : 'hidden',
-        }}
+        className={isMobileSheet ? 'absolute inset-x-0 bottom-0' : 'absolute'}
+        style={
+          isMobileSheet
+            ? {
+                maxHeight: 'min(88dvh, calc(100dvh - env(safe-area-inset-top) - 12px))',
+                paddingBottom: 'env(safe-area-inset-bottom)',
+              }
+            : {
+                left: position?.left ?? -9999,
+                top: position?.top ?? -9999,
+                maxHeight: `calc(100dvh - ${viewportPadding * 2}px)`,
+                visibility: position ? 'visible' : 'hidden',
+              }
+        }
       >
-        <AnchoredDialog
-          isOpen={isOpen}
-          onClose={onClose}
-          title=""
-          widthClassName={widthClassName}
-          bodyClassName={bodyClassName}
-          compact={compact}
-          hideHeader={hideHeader}
-          className={
-            className ??
-            'border-slate-600/85 bg-[linear-gradient(180deg,rgba(15,23,42,0.92),rgba(2,6,23,0.96))] shadow-[0_28px_80px_-20px_rgba(0,0,0,0.92)] ring-1 ring-white/10 backdrop-blur-2xl'
-          }
-        >
-          {children}
-        </AnchoredDialog>
+        <div className={isMobileSheet ? 'w-full' : widthClassName}>{panel}</div>
       </div>
     </div>,
     document.body

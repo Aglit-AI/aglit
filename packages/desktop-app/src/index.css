@@ -3354,10 +3354,19 @@ body.aglit-stream-fullscreen-active [contenteditable='true'] {
 }
 
 .aglit-header-chat-panel {
-  height: auto;
-  max-height: min(480px, calc(100vh - 6rem));
+  height: min(680px, calc(100dvh - 7rem));
+  min-height: min(420px, calc(100dvh - 7rem));
+  max-height: min(680px, calc(100dvh - 7rem));
   text-transform: none;
   letter-spacing: 0;
+}
+
+@media (max-width: 639px) {
+  .aglit-header-chat-panel {
+    height: min(72dvh, 680px);
+    min-height: min(420px, 72dvh);
+    max-height: min(72dvh, 680px);
+  }
 }
 
 .aglit-header-chat-panel > * {

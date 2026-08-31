@@ -2665,12 +2665,11 @@ flowchart LR
       }
       maxWidth="3xl"
       zIndex={100015}
-      overlayClassName="bg-neutral-950/45 backdrop-blur-sm"
-      contentClassName="bg-white px-2 pb-[calc(env(safe-area-inset-bottom)+0.5rem)] pt-2 sm:px-4 sm:pb-4 sm:pt-4"
+      contentClassName="bg-white/90 px-2 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] pt-2 sm:px-5 sm:pb-5 sm:pt-5"
     >
-      <div className="grid min-h-0 gap-3 text-xs sm:min-h-[400px] sm:grid-cols-[164px_minmax(0,1fr)] sm:text-sm">
+      <div className="grid min-h-0 gap-3 text-xs sm:min-h-[460px] sm:grid-cols-[180px_minmax(0,1fr)] sm:gap-4 sm:text-sm">
         <div className="overflow-x-auto overscroll-x-contain border-b border-neutral-200 pb-1 sm:overflow-visible sm:border-b-0 sm:pb-0">
-          <div className="flex min-w-max snap-x snap-mandatory sm:min-w-0 sm:flex-col sm:border-r sm:pr-2">
+          <div className="flex min-w-max snap-x snap-mandatory gap-1 sm:min-w-0 sm:flex-col sm:border-r sm:border-blue-100 sm:pr-3">
             {tabs.map(tab => {
               const isActive = activeTab === tab.id;
               return (
@@ -2680,8 +2679,8 @@ flowchart LR
                   onClick={() => setActiveTab(tab.id)}
                   className={`flex min-h-11 snap-start items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-[11px] font-semibold transition-colors sm:min-h-0 sm:rounded-md sm:border-b-0 sm:py-1.5 sm:text-xs ${
                     isActive
-                      ? 'border-sky-600 bg-sky-50 text-sky-800'
-                      : 'border-transparent text-neutral-600 hover:bg-neutral-100 hover:text-neutral-950'
+                      ? 'border-blue-600 bg-blue-50 text-blue-800'
+                      : 'border-transparent text-neutral-600 hover:bg-blue-50/70 hover:text-blue-950'
                   }`}
                 >
                   {tab.icon}
@@ -2705,7 +2704,7 @@ flowchart LR
             </div>
           ) : null}
 
-          <div className="max-h-[calc(100dvh-13rem)] overflow-y-auto pr-1 sm:max-h-[440px]">
+          <div className="max-h-[calc(100dvh-12rem)] overflow-y-auto overscroll-contain pr-1 sm:max-h-[520px]">
             {activeTab === 'overview' && renderOverviewTab()}
             {activeTab === 'team' && renderTeamEnergyTabV2()}
             {activeTab === 'memory' && renderLearningsTab()}

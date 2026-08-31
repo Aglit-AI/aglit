@@ -6,6 +6,12 @@ import ReactDOM from 'react-dom';
 
 import { Sparkles, X } from 'lucide-react';
 
+import {
+  RESPONSIVE_OVERLAY_BACKDROP_CLASS,
+  ResponsiveOverlayGrabber,
+  ResponsiveOverlaySurface,
+} from './ResponsiveOverlay';
+
 type DialogVariant = 'default' | 'chromeless' | 'floating-window';
 
 type DialogLayoutContextValue = {
@@ -206,14 +212,14 @@ export const Dialog = memo(function Dialog({
 
   const containerBaseClasses =
     variant === 'default'
-      ? 'overflow-hidden rounded-[28px] border border-neutral-200 bg-white text-neutral-950 shadow-[0_28px_84px_-38px_rgba(15,23,42,0.35)]'
+      ? ''
       : variant === 'floating-window'
         ? 'bg-white text-neutral-950 border-2 border-neutral-200 rounded-xl shadow-[0_25px_80px_rgba(15,23,42,0.24)]'
         : 'bg-transparent border-none shadow-none rounded-none';
 
   const overlayBaseClasses =
     variant === 'default'
-      ? 'bg-black/80 backdrop-blur-sm'
+      ? RESPONSIVE_OVERLAY_BACKDROP_CLASS
       : variant === 'floating-window'
         ? 'bg-black/40 backdrop-blur-none'
         : 'bg-transparent backdrop-blur-none';
@@ -242,7 +248,9 @@ export const Dialog = memo(function Dialog({
           }`}
           style={{ top: mobileSheet ? 0 : (topOffset ?? 0) }}
         >
-          <div
+          <ResponsiveOverlaySurface
+            mobileSheet={mobileSheet}
+            unstyled={variant !== 'default'}
             className={`relative w-full flex flex-col overflow-hidden ${containerBaseClasses} ${
               compactFullscreen
                 ? 'h-full max-w-none rounded-none'
@@ -266,11 +274,7 @@ export const Dialog = memo(function Dialog({
             aria-modal="true"
             onClick={e => e.stopPropagation()}
           >
-            {mobileSheet ? (
-              <div className="flex h-5 flex-none items-center justify-center bg-white">
-                <span className="h-1 w-10 rounded-full bg-neutral-300" aria-hidden="true" />
-              </div>
-            ) : null}
+            {mobileSheet ? <ResponsiveOverlayGrabber /> : null}
             {/* Header */}
             {renderHeader}
             {!renderHeader && closeButton ? (
@@ -295,7 +299,7 @@ export const Dialog = memo(function Dialog({
                 {footer}
               </div>
             ) : null}
-          </div>
+          </ResponsiveOverlaySurface>
         </div>
       </div>
     </DialogLayoutContext.Provider>

@@ -3,10 +3,11 @@ import { useAgentConfigStore } from '@/stores/agentConfigStore';
 import { useRemoteBootstrapStore } from '@/stores/remoteBootstrapStore';
 import { useSettingsStore } from '@/stores/settingsStore';
 
-import React, { useCallback, useEffect, useRef } from 'react';
+import React, { useCallback, useRef } from 'react';
 
 import { ListTodo, MessageCircle, Plus, SquarePen, User } from 'lucide-react';
 
+import { AnchoredMenu } from '../AnchoredMenu';
 import { AgentMemoryDialog } from '../chat/dialog/AgentMemoryDialog';
 import { SettingsDialog } from '../settings/SettingsDialog';
 
@@ -57,7 +58,7 @@ export function RemoteWorkspaceHeader({
   const showSettingsDialog = useSettingsStore(state => state.isOpen && state.defaultTab !== 'menu');
   const remoteAccountLabel = useRemoteBootstrapStore(state => state.remoteAccountLabel);
   const onRemoteAccountLogout = useRemoteBootstrapStore(state => state.onRemoteAccountLogout);
-  const chatsMenuRef = useRef<HTMLDivElement | null>(null);
+  const chatsMenuRef = useRef<HTMLButtonElement | null>(null);
   const closeChatsMenu = useCallback(() => {
     if (chatsOpen) {
       onToggleChats?.();
@@ -65,24 +66,6 @@ export function RemoteWorkspaceHeader({
   }, [chatsOpen, onToggleChats]);
 
   useEscapeToClose(Boolean(chatsOpen && chatsPanel), closeChatsMenu, 1050);
-
-  useEffect(() => {
-    if (!chatsOpen || !chatsPanel || typeof document === 'undefined') {
-      return;
-    }
-    const handlePointerDown = (event: PointerEvent) => {
-      const target = event.target;
-      if (!(target instanceof Node)) {
-        return;
-      }
-      if (chatsMenuRef.current?.contains(target)) {
-        return;
-      }
-      closeChatsMenu();
-    };
-    document.addEventListener('pointerdown', handlePointerDown);
-    return () => document.removeEventListener('pointerdown', handlePointerDown);
-  }, [chatsOpen, chatsPanel, closeChatsMenu]);
 
   return (
     <>
@@ -161,8 +144,9 @@ export function RemoteWorkspaceHeader({
             </a>
           ) : null}
           {showChatToggle && onToggleChats ? (
-            <div ref={chatsMenuRef} className="relative">
+            <div className="relative">
               <button
+                ref={chatsMenuRef}
                 type="button"
                 onClick={onToggleChats}
                 className={`aglit-remote-header-icon-button ${chatsOpen ? 'is-active' : ''}`}
@@ -173,15 +157,29 @@ export function RemoteWorkspaceHeader({
               >
                 <MessageCircle className="h-4 w-4" />
               </button>
-              {chatsOpen && chatsPanel ? (
-                <div
-                  className="aglit-header-chat-panel absolute right-0 top-[calc(100%+0.55rem)] z-[140] flex max-h-[min(480px,calc(100vh-6rem))] w-[min(340px,calc(100vw-1.5rem))] flex-col overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-[0_20px_55px_rgba(15,23,42,0.18)]"
-                  role="dialog"
-                  aria-label="Recent chats"
-                >
-                  {chatsPanel}
-                </div>
-              ) : null}
+              <AnchoredMenu
+                isOpen={Boolean(chatsOpen && chatsPanel)}
+                onClose={closeChatsMenu}
+                anchorRef={chatsMenuRef}
+                side="bottom"
+                align="end"
+                widthClassName="w-[min(440px,calc(100vw-1.5rem))]"
+                bodyClassName="aglit-header-chat-panel flex h-[min(680px,calc(100dvh-7rem))] min-h-[420px] flex-col p-0"
+                hideHeader={false}
+                title="Recent chats"
+                description="Search and continue your conversations"
+                zIndex={100140}
+              >
+                {chatsPanel ? (
+                  <div
+                    className="flex min-h-0 flex-1 flex-col"
+                    role="dialog"
+                    aria-label="Recent chats"
+                  >
+                    {chatsPanel}
+                  </div>
+                ) : null}
+              </AnchoredMenu>
             </div>
           ) : null}
           {onToggleTasks || tasksHref ? (

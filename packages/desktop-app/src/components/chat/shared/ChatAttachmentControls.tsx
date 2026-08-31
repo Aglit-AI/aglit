@@ -10,6 +10,7 @@ import analyticsService from '../../../analytics';
 import { useToast } from '../../../hooks/useToast';
 import { normalizePendingAttachments, useAttachmentStore } from '../../../stores/attachmentStore';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
+import { AnchoredLauncherMenu, LauncherMenuItem } from '../../AnchoredLauncherMenu';
 import { AppPickerDialog, type CapturedScreenshot } from '../AppPickerDialog';
 import { AudioCaptureDialog, type CapturedAudioClip } from '../AudioCaptureDialog';
 import { CameraCaptureDialog, type CapturedCameraPhoto } from '../CameraCaptureDialog';
@@ -405,7 +406,8 @@ export function ChatAttachmentControls({
     hasSketchCaptureOption;
   const isPillVariant = buttonVariant === 'pill';
   const isLightTone = buttonTone === 'light';
-  const iconButtonSizeClass = iconButtonSizeClassOverride ?? (isInlineLayout ? 'h-8 w-8' : 'h-9 w-9');
+  const iconButtonSizeClass =
+    iconButtonSizeClassOverride ?? (isInlineLayout ? 'h-8 w-8' : 'h-9 w-9');
   const attachmentButtonClasses = isPillVariant
     ? `relative inline-flex h-10 items-center gap-2 rounded-full border px-3 text-sm font-medium transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
         hasAttachment || attachmentMenuOpen
@@ -586,11 +588,7 @@ export function ChatAttachmentControls({
   return (
     <>
       <div className="flex items-center gap-1">
-        <div
-          ref={attachmentMenuRef}
-          className="relative"
-          data-chat-attachment-controls="true"
-        >
+        <div ref={attachmentMenuRef} className="relative" data-chat-attachment-controls="true">
           <button
             onClick={handleAttachmentButtonClick}
             disabled={isSending || isStreaming}
@@ -607,68 +605,58 @@ export function ChatAttachmentControls({
             ) : null}
           </button>
 
-          {attachmentMenuOpen && hasAttachmentMenuOptions && (
-            <div className="absolute bottom-full left-0 mb-2 w-48 rounded-lg border border-slate-600/60 bg-slate-800/95 shadow-[0_0_20px_rgba(0,0,0,0.4)] backdrop-blur-sm overflow-hidden z-50">
-              <button
-                type="button"
+          <AnchoredLauncherMenu
+            isOpen={attachmentMenuOpen && hasAttachmentMenuOptions}
+            onClose={() => setAttachmentMenuOpen(false)}
+            anchorRef={attachmentMenuRef}
+            side="top"
+            align="start"
+            widthClassName="w-[300px]"
+            title={t('chat.attachContent')}
+          >
+            <div className="space-y-1">
+              <LauncherMenuItem
                 onClick={handleUploadFileClick}
-                className="flex w-full items-center gap-3 px-4 py-2.5 text-sm text-slate-200 transition-colors hover:bg-slate-700/80 hover:text-white"
-              >
-                <Upload size={16} className="text-slate-300" />
-                {t('chat.uploadFile')}
-              </button>
+                icon={<Upload size={17} />}
+                label={t('chat.uploadFile')}
+              />
               {hasAppCaptureOption ? (
-                <button
-                  type="button"
+                <LauncherMenuItem
                   onClick={handleSelectAppClick}
-                  className="flex w-full items-center gap-3 px-4 py-2.5 text-sm text-slate-200 transition-colors hover:bg-slate-700/80 hover:text-white"
-                >
-                  <Monitor size={16} className="text-slate-300" />
-                  {t('chat.captureApp')}
-                </button>
+                  icon={<Monitor size={17} />}
+                  label={t('chat.captureApp')}
+                />
               ) : null}
               {hasCameraCaptureOption ? (
-                <button
-                  type="button"
+                <LauncherMenuItem
                   onClick={handleSelectCameraClick}
-                  className="flex w-full items-center gap-3 px-4 py-2.5 text-sm text-slate-200 transition-colors hover:bg-slate-700/80 hover:text-white"
-                >
-                  <Camera size={16} className="text-slate-300" />
-                  {t('chat.captureCamera')}
-                </button>
+                  icon={<Camera size={17} />}
+                  label={t('chat.captureCamera')}
+                />
               ) : null}
               {hasAudioCaptureOption ? (
-                <button
-                  type="button"
+                <LauncherMenuItem
                   onClick={handleSelectAudioClick}
-                  className="flex w-full items-center gap-3 px-4 py-2.5 text-sm text-slate-200 transition-colors hover:bg-slate-700/80 hover:text-white"
-                >
-                  <Mic size={16} className="text-slate-300" />
-                  {t('chat.captureAudio')}
-                </button>
+                  icon={<Mic size={17} />}
+                  label={t('chat.captureAudio')}
+                />
               ) : null}
               {hasVideoCaptureOption ? (
-                <button
-                  type="button"
+                <LauncherMenuItem
                   onClick={handleSelectVideoClick}
-                  className="flex w-full items-center gap-3 px-4 py-2.5 text-sm text-slate-200 transition-colors hover:bg-slate-700/80 hover:text-white"
-                >
-                  <Video size={16} className="text-slate-300" />
-                  {t('chat.captureVideo')}
-                </button>
+                  icon={<Video size={17} />}
+                  label={t('chat.captureVideo')}
+                />
               ) : null}
               {hasSketchCaptureOption ? (
-                <button
-                  type="button"
+                <LauncherMenuItem
                   onClick={handleSelectSketchClick}
-                  className="flex w-full items-center gap-3 px-4 py-2.5 text-sm text-slate-200 transition-colors hover:bg-slate-700/80 hover:text-white"
-                >
-                  <PencilLine size={16} className="text-slate-300" />
-                  {t('chat.sketchPad')}
-                </button>
+                  icon={<PencilLine size={17} />}
+                  label={t('chat.sketchPad')}
+                />
               ) : null}
             </div>
-          )}
+          </AnchoredLauncherMenu>
         </div>
 
         {renderTrailing}
