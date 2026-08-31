@@ -1110,6 +1110,82 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     expect(supervisor.reapDrainedGenerations).toHaveBeenCalled();
   });
 
+  it('adopts one detached bootstrap candidate instead of spawning another generation', async () => {
+    const supervisor = makeSupervisor();
+    await supervisor.stateLoadPromise;
+    const candidate = {
+      id: 'detached-recovery',
+      appPath: '/Applications/Aglit AI.app',
+      mainPort: 49217,
+      remotePort: 49218,
+      pid: process.pid,
+      status: 'starting',
+      startedAt: Date.now() - 1_000,
+      desktopCaptureReady: false,
+    };
+    supervisor.state = {
+      activeGenerationId: null,
+      updatedAt: Date.now(),
+      sessionPins: {},
+      generations: { [candidate.id]: candidate },
+    };
+    supervisor.spawnGeneration = jest.fn();
+    supervisor.waitForGenerationReady = jest.fn().mockResolvedValue(candidate);
+    supervisor.verifyDesktopCaptureReadyBeforePromotion = jest.fn().mockResolvedValue(undefined);
+    supervisor.promoteGeneration = jest.fn(async id => {
+      supervisor.state.generations[id].status = 'ready';
+      supervisor.state.generations[id].promotedAt = Date.now();
+      supervisor.state.activeGenerationId = id;
+    });
+    supervisor.retireSupersededBootstrapCandidates = jest.fn().mockResolvedValue(undefined);
+    supervisor.reapDrainedGenerations = jest.fn().mockResolvedValue(undefined);
+
+    await supervisor.ensureActiveGeneration('supervisor restart');
+
+    expect(supervisor.spawnGeneration).not.toHaveBeenCalled();
+    expect(supervisor.waitForGenerationReady).toHaveBeenCalledWith(
+      candidate.id,
+      expect.any(Number)
+    );
+    expect(supervisor.promoteGeneration).toHaveBeenCalledWith(candidate.id);
+    expect(supervisor.retireSupersededBootstrapCandidates).toHaveBeenCalledWith(candidate.id);
+  });
+
+  it('retires duplicate never-promoted bootstrap candidates after adoption', async () => {
+    const supervisor = makeSupervisor();
+    await supervisor.stateLoadPromise;
+    supervisor.state = {
+      activeGenerationId: 'adopted',
+      updatedAt: Date.now(),
+      sessionPins: {},
+      generations: {
+        adopted: {
+          id: 'adopted',
+          appPath: '/Applications/Aglit AI.app',
+          mainPort: 49217,
+          remotePort: 49218,
+          status: 'ready',
+          promotedAt: Date.now(),
+          startedAt: Date.now() - 2_000,
+        },
+        duplicate: {
+          id: 'duplicate',
+          appPath: '/Applications/Aglit AI.app',
+          mainPort: 49237,
+          remotePort: 49238,
+          status: 'starting',
+          startedAt: Date.now() - 1_000,
+        },
+      },
+    };
+
+    await supervisor.retireSupersededBootstrapCandidates('adopted');
+
+    expect(supervisor.state.generations.duplicate.status).toBe('failed');
+    expect(supervisor.state.generations.duplicate.lastError).toContain('Superseded');
+    expect(supervisor.state.generations.adopted.status).toBe('ready');
+  });
+
   it('does not repair missing active state from an unpromoted capture-false generation', async () => {
     const supervisor = makeSupervisor();
     await supervisor.stateLoadPromise;

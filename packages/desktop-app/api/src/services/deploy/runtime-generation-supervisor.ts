@@ -3049,6 +3049,50 @@ export class RuntimeGenerationSupervisor {
     return generations[0] ?? null;
   }
 
+  private selectExistingBootstrapCandidate(): RuntimeGeneration | null {
+    return (
+      Object.values(this.state.generations)
+        .filter(
+          generation =>
+            (generation.status === 'starting' || generation.status === 'ready') &&
+            !generation.promotedAt &&
+            isGenerationProcessAlive(generation)
+        )
+        .sort((a, b) => {
+          const aHealthy = a.lastHealth?.ok === true ? 1 : 0;
+          const bHealthy = b.lastHealth?.ok === true ? 1 : 0;
+          if (aHealthy !== bHealthy) {
+            return bHealthy - aHealthy;
+          }
+          // A supervisor handoff may leave the generation it already launched detached with
+          // PPID 1. Prefer that oldest pending start instead of multiplying Electron runtimes.
+          return a.startedAt - b.startedAt;
+        })[0] ?? null
+    );
+  }
+
+  private async retireSupersededBootstrapCandidates(activeGenerationId: string): Promise<void> {
+    const superseded = Object.values(this.state.generations).filter(
+      generation =>
+        generation.id !== activeGenerationId &&
+        (generation.status === 'starting' || generation.status === 'ready') &&
+        !generation.promotedAt
+    );
+    for (const generation of superseded) {
+      generation.status = 'failed';
+      generation.stoppedAt = now();
+      generation.lastError = `Superseded by bootstrapped generation ${activeGenerationId}`;
+      await terminateProcessTree(this.children.get(generation.id)?.pid || generation.pid);
+      this.children.delete(generation.id);
+    }
+    if (superseded.length > 0) {
+      this.persistState();
+      console.warn(
+        `[DeploySupervisor] Retired ${superseded.length} superseded bootstrap candidate(s) after promoting ${activeGenerationId}`
+      );
+    }
+  }
+
   private async ensureActiveGeneration(
     reason: string,
     options: { resetRestartLimiter?: boolean } = {}
@@ -3074,20 +3118,27 @@ export class RuntimeGenerationSupervisor {
       const recoveryAppPath = shouldInstallManagedAppViaCanonicalPath(this.appPath, this.appPath)
         ? this.appPath
         : seed?.appPath || this.appPath;
-      await prewarmRuntimeBundleForRecovery(recoveryAppPath);
-      const generation = await this.spawnGeneration({
-        id: `gen-${Date.now().toString(36)}-recovery`,
-        appPath: recoveryAppPath,
-        mainPort:
-          seed?.mainPort ??
-          this.options.firstGenerationMainPort ??
-          readIntEnv('AGLIT_RUNTIME_SUPERVISOR_FIRST_MAIN_PORT', DEFAULT_MAIN_PORT),
-        remotePort:
-          seed?.remotePort ??
-          this.options.firstGenerationRemotePort ??
-          readIntEnv('AGLIT_RUNTIME_SUPERVISOR_FIRST_REMOTE_PORT', DEFAULT_REMOTE_PORT),
-      });
+      const existingCandidate = this.selectExistingBootstrapCandidate();
+      const generation =
+        existingCandidate ??
+        (await this.spawnGeneration({
+          id: `gen-${Date.now().toString(36)}-recovery`,
+          appPath: recoveryAppPath,
+          mainPort:
+            seed?.mainPort ??
+            this.options.firstGenerationMainPort ??
+            readIntEnv('AGLIT_RUNTIME_SUPERVISOR_FIRST_MAIN_PORT', DEFAULT_MAIN_PORT),
+          remotePort:
+            seed?.remotePort ??
+            this.options.firstGenerationRemotePort ??
+            readIntEnv('AGLIT_RUNTIME_SUPERVISOR_FIRST_REMOTE_PORT', DEFAULT_REMOTE_PORT),
+        }));
       recoveryGenerationId = generation.id;
+      if (existingCandidate) {
+        console.warn(
+          `[DeploySupervisor] Adopting existing bootstrap candidate ${generation.id} for ${reason}`
+        );
+      }
       await this.waitForGenerationReady(generation.id, PROMOTE_TIMEOUT_MS);
       await this.verifyDesktopCaptureReadyBeforePromotion(
         generation.id,
@@ -3099,6 +3150,7 @@ export class RuntimeGenerationSupervisor {
         );
       }
       await this.promoteGeneration(generation.id);
+      await this.retireSupersededBootstrapCandidates(generation.id);
       void this.reapDrainedGenerations();
       console.warn(
         `[DeploySupervisor] Recovered missing active generation for ${reason}: ${generation.id}`
