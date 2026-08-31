@@ -5880,9 +5880,29 @@ case "$service_state" in
       fi
       /bin/sleep 2
     done
-    if [ "$supervisor_healthy" -ne 1 ]; then
-      audit "managed supervisor process is running but its control endpoint is unavailable; kickstarting"
-      launchctl kickstart -k "gui/$uid/$label" >> "$log_file" 2>&1 || true
+    failure_state="$HOME/Library/Application Support/Aglit AI/managed-supervisor-watchdog.failures"
+    if [ "$supervisor_healthy" -eq 1 ]; then
+      /bin/rm -f "$failure_state"
+    elif /usr/bin/curl --silent --show-error --fail --max-time 5 \
+      "http://127.0.0.1:49217/health" >/dev/null 2>&1 || \
+      /usr/bin/curl --silent --show-error --fail --max-time 5 \
+        "http://127.0.0.1:49218/remote-access/api/health" >/dev/null 2>&1; then
+      /bin/rm -f "$failure_state"
+      audit "managed supervisor control endpoint is unavailable but runtime is healthy; preserving streams"
+    else
+      failure_count="$(/bin/cat "$failure_state" 2>/dev/null || printf '0')"
+      case "$failure_count" in
+        ''|*[!0-9]*) failure_count=0 ;;
+      esac
+      failure_count=$((failure_count + 1))
+      printf '%s\n' "$failure_count" > "$failure_state"
+      if [ "$failure_count" -lt 2 ]; then
+        audit "managed supervisor and runtime endpoints are unavailable; deferring restart pending confirmation"
+      else
+        /bin/rm -f "$failure_state"
+        audit "managed supervisor and runtime endpoints remain unavailable; kickstarting"
+        launchctl kickstart -k "gui/$uid/$label" >> "$log_file" 2>&1 || true
+      fi
     fi
     ;;
   *)
@@ -10504,9 +10524,29 @@ case "$service_state" in
       fi
       /bin/sleep 2
     done
-    if [ "$supervisor_healthy" -ne 1 ]; then
-      audit "managed supervisor process is running but its control endpoint is unavailable; kickstarting"
-      launchctl kickstart -k "gui/$uid/$label" >> "$log_file" 2>&1 || true
+    failure_state="$HOME/Library/Application Support/Aglit AI/managed-supervisor-watchdog.failures"
+    if [ "$supervisor_healthy" -eq 1 ]; then
+      /bin/rm -f "$failure_state"
+    elif /usr/bin/curl --silent --show-error --fail --max-time 5 \
+      "http://127.0.0.1:49217/health" >/dev/null 2>&1 || \
+      /usr/bin/curl --silent --show-error --fail --max-time 5 \
+        "http://127.0.0.1:49218/remote-access/api/health" >/dev/null 2>&1; then
+      /bin/rm -f "$failure_state"
+      audit "managed supervisor control endpoint is unavailable but runtime is healthy; preserving streams"
+    else
+      failure_count="$(/bin/cat "$failure_state" 2>/dev/null || printf '0')"
+      case "$failure_count" in
+        ''|*[!0-9]*) failure_count=0 ;;
+      esac
+      failure_count=$((failure_count + 1))
+      printf '%s\n' "$failure_count" > "$failure_state"
+      if [ "$failure_count" -lt 2 ]; then
+        audit "managed supervisor and runtime endpoints are unavailable; deferring restart pending confirmation"
+      else
+        /bin/rm -f "$failure_state"
+        audit "managed supervisor and runtime endpoints remain unavailable; kickstarting"
+        launchctl kickstart -k "gui/$uid/$label" >> "$log_file" 2>&1 || true
+      fi
     fi
     ;;
   *)
