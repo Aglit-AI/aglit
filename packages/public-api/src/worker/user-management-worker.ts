@@ -46,7 +46,10 @@ import {
 import { BUILTIN_COMPANY_ALLOWLIST } from './builtin-company-allowlist';
 import generatedEnterpriseWorkspaces from './generated-enterprise-workspaces.json';
 import managedDeviceRegistryRaw from './managed-device-registry.json';
-import { normalizeManagedDeviceRegistry as normalizeManagedDeviceRegistryEntries } from './managed-device-registry-types';
+import {
+  getManagedDeviceAgentName,
+  normalizeManagedDeviceRegistry as normalizeManagedDeviceRegistryEntries,
+} from './managed-device-registry-types';
 import { buildManagedDeviceAgentEmailBoxes } from './managed-device-email-boxes';
 import {
   resolveModelProxyAuthenticatedIdentity,
@@ -2388,9 +2391,7 @@ const listManagedRegistryDevicesForUser = (
                   ...(typeof mergedWorkspaceRecord.primaryAssistantAgentId === 'string'
                     ? { primaryAssistantAgentId: mergedWorkspaceRecord.primaryAssistantAgentId }
                     : {}),
-                  ...(typeof mergedWorkspaceRecord.primaryAssistantName === 'string'
-                    ? { primaryAssistantName: mergedWorkspaceRecord.primaryAssistantName }
-                    : {}),
+                  primaryAssistantName: getManagedDeviceAgentName(device),
                   ...(typeof mergedWorkspaceRecord.primaryAssistantShortDescription === 'string'
                     ? {
                         primaryAssistantShortDescription:

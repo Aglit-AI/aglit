@@ -100,6 +100,10 @@ export type ManagedDeviceRegistry = ManagedDeviceRegistryEntry[];
 const REQUIRED_FLEET_ACCESS_EMAIL = 'allen@aglit.ai';
 const normalizeRegistryIdentity = (value: string): string => value.trim().toLocaleLowerCase();
 
+/** The user-facing agent identity on a managed device is always the device identity. */
+export const getManagedDeviceAgentName = (device: ManagedDeviceRegistryEntry): string =>
+  device.deviceName.trim();
+
 export const assertManagedDeviceRegistryInvariants = (
   registry: ManagedDeviceRegistry
 ): ManagedDeviceRegistry => {
@@ -141,7 +145,16 @@ export const assertManagedDeviceRegistryInvariants = (
       );
     }
 
-    const agentName = workspaces[0]?.primaryAssistantName?.trim() || device.deviceName;
+    const configuredAgentName = workspaces[0]?.primaryAssistantName?.trim();
+    if (
+      configuredAgentName &&
+      normalizeRegistryIdentity(configuredAgentName) !== deviceNameKey
+    ) {
+      throw new Error(
+        `Managed employee agent name must match its device name: "${configuredAgentName}" does not match "${device.deviceName}".`
+      );
+    }
+    const agentName = getManagedDeviceAgentName(device);
     const agentNameKey = normalizeRegistryIdentity(agentName);
     const existingAgentName = agentNames.get(agentNameKey);
     if (existingAgentName) {

@@ -3,6 +3,7 @@ import type {
   ManagedDeviceRegistryEntry,
   ManagedRegistryWorkspace,
 } from './managed-device-registry-types';
+import { getManagedDeviceAgentName } from './managed-device-registry-types';
 import type { AgentEmailBox } from './remote-access-device-types';
 
 const DEFAULT_FORWARDING_MAILBOX = 'allen@aglit.ai';
@@ -91,9 +92,9 @@ const resolveWorkspaceAssistantName = (
   };
   const generatedWorkspace = resolveGeneratedWorkspace(workspace);
   return (
+    readTrimmedString(getManagedDeviceAgentName(device)) ||
     readTrimmedString(workspaceRecord.primaryAssistantName) ||
-    readTrimmedString(generatedWorkspace?.primaryAssistantName) ||
-    readTrimmedString(device.deviceName)
+    readTrimmedString(generatedWorkspace?.primaryAssistantName)
   );
 };
 
