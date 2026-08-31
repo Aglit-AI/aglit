@@ -334,6 +334,131 @@ const runRemoteNode = (target, source) => {
   }
 };
 
+const runRemotePowerShell = (target, source) => {
+  const remoteCommand =
+    'powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass ' +
+    '-Command "$input | Out-String | Invoke-Expression"';
+  const result = spawnSync('ssh', [target, remoteCommand], {
+    input: source,
+    stdio: ['pipe', 'pipe', 'inherit'],
+    encoding: 'utf8',
+  });
+  if (result.error) {
+    throw result.error;
+  }
+  if ((result.status ?? 1) !== 0) {
+    throw new Error(`remote PowerShell failed on ${target} with exit status ${result.status}`);
+  }
+  return result.stdout;
+};
+
+const prepareWindowsCaptureArtifact = (image, options = {}) => {
+  const target = sshTarget(image);
+  const config = {
+    vmName: normalizeString(image.vmName),
+    capturePath: normalizeString(image.sourcePath),
+    reusePreparedCapture: options.reusePreparedCapture === true,
+    optimizePreparedCapture: options.optimizePreparedCapture === true,
+  };
+  if (!config.vmName || !config.capturePath) {
+    throw new Error(`Windows image ${image.id} requires vmName and sourcePath`);
+  }
+
+  // A Hyper-V checkpoint stores the live guest state in the attached AVHDX,
+  // not in its parent VHDX. Always resolve the disk from the VM and flatten the
+  // complete chain into a dedicated capture artifact. Requiring the VM to be
+  // off prevents a crash-consistent or partially changing image from passing
+  // as a fleet base image.
+  const psScript = `
+$ErrorActionPreference = 'Stop'
+$config = ConvertFrom-Json @'
+${JSON.stringify(config)}
+'@
+$vm = Get-VM -Name ([string]$config.vmName) -ErrorAction Stop
+if ([string]$vm.State -ne 'Off' -and -not [bool]$config.reusePreparedCapture) {
+  throw "Source VM $($config.vmName) must be Off before capture; current state=$($vm.State)"
+}
+$disks = @(Get-VMHardDiskDrive -VMName ([string]$config.vmName) -ErrorAction Stop)
+if ($disks.Count -ne 1 -or [string]::IsNullOrWhiteSpace([string]$disks[0].Path)) {
+  throw "Expected exactly one attached disk for $($config.vmName); found $($disks.Count)"
+}
+$attachedPath = [System.IO.Path]::GetFullPath([string]$disks[0].Path)
+$capturePath = [System.IO.Path]::GetFullPath([string]$config.capturePath)
+$chain = New-Object System.Collections.Generic.List[string]
+$cursorPath = $attachedPath
+while (-not [string]::IsNullOrWhiteSpace($cursorPath)) {
+  $normalized = [System.IO.Path]::GetFullPath($cursorPath)
+  $chain.Add($normalized) | Out-Null
+  $cursorVhd = Get-VHD -Path $normalized -ErrorAction Stop
+  $cursorPath = [string]$cursorVhd.ParentPath
+}
+if ($chain -contains $capturePath) {
+  throw "Capture path must not overwrite any disk in the active VM chain: $capturePath"
+}
+$captureMetadataPath = $capturePath + '.capture.json'
+if ([bool]$config.reusePreparedCapture -and (Test-Path -LiteralPath $capturePath -PathType Leaf) -and (Test-Path -LiteralPath $captureMetadataPath -PathType Leaf)) {
+  $existingMetadata = Get-Content -LiteralPath $captureMetadataPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+  $captureItem = Get-Item -LiteralPath $capturePath -ErrorAction Stop
+  if (
+    [string]$existingMetadata.format -ne 'aglit-windows-vm-capture-v1' -or
+    -not ($chain -contains [string]$existingMetadata.sourceAttachedPath) -or
+    [string]$existingMetadata.capturePath -ine $capturePath -or
+    [int64]$existingMetadata.captureSize -ne [int64]$captureItem.Length
+  ) {
+    throw "Prepared Windows capture provenance does not match the current source VM disk chain"
+  }
+  if ([bool]$config.optimizePreparedCapture) {
+    Optimize-VHD -Path $capturePath -Mode Full -ErrorAction Stop
+    $captureItem = Get-Item -LiteralPath $capturePath -ErrorAction Stop
+    $existingMetadata.capturedAtUtc = (Get-Date).ToUniversalTime().ToString('o')
+    $existingMetadata | Add-Member -NotePropertyName optimizedAtUtc -NotePropertyValue $existingMetadata.capturedAtUtc -Force
+    $existingMetadata.captureSize = [int64]$captureItem.Length
+    $existingMetadata | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $captureMetadataPath -Encoding UTF8
+  }
+  $existingMetadata | ConvertTo-Json -Depth 6 -Compress
+  return
+}
+$captureDirectory = Split-Path -Parent $capturePath
+New-Item -ItemType Directory -Path $captureDirectory -Force | Out-Null
+$temporaryPath = Join-Path $captureDirectory (".{0}.{1}.vhdx" -f ([System.IO.Path]::GetFileNameWithoutExtension($capturePath)), [Guid]::NewGuid().ToString('N'))
+try {
+  Convert-VHD -Path $attachedPath -DestinationPath $temporaryPath -VHDType Dynamic -ErrorAction Stop
+  $capturedVhd = Get-VHD -Path $temporaryPath -ErrorAction Stop
+  if ([string]$capturedVhd.VhdType -eq 'Differencing' -or -not [string]::IsNullOrWhiteSpace([string]$capturedVhd.ParentPath)) {
+    throw "Flattened capture unexpectedly retained a parent disk: $($capturedVhd.ParentPath)"
+  }
+  Move-Item -LiteralPath $temporaryPath -Destination $capturePath -Force
+} finally {
+  Remove-Item -LiteralPath $temporaryPath -Force -ErrorAction SilentlyContinue
+}
+$sourceVhd = Get-VHD -Path $attachedPath -ErrorAction Stop
+$metadata = [ordered]@{
+  format = 'aglit-windows-vm-capture-v1'
+  capturedAtUtc = (Get-Date).ToUniversalTime().ToString('o')
+  vmName = [string]$config.vmName
+  vmId = [string]$vm.Id
+  sourceAttachedPath = $attachedPath
+  sourceVhdType = [string]$sourceVhd.VhdType
+  sourceParentPath = [string]$sourceVhd.ParentPath
+  sourceChain = @($chain)
+  capturePath = $capturePath
+  captureSize = (Get-Item -LiteralPath $capturePath -ErrorAction Stop).Length
+}
+$metadata | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath ($capturePath + '.capture.json') -Encoding UTF8
+$metadata | ConvertTo-Json -Depth 6 -Compress
+`;
+  const output = runRemotePowerShell(target, psScript).trim();
+  if (!output) {
+    throw new Error(`Windows capture preparation returned no provenance for ${image.id}`);
+  }
+  console.log(`Prepared checkpoint-aware Windows capture: ${output}`);
+  try {
+    return JSON.parse(output.replace(/^\uFEFF/, ''));
+  } catch {
+    throw new Error(`Windows capture preparation returned invalid provenance for ${image.id}`);
+  }
+};
+
 const chunkManifestKey = image => `${image.objectKey}.manifest.json`;
 
 const chunkPartPrefix = image => `${image.objectKey}.parts`;
@@ -523,13 +648,24 @@ print("uploaded manifest {} for {} bytes".format(config["manifestKey"], size), f
 
 const remoteUploadWindowsImageChunks = (manifest, image, args = {}) => {
   const target = sshTarget(image);
+  const preparedCapture = prepareWindowsCaptureArtifact(image, {
+    reusePreparedCapture: args['reuse-capture'] === '1',
+    optimizePreparedCapture: args['optimize-capture'] === '1',
+  });
+  const captureId = normalizeString(preparedCapture.capturedAtUtc).replace(/[^0-9A-Za-z]+/g, '-');
+  if (!captureId) {
+    throw new Error(`Windows capture provenance is missing capturedAtUtc for ${image.id}`);
+  }
   const config = {
     accountId: normalizeString(manifest.accountId),
     bucket: normalizeString(manifest.bucket),
     token: resolveCloudflareToken(),
     objectKey: image.objectKey,
     manifestKey: chunkManifestKey(image),
-    partPrefix: chunkPartPrefix(image),
+    // Each capture owns an immutable part namespace. A previous image can
+    // never satisfy resume checks for a new capture merely by sharing sizes.
+    partPrefix: `${chunkPartPrefix(image)}/${captureId}`,
+    captureId,
     sourcePath: normalizeString(image.sourcePath),
     vmName: image.vmName,
     chunkSize:
@@ -547,7 +683,11 @@ const remoteUploadWindowsImageChunks = (manifest, image, args = {}) => {
       Number.parseInt(args['upload-start-part'] || args['start-part'] || '', 10) ||
       Number.parseInt(process.env.AGLIT_VM_UPLOAD_START_PART || '', 10) ||
       0,
-    reuseExisting: args['no-resume'] !== '1',
+    // Chunk length does not prove chunk identity. A newly flattened VHDX can
+    // have the same size/part layout as an older image while every block has
+    // changed. Default to a complete upload; explicit resume is only safe for
+    // retrying the exact same immutable capture artifact.
+    reuseExisting: args.resume === '1' && args['no-resume'] !== '1',
   };
   console.log(`Uploading ${image.id} chunks from ${target}:${config.sourcePath} to R2`);
   runRemoteNode(
@@ -561,6 +701,18 @@ const config = JSON.parse(${JSON.stringify(JSON.stringify(config))});
 const sourcePath = config.sourcePath;
 const size = fs.statSync(sourcePath).size;
 if (!size) throw new Error('Windows VHDX is empty: ' + sourcePath);
+const captureMetadataPath = sourcePath + '.capture.json';
+if (!fs.existsSync(captureMetadataPath)) {
+  throw new Error('Windows capture provenance is missing: ' + captureMetadataPath);
+}
+const capture = JSON.parse(fs.readFileSync(captureMetadataPath, 'utf8').replace(/^\uFEFF/, ''));
+if (capture.format !== 'aglit-windows-vm-capture-v1' || capture.capturePath.toLowerCase() !== sourcePath.toLowerCase()) {
+  throw new Error('Windows capture provenance does not match artifact: ' + captureMetadataPath);
+}
+const captureId = String(capture.capturedAtUtc || '').replace(/[^0-9A-Za-z]+/g, '-');
+if (!captureId || captureId !== config.captureId) {
+  throw new Error('Windows capture identity does not match upload namespace');
+}
 const partCount = Math.ceil(size / config.chunkSize);
 const agent = new https.Agent({ keepAlive: true });
 
@@ -744,6 +896,7 @@ const retry = async operation => {
     size,
     sha256: digest.digest('hex'),
     vmName: config.vmName,
+    capture,
   };
   await retry(() => putBuffer(config.manifestKey, Buffer.from(JSON.stringify(chunkManifest)), 'application/json'));
   console.log('uploaded manifest ' + config.manifestKey + ' for ' + size + ' bytes');
@@ -1022,7 +1175,10 @@ src="$(expand_path "$src_spec")"
 
   const source =
     image.platform === 'win'
-      ? `${sshTarget(image)}:${quoteScpWindowsPath(image.sourcePath)}`
+      ? (() => {
+          prepareWindowsCaptureArtifact(image);
+          return `${sshTarget(image)}:${quoteScpWindowsPath(image.sourcePath)}`;
+        })()
       : `${sshTarget(image)}:${image.sourcePath}`;
   console.log(`Staging ${image.id} from ${source}`);
   run('scp', [source, localPath]);
