@@ -597,6 +597,7 @@ export const useWebRtcLiveStreamViewer = ({
   setDesktopInputControl,
   takeDesktopInputControlRef,
   setRemoteCursorOverlay,
+  onHostDisplayBounds,
   setWebRtcRemoteStream,
   setWebRtcUnavailableMessage,
   shouldUseDedicatedWebRtc,
@@ -1200,6 +1201,7 @@ export const useWebRtcLiveStreamViewer = ({
             if (!isWebRtcHostCursorMessage(cursor)) {
               return;
             }
+            onHostDisplayBounds?.(cursor.displayBounds ?? null);
             const mapped = mapHostCursorToVideoOverlay(cursor, webRtcVideoRef.current);
             if (!mapped || !setRemoteCursorOverlay) {
               return;
@@ -1548,6 +1550,7 @@ export const useWebRtcLiveStreamViewer = ({
           if (!isWebRtcHostCursorMessage(parsed)) {
             return;
           }
+          onHostDisplayBounds?.(parsed.displayBounds ?? null);
           const mapped = mapHostCursorToVideoOverlay(parsed, webRtcVideoRef.current);
           if (!mapped || !setRemoteCursorOverlay) {
             return;
@@ -2760,6 +2763,7 @@ export const useWebRtcLiveStreamViewer = ({
     canUseCloudflareRealtimePublicAuth,
     sessionId,
     setRestartNonce,
+    onHostDisplayBounds,
     setRemoteCursorOverlay,
     setWebRtcBootstrapping,
     setWebRtcConnected,

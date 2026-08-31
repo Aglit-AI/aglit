@@ -2,6 +2,7 @@ import type { VisualStreamType } from './useVisualStreamInteraction';
 import type { LocalCursorOverlayState } from './useWebRtcLiveStreamInteractions';
 import type { RemoteDesktopInputTransport } from './cloudflareRealtimeProtocol';
 import type { RemoteDesktopInputControlUiState } from './remoteDesktopInputControl';
+import type { WebRtcHostCursorMessage } from './webRtcLiveStreamShared';
 
 export const WEBRTC_IDLE_STOP_GRACE_MS = 90_000;
 
@@ -25,6 +26,7 @@ export type UseWebRtcLiveStreamViewerOptions = {
   setDesktopInputControl?: React.Dispatch<React.SetStateAction<RemoteDesktopInputControlUiState>>;
   takeDesktopInputControlRef?: React.MutableRefObject<(() => void) | null>;
   setRemoteCursorOverlay?: React.Dispatch<React.SetStateAction<LocalCursorOverlayState>>;
+  onHostDisplayBounds?: (bounds: WebRtcHostCursorMessage['displayBounds']) => void;
   setWebRtcRemoteStream: React.Dispatch<React.SetStateAction<MediaStream | null>>;
   setWebRtcUnavailableMessage: React.Dispatch<React.SetStateAction<string | null>>;
   shouldUseDedicatedWebRtc: boolean;

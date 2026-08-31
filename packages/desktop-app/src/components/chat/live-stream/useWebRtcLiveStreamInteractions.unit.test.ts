@@ -91,9 +91,7 @@ const defineRect = (element: Element, rect: TestRect): void => {
 const makeDataChannel = (
   payloads: SentInputPayload[],
   backpressure?: { bufferedAmount: number },
-  onDeliveryFailureSubscription?: (
-    handler: (payload: Record<string, unknown>) => void
-  ) => void
+  onDeliveryFailureSubscription?: (handler: (payload: Record<string, unknown>) => void) => void
 ): RTCDataChannel => {
   const channel = {
     readyState: 'open' as const,
@@ -165,14 +163,10 @@ const InteractionHarness = ({
   workspaceId?: string;
   volatileBackpressure?: { bufferedAmount: number };
   isInteractive?: boolean;
-  onDeliveryFailureSubscription?: (
-    handler: (payload: Record<string, unknown>) => void
-  ) => void;
+  onDeliveryFailureSubscription?: (handler: (payload: Record<string, unknown>) => void) => void;
 }) => {
   const reliableChannelRef = useRef<RTCDataChannel | null>(
-    directInputReady
-      ? makeDataChannel(payloads, undefined, onDeliveryFailureSubscription)
-      : null
+    directInputReady ? makeDataChannel(payloads, undefined, onDeliveryFailureSubscription) : null
   );
   const volatileChannelRef = useRef<RTCDataChannel | null>(
     !directInputReady || volatileInputMode === 'unavailable'
@@ -585,7 +579,9 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         })
       );
     });
-    expect(payloads.filter(payload => payload.type === 'type' || payload.type === 'key')).toEqual([]);
+    expect(payloads.filter(payload => payload.type === 'type' || payload.type === 'key')).toEqual(
+      []
+    );
   });
 
   it('forwards hardware printable and special keys from the hidden keyboard capture', async () => {
@@ -651,9 +647,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
 
     await waitFor(() => {
       expect(payloads).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({ type: 'type', text: 'global text' }),
-        ])
+        expect.arrayContaining([expect.objectContaining({ type: 'type', text: 'global text' })])
       );
     });
   });
@@ -1144,6 +1138,41 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
         coordinateSystem: 'screen',
       }),
     ]);
+  });
+
+  it('maps mouse movement with the current display geometry after a resolution change', () => {
+    const payloads: SentInputPayload[] = [];
+    render(
+      createElement(InteractionHarness, {
+        payloads,
+        containerRect: { x: 0, y: 0, width: 288, height: 180 },
+        videoRect: { x: 0, y: 0, width: 288, height: 180 },
+        videoNaturalSize: { width: 1440, height: 900 },
+        currentFrame: {
+          captureWidth: 1440,
+          captureHeight: 900,
+          viewportWidth: 1440,
+          viewportHeight: 900,
+          displayBounds: { x: 100, y: 50, width: 1440, height: 900 },
+          devicePixelRatio: 1,
+        } as unknown as VisualFrame,
+      })
+    );
+
+    fireEvent.mouseMove(screen.getByTestId('stream'), {
+      buttons: 0,
+      clientX: 144,
+      clientY: 90,
+    });
+
+    expect(payloads.find(payload => payload.type === 'move')).toEqual(
+      expect.objectContaining({
+        type: 'move',
+        x: 820,
+        y: 500,
+        coordinateSystem: 'screen',
+      })
+    );
   });
 
   it('maps desktop clicks through the visible video content rect when the stream is letterboxed', () => {

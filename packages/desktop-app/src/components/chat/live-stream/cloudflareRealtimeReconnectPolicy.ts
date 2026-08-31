@@ -5,16 +5,6 @@ const MEDIA_SESSION_REPLACE_REASONS = new Set([
   'remote-video-track-ended',
   'reconnect-retry',
   'reconnect-attempt-failed',
-  // Cloudflare permits the SCTP transport to be established only once per viewer
-  // session. If its negotiated input channel never opens or later dies, that viewer
-  // session cannot recover control in place. Replace only the subscriber session;
-  // the device's persistent publisher/capture remains shared by every viewer.
-  'input-never-opened',
-  'input-channel-closed',
-  'input-channel-error',
-  // A rejected canReply grant leaves video connected but makes the input channel permanently
-  // one-way. Replace the viewer session after the public API exhausts its idempotent SFU retries.
-  'input-reply-grant-failed',
 ]);
 
 const CONTROL_PLANE_FAILURE_REASONS = new Set([

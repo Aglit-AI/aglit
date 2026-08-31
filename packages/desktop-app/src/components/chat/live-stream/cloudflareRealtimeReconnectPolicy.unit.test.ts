@@ -17,10 +17,6 @@ describe('Cloudflare Realtime media reconnect policy', () => {
     'remote-video-track-ended',
     'reconnect-retry',
     'reconnect-attempt-failed',
-    'input-never-opened',
-    'input-channel-closed',
-    'input-channel-error',
-    'input-reply-grant-failed',
   ])('replaces the media session when %s', reason => {
     expect(shouldReplaceCloudflareRealtimeMediaSession(reason)).toBe(true);
   });
@@ -32,6 +28,10 @@ describe('Cloudflare Realtime media reconnect policy', () => {
     'input-heartbeat-timeout',
     'input-heartbeat-send-failed',
     'input-foreground-stale',
+    'input-never-opened',
+    'input-channel-closed',
+    'input-channel-error',
+    'input-reply-grant-failed',
   ])('keeps decoded video when %s', reason => {
     expect(shouldReplaceCloudflareRealtimeMediaSession(reason)).toBe(false);
   });

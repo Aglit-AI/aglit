@@ -253,6 +253,25 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   );
   const timelineFrames = showAuditFramesByDefault ? visualFrames : auditFrames;
   const currentFrame = visualFrames[visualFrames.length - 1] ?? null;
+  const [liveDesktopDisplayBounds, setLiveDesktopDisplayBounds] =
+    useState<DesktopDisplayBounds | null>(null);
+  useEffect(() => {
+    setLiveDesktopDisplayBounds(null);
+  }, [sessionId, streamId]);
+  const handleHostDisplayBounds = useCallback((value: unknown) => {
+    const next = normalizeDesktopDisplayBounds(value);
+    if (!next) {
+      return;
+    }
+    setLiveDesktopDisplayBounds(previous =>
+      previous?.x === next.x &&
+      previous?.y === next.y &&
+      previous?.width === next.width &&
+      previous?.height === next.height
+        ? previous
+        : next
+    );
+  }, []);
   const desktopMetadataFrame = useMemo<VisualFrame | null>(() => {
     if (streamType !== 'desktop' || currentFrame) {
       return null;
@@ -275,7 +294,23 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       devicePixelRatio: 1,
     };
   }, [currentFrame, event, streamType]);
-  const currentInteractionFrame = currentFrame ?? desktopMetadataFrame;
+  const currentInteractionFrame = useMemo<VisualFrame | null>(() => {
+    const base = currentFrame ?? desktopMetadataFrame;
+    if (streamType !== 'desktop' || !liveDesktopDisplayBounds) {
+      return base;
+    }
+    return {
+      ...(base ?? {
+        type: 'visual',
+        path: '',
+        timestamp: Date.now(),
+        devicePixelRatio: 1,
+      }),
+      viewportWidth: liveDesktopDisplayBounds.width,
+      viewportHeight: liveDesktopDisplayBounds.height,
+      displayBounds: liveDesktopDisplayBounds,
+    };
+  }, [currentFrame, desktopMetadataFrame, liveDesktopDisplayBounds, streamType]);
   const latestAnnotation = useMemo(() => getLatestAnnotation(annotations), [annotations]);
   const filteredLatestAnnotation = useMemo(() => {
     if (!isScopedRemoteChat() || !isLowLevelInteractionAnnotation(latestAnnotation)) {
@@ -725,6 +760,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     setWebRtcInputReady,
     setDesktopInputControl,
     takeDesktopInputControlRef,
+    onHostDisplayBounds: handleHostDisplayBounds,
     setRemoteCursorOverlay,
     setWebRtcRemoteStream,
     setWebRtcUnavailableMessage,
