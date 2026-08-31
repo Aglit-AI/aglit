@@ -1631,6 +1631,24 @@ export class WindowRecordingService {
     } catch (error) {
       console.warn('⚠️ [WindowRecordingService] Failed to stop captures during shutdown:', error);
     }
+
+    if (this.healthLoggerInterval) {
+      clearInterval(this.healthLoggerInterval);
+      this.healthLoggerInterval = null;
+    }
+
+    const screenCaptureKitWorker = this.screenCaptureKitWorker;
+    this.screenCaptureKitWorker = null;
+    if (screenCaptureKitWorker) {
+      try {
+        await screenCaptureKitWorker.dispose();
+      } catch (error) {
+        console.warn(
+          '⚠️ [WindowRecordingService] Failed to stop screen capture helper during shutdown:',
+          error
+        );
+      }
+    }
   }
 
   /**
@@ -1940,10 +1958,7 @@ export class WindowRecordingService {
     width: number,
     height: number
   ): Promise<Buffer> {
-    const windowNumber = this.resolveNumericWindowIdFromAny(
-      windowInfo.id,
-      windowInfo.numericId
-    );
+    const windowNumber = this.resolveNumericWindowIdFromAny(windowInfo.id, windowInfo.numericId);
     if (!windowNumber) {
       throw new Error(`ScreenCaptureKit window capture requires a numeric window id`);
     }

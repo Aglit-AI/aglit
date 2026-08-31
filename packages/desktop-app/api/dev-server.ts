@@ -97,10 +97,7 @@ class RouterHotSwapRegistry {
 
 const routerHotSwap = new RouterHotSwapRegistry();
 
-function attachRemoteGatewayToCurrentServices(
-  services: any,
-  context: string
-): void {
+function attachRemoteGatewayToCurrentServices(services: any, context: string): void {
   if (!remoteAccessHttpServer?.listening) {
     return;
   }
@@ -541,7 +538,23 @@ async function reloadServices(changedFiles: string[]): Promise<boolean> {
   // whenever service HMR fails partway through: the dev-server process remains healthy, but the
   // only scheduler timer has already been disposed.
   const previousTaskScheduler = cachedServices?.taskScheduler;
+  const previousDesktopCapturerService = cachedServices?.desktopCapturerService;
   let replacementTaskScheduler: any = null;
+
+  // This helper is a module-level singleton rather than a container service. Clear it before
+  // evicting the module cache, otherwise every service edit leaves the previous native process
+  // alive and the replacement graph starts another one.
+  try {
+    const {
+      shutdownMacWebRtcInputWorker,
+    } = require('./src/services/core/desktop/macos-webrtc-input-worker');
+    await shutdownMacWebRtcInputWorker?.();
+  } catch (error) {
+    console.warn(
+      '[HMR] Failed to stop macOS input helper before service reload:',
+      error instanceof Error ? error.message : error
+    );
+  }
 
   const cleared = clearApiCache();
   console.log(`[HMR] Cleared ${cleared} cached modules for service reload`);
@@ -569,6 +582,12 @@ async function reloadServices(changedFiles: string[]): Promise<boolean> {
     attachRemoteGatewayToCurrentServices(nextServices, 'service reload');
     if (previousTaskScheduler && previousTaskScheduler !== nextServices.taskScheduler) {
       previousTaskScheduler.stop('service_handoff');
+    }
+    if (
+      previousDesktopCapturerService &&
+      previousDesktopCapturerService !== nextServices.desktopCapturerService
+    ) {
+      await previousDesktopCapturerService.shutdown();
     }
 
     const { voiceWebSocketService } = require('./src/services/voice/voice-websocket-service');

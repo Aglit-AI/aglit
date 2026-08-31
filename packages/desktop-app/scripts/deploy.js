@@ -4460,8 +4460,12 @@ function buildManagedFastPathArtifacts({
   // Runtime-only deltas are different: they contain only the rebuilt API/runtime output and the
   // guest deliberately preserves UI, native helpers, and workspace assets from its active signed
   // generation. Keep those deltas scoped even in a fresh committed-source tree.
+  // `--force-rebuild-managed` means "do not reuse a previously packaged payload". It must not
+  // turn a proven runtime-only delta into a full UI/native/workspace rebuild. The guest preserves
+  // those unchanged artifacts from its active signed generation, so only a cold full-bundle build
+  // needs to discard the changed-file graph.
   const targetChangedFiles =
-    forceRebuild || (!hasStampedBuildBaseline && !useUnpackedRuntimeOnly) ? null : changedFiles;
+    !hasStampedBuildBaseline && !useUnpackedRuntimeOnly ? null : changedFiles;
 
   if (
     !shouldRunManagedWorkspacePackageBuilds(targetChangedFiles, {

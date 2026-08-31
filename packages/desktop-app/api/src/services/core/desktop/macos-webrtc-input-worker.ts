@@ -278,7 +278,7 @@ export const prewarmMacWebRtcInputWorker = (): void => {
   });
 };
 
-export const restartMacWebRtcInputWorker = async (): Promise<void> => {
+export const shutdownMacWebRtcInputWorker = async (): Promise<void> => {
   if (process.platform !== 'darwin') {
     return;
   }
@@ -315,8 +315,16 @@ export const restartMacWebRtcInputWorker = async (): Promise<void> => {
   }
 
   if (worker === activeWorker) {
-    resetWorker(new Error('macOS input helper restarted'));
+    resetWorker(new Error('macOS input helper stopped'));
   }
+};
+
+export const restartMacWebRtcInputWorker = async (): Promise<void> => {
+  if (process.platform !== 'darwin') {
+    return;
+  }
+
+  await shutdownMacWebRtcInputWorker();
   await startWorker();
 };
 
