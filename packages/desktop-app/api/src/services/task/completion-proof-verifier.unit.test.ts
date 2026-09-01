@@ -30,22 +30,22 @@ describe('CompletionProofVerifier', () => {
     jest.restoreAllMocks();
   });
 
-  it('is disabled by default and requires an explicit true opt-in', () => {
+  it('is enabled by default and supports an explicit false kill switch', () => {
     delete process.env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER;
-    expect(isCompletionProofVerifierEnabled()).toBe(false);
+    expect(isCompletionProofVerifierEnabled()).toBe(true);
 
     process.env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER = 'false';
     expect(isCompletionProofVerifierEnabled()).toBe(false);
 
     process.env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER = 'typo';
-    expect(isCompletionProofVerifierEnabled()).toBe(false);
+    expect(isCompletionProofVerifierEnabled()).toBe(true);
 
     process.env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER = 'true';
     expect(isCompletionProofVerifierEnabled()).toBe(true);
   });
 
   it('does not register an agent or invoke a model while disabled', async () => {
-    delete process.env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER;
+    process.env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER = 'false';
     const registerEphemeralAgent = jest.fn();
     const executeTool = jest.fn();
     const verifier = new CompletionProofVerifier(

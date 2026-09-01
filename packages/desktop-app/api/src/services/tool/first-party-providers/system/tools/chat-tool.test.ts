@@ -994,9 +994,15 @@ describe('ChatTool', () => {
       existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
     });
 
-    it('passes an explicit image attachment into a create_session_id invocation', async () => {
+    it('passes proof images while disabling tools for completion-proof reviewer sessions', async () => {
       const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
-      (invokeSession as jest.Mock).mockResolvedValueOnce(true);
+      (invokeSession as jest.Mock).mockImplementationOnce(async () => {
+        emitGlobalSessionEvent('proof-verifier-session', 'test-agent', {
+          type: 'session_finalized',
+          finalMessage: '{"verdict":"pass","reason":"Clear proof","missingEvidence":[]}',
+        });
+        return true;
+      });
 
       const result = await chatTool.execute(
         {
@@ -1004,13 +1010,16 @@ describe('ChatTool', () => {
           message: 'Verify the attached proof.',
           create_session_id: 'proof-verifier-session',
           agent_id: 'test-agent',
-          await_response: false,
+          completion_mode: 'response',
           image_attachment: {
             path: '/tmp/proof.png',
             mime_type: 'image/png',
           },
         } as any,
-        { agentId: 'root-agent' }
+        {
+          agentId: 'root-agent',
+          metadata: { completionProofVerifier: true },
+        }
       );
 
       expect(result.isError).toBe(false);
@@ -1022,6 +1031,7 @@ describe('ChatTool', () => {
             path: '/tmp/proof.png',
             mimeType: 'image/png',
           },
+          disableTools: true,
         })
       );
     });

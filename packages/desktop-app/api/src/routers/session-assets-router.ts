@@ -4,7 +4,11 @@ import * as os from 'os';
 import * as path from 'path';
 
 import type { FileStorageManager } from '../services/core/file-storage-manager';
-import { readSessionAgentIdFromPath } from '../services/chat/session-path-resolver';
+import {
+  getAgentSessionPath,
+  getCanonicalSessionPath,
+  readSessionAgentIdFromPath,
+} from '../services/chat/session-path-resolver';
 import type { StreamStateRepository } from '../services/live-stream/stream-state-repository';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { PathManager } from '../utils/path-manager';
@@ -1201,9 +1205,23 @@ export function createSessionAssetsRouter(
         }
         assetPath = hostFilePath;
       } else {
-        sessionRoot = deps.storageManager.getFullFilePath(['sessions', sessionId], {
-          ensureDirectory: false,
+        const ownedSessionRoot = getAgentSessionPath(deps.storageManager, agentId, sessionId, {
+          ensureParent: false,
         });
+        const legacySessionRoot = getCanonicalSessionPath(deps.storageManager, sessionId, {
+          ensureParent: false,
+        });
+        const legacyOwner = fs.existsSync(legacySessionRoot)
+          ? readSessionAgentIdFromPath(legacySessionRoot)
+          : null;
+        // Agent/session-scoped assets live under agents/<agentId>/sessions/<sessionId>.
+        // The global sessions tree is only a compatibility fallback for legacy sessions that
+        // are unowned or explicitly owned by the requested agent.
+        sessionRoot = fs.existsSync(ownedSessionRoot)
+          ? ownedSessionRoot
+          : !legacyOwner || legacyOwner === agentId
+            ? legacySessionRoot
+            : ownedSessionRoot;
         relativeAssetPath = path.join(...relativeSegments);
         assetPath = path.resolve(sessionRoot, relativeAssetPath);
       }

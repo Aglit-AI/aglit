@@ -132,6 +132,76 @@ describe('session-assets-router host-file text serving', () => {
     expect(fs.readFileSync(persistedPath).toString()).toBe('png-bytes');
   });
 
+  it('serves an agent/session-scoped proof from the owned session tree', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'session-assets-router-'));
+    const agentId = 'aglit-agle-agent';
+    const sessionId = 'proof-session';
+    const proofPath = path.join(
+      tempRoot,
+      'agents',
+      agentId,
+      'sessions',
+      sessionId,
+      'proofs',
+      'final.png'
+    );
+    fs.mkdirSync(path.dirname(proofPath), { recursive: true });
+    fs.writeFileSync(proofPath, 'scoped-proof');
+    const storageManager = {
+      userDataPath: tempRoot,
+      getFullFilePath: (segments: string[]) => path.join(tempRoot, ...segments),
+    } as any;
+    const app = express();
+    app.use(
+      '/session-assets',
+      createSessionAssetsRouter(
+        { storageManager },
+        { prefix: 'session-assets', mode: 'rest', vmProxyDefault: false }
+      )
+    );
+
+    const response = await request(app)
+      .get(`/session-assets/${agentId}/${sessionId}/proofs/final.png`)
+      .set('x-aglit-vm-proxy', '1')
+      .query({ maxRetries: 1 });
+
+    expect(response.status).toBe(200);
+    expect(response.body.toString()).toBe('scoped-proof');
+  });
+
+  it('does not serve a legacy global proof owned by a different agent', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'session-assets-router-'));
+    const sessionId = 'proof-session';
+    const legacySessionPath = path.join(tempRoot, 'sessions', sessionId);
+    fs.mkdirSync(path.join(legacySessionPath, 'proofs'), { recursive: true });
+    fs.writeFileSync(
+      path.join(legacySessionPath, 'session-config.json'),
+      JSON.stringify({ agentId: 'other-agent' })
+    );
+    fs.writeFileSync(path.join(legacySessionPath, 'proofs', 'final.png'), 'other-agent-proof');
+    const storageManager = {
+      userDataPath: tempRoot,
+      getFullFilePath: (segments: string[]) => path.join(tempRoot, ...segments),
+    } as any;
+    const app = express();
+    app.use(
+      '/session-assets',
+      createSessionAssetsRouter(
+        { storageManager },
+        { prefix: 'session-assets', mode: 'rest', vmProxyDefault: false }
+      )
+    );
+
+    const response = await request(app)
+      .get(`/session-assets/requesting-agent/${sessionId}/proofs/final.png`)
+      .set('x-aglit-vm-proxy', '1')
+      .query({ maxRetries: 1 });
+
+    expect(response.status).toBe(202);
+    expect(response.body).toMatchObject({ status: 'processing' });
+    expect(response.body.toString()).not.toContain('other-agent-proof');
+  });
+
   it('returns only a bounded live-stream state tail for large persisted sessions', async () => {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'session-assets-router-'));
     const sessionId = 'large-stream-session';

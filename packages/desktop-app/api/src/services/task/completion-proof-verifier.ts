@@ -42,7 +42,7 @@ export type CompletionProofVerdict = {
 };
 
 export const isCompletionProofVerifierEnabled = (env: NodeJS.ProcessEnv = process.env): boolean =>
-  env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER?.trim().toLowerCase() === 'true';
+  env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER?.trim().toLowerCase() !== 'false';
 
 const COMPLETION_PROOF_VERDICT_CACHE_TTL_MS = 10 * 60 * 1000;
 const COMPLETION_PROOF_VERDICT_CACHE_MAX_ENTRIES = 256;
@@ -198,8 +198,9 @@ export class CompletionProofVerifier {
   ) {}
 
   verify(request: CompletionProofVerificationRequest): Promise<CompletionProofVerdict> {
-    // The model reviewer is deliberately opt-in. Deterministic proof validation still runs in
-    // TodoTool/TaskTool, while an unset or misspelled flag must never create model sessions.
+    // The bounded reviewer is enabled by default now that it is serialized, deduplicated, and
+    // tool-less. Operators retain an explicit emergency kill switch without requiring every
+    // managed runtime to carry an enable flag.
     if (!isCompletionProofVerifierEnabled()) {
       return Promise.resolve({
         verdict: 'pass',
