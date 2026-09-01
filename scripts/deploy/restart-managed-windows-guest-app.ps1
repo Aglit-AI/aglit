@@ -69,8 +69,8 @@ $result = Invoke-Command -VMName $VmName -Credential $cred -ArgumentList $WaitSe
 
   $stalePowerShellDirectWorkersStopped = @()
   $osBeforeRecovery = Get-CimInstance Win32_OperatingSystem
-  if ([long]$osBeforeRecovery.FreePhysicalMemory -lt (2 * 1024 * 1024)) {
-    $staleBefore = (Get-Date).AddMinutes(-5)
+  if ([long]$osBeforeRecovery.FreePhysicalMemory -lt (8 * 1024 * 1024)) {
+    $staleBefore = (Get-Date).AddMinutes(-2)
     $powerShellDirectWorkers = @(
       Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" -ErrorAction SilentlyContinue |
         Where-Object {
@@ -83,8 +83,7 @@ $result = Invoke-Command -VMName $VmName -Credential $cred -ArgumentList $WaitSe
       $workerProcess = Get-Process -Id $worker.ProcessId -ErrorAction SilentlyContinue
       if (
         $workerProcess -and
-        $workerProcess.StartTime -lt $staleBefore -and
-        $workerProcess.WorkingSet64 -gt 1GB
+        $workerProcess.StartTime -lt $staleBefore
       ) {
         $stalePowerShellDirectWorkersStopped += [pscustomobject][ordered]@{
           processId = [int]$worker.ProcessId

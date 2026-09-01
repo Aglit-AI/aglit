@@ -1,7 +1,9 @@
 param(
   [string]$VmName = 'Aglit-Windows-VM',
   [int]$ShutdownTimeoutSec = 90,
-  [int]$StartTimeoutSec = 90
+  [int]$StartTimeoutSec = 90,
+  [ValidateRange(0, 256)]
+  [int]$ProcessorCount = 0
 )
 
 $ErrorActionPreference = 'Stop'
@@ -31,7 +33,9 @@ Write-JsonLine -Stage 'before' -Data @{
 }
 
 if ($vm.State -ne 'Off') {
-  Stop-VM -Name $VmName -Shutdown -ErrorAction Stop
+  # Older Hyper-V modules use graceful guest shutdown as the default Stop-VM
+  # behavior and do not expose the newer -Shutdown switch.
+  Stop-VM -Name $VmName -ErrorAction Stop
   $deadline = (Get-Date).AddSeconds($ShutdownTimeoutSec)
   do {
     Start-Sleep -Seconds 2
@@ -44,6 +48,22 @@ if ($vm.State -ne 'Off') {
 
   if ($vm.State -ne 'Off') {
     throw "Clean shutdown timed out after ${ShutdownTimeoutSec}s; VM state=$($vm.State)."
+  }
+}
+
+if ($ProcessorCount -gt 0) {
+  $hostProcessorCount = [int][Environment]::ProcessorCount
+  if ($ProcessorCount -gt $hostProcessorCount) {
+    throw "Requested $ProcessorCount VM processors but host exposes only $hostProcessorCount logical processors."
+  }
+  Set-VMProcessor -VMName $VmName -Count $ProcessorCount -ErrorAction Stop | Out-Null
+  $appliedProcessorCount = [int](Get-VMProcessor -VMName $VmName -ErrorAction Stop).Count
+  if ($appliedProcessorCount -ne $ProcessorCount) {
+    throw "VM processor verification failed: requested=$ProcessorCount applied=$appliedProcessorCount."
+  }
+  Write-JsonLine -Stage 'processor_configured' -Data @{
+    hostLogicalProcessors = $hostProcessorCount
+    guestProcessors = $appliedProcessorCount
   }
 }
 

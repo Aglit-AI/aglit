@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -24,6 +24,19 @@ const DEFAULT_TOKEN_SECRET_NAME = 'cloudflare-api-token-aglit-managed-device-orc
 
 const normalizeString = value =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : '';
+
+const parsePositiveIntegerOption = (value, optionName, fallback) => {
+  const normalized = normalizeString(value);
+  if (!normalized) return fallback;
+  if (!/^\d+$/.test(normalized)) {
+    throw new Error(`--${optionName} must be a positive integer`);
+  }
+  const parsed = Number.parseInt(normalized, 10);
+  if (!Number.isSafeInteger(parsed) || parsed < 1) {
+    throw new Error(`--${optionName} must be a positive integer`);
+  }
+  return parsed;
+};
 
 const readManifest = () => {
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
@@ -72,6 +85,8 @@ Common options:
   --resume-existing
   --no-resume
   --chunk-size-mb <megabytes>
+  --processor-count <guest-vcpus>
+  --host-processor-reserve <logical-processors; default 2>
   --bootstrap
   --via-r2
 
@@ -213,11 +228,15 @@ const listImages = (manifest, images) => {
   }
 };
 
-const uploadImages = (manifest, images, args = {}) => {
+const uploadImages = async (manifest, images, args = {}) => {
   ensureBucket(manifest);
   for (const image of images) {
     if (image.platform === 'win' && args['via-r2'] === '1') {
-      remoteUploadWindowsImageChunks(manifest, image, args);
+      if (args['wrangler-relay'] === '1') {
+        await relayUploadWindowsImageChunks(manifest, image, args);
+      } else {
+        remoteUploadWindowsImageChunks(manifest, image, args);
+      }
       continue;
     }
     const localPath = resolveLocalPath(image);
@@ -836,6 +855,27 @@ const retry = async operation => {
     } catch (error) {
       lastError = error;
       console.log('attempt ' + attempt + ' failed: ' + error.message);
+      // Cloudflare occasionally leaves a keep-alive connection pinned to an
+      // unhealthy edge: every worker then starts receiving 401/5xx responses
+      // until the whole uploader is restarted. Closing the pooled sockets here
+      // preserves completed R2 parts and lets the retry establish a fresh TLS
+      // connection without an expensive full resume scan.
+      if (
+        error.statusCode === 401 ||
+        error.statusCode === 502 ||
+        error.statusCode === 503 ||
+        error.statusCode === 504 ||
+        error.code === 'ECONNRESET' ||
+        error.code === 'EPIPE'
+      ) {
+        agent.destroy();
+      }
+      // OAuth access tokens cannot recover by retrying the same credential.
+      // Exit the remote uploader immediately so the local upload supervisor
+      // can refresh Wrangler auth and resume at its contiguous chunk boundary.
+      if (error.statusCode === 401) {
+        throw error;
+      }
       const retryAfterMs = Number(error.retryAfterMs) || 0;
       const exponentialMs = Math.min(120000, 2000 * (2 ** Math.min(attempt - 1, 6)));
       const jitterMs = Math.floor(Math.random() * 3000);
@@ -906,6 +946,242 @@ const retry = async operation => {
 });
 `
   );
+};
+
+const relayUploadWindowsImageChunks = async (manifest, image, args = {}) => {
+  const target = sshTarget(image);
+  const preparedCapture = prepareWindowsCaptureArtifact(image, {
+    reusePreparedCapture: args['reuse-capture'] === '1',
+    optimizePreparedCapture: args['optimize-capture'] === '1',
+  });
+  const captureId = normalizeString(preparedCapture.capturedAtUtc).replace(/[^0-9A-Za-z]+/g, '-');
+  if (!captureId) {
+    throw new Error(`Windows capture provenance is missing capturedAtUtc for ${image.id}`);
+  }
+  const sourcePath = normalizeString(image.sourcePath);
+  const size = Number(preparedCapture.captureSize);
+  if (!Number.isSafeInteger(size) || size <= 0) {
+    throw new Error(`Windows capture size is invalid for Wrangler relay: ${preparedCapture.captureSize}`);
+  }
+  const chunkSize =
+    Math.max(4, Number.parseInt(normalizeString(args['chunk-size-mb']) || '256', 10)) *
+    1024 *
+    1024;
+  const partCount = Math.ceil(size / chunkSize);
+  const startPart = Math.min(
+    partCount,
+    Number.parseInt(args['upload-start-part'] || args['start-part'] || '', 10) ||
+      Number.parseInt(process.env.AGLIT_VM_UPLOAD_START_PART || '', 10) ||
+      0
+  );
+  const concurrency = Math.max(
+    1,
+    Number.parseInt(normalizeString(args.concurrency) || '8', 10)
+  );
+  if (args.resume === '1' && startPart === 0) {
+    throw new Error(
+      'Wrangler relay resume requires an explicit --upload-start-part at the last confirmed contiguous chunk'
+    );
+  }
+  const partPrefix = `${chunkPartPrefix(image)}/${captureId}`;
+  const startedAt = Date.now();
+  let nextIndex = startPart;
+  let completedBytes = Math.min(size, startPart * chunkSize);
+
+  const collect = stream => {
+    let output = '';
+    stream.setEncoding('utf8');
+    stream.on('data', chunk => {
+      output = `${output}${chunk}`.slice(-4000);
+    });
+    return () => output;
+  };
+
+  const uploadPart = (index, start, length, key) =>
+    new Promise((resolve, reject) => {
+      const remoteSource = `
+const fs = require('node:fs');
+const config = JSON.parse(${JSON.stringify(
+        JSON.stringify({ sourcePath, start, end: start + length - 1 })
+      )});
+const stream = fs.createReadStream(config.sourcePath, { start: config.start, end: config.end });
+stream.on('error', error => {
+  console.error(error.stack || error.message || String(error));
+  process.exitCode = 1;
+});
+stream.pipe(process.stdout);
+`;
+      const ssh = spawn(
+        'ssh',
+        ['-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=12', target, 'node', '-'],
+        { stdio: ['pipe', 'pipe', 'pipe'] }
+      );
+      const wrangler = spawn(
+        'corepack',
+        [
+          'pnpm',
+          'exec',
+          'wrangler',
+          'r2',
+          'object',
+          'put',
+          `${manifest.bucket}/${key}`,
+          '--pipe',
+          '--remote',
+          '--content-type',
+          'application/octet-stream',
+        ],
+        { cwd: packageRoot, stdio: ['pipe', 'pipe', 'pipe'] }
+      );
+      const sshError = collect(ssh.stderr);
+      const wranglerOutput = collect(wrangler.stdout);
+      const wranglerError = collect(wrangler.stderr);
+      let sshStatus;
+      let wranglerStatus;
+      let settled = false;
+      const finish = () => {
+        if (settled || sshStatus === undefined || wranglerStatus === undefined) return;
+        settled = true;
+        if (sshStatus === 0 && wranglerStatus === 0) {
+          resolve();
+          return;
+        }
+        reject(
+          new Error(
+            [
+              `Wrangler relay failed for chunk ${index + 1}/${partCount}`,
+              `ssh=${sshStatus} wrangler=${wranglerStatus}`,
+              sshError(),
+              wranglerError(),
+              wranglerOutput(),
+            ]
+              .filter(Boolean)
+              .join('\n')
+          )
+        );
+      };
+      ssh.on('error', reject);
+      wrangler.on('error', reject);
+      ssh.on('close', status => {
+        sshStatus = status;
+        finish();
+      });
+      wrangler.on('close', status => {
+        wranglerStatus = status;
+        finish();
+      });
+      ssh.stdout.pipe(wrangler.stdin);
+      ssh.stdin.end(remoteSource);
+    });
+
+  const retryPart = async (index, start, length, key) => {
+    let lastError;
+    for (let attempt = 1; attempt <= 5; attempt += 1) {
+      try {
+        await uploadPart(index, start, length, key);
+        return;
+      } catch (error) {
+        lastError = error;
+        console.error(`Wrangler relay attempt ${attempt} failed: ${error.message}`);
+        await new Promise(resolve => setTimeout(resolve, Math.min(30000, 2000 * 2 ** (attempt - 1))));
+      }
+    }
+    throw lastError;
+  };
+
+  console.log(
+    `Relaying ${image.id} chunks from ${target}:${sourcePath} through authenticated Wrangler/R2`
+  );
+  if (startPart > 0) {
+    console.log(`resuming after ${startPart} confirmed chunks`);
+  }
+  const worker = async () => {
+    while (true) {
+      const index = nextIndex++;
+      if (index >= partCount) return;
+      const start = index * chunkSize;
+      const length = Math.min(chunkSize, size - start);
+      const key = `${partPrefix}/${String(index).padStart(6, '0')}`;
+      await retryPart(index, start, length, key);
+      completedBytes += length;
+      const elapsed = Math.max(1, (Date.now() - startedAt) / 1000);
+      const uploadedBytes = completedBytes - Math.min(size, startPart * chunkSize);
+      console.log(
+        `relayed chunk ${index + 1}/${partCount} (` +
+          `${(completedBytes / 1024 / 1024).toFixed(1)} MiB/` +
+          `${(size / 1024 / 1024).toFixed(1)} MiB, ` +
+          `${(uploadedBytes / elapsed / 1024 / 1024).toFixed(1)} MiB/s)`
+      );
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, partCount - startPart) }, worker));
+
+  console.log('Computing remote capture SHA-256 before publishing the manifest');
+  const hashResult = spawnSync(
+    'ssh',
+    ['-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=12', target, 'node', '-'],
+    {
+      input: `
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const sourcePath = ${JSON.stringify(sourcePath)};
+const digest = crypto.createHash('sha256');
+const stream = fs.createReadStream(sourcePath);
+stream.on('data', chunk => digest.update(chunk));
+stream.on('error', error => { console.error(error.stack || error.message); process.exit(1); });
+stream.on('end', () => console.log(digest.digest('hex')));
+`,
+      stdio: ['pipe', 'pipe', 'inherit'],
+      encoding: 'utf8',
+      maxBuffer: 1024 * 1024,
+    }
+  );
+  if (hashResult.error) throw hashResult.error;
+  if ((hashResult.status ?? 1) !== 0) {
+    throw new Error(`Remote SHA-256 failed on ${target} with exit status ${hashResult.status}`);
+  }
+  const sha256 = normalizeString(hashResult.stdout);
+  if (!/^[0-9a-f]{64}$/i.test(sha256)) {
+    throw new Error(`Remote SHA-256 output is invalid: ${sha256}`);
+  }
+  const chunkManifest = {
+    format: 'aglit-vm-chunks-v1',
+    artifactFormat: 'vhdx',
+    objectKey: image.objectKey,
+    partPrefix,
+    partCount,
+    chunkSize,
+    size,
+    sha256,
+    vmName: image.vmName,
+    capture: preparedCapture,
+  };
+  const manifestUpload = spawnSync(
+    'corepack',
+    [
+      'pnpm',
+      'exec',
+      'wrangler',
+      'r2',
+      'object',
+      'put',
+      `${manifest.bucket}/${chunkManifestKey(image)}`,
+      '--pipe',
+      '--remote',
+      '--content-type',
+      'application/json',
+    ],
+    {
+      cwd: packageRoot,
+      input: Buffer.from(JSON.stringify(chunkManifest)),
+      stdio: ['pipe', 'inherit', 'inherit'],
+    }
+  );
+  if (manifestUpload.error) throw manifestUpload.error;
+  if ((manifestUpload.status ?? 1) !== 0) {
+    throw new Error(`Wrangler manifest upload failed with exit status ${manifestUpload.status}`);
+  }
+  console.log(`uploaded manifest ${chunkManifestKey(image)} for ${size} bytes`);
 };
 
 const remoteDownloadAndRestoreMacImageChunks = (manifest, image, args) => {
@@ -1435,9 +1711,18 @@ const restoreWindowsImage = (manifest, image, args) => {
       1024 *
       1024 *
       1024,
-    processorCount: Math.max(
-      1,
-      Number.parseInt(normalizeString(args['processor-count']) || '4', 10)
+    // Resolve the default on the Hyper-V host, whose CPU topology may differ
+    // from the machine running this command. An explicit processor count still
+    // wins for hosts that need a fixed allocation.
+    processorCount: parsePositiveIntegerOption(
+      args['processor-count'],
+      'processor-count',
+      0
+    ),
+    hostProcessorReserve: parsePositiveIntegerOption(
+      args['host-processor-reserve'],
+      'host-processor-reserve',
+      2
     ),
     switchName: normalizeString(args['switch-name']) || 'Default Switch',
     replace,
@@ -1576,7 +1861,21 @@ $resumeExisting = [bool]$config.resumeExisting
 $viaR2 = [bool]$config.viaR2
 $uploadedImagePath = [string]$config.uploadedImagePath
 $memoryStartupBytes = [int64]$config.memoryStartupBytes
-$processorCount = [int]$config.processorCount
+$configuredProcessorCount = [int]$config.processorCount
+$hostProcessorReserve = [Math]::Max(1, [int]$config.hostProcessorReserve)
+$hostLogicalProcessorCount = [int](
+  Get-CimInstance Win32_Processor -ErrorAction Stop |
+    Measure-Object -Property NumberOfLogicalProcessors -Sum
+).Sum
+$processorCount = if ($configuredProcessorCount -gt 0) {
+  $configuredProcessorCount
+} else {
+  [Math]::Max(2, $hostLogicalProcessorCount - $hostProcessorReserve)
+}
+if ($processorCount -gt $hostLogicalProcessorCount) {
+  throw "Requested $processorCount VM processors but host exposes only $hostLogicalProcessorCount logical processors"
+}
+Write-Output "[windows-vm-restore] processor policy host=$hostLogicalProcessorCount reserve=$hostProcessorReserve guest=$processorCount"
 $switchName = [string]$config.switchName
 $targetDeviceId = [string]$config.targetDeviceId
 $targetDevicePrivateKeyBase64 = [string]$config.targetDevicePrivateKeyBase64
@@ -1710,7 +2009,6 @@ try {
     $createdVm = $true
     Set-VM -Name $vmName -AutomaticCheckpointsEnabled $false -ErrorAction Stop | Out-Null
     Set-VMMemory -VMName $vmName -DynamicMemoryEnabled $false -StartupBytes $memoryStartupBytes -ErrorAction Stop | Out-Null
-    Set-VMProcessor -VMName $vmName -Count $processorCount -ErrorAction Stop | Out-Null
     Set-VMFirmware -VMName $vmName -EnableSecureBoot On -SecureBootTemplate MicrosoftWindows -ErrorAction Stop | Out-Null
     $vm = Get-VM -Name $vmName -ErrorAction Stop
     $disk = Get-VMHardDiskDrive -VMName $vmName -ErrorAction Stop | Select-Object -First 1
@@ -1743,6 +2041,10 @@ try {
   throw
 }
 }
+
+# Restore always powers an existing VM off before this point, so enforce the
+# same host-relative CPU policy for both newly created and resumed guests.
+Set-VMProcessor -VMName $vmName -Count $processorCount -ErrorAction Stop | Out-Null
 
 if (-not [string]::IsNullOrWhiteSpace($backupPath) -and (Test-Path -LiteralPath $backupPath)) {
   Remove-Item -LiteralPath $backupPath -Force -ErrorAction SilentlyContinue
@@ -1961,7 +2263,7 @@ if (command === 'list') {
 } else if (command === 'stage') {
   stageImages(images);
 } else if (command === 'upload') {
-  uploadImages(manifest, images, args);
+  await uploadImages(manifest, images, args);
 } else if (command === 'download') {
   downloadImages(manifest, images);
 } else if (command === 'restore') {

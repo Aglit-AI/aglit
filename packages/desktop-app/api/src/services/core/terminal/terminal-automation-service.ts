@@ -87,8 +87,9 @@ let cachedNodePty: NodePtyModule | null = null;
 
 const loadNodePty = (): NodePtyModule => {
   if (!cachedNodePty) {
+    const runtimeRoot = process.env.AGLIT_RUNTIME_ROOT?.trim();
     const candidates = [
-      'node-pty',
+      runtimeRoot ? path.join(runtimeRoot, 'node_modules', 'node-pty') : null,
       process.resourcesPath
         ? path.join(process.resourcesPath, 'app.asar.unpacked', 'node_modules', 'node-pty')
         : null,
@@ -102,6 +103,7 @@ const loadNodePty = (): NodePtyModule => {
             'index.js'
           )
         : null,
+      'node-pty',
     ].filter((candidate): candidate is string => Boolean(candidate));
     const errors: string[] = [];
 

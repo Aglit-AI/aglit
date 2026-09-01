@@ -16,6 +16,8 @@ $scriptBlock = {
       (Join-Path $root 'aglit-install-launch-stderr.log'),
       (Join-Path $root 'aglit-force-prod-stdout.log'),
       (Join-Path $root 'aglit-force-prod-stderr.log'),
+      (Join-Path $root 'aglit-manual-launch-stdout.log'),
+      (Join-Path $root 'aglit-manual-launch-stderr.log'),
       (Join-Path $root 'AppData\Roaming\Aglit AI\logs\main.log')
     )
   }
@@ -34,13 +36,17 @@ $scriptBlock = {
       exists = $true
       lastWriteTimeUtc = $item.LastWriteTimeUtc.ToString('o')
       length = $item.Length
-      lines = @(Get-Content -LiteralPath $path -Tail 220)
+      # Materialize file lines as plain strings before crossing the PowerShell
+      # Direct boundary. Otherwise remoting serializes FileInfo/provider state
+      # for every line and turns a small log tail into megabytes of CLIXML.
+      text = ((Get-Content -LiteralPath $path -Tail 220 -ErrorAction SilentlyContinue |
+        ForEach-Object { [string]$_ }) -join [Environment]::NewLine)
     }
   }
 
   $processes = Get-Process -ErrorAction SilentlyContinue |
     Where-Object { $_.ProcessName -like 'Aglit*' -or $_.ProcessName -like 'cloudflared*' -or $_.ProcessName -eq 'node' } |
-    Select-Object Id, ProcessName, Path, StartTime
+    Select-Object Id, SessionId, ProcessName, Path, StartTime
 
   [ordered]@{
     nowUtc = (Get-Date).ToUniversalTime().ToString('o')

@@ -335,6 +335,13 @@ function Install-ManagedChromeFileUrlPolicy {
 
     $policyPath = 'HKLM:\Software\Policies\Google\Chrome'
     New-Item -Path $policyPath -Force | Out-Null
+    $forceListPath = Join-Path $policyPath 'ExtensionInstallForcelist'
+    New-Item -Path $forceListPath -Force | Out-Null
+    Set-ItemProperty `
+      -Path $forceListPath `
+      -Name '1' `
+      -Type String `
+      -Value 'bbobmchijgohbkajmidhccpdgmdfinno;https://clients2.google.com/service/update2/crx'
     $settings = @{}
     try {
       $existingValue = (Get-ItemProperty -Path $policyPath -Name ExtensionSettings -ErrorAction Stop).ExtensionSettings
@@ -2763,7 +2770,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
         if (
           [bool]$browserReadiness.chromeInstalled -and
           [bool]$browserReadiness.extensionInstalled -and
-          [bool]$browserReadiness.extensionEnabled -and
+          ([bool]$browserReadiness.extensionEnabled -or [bool]$browserReadiness.connected) -and
           [bool]$browserReadiness.nativeHostManifestExists -and
           [bool]$browserReadiness.connected
         ) {
@@ -2779,7 +2786,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
     $null -ne $browserReadiness -and
     [bool]$browserReadiness.chromeInstalled -and
     [bool]$browserReadiness.extensionInstalled -and
-    [bool]$browserReadiness.extensionEnabled -and
+    ([bool]$browserReadiness.extensionEnabled -or [bool]$browserReadiness.connected) -and
     [bool]$browserReadiness.nativeHostManifestExists -and
     [bool]$browserReadiness.connected
   )

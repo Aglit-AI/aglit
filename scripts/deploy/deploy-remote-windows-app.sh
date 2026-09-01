@@ -609,8 +609,8 @@ if [[ -n "$PASSWORD" ]]; then
   if [[ "$PASSWORD_SOURCE" == "guest-password-fallback" ]]; then
     echo "Windows deploy SSH note: using guest password fallback for host SSH; set AGLIT_MANAGED_WINDOWS_HOST_PASSWORD if the host password differs" >&2
   fi
-  SSH_CMD=(sshpass -p "$PASSWORD" ssh -o PreferredAuthentications=password -o PubkeyAuthentication=no -o KbdInteractiveAuthentication=no "${SSH_ARGS[@]}" "$SSH_HOST")
-  SCP_CMD=(sshpass -p "$PASSWORD" scp -o PreferredAuthentications=password -o PubkeyAuthentication=no -o KbdInteractiveAuthentication=no "${SCP_ARGS[@]}")
+  SSH_CMD=(sshpass -p "$PASSWORD" ssh "${SSH_ARGS[@]}" "$SSH_HOST")
+  SCP_CMD=(sshpass -p "$PASSWORD" scp "${SCP_ARGS[@]}")
 else
   echo "Windows deploy SSH target: ${SSH_HOST} (vm=${VM_NAME}, device=${MANAGED_DEVICE_ID:-unknown})"
   echo "Windows deploy SSH auth: publickey"
@@ -784,7 +784,7 @@ else
 fi
 
 echo "Ensuring host staging directories exist on ${SSH_HOST}"
-run_timed "ensure-host-staging-directories" run_ssh "powershell -NoProfile -Command \"\$dirs = @([System.IO.Path]::GetDirectoryName($(powershell_single_quote "$HOST_STAGING_PATH")), [System.IO.Path]::GetDirectoryName($(powershell_single_quote "$HOST_REPAIR_PACKAGE_PATH")), [System.IO.Path]::GetDirectoryName($(powershell_single_quote "$HOST_INSTALL_SCRIPT_PATH")), [System.IO.Path]::GetDirectoryName($(powershell_single_quote "$HOST_RUNNER_SCRIPT_PATH")), [System.IO.Path]::GetDirectoryName($(powershell_single_quote "$HOST_SSH_SCRIPT_PATH")), [System.IO.Path]::GetDirectoryName($(powershell_single_quote "$HOST_CONFIG_PATH"))); foreach (\$dir in \$dirs | Select-Object -Unique) { if (-not [string]::IsNullOrWhiteSpace(\$dir) -and -not (Test-Path -LiteralPath \$dir)) { New-Item -ItemType Directory -Path \$dir -Force | Out-Null } }\""
+run_timed "ensure-host-staging-directories" run_ssh "powershell -NoProfile -Command \"\$paths = @($(powershell_single_quote "$HOST_STAGING_PATH"), $(powershell_single_quote "$HOST_REPAIR_PACKAGE_PATH"), $(powershell_single_quote "$HOST_INSTALL_SCRIPT_PATH"), $(powershell_single_quote "$HOST_RUNNER_SCRIPT_PATH"), $(powershell_single_quote "$HOST_SSH_SCRIPT_PATH"), $(powershell_single_quote "$HOST_CONFIG_PATH")); \$dirs = @(\$paths | Where-Object { -not [string]::IsNullOrWhiteSpace(\$_) } | ForEach-Object { [System.IO.Path]::GetDirectoryName(\$_) }); foreach (\$dir in \$dirs | Select-Object -Unique) { if (-not [string]::IsNullOrWhiteSpace(\$dir) -and -not (Test-Path -LiteralPath \$dir)) { New-Item -ItemType Directory -Path \$dir -Force | Out-Null } }\""
 
 echo "Uploading managed Windows host SSH hardening helper to ${SSH_HOST}:${HOST_SSH_SCRIPT_PATH}"
 run_timed "upload-host-ssh-helper" run_scp "$REMOTE_HOST_SSH_SCRIPT" "${SSH_HOST}:${HOST_SSH_SCRIPT_SCP_PATH}"
@@ -890,7 +890,7 @@ if [[ -n "$MANAGED_DEVICE_ID" ]]; then
   fi
   echo "Disabling the stale physical-host Eglit runtime after guest readiness..."
   disable_physical_host_runtime "$HOST_USER"
-  if ! wait_for_public_remote_access_health "$MANAGED_DEVICE_ID" "$GUEST_USER"; then
+  if ! wait_for_public_remote_access_health "$MANAGED_DEVICE_ID"; then
     echo "Managed Windows public alias did not become healthy for $MANAGED_DEVICE_ID after guest readiness." >&2
     exit 1
   fi

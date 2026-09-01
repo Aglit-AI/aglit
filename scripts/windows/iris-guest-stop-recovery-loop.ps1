@@ -1,3 +1,5 @@
+param([switch]$StopApp)
+
 $ErrorActionPreference = 'Stop'
 
 $cred = New-Object System.Management.Automation.PSCredential(
@@ -5,7 +7,8 @@ $cred = New-Object System.Management.Automation.PSCredential(
   (ConvertTo-SecureString 'REDACTED_GUEST_PASSWORD' -AsPlainText -Force)
 )
 
-Invoke-Command -VMName 'Aglit-Windows-VM' -Credential $cred -ScriptBlock {
+Invoke-Command -VMName 'Aglit-Windows-VM' -Credential $cred -ArgumentList ([bool]$StopApp) -ScriptBlock {
+  param([bool]$StopApp)
   foreach ($taskName in @('Aglit AI Prod Interactive Recovery')) {
     Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
     Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
@@ -18,8 +21,10 @@ Invoke-Command -VMName 'Aglit-Windows-VM' -Credential $cred -ScriptBlock {
     ForEach-Object {
       Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
     }
-  Get-Process -Name 'Aglit AI' -ErrorAction SilentlyContinue |
-    Stop-Process -Force -ErrorAction SilentlyContinue
+  if ($StopApp) {
+    Get-Process -Name 'Aglit AI' -ErrorAction SilentlyContinue |
+      Stop-Process -Force -ErrorAction SilentlyContinue
+  }
   Start-Sleep -Seconds 2
 
   [ordered]@{

@@ -48,7 +48,9 @@ $guestIps = @(
 
 $portChecks = @()
 foreach ($ip in $guestIps) {
-  foreach ($port in @(49117, 49118, 49119)) {
+  # Include guest-management fallbacks so recovery can avoid a VM reboot when
+  # PowerShell Direct is temporarily unhealthy.
+  foreach ($port in @(22, 135, 445, 5985, 5986, 49117, 49118, 49119)) {
     $portChecks += Test-Port -Address $ip -Port $port
   }
 }

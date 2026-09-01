@@ -27,6 +27,7 @@ Invoke-Command -VMName 'Aglit-Windows-VM' -Credential $credential -ScriptBlock {
 const crypto = require('crypto');
 const fs = require('fs');
 const http = require('http');
+const path = require('path');
 
 const configPath = process.env.AGLIT_SDK_IPC_CONFIG_PATH;
 const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
@@ -93,6 +94,7 @@ async function executeDesktop(args, reason, timeoutMs = 60000) {
         name: 'p1_desktop',
         arguments: {
           ...args,
+          initiatedBy: 'user',
           x_aglit_ai_tool_reason: reason,
         },
       },
@@ -115,7 +117,38 @@ async function executeDesktop(args, reason, timeoutMs = 60000) {
   if (result && result.isError) {
     throw new Error(JSON.stringify(result));
   }
+  const meta = extractMeta(result);
+  if (meta.agentToolError || meta.result?.agentToolError) {
+    throw new Error(JSON.stringify(meta.result || meta));
+  }
   return result;
+}
+
+async function sendRemoteInput(message) {
+  const paths = [
+    `/remote-access/api/chats/${encodeURIComponent(sessionId)}/remote-desktop/webrtc/input`,
+    `/chats/${encodeURIComponent(sessionId)}/remote-desktop/webrtc/input`,
+  ];
+  let lastError;
+  for (const requestPath of paths) {
+    const startedAt = performance.now();
+    try {
+      const response = await callHttp({
+        method: 'POST',
+        path: requestPath,
+        body: { agentId, ...message },
+      });
+      return {
+        response,
+        requestPath,
+        durationMs: Math.round((performance.now() - startedAt) * 10) / 10,
+      };
+    } catch (error) {
+      lastError = error;
+      if (!String(error && error.message).includes('HTTP 404')) throw error;
+    }
+  }
+  throw lastError || new Error('Remote input route unavailable');
 }
 
 function extractMeta(toolResult) {
@@ -195,10 +228,92 @@ async function main() {
   const endX = startX + 90;
   const endY = startY + 55;
 
+  await executeDesktop(
+    {
+      action: 'click',
+      appId: 'desktop',
+      windowId: beforeWindow.windowId,
+      x: startX,
+      y: startY,
+      coordinateSystem: 'screen',
+    },
+    'Smoke test: activate Notepad through the same Windows pointer path used by remote input'
+  );
+
+  await executeDesktop(
+    {
+      action: 'view',
+      appId: 'desktop',
+      windowId: 1,
+      display: 1,
+      streamTransport: 'webrtc',
+      visionMode: 'skip',
+      fast: true,
+    },
+    'Smoke test: establish an authorized desktop stream for remote input'
+  );
+  const streamStatePath = path.join(
+    process.env.APPDATA,
+    'Aglit AI',
+    'sessions',
+    sessionId,
+    'live-streams',
+    'state.json'
+  );
+  const streamState = JSON.parse(fs.readFileSync(streamStatePath, 'utf8'));
+  const activeStream = Object.values(streamState).find(
+    stream => stream && stream.status === 'running' && String(stream.streamId || '').startsWith('display-')
+  );
+  if (!activeStream) {
+    throw new Error(`No authorized desktop stream in ${streamStatePath}: ${JSON.stringify(streamState)}`);
+  }
+  const remoteTarget = {
+    streamType: 'desktop',
+    chatSessionId: sessionId,
+    streamId: activeStream.streamId,
+    webrtcSessionId: `smoke-${Date.now().toString(36)}`,
+    displayId: 1,
+  };
+  const remoteClick = await sendRemoteInput({
+    type: 'click',
+    target: remoteTarget,
+    x: startX,
+    y: startY,
+    coordinateSystem: 'screen',
+    inputDebugId: `click-${Date.now().toString(36)}`,
+  });
+  await sendRemoteInput({
+    type: 'click',
+    target: remoteTarget,
+    x: Math.round(before.x + Math.min(300, before.width / 2)),
+    y: Math.round(before.y + Math.min(140, before.height / 3)),
+    coordinateSystem: 'screen',
+    inputDebugId: `content-click-${Date.now().toString(36)}`,
+  });
+  const remoteType = await sendRemoteInput({
+    type: 'type',
+    target: remoteTarget,
+    text: ` EGLIT_REMOTE_INPUT_OK_${Date.now()} `,
+    inputDebugId: `type-${Date.now().toString(36)}`,
+  });
+  await sleep(3000);
+  const remoteDrag = await sendRemoteInput({
+    type: 'drag',
+    target: remoteTarget,
+    fromX: Math.round(before.x + Math.min(700, before.width * 0.7)),
+    fromY: Math.round(before.y + 15),
+    toX: Math.round(before.x + Math.min(700, before.width * 0.7)) + 90,
+    toY: Math.round(before.y + 15) + 55,
+    coordinateSystem: 'screen',
+    inputDebugId: `drag-${Date.now().toString(36)}`,
+  });
+  await sleep(1500);
+
   const drag = await executeDesktop(
     {
       action: 'click',
       appId: 'desktop',
+      windowId: beforeWindow.windowId,
       x: startX,
       y: startY,
       dragToX: endX,
@@ -226,7 +341,8 @@ async function main() {
   const type = await executeDesktop(
     {
       action: 'type',
-      appId: notepadAppId,
+      appId: 'desktop',
+      windowId: afterWindow.windowId,
       text: `Iris desktop input smoke ${new Date().toISOString()}`,
     },
     'Smoke test: type into Notepad using desktop automation',
@@ -236,7 +352,7 @@ async function main() {
   const scroll = await executeDesktop(
     {
       action: 'scroll',
-      appId: notepadAppId,
+      appId: 'desktop',
       windowId: afterWindow.windowId,
       direction: 'down',
       amount: 120,
@@ -250,13 +366,43 @@ async function main() {
   const key = await executeDesktop(
     {
       action: 'key',
-      appId: notepadAppId,
+      appId: 'desktop',
+      windowId: afterWindow.windowId,
       key: 'a',
       modifiers: { ctrl: true },
     },
     'Smoke test: send Ctrl+A using desktop automation',
     90000
   );
+
+  const close = await executeDesktop(
+    {
+      action: 'close',
+      appId: notepadAppId,
+      windowId: afterWindow.windowId,
+    },
+    'Smoke test: close the exact Notepad validation window',
+    30000
+  );
+  await callHttp({
+    method: 'POST',
+    path: `/agents/${encodeURIComponent(agentId)}/tools/execute`,
+    body: {
+      jsonrpc: '2.0',
+      id: crypto.randomUUID ? crypto.randomUUID() : `cleanup-${Date.now()}`,
+      method: 'tools/call',
+      params: {
+        name: 'p1_system',
+        arguments: {
+          action: 'stop_session',
+          sessionId,
+          x_aglit_ai_tool_reason: 'Cleaning up the desktop latency smoke session',
+          x_aglit_ai_risk_score: 0,
+        },
+      },
+      _meta: { sessionId, stream: false },
+    },
+  }, 30000);
 
   console.log(JSON.stringify({
     ok: moved,
@@ -266,10 +412,21 @@ async function main() {
     after: { windowId: afterWindow.windowId, title: afterWindow.title, bounds: after },
     delta,
     timings,
+    remoteInputTimings: {
+      clickAckMs: remoteClick.durationMs,
+      dragAckMs: remoteDrag.durationMs,
+      typeAckMs: remoteType.durationMs,
+      requestPath: remoteClick.requestPath,
+    },
     dragMeta: extractMeta(drag).result || extractMeta(drag),
     typeMeta: extractMeta(type).result || extractMeta(type),
     scrollMeta: extractMeta(scroll).result || extractMeta(scroll),
     keyMeta: extractMeta(key).result || extractMeta(key),
+    cleanup: {
+      windowClosed: true,
+      sessionStopped: true,
+      closeMeta: extractMeta(close).result || extractMeta(close),
+    },
   }, null, 2));
 
   if (!moved) {
@@ -285,5 +442,12 @@ main().catch(error => {
 
   Set-Content -LiteralPath $scriptPath -Value $script -Encoding UTF8
   $env:AGLIT_SDK_IPC_CONFIG_PATH = $ipcPath
-  & node.exe $scriptPath
+  $nodePath = (Get-Command node.exe -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source)
+  if ([string]::IsNullOrWhiteSpace($nodePath)) {
+    $nodePath = 'C:\Users\User\Apps\Aglit AI Prod\resources\app.asar.unpacked\dist-electron\runtime\node.exe'
+  }
+  if (-not (Test-Path -LiteralPath $nodePath)) {
+    throw "Node runtime not found: $nodePath"
+  }
+  & $nodePath $scriptPath
 }
