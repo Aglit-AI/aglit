@@ -42,6 +42,7 @@ import {
 } from './useWebRtcLiveStreamInteractions';
 import { useWebRtcLiveStreamViewer } from './useWebRtcLiveStreamViewer';
 import { useWebRtcViewerState } from './useWebRtcViewerState';
+import { selectFilteredVisualFrames } from './visualFrameFilter';
 import {
   hasVisualStreamInteractionContext,
   resolveBrowserStreamTarget,
@@ -142,28 +143,6 @@ const normalizeDesktopDisplayBounds = (value: unknown): DesktopDisplayBounds | u
   };
 };
 
-const selectActionAuditFrames = (
-  visualFrames: ReturnType<typeof getVisualFrames>,
-  frameToActionMap: Map<number, ToolAnnotation>
-): ReturnType<typeof getVisualFrames> => {
-  if (visualFrames.length === 0 || frameToActionMap.size === 0) {
-    return [];
-  }
-
-  const frameIndices = new Set<number>();
-  frameToActionMap.forEach((_, index) => {
-    if (index > 0) {
-      frameIndices.add(index - 1);
-    }
-    frameIndices.add(index);
-    if (index < visualFrames.length - 1) {
-      frameIndices.add(index + 1);
-    }
-  });
-
-  return visualFrames.filter((_, index) => frameIndices.has(index));
-};
-
 export type WebRTCLiveStreamWindowProps = VisualStreamWindowProps;
 
 export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
@@ -248,10 +227,19 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     [visualFrames, annotations]
   );
   const auditFrames = useMemo(
-    () => selectActionAuditFrames(visualFrames, frameToActionMap),
-    [visualFrames, frameToActionMap]
+    () =>
+      frameToActionMap.size > 0
+        ? selectFilteredVisualFrames(visualFrames, frameToActionMap, annotations, false)
+        : [],
+    [annotations, visualFrames, frameToActionMap]
   );
-  const timelineFrames = showAuditFramesByDefault ? visualFrames : auditFrames;
+  const timelineFrames = useMemo(
+    () =>
+      showAuditFramesByDefault
+        ? selectFilteredVisualFrames(visualFrames, frameToActionMap, annotations, false)
+        : auditFrames,
+    [annotations, auditFrames, frameToActionMap, showAuditFramesByDefault, visualFrames]
+  );
   const currentFrame = visualFrames[visualFrames.length - 1] ?? null;
   const [liveDesktopDisplayBounds, setLiveDesktopDisplayBounds] =
     useState<DesktopDisplayBounds | null>(null);

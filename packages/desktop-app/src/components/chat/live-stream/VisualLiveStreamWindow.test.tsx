@@ -6,7 +6,7 @@
  */
 import type { ToolAnnotation, VisualFrame } from '@aglit-ai/types';
 
-import { selectFilteredVisualFrames } from './visualFrameFilter';
+import { MAX_VISUAL_TIMELINE_FRAMES, selectFilteredVisualFrames } from './visualFrameFilter';
 
 const buildFrame = (timestamp: number): VisualFrame => ({
   type: 'visual',
@@ -58,5 +58,34 @@ describe('selectFilteredVisualFrames', () => {
     const map = new Map<number, ToolAnnotation>([[1, annotations[0]]]);
     const filtered = selectFilteredVisualFrames(frames, map, annotations, false);
     expect(filtered).toHaveLength(frames.length);
+  });
+
+  it('bounds an expanded timeline with no annotations to the most recent frames', () => {
+    const frames = Array.from({ length: 40 }, (_, index) => buildFrame(index + 1));
+
+    const filtered = selectFilteredVisualFrames(frames, new Map(), null, false);
+
+    expect(filtered).toHaveLength(MAX_VISUAL_TIMELINE_FRAMES);
+    expect(filtered[0]?.timestamp).toBe(40 - MAX_VISUAL_TIMELINE_FRAMES + 1);
+    expect(filtered.at(-1)?.timestamp).toBe(40);
+  });
+
+  it('keeps recent frames and recent action evidence within the timeline bound', () => {
+    const frames = Array.from({ length: 40 }, (_, index) => buildFrame(index + 1));
+    const annotations: ToolAnnotation[] = [
+      { action: 'click', toolReason: 'older action', timestamp: 6 },
+      { action: 'type', toolReason: 'recent action', timestamp: 22 },
+    ];
+    const map = new Map<number, ToolAnnotation>([
+      [5, annotations[0]],
+      [21, annotations[1]],
+    ]);
+
+    const filtered = selectFilteredVisualFrames(frames, map, annotations, false);
+
+    expect(filtered).toHaveLength(MAX_VISUAL_TIMELINE_FRAMES);
+    expect(filtered.map(frame => frame.timestamp)).toEqual(
+      expect.arrayContaining([21, 22, 23, 33, 40])
+    );
   });
 });
