@@ -223,6 +223,94 @@ test('signed Codex proxy sends response input deltas and retries full on a cache
   }
 });
 
+test('signed Codex proxy does not advance a delta base before Mike accepts it', async () => {
+  const receivedTransports = [];
+  const upstream = http2.createServer();
+  upstream.on('stream', (stream, headers) => {
+    stream.resume();
+    stream.on('end', () => {
+      receivedTransports.push(headers['x-aglit-responses-transport']);
+      if (receivedTransports.length === 1) {
+        stream.close(http2.constants.NGHTTP2_CANCEL);
+        return;
+      }
+      stream.respond({ ':status': 200, 'content-type': 'application/json' });
+      stream.end(JSON.stringify({ ok: true }));
+    });
+  });
+  await listen(upstream);
+
+  const proxyPort = await getFreePort();
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const privateKeyBase64 = privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64');
+  const proxy = spawn(process.execPath, ['scripts/tools/aglit-codex-signed-proxy.js'], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY: privateKeyBase64,
+      AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2: '1',
+      AGLIT_CODEX_SIGNED_PROXY_PORT: String(proxyPort),
+      MODEL_WORKER_BASE_URL: `http://127.0.0.1:${upstream.address().port}`,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+  let stderr = '';
+  proxy.stderr.on('data', chunk => {
+    stderr += chunk.toString();
+  });
+
+  try {
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(
+        () => reject(new Error(`proxy startup timed out: ${stderr}`)),
+        5_000
+      );
+      proxy.stdout.on('data', chunk => {
+        if (chunk.toString().includes(`http://127.0.0.1:${proxyPort}`)) {
+          clearTimeout(timeout);
+          resolve();
+        }
+      });
+      proxy.once('exit', code => {
+        clearTimeout(timeout);
+        reject(new Error(`proxy exited early with code ${code}: ${stderr}`));
+      });
+    });
+
+    const common = {
+      model: 'gpt-5.6-sol',
+      prompt_cache_key: `unaccepted-delta-base-${Date.now()}`,
+      stream: true,
+      store: false,
+    };
+    const firstInput = [{ type: 'message', role: 'user', content: 'first' }];
+    const first = await fetch(`http://127.0.0.1:${proxyPort}/backend-api/codex/responses`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...common, input: firstInput }),
+    });
+    assert.equal(first.status, 502);
+    await first.text();
+
+    const second = await fetch(`http://127.0.0.1:${proxyPort}/backend-api/codex/responses`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        ...common,
+        input: [...firstInput, { type: 'message', role: 'user', content: 'second' }],
+      }),
+    });
+    assert.equal(second.status, 200);
+    await second.text();
+
+    assert.deepEqual(receivedTransports, ['full-v1', 'full-v1']);
+  } finally {
+    proxy.kill('SIGTERM');
+    await close(upstream);
+  }
+});
+
 test('signed Codex proxy restores response delta bases after a proxy restart', async () => {
   const received = [];
   const upstream = http2.createServer();

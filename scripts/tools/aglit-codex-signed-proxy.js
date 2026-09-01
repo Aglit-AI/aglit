@@ -960,7 +960,15 @@ function http2ResponseHeaders(headers) {
   return forwarded;
 }
 
-async function forwardHttp2Request(req, res, config, transport, prepared, upstreamRequestPath) {
+async function forwardHttp2Request(
+  req,
+  res,
+  config,
+  transport,
+  prepared,
+  upstreamRequestPath,
+  onTransportAccepted
+) {
   const release = await transport.gate.acquire(transport.abortController.signal);
   try {
     const upstreamUrl = new URL(upstreamRequestPath, config.targetBaseUrl);
@@ -1009,6 +1017,9 @@ async function forwardHttp2Request(req, res, config, transport, prepared, upstre
       releasePool?.();
       ({ stream, responseHeaders, sessionFailure, releasePool } = await requestOnce('full'));
       status = Number(responseHeaders[':status'] || 502);
+    }
+    if (!(status === 409 && responseHeaders['x-aglit-responses-cache-miss'] === '1')) {
+      onTransportAccepted?.();
     }
     try {
       res.writeHead(status, http2ResponseHeaders(responseHeaders));
@@ -1077,18 +1088,19 @@ async function handleRequest(req, res, config, sharedTransport) {
       if (!res.writableEnded) abort();
     });
     try {
-      rememberResponsesTransportBody(
-        sharedTransport.responsesBodyCache,
-        prepared.cacheUpdate,
-        config.responsesBodyCacheDir
-      );
       await forwardHttp2Request(
         req,
         res,
         config,
         { ...sharedTransport, abortController },
         prepared,
-        upstreamRequestPath
+        upstreamRequestPath,
+        () =>
+          rememberResponsesTransportBody(
+            sharedTransport.responsesBodyCache,
+            prepared.cacheUpdate,
+            config.responsesBodyCacheDir
+          )
       );
     } finally {
       req.removeListener('aborted', abort);
