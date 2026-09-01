@@ -165,6 +165,26 @@ describe('Chrome extension manifest', () => {
       expect(
         fs.readFileSync(path.join(userDataPath, 'logs', 'chrome-native-host.port'), 'utf8')
       ).toBe(String(message.port));
+
+      const unauthenticated = await fetch(`http://127.0.0.1:${message.port}/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type: 'navigateTab', url: 'https://example.com/' }),
+      });
+      expect(unauthenticated.status).toBe(401);
+      expect(await unauthenticated.json()).toEqual({ ok: false, error: 'Unauthorized' });
+      expect(unauthenticated.headers.get('access-control-allow-origin')).toBeNull();
+
+      const preflight = await fetch(`http://127.0.0.1:${message.port}/`, {
+        method: 'OPTIONS',
+        headers: {
+          Origin: 'https://malicious.example',
+          'Access-Control-Request-Method': 'POST',
+          'Access-Control-Request-Headers': 'content-type,x-aglit-extension-secret',
+        },
+      });
+      expect(preflight.status).toBe(403);
+      expect(preflight.headers.get('access-control-allow-origin')).toBeNull();
     } finally {
       if (child.exitCode === null) {
         const exited = new Promise(resolve => child.once('exit', resolve));

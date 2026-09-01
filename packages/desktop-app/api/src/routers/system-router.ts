@@ -4897,6 +4897,7 @@ export function createSystemRouter(
       return res.json({
         chromeInstalled: true,
         extensionInstalled: true,
+        extensionEnabled: true,
         connected: true,
         extensionPath,
         bundleVersion,

@@ -38,6 +38,7 @@ const NATIVE_HOST_NAMES = {
 } as const;
 const LEGACY_NATIVE_HOST_NAME = 'com.aglit.ai.chrome_bridge';
 const SECRET_FILE_NAME = '.extension-secret';
+const NATIVE_HOST_HTTP_AUTH_HEADER = 'X-Aglit-Extension-Secret';
 const EXTENSION_NAMES = ['Aglit AI', 'Aglit AI (Dev)'];
 const NATIVE_HOST_PORT_RANGE = {
   dev: { start: 49300, end: 49304 },
@@ -1626,6 +1627,7 @@ export class ChromeExtensionService {
             headers: {
               'Content-Type': 'application/json',
               'Content-Length': Buffer.byteLength(postData),
+              [NATIVE_HOST_HTTP_AUTH_HEADER]: this.ensureSharedSecret(),
             },
             timeout: timeoutMs,
           },
@@ -1885,6 +1887,7 @@ export class ChromeExtensionService {
           timeout: 1200,
           headers: {
             'Content-Type': 'application/json',
+            [NATIVE_HOST_HTTP_AUTH_HEADER]: this.ensureSharedSecret(),
           },
         },
         (res: {
@@ -3615,7 +3618,6 @@ export class ChromeExtensionService {
   private resolveNativeHostScriptPath(): string | null {
     const candidates = [
       path.join(__dirname, 'chrome-native-host.js'),
-      path.join(PathManager.getUserDataPath(), 'chrome-extension', 'chrome-native-host.js'),
       path.join(
         PathManager.getAppInstallationPath(),
         'api',
@@ -3636,8 +3638,6 @@ export class ChromeExtensionService {
         'chrome-native-host.js'
       ),
       ...PathManager.getBundledResourceCandidates([
-        ['chrome-extension', 'chrome-native-host.js'],
-        ['dist-electron', 'desktop-app', 'electron', 'chrome-native-host.js'],
         [
           'dist-electron',
           'desktop-app',
@@ -3659,7 +3659,12 @@ export class ChromeExtensionService {
           'browser',
           'chrome-native-host.js',
         ],
+        ['chrome-extension', 'chrome-native-host.js'],
+        ['dist-electron', 'desktop-app', 'electron', 'chrome-native-host.js'],
       ]),
+      // A prior install copies the host into userData. Keep that only as a final recovery fallback
+      // so an app update cannot keep launching stale privileged bridge code indefinitely.
+      path.join(PathManager.getUserDataPath(), 'chrome-extension', 'chrome-native-host.js'),
     ];
 
     for (const candidate of candidates) {

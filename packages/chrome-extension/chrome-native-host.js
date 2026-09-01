@@ -397,6 +397,7 @@ const crypto = require('crypto');
 // Shared secret stored in a secure location
 // In production, this should be generated during app installation and stored securely
 const SECRET_FILE = path.join(userDataPath, '.extension-secret');
+const HTTP_AUTH_HEADER = 'x-aglit-extension-secret';
 
 let SHARED_SECRET = null;
 
@@ -471,6 +472,20 @@ function createMessageAuth(messageType) {
   const signature = crypto.createHmac('sha256', SHARED_SECRET).update(payload).digest('hex');
 
   return { signature, timestamp };
+}
+
+function verifyHttpCaller(req) {
+  const candidate = String(req.headers[HTTP_AUTH_HEADER] || '').trim();
+  const expected = String(SHARED_SECRET || '').trim();
+  if (!candidate || !expected) {
+    return false;
+  }
+  const candidateBuffer = Buffer.from(candidate, 'utf8');
+  const expectedBuffer = Buffer.from(expected, 'utf8');
+  return (
+    candidateBuffer.length === expectedBuffer.length &&
+    crypto.timingSafeEqual(candidateBuffer, expectedBuffer)
+  );
 }
 
 // ─── HTTP Server for Desktop App ───────────────────────────────────────────────
@@ -979,13 +994,21 @@ function handleStdinDisconnect(reason) {
  */
 function startHttpServer() {
   const server = http.createServer((req, res) => {
-    // Enable CORS
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-
     if (req.method === 'OPTIONS') {
-      res.writeHead(200);
+      // Browser pages must never be able to preflight commands into this privileged bridge.
+      res.writeHead(403, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ ok: false, error: 'Forbidden' }));
+      return;
+    }
+
+    if (req.method === 'POST' && !verifyHttpCaller(req)) {
+      res.writeHead(401, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ ok: false, error: 'Unauthorized' }));
+      return;
+    }
+
+    if (req.method === 'HEAD' && req.url === '/health') {
+      res.writeHead(200, { 'Cache-Control': 'no-store' });
       res.end();
       return;
     }
