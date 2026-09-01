@@ -2,19 +2,16 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { RemoteDesktopInputTransport } from './cloudflareRealtimeProtocol';
 import { WEBRTC_RETRY_EVENT, getWebRtcLiveStreamKey } from './webRtcLiveStreamState';
-import { shouldKeepWebRtcViewerActive } from './useWebRtcLiveStreamViewerHelpers';
 
 type UseWebRtcViewerStateOptions = {
   sessionId?: string | null;
   streamId?: string | null;
 };
 
-// Background automation must be able to keep using a live desktop stream, but an abandoned
-// mini-chat must not decode video indefinitely. Any real or synthetic interaction renews this
-// lease; a true unload still tears the viewer down immediately.
-export const WEBRTC_HIDDEN_IDLE_TIMEOUT_MS = 2 * 60_000;
-export const WEBRTC_VIEWER_ACTIVITY_EVENT = 'aglitRemoteDesktopViewerActivity';
-
+// A browser visibility change must not replace an established WebRTC viewer/control identity.
+// Keep connected peers alive while hidden, but pause a never-connected or failed viewer so a
+// background tab cannot spin in a session-creation loop. Native mobile backgrounding suspends
+// only that device's viewer; it does not affect the publisher or any other viewer.
 export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerStateOptions) => {
   const [webRtcRemoteStream, setWebRtcRemoteStream] = useState<MediaStream | null>(null);
   const [webRtcConnected, setWebRtcConnected] = useState(false);
@@ -25,10 +22,13 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
       return true;
     }
     const mobileState = (window as any).__AGLIT_MOBILE_APP_STATE__;
-    return shouldKeepWebRtcViewerActive({
-      mobileState: typeof mobileState === 'string' ? mobileState : undefined,
-      visibilityState: document.visibilityState,
-    });
+    if (mobileState === 'background') {
+      return false;
+    }
+    if (typeof mobileState === 'string') {
+      return true;
+    }
+    return document.visibilityState !== 'hidden';
   });
   const [restartNonce, setRestartNonce] = useState(0);
 
@@ -43,7 +43,6 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
   const webRtcVideoRef = useRef<HTMLVideoElement | null>(null);
   const webRtcConnectTimeoutRef = useRef<number | null>(null);
   const webRtcRestartTimerRef = useRef<number | null>(null);
-  const webRtcHiddenIdleTimerRef = useRef<number | null>(null);
   const webRtcInstanceTokenRef = useRef(0);
   const webRtcSoftRetryCountRef = useRef(0);
   const webRtcStateKey = useMemo(
@@ -53,6 +52,16 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
 
   useEffect(() => {
     webRtcConnectedRef.current = webRtcConnected;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      const mobileState = (window as any).__AGLIT_MOBILE_APP_STATE__;
+      setWebRtcClientActive(
+        mobileState === 'background'
+          ? false
+          : typeof mobileState === 'string'
+            ? true
+            : webRtcConnected
+      );
+    }
   }, [webRtcConnected]);
 
   useEffect(() => {
@@ -81,55 +90,27 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
 
     const computeIsActive = (): boolean => {
       const mobileState = (window as any).__AGLIT_MOBILE_APP_STATE__;
-      return shouldKeepWebRtcViewerActive({
-        mobileState: typeof mobileState === 'string' ? mobileState : undefined,
-        visibilityState: document.visibilityState,
-      });
-    };
-
-    const cancelHiddenIdleTimer = () => {
-      if (webRtcHiddenIdleTimerRef.current === null) {
-        return;
+      if (mobileState === 'background') {
+        return false;
       }
-      window.clearTimeout(webRtcHiddenIdleTimerRef.current);
-      webRtcHiddenIdleTimerRef.current = null;
-    };
-
-    const renewHiddenIdleLease = () => {
-      cancelHiddenIdleTimer();
-      if (document.visibilityState === 'visible') {
-        setWebRtcClientActive(computeIsActive());
-        return;
+      if (typeof mobileState === 'string') {
+        return true;
       }
-      setWebRtcClientActive(true);
-      webRtcHiddenIdleTimerRef.current = window.setTimeout(() => {
-        webRtcHiddenIdleTimerRef.current = null;
-        if (document.visibilityState !== 'visible') {
-          setWebRtcClientActive(false);
-        }
-      }, WEBRTC_HIDDEN_IDLE_TIMEOUT_MS);
+      if (document.visibilityState === 'hidden') {
+        return webRtcConnectedRef.current;
+      }
+      return true;
     };
 
     const updateActiveState = () => {
-      if (computeIsActive()) {
-        cancelHiddenIdleTimer();
-        setWebRtcClientActive(true);
-        return;
-      }
-      if (document.visibilityState !== 'visible') {
-        renewHiddenIdleLease();
-        return;
-      }
-      cancelHiddenIdleTimer();
-      setWebRtcClientActive(false);
+      setWebRtcClientActive(computeIsActive());
     };
 
     const handlePageHide = (event: PageTransitionEvent) => {
       if (event.persisted) {
-        renewHiddenIdleLease();
+        updateActiveState();
         return;
       }
-      cancelHiddenIdleTimer();
       setWebRtcClientActive(false);
     };
 
@@ -138,31 +119,16 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
     window.addEventListener('pagehide', handlePageHide);
     window.addEventListener('pageshow', updateActiveState);
     window.addEventListener('focus', updateActiveState);
-    window.addEventListener('pointermove', renewHiddenIdleLease, { passive: true });
-    window.addEventListener('pointerdown', renewHiddenIdleLease, { passive: true });
-    window.addEventListener('keydown', renewHiddenIdleLease);
-    window.addEventListener('wheel', renewHiddenIdleLease, { passive: true });
-    window.addEventListener('touchstart', renewHiddenIdleLease, { passive: true });
-    window.addEventListener('input', renewHiddenIdleLease);
-    window.addEventListener(WEBRTC_VIEWER_ACTIVITY_EVENT, renewHiddenIdleLease);
     window.addEventListener(
       'aglitMobileAppStateChange',
       updateActiveState as unknown as EventListener
     );
 
     return () => {
-      cancelHiddenIdleTimer();
       document.removeEventListener('visibilitychange', updateActiveState);
       window.removeEventListener('pagehide', handlePageHide);
       window.removeEventListener('pageshow', updateActiveState);
       window.removeEventListener('focus', updateActiveState);
-      window.removeEventListener('pointermove', renewHiddenIdleLease);
-      window.removeEventListener('pointerdown', renewHiddenIdleLease);
-      window.removeEventListener('keydown', renewHiddenIdleLease);
-      window.removeEventListener('wheel', renewHiddenIdleLease);
-      window.removeEventListener('touchstart', renewHiddenIdleLease);
-      window.removeEventListener('input', renewHiddenIdleLease);
-      window.removeEventListener(WEBRTC_VIEWER_ACTIVITY_EVENT, renewHiddenIdleLease);
       window.removeEventListener(
         'aglitMobileAppStateChange',
         updateActiveState as unknown as EventListener

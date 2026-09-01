@@ -3,11 +3,7 @@ import { useEffect } from 'react';
 
 import { act, render } from '@testing-library/react';
 
-import {
-  WEBRTC_HIDDEN_IDLE_TIMEOUT_MS,
-  WEBRTC_VIEWER_ACTIVITY_EVENT,
-  useWebRtcViewerState,
-} from './useWebRtcViewerState';
+import { useWebRtcViewerState } from './useWebRtcViewerState';
 
 type ViewerStateControls = ReturnType<typeof useWebRtcViewerState>;
 
@@ -72,11 +68,14 @@ describe('useWebRtcViewerState visibility lifecycle', () => {
   let controls: ViewerStateControls | null = null;
   let visibilityState: DocumentVisibilityState;
   let originalVisibilityDescriptor: PropertyDescriptor | undefined;
+  let originalMobileState: unknown;
 
   beforeEach(() => {
     controls = null;
     visibilityState = 'visible';
     originalVisibilityDescriptor = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+    originalMobileState = (window as any).__AGLIT_MOBILE_APP_STATE__;
+    Reflect.deleteProperty(window, '__AGLIT_MOBILE_APP_STATE__');
     Object.defineProperty(document, 'visibilityState', {
       configurable: true,
       get: () => visibilityState,
@@ -91,6 +90,11 @@ describe('useWebRtcViewerState visibility lifecycle', () => {
     } else {
       Reflect.deleteProperty(document, 'visibilityState');
     }
+    if (originalMobileState === undefined) {
+      Reflect.deleteProperty(window, '__AGLIT_MOBILE_APP_STATE__');
+    } else {
+      (window as any).__AGLIT_MOBILE_APP_STATE__ = originalMobileState;
+    }
   });
 
   const renderHarness = () => {
@@ -103,7 +107,23 @@ describe('useWebRtcViewerState visibility lifecycle', () => {
     );
   };
 
-  it('keeps a hidden viewer alive until its idle lease expires', () => {
+  it('keeps a hidden browser viewer warm without replacing its identity', () => {
+    renderHarness();
+
+    act(() => {
+      controls?.setWebRtcConnected(true);
+    });
+
+    act(() => {
+      visibilityState = 'hidden';
+      document.dispatchEvent(new Event('visibilitychange'));
+      jest.advanceTimersByTime(10 * 60_000);
+    });
+
+    expect(controls?.webRtcClientActive).toBe(true);
+  });
+
+  it('pauses an unconnected viewer while hidden instead of looping reconnect attempts', () => {
     renderHarness();
 
     act(() => {
@@ -111,36 +131,28 @@ describe('useWebRtcViewerState visibility lifecycle', () => {
       document.dispatchEvent(new Event('visibilitychange'));
     });
 
-    expect(controls?.webRtcClientActive).toBe(true);
-
-    act(() => {
-      jest.advanceTimersByTime(WEBRTC_HIDDEN_IDLE_TIMEOUT_MS - 1);
-    });
-    expect(controls?.webRtcClientActive).toBe(true);
-
-    act(() => {
-      jest.advanceTimersByTime(1);
-    });
+    expect(controls?.webRtcConnected).toBe(false);
     expect(controls?.webRtcClientActive).toBe(false);
   });
 
-  it('renews the hidden idle lease when background automation is active', () => {
+  it('suspends only the current native mobile viewer while the app is backgrounded', () => {
+    visibilityState = 'hidden';
+    (window as any).__AGLIT_MOBILE_APP_STATE__ = 'active';
     renderHarness();
 
     act(() => {
-      visibilityState = 'hidden';
-      document.dispatchEvent(new Event('visibilitychange'));
-      jest.advanceTimersByTime(WEBRTC_HIDDEN_IDLE_TIMEOUT_MS - 1);
-      window.dispatchEvent(new Event(WEBRTC_VIEWER_ACTIVITY_EVENT));
-      jest.advanceTimersByTime(WEBRTC_HIDDEN_IDLE_TIMEOUT_MS - 1);
+      (window as any).__AGLIT_MOBILE_APP_STATE__ = 'background';
+      window.dispatchEvent(new Event('aglitMobileAppStateChange'));
+    });
+
+    expect(controls?.webRtcClientActive).toBe(false);
+
+    act(() => {
+      (window as any).__AGLIT_MOBILE_APP_STATE__ = 'active';
+      window.dispatchEvent(new Event('aglitMobileAppStateChange'));
     });
 
     expect(controls?.webRtcClientActive).toBe(true);
-
-    act(() => {
-      jest.advanceTimersByTime(1);
-    });
-    expect(controls?.webRtcClientActive).toBe(false);
   });
 
   it('reactivates the viewer when the tab becomes visible again', () => {

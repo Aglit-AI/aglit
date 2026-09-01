@@ -2950,13 +2950,14 @@ export const useWebRtcLiveStreamViewer = ({
           hadPeer: Boolean(webRtcPeerRef.current),
           inputReadyState: webRtcInputReliableChannelRef.current?.readyState ?? null,
         });
-        stopWebRtcViewer({
-          reason: 'viewer-inactive',
-          preserveRemoteStream: false,
-        });
-        console.info('[WebRTCLiveStreamWindow] Released hidden WebRTC viewer', {
+        // useWebRtcViewerState keeps an established peer active while its browser tab is hidden,
+        // but pauses a never-connected/failed peer and native mobile background viewers. Tearing
+        // down here would bypass that policy and turn every ordinary tab switch into a reconnect.
+        console.info('[WebRTCLiveStreamWindow] Preserving connected hidden-tab viewer', {
           sessionId,
           streamId,
+          connectionState: webRtcPeerRef.current?.connectionState ?? null,
+          inputReadyState: webRtcInputReliableChannelRef.current?.readyState ?? null,
         });
         return;
       }
