@@ -59,6 +59,7 @@ import { PersonalizationService } from '../services/home/personalization-service
 import { resolveManagedWorkspacePrimaryAgentId } from '../services/workspace/workspace-service';
 import { RemoteSessionService } from '../services/remote/remote-session-service';
 import { TaskService } from '../services/task/task-service';
+import { DurableTaskRuntimeStore } from '../services/task/durable-task-runtime-store';
 import {
   buildActiveSessionStateMap,
   type RecentConversationSummaryPayload,
@@ -1516,7 +1517,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         ...(remoteAuthUserEmail ? { remoteAuthUserEmail } : {}),
       });
 
-      const activeSessionMap = buildActiveSessionStateMap(getActiveProviderInvocations());
+      const durableRuns = await container.resolve(DurableTaskRuntimeStore).list(500);
+      const activeSessionMap = buildActiveSessionStateMap(
+        getActiveProviderInvocations(),
+        durableRuns
+      );
       const summaries: RecentConversationSummaryPayload[] = serializeRecentConversationSummaries(
         result.conversations,
         activeSessionMap

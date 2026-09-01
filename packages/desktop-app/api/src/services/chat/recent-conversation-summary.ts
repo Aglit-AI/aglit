@@ -1,15 +1,26 @@
 import type { ConversationSummary, SessionConversation } from '@aglit-ai/types';
+import type { DurableTaskRun, DurableTaskRunState } from '../task/durable-task-runtime-store';
+
+export type ConversationExecutionStatus =
+  | 'running'
+  | 'queued'
+  | 'resuming'
+  | 'interrupted'
+  | 'blocked'
+  | 'completed';
 
 type ActiveSessionState = {
-  status?: 'starting' | 'active' | 'stopped' | 'ended';
+  status?: 'starting' | 'active' | 'paused' | 'stopped' | 'ended';
   hasPendingApproval?: boolean;
   awaitingUserMessage?: boolean;
+  executionStatus?: Exclude<ConversationExecutionStatus, 'completed'>;
 };
 
 type SerializedActiveSessionState = {
-  status: 'active' | 'stopped' | 'ended';
+  status: 'active' | 'paused' | 'stopped' | 'ended';
   hasPendingApproval: boolean;
   awaitingUserMessage: boolean;
+  executionStatus: Exclude<ConversationExecutionStatus, 'completed'>;
 };
 
 export interface RecentConversationSummaryPayload {
@@ -28,6 +39,7 @@ export interface RecentConversationSummaryPayload {
   pausedAction?: unknown;
   preview?: string;
   status: 'active' | 'paused' | 'completed';
+  executionStatus: ConversationExecutionStatus;
   sessionContext?: Record<string, unknown>;
 }
 
@@ -44,7 +56,8 @@ export const buildActiveSessionStateMap = (
     status?: 'starting' | 'active' | 'stopped' | 'ended';
     hasPendingApproval?: boolean;
     awaitingUserMessage?: boolean;
-  }>
+  }>,
+  durableRuns: readonly DurableTaskRun[] = []
 ): Map<string, SerializedActiveSessionState> => {
   const activeSessionMap = new Map<string, SerializedActiveSessionState>();
 
@@ -56,10 +69,50 @@ export const buildActiveSessionStateMap = (
       status: session.status === 'starting' ? 'active' : (session.status ?? 'active'),
       hasPendingApproval: session.hasPendingApproval ?? false,
       awaitingUserMessage: session.awaitingUserMessage ?? false,
+      executionStatus:
+        session.hasPendingApproval === true || session.awaitingUserMessage === true
+          ? 'blocked'
+          : 'running',
+    });
+  }
+
+  const latestDurableRunBySession = new Map<string, DurableTaskRun>();
+  for (const run of durableRuns) {
+    const sessionId = run.sessionId?.trim();
+    if (!sessionId || sessionId.startsWith('proof-verifier-')) continue;
+    if (!isNonTerminalDurableState(run.state)) continue;
+    const current = latestDurableRunBySession.get(sessionId);
+    if (!current || run.updatedAt > current.updatedAt) {
+      latestDurableRunBySession.set(sessionId, run);
+    }
+  }
+
+  for (const [sessionId, run] of latestDurableRunBySession) {
+    const liveEntry = activeSessionMap.get(sessionId);
+    if (liveEntry && (run.state === 'starting' || run.state === 'running')) continue;
+    const executionStatus = durableExecutionStatus(run);
+    activeSessionMap.set(sessionId, {
+      status: executionStatus === 'blocked' ? 'paused' : 'active',
+      hasPendingApproval: liveEntry?.hasPendingApproval ?? false,
+      awaitingUserMessage: liveEntry?.awaitingUserMessage ?? false,
+      executionStatus,
     });
   }
 
   return activeSessionMap;
+};
+
+const isNonTerminalDurableState = (state: DurableTaskRunState): boolean =>
+  state === 'waiting' || state === 'starting' || state === 'running' || state === 'paused';
+
+const durableExecutionStatus = (
+  run: DurableTaskRun
+): Exclude<ConversationExecutionStatus, 'running' | 'completed'> => {
+  if (run.state === 'paused') return 'blocked';
+  if (run.state === 'waiting') {
+    return run.attempt > 0 || run.startedAt !== null ? 'resuming' : 'queued';
+  }
+  return 'interrupted';
 };
 
 export const serializeRecentConversationSummary = (
@@ -95,7 +148,13 @@ export const serializeRecentConversationSummary = (
     // Approval is an active provider state. The separate hasPendingApproval/pausedAction fields
     // render the approval card without making the chat look stopped.
     status = 'active';
+  } else if (activeEntry?.status === 'paused') {
+    status = 'paused';
   }
+  const executionStatus = activeEntry?.executionStatus ?? 'completed';
+  const serializedSessionContext = sessionContext
+    ? { ...sessionContext, executionStatus }
+    : { executionStatus };
 
   return {
     id: conversation.id,
@@ -127,7 +186,8 @@ export const serializeRecentConversationSummary = (
     ...(fullConversation.pausedAction ? { pausedAction: fullConversation.pausedAction } : {}),
     ...(typeof fullConversation.preview === 'string' ? { preview: fullConversation.preview } : {}),
     status,
-    ...(sessionContext ? { sessionContext } : {}),
+    executionStatus,
+    sessionContext: serializedSessionContext,
   };
 };
 

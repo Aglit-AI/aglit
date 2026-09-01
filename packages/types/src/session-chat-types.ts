@@ -720,6 +720,8 @@ export interface ConversationSummary {
   preview?: string; // First user message preview
   /** Session status: 'active' (running), 'paused' (awaiting approval), 'completed' (finished) */
   status?: 'active' | 'paused' | 'completed';
+  /** Durable execution state; unlike status, this survives provider-process interruption. */
+  executionStatus?: 'running' | 'queued' | 'resuming' | 'interrupted' | 'blocked' | 'completed';
   sessionContext?: SessionContext;
 }
 
