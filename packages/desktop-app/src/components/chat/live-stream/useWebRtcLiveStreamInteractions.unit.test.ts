@@ -904,6 +904,55 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     }
   });
 
+  it('preserves pending text order when the WebRTC transport reconnects', () => {
+    jest.useFakeTimers();
+    try {
+      const payloads: SentInputPayload[] = [];
+      const { rerender } = render(
+        createElement(InteractionHarness, {
+          payloads,
+          streamId: 'stream-1',
+          webrtcSessionId: 'webrtc-before-reconnect',
+        })
+      );
+      let stream = screen.getByTestId('stream');
+      stream.focus();
+      for (const key of 'abc') {
+        fireEvent.keyDown(stream, { key, bubbles: true, cancelable: true });
+      }
+
+      rerender(
+        createElement(InteractionHarness, {
+          payloads,
+          streamId: 'stream-1',
+          webrtcSessionId: 'webrtc-after-reconnect',
+        })
+      );
+      stream = screen.getByTestId('stream');
+      stream.focus();
+      for (const key of 'def') {
+        fireEvent.keyDown(stream, { key, bubbles: true, cancelable: true });
+      }
+
+      act(() => {
+        jest.runOnlyPendingTimers();
+      });
+
+      expect(payloads.filter(payload => payload.type === 'type')).toEqual([
+        expect.objectContaining({
+          type: 'type',
+          text: 'abcdef',
+          target: expect.objectContaining({
+            streamId: 'stream-1',
+            webrtcSessionId: 'webrtc-after-reconnect',
+          }),
+        }),
+      ]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('returns printable-key ownership to a local editor after the remote stream was clicked', () => {
     jest.useFakeTimers();
     try {

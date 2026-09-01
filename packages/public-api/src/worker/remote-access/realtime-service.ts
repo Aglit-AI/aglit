@@ -137,6 +137,10 @@ export const createRemoteDesktopRealtimeHandlers = (
     viewerSessionId?: string;
   }): Promise<void> => {
     const { authenticatedUser, env, record, registeredUserId, targetOrigin } = input;
+    const publicApiBaseUrl =
+      (env.ENVIRONMENT ?? '').trim().toLowerCase() === 'development'
+        ? 'http://127.0.0.1:8787'
+        : `https://app.${trimOptionalString(env.DOMAIN_NAME) || 'aglit.ai'}`;
     const orchestrationInput = {
       agentId: record.agentId,
       deviceId: record.deviceId,
@@ -144,11 +148,9 @@ export const createRemoteDesktopRealtimeHandlers = (
       sessionId: record.chatSessionId,
       streamId: record.streamId || DEFAULT_REMOTE_DESKTOP_REALTIME_STREAM_ID,
       streamType: 'desktop' as const,
+      publicApiBaseUrl,
       ...(input.viewerSessionId ? { viewerSessionId: input.viewerSessionId } : {}),
       ...(input.forceRestart ? { forceRestart: true } : {}),
-      ...((env.ENVIRONMENT ?? '').trim().toLowerCase() === 'development'
-        ? { publicApiBaseUrl: 'http://127.0.0.1:8787' }
-        : {}),
     };
     const orchestrationBody = JSON.stringify(orchestrationInput);
     const orchestrationRuntimeClient = createRuntimeApiClient({

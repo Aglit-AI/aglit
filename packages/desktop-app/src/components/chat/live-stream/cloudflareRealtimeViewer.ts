@@ -270,6 +270,13 @@ export class CloudflareRealtimeViewer {
     return !this.closed && this.peer?.signalingState !== 'closed';
   }
 
+  get handoffMediaPriority(): number {
+    if (!this.isReusable) {
+      return 0;
+    }
+    return this.remoteStream?.getVideoTracks().some(track => track.readyState === 'live') ? 2 : 1;
+  }
+
   replaceEventHandlers(handlers: CloudflareRealtimeViewerEventHandlers): void {
     this.options.onCursor = handlers.onCursor;
     this.options.onDisconnectDiagnostic = handlers.onDisconnectDiagnostic;
@@ -1029,7 +1036,20 @@ export class CloudflareRealtimeViewer {
       ...(this.sessionId ? { viewerSessionId: this.sessionId } : {}),
       ...(this.options.viewerEmail ? { email: this.options.viewerEmail } : {}),
     };
-    channel.send(JSON.stringify(packet));
+    try {
+      channel.send(JSON.stringify(packet));
+    } catch (error) {
+      // Under load an SCTP channel can briefly report open while rejecting a send. Keep the
+      // request pending so the retry loop can recover the control plane instead of losing the
+      // user's takeover click before scheduleTakeControlRetry() is reached.
+      console.warn('[CloudflareRealtimeViewer] Take control send failed', {
+        correlationId: this.options.correlationId,
+        sessionId: this.sessionId,
+        channelState: channel.readyState,
+        error,
+      });
+      void this.restartControlPlane('take-control-send-failed');
+    }
   }
 
   private clearTakeControlRetry(): void {

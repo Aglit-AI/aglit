@@ -1321,17 +1321,15 @@ export class LiveStreamControllerService implements LiveStreamController {
       hasAction && actionTypeValue ? this.buildActionDescription(actionTypeValue, meta) : null;
     const actionReason = hasAction ? this.extractActionReason(toolResult) : null;
     const derivedAppIcon = pickFirstNonEmptyString(meta.appIcon, metadataRecord?.appIcon);
-    const derivedDisplayName = pickFirstNonEmptyString(
+    const explicitDisplayName = pickFirstNonEmptyString(
       meta.displayName,
       metadataRecord?.displayName
     );
-    const shouldPersistDisplayName = Boolean(
-      derivedDisplayName && fallbackStreamType === 'terminal' && actionTypeValue === 'open'
-    );
+    const derivedDisplayName = explicitDisplayName ?? actionReason ?? undefined;
     const derivedAppName = pickFirstNonEmptyString(
       meta.appName,
       metadataRecord?.appName,
-      derivedDisplayName
+      explicitDisplayName
     );
     const derivedWindowName = pickFirstNonEmptyString(
       meta.windowName,
@@ -1356,7 +1354,7 @@ export class LiveStreamControllerService implements LiveStreamController {
     );
     const hasMetadataUpdates = Boolean(
       derivedAppIcon ||
-      shouldPersistDisplayName ||
+      derivedDisplayName ||
       derivedAppName ||
       derivedWindowName ||
       derivedTabId ||
@@ -1467,6 +1465,27 @@ export class LiveStreamControllerService implements LiveStreamController {
       // Persist the new stream immediately
       this.streamStateRepository.updateStream(agentId, sessionId, resolvedStreamId, currentStream);
     }
+
+    const currentDisplayName = pickFirstNonEmptyString(
+      (currentStream as Record<string, unknown>).displayName
+    );
+    const generatedIdentifierNames = new Set(
+      [
+        resolvedStreamId,
+        (currentStream as Record<string, unknown>).streamId,
+        (currentStream as Record<string, unknown>).windowId,
+        (currentStream as Record<string, unknown>).appId,
+      ]
+        .map(value => toIdentifierString(value))
+        .filter((value): value is string => Boolean(value))
+    );
+    const currentDisplayNameIsGenerated =
+      !currentDisplayName || generatedIdentifierNames.has(currentDisplayName);
+    const shouldPersistDisplayName = Boolean(
+      derivedDisplayName &&
+        ((explicitDisplayName && fallbackStreamType === 'terminal' && actionTypeValue === 'open') ||
+          (!explicitDisplayName && actionReason && currentDisplayNameIsGenerated))
+    );
 
     const existingAnnotations = Array.isArray((currentStream as any).annotations)
       ? ((currentStream as any).annotations as any[])

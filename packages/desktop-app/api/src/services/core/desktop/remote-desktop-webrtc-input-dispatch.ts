@@ -1568,35 +1568,15 @@ type UnorderedInputCoalesceLane = {
 
 const unorderedInputCoalesceLanes = new Map<string, UnorderedInputCoalesceLane>();
 
-const getOrderedInputLane = (
-  type: WebRtcInputMessage['type']
-): 'keyboard' | 'pointer' | 'control' => {
-  switch (type) {
-    case 'key':
-    case 'type':
-    case 'clipboard':
-      return 'keyboard';
-    case 'mouseDown':
-    case 'mouseDrag':
-    case 'mouseUp':
-    case 'click':
-    case 'drag':
-    case 'gesture':
-    case 'fileDrop':
-      return 'pointer';
-    default:
-      return 'control';
-  }
-};
-
 const getOrderedInputDispatchKey = (sessionId: string, target: WebRtcInputTarget): string => {
   const chatSessionId = target.chatSessionId?.trim() || sessionId.trim();
   const streamId = target.streamId?.trim();
   if (streamId) {
-    const webrtcSessionId = target.webrtcSessionId?.trim();
-    // A replacement viewer is a new control generation. Never allow reliable
-    // keyboard work queued by its predecessor to cross the reconnect boundary.
-    return `${chatSessionId}\u0000${streamId}\u0000${webrtcSessionId}`;
+    // The viewer session is a replaceable transport connection. Native input
+    // must retain one ordered lane for the logical stream across reconnects;
+    // otherwise a newer viewer can overtake work already accepted from its
+    // predecessor.
+    return `${chatSessionId}\u0000${streamId}`;
   }
 
   // Legacy/local callers may not carry a stream id yet. Keep their queue
@@ -1661,7 +1641,10 @@ const dispatchWebRtcInputSerialized = (
     return enqueueUnorderedWebRtcInput(agentId, sessionId, message);
   }
 
-  const queueKey = `${getOrderedInputDispatchKey(sessionId, message.target)}\u0000${getOrderedInputLane(message.type)}`;
+  // Pointer and keyboard events share one reliable lane per stream. A viewer commonly sends
+  // click -> type or drag -> type without waiting for native execution; separate lanes allowed
+  // the keyboard work to overtake the focus-changing pointer action on Windows.
+  const queueKey = getOrderedInputDispatchKey(sessionId, message.target);
   const existingQueue = orderedInputDispatchQueues.get(queueKey);
   const queue = existingQueue ?? { tail: Promise.resolve(), pendingCount: 0 };
   if (!existingQueue) {

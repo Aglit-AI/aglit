@@ -604,6 +604,124 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
     );
   });
 
+  it('preserves reliable input order across a viewer reconnect on the same stream', async () => {
+    setProcessPlatform('darwin');
+    (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
+      if (token === BrowserService) return {};
+      if (token === DesktopService) return {};
+      throw new Error(`Unexpected resolve token: ${String(token)}`);
+    });
+
+    let releaseFirst: (() => void) | undefined;
+    let markFirstStarted: (() => void) | undefined;
+    const firstStarted = new Promise<void>(resolve => {
+      markFirstStarted = resolve;
+    });
+    const firstNativeDispatch = new Promise<void>(resolve => {
+      releaseFirst = resolve;
+    });
+    (dispatchMacWebRtcInput as jest.Mock)
+      .mockImplementationOnce(() => {
+        markFirstStarted?.();
+        return firstNativeDispatch;
+      })
+      .mockResolvedValue(undefined);
+
+    const target = {
+      streamType: 'desktop' as const,
+      chatSessionId: 'session-1',
+      streamId: 'display-1',
+      webrtcSessionId: 'webrtc-before-reconnect',
+      displayId: 1,
+    };
+    const first = dispatchWebRtcInput('agent-1', 'session-1', {
+      type: 'type',
+      target,
+      text: 'abc',
+    });
+    const second = dispatchWebRtcInput('agent-1', 'session-1', {
+      type: 'type',
+      target: { ...target, webrtcSessionId: 'webrtc-after-reconnect' },
+      text: 'def',
+    });
+
+    await firstStarted;
+    expect(dispatchMacWebRtcInput).toHaveBeenCalledTimes(1);
+    releaseFirst?.();
+    await Promise.all([first, second]);
+    expect(dispatchMacWebRtcInput).toHaveBeenNthCalledWith(
+      1,
+      {
+        type: 'type',
+        text: 'abc',
+        forceHid: true,
+        globalSeatAuthorized: true,
+      },
+      undefined,
+      { waitForResponse: true }
+    );
+    expect(dispatchMacWebRtcInput).toHaveBeenNthCalledWith(
+      2,
+      {
+        type: 'type',
+        text: 'def',
+        forceHid: true,
+        globalSeatAuthorized: true,
+      },
+      undefined,
+      { waitForResponse: true }
+    );
+  });
+
+  it('keeps Windows typing behind the preceding focus-changing click on the same stream', async () => {
+    setProcessPlatform('win32');
+    let releaseClick: (() => void) | undefined;
+    const clickPending = new Promise<void>(resolve => {
+      releaseClick = resolve;
+    });
+    const desktopService = {
+      getAvailabilityStatus: jest.fn(async () => ({ available: true })),
+      getDisplays: jest.fn(async () => [
+        { id: '1', bounds: { x: 0, y: 0, width: 1440, height: 900 } },
+      ]),
+      click: jest.fn(() => clickPending),
+      type: jest.fn(async () => undefined),
+    };
+    (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
+      if (token === BrowserService) return {};
+      if (token === DesktopService) return desktopService;
+      throw new Error(`Unexpected resolve token: ${String(token)}`);
+    });
+    const target = {
+      streamType: 'desktop' as const,
+      chatSessionId: 'session-1',
+      streamId: 'display-1',
+      webrtcSessionId: 'webrtc-1',
+      displayId: 1,
+    };
+
+    const click = dispatchWebRtcInput('agent-1', 'session-1', {
+      type: 'click',
+      target,
+      x: 100,
+      y: 120,
+      coordinateSystem: 'screen',
+    });
+    const type = dispatchWebRtcInput('agent-1', 'session-1', {
+      type: 'type',
+      target,
+      text: 'after-click',
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(desktopService.type).not.toHaveBeenCalled();
+
+    releaseClick?.();
+    await Promise.all([click, type]);
+    expect(desktopService.click).toHaveBeenCalledTimes(1);
+    expect(desktopService.type).toHaveBeenCalledWith('after-click');
+  });
+
   it('preserves Shift+Enter modifiers for macOS desktop WebRTC key dispatch', async () => {
     setProcessPlatform('darwin');
     const browserService = {};

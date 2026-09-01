@@ -60,6 +60,29 @@ describe('resolvePersistentLiveStreamSelection', () => {
     ).toBe(stream);
   });
 
+  it('restores the selected stream in a replacement presentation instance', () => {
+    const selectionKey = 'device-1:workspace-1';
+    expect(
+      resolvePersistentLiveStreamSelection({
+        resolvedStream: stream,
+        retainedStream: null,
+        availableStreams: [stream],
+        retainAcrossPresentationChange: true,
+        selectionKey,
+      })
+    ).toBe(stream);
+
+    expect(
+      resolvePersistentLiveStreamSelection({
+        resolvedStream: null,
+        retainedStream: null,
+        availableStreams: [],
+        retainAcrossPresentationChange: true,
+        selectionKey,
+      })
+    ).toBe(stream);
+  });
+
   it('does not retain an ended stream or retain outside a presentation handoff', () => {
     expect(
       resolvePersistentLiveStreamSelection({

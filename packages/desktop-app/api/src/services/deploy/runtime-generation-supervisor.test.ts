@@ -1252,7 +1252,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     expect(supervisor.promoteGeneration).not.toHaveBeenCalled();
   });
 
-  it('keeps active native provider sessions routed to their owning generation during a swap', async () => {
+  it('routes every new request through the single active generation during a swap', async () => {
     const supervisor = makeSupervisor();
     supervisor.state = {
       activeGenerationId: 'old',
@@ -1303,13 +1303,8 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     expect(supervisor.state.sessionPins).toEqual({});
     await expect(
       supervisor.selectGeneration(request('/devices/demo/workspaces/root/chats/chat-old'))
-    ).resolves.toMatchObject({ id: 'old' });
-    expect(supervisor.state.sessionPins).toMatchObject({
-      'sessionId:chat-old': 'old',
-      'streamId:chat-old': 'old',
-      'terminalId:chat-old': 'old',
-      'windowId:chat-old': 'old',
-    });
+    ).resolves.toMatchObject({ id: 'next' });
+    expect(supervisor.state.sessionPins).toEqual({});
     expect(
       await supervisor.selectGeneration(request('/remote-access/api/sessions/stream-old'))
     ).toMatchObject({ id: 'next' });
@@ -1318,7 +1313,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     ).toMatchObject({ id: 'next' });
   });
 
-  it('keeps session-scoped localhost SDK traffic on its draining provider owner', async () => {
+  it('routes session-scoped localhost SDK traffic through the active generation', async () => {
     const supervisor = makeSupervisor();
     supervisor.state = {
       activeGenerationId: 'next',
@@ -1363,7 +1358,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
           'x-aglit-runtime-session-id': 'codex-cli-aglit',
         })
       )
-    ).resolves.toMatchObject({ id: 'old', mainPort: 49217 });
+    ).resolves.toMatchObject({ id: 'next', mainPort: 49237 });
   });
 
   it('atomically routes unscoped localhost SDK traffic to the active generation', async () => {
@@ -1789,7 +1784,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     expect(supervisor.state.activeGenerationId).toBe('next');
   });
 
-  it('keeps explicit runtime session header traffic on the draining generation after promotion', async () => {
+  it('ignores retired session pins after promotion', async () => {
     const supervisor = makeSupervisor();
     supervisor.state = {
       activeGenerationId: 'next',
@@ -1834,7 +1829,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
           'x-aglit-runtime-session-id': 'chat-old',
         })
       )
-    ).resolves.toMatchObject({ id: 'old' });
+    ).resolves.toMatchObject({ id: 'next' });
   });
 
   it('promotes a healthy candidate when previous generation handoff is unresponsive', async () => {
@@ -3691,7 +3686,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     expect(supervisor.state.generations.old.status).toBe('draining');
   });
 
-  it('retires an unreadable draining generation after bounded grace when it owns no provider', async () => {
+  it('never ages out an unreadable draining generation', async () => {
     const supervisor = makeSupervisor();
     supervisor.state = {
       activeGenerationId: 'next',
@@ -3725,7 +3720,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
 
     await supervisor.reapDrainedGenerations();
 
-    expect(supervisor.state.generations.old.status).toBe('stopped');
+    expect(supervisor.state.generations.old.status).toBe('draining');
   });
 
   it('does not retain a disconnected peer owner beyond fixed swap grace', async () => {

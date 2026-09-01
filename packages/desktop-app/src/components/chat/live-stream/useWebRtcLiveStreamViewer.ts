@@ -74,11 +74,17 @@ import {
 } from './cloudflareRealtimeViewer';
 import {
   buildCloudflareRealtimeViewerHandoffKey,
-  claimCloudflareRealtimeViewer,
+  claimPendingCloudflareRealtimeViewer,
   consumeCloudflareRealtimeViewerHandoffRequest,
   parkCloudflareRealtimeViewer,
 } from './cloudflareRealtimeViewerHandoff';
-import { nextRemoteDesktopInputControlUiState } from './remoteDesktopInputControl';
+import {
+  buildMobileRemoteDesktopControlLeaseKey,
+  clearMobileRemoteDesktopControlLease,
+  nextRemoteDesktopInputControlUiState,
+  rememberMobileRemoteDesktopControlLease,
+  shouldRestoreMobileRemoteDesktopControlLease,
+} from './remoteDesktopInputControl';
 
 const WEBRTC_CREATE_SESSION_TIMEOUT_MS = 20_000;
 const MOBILE_WEBRTC_CREATE_SESSION_TIMEOUT_MS = 60_000;
@@ -1188,6 +1194,16 @@ export const useWebRtcLiveStreamViewer = ({
           streamId: normalizedStreamId.trim(),
           workspaceId: workspaceId.trim(),
         };
+        const viewerEmail = getRemoteUserEmail();
+        const mobileControlLeaseKey = isMobileWebRtcClient()
+          ? buildMobileRemoteDesktopControlLeaseKey({
+              deviceId: scope.deviceId,
+              streamId: scope.streamId,
+              viewerEmail,
+            })
+          : null;
+        const mobileControlLeaseStorage =
+          typeof window === 'undefined' ? null : window.localStorage;
         const bindings = createDefaultCloudflareRealtimeViewerBindings(scope);
         const viewerEventHandlers: CloudflareRealtimeViewerEventHandlers = {
           onDisconnectDiagnostic: diagnostic => {
@@ -1251,6 +1267,21 @@ export const useWebRtcLiveStreamViewer = ({
               takeControlRequestedAt: takeControlRequestedAtRef.current,
             });
             takeControlRequestedAtRef.current = next.takeControlRequestedAt;
+            if (next.state.hasControl) {
+              rememberMobileRemoteDesktopControlLease({
+                key: mobileControlLeaseKey,
+                storage: mobileControlLeaseStorage,
+              });
+            } else if (
+              next.state.ownerEmail &&
+              viewerEmail &&
+              next.state.ownerEmail.toLowerCase() !== viewerEmail.toLowerCase()
+            ) {
+              clearMobileRemoteDesktopControlLease({
+                key: mobileControlLeaseKey,
+                storage: mobileControlLeaseStorage,
+              });
+            }
             setDesktopInputControl?.(next.state);
           },
           onSession: realtimeSessionId => {
@@ -1319,14 +1350,17 @@ export const useWebRtcLiveStreamViewer = ({
           deviceId: scope.deviceId,
           streamId: scope.streamId,
         });
-        const handedOffViewer = claimCloudflareRealtimeViewer(handoffKey);
+        // The replacement presentation can mount before React runs the source
+        // presentation's effect cleanup. Give that source a short bounded window
+        // to park its live viewer instead of racing ahead with a second peer.
+        const handedOffViewer = await claimPendingCloudflareRealtimeViewer(handoffKey);
         const viewer =
           handedOffViewer ??
           new CloudflareRealtimeViewer({
             api: bindings.api,
             correlationId: `viewer:${scope.deviceId}:${scope.streamId}:${Date.now()}`,
             getSource: () => bindings.getViewerSource(scope),
-            viewerEmail: getRemoteUserEmail(),
+            viewerEmail,
             ...viewerEventHandlers,
           });
         viewer.replaceEventHandlers(viewerEventHandlers);
@@ -1354,6 +1388,17 @@ export const useWebRtcLiveStreamViewer = ({
           });
         } else {
           await viewer.connect();
+        }
+        if (
+          typeof document !== 'undefined' &&
+          document.visibilityState === 'visible' &&
+          shouldRestoreMobileRemoteDesktopControlLease({
+            key: mobileControlLeaseKey,
+            storage: mobileControlLeaseStorage,
+          })
+        ) {
+          takeControlRequestedAtRef.current = Date.now();
+          viewer.takeControl();
         }
         return;
       }
@@ -2905,11 +2950,13 @@ export const useWebRtcLiveStreamViewer = ({
           hadPeer: Boolean(webRtcPeerRef.current),
           inputReadyState: webRtcInputReliableChannelRef.current?.readyState ?? null,
         });
-        console.info('[WebRTCLiveStreamWindow] Keeping WebRTC viewer across a hidden tab', {
+        stopWebRtcViewer({
+          reason: 'viewer-inactive',
+          preserveRemoteStream: false,
+        });
+        console.info('[WebRTCLiveStreamWindow] Released hidden WebRTC viewer', {
           sessionId,
           streamId,
-          connectionState: webRtcPeerRef.current?.connectionState ?? null,
-          inputReadyState: webRtcInputReliableChannelRef.current?.readyState ?? null,
         });
         return;
       }

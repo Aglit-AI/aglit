@@ -1058,6 +1058,49 @@ describe('CloudflareRealtimeViewer control plane', () => {
     }
   });
 
+  it('keeps takeover pending when the first data-channel send fails under load', async () => {
+    jest.useFakeTimers({ now: 1_700_000_000_000 });
+    try {
+      const peer = makePeer();
+      const api = createViewerSessionApi();
+      const viewer = new CloudflareRealtimeViewer({
+        api,
+        correlationId: 'viewer:take-control-send-failure',
+        createPeer: () => peer as unknown as RTCPeerConnection,
+        getSource: async () => ({
+          publisherSessionId: 'publisher-media',
+          videoTrackName: 'desktop-video',
+        }),
+      });
+
+      await viewer.connect();
+      const channel = getInputChannel(peer)!;
+      const restartControlPlane = jest
+        .spyOn(viewer as any, 'restartControlPlane')
+        .mockResolvedValue(undefined);
+      channel.send.mockImplementationOnce(() => {
+        throw new Error('SCTP temporarily congested');
+      });
+
+      expect(() => viewer.takeControl()).not.toThrow();
+      expect(restartControlPlane).toHaveBeenCalledWith('take-control-send-failed');
+      await jest.advanceTimersByTimeAsync(750);
+
+      expect(
+        channel.send.mock.calls.filter(([value]) => {
+          try {
+            return JSON.parse(String(value)).type === 'takeControl';
+          } catch {
+            return false;
+          }
+        })
+      ).toHaveLength(2);
+      await viewer.close();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('keeps a healthy media session after a missed input heartbeat', async () => {
     jest.useFakeTimers({ now: 1_700_000_000_000 });
     try {

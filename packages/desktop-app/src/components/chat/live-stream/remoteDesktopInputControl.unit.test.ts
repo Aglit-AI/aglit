@@ -1,12 +1,80 @@
 import {
+  buildMobileRemoteDesktopControlLeaseKey,
+  clearMobileRemoteDesktopControlLease,
   formatRemoteDesktopControlBanner,
   nextRemoteDesktopControlOwner,
   nextRemoteDesktopInputControlUiState,
+  shouldShowRemoteDesktopControlBanner,
+  shouldRestoreMobileRemoteDesktopControlLease,
+  rememberMobileRemoteDesktopControlLease,
   viewerHasRemoteDesktopControl,
   viewerReclaimsRemoteDesktopControlOnHello,
 } from './remoteDesktopInputControl';
 
 describe('remote desktop input control', () => {
+  it('restores an unexpired physical-mobile control lease and clears expiry', () => {
+    const values = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => values.get(key) ?? null,
+      removeItem: (key: string) => {
+        values.delete(key);
+      },
+      setItem: (key: string, value: string) => {
+        values.set(key, value);
+      },
+    };
+    const key = buildMobileRemoteDesktopControlLeaseKey({
+      deviceId: 'device-1',
+      streamId: 'display-1',
+      viewerEmail: 'Allen@aglit.ai',
+    });
+    expect(key).toBe(
+      'aglit-mobile-desktop-control:allen%40aglit.ai:device-1:display-1'
+    );
+    rememberMobileRemoteDesktopControlLease({ key, now: 1_000, storage });
+    expect(
+      shouldRestoreMobileRemoteDesktopControlLease({ key, now: 2_000, storage })
+    ).toBe(true);
+    expect(
+      shouldRestoreMobileRemoteDesktopControlLease({
+        key,
+        now: 10 * 60_000 + 1_001,
+        storage,
+      })
+    ).toBe(false);
+    rememberMobileRemoteDesktopControlLease({ key, now: 2_000, storage });
+    clearMobileRemoteDesktopControlLease({ key, storage });
+    expect(shouldRestoreMobileRemoteDesktopControlLease({ key, now: 2_001, storage })).toBe(
+      false
+    );
+  });
+
+  it('shows control ownership on mobile only when the stream is fullscreen', () => {
+    const warning = 'maya@aglit.ai is controlling this desktop';
+
+    expect(
+      shouldShowRemoteDesktopControlBanner({
+        warning,
+        mobileClient: true,
+        isFullscreenLike: false,
+      })
+    ).toBe(false);
+    expect(
+      shouldShowRemoteDesktopControlBanner({
+        warning,
+        mobileClient: true,
+        isFullscreenLike: true,
+      })
+    ).toBe(true);
+    expect(
+      shouldShowRemoteDesktopControlBanner({
+        warning,
+        mobileClient: false,
+        isFullscreenLike: false,
+      })
+    ).toBe(true);
+  });
+
   it('does not let another tab of the same account dispatch while one tab has exclusive input', () => {
     expect(
       viewerHasRemoteDesktopControl({
@@ -164,12 +232,15 @@ describe('remote desktop input control', () => {
     ).toBe(false);
   });
 
-  it('keeps a live viewer in control until another viewer explicitly takes control', () => {
+  it('keeps an active viewer in control until another viewer explicitly takes control', () => {
     expect(
       viewerReclaimsRemoteDesktopControlOnHello({
         connectedEmails: ['allen@aglit.ai'],
+        connectedViewerCount: 2,
         ownerEmail: 'allen@aglit.ai',
+        ownerViewerActive: true,
         ownerViewerSessionId: 'viewer-before-background',
+        resolvedViewerCount: 2,
         viewerEmail: 'Allen@aglit.ai',
         viewerSessionId: 'viewer-after-foreground',
       })
@@ -177,8 +248,38 @@ describe('remote desktop input control', () => {
     expect(
       viewerReclaimsRemoteDesktopControlOnHello({
         connectedEmails: ['allen@aglit.ai', 'maya@aglit.ai'],
+        connectedViewerCount: 2,
         ownerEmail: 'allen@aglit.ai',
+        ownerViewerActive: false,
         ownerViewerSessionId: 'viewer-before-background',
+        resolvedViewerCount: 2,
+        viewerEmail: 'allen@aglit.ai',
+        viewerSessionId: 'viewer-after-foreground',
+      })
+    ).toBe(false);
+  });
+
+  it('lets the sole resolved owner account reclaim a suspended live session', () => {
+    expect(
+      viewerReclaimsRemoteDesktopControlOnHello({
+        connectedEmails: ['allen@aglit.ai'],
+        connectedViewerCount: 2,
+        ownerEmail: 'allen@aglit.ai',
+        ownerViewerActive: false,
+        ownerViewerSessionId: 'viewer-before-background',
+        resolvedViewerCount: 2,
+        viewerEmail: 'Allen@aglit.ai',
+        viewerSessionId: 'viewer-after-foreground',
+      })
+    ).toBe(true);
+    expect(
+      viewerReclaimsRemoteDesktopControlOnHello({
+        connectedEmails: ['allen@aglit.ai'],
+        connectedViewerCount: 2,
+        ownerEmail: 'allen@aglit.ai',
+        ownerViewerActive: false,
+        ownerViewerSessionId: 'viewer-before-background',
+        resolvedViewerCount: 1,
         viewerEmail: 'allen@aglit.ai',
         viewerSessionId: 'viewer-after-foreground',
       })

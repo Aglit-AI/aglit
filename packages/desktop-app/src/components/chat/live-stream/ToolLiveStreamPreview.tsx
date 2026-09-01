@@ -57,6 +57,8 @@ interface ToolLiveStreamPreviewProps {
   terminalSessionId?: string | null;
   /** Captured terminal output used while live PTY or archived ANSI content is unavailable. */
   terminalContent?: string | null;
+  /** Standard terminal chrome title, including terminal type and executed command when known. */
+  terminalHeaderTitle?: string | null;
   /** Function to resolve stream by ID */
   resolveStreamById?: (id: string) => LiveStream | null;
   /** Function to resolve asset URLs */
@@ -88,6 +90,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   streamSessionId,
   terminalSessionId,
   terminalContent,
+  terminalHeaderTitle,
   resolveStreamById,
   resolveAssetUrl,
   preferLiveStreamFrames = false,
@@ -726,6 +729,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
                   className="h-full w-full"
                   variant="compact"
                   title={
+                    terminalHeaderTitle ||
                     liveStreamEntry?.displayName ||
                     streamLabel ||
                     t('liveStream.preview.terminalTitle')

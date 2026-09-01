@@ -461,22 +461,41 @@ export class ScreenCaptureKitWorker {
     }
 
     await new Promise<void>(resolve => {
+      let settled = false;
+      let forceKillTimer: NodeJS.Timeout | null = null;
+      let abandonTimer: NodeJS.Timeout | null = null;
       const cleanup = () => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        if (forceKillTimer) {
+          clearTimeout(forceKillTimer);
+        }
+        if (abandonTimer) {
+          clearTimeout(abandonTimer);
+        }
         child.removeAllListeners();
         resolve();
       };
       child.once('exit', cleanup);
       try {
         child.kill('SIGTERM');
-        setTimeout(() => {
-          if (!child.killed) {
+        forceKillTimer = setTimeout(() => {
+          // `child.killed` only means Node delivered a signal; it does not mean the
+          // process exited. Check the actual exit state so a helper which ignores
+          // SIGTERM cannot survive every restart and accumulate across HMR cycles.
+          if (!settled && child.exitCode == null) {
             try {
               child.kill('SIGKILL');
             } catch {
               // ignore
             }
           }
-        }, 1500).unref?.();
+          abandonTimer = setTimeout(cleanup, 500);
+          abandonTimer.unref?.();
+        }, 1500);
+        forceKillTimer.unref?.();
       } catch {
         cleanup();
       }
@@ -861,9 +880,10 @@ export class ScreenCaptureKitWorker {
         if (Number.isFinite(ppid) && ppid === process.pid) {
           continue;
         }
-        // Managed rollouts can run ready and draining generations side by side. Their helpers
-        // are not orphans; killing them causes cross-generation EPIPE/restart churn.
-        if (!Number.isFinite(ppid) || ppid !== 1) {
+        // A process owns one ScreenCaptureKit worker. Helpers from another runtime generation
+        // have a different parent and must remain untouched, while same-parent helpers left by
+        // HMR/restarts are stale and otherwise accumulate indefinitely.
+        if (!Number.isFinite(ppid) || (ppid !== process.pid && ppid !== 1)) {
           continue;
         }
 

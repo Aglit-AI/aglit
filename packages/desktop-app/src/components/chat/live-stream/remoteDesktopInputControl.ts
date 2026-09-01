@@ -13,6 +13,95 @@ export type RemoteDesktopInputControlUiState = {
   viewerSessionId?: string | null;
 };
 
+const MOBILE_REMOTE_DESKTOP_CONTROL_LEASE_TTL_MS = 10 * 60_000;
+const MOBILE_REMOTE_DESKTOP_CONTROL_LEASE_PREFIX = 'aglit-mobile-desktop-control';
+
+type RemoteDesktopControlLeaseStorage = Pick<Storage, 'getItem' | 'removeItem' | 'setItem'>;
+
+export const buildMobileRemoteDesktopControlLeaseKey = (input: {
+  deviceId: string;
+  streamId: string;
+  viewerEmail?: string | null;
+}): string | null => {
+  const viewerEmail = normalizeRemoteDesktopViewerEmail(input.viewerEmail);
+  const deviceId = input.deviceId.trim();
+  const streamId = input.streamId.trim();
+  if (!viewerEmail || !deviceId || !streamId) {
+    return null;
+  }
+  return [
+    MOBILE_REMOTE_DESKTOP_CONTROL_LEASE_PREFIX,
+    encodeURIComponent(viewerEmail.toLowerCase()),
+    encodeURIComponent(deviceId),
+    encodeURIComponent(streamId),
+  ].join(':');
+};
+
+export const rememberMobileRemoteDesktopControlLease = (input: {
+  key: string | null;
+  now?: number;
+  storage?: RemoteDesktopControlLeaseStorage | null;
+}): void => {
+  if (!input.key || !input.storage) {
+    return;
+  }
+  try {
+    input.storage.setItem(
+      input.key,
+      JSON.stringify({
+        expiresAt: (input.now ?? Date.now()) + MOBILE_REMOTE_DESKTOP_CONTROL_LEASE_TTL_MS,
+      })
+    );
+  } catch {
+    // Storage can be unavailable in hardened/private WebViews. Control still works manually.
+  }
+};
+
+export const clearMobileRemoteDesktopControlLease = (input: {
+  key: string | null;
+  storage?: RemoteDesktopControlLeaseStorage | null;
+}): void => {
+  if (!input.key || !input.storage) {
+    return;
+  }
+  try {
+    input.storage.removeItem(input.key);
+  } catch {
+    // Ignore unavailable storage.
+  }
+};
+
+export const shouldRestoreMobileRemoteDesktopControlLease = (input: {
+  key: string | null;
+  now?: number;
+  storage?: RemoteDesktopControlLeaseStorage | null;
+}): boolean => {
+  if (!input.key || !input.storage) {
+    return false;
+  }
+  try {
+    const raw = input.storage.getItem(input.key);
+    if (!raw) {
+      return false;
+    }
+    const parsed = JSON.parse(raw) as { expiresAt?: unknown };
+    const expiresAt = typeof parsed.expiresAt === 'number' ? parsed.expiresAt : 0;
+    if (expiresAt <= (input.now ?? Date.now())) {
+      input.storage.removeItem(input.key);
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+export const shouldShowRemoteDesktopControlBanner = (input: {
+  warning: string | null;
+  mobileClient: boolean;
+  isFullscreenLike: boolean;
+}): boolean => Boolean(input.warning) && (!input.mobileClient || input.isFullscreenLike);
+
 export const viewerHasRemoteDesktopControl = (input: {
   ownerEmail: string | null;
   ownerViewerSessionId: string | null;
@@ -86,8 +175,11 @@ export const nextRemoteDesktopControlOwner = (input: {
 
 export const viewerReclaimsRemoteDesktopControlOnHello = (input: {
   connectedEmails?: readonly string[];
+  connectedViewerCount?: number;
   ownerEmail: string | null;
+  ownerViewerActive?: boolean;
   ownerViewerSessionId: string | null;
+  resolvedViewerCount?: number;
   viewerEmail?: string | null;
   viewerSessionId: string;
 }): boolean => {
@@ -97,10 +189,26 @@ export const viewerReclaimsRemoteDesktopControlOnHello = (input: {
   const viewerEmail = normalizeRemoteDesktopViewerEmail(input.viewerEmail);
   const ownerEmail = normalizeRemoteDesktopViewerEmail(input.ownerEmail);
   if (input.ownerViewerSessionId) {
-    // A live viewer owns the input seat until it disconnects or another viewer explicitly
-    // requests Take control. Multiple tabs/devices commonly share one account email, so email
-    // equality must never let a background viewer steal the seat during its hello handshake.
-    return false;
+    if (input.ownerViewerActive !== false) {
+      // A viewer that is still producing input heartbeats owns the seat. This prevents a
+      // background same-account tab from stealing control with a delayed hello.
+      return false;
+    }
+    const connectedEmails = uniqueRemoteDesktopViewerEmails(input.connectedEmails ?? []);
+    const connectedViewerCount = input.connectedViewerCount ?? connectedEmails.length;
+    const resolvedViewerCount = input.resolvedViewerCount ?? connectedEmails.length;
+    const everyConnectedViewerMatchesOwner =
+      Boolean(ownerEmail) &&
+      connectedViewerCount > 0 &&
+      resolvedViewerCount === connectedViewerCount &&
+      connectedEmails.length === 1 &&
+      connectedEmails[0]?.toLowerCase() === ownerEmail?.toLowerCase();
+    return Boolean(
+      viewerEmail &&
+        ownerEmail &&
+        viewerEmail.toLowerCase() === ownerEmail.toLowerCase() &&
+        everyConnectedViewerMatchesOwner
+    );
   }
   return (
     !ownerEmail || Boolean(viewerEmail && ownerEmail.toLowerCase() === viewerEmail.toLowerCase())

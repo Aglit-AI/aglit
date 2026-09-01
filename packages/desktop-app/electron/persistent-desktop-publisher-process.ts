@@ -40,6 +40,28 @@ export const canReusePersistentDesktopPublisher = (
     current.windowId === next.windowId &&
     (current.publicApiBaseUrl || '') === (next.publicApiBaseUrl || '')
   );
+
+export const isSamePersistentDesktopPublisherOrchestration = (
+  current: PersistentDesktopPublisherOrchestration | undefined,
+  next: PersistentDesktopPublisherOrchestration
+): boolean =>
+  Boolean(
+    current &&
+    current.agentId === next.agentId &&
+    current.deviceId === next.deviceId &&
+    current.displayId === next.displayId &&
+    current.streamId === next.streamId &&
+    current.streamType === next.streamType &&
+    current.sessionId === next.sessionId &&
+    current.workspaceId === next.workspaceId &&
+    current.appId === next.appId &&
+    current.appName === next.appName &&
+    current.windowId === next.windowId &&
+    current.windowTitle === next.windowTitle &&
+    current.viewerSessionId === next.viewerSessionId &&
+    current.forceRestart === next.forceRestart &&
+    (current.publicApiBaseUrl || '') === (next.publicApiBaseUrl || '')
+  );
 import { resolvePersistentPublisherPublicApiBaseUrl } from './persistent-desktop-publisher-public-api';
 import {
   readManagedDeviceIdentity,
@@ -50,11 +72,7 @@ type BrowserWindowConstructor = new (
   options: Electron.BrowserWindowConstructorOptions
 ) => ElectronBrowserWindow;
 
-const PACKAGED_ELECTRON_ARTIFACT_SEGMENTS = [
-  'dist-electron',
-  'desktop-app',
-  'electron',
-] as const;
+const PACKAGED_ELECTRON_ARTIFACT_SEGMENTS = ['dist-electron', 'desktop-app', 'electron'] as const;
 
 const resolvePackagedResourcesRoot = (appPath: string): string | null => {
   if (appPath.endsWith('.app')) {
@@ -73,10 +91,7 @@ const resolvePackagedResourcesRoot = (appPath: string): string | null => {
   return null;
 };
 
-const packagedPublisherArtifactCandidates = (
-  resourcesRoot: string,
-  filename: string
-): string[] => {
+const packagedPublisherArtifactCandidates = (resourcesRoot: string, filename: string): string[] => {
   const archivedArtifact = path.join(
     resourcesRoot,
     'app.asar',
@@ -169,6 +184,14 @@ class ElectronPublisherProcess implements PersistentDesktopPublisherProcess {
       this.published && canReusePersistentDesktopPublisher(this.desired, request);
     this.desired = request;
     const requestKey = this.requestKey(request);
+    const existingRequest = this.requests.get(requestKey);
+    if (
+      this.published &&
+      this.readyRequests.has(requestKey) &&
+      isSamePersistentDesktopPublisherOrchestration(existingRequest, request)
+    ) {
+      return;
+    }
     this.requests.set(requestKey, request);
     this.readyRequests.delete(requestKey);
     // Readiness is also the acknowledgement that the renderer accepted this

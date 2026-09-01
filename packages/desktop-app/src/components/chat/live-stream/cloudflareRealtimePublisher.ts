@@ -601,7 +601,15 @@ export class CloudflareRealtimePublisher {
         } satisfies RemoteDesktopInputAck)
       );
     };
-    return Promise.resolve(this.options.onInput(packet, viewerSessionId))
+    // The Cloudflare DataChannel is ordered, so preserve that ordering through native dispatch.
+    // Keeping volatile input on a separate async lane allowed a slow move to overtake a click or
+    // key even though it arrived first. The in-flight marker still coalesces subsequent motion to
+    // its latest sample while this shared tail is busy.
+    const relayInput = (): Promise<void> =>
+      Promise.resolve(this.options.onInput(packet, viewerSessionId));
+    const dispatch = this.inputDispatchTail.catch(() => undefined).then(relayInput);
+    this.inputDispatchTail = dispatch.catch(() => undefined);
+    return dispatch
       .then(() => acknowledge('accepted'))
       .catch(error => {
         acknowledge('failed');

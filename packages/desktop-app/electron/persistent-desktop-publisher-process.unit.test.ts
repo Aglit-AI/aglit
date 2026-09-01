@@ -4,6 +4,7 @@ import * as path from 'path';
 
 import {
   canReusePersistentDesktopPublisher,
+  isSamePersistentDesktopPublisherOrchestration,
   isPersistentDesktopPublisherPeerCapacityFailure,
   isPersistentDesktopPublisherReadyStatus,
   resolvePersistentDesktopPublisherArtifact,
@@ -70,6 +71,27 @@ describe('persistent desktop publisher process readiness', () => {
         { ...current, publicApiBaseUrl: 'http://127.0.0.1:8787' },
         current
       )
+    ).toBe(false);
+  });
+
+  it('deduplicates only identical orchestration requests', () => {
+    const request = {
+      agentId: 'agent-1',
+      deviceId: 'device-1',
+      workspaceId: 'workspace-1',
+      sessionId: 'chat-1',
+      streamId: 'display-1',
+      streamType: 'desktop' as const,
+      displayId: 1,
+      viewerSessionId: 'viewer-1',
+    };
+
+    expect(isSamePersistentDesktopPublisherOrchestration(request, { ...request })).toBe(true);
+    expect(
+      isSamePersistentDesktopPublisherOrchestration(request, {
+        ...request,
+        viewerSessionId: 'viewer-2',
+      })
     ).toBe(false);
   });
 

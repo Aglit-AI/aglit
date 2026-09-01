@@ -119,6 +119,39 @@ describe('CloudflareRealtimePublisher reliable input acknowledgements', () => {
     expect(inputChannel.send).toHaveBeenCalledWith(
       expect.stringContaining('"inputDebugId":"key-2"')
     );
+
+    onInput.mockReset();
+    let resolveMove: (() => void) | undefined;
+    onInput
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>(resolve => {
+            resolveMove = resolve;
+          })
+      )
+      .mockResolvedValue(undefined);
+    onInputMessage?.({
+      data: JSON.stringify({ type: 'move', x: 1, y: 1, viewerSessionId: 'viewer-1', seq: 3 }),
+    });
+    onInputMessage?.({
+      data: JSON.stringify({ type: 'move', x: 2, y: 2, viewerSessionId: 'viewer-1', seq: 4 }),
+    });
+    onInputMessage?.({
+      data: JSON.stringify({
+        type: 'click',
+        x: 2,
+        y: 2,
+        viewerSessionId: 'viewer-1',
+        inputDebugId: 'click-5',
+        seq: 5,
+      }),
+    });
+    await flushMicrotasks();
+    expect(onInput.mock.calls.map(([packet]) => packet.seq)).toEqual([3]);
+
+    resolveMove?.();
+    await flushMicrotasks();
+    expect(onInput.mock.calls.map(([packet]) => packet.seq)).toEqual([3, 5, 4]);
     await publisher.close();
   });
 });

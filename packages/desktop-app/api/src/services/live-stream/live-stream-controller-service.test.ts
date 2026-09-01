@@ -278,6 +278,131 @@ describe('LiveStreamControllerService metadata hint extraction', () => {
 });
 
 describe('LiveStreamControllerService action metadata persistence', () => {
+  const createService = (state: Record<string, any>) => {
+    const updateStream = jest.fn(
+      (_agentId: string, _sessionId: string, streamId: string, update: object) => {
+        state[streamId] = { ...state[streamId], ...update };
+      }
+    );
+    const service = Object.create(LiveStreamControllerService.prototype) as any;
+    service.streamStateRepository = {
+      loadState: jest.fn().mockReturnValue(state),
+      updateStream,
+    };
+    service.broadcastAnnotationEvent = jest.fn().mockResolvedValue(undefined);
+    return { service, updateStream };
+  };
+
+  it('uses the tool reason when a query stream only has its generated id as a name', async () => {
+    const state: Record<string, any> = {
+      'aglit-query-session-1': {
+        streamId: 'aglit-query-session-1',
+        streamType: 'terminal',
+        appId: 'terminal',
+        appName: 'Terminal',
+        windowId: 'aglit-query-session-1',
+        windowName: 'aglit-query-session-1',
+        displayName: 'aglit-query-session-1',
+        createdAt: 1,
+        updatedAt: 1,
+        annotations: [],
+      },
+    };
+    const { service } = createService(state);
+
+    await service.annotateLiveStreamWithAction(
+      'root-agent',
+      'session-1',
+      'aglit-query-session-1',
+      {
+        _meta: {
+          action: 'query',
+          appId: 'terminal',
+          toolId: 'p1_terminal',
+          toolReason: 'Inspect the terminal query output',
+          windowId: 'aglit-query-session-1',
+        },
+      },
+      'terminal'
+    );
+
+    expect(state['aglit-query-session-1'].displayName).toBe('Inspect the terminal query output');
+  });
+
+  it('uses the tool reason for other streams whose display name is a generated id', async () => {
+    const state: Record<string, any> = {
+      'browser-stream-session-1': {
+        streamId: 'browser-stream-session-1',
+        streamType: 'browser',
+        appId: 'browser',
+        appName: 'Browser',
+        windowId: 'browser-stream-session-1',
+        windowName: 'Window',
+        displayName: 'browser-stream-session-1',
+        createdAt: 1,
+        updatedAt: 1,
+        annotations: [],
+      },
+    };
+    const { service } = createService(state);
+
+    await service.annotateLiveStreamWithAction(
+      'root-agent',
+      'session-1',
+      'browser-stream-session-1',
+      {
+        _meta: {
+          action: 'navigate',
+          appId: 'browser',
+          toolId: 'p1_browser',
+          toolReason: 'Open the account settings page',
+          windowId: 'browser-stream-session-1',
+        },
+      },
+      'browser'
+    );
+
+    expect(state['browser-stream-session-1'].displayName).toBe(
+      'Open the account settings page'
+    );
+  });
+
+  it('does not replace an existing descriptive display name with a later tool reason', async () => {
+    const state: Record<string, any> = {
+      'aglit-query-session-1': {
+        streamId: 'aglit-query-session-1',
+        streamType: 'terminal',
+        appId: 'terminal',
+        appName: 'Terminal',
+        windowId: 'aglit-query-session-1',
+        windowName: 'aglit-query-session-1',
+        displayName: 'Inspect the terminal query output',
+        createdAt: 1,
+        updatedAt: 1,
+        annotations: [],
+      },
+    };
+    const { service } = createService(state);
+
+    await service.annotateLiveStreamWithAction(
+      'root-agent',
+      'session-1',
+      'aglit-query-session-1',
+      {
+        _meta: {
+          action: 'query',
+          appId: 'terminal',
+          toolId: 'p1_terminal',
+          toolReason: 'Run a second repository search',
+          windowId: 'aglit-query-session-1',
+        },
+      },
+      'terminal'
+    );
+
+    expect(state['aglit-query-session-1'].displayName).toBe('Inspect the terminal query output');
+  });
+
   it('keeps the terminal opening reason as the display name after later actions', async () => {
     const existingStream = {
       streamId: 'terminal-1',
@@ -291,17 +416,7 @@ describe('LiveStreamControllerService action metadata persistence', () => {
       annotations: [],
     };
     const state: Record<string, any> = { 'terminal-1': existingStream };
-    const updateStream = jest.fn(
-      (_agentId: string, _sessionId: string, streamId: string, update: object) => {
-        state[streamId] = { ...state[streamId], ...update };
-      }
-    );
-    const service = Object.create(LiveStreamControllerService.prototype) as any;
-    service.streamStateRepository = {
-      loadState: jest.fn().mockReturnValue(state),
-      updateStream,
-    };
-    service.broadcastAnnotationEvent = jest.fn().mockResolvedValue(undefined);
+    const { service, updateStream } = createService(state);
 
     await service.annotateLiveStreamWithAction(
       'root-agent',

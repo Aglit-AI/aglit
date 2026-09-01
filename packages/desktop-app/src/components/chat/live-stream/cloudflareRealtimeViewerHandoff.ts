@@ -25,8 +25,8 @@ export const requestCloudflareRealtimeViewerHandoff = (scope: ViewerHandoffScope
 
 export const consumeCloudflareRealtimeViewerHandoffRequest = (key: string): boolean => {
   const expiresAt = requestedSourceHandoffs.get(key) ?? 0;
-  requestedSourceHandoffs.delete(key);
   if (expiresAt < Date.now()) {
+    requestedSourceHandoffs.delete(key);
     return false;
   }
   return true;
@@ -44,9 +44,15 @@ export const parkCloudflareRealtimeViewer = (
 ): void => {
   const existing = parkedViewers.get(key);
   if (existing) {
-    clearTimeout(existing.cleanupTimer);
     if (existing.viewer !== viewer) {
+      if (existing.viewer.handoffMediaPriority > viewer.handoffMediaPriority) {
+        void viewer.close();
+        return;
+      }
+      clearTimeout(existing.cleanupTimer);
       void existing.viewer.close();
+    } else {
+      clearTimeout(existing.cleanupTimer);
     }
   }
 
@@ -73,5 +79,29 @@ export const claimCloudflareRealtimeViewer = (key: string): CloudflareRealtimeVi
     void parked.viewer.close();
     return null;
   }
+  requestedSourceHandoffs.delete(key);
   return parked.viewer;
+};
+
+export const claimPendingCloudflareRealtimeViewer = async (
+  key: string,
+  waitMs = 250
+): Promise<CloudflareRealtimeViewer | null> => {
+  const claimed = claimCloudflareRealtimeViewer(key);
+  if (claimed || !consumeCloudflareRealtimeViewerHandoffRequest(key) || waitMs <= 0) {
+    return claimed;
+  }
+
+  const deadline = Date.now() + waitMs;
+  while (Date.now() < deadline) {
+    await new Promise<void>(resolve => setTimeout(resolve, 16));
+    const parked = claimCloudflareRealtimeViewer(key);
+    if (parked) {
+      return parked;
+    }
+    if (!consumeCloudflareRealtimeViewerHandoffRequest(key)) {
+      return null;
+    }
+  }
+  return claimCloudflareRealtimeViewer(key);
 };

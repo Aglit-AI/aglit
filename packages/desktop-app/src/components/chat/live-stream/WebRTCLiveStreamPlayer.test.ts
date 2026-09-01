@@ -3,12 +3,25 @@ import { shouldUseEmbeddedDesktopFullBleedLayout } from './embeddedDesktopStream
 import { getLatestVisualFramePath } from './webRtcLiveStreamPlayerFrames';
 import { shouldShowWebRtcFallbackFrame } from './webRtcLiveStreamRenderState';
 import { resolveLocalCursorCss, shouldRenderLocalCursorOverlay } from './localCursorOverlay';
+import { resolveDesktopControlBannerTopClassName } from './mobileStreamControlLayout';
 import { resolveTinyLandscapeContentGeometry } from './streamViewportGeometry';
 import {
   resolveContainedDesktopSurfaceSize,
   resolveContainedDesktopVideoGeometry,
   resolveStableDesktopSurfaceAspectRatio,
 } from './webRtcDesktopSurfaceSizing';
+
+describe('resolveDesktopControlBannerTopClassName', () => {
+  it('keeps the ownership controls below the native mobile safe area', () => {
+    expect(resolveDesktopControlBannerTopClassName(true)).toBe(
+      'top-[max(3.75rem,calc(var(--aglit-native-safe-area-top,env(safe-area-inset-top,0px))+0.5rem))]'
+    );
+  });
+
+  it('preserves the desktop banner position', () => {
+    expect(resolveDesktopControlBannerTopClassName(false)).toBe('top-4');
+  });
+});
 
 describe('shouldUseTinyLandscapeVisualStreamLayout', () => {
   const portraitPhone = { width: 390, height: 844 };

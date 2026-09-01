@@ -292,6 +292,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
           workspaceId: 'workspace-1',
           sessionId: 'chat-1',
           streamType: 'desktop',
+          publicApiBaseUrl: 'https://app.aglit.ai',
         });
         if (orchestrationAttempts === 1) {
           return new Response(JSON.stringify({ error: 'generation_promoting' }), {
@@ -1222,6 +1223,44 @@ describe('remote desktop Cloudflare Realtime routes', () => {
       publisherSessionId: 'persistent-publisher',
       videoTrackName: 'desktop-video',
     });
+  });
+
+  it('wakes the publisher without restarting it when source discovery is still pending', async () => {
+    const env = await createEnv();
+    const backgroundPromises: Promise<unknown>[] = [];
+    const executionCtx: ExecutionContext = {
+      waitUntil: promise => backgroundPromises.push(promise),
+      passThroughOnException: () => {},
+      props: {},
+    };
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      expect(request.url).toContain('/system/remote-desktop/realtime/publisher/orchestrate');
+      const orchestrationRequest = await request.json();
+      expect(orchestrationRequest).toMatchObject({
+        deviceId: 'device-1',
+        streamId: 'stream-1',
+      });
+      expect(orchestrationRequest).not.toHaveProperty('forceRestart');
+      return new Response(JSON.stringify({ success: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+    try {
+      const response = await createApp().request(
+        'https://app.aglit.ai/remote-access/api/devices/device-1/workspaces/workspace-1/chats/viewer-chat/remote-desktop/realtime/agents/agent-1/viewer-source?streamId=stream-1',
+        viewerGetRequest(),
+        env,
+        executionCtx
+      );
+      expect(response.status).toBe(404);
+      await expect(response.json()).resolves.toMatchObject({ error: 'publisher_not_ready' });
+      await Promise.all(backgroundPromises);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 
   it('keeps full orchestration managed-device only', async () => {

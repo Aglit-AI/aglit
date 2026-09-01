@@ -125,10 +125,9 @@ fetch target auth, workspace context, and runtime keys
 Mini-chat minimize is a layout-only state change. The chat dialog and its active media viewer stay
 mounted while the body is hidden, so minimizing and restoring cannot tear down WebRTC.
 
-Expanding a mini chat into the main chat panel, returning it to the dock, or changing between
-thumbnail, split, stacked, and fullscreen layouts keeps the same `ChatDialog`, live-stream React
-subtree, media element, viewer peer, and input channel mounted. A portal host owns the subtree and
-reparents its stable DOM container between layout targets. The move may animate, but it never
+Changing between thumbnail, split, stacked, and fullscreen layouts within one `ChatDialog` keeps
+the live-stream React subtree, media element, viewer peer, and input channel mounted. A stable host
+owns the subtree and moves its bounds between layout targets. The move may animate, but it never
 creates a competing viewer or renegotiates the stream.
 
 ```text
@@ -141,9 +140,13 @@ one mounted ChatDialog + viewer + video + input channel
         +-------- move the same portal host --------+
 ```
 
-The viewer handoff cache remains a bounded recovery path for genuine React ownership changes. It is
-not the normal mini/fullscreen transition path. Closing a chat or navigating away without a
-matching owner closes the viewer normally.
+Expanding a docked mini chat into the concrete chat route, or returning that route to the dock,
+changes `ChatDialog` ownership. Before navigation, the presentation requests a bounded handoff
+keyed by device and stream. All source owners in that React cleanup batch may offer their reusable
+viewer; the cache retains the candidate with a live video track. The destination claims that same
+viewer, peer, `MediaStream`, and input channel and replaces only its React event handlers. Claiming
+ends the handoff window. Closing a chat or navigating away without a matching destination closes
+the viewer normally.
 
 Cloudflare input and video share one viewer peer, while the device publisher remains persistent and
 shared across all viewers. If the negotiated input DataChannel never opens or later closes, SCTP

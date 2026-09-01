@@ -1352,56 +1352,6 @@ const copyPathRecursive = async (sourcePath: string, destinationPath: string): P
   }
 };
 
-const extractRuntimeRouteIds = (req: http.IncomingMessage): string[] => {
-  const ids = new Set<string>();
-  const add = (value: string | null | undefined) => {
-    const trimmed = typeof value === 'string' ? value.trim() : '';
-    if (trimmed) {
-      ids.add(trimmed);
-    }
-  };
-
-  const parsed = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
-  add(parsed.searchParams.get('sessionId'));
-  add(parsed.searchParams.get('chatId'));
-  add(parsed.searchParams.get('chatSessionId'));
-  add(parsed.searchParams.get('runtimeSessionId'));
-  add(parsed.searchParams.get('runtime_session_id'));
-  add(parsed.searchParams.get('windowId'));
-  add(parsed.searchParams.get('streamId'));
-
-  const runtimeSessionHeader = req.headers['x-aglit-runtime-session-id'];
-  if (Array.isArray(runtimeSessionHeader)) {
-    runtimeSessionHeader.forEach(add);
-  } else {
-    add(runtimeSessionHeader);
-  }
-
-  const path = parsed.pathname;
-  const chatMatch =
-    path.match(/\/chats\/([^/?#]+)/) ||
-    path.match(/\/devices\/[^/]+\/workspaces\/[^/]+\/chats\/([^/?#]+)/);
-  add(chatMatch?.[1] ? decodeURIComponent(chatMatch[1]) : null);
-
-  const terminalMatch = path.match(/\/terminal-sessions\/([^/?#]+)/);
-  add(terminalMatch?.[1] ? decodeURIComponent(terminalMatch[1]) : null);
-
-  const sessionMatch = path.match(/\/sessions\/([^/?#]+)/);
-  add(sessionMatch?.[1] ? decodeURIComponent(sessionMatch[1]) : null);
-
-  return Array.from(ids);
-};
-
-const buildRoutingPinKeysForId = (id: string): string[] => [
-  `sessionId:${id}`,
-  `streamId:${id}`,
-  `terminalId:${id}`,
-  `windowId:${id}`,
-];
-
-const resolveRoutingPinKeys = (req: http.IncomingMessage): string[] =>
-  extractRuntimeRouteIds(req).flatMap(buildRoutingPinKeysForId);
-
 const getManagedRemoteAccessDeviceId = (): string | null => {
   return getManagedLaunchEnvValue(
     'AGLIT_REMOTE_ACCESS_DEVICE_ID',
@@ -1947,31 +1897,17 @@ export class RuntimeGenerationSupervisor {
     };
 
     // The persistent publisher peer lives in the supervisor renderer. Native
-    // inject is generation-local, so a drain-time pin leaves mouse/keyboard on a
-    // stalling runtime while video stays up. Prefer the ready active generation
-    // and only reuse a pin when nothing ready is available.
-    const pinnedGeneration = buildRoutingPinKeysForId(request.sessionId)
-      .map(key => this.state.sessionPins[key])
-      .filter((generationId): generationId is string => Boolean(generationId))
-      .map(generationId => this.state.generations[generationId])
-      .find(candidate => candidate && this.isGenerationRoutable(candidate));
+    // Inject is generation-local, so every packet follows the one active runtime
+    // pointer. Session pinning would leave mouse/keyboard on a retired runtime
+    // while supervisor-owned video continues from a different process.
     const activeGeneration = this.getActiveGeneration();
-    const generation =
-      activeGeneration && activeGeneration.status === 'ready'
-        ? activeGeneration
-        : (pinnedGeneration ?? activeGeneration);
+    const generation = activeGeneration;
     if (!generation || generation.status === 'stopped' || generation.status === 'failed') {
       releaseMoveInputSlot();
       throw new Error('No active runtime generation is available for desktop input');
     }
     const body = Buffer.from(JSON.stringify({ ...packet, agentId: request.agentId }), 'utf8');
     const route = `/chats/${encodeURIComponent(request.sessionId)}/remote-desktop/webrtc/input`;
-    if (!pinnedGeneration || pinnedGeneration.id !== generation.id) {
-      for (const key of buildRoutingPinKeysForId(request.sessionId)) {
-        this.state.sessionPins[key] = generation.id;
-      }
-      this.persistState();
-    }
     const startedAt = Date.now();
     const timeoutMs = getPersistentPublisherInputTimeoutMs(packet);
     const inputDebugId =
@@ -3928,9 +3864,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     if (connectionState === 'connected') {
       connected.add(sessionId);
       generation.desktopCaptureReady = true;
-      for (const key of buildRoutingPinKeysForId(sessionId)) {
-        this.state.sessionPins[key] = generation.id;
-      }
       if (generation.id === this.state.activeGenerationId) {
         for (const retired of Object.values(this.state.generations)) {
           if (
@@ -3945,7 +3878,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       }
     } else {
       connected.delete(sessionId);
-      this.clearRoutingPinsForGeneration(generation.id, buildRoutingPinKeysForId(sessionId));
     }
     generation.connectedWebRtcPeerSessionIds = [...connected];
     this.persistState();
@@ -5102,17 +5034,13 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     return null;
   }
 
-  private async selectGeneration(req: http.IncomingMessage): Promise<RuntimeGeneration | null> {
+  private async selectGeneration(_req: http.IncomingMessage): Promise<RuntimeGeneration | null> {
     const active = this.getActiveGeneration();
     if (active && this.isGenerationRoutable(active)) {
       // The stable supervisor is the only routing identity. Every new HTTP, websocket, SDK, MCP,
       // stream, and input request follows its single promoted-generation pointer. Existing
       // upgraded sockets may finish inside the bounded swap grace, but no new request is pinned
       // or rediscovered onto a draining runtime.
-      for (const key of resolveRoutingPinKeys(req)) {
-        this.state.sessionPins[key] = active.id;
-      }
-      this.persistState();
       return active;
     }
 
@@ -5982,9 +5910,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     await this.reapOrphanGenerationProfiles();
 
     // Promotion is an atomic pointer swap at the stable supervisor listener. After the short
-    // request grace, retire a generation only when its runtime confirms that no provider
-    // invocation is still executing. An unreadable status is unknown, not idle, so preserve it
-    // for a bounded safety window and retry instead of killing Codex work during a deploy.
+    // request grace, retire a generation only when its runtime confirms that it owns no active
+    // work. There is deliberately no age-based escape hatch: deploys must never terminate the
+    // process tree that owns a live provider, task, or tool execution. An unreadable status is
+    // unknown, not idle, so it also fails closed and preserves the generation indefinitely.
     for (const generation of Object.values(this.state.generations)) {
       if (generation.id === activeId) {
         continue;
@@ -6012,11 +5941,45 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       if (!force && !alreadyTerminal && !graceElapsed) {
         continue;
       }
-      // Promotion is the handoff boundary. New HTTP, SDK, MCP, task, and stream admissions route
-      // only to the promoted generation. The retired generation gets one fixed grace period for
-      // responses that were already in flight, then its complete process tree is retired. Durable
-      // provider/task state is recovered by the promoted generation; stale counters, unreadable
-      // drain probes, connected viewers, and MCP descendants must never pin an Electron runtime.
+
+      if (!force && isDraining && !alreadyTerminal && !staleDetachedStart) {
+        const drainStatus = await this.getDrainStatus(generation).catch(error => {
+          console.warn(
+            `[DeploySupervisor] Could not read drain status for retired generation ${generation.id}; preserving it because active work is unknown:`,
+            error
+          );
+          return null;
+        });
+        const hasReadableProviderCount =
+          drainStatus !== null &&
+          Number.isFinite(drainStatus.activeProviderInvocations) &&
+          drainStatus.activeProviderInvocations >= 0;
+        if (!hasReadableProviderCount) {
+          if (!this.unreadableDrainSince.has(generation.id)) {
+            this.unreadableDrainSince.set(generation.id, now());
+            console.warn(
+              `[DeploySupervisor] Preserving retired generation ${generation.id}; drain status is unreadable.`
+            );
+          }
+          continue;
+        }
+
+        this.unreadableDrainSince.delete(generation.id);
+        const activeWorkCount = countRuntimeActiveWork(drainStatus);
+        if (!Number.isFinite(activeWorkCount) || activeWorkCount > 0) {
+          console.log(
+            `[DeploySupervisor] Preserving retired generation ${generation.id} with ${
+              Number.isFinite(activeWorkCount) ? activeWorkCount : 'unknown'
+            } active work item(s).`
+          );
+          continue;
+        }
+      }
+
+      // Promotion is the admission handoff boundary. New HTTP, SDK, MCP, task, and stream work
+      // routes only to the promoted generation. The old process tree is retired only after the
+      // old runtime reports that all admitted work has naturally reached a terminal state. A
+      // forced reap is reserved for explicit shutdown/cleanup paths.
       // Health/drain probes above are asynchronous. Promotion may have changed the active pointer
       // while they were pending, so re-read the canonical state before the first destructive step.
       const currentGeneration = this.state.generations[generation.id];
@@ -6056,7 +6019,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           }
         }
         console.log(
-          `[DeploySupervisor] Stopped retired generation ${generation.id} after its bounded swap grace.`
+          `[DeploySupervisor] Stopped retired generation ${generation.id} after its active work drained.`
         );
       } finally {
         this.retiringGenerationIds.delete(generation.id);

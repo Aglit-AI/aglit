@@ -5456,8 +5456,25 @@ const activeProviderInvocationStreams = new Map<
   {
     abort: () => void;
     cleanup: () => void;
+    webContentsId?: number;
   }
 >();
+const providerInvocationDestroyHandlers = new WeakSet<WebContents>();
+
+const ensureProviderInvocationDestroyHandler = (webContents: WebContents | undefined): void => {
+  if (!webContents || providerInvocationDestroyHandlers.has(webContents)) {
+    return;
+  }
+  providerInvocationDestroyHandlers.add(webContents);
+  const webContentsId = webContents.id;
+  webContents.once('destroyed', () => {
+    for (const stream of activeProviderInvocationStreams.values()) {
+      if (stream.webContentsId === webContentsId) {
+        stream.abort();
+      }
+    }
+  });
+};
 
 type SetupPermissionKind =
   | 'screen-recording'
@@ -9532,18 +9549,8 @@ async function initializeServices() {
                   }
                 };
 
-                const destroyHandler = () => {
-                  const stream = activeProviderInvocationStreams.get(resolvedStreamId);
-                  if (stream) {
-                    stream.abort();
-                  }
-                };
-
                 const cleanup = () => {
                   activeProviderInvocationStreams.delete(resolvedStreamId);
-                  if (webContents && !webContents.isDestroyed?.()) {
-                    webContents.removeListener('destroyed', destroyHandler);
-                  }
                 };
 
                 const requestBody: Record<string, any> = {
@@ -9637,15 +9644,14 @@ async function initializeServices() {
                   get: () => writableEnded,
                 });
 
-                if (webContents && webContents.once) {
-                  webContents.once('destroyed', destroyHandler);
-                }
+                ensureProviderInvocationDestroyHandler(webContents);
 
                 activeProviderInvocationStreams.set(resolvedStreamId, {
                   abort: () => {
                     terminateStream();
                   },
                   cleanup,
+                  webContentsId: webContents?.id,
                 });
 
                 try {

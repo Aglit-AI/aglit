@@ -15,6 +15,12 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
+const SCREEN_CAPTURE_KIT_WORKER_GLOBAL_KEY = Symbol.for(
+  'aglit.screenCaptureKitWorker.processSingleton'
+);
+type ScreenCaptureKitWorkerGlobal = typeof globalThis & {
+  [SCREEN_CAPTURE_KIT_WORKER_GLOBAL_KEY]?: ScreenCaptureKitWorker;
+};
 const EMPTY_FRAME_WARNING_THRESHOLD = 5;
 const EMPTY_FRAME_ABORT_THRESHOLD = 15;
 const DEFAULT_STREAM_CAPTURE_QUALITY = 85; // Higher quality for WebP (better compression than JPEG)
@@ -411,7 +417,14 @@ export class WindowRecordingService {
 
   private getScreenCaptureKitWorker(): ScreenCaptureKitWorker {
     if (!this.screenCaptureKitWorker) {
-      this.screenCaptureKitWorker = new ScreenCaptureKitWorker();
+      // The API dev server hot-reloads modules without replacing the Node process. A DI
+      // `@singleton` is only singleton within one module/container generation, so keeping the
+      // native helper on the process global prevents every HMR generation from leaking its own
+      // ScreenCaptureKit process.
+      const processGlobal = globalThis as ScreenCaptureKitWorkerGlobal;
+      this.screenCaptureKitWorker =
+        processGlobal[SCREEN_CAPTURE_KIT_WORKER_GLOBAL_KEY] ?? new ScreenCaptureKitWorker();
+      processGlobal[SCREEN_CAPTURE_KIT_WORKER_GLOBAL_KEY] = this.screenCaptureKitWorker;
     }
     return this.screenCaptureKitWorker;
   }

@@ -29,7 +29,11 @@ import { MobileDraggableActionRail } from './MobileDraggableActionRail';
 import { shouldUseEmbeddedDesktopFullBleedLayout } from './embeddedDesktopStreamActivation';
 import type { LiveStreamWindowVariant } from './live-stream-props';
 import { resolveLocalCursorCss, shouldRenderLocalCursorOverlay } from './localCursorOverlay';
-import { formatRemoteDesktopControlBanner } from './remoteDesktopInputControl';
+import { resolveDesktopControlBannerTopClassName } from './mobileStreamControlLayout';
+import {
+  formatRemoteDesktopControlBanner,
+  shouldShowRemoteDesktopControlBanner,
+} from './remoteDesktopInputControl';
 import type { RemoteDesktopInputControlUiState } from './remoteDesktopInputControl';
 import { resolveTinyLandscapeContentGeometry } from './streamViewportGeometry';
 import { shouldUseTinyLandscapeVisualStreamLayout } from './tinyLandscapeVisualStreamLayout';
@@ -1590,7 +1594,11 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         : hideWindowChrome || isFullscreen || isFullscreenOverride
           ? 'rounded-none'
           : 'rounded-[24px]';
-  const showDesktopControlBanner = Boolean(desktopControlBanner.warning);
+  const showDesktopControlBanner = shouldShowRemoteDesktopControlBanner({
+    warning: desktopControlBanner.warning,
+    mobileClient,
+    isFullscreenLike,
+  });
   const stableDesktopSurfaceStyle = useStableDesktopMediaSurface
     ? mobileClient && isFullscreenLike
       ? {
@@ -1694,11 +1702,11 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           onPointerUp={handleFullscreenButtonEvent}
           onClick={handleFullscreenButtonEvent}
           data-testid="webrtc-live-stream-expand-button"
-          className="absolute top-2 right-2 z-[60] flex h-7 w-7 items-center justify-center rounded bg-black/60 text-white hover:bg-black/80 focus:outline-none focus:ring-1 focus:ring-white/50"
+          className="absolute top-2 right-2 z-[60] flex h-11 w-11 items-center justify-center rounded-lg bg-black/60 text-white hover:bg-black/80 focus:outline-none focus:ring-2 focus:ring-white/50"
           title={isFullscreenLike ? 'Exit full screen' : 'Enter full screen'}
           aria-label={isFullscreenLike ? 'Exit full screen' : 'Enter full screen'}
         >
-          {isFullscreenLike ? <Minimize size={14} /> : <Maximize size={14} />}
+          {isFullscreenLike ? <Minimize size={20} /> : <Maximize size={20} />}
         </button>
       )}
       <div
@@ -1822,7 +1830,11 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           />
         ) : null}
         {showDesktopControlBanner ? (
-          <div className="pointer-events-none absolute inset-x-4 top-4 z-40 flex justify-center">
+          <div
+            className={`pointer-events-none absolute inset-x-4 z-40 flex justify-center ${resolveDesktopControlBannerTopClassName(
+              mobileClient
+            )}`}
+          >
             <div className="flex max-w-[min(36rem,calc(100vw-2rem))] items-center gap-3 rounded-full border border-white/20 bg-black/70 px-3 py-1.5 text-center text-[12px] font-medium text-white shadow-lg backdrop-blur-sm">
               <span className="truncate">{desktopControlBanner.warning}</span>
               {desktopControlBanner.showTakeControl && onTakeDesktopControl ? (

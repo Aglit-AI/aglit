@@ -8,7 +8,10 @@ type PersistentLiveStreamSelectionInput = {
   availableStreams: readonly LiveStream[];
   retainAcrossPresentationChange: boolean;
   fallbackSessionId?: string | null;
+  selectionKey?: string | null;
 };
+
+const retainedSelections = new Map<string, LiveStream>();
 
 export const resolvePersistentLiveStreamSelection = ({
   resolvedStream,
@@ -16,21 +19,29 @@ export const resolvePersistentLiveStreamSelection = ({
   availableStreams,
   retainAcrossPresentationChange,
   fallbackSessionId = null,
+  selectionKey = null,
 }: PersistentLiveStreamSelectionInput): LiveStream | null => {
-  if (retainAcrossPresentationChange && retainedStream) {
-    const retainedSessionId = retainedStream.sessionId ?? fallbackSessionId;
+  const normalizedSelectionKey = selectionKey?.trim() || null;
+  const crossPresentationStream =
+    retainedStream ?? (normalizedSelectionKey ? retainedSelections.get(normalizedSelectionKey) : null);
+  if (retainAcrossPresentationChange && crossPresentationStream) {
+    const retainedSessionId = crossPresentationStream.sessionId ?? fallbackSessionId;
     const refreshedStream =
       availableStreams.find(
         stream =>
-          stream.streamId === retainedStream.streamId &&
+          stream.streamId === crossPresentationStream.streamId &&
           (stream.sessionId ?? fallbackSessionId) === retainedSessionId
       ) ?? null;
     if (canRenderInLiveStreamSurface(refreshedStream)) {
+      if (normalizedSelectionKey) retainedSelections.set(normalizedSelectionKey, refreshedStream);
       return refreshedStream;
     }
-    if (canRenderInLiveStreamSurface(retainedStream)) {
-      return retainedStream;
+    if (canRenderInLiveStreamSurface(crossPresentationStream)) {
+      return crossPresentationStream;
     }
+  }
+  if (retainAcrossPresentationChange && normalizedSelectionKey && resolvedStream) {
+    retainedSelections.set(normalizedSelectionKey, resolvedStream);
   }
   return resolvedStream;
 };

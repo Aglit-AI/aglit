@@ -17,6 +17,21 @@ $defs:
         type: number
       y:
         type: number
+      dragToX:
+        type: number
+        description: Optional screen or window-relative drag endpoint X. Must be paired with dragToY.
+      dragToY:
+        type: number
+        description: Optional screen or window-relative drag endpoint Y. Must be paired with dragToX.
+      coordinateSystem:
+        type: string
+        enum:
+          - window
+          - screen
+        description: Coordinate space for x, y, dragToX, and dragToY.
+      release:
+        type: boolean
+        description: Release the pointer button after a drag.
     required:
       - action
       - windowId

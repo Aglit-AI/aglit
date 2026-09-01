@@ -128,7 +128,10 @@ const startHeartbeat = (
       sourceScopes: orchestrationScopes.size,
     });
   emit();
-  heartbeatTimer = window.setInterval(emit, 5_000);
+  // This is diagnostic logging only. Five-second heartbeats generated thousands
+  // of synchronous log writes on busy managed devices and contributed to proxy
+  // starvation without providing additional liveness information.
+  heartbeatTimer = window.setInterval(emit, 60_000);
 };
 
 const publishCurrentCapture = async (

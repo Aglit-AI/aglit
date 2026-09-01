@@ -958,7 +958,11 @@ export const useWebRtcLiveStreamInteractions = ({
     pendingKeyboardBatchGenerationRef.current += 1;
   }, []);
 
-  const keyboardTargetIdentity = `${sessionId ?? ''}\u0000${streamId ?? ''}\u0000${webrtcSessionId ?? ''}`;
+  // A WebRTC session id identifies one transport connection, not a different
+  // keyboard target. Keep the queue stable while that connection is replaced
+  // so input accepted immediately before reconnect cannot be dropped or
+  // overtaken by input accepted immediately after reconnect.
+  const keyboardTargetIdentity = `${sessionId ?? ''}\u0000${streamId ?? ''}`;
   const keyboardTargetIdentityRef = useRef(keyboardTargetIdentity);
   useEffect(() => {
     if (keyboardTargetIdentityRef.current === keyboardTargetIdentity) {
