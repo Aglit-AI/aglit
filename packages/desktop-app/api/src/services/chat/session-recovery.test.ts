@@ -30,7 +30,6 @@ import {
   getActiveProviderInvocations,
   getAndIncrementErrorRetryAttempts,
   getAndIncrementRestartAttempts,
-  hasRecentCodexOversizedTurn,
   hasExplicitSessionFinishToolCall,
   isSessionActive,
   markSessionAsClarificationRequested,
@@ -306,20 +305,6 @@ describe('Session Recovery Mechanism', () => {
   });
 
   describe('Recovery Logic (simulated onExit)', () => {
-    it('detects a completed Codex turn that exhausted the automatic input budget', () => {
-      const sessionPath = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-input-budget-'));
-      try {
-        fs.writeFileSync(
-          path.join(sessionPath, 'codex-cli.log'),
-          '[STDOUT] {"type":"turn.completed","usage":{"input_tokens":1000000}}\n',
-          'utf8'
-        );
-        expect(hasRecentCodexOversizedTurn('oversized-session', sessionPath)).toBe(true);
-      } finally {
-        fs.rmSync(sessionPath, { recursive: true, force: true });
-      }
-    });
-
     /**
      * This test simulates the onExit handler logic to verify:
      * 1. Session stays registered when shouldRestart is true

@@ -48,8 +48,6 @@ import {
   recordDelegatedRepairQuotaFailure,
 } from '../../task/delegated-repair-monitor';
 
-export const CODEX_TOOL_OUTPUT_TOKEN_LIMIT = 4_000;
-
 function ensureFileWithContent(target: string, content: string) {
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.writeFileSync(target, content, 'utf8');
@@ -831,9 +829,6 @@ export class CodexAdapter implements ProviderAdapter {
     );
     sanitizedProviderArgs.push('-c', 'shell_environment_policy.inherit="none"');
     sanitizedProviderArgs.push('-c', 'allow_login_shell=false');
-    // Large command/tool results are repeated in every later model request in a Codex turn.
-    // Keep enough output for diagnosis while forcing callers to paginate broad reads.
-    sanitizedProviderArgs.push('-c', `tool_output_token_limit=${CODEX_TOOL_OUTPUT_TOKEN_LIMIT}`);
     if (enableProviderNativeSearch) {
       sanitizedProviderArgs.push('-c', 'approval_policy="never"');
       sanitizedProviderArgs.push('-c', 'sandbox_workspace_write.network_access=false');
@@ -1084,7 +1079,6 @@ enabled = true
 
     if (envSection) {
       return `${summaryComment}${aglitModelProviderConfig}trust_level = "trusted"
-tool_output_token_limit = ${CODEX_TOOL_OUTPUT_TOKEN_LIMIT}
 model_reasoning_effort = "${defaultSettings.reasoningEffort}"
 ${serviceTierConfigLine}${nativeSearchEnabled ? 'approval_policy = "never"\nallow_login_shell = false\n' : ''}experimental_use_exec_command_tool = ${nativeSearchEnabled ? 'true' : 'false'}
 include_apply_patch_tool = false
@@ -1149,7 +1143,6 @@ trust_level = "${projectTrustLevel}"
     }
 
     return `${summaryComment}${aglitModelProviderConfig}trust_level = "trusted"
-tool_output_token_limit = ${CODEX_TOOL_OUTPUT_TOKEN_LIMIT}
 model_reasoning_effort = "${defaultSettings.reasoningEffort}"
 ${serviceTierConfigLine}${nativeSearchEnabled ? 'approval_policy = "never"\nallow_login_shell = false\n' : ''}experimental_use_exec_command_tool = ${nativeSearchEnabled ? 'true' : 'false'}
 include_apply_patch_tool = false

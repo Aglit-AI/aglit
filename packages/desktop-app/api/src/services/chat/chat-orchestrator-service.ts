@@ -2744,15 +2744,6 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
       );
       continue;
     }
-    if (hasRecentCodexOversizedTurn(recordSessionId, sessionPath)) {
-      inactiveRecoverySkippedSessionIds.add(recordSessionId);
-      removePersistedInvocationRecord(record.streamId);
-      console.warn(
-        `[ProviderInvocationRegistry] Skipping stale Codex recovery for ${recordSessionId}; recent Codex turn exceeded automatic recovery input budget`
-      );
-      continue;
-    }
-
     if (hasStructuredCodexTerminalCompletion(recordSessionId, sessionPath)) {
       inactiveRecoverySkippedSessionIds.add(recordSessionId);
       markSessionAsFinalized(recordSessionId);
@@ -2847,12 +2838,6 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
     if (hasRecentCodexAuthFailure(session.sessionId, session.sessionPath)) {
       console.warn(
         `[ProviderInvocationRegistry] Skipping inactive Codex recovery for ${session.sessionId}; Codex authentication is expired`
-      );
-      continue;
-    }
-    if (hasRecentCodexOversizedTurn(session.sessionId, session.sessionPath)) {
-      console.warn(
-        `[ProviderInvocationRegistry] Skipping inactive Codex recovery for ${session.sessionId}; recent Codex turn exceeded automatic recovery input budget`
       );
       continue;
     }
@@ -5405,11 +5390,6 @@ const CODEX_QUOTA_RECOVERY_COOLDOWN_MS = parsePositiveIntOrFallback(
   process.env.AGLIT_CODEX_QUOTA_RECOVERY_COOLDOWN_MS,
   30 * 60 * 1000
 );
-const CODEX_RECOVERY_MAX_AUTO_INPUT_TOKENS = parsePositiveIntOrFallback(
-  process.env.AGLIT_CODEX_RECOVERY_MAX_AUTO_INPUT_TOKENS,
-  1_000_000
-);
-
 function hasRecentCodexQuotaFailure(sessionId: string, sessionPath?: string | null): boolean {
   return hasRecentCodexLogMatch(sessionId, PROVIDER_QUOTA_FAILURE_PATTERN, sessionPath);
 }
@@ -5442,45 +5422,6 @@ function hasStructuredCodexTerminalCompletion(sessionId: string, sessionPath: st
     degradedFinalizationSessions.has(sessionId) ||
     hasExplicitSessionFinishToolCall(sessionPath)
   );
-}
-
-export function hasRecentCodexOversizedTurn(
-  sessionId: string,
-  sessionPath?: string | null
-): boolean {
-  for (const text of readRecentCodexLogTexts(sessionId, sessionPath, { ignoreCooldown: true })) {
-    for (const line of text.split(/\r?\n/)) {
-      if (!line.includes('turn.completed')) {
-        continue;
-      }
-      try {
-        const jsonStart = line.indexOf('{');
-        if (jsonStart < 0) {
-          continue;
-        }
-        const entry = JSON.parse(line.slice(jsonStart)) as unknown;
-        if (
-          !entry ||
-          typeof entry !== 'object' ||
-          (entry as { type?: unknown }).type !== 'turn.completed'
-        ) {
-          continue;
-        }
-        const usage = (entry as { usage?: unknown }).usage;
-        if (!usage || typeof usage !== 'object') {
-          continue;
-        }
-        const usageRecord = usage as Record<string, unknown>;
-        const inputTokens = Number(usageRecord.input_tokens ?? 0);
-        if (Number.isFinite(inputTokens) && inputTokens >= CODEX_RECOVERY_MAX_AUTO_INPUT_TOKENS) {
-          return true;
-        }
-      } catch {
-        // Ignore partial/non-JSON log lines.
-      }
-    }
-  }
-  return false;
 }
 
 function readRecentCodexLogTexts(
@@ -6721,13 +6662,10 @@ export class ChatOrchestratorService {
         request.provider === 'codex' && hasRecentCodexQuotaFailure(sessionId);
       const hasProviderAuthFailure =
         request.provider === 'codex' && hasRecentCodexAuthFailure(sessionId);
-      const hasOversizedCodexTurn =
-        request.provider === 'codex' && hasRecentCodexOversizedTurn(sessionId, sessionPath);
       const shouldRetryErrorOnce =
         isErrorExitForRetry &&
         !hasProviderQuotaFailure &&
         !hasProviderAuthFailure &&
-        !hasOversizedCodexTurn &&
         !hasSafeHandoff &&
         !userCancelled &&
         shouldRetryOnError(sessionId);
@@ -6738,7 +6676,6 @@ export class ChatOrchestratorService {
         recoveryStrategy.kind !== 'none' &&
         !hasProviderQuotaFailure &&
         !hasProviderAuthFailure &&
-        !hasOversizedCodexTurn &&
         (shouldResumeAfterPendingApproval ||
           shouldRestartForFinalizationFlow ||
           shouldRetryErrorOnce);
@@ -6752,7 +6689,6 @@ export class ChatOrchestratorService {
         recoveryStrategy.kind === 'none' ? 'recovery_unavailable' : null,
         hasProviderQuotaFailure ? 'provider_quota_failure' : null,
         hasProviderAuthFailure ? 'provider_auth_failure' : null,
-        hasOversizedCodexTurn ? 'automatic_input_budget_exceeded' : null,
       ].filter((value): value is string => value !== null);
       console.info('ℹ️ [ChatOrchestratorService] Provider exit finalization decision', {
         sessionId,
@@ -7044,11 +6980,9 @@ export class ChatOrchestratorService {
           nativeCodexSessionId ? 2000 : 0
         );
       } else if (code === 0 && !hasSafeHandoff && !wasSessionUserCancelled(sessionId)) {
-        const reason = hasOversizedCodexTurn
-          ? 'Automatic recovery skipped because the previous Codex turn exceeded the input budget'
-          : hasUnresolvedTodos
-            ? 'Exited with unresolved todos (max restart attempts reached)'
-            : 'Exited without respond_to_user or request_clarification (max restart attempts reached)';
+        const reason = hasUnresolvedTodos
+          ? 'Exited with unresolved todos (max restart attempts reached)'
+          : 'Exited without respond_to_user or request_clarification (max restart attempts reached)';
         if (hasUnresolvedTodos) {
           console.warn(
             `⚠️ [ChatOrchestratorService] Session ${sessionId} exiting with unresolved todos after recovery attempts; requesting UI auto-continue if connected`,
