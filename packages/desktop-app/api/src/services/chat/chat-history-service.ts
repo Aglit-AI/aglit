@@ -1327,11 +1327,10 @@ export class ChatHistoryService {
       typeof remoteAuthUserEmail === 'string' && remoteAuthUserEmail.trim().length > 0
         ? remoteAuthUserEmail.trim().toLowerCase()
         : '';
-    // Workspace-scoped requests have already crossed the workspace authorization boundary.
-    // Do not require older or task-created sessions to duplicate that identity in remoteAuth.
+    // Identity filtering is opt-in. The default workspace history query omits these values so
+    // local and task-created sessions without remoteAuth metadata remain visible.
     const hasRemoteAuthFilter =
-      normalizedWorkspaceId.length === 0 &&
-      (normalizedRemoteAuthApiKey.length > 0 || normalizedRemoteAuthUserEmail.length > 0);
+      normalizedRemoteAuthApiKey.length > 0 || normalizedRemoteAuthUserEmail.length > 0;
 
     // Scan all sessions and group same-session records across participating agents.
     const startScan = Date.now();
@@ -1344,8 +1343,8 @@ export class ChatHistoryService {
     ).filter(metadataGroup =>
       this.matchesRecentMetadataFilters(metadataGroup, {
         workspaceId: normalizedWorkspaceId,
-        apiKeyFilter: hasRemoteAuthFilter ? normalizedRemoteAuthApiKey : '',
-        userEmailFilter: hasRemoteAuthFilter ? normalizedRemoteAuthUserEmail : '',
+        apiKeyFilter: normalizedRemoteAuthApiKey,
+        userEmailFilter: normalizedRemoteAuthUserEmail,
       })
     );
     const sessionMetadataGroups = metadataGroupsMatchingFilters;

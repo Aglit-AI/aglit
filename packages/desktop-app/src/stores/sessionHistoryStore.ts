@@ -27,6 +27,8 @@ const RECENT_CONVERSATIONS_REQUEST_DEDUPE_MS = 750;
 const RECENT_CONVERSATIONS_MEMORY_CACHE_MS = 30000;
 
 type LoadRecentConversationsOptions = {
+  /** Optional "chats only from this user" query; omitted by default. */
+  remoteAuthUserEmail?: string;
   force?: boolean;
 };
 
@@ -87,6 +89,11 @@ type RemoteSummaryLike = {
 
 const isRemoteChatMode = (): boolean => {
   return typeof window !== 'undefined' && getRemoteRuntime().enabled;
+};
+
+const normalizeRemoteAuthUserEmailFilter = (value?: string | null): string | undefined => {
+  const trimmed = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  return trimmed.length > 0 ? trimmed : undefined;
 };
 
 const resolveRemoteWorkspaceId = (): string | null => {
@@ -313,7 +320,8 @@ const normalizeSummary = (summary: RemoteSummaryLike): P1ChatConversationSummary
 const loadRecentConversationSummaries = async (
   limit: number,
   agentId?: string,
-  offset?: number
+  offset?: number,
+  options?: LoadRecentConversationsOptions
 ): Promise<{
   summaries: P1ChatConversationSummary[];
   totalCount: number;
@@ -342,12 +350,14 @@ const loadRecentConversationSummaries = async (
   const normalizedOffset = Math.max(0, offset ?? 0);
   const normalizedAgentId =
     typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
+  const remoteAuthUserEmail = normalizeRemoteAuthUserEmailFilter(options?.remoteAuthUserEmail);
   const query = new URLSearchParams({
     limit: String(limit),
     offset: String(normalizedOffset),
     ...(normalizedAgentId ? { agentId: normalizedAgentId } : {}),
     ...(showHiddenChats ? { includeHidden: 'true' } : {}),
     ...(workspaceId ? { workspaceId } : {}),
+    ...(remoteAuthUserEmail ? { remoteAuthUserEmail } : {}),
   });
   const data = (await getRuntimeAPI().fetchJson<{
     success?: boolean;
@@ -398,7 +408,8 @@ const loadRecentConversationSummaries = async (
 const buildRecentConversationRequestKey = (
   limit: number,
   agentId?: string,
-  offset?: number
+  offset?: number,
+  options?: LoadRecentConversationsOptions
 ): string => {
   const isRemote = isRemoteChatMode();
   const workspaceId = isRemote ? resolveRemoteWorkspaceId() : null;
@@ -411,6 +422,7 @@ const buildRecentConversationRequestKey = (
     showHiddenChats,
     deviceId: deviceId ?? null,
     workspaceId: workspaceId ?? null,
+    remoteAuthUserEmail: normalizeRemoteAuthUserEmailFilter(options?.remoteAuthUserEmail) ?? null,
   });
 };
 
@@ -480,7 +492,12 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
       return recentConversationsLoadPromise;
     }
 
-    const requestKey = buildRecentConversationRequestKey(limit, agentId, normalizedOffset);
+    const requestKey = buildRecentConversationRequestKey(
+      limit,
+      agentId,
+      normalizedOffset,
+      options
+    );
     const scopeKey = buildRecentConversationScopeKey();
     const now = Date.now();
     // Reuse the scoped in-memory cache on every surface, including remote workspaces.
@@ -508,7 +525,12 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
     recentConversationsLoadPromise = (async () => {
       set({ loading: true });
       try {
-        const data = await loadRecentConversationSummaries(limit, agentId, normalizedOffset);
+        const data = await loadRecentConversationSummaries(
+          limit,
+          agentId,
+          normalizedOffset,
+          options
+        );
         if (recentConversationsLastRequestKey !== requestKey) {
           set({ loading: false });
           return { success: false, skipped: true };

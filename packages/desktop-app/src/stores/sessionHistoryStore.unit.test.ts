@@ -102,9 +102,26 @@ describe('sessionHistoryStore remote recents', () => {
 
     expect(fetchJsonMock).toHaveBeenCalledTimes(1);
     expect(fetchJsonMock.mock.calls[0]?.[1]).toContain('workspaceId=workspace-1');
+    expect(fetchJsonMock.mock.calls[0]?.[1]).not.toContain('remoteAuthUserEmail=');
     expect(useSessionHistoryStore.getState().summaries.map(summary => summary.id)).toEqual([
       'workspace-scoped-chat',
     ]);
+  });
+
+  it('adds the user email only when the caller requests a chats-only-from-you query', async () => {
+    fetchJsonMock.mockResolvedValue(makeChatResponse('user-filtered-chat'));
+
+    const { useSessionHistoryStore } = await import('./sessionHistoryStore');
+
+    await useSessionHistoryStore.getState().loadRecentConversations(10, 'agent-1', 0, {
+      force: true,
+      remoteAuthUserEmail: ' Allen@Example.com ',
+    });
+
+    expect(fetchJsonMock).toHaveBeenCalledTimes(1);
+    expect(fetchJsonMock.mock.calls[0]?.[1]).toContain(
+      'remoteAuthUserEmail=allen%40example.com'
+    );
   });
 
   it('loads workspace recents when remote scope auth is ready before public auth', async () => {

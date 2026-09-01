@@ -1588,7 +1588,7 @@ describe('ChatHistoryService', () => {
     expect(config.hiddenUntilUserMessage).toBe(false);
   });
 
-  it('filters recent conversations by exact remote auth user email', async () => {
+  it('filters recent conversations by exact remote auth user email when requested', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
     const agentId = 'agent-test';
     const { ensureSessionTimeline, appendSessionTimelineEntry } =
@@ -1640,7 +1640,7 @@ describe('ChatHistoryService', () => {
     expect(partialResult.conversations).toHaveLength(0);
   });
 
-  it('keeps authorized workspace conversations visible without per-session remote auth', async () => {
+  it('keeps workspace conversations visible when no identity filter is requested', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
     const agentId = 'agent-test';
     const { ensureSessionTimeline, appendSessionTimelineEntry } =
@@ -1685,7 +1685,6 @@ describe('ChatHistoryService', () => {
       agentId,
       limit: 10,
       workspaceId: 'workspace-one',
-      remoteAuthUserEmail: 'alice@example.com',
     });
 
     expect(result.conversations.map(conversation => conversation.id).sort()).toEqual([
