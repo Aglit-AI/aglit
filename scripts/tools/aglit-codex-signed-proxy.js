@@ -19,6 +19,11 @@ const DEFAULT_MAX_QUEUED_REQUESTS = 256;
 const DEFAULT_CONNECT_TIMEOUT_MS = 15_000;
 const DEFAULT_UPSTREAM_IDLE_TIMEOUT_MS = 120_000;
 const DEFAULT_HTTP2_SESSION_COUNT = 1;
+// A large cache-seeding upload can consume the shared HTTP/2 connection's
+// outbound flow-control window and delay unrelated tiny deltas. Give such
+// uploads a short-lived session of their own; this is a routing threshold,
+// not a request-size limit.
+const DEFAULT_HTTP2_ISOLATED_UPLOAD_BYTES = 256 * 1024;
 const RESPONSES_BODY_CACHE_TTL_MS = 60 * 60 * 1000;
 const MAX_RESPONSES_BODY_CACHE_ENTRIES = 128;
 const MAX_PERSISTED_RESPONSES_BODY_CACHE_ENTRY_BYTES = 32 * 1024 * 1024;
@@ -183,10 +188,13 @@ function resolveConfig() {
       'AGLIT_CODEX_SIGNED_PROXY_HTTP2_SESSION_COUNT',
       DEFAULT_HTTP2_SESSION_COUNT
     ),
+    http2IsolatedUploadBytes: positiveInteger(
+      'AGLIT_CODEX_SIGNED_PROXY_HTTP2_ISOLATED_UPLOAD_BYTES',
+      DEFAULT_HTTP2_ISOLATED_UPLOAD_BYTES
+    ),
     privateKey,
     responsesBodyCacheDir:
-      get('AGLIT_CODEX_SIGNED_PROXY_RESPONSES_CACHE_DIR') ||
-      DEFAULT_RESPONSES_BODY_CACHE_DIR,
+      get('AGLIT_CODEX_SIGNED_PROXY_RESPONSES_CACHE_DIR') || DEFAULT_RESPONSES_BODY_CACHE_DIR,
     sessionId: get('AGLIT_CODEX_SIGNED_PROXY_SESSION_ID'),
     targetBaseUrl: (get('MODEL_WORKER_BASE_URL') || DEFAULT_TARGET_BASE_URL).replace(/\/+$/, ''),
     forceHttp2: get('AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2') === '1',
@@ -780,17 +788,17 @@ function persistedResponsesBodyCachePath(cacheDir, key) {
 function isValidResponsesBodyCacheEntry(entry, now = Date.now()) {
   return Boolean(
     entry &&
-      typeof entry === 'object' &&
-      entry.version === 2 &&
-      /^[a-f0-9]{64}$/.test(entry.key) &&
-      /^[a-f0-9]{64}$/.test(entry.bodySha256) &&
-      Number.isInteger(entry.inputLength) &&
-      entry.inputLength >= 0 &&
-      Array.isArray(entry.inputItemHashes) &&
-      entry.inputItemHashes.length === entry.inputLength &&
-      entry.inputItemHashes.every(item => /^[a-f0-9]{64}$/.test(item)) &&
-      Number.isFinite(entry.updatedAtMs) &&
-      now - entry.updatedAtMs <= RESPONSES_BODY_CACHE_TTL_MS
+    typeof entry === 'object' &&
+    entry.version === 2 &&
+    /^[a-f0-9]{64}$/.test(entry.key) &&
+    /^[a-f0-9]{64}$/.test(entry.bodySha256) &&
+    Number.isInteger(entry.inputLength) &&
+    entry.inputLength >= 0 &&
+    Array.isArray(entry.inputItemHashes) &&
+    entry.inputItemHashes.length === entry.inputLength &&
+    entry.inputItemHashes.every(item => /^[a-f0-9]{64}$/.test(item)) &&
+    Number.isFinite(entry.updatedAtMs) &&
+    now - entry.updatedAtMs <= RESPONSES_BODY_CACHE_TTL_MS
   );
 }
 
@@ -975,11 +983,20 @@ async function forwardHttp2Request(req, res, config, transport, prepared, upstre
         ':authority': upstreamUrl.host,
         ...signedHeaders,
       };
-      return transport
-        .selectHttp2Pool()
-        .request(headers, wireBody, transport.abortController.signal);
+      const selected = transport.selectHttp2Pool(wireBody.length);
+      try {
+        const result = await selected.pool.request(
+          headers,
+          wireBody,
+          transport.abortController.signal
+        );
+        return { ...result, releasePool: selected.release };
+      } catch (error) {
+        selected.release?.();
+        throw error;
+      }
     };
-    let { stream, responseHeaders, sessionFailure } = await requestOnce(prepared.mode);
+    let { stream, responseHeaders, sessionFailure, releasePool } = await requestOnce(prepared.mode);
     let status = Number(responseHeaders[':status'] || 502);
     if (
       prepared.mode === 'delta' &&
@@ -989,7 +1006,8 @@ async function forwardHttp2Request(req, res, config, transport, prepared, upstre
       for await (const _chunk of stream) {
         // Drain the cache-miss response before retrying the signed full body.
       }
-      ({ stream, responseHeaders, sessionFailure } = await requestOnce('full'));
+      releasePool?.();
+      ({ stream, responseHeaders, sessionFailure, releasePool } = await requestOnce('full'));
       status = Number(responseHeaders[':status'] || 502);
     }
     try {
@@ -1001,6 +1019,7 @@ async function forwardHttp2Request(req, res, config, transport, prepared, upstre
         if (!stream.closed) stream.close(http2.constants.NGHTTP2_CANCEL);
         if (!stream.destroyed) stream.destroy();
       }
+      releasePool?.();
     }
   } finally {
     release();
@@ -1030,6 +1049,7 @@ async function handleRequest(req, res, config, sharedTransport) {
         upstreamQueuedRequests: gateStats.queued,
         upstreamMaxConcurrentStreams: gateStats.maxActive,
         upstreamMaxQueuedRequests: gateStats.maxQueued,
+        upstreamIsolatedUploadSessions: sharedTransport.isolatedHttp2Pools?.size || 0,
         responsesBodyCacheEntries: sharedTransport.responsesBodyCache.size,
       })
     );
@@ -1158,24 +1178,40 @@ function handleUpgrade(req, socket, head, config) {
 function main() {
   const config = resolveConfig();
   const targetUrl = new URL(config.targetBaseUrl);
+  const createConfiguredHttp2Pool = () =>
+    createHttp2SessionPool(config.targetBaseUrl, {
+      connectHost: config.http2ConnectHost,
+      connectPort: config.http2ConnectPort,
+      connectTimeoutMs: config.connectTimeoutMs,
+      upstreamIdleTimeoutMs: config.upstreamIdleTimeoutMs,
+    });
   const http2Pools =
     targetUrl.protocol === 'https:' || config.forceHttp2
-      ? Array.from({ length: config.http2SessionCount }, () =>
-          createHttp2SessionPool(config.targetBaseUrl, {
-            connectHost: config.http2ConnectHost,
-            connectPort: config.http2ConnectPort,
-            connectTimeoutMs: config.connectTimeoutMs,
-            upstreamIdleTimeoutMs: config.upstreamIdleTimeoutMs,
-          })
-        )
+      ? Array.from({ length: config.http2SessionCount }, createConfiguredHttp2Pool)
       : null;
+  const isolatedHttp2Pools = new Set();
   let nextHttp2PoolIndex = 0;
   const sharedTransport = {
     gate: createConcurrencyGate(config.maxConcurrentStreams, config.maxQueuedRequests),
     http2Pools,
+    isolatedHttp2Pools,
     responsesBodyCache: loadResponsesBodyCache(config.responsesBodyCacheDir),
-    selectHttp2Pool: () => {
+    selectHttp2Pool: bodyByteLength => {
       if (!http2Pools?.length) throw new Error('HTTP/2 upstream pool is unavailable.');
+      if (bodyByteLength >= config.http2IsolatedUploadBytes) {
+        const pool = createConfiguredHttp2Pool();
+        isolatedHttp2Pools.add(pool);
+        let released = false;
+        return {
+          pool,
+          release: () => {
+            if (released) return;
+            released = true;
+            isolatedHttp2Pools.delete(pool);
+            pool.close();
+          },
+        };
+      }
       let selectedIndex = nextHttp2PoolIndex % http2Pools.length;
       let selectedLoad = Number.POSITIVE_INFINITY;
       for (let offset = 0; offset < http2Pools.length; offset += 1) {
@@ -1187,7 +1223,7 @@ function main() {
         }
       }
       nextHttp2PoolIndex = (selectedIndex + 1) % http2Pools.length;
-      return http2Pools[selectedIndex];
+      return { pool: http2Pools[selectedIndex], release: null };
     },
   };
   const server = http.createServer((req, res) => {
@@ -1209,7 +1245,11 @@ function main() {
   server.on('upgrade', (req, socket, head) => {
     handleUpgrade(req, socket, head, config);
   });
-  server.on('close', () => http2Pools?.forEach(pool => pool.close()));
+  server.on('close', () => {
+    http2Pools?.forEach(pool => pool.close());
+    isolatedHttp2Pools.forEach(pool => pool.close());
+    isolatedHttp2Pools.clear();
+  });
 
   server.listen(config.listenPort, config.listenHost, () => {
     const statePath = path.join(os.tmpdir(), 'aglit-codex-signed-proxy.json');

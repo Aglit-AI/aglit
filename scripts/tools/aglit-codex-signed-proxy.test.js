@@ -10,9 +10,7 @@ const path = require('node:path');
 const test = require('node:test');
 const { gzipSync } = require('node:zlib');
 
-const responsesCacheDir = fs.mkdtempSync(
-  path.join(os.tmpdir(), 'aglit-codex-signed-proxy-test-')
-);
+const responsesCacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-codex-signed-proxy-test-'));
 process.env.AGLIT_CODEX_SIGNED_PROXY_RESPONSES_CACHE_DIR = responsesCacheDir;
 test.after(() => fs.rmSync(responsesCacheDir, { recursive: true, force: true }));
 
@@ -347,7 +345,10 @@ test('signed Codex proxy restores response delta bases after a proxy restart', a
       .readdirSync(responsesCacheDir)
       .filter(fileName => /^[a-f0-9]{64}\.json$/.test(fileName));
     assert.ok(persistedFiles.length > 0);
-    assert.equal(fs.statSync(path.join(responsesCacheDir, persistedFiles.at(-1))).mode & 0o777, 0o600);
+    assert.equal(
+      fs.statSync(path.join(responsesCacheDir, persistedFiles.at(-1))).mode & 0o777,
+      0o600
+    );
   } finally {
     for (const proxy of proxies) proxy.kill('SIGTERM');
     await close(upstream);
@@ -445,6 +446,97 @@ test('signed Codex proxy multiplexes concurrent requests over its configured HTT
     assert.equal(health.upstreamSessionCount, 1);
     assert.equal(sessionCount, 1);
     assert.ok(peakStreams > 1, `expected multiplexed streams, saw peak=${peakStreams}`);
+  } finally {
+    proxy.kill('SIGTERM');
+    await close(upstream);
+  }
+});
+
+test('signed Codex proxy isolates large full uploads from the shared HTTP/2 session', async () => {
+  let sessionCount = 0;
+  const receivedBodyBytes = [];
+  const upstream = http2.createServer();
+  upstream.on('session', () => {
+    sessionCount += 1;
+  });
+  upstream.on('stream', stream => {
+    let bodyBytes = 0;
+    stream.on('data', chunk => {
+      bodyBytes += chunk.length;
+    });
+    stream.on('end', () => {
+      receivedBodyBytes.push(bodyBytes);
+      stream.respond({ ':status': 200, 'content-type': 'application/json' });
+      stream.end(JSON.stringify({ ok: true }));
+    });
+  });
+  await listen(upstream);
+
+  const proxyPort = await getFreePort();
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const privateKeyBase64 = privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64');
+  const proxy = spawn(process.execPath, ['scripts/tools/aglit-codex-signed-proxy.js'], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY: privateKeyBase64,
+      AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2: '1',
+      AGLIT_CODEX_SIGNED_PROXY_HTTP2_ISOLATED_UPLOAD_BYTES: String(256 * 1024),
+      AGLIT_CODEX_SIGNED_PROXY_HTTP2_SESSION_COUNT: '1',
+      AGLIT_CODEX_SIGNED_PROXY_PORT: String(proxyPort),
+      MODEL_WORKER_BASE_URL: `http://127.0.0.1:${upstream.address().port}`,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+  let stderr = '';
+  proxy.stderr.on('data', chunk => {
+    stderr += chunk.toString();
+  });
+
+  try {
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(
+        () => reject(new Error(`proxy startup timed out: ${stderr}`)),
+        5_000
+      );
+      proxy.stdout.on('data', chunk => {
+        if (chunk.toString().includes(`http://127.0.0.1:${proxyPort}`)) {
+          clearTimeout(timeout);
+          resolve();
+        }
+      });
+      proxy.once('exit', code => {
+        clearTimeout(timeout);
+        reject(new Error(`proxy exited early with code ${code}: ${stderr}`));
+      });
+    });
+
+    const sharedResponse = await fetch(`http://127.0.0.1:${proxyPort}/v1/models`);
+    assert.equal(sharedResponse.status, 200);
+    await sharedResponse.text();
+
+    const largeResponse = await fetch(`http://127.0.0.1:${proxyPort}/backend-api/codex/responses`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'gpt-5.6-sol',
+        prompt_cache_key: 'large-isolated-upload',
+        input: [{ type: 'message', role: 'user', content: 'x'.repeat(300 * 1024) }],
+        stream: true,
+        store: false,
+      }),
+    });
+    assert.equal(largeResponse.status, 200);
+    await largeResponse.text();
+
+    const health = await fetch(`http://127.0.0.1:${proxyPort}/health`).then(response =>
+      response.json()
+    );
+    assert.equal(sessionCount, 2);
+    assert.equal(health.upstreamSessionCount, 1);
+    assert.equal(health.upstreamIsolatedUploadSessions, 0);
+    assert.ok(receivedBodyBytes.some(byteLength => byteLength > 256 * 1024));
   } finally {
     proxy.kill('SIGTERM');
     await close(upstream);
@@ -906,9 +998,7 @@ test('signed Codex proxy keeps concurrent HTTP/2 streams alive when one downstre
       });
     });
 
-    const cancelledRequest = http.get(
-      `http://127.0.0.1:${proxyPort}/cancel-before-headers`
-    );
+    const cancelledRequest = http.get(`http://127.0.0.1:${proxyPort}/cancel-before-headers`);
     cancelledRequest.on('error', () => {
       // Expected after the test deliberately disconnects this downstream client.
     });

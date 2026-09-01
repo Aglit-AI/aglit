@@ -4928,6 +4928,12 @@ export const createModelProxyServer = (config: ServiceConfig) => {
   };
   const server = http.createServer((req, res) => {
     void handleProxyRequest(req, res, normalizedConfig, runtimeState).catch(error => {
+      if (
+        (error as NodeJS.ErrnoException).code === 'ERR_STREAM_PREMATURE_CLOSE' &&
+        (req.aborted || req.destroyed || res.destroyed)
+      ) {
+        return;
+      }
       console.error('[ModelProxy] Unhandled request failure:', error);
       if (!res.headersSent) {
         json(res, 500, { error: 'Internal Server Error' });
@@ -4968,12 +4974,20 @@ export const createModelProxyHttp2Server = (config: ServiceConfig) => {
   return http2.createServer(
     { maxSessionMemory: MODEL_PROXY_HTTP2_MAX_SESSION_MEMORY_MB },
     (req, res) => {
+      const incomingRequest = req as unknown as IncomingMessage;
+      const serverResponse = res as unknown as ServerResponse;
       void handleProxyRequest(
-        req as unknown as IncomingMessage,
-        res as unknown as ServerResponse,
+        incomingRequest,
+        serverResponse,
         normalizedConfig,
         runtimeState
       ).catch(error => {
+        if (
+          (error as NodeJS.ErrnoException).code === 'ERR_STREAM_PREMATURE_CLOSE' &&
+          (incomingRequest.aborted || incomingRequest.destroyed || serverResponse.destroyed)
+        ) {
+          return;
+        }
         console.error('[ModelProxy] Unhandled HTTP/2 request failure:', error);
         if (!res.headersSent) {
           res.writeHead(500, { 'content-type': 'application/json' });
