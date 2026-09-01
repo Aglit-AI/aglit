@@ -14,7 +14,7 @@ const user = process.env.MODEL_PROXY_MIKE_USER || 'aglit';
 const serviceDir =
   process.env.MODEL_PROXY_MIKE_SERVICE_DIR || '/Users/aglit/aglit-model-proxy-service';
 const launchdLabel = process.env.MODEL_PROXY_MIKE_LAUNCHD_LABEL || 'ai.aglit.model-proxy';
-const nodeVersion = process.env.MODEL_PROXY_NODE_VERSION || '22.20.0';
+const nodeVersion = process.env.MODEL_PROXY_NODE_VERSION || '22.23.2';
 const codexVersion =
   process.env.MODEL_PROXY_CODEX_VERSION ||
   String(packageJson.dependencies?.['@openai/codex'] || '').replace(/^[^\d]*/, '');
