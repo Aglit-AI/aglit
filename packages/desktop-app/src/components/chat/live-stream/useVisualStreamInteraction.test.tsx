@@ -55,13 +55,18 @@ const ClickHarness = ({
 const DirectInputHarness = ({
   directInputTransport,
   directInputFallback,
+  requireDirectInputTransport = false,
 }: {
   directInputTransport: {
     isReady: (transport?: 'reliable' | 'volatile') => boolean;
     sendReliable: (payload: Record<string, unknown>) => boolean;
     sendVolatile: (payload: Record<string, unknown>) => boolean;
+    subscribeReliableDeliveryFailures?: (
+      handler: (payload: Record<string, unknown>) => void
+    ) => () => void;
   };
   directInputFallback?: (payload: Record<string, unknown>) => Promise<void>;
+  requireDirectInputTransport?: boolean;
 }) => {
   const interaction = useVisualStreamInteraction({
     sessionId: 'session-1',
@@ -73,6 +78,7 @@ const DirectInputHarness = ({
     enabled: true,
     directInputTransport,
     directInputFallback,
+    requireDirectInputTransport,
   });
 
   return (
@@ -323,6 +329,33 @@ describe('useVisualStreamInteraction', () => {
         }),
       })
     );
+  });
+
+  it('never falls back reliable desktop input when direct transport is required', async () => {
+    const fallbackMock = jest.fn(async () => undefined);
+    let reportDeliveryFailure: ((payload: Record<string, unknown>) => void) | undefined;
+    render(
+      <DirectInputHarness
+        requireDirectInputTransport
+        directInputTransport={{
+          isReady: () => false,
+          sendReliable: jest.fn(() => false),
+          sendVolatile: jest.fn(() => false),
+          subscribeReliableDeliveryFailures: handler => {
+            reportDeliveryFailure = handler;
+            return () => undefined;
+          },
+        }}
+        directInputFallback={fallbackMock}
+      />
+    );
+
+    fireEvent.click(screen.getByText('Direct click'));
+    reportDeliveryFailure?.({ type: 'click', x: 100, y: 120 });
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    expect(reportDeliveryFailure).toBeUndefined();
+    expect(fallbackMock).not.toHaveBeenCalled();
   });
 
   it('falls back when the reliable WebRTC channel throws during send', async () => {

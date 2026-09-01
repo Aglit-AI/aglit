@@ -426,13 +426,13 @@ export function useVisualStreamInteraction({
   );
   fallbackInputScheduler.update(directInputFallback, buildDirectInputPayload);
   useEffect(() => {
-    if (!directInputTransport?.subscribeReliableDeliveryFailures) {
+    if (requireDirectInputTransport || !directInputTransport?.subscribeReliableDeliveryFailures) {
       return;
     }
     return directInputTransport.subscribeReliableDeliveryFailures(payload => {
       void fallbackInputScheduler.sendPreparedReliable(payload);
     });
-  }, [directInputTransport, fallbackInputScheduler]);
+  }, [directInputTransport, fallbackInputScheduler, requireDirectInputTransport]);
 
   const sendDirectInput = useCallback(
     (

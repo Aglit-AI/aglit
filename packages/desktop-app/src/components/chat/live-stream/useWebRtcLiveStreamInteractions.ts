@@ -62,7 +62,10 @@ export type LocalCursorOverlayState = {
   source: 'mouse' | 'touch' | 'trackpad' | 'host';
 };
 
-const POINTER_MOVE_THROTTLE_MS = 4;
+// Cloudflare Realtime exposes one ordered input DataChannel for both volatile pointer samples and
+// reliable clicks/keys. Cap pointer delivery to the display cadence so motion cannot queue ahead
+// of typing while retaining the latest sample each frame.
+const POINTER_MOVE_THROTTLE_MS = 16;
 const TWO_FINGER_PINCH_DISTANCE_THRESHOLD_PX = 12;
 const TWO_FINGER_SCROLL_THRESHOLD_PX = 6;
 const FOUR_FINGER_SPREAD_THRESHOLD_PX = 28;
@@ -631,14 +634,7 @@ export const useWebRtcLiveStreamInteractions = ({
       tabId:
         typeof browserTabId === 'number' && Number.isFinite(browserTabId) ? browserTabId : null,
     });
-  }, [
-    appId,
-    browserInteractionWindowId,
-    browserTabId,
-    sessionId,
-    streamId,
-    streamType,
-  ]);
+  }, [appId, browserInteractionWindowId, browserTabId, sessionId, streamId, streamType]);
 
   const platformModifierKeys = useMemo(() => {
     const platform = remoteDesktopPlatform === 'mac' ? 'mac' : 'windows';
@@ -738,7 +734,10 @@ export const useWebRtcLiveStreamInteractions = ({
       currentFrame?.captureHeight ??
       (frameImageNaturalSize.height > 0 ? frameImageNaturalSize.height : undefined),
     enabled: isInteractive && hasInteractionContext,
-    requireDirectInputTransport: false,
+    // Remote WebRTC control must remain on the peer's DataChannel. Falling back to
+    // the runtime HTTP endpoint makes input arrive seconds after the frame it was
+    // generated against and can replay stale clicks after the channel reconnects.
+    requireDirectInputTransport: true,
     directInputFallback: async payload => {
       const resolvedAgentId = (agentId ?? '').trim();
       if (!sessionId || !resolvedAgentId) {
