@@ -566,7 +566,6 @@ const codexProxy = createModelProxyServer({
   codexDisableFastPriorityServiceTier: true,
   codexForceReasoningEffort: 'medium',
   responsesStatefulRewriteEnabled: false,
-  codexMaxResponsesBodyBytes: 1000,
   codexCliPath: 'codex',
   codexHome: codexAuthRoot,
   codexAccountHomes: { 'codex-smoke@example.com': codexAuthRoot },
@@ -883,34 +882,32 @@ try {
     );
   }
 
-  const backendBodiesBeforeBlockedRequest = codexBackendResponseBodies.length;
-  const blockedBody = JSON.stringify({
+  const backendBodiesBeforeLargeRequest = codexBackendResponseBodies.length;
+  const largeBody = JSON.stringify({
     model: 'codex',
     input: 'x'.repeat(1500),
     store: false,
     service_tier: 'priority',
   });
-  const blockedResponse = await fetch(
+  const largeResponse = await fetch(
     `http://127.0.0.1:${codexProxyPort}/backend-api/codex/responses`,
     {
       method: 'POST',
       headers: signedHeaders(privateKey, {
         path: '/backend-api/codex/responses',
-        body: blockedBody,
+        body: largeBody,
       }),
-      body: blockedBody,
+      body: largeBody,
     }
   );
-  const blockedJson = (await blockedResponse.json()) as { bodyBytes?: number; limitBytes?: number };
-  if (blockedResponse.status !== 413 || blockedJson.limitBytes !== 1000) {
+  const largeResponseText = await readText(largeResponse);
+  if (!largeResponse.ok || !largeResponseText.includes('refreshed')) {
     throw new Error(
-      `Expected oversized Codex request to be rejected with 413, got ${blockedResponse.status} ${JSON.stringify(
-        blockedJson
-      )}`
+      `Expected large Codex request to be forwarded, got ${largeResponse.status} ${largeResponseText}`
     );
   }
-  if (codexBackendResponseBodies.length !== backendBodiesBeforeBlockedRequest) {
-    throw new Error('Expected oversized Codex request to be rejected before reaching backend.');
+  if (codexBackendResponseBodies.length !== backendBodiesBeforeLargeRequest + 1) {
+    throw new Error('Expected large Codex request to reach the backend without a size cap.');
   }
   const codexModelsResponse = await fetch(`http://127.0.0.1:${codexProxyPort}/v1/models`, {
     method: 'GET',

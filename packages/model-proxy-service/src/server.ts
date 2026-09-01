@@ -54,7 +54,6 @@ type ServiceConfig = {
   codexForceReasoningEffort?: string | null;
   responsesStatefulRewriteEnabled?: boolean;
   codexResponsesCompactThresholdTokens?: number | null;
-  codexMaxResponsesBodyBytes?: number | null;
   requestLogPath?: string | null;
   requestLogMaxBytes?: number;
   requestLogMaxFiles?: number;
@@ -210,14 +209,6 @@ type ResponsesCompactionRewrite = {
   reason: string;
 };
 
-type RequestSizeGuard = {
-  enabled: boolean;
-  applied: boolean;
-  limitBytes: number | null;
-  bodyBytes: number | null;
-  reason: string | null;
-};
-
 type UpstreamAttemptMetrics = {
   upstreamAttempts: number;
   codexHomeAttempts: number;
@@ -255,6 +246,14 @@ type ModelRequestShape = {
 const DEFAULT_PORT = 49280;
 const DEFAULT_HTTP2_PORT = 49282;
 const DEFAULT_HOST = '127.0.0.1';
+// Node otherwise rejects new streams with NGHTTP2_ENHANCE_YOUR_CALM after a
+// shared HTTP/2 session accounts for 10 MB. This is a trusted, signed service
+// transport carrying long-lived model streams, so use the largest session
+// allowance that can still be represented exactly in JavaScript bytes. This
+// removes the accidental transport-size ceiling without limiting a request.
+export const MODEL_PROXY_HTTP2_MAX_SESSION_MEMORY_MB = Math.floor(
+  Number.MAX_SAFE_INTEGER / 1_000_000
+);
 const DISPATCH_SIGNATURE_TOLERANCE_SECONDS = 300;
 const CODEX_OAUTH_CLIENT_ID = 'app_EMoamEEZ73f0CkXaXp7hrann';
 const CODEX_REFRESH_TOKEN_URL = 'https://auth.openai.com/oauth/token';
@@ -4471,13 +4470,6 @@ const handleProxyRequest = async (
         ? 'disabled'
         : 'not_evaluated',
   };
-  let requestSizeGuard: RequestSizeGuard = {
-    enabled: false,
-    applied: false,
-    limitBytes: null,
-    bodyBytes: null,
-    reason: null,
-  };
   let responsesContinuationCapture: ResponsesContinuationCapture = null;
   let responsesContinuationContext: ResponsesContinuationContext | null = null;
   const responseMetrics = createResponseMetrics();
@@ -4531,7 +4523,6 @@ const handleProxyRequest = async (
       responsesCompactionRewrite,
       serviceTierRewrite,
       reasoningEffortRewrite,
-      requestSizeGuard,
       responseByteLength: responseMetrics.responseByteLength,
       upstreamFirstByteMs:
         responseMetrics.firstResponseByteAtMs === null
@@ -4611,7 +4602,6 @@ const handleProxyRequest = async (
   requestedReasoningEffort = requestSummary.reasoningEffort;
   requestedServiceTier = requestSummary.serviceTier;
   requestShape = requestSummary.shape;
-  const codexMaxResponsesBodyBytes = configuredPositiveNumber(config.codexMaxResponsesBodyBytes);
   const isCodexResponsesRequest =
     config.backend === 'codex' &&
     req.method === 'POST' &&
@@ -4622,29 +4612,6 @@ const handleProxyRequest = async (
   const codexHomeAffinityKey = isCodexResponsesRequest
     ? resolveCodexHomeAffinityKey(body, { sessionId })
     : null;
-  requestSizeGuard = {
-    enabled: codexMaxResponsesBodyBytes !== null,
-    applied: false,
-    limitBytes: codexMaxResponsesBodyBytes,
-    bodyBytes: body.length,
-    reason: codexMaxResponsesBodyBytes === null ? 'disabled' : 'under_limit',
-  };
-  if (
-    isCodexResponsesRequest &&
-    codexMaxResponsesBodyBytes !== null &&
-    body.length > codexMaxResponsesBodyBytes
-  ) {
-    requestSizeGuard.applied = true;
-    requestSizeGuard.reason = 'codex_responses_body_too_large';
-    json(res, 413, {
-      error: 'Request Entity Too Large',
-      message: `Codex Responses request body is ${body.length} bytes, exceeding the configured ${codexMaxResponsesBodyBytes} byte limit.`,
-      bodyBytes: body.length,
-      limitBytes: codexMaxResponsesBodyBytes,
-    });
-    return;
-  }
-
   if (!config.allowUnsignedRequests) {
     const verification = verifyDispatch(req, body, config);
     if (!verification.ok) {
@@ -4856,22 +4823,25 @@ export const createModelProxyHttp2Server = (config: ServiceConfig) => {
     responsesTransportBodies: new Map(),
     usageEvents: [],
   };
-  return http2.createServer((req, res) => {
-    void handleProxyRequest(
-      req as unknown as IncomingMessage,
-      res as unknown as ServerResponse,
-      normalizedConfig,
-      runtimeState
-    ).catch(error => {
-      console.error('[ModelProxy] Unhandled HTTP/2 request failure:', error);
-      if (!res.headersSent) {
-        res.writeHead(500, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ error: 'Internal Server Error' }));
-      } else {
-        res.destroy(error instanceof Error ? error : undefined);
-      }
-    });
-  });
+  return http2.createServer(
+    { maxSessionMemory: MODEL_PROXY_HTTP2_MAX_SESSION_MEMORY_MB },
+    (req, res) => {
+      void handleProxyRequest(
+        req as unknown as IncomingMessage,
+        res as unknown as ServerResponse,
+        normalizedConfig,
+        runtimeState
+      ).catch(error => {
+        console.error('[ModelProxy] Unhandled HTTP/2 request failure:', error);
+        if (!res.headersSent) {
+          res.writeHead(500, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Internal Server Error' }));
+        } else {
+          res.destroy(error instanceof Error ? error : undefined);
+        }
+      });
+    }
+  );
 };
 
 export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): ServiceConfig => {
@@ -4882,10 +4852,6 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
   }
   const hourlyTokenLimit = Number.parseInt(env.MODEL_PROXY_HOURLY_TOKEN_LIMIT || '', 10);
   const weeklyTokenLimit = Number.parseInt(env.MODEL_PROXY_WEEKLY_TOKEN_LIMIT || '', 10);
-  const codexMaxResponsesBodyBytes = Number.parseInt(
-    env.MODEL_PROXY_CODEX_MAX_RESPONSES_BODY_BYTES || '',
-    10
-  );
   const codexResponsesCompactThresholdTokens = Number.parseInt(
     env.MODEL_PROXY_CODEX_RESPONSES_COMPACT_THRESHOLD_TOKENS || '',
     10
@@ -4988,10 +4954,6 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
       Number.isFinite(codexResponsesCompactThresholdTokens) &&
       codexResponsesCompactThresholdTokens > 0
         ? codexResponsesCompactThresholdTokens
-        : null,
-    codexMaxResponsesBodyBytes:
-      Number.isFinite(codexMaxResponsesBodyBytes) && codexMaxResponsesBodyBytes > 0
-        ? codexMaxResponsesBodyBytes
         : null,
     requestLogPath: env.MODEL_PROXY_REQUEST_LOG_PATH?.trim() || null,
     requestLogMaxBytes: configuredPositiveInteger(

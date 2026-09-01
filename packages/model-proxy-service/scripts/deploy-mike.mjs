@@ -83,11 +83,6 @@ const forceReasoningEffort =
   flagValue('--force-reasoning-effort') ||
   process.env.MODEL_PROXY_CODEX_FORCE_REASONING_EFFORT ||
   null;
-const codexMaxResponsesBodyBytes =
-  flagValue('--codex-max-responses-body-bytes') ||
-  process.env.MODEL_PROXY_CODEX_MAX_RESPONSES_BODY_BYTES ||
-  null;
-
 const remote = `${user}@${host}`;
 const sshBaseCommand = process.env.SSHPASS ? ['sshpass', '-e', 'ssh'] : ['ssh'];
 const scpBaseCommand = process.env.SSHPASS ? ['sshpass', '-e', 'scp'] : ['scp'];
@@ -314,7 +309,6 @@ configured_responses_compact_threshold_tokens=${JSON.stringify(
     responsesCompactThresholdTokens || ''
   )}
 configured_force_reasoning_effort=${JSON.stringify(forceReasoningEffort || 'medium')}
-configured_codex_max_responses_body_bytes=${JSON.stringify(codexMaxResponsesBodyBytes || '')}
 configured_trusted_worker_public_key=""
 if [ -f "$release_dir/trusted-worker-public-key.b64" ]; then
   configured_trusted_worker_public_key="$(cat "$release_dir/trusted-worker-public-key.b64")"
@@ -385,10 +379,6 @@ fi
 if [ -n "$configured_force_reasoning_effort" ]; then
   printf '    <key>MODEL_PROXY_CODEX_FORCE_REASONING_EFFORT</key>\n' >> "$plist"
   printf '    <string>%s</string>\n' "$configured_force_reasoning_effort" >> "$plist"
-fi
-if [ -n "$configured_codex_max_responses_body_bytes" ]; then
-  printf '    <key>MODEL_PROXY_CODEX_MAX_RESPONSES_BODY_BYTES</key>\n' >> "$plist"
-  printf '    <string>%s</string>\n' "$configured_codex_max_responses_body_bytes" >> "$plist"
 fi
 cat >> "$plist" <<PLIST
     <key>MODEL_PROXY_HOST</key>

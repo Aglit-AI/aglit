@@ -240,12 +240,12 @@ test('responses stateful rewrite reduces a full transcript to the new turn', () 
   assert.deepEqual(fallbackBody.input, [firstUser, firstAssistant, secondUser]);
 });
 
-test('model proxy reads optional Codex responses body byte cap from env', () => {
+test('model proxy ignores obsolete Codex responses body byte caps', () => {
   const config = loadConfigFromEnv({
     HOME: '/tmp',
     MODEL_PROXY_BACKEND: 'codex',
     MODEL_PROXY_CODEX_MAX_RESPONSES_BODY_BYTES: '1234',
   } as NodeJS.ProcessEnv);
 
-  assert.equal(config.codexMaxResponsesBodyBytes, 1234);
+  assert.equal('codexMaxResponsesBodyBytes' in config, false);
 });

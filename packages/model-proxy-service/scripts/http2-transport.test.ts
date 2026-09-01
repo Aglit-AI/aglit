@@ -4,7 +4,16 @@ import http2 from 'node:http2';
 import test from 'node:test';
 import { gzipSync } from 'node:zlib';
 
-import { createModelProxyHttp2Server } from '../src/server';
+import {
+  createModelProxyHttp2Server,
+  MODEL_PROXY_HTTP2_MAX_SESSION_MEMORY_MB,
+} from '../src/server';
+
+test('does not impose Node HTTP/2 default session-memory ceiling on model streams', () => {
+  const allowedBytes = MODEL_PROXY_HTTP2_MAX_SESSION_MEMORY_MB * 1_000_000;
+  assert.ok(allowedBytes <= Number.MAX_SAFE_INTEGER);
+  assert.ok(Number.MAX_SAFE_INTEGER - allowedBytes < 1_000_000);
+});
 
 test('serves health over direct cleartext HTTP/2', async () => {
   const server = createModelProxyHttp2Server({
