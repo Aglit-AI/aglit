@@ -68,8 +68,14 @@ const fullRepoTriggerPatterns = [
   /^nx\.json$/,
   /^tsconfig\.base\.json$/,
   /^scripts\/sync\//,
-  /^scripts\/dev\//,
 ];
+
+const stagedNodeScripts = stagedFiles.filter(
+  file => file.startsWith('scripts/') && /\.(?:cjs|mjs|js)$/.test(file)
+);
+for (const file of stagedNodeScripts) {
+  run(process.execPath, ['--check', file], `Syntax-checking ${file}`);
+}
 
 if (stagedFiles.some(file => fullRepoTriggerPatterns.some(pattern => pattern.test(file)))) {
   runPnpm(['-r', '--if-present', 'run', 'type-check'], 'Running workspace type-checks');
