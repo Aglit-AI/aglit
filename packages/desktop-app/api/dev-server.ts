@@ -144,7 +144,7 @@ function startMandatorySttPrewarm(): void {
   }
 
   sttPrewarmInFlight = (async () => {
-    const { prewarmWhisper } = require('./src/services/stt-bridge');
+    const { prewarmWhisper } = require('./src/services/voice/voice-stt-service');
     await prewarmWhisper();
     console.log('[HMR] ✅ Whisper STT prewarmed');
   })()
