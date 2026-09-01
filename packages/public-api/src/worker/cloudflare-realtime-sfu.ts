@@ -6,7 +6,10 @@ const REALTIME_SCOPE_KEY_PREFIX = 'remote-desktop-realtime-scope:';
 const REALTIME_SOURCE_SCOPE_KEY_PREFIX = 'remote-desktop-realtime-source-scope:';
 const REALTIME_SOURCE_ACTIVE_KEY_PREFIX = 'remote-desktop-realtime-source-active:';
 const REALTIME_SESSION_TTL_SECONDS = 86_400;
-export const REALTIME_PUBLISHER_LEASE_SECONDS = 45;
+// Cloudflare KV rejects expirationTtl values below 60 seconds. Keep the logical
+// publisher lease at that platform floor so a successful Realtime connection
+// cannot fail immediately when its first heartbeat persists the lease.
+export const REALTIME_PUBLISHER_LEASE_SECONDS = 60;
 const DEFAULT_REALTIME_STREAM_ID = 'display-1';
 const CLOUDFLARE_REALTIME_REQUEST_TIMEOUT_MS = 15_000;
 const REALTIME_KV_METRIC_SAMPLE_RATE = 0.01;
