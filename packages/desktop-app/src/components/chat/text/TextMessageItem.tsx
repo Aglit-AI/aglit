@@ -1326,10 +1326,6 @@ export const MessageItem = memo(function MessageItem({
 
           {completedTodoProofItems.length > 0 ? (
             <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-950">
-              <div className="mb-1.5 flex items-center gap-1.5 font-medium">
-                <CheckCircle2 size={13} className="shrink-0 text-emerald-600" />
-                <span>Completed</span>
-              </div>
               <ul className="space-y-1">
                 {completedTodoProofItems.map(item => (
                   <li key={item.id} className="flex items-start gap-2">
