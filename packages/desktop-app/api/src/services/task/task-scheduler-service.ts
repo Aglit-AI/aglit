@@ -131,12 +131,9 @@ export type TaskExecutionRuntimeOptions = {
 };
 
 type TaskAdmissionDecision = {
-  outcome: 'accepted' | 'priority_reclaimed';
+  outcome: 'accepted';
   priority: 'p0' | 'p1' | 'p2';
-  reason: 'capacity_available' | 'max_concurrency_reclaimed';
-  reclaimedTaskId?: string;
-  reclaimedSessionId?: string;
-  reclaimedPriority?: 'p0' | 'p1' | 'p2';
+  reason: 'capacity_available';
 };
 
 const getTaskPriority = (task: Task): 'p0' | 'p1' | 'p2' => {
@@ -1764,7 +1761,10 @@ export class TaskSchedulerService {
     );
   }
 
-  private async tryOwnSchedulerLease(source: string): Promise<boolean> {
+  private async tryOwnSchedulerLease(
+    source: string,
+    options: { runRecovery?: boolean } = {}
+  ): Promise<boolean> {
     const currentGenerationId = process.env.AGLIT_DEPLOY_GENERATION_ID?.trim() || null;
     const activeGeneration = await this.resolveActiveRuntimeGenerationIdentity();
     const activeGenerationId = activeGeneration?.generationId ?? null;
@@ -1847,7 +1847,7 @@ export class TaskSchedulerService {
       this.leaseOwnerId,
       this.leaseStaleMs
     );
-    if (acquired) {
+    if (acquired && options.runRecovery !== false) {
       // Persisted provider activity is intentionally allowed to go quiet while Codex waits on a
       // long-running tool, approval, or model response. Refresh the exact session-scoped process
       // snapshot before lease renewal so a healthy provider is not mistaken for an expired one
@@ -2391,6 +2391,12 @@ export class TaskSchedulerService {
       ? coerceOptionalString((task as Task & { workspaceId?: unknown }).workspaceId)
       : undefined;
     if (!task || !agentId || !workspaceId) return;
+    const taskRecord = task as Task & {
+      ticketId?: unknown;
+      requestedByEmail?: unknown;
+    };
+    const ticketId = coerceOptionalString(taskRecord.ticketId);
+    const requestedByEmail = coerceOptionalString(taskRecord.requestedByEmail)?.toLowerCase();
 
     const configPaths = [
       path.join(PathManager.getUserDataPath(), 'sessions', run.sessionId, 'session-config.json'),
@@ -2424,7 +2430,19 @@ export class TaskSchedulerService {
       const missingAgentId = !coerceOptionalString(config.agentId);
       const missingWorkspaceId = !coerceOptionalString(config.workspaceId);
       const missingTaskRunId = !coerceOptionalString(config.taskRunId);
-      if (!missingSessionId && !missingAgentId && !missingWorkspaceId && !missingTaskRunId) {
+      const missingTaskId = !coerceOptionalString(config.taskId);
+      const missingTicketId = Boolean(ticketId) && !coerceOptionalString(config.ticketId);
+      const missingRequestedByEmail =
+        Boolean(requestedByEmail) && !coerceOptionalString(config.requestedByEmail);
+      if (
+        !missingSessionId &&
+        !missingAgentId &&
+        !missingWorkspaceId &&
+        !missingTaskRunId &&
+        !missingTaskId &&
+        !missingTicketId &&
+        !missingRequestedByEmail
+      ) {
         continue;
       }
       await writeSessionConfigFile(configPath, {
@@ -2433,6 +2451,9 @@ export class TaskSchedulerService {
         ...(missingAgentId ? { agentId } : {}),
         ...(missingWorkspaceId ? { workspaceId } : {}),
         ...(missingTaskRunId ? { taskRunId: run.id } : {}),
+        ...(missingTaskId ? { taskId: task.id } : {}),
+        ...(missingTicketId ? { ticketId } : {}),
+        ...(missingRequestedByEmail ? { requestedByEmail } : {}),
         updatedAt: new Date().toISOString(),
       });
       repairedFiles += 1;
@@ -2773,41 +2794,42 @@ export class TaskSchedulerService {
                 recoveryAdmission.reservation.release();
                 continue;
               }
-              const claimed = await this.durableRuntime.get(run.id);
-              appendTaskSchedulerDebugLog('durable_runtime.stale_generation_owner_taken_over', {
-                taskId: run.taskId,
-                runId: run.id,
-                sessionId: run.sessionId,
-                priorOwnerId: run.ownerId,
-                ownerId: this.leaseOwnerId,
-                priorProviderPid: run.providerPid,
-              });
-              if (claimed) {
-                await this.preserveDurableProviderRecovery(
-                  task,
-                  persistedRun,
-                  claimed,
-                  'stale_generation_takeover'
-                );
-                const restart = await this.restartRecoveredTaskProvider(task, claimed);
-                recoveryAdmission.reservation.release();
-                if (!restart.providerPid) {
-                  if (restart.dispatched) {
-                    appendTaskSchedulerDebugLog(
-                      'durable_runtime.provider_restart_awaiting_attach',
-                      {
-                        taskId: run.taskId,
-                        runId: run.id,
-                        sessionId: run.sessionId,
-                        ownerId: this.leaseOwnerId,
-                        takeover: true,
-                      }
-                    );
-                  } else {
-                    await this.durableRuntime.requeueOwnedStartup(run.id, this.leaseOwnerId);
+              try {
+                const claimed = await this.durableRuntime.get(run.id);
+                appendTaskSchedulerDebugLog('durable_runtime.stale_generation_owner_taken_over', {
+                  taskId: run.taskId,
+                  runId: run.id,
+                  sessionId: run.sessionId,
+                  priorOwnerId: run.ownerId,
+                  ownerId: this.leaseOwnerId,
+                  priorProviderPid: run.providerPid,
+                });
+                if (claimed) {
+                  await this.preserveDurableProviderRecovery(
+                    task,
+                    persistedRun,
+                    claimed,
+                    'stale_generation_takeover'
+                  );
+                  const restart = await this.restartRecoveredTaskProvider(task, claimed);
+                  if (!restart.providerPid) {
+                    if (restart.dispatched) {
+                      appendTaskSchedulerDebugLog(
+                        'durable_runtime.provider_restart_awaiting_attach',
+                        {
+                          taskId: run.taskId,
+                          runId: run.id,
+                          sessionId: run.sessionId,
+                          ownerId: this.leaseOwnerId,
+                          takeover: true,
+                        }
+                      );
+                    } else {
+                      await this.durableRuntime.requeueOwnedStartup(run.id, this.leaseOwnerId);
+                    }
                   }
                 }
-              } else {
+              } finally {
                 recoveryAdmission.reservation.release();
               }
             }
@@ -3057,12 +3079,15 @@ export class TaskSchedulerService {
         // The provider process itself may still be alive and connected through the stable supervisor,
         // so recover its exact task/session identity before launching a replacement.
         let providerRestartDispatched = false;
-        if (!recoveredProviderPid && task) {
-          const restart = await this.restartRecoveredTaskProvider(task, claimed);
-          recoveredProviderPid = restart.providerPid;
-          providerRestartDispatched = restart.dispatched;
+        try {
+          if (!recoveredProviderPid && task) {
+            const restart = await this.restartRecoveredTaskProvider(task, claimed);
+            recoveredProviderPid = restart.providerPid;
+            providerRestartDispatched = restart.dispatched;
+          }
+        } finally {
+          recoveryAdmission?.reservation.release();
         }
-        recoveryAdmission?.reservation.release();
         if (!recoveredProviderPid) {
           if (providerRestartDispatched) {
             // Provider creation is asynchronous and can legitimately outlive the short PID polling
@@ -3313,7 +3338,15 @@ export class TaskSchedulerService {
   }
 
   private runTaskProgressCadenceIfIdle(source: 'Initial' | 'Scheduled'): void {
-    if (this.disposed || this.taskProgressInFlight) return;
+    if (
+      this.disposed ||
+      this.taskProgressInFlight ||
+      this.leaseCheckInFlight ||
+      this.tickInFlight ||
+      this.durableMaintenanceInFlight
+    ) {
+      return;
+    }
     const progress = this.runTaskProgressCadence(source)
       .catch(error => {
         appendTaskSchedulerDebugLog('task.progress_cadence.failed', {
@@ -3379,7 +3412,12 @@ export class TaskSchedulerService {
   }
 
   private runTaskTruthMaintenanceIfIdle(): void {
-    if (this.disposed || this.taskTruthMaintenanceInFlight) {
+    if (
+      this.disposed ||
+      this.taskTruthMaintenanceInFlight ||
+      this.leaseCheckInFlight ||
+      this.tickInFlight
+    ) {
       return;
     }
     const reconciliation = (
@@ -3395,7 +3433,9 @@ export class TaskSchedulerService {
       return;
     }
 
-    this.taskTruthMaintenanceInFlight = this.tryOwnSchedulerLease('Scheduled')
+    this.taskTruthMaintenanceInFlight = this.tryOwnSchedulerLease('Scheduled', {
+      runRecovery: false,
+    })
       .then(async ownsLease => {
         if (!ownsLease || this.disposed) {
           return null;
@@ -4034,19 +4074,32 @@ export class TaskSchedulerService {
           this.isPersistedProviderInvocationAlive(sessionId, task.id, run.providerPid)) ||
         (persistedProviderPid && this.isManagedProviderProcessAlive(persistedProviderPid))
       );
-      if (!providerAlive && !run.providerPid) {
-        const requeued = await this.durableRuntime.requeueProviderlessActiveRun({
-          runId: run.id,
-          taskId: task.id,
-          sessionId,
-        });
+      if (!providerAlive) {
+        const requeued = run.providerPid
+          ? (await this.durableRuntime.requeueDeadProviderRun({
+              runId: run.id,
+              taskId: task.id,
+              sessionId,
+              providerPid: run.providerPid,
+            })) ||
+            (await this.durableRuntime.requeueProviderlessActiveRun({
+              runId: run.id,
+              taskId: task.id,
+              sessionId,
+            }))
+          : await this.durableRuntime.requeueProviderlessActiveRun({
+              runId: run.id,
+              taskId: task.id,
+              sessionId,
+            });
         if (requeued) {
           activeRun = await this.durableRuntime.get(run.id);
-          appendTaskSchedulerDebugLog('durable_runtime.providerless_continuation_requeued', {
+          appendTaskSchedulerDebugLog('durable_runtime.inactive_continuation_requeued', {
             taskId: task.id,
             runId: run.id,
             sessionId,
             priorState: run.state,
+            priorProviderPid: run.providerPid,
           });
         }
       }
@@ -4587,18 +4640,6 @@ export class TaskSchedulerService {
     return normalized;
   }
 
-  private async reclaimCapacityForP0(task: Task): Promise<{
-    taskId: string;
-    sessionId: string;
-    priority: 'p1' | 'p2';
-  } | null> {
-    appendTaskSchedulerDebugLog('task.admission.priority_reclaim.disabled', {
-      taskId: task.id,
-      priority: getTaskPriority(task),
-    });
-    return null;
-  }
-
   public async runTaskNow(
     taskId: string,
     options?: {
@@ -4651,7 +4692,7 @@ export class TaskSchedulerService {
         includeSessionMetadata: false,
       })
     );
-    let admission = reserveAutomaticProviderStart({
+    const admission = reserveAutomaticProviderStart({
       source: 'task-scheduler',
       reservationId,
       sessionIds: [this.getExistingTaskSessionId(task)].filter(
@@ -4663,36 +4704,11 @@ export class TaskSchedulerService {
       priority: getTaskPriority(task),
       p0TaskIds,
     });
-    let admissionDecision: TaskAdmissionDecision = {
+    const admissionDecision: TaskAdmissionDecision = {
       outcome: 'accepted',
       priority: getTaskPriority(task),
       reason: 'capacity_available',
     };
-    if (!admission.accepted && admission.reason === 'max_concurrency') {
-      const reclaimed = await this.reclaimCapacityForP0(task);
-      if (reclaimed) {
-        admission = reserveAutomaticProviderStart({
-          source: 'task-scheduler',
-          reservationId,
-          sessionIds: [this.getExistingTaskSessionId(task)].filter(
-            (value): value is string => typeof value === 'string' && value.length > 0
-          ),
-          taskIds: [task.id, task.ticketId].filter(
-            (value): value is string => typeof value === 'string' && value.length > 0
-          ),
-          priority: getTaskPriority(task),
-          p0TaskIds,
-        });
-        admissionDecision = {
-          outcome: 'priority_reclaimed',
-          priority: 'p0',
-          reason: 'max_concurrency_reclaimed',
-          reclaimedTaskId: reclaimed.taskId,
-          reclaimedSessionId: reclaimed.sessionId,
-          reclaimedPriority: reclaimed.priority,
-        };
-      }
-    }
     if (!admission.accepted) {
       throw new Error(`Task ${taskId} cannot start: ${admission.reason}`);
     }
@@ -6127,10 +6143,7 @@ export class TaskSchedulerService {
             {
               timestamp: startedAt.toISOString(),
               level: 'info',
-              message:
-                options.runtime.admission.outcome === 'priority_reclaimed'
-                  ? 'P0 task admitted after safe priority reclamation.'
-                  : 'Task admitted with priority-aware scheduling.',
+              message: 'Task admitted within the hard provider capacity.',
               metadata: {
                 admissionDecision: options.runtime.admission,
               },
@@ -6845,6 +6858,28 @@ export class TaskSchedulerService {
     // false failed notification and the replacement-run/"continue" loop after a deploy.
     const sessionId = this.getTaskRunResumeSessionId(run);
     let durableRun = await this.durableRuntime.get(run.id).catch(() => null);
+    if (
+      durableRun &&
+      (durableRun.state === 'succeeded' ||
+        durableRun.state === 'failed' ||
+        durableRun.state === 'cancelled' ||
+        durableRun.state === 'paused')
+    ) {
+      // Durable terminal/paused state is an explicit stop boundary. A stale `running` task-run
+      // projection must never reopen it merely because its provider process is absent. Doing so
+      // resurrected cancelled Codex sessions every scheduler tick and let their browser work keep
+      // consuming the managed device after the task had been stopped.
+      appendTaskSchedulerDebugLog('task.provider_recovery_suppressed', {
+        taskId: task.id,
+        ticketId: task.ticketId,
+        name: task.name,
+        runId: run.id,
+        sessionId,
+        durableState: durableRun.state,
+        reason: 'durable_stop_boundary',
+      });
+      return null;
+    }
     if (!durableRun) {
       durableRun = (
         await this.taskRunEnqueue.enqueue({
@@ -6861,14 +6896,6 @@ export class TaskSchedulerService {
           },
         })
       ).run;
-    } else if (durableRun.state === 'succeeded') {
-      await this.durableRuntime.reopenSucceededContinuation(run.id, now.getTime());
-    } else if (
-      durableRun.state === 'failed' ||
-      durableRun.state === 'cancelled' ||
-      durableRun.state === 'paused'
-    ) {
-      await this.durableRuntime.resume(run.id, now.getTime());
     } else {
       // Expired starting/running leases are converted to waiting by the durable store; a live
       // owner is left untouched and will either attach or expire naturally.

@@ -135,11 +135,10 @@ export class AutomaticProviderAdmissionController {
       return { accepted: false, activeCount, reason: 'already_active' };
     }
     const maxConcurrent = options.maxConcurrent ?? getAutomaticProviderConcurrencyLimit();
-    const isP0 = options.ownership.priority === 'p0';
-    // P0 is an explicit instruction to start despite ordinary provider capacity. Exact task and
-    // session single-flight checks above still prevent duplicate ownership, while deploy/quota
-    // holds remain enforced by their respective callers.
-    if (activeCount >= maxConcurrent && !isP0) {
+    // Priority controls queue ordering; it never creates capacity. Allowing P0 work to bypass this
+    // boundary caused recovery bursts to exceed the configured provider limit, saturate the
+    // runtime, and make every existing task less likely to finish.
+    if (activeCount >= maxConcurrent) {
       return { accepted: false, activeCount, reason: 'max_concurrency' };
     }
     this.reservations.set(options.reservationId, {

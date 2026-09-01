@@ -100,19 +100,6 @@ export class ProviderProcessManagerService {
     verboseLog(`   Args: ${args.join(' ')}`);
     verboseLog(`   CWD: ${cwd}`);
 
-    // Add a small delay before spawning to avoid potential race conditions
-    // This helps with intermittent MCP initialization failures
-    const preSpawnDelay = parseInt(process.env.AGLIT_MCP_PRE_SPAWN_DELAY_MS || '100', 10);
-    if (preSpawnDelay > 0) {
-      verboseLog(
-        `[ProviderProcessManagerService] Waiting ${preSpawnDelay}ms before spawn (AGLIT_MCP_PRE_SPAWN_DELAY_MS)`
-      );
-      const start = Date.now();
-      while (Date.now() - start < preSpawnDelay) {
-        // Busy wait for precise timing
-      }
-    }
-
     let child: ReturnType<typeof spawn>;
     try {
       // Note: spawn() uses streaming pipes so there's no maxBuffer limit like exec()

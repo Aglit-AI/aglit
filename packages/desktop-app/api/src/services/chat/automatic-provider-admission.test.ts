@@ -100,6 +100,21 @@ describe('AutomaticProviderAdmissionController', () => {
     ).toMatchObject({ accepted: false, reason: 'already_active' });
   });
 
+  it('does not let P0 recovery exceed the hard provider capacity', () => {
+    const controller = new AutomaticProviderAdmissionController();
+    expect(
+      controller.reserve({
+        reservationId: 'p0-recovery',
+        ownership: { sessionIds: ['p0-session'], taskIds: ['AGLE-P0'], priority: 'p0' },
+        activeOwnerships: Array.from({ length: 5 }, (_, index) => ({
+          sessionIds: [`active-${index}`],
+          taskIds: [`AGLE-${index}`],
+        })),
+        maxConcurrent: 5,
+      })
+    ).toMatchObject({ accepted: false, activeCount: 5, reason: 'max_concurrency' });
+  });
+
   it('serializes scheduler and recovery starts before either provider registers', () => {
     const controller = new AutomaticProviderAdmissionController();
     const scheduler = controller.reserve({

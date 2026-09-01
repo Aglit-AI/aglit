@@ -1691,21 +1691,19 @@ export class TaskService {
     if (matches.length === 1) {
       return matches[0];
     }
-    if (matches.length > 1) {
-      try {
-        const sessionPath = resolveSessionPath(this.storageManager, {
-          sessionId: normalizedSessionId,
-        });
-        const sessionConfig = JSON.parse(
-          fs.readFileSync(path.join(sessionPath, SESSION_CONFIG_FILENAME), 'utf8')
-        ) as Record<string, unknown>;
-        const configuredTaskId = toTrimmedString(sessionConfig.taskId);
-        if (configuredTaskId) {
-          return matches.find(task => task.id === configuredTaskId) ?? null;
-        }
-      } catch {
-        // Historical shared sessions may not have a durable current-task binding.
+    try {
+      const sessionPath = resolveSessionPath(this.storageManager, {
+        sessionId: normalizedSessionId,
+      });
+      const sessionConfig = JSON.parse(
+        fs.readFileSync(path.join(sessionPath, SESSION_CONFIG_FILENAME), 'utf8')
+      ) as Record<string, unknown>;
+      const configuredTaskId = toTrimmedString(sessionConfig.taskId);
+      if (configuredTaskId) {
+        return tasks.find(task => task.id === configuredTaskId) ?? null;
       }
+    } catch {
+      // Historical sessions may not have a durable current-task binding.
     }
     // Session ids are not task ids. Long-lived native sessions may legitimately be reused by
     // several task objectives, so mutating the first match would make lifecycle events from one

@@ -460,6 +460,69 @@ describe('cross-generation task process discovery', () => {
     expect(service.tick).toHaveBeenCalled();
   });
 
+  it('requeues a dead persisted provider before dispatching an explicit continuation', async () => {
+    const service = createService() as any;
+    const task = {
+      id: 'task-dead-provider-continuation',
+      sequence: { tool: { config: { agentId: 'aglit-agle-agent' } } },
+    } as any;
+    const run = {
+      id: 'run-dead-provider-continuation',
+      taskId: task.id,
+      sessionId: 'session-dead-provider-continuation',
+      state: 'starting',
+      providerPid: 98765,
+      updatedAt: Date.now(),
+    } as any;
+
+    service.taskService.listTaskRuns.mockResolvedValue([
+      { id: run.id, taskId: task.id, chatSessionId: run.sessionId, status: 'running' },
+    ]);
+    service.readPersistedProviderInvocationPid = jest.fn(() => run.providerPid);
+    service.isPersistedProviderInvocationAlive = jest.fn(() => false);
+    service.isManagedProviderProcessAlive = jest.fn(() => false);
+    service.leaseOwnerId = 'test-dead-provider-owner';
+    service.durableRuntime = {
+      get: jest
+        .fn()
+        .mockResolvedValueOnce(run)
+        .mockResolvedValueOnce({ ...run, state: 'waiting', providerPid: null }),
+      requeueDeadProviderRun: jest.fn(async () => true),
+      requeueProviderlessActiveRun: jest.fn(async () => false),
+      claim: jest.fn(async () => ({
+        ...run,
+        state: 'starting',
+        providerPid: null,
+        ownerId: service.leaseOwnerId,
+      })),
+    };
+    service.toolsProviderService.executeTool.mockResolvedValue({ isError: false, content: [] });
+    service.tick = jest.fn();
+
+    await expect(
+      service.continueTaskRun(task, {
+        sessionId: run.sessionId,
+        runId: run.id,
+        message: 'Resume after the deployment interruption.',
+      })
+    ).resolves.toEqual({
+      runId: run.id,
+      sessionId: run.sessionId,
+      agentId: 'aglit-agle-agent',
+    });
+    expect(service.durableRuntime.requeueDeadProviderRun).toHaveBeenCalledWith({
+      runId: run.id,
+      taskId: task.id,
+      sessionId: run.sessionId,
+      providerPid: run.providerPid,
+    });
+    expect(service.durableRuntime.claim).toHaveBeenCalledWith(
+      run.id,
+      service.leaseOwnerId,
+      expect.any(Number)
+    );
+  });
+
   it('reopens an existing cancelled row for an explicit continuation', async () => {
     const service = createService() as any;
     const task = {
@@ -691,6 +754,66 @@ const createService = (): PrivateTaskSchedulerService => {
   service.ensureNotCancelled = jest.fn();
   return service;
 };
+
+describe('recovered task session identity', () => {
+  it('backfills task header metadata into an existing session config', async () => {
+    const service = createService() as any;
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'task-session-identity-'));
+    jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    const sessionId = 'existing-task-session';
+    const agentId = 'agent-1';
+    const configPath = path.join(
+      tempUserData,
+      'agents',
+      agentId,
+      'sessions',
+      sessionId,
+      'session-config.json'
+    );
+    fs.mkdirSync(path.dirname(configPath), { recursive: true });
+    fs.writeFileSync(
+      configPath,
+      JSON.stringify({
+        sessionId,
+        agentId,
+        workspaceId: 'workspace-1',
+        taskRunId: 'run-1',
+      })
+    );
+    service.repairedRecoveredSessionScopes = new Set<string>();
+    service.taskService.getTaskForExecution.mockResolvedValue({
+      id: 'task-1',
+      ticketId: 'AGLE-1',
+      requestedByEmail: 'Requester@Aglit.AI',
+      workspaceId: 'workspace-1',
+      sequence: {
+        tool: {
+          id: 'chat-node',
+          type: 'call-tool',
+          config: {
+            toolId: 'p1_chat',
+            agentId,
+            arguments: { action: 'send_message', message: 'Run task' },
+          },
+        },
+      },
+    });
+
+    await service.repairRecoveredTaskSessionScope({
+      id: 'run-1',
+      taskId: 'task-1',
+      sessionId,
+    });
+
+    expect(JSON.parse(fs.readFileSync(configPath, 'utf8'))).toEqual(
+      expect.objectContaining({
+        taskId: 'task-1',
+        ticketId: 'AGLE-1',
+        requestedByEmail: 'requester@aglit.ai',
+      })
+    );
+  });
+});
 
 describe('task progress notification quality', () => {
   it('suppresses an interval when the provider did not author a checkpoint', async () => {
@@ -1207,10 +1330,10 @@ describe('TaskSchedulerService polling interval', () => {
     const maintenance = jest.fn().mockResolvedValue({
       processed: 1,
       reconciled: 1,
-      completed: false,
+      completed: true,
     });
     service.taskService.runTaskTruthReconciliationMaintenance = maintenance;
-    jest.spyOn(service, 'tryOwnSchedulerLease').mockResolvedValue(true);
+    const leaseSpy = jest.spyOn(service, 'tryOwnSchedulerLease').mockResolvedValue(true);
 
     expect(maintenance).not.toHaveBeenCalled();
 
@@ -1220,6 +1343,21 @@ describe('TaskSchedulerService polling interval', () => {
     await firstMaintenance;
 
     expect(maintenance).toHaveBeenCalledTimes(1);
+    expect(leaseSpy).toHaveBeenCalledWith('Scheduled', { runRecovery: false });
+  });
+
+  it('does not start task truth maintenance while a scheduler lease check or tick is active', () => {
+    const service = createConstructedService() as any;
+    const leaseSpy = jest.spyOn(service, 'tryOwnSchedulerLease').mockResolvedValue(true);
+
+    service.leaseCheckInFlight = Promise.resolve();
+    service.runTaskTruthMaintenanceIfIdle();
+    service.leaseCheckInFlight = null;
+    service.tickInFlight = Promise.resolve();
+    service.runTaskTruthMaintenanceIfIdle();
+
+    expect(leaseSpy).not.toHaveBeenCalled();
+    expect(service.taskTruthMaintenanceInFlight).toBeNull();
   });
 
   it('runs due one-time tasks based on trigger lifecycle, not draft status', async () => {
@@ -2071,7 +2209,7 @@ describe('TaskSchedulerService polling interval', () => {
     );
   });
 
-  it('queues an orphaned running one-time task for exact durable recovery without scheduling a new run', async () => {
+  it('does not resurrect an orphaned running projection after its durable run was cancelled', async () => {
     const service = createService();
     const now = new Date();
     const task = {
@@ -2123,23 +2261,10 @@ describe('TaskSchedulerService polling interval', () => {
     ).resolves.toBeNull();
 
     expect((service as any).startTaskExecution).not.toHaveBeenCalled();
-    expect((service as any).durableRuntime.resume).toHaveBeenCalledWith(
-      runningRun.id,
-      now.getTime()
-    );
-    expect(service.taskService.recordTaskRun).toHaveBeenCalledWith(
-      task.id,
-      expect.objectContaining({
-        id: runningRun.id,
-        status: 'running',
-        summary: expect.stringContaining('recovering its provider'),
-      })
-    );
-    expect(service.taskService.updateTask).toHaveBeenCalledWith(
-      task.id,
-      expect.objectContaining({ nextRunAt: null, status: 'active' })
-    );
-    expect(requestBackfillTick).toHaveBeenCalledTimes(1);
+    expect((service as any).durableRuntime.resume).not.toHaveBeenCalled();
+    expect(service.taskService.recordTaskRun).not.toHaveBeenCalled();
+    expect(service.taskService.updateTask).not.toHaveBeenCalled();
+    expect(requestBackfillTick).not.toHaveBeenCalled();
   });
 
   it('never terminates a live provider merely because its session artifacts are quiet', async () => {
@@ -6874,6 +6999,26 @@ describe('TaskSchedulerService chat task session routing', () => {
     } as any;
     service.taskService.getTaskForExecution.mockResolvedValue(task);
     service.taskService.listTaskRuns.mockResolvedValue([]);
+    service.taskService.getTaskRun = jest.fn().mockResolvedValue({ status: 'succeeded' });
+    let durableRun: any;
+    (service as any).leaseOwnerId = 'test-owner';
+    (service as any).taskRunEnqueue = {
+      enqueue: jest.fn(async input => {
+        durableRun = {
+          id: input.runId,
+          taskId: input.taskId,
+          sessionId: input.sessionId,
+          state: 'starting',
+        };
+        return { run: durableRun, deduplicated: false };
+      }),
+    };
+    (service as any).durableRuntime = {
+      list: jest.fn(async () => []),
+      claim: jest.fn(async () => durableRun),
+      appendEvent: jest.fn(async () => ({})),
+      finish: jest.fn(async () => true),
+    };
     jest.spyOn(service as any, 'executeTask').mockResolvedValue(undefined);
 
     const run = await service.runTaskNow(task.id, { triggerSource: 'manual' });
@@ -7182,6 +7327,68 @@ describe('TaskSchedulerService chat task session routing', () => {
 
     expect(service.durableRuntime.resume).toHaveBeenCalledWith(durableRun.id);
     expect(service.requestBackfillTick).toHaveBeenCalled();
+  });
+
+  it('releases stale-generation recovery admission when takeover recovery throws', async () => {
+    const service = createService() as any;
+    const release = jest.fn();
+    const durableRun = {
+      id: 'run-takeover-release',
+      taskId: 'task-takeover-release',
+      sessionId: 'session-takeover-release',
+      state: 'running',
+      ownerId: 'retired-generation:999999',
+      providerPid: null,
+      attempt: 1,
+      priority: 'p2',
+      updatedAt: Date.now(),
+      enqueuedAt: Date.now(),
+    };
+    const task = {
+      id: durableRun.taskId,
+      ticketId: 'AGLE-TAKEOVER',
+      name: 'Takeover release task',
+      status: 'active',
+      trigger: [],
+    };
+    const persistedRun = {
+      id: durableRun.id,
+      taskId: durableRun.taskId,
+      chatSessionId: durableRun.sessionId,
+      status: 'running',
+      startedAt: new Date().toISOString(),
+    };
+    jest.spyOn(chatOrchestratorModule, 'reserveAutomaticProviderStart').mockReturnValue({
+      accepted: true,
+      activeCount: 0,
+      reservation: { id: 'takeover-release', release },
+    });
+    service.includeFailedDurableRecoveryCandidates = false;
+    service.dependencyBlockedDurableRunIds = new Set();
+    service.durableRecoveryTaskIds = new Set();
+    service.rebindRecoveredDelegatedChatSession = jest.fn(async (run: any) => run);
+    service.reconcileDurableRunTerminalHandoff = jest.fn(async () => false);
+    service.reconcileTerminalTaskDurableRun = jest.fn(async () => false);
+    service.readPersistedProviderInvocationPid = jest.fn(() => null);
+    service.isPersistedProviderInvocationAlive = jest.fn(() => false);
+    service.isManagedProviderProcessAlive = jest.fn(() => false);
+    service.preserveDurableProviderRecovery = jest
+      .fn()
+      .mockRejectedValue(new Error('state recovery failed'));
+    service.durableRuntime = {
+      listRecoveryCandidates: jest
+        .fn()
+        .mockResolvedValueOnce([durableRun])
+        .mockResolvedValueOnce([]),
+      takeoverStaleProviderOwner: jest.fn(async () => true),
+      get: jest.fn(async () => ({ ...durableRun, ownerId: service.leaseOwnerId })),
+    };
+    service.taskService.getTaskForExecution.mockResolvedValue(task);
+    service.taskService.getTaskRun = jest.fn(async () => persistedRun);
+
+    await expect(service.reconcileRecoveredDurableRuns()).rejects.toThrow('state recovery failed');
+
+    expect(release).toHaveBeenCalledTimes(1);
   });
 
   it('restores task auto-approval before restarting a recovered provider', async () => {

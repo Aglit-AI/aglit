@@ -1102,6 +1102,32 @@ describe('TaskService email trigger runtime state', () => {
     expect((await taskService.getTask(first.id))?.status).toBe('active');
   });
 
+  it('uses the durable task binding when the task has no direct chat-session field', async () => {
+    const task = await taskService.createTask({
+      name: 'Scheduled task run objective',
+      status: 'active',
+      workspaceId: 'ws_aglit',
+    } as any);
+    const sessionDir = path.join(tempRoot, 'sessions', 'scheduled-task-run-session');
+    fs.mkdirSync(sessionDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionDir, 'session-config.json'),
+      JSON.stringify({ taskId: task.id }),
+      'utf8'
+    );
+
+    const completed = await taskService.applyChatSessionTaskLifecycleEvent(
+      'scheduled-task-run-session',
+      'respond_to_user',
+      'Scheduled task run completed.'
+    );
+
+    expect(completed?.id).toBe(task.id);
+    expect(completed?.status).toBe('completed');
+    expect((completed as any)?.resolution).toBe('completed');
+    expect((await taskService.getTask(task.id))?.status).toBe('completed');
+  });
+
   it('keeps ordinary list and get reads free of storage mutations and sync log writes', async () => {
     const task = await taskService.createTask({
       name: 'Read-only lifecycle projection',
