@@ -664,7 +664,7 @@ describe('ChatHistoryService', () => {
     expect(conversation?.agentName).toBe('Handy');
   });
 
-  it('adds stable message ids and attaches p1_chat child sessions as subtasks', async () => {
+  it('adds stable message ids, attaches p1_chat subtasks, and keeps child chats in recents', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
     const parentAgentId = 'root-agent';
     const childAgentId = 'child-agent';
@@ -775,7 +775,7 @@ describe('ChatHistoryService', () => {
       limit: 10,
     });
     expect(recent.conversations.map(item => item.id)).toContain(parentSessionId);
-    expect(recent.conversations.map(item => item.id)).not.toContain(childSessionId);
+    expect(recent.conversations.map(item => item.id)).toContain(childSessionId);
   }, 30_000);
 
   it('loads recent conversation agent names from session config and agent snapshot', async () => {

@@ -62,6 +62,7 @@ import { isSessionActive, wasSessionFinalized } from './chat-orchestrator-servic
 import { isSuccessfulTerminalSystemToolResult } from './provider-finalization-policy';
 import { getManagedRemoteAccessDeviceOverrides } from '../remote/remote-access-service';
 import { projectToolExecutionsForChat } from './tool-execution-projection';
+import { resolveTaskIdentityFromToolExecutions } from './chat-task-identity';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -73,7 +74,6 @@ const TOOL_USE_PREVIEW_SCAN_LIMIT = 40;
 const LIVE_STREAM_SNAPSHOT_FRAME_LIMIT = 12;
 const SESSION_DETAIL_TOOL_STATE_SCAN_LIMIT = 200;
 const DEFAULT_FULL_TOOL_DATA_TOOL_EXECUTION_LIMIT = 40;
-const SPAWNED_SUBSESSION_TOOL_SCAN_LIMIT = 80;
 
 const normalizeApprovalArgumentsForComparison = (value: unknown): unknown => {
   if (Array.isArray(value)) {
@@ -1345,14 +1345,7 @@ export class ChatHistoryService {
         userEmailFilter: normalizedRemoteAuthUserEmail,
       })
     );
-    const spawnedSubsessionChildSessionIds = await this.collectSpawnedSubsessionChildSessionIds(
-      includeHidden,
-      metadataGroupsMatchingFilters.flat()
-    );
-    const sessionMetadataGroups = metadataGroupsMatchingFilters.filter(
-      metadataGroup =>
-        !this.isSpawnedSubsessionMetadataGroup(metadataGroup, spawnedSubsessionChildSessionIds)
-    );
+    const sessionMetadataGroups = metadataGroupsMatchingFilters;
     const scanTime = Date.now() - startScan;
 
     // Sort metadata by file mtime first (fast), then reconstruct limited set
@@ -1620,60 +1613,6 @@ export class ChatHistoryService {
     }
 
     return Array.from(metadataGroups.values());
-  }
-
-  private async collectSpawnedSubsessionChildSessionIds(
-    includeHidden: boolean,
-    metadataSource?: RecentSessionMetadata[]
-  ): Promise<Set<string>> {
-    const childSessionIds = new Set<string>();
-    const visitedSessionPaths = new Set<string>();
-    const allMetadata =
-      metadataSource ??
-      (await this.scanAllSessions(undefined, includeHidden, {
-        lightweight: true,
-      }));
-
-    for (const metadata of allMetadata) {
-      if (visitedSessionPaths.has(metadata.sessionPath)) {
-        continue;
-      }
-      visitedSessionPaths.add(metadata.sessionPath);
-      for (const entry of readRecentSessionTimelineEntries(metadata.sessionPath, {
-        limit: SPAWNED_SUBSESSION_TOOL_SCAN_LIMIT,
-        predicate: candidate => candidate.role === 'tool',
-      })) {
-        const toolName = pickNonEmptyString(entry.tool_name, entry.toolName);
-        if (toolName !== 'p1_chat') {
-          continue;
-        }
-        const args = asRecord(entry.arguments);
-        const entryMetadata = asRecord(entry.metadata);
-        const spawned = asRecord(entryMetadata?.spawnedSubsession);
-        const action = pickNonEmptyString(args?.action, entryMetadata?.action)?.toLowerCase();
-        const childSessionId = pickNonEmptyString(
-          entryMetadata?.childSessionId,
-          spawned?.childSessionId
-        );
-        if (
-          !childSessionId ||
-          childSessionId === metadata.sessionId ||
-          (action && action !== 'send_message' && action !== 'send_messages')
-        ) {
-          continue;
-        }
-        childSessionIds.add(childSessionId);
-      }
-    }
-
-    return childSessionIds;
-  }
-
-  private isSpawnedSubsessionMetadataGroup(
-    metadataGroup: RecentSessionMetadata[],
-    spawnedSubsessionChildSessionIds: Set<string>
-  ): boolean {
-    return metadataGroup.some(metadata => spawnedSubsessionChildSessionIds.has(metadata.sessionId));
   }
 
   private isEmptyShellConversationForRecents(conversation: SessionConversation): boolean {
@@ -4014,6 +3953,10 @@ ${toolsList}
       sessionPath
     );
     const todoSummaryContext = readTodoSummaryContext(sessionPath);
+    const inferredTaskIdentity = resolveTaskIdentityFromToolExecutions(allToolExecutions);
+    const taskId = extractedInfo.taskId ?? inferredTaskIdentity.taskId;
+    const ticketId = extractedInfo.ticketId ?? inferredTaskIdentity.ticketId;
+    const ticketNumber = extractedInfo.ticketNumber ?? inferredTaskIdentity.ticketNumber;
     const sessionContext = {
       titleSource,
       totalMessages,
@@ -4029,9 +3972,9 @@ ${toolsList}
       ...(todoSummaryContext ? { todoSummary: todoSummaryContext } : {}),
       ...(agentVersion ? { agentVersion } : {}),
       ...(extractedInfo.workspaceId ? { workspaceId: extractedInfo.workspaceId } : {}),
-      ...(extractedInfo.taskId ? { taskId: extractedInfo.taskId } : {}),
-      ...(extractedInfo.ticketId ? { ticketId: extractedInfo.ticketId } : {}),
-      ...(extractedInfo.ticketNumber ? { ticketNumber: extractedInfo.ticketNumber } : {}),
+      ...(taskId ? { taskId } : {}),
+      ...(ticketId ? { ticketId } : {}),
+      ...(ticketNumber ? { ticketNumber } : {}),
       ...(extractedInfo.parentTaskId ? { parentTaskId: extractedInfo.parentTaskId } : {}),
       ...(extractedInfo.blockedByTaskIds && extractedInfo.blockedByTaskIds.length > 0
         ? { blockedByTaskIds: extractedInfo.blockedByTaskIds }
