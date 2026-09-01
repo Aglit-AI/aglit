@@ -111,6 +111,7 @@ CONFIG_ARGS=(
   -c 'model_providers.aglit.env_key="AGLIT_PROXY_DUMMY_TOKEN"'
   -c 'model_providers.aglit.requires_openai_auth=false'
   -c 'model_providers.aglit.supports_websockets=false'
+  -c 'tool_output_token_limit=4000'
   -c 'developer_instructions="Subagent handoff policy: always spawn subagents without inherited conversation context. With the current spawn API, explicitly set fork_turns=\"none\". With the legacy API, explicitly set fork_context=false. Never use fork_turns=\"all\" or fork_context=true, and never omit the context option. Put all required context in a short, self-contained, bounded handoff message. Do not spawn agents merely to monitor quota. Close each subagent after its bounded task is complete."'
   -c 'agents.max_threads=3'
   -c 'agents.max_depth=1'
