@@ -5444,7 +5444,10 @@ function hasStructuredCodexTerminalCompletion(sessionId: string, sessionPath: st
   );
 }
 
-function hasRecentCodexOversizedTurn(sessionId: string, sessionPath?: string | null): boolean {
+export function hasRecentCodexOversizedTurn(
+  sessionId: string,
+  sessionPath?: string | null
+): boolean {
   for (const text of readRecentCodexLogTexts(sessionId, sessionPath, { ignoreCooldown: true })) {
     for (const line of text.split(/\r?\n/)) {
       if (!line.includes('turn.completed')) {
@@ -6718,10 +6721,13 @@ export class ChatOrchestratorService {
         request.provider === 'codex' && hasRecentCodexQuotaFailure(sessionId);
       const hasProviderAuthFailure =
         request.provider === 'codex' && hasRecentCodexAuthFailure(sessionId);
+      const hasOversizedCodexTurn =
+        request.provider === 'codex' && hasRecentCodexOversizedTurn(sessionId, sessionPath);
       const shouldRetryErrorOnce =
         isErrorExitForRetry &&
         !hasProviderQuotaFailure &&
         !hasProviderAuthFailure &&
+        !hasOversizedCodexTurn &&
         !hasSafeHandoff &&
         !userCancelled &&
         shouldRetryOnError(sessionId);
@@ -6732,6 +6738,7 @@ export class ChatOrchestratorService {
         recoveryStrategy.kind !== 'none' &&
         !hasProviderQuotaFailure &&
         !hasProviderAuthFailure &&
+        !hasOversizedCodexTurn &&
         (shouldResumeAfterPendingApproval ||
           shouldRestartForFinalizationFlow ||
           shouldRetryErrorOnce);
@@ -6745,6 +6752,7 @@ export class ChatOrchestratorService {
         recoveryStrategy.kind === 'none' ? 'recovery_unavailable' : null,
         hasProviderQuotaFailure ? 'provider_quota_failure' : null,
         hasProviderAuthFailure ? 'provider_auth_failure' : null,
+        hasOversizedCodexTurn ? 'automatic_input_budget_exceeded' : null,
       ].filter((value): value is string => value !== null);
       console.info('ℹ️ [ChatOrchestratorService] Provider exit finalization decision', {
         sessionId,
@@ -7036,9 +7044,11 @@ export class ChatOrchestratorService {
           nativeCodexSessionId ? 2000 : 0
         );
       } else if (code === 0 && !hasSafeHandoff && !wasSessionUserCancelled(sessionId)) {
-        const reason = hasUnresolvedTodos
-          ? 'Exited with unresolved todos (max restart attempts reached)'
-          : 'Exited without respond_to_user or request_clarification (max restart attempts reached)';
+        const reason = hasOversizedCodexTurn
+          ? 'Automatic recovery skipped because the previous Codex turn exceeded the input budget'
+          : hasUnresolvedTodos
+            ? 'Exited with unresolved todos (max restart attempts reached)'
+            : 'Exited without respond_to_user or request_clarification (max restart attempts reached)';
         if (hasUnresolvedTodos) {
           console.warn(
             `⚠️ [ChatOrchestratorService] Session ${sessionId} exiting with unresolved todos after recovery attempts; requesting UI auto-continue if connected`,

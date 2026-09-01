@@ -22,6 +22,7 @@ import {
   buildTaskWorkflowContextEnvironment,
   containsRecoveryScaffold,
   createLocalDevModelProxyAccessToken,
+  getProviderProcessRetryLimit,
   getTransientProviderRetryDirective,
   handleSuccessfulAuditedReplyToolEvent,
   handleSuccessfulProviderReleaseToolEvent,
@@ -462,6 +463,13 @@ describe('getTransientProviderRetryDirective', () => {
         assistantOutputObserved: true,
       }).shouldRetry
     ).toBe(false);
+  });
+});
+
+describe('getProviderProcessRetryLimit', () => {
+  it('does not replay Codex after the CLI has already exhausted its reconnects', () => {
+    expect(getProviderProcessRetryLimit('codex')).toBe(0);
+    expect(getProviderProcessRetryLimit('claude')).toBe(2);
   });
 });
 

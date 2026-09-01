@@ -16,10 +16,13 @@ describe('provider session launch claim', () => {
     expect(claimProviderSessionLaunch('session', 1_002)).not.toBeNull();
   });
 
-  it('recovers a stale abandoned claim without affecting unrelated sessions', () => {
-    expect(claimProviderSessionLaunch('stale', 1_000)).not.toBeNull();
+  it('does not expire a live claim based on elapsed time', () => {
+    const first = claimProviderSessionLaunch('stale', 1_000);
+    expect(first).not.toBeNull();
     expect(claimProviderSessionLaunch('other', 1_001)).not.toBeNull();
-    expect(claimProviderSessionLaunch('stale', 121_001)).not.toBeNull();
+    expect(claimProviderSessionLaunch('stale', 121_001)).toBeNull();
     expect(claimProviderSessionLaunch('other', 1_002)).toBeNull();
+    expect(releaseProviderSessionLaunch('stale', first!)).toBe(true);
+    expect(claimProviderSessionLaunch('stale', 121_002)).not.toBeNull();
   });
 });

@@ -507,6 +507,8 @@ export const buildAglitExhaustedMessage = (providerEventType?: string | null): s
 const TRANSIENT_PROVIDER_HTTP_STATUSES = new Set([429, 502, 503, 504]);
 const MAJOR_PROVIDER_OUTAGE_HTTP_STATUSES = new Set([502, 503, 504]);
 const MAX_TRANSIENT_PROVIDER_FAILURE_RETRIES = 2;
+export const getProviderProcessRetryLimit = (provider?: Provider): number =>
+  provider === 'codex' ? 0 : MAX_TRANSIENT_PROVIDER_FAILURE_RETRIES;
 const extractRetryableProviderHttpStatus = (value: unknown, depth: number = 0): number | null => {
   if (depth > 3 || value === null || value === undefined) {
     return null;
@@ -6055,13 +6057,14 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 detail?: string | null;
                 errorMessage?: string | null;
               }): boolean => {
+                const processRetryLimit = getProviderProcessRetryLimit(effectiveProviderForAgent);
                 const retryDirective = getTransientProviderRetryDirective({
                   providerEventType: options.providerEventType,
                   details: options.details,
                   detail: options.detail,
                   errorMessage: options.errorMessage,
                   retryAttempt: transientProviderRetryAttempt,
-                  maxRetries: MAX_TRANSIENT_PROVIDER_FAILURE_RETRIES,
+                  maxRetries: processRetryLimit,
                   assistantOutputObserved: aglitAttemptProducedAssistantOutput,
                   userCancelled: wasSessionUserCancelled(actualSessionId),
                 });
@@ -6102,7 +6105,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 }
                 const nextAttempt = transientProviderRetryAttempt + 1;
                 verboseLog(
-                  `🔁 [ProviderInvocationRouter] Retrying ${effectiveProviderForAgent ?? 'provider'} after transient ${retryDirective.statusCode} (attempt ${nextAttempt}/${MAX_TRANSIENT_PROVIDER_FAILURE_RETRIES}, delay ${delayMs}ms)`
+                  `🔁 [ProviderInvocationRouter] Retrying ${effectiveProviderForAgent ?? 'provider'} after transient ${retryDirective.statusCode} (attempt ${nextAttempt}/${processRetryLimit}, delay ${delayMs}ms)`
                 );
                 setTimeout(() => {
                   startInvocationAttempt(capacityRetryAttempt, nextAttempt);

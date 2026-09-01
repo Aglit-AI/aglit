@@ -3,14 +3,14 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-const CLAIM_TTL_MS = 2 * 60_000;
+const UNOWNED_CLAIM_TTL_MS = 2 * 60_000;
 const CLAIM_ROOT = path.join(
   process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR?.trim() ||
     path.join(os.homedir(), '.aglit-ai', 'runtime', 'active-provider-invocations'),
   'launch-claims'
 );
 
-type Claim = { token: symbol; claimedAt: number };
+type Claim = { token: symbol };
 const claims = new Map<string, Claim>();
 const claimPaths = new Set<string>();
 
@@ -37,7 +37,17 @@ const removeStaleClaim = (claimPath: string, now: number): boolean => {
       typeof record.claimedAt === 'number' && Number.isFinite(record.claimedAt)
         ? record.claimedAt
         : 0;
-    if (now - claimedAt < CLAIM_TTL_MS && isProcessAlive(record.ownerPid)) {
+    // A launch claim protects the full provider lifetime, not only process startup. Long-running
+    // Codex turns routinely exceed two minutes, so elapsed time must never make a live owner's
+    // claim stealable. The TTL is only a fallback for legacy/malformed records with no owner pid.
+    if (isProcessAlive(record.ownerPid)) {
+      return false;
+    }
+    const hasOwnerPid =
+      typeof record.ownerPid === 'number' &&
+      Number.isFinite(record.ownerPid) &&
+      record.ownerPid > 0;
+    if (!hasOwnerPid && now - claimedAt < UNOWNED_CLAIM_TTL_MS) {
       return false;
     }
   } catch (error) {
@@ -55,13 +65,7 @@ export const claimProviderSessionLaunch = (sessionId: string, now = Date.now()):
   const existing = claims.get(sessionId);
   const claimPath = claimPathForSession(sessionId);
   if (existing) {
-    if (now - existing.claimedAt < CLAIM_TTL_MS) return null;
-    claims.delete(sessionId);
-    try {
-      fs.unlinkSync(claimPath);
-    } catch {
-      // The abandoned in-process claim may already have been cleaned up.
-    }
+    return null;
   }
   fs.mkdirSync(CLAIM_ROOT, { recursive: true });
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -71,7 +75,7 @@ export const claimProviderSessionLaunch = (sessionId: string, now = Date.now()):
         flag: 'wx',
       });
       const token = Symbol(sessionId);
-      claims.set(sessionId, { token, claimedAt: now });
+      claims.set(sessionId, { token });
       claimPaths.add(claimPath);
       return token;
     } catch (error) {

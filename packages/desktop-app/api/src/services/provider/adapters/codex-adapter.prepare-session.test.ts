@@ -541,6 +541,21 @@ describe('CodexAdapter prepareSession', () => {
     ).toBe(true);
   });
 
+  it('caps model-visible tool output for long-running Codex turns', () => {
+    const adapter = new CodexAdapter();
+    const sanitized = adapter.sanitizeArgs([], 'hello');
+    const config = adapter.buildConfig({
+      agentId: 'agent-test',
+      sessionId: 'session-test',
+      commandPath: '/tmp/mcp-stdio-server.js',
+      projectPath: '/tmp/project',
+      env: {},
+    });
+
+    expect(sanitized.cliArgs).toContain('tool_output_token_limit=4000');
+    expect(config).toContain('tool_output_token_limit = 4000');
+  });
+
   it('disables the generic Aglit MCP alias with a valid transport', () => {
     const adapter = new CodexAdapter();
     const sanitized = adapter.sanitizeArgs([], 'hello');
