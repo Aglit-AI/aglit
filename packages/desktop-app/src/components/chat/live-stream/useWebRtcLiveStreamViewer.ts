@@ -27,6 +27,7 @@ import {
   shouldReconnectWebRtcAfterInputChannelLoss,
   shouldRebuildWebRtcViewerOnForeground,
   shouldReconnectWebRtcAfterMediaStall,
+  shouldMonitorWebRtcMediaProgress,
   shouldRunWebRtcViewerReconnect,
   shouldUseCloudflareRealtimeDesktopFanout,
   shouldUseCloudflareRealtimeInputTransport,
@@ -3226,6 +3227,15 @@ export const useWebRtcLiveStreamViewer = ({
     };
 
     const checkMediaProgress = () => {
+      if (
+        !shouldMonitorWebRtcMediaProgress(
+          typeof document === 'undefined' ? undefined : document.visibilityState
+        )
+      ) {
+        stalledSampleCount = 0;
+        lastProgressSample = null;
+        return;
+      }
       if (!webRtcConnectedRef.current || !isUsablePeerConnection(webRtcPeerRef.current)) {
         return;
       }

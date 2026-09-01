@@ -13,6 +13,7 @@ import {
   shouldRebuildWebRtcViewerOnForeground,
   shouldReconnectWebRtcAfterInputChannelLoss,
   shouldReconnectWebRtcAfterMediaStall,
+  shouldMonitorWebRtcMediaProgress,
   shouldRunWebRtcViewerReconnect,
   shouldUseCloudflareRealtimeDesktopFanout,
   shouldUseCloudflareRealtimeInputTransport,
@@ -64,6 +65,11 @@ describe('WebRTC viewer visibility lifecycle', () => {
 });
 
 describe('WebRTC media-stall recovery', () => {
+  it('does not classify browser-throttled hidden video as stalled media', () => {
+    expect(shouldMonitorWebRtcMediaProgress('hidden')).toBe(false);
+    expect(shouldMonitorWebRtcMediaProgress('visible')).toBe(true);
+  });
+
   it('keeps a connected live screen track instead of reconnecting a static desktop', () => {
     expect(
       shouldReconnectWebRtcAfterMediaStall({

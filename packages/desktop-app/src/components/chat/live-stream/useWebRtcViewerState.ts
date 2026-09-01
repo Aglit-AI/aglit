@@ -39,6 +39,7 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
   const webRtcSessionIdRef = useRef<string | null>(null);
   const webRtcSinceRef = useRef(0);
   const webRtcConnectedRef = useRef(false);
+  const webRtcHasConnectedRef = useRef(false);
   const webRtcStartingRef = useRef(false);
   const webRtcVideoRef = useRef<HTMLVideoElement | null>(null);
   const webRtcConnectTimeoutRef = useRef<number | null>(null);
@@ -52,6 +53,9 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
 
   useEffect(() => {
     webRtcConnectedRef.current = webRtcConnected;
+    if (webRtcConnected) {
+      webRtcHasConnectedRef.current = true;
+    }
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
       const mobileState = (window as any).__AGLIT_MOBILE_APP_STATE__;
       setWebRtcClientActive(
@@ -59,10 +63,14 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
           ? false
           : typeof mobileState === 'string'
             ? true
-            : webRtcConnected
+            : webRtcHasConnectedRef.current
       );
     }
   }, [webRtcConnected]);
+
+  useEffect(() => {
+    webRtcHasConnectedRef.current = false;
+  }, [webRtcStateKey]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -97,7 +105,7 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
         return true;
       }
       if (document.visibilityState === 'hidden') {
-        return webRtcConnectedRef.current;
+        return webRtcHasConnectedRef.current;
       }
       return true;
     };

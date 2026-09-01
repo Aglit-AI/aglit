@@ -98,6 +98,13 @@ export const shouldRunWebRtcViewerReconnect = ({
   visibilityState: DocumentVisibilityState | undefined;
 }): boolean => visibilityState !== 'hidden';
 
+// Browsers may suspend HTMLVideoElement progress and decoded-frame counters in a background tab
+// while the underlying WebRTC peer remains healthy. Never let that presentation-level pause feed
+// the media-stall watchdog; foregrounding establishes a fresh baseline on the next sample.
+export const shouldMonitorWebRtcMediaProgress = (
+  visibilityState: DocumentVisibilityState | undefined
+): boolean => visibilityState !== 'hidden';
+
 /**
  * The Cloudflare Realtime poll can run every second. Skipping the 30s cooldown
  * when the peer is already gone reconnects web/mobile viewers in a visible loop.

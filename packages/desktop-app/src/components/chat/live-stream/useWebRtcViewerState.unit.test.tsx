@@ -123,6 +123,23 @@ describe('useWebRtcViewerState visibility lifecycle', () => {
     expect(controls?.webRtcClientActive).toBe(true);
   });
 
+  it('keeps a previously connected hidden viewer active through a transient disconnect', () => {
+    renderHarness();
+
+    act(() => {
+      controls?.setWebRtcConnected(true);
+    });
+
+    act(() => {
+      visibilityState = 'hidden';
+      document.dispatchEvent(new Event('visibilitychange'));
+      controls?.setWebRtcConnected(false);
+    });
+
+    expect(controls?.webRtcConnected).toBe(false);
+    expect(controls?.webRtcClientActive).toBe(true);
+  });
+
   it('pauses an unconnected viewer while hidden instead of looping reconnect attempts', () => {
     renderHarness();
 
