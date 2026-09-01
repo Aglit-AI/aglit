@@ -810,7 +810,8 @@ export class TaskTool extends BaseTool {
 
   private async resolveAccessibleTask(
     identifier: string | undefined,
-    args: TaskToolArgs
+    args: TaskToolArgs,
+    options?: { requireExecutable?: boolean }
   ): Promise<Task | null> {
     const normalizedIdentifier = parseOptionalNonEmptyString(identifier);
     if (!normalizedIdentifier) {
@@ -825,9 +826,18 @@ export class TaskTool extends BaseTool {
         getTaskForExecution?: (taskId: string, workspaceId?: string) => Promise<Task | null>;
       }
     ).getTaskForExecution;
+    const getTaskForLifecycle = (
+      this.taskService as TaskService & {
+        getTaskForLifecycle?: (taskId: string, workspaceId?: string) => Promise<Task | null>;
+      }
+    ).getTaskForLifecycle;
+    const directTaskResolver =
+      options?.requireExecutable === true || typeof getTaskForLifecycle !== 'function'
+        ? getTaskForExecution
+        : getTaskForLifecycle;
     const task =
-      (typeof getTaskForExecution === 'function'
-        ? await getTaskForExecution.call(this.taskService, normalizedIdentifier, scopedWorkspaceId)
+      (typeof directTaskResolver === 'function'
+        ? await directTaskResolver.call(this.taskService, normalizedIdentifier, scopedWorkspaceId)
         : await this.taskService.getTask(normalizedIdentifier)) ??
       (looksLikeTaskTicketId(normalizedIdentifier)
         ? await this.taskService.resolveTaskByTicketId(normalizedIdentifier, scopedWorkspaceId)
@@ -2310,7 +2320,7 @@ export class TaskTool extends BaseTool {
       return this.createErrorResult('taskId is required for get action');
     }
 
-    const task = await this.resolveAccessibleTask(taskId, args);
+    const task = await this.resolveAccessibleTask(taskId, args, { requireExecutable: true });
     if (!task) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }
@@ -2340,7 +2350,7 @@ export class TaskTool extends BaseTool {
       return this.createErrorResult('taskId is required for run action');
     }
 
-    const task = await this.resolveAccessibleTask(taskId, args);
+    const task = await this.resolveAccessibleTask(taskId, args, { requireExecutable: true });
     if (!task) {
       return this.createErrorResult(`Task not found: ${taskId}`);
     }

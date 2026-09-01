@@ -58,6 +58,42 @@ describe('TaskTool', () => {
     });
   });
 
+  it('keeps lifecycle reads separate from executable task admission', async () => {
+    const lifecycleTask = {
+      id: 'legacy-task',
+      name: 'Legacy task',
+      status: 'active',
+      workspaceId: 'workspace-agent-home',
+      trigger: [],
+      sequence: { steps: [] },
+    };
+    const executableTask = {
+      ...lifecycleTask,
+      sequence: {
+        tool: {
+          id: 'execute-task',
+          type: 'call-tool',
+          config: { toolId: 'p1_chat', agentId: 'root-agent', arguments: {} },
+        },
+      },
+    };
+    const taskService = {
+      getTaskForLifecycle: jest.fn().mockResolvedValue(lifecycleTask),
+      getTaskForExecution: jest.fn().mockResolvedValue(executableTask),
+    };
+    const tool = new TaskTool(taskService as any, {} as any);
+    const args = { workspaceId: 'workspace-agent-home' } as any;
+
+    await expect((tool as any).resolveAccessibleTask('legacy-task', args)).resolves.toBe(
+      lifecycleTask
+    );
+    await expect(
+      (tool as any).resolveAccessibleTask('legacy-task', args, { requireExecutable: true })
+    ).resolves.toBe(executableTask);
+    expect(taskService.getTaskForLifecycle).toHaveBeenCalledTimes(1);
+    expect(taskService.getTaskForExecution).toHaveBeenCalledTimes(1);
+  });
+
   it('stops provider ownership when an update makes a task terminal', async () => {
     mockResolveWorkspaceScope.mockResolvedValue({
       workspaceId: 'workspace-agent-home',
@@ -87,12 +123,7 @@ describe('TaskTool', () => {
       updateTask: jest.fn().mockResolvedValue({ ...existingTask, status: 'completed' }),
     };
     const verifyTaskCompleted = jest.fn().mockResolvedValue(undefined);
-    const tool = new TaskTool(
-      taskService as any,
-      {} as any,
-      undefined,
-      verifyTaskCompleted
-    );
+    const tool = new TaskTool(taskService as any, {} as any, undefined, verifyTaskCompleted);
 
     const result = await tool.execute(
       { action: 'update', taskId: existingTask.id, status: 'completed' } as any,
@@ -142,12 +173,7 @@ describe('TaskTool', () => {
     const verifyTaskCompleted = jest
       .fn()
       .mockRejectedValue(new Error('A screen recording is required for this workflow.'));
-    const tool = new TaskTool(
-      taskService as any,
-      {} as any,
-      undefined,
-      verifyTaskCompleted
-    );
+    const tool = new TaskTool(taskService as any, {} as any, undefined, verifyTaskCompleted);
 
     const result = await tool.execute(
       { action: 'update', taskId: existingTask.id, status: 'completed' } as any,

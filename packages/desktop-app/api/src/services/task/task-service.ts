@@ -3021,6 +3021,39 @@ export class TaskService {
   }
 
   /**
+   * Resolve durable task state for lifecycle operations without requiring its historical tool
+   * payload to satisfy the current execution schema. Old tasks must remain addressable for reads,
+   * cancellation, run inspection, and terminal updates even when they are no longer safe to run.
+   */
+  async getTaskForLifecycle(taskId: string, workspaceId?: string): Promise<Task | null> {
+    const bundledTask = this.readBundledTaskForExecution(taskId, workspaceId);
+    if (bundledTask) {
+      return normalizeTask(synchronizeGeneratedChatTaskObjective(bundledTask));
+    }
+
+    const canonicalTaskId = await this.resolveCanonicalTaskId(taskId);
+    const snapshot = await getManagedResourcesSnapshot(this.storageManager);
+    const managed = snapshot.tasks.find(entry => entry.id === canonicalTaskId);
+    if (managed) {
+      const runtimeState = await this.getManagedTaskRuntimeState(canonicalTaskId);
+      return normalizeTask(
+        synchronizeGeneratedChatTaskObjective(
+          this.applyManagedTaskRuntimeState(managed.task, runtimeState)
+        )
+      );
+    }
+
+    const local = await this.storageManager.get<Task>(
+      TASK_DATABASE,
+      this.getTaskKey(canonicalTaskId)
+    );
+    if (!local || isTaskExpired(local)) {
+      return null;
+    }
+    return normalizeTask(synchronizeGeneratedChatTaskObjective(local));
+  }
+
+  /**
    * Resolve the durable task definition without hydrating run timelines, todo summaries, or
    * lifecycle backfills. Launch/cancel paths use this bounded read so a stale or large prior
    * session cannot block execution of the task itself.
@@ -3515,7 +3548,7 @@ export class TaskService {
         );
       }
 
-      const existing = await this.getTask(canonicalTaskId);
+      const existing = await this.getTaskForLifecycle(canonicalTaskId);
       if (!existing) {
         throw new Error(`Task not found: ${taskId}`);
       }
@@ -3577,7 +3610,7 @@ export class TaskService {
       return this.applyManagedTaskRuntimeState(existing, nextRuntime);
     }
 
-    const existing = await this.getTask(canonicalTaskId);
+    const existing = await this.getTaskForLifecycle(canonicalTaskId);
 
     if (!existing) {
       throw new Error(`Task not found: ${taskId}`);

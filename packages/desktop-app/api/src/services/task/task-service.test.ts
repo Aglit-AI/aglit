@@ -649,6 +649,26 @@ describe('TaskService email trigger runtime state', () => {
     expect(attachLatestRun).not.toHaveBeenCalled();
   });
 
+  it('keeps a legacy non-executable task addressable for lifecycle updates', async () => {
+    const taskId = 'legacy-lifecycle-task';
+    const legacyTask = createEmailTask({
+      id: taskId,
+      workspaceId: 'ws_aglit',
+      sequence: { steps: [] },
+    });
+    await storageManager.put('tasks', `task:${taskId}`, legacyTask);
+
+    await expect(taskService.getTaskForExecution(taskId, 'ws_aglit')).resolves.toBeNull();
+    await expect(taskService.getTaskForLifecycle(taskId, 'ws_aglit')).resolves.toMatchObject({
+      id: taskId,
+      status: 'active',
+    });
+    await expect(taskService.updateTask(taskId, { status: 'completed' })).resolves.toMatchObject({
+      id: taskId,
+      status: 'completed',
+    });
+  });
+
   it('repairs an auto-generated chat objective from the current task record before execution', async () => {
     const task = await taskService.createTask({
       name: 'Validate mobile notifications',
