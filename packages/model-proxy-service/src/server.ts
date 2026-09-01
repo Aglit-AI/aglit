@@ -9,6 +9,7 @@ import {
   appendFileSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -57,6 +58,7 @@ type ServiceConfig = {
   requestLogPath?: string | null;
   requestLogMaxBytes?: number;
   requestLogMaxFiles?: number;
+  responsesTransportCacheDir?: string | null;
   hourlyTokenLimit?: number | null;
   weeklyTokenLimit?: number | null;
   allowUnsignedRequests?: boolean;
@@ -79,6 +81,7 @@ type RuntimeState = {
   codexHomeFailures: Map<string, CodexHomeFailure>;
   responsesContinuations: Map<string, ResponsesContinuationState>;
   responsesTransportBodies: Map<string, ResponsesTransportBodyState>;
+  responsesTransportCacheDir?: string | null;
   usageEvents: UsageEvent[];
 };
 
@@ -313,11 +316,121 @@ type ResponsesTransportDecodeResult =
 const responsesTransportCacheKey = (deviceId: string, promptCacheKey: string): string =>
   bodySha256Hex(Buffer.from(`${deviceId}\n${promptCacheKey}`));
 
-const rememberResponsesTransportBody = (
-  runtimeState: Pick<RuntimeState, 'responsesTransportBodies'>,
+const SHA256_HEX_PATTERN = /^[a-f0-9]{64}$/;
+
+const persistedResponsesTransportBodyPath = (
+  runtimeState: Pick<RuntimeState, 'responsesTransportCacheDir'>,
+  key: string,
+  bodySha256: string
+): string | null => {
+  const cacheDir = runtimeState.responsesTransportCacheDir?.trim();
+  if (!cacheDir || !SHA256_HEX_PATTERN.test(key) || !SHA256_HEX_PATTERN.test(bodySha256)) {
+    return null;
+  }
+  return join(cacheDir, key, `${bodySha256}.json`);
+};
+
+const loadPersistedResponsesTransportBody = (
+  runtimeState: Pick<RuntimeState, 'responsesTransportBodies' | 'responsesTransportCacheDir'>,
+  key: string,
+  bodySha256: string
+): ResponsesTransportBodyState | null => {
+  const cachePath = persistedResponsesTransportBodyPath(runtimeState, key, bodySha256);
+  if (!cachePath) return null;
+  try {
+    const body = readFileSync(cachePath);
+    if (bodySha256Hex(body) !== bodySha256) {
+      console.warn('[ModelProxy] Ignoring corrupt persisted Responses transport body', {
+        key,
+        bodySha256,
+      });
+      return null;
+    }
+    const parsed = safeJsonParse(body);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const input = (parsed as Record<string, unknown>).input;
+    if (!Array.isArray(input)) return null;
+    const state: ResponsesTransportBodyState = {
+      bodySha256,
+      input,
+      updatedAtMs: statSync(cachePath).mtimeMs,
+    };
+    runtimeState.responsesTransportBodies.delete(key);
+    runtimeState.responsesTransportBodies.set(key, state);
+    return state;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      console.warn('[ModelProxy] Failed to load persisted Responses transport body', {
+        key,
+        bodySha256,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+    return null;
+  }
+};
+
+const persistResponsesTransportBody = (
+  runtimeState: Pick<RuntimeState, 'responsesTransportCacheDir'>,
   key: string,
   bodySha256: string,
-  input: unknown[]
+  body: Buffer
+): void => {
+  const cachePath = persistedResponsesTransportBodyPath(runtimeState, key, bodySha256);
+  if (!cachePath || existsSync(cachePath)) return;
+  const cacheKeyDir = dirname(cachePath);
+  const temporaryPath = `${cachePath}.tmp-${process.pid}-${Date.now()}`;
+  try {
+    mkdirSync(cacheKeyDir, { recursive: true });
+    writeFileSync(temporaryPath, body, { flag: 'wx' });
+    renameSync(temporaryPath, cachePath);
+  } catch (error) {
+    try {
+      unlinkSync(temporaryPath);
+    } catch {
+      // The temporary file may not have been created.
+    }
+    console.warn('[ModelProxy] Failed to persist Responses transport body', {
+      key,
+      bodySha256,
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
+};
+
+const prunePersistedResponsesTransportBodies = (
+  runtimeState: Pick<RuntimeState, 'responsesTransportCacheDir'>,
+  key: string,
+  retainedBodySha256s: Array<string | undefined>
+): void => {
+  const cacheDir = runtimeState.responsesTransportCacheDir?.trim();
+  if (!cacheDir || !SHA256_HEX_PATTERN.test(key)) return;
+  const retainedNames = new Set(
+    retainedBodySha256s
+      .filter((value): value is string => Boolean(value && SHA256_HEX_PATTERN.test(value)))
+      .map(value => `${value}.json`)
+  );
+  try {
+    for (const name of readdirSync(join(cacheDir, key))) {
+      if (!/^[a-f0-9]{64}\.json$/.test(name) || retainedNames.has(name)) continue;
+      unlinkSync(join(cacheDir, key, name));
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      console.warn('[ModelProxy] Failed to prune persisted Responses transport bodies', {
+        key,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+};
+
+const rememberResponsesTransportBody = (
+  runtimeState: Pick<RuntimeState, 'responsesTransportBodies' | 'responsesTransportCacheDir'>,
+  key: string,
+  bodySha256: string,
+  input: unknown[],
+  body: Buffer
 ): void => {
   const now = Date.now();
   const current = runtimeState.responsesTransportBodies.get(key);
@@ -334,20 +447,26 @@ const rememberResponsesTransportBody = (
     if (!oldestKey) break;
     runtimeState.responsesTransportBodies.delete(oldestKey);
   }
-  runtimeState.responsesTransportBodies.set(key, {
+  const nextState: ResponsesTransportBodyState = {
     bodySha256,
     input,
     previousBodySha256:
       current?.bodySha256 === bodySha256 ? current.previousBodySha256 : current?.bodySha256,
     previousInput: current?.bodySha256 === bodySha256 ? current.previousInput : current?.input,
     updatedAtMs: now,
-  });
+  };
+  runtimeState.responsesTransportBodies.set(key, nextState);
+  persistResponsesTransportBody(runtimeState, key, bodySha256, body);
+  prunePersistedResponsesTransportBodies(runtimeState, key, [
+    nextState.bodySha256,
+    nextState.previousBodySha256,
+  ]);
 };
 
 export const decodeResponsesTransportBody = (
   headers: IncomingMessage['headers'],
   wireBody: Buffer,
-  runtimeState: Pick<RuntimeState, 'responsesTransportBodies'>
+  runtimeState: Pick<RuntimeState, 'responsesTransportBodies' | 'responsesTransportCacheDir'>
 ): ResponsesTransportDecodeResult => {
   const mode = singleHeader(headers, 'x-aglit-responses-transport');
   if (mode !== 'full-v1' && mode !== 'delta-v1') {
@@ -373,7 +492,13 @@ export const decodeResponsesTransportBody = (
     if (responsesTransportCacheKey(deviceId, promptCacheKey) !== providedKey) {
       return { ok: false, status: 409, message: 'Responses delta cache key does not match body.' };
     }
-    rememberResponsesTransportBody(runtimeState, providedKey, signedBodySha256, record.input);
+    rememberResponsesTransportBody(
+      runtimeState,
+      providedKey,
+      signedBodySha256,
+      record.input,
+      wireBody
+    );
     return { ok: true, body: wireBody, mode: 'full' };
   }
 
@@ -386,7 +511,14 @@ export const decodeResponsesTransportBody = (
   const inputPrefixItems = numberField(delta.input_prefix_items);
   const inputSuffix = delta.input_suffix;
   const bodyFields = delta.body;
-  const cached = runtimeState.responsesTransportBodies.get(providedKey);
+  const cachedInMemory = runtimeState.responsesTransportBodies.get(providedKey);
+  const cached =
+    cachedInMemory?.bodySha256 === baseBodySha256 ||
+    cachedInMemory?.previousBodySha256 === baseBodySha256
+      ? cachedInMemory
+      : baseBodySha256
+        ? loadPersistedResponsesTransportBody(runtimeState, providedKey, baseBodySha256)
+        : null;
   const baseInput =
     cached?.bodySha256 === baseBodySha256
       ? cached.input
@@ -424,7 +556,8 @@ export const decodeResponsesTransportBody = (
     runtimeState,
     providedKey,
     signedBodySha256,
-    reconstructedRecord.input
+    reconstructedRecord.input,
+    reconstructedBody
   );
   return { ok: true, body: reconstructedBody, mode: 'delta' };
 };
@@ -2204,8 +2337,13 @@ const pipeUpstreamResponse = async (
     downstreamClosed = true;
     void cancelUpstream('Downstream response closed.');
   };
+  const onResponseError = () => {
+    downstreamClosed = true;
+    void cancelUpstream('Downstream response errored.');
+  };
   req.once('aborted', onRequestAborted);
   res.once('close', onResponseClosed);
+  res.once('error', onResponseError);
 
   try {
     while (true) {
@@ -2226,16 +2364,17 @@ const pipeUpstreamResponse = async (
       if (!res.destroyed && !res.writableEnded) res.end();
     }
   } catch (error) {
-    console.warn('[ModelProxy] Upstream response stream failed', {
-      message: error instanceof Error ? error.message : String(error),
-      cause:
-        error instanceof Error && 'cause' in error
-          ? String((error as Error & { cause?: unknown }).cause)
-          : null,
-      downstreamClosed,
-      headersSent: res.headersSent,
-      status: upstream.status,
-    });
+    if (!downstreamClosed) {
+      console.warn('[ModelProxy] Upstream response stream failed', {
+        message: error instanceof Error ? error.message : String(error),
+        cause:
+          error instanceof Error && 'cause' in error
+            ? String((error as Error & { cause?: unknown }).cause)
+            : null,
+        headersSent: res.headersSent,
+        status: upstream.status,
+      });
+    }
     if (!downstreamClosed && !res.destroyed && !res.writableEnded) {
       if (!res.headersSent) {
         for (const headerName of res.getHeaderNames()) res.removeHeader(headerName);
@@ -4579,6 +4718,7 @@ const handleProxyRequest = async (
         config.codexResponsesCompactThresholdTokens
       ),
       codexHomeFailureCooldownMs: resolveCodexHomeFailureCooldownMs(config),
+      responsesTransportCachePersistent: Boolean(config.responsesTransportCacheDir?.trim()),
     });
     return;
   }
@@ -4783,6 +4923,7 @@ export const createModelProxyServer = (config: ServiceConfig) => {
     codexHomeFailures: new Map(),
     responsesContinuations: new Map(),
     responsesTransportBodies: new Map(),
+    responsesTransportCacheDir: normalizedConfig.responsesTransportCacheDir,
     usageEvents: [],
   };
   const server = http.createServer((req, res) => {
@@ -4821,6 +4962,7 @@ export const createModelProxyHttp2Server = (config: ServiceConfig) => {
     codexHomeFailures: new Map(),
     responsesContinuations: new Map(),
     responsesTransportBodies: new Map(),
+    responsesTransportCacheDir: normalizedConfig.responsesTransportCacheDir,
     usageEvents: [],
   };
   return http2.createServer(
@@ -4964,6 +5106,7 @@ export const loadConfigFromEnv = (env: NodeJS.ProcessEnv = process.env): Service
       env.MODEL_PROXY_REQUEST_LOG_MAX_FILES,
       DEFAULT_REQUEST_LOG_MAX_FILES
     ),
+    responsesTransportCacheDir: env.MODEL_PROXY_RESPONSES_TRANSPORT_CACHE_DIR?.trim() || null,
     hourlyTokenLimit:
       Number.isFinite(hourlyTokenLimit) && hourlyTokenLimit > 0 ? hourlyTokenLimit : null,
     weeklyTokenLimit:

@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 
 import { decodeResponsesTransportBody, maybeAddResponsesContextManagement } from '../src/server.ts';
 
 const sha256 = (value: string | Buffer): string => createHash('sha256').update(value).digest('hex');
 
-test('model proxy reconstructs signed response deltas and reports cache misses', () => {
+test('model proxy reconstructs signed response deltas across restarts and reports cache misses', t => {
+  const cacheDir = mkdtempSync(join(tmpdir(), 'aglit-responses-transport-'));
+  t.after(() => rmSync(cacheDir, { recursive: true, force: true }));
   const deviceId = 'devbox';
   const promptCacheKey = 'session-cache-key';
   const cacheKey = sha256(`${deviceId}\n${promptCacheKey}`);
@@ -20,7 +25,10 @@ test('model proxy reconstructs signed response deltas and reports cache misses',
     store: false,
   };
   const firstBody = Buffer.from(JSON.stringify({ ...bodyFields, input: firstInput }));
-  const runtimeState = { responsesTransportBodies: new Map() };
+  const runtimeState = {
+    responsesTransportBodies: new Map(),
+    responsesTransportCacheDir: cacheDir,
+  };
   const full = decodeResponsesTransportBody(
     {
       'x-aglit-responses-transport': 'full-v1',
@@ -51,6 +59,10 @@ test('model proxy reconstructs signed response deltas and reports cache misses',
       body: bodyFields,
     })
   );
+  const restartedRuntimeState = {
+    responsesTransportBodies: new Map(),
+    responsesTransportCacheDir: cacheDir,
+  };
   const delta = decodeResponsesTransportBody(
     {
       'x-aglit-responses-transport': 'delta-v1',
@@ -59,7 +71,7 @@ test('model proxy reconstructs signed response deltas and reports cache misses',
       'x-aglit-device-id': deviceId,
     },
     deltaBody,
-    runtimeState
+    restartedRuntimeState
   );
   assert.equal(delta.ok, true);
   assert.equal(delta.ok && delta.mode, 'delta');
@@ -76,7 +88,7 @@ test('model proxy reconstructs signed response deltas and reports cache misses',
       'x-aglit-device-id': deviceId,
     },
     deltaBody,
-    runtimeState
+    restartedRuntimeState
   );
   assert.equal(repeatedAfterUpstreamFailure.ok, true);
   assert.deepEqual(

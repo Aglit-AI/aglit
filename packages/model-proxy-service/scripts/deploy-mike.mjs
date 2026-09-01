@@ -240,7 +240,7 @@ cleanup_host_pressure() {
   fi
 }
 
-mkdir -p "$SERVICE_DIR/releases" "$SERVICE_DIR/runtimes" "$HOME/Library/LaunchAgents"
+mkdir -p "$SERVICE_DIR/releases" "$SERVICE_DIR/runtimes" "$SERVICE_DIR/runtime/responses-transport-cache" "$HOME/Library/LaunchAgents"
 cleanup_host_pressure
 cd "$SERVICE_DIR"
 rm -rf "releases/$RELEASE_ID"
@@ -393,6 +393,8 @@ cat >> "$plist" <<PLIST
     <string>52428800</string>
     <key>MODEL_PROXY_REQUEST_LOG_MAX_FILES</key>
     <string>5</string>
+    <key>MODEL_PROXY_RESPONSES_TRANSPORT_CACHE_DIR</key>
+    <string>$SERVICE_DIR/runtime/responses-transport-cache</string>
 PLIST
 if [ -n "$configured_trusted_worker_public_key" ]; then
   printf '    <key>MODEL_PROXY_TRUSTED_WORKER_PUBLIC_KEY</key>\n' >> "$plist"
