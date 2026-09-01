@@ -62,6 +62,36 @@ describe('session-path-resolver', () => {
     expect(readSessionAgentIdFromPath(legacySessionPath)).toBe('aglit-agle-agent');
   });
 
+  it('rescans past an empty canonical shell when agent-scoped history appears', () => {
+    const storageManager = createStorageManager();
+    const sessionId = 'empty-canonical-shell';
+    const canonicalSessionPath = path.join(tmpRoot, 'sessions', sessionId);
+    const agentSessionPath = path.join(
+      tmpRoot,
+      'agents',
+      'aglit-agle-agent',
+      'sessions',
+      sessionId
+    );
+    fs.mkdirSync(path.join(canonicalSessionPath, 'live-streams'), { recursive: true });
+    fs.writeFileSync(
+      path.join(canonicalSessionPath, 'live-streams', 'state.json'),
+      JSON.stringify({ active: false }),
+      'utf-8'
+    );
+
+    expect(resolveSessionPath(storageManager, { sessionId })).toBe(canonicalSessionPath);
+
+    fs.mkdirSync(agentSessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(agentSessionPath, 'session-config.json'),
+      JSON.stringify({ agentId: 'aglit-agle-agent' }),
+      'utf-8'
+    );
+
+    expect(resolveSessionPath(storageManager, { sessionId })).toBe(agentSessionPath);
+  });
+
   it('keeps agent-scoped storage canonical when a matching legacy global session exists', () => {
     const storageManager = createStorageManager();
     const sessionId = 'split-session';

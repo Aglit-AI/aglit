@@ -13,8 +13,10 @@
 
 import { Request, Response } from 'express';
 import { SessionHistoryQuery } from '@aglit-ai/types';
+import { container } from 'tsyringe';
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { getActiveProviderInvocations } from '../services/chat/chat-orchestrator-service';
+import { DurableTaskRuntimeStore } from '../services/task/durable-task-runtime-store';
 import { ChatHistoryService } from '../services/chat/chat-history-service';
 import {
   buildActiveSessionStateMap,
@@ -274,7 +276,11 @@ export function createPublicApiRouter(
       const result = await sessionsService.getRecentConversations(query);
 
       // Get active sessions (SSOT for status and hasPendingApproval)
-      const activeSessionMap = buildActiveSessionStateMap(getActiveProviderInvocations());
+      const durableRuns = await container.resolve(DurableTaskRuntimeStore).list(500);
+      const activeSessionMap = buildActiveSessionStateMap(
+        getActiveProviderInvocations(),
+        durableRuns
+      );
 
       // Transform conversations to include status field
       const conversations = result.conversations || [];

@@ -2,7 +2,10 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 import { PathManager } from '../../../../../utils/path-manager';
-import { readRecentSessionTimelineEntries } from '../../../../chat/session-timeline-log';
+import {
+  hasSessionTimelineEntries,
+  readRecentSessionTimelineEntries,
+} from '../../../../chat/session-timeline-log';
 
 export const TOOL_RESPONSE_PREVIEW_LIMIT = 500;
 
@@ -29,9 +32,15 @@ export function loadConversationHistory(options: {
     'sessions',
     sessionId
   );
-  const sessionPath = fs.existsSync(canonicalSessionPath)
+  const canonicalHasTimeline = hasSessionTimelineEntries(canonicalSessionPath);
+  const legacyHasTimeline = hasSessionTimelineEntries(legacySessionPath);
+  const sessionPath = canonicalHasTimeline
     ? canonicalSessionPath
-    : legacySessionPath;
+    : legacyHasTimeline
+      ? legacySessionPath
+      : fs.existsSync(canonicalSessionPath)
+        ? canonicalSessionPath
+        : legacySessionPath;
   if (!fs.existsSync(sessionPath)) {
     return [];
   }

@@ -5,8 +5,7 @@ import {
   SessionConversation,
   SessionPausedAction,
 } from '@aglit-ai/types';
-import { inject, singleton } from 'tsyringe';
-import * as fs from 'fs';
+import { container, inject, singleton } from 'tsyringe';
 import * as fsPromises from 'fs/promises';
 import * as path from 'path';
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../../../../../config/app-scheme';
@@ -14,6 +13,11 @@ import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../../../../..
 import { ConversationSearchService } from '../../../../chat/conversation-search-service';
 import { ChatHistoryService } from '../../../../chat/chat-history-service';
 import { getActiveProviderInvocations } from '../../../../chat/chat-orchestrator-service';
+import {
+  buildActiveSessionStateMap,
+  type ConversationExecutionStatus,
+} from '../../../../chat/recent-conversation-summary';
+import { DurableTaskRuntimeStore } from '../../../../task/durable-task-runtime-store';
 import { stripPastedTags } from '../../../../../utils/text-utils';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
@@ -142,7 +146,11 @@ const persistSessionTags = async (
 
 const normalizeSummary = (
   conversation: SessionConversation,
-  activeEntry?: { status: 'active' | 'stopped' | 'ended'; hasPendingApproval: boolean }
+  activeEntry?: {
+    status: 'active' | 'paused' | 'stopped' | 'ended';
+    hasPendingApproval: boolean;
+    executionStatus: Exclude<ConversationExecutionStatus, 'completed'>;
+  }
 ) => {
   const pausedAction = normalizePausedAction(conversation.pausedAction ?? undefined);
   const hasPendingApproval = activeEntry?.hasPendingApproval ?? false;
@@ -150,7 +158,10 @@ const normalizeSummary = (
   let status: 'active' | 'paused' | 'completed' = 'completed';
   if (activeEntry?.status === 'active') {
     status = 'active';
+  } else if (activeEntry?.status === 'paused') {
+    status = 'paused';
   }
+  const executionStatus = activeEntry?.executionStatus ?? 'completed';
 
   const sanitizedTitle =
     stripPastedTags(conversation.title || '').trim() ||
@@ -205,7 +216,8 @@ const normalizeSummary = (
     ...(pausedAction ? { pausedAction } : {}),
     ...(preview ? { preview } : {}),
     status,
-    ...(conversation.sessionContext ? { sessionContext: conversation.sessionContext } : {}),
+    executionStatus,
+    sessionContext: { ...(conversation.sessionContext ?? {}), executionStatus },
   };
 };
 
@@ -222,8 +234,6 @@ const PREVIEW_NON_IMAGE_HINTS = [
   '.html',
   '.pdf',
 ];
-const LIVE_STREAM_PREVIEW_TAIL_BYTES = 1024 * 1024;
-
 type ToolUsePreviewMetadata = {
   framePath?: string;
   isRespondToUser: boolean;
@@ -370,82 +380,6 @@ const resolveValidatedPreviewFramePath = async (
   return trimmed;
 };
 
-const resolvePreviewFramePathFromAppScreenshotManifest = async (
-  sessionPath: string
-): Promise<string | undefined> => {
-  const appsDir = path.join(sessionPath, 'apps');
-  const latestScreenshotManifestPath = path.join(appsDir, 'latest-screenshot.json');
-  const latestScreenshotsManifestPath = path.join(appsDir, 'latest-screenshots.json');
-
-  const readManifestScreenshotPath = async (manifestPath: string): Promise<string | undefined> => {
-    try {
-      const raw = await fsPromises.readFile(manifestPath, 'utf8');
-      const parsed = JSON.parse(raw) as Record<string, unknown>;
-      const screenshotPath = pickNonEmptyString(parsed?.screenshotPath);
-      if (!screenshotPath) {
-        return undefined;
-      }
-      return (await resolveValidatedPreviewFramePath(screenshotPath, sessionPath)) ?? undefined;
-    } catch {
-      return undefined;
-    }
-  };
-
-  const directManifestCandidate = await readManifestScreenshotPath(latestScreenshotManifestPath);
-  if (directManifestCandidate) {
-    return directManifestCandidate;
-  }
-
-  try {
-    const raw = await fsPromises.readFile(latestScreenshotsManifestPath, 'utf8');
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    const windows =
-      parsed?.windows && typeof parsed.windows === 'object'
-        ? (parsed.windows as Record<string, unknown>)
-        : null;
-    if (!windows) {
-      return undefined;
-    }
-
-    let bestPath: string | undefined;
-    let bestTs = Number.NEGATIVE_INFINITY;
-    for (const value of Object.values(windows)) {
-      if (!value || typeof value !== 'object') {
-        continue;
-      }
-      const record = value as Record<string, unknown>;
-      const screenshotPath = pickNonEmptyString(record.screenshotPath);
-      if (!screenshotPath) {
-        continue;
-      }
-      const normalizedPath = await resolveValidatedPreviewFramePath(screenshotPath, sessionPath);
-      if (!normalizedPath) {
-        continue;
-      }
-      const ts = (() => {
-        const timestamp = record.timestamp;
-        if (typeof timestamp === 'number' && Number.isFinite(timestamp)) {
-          return timestamp;
-        }
-        if (typeof timestamp === 'string') {
-          const parsedTs = Date.parse(timestamp);
-          if (Number.isFinite(parsedTs)) {
-            return parsedTs;
-          }
-        }
-        return Number.NEGATIVE_INFINITY;
-      })();
-      if (ts >= bestTs) {
-        bestTs = ts;
-        bestPath = normalizedPath;
-      }
-    }
-    return bestPath;
-  } catch {
-    return undefined;
-  }
-};
-
 const isRenderablePreviewFramePath = (value?: string | null): boolean => {
   if (typeof value !== 'string') {
     return false;
@@ -550,16 +484,12 @@ const resolveSummaryPreviewFramePath = async (sessionPath: string): Promise<stri
     }
   };
 
-  let latestFramePath: string | undefined;
   let latestRespondFramePath: string | undefined;
   let respondToUserProofExecutionId: string | undefined;
   for (const fileName of jsonEntries.slice(0, TOOL_USE_PREVIEW_SCAN_LIMIT)) {
     const metadata = await parseToolUseFile(fileName);
     if (!metadata) {
       continue;
-    }
-    if (!latestFramePath && metadata.framePath) {
-      latestFramePath = await resolveValidatedPreviewFramePath(metadata.framePath, sessionPath);
     }
     if (!metadata.isRespondToUser) {
       continue;
@@ -596,69 +526,13 @@ const resolveSummaryPreviewFramePath = async (sessionPath: string): Promise<stri
     }
   }
 
-  if (latestRespondFramePath || latestFramePath) {
-    return latestRespondFramePath ?? latestFramePath;
+  if (latestRespondFramePath) {
+    return latestRespondFramePath;
   }
 
-  const liveStreamPreview = await resolvePreviewFramePathFromLiveStreamEvents(sessionPath);
-  const validatedLiveStreamPreview = await resolveValidatedPreviewFramePath(
-    liveStreamPreview,
-    sessionPath
-  );
-  if (validatedLiveStreamPreview) {
-    return validatedLiveStreamPreview;
-  }
-
-  return await resolvePreviewFramePathFromAppScreenshotManifest(sessionPath);
-};
-
-const resolvePreviewFramePathFromLiveStreamEvents = async (
-  sessionPath: string
-): Promise<string | undefined> => {
-  const eventsPath = path.join(sessionPath, 'live-streams', 'events.jsonl');
-  let stats: fs.Stats | null = null;
-  try {
-    stats = await fsPromises.stat(eventsPath);
-  } catch {
-    return undefined;
-  }
-
-  const size = stats.size;
-  const readSize = Math.min(size, LIVE_STREAM_PREVIEW_TAIL_BYTES);
-  const start = Math.max(0, size - readSize);
-  let content = '';
-  try {
-    const handle = await fsPromises.open(eventsPath, 'r');
-    const buffer = Buffer.alloc(readSize);
-    await handle.read(buffer, 0, readSize, start);
-    await handle.close();
-    content = buffer.toString('utf8');
-  } catch {
-    return undefined;
-  }
-
-  const lines = content.split('\n').filter(Boolean);
-  for (let i = lines.length - 1; i >= 0; i -= 1) {
-    const line = lines[i]?.trim();
-    if (!line) continue;
-    let parsed: Record<string, unknown>;
-    try {
-      parsed = JSON.parse(line) as Record<string, unknown>;
-    } catch {
-      continue;
-    }
-    const frames = Array.isArray((parsed as any).frames) ? (parsed as any).frames : [];
-    if (!frames.length) continue;
-    for (let j = frames.length - 1; j >= 0; j -= 1) {
-      const frame = frames[j];
-      if (!frame || typeof frame !== 'object') continue;
-      const pathCandidate = (frame as any).path;
-      if (typeof pathCandidate !== 'string' || !pathCandidate.trim()) continue;
-      if (!isRenderablePreviewFramePath(pathCandidate)) continue;
-      return pathCandidate.trim();
-    }
-  }
-
+  // Summary thumbnails are durable user-facing proof, not a replay of whichever browser or
+  // desktop frame happened to be captured last. Live stream frames and screenshot manifests stay
+  // available to their scoped stream/tool surfaces but must not become unrelated chat artwork.
   return undefined;
 };
 
@@ -867,19 +741,11 @@ export class ChatHistoryTool extends BaseTool {
         : Boolean(summary.preview) || summary.hasPendingApproval === true;
     };
 
-    const activeSessions = getActiveProviderInvocations();
-    const activeSessionMap = new Map<
-      string,
-      { status: 'active' | 'stopped' | 'ended'; hasPendingApproval: boolean }
-    >();
-    for (const session of activeSessions) {
-      if (session.sessionId) {
-        activeSessionMap.set(session.sessionId, {
-          status: session.status === 'starting' ? 'active' : (session.status ?? 'active'),
-          hasPendingApproval: session.hasPendingApproval ?? false,
-        });
-      }
-    }
+    const durableRuns = await container.resolve(DurableTaskRuntimeStore).list(500);
+    const activeSessionMap = buildActiveSessionStateMap(
+      getActiveProviderInvocations(),
+      durableRuns
+    );
 
     // Fetch sessions until we have enough non-empty ones
     const allSummaries: any[] = [];

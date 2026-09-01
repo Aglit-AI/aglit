@@ -97,12 +97,26 @@ describe('ChatHistoryService', () => {
     const refreshSpy = jest
       .spyOn(service as any, '_getRecentConversationsImpl')
       .mockResolvedValue({ ...persistedResponse, conversations: [] });
+    let resolvePreviewRefresh!: () => void;
+    const previewRefreshBlocker = new Promise<void>(resolve => {
+      resolvePreviewRefresh = resolve;
+    });
+    const previewRefreshSpy = jest
+      .spyOn(service as any, 'refreshCachedRecentPreviewFrames')
+      .mockReturnValue(previewRefreshBlocker);
 
-    const result = await service.getRecentConversations({ limit: 20 });
+    const result = await Promise.race([
+      service.getRecentConversations({ limit: 20 }),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('cached recents waited for preview refresh')), 100)
+      ),
+    ]);
+    resolvePreviewRefresh();
 
     expect(result.conversations[0]?.title).toBe('Persisted recent chat');
     expect((result.conversations[0] as any).lastActivity).toBeInstanceOf(Date);
     expect(refreshSpy).toHaveBeenCalledTimes(1);
+    expect(previewRefreshSpy).toHaveBeenCalledTimes(1);
   });
 
   it('coalesces concurrent identical recent-conversation scans', async () => {
@@ -872,6 +886,7 @@ describe('ChatHistoryService', () => {
           agentId,
           providerSettings: { chatProvider: 'codex', chatModel: 'test' },
           taskId: 'task-create-rl-prd',
+          ticketId: 'TASK-42',
         },
         null,
         2
@@ -905,8 +920,54 @@ describe('ChatHistoryService', () => {
     const result = await service.getRecentConversations({ agentId, limit: 10 });
 
     expect(result.conversations).toHaveLength(1);
-    expect(result.conversations[0]?.title).toBe('Create RL Environment PRD');
+    expect(result.conversations[0]?.title).toBe('TASK-42: Create RL Environment PRD');
     expect(result.conversations[0]?.title).not.toMatch(/Session /);
+  });
+
+  it('includes a new task chat before it receives a visible user follow-up', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const agentId = 'workspace-agent';
+    const sessionId = '9d79b999-a6ce-4bd1-b92d-efab64c111c2';
+    const sessionPath = path.join(tmpRoot, 'sessions', sessionId);
+
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify(
+        {
+          agentId,
+          providerSettings: { chatProvider: 'codex', chatModel: 'test' },
+          taskId: 'task-create-validator',
+          ticketId: 'TASK-43',
+        },
+        null,
+        2
+      ),
+      'utf-8'
+    );
+
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
+    ensureSessionTimeline(sessionPath);
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'user',
+      content: 'Task title: Create Validator\n\nYou are being invoked via p1_task.',
+      timestamp: '2026-03-21T02:00:00.000Z',
+      hiddenFromConversation: true,
+      metadata: { hiddenFromConversation: true },
+    } as any);
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'assistant',
+      content: 'I am implementing the validator.',
+      timestamp: '2026-03-21T02:00:01.000Z',
+      metadata: { messageType: 'message' },
+    });
+
+    const service = await createService(tmpRoot);
+    const result = await service.getRecentConversations({ agentId, limit: 10 });
+
+    expect(result.conversations).toHaveLength(1);
+    expect(result.conversations[0]?.title).toBe('TASK-43: Create Validator');
   });
 
   it('projects a sanitized hidden task launch as a visible user message', async () => {
@@ -2050,6 +2111,87 @@ describe('ChatHistoryService', () => {
       toExpectedHostFilePreviewUri(agentId, sessionId, previewFilePath)
     );
     expect(toolProofScanSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not promote an incidental tool screenshot into a recent conversation preview', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const agentId = 'agent-test';
+    const sessionId = 'session-incidental-tool-preview';
+    const sessionPath = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+    const toolUsePath = path.join(sessionPath, 'tool-use');
+    const previewFilePath = path.join(sessionPath, 'browser', 'readiness-tab.png');
+    fs.mkdirSync(toolUsePath, { recursive: true });
+    fs.mkdirSync(path.dirname(previewFilePath), { recursive: true });
+    fs.writeFileSync(previewFilePath, 'preview', 'utf-8');
+    fs.writeFileSync(
+      path.join(toolUsePath, '2026-08-31T12-00-00-000Z_browser.json'),
+      JSON.stringify({
+        request: { toolName: 'p1_browser', arguments: { action: 'view' } },
+        response: { _meta: { afterFrame: { path: previewFilePath } } },
+      }),
+      'utf-8'
+    );
+
+    const service = await createService(tmpRoot);
+    await expect(
+      (service as any).resolveRecentPreviewFramePathFromToolUse(sessionPath)
+    ).resolves.toBeUndefined();
+    await expect(
+      (service as any).resolveRecentPreviewFramePath(
+        {
+          'browser-readiness': {
+            streamId: 'browser-readiness',
+            appId: 'com.google.Chrome',
+            appName: 'Google Chrome',
+            tabId: '42',
+            tabUrl: 'https://example.com',
+            frames: [{ type: 'visual', path: previewFilePath, timestamp: Date.now() }],
+          },
+        },
+        sessionPath
+      )
+    ).resolves.toBeUndefined();
+
+    fs.writeFileSync(
+      path.join(toolUsePath, '2026-08-31T12-00-01-000Z_respond.json'),
+      JSON.stringify({
+        request: {
+          toolName: 'p1_system',
+          arguments: {
+            action: 'respond_to_user',
+            proof: { imageAssetUri: previewFilePath },
+          },
+        },
+      }),
+      'utf-8'
+    );
+
+    await expect(
+      (service as any).resolveRecentPreviewFramePathFromToolUse(sessionPath)
+    ).resolves.toBe(toExpectedHostFilePreviewUri(agentId, sessionId, previewFilePath));
+
+    const persistedProofPath = path.join(sessionPath, 'browser', 'persisted-proof.webp');
+    fs.writeFileSync(persistedProofPath, 'persisted-proof', 'utf-8');
+    fs.writeFileSync(
+      path.join(toolUsePath, '2026-08-31T12-00-02-000Z_task.json'),
+      JSON.stringify({
+        request: { toolName: 'p1_task', arguments: { action: 'complete' } },
+        response: {
+          success: true,
+          _meta: {
+            result: {
+              status: 'completed',
+              proof: { imageAssetUri: persistedProofPath },
+            },
+          },
+        },
+      }),
+      'utf-8'
+    );
+
+    await expect(
+      (service as any).resolveRecentPreviewFramePathFromToolUse(sessionPath)
+    ).resolves.toBe(toExpectedHostFilePreviewUri(agentId, sessionId, persistedProofPath));
   });
 
   it('hydrates recent preview frame into fully loaded conversations', async () => {

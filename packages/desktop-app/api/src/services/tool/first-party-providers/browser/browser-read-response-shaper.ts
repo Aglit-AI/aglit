@@ -243,8 +243,22 @@ export function shapeBrowserReadResponse(
   }
 
   const readAction = action as BrowserReadAction;
+  const existingStructuredContent = isRecord(result.structuredContent)
+    ? result.structuredContent
+    : {};
+  const hasExistingActionResult = Object.prototype.hasOwnProperty.call(
+    existingStructuredContent,
+    'result'
+  );
   const sourceMeta = resolveStructuredSource(result);
-  const actionResult = selectActionResult(readAction, sourceMeta, args);
+  // BaseBrowserTool shapes read responses before BrowserProvider applies its final
+  // provider-level response policy. Preserve that already-shaped result on the
+  // second pass instead of trying to rediscover action-specific private metadata
+  // (queryDom, structuredResponse, consoleLogSnapshot) that the first pass
+  // intentionally removed.
+  const actionResult = hasExistingActionResult
+    ? existingStructuredContent.result
+    : selectActionResult(readAction, sourceMeta, args);
   const target = resolveTarget(sourceMeta, sessionIdentifier);
   const imageAssetUri = sourceMeta.imageAssetUri;
   const proof = primaryProofContent(result, imageAssetUri);

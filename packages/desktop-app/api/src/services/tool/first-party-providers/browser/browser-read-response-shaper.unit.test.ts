@@ -156,6 +156,30 @@ describe('shapeBrowserReadResponse', () => {
     expect(shaped.content?.[0]).toEqual({ type: 'text', text: 'Found 1 browser tab(s).' });
   });
 
+  it.each(['query_dom', 'execute_javascript', 'view_logs'])(
+    'is idempotent for already-shaped %s results',
+    action => {
+      const extraMetaByAction: Record<string, Record<string, unknown>> = {
+        query_dom: {
+          queryDom: { ok: true, matches: [{ text: 'Authenticated workspace' }], returnedCount: 1 },
+        },
+        execute_javascript: {
+          structuredResponse: { success: true, stdout: 'ready', result: { ready: true } },
+        },
+        view_logs: {
+          consoleLogSnapshot: { entries: [{ level: 'error', message: 'bootstrap failed' }], total: 1 },
+        },
+      };
+      const once = shapeBrowserReadResponse(baseResult(action, extraMetaByAction[action]), {
+        action,
+      });
+      const twice = shapeBrowserReadResponse(once, { action });
+
+      expect(twice.structuredContent).toEqual(once.structuredContent);
+      expect(twice.content?.[0]).toEqual(once.content?.[0]);
+    }
+  );
+
   it('does not alter mutating browser actions', () => {
     const click = baseResult('click', { clicked: true });
     expect(shapeBrowserReadResponse(click, { action: 'click' })).toBe(click);

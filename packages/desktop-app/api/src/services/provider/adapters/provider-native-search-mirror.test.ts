@@ -83,7 +83,7 @@ describe('mirrorProviderNativeSearch', () => {
     expect(BaseRouter.handleApiRequest).not.toHaveBeenCalled();
   });
 
-  it('awaits completed Codex JSONL command events used by p1_code replay', async () => {
+  it('mirrors Codex JSONL searches without copying preceding commentary into the tool reason', async () => {
     const sessionPath = '/tmp/user-data/sessions/session-1';
     await mirrorCodexNativeSearchJsonl({
       context: {
@@ -128,7 +128,7 @@ describe('mirrorProviderNativeSearch', () => {
               pattern: 'needle',
               path: '/workspace/packages/desktop-app',
               max_results: 5,
-              x_aglit_ai_tool_reason: 'Locating the requested implementation',
+              x_aglit_ai_tool_reason: 'UI: Mirror codex-native-search search_content',
             }),
           }),
           _meta: expect.objectContaining({ sessionPath }),

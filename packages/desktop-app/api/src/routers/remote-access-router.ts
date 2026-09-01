@@ -30,6 +30,7 @@ import {
   buildActiveSessionStateMap,
   serializeRecentConversationSummaries,
 } from '../services/chat/recent-conversation-summary';
+import { DurableTaskRuntimeStore } from '../services/task/durable-task-runtime-store';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { SystemSettingsService } from '../services/system-settings-service';
 import { LiveStreamEventStore } from '../services/live-stream/live-stream-event-store';
@@ -1174,10 +1175,15 @@ const createSurfaceApiRouter = (): Router => {
     // Workspace package resources are authoritative and are intentionally not copied into the
     // mutable global agent registry. Resolve the scoped code-backed agent first so a registry
     // refresh or app restart cannot turn a valid Tasks -> New Chat transition into a 404.
+    // Use the same cached authoritative snapshot as the collection route. Re-hydrating a managed
+    // agent here can rebuild inherited tool/prompt state and block remote bootstrap for tens of
+    // seconds even though this endpoint only serializes presentation metadata.
     const managedAgent = workspaceId
-      ? await agentService.getManagedAgentForWorkspace(workspaceId, agentId, {
-          skipProviderHydration: true,
-        })
+      ? ((
+          await getManagedResourcesSnapshot(container.resolve<FileStorageManager>('StorageManager'))
+        ).agents.find(
+          entry => entry.source.workspaceId === workspaceId && entry.agent.id === agentId
+        )?.agent ?? null)
       : null;
     const agent =
       managedAgent ?? (await agentService.getAgent(agentId, { skipProviderHydration: true }));
@@ -1205,7 +1211,11 @@ const createSurfaceApiRouter = (): Router => {
       includeHidden,
       ...(remoteAuthUserEmail ? { remoteAuthUserEmail } : {}),
     });
-    const activeSessionMap = buildActiveSessionStateMap(getActiveProviderInvocations());
+    const durableRuns = await container.resolve(DurableTaskRuntimeStore).list(500);
+    const activeSessionMap = buildActiveSessionStateMap(
+      getActiveProviderInvocations(),
+      durableRuns
+    );
     const summaries = serializeRecentConversationSummaries(result.conversations, activeSessionMap);
     return res.json({
       success: true,

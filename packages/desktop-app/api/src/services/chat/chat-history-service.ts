@@ -61,6 +61,7 @@ import { readSessionAgentIdFromPath, resolveSessionPath } from './session-path-r
 import { isSessionActive, wasSessionFinalized } from './chat-orchestrator-service';
 import { isSuccessfulTerminalSystemToolResult } from './provider-finalization-policy';
 import { getManagedRemoteAccessDeviceOverrides } from '../remote/remote-access-service';
+import { projectToolExecutionsForChat } from './tool-execution-projection';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -72,7 +73,6 @@ const TOOL_USE_PREVIEW_SCAN_LIMIT = 40;
 const LIVE_STREAM_SNAPSHOT_FRAME_LIMIT = 12;
 const SESSION_DETAIL_TOOL_STATE_SCAN_LIMIT = 200;
 const DEFAULT_FULL_TOOL_DATA_TOOL_EXECUTION_LIMIT = 40;
-const TOOL_RESULT_PROJECTION_TEXT_LIMIT = 20_000;
 const SPAWNED_SUBSESSION_TOOL_SCAN_LIMIT = 80;
 
 const normalizeApprovalArgumentsForComparison = (value: unknown): unknown => {
@@ -964,6 +964,7 @@ export class ChatHistoryService {
   private static readonly CONVERSATION_CACHE_MAX_SIZE = 100;
   private static readonly CONVERSATION_CACHE_VERSION = 2;
   private readonly recentConversationInFlight = new Map<string, Promise<SessionHistoryResponse>>();
+  private readonly recentConversationPreviewRefreshInFlight = new Set<string>();
   private readonly recentSessionDirectorySelectionCache = new Map<
     string,
     { directoryCount: number; names: string[]; timestamp: number }
@@ -986,14 +987,16 @@ export class ChatHistoryService {
     const cacheKey = buildRecentConversationCacheKey(query);
     const cached = this.getPressureFallbackRecentConversationResponse(query, cacheKey);
     if (cached) {
-      return await this.refreshCachedRecentPreviewFrames(cached);
+      this.refreshCachedRecentPreviewFramesInBackground(cacheKey, cached);
+      return cached;
     }
 
     const persisted = await this.loadPersistedRecentConversationResponse(query, cacheKey);
     if (persisted) {
       this.recentConversationResponseCache.set(cacheKey, persisted);
       this.refreshRecentConversationResponseInBackground(query, cacheKey);
-      return await this.refreshCachedRecentPreviewFrames(persisted.response);
+      this.refreshCachedRecentPreviewFramesInBackground(cacheKey, persisted.response);
+      return persisted.response;
     }
 
     const inFlight = this.recentConversationInFlight.get(cacheKey);
@@ -1110,6 +1113,23 @@ export class ChatHistoryService {
       this.refreshRecentConversationResponseInBackground(query, cacheKey);
     }
     return cached;
+  }
+
+  private refreshCachedRecentPreviewFramesInBackground(
+    cacheKey: string,
+    response: SessionHistoryResponse
+  ): void {
+    if (this.recentConversationPreviewRefreshInFlight.has(cacheKey)) return;
+    this.recentConversationPreviewRefreshInFlight.add(cacheKey);
+    void this.refreshCachedRecentPreviewFrames(response)
+      .catch(error => {
+        console.warn('[SessionHistoryService] Background recent preview refresh failed', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      })
+      .finally(() => {
+        this.recentConversationPreviewRefreshInFlight.delete(cacheKey);
+      });
   }
 
   private async loadPersistedRecentConversationResponse(
@@ -1390,7 +1410,11 @@ export class ChatHistoryService {
           this.isHiddenSessionConversation(conversation) ||
           this.isEmptyShellConversationForRecents(conversation);
         const lacksRealUserMessage = !this.hasRealUserMessageForRecents(conversation);
-        if ((!includeHidden && isHiddenOrEmptyShellConversation) || lacksRealUserMessage) {
+        const isTaskLinkedConversation = this.isTaskLinkedConversationForRecents(conversation);
+        if (
+          (!includeHidden && isHiddenOrEmptyShellConversation) ||
+          (lacksRealUserMessage && !isTaskLinkedConversation)
+        ) {
           const sessionContext =
             conversation.sessionContext && typeof conversation.sessionContext === 'object'
               ? (conversation.sessionContext as Record<string, unknown>)
@@ -1437,7 +1461,7 @@ export class ChatHistoryService {
         }
 
         if (conversations.length < limit) {
-          conversations.push(conversation);
+          conversations.push(this.withTaskLinkedRecentTitle(conversation));
         }
       }
     }
@@ -1679,6 +1703,57 @@ export class ChatHistoryService {
       sessionContext.recentPreviewFramePath.trim().length > 0;
 
     return totalMessages <= 0 && totalToolCalls <= 0 && !hasPreviewText && !hasPreviewFrame;
+  }
+
+  private getTaskLinkedConversationIdentity(conversation: SessionConversation): {
+    taskId: string;
+    ticketId: string;
+  } {
+    const sessionContext =
+      conversation.sessionContext && typeof conversation.sessionContext === 'object'
+        ? (conversation.sessionContext as Record<string, unknown>)
+        : undefined;
+    const contextTask = asRecord(sessionContext?.task);
+    return {
+      taskId:
+        pickNonEmptyString(
+          conversation.taskId,
+          sessionContext?.taskId,
+          sessionContext?.task_id,
+          contextTask?.id,
+          contextTask?.taskId
+        ) ?? '',
+      ticketId:
+        pickNonEmptyString(
+          sessionContext?.ticketId,
+          sessionContext?.ticket_id,
+          contextTask?.ticketId,
+          contextTask?.ticket_id
+        ) ?? '',
+    };
+  }
+
+  private isTaskLinkedConversationForRecents(conversation: SessionConversation): boolean {
+    const identity = this.getTaskLinkedConversationIdentity(conversation);
+    return identity.taskId.length > 0 || identity.ticketId.length > 0;
+  }
+
+  private withTaskLinkedRecentTitle(conversation: SessionConversation): SessionConversation {
+    const { ticketId } = this.getTaskLinkedConversationIdentity(conversation);
+    const title = stripPastedTags(conversation.title ?? '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!ticketId || !title) {
+      return conversation;
+    }
+    const prefix = `${ticketId}:`;
+    if (title.toLowerCase().startsWith(prefix.toLowerCase())) {
+      return conversation;
+    }
+    return {
+      ...conversation,
+      title: `${ticketId}: ${title}`,
+    };
   }
 
   private hasRealUserMessageForRecents(conversation: SessionConversation): boolean {
@@ -4096,29 +4171,7 @@ ${toolsList}
     toolExecutions: ToolExecutionRecord[],
     includeFullToolData: boolean
   ): ToolExecutionRecord[] {
-    if (includeFullToolData) {
-      return toolExecutions;
-    }
-
-    return toolExecutions.map(record => {
-      const { fullToolData: _ignored, ...rest } = record as ToolExecutionRecord & {
-        fullToolData?: unknown;
-      };
-      if (
-        typeof rest.result === 'string' &&
-        rest.result.length > TOOL_RESULT_PROJECTION_TEXT_LIMIT
-      ) {
-        rest.result =
-          `${rest.result.slice(0, TOOL_RESULT_PROJECTION_TEXT_LIMIT)}` +
-          `\n\n[Output truncated for fast chat loading. Open the tool details or terminal history for the full output.]`;
-        rest.metadata = {
-          ...((rest.metadata as Record<string, unknown> | undefined) ?? {}),
-          resultTruncated: true,
-          originalResultLength: record.result.length,
-        } as ToolExecutionRecord['metadata'];
-      }
-      return rest as ToolExecutionRecord;
-    });
+    return projectToolExecutionsForChat(toolExecutions, includeFullToolData);
   }
 
   /**
@@ -4592,7 +4645,21 @@ ${toolsList}
     }
     const streams = Object.values(liveStreamSnapshots);
     for (let index = streams.length - 1; index >= 0; index -= 1) {
-      const rawFramePath = getLatestVisualFramePathFromLiveStream(streams[index]) ?? undefined;
+      const stream = streams[index];
+      const normalizedAppId =
+        typeof stream.appId === 'string' ? stream.appId.trim().toLowerCase() : '';
+      const isBrowserStream =
+        normalizedAppId === 'browser' ||
+        (typeof stream.tabId === 'string' && stream.tabId.trim().length > 0) ||
+        (typeof stream.tabUrl === 'string' && stream.tabUrl.trim().length > 0) ||
+        (typeof stream.url === 'string' && stream.url.trim().length > 0);
+      // Browser and full-desktop frames are transient navigation context. They commonly show a
+      // readiness page, blank tab, or whichever app happened to own OS focus at the end of a turn.
+      // Keep those frames in their live/tool surfaces instead of making them durable chat art.
+      if (isBrowserStream || normalizedAppId === 'desktop') {
+        continue;
+      }
+      const rawFramePath = getLatestVisualFramePathFromLiveStream(stream) ?? undefined;
       const validatedFramePath = await this.resolveValidatedRecentPreviewFramePath(
         rawFramePath,
         sessionPath
@@ -4661,8 +4728,12 @@ ${toolsList}
       const request = asRecord(parsed.request);
       const requestArguments = asRecord(request?.arguments);
       const requestProof = asRecord(requestArguments?.proof);
-      const resultProof = asRecord(asRecord(asRecord(parsed.result)?._meta)?.proof);
-      const responseProof = asRecord(asRecord(asRecord(parsed.response)?._meta)?.proof);
+      const resultMeta = asRecord(asRecord(parsed.result)?._meta);
+      const responseMeta = asRecord(asRecord(parsed.response)?._meta);
+      const resultProof =
+        asRecord(asRecord(resultMeta?.result)?.proof) ?? asRecord(resultMeta?.proof);
+      const responseProof =
+        asRecord(asRecord(responseMeta?.result)?.proof) ?? asRecord(responseMeta?.proof);
       return pickNonEmptyString(
         responseProof?.imageAssetUri,
         resultProof?.imageAssetUri,
@@ -4719,21 +4790,11 @@ ${toolsList}
       }
     }
 
-    for (const { parsed } of parsedEntries) {
-      try {
-        const candidatePath = getCandidatePath(parsed);
-
-        const validatedFramePath = await this.resolveValidatedRecentPreviewFramePath(
-          candidatePath,
-          sessionPath
-        );
-        if (validatedFramePath) {
-          return validatedFramePath;
-        }
-      } catch {
-        continue;
-      }
-    }
+    // Do not promote an arbitrary tool frame into the conversation thumbnail. Browser and
+    // desktop tools routinely capture incidental pages (for example a readiness tab) that are
+    // useful in the tool timeline but are not a user-selected completion proof. When no explicit
+    // proof or respond_to_user proof reference exists, let the caller consider its session-scoped
+    // live-stream fallback instead.
     return undefined;
   }
 

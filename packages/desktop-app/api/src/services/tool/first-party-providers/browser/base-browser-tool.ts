@@ -727,6 +727,19 @@ export abstract class BaseBrowserTool extends BaseTool {
       );
     }
 
+    const isDiagnosticReadAction = actionType === 'query_dom' || actionType === 'view_logs';
+    if (isDiagnosticReadAction) {
+      // DOM and console inspection must not depend on screenshot or live-stream health.
+      // Waiting for a fresh proof frame here can turn a successful millisecond-scale
+      // bridge read into a multi-second timeout when capture is degraded—the exact
+      // state these diagnostics are meant to investigate.
+      return shapeBrowserReadResponse(
+        this.stripScreenshotMetadata(resultWithCapture),
+        args,
+        runResult.sessionId
+      );
+    }
+
     // Start browser stream BEFORE annotation so the stream exists when we try to annotate
     await this.ensureBrowserStreamStarted(resultWithCapture, runResult.sessionId, args, context);
 

@@ -1737,7 +1737,6 @@ class CodexInvocationRuntime {
           provider: 'codex',
           toolName: 'view_image',
           toolInput: { path: imagePath },
-          ...(this.lastCodexThoughtText ? { toolReason: this.lastCodexThoughtText } : {}),
         });
       }
       return;
@@ -1772,7 +1771,6 @@ class CodexInvocationRuntime {
         provider: 'codex',
         toolName: toolStartMatch[2],
         toolInput: parsedArguments,
-        ...(this.lastCodexThoughtText ? { toolReason: this.lastCodexThoughtText } : {}),
       });
 
       this.codexPendingTool = {
@@ -2093,7 +2091,6 @@ class CodexInvocationRuntime {
             context: this.context,
             provider: 'codex-native-search',
             item: item as Record<string, unknown>,
-            ...(this.lastCodexThoughtText ? { toolReason: this.lastCodexThoughtText } : {}),
           });
         }
 
@@ -2142,7 +2139,6 @@ class CodexInvocationRuntime {
             item.tool?.input ??
             item.tool?.arguments,
           toolUseId: item.id ?? item.tool_use_id ?? item.tool?.id,
-          ...(this.lastCodexThoughtText ? { toolReason: this.lastCodexThoughtText } : {}),
         });
         return { handled: true };
       }
@@ -2168,7 +2164,6 @@ class CodexInvocationRuntime {
             toolName: 'read_file',
             toolInput: { path: filePath },
             toolUseId: `${typeof item.id === 'string' ? item.id : 'file-change'}:${index}`,
-            ...(this.lastCodexThoughtText ? { toolReason: this.lastCodexThoughtText } : {}),
           });
         }
         return { handled: true };

@@ -4677,6 +4677,10 @@ components:
         status:
           type: string
           enum: [active, paused, completed]
+        executionStatus:
+          type: string
+          description: Durable execution state that remains nonterminal when a provider process is interrupted.
+          enum: [running, queued, resuming, interrupted, blocked, completed]
         sessionContext:
           type: object
 
@@ -6253,6 +6257,10 @@ components:
         status:
           type: string
           enum: [active, paused, completed]
+        executionStatus:
+          type: string
+          description: Durable execution state that remains nonterminal when a provider process is interrupted.
+          enum: [running, queued, resuming, interrupted, blocked, completed]
         sessionContext:
           $ref: '#/components/schemas/SanitizedSessionContext'
 
@@ -6268,6 +6276,9 @@ components:
           type: boolean
         channel:
           type: string
+        executionStatus:
+          type: string
+          enum: [running, queued, resuming, interrupted, blocked, completed]
 
     # Remote agent summary
     RemoteAgentSummary:

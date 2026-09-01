@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 import type { FileStorageManager } from '../core/file-storage-manager';
+import { hasSessionTimelineEntries } from './session-timeline-log';
 
 type SessionPathCacheEntry = { path: string; found: boolean; expiresAt: number };
 const sessionPathCache = new Map<string, SessionPathCacheEntry>();
@@ -30,6 +31,10 @@ const readJsonObject = (filePath: string): Record<string, unknown> | null => {
     return null;
   }
 };
+
+const hasSessionConversationState = (sessionPath: string): boolean =>
+  fs.existsSync(path.join(sessionPath, 'session-config.json')) ||
+  hasSessionTimelineEntries(sessionPath);
 
 export const getCanonicalSessionPath = (
   storageManager: FileStorageManager,
@@ -119,7 +124,7 @@ export const resolveSessionPath = (
     return ownedSessionPath;
   }
 
-  if (fs.existsSync(ownedSessionPath)) {
+  if (fs.existsSync(ownedSessionPath) && hasSessionConversationState(ownedSessionPath)) {
     rememberSessionPath(params.sessionId, {
       path: ownedSessionPath,
       found: true,
@@ -130,7 +135,7 @@ export const resolveSessionPath = (
 
   const cached = sessionPathCache.get(params.sessionId);
   if (cached && cached.expiresAt > Date.now()) {
-    if (!cached.found || fs.existsSync(cached.path)) {
+    if (!cached.found && !fs.existsSync(ownedSessionPath)) {
       if (params.ensureDirectory && !cached.found) {
         fs.mkdirSync(ownedSessionPath, { recursive: true });
         rememberSessionPath(params.sessionId, {
@@ -142,6 +147,9 @@ export const resolveSessionPath = (
       } else {
         return cached.path;
       }
+    }
+    if (cached.found && fs.existsSync(cached.path) && hasSessionConversationState(cached.path)) {
+      return cached.path;
     }
     if (sessionPathCache.get(params.sessionId) === cached) {
       sessionPathCache.delete(params.sessionId);

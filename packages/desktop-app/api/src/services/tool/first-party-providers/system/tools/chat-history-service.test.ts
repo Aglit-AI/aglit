@@ -65,4 +65,29 @@ describe('tool chat history service', () => {
       }),
     ]);
   });
+
+  it('ignores an empty canonical shell when agent-scoped history exists', () => {
+    const sessionId = 'empty-canonical-shell';
+    const agentId = 'aglit-agle-agent';
+    const canonicalPath = path.join(TEST_USER_DATA_PATH, 'sessions', sessionId);
+    const legacyPath = path.join(TEST_USER_DATA_PATH, 'agents', agentId, 'sessions', sessionId);
+    fs.mkdirSync(canonicalPath, { recursive: true });
+    fs.mkdirSync(legacyPath, { recursive: true });
+
+    appendSessionTimelineEntry(legacyPath, {
+      role: 'assistant',
+      content: 'Agent-scoped follow-up is visible.',
+      timestamp: '2026-06-25T17:02:00.000Z',
+    });
+
+    const history = loadConversationHistory({ agentId, sessionId });
+
+    expect(history).toEqual([
+      expect.objectContaining({
+        role: 'assistant',
+        content: 'Agent-scoped follow-up is visible.',
+        timestamp: '2026-06-25T17:02:00.000Z',
+      }),
+    ]);
+  });
 });

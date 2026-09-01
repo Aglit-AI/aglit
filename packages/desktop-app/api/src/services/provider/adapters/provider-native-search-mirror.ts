@@ -108,7 +108,6 @@ export const mirrorCodexNativeSearchJsonl = async (params: {
   context: AdapterInvocationContext;
   output: string;
 }): Promise<void> => {
-  let lastCodexThought: string | null = null;
   for (const rawLine of params.output.split(/\r?\n/u)) {
     const line = rawLine.trim();
     if (!line.startsWith('{')) continue;
@@ -126,25 +125,10 @@ export const mirrorCodexNativeSearchJsonl = async (params: {
     const item = event.item;
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
     const itemRecord = item as Record<string, unknown>;
-    const itemType =
-      typeof itemRecord.item_type === 'string'
-        ? itemRecord.item_type.toLowerCase()
-        : typeof itemRecord.type === 'string'
-          ? itemRecord.type.toLowerCase()
-          : '';
-    if (
-      (itemType === 'reasoning' || itemType === 'agent_message') &&
-      typeof itemRecord.text === 'string' &&
-      itemRecord.text.trim().length > 0
-    ) {
-      lastCodexThought = itemRecord.text.trim();
-    }
-
     await mirrorProviderNativeSearch({
       context: params.context,
       provider: 'codex-native-search',
       item: itemRecord,
-      toolReason: lastCodexThought,
     });
   }
 };

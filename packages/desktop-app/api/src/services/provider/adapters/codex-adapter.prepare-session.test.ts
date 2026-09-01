@@ -1429,7 +1429,7 @@ describe('CodexAdapter prepareSession', () => {
     expect(context.runtimeState.providerLogStream).toBeNull();
   });
 
-  it('mirrors completed native Codex file changes into Aglit file previews', () => {
+  it('mirrors native Codex file changes without copying assistant commentary into tool reasons', () => {
     (mirrorProviderReadTool as jest.Mock).mockClear();
     const adapter = new CodexAdapter();
     const context = {
@@ -1479,8 +1479,10 @@ describe('CodexAdapter prepareSession', () => {
         toolName: 'read_file',
         toolInput: { path: '/tmp/edited.ts' },
         toolUseId: 'native-edit-1:0',
-        toolReason: 'Checking the updated implementation',
       })
+    );
+    expect((mirrorProviderReadTool as jest.Mock).mock.calls[0]?.[0]).not.toHaveProperty(
+      'toolReason'
     );
     expect(mirrorProviderReadTool).toHaveBeenCalledTimes(1);
   });
@@ -1501,6 +1503,16 @@ describe('CodexAdapter prepareSession', () => {
       verboseLog: jest.fn(),
       runtimeState: {},
     } as any;
+    adapter.handleInvocationEvent(
+      {
+        type: 'item.completed',
+        item: {
+          type: 'reasoning',
+          text: 'This full commentary belongs in the assistant timeline only.',
+        },
+      },
+      context
+    );
     const item = {
       id: 'native-search-1',
       type: 'command_execution',
