@@ -1639,29 +1639,7 @@ const handleGrokBackendProxyRequest = async (
     if (upstream.status < 400) {
       clearCodexHomeFailure(runtimeState, activeHome);
     }
-    res.statusCode = upstream.status;
-    copyHeaders(upstream.headers, res);
-    if (!upstream.body) {
-      res.end();
-      return;
-    }
-    const reader = upstream.body.getReader();
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) {
-          break;
-        }
-        const chunk = Buffer.from(value);
-        recordResponseChunk(responseMetrics, chunk);
-        if (!(await writeResponseChunk(res, chunk))) break;
-      }
-      finalizeResponseMetrics(responseMetrics);
-      res.end();
-    } catch (error) {
-      req.destroy(error instanceof Error ? error : undefined);
-      res.destroy(error instanceof Error ? error : undefined);
-    }
+    await pipeUpstreamResponse(req, res, upstream, responseMetrics);
     return;
   }
 
@@ -2182,7 +2160,7 @@ const copyHeaders = (source: Headers, res: ServerResponse) => {
   ]);
   source.forEach((value, key) => {
     const lowerKey = key.toLowerCase();
-    if (lowerKey === 'content-encoding' || blocked.has(lowerKey)) {
+    if (lowerKey === 'content-encoding' || lowerKey === 'content-length' || blocked.has(lowerKey)) {
       return;
     }
     res.setHeader(key, value);
@@ -2194,6 +2172,92 @@ const writeResponseChunk = async (res: ServerResponse, chunk: Buffer): Promise<b
   if (res.write(chunk)) return true;
   await Promise.race([once(res, 'drain'), once(res, 'close')]);
   return !res.destroyed && !res.writableEnded;
+};
+
+const pipeUpstreamResponse = async (
+  req: IncomingMessage,
+  res: ServerResponse,
+  upstream: globalThis.Response,
+  responseMetrics: ResponseMetrics
+): Promise<void> => {
+  res.statusCode = upstream.status;
+  copyHeaders(upstream.headers, res);
+  if (!upstream.body) {
+    res.end();
+    return;
+  }
+
+  const reader = upstream.body.getReader();
+  let upstreamCompleted = false;
+  let downstreamClosed = false;
+  let cancelPromise: Promise<void> | null = null;
+  const cancelUpstream = (reason: string): Promise<void> => {
+    if (upstreamCompleted) return Promise.resolve();
+    cancelPromise ||= reader.cancel(reason).catch(() => undefined);
+    return cancelPromise;
+  };
+  const onRequestAborted = () => {
+    downstreamClosed = true;
+    void cancelUpstream('Downstream request aborted.');
+  };
+  const onResponseClosed = () => {
+    if (res.writableEnded) return;
+    downstreamClosed = true;
+    void cancelUpstream('Downstream response closed.');
+  };
+  req.once('aborted', onRequestAborted);
+  res.once('close', onResponseClosed);
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        upstreamCompleted = !downstreamClosed;
+        break;
+      }
+      const chunk = Buffer.from(value);
+      recordResponseChunk(responseMetrics, chunk);
+      if (!(await writeResponseChunk(res, chunk))) {
+        downstreamClosed = true;
+        break;
+      }
+    }
+    if (upstreamCompleted) {
+      finalizeResponseMetrics(responseMetrics);
+      if (!res.destroyed && !res.writableEnded) res.end();
+    }
+  } catch (error) {
+    console.warn('[ModelProxy] Upstream response stream failed', {
+      message: error instanceof Error ? error.message : String(error),
+      cause:
+        error instanceof Error && 'cause' in error
+          ? String((error as Error & { cause?: unknown }).cause)
+          : null,
+      downstreamClosed,
+      headersSent: res.headersSent,
+      status: upstream.status,
+    });
+    if (!downstreamClosed && !res.destroyed && !res.writableEnded) {
+      if (!res.headersSent) {
+        for (const headerName of res.getHeaderNames()) res.removeHeader(headerName);
+        json(res, 502, {
+          error: 'Bad Gateway',
+          message: 'Upstream response stream disconnected before delivering data.',
+        });
+      } else {
+        res.destroy(error instanceof Error ? error : undefined);
+      }
+    }
+  } finally {
+    req.removeListener('aborted', onRequestAborted);
+    res.removeListener('close', onResponseClosed);
+    if (!upstreamCompleted) await cancelUpstream('Response forwarding stopped before completion.');
+    try {
+      reader.releaseLock();
+    } catch {
+      // The reader can already be detached after an upstream transport failure.
+    }
+  }
 };
 
 type CodexAuthJson = {
@@ -3708,28 +3772,7 @@ const handleCodexBackendProxyRequest = async (
     return;
   }
 
-  res.statusCode = upstream.status;
-  copyHeaders(upstream.headers, res);
-  if (!upstream.body) {
-    res.end();
-    return;
-  }
-
-  const reader = upstream.body.getReader();
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      const chunk = Buffer.from(value);
-      recordResponseChunk(responseMetrics, chunk);
-      if (!(await writeResponseChunk(res, chunk))) break;
-    }
-    finalizeResponseMetrics(responseMetrics);
-    res.end();
-  } catch (error) {
-    req.destroy(error instanceof Error ? error : undefined);
-    res.destroy(error instanceof Error ? error : undefined);
-  }
+  await pipeUpstreamResponse(req, res, upstream, responseMetrics);
 };
 
 const handleNativeCodexBackendRelayRequest = async (
@@ -4005,30 +4048,7 @@ const handleNativeCodexBackendRelayRequest = async (
     return;
   }
 
-  res.statusCode = upstream.status;
-  copyHeaders(upstream.headers, res);
-  if (!upstream.body) {
-    res.end();
-    return;
-  }
-
-  const reader = upstream.body.getReader();
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) {
-        break;
-      }
-      const chunk = Buffer.from(value);
-      recordResponseChunk(responseMetrics, chunk);
-      if (!(await writeResponseChunk(res, chunk))) break;
-    }
-    finalizeResponseMetrics(responseMetrics);
-    res.end();
-  } catch (error) {
-    req.destroy(error instanceof Error ? error : undefined);
-    res.destroy(error instanceof Error ? error : undefined);
-  }
+  await pipeUpstreamResponse(req, res, upstream, responseMetrics);
 };
 
 const handleNativeCodexBackendUpgrade = async (
@@ -4781,30 +4801,7 @@ const handleProxyRequest = async (
     return;
   }
 
-  res.statusCode = upstream.status;
-  copyHeaders(upstream.headers, res);
-  if (!upstream.body) {
-    res.end();
-    return;
-  }
-
-  const reader = upstream.body.getReader();
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) {
-        break;
-      }
-      const chunk = Buffer.from(value);
-      recordResponseChunk(responseMetrics, chunk);
-      if (!(await writeResponseChunk(res, chunk))) break;
-    }
-    finalizeResponseMetrics(responseMetrics);
-    res.end();
-  } catch (error) {
-    req.destroy(error instanceof Error ? error : undefined);
-    res.destroy(error instanceof Error ? error : undefined);
-  }
+  await pipeUpstreamResponse(req, res, upstream, responseMetrics);
 };
 
 export const createModelProxyServer = (config: ServiceConfig) => {

@@ -404,8 +404,10 @@ function createHttp2SessionPool(targetBaseUrl, options = {}) {
       try {
         for (let attempt = 0; attempt < 2; attempt += 1) {
           const client = await connect();
+          let streamCreated = false;
           try {
             const stream = client.request(headers, { endStream: body.length === 0 });
+            streamCreated = true;
             const records = sessionStreams.get(client) || new Set();
             let countedActive = false;
             let finished = false;
@@ -453,10 +455,17 @@ function createHttp2SessionPool(targetBaseUrl, options = {}) {
             });
             stream.once('close', () => {
               if (!countedActive && !finished) {
+                const rstCode = Number(stream.rstCode || 0);
                 rejectSessionFailure(
-                  Object.assign(new Error('HTTP/2 upstream stream closed before response headers.'), {
-                    code: 'AGLIT_PROXY_UPSTREAM_STREAM_CLOSED',
-                  })
+                  Object.assign(
+                    new Error(
+                      `HTTP/2 upstream stream closed before response headers (rstCode=${rstCode}).`
+                    ),
+                    {
+                      code: 'AGLIT_PROXY_UPSTREAM_STREAM_CLOSED',
+                      rstCode,
+                    }
+                  )
                 );
               }
               record.finish();
@@ -481,6 +490,10 @@ function createHttp2SessionPool(targetBaseUrl, options = {}) {
             lastRequestError = error;
             if (signal?.aborted) throw error;
             if (client.closed || client.destroyed) invalidate(client, error);
+            // Once a request stream exists, Mike may already have submitted the
+            // inference upstream. Leave retry ownership to Codex so a transport
+            // reset cannot silently duplicate quota-consuming model requests.
+            if (streamCreated) throw error;
           }
         }
         throw lastRequestError || new Error('HTTP/2 upstream request failed.');
@@ -696,12 +709,15 @@ function prepareResponsesTransport(body, requestPath, method, config, cache) {
   delete bodyFields.input;
   const normalizedBody = Buffer.from(JSON.stringify({ ...bodyFields, input: currentInput }));
   const bodySha256 = sha256Hex(normalizedBody);
+  const currentInputItemHashes = currentInput.map(item =>
+    sha256Hex(Buffer.from(JSON.stringify(item)))
+  );
   const key = responsesTransportCacheKey(config.deviceId, parsed.prompt_cache_key.trim());
   const prior = cache.get(key);
   let prefixMatches = Boolean(prior && prior.inputLength <= currentInput.length);
   if (prefixMatches) {
-    for (let index = 0; index < prior.inputItemJsons.length; index += 1) {
-      if (prior.inputItemJsons[index] !== JSON.stringify(currentInput[index])) {
+    for (let index = 0; index < prior.inputItemHashes.length; index += 1) {
+      if (prior.inputItemHashes[index] !== currentInputItemHashes[index]) {
         prefixMatches = false;
         break;
       }
@@ -711,7 +727,7 @@ function prepareResponsesTransport(body, requestPath, method, config, cache) {
     key,
     bodySha256,
     inputLength: currentInput.length,
-    inputItemJsons: currentInput.map(item => JSON.stringify(item)),
+    inputItemHashes: currentInputItemHashes,
     updatedAtMs: Date.now(),
   };
   if (prefixMatches) {
@@ -750,13 +766,14 @@ function isValidResponsesBodyCacheEntry(entry, now = Date.now()) {
   return Boolean(
     entry &&
       typeof entry === 'object' &&
+      entry.version === 2 &&
       /^[a-f0-9]{64}$/.test(entry.key) &&
       /^[a-f0-9]{64}$/.test(entry.bodySha256) &&
       Number.isInteger(entry.inputLength) &&
       entry.inputLength >= 0 &&
-      Array.isArray(entry.inputItemJsons) &&
-      entry.inputItemJsons.length === entry.inputLength &&
-      entry.inputItemJsons.every(item => typeof item === 'string') &&
+      Array.isArray(entry.inputItemHashes) &&
+      entry.inputItemHashes.length === entry.inputLength &&
+      entry.inputItemHashes.every(item => /^[a-f0-9]{64}$/.test(item)) &&
       Number.isFinite(entry.updatedAtMs) &&
       now - entry.updatedAtMs <= RESPONSES_BODY_CACHE_TTL_MS
   );
@@ -775,7 +792,7 @@ function removePersistedResponsesBodyCacheEntry(cacheDir, key) {
 }
 
 function persistResponsesBodyCacheEntry(cacheDir, entry) {
-  const serialized = Buffer.from(JSON.stringify({ version: 1, ...entry }));
+  const serialized = Buffer.from(JSON.stringify({ version: 2, ...entry }));
   if (serialized.length > MAX_PERSISTED_RESPONSES_BODY_CACHE_ENTRY_BYTES) return;
   try {
     fs.mkdirSync(cacheDir, { recursive: true, mode: 0o700 });

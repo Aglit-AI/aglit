@@ -653,6 +653,64 @@ test('signed Codex proxy releases a request when its HTTP/2 session disconnects 
   }
 });
 
+test('signed Codex proxy does not replay a request reset before response headers', async () => {
+  let streamCount = 0;
+  const upstream = http2.createServer();
+  upstream.on('stream', stream => {
+    streamCount += 1;
+    stream.close(http2.constants.NGHTTP2_CANCEL);
+  });
+  await listen(upstream);
+
+  const proxyPort = await getFreePort();
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const privateKeyBase64 = privateKey.export({ type: 'pkcs8', format: 'der' }).toString('base64');
+  const proxy = spawn(process.execPath, ['scripts/tools/aglit-codex-signed-proxy.js'], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY: privateKeyBase64,
+      AGLIT_CODEX_SIGNED_PROXY_FORCE_HTTP2: '1',
+      AGLIT_CODEX_SIGNED_PROXY_PORT: String(proxyPort),
+      MODEL_WORKER_BASE_URL: `http://127.0.0.1:${upstream.address().port}`,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+  let stderr = '';
+  proxy.stderr.on('data', chunk => {
+    stderr += chunk.toString();
+  });
+
+  try {
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(
+        () => reject(new Error(`proxy startup timed out: ${stderr}`)),
+        5_000
+      );
+      proxy.stdout.on('data', chunk => {
+        if (chunk.toString().includes(`http://127.0.0.1:${proxyPort}`)) {
+          clearTimeout(timeout);
+          resolve();
+        }
+      });
+      proxy.once('exit', code => {
+        clearTimeout(timeout);
+        reject(new Error(`proxy exited early with code ${code}: ${stderr}`));
+      });
+    });
+
+    const response = await fetch(`http://127.0.0.1:${proxyPort}/v1/models`);
+    const payload = await response.json();
+    assert.equal(response.status, 502);
+    assert.match(payload.message, /closed before response headers/);
+    assert.equal(streamCount, 1);
+  } finally {
+    proxy.kill('SIGTERM');
+    await close(upstream);
+  }
+});
+
 test('signed Codex proxy cancels an upstream HTTP/2 stream when the downstream client disconnects', async () => {
   let sessionCount = 0;
   let streamCount = 0;
