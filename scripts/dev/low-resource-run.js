@@ -217,6 +217,25 @@ function reniceGroup(pid, niceValue) {
   });
 }
 
+function applyAbsoluteLowPriority() {
+  if (isWin || alreadyActive) return;
+  try {
+    // nice(1) applies a relative increment. Managed runtimes may launch task providers at
+    // nice=-20, so `nice -n 10` previously produced a build at nice=-10 and still starved the
+    // browser. Set the wrapper itself to the absolute target before spawning; every descendant
+    // (pnpm, Vite, esbuild, Xcode, git helpers) then inherits the same or a lower priority.
+    os.setPriority(process.pid, niceLevel);
+  } catch (error) {
+    if (process.env.AGLIT_LOW_RESOURCE_DEBUG === '1') {
+      console.error(
+        `[low-resource-run] Failed to set absolute nice ${niceLevel}: ${error.message}`
+      );
+    }
+  }
+}
+
+applyAbsoluteLowPriority();
+
 let childCommand = commandArgs[0];
 let childArgs = commandArgs.slice(1);
 
@@ -226,8 +245,8 @@ if (!isWin && !alreadyActive) {
     process.platform === 'darwin' && fs.existsSync('/usr/bin/taskpolicy');
   const priorityPrefix =
     taskPolicyAvailable
-      ? `exec /usr/bin/taskpolicy -b /usr/bin/nice -n ${niceLevel} /bin/sh -c ${quoteForShell(commandLine)}`
-      : `exec /usr/bin/nice -n ${niceLevel} /bin/sh -c ${quoteForShell(commandLine)}`;
+      ? `exec /usr/bin/taskpolicy -b /bin/sh -c ${quoteForShell(commandLine)}`
+      : `exec /bin/sh -c ${quoteForShell(commandLine)}`;
   childCommand = '/bin/sh';
   childArgs = ['-c', priorityPrefix];
 }
