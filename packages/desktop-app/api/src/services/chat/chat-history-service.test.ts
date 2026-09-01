@@ -1640,6 +1640,60 @@ describe('ChatHistoryService', () => {
     expect(partialResult.conversations).toHaveLength(0);
   });
 
+  it('keeps authorized workspace conversations visible without per-session remote auth', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const agentId = 'agent-test';
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
+
+    const createWorkspaceSession = (
+      sessionId: string,
+      workspaceId: string,
+      userEmail?: string
+    ) => {
+      const sessionPath = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+      fs.mkdirSync(sessionPath, { recursive: true });
+      fs.writeFileSync(sessionPath + '/agents.md', '- **Agent Name**: Test Agent\n', 'utf-8');
+      fs.writeFileSync(
+        path.join(sessionPath, 'session-config.json'),
+        JSON.stringify(
+          {
+            workspaceId,
+            providerSettings: { chatProvider: 'codex', chatModel: 'test' },
+            ...(userEmail ? { remoteAuth: { authMode: 'email', userEmail } } : {}),
+            updatedAt: '2026-04-01T12:00:00Z',
+          },
+          null,
+          2
+        ),
+        'utf-8'
+      );
+      ensureSessionTimeline(sessionPath);
+      appendSessionTimelineEntry(sessionPath, {
+        role: 'user',
+        content: `Hello from ${sessionId}`,
+        timestamp: '2026-04-01T12:00:01.000Z',
+      });
+    };
+
+    createWorkspaceSession('session-task', 'workspace-one');
+    createWorkspaceSession('session-alice', 'workspace-one', 'alice@example.com');
+    createWorkspaceSession('session-other-workspace', 'workspace-two');
+
+    const service = await createService(tmpRoot);
+    const result = await service.getRecentConversations({
+      agentId,
+      limit: 10,
+      workspaceId: 'workspace-one',
+      remoteAuthUserEmail: 'alice@example.com',
+    });
+
+    expect(result.conversations.map(conversation => conversation.id).sort()).toEqual([
+      'session-alice',
+      'session-task',
+    ]);
+  });
+
   it('merges session history across the requested agent and root-agent for the same sessionId', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
     const agentId = 'delegated-agent';
