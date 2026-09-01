@@ -653,12 +653,21 @@ test('signed Codex proxy releases a request when its HTTP/2 session disconnects 
   }
 });
 
-test('signed Codex proxy does not replay a request reset before response headers', async () => {
+test('signed Codex proxy retires a session reset before response headers without replaying', async () => {
+  let sessionCount = 0;
   let streamCount = 0;
   const upstream = http2.createServer();
+  upstream.on('session', () => {
+    sessionCount += 1;
+  });
   upstream.on('stream', stream => {
     streamCount += 1;
-    stream.close(http2.constants.NGHTTP2_CANCEL);
+    if (streamCount === 1) {
+      stream.close(http2.constants.NGHTTP2_CANCEL);
+      return;
+    }
+    stream.respond({ ':status': 200, 'content-type': 'text/plain' });
+    stream.end('fresh session');
   });
   await listen(upstream);
 
@@ -705,6 +714,12 @@ test('signed Codex proxy does not replay a request reset before response headers
     assert.equal(response.status, 502);
     assert.match(payload.message, /closed before response headers/);
     assert.equal(streamCount, 1);
+
+    const recoveredResponse = await fetch(`http://127.0.0.1:${proxyPort}/v1/models`);
+    assert.equal(recoveredResponse.status, 200);
+    assert.equal(await recoveredResponse.text(), 'fresh session');
+    assert.equal(streamCount, 2);
+    assert.equal(sessionCount, 2);
   } finally {
     proxy.kill('SIGTERM');
     await close(upstream);

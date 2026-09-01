@@ -303,6 +303,15 @@ function createHttp2SessionPool(targetBaseUrl, options = {}) {
     if (previous && !previous.closed && !previous.destroyed) previous.destroy();
   };
 
+  const retire = candidate => {
+    if (!candidate || session !== candidate) return;
+    session = null;
+    // Stop assigning new requests to a session that reset a stream before
+    // response headers. Close it gracefully so unrelated in-flight streams
+    // can still finish, while the next request establishes a fresh session.
+    if (!candidate.closed && !candidate.destroyed) candidate.close();
+  };
+
   const connect = async () => {
     if (session && !session.closed && !session.destroyed) return session;
     if (connecting) return connecting;
@@ -493,7 +502,13 @@ function createHttp2SessionPool(targetBaseUrl, options = {}) {
             // Once a request stream exists, Mike may already have submitted the
             // inference upstream. Leave retry ownership to Codex so a transport
             // reset cannot silently duplicate quota-consuming model requests.
-            if (streamCreated) throw error;
+            // Retire the failed shared session so Codex's next retry does not
+            // reuse a half-open or otherwise poisoned HTTP/2 connection.
+            if (streamCreated) {
+              lastError = error instanceof Error ? error.message : String(error);
+              retire(client);
+              throw error;
+            }
           }
         }
         throw lastRequestError || new Error('HTTP/2 upstream request failed.');
