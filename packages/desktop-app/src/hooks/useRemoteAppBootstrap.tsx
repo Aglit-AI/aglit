@@ -45,6 +45,7 @@ import { matchRemoteRoute } from '../config/remote-route-paths';
 import { isRemoteDevHostLocation } from '../config/remote-route-paths';
 import { applyRemoteRuntimeWindowState, getRemoteRuntime } from '../config/remote-runtime';
 import { getVanityBrandingForHostname } from '../config/vanityBranding';
+import { useDocumentVisibility } from '../hooks/useDocumentVisibility';
 import { useRemoteUserDeviceNames } from '../hooks/useRemoteUserDeviceNames';
 import type { View } from '../stores/pageStore';
 import { useRemoteBootstrapStore } from '../stores/remoteBootstrapStore';
@@ -101,7 +102,6 @@ const getTimingNow = (): number =>
 
 const getElapsedMs = (startedAt: number): number => Math.round(getTimingNow() - startedAt);
 
-const REMOTE_BOOTSTRAP_STALL_TIMEOUT_MS = 8000;
 const TRANSIENT_REMOTE_BOOTSTRAP_RETRY_DELAYS_MS = [1_000, 2_000, 5_000, 10_000] as const;
 
 const resolveCurrentRemoteRouteTarget = (fallback: {
@@ -160,6 +160,8 @@ const isAuthenticationRequiredError = (error: unknown): boolean => {
 interface WorkspaceAccessPayload {
   workspaceId: string;
   slug: string;
+  resolvedAgentName?: string;
+  resolvedAgentShortDescription?: string;
   displayName?: string;
   taskIdPrefix?: string;
   companyId?: string;
@@ -460,14 +462,18 @@ const applyRemoteWorkspaceDocumentBranding = (
     return;
   }
 
-  const label = firstMeaningfulLabel(
-    access?.displayName,
-    access?.companyName,
-    access?.organizationName,
-    access?.teamName,
-    access?.slug
+  const employeeName = firstMeaningfulLabel(
+    access?.resolvedAgentName,
+    access?.primaryAssistantName
   );
-  document.title = label ? `${label} Workspace` : REMOTE_WORKSPACE_DEFAULT_TITLE;
+  const shortDescription = firstMeaningfulLabel(
+    access?.resolvedAgentShortDescription,
+    access?.primaryAssistantShortDescription
+  );
+  document.title =
+    employeeName && shortDescription
+      ? `${employeeName} | ${shortDescription}`
+      : employeeName || shortDescription || REMOTE_WORKSPACE_DEFAULT_TITLE;
 
   const iconHref =
     resolveRemoteWorkspaceDocumentIconHref({
@@ -1356,6 +1362,7 @@ export interface RemoteAppBootstrapState {
 }
 
 export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
+  const isDocumentVisible = useDocumentVisibility();
   const setRemoteBootstrapState = useRemoteBootstrapStore(state => state.setBootstrapState);
   const hydrateRemoteRouteFromLocation = useRemoteRouteStore(state => state.hydrateFromLocation);
 
@@ -1604,7 +1611,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   const canExposeRemoteRuntimeScope = isAuthenticated || canOptimisticallyRenderMobileRemoteApp;
   const { remoteUserDeviceNameById, refreshRemoteUserDeviceNames } = useRemoteUserDeviceNames({
     client: publicApiClient,
-    enabled: canExposeRemoteRuntimeScope && authenticatedAccountUsesUserOauth,
+    enabled: isDocumentVisible && canExposeRemoteRuntimeScope && authenticatedAccountUsesUserOauth,
   });
   const [remoteHeaderSelectedDeviceId, setRemoteHeaderSelectedDeviceId] = useState<string | null>(
     shouldIgnoreInjectedDeviceSelection
@@ -1618,6 +1625,10 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           null
   );
   const [error, setError] = useState<string | null>(null);
+  // Keep transient runtime reachability separate from fatal bootstrap state. An
+  // authorized shell and its WebRTC session can remain usable while the stable
+  // device alias briefly waits for the runtime generation to answer.
+  const [transientBootstrapError, setTransientBootstrapError] = useState<string | null>(null);
   const lastAuthenticatedScopeRef = useRef<{
     workspaceId: string | null;
     deviceId: string | null;
@@ -1664,6 +1675,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         });
         return null;
       });
+      setTransientBootstrapError(null);
     };
     window.addEventListener(
       REMOTE_DEVICE_REACHABLE_EVENT,
@@ -2078,24 +2090,33 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       preferredDeviceId: string | null | undefined
     ): Promise<void> => {
       const refreshedDevices = await refreshRemoteDevicesForSelector(preferredDeviceId);
+      const unavailableMessage =
+        readTrimmedString(payload?.message) ??
+        (refreshedDevices.length > 0
+          ? 'The selected desktop device is offline or unreachable right now.'
+          : 'Unable to reach the selected desktop device.');
+      const hasRetainedRuntimeAuth = Boolean(
+        (workspaceReferenceId || isCanonicalDeviceSurface) &&
+        getRemoteSessionId() &&
+        getRemoteSessionToken()
+      );
       rootPublicDevicesAuthMissingRef.current = false;
       lastAuthenticatedScopeRef.current = {
         workspaceId: workspaceReferenceId ?? null,
         deviceId: readTrimmedString(preferredDeviceId) ?? effectiveDeviceId ?? null,
       };
-      setAuthenticatedAccountLabel(null);
-      setAuthenticatedAccountSecondaryLabel(null);
-      setAuthenticatedAccountUsesUserOauth(false);
+      if (!hasRetainedRuntimeAuth) {
+        setAuthenticatedAccountLabel(null);
+        setAuthenticatedAccountSecondaryLabel(null);
+        setAuthenticatedAccountUsesUserOauth(false);
+      }
       setIsAuthenticated(true);
-      setRemoteRuntimeAuthReady(false);
+      setHasAuthorizedWorkspaceShell(current => current || hasRetainedRuntimeAuth);
+      setRemoteRuntimeAuthReady(hasRetainedRuntimeAuth);
       setShowLoginDialog(false);
       setShowTwoFactorPage(false);
-      setError(
-        readTrimmedString(payload?.message) ??
-          (refreshedDevices.length > 0
-            ? 'The selected desktop device is offline or unreachable right now.'
-            : 'Unable to reach the selected desktop device.')
-      );
+      setTransientBootstrapError(unavailableMessage);
+      setError(hasRetainedRuntimeAuth ? null : unavailableMessage);
     };
 
     const showUnauthenticatedRemoteLogin = (message: string | null = null) => {
@@ -2292,6 +2313,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       setAuthenticatedAccountSecondaryLabel(null);
       setAuthenticatedAccountUsesUserOauth(false);
       setError(null);
+      setTransientBootstrapError(null);
       setShowLoginDialog(false);
       setShowTwoFactorPage(false);
       setIsAuthenticated(true);
@@ -2315,6 +2337,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       ) {
         setIsInitializing(false);
         setError(null);
+        setTransientBootstrapError(null);
         setShowLoginDialog(false);
         setShowTwoFactorPage(false);
         return;
@@ -2772,6 +2795,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         setAuthenticatedAccountLabel(initialAccountState.label);
         setAuthenticatedAccountSecondaryLabel(initialAccountState.secondaryLabel);
         setError(null);
+        setTransientBootstrapError(null);
         setShowLoginDialog(false);
         setShowTwoFactorPage(false);
         setIsAuthenticated(true);
@@ -2803,21 +2827,34 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
             if (devicesResponse) {
               const userDevices = normalizeRemoteHeaderDevicesFromUserDeviceList(devicesResponse);
               if (userDevices.length > 0) {
-                setRemoteHeaderDevices(userDevices);
                 const authenticatedDeviceId = payloadDeviceId || effectiveDeviceId || null;
+                // Runtime bootstrap just completed through this device's stable alias. That
+                // reachability proof is newer and stronger than the eventually-consistent
+                // `lastSeen` projection returned by /me/devices. Do not let the metadata refresh
+                // immediately paint a working device offline again.
+                const refreshedUserDevices = authenticatedDeviceId
+                  ? userDevices.map(device =>
+                      device.deviceId === authenticatedDeviceId
+                        ? { ...device, isHealthy: true as const }
+                        : device
+                    )
+                  : userDevices;
+                setRemoteHeaderDevices(refreshedUserDevices);
                 const selectedUserDevice = authenticatedDeviceId
-                  ? userDevices.find(device => device.deviceId === authenticatedDeviceId)
+                  ? refreshedUserDevices.find(device => device.deviceId === authenticatedDeviceId)
                   : null;
                 setRemoteHeaderSelectedDeviceId(current => {
                   const currentDeviceId = readTrimmedString(current);
                   if (
                     currentDeviceId &&
-                    userDevices.some(device => device.deviceId === currentDeviceId)
+                    refreshedUserDevices.some(device => device.deviceId === currentDeviceId)
                   ) {
                     return currentDeviceId;
                   }
                   return (
-                    selectedUserDevice?.deviceId ?? payloadDeviceId ?? userDevices[0]!.deviceId
+                    selectedUserDevice?.deviceId ??
+                    payloadDeviceId ??
+                    refreshedUserDevices[0]!.deviceId
                   );
                 });
               }
@@ -3006,7 +3043,11 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
   ]);
 
   useEffect(() => {
-    if (!isSelectedDeviceUnavailableError(error)) {
+    if (!isDocumentVisible) {
+      return;
+    }
+    const retryableBootstrapError = transientBootstrapError ?? error;
+    if (!isSelectedDeviceUnavailableError(retryableBootstrapError)) {
       transientBootstrapRetryAttemptRef.current = 0;
       return;
     }
@@ -3036,8 +3077,10 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     error,
     getCurrentRouteDeviceId,
     isInitializing,
+    isDocumentVisible,
     showLoginDialog,
     showTwoFactorPage,
+    transientBootstrapError,
     workspaceReferenceId,
   ]);
 
@@ -3046,6 +3089,9 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       return;
     }
     const handleRemoteSessionAuthRequired = (event: Event) => {
+      if (document.visibilityState === 'hidden') {
+        return;
+      }
       const reason =
         event instanceof CustomEvent && typeof event.detail?.reason === 'string'
           ? event.detail.reason
@@ -3064,66 +3110,6 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       window.removeEventListener('remoteSessionAuthRequired', handleRemoteSessionAuthRequired);
     };
   }, [runAuthCheck]);
-
-  useEffect(() => {
-    if (
-      !canPromptForRemoteLogin ||
-      !isInitializing ||
-      isAuthenticated ||
-      remoteRuntimeAuthReady ||
-      showLoginDialog ||
-      showTwoFactorPage
-    ) {
-      return;
-    }
-
-    const timer = window.setTimeout(() => {
-      console.warn('[RemoteSurface] bootstrap stalled; exposing recovery UI', {
-        deviceId,
-        workspaceReferenceId,
-        routeView,
-      });
-      const canRecoverWithShell = Boolean(
-        (workspaceReferenceId || isCanonicalDeviceSurface) &&
-          (deviceId || routeDeviceId || remoteHeaderSelectedDeviceId)
-      );
-      if (canRecoverWithShell) {
-        setError(
-          'Unable to reach the selected desktop device. You can switch employees or retry while it recovers.'
-        );
-        setIsInitializing(false);
-        setIsRemoteScopeSwitching(false);
-        return;
-      }
-      clearStaleRemoteWorkspaceSessionState();
-      lastAuthenticatedScopeRef.current = null;
-      setAuthenticatedAccountLabel(null);
-      setAuthenticatedAccountSecondaryLabel(null);
-      setAuthenticatedAccountUsesUserOauth(false);
-      setIsAuthenticated(false);
-      setRemoteRuntimeAuthReady(false);
-      setShowLoginDialog(true);
-      setShowTwoFactorPage(false);
-      setError(null);
-      setIsInitializing(false);
-      setIsRemoteScopeSwitching(false);
-    }, REMOTE_BOOTSTRAP_STALL_TIMEOUT_MS);
-
-    return () => window.clearTimeout(timer);
-  }, [
-    canPromptForRemoteLogin,
-    deviceId,
-    isCanonicalDeviceSurface,
-    isAuthenticated,
-    isInitializing,
-    remoteRuntimeAuthReady,
-    remoteHeaderSelectedDeviceId,
-    routeDeviceId,
-    routeView,
-    showLoginDialog,
-    showTwoFactorPage,
-    workspaceReferenceId,
-  ]);
 
   useEffect(() => {
     return () => {
@@ -3193,17 +3179,17 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
         : canRenderShellForSelectedDeviceError
           ? 'authenticated'
           : requiresWorkspaceBootstrap
-          ? 'booting'
-          : (hasAuthorizedWorkspaceShell && isRemoteScopeSwitching) ||
-              (hasAuthorizedWorkspaceShell && remoteRuntimeAuthReady) ||
-              (isAuthenticated && remoteRuntimeAuthReady) ||
-              canOptimisticallyRenderMobileRemoteApp ||
-              hasOptimisticRemoteShellContext ||
-              canRenderShellForSelectedDeviceError
-            ? 'authenticated'
-            : isRemoteScopeSwitching || isInitializing
-              ? 'booting'
-              : 'needs_email';
+            ? 'booting'
+            : (hasAuthorizedWorkspaceShell && isRemoteScopeSwitching) ||
+                (hasAuthorizedWorkspaceShell && remoteRuntimeAuthReady) ||
+                (isAuthenticated && remoteRuntimeAuthReady) ||
+                canOptimisticallyRenderMobileRemoteApp ||
+                hasOptimisticRemoteShellContext ||
+                canRenderShellForSelectedDeviceError
+              ? 'authenticated'
+              : isRemoteScopeSwitching || isInitializing
+                ? 'booting'
+                : 'needs_email';
 
   useEffect(() => {
     console.info('[RemoteSurface] bootstrapStatus', {

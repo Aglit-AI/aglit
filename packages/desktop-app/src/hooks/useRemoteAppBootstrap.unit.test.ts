@@ -4,6 +4,29 @@ import path from 'path';
 const source = fs.readFileSync(path.resolve(__dirname, 'useRemoteAppBootstrap.tsx'), 'utf8');
 
 describe('useRemoteAppBootstrap authorization request lifecycle', () => {
+  it('brands the page title with resolved employee metadata instead of the workspace name', () => {
+    expect(source).toContain('access?.resolvedAgentName');
+    expect(source).toContain('access?.resolvedAgentShortDescription');
+    expect(source).toContain('`${employeeName} | ${shortDescription}`');
+    expect(source).toContain('employeeName || shortDescription || REMOTE_WORKSPACE_DEFAULT_TITLE');
+  });
+
+  it('runs the initial auth check for hidden background chat routes', () => {
+    const initialAuthEffectIndex = source.indexOf('const runAuthCheckRef = useRef(runAuthCheck);');
+    const initialAuthInvocationIndex = source.indexOf(
+      'void runAuthCheckRef.current();',
+      initialAuthEffectIndex
+    );
+    const backgroundRetryGuardIndex = source.indexOf(
+      'if (!isDocumentVisible)',
+      initialAuthEffectIndex
+    );
+
+    expect(initialAuthEffectIndex).toBeGreaterThanOrEqual(0);
+    expect(initialAuthInvocationIndex).toBeGreaterThan(initialAuthEffectIndex);
+    expect(backgroundRetryGuardIndex).toBeGreaterThan(initialAuthInvocationIndex);
+  });
+
   it('does not invalidate an identical authorization request before the in-flight guard', () => {
     const inFlightGuardIndex = source.indexOf(
       'if (authCheckInFlightScopeRef.current === authScopeKey)'
@@ -93,6 +116,16 @@ describe('useRemoteAppBootstrap authorization request lifecycle', () => {
     expect(source).toContain('setHasAuthorizedWorkspaceShell(false);');
   });
 
+  it('keeps retained runtime auth usable while tunnel recovery retries in the background', () => {
+    expect(source).toContain(
+      'const [transientBootstrapError, setTransientBootstrapError] = useState<string | null>(null)'
+    );
+    expect(source).toContain('const hasRetainedRuntimeAuth = Boolean(');
+    expect(source).toContain('setRemoteRuntimeAuthReady(hasRetainedRuntimeAuth);');
+    expect(source).toContain('setError(hasRetainedRuntimeAuth ? null : unavailableMessage);');
+    expect(source).toContain('const retryableBootstrapError = transientBootstrapError ?? error;');
+  });
+
   it('keeps the SPA shell mounted during an authorized employee scope switch', () => {
     expect(source).toContain('(hasAuthorizedWorkspaceShell && isRemoteScopeSwitching) ||');
 
@@ -102,29 +135,13 @@ describe('useRemoteAppBootstrap authorization request lifecycle', () => {
       statusIndex
     );
     const genericBootingIndex = source.indexOf(
-      "isRemoteScopeSwitching || isInitializing\n              ? 'booting'",
+      'isRemoteScopeSwitching || isInitializing',
       statusIndex
     );
 
     expect(statusIndex).toBeGreaterThanOrEqual(0);
     expect(switchStatusIndex).toBeGreaterThan(statusIndex);
     expect(genericBootingIndex).toBeGreaterThan(switchStatusIndex);
-  });
-
-  it('fails open to the employee shell when selected-device bootstrap stalls', () => {
-    expect(source).toContain('const REMOTE_BOOTSTRAP_STALL_TIMEOUT_MS = 8000');
-    expect(source).toContain('const canRecoverWithShell = Boolean(');
-    expect(source).toContain('Unable to reach the selected desktop device.');
-
-    const statusIndex = source.indexOf('const status: RemoteBootstrapStatus');
-    const unavailableShellIndex = source.indexOf(
-      "canRenderShellForSelectedDeviceError\n          ? 'authenticated'",
-      statusIndex
-    );
-    const workspaceBootstrapIndex = source.indexOf('requiresWorkspaceBootstrap', statusIndex);
-
-    expect(unavailableShellIndex).toBeGreaterThan(statusIndex);
-    expect(workspaceBootstrapIndex).toBeGreaterThan(unavailableShellIndex);
   });
 
   it('treats browser and proxy transport errors as an unavailable selected device', () => {

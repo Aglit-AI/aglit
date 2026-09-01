@@ -15,6 +15,7 @@ import { getDesktopLocalPackageResourceUrl } from '@/config/api';
 import { isElectronDesktopContext } from '@/config/app-execution-context';
 import { getRemoteRuntime } from '@/config/remote-runtime';
 import { agentKeys } from '@/hooks/useAgents';
+import { useDocumentVisibility } from '@/hooks/useDocumentVisibility';
 import { useWorkspaceAccessStore, type ActiveWorkspaceAccess } from '@/stores/workspaceAccessStore';
 import { useRemoteScopeStore } from '@/stores/remoteScopeStore';
 import { DEFAULT_WORKSPACE_ID, useSelectedWorkspaceStore } from '@/stores/selectedWorkspaceStore';
@@ -623,6 +624,7 @@ export function useWorkspace(options?: {
   forcedReferenceId?: string | null;
   includeAllRemoteReferences?: boolean;
 }) {
+  const isDocumentVisible = useDocumentVisibility();
   const queryClient = useQueryClient();
   const remoteRuntime = getRemoteRuntime();
   const includeAllRemoteReferences = options?.includeAllRemoteReferences === true;
@@ -802,6 +804,9 @@ export function useWorkspace(options?: {
   }, [effectiveActiveAccess, scopeFilters, shouldUseBootstrapOnlyReferences, sourceMode]);
 
   const refreshWorkspaces = useCallback(async () => {
+    if (!isDocumentVisible) {
+      return;
+    }
     if (shouldUseBootstrapOnlyReferences) {
       const bootstrapReferences = includeActiveAccessReference([], effectiveActiveAccess);
       setReferences(bootstrapReferences);
@@ -896,6 +901,7 @@ export function useWorkspace(options?: {
     }
   }, [
     effectiveActiveAccess,
+    isDocumentVisible,
     loadReferences,
     queryClient,
     refreshAgents,
@@ -905,6 +911,9 @@ export function useWorkspace(options?: {
   ]);
 
   useEffect(() => {
+    if (!isDocumentVisible) {
+      return;
+    }
     let cancelled = false;
     const loadWorkspaceReferences = async () => {
       const cachedReferences = workspaceReferencesCache.get(workspaceCacheKey);
@@ -954,6 +963,7 @@ export function useWorkspace(options?: {
     effectiveActiveAccess?.organizationId,
     effectiveActiveAccess?.teamId,
     loadReferences,
+    isDocumentVisible,
     options?.forcedReferenceId,
     refreshAgents,
     setReferences,

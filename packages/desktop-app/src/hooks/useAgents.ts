@@ -10,6 +10,7 @@ import { isCanonicalRemoteDeviceSurfacePath } from '../utils/remoteSurfaceScope'
 import { requireTouchId, shouldRequireTouchId } from '../utils/touchId';
 import { ensureAgentName } from '../utils/agentName';
 import { useAgentStore } from '../stores/agentStore';
+import { useDocumentVisibility } from './useDocumentVisibility';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import type { AgentToolContext } from '../stores/agentStore';
 import type {
@@ -162,6 +163,7 @@ const isRemoteControlSurface = (): boolean => {
 // Hook to get all agents with scope-aware caching. The unscoped Zustand snapshot is a local-only
 // startup fallback; remote scopes must never seed from it.
 export function useAgents() {
+  const isDocumentVisible = useDocumentVisibility();
   const zustandAgents = useAgentStore(state => state.agents);
   const remoteRuntime = typeof window === 'undefined' ? null : getRemoteRuntime();
   const remoteWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
@@ -196,10 +198,11 @@ export function useAgents() {
     // Always refetch on mount even when we can render an immediate local snapshot.
     // This prevents stale cached agent lists from hiding recently-unhidden system agents.
     initialDataUpdatedAt: 0,
-    enabled: canLoadRemoteAgents && !isRemoteControlSurface(),
+    enabled: isDocumentVisible && canLoadRemoteAgents && !isRemoteControlSurface(),
     staleTime: 5 * 60 * 1000, // 5 minutes
     // Avoid aggressive refetches; poll occasionally when list is empty
-    refetchInterval: data => (!data || (Array.isArray(data) && data.length === 0) ? 10_000 : false),
+    refetchInterval: data =>
+      isDocumentVisible && (!data || (Array.isArray(data) && data.length === 0)) ? 10_000 : false,
     refetchOnWindowFocus: false,
   });
 }

@@ -372,7 +372,7 @@ describe('RuntimeAPI remote routing', () => {
     expect(String(sessionUrl)).toContain('deviceId=device_demo_123');
   });
 
-  it('uses explicit agentId query scope for scoped remote chat history GETs', async () => {
+  it('uses explicit agent, workspace, and device scope for remote chat history GETs', async () => {
     (global.fetch as jest.Mock).mockResolvedValue(
       createMockResponse(200, {
         success: true,
@@ -396,14 +396,16 @@ describe('RuntimeAPI remote routing', () => {
         messageLimit: 80,
         messageOffset: 0,
       },
-      'ws_demo_123'
+      'ws_preserved_456',
+      'device_preserved_456'
     );
 
     const [url] = (global.fetch as jest.Mock).mock.calls[0] ?? [];
     expect(String(url)).toContain('/remote-access/api/chats/session_demo_123');
     expect(String(url)).toContain('agentId=workspace-agent-1');
-    expect(String(url)).toContain('workspaceId=ws_demo_123');
-    expect(String(url)).toContain('deviceId=device_demo_123');
+    expect(String(url)).toContain('workspaceId=ws_preserved_456');
+    expect(String(url)).toContain('deviceId=device_preserved_456');
+    expect(String(url)).not.toContain('deviceId=device_demo_123');
   });
 
   it('lists scoped remote chats without a legacy public API key', async () => {

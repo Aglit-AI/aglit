@@ -84,6 +84,18 @@ describe('NewChatPage stream and composer layout', () => {
     expect(newChatPageSource).toContain('Choose another device');
   });
 
+  it('keeps an explicit route device ahead of stale bootstrap employee selection', () => {
+    expect(newChatPageSource).toContain(
+      "const headerSelectorSelectedDeviceId =\n    routeDeviceId?.trim() ||\n    remoteHeaderSelectedDeviceId?.trim() ||"
+    );
+    expect(newChatPageSource).toContain(
+      'const requestedHeaderRouteDeviceRefreshRef = React.useRef<string | null>(null)'
+    );
+    expect(newChatPageSource).toContain(
+      'remoteHeaderSelectedDeviceId?.trim() === normalizedRouteDeviceId'
+    );
+  });
+
   it('opens remote new chat in a mini chat on wide screens and a concrete route on small screens', () => {
     const launchHandlerSource = newChatPageSource.slice(
       newChatPageSource.indexOf('const openLaunchedTextChat = React.useCallback('),
@@ -91,7 +103,7 @@ describe('NewChatPage stream and composer layout', () => {
     );
     expect(newChatPageSource).toContain('const shouldOpenNewChatAsMiniChat = React.useCallback(');
     expect(newChatPageSource).toContain(
-      'window.innerWidth >= MIN_FLOATING_CHAT_VIEWPORT_WIDTH'
+      "typeof window !== 'undefined' && isFloatingChatViewport(window)"
     );
     expect(newChatPageSource).toContain('const openLaunchedTextChat = React.useCallback(');
     expect(launchHandlerSource).toContain('if (shouldOpenNewChatAsMiniChat())');
@@ -167,12 +179,14 @@ describe('NewChatPage stream and composer layout', () => {
     );
   });
 
-  it('returns immediately to the blank composer when New chat is pressed', () => {
-    expect(newChatPageSource).not.toContain('newMiniChatPromiseRef');
-    expect(newChatPageSource).not.toContain('Failed to open empty mini chat');
+  it('opens an empty mini chat when New chat is pressed from the blank new-chat page', () => {
+    expect(newChatPageSource).toContain('const newMiniChatPromiseRef = React.useRef');
     expect(newChatPageSource).toContain(
-      "pushRemoteRoute({\n      view: 'new-chat',\n      sessionId: null,\n      mode: 'text'"
+      'if (shouldOpenNewChatAsMiniChat()) {\n      if (newMiniChatPromiseRef.current) {'
     );
+    expect(newChatPageSource).toContain('const promise = createSession({ focus: false })');
+    expect(newChatPageSource).toContain('openLaunchedTextChat(nextSessionId, nextAgentId);');
+    expect(newChatPageSource).toContain('newMiniChatPromiseRef.current = promise;');
   });
 
   it('uses /tasks for the browser-hosted header Tasks link', () => {
@@ -351,13 +365,9 @@ describe('NewChatPage stream and composer layout', () => {
     expect(footerRule).toContain('env(safe-area-inset-right)');
   });
 
-  it('keeps compact thumbnail letterboxing black', () => {
-    const compactThumbnailRule = readRule(
-      '.aglit-new-chat-stream-preview-rail.is-compact-thumbnail-grid > button {'
-    );
-    expect(compactThumbnailRule).toContain('background: #000');
-    expect(indexCss).toContain('object-fit: contain !important');
-    expect(indexCss).toContain("[data-aglit-remote-stream-media='true']");
+  it('does not render a resident stream thumbnail rail', () => {
+    expect(newChatPageSource).not.toContain('aglit-new-chat-stream-preview-rail');
+    expect(indexCss).not.toContain('.aglit-new-chat-stream-preview-rail');
   });
 
   it('keeps web shell padding until fullscreen stream mode takes over', () => {
@@ -659,5 +669,12 @@ describe('NewChatPage stream and composer layout', () => {
     expect(webRtcPlayerSource).toContain('data-testid="webrtc-live-stream-expand-button"');
     expect(webRtcPlayerSource).toContain('onTouchEnd={handleFullscreenButtonEvent}');
     expect(indexCss).toContain('width: calc(100dvw - 92px) !important');
+  });
+
+  it('keeps the desktop stream expand control large enough for touch and pointer input', () => {
+    expect(webRtcPlayerSource).toContain(
+      'flex h-11 w-11 items-center justify-center rounded-lg'
+    );
+    expect(webRtcPlayerSource).toContain('<Maximize size={20} />');
   });
 });

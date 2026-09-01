@@ -14,8 +14,6 @@ import '@fontsource/sora/600.css';
 import '@fontsource/sora/700.css';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-import { RemoteDesktopWebRtcHostProvider } from './components/chat/RemoteDesktopWebRtcHost';
-import { WakeWordSummonListener } from './components/voice/WakeWordSummonListener';
 import {
   resolveBrowserHostedStartupPath,
   resolveInitialLocalView,
@@ -28,12 +26,31 @@ import i18n from './i18n';
 import './index.css';
 import { RemoteTwoFactorPage } from './pages/RemoteTwoFactorPage';
 import { useThemeStore } from './stores/themeStore';
+import { useDocumentVisibility } from './hooks/useDocumentVisibility';
 
 // Keep the isolated WebRTC host genuinely lightweight. A static App import
 // makes Vite transform the entire desktop UI graph in the hidden host renderer
 // even though that branch never renders App, which can get the host killed
 // before it answers a viewer offer on constrained managed VMs.
 const App = lazy(() => import('./App'));
+const RemoteDesktopWebRtcHostProvider = lazy(() =>
+  import('./components/chat/RemoteDesktopWebRtcHost').then(module => ({
+    default: module.RemoteDesktopWebRtcHostProvider,
+  }))
+);
+const WakeWordSummonListener = lazy(() =>
+  import('./components/voice/WakeWordSummonListener').then(module => ({
+    default: module.WakeWordSummonListener,
+  }))
+);
+
+const RemoteAppLoader = () => {
+  const isDocumentVisible = useDocumentVisibility();
+  if (!isDocumentVisible) {
+    return <div data-aglit-dormant-remote-tab="true" aria-hidden="true" />;
+  }
+  return <App remoteScoped />;
+};
 
 if (typeof window !== 'undefined') {
   (window as { __AGLIT_WINDOW_ROLE__?: string }).__AGLIT_WINDOW_ROLE__ = 'main';
@@ -247,7 +264,7 @@ root.render(
       </BrowserRouter>
     ) : isRemotePageMode ? (
       <Suspense fallback={null}>
-        <App remoteScoped />
+        <RemoteAppLoader />
       </Suspense>
     ) : (
       <>

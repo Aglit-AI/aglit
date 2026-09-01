@@ -1,3 +1,5 @@
+/** @jest-environment jsdom */
+
 import { jest } from '@jest/globals';
 
 let mockRemoteSessionToken: string | null = 'initial-token';
@@ -1067,7 +1069,7 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
     });
   });
 
-  it('rebuilds encrypted tool requests with a fresh nonce after transient tunnel failures', async () => {
+  it('does not replay signed tool execution after a transient tunnel failure', async () => {
     let toolAttempt = 0;
     (global.fetch as jest.Mock).mockImplementation(async (url: string, init: RequestInit) => {
       if (String(url).includes('/remote-access/api/tools/execute')) {
@@ -1096,33 +1098,30 @@ describe('RuntimeAPI remote encrypted auth repair', () => {
     });
 
     const api = new RuntimeAPI({ context: 'remote', agentId: 'agent-test' });
-    const result = await api.executeTool(
-      {
-        jsonrpc: '2.0',
-        id: 'tool:1',
-        method: 'tools/call',
-        params: {
-          name: 'p1_terminal',
-          arguments: { action: 'view' },
+    await expect(
+      api.executeTool(
+        {
+          jsonrpc: '2.0',
+          id: 'tool:1',
+          method: 'tools/call',
+          params: {
+            name: 'p1_terminal',
+            arguments: { action: 'view' },
+          },
+          context: { agentId: 'agent-test' },
+          _meta: { stream: false },
         },
-        context: { agentId: 'agent-test' },
-        _meta: { stream: false },
-      },
-      'agent-test',
-      'workspace-test'
-    );
+        'agent-test',
+        'workspace-test'
+      )
+    ).rejects.toBeDefined();
 
     const toolCalls = (global.fetch as jest.Mock).mock.calls.filter(([url]) =>
       String(url).includes('/remote-access/api/tools/execute')
     );
-    expect(toolCalls).toHaveLength(2);
-    expect(mockSecurity.encryptPayload).toHaveBeenCalledTimes(2);
-    expect(mockSecurity.getSigningHeaders).toHaveBeenCalledTimes(2);
-    expect(result).toEqual({
-      jsonrpc: '2.0',
-      id: 'tool:1',
-      result: { ok: true, encryptedRequestNonce: 'nonce-initial-token' },
-    });
+    expect(toolCalls).toHaveLength(1);
+    expect(mockSecurity.encryptPayload).toHaveBeenCalledTimes(1);
+    expect(mockSecurity.getSigningHeaders).toHaveBeenCalledTimes(1);
   });
 
   it('does not retry a transient tunnel failure after its request signal aborts', async () => {

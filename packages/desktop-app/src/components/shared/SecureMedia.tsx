@@ -39,13 +39,20 @@ import {
   isRemoteUserChat,
 } from '../../config/api';
 import { getRemoteRuntime } from '../../config/remote-runtime';
+import { useDocumentVisibility } from '../../hooks/useDocumentVisibility';
 import { useRemoteScopeStore } from '../../stores/remoteScopeStore';
+import { shouldRetrySecureMediaStatus } from './secureMediaRetryPolicy';
 import { shouldUseAuthenticatedSessionAssetFetch } from './secureMediaRouting';
 
 // Cache secure asset data URLs by asset ID so repeated renders do not re-download/decode
-const SECURE_ASSET_CACHE_LIMIT = 100;
+const SECURE_ASSET_CACHE_LIMIT = 32;
+const SECURE_ASSET_CACHE_MAX_BYTES = 16 * 1024 * 1024;
 const secureAssetDataUrlCache = new Map<string, string>();
+let secureAssetDataUrlCacheBytes = 0;
 const inflightSecureAssetFetches = new Map<string, Promise<string>>();
+const failedSecureAssetFetches = new Map<string, { status: number; expiresAt: number }>();
+const FAILED_SECURE_ASSET_CACHE_LIMIT = 200;
+const FAILED_SECURE_ASSET_TTL_MS = 60_000;
 const URL_FALLBACK_BASE = 'http://aglit.local';
 const ASSET_PROCESSING_STATUS = 202;
 const DEFAULT_ASSET_RETRY_DELAY_MS = 1000;
@@ -80,6 +87,23 @@ class AssetStillProcessingError extends Error {
     this.retryAfterMs = retryAfterMs;
   }
 }
+
+class SecureMediaHttpError extends Error {
+  constructor(
+    readonly status: number,
+    statusText: string
+  ) {
+    super(`Failed to fetch: ${status} ${statusText}`.trim());
+    this.name = 'SecureMediaHttpError';
+  }
+}
+
+export const shouldRetrySecureMediaFailure = (error: unknown): boolean => {
+  if (!(error instanceof SecureMediaHttpError)) {
+    return true;
+  }
+  return shouldRetrySecureMediaStatus(error.status);
+};
 
 function isRemotePublicChat(): boolean {
   if (typeof window === 'undefined') {
@@ -875,6 +899,8 @@ function getCachedAssetDataUrl(cacheKey?: string): string | undefined {
   return cached;
 }
 
+const estimateDataUrlBytes = (dataUrl: string): number => dataUrl.length * 2;
+
 function hasUrlSignature(url: string): boolean {
   if (!url) {
     return false;
@@ -916,14 +942,25 @@ function setCachedAssetDataUrl(cacheKey: string | undefined, dataUrl: string) {
     return;
   }
   if (secureAssetDataUrlCache.has(cacheKey)) {
+    secureAssetDataUrlCacheBytes -= estimateDataUrlBytes(
+      secureAssetDataUrlCache.get(cacheKey) ?? ''
+    );
     secureAssetDataUrlCache.delete(cacheKey);
   }
   secureAssetDataUrlCache.set(cacheKey, dataUrl);
-  if (secureAssetDataUrlCache.size > SECURE_ASSET_CACHE_LIMIT) {
+  secureAssetDataUrlCacheBytes += estimateDataUrlBytes(dataUrl);
+  while (
+    secureAssetDataUrlCache.size > SECURE_ASSET_CACHE_LIMIT ||
+    secureAssetDataUrlCacheBytes > SECURE_ASSET_CACHE_MAX_BYTES
+  ) {
     const oldestKey = secureAssetDataUrlCache.keys().next().value as string | undefined;
-    if (oldestKey) {
-      secureAssetDataUrlCache.delete(oldestKey);
+    if (!oldestKey) {
+      break;
     }
+    secureAssetDataUrlCacheBytes -= estimateDataUrlBytes(
+      secureAssetDataUrlCache.get(oldestKey) ?? ''
+    );
+    secureAssetDataUrlCache.delete(oldestKey);
   }
 }
 
@@ -992,6 +1029,13 @@ async function fetchWithSignedHeaders(
     const cached = getCachedAssetDataUrl(cacheKey);
     if (cached) {
       return cached;
+    }
+    const failed = failedSecureAssetFetches.get(cacheKey);
+    if (failed) {
+      if (failed.expiresAt > Date.now()) {
+        throw new SecureMediaHttpError(failed.status, '');
+      }
+      failedSecureAssetFetches.delete(cacheKey);
     }
     const inflight = inflightSecureAssetFetches.get(cacheKey);
     if (inflight) {
@@ -1107,7 +1151,15 @@ async function fetchWithSignedHeaders(
       }
 
       // If first attempt failed and cache busting is available, try once more with cache buster
-      if (cacheAttempt === 0 && needsCacheBuster) {
+      if (
+        cacheAttempt === 0 &&
+        needsCacheBuster &&
+        response != null &&
+        (response.status === 408 ||
+          response.status === 425 ||
+          response.status === 429 ||
+          response.status >= 500)
+      ) {
         continue;
       }
 
@@ -1134,7 +1186,7 @@ async function fetchWithSignedHeaders(
         hasSigningHeaders: !!lastRequestHeaders['x-aglit-request-signature'],
         responseBodyPreview: responseText ? '[redacted]' : '(empty)',
       });
-      throw new Error(`Failed to fetch: ${finalResponse.status} ${finalResponse.statusText}`);
+      throw new SecureMediaHttpError(finalResponse.status, finalResponse.statusText);
     }
 
     const encryptedHeader = finalResponse.headers.get('x-aglit-encrypted') === '1';
@@ -1179,9 +1231,23 @@ async function fetchWithSignedHeaders(
   try {
     const dataUrl = await fetchPromise;
     if (enableCache && cacheKey) {
+      failedSecureAssetFetches.delete(cacheKey);
       setCachedAssetDataUrl(cacheKey, dataUrl);
     }
     return dataUrl;
+  } catch (error) {
+    if (enableCache && cacheKey && !shouldRetrySecureMediaFailure(error)) {
+      failedSecureAssetFetches.set(cacheKey, {
+        status: error instanceof SecureMediaHttpError ? error.status : 400,
+        expiresAt: Date.now() + FAILED_SECURE_ASSET_TTL_MS,
+      });
+      while (failedSecureAssetFetches.size > FAILED_SECURE_ASSET_CACHE_LIMIT) {
+        const oldestKey = failedSecureAssetFetches.keys().next().value as string | undefined;
+        if (!oldestKey) break;
+        failedSecureAssetFetches.delete(oldestKey);
+      }
+    }
+    throw error;
   } finally {
     if (enableCache && cacheKey) {
       inflightSecureAssetFetches.delete(cacheKey);
@@ -1836,9 +1902,20 @@ export interface SecureImageProps extends Omit<ImgHTMLAttributes<HTMLImageElemen
  * In non-remote mode, it behaves exactly like a regular <img> tag.
  */
 const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function SecureImage(
-  { src, assetId, fallback, onSignedUrlReady, alt = '', onError, ...props }: SecureImageProps,
+  {
+    src,
+    assetId,
+    fallback,
+    onSignedUrlReady,
+    alt = '',
+    onError,
+    loading = 'lazy',
+    decoding = 'async',
+    ...props
+  }: SecureImageProps,
   ref
 ) {
+  const isDocumentVisible = useDocumentVisibility();
   const remoteScopeAuthReady = useRemoteScopeStore(state => state.authReady);
   const workspaceMediaAuthReady = isWorkspaceMediaAuthReady();
   const [dataSrc, setDataSrc] = useState<string | undefined>(undefined);
@@ -1904,6 +1981,16 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
       setDataSrc(resolvedSrc);
       lastGoodSrcRef.current = resolvedSrc;
       onSignedUrlReadyRef.current?.(resolvedSrc);
+      return () => {
+        if (retryTimeout !== null) {
+          window.clearTimeout(retryTimeout);
+        }
+      };
+    }
+
+    // Preserve the last rendered snapshot, but do not download/decode session assets for a
+    // background tab. Visibility becoming active reruns this effect and resumes the request.
+    if (!isDocumentVisible) {
       return () => {
         if (retryTimeout !== null) {
           window.clearTimeout(retryTimeout);
@@ -1982,6 +2069,12 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
           }
           return;
         }
+        if (!shouldRetrySecureMediaFailure(error)) {
+          if (mountedRef.current && currentUrlRef.current === resolvedSrc) {
+            setDataSrc(lastGoodSrcRef.current);
+          }
+          return;
+        }
         const fetchRetryKey = cacheKey ?? resolvedSrc;
         const previousFetchFailures = secureFetchErrorCountsRef.current.get(fetchRetryKey) ?? 0;
         if (
@@ -2016,7 +2109,14 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
         window.clearTimeout(retryTimeout);
       }
     };
-  }, [src, assetId, retryNonce, remoteScopeAuthReady, workspaceMediaAuthReady]);
+  }, [
+    src,
+    assetId,
+    retryNonce,
+    remoteScopeAuthReady,
+    workspaceMediaAuthReady,
+    isDocumentVisible,
+  ]);
 
   // Show last good src while loading to prevent flash
   const displaySrc = dataSrc ?? lastGoodSrcRef.current;
@@ -2051,7 +2151,17 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
     return fallback ? <>{fallback}</> : null;
   }
 
-  return <img ref={ref} src={displaySrc} alt={alt} onError={handleImageError} {...props} />;
+  return (
+    <img
+      ref={ref}
+      src={displaySrc}
+      alt={alt}
+      loading={loading}
+      decoding={decoding}
+      onError={handleImageError}
+      {...props}
+    />
+  );
 });
 
 export const SecureImage = memo(SecureImageInner);

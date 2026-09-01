@@ -44,6 +44,7 @@ import {
 import { isElectronDesktopContext } from '@/config/app-execution-context';
 import { matchRemoteRoute } from '@/config/remote-route-paths';
 import { useActiveSessionsStream } from '@/hooks/useActiveSessionsStream';
+import { useDocumentVisibility } from '@/hooks/useDocumentVisibility';
 import { useHomePersonalization } from '@/hooks/useHomePersonalization';
 import { useIntervalRotation } from '@/hooks/useIntervalRotation';
 import { type Task as UITask, useRunTask, useTasks, useUpdateTask } from '@/hooks/useTasks';
@@ -120,10 +121,7 @@ import {
   normalizeTodos,
 } from '../components/chat/new-chat/newChatUtils';
 import { TodoListDialog } from '../components/chat/shared/TodoListDialog';
-import {
-  isFloatingChatViewport,
-  MIN_FLOATING_CHAT_VIEWPORT_WIDTH,
-} from '../constants/responsiveLayout';
+import { isFloatingChatViewport } from '../constants/responsiveLayout';
 import {
   p1_browserTools,
   p1_desktopTools,
@@ -178,7 +176,7 @@ import { getTaskRunSessionIdFromRunResponse } from '../utils/taskRunSession';
 const hasLiveStreamEntries = (streams: Record<string, LiveStream> | null | undefined): boolean =>
   Boolean(streams && Object.keys(streams).length > 0);
 
-const NEW_CHAT_LIVE_STREAM_HYDRATION_TAIL = 32;
+const NEW_CHAT_LIVE_STREAM_HYDRATION_TAIL = 8;
 const DESKTOP_AUTOSTART_LEASE_TTL_MS = 30_000;
 const DESKTOP_AUTOSTART_FAILURE_RETRY_DELAYS_MS = [2_000, 5_000, 15_000, 30_000] as const;
 
@@ -1952,6 +1950,7 @@ const buildDevNewChatDebugPayload = (payload: unknown): string => {
 };
 
 export const NewChatPage = React.memo(function NewChatPage() {
+  const isDocumentVisible = useDocumentVisibility();
   const [desktopBrowserShortcutKey, setDesktopBrowserShortcutKey] =
     React.useState<DesktopBrowserShortcutKey | null>(null);
   const remoteHeaderDevices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
@@ -2611,6 +2610,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const mobileRemoteMaterialRequestKeyRef = React.useRef<string | null>(null);
   React.useEffect(() => {
     if (
+      !isDocumentVisible ||
       !isRemoteScopedRoute ||
       !detectMobileEmbed() ||
       remoteScopedDesktopStreamAuthReady ||
@@ -2642,6 +2642,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       });
   }, [
     effectiveRemoteWorkspaceTaskScopeId,
+    isDocumentVisible,
     isRemoteScopedRoute,
     mobileBridgeRuntimeVersion,
     remoteScopedDesktopStreamAuthReady,
@@ -2653,7 +2654,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       }:${sessionLaunchAgentId || 'agent'}`
     : null;
   useActiveSessionsStream(
-    !isRemoteScopedRoute || remoteScopedAgentReady,
+    isDocumentVisible && (!isRemoteScopedRoute || remoteScopedAgentReady),
     sessionLaunchAgentId,
     activeSessionsScopeKey
   );
@@ -2674,6 +2675,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const hasConcreteChatRoute = Boolean(concreteRouteSessionId);
   const isRouteDeviceUnavailable =
     isRemoteScopedPage && isSelectedDeviceUnavailableError(remoteBootstrapError);
+  const isConcreteChatRuntimePending = Boolean(
+    isRemoteScopedPage &&
+    hasConcreteChatRoute &&
+    !remoteScopedDesktopStreamAuthReady &&
+    !isRouteDeviceUnavailable
+  );
   const shouldShowWorkspaceLoading =
     isRemoteScopedPage && !hasConcreteChatRoute && !effectiveRemoteWorkspaceTaskScopeId;
   React.useEffect(() => {
@@ -3009,6 +3016,14 @@ export const NewChatPage = React.memo(function NewChatPage() {
     },
     []
   );
+  React.useEffect(() => {
+    if (isDocumentVisible || desktopAutostartLeaseRetryTimerRef.current === null) {
+      return;
+    }
+    window.clearTimeout(desktopAutostartLeaseRetryTimerRef.current);
+    desktopAutostartLeaseRetryTimerRef.current = null;
+    desktopStreamAutostartSessionRef.current = null;
+  }, [isDocumentVisible]);
   const [initializingSession, setInitializingSession] = React.useState(false);
   const [launchingText, setLaunchingText] = React.useState(false);
   const [launchingVoice, setLaunchingVoice] = React.useState(false);
@@ -3135,6 +3150,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     };
   }, [agentId, homePersonalization, isDefaultSelectedWorkspace, myraPersonalization]);
   const draftSessionPromiseRef = React.useRef<Promise<string | null> | null>(null);
+  const newMiniChatPromiseRef = React.useRef<Promise<void> | null>(null);
   const createdSessionAgentIdsRef = React.useRef<Record<string, string>>({});
   const suggestionBatchCounterRef = React.useRef(0);
   const suggestionRefreshRequestIdRef = React.useRef(0);
@@ -4132,6 +4148,43 @@ export const NewChatPage = React.memo(function NewChatPage() {
       },
     ];
   }, [agentDisplayName, fallbackHeaderDeviceId, remoteHeaderDevices]);
+  const requestedHeaderRouteDeviceRefreshRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    const normalizedRouteDeviceId = routeDeviceId?.trim() || null;
+    if (
+      !isDocumentVisible ||
+      !isRemoteScopedPage ||
+      !normalizedRouteDeviceId ||
+      !onRefreshRemoteHeaderDevices
+    ) {
+      return;
+    }
+    const routeDeviceIsCurrent =
+      remoteHeaderSelectedDeviceId?.trim() === normalizedRouteDeviceId &&
+      remoteHeaderDevices.some(device => device.deviceId === normalizedRouteDeviceId);
+    if (routeDeviceIsCurrent) {
+      if (requestedHeaderRouteDeviceRefreshRef.current === normalizedRouteDeviceId) {
+        requestedHeaderRouteDeviceRefreshRef.current = null;
+      }
+      return;
+    }
+    if (requestedHeaderRouteDeviceRefreshRef.current === normalizedRouteDeviceId) {
+      return;
+    }
+    requestedHeaderRouteDeviceRefreshRef.current = normalizedRouteDeviceId;
+    void Promise.resolve(onRefreshRemoteHeaderDevices()).catch(() => {
+      if (requestedHeaderRouteDeviceRefreshRef.current === normalizedRouteDeviceId) {
+        requestedHeaderRouteDeviceRefreshRef.current = null;
+      }
+    });
+  }, [
+    isDocumentVisible,
+    isRemoteScopedPage,
+    onRefreshRemoteHeaderDevices,
+    remoteHeaderDevices,
+    remoteHeaderSelectedDeviceId,
+    routeDeviceId,
+  ]);
   const headerSelectorWorkspaces = React.useMemo(() => {
     const baseWorkspaces =
       allHeaderWorkspaces.length > 0 ? allHeaderWorkspaces : remoteHeaderWorkspaces;
@@ -4149,7 +4202,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     ]);
   }, [refreshAllHeaderWorkspaces, refreshWorkspaces]);
   React.useEffect(() => {
-    if (!isRemoteScopedPage) {
+    if (!isDocumentVisible || !isRemoteScopedPage) {
       return;
     }
     if (allHeaderWorkspaces.length > remoteHeaderWorkspaces.length) {
@@ -4158,6 +4211,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     void refreshAllHeaderWorkspaces();
   }, [
     allHeaderWorkspaces.length,
+    isDocumentVisible,
     isRemoteScopedPage,
     refreshAllHeaderWorkspaces,
     remoteHeaderWorkspaces.length,
@@ -4184,8 +4238,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
     [emailTriggerMailboxes, selectedWorkspace.id]
   );
   const headerSelectorSelectedDeviceId =
-    remoteHeaderSelectedDeviceId?.trim() ||
     routeDeviceId?.trim() ||
+    remoteHeaderSelectedDeviceId?.trim() ||
     remoteScopeDeviceId?.trim() ||
     headerSelectorDevices[0]?.deviceId ||
     fallbackHeaderDeviceId;
@@ -4573,8 +4627,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     ]
   );
   const shouldOpenNewChatAsMiniChat = React.useCallback(
-    (): boolean =>
-      typeof window !== 'undefined' && window.innerWidth >= MIN_FLOATING_CHAT_VIEWPORT_WIDTH,
+    (): boolean => typeof window !== 'undefined' && isFloatingChatViewport(window),
     []
   );
   const resolveLaunchedAgentName = React.useCallback(
@@ -4609,6 +4662,22 @@ export const NewChatPage = React.memo(function NewChatPage() {
         return;
       }
       if (shouldOpenNewChatAsMiniChat()) {
+        const launchStore = useRemoteNewChatLaunchStore.getState();
+        if (!launchStore.peekLaunch(trimmedSessionId)) {
+          // The runtime can briefly return 404 while a newly initialized session becomes
+          // readable. Keep an explicit launch marker until authoritative hydration succeeds
+          // so stale-shell cleanup cannot dismiss the new mini chat during that handoff.
+          launchStore.setPendingLaunch({
+            sessionId: trimmedSessionId,
+            agentId: trimmedAgentId,
+            workspaceId: effectiveRemoteWorkspaceTaskScopeId,
+            message: '',
+            attachments: null,
+            clientMessageId: null,
+            dispatchState: 'dispatching',
+            createdAt: Date.now(),
+          });
+        }
         openMiniChat({
           sessionId: trimmedSessionId,
           agentId: trimmedAgentId,
@@ -5588,6 +5657,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       (isRemoteScopedLocation() && !isElectronDesktopContext()) ||
       (canUseWindowedOverlay && !isElectronDefaultStreamOnlySession(streamOnlySessionId));
     if (
+      !isDocumentVisible ||
       !shouldAutostartDesktopStream ||
       (!isRemoteScopedLocation() && concreteRouteSessionId) ||
       !agentId ||
@@ -5643,6 +5713,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
       desktopAutostartFailureCountsRef.current.set(autostartKey, failureCount);
       const retryDelayMs = getDesktopAutostartFailureRetryDelay(failureCount);
       releaseDesktopAutostartLease(autostartLeaseKey, autostartLeaseOwnerId);
+      if (document.visibilityState === 'hidden') {
+        desktopStreamAutostartSessionRef.current = null;
+        return;
+      }
       // Keep the session guard set until the bounded retry timer fires. Clearing it in the
       // failure path lets normal stream/store rerenders immediately dispatch the same POST.
       if (desktopAutostartLeaseRetryTimerRef.current === null) {
@@ -5878,6 +5952,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     getCreatedSessionAgentId,
     isDefaultSelectedWorkspace,
     isElectronDefaultStreamOnlySession,
+    isDocumentVisible,
     isRemoteScopedRoute,
     remoteScopedChatAgentReady,
     remoteScopedAgentReady,
@@ -6173,6 +6248,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const focusedDesktopAutostartKeyRef = React.useRef<string | null>(null);
   React.useEffect(() => {
     if (
+      !isDocumentVisible ||
       !isRemoteScopedRoute ||
       isElectronDesktopContext() ||
       !remoteScopedAgentReady ||
@@ -6210,6 +6286,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     desktopLiveStream?.status,
     handleFocusedDesktopAction,
     isDefaultSelectedWorkspace,
+    isDocumentVisible,
     isRemoteScopedRoute,
     remoteHeaderSelectedDeviceId,
     remoteScopeDeviceId,
@@ -6224,6 +6301,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const mobileDesktopPlaceholderRetryKeyRef = React.useRef<string | null>(null);
   React.useEffect(() => {
     if (
+      !isDocumentVisible ||
       !isRemoteScopedRoute ||
       !detectMobileEmbed() ||
       isElectronDesktopContext() ||
@@ -6280,6 +6358,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     embeddedLiveStream?.streamId,
     handleFocusedDesktopAction,
     isDefaultSelectedWorkspace,
+    isDocumentVisible,
     isRemoteScopedRoute,
     remoteHeaderSelectedDeviceId,
     remoteScopeDeviceId,
@@ -7024,6 +7103,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
   );
 
   React.useEffect(() => {
+    if (!isDocumentVisible) {
+      return;
+    }
     if (concreteRouteSessionId) {
       return;
     }
@@ -7214,6 +7296,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     handleConfiguredStreamAction,
     hasConfiguredWorkspaceStreams,
     isDefaultSelectedWorkspace,
+    isDocumentVisible,
     liveStreams,
     liveStreamsRef,
     remoteHeaderSelectedDeviceId,
@@ -7227,7 +7310,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   ]);
 
   React.useEffect(() => {
-    if (concreteRouteSessionId || visibleConfiguredStreams.length === 0) {
+    if (!isDocumentVisible || concreteRouteSessionId || visibleConfiguredStreams.length === 0) {
       return;
     }
     if (!canAutostartConfiguredWorkspaceStreams) {
@@ -7317,6 +7400,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     desktopStreamStartState,
     handleConfiguredStreamAction,
     isDefaultSelectedWorkspace,
+    isDocumentVisible,
     liveStreams,
     liveStreamsRef,
     remoteHeaderSelectedDeviceId,
@@ -8073,6 +8157,29 @@ export const NewChatPage = React.memo(function NewChatPage() {
       closeActiveChatPanel();
       return;
     }
+    if (shouldOpenNewChatAsMiniChat()) {
+      if (newMiniChatPromiseRef.current) {
+        return;
+      }
+      const promise = createSession({ focus: false })
+        .then(nextSessionId => {
+          const nextAgentId =
+            createdSessionAgentIdsRef.current[nextSessionId] ||
+            workspaceLaunchAgentId ||
+            sessionLaunchAgentId ||
+            agentId;
+          openLaunchedTextChat(nextSessionId, nextAgentId);
+        })
+        .catch(error => {
+          console.error('[NewChatPage] Failed to open empty mini chat:', error);
+          showError('Failed to start a new mini chat.');
+        })
+        .finally(() => {
+          newMiniChatPromiseRef.current = null;
+        });
+      newMiniChatPromiseRef.current = promise;
+      return;
+    }
     pushRemoteRoute({
       view: 'new-chat',
       sessionId: null,
@@ -8086,13 +8193,18 @@ export const NewChatPage = React.memo(function NewChatPage() {
     agentId,
     agentDisplayName,
     closeActiveChatPanel,
+    createSession,
     effectiveRemoteDeviceId,
     effectiveRemoteWorkspaceTaskScopeId,
+    openLaunchedTextChat,
     openMiniChat,
     pushRemoteRoute,
     routeChatAgentId,
     sessionLaunchAgentId,
     setCurrentView,
+    shouldOpenNewChatAsMiniChat,
+    showError,
+    workspaceLaunchAgentId,
   ]);
   const handleOpenTasksPage = React.useCallback(() => {
     setChatsDrawerOpen(false);
@@ -8496,16 +8608,25 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 isRemoteLaunchedDesktopView ? 'aglit-new-chat-remote-desktop-panel' : ''
               }`}
             >
-              <RemoteChatPage
-                key={`${activeChatAgentId}:${activeChatSessionId}:${routeMode}`}
-                initialSurface="desktop"
-                publicStreamSessionIdOverride={
-                  preservedStreamSessionId ?? latestDesktopStreamSessionId ?? streamOnlySessionId
-                }
-                embeddedPanel={false}
-                employeeName={selectedEmployeeDisplayName}
-                onEmbeddedClose={closeActiveChatPanel}
-              />
+              {isConcreteChatRuntimePending ? (
+                <div className="flex h-full min-h-0" role="status" aria-live="polite">
+                  <RemoteWorkspaceLoadingState
+                    title="Loading conversation"
+                    subtitle="Connecting to the selected device"
+                  />
+                </div>
+              ) : (
+                <RemoteChatPage
+                  key={`${activeChatAgentId}:${activeChatSessionId}:${routeMode}`}
+                  initialSurface="desktop"
+                  publicStreamSessionIdOverride={
+                    preservedStreamSessionId ?? latestDesktopStreamSessionId ?? streamOnlySessionId
+                  }
+                  embeddedPanel={false}
+                  employeeName={selectedEmployeeDisplayName}
+                  onEmbeddedClose={closeActiveChatPanel}
+                />
+              )}
             </section>
           ) : (
             <section

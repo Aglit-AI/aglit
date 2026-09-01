@@ -5,6 +5,7 @@ import type { HomePersonalization } from '@aglit-ai/types';
 import { runtimeAPI } from '../api/runtime-api';
 import { getRemoteRuntime } from '../config/remote-runtime';
 import { DEFAULT_WORKSPACE_ID } from '../stores/selectedWorkspaceStore';
+import { useDocumentVisibility } from './useDocumentVisibility';
 
 const LIVE_HOME_PERSONALIZATION_POLL_MS = 1500;
 const terminalNotFoundScopes = new Set<string>();
@@ -29,6 +30,7 @@ export function useHomePersonalization(
   workspaceId?: string | null,
   options?: { scopeId?: string | null; enabled?: boolean }
 ) {
+  const isDocumentVisible = useDocumentVisibility();
   const [personalization, setPersonalization] = useState<HomePersonalization | null>(null);
   const enabled = options?.enabled !== false;
 
@@ -39,6 +41,7 @@ export function useHomePersonalization(
     const circuitKey = `${resolvedWorkspaceId}:${normalizedScopeId}`;
     if (
       !enabled ||
+      !isDocumentVisible ||
       terminalNotFoundScopes.has(circuitKey) ||
       shouldSkipRemoteChatSurfacePersonalization()
     ) {
@@ -76,10 +79,10 @@ export function useHomePersonalization(
         console.warn('[useHomePersonalization] Failed to refresh personalization:', error);
       }
     }
-  }, [enabled, options?.scopeId, workspaceId]);
+  }, [enabled, isDocumentVisible, options?.scopeId, workspaceId]);
 
   useEffect(() => {
-    if (!enabled || shouldSkipRemoteChatSurfacePersonalization()) {
+    if (!enabled || !isDocumentVisible || shouldSkipRemoteChatSurfacePersonalization()) {
       return;
     }
 
@@ -100,7 +103,7 @@ export function useHomePersonalization(
       active = false;
       window.clearInterval(intervalId);
     };
-  }, [enabled, refreshPersonalization]);
+  }, [enabled, isDocumentVisible, refreshPersonalization]);
 
   return {
     personalization,

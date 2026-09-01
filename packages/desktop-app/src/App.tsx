@@ -26,10 +26,6 @@ import { UpgradePlanDialog } from './components/UpgradePlanDialog';
 import { WebChatDock } from './components/chat/multi-chat/WebChatDock';
 import { closeMiniChat, expandMiniChat } from './components/chat/multi-chat/miniChatNavigation';
 import {
-  OPEN_ACTIVE_SESSION_MINI_CHATS_EVENT,
-  openActiveSessionMiniChats,
-} from './components/chat/multi-chat/openActiveSessionMiniChats';
-import {
   ProviderSetupDialog,
   VisionProviderSetupDialog,
 } from './components/setup/ProviderSetupDialog';
@@ -52,6 +48,7 @@ import { useAuth } from './hooks/useAuth';
 import { useAutoUpdater } from './hooks/useAutoUpdater';
 import { useConsoleErrorToast } from './hooks/useConsoleErrorToast';
 import { createConversationPipeline } from './hooks/useConversationPipeline';
+import { useDocumentVisibility } from './hooks/useDocumentVisibility';
 import {
   RemoteMobileAppDownloadHint,
   isSelectedDeviceUnavailableError,
@@ -292,6 +289,7 @@ export default function App(props: AppProps = {}) {
 
 function RemoteScopedApp() {
   const { t } = useTypedTranslation();
+  const isDocumentVisible = useDocumentVisibility();
   const remote = useRemoteAppBootstrap();
   const shouldRenderShellForUnavailableDevice =
     remote.status === 'authenticated' && isSelectedDeviceUnavailableError(remote.error);
@@ -308,6 +306,19 @@ function RemoteScopedApp() {
     }
     window.location.replace(buildRemoteWorkspaceLoginUrl(window.location.href));
   }, [shouldRedirectBrowserHostedRemoteLogin]);
+
+  if (!isDocumentVisible) {
+    // A background browser tab must not retain a second copy of the chat timeline, decoded proof
+    // media, mini-chat dock, WebRTC surface, and page-level subscriptions. The route and canonical
+    // conversation state live outside this tree and rehydrate when the tab becomes visible again.
+    return (
+      <div
+        data-aglit-dormant-remote-tab="true"
+        className="h-screen w-full bg-[#fbfbfc]"
+        aria-hidden="true"
+      />
+    );
+  }
 
   if (remote.status === 'needs_2fa') {
     return <RemoteTwoFactorPage onComplete={remote.onTwoFactorComplete} />;
@@ -456,9 +467,20 @@ function AppShell({
   const hydrateRemoteRouteFromLocation = useRemoteRouteStore(state => state.hydrateFromLocation);
   const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
   const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
-  const dockEmployeeDeviceId = remoteRouteDeviceId?.trim() || remoteScopeDeviceId?.trim() || null;
+  const locationDockRoute =
+    remoteScoped && typeof window !== 'undefined'
+      ? matchRemoteRoute(window.location.pathname ?? '')
+      : null;
+  const dockEmployeeDeviceId =
+    locationDockRoute?.deviceId?.trim() ||
+    remoteRouteDeviceId?.trim() ||
+    remoteScopeDeviceId?.trim() ||
+    null;
   const dockEmployeeWorkspaceId =
-    remoteRouteWorkspaceId?.trim() || remoteScopeWorkspaceId?.trim() || null;
+    locationDockRoute?.workspaceId?.trim() ||
+    remoteRouteWorkspaceId?.trim() ||
+    remoteScopeWorkspaceId?.trim() ||
+    null;
   const suppressDockForConcreteRemoteChat = Boolean(
     remoteScoped && remoteRouteView === 'chat' && remoteRouteSessionId?.trim()
   );
@@ -490,14 +512,6 @@ function AppShell({
       workspaceId: dockEmployeeWorkspaceId,
     });
   }, [adoptUnscopedDockChats, dockEmployeeDeviceId, dockEmployeeWorkspaceId, remoteScoped]);
-  useEffect(() => {
-    const handleOpenActiveSessions = () => {
-      openActiveSessionMiniChats();
-    };
-    window.addEventListener(OPEN_ACTIVE_SESSION_MINI_CHATS_EVENT, handleOpenActiveSessions);
-    return () =>
-      window.removeEventListener(OPEN_ACTIVE_SESSION_MINI_CHATS_EVENT, handleOpenActiveSessions);
-  }, []);
   const [hasMountedNewChatOnce, setHasMountedNewChatOnce] = useState(() => remoteScoped);
   const shellForcedReferenceId = remoteScoped
     ? remoteScopeWorkspaceId?.trim() || remoteRouteWorkspaceId?.trim() || null

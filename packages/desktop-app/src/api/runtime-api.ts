@@ -825,12 +825,7 @@ const isRetryableRemoteTunnelPath = (method: string, path: string): boolean => {
   ) {
     return true;
   }
-  return (
-    routePath === '/tools/execute' ||
-    routePath.endsWith('/tools/execute') ||
-    routePath === '/chats/stream' ||
-    routePath === '/chats/init'
-  );
+  return routePath === '/chats/stream' || routePath === '/chats/init';
 };
 
 const isRemoteTunnelFailureText = (value: unknown): boolean => {
@@ -1349,6 +1344,11 @@ const appendWorkspaceIdIfProvided = (
 ): string => {
   const trimmed = typeof workspaceId === 'string' ? workspaceId.trim() : '';
   return trimmed ? appendQueryParamIfMissing(path, 'workspaceId', trimmed) : path;
+};
+
+const appendDeviceIdIfProvided = (path: string, deviceId: string | null | undefined): string => {
+  const trimmed = typeof deviceId === 'string' ? deviceId.trim() : '';
+  return trimmed ? appendQueryParamIfMissing(path, 'deviceId', trimmed) : path;
 };
 
 const PUBLIC_AUTH_CACHE_TTL_MS = 10_000;
@@ -3135,7 +3135,8 @@ export class RuntimeAPI {
     sessionId?: string,
     agentId?: string,
     options?: GetChatOptions,
-    workspaceId?: string | null
+    workspaceId?: string | null,
+    deviceId?: string | null
   ): Promise<GetChatResponse> {
     const targetSessionId = sessionId ?? this.sessionId;
     if (!targetSessionId) {
@@ -3177,16 +3178,20 @@ export class RuntimeAPI {
 
     const queryString = queryParams.toString();
     const path = queryString.length > 0 ? `${routePath}?${queryString}` : routePath;
+    const scopedPath = appendDeviceIdIfProvided(
+      appendWorkspaceIdIfProvided(path, workspaceId),
+      deviceId
+    );
     if (isScopedRemoteAccessRoute && typeof window !== 'undefined') {
       console.debug('[RuntimeAPI] getChat scoped request', {
         sessionId: targetSessionId,
         agentId: normalizeRuntimeAgentId(agentId ?? this.agentId ?? null),
         workspaceId: workspaceId ?? null,
-        path: appendWorkspaceIdIfProvided(path, workspaceId),
+        deviceId: deviceId ?? null,
+        path: scopedPath,
       });
     }
 
-    const scopedPath = appendWorkspaceIdIfProvided(path, workspaceId);
     return coalesceChatRead(`${this.context}:${scopedPath}`, () =>
       makeRequest<GetChatResponse>(this.context, 'GET', scopedPath, undefined, {
         sessionId: targetSessionId,
