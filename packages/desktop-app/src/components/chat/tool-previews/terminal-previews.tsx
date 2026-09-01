@@ -12,6 +12,7 @@ import { useIsTimelineToolPreview } from './TimelineToolPreviewContext';
 
 interface TerminalSnapshotPreviewProps {
   title?: string;
+  executedCommand?: string | null;
   commandCount?: number;
   content?: string | null;
   windowId?: string;
@@ -29,6 +30,7 @@ interface TerminalSnapshotPreviewProps {
 export const TerminalSnapshotPreview = memo(
   ({
     title,
+    executedCommand,
     commandCount,
     content,
     windowId,
@@ -45,6 +47,10 @@ export const TerminalSnapshotPreview = memo(
     const { t } = useTypedTranslation();
     const isTimelinePreview = useIsTimelineToolPreview();
     const previewTitle = title ?? t('toolPreviews.terminal.snapshot');
+    const normalizedExecutedCommand = executedCommand?.trim().replace(/\s+/g, ' ');
+    const terminalHeaderTitle = normalizedExecutedCommand
+      ? `${previewTitle} · ${normalizedExecutedCommand}`
+      : previewTitle;
     const fallbackContent = content?.trim();
 
     // Timeline previews are persisted snapshots, not live terminal clients. A terminal/window id
@@ -72,6 +78,7 @@ export const TerminalSnapshotPreview = memo(
       return (
         <ToolLiveStreamPreview
           title={previewTitle}
+          terminalHeaderTitle={terminalHeaderTitle}
           streamLabel={streamLabel ?? undefined}
           streamIcon={streamIcon ?? undefined}
           streamId={effectiveStreamId}
@@ -105,7 +112,7 @@ export const TerminalSnapshotPreview = memo(
         >
           <TerminalStreamView
             content={terminalContent}
-            title={previewTitle}
+            title={terminalHeaderTitle}
             variant="compact"
             interactive={false}
             autoFocusTerminal={false}

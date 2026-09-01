@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 
 import { typedApi } from '../api/desktop-api';
+import { getRuntimeAPI } from '../api/runtime-api';
 import { RecentConversationsPanel } from '../components/RecentConversationsPanel';
 import type { RemoteHeaderDeviceOption } from '../components/aglit/RemoteDeviceSelector';
 import { RemoteWorkspaceDeviceSelector } from '../components/aglit/RemoteWorkspaceDeviceSelector';
@@ -84,7 +85,10 @@ import { useTasksSurfaceStore } from '../stores/tasksSurfaceStore';
 import type { TasksSurfaceView } from '../stores/tasksSurfaceStore';
 import { resolveMiniChatTitle, useWebChatDockStore } from '../stores/webChatDockStore';
 import { matchesWorkspace, resolveManagedTaskSource } from '../utils/aglitWorkspace';
-import { isGenericConversationTitle } from '../utils/conversationDisplayTitle';
+import {
+  formatTaskConversationTitle,
+  isGenericConversationTitle,
+} from '../utils/conversationDisplayTitle';
 import { navigateToRemoteScopedChatSession } from '../utils/remoteScopedNavigation';
 
 const TASKS_ONLY_CURRENT_USER_STORAGE_KEY = 'aglit.tasks.only-current-user';
@@ -2073,6 +2077,7 @@ export const TasksPage = React.memo(function TasksPage() {
   const [taskSearch, setTaskSearch] = React.useState('');
   const [chatsOpen, setChatsOpen] = React.useState(false);
   const openMiniChat = useWebChatDockStore(state => state.openChat);
+  const newMiniChatPromiseRef = React.useRef<Promise<void> | null>(null);
   const [mobileTaskSearchOpen, setMobileTaskSearchOpen] = React.useState(false);
   const [tasksDisplaySettingsOpen, setTasksDisplaySettingsOpen] = React.useState(false);
   const [showOnlyCurrentUserTasks, setShowOnlyCurrentUserTasks] = React.useState(() => {
@@ -2511,6 +2516,35 @@ export const TasksPage = React.memo(function TasksPage() {
     () => buildTaskIssueKeyMap(visibleTaskSummaries, taskIssuePrefix),
     [taskIssuePrefix, visibleTaskSummaries]
   );
+  const authoritativeTaskChatEntries = React.useMemo(
+    () =>
+      combinedTaskSummaries.flatMap(summary => {
+        const sessionId = getSummaryChatSessionId(summary);
+        if (!sessionId) {
+          return [];
+        }
+        const taskId = getSummaryTaskId(summary) ?? summary.id;
+        const taskLabel = issueKeyBySummaryId.get(summary.id) ?? taskId;
+        const context = getSummaryContext(summary) ?? {};
+        return [
+          {
+            summary: {
+              ...summary,
+              id: sessionId,
+              title: formatTaskConversationTitle(taskLabel, summary.title),
+              sessionContext: {
+                ...context,
+                taskId,
+                ticketId: taskLabel,
+                chatSessionId: sessionId,
+              } as P1ChatConversationSummary['sessionContext'],
+            },
+            context: { source: 'custom' as const },
+          },
+        ];
+      }),
+    [combinedTaskSummaries, issueKeyBySummaryId]
+  );
   const taskStreamingRefreshLastKeyRef = React.useRef<string | null>(null);
   React.useEffect(() => {
     if (!shouldLoadTasks || !taskAgentId || !taskStreamingRefreshKey) {
@@ -2658,6 +2692,46 @@ export const TasksPage = React.memo(function TasksPage() {
     return '/';
   }, [selectedWorkspaceTaskScopeId, taskDeviceId]);
   const handleOpenNewChatPage = React.useCallback(() => {
+    if (typeof window !== 'undefined' && isFloatingChatViewport(window) && taskAgentId) {
+      if (newMiniChatPromiseRef.current) {
+        return;
+      }
+      const promise = getRuntimeAPI()
+        .initSession({
+          agentId: taskAgentId,
+          ...(selectedWorkspaceTaskScopeId
+            ? { workspaceId: selectedWorkspaceTaskScopeId }
+            : {}),
+          userInitiated: true,
+          focus: false,
+        })
+        .then(result => {
+          const sessionId = result.sessionId?.trim();
+          if (!result.success || !sessionId) {
+            throw new Error(result.error || 'Failed to initialize chat session');
+          }
+          const sessionAgentId = result.agentId?.trim() || taskAgentId;
+          openMiniChat({
+            sessionId,
+            agentId: sessionAgentId,
+            title: '',
+            hasExplicitTitle: false,
+            participants: [{ id: sessionAgentId, name: tasksAgentName }],
+            workspaceId: selectedWorkspaceTaskScopeId,
+            deviceId: taskDeviceId,
+            returnView: 'tasks',
+          });
+        })
+        .catch(error => {
+          console.error('[TasksPage] Failed to open empty mini chat:', error);
+          showError('Failed to start a new mini chat.');
+        })
+        .finally(() => {
+          newMiniChatPromiseRef.current = null;
+        });
+      newMiniChatPromiseRef.current = promise;
+      return;
+    }
     pushRemoteRoute({
       view: 'new-chat',
       sessionId: null,
@@ -2665,7 +2739,16 @@ export const TasksPage = React.memo(function TasksPage() {
       agentId: null,
     });
     setCurrentView('new-chat');
-  }, [pushRemoteRoute, setCurrentView]);
+  }, [
+    openMiniChat,
+    pushRemoteRoute,
+    selectedWorkspaceTaskScopeId,
+    setCurrentView,
+    showError,
+    taskAgentId,
+    taskDeviceId,
+    tasksAgentName,
+  ]);
 
   const handleNewTask = React.useCallback((columnId?: TaskStatusBucket) => {
     setNewTaskDefaultColumnId(columnId ?? 'draft');
@@ -3113,6 +3196,8 @@ export const TasksPage = React.memo(function TasksPage() {
           chatsPanel={
             <RecentConversationsPanel
               hideHeader={true}
+              customEntries={authoritativeTaskChatEntries}
+              includeTaskConversations={true}
               onConversationClick={handleRecentChatClick}
             />
           }

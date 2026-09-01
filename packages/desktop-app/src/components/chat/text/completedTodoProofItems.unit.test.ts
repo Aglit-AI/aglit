@@ -142,4 +142,36 @@ describe('completedTodoProofItems', () => {
       proofImagePath: sourceFramePath,
     });
   });
+
+  it('reads proof from the persisted BaseTool _meta.result payload', () => {
+    const scopedAsset =
+      '/session-assets/my-agent/my-session/desktop/display-1/screenshots/persisted.webp';
+    expect(
+      resolveCompletedTodoProofItem({
+        id: 'todo-proof-persisted',
+        toolName: 'p1_todo',
+        toolId: 'p1_todo',
+        arguments: { action: 'mark_done', todoId: 'todo-persisted' },
+        result: {
+          success: true,
+          _meta: {
+            result: {
+              todoId: 'todo-persisted',
+              content: 'Verify persisted proof rendering',
+              status: 'completed',
+              proof: {
+                displayName: 'Final product screenshot',
+                imageAssetUri: scopedAsset,
+              },
+            },
+          },
+        },
+      } as any)
+    ).toEqual({
+      id: 'todo-persisted',
+      content: 'Verify persisted proof rendering',
+      proofLabel: 'Final product screenshot',
+      proofImagePath: scopedAsset,
+    });
+  });
 });

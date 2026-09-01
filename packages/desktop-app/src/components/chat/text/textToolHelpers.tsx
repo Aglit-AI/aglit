@@ -10,9 +10,9 @@ import {
 import { openExternalUrl } from '../../../utils/externalLinks';
 import MarkdownRenderer from '../../MarkdownRenderer';
 import { SecureImage } from '../../shared/SecureMedia';
-import { Model3DPreview } from '../tools/response/file/Model3DPreview';
 import { canonicalizeToolIdentifier, normalizeToolIdentifier } from '../toolIdentifiers';
-import { resolveToolPreviewFrame } from '../utils/toolPreview';
+import { Model3DPreview } from '../tools/response/file/Model3DPreview';
+import { resolveToolPreviewFrame, resolveToolPreviewMetadata } from '../utils/toolPreview';
 import {
   formatToolReasonText,
   resolvePendingToolReason,
@@ -346,10 +346,7 @@ export const resolveToolPreview = (
 ) => {
   const normalizedToolId = normalizeToolIdentifier(tool.toolId || tool.toolName || '');
   const args = (tool.arguments || {}) as Record<string, unknown>;
-  const previewMeta = (() => {
-    const meta = (tool as any)._meta;
-    return meta && typeof meta === 'object' ? (meta as Record<string, any>) : undefined;
-  })();
+  const previewMeta = resolveToolPreviewMetadata(tool);
   const preview = resolveToolPreviewFrame({
     normalizedToolId,
     args,

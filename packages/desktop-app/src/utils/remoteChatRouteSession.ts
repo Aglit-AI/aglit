@@ -19,9 +19,18 @@ export const resolveRemoteChatSessionId = (params: {
 
 export const conflictsWithConcreteRemoteChatSession = (
   pathname: string,
-  nextSessionId: string | null
+  nextSessionId: string | null,
+  routedSessionId?: string | null,
+  mountedSessionId?: string | null
 ): boolean => {
-  const concreteSessionId = getConcreteRemoteChatSessionId(pathname);
+  // The pathname normally owns scoped chat identity. During bootstrap, however, a stale dialog
+  // update can race after another effect has already flattened the URL to `/chats`. Preserve the
+  // last explicitly routed store session in that narrow window; a deliberate route change updates
+  // the store first and therefore still wins.
+  const concreteSessionId =
+    getConcreteRemoteChatSessionId(pathname) ??
+    normalizeSessionId(mountedSessionId) ??
+    normalizeSessionId(routedSessionId);
   const normalizedNextSessionId = normalizeSessionId(nextSessionId);
   return Boolean(
     concreteSessionId && normalizedNextSessionId && concreteSessionId !== normalizedNextSessionId

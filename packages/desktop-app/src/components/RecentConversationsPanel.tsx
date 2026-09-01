@@ -33,20 +33,29 @@ import { useRemoteRouteStore } from '../stores/remoteRouteStore';
 import { useRemoteScopeStore } from '../stores/remoteScopeStore';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
-import { ActiveSessionEntry, useSessionStreamingStore } from '../stores/sessionStreamingStore';
+import {
+  ActiveSessionEntry,
+  deriveSessionActivityState,
+  useSessionStreamingStore,
+} from '../stores/sessionStreamingStore';
 import { useWebChatDockStore } from '../stores/webChatDockStore';
 import {
   extractTaskTitleFromMessage,
   isGenericConversationTitle,
   resolveConversationDisplayTitle,
+  taskLabelFromConversationTitle,
 } from '../utils/conversationDisplayTitle';
 import { scheduleForegroundResume } from '../utils/foregroundResume';
-import { resolveSessionTaskId } from '../utils/persistedTaskTitle';
+import {
+  type PersistedTaskPresentationMetadata,
+  readPersistedTaskPresentationMetadata,
+  resolveSessionTaskId,
+} from '../utils/persistedTaskTitle';
 import { projectCanonicalSessionMetadata } from '../utils/sessionMetadataProjection';
+import { requesterEmailFromSession, ticketLabelFromSession } from '../utils/sessionParticipants';
 import { isTaskBackedSessionId } from '../utils/sessionStreaming';
 import { stripPastedTags } from './chat/PastedContentInput';
 import { ActiveChatIndicator } from './chat/multi-chat/ActiveChatIndicator';
-import { requestOpenActiveSessionMiniChats } from './chat/multi-chat/openActiveSessionMiniChats';
 import { resolveToolReason } from './chat/utils/toolReason';
 import { SecureImage } from './shared/SecureMedia';
 
@@ -73,16 +82,7 @@ interface ActivePausedAction {
 */
 
 const isSessionEntryActive = (session?: ActiveSessionEntry) => {
-  if (!session) {
-    return false;
-  }
-  if (session.hasPendingApproval) {
-    return true;
-  }
-  if (session.status === 'active') {
-    return true;
-  }
-  return false;
+  return deriveSessionActivityState(session).isRunActive;
 };
 
 export type CustomConversationTag =
@@ -152,9 +152,7 @@ const resolveConversationChannel = (
     normalizeMetadataValue(activeEntry?.provider);
   const mode = normalizeMetadataValue(contextRecord?.mode);
   const sourceValue = normalizeMetadataValue(contextRecord?.source);
-  const channelLabel = normalizeMetadataValue(
-    contextRecord?.channel as string | undefined
-  );
+  const channelLabel = normalizeMetadataValue(contextRecord?.channel as string | undefined);
 
   if (channelLabel === 'task' || mode === 'task_builder' || sourceValue === 'task_builder') {
     return 'task';
@@ -228,10 +226,12 @@ const resolveAgentInitials = (agentName?: string | null, agentId?: string | null
 };
 
 const resolveRowTitle = (summary: P1ChatConversationSummary, fallback?: string): string => {
+  const taskId = resolveSessionTaskId({ sessionContext: summary.sessionContext });
   const resolved = projectCanonicalSessionMetadata({
     sessionId: summary.id,
     title: summary.title,
     sessionContext: summary.sessionContext as SessionConversation['sessionContext'],
+    taskId,
     fallbackTitle: fallback,
     agentId: summary.agentId,
     agentName: summary.agentName,
@@ -617,7 +617,6 @@ const resolvePreviewFramePathFromToolExecutions = (
     return undefined;
   }
 
-  let latestFramePath: string | undefined;
   let latestRespondFramePath: string | undefined;
   let respondToUserProofExecutionId: string | undefined;
   const framePathByExecutionId = new Map<string, string>();
@@ -634,9 +633,6 @@ const resolvePreviewFramePathFromToolExecutions = (
 
     const metadata = parseToolExecutionPreviewMetadata(execution);
     if (metadata.framePath) {
-      if (!latestFramePath) {
-        latestFramePath = metadata.framePath;
-      }
       framePathByExecutionId.set(execution.id, metadata.framePath);
     }
 
@@ -661,7 +657,10 @@ const resolvePreviewFramePathFromToolExecutions = (
     }
   }
 
-  return latestRespondFramePath ?? latestFramePath;
+  // Incidental browser/desktop captures remain available in the tool timeline, but only a frame
+  // deliberately attached to respond_to_user (or referenced by it) may replace the persisted
+  // conversation thumbnail.
+  return latestRespondFramePath;
 };
 
 const resolveLatestVisibleToolReason = (
@@ -853,7 +852,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   customEntries = [],
   includeRecentHistory = true,
   includeActiveSessions = true,
-  includeTaskConversations = false,
+  includeTaskConversations = true,
   hideHeader = false,
   compact = false,
 }: RecentConversationsPanelProps) {
@@ -956,7 +955,116 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   );
   const activeSessionsMap = useSessionStreamingStore(state => state.activeSessions);
   const isStoreSessionActive = useSessionStreamingStore(state => state.isActive);
+  const reconcileDurableSession = useSessionStreamingStore(state => state.markSessionActive);
+  const markDurableSessionEnded = useSessionStreamingStore(state => state.markSessionEnded);
   const conversations = useSessionConversationStore(state => state.conversations);
+  const reconciledDurableSessionKeysRef = React.useRef(new Map<string, string>());
+  React.useEffect(() => {
+    for (const summary of summaries) {
+      const context = summary.sessionContext as Record<string, unknown> | undefined;
+      const executionStatus =
+        summary.executionStatus ??
+        (typeof context?.executionStatus === 'string' ? context.executionStatus : undefined);
+      if (!executionStatus) {
+        continue;
+      }
+      const reconciliationKey = [
+        executionStatus,
+        summary.agentId ?? '',
+        summary.agentName ?? '',
+        summary.title ?? '',
+        String(new Date(summary.lastActivity).getTime() || 0),
+        summary.hasPendingApproval === true ? 'approval' : '',
+      ].join(':');
+      if (reconciledDurableSessionKeysRef.current.get(summary.id) === reconciliationKey) {
+        continue;
+      }
+      reconciledDurableSessionKeysRef.current.set(summary.id, reconciliationKey);
+      reconcileDurableSession(summary.id, {
+        executionStatus,
+        agentId: summary.agentId,
+        agentName: summary.agentName,
+        title: summary.title,
+        lastActivity: new Date(summary.lastActivity).getTime() || Date.now(),
+        hasPendingApproval: summary.hasPendingApproval === true,
+        showInRecentConversations: true,
+      });
+      if (executionStatus === 'completed') {
+        markDurableSessionEnded(summary.id);
+      }
+    }
+  }, [markDurableSessionEnded, reconcileDurableSession, summaries]);
+  const [searchResults, setSearchResults] = React.useState<ConversationSearchResult[]>([]);
+  const [taskPresentationBySessionId, setTaskPresentationBySessionId] = React.useState<
+    Record<string, PersistedTaskPresentationMetadata>
+  >({});
+  const attemptedTaskPresentationIdsRef = React.useRef(new Set<string>());
+  const taskPresentationCandidates = React.useMemo(
+    () => [
+      ...summaries,
+      ...customEntries.map(entry => entry.summary),
+      ...searchResults.map(result => ({
+        id: result.sessionId,
+        agentId: result.agentId,
+        sessionContext: undefined,
+      })),
+    ],
+    [customEntries, searchResults, summaries]
+  );
+  React.useEffect(() => {
+    let cancelled = false;
+    const pending = taskPresentationCandidates.flatMap(summary => {
+      const taskId = resolveSessionTaskId({
+        id: summary.id,
+        sessionContext: summary.sessionContext as SessionConversation['sessionContext'],
+      });
+      if (!taskId || attemptedTaskPresentationIdsRef.current.has(taskId)) {
+        return [];
+      }
+      attemptedTaskPresentationIdsRef.current.add(taskId);
+      return [{ sessionId: summary.id, taskId, agentId: summary.agentId }];
+    });
+    if (pending.length === 0) {
+      return () => {
+        cancelled = true;
+      };
+    }
+    void Promise.all(
+      pending.map(async candidate => {
+        const result = await executeTool({
+          toolName: 'p1_task',
+          args: { action: 'get', taskId: candidate.taskId },
+          x_aglit_ai_tool_reason: 'UI: Resolve recent task title',
+          x_aglit_ai_risk_score: 10,
+          hiddenFromConversation: true,
+          ...(candidate.agentId ? { agentId: candidate.agentId } : {}),
+          ...(effectiveRemoteWorkspaceId ? { workspaceId: effectiveRemoteWorkspaceId } : {}),
+          ...(effectiveRemoteDeviceId ? { deviceId: effectiveRemoteDeviceId } : {}),
+        });
+        if (!result.success) {
+          return null;
+        }
+        return {
+          sessionId: candidate.sessionId,
+          metadata: readPersistedTaskPresentationMetadata(result.data?.task),
+        };
+      })
+    ).then(resolved => {
+      if (cancelled) return;
+      setTaskPresentationBySessionId(previous => {
+        const next = { ...previous };
+        for (const item of resolved) {
+          if (item?.metadata.title || item?.metadata.ticketLabel) {
+            next[item.sessionId] = item.metadata;
+          }
+        }
+        return next;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [effectiveRemoteDeviceId, effectiveRemoteWorkspaceId, taskPresentationCandidates]);
   const dockChats = useWebChatDockStore(state => state.chats);
   const streamingSessionEntries = React.useMemo(
     () => Object.entries(activeSessionsMap),
@@ -1049,7 +1157,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
 
   // Search state
   const [searchQuery, setSearchQuery] = React.useState('');
-  const [searchResults, setSearchResults] = React.useState<ConversationSearchResult[]>([]);
   const [isSearching, setIsSearching] = React.useState(false);
   const [showSearchResults, setShowSearchResults] = React.useState(false);
   const searchDebounceRef = React.useRef<NodeJS.Timeout | null>(null);
@@ -1248,14 +1355,31 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     const sourceSummaries = includeRecentHistory ? summaries : [];
 
     for (const summary of sourceSummaries) {
+      const taskPresentation = taskPresentationBySessionId[summary.id];
+      const taskTitle = taskPresentation?.title?.trim() || '';
       const normalizedSummary: P1ChatConversationSummary = {
         ...summary,
-        title: resolveRowTitle(summary, summary.title),
+        title: taskTitle || resolveRowTitle(summary, summary.title),
       };
       // Backend now provides status in conversation summaries - use it as a fallback
       // when SSE stream hasn't delivered the session yet (timing issue)
       const summaryStatus = summary.status;
-      const isActiveFromSummary = summaryStatus === 'active' || summaryStatus === 'paused';
+      const summaryContext = summary.sessionContext as Record<string, unknown> | undefined;
+      const executionStatus =
+        summary.executionStatus ??
+        (typeof summaryContext?.executionStatus === 'string'
+          ? summaryContext.executionStatus
+          : undefined);
+      const isActiveFromSummary = deriveSessionActivityState({
+        status:
+          summaryStatus === 'completed'
+            ? 'ended'
+            : summaryStatus === 'active' || summaryStatus === 'paused'
+              ? 'active'
+              : undefined,
+        executionStatus,
+        hasPendingApproval: summary.hasPendingApproval === true,
+      }).isRunActive;
       entries.set(summary.id, {
         summary: normalizedSummary,
         isActive: isActiveFromSummary,
@@ -1328,8 +1452,14 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 : existing.summary.lastActivity,
               hasPendingApproval: pendingFlag,
               pausedAction,
+              executionStatus: activeEntry.executionStatus ?? existing.summary.executionStatus,
             }
-          : { ...syntheticSummary, hasPendingApproval: pendingFlag, pausedAction };
+          : {
+              ...syntheticSummary,
+              hasPendingApproval: pendingFlag,
+              pausedAction,
+              executionStatus: activeEntry.executionStatus,
+            };
 
         const mergedMetadata = existing?.metadata ? { ...existing.metadata } : undefined;
 
@@ -1390,6 +1520,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     isStoreSessionActive,
     visibleStreamingSessionEntries,
     summaries,
+    taskPresentationBySessionId,
   ]);
   const visibleDisplaySummaries = React.useMemo(
     () =>
@@ -2042,24 +2173,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         </div>
       )}
 
-      <div className="flex-shrink-0 px-3 pt-3">
-        <button
-          type="button"
-          data-testid="open-active-session-mini-chats"
-          onClick={requestOpenActiveSessionMiniChats}
-          disabled={runningSessionEntries.length === 0}
-          className="flex h-9 w-full items-center justify-center gap-2 rounded-full border border-neutral-200 bg-white px-3 text-xs font-semibold text-neutral-800 shadow-sm transition hover:border-neutral-300 hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-45"
-        >
-          <Sparkles size={14} aria-hidden="true" />
-          <span>Open active chats</span>
-          {runningSessionEntries.length > 0 ? (
-            <span className="rounded-full bg-neutral-950 px-1.5 py-0.5 text-[10px] leading-none text-white">
-              {runningSessionEntries.length}
-            </span>
-          ) : null}
-        </button>
-      </div>
-
       {/* Search Bar */}
       <div className="flex-shrink-0 px-3 pb-2 pt-3">
         <div className="relative">
@@ -2105,48 +2218,76 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
             })}
           </div>
           <div>
-            {searchResults.map(result => (
-              <button
-                key={`${result.sessionId}-${result.score}`}
-                type="button"
-                data-testid="recent-conversation-row"
-                onClick={() => handleSearchResultClick(result)}
-                className="group relative w-full rounded-lg px-2 py-1 text-left no-underline transition-all hover:bg-neutral-100"
-              >
-                <div className="flex items-center gap-2.5">
-                  <div className="relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-white bg-neutral-100 text-neutral-600 shadow-sm">
-                    <Search size={16} className="text-neutral-500" />
+            {searchResults.map(result => {
+              const taskPresentation = taskPresentationBySessionId[result.sessionId];
+              const taskLabel =
+                taskPresentation?.ticketLabel?.trim() ||
+                taskLabelFromConversationTitle(result.title);
+              const requesterEmail = taskPresentation?.requestedByEmail?.trim().toLowerCase() || '';
+              const searchMetadata = [
+                taskLabel,
+                collapseDisplayText(result.agentId),
+                requesterEmail,
+                formatRelativeTime(result.lastActivity),
+              ].filter(Boolean);
+              const resultDisplayTitle =
+                resolveConversationDisplayTitle({
+                  title: result.title,
+                  taskId: taskLabel,
+                  fallback: extractTaskTitleFromMessage(result.snippet),
+                }).title || sanitizeTitle(result.title, t('common.sessionHistory.session'));
+              return (
+                <button
+                  key={`${result.sessionId}-${result.score}`}
+                  type="button"
+                  data-testid="recent-conversation-row"
+                  onClick={() => handleSearchResultClick(result)}
+                  className="group relative w-full rounded-lg px-2 py-1 text-left no-underline transition-all hover:bg-neutral-100"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <div className="relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-white bg-neutral-100 text-neutral-600 shadow-sm">
+                      <Search size={16} className="text-neutral-500" />
+                    </div>
+                    <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <div className="truncate text-sm font-medium normal-case tracking-normal text-neutral-950">
+                        {resultDisplayTitle}
+                      </div>
+                      <div className="flex min-w-0 items-center overflow-hidden text-[11px] text-neutral-500">
+                        {searchMetadata.map((value, index) => (
+                          <React.Fragment key={`${result.sessionId}-search-metadata-${index}`}>
+                            {index > 0 ? (
+                              <span className="shrink-0 px-1" aria-hidden="true">
+                                •
+                              </span>
+                            ) : null}
+                            <span
+                              className={index === 2 ? 'min-w-0 truncate' : 'shrink-0'}
+                              title={value}
+                            >
+                              {value}
+                            </span>
+                          </React.Fragment>
+                        ))}
+                      </div>
+                      <div className="line-clamp-1 text-xs text-neutral-600">
+                        {buildSearchSnippetSegments(result.snippet).map((segment, index) =>
+                          segment.highlighted ? (
+                            <span
+                              key={`highlight-${index}`}
+                              className="rounded bg-yellow-100 px-0.5 text-neutral-900"
+                            >
+                              {segment.text}
+                            </span>
+                          ) : (
+                            <React.Fragment key={`text-${index}`}>{segment.text}</React.Fragment>
+                          )
+                        )}
+                      </div>
+                    </div>
                   </div>
-                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <div className="truncate text-sm font-medium normal-case tracking-normal text-neutral-950">
-                      {resolveConversationDisplayTitle({
-                        title: result.title,
-                        fallback: extractTaskTitleFromMessage(result.snippet),
-                      }).title || sanitizeTitle(result.title, t('common.sessionHistory.session'))}
-                    </div>
-                    <div className="flex items-center gap-2 text-[11px] text-neutral-500">
-                      <span className="flex-shrink-0">
-                        {formatRelativeTime(result.lastActivity)}
-                      </span>
-                    </div>
-                    <div className="line-clamp-1 text-xs text-neutral-600">
-                      {buildSearchSnippetSegments(result.snippet).map((segment, index) =>
-                        segment.highlighted ? (
-                          <span
-                            key={`highlight-${index}`}
-                            className="rounded bg-yellow-100 px-0.5 text-neutral-900"
-                          >
-                            {segment.text}
-                          </span>
-                        ) : (
-                          <React.Fragment key={`text-${index}`}>{segment.text}</React.Fragment>
-                        )
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </button>
-            ))}
+                </button>
+              );
+            })}
           </div>
         </div>
       )}
@@ -2223,6 +2364,27 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 const isOpenInDock = dockChats.some(chat => chat.sessionId === summary.id);
                 const toolExecutionCount = resolveToolExecutionCount(summary, sessionConversation);
                 const toolExecutionCountLabel = formatToolExecutionCount(toolExecutionCount);
+                const taskPresentation = taskPresentationBySessionId[summary.id];
+                const taskLabel =
+                  taskPresentation?.ticketLabel?.trim() ||
+                  ticketLabelFromSession(summary.sessionContext) ||
+                  resolveSessionTaskId({
+                    id: summary.id,
+                    sessionContext: summary.sessionContext as SessionConversation['sessionContext'],
+                  });
+                const requesterEmail =
+                  taskPresentation?.requestedByEmail?.trim().toLowerCase() ||
+                  requesterEmailFromSession(summary.sessionContext) ||
+                  '';
+                const rowMetadata = [
+                  taskLabel,
+                  collapseDisplayText(summary.agentName),
+                  requesterEmail,
+                  formatRelativeTime(
+                    getLastMessageActivityMs(summary, activeEntry, sessionConversation)
+                  ),
+                  toolExecutionCountLabel,
+                ].filter(Boolean);
                 const conversationHref = disabled
                   ? undefined
                   : getConversationHref?.(summary, context);
@@ -2299,14 +2461,22 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                             <Sparkles size={12} className="text-blue-300 flex-shrink-0" />
                           ) : null}
                         </div>
-                        <div className="flex items-center gap-2 text-[11px] text-neutral-500">
-                          <span className="flex-shrink-0">
-                            {formatRelativeTime(
-                              getLastMessageActivityMs(summary, activeEntry, sessionConversation)
-                            )}
-                          </span>
-                          <span className="flex-shrink-0">•</span>
-                          <span className="flex-shrink-0">{toolExecutionCountLabel}</span>
+                        <div className="flex min-w-0 items-center overflow-hidden text-[11px] text-neutral-500">
+                          {rowMetadata.map((value, index) => (
+                            <React.Fragment key={`${summary.id}-metadata-${index}`}>
+                              {index > 0 ? (
+                                <span className="shrink-0 px-1" aria-hidden="true">
+                                  •
+                                </span>
+                              ) : null}
+                              <span
+                                className={index === 2 ? 'min-w-0 truncate' : 'shrink-0'}
+                                title={value}
+                              >
+                                {value}
+                              </span>
+                            </React.Fragment>
+                          ))}
                         </div>
                         {hasPreviewText ? (
                           <div className="mt-0.5 space-y-0.5">

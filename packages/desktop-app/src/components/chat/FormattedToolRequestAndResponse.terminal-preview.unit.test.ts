@@ -33,6 +33,8 @@ describe('p1_terminal timeline preview routing', () => {
     expect(source).toContain('return renderTerminalPreview();');
     expect(source).toContain('if (execution.isError)');
     expect(source).toContain('return null;');
+    expect(source).toContain('const executedCommand =');
+    expect(source).toContain('executedCommand={executedCommand}');
   });
 
   it('collapses an empty terminal open response in timeline previews', () => {

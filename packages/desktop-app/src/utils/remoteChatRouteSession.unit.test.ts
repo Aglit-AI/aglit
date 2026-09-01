@@ -28,4 +28,42 @@ describe('remoteChatRouteSession', () => {
     expect(conflictsWithConcreteRemoteChatSession(CONCRETE_PATH, 'old-session')).toBe(true);
     expect(conflictsWithConcreteRemoteChatSession(CONCRETE_PATH, 'new-session')).toBe(false);
   });
+
+  it('keeps the routed store session authoritative after a transient pathname flatten', () => {
+    const flattenedPath = '/devices/device-1/workspaces/workspace-1/chats';
+
+    expect(
+      conflictsWithConcreteRemoteChatSession(flattenedPath, 'old-session', 'new-session')
+    ).toBe(true);
+    expect(
+      conflictsWithConcreteRemoteChatSession(flattenedPath, 'new-session', 'new-session')
+    ).toBe(false);
+  });
+
+  it('keeps a concrete pathname authoritative over a stale routed store value', () => {
+    expect(conflictsWithConcreteRemoteChatSession(CONCRETE_PATH, 'old-session', 'old-session')).toBe(
+      true
+    );
+  });
+
+  it('keeps the mounted session authoritative when both pathname and route store are stale', () => {
+    const flattenedPath = '/devices/device-1/workspaces/workspace-1/chats';
+
+    expect(
+      conflictsWithConcreteRemoteChatSession(
+        flattenedPath,
+        'old-session',
+        'old-session',
+        'new-session'
+      )
+    ).toBe(true);
+    expect(
+      conflictsWithConcreteRemoteChatSession(
+        flattenedPath,
+        'new-session',
+        'old-session',
+        'new-session'
+      )
+    ).toBe(false);
+  });
 });

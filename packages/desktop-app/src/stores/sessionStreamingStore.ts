@@ -46,6 +46,14 @@ interface ActiveSessionMetadata {
   awaitingUserMessage?: boolean;
   pausedAction?: SessionPausedAction | null;
   status?: 'active' | 'stopped' | 'ended';
+  executionStatus?:
+    | 'running'
+    | 'queued'
+    | 'resuming'
+    | 'interrupted'
+    | 'blocked'
+    | 'completed'
+    | string;
   recentPreviewFramePath?: string | null;
   previewFramePath?: string | null;
   screenshotPath?: string | null;
@@ -116,6 +124,7 @@ const toActiveSessionEntry = (session: ActiveSession): ActiveSessionEntry => {
     lastActivity: session.lastActivity,
     streamId: session.streamId,
     status: session.status,
+    executionStatus: session.executionStatus,
     recentStopAt: session.recentStopAt,
     // These fields don't exist on ActiveSession but are expected by old code
     streamingOutput: null,
@@ -161,6 +170,7 @@ const summarizeSessionEntryForDebug = (entry: ActiveSessionEntry | undefined | n
   }
   return {
     status: entry.status ?? null,
+    executionStatus: entry.executionStatus ?? null,
     agentId: entry.agentId ?? null,
     agentName: entry.agentName ?? null,
     streamId: entry.streamId ?? null,
@@ -175,6 +185,21 @@ const summarizeSessionEntryForDebug = (entry: ActiveSessionEntry | undefined | n
     pausedAction: entry.pausedAction ? entry.pausedAction.type : null,
   };
 };
+
+const isDurablyUnfinishedExecutionStatus = (value: unknown): boolean => {
+  const normalized = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  return (
+    normalized === 'running' ||
+    normalized === 'queued' ||
+    normalized === 'resuming' ||
+    normalized === 'interrupted' ||
+    normalized === 'blocked'
+  );
+};
+
+const isDurableExecutionStatus = (value: unknown): boolean =>
+  isDurablyUnfinishedExecutionStatus(value) ||
+  (typeof value === 'string' && value.trim().toLowerCase() === 'completed');
 
 const debugSessionStreamingStore = (source: string, payload: Record<string, unknown>): void => {
   if (!isSessionStreamingDebugLoggingEnabled()) {
@@ -207,13 +232,24 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
     eventRevision: 0,
 
     isActive: (sessionId: string) => {
-      if (get().endedSessions[sessionId]) {
-        return false;
-      }
       // First check local store state (synced from main window)
       const localSession = get().activeSessions[sessionId];
-      if (localSession && deriveSessionActivityState(localSession).isRunActive) {
+      const locallyEnded = get().endedSessions[sessionId] === true;
+      const localActivity = deriveSessionActivityState(
+        localSession || locallyEnded
+          ? {
+              ...localSession,
+              status: locallyEnded ? 'ended' : localSession?.status,
+            }
+          : undefined
+      );
+      // A durable unfinished execution status is authoritative over a stale transient
+      // ended marker. This is common after a runtime handoff or renderer replacement.
+      if (localActivity.isRunActive) {
         return true;
+      }
+      if (localActivity.hasSessionRecord) {
+        return false;
       }
       // Fall back to SSE manager (only has data in main window)
       const session = sseSubscriptionManager.getSession(sessionId);
@@ -228,7 +264,16 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
     },
     getActivityState: (sessionId, options) => {
       const localSession = get().activeSessions[sessionId];
-      const localActivity = deriveSessionActivityState(localSession, options);
+      const locallyEnded = get().endedSessions[sessionId] === true;
+      const localActivity = deriveSessionActivityState(
+        localSession || locallyEnded
+          ? {
+              ...localSession,
+              status: locallyEnded ? 'ended' : localSession?.status,
+            }
+          : undefined,
+        options
+      );
       if (localActivity.isRunActive || localActivity.hasSessionRecord) {
         return localActivity;
       }
@@ -244,7 +289,14 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
     },
     markSessionActive: (sessionId: string, metadata) => {
       if (!sessionId) return;
-      if (sseSubscriptionManager.hasLocalStoppedSession(sessionId)) {
+      const hasAuthoritativeUnfinishedStatus = isDurablyUnfinishedExecutionStatus(
+        metadata?.executionStatus
+      );
+      const hasAuthoritativeDurableStatus = isDurableExecutionStatus(metadata?.executionStatus);
+      if (
+        sseSubscriptionManager.hasLocalStoppedSession(sessionId) &&
+        !hasAuthoritativeDurableStatus
+      ) {
         debugSessionStreamingStore('mark-active-skipped-local-stop', {
           sessionId,
           metadata,
@@ -255,6 +307,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
       set(state => {
         const existing = state.activeSessions[sessionId];
         const shouldForceActive =
+          hasAuthoritativeUnfinishedStatus ||
           metadata?.isStreaming === true ||
           metadata?.hasPendingApproval === true ||
           metadata?.awaitingUserMessage === true ||
@@ -271,6 +324,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           lastActivity: metadata?.lastActivity ?? now,
           streamId: metadata?.streamId ?? existing?.streamId ?? null,
           status: nextStatus,
+          executionStatus: metadata?.executionStatus ?? existing?.executionStatus,
           streamingOutput: existing?.streamingOutput ?? null,
           streamingUpdatedAt: now,
           isStreaming: metadata?.isStreaming ?? existing?.isStreaming ?? shouldForceActive,
@@ -306,6 +360,14 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
 
     markSessionEnded: (sessionId: string) => {
       if (!sessionId) {
+        return;
+      }
+      const existing = get().activeSessions[sessionId];
+      if (isDurablyUnfinishedExecutionStatus(existing?.executionStatus)) {
+        debugSessionStreamingStore('mark-ended-skipped-durable-unfinished', {
+          sessionId,
+          existing: summarizeSessionEntryForDebug(existing),
+        });
         return;
       }
       const current = get().endedSessions;
@@ -421,10 +483,40 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
     applySseSnapshot: (nextActiveSessions, recentlyEnded = []) => {
       set(currentState => {
         const nextEnded = { ...currentState.endedSessions };
-        const snapshotSessionIds = Object.keys(nextActiveSessions);
+        const reconciledActiveSessions = { ...nextActiveSessions };
+
+        // Provider snapshots describe transient process/turn state. Preserve the durable task
+        // execution state supplied by recent-chat reconciliation so a tool-level session_stop or
+        // a provider handoff cannot make unfinished work disappear from the Tasks UI.
+        for (const [sessionId, existing] of Object.entries(currentState.activeSessions)) {
+          if (!isDurablyUnfinishedExecutionStatus(existing.executionStatus)) {
+            continue;
+          }
+          const snapshot = reconciledActiveSessions[sessionId];
+          if (snapshot) {
+            if (!isDurableExecutionStatus(snapshot.executionStatus)) {
+              reconciledActiveSessions[sessionId] = {
+                ...snapshot,
+                executionStatus: existing.executionStatus,
+              };
+            }
+            continue;
+          }
+          reconciledActiveSessions[sessionId] = {
+            ...existing,
+            status: existing.status === 'ended' ? 'active' : existing.status,
+            isStreaming: false,
+          };
+        }
+
+        const snapshotSessionIds = Object.keys(reconciledActiveSessions);
         const currentSessionIds = Object.keys(currentState.activeSessions);
 
-        for (const [sessionId, entry] of Object.entries(nextActiveSessions)) {
+        for (const [sessionId, entry] of Object.entries(reconciledActiveSessions)) {
+          if (isDurablyUnfinishedExecutionStatus(entry.executionStatus)) {
+            delete nextEnded[sessionId];
+            continue;
+          }
           if (entry.status === 'ended') {
             nextEnded[sessionId] = true;
           } else if (entry.status === 'active' || entry.status === 'stopped') {
@@ -435,6 +527,13 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
         }
 
         for (const sessionId of recentlyEnded) {
+          if (
+            isDurablyUnfinishedExecutionStatus(
+              reconciledActiveSessions[sessionId]?.executionStatus
+            )
+          ) {
+            continue;
+          }
           nextEnded[sessionId] = true;
         }
 
@@ -456,7 +555,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           // SSESubscriptionManager already reconciles local lifecycle events with backend
           // snapshots. This compatibility store is deliberately a direct projection; applying
           // a second timestamp/grace state machine here caused clients to disagree.
-          activeSessions: { ...nextActiveSessions },
+          activeSessions: reconciledActiveSessions,
           endedSessions: nextEnded,
           // Advance even when the normalized session fields are unchanged. Session events such
           // as proof-frame persistence and history refreshes still require task surfaces to

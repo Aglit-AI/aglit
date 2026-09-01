@@ -121,6 +121,14 @@ export interface ActiveSession {
   sessionId?: string;
   startTime: number;
   status?: 'active' | 'stopped' | 'ended';
+  executionStatus?:
+    | 'running'
+    | 'queued'
+    | 'resuming'
+    | 'interrupted'
+    | 'blocked'
+    | 'completed'
+    | string;
   lastActivity: number;
   recentStopAt?: number;
   agentName?: string;
@@ -1597,6 +1605,7 @@ class SSESubscriptionManager {
         // Don't default to 'active' - only set as active if explicitly marked.
         // This prevents flash of stop button when loading sessions with undefined status.
         status: normalizedStatus,
+        executionStatus: snapshot.executionStatus,
         lastActivity: snapshot.lastActivity ?? Date.now(),
         recentStopAt: normalizedStatus === 'stopped' ? Date.now() : previousSession?.recentStopAt,
         agentName: snapshot.agentName,

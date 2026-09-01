@@ -2,6 +2,14 @@ import { isNativeApprovalPausedAction, type SessionPausedAction } from '@aglit-a
 
 export interface SessionActivityEntry {
   status?: 'active' | 'stopped' | 'ended';
+  executionStatus?:
+    | 'running'
+    | 'queued'
+    | 'resuming'
+    | 'interrupted'
+    | 'blocked'
+    | 'completed'
+    | string;
   isStreaming?: boolean;
   hasPendingApproval?: boolean;
   prewarm?: boolean;
@@ -13,6 +21,8 @@ export interface SessionActivityState {
   hasSessionRecord: boolean;
   isStopped: boolean;
   isEnded: boolean;
+  isUnfinished: boolean;
+  isNeedsAttention: boolean;
   isAwaitingUserMessage: boolean;
   isRunActive: boolean;
   canShowRunControls: boolean;
@@ -22,9 +32,31 @@ export const deriveSessionActivityState = (
   entry: SessionActivityEntry | undefined,
   options?: { optimisticRunActive?: boolean }
 ): SessionActivityState => {
-  const isStopped = entry?.status === 'stopped';
-  const isEnded = entry?.status === 'ended';
-  const canShowRunControls = options?.optimisticRunActive === true || (!isStopped && !isEnded);
+  const durableExecutionStatus = entry?.executionStatus?.trim().toLowerCase();
+  const hasDurableExecutionActiveStatus =
+    durableExecutionStatus === 'running' ||
+    durableExecutionStatus === 'queued' ||
+    durableExecutionStatus === 'resuming';
+  const hasDurableUnfinishedStatus =
+    hasDurableExecutionActiveStatus ||
+    durableExecutionStatus === 'interrupted' ||
+    durableExecutionStatus === 'blocked';
+  const hasDurableStatus =
+    hasDurableUnfinishedStatus || durableExecutionStatus === 'completed';
+  const hasDurableCompletedStatus = durableExecutionStatus === 'completed';
+  const isEnded =
+    hasDurableCompletedStatus ||
+    (!hasDurableUnfinishedStatus && entry?.status === 'ended');
+  const isStopped =
+    !isEnded && !hasDurableUnfinishedStatus && entry?.status === 'stopped';
+  const isUnfinished =
+    !isEnded && (hasDurableUnfinishedStatus || (!isStopped && Boolean(entry)));
+  const isNeedsAttention = durableExecutionStatus === 'blocked';
+  const canShowRunControls =
+    options?.optimisticRunActive === true ||
+    (!isStopped &&
+      !isEnded &&
+      (!hasDurableStatus || hasDurableExecutionActiveStatus));
   const isAwaitingUserMessage = !isStopped && !isEnded && entry?.awaitingUserMessage === true;
   const hasActiveStatus =
     entry?.status === 'active' && entry?.prewarm !== true && !isAwaitingUserMessage;
@@ -33,10 +65,12 @@ export const deriveSessionActivityState = (
     canShowRunControls &&
     Boolean(
       options?.optimisticRunActive === true ||
-      hasActiveStatus ||
-      entry?.isStreaming === true ||
-      entry?.hasPendingApproval === true ||
-      hasActivePausedAction ||
+      hasDurableExecutionActiveStatus ||
+      (!hasDurableStatus &&
+        (hasActiveStatus ||
+          entry?.isStreaming === true ||
+          entry?.hasPendingApproval === true ||
+          hasActivePausedAction)) ||
       false
     );
 
@@ -44,6 +78,8 @@ export const deriveSessionActivityState = (
     hasSessionRecord: Boolean(entry),
     isStopped,
     isEnded,
+    isUnfinished,
+    isNeedsAttention,
     isAwaitingUserMessage,
     isRunActive,
     canShowRunControls,

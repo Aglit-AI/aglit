@@ -63,6 +63,14 @@ type RemoteSummaryLike = {
   hasPendingApproval?: boolean;
   preview?: string;
   status?: 'active' | 'paused' | 'completed' | string;
+  executionStatus?:
+    | 'running'
+    | 'queued'
+    | 'resuming'
+    | 'interrupted'
+    | 'blocked'
+    | 'completed'
+    | string;
   sessionOwnerToken?: string;
   sessionContext?: P1ChatConversationSummary['sessionContext'];
   recentPreviewFramePath?: string | null;
@@ -264,6 +272,12 @@ const normalizeSummary = (summary: RemoteSummaryLike): P1ChatConversationSummary
     normalizedSessionContext.recentPreviewLatestIsReasoning =
       summary.recentPreviewLatestIsReasoning;
   }
+  if (
+    typeof normalizedSessionContext.executionStatus !== 'string' &&
+    typeof summary.executionStatus === 'string'
+  ) {
+    normalizedSessionContext.executionStatus = summary.executionStatus;
+  }
 
   return {
     id,
@@ -287,6 +301,9 @@ const normalizeSummary = (summary: RemoteSummaryLike): P1ChatConversationSummary
       summary.status === 'active' || summary.status === 'paused' || summary.status === 'completed'
         ? summary.status
         : 'completed',
+    ...(typeof summary.executionStatus === 'string'
+      ? { executionStatus: summary.executionStatus }
+      : {}),
     ...(Object.keys(normalizedSessionContext).length > 0
       ? { sessionContext: normalizedSessionContext }
       : {}),

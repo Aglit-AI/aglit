@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 
 import type { SessionConversation } from '@aglit-ai/types';
+import { useDocumentVisibility } from '../../../hooks/useDocumentVisibility';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 
 export type UseLiveStreamReconcilePollParams = {
@@ -30,8 +31,9 @@ export const useLiveStreamReconcilePoll = ({
   resolvedAgentId,
   hydrateSessionLiveStreams,
 }: UseLiveStreamReconcilePollParams) => {
+  const isDocumentVisible = useDocumentVisibility();
   useEffect(() => {
-    if (!isOpen || storeSessionEnded || storeSessionStopped) {
+    if (!isDocumentVisible || !isOpen || storeSessionEnded || storeSessionStopped) {
       return;
     }
     const targetSessionId = sessionId ?? currentSession?.id ?? storeSessionKey ?? null;
@@ -87,6 +89,7 @@ export const useLiveStreamReconcilePoll = ({
     currentSession?.agentId,
     currentSession?.id,
     hydrateSessionLiveStreams,
+    isDocumentVisible,
     isOpen,
     resolvedAgentId,
     sessionId,

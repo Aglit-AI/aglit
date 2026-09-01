@@ -32,6 +32,7 @@ export type SessionHistoryPaginationState = {
 type UseSessionHistoryParams = {
   agentId: string;
   workspaceId?: string | null;
+  deviceId?: string | null;
   sessionId: string | null;
   resolvedAgentId: string | null | undefined;
   currentSession: SessionConversation | null;
@@ -59,6 +60,7 @@ export const defaultHistoryPaginationState = (): SessionHistoryPaginationState =
 export const useSessionHistory = ({
   agentId,
   workspaceId,
+  deviceId,
   sessionId,
   resolvedAgentId,
   currentSession,
@@ -197,7 +199,8 @@ export const useSessionHistory = ({
                 }
               : {}),
           },
-          workspaceId ?? undefined
+          workspaceId ?? undefined,
+          deviceId ?? undefined
         );
         olderChunk = (runtimeResult as { conversation?: SessionConversation | null }).conversation
           ? ((runtimeResult as { conversation?: SessionConversation | null })
@@ -418,6 +421,8 @@ export const useSessionHistory = ({
     currentSession,
     agentId,
     resolvedAgentId,
+    workspaceId,
+    deviceId,
     historyPaginationBySession,
     setHistoryPaginationBySession,
     olderSessionHistoryPageSize,

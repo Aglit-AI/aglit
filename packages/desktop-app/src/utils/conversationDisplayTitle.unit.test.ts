@@ -1,9 +1,11 @@
 import { describe, expect, it } from '@jest/globals';
 
 import {
+  formatTaskConversationTitle,
   isGenericConversationTitle,
   resolveConversationDisplayTitle,
   softenConversationTitleCaps,
+  taskLabelFromConversationTitle,
 } from './conversationDisplayTitle';
 
 describe('softenConversationTitleCaps', () => {
@@ -58,5 +60,35 @@ describe('resolveConversationDisplayTitle', () => {
       title: 'Repair customer invoice export',
       hasExplicitTitle: true,
     });
+  });
+
+  it('uses the public task id and authoritative task title for task-linked chats', () => {
+    expect(
+      resolveConversationDisplayTitle({
+        title: 'Stale validator chat title',
+        taskId: 'internal-task-id',
+        sessionContext: {
+          ticketId: 'AGLE-2042',
+          task: { name: 'Validate recent chat restoration' },
+          titleSource: 'explicit',
+        },
+      })
+    ).toEqual({
+      title: 'Validate recent chat restoration',
+      hasExplicitTitle: true,
+    });
+  });
+
+  it('removes an existing task prefix from the visible chat title', () => {
+    expect(formatTaskConversationTitle('AGLE-2042', 'AGLE-2042: Validate recent chats')).toBe(
+      'Validate recent chats'
+    );
+  });
+
+  it('removes space-delimited task ids from recent chat search titles', () => {
+    expect(formatTaskConversationTitle('', 'AGLE-1933 real send validation')).toBe(
+      'real send validation'
+    );
+    expect(taskLabelFromConversationTitle('AGLE-1933 real send validation')).toBe('AGLE-1933');
   });
 });

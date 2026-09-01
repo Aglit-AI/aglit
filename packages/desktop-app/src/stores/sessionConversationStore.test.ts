@@ -310,6 +310,51 @@ describe('sessionConversationStore', () => {
     unsubscribe();
   });
 
+  it('does not overflow or notify for equivalent deeply nested cyclic metadata', () => {
+    const sessionId = 'session-deep-cyclic-rebuild';
+    const buildMetadata = () => {
+      const root: Record<string, unknown> = {};
+      let cursor = root;
+      for (let depth = 0; depth < 12_000; depth += 1) {
+        const next: Record<string, unknown> = { depth };
+        cursor.next = next;
+        cursor = next;
+      }
+      cursor.root = root;
+      return root;
+    };
+    const original = makeConversation(sessionId, [
+      {
+        id: `${sessionId}:agent-1:message:1`,
+        role: 'assistant',
+        content: 'Already rendered',
+        timestamp: new Date('2026-08-31T19:00:00.000Z'),
+        metadata: buildMetadata(),
+      },
+    ]);
+    const equivalent = makeConversation(sessionId, [
+      {
+        id: `${sessionId}:agent-1:message:1`,
+        role: 'assistant',
+        content: 'Already rendered',
+        timestamp: new Date('2026-08-31T19:00:00.000Z'),
+        metadata: buildMetadata(),
+      },
+    ]);
+    equivalent.startTime = new Date(original.startTime);
+    equivalent.lastActivity = new Date(original.lastActivity);
+
+    useSessionConversationStore.getState().updateConversation(sessionId, original);
+    const listener = jest.fn();
+    const unsubscribe = useSessionConversationStore.subscribe(listener);
+
+    expect(() =>
+      useSessionConversationStore.getState().updateConversation(sessionId, equivalent)
+    ).not.toThrow();
+    expect(listener).not.toHaveBeenCalled();
+    unsubscribe();
+  });
+
   it('orders a final reply after older reasoning by canonical timeline sequence', () => {
     const sessionId = 'session-causal-final';
     useSessionConversationStore.getState().updateConversation(

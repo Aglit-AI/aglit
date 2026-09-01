@@ -25,6 +25,17 @@ export const getPublicRuntimeUnavailablePollDelay = (failureCount: number): numb
 export const getPublicEmptyStreamPollDelay = (emptyPollCount: number): number =>
   Math.min(30_000, 3_000 * 2 ** Math.min(Math.max(0, emptyPollCount), 4));
 
+export const shouldPollPublicLiveStreamState = ({
+  isPublicLayout,
+  hasUsablePreferredStream,
+  hasSelectedRenderableStream,
+}: {
+  isPublicLayout: boolean;
+  hasUsablePreferredStream: boolean;
+  hasSelectedRenderableStream: boolean;
+}): boolean =>
+  isPublicLayout && !hasUsablePreferredStream && !hasSelectedRenderableStream;
+
 export function shouldKeepDesktopStreamSurfaceMounted({
   stream,
   isPublicLayout,
@@ -495,10 +506,13 @@ export function shouldShowCollapsedStreamPreviews({
   if (isMiniChat) {
     return isExistingRouteChatSession;
   }
-  if (!isPublicLayout || windowed) {
-    return false;
-  }
-  return isExistingRouteChatSession;
+  // The public web/mobile chat already has one canonical stream surface. Rendering the
+  // historical collapsed-preview rail here duplicates browser/desktop viewers for every
+  // stream in the session, including while the rail is merely acting as navigation. A single
+  // busy session can therefore keep several WebRTC decoders and image previews resident in
+  // one tab. Keep compact previews only for native mini-chat windows, where they are the
+  // primary stream destination.
+  return false;
 }
 
 export function getPersistedLastLiveStreamId(sessionId: string | null | undefined): string | null {

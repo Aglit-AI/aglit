@@ -108,8 +108,12 @@ export const useChatStreamEventSubscription = (
           return;
         }
         for (const envelope of nextEvents) {
-          handler(envelope);
+          // Claim the event before invoking consumers. A terminal-event handler can
+          // synchronously publish a follow-up update, which re-enters this subscriber.
+          // Leaving the cursor behind until after the callback makes that nested publish
+          // replay the same session_stop/session_end event until the stack overflows.
           cursorRef.current = envelope.id;
+          handler(envelope);
         }
       }
     );

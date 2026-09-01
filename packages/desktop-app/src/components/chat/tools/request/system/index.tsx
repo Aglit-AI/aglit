@@ -2061,7 +2061,12 @@ export const CreateOrUpdateTaskRequest = memo(({ args }: ToolRequestProps) => {
   const nextRunAt = args.nextRunAt as string | undefined;
   const search = args.search as string | undefined;
   const reason = args.x_aglit_ai_tool_reason as string | undefined;
+  const objective = typeof args.objective === 'string' ? args.objective.trim() : '';
   const followUp = typeof args.message === 'string' ? args.message.trim() : '';
+  const continuationTaskId =
+    typeof args.task_id === 'string' ? args.task_id : (args.taskId as string | undefined);
+  const continuationSessionId =
+    typeof args.session_id === 'string' ? args.session_id : (args.sessionId as string | undefined);
   const triggerJson = formatJsonBlock(trigger, 1000);
   const sequenceJson = formatJsonBlock(sequence, 1000);
   const title =
@@ -2069,7 +2074,7 @@ export const CreateOrUpdateTaskRequest = memo(({ args }: ToolRequestProps) => {
     action === 'create_ephemeral_native_link_task'
       ? 'Create Link Task'
       : action === 'continue'
-        ? 'Check Existing Tasks'
+        ? 'Search Existing Tasks'
         : action === 'clone'
           ? t('toolRequest.cloneTask')
           : taskId
@@ -2088,12 +2093,30 @@ export const CreateOrUpdateTaskRequest = memo(({ args }: ToolRequestProps) => {
       </div>
       {reason && <div className="text-xs italic text-muted-foreground">{reason}</div>}
       {description && <div className="text-xs text-foreground">{description}</div>}
-      {action === 'continue' && followUp ? (
-        <div className="whitespace-pre-wrap rounded border border-border/70 bg-background/60 px-2 py-1.5 text-xs text-foreground">
-          {followUp}
+      {action === 'continue' && (objective || (categories && categories.length > 0)) ? (
+        <div className="space-y-1.5 rounded border border-border/70 bg-background/60 px-2 py-1.5">
+          <div className="text-[11px] font-medium text-muted-foreground">Search terms</div>
+          {objective ? (
+            <div className="whitespace-pre-wrap text-xs text-foreground">{objective}</div>
+          ) : null}
+          {categories && categories.length > 0 ? (
+            <div className="flex flex-wrap gap-1.5 text-[11px]">
+              {categories.map(category => (
+                <span
+                  key={category as string}
+                  className="rounded-full border border-sky-500/25 bg-sky-500/10 px-2 py-0.5 text-sky-700 dark:text-sky-300"
+                >
+                  {String(category)}
+                </span>
+              ))}
+            </div>
+          ) : null}
         </div>
       ) : null}
-      {categories && categories.length > 0 && (
+      {action === 'continue' && followUp && followUp !== objective ? (
+        <KeyValueRow label="Follow-up message" value={followUp} />
+      ) : null}
+      {action !== 'continue' && categories && categories.length > 0 && (
         <div className="flex flex-wrap gap-2 text-[11px]">
           {categories.map(category => (
             <span
@@ -2108,7 +2131,21 @@ export const CreateOrUpdateTaskRequest = memo(({ args }: ToolRequestProps) => {
       <KeyValueGrid
         rows={[
           { label: t('toolRequest.labels.action'), value: action },
-          { label: t('toolRequest.labels.taskId'), value: taskId, mono: true },
+          {
+            label: t('toolRequest.labels.taskId'),
+            value: action === 'continue' ? undefined : taskId,
+            mono: true,
+          },
+          {
+            label: 'Exact task filter',
+            value: action === 'continue' ? continuationTaskId : undefined,
+            mono: true,
+          },
+          {
+            label: 'Exact session filter',
+            value: action === 'continue' ? continuationSessionId : undefined,
+            mono: true,
+          },
           { label: t('toolRequest.labels.cloneFrom'), value: cloneFrom, mono: true },
           { label: t('toolRequest.labels.status'), value: status },
           { label: t('toolRequest.labels.nextRun'), value: nextRunAt, mono: true },

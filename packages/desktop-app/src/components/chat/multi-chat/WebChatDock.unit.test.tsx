@@ -56,6 +56,7 @@ jest.mock('./MiniChatSettingsPopover', () => ({
 
 jest.mock('../../../hooks/usePersistedTaskTitle', () => ({
   usePersistedTaskTitle: () => ({ data: '' }),
+  usePersistedTaskMetadata: () => ({ data: undefined }),
 }));
 
 jest.mock('../../../api/runtime-api', () => ({
@@ -92,8 +93,9 @@ jest.mock('../../../stores/sessionConversationStore', () => ({
 }));
 
 jest.mock('../../../stores/sessionStreamingStore', () => ({
+  deriveSessionActivityState: () => ({ isRunActive: false }),
   useSessionStreamingStore: (selector: (state: unknown) => unknown) =>
-    selector({ activeSessions: {} }),
+    selector({ activeSessions: {}, isActive: () => false }),
 }));
 
 const mockUpdateChat = jest.fn();
@@ -136,7 +138,8 @@ describe('WebChatDock presentation handoff', () => {
       'session-1',
       'agent-1',
       expect.objectContaining({ includeMessages: true }),
-      'workspace-1'
+      'workspace-1',
+      'device-1'
     );
   });
 
@@ -160,7 +163,8 @@ describe('WebChatDock presentation handoff', () => {
         'session-1',
         'agent-1',
         expect.objectContaining({ includeMessages: true }),
-        'workspace-1'
+        'workspace-1',
+        'device-1'
       );
       expect(mockUpdateConversation).toHaveBeenCalledWith('session-1', hydrated);
       expect(mockMarkConversationHydrated).toHaveBeenCalledWith('session-1');
@@ -241,7 +245,7 @@ describe('WebChatDock presentation handoff', () => {
     expect(mockGetChat).toHaveBeenCalledTimes(1);
   });
 
-  it('removes a persisted blank shell when its authoritative runtime no longer has the session', async () => {
+  it('preserves a persisted open chat across a remote 404 during refresh', async () => {
     const onClose = jest.fn();
     mockCachedConversation = { messages: [] };
     mockGetChat.mockRejectedValueOnce(
@@ -250,7 +254,56 @@ describe('WebChatDock presentation handoff', () => {
 
     render(<WebChatDock chats={[chat]} onClose={onClose} onExpand={jest.fn()} />);
 
-    await waitFor(() => expect(onClose).toHaveBeenCalledWith(chat));
+    await waitFor(() => expect(mockGetChat).toHaveBeenCalledTimes(1));
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('keeps a newly created empty chat mounted across a transient authoritative 404', async () => {
+    const onClose = jest.fn();
+    mockCachedConversation = { messages: [] };
+    mockGetChat.mockRejectedValueOnce(
+      Object.assign(new Error('Conversation not found'), { status: 404 })
+    );
+    useRemoteNewChatLaunchStore.getState().setPendingLaunch({
+      sessionId: chat.sessionId,
+      agentId: chat.agentId,
+      workspaceId: chat.workspaceId ?? null,
+      message: '',
+      attachments: null,
+      clientMessageId: null,
+      dispatchState: 'dispatching',
+      createdAt: Date.now(),
+    });
+
+    const view = render(<WebChatDock chats={[chat]} onClose={onClose} onExpand={jest.fn()} />);
+
+    await waitFor(() => expect(mockGetChat).toHaveBeenCalledTimes(1));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(view.getByTestId('chat-dialog-probe')).toBeTruthy();
+  });
+
+  it('clears an empty launch marker after authoritative hydration succeeds', async () => {
+    mockCachedConversation = { messages: [] };
+    mockGetChat.mockResolvedValueOnce({
+      success: true,
+      conversation: { id: chat.sessionId, agentId: chat.agentId, messages: [] },
+    });
+    useRemoteNewChatLaunchStore.getState().setPendingLaunch({
+      sessionId: chat.sessionId,
+      agentId: chat.agentId,
+      workspaceId: chat.workspaceId ?? null,
+      message: '',
+      attachments: null,
+      clientMessageId: null,
+      dispatchState: 'dispatching',
+      createdAt: Date.now(),
+    });
+
+    render(<WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />);
+
+    await waitFor(() =>
+      expect(useRemoteNewChatLaunchStore.getState().peekLaunch(chat.sessionId)).toBeNull()
+    );
   });
 
   it('preserves the known agent participant while reconciling missing backend agent metadata', () => {
@@ -315,17 +368,54 @@ describe('WebChatDock presentation handoff', () => {
       participants: [{ id: 'agent-1', name: 'Milly' }],
     };
 
-    const { getByLabelText, getByText } = render(
+    const { getAllByText, getByLabelText } = render(
       <WebChatDock chats={[millyChat]} onClose={jest.fn()} onExpand={jest.fn()} />
     );
 
-    expect(getByText('Milly')).toBeTruthy();
+    expect(getAllByText('Milly').length).toBeGreaterThan(0);
     expect(getByLabelText('Chat participants').textContent).toBe('MI');
     expect(mockUpdateChat).toHaveBeenCalledWith(
       'session-1',
       expect.objectContaining({
         participants: expect.arrayContaining([
           expect.objectContaining({ id: 'agent-1', name: 'Milly' }),
+        ]),
+      })
+    );
+  });
+
+  it('preserves descriptor agentId=agle-agent after hydration returns agentId=current-shell-agent', () => {
+    mockStoredAgentName = 'Egllt';
+    mockConversation = {
+      agentId: 'current-shell-agent',
+      agentName: 'Egllt',
+      messages: [{}],
+      sessionContext: {},
+      title: '',
+    };
+    mockCachedConversation = mockConversation;
+    const agleChat: MiniChatDescriptor = {
+      ...chat,
+      agentId: 'agle-agent',
+      deviceId: 'device-agle',
+      title: '',
+      hasExplicitTitle: false,
+      participants: [{ id: 'agle-agent', name: 'Agle' }],
+    };
+
+    const { getAllByText, getByLabelText, queryByText } = render(
+      <WebChatDock chats={[agleChat]} onClose={jest.fn()} onExpand={jest.fn()} />
+    );
+
+    expect(getAllByText('Agle').length).toBeGreaterThan(0);
+    expect(queryByText('Egllt')).toBeNull();
+    expect(getByLabelText('Chat participants').textContent).toBe('AG');
+    expect(mockUpdateChat).toHaveBeenCalledWith(
+      'session-1',
+      expect.objectContaining({
+        agentId: 'agle-agent',
+        participants: expect.arrayContaining([
+          expect.objectContaining({ id: 'agle-agent', name: 'Agle' }),
         ]),
       })
     );
@@ -564,6 +654,27 @@ describe('WebChatDock presentation handoff', () => {
         onClose={jest.fn()}
         onExpand={jest.fn()}
       />
+    );
+
+    expect(scrollTo).toHaveBeenCalledWith({ left: 760, behavior: 'smooth' });
+  });
+
+  it('reveals an existing chat when reopening moves it to the right edge', () => {
+    const secondChat: MiniChatDescriptor = {
+      ...chat,
+      sessionId: 'session-2',
+      title: 'Second visible chat',
+    };
+    const { getByRole, rerender } = render(
+      <WebChatDock chats={[chat, secondChat]} onClose={jest.fn()} onExpand={jest.fn()} />
+    );
+    const dock = getByRole('region', { name: 'Open chats' });
+    const scrollTo = jest.fn();
+    Object.defineProperty(dock, 'scrollWidth', { configurable: true, value: 760 });
+    Object.defineProperty(dock, 'scrollTo', { configurable: true, value: scrollTo });
+
+    rerender(
+      <WebChatDock chats={[secondChat, chat]} onClose={jest.fn()} onExpand={jest.fn()} />
     );
 
     expect(scrollTo).toHaveBeenCalledWith({ left: 760, behavior: 'smooth' });

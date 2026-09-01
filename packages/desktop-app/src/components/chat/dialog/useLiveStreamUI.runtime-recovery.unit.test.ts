@@ -3,6 +3,7 @@ import {
   getPublicRuntimeUnavailablePollDelay,
   resolveOpenStreamState,
   shouldKeepDesktopStreamSurfaceMounted,
+  shouldPollPublicLiveStreamState,
 } from './useLiveStreamUIHelpers';
 
 describe('public live-stream runtime recovery polling', () => {
@@ -13,6 +14,23 @@ describe('public live-stream runtime recovery polling', () => {
     expect(getPublicEmptyStreamPollDelay(1)).toBe(6_000);
     expect(getPublicEmptyStreamPollDelay(4)).toBe(30_000);
     expect(getPublicEmptyStreamPollDelay(20)).toBe(30_000);
+  });
+
+  it('stops state recovery polling once a selected stream can render', () => {
+    expect(
+      shouldPollPublicLiveStreamState({
+        isPublicLayout: true,
+        hasUsablePreferredStream: false,
+        hasSelectedRenderableStream: true,
+      })
+    ).toBe(false);
+    expect(
+      shouldPollPublicLiveStreamState({
+        isPublicLayout: true,
+        hasUsablePreferredStream: false,
+        hasSelectedRenderableStream: false,
+      })
+    ).toBe(true);
   });
 
   it('keeps an opened desktop surface mounted when provider/runtime status stops', () => {

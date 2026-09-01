@@ -46,6 +46,26 @@ export const requesterEmailFromSession = (sessionContext: unknown): string | nul
   );
 };
 
+export const ticketLabelFromSession = (sessionContext: unknown): string | null => {
+  const context =
+    sessionContext && typeof sessionContext === 'object'
+      ? (sessionContext as Record<string, unknown>)
+      : null;
+  if (!context) {
+    return null;
+  }
+  const task =
+    context.task && typeof context.task === 'object'
+      ? (context.task as Record<string, unknown>)
+      : null;
+  for (const value of [context.ticketId, context.ticket_id, task?.ticketId, task?.ticket_id]) {
+    if (typeof value === 'string' && value.trim()) {
+      return value.trim();
+    }
+  }
+  return null;
+};
+
 export const participantsFromSession = ({
   agentId,
   agentName,

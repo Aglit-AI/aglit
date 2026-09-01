@@ -18,7 +18,7 @@ const createExecution = (actionLabel: string, toolReason: string): ToolExecution
 describe('resolveToolReason canonical action labels', () => {
   it.each([
     ['Task Create', 'Creating an item'],
-    ['Task Continuation Check', 'Continue'],
+    ['Search Existing Tasks', 'Continue'],
   ])('prefers the branded canonical action label %s over reason %s', (actionLabel, toolReason) => {
     expect(resolveToolReason(createExecution(actionLabel, toolReason))).toBe(actionLabel);
   });

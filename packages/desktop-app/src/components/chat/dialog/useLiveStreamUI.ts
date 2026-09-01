@@ -55,6 +55,7 @@ import {
   resolvePendingStreamActivation,
   resolveStreamEntryRecency,
   shouldKeepDesktopStreamSurfaceMounted,
+  shouldPollPublicLiveStreamState,
   toIdentifierString,
   usePreferredPublicVisualStream,
   WINDOWED_PERSISTED_RESTORE_MIN_WIDTH_PX,
@@ -645,6 +646,20 @@ export function useLiveStreamUI({
   const hasUsableEffectivePreferredPublicVisualStream = isUsablePublicPreferredStream(
     effectivePreferredPublicVisualStream
   );
+  const hasSelectedRenderablePublicStream = useMemo(
+    () =>
+      Boolean(
+        activeStreamId &&
+          orderedStreams.some(
+            stream =>
+              stream.streamId === activeStreamId &&
+              !isTerminalStream(stream) &&
+              !isFileStream(stream) &&
+              canRenderInLiveStreamSurface(stream)
+          )
+      ),
+    [activeStreamId, orderedStreams]
+  );
 
   useEffect(() => {
     if (!isPublicLayout) {
@@ -657,7 +672,13 @@ export function useLiveStreamUI({
     if (!targetSessionId || !targetAgentId) {
       return;
     }
-    if (hasUsableEffectivePreferredPublicVisualStream) {
+    if (
+      !shouldPollPublicLiveStreamState({
+        isPublicLayout,
+        hasUsablePreferredStream: hasUsableEffectivePreferredPublicVisualStream,
+        hasSelectedRenderableStream: hasSelectedRenderablePublicStream,
+      })
+    ) {
       return;
     }
 
@@ -767,6 +788,7 @@ export function useLiveStreamUI({
     };
   }, [
     agentId,
+    hasSelectedRenderablePublicStream,
     hasUsableEffectivePreferredPublicVisualStream,
     isPublicLayout,
     normalizePublicStateStream,

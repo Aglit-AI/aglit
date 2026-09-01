@@ -16,8 +16,43 @@ describe('RecentConversationsPanel dock identity styling', () => {
 });
 
 describe('RecentConversationsPanel task promotion', () => {
-  it('defaults chat recents to hiding durable task-linked sessions', () => {
-    expect(source).toContain('includeTaskConversations = false');
+  it('keeps durable task-linked sessions visible in recents', () => {
+    expect(source).toContain('includeTaskConversations = true');
     expect(source).toContain('isTaskLinkedConversation(entry.summary');
+  });
+
+  it('keeps task ids out of titles and renders them in row metadata', () => {
+    expect(source).toContain('title: taskTitle || resolveRowTitle(summary, summary.title)');
+    expect(source).toContain('taskPresentation?.ticketLabel?.trim()');
+    expect(source).toContain('requesterEmailFromSession(summary.sessionContext)');
+    expect(source).toContain('rowMetadata.map((value, index)');
+    expect(source).toContain('...customEntries.map(entry => entry.summary)');
+    expect(source).toContain('...searchResults.map(result => ({');
+    expect(source).toContain('taskLabelFromConversationTitle(result.title)');
+    expect(source).toContain('searchMetadata.map((value, index)');
+    expect(source.indexOf('const [searchResults')).toBeLessThan(
+      source.indexOf('const taskPresentationCandidates')
+    );
+  });
+
+  it('reconciles identical durable summaries only once', () => {
+    expect(source).toContain('reconciledDurableSessionKeysRef');
+    expect(source).toContain(
+      'reconciledDurableSessionKeysRef.current.get(summary.id) === reconciliationKey'
+    );
+    expect(source).toContain(
+      'reconciledDurableSessionKeysRef.current.set(summary.id, reconciliationKey)'
+    );
+  });
+});
+
+describe('RecentConversationsPanel responsive actions', () => {
+  it('only offers active-session mini chats when floating chats are supported', () => {
+    expect(source).toContain(
+      "import { isFloatingChatViewport } from '../constants/responsiveLayout'"
+    );
+    expect(source).toContain('const supportsFloatingChats = useSupportsFloatingChats();');
+    expect(source).toContain('{supportsFloatingChats ? (');
+    expect(source).toContain('data-testid="open-active-session-mini-chats"');
   });
 });

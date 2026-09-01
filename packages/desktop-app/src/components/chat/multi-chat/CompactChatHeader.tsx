@@ -2,6 +2,7 @@ import type { KeyboardEvent } from 'react';
 
 import { Maximize2, Minimize2, User, X } from 'lucide-react';
 
+import { usePersistedTaskMetadata } from '../../../hooks/usePersistedTaskTitle';
 import {
   type MiniChatDescriptor,
   type MiniChatParticipant,
@@ -78,13 +79,19 @@ export function CompactChatHeader({
   onRestore,
   onClose,
 }: CompactChatHeaderProps) {
+  const { data: persistedTaskMetadata } = usePersistedTaskMetadata({
+    taskId: chat.taskId,
+    agentId: chat.agentId,
+    workspaceId: chat.workspaceId,
+    deviceId: chat.deviceId,
+  });
   const employeeName = chat.participants[0]?.name?.trim() || '';
   const title = chat.title.trim() || employeeName || 'Assistant';
-  const ticketLabel = chat.ticketLabel?.trim() || chat.taskId?.trim() || '';
-  const requesterEmail = chat.requestedByEmail?.trim().toLowerCase() || '';
-  const fixedMetaLabel = [ticketLabel ? `Task ${ticketLabel}` : '', employeeName]
-    .filter(Boolean)
-    .join(' • ');
+  const ticketLabel =
+    persistedTaskMetadata?.ticketLabel || chat.ticketLabel?.trim() || chat.taskId?.trim() || '';
+  const requesterEmail =
+    persistedTaskMetadata?.requestedByEmail || chat.requestedByEmail?.trim().toLowerCase() || '';
+  const fixedMetaLabel = [ticketLabel, employeeName].filter(Boolean).join(' • ');
   const hasMetaLabel = Boolean(fixedMetaLabel || requesterEmail);
   const isMini = density === 'mini';
   const isMinimizedBar = Boolean(onRestore) && !onExpand && !onMinimize;

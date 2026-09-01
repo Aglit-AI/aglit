@@ -18,7 +18,10 @@ import { usePersistedTaskTitle } from '../../../hooks/usePersistedTaskTitle';
 import { useAgentStore } from '../../../stores/agentStore';
 import { useRemoteNewChatLaunchStore } from '../../../stores/remoteNewChatLaunchStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
-import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
+import {
+  deriveSessionActivityState,
+  useSessionStreamingStore,
+} from '../../../stores/sessionStreamingStore';
 import {
   type MiniChatDescriptor,
   resolveMiniChatTitle,
@@ -103,7 +106,16 @@ const MiniChat = memo(function MiniChat({
     state => state.agents.find(candidate => candidate.id === chat.agentId) ?? null
   );
   const activeSession = useSessionStreamingStore(state => state.activeSessions[chat.sessionId]);
-  const isSessionActive = useSessionStreamingStore(state => state.isActive(chat.sessionId));
+  const conversationContext = conversation?.sessionContext as Record<string, unknown> | undefined;
+  const conversationExecutionStatus =
+    typeof conversationContext?.executionStatus === 'string'
+      ? conversationContext.executionStatus
+      : undefined;
+  const isSessionActive = deriveSessionActivityState({
+    ...activeSession,
+    executionStatus:
+      conversationExecutionStatus ?? activeSession?.executionStatus,
+  }).isRunActive;
   const linkedTaskId = resolveSessionTaskId(conversation) || chat.taskId || null;
   const { data: persistedTaskTitle = '' } = usePersistedTaskTitle({
     taskId: linkedTaskId,
@@ -134,8 +146,6 @@ const MiniChat = memo(function MiniChat({
     chat.workspaceId ?? null,
   ]);
   const hasAuthoritativeConversation = authoritativeHydrationScopeKey === hydrationScopeKey;
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
   // ChatDialog clears the launch payload as soon as it accepts the initial message. Keep the
   // shell alive across that handoff: the authoritative conversation/live echo can arrive on a
   // later render, especially through a remote runtime.
@@ -256,7 +266,8 @@ const MiniChat = memo(function MiniChat({
             toolExecutionLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
             toolExecutionOffset: 0,
           },
-          chat.workspaceId
+          chat.workspaceId,
+          chat.deviceId
         )
       )
       .then(result => {
@@ -274,19 +285,21 @@ const MiniChat = memo(function MiniChat({
         const store = useSessionConversationStore.getState();
         store.updateConversation(chat.sessionId, hydrated);
         store.markConversationHydrated(chat.sessionId);
+        const launchStore = useRemoteNewChatLaunchStore.getState();
+        const hydrationLaunch = launchStore.peekLaunch(chat.sessionId);
+        if (
+          hydrationLaunch?.dispatchState === 'dispatching' &&
+          !hydrationLaunch.clientMessageId &&
+          !hydrationLaunch.message.trim()
+        ) {
+          launchStore.clearLaunch(chat.sessionId);
+        }
       })
       .catch(error => {
-        if (
-          !cancelled &&
-          !launchInitiatedRef.current &&
-          isMissingMiniChatConversationError(error)
-        ) {
-          // Dock descriptors outlive runtime generations in localStorage. If the selected
-          // device/runtime authoritatively does not own that session, retaining the descriptor
-          // creates a permanent blank chat shell that can never hydrate.
-          onCloseRef.current(chat);
-          return;
-        }
+        // Open-chat layout is user state. A remote 404 is not safe deletion evidence: during
+        // refresh it can come from an unready runtime generation, stale auth binding, or a
+        // temporarily incomplete remote index. Keep the persisted descriptor and cached history;
+        // only an explicit user close may remove it from the dock.
         console.warn('[WebChatDock] Failed to hydrate mini chat', {
           sessionId: chat.sessionId,
           error: error instanceof Error ? error.message : String(error),
@@ -322,7 +335,11 @@ const MiniChat = memo(function MiniChat({
       (typeof context?.ticketId === 'string' && context.ticketId.trim()) ||
       chat.ticketLabel ||
       null;
-    const resolvedAgentId = conversation.agentId?.trim() || chat.agentId;
+    // A dock descriptor is already bound to the device/workspace/agent scope that created it.
+    // Hydration can arrive while the shell is switching to another employee whose runtime uses
+    // a different agent identity. Never let that unrelated shell metadata retarget or relabel an
+    // existing windowed chat.
+    const resolvedAgentId = chat.agentId.trim() || conversation.agentId?.trim() || chat.agentId;
     const existingAgentName =
       chat.participants.find(participant => participant.id === resolvedAgentId)?.name?.trim() || '';
     const resolvedAgentName = resolveMiniChatAgentName({
@@ -373,12 +390,12 @@ const MiniChat = memo(function MiniChat({
       sessionContext: conversation.sessionContext,
       taskId: linkedTaskId,
       fallbackTitle: persistedTaskTitle || chat.title,
-      agentId: conversation.agentId || chat.agentId,
+      agentId: chat.agentId,
       agentName: conversation.agentName,
     });
     return {
       ...chat,
-      agentId: metadata.agentId || chat.agentId,
+      agentId: chat.agentId,
       title: metadata.title,
       hasExplicitTitle: metadata.hasExplicitTitle,
     };
@@ -485,6 +502,7 @@ export function WebChatDock({ chats, onClose, onExpand }: WebChatDockProps) {
   );
   const scrollContainerRef = useRef<HTMLElement | null>(null);
   const previousChatIdsRef = useRef(new Set(chats.map(chat => chat.sessionId)));
+  const previousLastChatIdRef = useRef(chats.at(-1)?.sessionId ?? null);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -508,9 +526,13 @@ export function WebChatDock({ chats, onClose, onExpand }: WebChatDockProps) {
   useLayoutEffect(() => {
     const previousChatIds = previousChatIdsRef.current;
     const hasNewChat = chats.some(chat => !previousChatIds.has(chat.sessionId));
+    const lastChatId = chats.at(-1)?.sessionId ?? null;
+    const hasReorderedRightmostChat =
+      chats.length === previousChatIds.size && lastChatId !== previousLastChatIdRef.current;
     previousChatIdsRef.current = new Set(chats.map(chat => chat.sessionId));
+    previousLastChatIdRef.current = lastChatId;
 
-    if (!hasNewChat) {
+    if (!hasNewChat && !hasReorderedRightmostChat) {
       return;
     }
 

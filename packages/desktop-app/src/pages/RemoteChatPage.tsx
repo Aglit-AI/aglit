@@ -94,6 +94,7 @@ import {
 } from '../stores/webChatDockStore';
 import type { ApiAgent } from '../types/api';
 import { hasMobileRemoteAuthMaterial } from '../utils/mobileEmbed';
+import { resolveSessionTaskId } from '../utils/persistedTaskTitle';
 import {
   conflictsWithConcreteRemoteChatSession,
   resolveRemoteChatSessionId,
@@ -106,6 +107,7 @@ import {
 } from '../utils/remoteScopedNavigation';
 import { buildRemoteWorkspaceAuthQuery } from '../utils/remoteWorkspaceAuthParams';
 import { decodeScenarioContextParam, runAgentScenario } from '../utils/scenarios';
+import { requesterEmailFromSession, ticketLabelFromSession } from '../utils/sessionParticipants';
 import { markOptimisticRemoteSessionActive } from '../utils/sessionStreaming';
 import { deleteApiKey, hasCryptoKey } from '../utils/symmetricCrypto';
 
@@ -1362,26 +1364,29 @@ export function RemoteChatPage({
     if (!sessionId) {
       return null;
     }
+    const conversationRecord = sessionConversation as
+      | (SessionConversation & { taskId?: string | null })
+      | undefined;
+    const taskId = resolveSessionTaskId(conversationRecord) || null;
+    const ticketLabel = ticketLabelFromSession(conversationRecord?.sessionContext);
+    const requestedByEmail = requesterEmailFromSession(conversationRecord?.sessionContext);
     const existing = dockChats.find(chat => chat.sessionId === sessionId);
     if (existing) {
       const resolvedEmployeeName = employeeName?.trim();
-      if (!resolvedEmployeeName) {
-        return existing;
-      }
       return {
         ...existing,
-        participants: existing.participants.map((participant, index) =>
-          index === 0 ? { ...participant, name: resolvedEmployeeName } : participant
-        ),
+        participants: resolvedEmployeeName
+          ? existing.participants.map((participant, index) =>
+              index === 0 ? { ...participant, name: resolvedEmployeeName } : participant
+            )
+          : existing.participants,
+        taskId: existing.taskId?.trim() || taskId,
+        ticketLabel: existing.ticketLabel?.trim() || ticketLabel,
+        requestedByEmail: existing.requestedByEmail?.trim() || requestedByEmail,
       };
     }
     const agentId = (agent?.id ?? remoteRouteAgentId ?? 'assistant').trim();
     const participantName = employeeName?.trim() || agent?.name?.trim() || 'Assistant';
-    const conversationRecord = sessionConversation as
-      | (SessionConversation & { taskId?: string | null })
-      | undefined;
-    const taskId =
-      (typeof conversationRecord?.taskId === 'string' && conversationRecord.taskId.trim()) || null;
     const title = resolveMiniChatTitle(
       conversationRecord?.title,
       conversationRecord?.sessionContext,
@@ -1394,6 +1399,8 @@ export function RemoteChatPage({
       hasExplicitTitle: title.hasExplicitTitle,
       participants: [{ id: agentId, name: participantName }],
       taskId,
+      ticketLabel,
+      requestedByEmail,
       workspaceId: effectiveWorkspaceId,
       deviceId: remoteRouteDeviceId,
       returnView: 'new-chat',
@@ -4527,7 +4534,12 @@ export function RemoteChatPage({
 
       if (
         typeof window !== 'undefined' &&
-        conflictsWithConcreteRemoteChatSession(window.location.pathname, trimmed)
+        conflictsWithConcreteRemoteChatSession(
+          window.location.pathname,
+          trimmed,
+          remoteRouteSessionId,
+          sessionIdParamRef.current
+        )
       ) {
         console.log('[RemoteChatPage] Ignoring stale session update that conflicts with route', {
           pathname: window.location.pathname,
@@ -4574,7 +4586,14 @@ export function RemoteChatPage({
 
       notifyRemoteChatSessionChanged(trimmed, agent?.id || agentId || null);
     },
-    [agent?.id, agentId, launchPendingScenario, remoteScopeWorkspaceId, replaceRemoteRoute]
+    [
+      agent?.id,
+      agentId,
+      launchPendingScenario,
+      remoteRouteSessionId,
+      remoteScopeWorkspaceId,
+      replaceRemoteRoute,
+    ]
   );
 
   useEffect(() => {
@@ -5311,9 +5330,9 @@ export function RemoteChatPage({
       );
     };
 
-    // Paint the cached/placeholder snapshot immediately. The bounded initial page refreshes
-    // in the background; stream/runtime readiness must not hide already available chat data.
-    const shouldBlockOnInitialPreload = false;
+    // A concrete hosted route must not paint a placeholder as if it were authoritative history.
+    // Keep the existing shell mounted while the bounded initial page hydrates.
+    const shouldBlockOnInitialPreload = true;
     setInitialSessionSnapshot(preloadSnapshot);
     setIsInitialSessionSnapshotReady(!shouldBlockOnInitialPreload);
     setIsInitialSessionSnapshotLoading(shouldBlockOnInitialPreload);
@@ -5423,14 +5442,18 @@ export function RemoteChatPage({
           return;
         }
         if (conversation) {
-          setInitialSessionSnapshot({
+          const normalizedConversation = {
             ...conversation,
             agentName:
               normalizeRemoteAgentDisplayName(conversation.agentName) ??
               conversation.agentName ??
               agent?.name ??
               placeholderAgentId,
-          });
+          };
+          useSessionConversationStore
+            .getState()
+            .updateConversation(normalizedConversation.id, normalizedConversation);
+          setInitialSessionSnapshot(normalizedConversation);
         } else {
           setInitialSessionSnapshot(preloadSnapshot);
         }
@@ -6219,10 +6242,12 @@ export function RemoteChatPage({
         </main>
       ) : showBootstrapLoading ? (
         sessionIdParam ? (
-          <RemoteWorkspaceLoadingState
-            title="Loading conversation"
-            subtitle="Connecting to the selected device"
-          />
+          <div className="flex min-h-0 flex-1" role="status" aria-live="polite">
+            <RemoteWorkspaceLoadingState
+              title="Loading conversation"
+              subtitle="Connecting to the selected device"
+            />
+          </div>
         ) : shouldUseStartupSplashLoader && !suppressEmbeddedLoadingChrome ? (
           <div className="flex flex-1" aria-hidden="true" />
         ) : (

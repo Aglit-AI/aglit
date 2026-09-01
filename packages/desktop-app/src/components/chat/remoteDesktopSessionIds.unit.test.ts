@@ -12,24 +12,24 @@ const streamOnlySessionIdFor = (deviceId: string): string =>
   `stream-only-${WORKSPACE_ID}-${deviceId}-aglit-agle-agent`;
 
 describe('resolveSelectedRemoteDesktopDeviceId', () => {
-  it('prefers the header selection over a lagging route or scope device', () => {
+  it('prefers the explicit route over a lagging header or scope device', () => {
     expect(
       resolveSelectedRemoteDesktopDeviceId({
         headerDeviceId: MILLY_DEVICE_ID,
         routeDeviceId: AGLE_DEVICE_ID,
         scopeDeviceId: AGLE_DEVICE_ID,
       })
-    ).toBe(MILLY_DEVICE_ID);
+    ).toBe(AGLE_DEVICE_ID);
   });
 
-  it('falls back to the route, then the scope store, when the header is empty', () => {
+  it('falls back to the header, then the scope store, when the route is empty', () => {
     expect(
       resolveSelectedRemoteDesktopDeviceId({
-        headerDeviceId: '  ',
-        routeDeviceId: AGLE_DEVICE_ID,
-        scopeDeviceId: MILLY_DEVICE_ID,
+        headerDeviceId: MILLY_DEVICE_ID,
+        routeDeviceId: '  ',
+        scopeDeviceId: AGLE_DEVICE_ID,
       })
-    ).toBe(AGLE_DEVICE_ID);
+    ).toBe(MILLY_DEVICE_ID);
     expect(
       resolveSelectedRemoteDesktopDeviceId({
         headerDeviceId: null,

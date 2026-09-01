@@ -109,8 +109,12 @@ const readExecution = (execution: ToolExecutionRecord) => {
   const request = asRecord(asRecord(executionRecord.fullToolData)?.request);
   const requestArgs = asRecord(request?.arguments);
   const requestProof = asRecord(requestArgs?.proof);
-  const resultProof = asRecord(asRecord(result?._meta)?.proof);
-  const responseProof = asRecord(asRecord(fullResponse?._meta)?.proof);
+  const resultMeta = asRecord(result?._meta);
+  const responseMeta = asRecord(fullResponse?._meta);
+  const resultProof =
+    asRecord(asRecord(resultMeta?.result)?.proof) ?? asRecord(resultMeta?.proof);
+  const responseProof =
+    asRecord(asRecord(responseMeta?.result)?.proof) ?? asRecord(responseMeta?.proof);
   const toolName = pickString(execution.toolName, request?.toolName);
   const action = pickString(args?.action, requestArgs?.action);
   const explicitProofPath = pickString(

@@ -1,7 +1,5 @@
 import { useCallback } from 'react';
 
-import { requestOpenActiveSessionMiniChats } from '../multi-chat/openActiveSessionMiniChats';
-
 type RemoteUiEventData = {
   streamId?: string;
   webrtcSessionId?: string;
@@ -103,9 +101,6 @@ export const useRemoteUiBridgeEvents = (_params?: { readonly enabled?: boolean }
         );
       }
 
-      if (event.type === 'open_active_sessions_as_mini_chats') {
-        requestOpenActiveSessionMiniChats();
-      }
     },
     []
   );

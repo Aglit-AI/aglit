@@ -791,7 +791,7 @@ describe('useLiveStreamUI helper logic', () => {
     expect(result.map(stream => stream.streamId)).toEqual(['display-1', 'browser-1']);
   });
 
-  it('shows collapsed stream previews above existing public text chats', () => {
+  it('does not duplicate stream previews above existing public text chats', () => {
     expect(
       shouldShowCollapsedStreamPreviews({
         isVoiceMode: false,
@@ -799,7 +799,7 @@ describe('useLiveStreamUI helper logic', () => {
         isExistingRouteChatSession: true,
         hasVisibleChatMessages: true,
       })
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it('routes collapsed preview clicks to focus, terminal dialog, or compact desktop control', () => {
@@ -889,7 +889,7 @@ describe('useLiveStreamUI helper logic', () => {
         hasVisibleChatMessages: false,
         hasExplicitStreamSelection: false,
       })
-    ).toBe(true);
+    ).toBe(false);
     expect(
       shouldAllowPublicSidebarStreamPane({
         isRemoteScopedWorkspaceStreamSurface: false,

@@ -61,7 +61,7 @@ export const deriveChatInputRuntimeState = ({
   const activity = deriveSessionActivityState(
     authoritativeSessionEntry as SessionActivityEntry | undefined
   );
-  const sessionIsActive = activity.isRunActive || activity.isAwaitingUserMessage;
+  const sessionIsActive = activity.isUnfinished || activity.isAwaitingUserMessage;
   const hasActiveRunSignals = activity.isRunActive && !activity.isAwaitingUserMessage;
   const stopAvailable = hasActiveRunSignals;
   const showQueuePendingButton = Boolean(

@@ -390,6 +390,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
       <PastedContentInput
         value={effectiveDraft}
         onChange={handleDraftChange}
+        ariaLabel="Message composer"
         onPasteFiles={handlePasteFiles}
         onDropFiles={handleDroppedFiles}
         inputRef={inputRef}

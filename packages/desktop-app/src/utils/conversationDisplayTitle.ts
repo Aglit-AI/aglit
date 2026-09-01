@@ -22,6 +22,7 @@ const readTrimmedString = (value: unknown): string =>
   typeof value === 'string' ? value.trim() : '';
 
 const TICKET_ID_PATTERN = /^[A-Z]{2,10}-\d+[A-Z0-9-]*$/;
+const TASK_TITLE_PREFIX_PATTERN = /^([A-Z]{2,10}-\d+[A-Z0-9-]*)(?::|\s+-\s+|\s+)/;
 const SHORT_ACRONYM_PATTERN = /^[A-Z]{2,5}$/;
 
 const isPreservedTitleToken = (word: string): boolean =>
@@ -204,37 +205,82 @@ const readContextTitleCandidate = (sessionContext: unknown): string => {
   );
 };
 
+const readContextTaskLabel = (sessionContext: unknown, taskId?: string | null): string => {
+  const context = asRecord(sessionContext);
+  const task = asRecord(context?.task);
+  return (
+    readTrimmedString(context?.ticketId) ||
+    readTrimmedString(context?.ticket_id) ||
+    readTrimmedString(task?.ticketId) ||
+    readTrimmedString(task?.ticket_id) ||
+    readTrimmedString(taskId) ||
+    readTrimmedString(context?.taskId) ||
+    readTrimmedString(context?.task_id) ||
+    readTrimmedString(task?.id) ||
+    readTrimmedString(task?.taskId)
+  );
+};
+
+export const formatTaskConversationTitle = (taskLabel: string, title: string): string => {
+  const normalizedLabel = taskLabel.trim();
+  const normalizedTitle = title.trim();
+  if (!normalizedTitle) {
+    return normalizedTitle;
+  }
+  if (normalizedLabel) {
+    const prefixedTitlePattern = new RegExp(
+      `^${normalizedLabel.replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&')}(?::|\\s+-\\s+|\\s+)`,
+      'i'
+    );
+    if (prefixedTitlePattern.test(normalizedTitle)) {
+      return normalizedTitle.replace(prefixedTitlePattern, '').trim();
+    }
+  }
+  return normalizedTitle.replace(TASK_TITLE_PREFIX_PATTERN, '').trim();
+};
+
+export const taskLabelFromConversationTitle = (title?: string | null): string =>
+  title?.trim().match(TASK_TITLE_PREFIX_PATTERN)?.[1] ?? '';
+
 export const resolveConversationDisplayTitle = (
   input: ConversationDisplayTitleInput
 ): { title: string; hasExplicitTitle: boolean } => {
   const context = asRecord(input.sessionContext);
   const rawTitle = readTrimmedString(input.title);
+  const taskLabel = readContextTaskLabel(input.sessionContext, input.taskId);
+  const contextTitle = readContextTitleCandidate(input.sessionContext);
+  const resolveTitle = (title: string): string =>
+    formatTaskConversationTitle(taskLabel, softenConversationTitleCaps(title));
+
+  if (taskLabel && contextTitle && !isGenericConversationTitle(contextTitle)) {
+    return { title: resolveTitle(contextTitle), hasExplicitTitle: true };
+  }
+
   const explicitTitle =
     context?.titleSource === 'explicit' && !isGenericConversationTitle(rawTitle) ? rawTitle : '';
   if (explicitTitle) {
-    return { title: softenConversationTitleCaps(explicitTitle), hasExplicitTitle: true };
+    return { title: resolveTitle(explicitTitle), hasExplicitTitle: true };
   }
 
-  const contextTitle = readContextTitleCandidate(input.sessionContext);
   if (contextTitle && !isGenericConversationTitle(contextTitle)) {
     return {
-      title: softenConversationTitleCaps(contextTitle),
-      hasExplicitTitle: Boolean(input.taskId?.trim()),
+      title: resolveTitle(contextTitle),
+      hasExplicitTitle: Boolean(taskLabel),
     };
   }
 
   if (rawTitle && !isGenericConversationTitle(rawTitle)) {
     return {
-      title: softenConversationTitleCaps(rawTitle),
-      hasExplicitTitle: Boolean(input.taskId?.trim()),
+      title: resolveTitle(rawTitle),
+      hasExplicitTitle: Boolean(taskLabel),
     };
   }
 
   const fallback = readTrimmedString(input.fallback);
   if (fallback && !isGenericConversationTitle(fallback)) {
     return {
-      title: softenConversationTitleCaps(fallback),
-      hasExplicitTitle: Boolean(input.taskId?.trim()),
+      title: resolveTitle(fallback),
+      hasExplicitTitle: Boolean(taskLabel),
     };
   }
 

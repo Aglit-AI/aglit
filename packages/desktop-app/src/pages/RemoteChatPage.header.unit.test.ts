@@ -37,6 +37,20 @@ describe('remote chat page header', () => {
     );
   });
 
+  it('resolves legacy task metadata before rendering a compact routed chat', () => {
+    expect(remoteChatPageSource).toContain('resolveSessionTaskId(conversationRecord) || null');
+    expect(remoteChatPageSource).toContain('taskId: existing.taskId?.trim() || taskId');
+    expect(remoteChatPageSource).toContain(
+      'ticketLabel: existing.ticketLabel?.trim() || ticketLabel'
+    );
+    expect(remoteChatPageSource).toContain(
+      'requestedByEmail: existing.requestedByEmail?.trim() || requestedByEmail'
+    );
+    expect(remoteChatPageSource).toContain(
+      '.updateConversation(normalizedConversation.id, normalizedConversation)'
+    );
+  });
+
   it('hydrates hosted concrete chats behind an accessible in-page loading state', () => {
     expect(remoteChatPageSource).toContain('useState<string | null>(initialRouteSessionId)');
     expect(remoteChatPageSource).toContain(

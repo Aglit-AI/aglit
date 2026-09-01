@@ -63,7 +63,7 @@ import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentif
 import { formatToolReasonText, resolveToolReason } from '../utils/toolReason';
 import { UserInfoForSubstitution, stripAllTTSFormatting } from '../utils/ttsTextUtils';
 import { MessageItem } from './TextMessageItem';
-import { collectCompletedTodoProofItems } from './completedTodoProofItems';
+import { resolveCompletedTodoProofItem } from './completedTodoProofItems';
 import { resolveSpeakProofAttachments } from './speakProofAttachment';
 import { shouldRequestOlderTimelineHistory } from './timelineHistoryPagination';
 import { useTextChatTimelineController } from './useTextChatTimelineController';
@@ -476,6 +476,26 @@ export function buildTimelineItems(
     !hasVisibleUserMessage;
   const resolveToolTimestamp = (tool: ToolExecutionRecord): number =>
     resolveToolTimelineTimestamp(tool);
+  const resolveTodoCompletionTimestamp = (tool: ToolExecutionRecord): number => {
+    const metadata =
+      tool.metadata && typeof tool.metadata === 'object'
+        ? (tool.metadata as Record<string, unknown>)
+        : null;
+    const completionCandidates = [
+      metadata?.completedAt,
+      metadata?.finishedAt,
+      metadata?.endedAt,
+      metadata?.endTime,
+      tool.timestamp,
+    ];
+    for (const candidate of completionCandidates) {
+      const timestamp = toTimestampValue(candidate as Date | string | number | undefined);
+      if (timestamp !== null) {
+        return timestamp;
+      }
+    }
+    return resolveToolTimestamp(tool);
+  };
   const firstUserMessageTimestamp = sourceMessages.reduce<number | null>((earliest, message) => {
     if (message.role !== 'user') {
       return earliest;
@@ -1125,12 +1145,6 @@ export function buildTimelineItems(
           ...(respondToUserText
             ? {
                 fromRespondToUserTool: true,
-                completedTodoProofItems: collectCompletedTodoProofItems(
-                  filteredAssistantTextTools,
-                  resolveToolTimestamp,
-                  findMessageWindow(toolTimestamp).startMs,
-                  toolTimestamp
-                ),
               }
             : {}),
           ...(requestClarificationText ? { fromRequestClarificationTool: true } : {}),
@@ -1143,6 +1157,89 @@ export function buildTimelineItems(
         data: assistantMessage,
       });
     });
+
+    const persistedCompletedTodoIds = new Set(
+      allMessages.flatMap(message => {
+        const metadata =
+          message.metadata && typeof message.metadata === 'object'
+            ? (message.metadata as Record<string, unknown>)
+            : null;
+        const todoId = typeof metadata?.todoId === 'string' ? metadata.todoId.trim() : '';
+        return metadata?.source === 'todo_completed' && todoId ? [todoId] : [];
+      })
+    );
+    const completedTodoTools = filteredAssistantTextTools.filter(tool => {
+      const proofItem = resolveCompletedTodoProofItem(tool);
+      return proofItem !== null && !persistedCompletedTodoIds.has(proofItem.id);
+    });
+    if (completedTodoTools.length > 0) {
+      // Todo completions are timeline events, not final-response decorations. Remove legacy
+      // attachments before creating one standalone card at each tool's completion timestamp.
+      for (let itemIndex = items.length - 1; itemIndex >= 0; itemIndex -= 1) {
+        const item = items[itemIndex];
+        if (item?.type !== 'message' || item.data?.role !== 'assistant') {
+          continue;
+        }
+        const attachedTools = Array.isArray(item.data.tools)
+          ? (item.data.tools as ToolExecutionRecord[])
+          : [];
+        const retainedTools = attachedTools.filter(
+          attachedTool => resolveCompletedTodoProofItem(attachedTool) === null
+        );
+        const metadata =
+          item.data.metadata && typeof item.data.metadata === 'object'
+            ? { ...(item.data.metadata as Record<string, unknown>) }
+            : undefined;
+        if (metadata) {
+          delete metadata.completedTodoProofItems;
+        }
+        if (retainedTools.length !== attachedTools.length || metadata) {
+          item.data = {
+            ...item.data,
+            ...(metadata ? { metadata } : {}),
+            ...(retainedTools.length > 0 ? { tools: retainedTools } : { tools: undefined }),
+          };
+        }
+        if (
+          attachedTools.length > 0 &&
+          retainedTools.length === 0 &&
+          !resolveContentText(item.data.content).trim()
+        ) {
+          items.splice(itemIndex, 1);
+        }
+      }
+
+      completedTodoTools.forEach(tool => {
+        const proofItem = resolveCompletedTodoProofItem(tool);
+        if (!proofItem) {
+          return;
+        }
+        const completionTimestamp = resolveTodoCompletionTimestamp(tool);
+        if (
+          !includeHiddenMessages &&
+          (firstUserMessageTimestamp === null || completionTimestamp < firstUserMessageTimestamp)
+        ) {
+          return;
+        }
+        const messageTimestamp = new Date(completionTimestamp);
+        items.push({
+          type: 'message',
+          timestamp: messageTimestamp,
+          data: {
+            role: 'assistant',
+            content: '',
+            timestamp: messageTimestamp,
+            messageType: 'message',
+            metadata: {
+              ...(tool.metadata ?? {}),
+              fromTodoCompletedTool: true,
+              completedTodoProofItems: [proofItem],
+            },
+            tools: [tool],
+          },
+        });
+      });
+    }
   }
 
   let hasAssistantMessage = items.some(
@@ -1220,7 +1317,8 @@ export function buildTimelineItems(
         if (
           metadata?.fromSpeakTool === true ||
           metadata?.fromRespondToUserTool === true ||
-          metadata?.fromRequestClarificationTool === true
+          metadata?.fromRequestClarificationTool === true ||
+          metadata?.fromTodoCompletedTool === true
         ) {
           return false;
         }
@@ -1828,6 +1926,16 @@ export const mergeTimelineToolExecutions = (
   });
   return merged;
 };
+
+// This cache only bridges short incremental-hydration gaps. It must not become a second,
+// unbounded copy of every tool request, response, screenshot, and terminal payload in a chat.
+export const TIMELINE_TOOL_CACHE_LIMIT = 80;
+export const boundTimelineToolExecutions = (
+  tools: ToolExecutionRecord[]
+): ToolExecutionRecord[] =>
+  tools.length > TIMELINE_TOOL_CACHE_LIMIT
+    ? tools.slice(tools.length - TIMELINE_TOOL_CACHE_LIMIT)
+    : tools;
 
 export const areAssistantChainsEqual = (
   previous: AssistantChainMessage[] | undefined,
@@ -2489,9 +2597,11 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     timelineToolCacheRef.current = { sessionId: timelineSessionId, tools: [] };
   }
   const stableToolExecutions = useMemo(() => {
-    const tools = mergeTimelineToolExecutions(
-      timelineToolCacheRef.current.tools,
-      session.toolExecutions ?? []
+    const tools = boundTimelineToolExecutions(
+      mergeTimelineToolExecutions(
+        timelineToolCacheRef.current.tools,
+        session.toolExecutions ?? []
+      )
     );
     timelineToolCacheRef.current = { sessionId: timelineSessionId, tools };
     return tools;
@@ -3295,26 +3405,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
             ? hydratedTool
             : prev
         );
-
-        const storeState = useSessionConversationStore.getState();
-        const storedConversation = storeState.getConversation(session.id);
-        if (!storedConversation || !Array.isArray(storedConversation.toolExecutions)) {
-          return;
-        }
-        const replaceIndex = storedConversation.toolExecutions.findIndex(candidate =>
-          typeof candidate.id === 'string' && candidate.id.trim().length > 0
-            ? candidate.id.trim() === toolExecutionId
-            : false
-        );
-        if (replaceIndex < 0) {
-          return;
-        }
-        const nextToolExecutions = [...storedConversation.toolExecutions];
-        nextToolExecutions[replaceIndex] = hydratedTool;
-        storeState.updateConversation(session.id, {
-          ...storedConversation,
-          toolExecutions: nextToolExecutions,
-        });
       } catch (error) {
         console.warn('[TextChatTimeline] Failed to hydrate tool detail full payload:', error);
       } finally {

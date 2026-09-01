@@ -14,12 +14,12 @@ import { areStructurallyEqual } from './structuralEqual';
 type SessionContext = SessionConversation['sessionContext'];
 type LastDialogKind = SessionContext['lastDialogKind'];
 
-const MAX_CACHED_CONVERSATIONS = 24;
+const MAX_CACHED_CONVERSATIONS = 16;
 // Keep the persisted window aligned with the bounded in-memory LRU. A user can have more than
 // twelve mini chats open, and dropping the older half from sessionStorage forces every refresh
 // to wait on sequential remote hydration before those cards can render again.
 const MAX_PERSISTED_CONVERSATIONS = MAX_CACHED_CONVERSATIONS;
-const MAX_PERSISTED_MESSAGES = 40;
+const MAX_PERSISTED_MESSAGES = 24;
 const CONVERSATION_CACHE_STORAGE_KEY = 'aglit:session-conversation-cache:v1';
 
 const stripConversationSnapshots = (conversation: SessionConversation): SessionConversation => {

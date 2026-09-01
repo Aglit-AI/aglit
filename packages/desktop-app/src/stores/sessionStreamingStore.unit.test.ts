@@ -246,6 +246,68 @@ describe('sessionStreamingStore', () => {
     expect(useSessionStreamingStore.getState().endedSessions[sessionId]).toBe(true);
   });
 
+  it('keeps durable unfinished task state across transient stop and absent snapshots', () => {
+    const sessionId = 'task-session-durable-running';
+    const now = Date.now();
+
+    useSessionStreamingStore.getState().markSessionActive(sessionId, {
+      startedAt: now,
+      lastActivity: now,
+      executionStatus: 'running',
+      isStreaming: true,
+    });
+
+    useSessionStreamingStore.getState().applySseSnapshot(
+      {
+        [sessionId]: {
+          startedAt: now,
+          lastActivity: now + 1,
+          streamId: 'stream-durable-running',
+          status: 'stopped',
+          isStreaming: false,
+          hasPendingApproval: false,
+        },
+      },
+      [sessionId]
+    );
+
+    expect(useSessionStreamingStore.getState().endedSessions[sessionId]).toBeUndefined();
+    expect(useSessionStreamingStore.getState().activeSessions[sessionId]?.executionStatus).toBe(
+      'running'
+    );
+    expect(useSessionStreamingStore.getState().getActivityState(sessionId).isRunActive).toBe(true);
+
+    useSessionStreamingStore.getState().applySseSnapshot({}, [sessionId]);
+
+    expect(useSessionStreamingStore.getState().activeSessions[sessionId]?.executionStatus).toBe(
+      'running'
+    );
+    expect(useSessionStreamingStore.getState().endedSessions[sessionId]).toBeUndefined();
+    expect(useSessionStreamingStore.getState().isActive(sessionId)).toBe(true);
+  });
+
+  it('lets a durable completed projection end a previously unfinished task session', () => {
+    const sessionId = 'task-session-durable-completed';
+    const now = Date.now();
+
+    useSessionStreamingStore.getState().markSessionActive(sessionId, {
+      lastActivity: now,
+      executionStatus: 'interrupted',
+    });
+    useSessionStreamingStore.getState().markSessionEnded(sessionId);
+    expect(useSessionStreamingStore.getState().endedSessions[sessionId]).toBeUndefined();
+
+    useSessionStreamingStore.getState().markSessionActive(sessionId, {
+      lastActivity: now + 1,
+      executionStatus: 'completed',
+      isStreaming: false,
+    });
+    useSessionStreamingStore.getState().markSessionEnded(sessionId);
+
+    expect(useSessionStreamingStore.getState().endedSessions[sessionId]).toBe(true);
+    expect(useSessionStreamingStore.getState().isActive(sessionId)).toBe(false);
+  });
+
   it('accepts an equal or newer backend stop after a local send', () => {
     const sessionId = 'session-current-stopped';
     const now = Date.now();

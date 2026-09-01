@@ -1,6 +1,7 @@
 import type { P1ChatSessionContext, SessionConversation } from '@aglit-ai/types';
 
 type SessionTaskIdentitySource = {
+  id?: SessionConversation['id'];
   taskId?: SessionConversation['taskId'];
   sessionContext?: SessionConversation['sessionContext'] | P1ChatSessionContext;
 };
@@ -10,17 +11,39 @@ const readRecord = (value: unknown): Record<string, unknown> | null =>
     ? (value as Record<string, unknown>)
     : null;
 
-const readString = (value: unknown): string =>
-  typeof value === 'string' ? value.trim() : '';
+const readString = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
+
+const TASK_SESSION_ID_PATTERN =
+  /^task-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:-|$)/i;
+
+export const taskIdFromSessionId = (sessionId: unknown): string =>
+  readString(sessionId).match(TASK_SESSION_ID_PATTERN)?.[1] ?? '';
 
 export const readPersistedTaskTitle = (task: unknown): string => {
   const record = readRecord(task);
   return readString(record?.name) || readString(record?.title);
 };
 
-export const resolveSessionTaskId = (
-  conversation?: SessionTaskIdentitySource | null
-): string => {
+export type PersistedTaskPresentationMetadata = {
+  title: string;
+  ticketLabel: string;
+  requestedByEmail: string;
+};
+
+export const readPersistedTaskPresentationMetadata = (
+  task: unknown
+): PersistedTaskPresentationMetadata => {
+  const record = readRecord(task);
+  return {
+    title: readPersistedTaskTitle(record),
+    ticketLabel: readString(record?.ticketId) || readString(record?.ticket_id),
+    requestedByEmail: (
+      readString(record?.requestedByEmail) || readString(record?.requestedBy)
+    ).toLowerCase(),
+  };
+};
+
+export const resolveSessionTaskId = (conversation?: SessionTaskIdentitySource | null): string => {
   const context = readRecord(conversation?.sessionContext);
   const contextTask = readRecord(context?.task);
   return (
@@ -28,6 +51,7 @@ export const resolveSessionTaskId = (
     readString(context?.taskId) ||
     readString(context?.task_id) ||
     readString(contextTask?.id) ||
-    readString(contextTask?.taskId)
+    readString(contextTask?.taskId) ||
+    taskIdFromSessionId(conversation?.id)
   );
 };

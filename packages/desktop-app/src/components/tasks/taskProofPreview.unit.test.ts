@@ -33,6 +33,27 @@ describe('resolvePreviewFramePathFromToolExecutions', () => {
       ])
     ).toBe(explicitProof);
   });
+
+  it('reads explicit proof from a persisted BaseTool _meta.result payload', () => {
+    const explicitProof = '/session-assets/test-agent/session-1/proofs/persisted.webp';
+
+    expect(
+      resolvePreviewFramePathFromToolExecutions([
+        execution('persisted-task-proof', {
+          toolName: 'p1_task',
+          result: {
+            success: true,
+            _meta: {
+              result: {
+                status: 'completed',
+                proof: { imageAssetUri: explicitProof },
+              },
+            },
+          },
+        }),
+      ])
+    ).toBe(explicitProof);
+  });
 });
 
 describe('resolveTaskRecordProofPath', () => {

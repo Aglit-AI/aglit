@@ -50,8 +50,8 @@ export const resolveSelectedRemoteDesktopDeviceId = ({
   scopeDeviceId?: string | null;
 }): string | null => {
   return (
-    readTrimmedId(headerDeviceId) ||
     readTrimmedId(routeDeviceId) ||
+    readTrimmedId(headerDeviceId) ||
     readTrimmedId(scopeDeviceId) ||
     null
   );

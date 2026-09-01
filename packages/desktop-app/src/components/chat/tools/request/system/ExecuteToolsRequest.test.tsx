@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 
 import { describe, expect, it, jest } from '@jest/globals';
 
-import { ExecuteToolsRequest, InitializeTaskRequest } from './index';
+import { CreateOrUpdateTaskRequest, ExecuteToolsRequest, InitializeTaskRequest } from './index';
 
 jest.mock('@/i18n', () => ({
   useTypedTranslation: () => ({
@@ -96,6 +96,31 @@ describe('InitializeTaskRequest', () => {
     expect(host.textContent).toContain('Task Title:');
     expect(host.textContent).toContain('Mobile notification repairs');
     expect(host.textContent).not.toContain('Keep this repair scoped');
+
+    await cleanup();
+  });
+});
+
+describe('CreateOrUpdateTaskRequest', () => {
+  it('labels continuation as a task search and shows its submitted terms', async () => {
+    const { host, cleanup } = await renderRequest(
+      <CreateOrUpdateTaskRequest
+        args={{
+          action: 'continue',
+          objective: 'Fix task completion cards',
+          categories: ['chat timeline', 'tasks'],
+          task_id: 'TASK-123',
+        }}
+      />
+    );
+
+    expect(host.textContent).toContain('Search Existing Tasks');
+    expect(host.textContent).toContain('Search terms');
+    expect(host.textContent).toContain('Fix task completion cards');
+    expect(host.textContent).toContain('chat timeline');
+    expect(host.textContent).toContain('tasks');
+    expect(host.textContent).toContain('Exact task filterTASK-123');
+    expect(host.textContent).not.toContain('Check Existing Tasks');
 
     await cleanup();
   });

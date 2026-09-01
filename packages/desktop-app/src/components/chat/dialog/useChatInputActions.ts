@@ -51,6 +51,7 @@ export type UseChatInputRuntimeStateParams = {
   isVisiblePendingApprovalPending: boolean;
   canSend: boolean;
   hasPendingApprovalForMessage: boolean;
+  executionStatus?: string;
 };
 
 export const useChatInputRuntimeState = ({
@@ -68,6 +69,7 @@ export const useChatInputRuntimeState = ({
   isVisiblePendingApprovalPending,
   canSend,
   hasPendingApprovalForMessage,
+  executionStatus,
 }: UseChatInputRuntimeStateParams) => {
   const effectiveSessionId = sessionIdForStreams ?? currentSessionId ?? sessionId ?? null;
   const activeSessionEntry = useSessionStreamingStore(state =>
@@ -89,8 +91,16 @@ export const useChatInputRuntimeState = ({
       isVisiblePendingApprovalPending,
       canSend,
       hasPendingApprovalForMessage,
-      activeSessionEntry,
-      streamKeySessionEntry,
+      activeSessionEntry: activeSessionEntry
+        ? { ...activeSessionEntry, executionStatus }
+        : executionStatus
+          ? { executionStatus }
+          : undefined,
+      streamKeySessionEntry: streamKeySessionEntry
+        ? { ...streamKeySessionEntry, executionStatus }
+        : executionStatus
+          ? { executionStatus }
+          : undefined,
     });
 
   return {

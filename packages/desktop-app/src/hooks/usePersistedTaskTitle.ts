@@ -1,6 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
 
-import { readPersistedTaskTitle } from '../utils/persistedTaskTitle';
+import {
+  readPersistedTaskPresentationMetadata,
+  type PersistedTaskPresentationMetadata,
+} from '../utils/persistedTaskTitle';
 import { executeTool } from './useToolsAPI';
 
 type TaskTitleLookupScope = {
@@ -10,7 +13,7 @@ type TaskTitleLookupScope = {
   deviceId?: string | null;
 };
 
-export const usePersistedTaskTitle = ({
+const usePersistedTaskPresentationQuery = ({
   taskId,
   agentId,
   workspaceId,
@@ -33,7 +36,7 @@ export const usePersistedTaskTitle = ({
     enabled: Boolean(normalizedTaskId),
     staleTime: 60_000,
     retry: 1,
-    queryFn: async (): Promise<string> => {
+    queryFn: async (): Promise<PersistedTaskPresentationMetadata> => {
       const result = await executeTool({
         toolName: 'p1_task',
         args: {
@@ -50,7 +53,18 @@ export const usePersistedTaskTitle = ({
       if (!result.success) {
         throw new Error(result.error || 'Failed to resolve task title');
       }
-      return readPersistedTaskTitle(result.data?.task);
+      return readPersistedTaskPresentationMetadata(result.data?.task);
     },
   });
+};
+
+export const usePersistedTaskMetadata = (scope: TaskTitleLookupScope) =>
+  usePersistedTaskPresentationQuery(scope);
+
+export const usePersistedTaskTitle = (scope: TaskTitleLookupScope) => {
+  const query = usePersistedTaskPresentationQuery(scope);
+  return {
+    ...query,
+    data: query.data?.title ?? '',
+  };
 };

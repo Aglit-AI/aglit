@@ -8,6 +8,8 @@ import { fireEvent } from '@testing-library/react';
 import { ChatTimeline } from './ChatTimeline';
 import {
   type TextChatTimelineItem,
+  TIMELINE_TOOL_CACHE_LIMIT,
+  boundTimelineToolExecutions,
   buildTimelineItems,
   collapseAssistantTimelineItems,
   mergeTimelineToolExecutions,
@@ -74,11 +76,13 @@ jest.mock('./FormattedToolRequestAndResponse', () => ({
       {execution?.arguments?.file_path ??
         execution?.arguments?.pattern ??
         execution?.arguments?.file_pattern ??
+        execution?.result?.content ??
         execution?.toolName ??
         'preview'}
     </div>
   ),
-  hasFormattedView: (execution: any) => execution?.toolName === 'p1_file',
+  hasFormattedView: (execution: any) =>
+    execution?.toolName === 'p1_file' || execution?.toolName === 'p1_todo',
 }));
 
 jest.mock('./ToolDetailDialog', () => ({
@@ -211,6 +215,18 @@ const baseProps = () => ({
 });
 
 describe('ChatTimeline', () => {
+  it('bounds the incremental tool cache to the most recent executions', () => {
+    const tools = Array.from({ length: TIMELINE_TOOL_CACHE_LIMIT + 5 }, (_, index) => ({
+      id: `tool-${index}`,
+    }));
+
+    const bounded = boundTimelineToolExecutions(tools as any);
+
+    expect(bounded).toHaveLength(TIMELINE_TOOL_CACHE_LIMIT);
+    expect(bounded[0]?.id).toBe('tool-5');
+    expect(bounded.at(-1)?.id).toBe(`tool-${TIMELINE_TOOL_CACHE_LIMIT + 4}`);
+  });
+
   it('renders example phrases and forwards selection', async () => {
     // Empty timeline should show example phrase chips when enabled.
     // examplePhrases now come from agentStore mock ('Run tests')
@@ -1118,7 +1134,7 @@ describe('ChatTimeline', () => {
     await cleanup();
   });
 
-  it('renders completed todo proof items as a checklist on final responses', async () => {
+  it('renders a completed todo at its tool completion time instead of the bottom of the chat', async () => {
     const session = {
       id: 'session-1',
       agentId: 'test-agent',
@@ -1132,6 +1148,17 @@ describe('ChatTimeline', () => {
           role: 'user',
           content: 'Build the proof checklist',
           timestamp: new Date('2026-02-25T16:52:15.081Z'),
+        },
+        {
+          role: 'user',
+          content: 'Start the next request',
+          timestamp: new Date('2026-02-25T16:52:40.000Z'),
+        },
+        {
+          role: 'assistant',
+          content: 'The later request is complete.',
+          timestamp: new Date('2026-02-25T16:52:50.000Z'),
+          messageType: 'message',
         },
       ],
       toolExecutions: [
@@ -1175,12 +1202,121 @@ describe('ChatTimeline', () => {
     );
 
     expect(host.textContent).toContain('Done. The checklist is visible.');
-    expect(host.textContent).toContain('Completed');
     expect(host.textContent).toContain('Validate final checklist rendering');
-    expect(host.textContent).toContain('Proof: Rendered chat screenshot');
+    expect(host.querySelector('img')).not.toBeNull();
+    const timelineText = host.textContent ?? '';
+    expect(timelineText.indexOf('Validate final checklist rendering')).toBeLessThan(
+      timelineText.indexOf('Done. The checklist is visible.')
+    );
+    expect(timelineText.indexOf('Done. The checklist is visible.')).toBeLessThan(
+      timelineText.indexOf('Start the next request')
+    );
+    expect(timelineText.indexOf('Start the next request')).toBeLessThan(
+      timelineText.indexOf('The later request is complete.')
+    );
+
+    await cleanup();
+  });
+
+  it('prefers one sequenced persisted todo completion with proof over a duplicate tool card', async () => {
+    const todoText = 'Validate the causally ordered proof card';
+    const proofPath =
+      '/session-assets/test-agent/session-1/desktop/display-1/screenshots/final.webp';
+    const session = {
+      id: 'session-1',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      sessionPath: '',
+      startTime: new Date('2026-08-31T16:00:00.000Z'),
+      lastActivity: new Date('2026-08-31T16:01:00.000Z'),
+      title: 'Test Session',
+      messages: [
+        {
+          role: 'user',
+          content: 'Finish the validation',
+          timestamp: new Date('2026-08-31T16:00:10.000Z'),
+          metadata: { timelineSequence: 1 },
+        },
+        {
+          role: 'assistant',
+          content: `✅ ${todoText}\nThe local product path is verified.`,
+          timestamp: new Date('2026-08-31T16:00:20.000Z'),
+          messageType: 'message',
+          metadata: {
+            source: 'todo_completed',
+            todoId: 'todo-causal',
+            timelineSequence: 2,
+          },
+          attachments: [
+            {
+              name: todoText,
+              mimeType: 'image/webp',
+              renderAs: 'image',
+              sessionAssetUri: proofPath,
+            },
+          ],
+        },
+        {
+          role: 'user',
+          content: 'Now report the final task result',
+          timestamp: new Date('2026-08-31T16:00:25.000Z'),
+          metadata: { timelineSequence: 3 },
+        },
+        {
+          role: 'assistant',
+          content: 'The task is fully complete.',
+          timestamp: new Date('2026-08-31T16:00:30.000Z'),
+          messageType: 'message',
+          metadata: { timelineSequence: 4 },
+        },
+      ],
+      toolExecutions: [
+        {
+          id: 'duplicate-mark-done',
+          toolName: 'p1_todo',
+          toolId: 'p1_todo',
+          arguments: { action: 'mark_done', todoId: 'todo-causal' },
+          result: {
+            success: true,
+            _meta: {
+              result: {
+                todoId: 'todo-causal',
+                content: todoText,
+                status: 'completed',
+                proof: { imageAssetUri: proofPath },
+              },
+            },
+          },
+          // This legacy tool timestamp is deliberately misleading. The persisted sequence wins.
+          timestamp: new Date('2026-08-31T16:00:50.000Z'),
+        },
+      ],
+      sessionContext: {},
+    };
+
+    const { host, cleanup } = await renderTimeline(
+      <ChatTimeline {...baseProps()} sessionProp={session as any} />
+    );
+
+    const builtItems = buildTimelineItems(session as any);
     expect(
-      host.querySelector('img[alt="Proof of completion: Validate final checklist rendering"]')
-    ).not.toBeNull();
+      builtItems.filter(
+        item =>
+          item.type === 'message' &&
+          (item.data.metadata as Record<string, unknown> | undefined)?.source === 'todo_completed'
+      )
+    ).toHaveLength(1);
+    expect(
+      builtItems.some(
+        item =>
+          item.type === 'message' &&
+          (item.data.metadata as Record<string, unknown> | undefined)?.fromTodoCompletedTool === true
+      )
+    ).toBe(false);
+    expect((host.textContent ?? '').indexOf(todoText)).toBeLessThan(
+      (host.textContent ?? '').indexOf('The task is fully complete.')
+    );
+    expect(host.querySelector('img')).not.toBeNull();
 
     await cleanup();
   });

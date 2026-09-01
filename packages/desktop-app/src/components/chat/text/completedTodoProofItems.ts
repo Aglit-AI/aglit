@@ -13,6 +13,11 @@ export type CompletedTodoProofItem = {
 const readTrimmedString = (value: unknown): string | undefined =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
 
+const asRecord = (value: unknown): Record<string, unknown> | null =>
+  value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+
 const resolveToolAction = (tool: ToolExecutionRecord): string => {
   const rawArgs =
     tool.arguments && typeof tool.arguments === 'object'
@@ -40,10 +45,10 @@ export const resolveCompletedTodoProofItem = (
   if (tool.isError || !isTodoMarkDoneTool(tool)) {
     return null;
   }
-  const rawResult =
-    tool.result && typeof tool.result === 'object'
-      ? (tool.result as Record<string, unknown>)
-      : null;
+  const resultEnvelope = asRecord(tool.result);
+  // Persisted BaseTool results wrap the tool's canonical payload in `_meta.result`.
+  // Prefer that payload while retaining support for older unwrapped executions.
+  const rawResult = asRecord(asRecord(resultEnvelope?._meta)?.result) ?? resultEnvelope;
   const rawArgs =
     tool.arguments && typeof tool.arguments === 'object'
       ? (tool.arguments as Record<string, unknown>)

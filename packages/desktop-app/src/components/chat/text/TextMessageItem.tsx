@@ -1343,10 +1343,14 @@ export const MessageItem = memo(function MessageItem({
                           </span>
                         ) : null}
                       </div>
-                      {item.proofImagePath && resolveSessionAssetSrc([item.proofImagePath]) ? (
+                      {item.proofImagePath ? (
                         <div className="mt-2 overflow-hidden rounded-md border border-emerald-200 bg-white/70">
                           <SecureImage
-                            src={resolveSessionAssetSrc([item.proofImagePath])}
+                            // Keep the scoped asset mounted while remote auth is bootstrapping.
+                            // SecureImage subscribes to auth readiness and resolves/retries the
+                            // path; resolving here would return undefined once and permanently
+                            // omit the image from this completed card.
+                            src={item.proofImagePath}
                             alt={`Proof of completion: ${item.content}`}
                             className="max-h-48 w-full object-contain"
                             loading="lazy"

@@ -14,6 +14,7 @@ import {
   mergeSessionContext,
   useSessionConversationStore,
 } from '../../../stores/sessionConversationStore';
+import { areStructurallyEqual } from '../../../stores/structuralEqual';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import {
   INITIAL_SESSION_HISTORY_PAGE_SIZE,
@@ -137,6 +138,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
   const {
     agentId,
     workspaceId,
+    deviceId,
     sessionId,
     currentSession,
     resolvedAgent,
@@ -283,6 +285,9 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
             prev,
             conversationForState
           );
+          if (prev && areStructurallyEqual(prev, mergedConversationForState)) {
+            return prev;
+          }
           if (!prev || prev.id !== normalized.id) {
             return mergedConversationForState;
           }
@@ -415,7 +420,8 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
                 toolExecutionLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
                 toolExecutionOffset: 0,
               },
-              workspaceId ?? undefined
+              workspaceId ?? undefined,
+              deviceId ?? undefined
             )
           : await p1_chatTools.chat(
               {
@@ -508,9 +514,12 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
 
         storeState.updateConversation(targetSessionId, mergedConversation);
         if (sessionIdRef.current === targetSessionId) {
-          setCurrentSession((prev: any) =>
-            prev && prev.id === targetSessionId ? mergedConversation : prev
-          );
+          setCurrentSession((prev: any) => {
+            if (!prev || prev.id !== targetSessionId) {
+              return prev;
+            }
+            return areStructurallyEqual(prev, mergedConversation) ? prev : mergedConversation;
+          });
         }
 
         setHistoryPaginationBySession((prev: any) => ({
@@ -666,7 +675,8 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
                     }
                   : {}),
               },
-              workspaceId ?? undefined
+              workspaceId ?? undefined,
+              deviceId ?? undefined
             )
           : await p1_chatTools.chat(
               {
@@ -1009,6 +1019,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
     initialSession?.id,
     normalizedSessionContext,
     workspaceId,
+    deviceId,
     resolvedAgent?.name,
     resolvedAgent?.providerSettings?.chatModel,
     resolvedAgent?.providerSettings?.chatProvider,

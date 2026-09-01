@@ -120,7 +120,12 @@ export const resolveToolReason = (execution: ToolExecutionRecord): string | null
       if (canonicalActionLabel) {
         const normalizedReason = reason.toLowerCase();
         const normalizedActionLabel = canonicalActionLabel.toLowerCase();
-        if (normalizedActionLabel.endsWith(` ${normalizedReason}`)) {
+        const reasonWordCount = reason.trim().split(/\s+/).length;
+        const actionLabelWordCount = canonicalActionLabel.trim().split(/\s+/).length;
+        if (
+          normalizedActionLabel.endsWith(` ${normalizedReason}`) ||
+          (reasonWordCount === 1 && actionLabelWordCount > 1)
+        ) {
           return canonicalActionLabel;
         }
       }

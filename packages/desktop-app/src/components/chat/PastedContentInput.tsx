@@ -26,6 +26,7 @@ const isTouchDevice = (): boolean => {
 interface PastedContentInputProps {
   value: string;
   onChange: (value: string) => void;
+  ariaLabel?: string;
   onPasteFiles?: (files: File[]) => boolean | void;
   onDropFiles?: (files: File[]) => boolean | void;
   onInputLatencySample?: (sample: { latencyMs: number; textLength: number }) => void;
@@ -199,6 +200,7 @@ function getClipboardFiles(event: ClipboardEvent<HTMLDivElement>): File[] {
 export const PastedContentInput = memo(function PastedContentInput({
   value,
   onChange,
+  ariaLabel,
   onPasteFiles,
   onDropFiles,
   onInputLatencySample,
@@ -459,6 +461,7 @@ export const PastedContentInput = memo(function PastedContentInput({
       </style>
       <div
         ref={containerRef}
+        aria-label={ariaLabel}
         contentEditable={!disabled}
         onInput={emitChange}
         onPaste={handlePaste}

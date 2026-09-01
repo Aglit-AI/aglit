@@ -9,8 +9,19 @@ jest.mock('@/i18n', () => ({
 }));
 
 jest.mock('../live-stream/ToolLiveStreamPreview', () => ({
-  ToolLiveStreamPreview: ({ terminalContent }: { terminalContent?: string | null }) => (
-    <div data-testid="terminal-compact-preview-content">{terminalContent}</div>
+  ToolLiveStreamPreview: ({
+    terminalContent,
+    terminalHeaderTitle,
+  }: {
+    terminalContent?: string | null;
+    terminalHeaderTitle?: string | null;
+  }) => (
+    <div
+      data-testid="terminal-compact-preview-content"
+      data-terminal-header-title={terminalHeaderTitle}
+    >
+      {terminalContent}
+    </div>
   ),
 }));
 
@@ -21,7 +32,7 @@ jest.mock('../live-stream/TerminalStreamView', () => ({
 }));
 
 describe('TerminalSnapshotPreview', () => {
-  const render = (content: string | null) => {
+  const render = (content: string | null, executedCommand?: string) => {
     const host = document.createElement('div');
     const root = createRoot(host);
     flushSync(() => {
@@ -29,6 +40,7 @@ describe('TerminalSnapshotPreview', () => {
         <TimelineToolPreviewProvider>
           <TerminalSnapshotPreview
             content={content}
+            executedCommand={executedCommand}
             streamId="settled-terminal"
             terminalSessionId="settled-terminal"
             resolveStreamById={() => null}
@@ -53,6 +65,18 @@ describe('TerminalSnapshotPreview', () => {
 
     expect(host.textContent).toContain('command completed');
     expect(host.querySelector('[data-testid="terminal-compact-preview-content"]')).not.toBeNull();
+
+    root.unmount();
+  });
+
+  it('preserves terminal type and executed command in the standard terminal header', () => {
+    const { host, root } = render('command completed', 'pnpm test --runInBand');
+
+    expect(
+      host
+        .querySelector('[data-testid="terminal-compact-preview-content"]')
+        ?.getAttribute('data-terminal-header-title')
+    ).toBe('toolPreviews.terminal.snapshot · pnpm test --runInBand');
 
     root.unmount();
   });

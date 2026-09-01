@@ -39,12 +39,27 @@ const {
   shouldReleaseApprovalRunState,
   resolveAuthoritativePausedAction,
   hasPersistedPendingApproval,
+  createChatStreamEventOwnerId,
 } = require('./chatDialogStateHelpers');
 const {
   shouldQueueTextInputForPendingApproval,
   isStalePendingApprovalError,
 } = require('./useToolApproval');
 const { sanitizeConversationUserMessages } = require('./chatDialogStateText');
+
+describe('createChatStreamEventOwnerId', () => {
+  it('uses the runtime UUID implementation when available', () => {
+    expect(
+      createChatStreamEventOwnerId({ randomUUID: () => 'runtime-uuid' }, () => 1, () => 0.5)
+    ).toBe('runtime-uuid');
+  });
+
+  it('creates a stable-shape fallback when randomUUID is unavailable', () => {
+    expect(createChatStreamEventOwnerId({}, () => 123, () => 0.5)).toBe(
+      'chat-stream-3f-i'
+    );
+  });
+});
 
 describe('resolveAuthoritativePausedAction', () => {
   it('turns an omitted or null hydrated approval snapshot into an authoritative clear', () => {
