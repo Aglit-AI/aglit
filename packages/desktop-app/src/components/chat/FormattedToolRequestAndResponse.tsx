@@ -243,7 +243,11 @@ import { ToolPreviewHeader } from './tools/components/ToolPreviewHeader';
 import { hasVisiblePhotosRequestContent } from './tools/photosShared';
 import { hasRenderableCustomToolRequest } from './tools/request/system/CustomToolRequest';
 import { ComputerMetricsResponse } from './tools/response/system/ComputerMetricsResponse';
-import { computeClickOverlay, resolveToolPreviewFrame } from './utils/toolPreview';
+import {
+  computeClickOverlay,
+  resolveToolPreviewFrame,
+  resolveToolPreviewMetadata,
+} from './utils/toolPreview';
 
 interface FormattedToolRequestAndResponseProps {
   execution: ToolExecutionRecord;
@@ -520,54 +524,6 @@ export const hasFormattedView = (execution: ToolExecutionRecord): boolean => {
   return resolveExecutionToolId(execution).startsWith(FIRST_PARTY_TOOL_PREFIX);
 };
 
-function getExecutionPreviewMeta(execution: ToolExecutionRecord): Record<string, any> | undefined {
-  const presentation =
-    execution.presentation && typeof execution.presentation === 'object'
-      ? (execution.presentation as Record<string, any>)
-      : undefined;
-  const metadata =
-    execution.metadata && typeof execution.metadata === 'object'
-      ? (execution.metadata as Record<string, any>)
-      : undefined;
-  const resultRecord =
-    execution.result && typeof execution.result === 'object'
-      ? (execution.result as Record<string, unknown>)
-      : undefined;
-  const resultMeta =
-    resultRecord?._meta && typeof resultRecord._meta === 'object'
-      ? (resultRecord._meta as Record<string, any>)
-      : undefined;
-  const directMeta = (execution as Record<string, unknown>)._meta;
-  const fullToolData = (execution as Record<string, unknown>).fullToolData as
-    | Record<string, unknown>
-    | undefined;
-  const responseMeta =
-    fullToolData?.response && typeof fullToolData.response === 'object'
-      ? ((fullToolData.response as Record<string, unknown>)._meta as
-          | Record<string, unknown>
-          | undefined)
-      : undefined;
-  const normalizedDirectMeta =
-    directMeta && typeof directMeta === 'object' ? (directMeta as Record<string, any>) : undefined;
-  const normalizedResponseMeta =
-    responseMeta && typeof responseMeta === 'object'
-      ? (responseMeta as Record<string, any>)
-      : undefined;
-  if (presentation || metadata || resultMeta || normalizedResponseMeta || normalizedDirectMeta) {
-    return {
-      ...(metadata ?? {}),
-      ...(resultMeta ?? {}),
-      ...(normalizedResponseMeta ?? {}),
-      ...(normalizedDirectMeta ?? {}),
-      // The backend presentation contract is the canonical source for labels and branding.
-      // Keep it last so transient stream/result metadata cannot replace (for example) the
-      // Google Chrome icon used by the matching tool pill with a Chromium runtime icon.
-      ...(presentation ?? {}),
-    };
-  }
-  return undefined;
-}
-
 export const hasMeaningfulFormattedRequest = (execution: ToolExecutionRecord): boolean => {
   if (!hasFormattedView(execution)) {
     return false;
@@ -578,7 +534,7 @@ export const hasMeaningfulFormattedRequest = (execution: ToolExecutionRecord): b
       execution.arguments && typeof execution.arguments === 'object'
         ? (execution.arguments as Record<string, unknown>)
         : {};
-    return hasRenderableCustomToolRequest(args, getExecutionPreviewMeta(execution));
+    return hasRenderableCustomToolRequest(args, resolveToolPreviewMetadata(execution));
   }
   if (executionToolId === 'p1_photos') {
     const args =
@@ -588,7 +544,7 @@ export const hasMeaningfulFormattedRequest = (execution: ToolExecutionRecord): b
     return hasVisiblePhotosRequestContent(
       args,
       execution.result,
-      getExecutionPreviewMeta(execution)
+      resolveToolPreviewMetadata(execution)
     );
   }
   return true;
@@ -644,7 +600,7 @@ function FormattedToolRequestAndResponseComponent({
     return normalized;
   }, [execution.metadata, execution.toolName]);
   const previewMeta = useMemo(() => {
-    const resolvedMeta = getExecutionPreviewMeta(execution);
+    const resolvedMeta = resolveToolPreviewMetadata(execution);
     if (!isTimelinePreview || !resolvedMeta) {
       return resolvedMeta;
     }
@@ -1324,9 +1280,14 @@ function FormattedToolRequestAndResponseComponent({
         }
         return null;
       })();
+      const executedCommand =
+        toTrimmedString(args.command) ??
+        (action === 'type' ? toTrimmedString(args.text) : null) ??
+        (action === 'change_directory' ? toTrimmedString(args.path) : null);
       const renderTerminalPreview = (commandCount?: number) => (
         <TerminalSnapshotPreview
           title={toTrimmedString(previewMeta?.displayName) ?? undefined}
+          executedCommand={executedCommand}
           commandCount={commandCount}
           content={terminalOutput}
           windowId={terminalWindowId ?? undefined}
@@ -3055,7 +3016,7 @@ export const FormattedToolRequestAndResponse = memo(
       () => resolvePresentation({ execution: props.execution }),
       [props.execution, resolvePresentation]
     );
-    const previewMeta = getExecutionPreviewMeta(props.execution);
+    const previewMeta = resolveToolPreviewMetadata(props.execution);
     const args =
       props.execution.arguments && typeof props.execution.arguments === 'object'
         ? (props.execution.arguments as Record<string, unknown>)

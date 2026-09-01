@@ -24,7 +24,11 @@ import {
   toTimelineTimestampValue as toTimestampMs,
 } from './timelineModel';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from './toolIdentifiers';
-import { computeClickOverlay, resolveToolPreviewFrame } from './utils/toolPreview';
+import {
+  computeClickOverlay,
+  resolveToolPreviewFrame,
+  resolveToolPreviewMetadata,
+} from './utils/toolPreview';
 import { resolveToolReason } from './utils/toolReason';
 
 const MAX_ANNOTATION_OFFSET_MS = 5000;
@@ -572,10 +576,7 @@ export const AssistantReasoningTimeline = memo(
             tool.arguments && typeof tool.arguments === 'object'
               ? (tool.arguments as Record<string, any>)
               : {};
-          const previewMeta = (() => {
-            const meta = (tool as Record<string, unknown>)._meta;
-            return meta && typeof meta === 'object' ? (meta as Record<string, any>) : undefined;
-          })();
+          const previewMeta = resolveToolPreviewMetadata(tool);
           const preview = resolveToolPreviewFrame({
             normalizedToolId,
             args,

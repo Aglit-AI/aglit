@@ -3,6 +3,7 @@ import {
   getToolSchema,
   type LiveStream,
   type ToolAnnotation,
+  type ToolExecutionRecord,
   type VisualFrame,
   WELL_KNOWN_APP_IDS,
 } from '@aglit-ai/types';
@@ -203,6 +204,56 @@ const toTrimmedString = (value: unknown): string | null => {
   }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
+};
+
+export const resolveToolPreviewMetadata = (
+  execution: ToolExecutionRecord
+): Record<string, any> | undefined => {
+  const presentation =
+    execution.presentation && typeof execution.presentation === 'object'
+      ? (execution.presentation as Record<string, any>)
+      : undefined;
+  const metadata =
+    execution.metadata && typeof execution.metadata === 'object'
+      ? (execution.metadata as Record<string, any>)
+      : undefined;
+  const resultRecord =
+    execution.result && typeof execution.result === 'object'
+      ? (execution.result as Record<string, unknown>)
+      : undefined;
+  const resultMeta =
+    resultRecord?._meta && typeof resultRecord._meta === 'object'
+      ? (resultRecord._meta as Record<string, any>)
+      : undefined;
+  const directMeta = (execution as Record<string, unknown>)._meta;
+  const fullToolData = (execution as Record<string, unknown>).fullToolData as
+    | Record<string, unknown>
+    | undefined;
+  const responseMeta =
+    fullToolData?.response && typeof fullToolData.response === 'object'
+      ? ((fullToolData.response as Record<string, unknown>)._meta as
+          | Record<string, unknown>
+          | undefined)
+      : undefined;
+  const normalizedDirectMeta =
+    directMeta && typeof directMeta === 'object' ? (directMeta as Record<string, any>) : undefined;
+  const normalizedResponseMeta =
+    responseMeta && typeof responseMeta === 'object'
+      ? (responseMeta as Record<string, any>)
+      : undefined;
+
+  if (presentation || metadata || resultMeta || normalizedResponseMeta || normalizedDirectMeta) {
+    return {
+      ...(metadata ?? {}),
+      ...(resultMeta ?? {}),
+      ...(normalizedResponseMeta ?? {}),
+      ...(normalizedDirectMeta ?? {}),
+      // The backend presentation contract is authoritative for labels and branding.
+      ...(presentation ?? {}),
+    };
+  }
+
+  return undefined;
 };
 
 const isTerminalAnsiAssetPath = (value: string): boolean => value.toLowerCase().endsWith('.ansi');

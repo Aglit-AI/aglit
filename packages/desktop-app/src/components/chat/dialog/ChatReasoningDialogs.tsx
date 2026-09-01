@@ -1,3 +1,5 @@
+import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
+
 import { type ComponentProps, memo, useCallback } from 'react';
 
 import type { SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
@@ -86,6 +88,7 @@ export const ChatReasoningDialogs = memo(function ChatReasoningDialogs({
           execution={reasoningSelectedTool}
           onClose={() => onSelectReasoningTool(null)}
           sessionId={sessionId}
+          resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
         />
       ) : null}
     </>

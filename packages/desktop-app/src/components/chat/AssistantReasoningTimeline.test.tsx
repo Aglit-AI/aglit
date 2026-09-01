@@ -11,8 +11,25 @@ jest.mock('../MarkdownRenderer', () => ({
   default: ({ content }: { content: string }) => <div>{content}</div>,
 }));
 
-jest.mock('@/components/shared/SecureMedia', () => ({
-  resolveSessionAssetSrc: (paths: string[]) => (paths.length > 0 ? paths[0] : null),
+jest.mock(
+  '@/components/shared/SecureMedia',
+  () => ({
+    resolveSessionAssetSrc: (paths: string[]) =>
+      paths.length > 0 ? `authenticated:${paths[0]}` : null,
+  }),
+  { virtual: true }
+);
+
+jest.mock('./AssistantReasoningToolRow', () => ({
+  AssistantReasoningToolRow: ({
+    row,
+  }: {
+    row: { text: string; frameSrc: string | null; tool: { id?: string } };
+  }) => (
+    <div data-tool-id={row.tool.id ?? ''} data-frame-src={row.frameSrc ?? ''}>
+      {row.text}
+    </div>
+  ),
 }));
 
 jest.mock('../../utils/debugFlags', () => ({
@@ -341,6 +358,82 @@ describe('AssistantReasoningTimeline', () => {
 
     expect(host.textContent).toContain('Reading the selected file');
     expect(host.textContent).not.toContain('No reasoning steps were captured');
+
+    await cleanup();
+  });
+
+  it('restores authenticated persisted frames for explicit and fallback browser rows', async () => {
+    const explicitFrame = '/session-assets/agent/session/browsers/shared/explicit.png';
+    const fallbackFrame = '/session-assets/agent/session/browsers/shared/fallback.png';
+    const persisted = JSON.parse(
+      JSON.stringify({
+        messages: [
+          {
+            id: 'a1',
+            role: 'assistant',
+            content: 'Restored session',
+            timestamp: '2024-01-01T00:00:00.000Z',
+            tools: [
+              {
+                id: 'tool-explicit-frame',
+                toolName: 'p1_browser',
+                toolId: 'p1_browser',
+                timestamp: '2024-01-01T00:00:03.000Z',
+                arguments: {
+                  action: 'view',
+                  streamId: 'shared-browser-stream',
+                  x_aglit_ai_tool_reason: 'explicit persisted frame',
+                },
+                fullToolData: {
+                  response: {
+                    _meta: {
+                      imageAssetUri: explicitFrame,
+                      streamId: 'shared-browser-stream',
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        ],
+        fallbackToolExecutions: [
+          {
+            id: 'tool-fallback-frame',
+            toolName: 'p1_browser',
+            toolId: 'p1_browser',
+            timestamp: '2024-01-01T00:00:04.000Z',
+            arguments: {
+              action: 'click',
+              streamId: 'shared-browser-stream',
+              x_aglit_ai_tool_reason: 'fallback persisted frame',
+            },
+            fullToolData: {
+              response: {
+                _meta: {
+                  imageAssetUri: fallbackFrame,
+                  streamId: 'shared-browser-stream',
+                },
+              },
+            },
+          },
+        ],
+      })
+    );
+
+    const { host, cleanup } = await renderTimeline(
+      <AssistantReasoningTimeline
+        messages={persisted.messages}
+        fallbackToolExecutions={persisted.fallbackToolExecutions}
+        formatTimestamp={date => date.toISOString()}
+      />
+    );
+
+    expect(
+      host.querySelector('[data-tool-id="tool-explicit-frame"]')?.getAttribute('data-frame-src')
+    ).toBe(`authenticated:${explicitFrame}`);
+    expect(
+      host.querySelector('[data-tool-id="tool-fallback-frame"]')?.getAttribute('data-frame-src')
+    ).toBe(`authenticated:${fallbackFrame}`);
 
     await cleanup();
   });

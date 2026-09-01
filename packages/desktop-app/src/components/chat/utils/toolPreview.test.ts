@@ -19,7 +19,84 @@ jest.mock('../../../stores/liveStreamStore', () => ({
   streamMatchesTargetTuple: jest.fn(() => true),
 }));
 
-import { computeClickOverlay, resolveToolPreviewFrame } from './toolPreview';
+import {
+  computeClickOverlay,
+  resolveToolPreviewFrame,
+  resolveToolPreviewMetadata,
+} from './toolPreview';
+
+describe('resolveToolPreviewMetadata', () => {
+  it('preserves an execution-specific frame from the persisted tool response', () => {
+    const imageAssetUri = '/session-assets/agent/session/browser/view-123.png';
+    const metadata = resolveToolPreviewMetadata({
+      toolName: 'p1_browser',
+      metadata: { resolvedToolId: 'p1_browser' },
+      fullToolData: {
+        response: {
+          _meta: {
+            action: 'view',
+            imageAssetUri,
+            streamId: 'browser-tab-1',
+          },
+        },
+      },
+    } as any);
+
+    expect(metadata).toMatchObject({
+      action: 'view',
+      imageAssetUri,
+      streamId: 'browser-tab-1',
+    });
+  });
+
+  it('keeps each persisted browser screenshot ahead of the shared stream latest frame', () => {
+    const firstScreenshot = '/session-assets/agent/session/browser/view-123.png';
+    const secondScreenshot = '/session-assets/agent/session/browser/view-456.png';
+    const latestSharedFrame = '/session-assets/agent/session/browser/latest.png';
+    const stream = {
+      streamId: 'browser-tab-1',
+      appId: 'com.google.Chrome',
+      tabId: 'tab-1',
+      status: 'running',
+      updatedAt: 300,
+      frames: [{ type: 'visual', path: latestSharedFrame, timestamp: 300 }],
+    } as any;
+    const buildExecution = (id: string, imageAssetUri: string) =>
+      ({
+        id,
+        toolName: 'p1_browser',
+        arguments: { action: 'view', streamId: 'browser-tab-1' },
+        metadata: { resolvedToolId: 'p1_browser' },
+        fullToolData: {
+          response: {
+            _meta: {
+              action: 'view',
+              imageAssetUri,
+              streamId: 'browser-tab-1',
+            },
+          },
+        },
+      }) as any;
+
+    const resolveExecutionFrame = (execution: any) => {
+      const restoredExecution = JSON.parse(JSON.stringify(execution));
+      return resolveToolPreviewFrame({
+        normalizedToolId: 'p1_browser',
+        args: restoredExecution.arguments,
+        metadata: resolveToolPreviewMetadata(restoredExecution),
+        executionId: restoredExecution.id,
+        streams: [stream],
+      }).frame?.path;
+    };
+
+    expect(resolveExecutionFrame(buildExecution('exec-123', firstScreenshot))).toBe(
+      firstScreenshot
+    );
+    expect(resolveExecutionFrame(buildExecution('exec-456', secondScreenshot))).toBe(
+      secondScreenshot
+    );
+  });
+});
 
 describe('computeClickOverlay', () => {
   it('calculates percent coordinates within the frame', () => {
