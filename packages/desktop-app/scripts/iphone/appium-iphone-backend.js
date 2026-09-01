@@ -9,6 +9,8 @@ const APPIUM_BOOT_TIMEOUT_MS = Number.parseInt(
   process.env.AGLIT_IOS_APPIUM_BOOT_TIMEOUT_MS || '45000',
   10
 );
+const APPIUM_SERVER_URL =
+  process.env.AGLIT_IOS_APPIUM_SERVER_URL || 'http://127.0.0.1:9100';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -49,7 +51,7 @@ const parseActiveBundleId = source =>
   String(source || '').match(/XCUIElementTypeApplication[^>]*\sbundleId="([^"]+)"/)?.[1] || null;
 
 const isRecoverableSessionError = error =>
-  /ECONNRESET|ECONNREFUSED|socket|connection (?:closed|reset)|invalid session|session (?:does not exist|not found)|could not proxy command/i.test(
+  /fetch failed|ECONNRESET|ECONNREFUSED|socket|connection (?:closed|reset)|invalid session|session (?:does not exist|not found)|could not proxy command/i.test(
     error?.message || String(error)
   );
 
@@ -62,6 +64,7 @@ const deterministicProxyPort = udid => {
 class AppiumIphoneBackend {
   constructor(options) {
     this.bootstrapWda = options.bootstrapWda;
+    this.fetch = options.fetch || fetch;
     this.sessions = new Map();
     this.startPromises = new Map();
     this.proxyProcesses = new Map();
@@ -72,6 +75,183 @@ class AppiumIphoneBackend {
       options.client || new AppiumMcpClient({ requestTimeoutMs: APPIUM_BOOT_TIMEOUT_MS });
     this.keepAliveTimer = setInterval(() => void this.keepAliveIdleSessions(), 10_000);
     this.keepAliveTimer.unref?.();
+  }
+
+  async requestWda(session, method, pathname, body) {
+    const response = await this.fetch(`http://127.0.0.1:${session.port}${pathname}`, {
+      method,
+      ...(body === undefined
+        ? {}
+        : {
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(body),
+          }),
+    });
+    let payload = null;
+    try {
+      payload = await response.json();
+    } catch {
+      // Preserve the HTTP status below when WDA closes an error response without JSON.
+    }
+    const wdaError = payload?.value?.error;
+    if (!response.ok || wdaError) {
+      throw new Error(
+        payload?.value?.message || payload?.message || wdaError || `WDA request failed (${response.status})`
+      );
+    }
+    return payload?.value ?? payload;
+  }
+
+  async requestAppium(session, method, pathname, body) {
+    const response = await this.fetch(`${APPIUM_SERVER_URL}${pathname}`, {
+      method,
+      ...(body === undefined
+        ? {}
+        : {
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(body),
+          }),
+    });
+    let payload = null;
+    try {
+      payload = await response.json();
+    } catch {
+      // Preserve the HTTP status below when Appium closes an error response without JSON.
+    }
+    const appiumError = payload?.value?.error;
+    if (!response.ok || appiumError) {
+      throw new Error(
+        payload?.value?.message ||
+          payload?.message ||
+          appiumError ||
+          `Appium request failed (${response.status})`
+      );
+    }
+    return payload?.value ?? payload;
+  }
+
+  async dispatchWebValue(session, selectorStrategy, selector, text) {
+    const encodedSessionId = encodeURIComponent(session.sessionId);
+    return await this.requestAppium(
+      session,
+      'POST',
+      `/session/${encodedSessionId}/execute/sync`,
+      {
+        script: `
+          const [strategy, selector, text] = arguments;
+          const element =
+            strategy === 'xpath'
+              ? document.evaluate(
+                  selector,
+                  document,
+                  null,
+                  XPathResult.FIRST_ORDERED_NODE_TYPE,
+                  null
+                ).singleNodeValue
+              : document.querySelector(selector);
+          if (!element) {
+            throw new Error('WebView input target was not found');
+          }
+          element.focus();
+          const beforeInput = new InputEvent('beforeinput', {
+            bubbles: true,
+            cancelable: true,
+            composed: true,
+            data: text,
+            inputType: 'insertText',
+          });
+          if (!element.dispatchEvent(beforeInput)) {
+            throw new Error('WebView input was cancelled');
+          }
+          if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
+            const prototype =
+              element instanceof HTMLTextAreaElement
+                ? HTMLTextAreaElement.prototype
+                : HTMLInputElement.prototype;
+            const setter = Object.getOwnPropertyDescriptor(prototype, 'value')?.set;
+            if (!setter) throw new Error('WebView input setter is unavailable');
+            setter.call(element, text);
+          } else if (element.isContentEditable) {
+            element.textContent = text;
+          } else {
+            throw new Error('WebView input target is not editable');
+          }
+          element.dispatchEvent(
+            new InputEvent('input', {
+              bubbles: true,
+              composed: true,
+              data: text,
+              inputType: 'insertText',
+            })
+          );
+          element.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+          if (element.isContentEditable) {
+            const range = document.createRange();
+            range.selectNodeContents(element);
+            range.collapse(false);
+            const selection = window.getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+          } else {
+            element.setSelectionRange?.(text.length, text.length);
+          }
+          return {
+            value: element.isContentEditable ? element.textContent : element.value,
+          };
+        `,
+        args: [selectorStrategy, selector, text],
+      }
+    );
+  }
+
+  async resolveTapPoint(session, payload) {
+    let x = Number(payload.x);
+    let y = Number(payload.y);
+    if (payload.elementUUID) {
+      if (!session.wdaSessionId) {
+        throw new Error('invalid session: WDA session identity is unavailable');
+      }
+      const encodedWdaSessionId = encodeURIComponent(session.wdaSessionId);
+      const encodedElementId = encodeURIComponent(payload.elementUUID);
+      const rect = await this.requestWda(
+        session,
+        'GET',
+        `/session/${encodedWdaSessionId}/element/${encodedElementId}/rect`
+      );
+      if (
+        !rect ||
+        !['x', 'y', 'width', 'height'].every(key => Number.isFinite(Number(rect[key])))
+      ) {
+        throw new Error('WDA did not return a valid element rectangle');
+      }
+      x = Number(rect.x) + Number(rect.width) / 2;
+      y = Number(rect.y) + Number(rect.height) / 2;
+    }
+    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+      throw new Error('tap requires numeric WDA point coordinates');
+    }
+    return { x: Math.round(x), y: Math.round(y) };
+  }
+
+  async performTouchTap(session, point) {
+    const x = Math.round(point.x);
+    const y = Math.round(point.y);
+    return await this.client.callTool('appium_perform_actions', {
+      actions: [
+        {
+          type: 'pointer',
+          id: 'finger1',
+          parameters: { pointerType: 'touch' },
+          actions: [
+            { type: 'pointerMove', duration: 0, x, y, origin: 'viewport' },
+            { type: 'pointerDown', button: 0 },
+            { type: 'pause', duration: 100 },
+            { type: 'pointerUp', button: 0 },
+          ],
+        },
+      ],
+      sessionId: session.sessionId,
+    });
   }
 
   isEnabled() {
@@ -213,7 +393,15 @@ class AppiumIphoneBackend {
     if (createError) throw new Error(createError);
     const sessionId = parseSessionId(created);
     if (!sessionId) throw new Error(`Appium did not return a session id: ${contentText(created)}`);
-    const session = { sessionId, bundleId: bundleId || null, port };
+    const wdaStatus = await this.waitForWda(port);
+    const wdaSessionId =
+      typeof wdaStatus?.sessionId === 'string' && wdaStatus.sessionId.trim()
+        ? wdaStatus.sessionId.trim()
+        : null;
+    if (!wdaSessionId) {
+      throw new Error('WDA did not report the Appium proxy session identity');
+    }
+    const session = { sessionId, wdaSessionId, bundleId: bundleId || null, port };
     this.sessions.set(udid, session);
     this.lastCommands.set(udid, new Date().toISOString());
     return session;
@@ -286,13 +474,27 @@ class AppiumIphoneBackend {
         // leaves the Appium session untouched. Real user commands remain the
         // authority for deciding whether that session needs recovery.
         await this.waitForWda(session.port, 1_500);
-      } catch (error) {
-        this.lastRecoveries.set(udid, {
-          at: new Date().toISOString(),
-          action: 'keepAlive',
-          error: error?.message || String(error),
-        });
-        await this.invalidate(udid);
+      } catch (probeError) {
+        try {
+          // A short usbmux/iproxy hiccup must not discard a healthy Appium
+          // session. Starting WDA again is slow enough to outlive the host
+          // mobile-action timeout, which can deliver a stale tap after its
+          // caller has already failed. Require a sustained transport outage
+          // before invalidating the session.
+          await this.waitForWda(session.port, 10_000);
+        } catch (error) {
+          this.lastRecoveries.set(udid, {
+            at: new Date().toISOString(),
+            action: 'keepAlive',
+            error: `${error?.message || String(error)}; initial probe: ${
+              probeError?.message || String(probeError)
+            }`,
+          });
+          // A background status probe is not authoritative enough to destroy
+          // the user's persistent input session. The next real command already
+          // performs one bounded invalidate/recreate retry when the session is
+          // genuinely unusable.
+        }
       } finally {
         this.activeCommands.set(udid, 0);
         this.lastCommands.set(udid, new Date().toISOString());
@@ -303,9 +505,73 @@ class AppiumIphoneBackend {
   async executeOnce(udid, payload) {
     const session = await this.ensureSession(udid, payload.bundleId);
     let result;
+    let contextSummary = '';
     if (payload.action === 'tap') {
       let elementUUID;
-      if (payload.selector) {
+      const selectorStrategy = payload.using || 'accessibility id';
+      if (
+        payload.selector &&
+        (selectorStrategy === 'accessibility id' ||
+          selectorStrategy === 'css selector' ||
+          selectorStrategy === 'xpath')
+      ) {
+        const listedContexts = await this.client.callTool('appium_context', {
+          action: 'list',
+          sessionId: session.sessionId,
+        });
+        contextSummary = contentText(listedContexts);
+        const contextListError = resultError(listedContexts);
+        const webViewContexts = contextListError
+          ? []
+          : [...new Set(contentText(listedContexts).match(/WEBVIEW_[A-Za-z0-9._-]+/g) || [])];
+        if (webViewContexts.length > 0) {
+          let webElementFound = false;
+          try {
+            for (const webViewContext of webViewContexts) {
+              const switched = await this.client.callTool('appium_context', {
+                action: 'switch',
+                context: webViewContext,
+                sessionId: session.sessionId,
+              });
+              if (resultError(switched)) continue;
+              const found = await this.client.callTool('appium_find_element', {
+                strategy:
+                  selectorStrategy === 'accessibility id' ? 'css selector' : selectorStrategy,
+                selector:
+                  selectorStrategy === 'accessibility id'
+                    ? `[aria-label=${JSON.stringify(payload.selector)}]`
+                    : payload.selector,
+                sessionId: session.sessionId,
+              });
+              const findError = resultError(found);
+              elementUUID = findError ? null : parseElementUuid(found);
+              if (!elementUUID) continue;
+              webElementFound = true;
+              result = await this.client.callTool('appium_gesture', {
+                action: 'tap',
+                elementUUID,
+                sessionId: session.sessionId,
+              });
+              break;
+            }
+          } finally {
+            const restored = await this.client.callTool('appium_context', {
+              action: 'switch',
+              context: 'NATIVE_APP',
+              sessionId: session.sessionId,
+            });
+            const restoreError = resultError(restored);
+            if (restoreError) throw new Error(restoreError);
+          }
+          if (webElementFound) {
+            const webTapError = resultError(result);
+            if (webTapError) throw new Error(webTapError);
+          } else {
+            elementUUID = null;
+          }
+        }
+      }
+      if (payload.selector && !result) {
         const found = await this.client.callTool('appium_find_element', {
           strategy: payload.using || 'accessibility id',
           selector: payload.selector,
@@ -317,11 +583,16 @@ class AppiumIphoneBackend {
         if (!elementUUID)
           throw new Error(`Appium did not return an element UUID: ${contentText(found)}`);
       }
-      result = await this.client.callTool('appium_gesture', {
-        action: 'tap',
-        ...(elementUUID ? { elementUUID } : { x: Math.round(payload.x), y: Math.round(payload.y) }),
-        sessionId: session.sessionId,
-      });
+      if (result) {
+        // The WebView-context gesture already completed and the native context
+        // was restored above.
+      } else if (elementUUID) {
+        const point = await this.resolveTapPoint(session, { elementUUID });
+        result = await this.performTouchTap(session, point);
+      } else {
+        const point = await this.resolveTapPoint(session, { x: payload.x, y: payload.y });
+        result = await this.performTouchTap(session, point);
+      }
     } else if (payload.action === 'longPress') {
       result = await this.client.callTool('appium_gesture', {
         action: 'long_press',
@@ -356,21 +627,86 @@ class AppiumIphoneBackend {
         sessionId: session.sessionId,
       });
     } else if (payload.action === 'setValue') {
-      const found = await this.client.callTool('appium_find_element', {
-        strategy: payload.using || 'accessibility id',
-        selector: payload.selector,
-        sessionId: session.sessionId,
-      });
-      const findError = resultError(found);
-      if (findError) throw new Error(findError);
-      const elementUUID = parseElementUuid(found);
-      if (!elementUUID)
-        throw new Error(`Appium did not return an element UUID: ${contentText(found)}`);
-      result = await this.client.callTool('appium_set_value', {
-        elementUUID,
-        text: String(payload.text || ''),
-        sessionId: session.sessionId,
-      });
+      if (!payload.selector) {
+        throw new Error('setValue requires an explicit selector');
+      }
+      const selectorStrategy = payload.using || 'accessibility id';
+      if (
+        payload.selector &&
+        (selectorStrategy === 'accessibility id' ||
+          selectorStrategy === 'css selector' ||
+          selectorStrategy === 'xpath')
+      ) {
+        const listedContexts = await this.client.callTool('appium_context', {
+          action: 'list',
+          sessionId: session.sessionId,
+        });
+        contextSummary = contentText(listedContexts);
+        const webViewContexts = resultError(listedContexts)
+          ? []
+          : [...new Set(contentText(listedContexts).match(/WEBVIEW_[A-Za-z0-9._-]+/g) || [])];
+        try {
+          for (const webViewContext of webViewContexts) {
+            const switched = await this.client.callTool('appium_context', {
+              action: 'switch',
+              context: webViewContext,
+              sessionId: session.sessionId,
+            });
+            if (resultError(switched)) continue;
+            const found = await this.client.callTool('appium_find_element', {
+              strategy: selectorStrategy === 'accessibility id' ? 'css selector' : selectorStrategy,
+              selector:
+                selectorStrategy === 'accessibility id'
+                  ? `[aria-label=${JSON.stringify(payload.selector)}]`
+                  : payload.selector,
+              sessionId: session.sessionId,
+            });
+            const elementUUID = resultError(found) ? null : parseElementUuid(found);
+            if (!elementUUID) continue;
+            const webSelector =
+              selectorStrategy === 'accessibility id'
+                ? `[aria-label=${JSON.stringify(payload.selector)}]`
+                : payload.selector;
+            const detail = await this.dispatchWebValue(
+              session,
+              selectorStrategy === 'xpath' ? 'xpath' : 'css selector',
+              webSelector,
+              String(payload.text || '')
+            );
+            result = {
+              content: [{ type: 'text', text: `WebView value dispatched: ${JSON.stringify(detail)}` }],
+            };
+            break;
+          }
+        } finally {
+          if (webViewContexts.length > 0) {
+            const restored = await this.client.callTool('appium_context', {
+              action: 'switch',
+              context: 'NATIVE_APP',
+              sessionId: session.sessionId,
+            });
+            const restoreError = resultError(restored);
+            if (restoreError) throw new Error(restoreError);
+          }
+        }
+      }
+      if (!result) {
+        const target = await this.client.callTool('appium_find_element', {
+          strategy: selectorStrategy,
+          selector: payload.selector,
+          sessionId: session.sessionId,
+        });
+        const targetError = resultError(target);
+        if (targetError) throw new Error(targetError);
+        const elementUUID = parseElementUuid(target);
+        if (!elementUUID)
+          throw new Error(`Appium did not return an element UUID: ${contentText(target)}`);
+        result = await this.client.callTool('appium_set_value', {
+          elementUUID,
+          text: String(payload.text || ''),
+          sessionId: session.sessionId,
+        });
+      }
     } else if (payload.action === 'source') {
       result = await this.client.callTool('appium_get_page_source', {
         sessionId: session.sessionId,
@@ -392,6 +728,11 @@ class AppiumIphoneBackend {
     } else if (payload.action === 'key') {
       result = await this.client.callTool('appium_mobile_press_key', {
         key: payload.key,
+        sessionId: session.sessionId,
+      });
+    } else if (payload.action === 'hideKeyboard') {
+      result = await this.client.callTool('appium_mobile_keyboard', {
+        action: 'hide',
         sessionId: session.sessionId,
       });
     } else if (payload.action === 'screenshot') {
@@ -420,7 +761,7 @@ class AppiumIphoneBackend {
       ok: true,
       backend: 'appium-mcp',
       sessionId: session.sessionId,
-      detail: contentText(result),
+      detail: [contextSummary, contentText(result)].filter(Boolean).join('\n'),
     };
   }
 }

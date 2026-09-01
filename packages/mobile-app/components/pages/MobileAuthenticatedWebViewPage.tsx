@@ -1,7 +1,9 @@
-import { type RefObject, useEffect, useRef } from 'react';
+import { type RefObject, useEffect } from 'react';
 import type { StyleProp, TextStyle, ViewStyle } from 'react-native';
 import { ActivityIndicator, Text, View } from 'react-native';
 import WebView, { type WebViewProps } from 'react-native-webview';
+
+import { buildMobileWebViewInstanceKey } from '../../utils/mobileWebViewRuntimeRecovery';
 
 type WebViewSource = WebViewProps['source'];
 type WebViewErrorEvent = Parameters<NonNullable<WebViewProps['onError']>>[0];
@@ -48,7 +50,6 @@ export function MobileAuthenticatedWebViewPage({
   onError,
   onHttpError,
 }: MobileAuthenticatedWebViewPageProps): React.JSX.Element {
-  const appliedReloadKeyRef = useRef(reloadKey);
   const safeTop = Math.max(0, safeAreaInsets?.top ?? 0);
   const safeRight = Math.max(0, safeAreaInsets?.right ?? 0);
   const safeBottom = Math.max(0, safeAreaInsets?.bottom ?? 0);
@@ -95,6 +96,10 @@ export function MobileAuthenticatedWebViewPage({
       touch-action: manipulation;
       -webkit-tap-highlight-color: transparent;
     }
+    html.aglit-mobile-webview-embed button[aria-label='Close settings'] {
+      min-width: 44px !important;
+      min-height: 44px !important;
+    }
     button:active, a:active, [role='button']:active {
       opacity: 0.82;
       transform: scale(0.97);
@@ -123,14 +128,6 @@ export function MobileAuthenticatedWebViewPage({
     webViewRef.current?.injectJavaScript(safeAreaScript);
   }, [safeAreaScript, webViewRef]);
 
-  useEffect(() => {
-    if (appliedReloadKeyRef.current === reloadKey) {
-      return;
-    }
-    appliedReloadKeyRef.current = reloadKey;
-    webViewRef.current?.reload();
-  }, [reloadKey, webViewRef]);
-
   if (!source) {
     return (
       <View style={styles.mobileWebShellLoading}>
@@ -143,6 +140,7 @@ export function MobileAuthenticatedWebViewPage({
   return (
     <View style={styles.mobileWebShellWebView}>
       <WebView
+        key={buildMobileWebViewInstanceKey({ reloadKey, inspectable: __DEV__ })}
         ref={webViewRef}
         source={source}
         pointerEvents="auto"
@@ -151,6 +149,7 @@ export function MobileAuthenticatedWebViewPage({
         injectedJavaScriptBeforeContentLoaded={`${bridgeScript}\n${safeAreaScript}`}
         injectedJavaScript={"'true';"}
         javaScriptEnabled
+        webviewDebuggingEnabled={__DEV__}
         domStorageEnabled
         sharedCookiesEnabled
         allowsInlineMediaPlayback

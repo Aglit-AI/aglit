@@ -3878,6 +3878,15 @@ async function executeAppiumInteractiveAction(payload) {
     }
     if (action === 'press') {
       if (payload.x === undefined || payload.y === undefined) {
+        const normalizedButton = String(payload.button || 'home')
+          .trim()
+          .toLowerCase();
+        if (normalizedButton === 'keyboard-dismiss') {
+          return await appiumIphoneBackend.execute(udid, {
+            action: 'hideKeyboard',
+            bundleId: payload.bundleId,
+          });
+        }
         const keyMap = {
           home: 'HOME',
           'volume-up': 'VOLUME_UP',
@@ -3893,11 +3902,7 @@ async function executeAppiumInteractiveAction(payload) {
           'play-pause': 'PLAY_PAUSE',
         };
         const key =
-          keyMap[
-            String(payload.button || 'home')
-              .trim()
-              .toLowerCase()
-          ];
+          keyMap[normalizedButton];
         if (!key) throw new Error(`Unsupported Appium iPhone button: ${payload.button}`);
         return await appiumIphoneBackend.execute(udid, {
           action: 'key',

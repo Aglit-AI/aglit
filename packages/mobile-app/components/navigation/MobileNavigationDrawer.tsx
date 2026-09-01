@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -112,6 +113,11 @@ export function MobileNavigationDrawer(props: any) {
     desktopUnreachableReason,
     connectionLostReason,
   } = props;
+
+  const chatListExtraData = useMemo(
+    () => ({ activeSessions, chatPreviewImageBySessionId }),
+    [activeSessions, chatPreviewImageBySessionId]
+  );
 
   const renderHeader = () => (
     <View style={styles.drawerSection}>
@@ -237,7 +243,7 @@ export function MobileNavigationDrawer(props: any) {
         {!showSearchResults && !chatsLoading && !chatsError && chats.length > 0 ? (
           <FlatList
             data={chats}
-            extraData={chatPreviewImageBySessionId}
+            extraData={chatListExtraData}
             keyExtractor={(item: any) => `${item.agentId}:${item.id}`}
             contentContainerStyle={styles.drawerContent}
             showsVerticalScrollIndicator={false}

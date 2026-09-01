@@ -2170,12 +2170,9 @@ function AppContent(): React.JSX.Element {
         }}
         onLoadEnd={event => {
           const nativeEvent = event?.nativeEvent;
-          // The remote app can be fully rendered (including an active WebRTC
-          // stream) before its bridge-ready message reaches React Native. A
-          // successful document load is therefore the bounded fallback that
-          // prevents the native cover from trapping the user indefinitely.
-          handleMobileWebViewRenderReady(true);
-          setIsRestoringSession(false);
+          // HTML completion does not prove that the hashed module graph
+          // hydrated. The bridge promotes readiness only after the shared web
+          // runtime publishes its mounted-app debug state.
           if (SHOW_WEBVIEW_DEBUG_OVERLAY) {
             const url = nativeEvent?.url ?? mobileWebChatSource?.uri ?? 'unknown-url';
             setWebViewDebugLabel(`Document loaded; waiting for chat UI ${url}`);
@@ -2197,7 +2194,7 @@ function AppContent(): React.JSX.Element {
               }`.trim()
             );
           }
-          handleMobileWebViewRenderReady(true);
+          handleMobileWebViewRenderReady(false);
           setIsRestoringSession(false);
         }}
         onHttpError={event => {
@@ -2210,7 +2207,7 @@ function AppContent(): React.JSX.Element {
               }`.trim()
             );
           }
-          handleMobileWebViewRenderReady(true);
+          handleMobileWebViewRenderReady(false);
           setIsRestoringSession(false);
         }}
       />

@@ -825,6 +825,77 @@ export function buildMobileWebViewBridgeScript(params: any): string {
           'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover'
         );
       }
+      var mobileComposerValues =
+        window.__aglitMobileComposerValues || new WeakMap();
+      window.__aglitMobileComposerValues = mobileComposerValues;
+      var readMobileComposerValue = function(composer) {
+        if (!composer) return '';
+        if (
+          typeof HTMLInputElement !== 'undefined' &&
+          (composer instanceof HTMLInputElement ||
+            (typeof HTMLTextAreaElement !== 'undefined' &&
+              composer instanceof HTMLTextAreaElement))
+        ) {
+          return String(composer.value || '');
+        }
+        return String(composer.textContent || '');
+      };
+      var rememberMobileComposerInput = function(event) {
+        var target = event && event.target;
+        if (
+          target &&
+          target.matches &&
+          target.matches('.aglit-new-chat-composer-input')
+        ) {
+          mobileComposerValues.set(target, readMobileComposerValue(target));
+        }
+      };
+      if (!window.__aglitMobileComposerInputTrackingInstalled) {
+        window.__aglitMobileComposerInputTrackingInstalled = true;
+        document.addEventListener('input', rememberMobileComposerInput, true);
+      }
+      var ensureMobileComposerAccessibility = function() {
+        var composer = document.querySelector('.aglit-new-chat-composer-input');
+        if (composer && !composer.getAttribute('aria-label')) {
+          composer.setAttribute('aria-label', 'Message composer');
+        }
+        if (!composer) return;
+        var nextValue = readMobileComposerValue(composer);
+        if (!mobileComposerValues.has(composer)) {
+          mobileComposerValues.set(composer, nextValue);
+          return;
+        }
+        var previousValue = mobileComposerValues.get(composer);
+        if (
+          nextValue === previousValue ||
+          window.__aglitMobileComposerInputDispatching
+        ) {
+          return;
+        }
+        window.__aglitMobileComposerInputDispatching = true;
+        mobileComposerValues.set(composer, nextValue);
+        try {
+          composer.dispatchEvent(
+            new InputEvent('input', {
+              bubbles: true,
+              composed: true,
+              data: nextValue,
+              inputType: 'insertText'
+            })
+          );
+        } finally {
+          mobileComposerValues.set(composer, readMobileComposerValue(composer));
+          window.__aglitMobileComposerInputDispatching = false;
+        }
+      };
+      ensureMobileComposerAccessibility();
+      if (!window.__aglitMobileComposerAccessibilityInstalled) {
+        window.__aglitMobileComposerAccessibilityInstalled = true;
+        new MutationObserver(ensureMobileComposerAccessibility).observe(
+          document.documentElement || document.body,
+          { childList: true, characterData: true, subtree: true }
+        );
+      }
       var prevent = function(event) {
         if (event && typeof event.preventDefault === 'function') {
           event.preventDefault();

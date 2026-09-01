@@ -17,6 +17,9 @@ const net = require('node:net');
 
 const crypto = require('node:crypto');
 const { ensureJavaHome } = require('./resolve-java');
+const {
+  applyInitialSharedEndpointOverrides,
+} = require('./initial-remote-surface-override');
 
 const projectRoot = path.resolve(__dirname, '..');
 const repoRoot = path.resolve(projectRoot, '..', '..');
@@ -1326,6 +1329,18 @@ if (useLocalEndpoints) {
   applyProductionEndpointDefaults({ override: true });
   console.log(
     '[mobile-app] Using production-shaped API endpoints. Pass --local-endpoints only for local proxy tests.'
+  );
+}
+
+const restoredEndpointOverrides = applyInitialSharedEndpointOverrides(
+  process.env,
+  initialProcessEnv
+);
+if (Object.keys(restoredEndpointOverrides).length > 0) {
+  console.log(
+    `[mobile-app] Preserved explicit endpoint overrides: ${Object.keys(
+      restoredEndpointOverrides
+    ).join(', ')}`
   );
 }
 

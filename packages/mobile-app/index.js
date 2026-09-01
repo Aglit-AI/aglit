@@ -15,6 +15,7 @@ if (__DEV__) {
     'The app is running using the Legacy Architecture.',
     'has a shadow set but cannot calculate shadow efficiently',
     'SafeAreaView has been deprecated',
+    '[mobile-web-shell] Remote session repair',
   ]);
 }
 

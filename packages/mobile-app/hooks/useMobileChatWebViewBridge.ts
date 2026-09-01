@@ -19,7 +19,10 @@ import { reconcileNotificationChatTargetForSession } from '../utils/mobileNotifi
 import { shouldIgnoreRemoteSessionAuthEventForChat } from '../utils/mobileRemoteSessionAuthEvents';
 import { resolveTargetDeviceId } from '../utils/mobileRemoteSessionTarget';
 import { deliverMobileEmployeeRouteTarget } from '../utils/mobileRemoteRouteChange';
-import { applyMobileWebViewRuntimeFailureRecovery } from '../utils/mobileWebViewRuntimeRecovery';
+import {
+  applyMobileWebViewRuntimeFailureRecovery,
+  shouldRecoverMobileWebViewHydration,
+} from '../utils/mobileWebViewRuntimeRecovery';
 
 const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit_remote_session_token';
 const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit_remote_session_id';
@@ -330,6 +333,22 @@ export function useMobileChatWebViewBridge(props: any) {
       }
 
       if (parsed.type === 'webViewDocumentState') {
+        if (parsed.hasMainDebug === true) {
+          if (typeof setChatReady === 'function') {
+            setChatReady(true, mountedChatTarget);
+          }
+        } else if (
+          shouldRecoverMobileWebViewHydration({
+            hasMainDebug: parsed.hasMainDebug,
+            bridgeElapsedMs: parsed.bridgeElapsedMs,
+          })
+        ) {
+          recoverFromWebViewRuntimeFailure(
+            'hydration-timeout',
+            typeof parsed.href === 'string' ? parsed.href : 'unknown-route',
+            messageIsRemoteSurface
+          );
+        }
         if (typeof setWebViewDebugLabel === 'function') {
           const videos = Array.isArray(parsed.videoState) ? parsed.videoState : [];
           const firstVideo = videos[0] as
@@ -469,6 +488,11 @@ export function useMobileChatWebViewBridge(props: any) {
           message: parsed.message,
           stack: parsed.stack,
         });
+        recoverFromWebViewRuntimeFailure(
+          'module-bootstrap-error',
+          parsed.message,
+          messageIsRemoteSurface
+        );
         return;
       }
 

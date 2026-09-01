@@ -17,6 +17,7 @@ import {
   isRemoteSessionSetupRequiredError,
   shouldClearRemoteSessionDeviceKeys,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
+import { resolveRemoteSurfaceHostOverride } from './remoteSurfaceHostOverride';
 
 const normalizeDevLoopbackHost = (value: string): string => {
   if (!__DEV__) {
@@ -179,7 +180,16 @@ const resolveRemoteAccessApiUrl = (
 };
 
 const resolveRemoteSurfaceHostUrl = (remoteAccessApiUrl: string, appHostUrl: string): string => {
-  const override = resolvePlatformEnv('REMOTE_SURFACE_HOST_URL');
+  // Expo only replaces EXPO_PUBLIC_* references when they use static dot notation.
+  // Keep these accesses explicit so a physical dev client honors the local shared-UI
+  // origin instead of silently falling back to production.
+  const override = resolveRemoteSurfaceHostOverride({
+    platform: Platform.OS === 'ios' ? 'ios' : Platform.OS === 'android' ? 'android' : 'other',
+    ios: process.env.EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL_IOS,
+    android: process.env.EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL_ANDROID,
+    shared: process.env.EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL,
+    fallback: resolvePlatformEnv('REMOTE_SURFACE_HOST_URL'),
+  });
   if (override && override.trim().length > 0) {
     return stripTrailingSlashes(
       normalizeDevLoopbackHost(normalizeLocalhostForAndroid(override.trim()))
@@ -205,8 +215,7 @@ const resolveRemoteSurfaceHostUrl = (remoteAccessApiUrl: string, appHostUrl: str
         parsed.hostname === 'aglit.dev' ||
         parsed.hostname.endsWith('.aglit.dev');
       if (isLocalHost && (!parsed.port || parsed.port === '8787')) {
-        const localAppPublicOrigin =
-          resolvePlatformEnv('REMOTE_SURFACE_HOST_URL') || localAppPublicOriginOverride;
+        const localAppPublicOrigin = override || localAppPublicOriginOverride;
         if (localAppPublicOrigin) {
           origin = localAppPublicOrigin;
         } else {

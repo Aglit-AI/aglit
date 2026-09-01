@@ -20,6 +20,7 @@ test('derives stable per-device proxy ports', () => {
 
 test('retries only session transport failures', () => {
   assert.equal(isRecoverableSessionError(new Error('read ECONNRESET')), true);
+  assert.equal(isRecoverableSessionError(new Error('fetch failed')), true);
   assert.equal(isRecoverableSessionError(new Error('invalid session id')), true);
   assert.equal(isRecoverableSessionError(new Error('element could not be located')), false);
 });
@@ -53,8 +54,9 @@ test('parses Appium MCP session, element, source, and errors', () => {
   );
 });
 
-test('routes warm coordinate and keyboard actions through one Appium session', async () => {
+test('routes warm coordinate taps through logical Appium points and keyboard actions through Appium', async () => {
   const calls = [];
+  const fetchCalls = [];
   const client = {
     async callTool(name, args) {
       calls.push({ name, args });
@@ -63,18 +65,30 @@ test('routes warm coordinate and keyboard actions through one Appium session', a
   };
   const backend = new AppiumIphoneBackend({
     client,
+    fetch: async (url, init) => {
+      fetchCalls.push({ url, init });
+      return { ok: true, status: 200, async json() { return { value: null }; } };
+    },
     bootstrapWda: async () => {
       throw new Error('warm session should not bootstrap');
     },
   });
   backend.sessions.set('phone-1', {
     sessionId: 'session-1',
+    wdaSessionId: 'wda-session-1',
     bundleId: 'com.apple.mobilesafari',
     port: 18100,
   });
 
   assert.equal(
-    (await backend.execute('phone-1', { action: 'tap', x: 12, y: 34 })).backend,
+    (
+      await backend.execute('phone-1', {
+        action: 'tap',
+        x: 12,
+        y: 34,
+        displayScale: 3,
+      })
+    ).backend,
     'appium-mcp'
   );
   assert.equal(
@@ -83,33 +97,352 @@ test('routes warm coordinate and keyboard actions through one Appium session', a
   );
   assert.deepEqual(calls, [
     {
-      name: 'appium_gesture',
-      args: { action: 'tap', x: 12, y: 34, sessionId: 'session-1' },
+      name: 'appium_perform_actions',
+      args: {
+        actions: [
+          {
+            type: 'pointer',
+            id: 'finger1',
+            parameters: { pointerType: 'touch' },
+            actions: [
+              { type: 'pointerMove', duration: 0, x: 12, y: 34, origin: 'viewport' },
+              { type: 'pointerDown', button: 0 },
+              { type: 'pause', duration: 100 },
+              { type: 'pointerUp', button: 0 },
+            ],
+          },
+        ],
+        sessionId: 'session-1',
+      },
     },
     {
       name: 'appium_set_value',
       args: { text: 'hello', w3cActions: true, sessionId: 'session-1' },
     },
   ]);
+  assert.deepEqual(fetchCalls, []);
+});
+
+test('taps accessibility elements through their explicit Appium element identity', async () => {
+  const calls = [];
+  const fetchCalls = [];
+  const backend = new AppiumIphoneBackend({
+    client: {
+      async callTool(name, args) {
+        calls.push({ name, args });
+        return {
+          content: [
+            {
+              type: 'text',
+              text:
+                name === 'appium_context'
+                  ? 'Current context: NATIVE_APP\nContexts: NATIVE_APP'
+                  : name === 'appium_find_element'
+                    ? 'Element UUID: element-456'
+                    : 'ok',
+            },
+          ],
+        };
+      },
+    },
+    fetch: async (url, init) => {
+      fetchCalls.push({ url, init });
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return { value: { x: 261, y: 158, width: 99, height: 24 } };
+        },
+      };
+    },
+    bootstrapWda: async () => {
+      throw new Error('warm session should not bootstrap');
+    },
+  });
+  backend.sessions.set('phone-1', {
+    sessionId: 'session-1',
+    wdaSessionId: 'wda-session-1',
+    bundleId: 'ai.aglit.mobile',
+    port: 18100,
+  });
+
+  const result = await backend.execute('phone-1', {
+    action: 'tap',
+    selector: 'Take control',
+    using: 'accessibility id',
+    displayScale: 3,
+  });
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(calls, [
+    {
+      name: 'appium_context',
+      args: { action: 'list', sessionId: 'session-1' },
+    },
+    {
+      name: 'appium_find_element',
+      args: {
+        strategy: 'accessibility id',
+        selector: 'Take control',
+        sessionId: 'session-1',
+      },
+    },
+    {
+      name: 'appium_perform_actions',
+      args: {
+        actions: [
+          {
+            type: 'pointer',
+            id: 'finger1',
+            parameters: { pointerType: 'touch' },
+            actions: [
+              { type: 'pointerMove', duration: 0, x: 311, y: 170, origin: 'viewport' },
+              { type: 'pointerDown', button: 0 },
+              { type: 'pause', duration: 100 },
+              { type: 'pointerUp', button: 0 },
+            ],
+          },
+        ],
+        sessionId: 'session-1',
+      },
+    },
+  ]);
+  assert.equal(fetchCalls.length, 1);
+});
+
+test('targets labelled and explicitly selected web controls in their WebView context', async () => {
+  const calls = [];
+  const fetchCalls = [];
+  const backend = new AppiumIphoneBackend({
+    client: {
+      async callTool(name, args) {
+        calls.push({ name, args });
+        if (name === 'appium_context' && args.action === 'list') {
+          return {
+            content: [
+              {
+                type: 'text',
+                text: 'Current context: NATIVE_APP\nContexts: NATIVE_APP, WEBVIEW_ai.aglit.mobile',
+              },
+            ],
+          };
+        }
+        if (name === 'appium_find_element') {
+          return { content: [{ type: 'text', text: 'Element UUID: web-element-1' }] };
+        }
+        return { content: [{ type: 'text', text: 'ok' }] };
+      },
+    },
+    fetch: async (url, options) => {
+      fetchCalls.push({ url, options });
+      return {
+        ok: true,
+        async json() {
+          return { value: { value: 'physical marker' } };
+        },
+      };
+    },
+    bootstrapWda: async () => {
+      throw new Error('warm session should not bootstrap');
+    },
+  });
+  backend.sessions.set('phone-1', {
+    sessionId: 'session-1',
+    wdaSessionId: 'wda-session-1',
+    bundleId: 'ai.aglit.mobile',
+    port: 18100,
+  });
+
+  const result = await backend.execute('phone-1', {
+    action: 'tap',
+    selector: 'Tasks',
+    using: 'accessibility id',
+  });
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(calls, [
+    {
+      name: 'appium_context',
+      args: { action: 'list', sessionId: 'session-1' },
+    },
+    {
+      name: 'appium_context',
+      args: {
+        action: 'switch',
+        context: 'WEBVIEW_ai.aglit.mobile',
+        sessionId: 'session-1',
+      },
+    },
+    {
+      name: 'appium_find_element',
+      args: {
+        strategy: 'css selector',
+        selector: '[aria-label="Tasks"]',
+        sessionId: 'session-1',
+      },
+    },
+    {
+      name: 'appium_gesture',
+      args: { action: 'tap', elementUUID: 'web-element-1', sessionId: 'session-1' },
+    },
+    {
+      name: 'appium_context',
+      args: { action: 'switch', context: 'NATIVE_APP', sessionId: 'session-1' },
+    },
+  ]);
+
+  calls.length = 0;
+  const cssResult = await backend.execute('phone-1', {
+    action: 'tap',
+    selector: '.aglit-new-chat-composer-input',
+    using: 'css selector',
+  });
+  assert.equal(cssResult.ok, true);
+  assert.deepEqual(calls[2], {
+    name: 'appium_find_element',
+    args: {
+      strategy: 'css selector',
+      selector: '.aglit-new-chat-composer-input',
+      sessionId: 'session-1',
+    },
+  });
+
+  calls.length = 0;
+  const xpathResult = await backend.execute('phone-1', {
+    action: 'tap',
+    selector: "//*[@contenteditable='true']",
+    using: 'xpath',
+  });
+  assert.equal(xpathResult.ok, true);
+  assert.deepEqual(calls[2], {
+    name: 'appium_find_element',
+    args: {
+      strategy: 'xpath',
+      selector: "//*[@contenteditable='true']",
+      sessionId: 'session-1',
+    },
+  });
+
+  calls.length = 0;
+  const setValueResult = await backend.execute('phone-1', {
+    action: 'setValue',
+    selector: 'Message composer',
+    using: 'accessibility id',
+    text: 'physical marker',
+  });
+  assert.equal(setValueResult.ok, true);
+  assert.equal(calls.some(call => call.name === 'appium_set_value'), false);
+  assert.equal(
+    fetchCalls.at(-1).url,
+    'http://127.0.0.1:9100/session/session-1/execute/sync'
+  );
+  const executeBody = JSON.parse(fetchCalls.at(-1).options.body);
+  assert.deepEqual(executeBody.args, [
+    'css selector',
+    '[aria-label="Message composer"]',
+    'physical marker',
+  ]);
+  assert.match(executeBody.script, /beforeinput/);
+  assert.match(executeBody.script, /new InputEvent\('input'/);
+  assert.deepEqual(calls.at(-1), {
+    name: 'appium_context',
+    args: { action: 'switch', context: 'NATIVE_APP', sessionId: 'session-1' },
+  });
+});
+
+test('rejects setValue without an explicit selector', async () => {
+  const calls = [];
+  const backend = new AppiumIphoneBackend({
+    client: {
+      async callTool(name, args) {
+        calls.push({ name, args });
+        return { content: [{ type: 'text', text: 'ok' }] };
+      },
+    },
+    bootstrapWda: async () => {
+      throw new Error('warm session should not bootstrap');
+    },
+  });
+  backend.sessions.set('phone-1', {
+    sessionId: 'session-1',
+    wdaSessionId: 'wda-session-1',
+    bundleId: 'ai.aglit.mobile',
+    port: 18100,
+  });
+
+  await assert.rejects(
+    backend.execute('phone-1', {
+      action: 'setValue',
+      text: 'one canonical value',
+    }),
+    /setValue requires an explicit selector/
+  );
+  assert.deepEqual(calls, []);
+});
+
+test('dismisses the software keyboard through the Appium mobile keyboard command', async () => {
+  const calls = [];
+  const backend = new AppiumIphoneBackend({
+    client: {
+      async callTool(name, args) {
+        calls.push({ name, args });
+        return { content: [{ type: 'text', text: 'ok' }] };
+      },
+    },
+    bootstrapWda: async () => {
+      throw new Error('warm session should not bootstrap');
+    },
+  });
+  backend.sessions.set('phone-1', {
+    sessionId: 'session-1',
+    wdaSessionId: 'wda-session-1',
+    bundleId: 'ai.aglit.mobile',
+    port: 18100,
+  });
+
+  const result = await backend.execute('phone-1', { action: 'hideKeyboard' });
+
+  assert.equal(result.ok, true);
+  assert.deepEqual(calls, [
+    {
+      name: 'appium_mobile_keyboard',
+      args: { action: 'hide', sessionId: 'session-1' },
+    },
+  ]);
 });
 
 test('repairs a failed Appium session once on the same device', async () => {
-  let gestureCalls = 0;
-  const client = {
-    async callTool(name) {
-      if (name !== 'appium_gesture') throw new Error(`unexpected tool ${name}`);
-      gestureCalls += 1;
-      if (gestureCalls === 1) throw new Error('read ECONNRESET');
-      return { content: [{ type: 'text', text: 'ok' }] };
+  let tapCalls = 0;
+  const backend = new AppiumIphoneBackend({
+    client: {
+      async callTool(name) {
+        assert.equal(name, 'appium_perform_actions');
+        tapCalls += 1;
+        if (tapCalls === 1) throw new Error('read ECONNRESET');
+        return { content: [{ type: 'text', text: 'ok' }] };
+      },
     },
-  };
-  const backend = new AppiumIphoneBackend({ client, bootstrapWda: async () => ({ ok: false }) });
-  backend.sessions.set('phone-1', { sessionId: 'session-1', bundleId: null, port: 18100 });
+    fetch: async () => {
+      throw new Error('coordinate taps should not use WDA fetch');
+    },
+    bootstrapWda: async () => ({ ok: false }),
+  });
+  backend.sessions.set('phone-1', {
+    sessionId: 'session-1',
+    wdaSessionId: 'wda-session-1',
+    bundleId: null,
+    port: 18100,
+  });
   backend.invalidate = async udid => {
     backend.sessions.delete(udid);
   };
   backend.startSession = async udid => {
-    backend.sessions.set(udid, { sessionId: 'session-2', bundleId: null, port: 18100 });
+    backend.sessions.set(udid, {
+      sessionId: 'session-2',
+      wdaSessionId: 'wda-session-2',
+      bundleId: null,
+      port: 18100,
+    });
     return backend.sessions.get(udid);
   };
 
@@ -117,7 +450,7 @@ test('repairs a failed Appium session once on the same device', async () => {
 
   assert.equal(result.ok, true);
   assert.equal(result.sessionId, 'session-2');
-  assert.equal(gestureCalls, 2);
+  assert.equal(tapCalls, 2);
   assert.match(backend.lastRecoveries.get('phone-1').error, /ECONNRESET/);
 });
 
@@ -143,7 +476,7 @@ test('keeps an idle physical session warm without changing device state', async 
   assert.equal(backend.activeCommands.get('phone-1'), 0);
 });
 
-test('invalidates an idle session when the WDA transport is unavailable', async () => {
+test('preserves an idle session when only the WDA status probe is unavailable', async () => {
   const backend = new AppiumIphoneBackend({
     client: {
       async callTool() {
@@ -161,6 +494,35 @@ test('invalidates an idle session when the WDA transport is unavailable', async 
 
   await backend.keepAliveIdleSessions();
 
-  assert.equal(backend.sessions.has('phone-1'), false);
+  assert.equal(backend.sessions.get('phone-1').sessionId, 'session-1');
   assert.equal(backend.lastRecoveries.get('phone-1').action, 'keepAlive');
+});
+
+test('preserves an idle session when WDA recovers after the short keepalive probe', async () => {
+  const calls = [];
+  const backend = new AppiumIphoneBackend({
+    client: {
+      async callTool() {
+        throw new Error('unexpected Appium call');
+      },
+    },
+    bootstrapWda: async () => ({ ok: false }),
+  });
+  backend.sessions.set('phone-1', { sessionId: 'session-1', bundleId: null, port: 18100 });
+  backend.lastCommands.set('phone-1', new Date(Date.now() - 20_000).toISOString());
+  backend.waitForWda = async (port, timeoutMs) => {
+    calls.push({ port, timeoutMs });
+    if (timeoutMs === 1_500) {
+      throw new Error('WDA proxy did not become ready: fetch failed');
+    }
+  };
+
+  await backend.keepAliveIdleSessions();
+
+  assert.deepEqual(calls, [
+    { port: 18100, timeoutMs: 1_500 },
+    { port: 18100, timeoutMs: 10_000 },
+  ]);
+  assert.equal(backend.sessions.get('phone-1').sessionId, 'session-1');
+  assert.equal(backend.lastRecoveries.has('phone-1'), false);
 });
