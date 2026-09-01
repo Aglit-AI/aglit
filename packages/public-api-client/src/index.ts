@@ -856,8 +856,8 @@ const resolveRequestMethod = <Path extends PublicApiRoutePath>(
   const generated = GENERATED_PUBLIC_API_ROUTE_SPECS[path];
   const hasInputValues = Object.keys(input as Record<string, unknown>).length > 0;
   if (generated.method === 'GET' && hasInputValues) {
-    const generatedMutationMethod = generated.methods.find(method =>
-      method === 'PUT' || method === 'POST' || method === 'PATCH'
+    const generatedMutationMethod = generated.methods.find(
+      method => method === 'PUT' || method === 'POST' || method === 'PATCH'
     );
     if (generatedMutationMethod) {
       return generatedMutationMethod;

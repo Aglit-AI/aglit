@@ -50,7 +50,13 @@ export const matchManagedDeviceRealtimeAuthRoute = (
         (suffix.length === 4 &&
           (suffix[2] === 'tracks' || suffix[2] === 'datachannels') &&
           (suffix[3] === 'close' || suffix[3] === 'update'))));
-  if (!methodMatches) return null;
+  const publisherHeartbeatMatches =
+    normalizedMethod === 'PUT' &&
+    suffix.length === 3 &&
+    suffix[0] === 'sessions' &&
+    Boolean(suffix[1]) &&
+    suffix[2] === 'publisher-heartbeat';
+  if (!methodMatches && !publisherHeartbeatMatches) return null;
 
   try {
     return { deviceId: decodeURIComponent(deviceId) };
@@ -63,6 +69,7 @@ export type RemoteDesktopRealtimeHandlers = {
   createSession: RealtimeHandler;
   closeSession: RealtimeHandler;
   addTracks: RealtimeHandler;
+  heartbeatPublisher: RealtimeHandler;
   renegotiateSession: RealtimeHandler;
   closeTracks: RealtimeHandler;
   establishDataChannel: RealtimeHandler;
@@ -80,6 +87,10 @@ export const registerRemoteDesktopRealtimeRoutes = (
   app.post(REMOTE_DESKTOP_REALTIME_SESSIONS_PATH, handlers.createSession);
   app.delete(REMOTE_DESKTOP_REALTIME_SESSION_PATH, handlers.closeSession);
   app.post(`${REMOTE_DESKTOP_REALTIME_SESSION_PATH}/tracks`, handlers.addTracks);
+  app.put(
+    `${REMOTE_DESKTOP_REALTIME_SESSION_PATH}/publisher-heartbeat`,
+    handlers.heartbeatPublisher
+  );
   app.put(`${REMOTE_DESKTOP_REALTIME_SESSION_PATH}/renegotiate`, handlers.renegotiateSession);
   app.put(`${REMOTE_DESKTOP_REALTIME_SESSION_PATH}/tracks/close`, handlers.closeTracks);
   app.post(

@@ -163,6 +163,7 @@ describe('remote access module boundaries', () => {
       createSession: respond('create'),
       closeSession: respond('close-session'),
       addTracks: respond('tracks'),
+      heartbeatPublisher: respond('publisher-heartbeat'),
       renegotiateSession: respond('renegotiate'),
       closeTracks: respond('close-tracks'),
       establishDataChannel: respond('establish-data'),
@@ -181,6 +182,11 @@ describe('remote access module boundaries', () => {
         await app.request(`${path}/sessions/realtime-1/datachannels/update`, { method: 'PUT' })
       ).text()
     ).toBe('update-data');
+    expect(
+      await (
+        await app.request(`${path}/sessions/realtime-1/publisher-heartbeat`, { method: 'PUT' })
+      ).text()
+    ).toBe('publisher-heartbeat');
     expect(
       await (await app.request(`${path}/sessions/realtime-1`, { method: 'DELETE' })).text()
     ).toBe('close-session');
@@ -204,6 +210,9 @@ describe('remote access module boundaries', () => {
         'POST',
         `${path}/sessions/realtime-1/datachannels/establish`
       )
+    ).toEqual({ deviceId: 'device-1' });
+    expect(
+      matchManagedDeviceRealtimeAuthRoute('PUT', `${path}/sessions/realtime-1/publisher-heartbeat`)
     ).toEqual({ deviceId: 'device-1' });
     expect(
       matchManagedDeviceRealtimeAuthRoute('GET', `${path}/agents/agent-1/orchestration`)

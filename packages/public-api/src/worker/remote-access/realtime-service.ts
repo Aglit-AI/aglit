@@ -17,6 +17,7 @@ import {
   loadCloudflareRealtimeSession,
   mergeCloudflareRealtimeDataChannels,
   storeCloudflareRealtimeSession,
+  storeCloudflareRealtimePublisherLease,
   type CloudflareRealtimeParticipantRole,
   type CloudflareRealtimeSessionRecord,
 } from '../cloudflare-realtime-sfu';
@@ -836,6 +837,49 @@ export const createRemoteDesktopRealtimeHandlers = (
     return normalized.includes('not_found_track') || normalized.includes('track not found');
   };
 
+  const shouldInvalidateRemotePublisherAfterProviderError = (
+    error: unknown,
+    participantRole: CloudflareRealtimeParticipantRole,
+    tracks: Record<string, unknown>[]
+  ): boolean => {
+    if (
+      participantRole !== 'viewer' ||
+      !tracks.some(track => track.location === 'remote' && trimOptionalString(track.sessionId))
+    ) {
+      return false;
+    }
+    if (isMissingRemoteRealtimeTrackError(error)) return true;
+    return (
+      error instanceof CloudflareRealtimeApiError &&
+      (error.providerStatus === 404 ||
+        error.providerStatus === 409 ||
+        error.providerStatus === 410 ||
+        error.providerStatus >= 500)
+    );
+  };
+
+  const handleHeartbeatRemoteDesktopRealtimePublisher = async (c: HonoRequestContext) => {
+    const respond = createRealtimeResponse(c);
+    const authorized = await authorizeRealtimeSessionOperation(c);
+    if (authorized instanceof Response) return authorized;
+    const videoTrackName = trimOptionalString(authorized.body.videoTrackName);
+    if (authorized.record.participantRole !== 'publisher' || !videoTrackName) {
+      return respond(
+        {
+          error: 'publisher_track_not_ready',
+          message: 'A managed publisher and its connected video track are required.',
+        },
+        409
+      );
+    }
+    const leaseExpiresAt = await storeCloudflareRealtimePublisherLease(
+      getRemoteEnv(c),
+      authorized.record,
+      videoTrackName
+    );
+    return respond({ success: true, leaseExpiresAt }, 200);
+  };
+
   const handleAddRemoteDesktopRealtimeTracks = async (c: HonoRequestContext) => {
     const respond = createRealtimeResponse(c);
     const authorized = await authorizeRealtimeSessionOperation(c);
@@ -968,12 +1012,21 @@ export const createRemoteDesktopRealtimeHandlers = (
       if (Array.isArray(responsePayload.tracks)) {
         await storeCloudflareRealtimeSession(getRemoteEnv(c), {
           ...authorized.record,
+          ...(authorized.record.participantRole === 'publisher'
+            ? { publisherLeaseRequired: true }
+            : {}),
           tracks: responsePayload.tracks,
         });
       }
       return respond(responsePayload, 200);
     } catch (error) {
-      if (isMissingRemoteRealtimeTrackError(error)) {
+      if (
+        shouldInvalidateRemotePublisherAfterProviderError(
+          error,
+          authorized.record.participantRole,
+          normalizedTracks
+        )
+      ) {
         const staleSourceSessionIds = new Set(
           normalizedTracks
             .filter(track => track.location === 'remote')
@@ -1000,6 +1053,14 @@ export const createRemoteDesktopRealtimeHandlers = (
             forceRestart: true,
           });
         }
+        return respond(
+          {
+            error: 'source_track_not_ready',
+            message: 'The published desktop track became unavailable and is being restarted.',
+            retryable: true,
+          },
+          409
+        );
       }
       return handleCloudflareRealtimeError(error, respond);
     }
@@ -1608,6 +1669,7 @@ export const createRemoteDesktopRealtimeHandlers = (
     createSession: handleCreateRemoteDesktopRealtimeSession,
     closeSession: handleCloseRemoteDesktopRealtimeSession,
     addTracks: handleAddRemoteDesktopRealtimeTracks,
+    heartbeatPublisher: handleHeartbeatRemoteDesktopRealtimePublisher,
     renegotiateSession: handleRenegotiateRemoteDesktopRealtimeSession,
     closeTracks: handleCloseRemoteDesktopRealtimeTracks,
     establishDataChannel: handleEstablishRemoteDesktopRealtimeDataChannel,

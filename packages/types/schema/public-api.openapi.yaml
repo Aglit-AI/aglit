@@ -201,6 +201,66 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PublicApiErrorResponse'
+  /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/sessions/{realtimeSessionId}/publisher-heartbeat:
+    put:
+      operationId: heartbeat_remote_desktop_realtime_publisher
+      summary: Confirm that a managed publisher has a connected media peer
+      description: Renews a short source-discovery lease only after the signed managed publisher has connected its media peer. A registered track without this lease is never exposed to viewers.
+      parameters:
+        - $ref: '#/components/parameters/RemoteDesktopDeviceId'
+        - $ref: '#/components/parameters/RemoteDesktopWorkspaceId'
+        - $ref: '#/components/parameters/RemoteDesktopChatSessionId'
+        - $ref: '#/components/parameters/CloudflareRealtimeSessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - videoTrackName
+              properties:
+                videoTrackName:
+                  type: string
+                  minLength: 1
+      responses:
+        '200':
+          description: Publisher source lease renewed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RemoteDesktopRealtimePublisherHeartbeatResponse'
+        '400':
+          description: Invalid publisher heartbeat request.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '401':
+          description: Managed-device authentication is required.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '403':
+          description: Session scope is not an authorized managed publisher.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '404':
+          description: Scoped publisher session not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
+        '409':
+          description: Publisher video track is not ready for leasing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PublicApiErrorResponse'
   /remote-access/api/devices/{deviceId}/workspaces/{workspaceId}/chats/{sessionId}/remote-desktop/realtime/sessions/{realtimeSessionId}/renegotiate:
     put:
       operationId: renegotiate_remote_desktop_realtime_session
@@ -2424,6 +2484,20 @@ components:
           type: boolean
           enum:
             - true
+    RemoteDesktopRealtimePublisherHeartbeatResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - success
+        - leaseExpiresAt
+      properties:
+        success:
+          type: boolean
+          enum:
+            - true
+        leaseExpiresAt:
+          type: string
+          format: date-time
     RemoteDesktopRealtimeTracksRequest:
       type: object
       additionalProperties: false

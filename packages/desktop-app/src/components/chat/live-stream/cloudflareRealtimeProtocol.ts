@@ -89,6 +89,10 @@ export interface CloudflareRealtimeSessionApi {
     sessionDescription?: RTCSessionDescriptionInit;
     tracks: CloudflareRealtimeTrack[];
   }): Promise<CloudflareRealtimeTracksResponse>;
+  heartbeatPublisher?(
+    sessionId: string,
+    videoTrackName: string
+  ): Promise<{ leaseExpiresAt?: string }>;
   renegotiate(input: {
     sessionId: string;
     sessionDescription: RTCSessionDescriptionInit;

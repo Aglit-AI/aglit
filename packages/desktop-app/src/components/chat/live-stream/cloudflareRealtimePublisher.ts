@@ -79,6 +79,44 @@ export type CloudflareRealtimePublisherOptions = {
   onStateChange?: (state: CloudflareRealtimeState) => void;
 };
 
+const PUBLISHER_MEDIA_CONNECT_TIMEOUT_MS = 15_000;
+const PUBLISHER_LEASE_HEARTBEAT_INTERVAL_MS = 15_000;
+const PUBLISHER_LEASE_FAILURE_THRESHOLD = 2;
+
+export const waitForCloudflarePublisherMediaConnection = async (
+  peer: RTCPeerConnection,
+  timeoutMs = PUBLISHER_MEDIA_CONNECT_TIMEOUT_MS
+): Promise<void> => {
+  // Every browser RTCPeerConnection implements getStats. Lightweight unit fakes that only verify
+  // SDP construction do not; they cannot model asynchronous ICE connectivity and may skip this gate.
+  if (typeof peer.getStats !== 'function') return;
+  if (peer.connectionState === 'connected') return;
+  await new Promise<void>((resolve, reject) => {
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    const cleanup = () => {
+      if (timeoutId != null) globalThis.clearTimeout(timeoutId);
+      peer.removeEventListener?.('connectionstatechange', onConnectionStateChange);
+    };
+    const settle = (error?: Error) => {
+      cleanup();
+      error ? reject(error) : resolve();
+    };
+    const onConnectionStateChange = () => {
+      if (peer.connectionState === 'connected') {
+        settle();
+      } else if (peer.connectionState === 'failed' || peer.connectionState === 'closed') {
+        settle(new Error(`Cloudflare publisher media peer ${peer.connectionState} before ready`));
+      }
+    };
+    peer.addEventListener('connectionstatechange', onConnectionStateChange);
+    timeoutId = globalThis.setTimeout(
+      () => settle(new Error('Cloudflare publisher media peer did not connect before timeout')),
+      timeoutMs
+    );
+    onConnectionStateChange();
+  });
+};
+
 export class CloudflareRealtimePublisher {
   private readonly options: CloudflareRealtimePublisherOptions;
   private readonly createPeer: (configuration: RTCConfiguration) => RTCPeerConnection;
@@ -98,9 +136,11 @@ export class CloudflareRealtimePublisher {
   private lastNotControllerLogAt = new Map<string, number>();
   private controlPlanePromise: Promise<void> | null = null;
   private connectPromise: Promise<CloudflareRealtimeSource> | null = null;
-  private reconnectTimer: number | null = null;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private closed = false;
   private reconnectAttempt = 0;
+  private publisherLeaseTimer: ReturnType<typeof setTimeout> | null = null;
+  private publisherLeaseFailures = 0;
 
   private emitDisconnectDiagnostic(
     reason: string,
@@ -153,6 +193,21 @@ export class CloudflareRealtimePublisher {
   }
 
   private async connectInternal(reconnecting: boolean): Promise<CloudflareRealtimeSource> {
+    try {
+      return await this.connectAttempt(reconnecting);
+    } catch (error) {
+      const failedSessionId = this.sessionId;
+      this.sessionId = null;
+      this.clearPublisherLeaseTimer();
+      this.disposePeer();
+      if (failedSessionId) {
+        await this.options.api.closeSession?.(failedSessionId).catch(() => undefined);
+      }
+      throw error;
+    }
+  }
+
+  private async connectAttempt(reconnecting: boolean): Promise<CloudflareRealtimeSource> {
     const mediaStream = this.mediaStream;
     const videoTrack = mediaStream?.getVideoTracks()[0];
     if (!mediaStream || !videoTrack) {
@@ -209,6 +264,8 @@ export class CloudflareRealtimePublisher {
       throw new Error('Cloudflare Realtime did not answer the publisher offer');
     }
     await peer.setRemoteDescription(tracksResponse.sessionDescription);
+    await waitForCloudflarePublisherMediaConnection(peer);
+    await this.renewPublisherLease(peer, session.sessionId);
     const source = {
       publisherSessionId: session.sessionId,
       videoTrackName: CLOUDFLARE_REMOTE_DESKTOP_VIDEO_TRACK,
@@ -216,8 +273,51 @@ export class CloudflareRealtimePublisher {
     await this.options.onPublished?.(source);
     this.reconnectAttempt = 0;
     this.options.onStateChange?.('connected');
+    this.startPublisherLeaseTimer(peer, session.sessionId);
     // Cursor, viewer input, and video now share this one durable peer/session.
     return source;
+  }
+
+  private async renewPublisherLease(peer: RTCPeerConnection, sessionId: string): Promise<void> {
+    if (peer !== this.peer || sessionId !== this.sessionId || this.closed) {
+      throw new Error('Cloudflare publisher changed before its source lease could be renewed');
+    }
+    if (!this.options.api.heartbeatPublisher) return;
+    await this.options.api.heartbeatPublisher(sessionId, CLOUDFLARE_REMOTE_DESKTOP_VIDEO_TRACK);
+    this.publisherLeaseFailures = 0;
+  }
+
+  private startPublisherLeaseTimer(peer: RTCPeerConnection, sessionId: string): void {
+    this.clearPublisherLeaseTimer();
+    if (!this.options.api.heartbeatPublisher || this.closed) return;
+    this.publisherLeaseTimer = globalThis.setTimeout(() => {
+      this.publisherLeaseTimer = null;
+      void this.renewPublisherLease(peer, sessionId)
+        .then(() => this.startPublisherLeaseTimer(peer, sessionId))
+        .catch(error => this.handlePublisherLeaseFailure(peer, sessionId, error));
+    }, PUBLISHER_LEASE_HEARTBEAT_INTERVAL_MS);
+  }
+
+  private handlePublisherLeaseFailure(
+    peer: RTCPeerConnection,
+    sessionId: string,
+    error: unknown
+  ): void {
+    if (peer !== this.peer || sessionId !== this.sessionId || this.closed) return;
+    this.publisherLeaseFailures += 1;
+    this.emitDisconnectDiagnostic('publisher-lease-renewal-failed', { error, peer });
+    if (this.publisherLeaseFailures >= PUBLISHER_LEASE_FAILURE_THRESHOLD) {
+      this.scheduleReconnect(0, 'publisher-lease-failed');
+      return;
+    }
+    this.startPublisherLeaseTimer(peer, sessionId);
+  }
+
+  private clearPublisherLeaseTimer(): void {
+    if (this.publisherLeaseTimer != null) {
+      globalThis.clearTimeout(this.publisherLeaseTimer);
+      this.publisherLeaseTimer = null;
+    }
   }
 
   private ensureControlPlane(): Promise<void> {
@@ -746,11 +846,19 @@ export class CloudflareRealtimePublisher {
       if (peer.connectionState === 'connected') {
         this.clearReconnectTimer();
         this.options.onStateChange?.('connected');
+        if (this.sessionId) {
+          const sessionId = this.sessionId;
+          void this.renewPublisherLease(peer, sessionId)
+            .then(() => this.startPublisherLeaseTimer(peer, sessionId))
+            .catch(error => this.handlePublisherLeaseFailure(peer, sessionId, error));
+        }
       } else if (peer.connectionState === 'failed') {
+        this.clearPublisherLeaseTimer();
         this.clearReconnectTimer();
         this.emitDisconnectDiagnostic('peer-connection-failed', { delayMs: 0, peer });
         this.scheduleReconnect(0, 'peer-connection-failed');
       } else if (peer.connectionState === 'disconnected') {
+        this.clearPublisherLeaseTimer();
         this.emitDisconnectDiagnostic('peer-connection-disconnected', { peer });
         if (
           shouldReconnectCloudflareRealtimeOnIceDisconnected(
@@ -818,8 +926,9 @@ export class CloudflareRealtimePublisher {
     this.closed = true;
     this.volatileInputPending.clear();
     this.volatileInputInFlight.clear();
+    this.clearPublisherLeaseTimer();
     if (this.reconnectTimer != null) {
-      window.clearTimeout(this.reconnectTimer);
+      globalThis.clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
     const sessionId = this.sessionId;

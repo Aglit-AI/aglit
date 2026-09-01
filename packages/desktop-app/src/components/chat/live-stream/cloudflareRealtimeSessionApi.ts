@@ -37,6 +37,7 @@ export type CloudflareRealtimeOrchestrationRequest = ScopedRequestBase &
   (
     | { action: 'create-session' }
     | { action: 'close-session'; realtimeSessionId: string }
+    | { action: 'publisher-heartbeat'; realtimeSessionId: string; videoTrackName: string }
     | {
         action: 'add-tracks';
         realtimeSessionId: string;
@@ -83,6 +84,7 @@ export type CloudflareRealtimeOrchestrationResponse = {
   sessionDescription?: RTCSessionDescriptionInit;
   sessionId?: string;
   tracks?: CloudflareRealtimeTracksResponse['tracks'];
+  leaseExpiresAt?: string;
 };
 
 /**
@@ -128,6 +130,12 @@ export const buildCloudflareRealtimePublicApiRequest = (
         method: 'DELETE',
         path: sessionPath,
         body: {},
+      };
+    case 'publisher-heartbeat':
+      return {
+        method: 'PUT',
+        path: `${sessionPath}/publisher-heartbeat`,
+        body: { videoTrackName: request.videoTrackName },
       };
     case 'add-tracks':
       return {
@@ -222,6 +230,15 @@ export const createCloudflareRealtimeSessionApi = (
         action: 'close-session',
         realtimeSessionId: sessionId,
       });
+    },
+    async heartbeatPublisher(sessionId, videoTrackName) {
+      const response = await options.invoke({
+        ...base,
+        action: 'publisher-heartbeat',
+        realtimeSessionId: sessionId,
+        videoTrackName,
+      });
+      return { leaseExpiresAt: response.leaseExpiresAt };
     },
     async addTracks(input) {
       const response = await options.invoke({

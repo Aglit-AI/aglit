@@ -154,11 +154,12 @@ describe('Cloudflare Realtime SFU adapter', () => {
   });
 
   it('does not replay non-idempotent SFU mutations after a provider rejection', async () => {
-    const fetchMock = jest.fn<typeof fetch>(async () =>
-      new Response(JSON.stringify({ errorCode: 'provider_unavailable' }), {
-        status: 503,
-        headers: { 'Content-Type': 'application/json' },
-      })
+    const fetchMock = jest.fn<typeof fetch>(
+      async () =>
+        new Response(JSON.stringify({ errorCode: 'provider_unavailable' }), {
+          status: 503,
+          headers: { 'Content-Type': 'application/json' },
+        })
     );
 
     await expect(
@@ -261,6 +262,7 @@ describe('Cloudflare Realtime SFU adapter', () => {
       realtimeSessionId: 'publisher-session',
       participantRole: 'publisher',
       participantSubject: 'device-id',
+      publisherLeaseExpiresAt: new Date(Date.now() + 60_000).toISOString(),
       tracks: [{ location: 'local', trackName: 'desktop' }],
     });
     expect(putSpy).toHaveBeenCalledTimes(2);

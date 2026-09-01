@@ -6,6 +6,7 @@ const REALTIME_SCOPE_KEY_PREFIX = 'remote-desktop-realtime-scope:';
 const REALTIME_SOURCE_SCOPE_KEY_PREFIX = 'remote-desktop-realtime-source-scope:';
 const REALTIME_SOURCE_ACTIVE_KEY_PREFIX = 'remote-desktop-realtime-source-active:';
 const REALTIME_SESSION_TTL_SECONDS = 86_400;
+export const REALTIME_PUBLISHER_LEASE_SECONDS = 45;
 const DEFAULT_REALTIME_STREAM_ID = 'display-1';
 const CLOUDFLARE_REALTIME_REQUEST_TIMEOUT_MS = 15_000;
 const REALTIME_KV_METRIC_SAMPLE_RATE = 0.01;
@@ -135,6 +136,8 @@ export type CloudflareRealtimeSessionRecord = {
   streamId?: string;
   sessionPurpose?: 'control';
   createdAt: string;
+  publisherLeaseRequired?: boolean;
+  publisherLeaseExpiresAt?: string;
   tracks?: Array<Record<string, unknown>>;
   dataChannels?: Array<Record<string, unknown>>;
 };
@@ -225,6 +228,8 @@ const sourceScopeMatches = (
 
 const hasReadyLocalPublisherTrack = (record: CloudflareRealtimeSessionRecord): boolean =>
   record.participantRole === 'publisher' &&
+  (record.publisherLeaseRequired !== true ||
+    Date.parse(record.publisherLeaseExpiresAt ?? '') > Date.now()) &&
   (record.tracks ?? []).some(
     track =>
       track.location === 'local' &&
@@ -331,6 +336,40 @@ export const storeCloudflareRealtimeSession = async (
     writes: writes.length,
     cache: 'not_applicable',
   });
+};
+
+export const storeCloudflareRealtimePublisherLease = async (
+  env: CloudflareRealtimeEnv,
+  record: CloudflareRealtimeSessionRecord,
+  videoTrackName: string
+): Promise<string> => {
+  const leaseExpiresAt = new Date(
+    Date.now() + REALTIME_PUBLISHER_LEASE_SECONDS * 1_000
+  ).toISOString();
+  const leasedRecord: CloudflareRealtimeSessionRecord = {
+    ...record,
+    publisherLeaseRequired: true,
+    publisherLeaseExpiresAt: leaseExpiresAt,
+    tracks: [
+      ...(record.tracks ?? []).filter(
+        track => !(track.location === 'local' && track.kind === 'video')
+      ),
+      { location: 'local', kind: 'video', trackName: videoTrackName },
+    ],
+  };
+  await env.USER_SESSIONS.put(
+    buildCloudflareRealtimeSourceActiveKey(leasedRecord),
+    JSON.stringify(leasedRecord),
+    { expirationTtl: REALTIME_PUBLISHER_LEASE_SECONDS }
+  );
+  logRealtimeKvMetric({
+    caller: 'realtime-publisher-lease',
+    flow: 'publisher',
+    keyPrefix: REALTIME_SOURCE_ACTIVE_KEY_PREFIX,
+    writes: 1,
+    cache: 'not_applicable',
+  });
+  return leaseExpiresAt;
 };
 
 export const createCloudflareRealtimeSession = async (
@@ -705,13 +744,7 @@ const callCloudflareRealtimeOnce = async (
 
 const CLOUDFLARE_REALTIME_IDEMPOTENT_UPDATE_RETRY_DELAYS_MS = [150, 500] as const;
 const CLOUDFLARE_REALTIME_TRANSIENT_PROVIDER_STATUSES = new Set([
-  409,
-  425,
-  429,
-  500,
-  502,
-  503,
-  504,
+  409, 425, 429, 500, 502, 503, 504,
 ]);
 
 /**

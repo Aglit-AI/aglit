@@ -663,7 +663,11 @@ describe('remote desktop Cloudflare Realtime routes', () => {
         env
       );
 
-      expect(response.status).toBe(502);
+      expect(response.status).toBe(409);
+      await expect(response.json()).resolves.toMatchObject({
+        error: 'source_track_not_ready',
+        retryable: true,
+      });
       await expect(loadCloudflareRealtimeSession(env, 'publisher-session')).resolves.toBeNull();
     } finally {
       fetchSpy.mockRestore();
@@ -1159,6 +1163,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
       agentId: 'agent-1',
       streamId: 'stream-1',
       createdAt: new Date().toISOString(),
+      publisherLeaseExpiresAt: new Date(Date.now() + 60_000).toISOString(),
       tracks: [{ location: 'local', kind: 'video', trackName: 'desktop-video', mid: '0' }],
       dataChannels: [
         { location: 'local', dataChannelName: 'desktop-cursor', id: 7 },
@@ -1196,6 +1201,60 @@ describe('remote desktop Cloudflare Realtime routes', () => {
     expect(userRegistryGet).not.toHaveBeenCalledWith('user:google_viewer', expect.anything());
   });
 
+  it('exposes a publisher only after its connected peer renews the signed source lease', async () => {
+    const env = await createEnv();
+    const requestPath = `/remote-access/api/devices/${managedDeviceId}/workspaces/${managedWorkspaceId}/chats/chat-1/remote-desktop/realtime/sessions/publisher-sfu-session/publisher-heartbeat`;
+    const requestUrl = `https://app.aglit.ai${requestPath}`;
+    const body = JSON.stringify({ videoTrackName: 'desktop-video' });
+    await storeCloudflareRealtimeSession(env, {
+      realtimeSessionId: 'publisher-sfu-session',
+      participantId: 'publisher-id',
+      participantRole: 'publisher',
+      participantSubject: managedDeviceId,
+      deviceId: managedDeviceId,
+      workspaceId: managedWorkspaceId,
+      chatSessionId: 'chat-1',
+      agentId: 'agent-1',
+      streamId: 'display-1',
+      createdAt: new Date().toISOString(),
+      publisherLeaseRequired: true,
+      tracks: [{ location: 'local', kind: 'video', trackName: 'desktop-video', mid: '0' }],
+    });
+    await expect(
+      listCloudflareRealtimeSessionsForSourceScope(env, {
+        deviceId: managedDeviceId,
+        streamId: 'display-1',
+      })
+    ).resolves.toEqual([]);
+
+    const response = await createApp().request(
+      requestUrl,
+      {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          ...createSignedDeviceHeaders({ method: 'PUT', requestUrl, body }),
+        },
+        body,
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({ success: true });
+    await expect(
+      listCloudflareRealtimeSessionsForSourceScope(env, {
+        deviceId: managedDeviceId,
+        streamId: 'display-1',
+      })
+    ).resolves.toEqual([
+      expect.objectContaining({
+        realtimeSessionId: 'publisher-sfu-session',
+        publisherLeaseExpiresAt: expect.any(String),
+      }),
+    ]);
+  });
+
   it('returns the device publisher regardless of the viewer UI context', async () => {
     const env = await createEnv();
     await storeCloudflareRealtimeSession(env, {
@@ -1209,6 +1268,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
       agentId: 'publisher-agent',
       streamId: 'stream-1',
       createdAt: new Date().toISOString(),
+      publisherLeaseExpiresAt: new Date(Date.now() + 60_000).toISOString(),
       tracks: [{ location: 'local', kind: 'video', trackName: 'desktop-video', mid: '0' }],
     });
 

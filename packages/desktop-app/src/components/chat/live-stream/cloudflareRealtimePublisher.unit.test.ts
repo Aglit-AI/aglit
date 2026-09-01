@@ -1,6 +1,30 @@
-import { CloudflareRealtimePublisher } from './cloudflareRealtimePublisher';
+import {
+  CloudflareRealtimePublisher,
+  waitForCloudflarePublisherMediaConnection,
+} from './cloudflareRealtimePublisher';
 
 describe('CloudflareRealtimePublisher', () => {
+  it('does not pass the publisher readiness gate before its media peer connects', async () => {
+    const listeners = new Set<() => void>();
+    const peer = {
+      connectionState: 'new',
+      getStats: jest.fn(),
+      addEventListener: (_name: string, listener: () => void) => listeners.add(listener),
+      removeEventListener: (_name: string, listener: () => void) => listeners.delete(listener),
+    };
+    let ready = false;
+    const readiness = waitForCloudflarePublisherMediaConnection(peer as any, 1_000).then(() => {
+      ready = true;
+    });
+
+    await Promise.resolve();
+    expect(ready).toBe(false);
+    peer.connectionState = 'connected';
+    for (const listener of listeners) listener();
+    await readiness;
+    expect(ready).toBe(true);
+  });
+
   it('establishes SCTP before subscribing and acknowledging an open input channel', async () => {
     const offer = { type: 'offer' as const, sdp: 'offer-sdp' };
     const answer = { type: 'answer' as const, sdp: 'answer-sdp' };

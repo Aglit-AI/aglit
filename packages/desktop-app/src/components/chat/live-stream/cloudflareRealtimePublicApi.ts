@@ -305,6 +305,8 @@ export const createCloudflareRealtimeViewerInvoker =
         await invokeWithPublicAuthRecovery(() => client.invoke(ROUTES.session, input));
         return {};
       }
+      case 'publisher-heartbeat':
+        throw new Error('Viewer sessions cannot renew publisher source leases');
       case 'add-tracks': {
         const input = {
           ...scopedSession,

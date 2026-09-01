@@ -56,6 +56,7 @@ const isMissingPublisherTrackError = (error: unknown): boolean => {
       : '';
   return (
     code === 'publisher_not_ready' ||
+    code === 'source_track_not_ready' ||
     normalized.includes('not_found_track') ||
     normalized.includes('track not found') ||
     normalized.includes('no ready publisher')
