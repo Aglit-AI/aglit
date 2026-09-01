@@ -484,6 +484,10 @@ export class TodoTool extends BaseTool {
             }
           : {}),
       });
+
+      // Completion review is strictly post-commit and post-timeline. If the evidence fails, the
+      // reviewer can now reopen this exact item and its visible user-style follow-up is ordered
+      // after the completion attempt it is reviewing.
       await this.notifyProofBackedTodoCompleted(
         agentId,
         sessionId,
@@ -492,7 +496,6 @@ export class TodoTool extends BaseTool {
         trimmedCompletionSummary!,
         proof.proof.framePath
       );
-
       return this.createSuccessResult(
         {
           todoId: updatedItem.id,
@@ -540,7 +543,9 @@ export class TodoTool extends BaseTool {
         imageUrl: this.getNotificationImageUrl(framePath, agentId, sessionId),
       });
     } catch (error) {
-      console.warn('[TodoTool] Failed to send todo completion notification:', error);
+      // A notification or model-audit failure cannot make a durably completed todo appear to
+      // have failed. The assessment is observational and has no lifecycle authority.
+      console.warn('[TodoTool] Post-completion proof review failed:', error);
     }
   }
 

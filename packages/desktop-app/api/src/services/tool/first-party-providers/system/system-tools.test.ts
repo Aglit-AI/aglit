@@ -207,6 +207,7 @@ function createProviderWithStubs(options?: {
     getToolOperation: jest.Mock;
     isNeverApprovalToolAction: jest.Mock;
     sendSessionCompletedPushNotification: jest.Mock;
+    sendTodoCompletedPushNotification: jest.Mock;
     sendTaskClarificationRequiredPushNotification: jest.Mock;
     systemSettingsService: {
       getToolApprovalMode: jest.Mock;
@@ -216,6 +217,7 @@ function createProviderWithStubs(options?: {
     checkCanFinalize: jest.Mock;
     getSummary: jest.Mock;
     list: jest.Mock;
+    reopenTodo: jest.Mock;
   }>;
   pausedToolService?: Partial<{
     registerUserInputRequest: jest.Mock;
@@ -246,6 +248,7 @@ function createProviderWithStubs(options?: {
     getToolOperation: jest.fn().mockReturnValue(null),
     isNeverApprovalToolAction: jest.fn().mockReturnValue(false),
     sendSessionCompletedPushNotification: jest.fn().mockResolvedValue(undefined),
+    sendTodoCompletedPushNotification: jest.fn().mockResolvedValue(undefined),
     sendTaskClarificationRequiredPushNotification: jest.fn().mockResolvedValue(undefined),
     systemSettingsService: {
       getToolApprovalMode: jest.fn().mockResolvedValue('all'),
@@ -256,6 +259,7 @@ function createProviderWithStubs(options?: {
     checkCanFinalize: jest.fn().mockResolvedValue({ canFinalize: true }),
     getSummary: jest.fn().mockResolvedValue({ unresolvedItems: [] }),
     list: jest.fn().mockResolvedValue([]),
+    reopenTodo: jest.fn().mockResolvedValue(undefined),
     ...(options?.sessionTodoService ?? {}),
   };
   const taskService = {
@@ -293,6 +297,70 @@ function createProviderWithStubs(options?: {
     {} as any // AgentLearningService
   ) as TestSystemToolsProvider;
 }
+
+describe('SystemToolsProvider completion proof follow-up', () => {
+  it('reopens a failed todo and sends one visible user-style follow-up to the same chat', async () => {
+    const reopenTodo = jest.fn().mockResolvedValue(undefined);
+    const list = jest.fn().mockResolvedValue([{ id: 'todo-1', status: 'pending' }]);
+    const getSummary = jest.fn().mockResolvedValue({ pending: 1 });
+    const sendTodoCompletedPushNotification = jest.fn().mockResolvedValue(undefined);
+    const provider = createProviderWithStubs({
+      agentService: { sendTodoCompletedPushNotification },
+      sessionTodoService: { reopenTodo, list, getSummary },
+    });
+    const executeTool = jest.fn().mockResolvedValue({
+      content: [{ type: 'text', text: 'queued' }],
+      isError: false,
+    });
+    (provider as any).toolsProviderService = { executeTool };
+    (provider as any).completionProofVerifier.verify = jest.fn().mockResolvedValue({
+      verdict: 'fail',
+      reason: 'The screenshot does not show the final result.',
+      missingEvidence: ['A fresh image of the completed UI.'],
+    });
+    const request = {
+      agentId: 'source-agent',
+      sessionId: 'source-session',
+      todoId: 'todo-1',
+      todoContent: 'Show the finished UI',
+      completionSummary: 'The UI is finished.',
+      imageUrl: '/session-assets/source-agent/source-session/proof.png',
+    };
+
+    await (provider as any).verifyCompletedTodo(request);
+    await (provider as any).verifyCompletedTodo(request);
+
+    expect(reopenTodo).toHaveBeenCalledWith(
+      'source-agent',
+      'source-session',
+      'todo-1',
+      expect.stringContaining('The screenshot does not show the final result.')
+    );
+    expect(sendTodoCompletedPushNotification).not.toHaveBeenCalled();
+    expect(executeTool).toHaveBeenCalledTimes(1);
+    expect(executeTool).toHaveBeenCalledWith(
+      'p1_chat',
+      expect.objectContaining({
+        action: 'send_message',
+        agent_id: 'source-agent',
+        session_id: 'source-session',
+        focus: false,
+        completion_mode: 'queued',
+        resume_inactive_session: true,
+        message: expect.stringContaining('A fresh image of the completed UI.'),
+      }),
+      expect.objectContaining({
+        agentId: 'source-agent',
+        sessionId: 'source-session',
+        hiddenFromConversation: false,
+        metadata: expect.objectContaining({
+          completionProofFollowUp: true,
+          userInitiated: true,
+        }),
+      })
+    );
+  });
+});
 
 function attachRespondProof(
   provider: TestSystemToolsProvider,

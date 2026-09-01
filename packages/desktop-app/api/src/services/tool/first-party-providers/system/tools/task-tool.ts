@@ -461,6 +461,13 @@ const getTaskSequenceAgentId = (sequence: unknown): string | undefined => {
 const getTaskNotificationAgentName = (agentId: string): string =>
   agentId === AGLIT_AGLE_AGENT_ID ? 'Agle' : 'Aglit AI';
 
+type TaskCompletedVerifier = (details: {
+  task: Task;
+  agentId?: string;
+  sessionId?: string;
+  proofImageAssetUri?: string;
+}) => void | Promise<void>;
+
 const buildUpdatedDefaultChatTaskSequence = (
   task: Task,
   args: TaskToolArgs,
@@ -645,7 +652,8 @@ export class TaskTool extends BaseTool {
   constructor(
     private readonly taskService: TaskService,
     private readonly taskWebhookService: TaskWebhookService,
-    private readonly agentManagementService?: AgentManagementService
+    private readonly agentManagementService?: AgentManagementService,
+    private readonly verifyTaskCompleted?: TaskCompletedVerifier
   ) {
     super();
   }
@@ -982,9 +990,11 @@ export class TaskTool extends BaseTool {
 
     const payload: CreateTaskRequest & {
       requiredResources?: Array<{ kind: 'physical_iphone'; id: string }>;
+      chatSessionId?: string;
     } = {
       name: String(name),
       description: description ? String(description) : undefined,
+      chatSessionId: parseOptionalNonEmptyString(args._contextSessionId),
       requestedByEmail: parseOptionalNonEmptyString(
         (args as Record<string, unknown>).requestedByEmail
       )?.toLowerCase(),
@@ -1588,6 +1598,24 @@ export class TaskTool extends BaseTool {
       await scheduler.stopTaskForTerminalStatus(task, {
         callerSessionId: args._contextSessionId,
       });
+    }
+    if (existingTask.status !== 'completed' && task.status === 'completed') {
+      const taskRecord = task as unknown as Record<string, unknown>;
+      try {
+        await this.verifyTaskCompleted?.({
+          task,
+          agentId:
+            parseOptionalNonEmptyString(args._contextAgentId) ??
+            getTaskSequenceAgentId(task.sequence),
+          sessionId:
+            parseOptionalNonEmptyString(taskRecord.latestRunChatSessionId) ??
+            parseOptionalNonEmptyString(taskRecord.chatSessionId),
+          proofImageAssetUri: parseOptionalNonEmptyString(taskRecord.recentPreviewFramePath),
+        });
+      } catch (error) {
+        // A reviewer runtime failure must not suppress terminal cleanup or alter lifecycle state.
+        console.warn('[TaskTool] Post-completion proof review failed:', error);
+      }
     }
     this.notifyTaskUpdated(task, args._publicApiAccessToken);
     return this.createSuccessResult(

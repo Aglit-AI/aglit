@@ -1,6 +1,6 @@
-import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 
 import type { AgentConfig, CallToolResult } from '@aglit-ai/types';
 
@@ -9,17 +9,16 @@ import type { ToolsProviderService } from '../tool/tools-provider-service';
 import { PathManager } from '../../utils/path-manager';
 
 export const COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT = [
-  'You are the Completion Proof Verifier. You are an independent, adversarial auditor.',
-  'Be maximally strict, literal, and nit-picky. Never give the completing agent the benefit of the doubt.',
-  'Judge only whether the attached proof visibly and directly demonstrates the exact claimed outcome.',
+  'You are the Completion Proof Verifier. You are a strict, read-only evidence reviewer.',
+  'Judge only whether the completion claim and attached proof directly demonstrate the completed item.',
   'Reject missing, blank, stale, irrelevant, cropped, obscured, ambiguous, or merely preparatory proof.',
-  'Reject logs, source code, tests, process existence, or prose claims when the outcome requires a real rendered UI, device, deployment, interaction, or persisted product state.',
+  'Reject prose claims alone. Reject logs, source code, tests, or process existence when the claimed outcome requires a rendered UI, device, interaction, or persisted product state.',
   'Reject proof that shows only a nearby state, a partial result, or an assertion without the requested end state.',
-  'Reject random hacks, one-off scripts, route bypasses, hardcoded exceptions, superficial patches, and fixes that avoid the canonical product path.',
-  'For bug fixes and regressions, require root-cause analysis proportionate to the issue; five-whys is one useful technique, not a mandatory format.',
-  'Require evidence that the implementation removes the underlying cause and that durable regression coverage or an equivalent prevention control makes recurrence unlikely.',
-  'Reject a fix that only suppresses the symptom, retries blindly, changes timing, or claims prevention without exercising the original failure mode through the real product path.',
-  'Do not perform or repair the work. Do not call tools. Return only one JSON object.',
+  'Require the richest practical proof for the claim: use video or a screen recording for interactive features, multi-step workflows, animation, streaming, input, reconnects, and other behavior over time; use a fresh inspected image for a simple static state or smaller visual change.',
+  'A single still image is insufficient for a behavioral or workflow claim when the result depends on a sequence of actions. Fail with the exact recording or corroborating runtime evidence that is missing.',
+  'For created media and files, require a rendered preview of the finished artifact and the underlying deliverable when applicable; do not accept source material or an intermediate state as final proof.',
+  'Do not inspect unrelated history, perform work, repair work, call tools, or start another task.',
+  'Return only one JSON object. If failing, ask only for the smallest specific evidence needed to substantiate the claim.',
   'The JSON schema is: {"verdict":"pass"|"fail","reason":"specific concise explanation","missingEvidence":["specific missing fact"]}.',
 ].join('\n');
 
@@ -41,6 +40,12 @@ export type CompletionProofVerdict = {
   missingEvidence: string[];
   verifierSessionId?: string;
 };
+
+export const isCompletionProofVerifierEnabled = (env: NodeJS.ProcessEnv = process.env): boolean =>
+  env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER?.trim().toLowerCase() === 'true';
+
+const COMPLETION_PROOF_VERDICT_CACHE_TTL_MS = 10 * 60 * 1000;
+const COMPLETION_PROOF_VERDICT_CACHE_MAX_ENTRIES = 256;
 
 const isPathWithin = (rootPath: string, candidatePath: string): boolean => {
   const relative = path.relative(rootPath, candidatePath);
@@ -180,7 +185,12 @@ export const parseCompletionProofVerdict = (value: unknown): CompletionProofVerd
 };
 
 export class CompletionProofVerifier {
+  private static queueTail: Promise<void> = Promise.resolve();
   private readonly inFlight = new Map<string, Promise<CompletionProofVerdict>>();
+  private readonly recentVerdicts = new Map<
+    string,
+    { expiresAt: number; verdict: CompletionProofVerdict }
+  >();
 
   constructor(
     private readonly agentService: AgentManagementService,
@@ -188,17 +198,53 @@ export class CompletionProofVerifier {
   ) {}
 
   verify(request: CompletionProofVerificationRequest): Promise<CompletionProofVerdict> {
+    // The model reviewer is deliberately opt-in. Deterministic proof validation still runs in
+    // TodoTool/TaskTool, while an unset or misspelled flag must never create model sessions.
+    if (!isCompletionProofVerifierEnabled()) {
+      return Promise.resolve({
+        verdict: 'pass',
+        reason: 'Completion proof verification is disabled.',
+        missingEvidence: [],
+      });
+    }
     const key = [
       request.kind,
       request.itemId,
       request.completionClaim,
       request.proofImageAssetUri ?? 'no-proof',
     ].join(':');
+    const cached = this.recentVerdicts.get(key);
+    if (cached && cached.expiresAt > Date.now()) {
+      return Promise.resolve(cached.verdict);
+    }
+    if (cached) this.recentVerdicts.delete(key);
     const existing = this.inFlight.get(key);
     if (existing) return existing;
-    const pending = this.runVerification(request).finally(() => this.inFlight.delete(key));
+    const pending = this.enqueue(() => this.runVerification(request))
+      .then(verdict => {
+        this.recentVerdicts.set(key, {
+          expiresAt: Date.now() + COMPLETION_PROOF_VERDICT_CACHE_TTL_MS,
+          verdict,
+        });
+        while (this.recentVerdicts.size > COMPLETION_PROOF_VERDICT_CACHE_MAX_ENTRIES) {
+          const oldestKey = this.recentVerdicts.keys().next().value as string | undefined;
+          if (!oldestKey) break;
+          this.recentVerdicts.delete(oldestKey);
+        }
+        return verdict;
+      })
+      .finally(() => this.inFlight.delete(key));
     this.inFlight.set(key, pending);
     return pending;
+  }
+
+  private enqueue<T>(work: () => Promise<T>): Promise<T> {
+    const run = CompletionProofVerifier.queueTail.then(work, work);
+    CompletionProofVerifier.queueTail = run.then(
+      () => undefined,
+      () => undefined
+    );
+    return run;
   }
 
   private async runVerification(
@@ -225,11 +271,18 @@ export class CompletionProofVerifier {
     }
 
     const sourceAgent = await this.agentService.getAgent(request.sourceAgentId).catch(() => null);
-    const verifierSessionId = `proof-verifier-${randomUUID()}`;
+    // One hidden reviewer conversation per completed item. A failed item can be reopened and its
+    // next proof attempt is reviewed in this same session, while unrelated items never share
+    // reviewer context.
+    const reviewerItemKey = createHash('sha256')
+      .update(`${request.sourceAgentId}:${request.kind}:${request.itemId}`)
+      .digest('hex')
+      .slice(0, 24);
+    const verifierSessionId = `proof-verifier-${request.kind}-${reviewerItemKey}`;
     const verifierAgent = this.agentService.registerEphemeralAgent(
       {
-        id: `completion-proof-verifier-${randomUUID()}`,
-        name: 'Completion Proof Verifier',
+        id: 'completion-proof-verifier',
+        name: 'Task Proof Validator',
         hidden: true,
         toolIds: [],
         systemPrompt: COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT,
@@ -246,7 +299,7 @@ export class CompletionProofVerifier {
       `Completion claim: ${request.completionClaim}`,
       `Proof attached: ${proofImagePath ? 'yes' : 'no'}`,
       '',
-      'Apply the system rubric exactly. Passing requires direct affirmative evidence for the whole item.',
+      'Assess only the completed item, completion claim, and attached proof above.',
     ].join('\n');
 
     try {
@@ -256,11 +309,12 @@ export class CompletionProofVerifier {
           action: 'send_message',
           message: prompt,
           agent_id: verifierAgent.id,
-          create_session_id: verifierSessionId,
+          session_id: verifierSessionId,
           hidden: true,
           focus: false,
           completion_mode: 'response',
           enable_agent_mode: false,
+          reasoning_effort: 'low',
           ...(proofImagePath
             ? {
                 image_attachment: {
@@ -291,24 +345,21 @@ export class CompletionProofVerifier {
           verdict: 'error',
           reason: readText(result) ?? 'The proof verifier session failed.',
           missingEvidence: [],
-          verifierSessionId,
         };
       }
       const verdict = parseCompletionProofVerdict(result);
       return verdict
-        ? { ...verdict, verifierSessionId }
+        ? verdict
         : {
             verdict: 'error',
             reason: 'The proof verifier returned an invalid verdict.',
             missingEvidence: [],
-            verifierSessionId,
           };
     } catch (error) {
       return {
         verdict: 'error',
         reason: error instanceof Error ? error.message : String(error),
         missingEvidence: [],
-        verifierSessionId,
       };
     }
   }

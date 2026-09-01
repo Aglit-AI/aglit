@@ -86,7 +86,68 @@ describe('TaskTool', () => {
       getTask: jest.fn().mockResolvedValue(existingTask),
       updateTask: jest.fn().mockResolvedValue({ ...existingTask, status: 'completed' }),
     };
-    const tool = new TaskTool(taskService as any, {} as any);
+    const verifyTaskCompleted = jest.fn().mockResolvedValue(undefined);
+    const tool = new TaskTool(
+      taskService as any,
+      {} as any,
+      undefined,
+      verifyTaskCompleted
+    );
+
+    const result = await tool.execute(
+      { action: 'update', taskId: existingTask.id, status: 'completed' } as any,
+      { agentId: 'root-agent', workspaceId: 'workspace-agent-home' } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect(stopTaskForTerminalStatus).toHaveBeenCalledWith(
+      expect.objectContaining({ id: existingTask.id, status: 'completed' }),
+      { callerSessionId: undefined }
+    );
+    expect(verifyTaskCompleted).toHaveBeenCalledWith({
+      task: expect.objectContaining({ id: existingTask.id, status: 'completed' }),
+      agentId: 'root-agent',
+      sessionId: undefined,
+      proofImageAssetUri: undefined,
+    });
+    expect(stopTaskForTerminalStatus.mock.invocationCallOrder[0]).toBeLessThan(
+      verifyTaskCompleted.mock.invocationCallOrder[0]
+    );
+  });
+
+  it('preserves terminal cleanup when the post-completion reviewer fails to run', async () => {
+    mockResolveWorkspaceScope.mockResolvedValue({
+      workspaceId: 'workspace-agent-home',
+      defaultWorkspaceId: 'workspace-agent-home',
+    });
+    const stopTaskForTerminalStatus = jest.fn();
+    mockContainerResolve.mockImplementation((token: { name?: string }) => {
+      if (token?.name === 'FileStorageManager') return {};
+      if (token?.name === 'AgentManagementService') return { getAgent: jest.fn() };
+      if (token?.name === 'TaskSchedulerService') return { stopTaskForTerminalStatus };
+      return {};
+    });
+    const existingTask = {
+      id: 'task-proof-rejected',
+      name: 'Verify reconnect workflow',
+      status: 'active',
+      workspaceId: 'workspace-agent-home',
+      trigger: [],
+    };
+    const taskService = {
+      getTaskForExecution: jest.fn().mockResolvedValue(existingTask),
+      getTask: jest.fn().mockResolvedValue(existingTask),
+      updateTask: jest.fn().mockResolvedValue({ ...existingTask, status: 'completed' }),
+    };
+    const verifyTaskCompleted = jest
+      .fn()
+      .mockRejectedValue(new Error('A screen recording is required for this workflow.'));
+    const tool = new TaskTool(
+      taskService as any,
+      {} as any,
+      undefined,
+      verifyTaskCompleted
+    );
 
     const result = await tool.execute(
       { action: 'update', taskId: existingTask.id, status: 'completed' } as any,
@@ -1147,6 +1208,21 @@ describe('TaskTool', () => {
     });
 
     const taskService = {
+      getTask: jest.fn().mockResolvedValue(null),
+      resolveTaskByTicketId: jest.fn().mockResolvedValue({
+        id: 'task-current',
+        ticketId: 'DEF-7',
+        chatSessionId: 'session-current',
+        workspaceId: 'default-workspace',
+        name: 'Repair canary rollout validation',
+        description: 'Continue managed device validation.',
+        categories: ['Deploy'],
+        status: 'paused',
+        trigger: [],
+        sequence: { tool: { id: 'node', type: 'call-tool', config: {} } },
+        createdAt: '2026-07-01T10:00:00.000Z',
+        updatedAt: '2026-07-02T10:00:00.000Z',
+      }),
       listTasks: jest.fn().mockResolvedValue([
         {
           id: 'task-current',
@@ -1332,6 +1408,7 @@ describe('TaskTool', () => {
       throw new Error(`Unexpected container token: ${token?.name || 'unknown'}`);
     });
     const taskService = {
+      getTask: jest.fn().mockResolvedValue(null),
       listTasks: jest.fn().mockResolvedValue([]),
     };
     const tool = new TaskTool(taskService as any, {} as any);

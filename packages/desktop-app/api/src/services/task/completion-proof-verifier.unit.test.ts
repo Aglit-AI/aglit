@@ -1,24 +1,81 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 
 import { PathManager } from '../../utils/path-manager';
 import {
   COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT,
   CompletionProofVerifier,
+  isCompletionProofVerifierEnabled,
   parseCompletionProofVerdict,
 } from './completion-proof-verifier';
 
 describe('CompletionProofVerifier', () => {
-  it('uses an intentionally strict dedicated system prompt', () => {
-    expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain('maximally strict');
-    expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain('Never give');
-    expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain(
-      'root-cause analysis proportionate'
+  const originalVerifierEnabled = process.env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER;
+  const reviewerSessionId = (kind: 'todo' | 'task', itemId: string) => {
+    const key = createHash('sha256')
+      .update(`source-agent:${kind}:${itemId}`)
+      .digest('hex')
+      .slice(0, 24);
+    return `proof-verifier-${kind}-${key}`;
+  };
+
+  afterEach(() => {
+    if (originalVerifierEnabled === undefined) {
+      delete process.env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER;
+    } else {
+      process.env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER = originalVerifierEnabled;
+    }
+    jest.restoreAllMocks();
+  });
+
+  it('is disabled by default and requires an explicit true opt-in', () => {
+    delete process.env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER;
+    expect(isCompletionProofVerifierEnabled()).toBe(false);
+
+    process.env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER = 'false';
+    expect(isCompletionProofVerifierEnabled()).toBe(false);
+
+    process.env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER = 'typo';
+    expect(isCompletionProofVerifierEnabled()).toBe(false);
+
+    process.env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER = 'true';
+    expect(isCompletionProofVerifierEnabled()).toBe(true);
+  });
+
+  it('does not register an agent or invoke a model while disabled', async () => {
+    delete process.env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER;
+    const registerEphemeralAgent = jest.fn();
+    const executeTool = jest.fn();
+    const verifier = new CompletionProofVerifier(
+      { registerEphemeralAgent } as any,
+      () => ({ executeTool }) as any
     );
-    expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain('random hacks');
-    expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain('durable regression coverage');
-    expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain('Do not perform or repair');
+
+    await expect(
+      verifier.verify({
+        kind: 'todo',
+        sourceAgentId: 'source-agent',
+        sourceSessionId: 'source-session',
+        itemId: 'todo-disabled',
+        title: 'Disabled verifier',
+        completionClaim: 'Done',
+      })
+    ).resolves.toMatchObject({ verdict: 'pass' });
+
+    expect(registerEphemeralAgent).not.toHaveBeenCalled();
+    expect(executeTool).not.toHaveBeenCalled();
+  });
+
+  it('uses an intentionally strict dedicated system prompt', () => {
+    expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain('strict, read-only');
+    expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain('Judge only');
+    expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain('richest practical proof');
+    expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain('video or a screen recording');
+    expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain('fresh inspected image');
+    expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain('rendered preview');
+    expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain('perform work, repair work');
   });
 
   it('parses a strict failed verdict from fenced JSON', () => {
@@ -38,7 +95,8 @@ describe('CompletionProofVerifier', () => {
     });
   });
 
-  it('launches a hidden verifier agent with the proof attached', async () => {
+  it('launches a hidden no-tools validator with the proof attached', async () => {
+    process.env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER = 'true';
     const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'completion-proof-verifier-'));
     const proofPath = path.join(
       tempUserData,
@@ -70,7 +128,7 @@ describe('CompletionProofVerifier', () => {
         }),
         registerEphemeralAgent,
       } as any,
-      () => ({ executeTool } as any)
+      () => ({ executeTool }) as any
     );
 
     try {
@@ -88,7 +146,8 @@ describe('CompletionProofVerifier', () => {
 
       expect(registerEphemeralAgent).toHaveBeenCalledWith(
         expect.objectContaining({
-          name: 'Completion Proof Verifier',
+          id: 'completion-proof-verifier',
+          name: 'Task Proof Validator',
           hidden: true,
           toolIds: [],
           systemPrompt: COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT,
@@ -99,21 +158,133 @@ describe('CompletionProofVerifier', () => {
         'p1_chat',
         expect.objectContaining({
           action: 'send_message',
+          session_id: reviewerSessionId('todo', 'todo-1'),
           hidden: true,
           focus: false,
+          reasoning_effort: 'low',
           image_attachment: {
             path: fs.realpathSync(proofPath),
             mime_type: 'image/png',
           },
         }),
         expect.objectContaining({
+          sessionId: reviewerSessionId('todo', 'todo-1'),
           hiddenFromConversation: true,
-          metadata: expect.objectContaining({ completionProofVerifier: true }),
+          metadata: expect.objectContaining({
+            completionProofVerifier: true,
+          }),
         })
       );
+      expect(executeTool.mock.calls[0]?.[1]).not.toHaveProperty('create_session_id');
     } finally {
       userDataSpy.mockRestore();
       fs.rmSync(tempUserData, { recursive: true, force: true });
     }
+  });
+
+  it('serializes distinct reviews and caches repeated reviews', async () => {
+    process.env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER = 'true';
+    let releaseFirst: (() => void) | undefined;
+    const firstBlocked = new Promise<void>(resolve => {
+      releaseFirst = resolve;
+    });
+    const executeTool = jest
+      .fn()
+      .mockImplementationOnce(async () => {
+        await firstBlocked;
+        return {
+          content: [
+            {
+              type: 'text',
+              text: '{"verdict":"pass","reason":"First proof is sufficient.","missingEvidence":[]}',
+            },
+          ],
+          isError: false,
+        };
+      })
+      .mockResolvedValue({
+        content: [
+          {
+            type: 'text',
+            text: '{"verdict":"pass","reason":"Second proof is sufficient.","missingEvidence":[]}',
+          },
+        ],
+        isError: false,
+      });
+    const verifier = new CompletionProofVerifier(
+      {
+        getAgent: jest.fn().mockResolvedValue({
+          id: 'source-agent',
+          providerSettings: { chatProvider: 'codex', chatModel: 'gpt-5' },
+        }),
+        registerEphemeralAgent: jest.fn((agent: any) => agent),
+      } as any,
+      () => ({ executeTool }) as any
+    );
+    const firstRequest = {
+      kind: 'todo' as const,
+      sourceAgentId: 'source-agent',
+      sourceSessionId: 'source-session',
+      itemId: 'todo-first',
+      title: 'First',
+      completionClaim: 'First done',
+    };
+    const secondRequest = { ...firstRequest, itemId: 'todo-second', title: 'Second' };
+
+    const first = verifier.verify(firstRequest);
+    const second = verifier.verify(secondRequest);
+    try {
+      for (let attempt = 0; attempt < 20 && executeTool.mock.calls.length === 0; attempt += 1) {
+        await new Promise<void>(resolve => setImmediate(resolve));
+      }
+      expect(executeTool).toHaveBeenCalledTimes(1);
+    } finally {
+      releaseFirst?.();
+    }
+    await expect(first).resolves.toMatchObject({ verdict: 'pass' });
+    await expect(second).resolves.toMatchObject({ verdict: 'pass' });
+    expect(executeTool).toHaveBeenCalledTimes(2);
+
+    await expect(verifier.verify(secondRequest)).resolves.toMatchObject({ verdict: 'pass' });
+    expect(executeTool).toHaveBeenCalledTimes(2);
+  });
+
+  it('reuses one hidden reviewer session for later proof attempts on the same item', async () => {
+    process.env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER = 'true';
+    const executeTool = jest.fn().mockResolvedValue({
+      content: [
+        {
+          type: 'text',
+          text: '{"verdict":"fail","reason":"The result is not visible.","missingEvidence":["A fresh result image."]}',
+        },
+      ],
+      isError: false,
+    });
+    const verifier = new CompletionProofVerifier(
+      {
+        getAgent: jest.fn().mockResolvedValue({ id: 'source-agent' }),
+        registerEphemeralAgent: jest.fn((agent: any) => agent),
+      } as any,
+      () => ({ executeTool }) as any
+    );
+    const request = {
+      kind: 'todo' as const,
+      sourceAgentId: 'source-agent',
+      sourceSessionId: 'source-session',
+      itemId: 'todo-retry',
+      title: 'Show the result',
+      completionClaim: 'First proof attempt',
+    };
+
+    await verifier.verify(request);
+    await verifier.verify({ ...request, completionClaim: 'Second proof attempt' });
+
+    expect(executeTool).toHaveBeenCalledTimes(2);
+    expect(executeTool.mock.calls[0]?.[1]).toMatchObject({
+      session_id: reviewerSessionId('todo', 'todo-retry'),
+    });
+    expect(executeTool.mock.calls[1]?.[1]).toMatchObject({
+      session_id: reviewerSessionId('todo', 'todo-retry'),
+    });
   });
 });

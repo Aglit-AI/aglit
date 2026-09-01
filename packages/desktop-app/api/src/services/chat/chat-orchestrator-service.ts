@@ -4900,6 +4900,7 @@ export async function invokeSessionHidden(
     disableTools = true,
     suppressUserMessageLog = true,
     isSubInvocation = true,
+    imageAttachment,
   } = options;
 
   try {
@@ -4922,6 +4923,7 @@ export async function invokeSessionHidden(
           suppressUserMessageLog,
           recordUserMessage: false,
           isSubInvocation,
+          imageAttachment,
           hidden: true, // Tell the handler to skip file I/O
         }),
       }

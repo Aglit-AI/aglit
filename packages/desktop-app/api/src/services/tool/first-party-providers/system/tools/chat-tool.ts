@@ -2522,6 +2522,15 @@ export class ChatTool extends ChatInvocationTool {
     // in agent-management-service.ts (e.g., sessionPath.endsWith('/hidden'))
     const ephemeralSessionId = 'hidden';
     const reasoningEffort = this.resolveReasoningEffort(args, agentConfig);
+    const explicitImageAttachment = args.image_attachment?.path
+      ? {
+          path: args.image_attachment.path,
+          mimeType:
+            args.image_attachment.mime_type ||
+            inferMimeTypeFromPath(args.image_attachment.path) ||
+            'application/octet-stream',
+        }
+      : undefined;
 
     try {
       const result = await invokeSessionHidden({
@@ -2532,6 +2541,7 @@ export class ChatTool extends ChatInvocationTool {
         model: agentConfig.providerSettings?.chatModel ?? null,
         reasoningEffort,
         disableTools: true,
+        imageAttachment: explicitImageAttachment,
       });
 
       if (!result.success) {
@@ -3071,7 +3081,10 @@ export class ChatTool extends ChatInvocationTool {
     // review chat changes the review fingerprint, which schedules another review and creates an
     // unbounded task-review feedback loop. The caller must mark this system-only invocation
     // explicitly; hidden/user chats retain their existing task-linking behavior.
-    if (params.context?.metadata?.workspaceTaskQualityReview === true) {
+    if (
+      params.context?.metadata?.workspaceTaskQualityReview === true ||
+      params.context?.metadata?.completionProofVerifier === true
+    ) {
       return null;
     }
 

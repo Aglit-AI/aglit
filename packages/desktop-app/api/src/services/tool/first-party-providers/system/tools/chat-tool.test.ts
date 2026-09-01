@@ -605,6 +605,31 @@ describe('ChatTool', () => {
       expect(call.sessionId).toBe('hidden');
     });
 
+    it('passes an explicit proof image to the hidden no-tools invocation', async () => {
+      mockInvokeSessionHidden.mockResolvedValue({ success: true, response: 'OK' });
+
+      await chatTool.execute(
+        {
+          action: 'send_message',
+          message: 'Inspect this proof',
+          session_id: 'hidden',
+          agent_id: 'test-agent',
+          image_attachment: {
+            path: '/tmp/proof.png',
+            mime_type: 'image/png',
+          },
+        },
+        { agentId: 'root-agent' }
+      );
+
+      expect(mockInvokeSessionHidden).toHaveBeenCalledWith(
+        expect.objectContaining({
+          disableTools: true,
+          imageAttachment: { path: '/tmp/proof.png', mimeType: 'image/png' },
+        })
+      );
+    });
+
     it('should disable tools for codex hidden invocations', async () => {
       mockAgentService.getAgent.mockResolvedValueOnce({
         ...mockAgentConfig,
@@ -2511,6 +2536,20 @@ describe('ChatTool', () => {
   });
 
   describe('action routing', () => {
+    it('does not project an internal completion-proof reviewer chat into a task', async () => {
+      const result = await chatTool.ensureTaskForNewChatSession({
+        sessionId: 'proof-verifier-todo-todo-1',
+        sessionPath: '/tmp/proof-verifier-todo-todo-1',
+        agentId: 'completion-proof-verifier',
+        context: {
+          metadata: { completionProofVerifier: true },
+        },
+      });
+
+      expect(result).toBeNull();
+      expect(mockTaskService.ensureTaskForChatSession).not.toHaveBeenCalled();
+    });
+
     it('should require action parameter', async () => {
       const result: CallToolResult = await chatTool.execute({ message: 'Test' } as any, {
         agentId: 'test-agent',

@@ -4,7 +4,18 @@ import 'reflect-metadata';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { ReadableStream, TransformStream, WritableStream } from 'node:stream/web';
+import { MessageChannel, MessagePort } from 'node:worker_threads';
 import sharp from 'sharp';
+
+Object.assign(globalThis, {
+  ReadableStream,
+  WritableStream,
+  TransformStream,
+  MessageChannel,
+  MessagePort,
+});
+
 import { PathManager } from '../../../../../utils/path-manager';
 import {
   isFocusedPreviewCrop,
@@ -709,6 +720,66 @@ describe('TodoTool', () => {
       fs.rmSync(userDataPath, { recursive: true, force: true });
     }
   });
+
+  it('keeps the committed completion when the post-completion reviewer fails to run', async () => {
+    const agentId = 'agent-test';
+    const sessionId = 'session-rejected-proof';
+    const todoId = 'todo-rejected-proof';
+    const sessionPath = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-rejected-proof-'));
+    const proofPath = path.join(sessionPath, 'proof.png');
+    await sharp({ create: { width: 40, height: 40, channels: 3, background: '#ffffff' } })
+      .png()
+      .toFile(proofPath);
+    const proofImageAssetUri = `/session-assets/${agentId}/${sessionId}/proof.png`;
+    const todoService = {
+      getSessionPath: jest.fn().mockReturnValue(sessionPath),
+      getItem: jest.fn().mockResolvedValue({
+        id: todoId,
+        content: 'Verify the reconnect workflow',
+        status: 'pending',
+        type: 'todo',
+      }),
+      markTodoDone: jest.fn().mockResolvedValue({
+        id: todoId,
+        content: 'Verify the reconnect workflow',
+        status: 'completed',
+        type: 'todo',
+      }),
+      list: jest.fn().mockResolvedValue([]),
+      getSummary: jest.fn().mockResolvedValue({
+        total: 1,
+        pending: 0,
+        inProgress: 0,
+        completed: 1,
+        cancelled: 0,
+      }),
+    } as any;
+    const notifyTodoCompleted = jest
+      .fn()
+      .mockRejectedValue(new Error('A screen recording is required for this workflow.'));
+
+    try {
+      const tool = new TodoTool(todoService, {} as any, notifyTodoCompleted as any);
+      const result = await tool.execute(
+        {
+          action: 'mark_done',
+          todoId,
+          proof: { imageAssetUri: proofImageAssetUri },
+          completionSummary: 'Verified the reconnect workflow.',
+        } as any,
+        { agentId, sessionId, id: 'exec-rejected-proof' } as any
+      );
+
+      expect(result.isError).toBe(false);
+      expect(todoService.markTodoDone).toHaveBeenCalled();
+      expect(notifyTodoCompleted.mock.invocationCallOrder[0]).toBeGreaterThan(
+        todoService.markTodoDone.mock.invocationCallOrder[0]
+      );
+    } finally {
+      fs.rmSync(sessionPath, { recursive: true, force: true });
+    }
+  });
+
   it('rejects cancellation when reason is only transient tool instability', async () => {
     const agentId = 'agent-test';
     const sessionId = 'session-test';

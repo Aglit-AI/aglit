@@ -382,6 +382,7 @@ export class SystemToolsProvider {
   private createApiKeyTool: CreateApiKeyTool;
   private previewAgentTool: PreviewAgentTool;
   private readonly completionProofVerifier: CompletionProofVerifier;
+  private readonly completionProofFollowUpsSent = new Set<string>();
 
   // Debug tools (for self-testing and debugging)
   private executeAppJsTool: ExecuteAppJsTool;
@@ -470,15 +471,13 @@ export class SystemToolsProvider {
       this.sessionTodoService,
       this.chatHistoryService,
       async ({ agentId, sessionId, todoId, todoContent, completionSummary, imageUrl }) => {
-        void this.verifyCompletedTodo({
+        await this.verifyCompletedTodo({
           agentId,
           sessionId,
           todoId,
           todoContent,
           completionSummary,
           imageUrl,
-        }).catch(error => {
-          console.warn('[SystemTools] Todo proof verification failed to run:', error);
         });
       },
       async ({ agentId, sessionId, todoId, todoContent, cancelledReason, cancelledType }) => {
@@ -537,77 +536,6 @@ export class SystemToolsProvider {
     );
   }
 
-  private formatProofCorrection(verdict: CompletionProofVerdict): string {
-    const missing =
-      verdict.missingEvidence.length > 0
-        ? `\nMissing evidence:\n${verdict.missingEvidence.map(item => `- ${item}`).join('\n')}`
-        : '';
-    return `[PROOF VERIFICATION FAILED]\nThe completion was rejected by the strict proof verifier: ${verdict.reason}${missing}\nThe item has been reopened. Correct the underlying work through the canonical product path, attach fresh direct proof, and complete it again. For a defect, address the root cause and include durable recurrence prevention proportionate to the issue.`;
-  }
-
-  private async sendProofCorrection(options: {
-    agentId: string;
-    sessionId?: string;
-    taskId?: string;
-    taskDescription?: string;
-    verdict: CompletionProofVerdict;
-  }): Promise<void> {
-    if (!this.toolsProviderService) {
-      console.warn(
-        '[SystemTools] Cannot send proof correction before tool runtime initialization.'
-      );
-      return;
-    }
-    const message = this.formatProofCorrection(options.verdict);
-    if (options.sessionId) {
-      await this.toolsProviderService.executeTool(
-        'p1_chat',
-        {
-          action: 'send_message',
-          message,
-          agent_id: options.agentId,
-          session_id: options.sessionId,
-          hidden: true,
-          focus: false,
-          completion_mode: 'queued',
-          resume_inactive_session: true,
-          client_message_id: `proof-correction-${randomUUID()}`,
-          x_aglit_ai_tool_reason: 'Send proof correction',
-          x_aglit_ai_risk_score: 35,
-        },
-        {
-          id: `proof-correction:${Date.now()}:${randomUUID()}`,
-          agentId: options.agentId,
-          sessionId: options.sessionId,
-          hiddenFromConversation: true,
-          metadata: { completionProofCorrection: true },
-        }
-      );
-      return;
-    }
-    if (options.taskId) {
-      await this.toolsProviderService.executeTool(
-        'p1_task',
-        {
-          action: 'update',
-          taskId: options.taskId,
-          status: 'active',
-          resolution: null,
-          resolutionNote: null,
-          description: [options.taskDescription?.trim(), message].filter(Boolean).join('\n\n'),
-          x_aglit_ai_tool_reason: 'Record proof correction',
-          x_aglit_ai_risk_score: 40,
-        },
-        {
-          id: `proof-task-correction:${Date.now()}:${randomUUID()}`,
-          agentId: options.agentId,
-          hiddenFromConversation: true,
-          metadata: { completionProofCorrection: true },
-        }
-      );
-    }
-  }
-
   private async verifyCompletedTodo(options: {
     agentId: string;
     sessionId: string;
@@ -625,6 +553,13 @@ export class SystemToolsProvider {
       completionClaim: options.completionSummary,
       proofImageAssetUri: options.imageUrl,
     });
+    console.info('[SystemTools] Post-completion todo proof assessment', {
+      todoId: options.todoId,
+      sessionId: options.sessionId,
+      verdict: verdict.verdict,
+      reason: verdict.reason,
+      missingEvidence: verdict.missingEvidence,
+    });
     if (verdict.verdict === 'pass') {
       const agent = await this.agentService.getAgent(options.agentId).catch(() => null);
       await this.agentService.sendTodoCompletedPushNotification(
@@ -638,21 +573,24 @@ export class SystemToolsProvider {
       );
       return;
     }
-
-    const correction = this.formatProofCorrection(verdict);
-    await this.sessionTodoService.reopenTodo(
-      options.agentId,
-      options.sessionId,
-      options.todoId,
-      correction
-    );
-    const items = await this.sessionTodoService.list(options.agentId, options.sessionId);
-    const summary = await this.sessionTodoService.getSummary(options.agentId, options.sessionId);
-    emitEventToSession(options.sessionId, {
-      type: 'todos_updated',
-      data: { items, todos: items, pendingCount: summary.pending, summary },
-    });
-    await this.sendProofCorrection({
+    if (verdict.verdict === 'fail') {
+      const reason = this.formatCompletionProofReopenReason(verdict);
+      await this.sessionTodoService.reopenTodo(
+        options.agentId,
+        options.sessionId,
+        options.todoId,
+        reason
+      );
+      const items = await this.sessionTodoService.list(options.agentId, options.sessionId);
+      const summary = await this.sessionTodoService.getSummary(options.agentId, options.sessionId);
+      emitEventToSession(options.sessionId, {
+        type: 'todos_updated',
+        data: { items, todos: items, pendingCount: summary.pending, summary },
+      });
+    }
+    await this.sendCompletionProofFollowUp({
+      kind: 'todo',
+      itemId: options.todoId,
       agentId: options.agentId,
       sessionId: options.sessionId,
       verdict,
@@ -680,21 +618,113 @@ export class SystemToolsProvider {
       completionClaim,
       proofImageAssetUri: options.proofImageAssetUri,
     });
-    if (verdict.verdict === 'pass') return;
-
-    await this.taskService.updateTask(options.task.id, {
-      status: 'active',
-      resolution: null,
-      resolutionNote: null,
+    console.info('[SystemTools] Post-completion task proof assessment', {
+      taskId: options.task.id,
+      sessionId: options.sessionId,
+      verdict: verdict.verdict,
+      reason: verdict.reason,
+      missingEvidence: verdict.missingEvidence,
     });
-    await this.sendProofCorrection({
+    if (verdict.verdict === 'fail') {
+      await this.taskService.updateTask(options.task.id, {
+        status: 'active',
+        resolution: null,
+        resolutionNote: this.formatCompletionProofReopenReason(verdict),
+      });
+    }
+    await this.sendCompletionProofFollowUp({
+      kind: 'task',
+      itemId: options.task.id,
       agentId,
       sessionId: options.sessionId,
-      taskId: options.task.id,
-      taskDescription:
-        typeof taskRecord.description === 'string' ? taskRecord.description : undefined,
       verdict,
     });
+  }
+
+  private formatCompletionProofReopenReason(verdict: CompletionProofVerdict): string {
+    const missing = verdict.missingEvidence
+      .map(item => item.trim())
+      .filter(Boolean);
+    return [
+      `Completion proof review failed: ${verdict.reason}`,
+      missing.length > 0 ? `Missing evidence: ${missing.join('; ')}` : undefined,
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }
+
+  private async sendCompletionProofFollowUp(options: {
+    kind: 'todo' | 'task';
+    itemId: string;
+    agentId: string;
+    sessionId?: string;
+    verdict: CompletionProofVerdict;
+  }): Promise<void> {
+    if (
+      options.verdict.verdict !== 'fail' ||
+      !options.sessionId ||
+      !this.toolsProviderService
+    ) {
+      return;
+    }
+
+    const missing = options.verdict.missingEvidence
+      .map(item => item.trim())
+      .filter(Boolean);
+    const dedupeKey = [
+      options.kind,
+      options.itemId,
+      options.verdict.reason,
+      ...missing,
+    ].join(':');
+    if (this.completionProofFollowUpsSent.has(dedupeKey)) return;
+    this.completionProofFollowUpsSent.add(dedupeKey);
+    while (this.completionProofFollowUpsSent.size > 256) {
+      const oldest = this.completionProofFollowUpsSent.values().next().value as string | undefined;
+      if (!oldest) break;
+      this.completionProofFollowUpsSent.delete(oldest);
+    }
+
+    const message = [
+      `The completion proof for this ${options.kind} is not satisfactory yet: ${options.verdict.reason}`,
+      missing.length > 0 ? `Please provide better proof that shows:\n${missing.map(item => `- ${item}`).join('\n')}` : 'Please provide fresh direct proof of the claimed completed result.',
+    ].join('\n\n');
+
+    try {
+      const result = await this.toolsProviderService.executeTool(
+        'p1_chat',
+        {
+          action: 'send_message',
+          message,
+          agent_id: options.agentId,
+          session_id: options.sessionId,
+          focus: false,
+          completion_mode: 'queued',
+          resume_inactive_session: true,
+          client_message_id: `completion-proof-follow-up-${randomUUID()}`,
+          x_aglit_ai_tool_reason: 'Request better completion proof',
+          x_aglit_ai_risk_score: 10,
+        },
+        {
+          id: `completion-proof-follow-up:${Date.now()}:${randomUUID()}`,
+          agentId: options.agentId,
+          sessionId: options.sessionId,
+          hiddenFromConversation: false,
+          metadata: {
+            completionProofFollowUp: true,
+            userInitiated: true,
+            sourceKind: options.kind,
+            sourceItemId: options.itemId,
+          },
+        }
+      );
+      if (result.isError) {
+        throw new Error('The completion proof follow-up could not be delivered.');
+      }
+    } catch (error) {
+      this.completionProofFollowUpsSent.delete(dedupeKey);
+      throw error;
+    }
   }
 
   getTools(): ProviderTool[] {
@@ -831,8 +861,6 @@ export class SystemToolsProvider {
             return this.handleReleaseProvider(args, context);
           case 'set_chat_title':
             return this.handleSetChatTitle(args, context);
-          case 'open_active_sessions_as_mini_chats':
-            return this.handleOpenActiveSessionsAsMiniChats(context);
           case 'approve':
           case 'reject':
             return this.handleToolApproval(args, context);
@@ -5940,26 +5968,6 @@ export class SystemToolsProvider {
         toolName: 'p1_system',
         result: output,
       },
-    };
-  }
-
-  private async handleOpenActiveSessionsAsMiniChats(
-    context?: ToolExecutionContext
-  ): Promise<CallToolResult> {
-    const output = {
-      action: 'open_active_sessions_as_mini_chats' as const,
-      success: true,
-    };
-    if (context?.sessionId) {
-      emitEventToSession(context.sessionId, {
-        type: 'open_active_sessions_as_mini_chats',
-        timestamp: new Date().toISOString(),
-      });
-    }
-    return {
-      content: [{ type: 'text', text: JSON.stringify(output) }],
-      isError: false,
-      _meta: { toolName: 'p1_system', result: output },
     };
   }
 

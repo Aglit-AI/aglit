@@ -94,6 +94,10 @@ describe('agent system prompt tool approval guidance', () => {
     expect(prompt).toContain(
       'include the proof-producing toolExecutionId or artifact path in respond_to_user'
     );
+    expect(prompt).toContain('Rich-media proof');
+    expect(prompt).toContain('Record video for interactive features, multi-step workflows');
+    expect(prompt).toContain('Use a fresh inspected image for a simple static state');
+    expect(prompt).toContain('A still image does not prove a behavioral sequence');
     expect(prompt).toContain('WINDOWS/Iris stream repair gate');
     expect(prompt).toContain('ports 49117, 49118, and 49119');
     expect(prompt).toContain('real WebRTC frame or exact host/browser evidence');

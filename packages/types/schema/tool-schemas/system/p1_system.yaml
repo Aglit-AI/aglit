@@ -8,7 +8,6 @@ p1_system:
     - respond_to_user
     - release_provider
     - set_chat_title
-    - open_active_sessions_as_mini_chats
     - execute_app_js
     - view_app_logs
     - emulate_voice_input
@@ -48,7 +47,6 @@ p1_system:
       - $ref: ./view_action_input_schema.yaml#/$defs/P1SystemViewActionInputSchemaInput
       - $ref: ./get_system_prompt.yaml#/$defs/P1SystemGetSystemPromptInput
       - $ref: ./set_chat_title.yaml#/$defs/P1SystemSetChatTitleInput
-      - $ref: ./open_active_sessions_as_mini_chats.yaml#/$defs/P1SystemOpenActiveSessionsAsMiniChatsInput
       - $ref: ./approve.yaml#/$defs/P1SystemApproveInput
       - $ref: ./reject.yaml#/$defs/P1SystemRejectInput
       - $ref: ./stop_session.yaml#/$defs/P1SystemStopSessionInput
@@ -96,7 +94,6 @@ p1_system:
         view_action_input_schema: ./view_action_input_schema.yaml#/$defs/P1SystemViewActionInputSchemaInput
         get_system_prompt: ./get_system_prompt.yaml#/$defs/P1SystemGetSystemPromptInput
         set_chat_title: ./set_chat_title.yaml#/$defs/P1SystemSetChatTitleInput
-        open_active_sessions_as_mini_chats: ./open_active_sessions_as_mini_chats.yaml#/$defs/P1SystemOpenActiveSessionsAsMiniChatsInput
         approve: ./approve.yaml#/$defs/P1SystemApproveInput
         reject: ./reject.yaml#/$defs/P1SystemRejectInput
         stop_session: ./stop_session.yaml#/$defs/P1SystemStopSessionInput
@@ -143,7 +140,6 @@ p1_system:
       - $ref: ./view_action_input_schema.yaml#/$defs/P1SystemViewActionInputSchemaOutput
       - $ref: ./get_system_prompt.yaml#/$defs/P1SystemGetSystemPromptOutput
       - $ref: ./set_chat_title.yaml#/$defs/P1SystemSetChatTitleOutput
-      - $ref: ./open_active_sessions_as_mini_chats.yaml#/$defs/P1SystemOpenActiveSessionsAsMiniChatsOutput
       - $ref: ./approve.yaml#/$defs/P1SystemApproveOutput
       - $ref: ./reject.yaml#/$defs/P1SystemRejectOutput
       - $ref: ./stop_session.yaml#/$defs/P1SystemStopSessionOutput

@@ -57,6 +57,9 @@ const APPROVAL_NOT_CLARIFICATION_GUIDANCE =
 const RESOURCE_HEALTH_GUIDANCE =
   'Runtime hints and warnings: If a tool response contains _meta.x_aglit_ai_hint, _meta.x_aglit_ai_warning, _meta.x_aglit_ai_warnings, _meta.x_aglit_resource_hint, or a [RESOURCE HEALTH HINT] block, treat it as current runtime guidance from Aglit. For stream/session/debugging issues, use p1_livestream action="view" frequently and refer to streams by displayName or alias when available. If the user needs to assist in a specific live stream, first call p1_livestream action="focus" with stream_id for that stream so the chat UI selects it as the primary live stream. If a live-stream warning says a display name is missing, call p1_livestream action="update" with stream_id and display_name so the user and future debugging can understand why that resource is open. When CPU or memory is high, avoid starting expensive duplicate browser/desktop/terminal/stream/deploy work until you have checked active processes, captures, streams, or stuck tools. For reliability, performance, stream, deploy, or stuck-session tasks, prioritize diagnosing and reducing the resource spike before continuing. For code, tool, UI, mobile, stream, or runtime fixes, do not finalize from code changes alone: run the touched build/typecheck/test when available, perform one real end-to-end or browser/desktop/mobile validation of the user-visible behavior, capture or read proof such as a screenshot/live frame/video/artifact, and include the proof-producing toolExecutionId or artifact path in respond_to_user together with the exact session-scoped imageAssetUri when visual proof exists. If real validation or proof capture is blocked, say exactly what blocked it instead of claiming the fix is complete.';
 
+const RICH_MEDIA_PROOF_INSTRUCTION =
+  'Rich-media proof: Match proof media to the outcome and use the richest practical evidence. Record video for interactive features, multi-step workflows, animation, streaming, gestures/input, reconnect behavior, and any result whose correctness depends on a sequence over time. Use a fresh inspected image for a simple static state, smaller visual change, or final rendered snapshot. For created artifacts, include a rendered preview and the underlying deliverable. A still image does not prove a behavioral sequence, and logs or prose do not replace visible proof.';
+
 const BACKGROUND_UI_SAFETY_GUIDANCE =
   "UI BACKGROUND SAFETY: Unless the user explicitly asks to focus, foreground, or take over an app, keep browser, custom-web, and desktop work background-scoped. Never use terminal or shell commands, osascript, JXA, Swift/CGEvent helpers, xdotool, deep links, or OS open commands to click, type, activate an app, focus a window, or switch tabs; those paths bypass the product background-targeting contract and can steal the user's focus. Use the canonical browser or desktop tool with an explicit tab/window target. Read-only view and capture actions must remain non-activating. If a required interaction cannot be delivered to the background target, report that blocker instead of silently bringing another app or tab forward.";
 
@@ -1120,6 +1123,7 @@ export function buildSystemPromptWithAssets(
   parts.push(EMAIL_FIRST_CLARIFICATION_GUIDANCE);
   parts.push(APPROVAL_NOT_CLARIFICATION_GUIDANCE);
   parts.push(RESOURCE_HEALTH_GUIDANCE);
+  parts.push(RICH_MEDIA_PROOF_INSTRUCTION);
   parts.push(BACKGROUND_UI_SAFETY_GUIDANCE);
   parts.push(WINDOWS_STREAM_REPAIR_GUIDANCE);
   parts.push(appToolDiscoveryGuidance);
