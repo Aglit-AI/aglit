@@ -460,17 +460,21 @@ export class ViewFileTool {
             ...((isImage || is3DModel) && (previewAssetUri || sessionReadPath || absolutePath)
               ? [
                   {
-                    type: 'file',
-                    url: previewAssetUri || sessionReadPath || absolutePath,
+                    type: 'resource_link' as const,
+                    uri: previewAssetUri || sessionReadPath || absolutePath,
                     name: path.basename(absolutePath) || absolutePath,
+                    description: `${isImage ? 'Image' : '3D model'} file preview`,
                     mimeType,
-                    filePath: absolutePath,
-                    sessionReadPath,
-                    sessionReadLinkType,
-                    sharedPath: previewSharedPath,
-                    isImage,
-                    is3DModel,
-                    fileSize: stats.size,
+                    _meta: {
+                      filePath: absolutePath,
+                      sessionReadPath,
+                      sessionReadLinkType,
+                      sharedPath: previewSharedPath,
+                      isImage,
+                      is3DModel,
+                      fileSize: stats.size,
+                      ...(isImage ? { 'x-type-subtype': 'image' } : {}),
+                    },
                   },
                 ]
               : []),

@@ -112,4 +112,41 @@ describe('ViewFileTool bounded text pages', () => {
       fs.unlinkSync(tempPath);
     }
   });
+
+  it('returns MCP-compatible resource links for image previews', async () => {
+    const viewTool = new ViewFileTool();
+    const tempPath = path.join(os.tmpdir(), `view-file-image-${Date.now()}.png`);
+    fs.writeFileSync(
+      tempPath,
+      Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=',
+        'base64'
+      )
+    );
+
+    try {
+      const result = await viewTool.execute(terminalService, {
+        file_path: tempPath,
+        windowId: 'test-window',
+      });
+
+      expect(result.isError).toBe(false);
+      expect(result.content.map(item => item.type)).toEqual(['text', 'resource_link']);
+      expect(result.content[1]).toEqual(
+        expect.objectContaining({
+          type: 'resource_link',
+          uri: tempPath,
+          name: path.basename(tempPath),
+          mimeType: 'image/png',
+          _meta: expect.objectContaining({
+            filePath: tempPath,
+            isImage: true,
+            is3DModel: false,
+          }),
+        })
+      );
+    } finally {
+      fs.unlinkSync(tempPath);
+    }
+  });
 });
