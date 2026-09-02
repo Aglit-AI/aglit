@@ -473,7 +473,7 @@ export class StopRecordingTool extends BaseDesktopTool {
           `**Duration:** ${durationStr}\n` +
           `**Display:** ${displayId}\n` +
           `**Saved to:** ${savedLocation}\n` +
-          (videoUri ? `**Video:** ${videoUri}\n` : '') +
+          (videoUri ? `**Video:** [Open recording](${videoUri})\n` : '') +
           (thumbnailUri ? `**Thumbnail:** ${thumbnailUri}\n` : '') +
           `\nThe recording has been saved${agentId ? ' to the session folder' : ' to your Desktop'}.`,
         {

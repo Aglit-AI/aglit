@@ -78,8 +78,11 @@ export class StartRecordingTool extends BaseDesktopTool {
       const customFilename = args.filename;
       const sessionId = args.sessionId || context?.sessionId || 'default';
       const agentId = context?.agentId;
-      const captureMicrophoneAudio = args.captureMicrophoneAudio !== false;
-      const captureSpeakerAudio = args.captureSpeakerAudio !== false;
+      // Screen recording is primarily a visual proof surface. Audio capture is opt-in because
+      // macOS terminates `screencapture -v -g` when microphone permission is unavailable, which
+      // previously made an otherwise valid video recording disappear after this tool succeeded.
+      const captureMicrophoneAudio = args.captureMicrophoneAudio === true;
+      const captureSpeakerAudio = args.captureSpeakerAudio === true;
       const audioDeviceId =
         args.audioDeviceId !== undefined
           ? Number.parseInt(String(args.audioDeviceId), 10)

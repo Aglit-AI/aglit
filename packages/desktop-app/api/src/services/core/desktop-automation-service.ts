@@ -603,6 +603,12 @@ export class DesktopService {
       if (this.isProcessAlive(recording.pid)) {
         continue;
       }
+      // Keep the state while the owning task is active. stop_recording can then turn recent
+      // session frames into a playable fallback instead of returning "No active recording" when
+      // a native recorder exits early (for example, after an OS media-permission failure).
+      if (isSessionActive(sessionId)) {
+        continue;
+      }
       this.recordings.delete(sessionId);
       this.persistedRecordings.delete(sessionId);
       changed = true;
