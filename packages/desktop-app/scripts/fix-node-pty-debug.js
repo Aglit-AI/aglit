@@ -46,6 +46,43 @@ function patchNodePtyRuntimeSources(nodePtyPackagePath) {
   }
 }
 
+function stagePatchedNodePtyRuntimeSources(sourcePackagePath, targetPackagePath) {
+  fs.rmSync(targetPackagePath, { recursive: true, force: true });
+  fs.mkdirSync(path.dirname(targetPackagePath), { recursive: true });
+  fs.cpSync(sourcePackagePath, targetPackagePath, { recursive: true });
+  patchNodePtyRuntimeSources(targetPackagePath);
+
+  const requiredRelativePaths = [
+    'package.json',
+    'lib/index.js',
+    'lib/unixTerminal.js',
+    path.join('prebuilds', `${process.platform}-${process.arch}`, 'spawn-helper'),
+    path.join('build', 'Release', 'pty.node'),
+  ];
+  const stagedPaths = requiredRelativePaths.map(relativePath =>
+    path.join(targetPackagePath, relativePath)
+  );
+  for (const stagedPath of stagedPaths) {
+    if (!fs.existsSync(stagedPath)) {
+      throw new Error(`Staged node-pty package is incomplete: ${stagedPath}`);
+    }
+  }
+  for (const relativePath of ['lib/unixTerminal.js', 'src/unixTerminal.ts']) {
+    const stagedPath = path.join(targetPackagePath, relativePath);
+    if (!fs.existsSync(stagedPath)) {
+      continue;
+    }
+    const stagedSource = fs.readFileSync(stagedPath, 'utf8');
+    const unsafeRewrite = NODE_PTY_ASAR_REWRITES.find(({ unsafe }) =>
+      stagedSource.includes(unsafe)
+    );
+    if (unsafeRewrite) {
+      throw new Error(`Unsafe node-pty asar rewrite remains in ${stagedPath}`);
+    }
+  }
+  return stagedPaths;
+}
+
 function resolveNodePtyPackagePath() {
   const searchPaths = [
     path.join(__dirname, '..'), // packages/desktop-app
@@ -155,4 +192,4 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { patchNodePtyAsarPathRewrites };
+module.exports = { patchNodePtyAsarPathRewrites, stagePatchedNodePtyRuntimeSources };

@@ -17,6 +17,7 @@ const {
   DEFAULT_PROVIDER_ENTRY_PACKAGES,
   collectProviderRuntimeDependencyClosure,
 } = require('./utils/provider-runtime-deps');
+const { stagePatchedNodePtyRuntimeSources } = require('./fix-node-pty-debug');
 
 function lowerDeployProcessPriority() {
   if (process.env.AGLIT_DEPLOY_LOWER_PRIORITY !== '1') {
@@ -767,6 +768,8 @@ const MANAGED_FAST_PATH_ALLOWED_PREFIXES = [
   'packages/desktop-app/scripts/bundle-node.js',
   'packages/desktop-app/scripts/sync-runtime-scripts.js',
   'packages/desktop-app/scripts/sync-managed-unpacked-runtime.js',
+  'packages/desktop-app/scripts/fix-node-pty-debug.js',
+  'packages/desktop-app/scripts/fix-node-pty-debug.test.js',
   'packages/desktop-app/scripts/deploy.js',
   'packages/chrome-extension/',
   'packages/shared-ui/',
@@ -794,6 +797,8 @@ const MANAGED_RUNTIME_ONLY_TRACKED_PREFIXES = [
   'packages/desktop-app/scripts/bundle-node.js',
   'packages/desktop-app/scripts/sync-runtime-scripts.js',
   'packages/desktop-app/scripts/sync-managed-unpacked-runtime.js',
+  'packages/desktop-app/scripts/fix-node-pty-debug.js',
+  'packages/desktop-app/scripts/fix-node-pty-debug.test.js',
   'packages/desktop-app/scripts/sync-public-company-assets.js',
   'packages/desktop-app/scripts/deploy.js',
   'packages/chrome-extension/',
@@ -6212,6 +6217,13 @@ async function prepareManagedMacFastPayload({
       fs.cpSync(path.join(DESKTOP_APP_DIR, 'dist'), path.join(unpackedDir, 'dist'), {
         recursive: true,
       });
+    }
+    const stagedNodePtyPaths = stagePatchedNodePtyRuntimeSources(
+      path.join(DESKTOP_APP_DIR, 'node_modules', 'node-pty'),
+      path.join(unpackedDir, 'node_modules', 'node-pty')
+    );
+    if (!stagedNodePtyPaths.some(filePath => filePath.endsWith('lib/unixTerminal.js'))) {
+      throw new Error('Managed macOS runtime delta is missing patched node-pty runtime output.');
     }
     syncManagedWorkspaceResources(resourcesDir, {
       changedFiles,

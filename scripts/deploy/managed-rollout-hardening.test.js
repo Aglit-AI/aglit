@@ -20,6 +20,30 @@ const copyChatDist = fs.readFileSync(
   path.join(repoRoot, 'packages/public-api/scripts/copy-chat-dist.cjs'),
   'utf8'
 );
+const remoteMacDeploy = fs.readFileSync(
+  path.join(repoRoot, 'scripts/deploy/deploy-remote-mac-app.sh'),
+  'utf8'
+);
+
+test('managed mac runtime deltas carry the patched node-pty package', () => {
+  assert.match(deployScript, /stagePatchedNodePtyRuntimeSources\(/);
+  assert.match(
+    deployScript,
+    /Managed macOS runtime delta is missing patched node-pty runtime output/
+  );
+  assert.match(
+    remoteMacDeploy,
+    /runtime_entries\.append\(os\.path\.join\('node_modules', 'node-pty'\)\)/
+  );
+  const stagedNodePtyMoves = remoteMacDeploy.match(
+    /mv "\$temp_unpack_root\/node_modules\/node-pty" "\$target_unpacked_parent\/node_modules\/node-pty"/g
+  );
+  assert.equal(
+    stagedNodePtyMoves?.length,
+    2,
+    'both guest extraction implementations must replace the packaged node-pty directory'
+  );
+});
 
 test('managed rollouts keep memory admission as an explicit opt-in guard', () => {
   assert.match(deployScript, /AGLIT_DEPLOY_GUARD_RESOURCES === '1'/);
@@ -109,13 +133,19 @@ test('full mac fleet rollout uploads one private latest payload before parallel 
   const prepareIndex = deployScript.indexOf(
     'preparedManagedMacSecureArtifact = await prepareManagedMacSecureReleaseArtifact'
   );
-  const deployIndex = deployScript.indexOf('const rolloutResults = await deployManagedHosts', prepareIndex);
+  const deployIndex = deployScript.indexOf(
+    'const rolloutResults = await deployManagedHosts',
+    prepareIndex
+  );
   const publishIndex = deployScript.indexOf(
     'publishManagedMacSecureReleasePointers(preparedManagedMacSecureArtifact)',
     deployIndex
   );
   assert.ok(prepareIndex > 0, 'private latest payload must be prepared');
-  assert.ok(deployIndex > prepareIndex, 'private payload upload must finish before host queues start');
+  assert.ok(
+    deployIndex > prepareIndex,
+    'private payload upload must finish before host queues start'
+  );
   assert.ok(publishIndex > deployIndex, 'latest updater pointers must wait for fleet promotion');
   assert.match(deployScript, /const assetName = 'latest\.zip'/);
   assert.match(

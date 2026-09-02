@@ -2974,6 +2974,9 @@ def build_http_payload():
     aglit_sdk_package = os.path.join(host_runtime_root, 'node_modules', '@aglit-ai', 'sdk')
     if os.path.isdir(aglit_sdk_package):
         runtime_entries.append(os.path.join('node_modules', '@aglit-ai', 'sdk'))
+    node_pty_package = os.path.join(host_runtime_root, 'node_modules', 'node-pty')
+    if os.path.isdir(node_pty_package):
+        runtime_entries.append(os.path.join('node_modules', 'node-pty'))
     bundled_workspaces = os.path.join(
         host_payload_root,
         host_payload_name,
@@ -4133,6 +4136,12 @@ if [ -d "$temp_unpack_root/node_modules/@aglit-ai" ]; then
     mv "$package_dir" "$target_unpacked_parent/node_modules/@aglit-ai/$package_name"
   done
   rmdir "$temp_unpack_root/node_modules/@aglit-ai" 2>/dev/null || true
+  rmdir "$temp_unpack_root/node_modules" 2>/dev/null || true
+fi
+if [ -d "$temp_unpack_root/node_modules/node-pty" ]; then
+  mkdir -p "$target_unpacked_parent/node_modules"
+  rm -rf "$target_unpacked_parent/node_modules/node-pty"
+  mv "$temp_unpack_root/node_modules/node-pty" "$target_unpacked_parent/node_modules/node-pty"
   rmdir "$temp_unpack_root/node_modules" 2>/dev/null || true
 fi
 workspace_delta_dir=""
@@ -7595,6 +7604,9 @@ def build_http_payload():
     aglit_sdk_package = os.path.join(host_runtime_root, 'node_modules', '@aglit-ai', 'sdk')
     if os.path.isdir(aglit_sdk_package):
         runtime_entries.append(os.path.join('node_modules', '@aglit-ai', 'sdk'))
+    node_pty_package = os.path.join(host_runtime_root, 'node_modules', 'node-pty')
+    if os.path.isdir(node_pty_package):
+        runtime_entries.append(os.path.join('node_modules', 'node-pty'))
     bundled_workspaces = os.path.join(
         host_payload_root,
         host_payload_name,
@@ -8752,6 +8764,12 @@ if [ -d "$temp_unpack_root/node_modules/@aglit-ai" ]; then
     mv "$package_dir" "$target_unpacked_parent/node_modules/@aglit-ai/$package_name"
   done
   rmdir "$temp_unpack_root/node_modules/@aglit-ai" 2>/dev/null || true
+  rmdir "$temp_unpack_root/node_modules" 2>/dev/null || true
+fi
+if [ -d "$temp_unpack_root/node_modules/node-pty" ]; then
+  mkdir -p "$target_unpacked_parent/node_modules"
+  rm -rf "$target_unpacked_parent/node_modules/node-pty"
+  mv "$temp_unpack_root/node_modules/node-pty" "$target_unpacked_parent/node_modules/node-pty"
   rmdir "$temp_unpack_root/node_modules" 2>/dev/null || true
 fi
 workspace_delta_dir=""
