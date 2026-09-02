@@ -1333,7 +1333,7 @@ export const MessageItem = memo(function MessageItem({
                     <div className="min-w-0 flex-1">
                       <div>
                         <span>{item.content}</span>
-                        {item.proofLabel ? (
+                        {item.proofLabel && item.proofImagePath ? (
                           <span className="ml-1 text-[11px] text-emerald-700">
                             Proof: {item.proofLabel}
                           </span>
