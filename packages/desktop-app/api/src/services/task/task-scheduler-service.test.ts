@@ -29,6 +29,7 @@ const {
   extractLiveProviderSessionIds,
   readActiveHeavyDeployLease,
   selectRecoveredProviderPid,
+  shouldDeferProviderRestartForSidecar,
 } = require('./task-scheduler-service') as typeof import('./task-scheduler-service');
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const chatOrchestratorModule =
@@ -95,9 +96,15 @@ type PrivateTaskSchedulerService = {
 };
 
 describe('cross-generation task process discovery', () => {
-  it('prefers the persisted provider PID over its MCP sidecar PID', () => {
+  it('never adopts an MCP sidecar as the recovered provider PID', () => {
     expect(selectRecoveredProviderPid(86642, 76341)).toBe(86642);
-    expect(selectRecoveredProviderPid(null, 76341)).toBe(76341);
+    expect(selectRecoveredProviderPid(null, 76341)).toBeNull();
+  });
+
+  it('defers provider restart while only the session sidecar remains live', () => {
+    expect(shouldDeferProviderRestartForSidecar(null, true)).toBe(true);
+    expect(shouldDeferProviderRestartForSidecar(86642, true)).toBe(false);
+    expect(shouldDeferProviderRestartForSidecar(null, false)).toBe(false);
   });
 
   it('counts MCP sidecars because provider commands do not carry the Aglit session id', () => {

@@ -326,8 +326,13 @@ export function extractLiveProviderSessionIds(processOutput: string): Set<string
 
 export const selectRecoveredProviderPid = (
   persistedProviderPid: number | null,
-  sidecarPid: number | undefined
-): number | null => persistedProviderPid ?? sidecarPid ?? null;
+  _sidecarPid: number | undefined
+): number | null => persistedProviderPid;
+
+export const shouldDeferProviderRestartForSidecar = (
+  recoveredProviderPid: number | null,
+  hasLiveSidecar: boolean
+): boolean => !recoveredProviderPid && hasLiveSidecar;
 
 class TaskCancelledError extends Error {
   constructor(taskId: string) {
@@ -1964,9 +1969,8 @@ export class TaskSchedulerService {
       let providerAlive = attachedProviderAlive;
       if (run.sessionId && !providerAlive) {
         // The session-scoped MCP process proves that a provider tree exists, but its PID identifies
-        // the sidecar, not Codex itself. Prefer the live PID from the persisted invocation row and
-        // use the sidecar only when that stronger identity is unavailable; attaching the sidecar
-        // PID makes the scheduler declare a healthy replacement dead when the sidecar exits.
+        // the sidecar, not Codex itself. Only the persisted invocation row can supply a replacement
+        // provider PID; ownership evidence from the sidecar is handled separately below.
         const replacementPid = selectRecoveredProviderPid(
           this.readPersistedProviderInvocationPid(run.sessionId, run.taskId),
           this.liveTaskProcessPidBySessionId.get(run.sessionId)
@@ -1995,6 +1999,31 @@ export class TaskSchedulerService {
             providerAlive = true;
           }
         }
+      }
+      if (
+        run.sessionId &&
+        shouldDeferProviderRestartForSidecar(
+          providerAlive ? (providerPid ?? null) : null,
+          liveTaskProcessSessionIds.has(run.sessionId)
+        )
+      ) {
+        // An MCP sidecar proves that a provider tree still owns this session, but it is not the
+        // provider process and must never replace the durable provider PID. Attaching the sidecar
+        // made its ordinary exit look like a dead provider, while the detached Codex process kept
+        // the native thread writer lock. The next recovery then launched a conflicting resume on
+        // every scheduler tick. Preserve the lease until the real provider record reappears or the
+        // sidecar exits; only then may dead-provider recovery launch a replacement.
+        const renewed = await this.durableRuntime.heartbeat(run.id, this.leaseOwnerId, leaseMs);
+        appendTaskSchedulerDebugLog('durable_runtime.provider_sidecar_owner_preserved', {
+          source,
+          taskId: run.taskId,
+          runId: run.id,
+          sessionId: run.sessionId,
+          providerPid,
+          sidecarPid: this.liveTaskProcessPidBySessionId.get(run.sessionId) ?? null,
+          renewed,
+        });
+        continue;
       }
       if (!run.sessionId || !providerPid || !providerAlive) {
         if (
@@ -3047,6 +3076,23 @@ export class TaskSchedulerService {
           // The restart request for this bounded retry window was already dispatched. Leave the
           // durable row untouched until that provider attaches or the next window opens instead of
           // claiming/requeueing it on every scheduler tick.
+          continue;
+        }
+        if (
+          shouldDeferProviderRestartForSidecar(
+            recoveredProviderPid,
+            this.liveTaskProcessSessionIds.has(run.sessionId)
+          )
+        ) {
+          // The session-scoped MCP sidecar is ownership evidence, not a provider PID. Do not
+          // claim or resume the native thread while that ownership is still live. This leaves the
+          // durable row recoverable without overwriting its provider identity with the sidecar.
+          appendTaskSchedulerDebugLog('durable_runtime.provider_restart_deferred_for_sidecar', {
+            taskId: run.taskId,
+            runId: run.id,
+            sessionId: run.sessionId,
+            sidecarPid: this.liveTaskProcessPidBySessionId.get(run.sessionId) ?? null,
+          });
           continue;
         }
         const recoveryAdmission = recoveredProviderPid
