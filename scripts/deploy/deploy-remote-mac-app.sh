@@ -1442,6 +1442,9 @@ else
     if [[ -d "$source_runtime_root/node_modules/@aglit-ai/sdk" ]]; then
       runtime_delta_entries+=(node_modules/@aglit-ai/sdk)
     fi
+    if [[ -d "$source_runtime_root/node_modules/node-pty" ]]; then
+      runtime_delta_entries+=(node_modules/node-pty)
+    fi
     for codex_native_dir in "$source_runtime_root"/node_modules/@openai/codex-darwin-*; do
       if [[ -d "$codex_native_dir" ]]; then
         runtime_delta_entries+=("node_modules/@openai/$(basename "$codex_native_dir")")
@@ -1508,6 +1511,12 @@ else
             mv \"\$package_dir\" \"\$target_parent/node_modules/@aglit-ai/\$package_name\"
           done
           rmdir \"\$incoming_dir/node_modules/@aglit-ai\" 2>/dev/null || true
+          rmdir \"\$incoming_dir/node_modules\" 2>/dev/null || true
+        fi
+        if [ -d \"\$incoming_dir/node_modules/node-pty\" ]; then
+          mkdir -p \"\$target_parent/node_modules\"
+          rm -rf \"\$target_parent/node_modules/node-pty\"
+          mv \"\$incoming_dir/node_modules/node-pty\" \"\$target_parent/node_modules/node-pty\"
           rmdir \"\$incoming_dir/node_modules\" 2>/dev/null || true
         fi
         workspace_delta_dir=\$(find \"\$incoming_dir\" -maxdepth 1 -type d -name '__aglit_bundled_workspaces*' -print -quit)

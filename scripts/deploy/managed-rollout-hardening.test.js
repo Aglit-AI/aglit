@@ -40,6 +40,16 @@ test('managed mac runtime deltas carry the patched node-pty package', () => {
     remoteMacDeploy,
     /runtime_entries\.append\(os\.path\.join\('node_modules', 'node-pty'\)\)/
   );
+  assert.match(
+    remoteMacDeploy,
+    /runtime_delta_entries\+?=\(node_modules\/node-pty\)/,
+    'the guest-to-host delta transfer must include node-pty'
+  );
+  assert.match(
+    remoteMacDeploy,
+    /incoming_dir\/node_modules\/node-pty[\s\S]*?target_parent\/node_modules\/node-pty/,
+    'the physical-host payload cache must replace node-pty before guest fanout'
+  );
   const stagedNodePtyMoves = remoteMacDeploy.match(
     /mv "\$temp_unpack_root\/node_modules\/node-pty" "\$target_unpacked_parent\/node_modules\/node-pty"/g
   );
