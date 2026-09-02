@@ -12,6 +12,40 @@
 const fs = require('fs');
 const path = require('path');
 
+const NODE_PTY_ASAR_REWRITES = [
+  {
+    unsafe: "helperPath.replace('app.asar', 'app.asar.unpacked')",
+    safe: "helperPath.replace(/([/\\\\])app\\.asar([/\\\\])/, '$1app.asar.unpacked$2')",
+  },
+  {
+    unsafe: "helperPath.replace('node_modules.asar', 'node_modules.asar.unpacked')",
+    safe: "helperPath.replace(/([/\\\\])node_modules\\.asar([/\\\\])/, '$1node_modules.asar.unpacked$2')",
+  },
+];
+
+function patchNodePtyAsarPathRewrites(source) {
+  return NODE_PTY_ASAR_REWRITES.reduce(
+    (patchedSource, { unsafe, safe }) => patchedSource.split(unsafe).join(safe),
+    source
+  );
+}
+
+function patchNodePtyRuntimeSources(nodePtyPackagePath) {
+  const runtimeSources = ['lib/unixTerminal.js', 'src/unixTerminal.ts'];
+  for (const relativePath of runtimeSources) {
+    const sourcePath = path.join(nodePtyPackagePath, relativePath);
+    if (!fs.existsSync(sourcePath)) {
+      continue;
+    }
+    const source = fs.readFileSync(sourcePath, 'utf8');
+    const patchedSource = patchNodePtyAsarPathRewrites(source);
+    if (patchedSource !== source) {
+      fs.writeFileSync(sourcePath, patchedSource);
+      console.log(`✅ [fix-node-pty] Patched packaged helper path in ${relativePath}`);
+    }
+  }
+}
+
 function resolveNodePtyPackagePath() {
   const searchPaths = [
     path.join(__dirname, '..'), // packages/desktop-app
@@ -34,18 +68,6 @@ function resolveNodePtyPackagePath() {
   return null;
 }
 
-const nodePtyPackagePath = resolveNodePtyPackagePath();
-
-if (!nodePtyPackagePath) {
-  console.log('ℹ️  [fix-node-pty] node-pty not found; skipping fixes');
-  process.exit(0);
-}
-
-const nodePtyBuildPath = path.join(nodePtyPackagePath, 'build');
-const debugPath = path.join(nodePtyBuildPath, 'Debug');
-const releasePath = path.join(nodePtyBuildPath, 'Release');
-const ptyNodePath = path.join(releasePath, 'pty.node');
-
 function ensureExecutable(filePath, label) {
   if (!fs.existsSync(filePath)) {
     return false;
@@ -64,48 +86,73 @@ function ensureExecutable(filePath, label) {
   }
 }
 
-try {
-  // Ensure helper binaries are executable for node-pty prebuild/runtime loading.
-  const prebuildDir = path.join(
-    nodePtyPackagePath,
-    'prebuilds',
-    `${process.platform}-${process.arch}`
-  );
-  const prebuildSpawnHelper = path.join(prebuildDir, 'spawn-helper');
-  const releaseSpawnHelper = path.join(releasePath, 'spawn-helper');
+function main() {
+  const nodePtyPackagePath = resolveNodePtyPackagePath();
 
-  const fixedAnySpawnHelper =
-    ensureExecutable(
-      prebuildSpawnHelper,
-      `prebuild spawn-helper (${process.platform}-${process.arch})`
-    ) || ensureExecutable(releaseSpawnHelper, 'Release spawn-helper');
-
-  if (!fixedAnySpawnHelper && process.platform !== 'win32') {
-    console.log('⚠️  [fix-node-pty] spawn-helper not found; node-pty may fail to spawn terminals');
+  if (!nodePtyPackagePath) {
+    console.log('ℹ️  [fix-node-pty] node-pty not found; skipping fixes');
+    return;
   }
 
-  // Setup Debug -> Release symlink when rebuilt native binary exists.
-  if (!fs.existsSync(releasePath) || !fs.existsSync(ptyNodePath)) {
-    console.log('ℹ️  [fix-node-pty] Release pty.node not found; skipping Debug symlink setup');
-  } else {
-    if (fs.existsSync(debugPath)) {
-      const stats = fs.lstatSync(debugPath);
-      if (stats.isSymbolicLink()) {
-        fs.unlinkSync(debugPath);
-        console.log('🗑️  [fix-node-pty] Removed old Debug symlink');
-      } else if (stats.isDirectory()) {
-        // If it's a real directory, don't touch it
-        console.log('✅ [fix-node-pty] Debug directory already exists (not a symlink), keeping it');
-        process.exit(0);
-      }
+  const nodePtyBuildPath = path.join(nodePtyPackagePath, 'build');
+  const debugPath = path.join(nodePtyBuildPath, 'Debug');
+  const releasePath = path.join(nodePtyBuildPath, 'Release');
+  const ptyNodePath = path.join(releasePath, 'pty.node');
+
+  patchNodePtyRuntimeSources(nodePtyPackagePath);
+
+  try {
+    // Ensure helper binaries are executable for node-pty prebuild/runtime loading.
+    const prebuildDir = path.join(
+      nodePtyPackagePath,
+      'prebuilds',
+      `${process.platform}-${process.arch}`
+    );
+    const prebuildSpawnHelper = path.join(prebuildDir, 'spawn-helper');
+    const releaseSpawnHelper = path.join(releasePath, 'spawn-helper');
+
+    const fixedAnySpawnHelper =
+      ensureExecutable(
+        prebuildSpawnHelper,
+        `prebuild spawn-helper (${process.platform}-${process.arch})`
+      ) || ensureExecutable(releaseSpawnHelper, 'Release spawn-helper');
+
+    if (!fixedAnySpawnHelper && process.platform !== 'win32') {
+      console.log(
+        '⚠️  [fix-node-pty] spawn-helper not found; node-pty may fail to spawn terminals'
+      );
     }
 
-    // Create Debug -> Release symlink
-    fs.symlinkSync('Release', debugPath, 'dir');
-    console.log('✅ [fix-node-pty] Created Debug -> Release symlink for development mode');
+    // Setup Debug -> Release symlink when rebuilt native binary exists.
+    if (!fs.existsSync(releasePath) || !fs.existsSync(ptyNodePath)) {
+      console.log('ℹ️  [fix-node-pty] Release pty.node not found; skipping Debug symlink setup');
+    } else {
+      if (fs.existsSync(debugPath)) {
+        const stats = fs.lstatSync(debugPath);
+        if (stats.isSymbolicLink()) {
+          fs.unlinkSync(debugPath);
+          console.log('🗑️  [fix-node-pty] Removed old Debug symlink');
+        } else if (stats.isDirectory()) {
+          // If it's a real directory, don't touch it
+          console.log(
+            '✅ [fix-node-pty] Debug directory already exists (not a symlink), keeping it'
+          );
+          return;
+        }
+      }
+
+      // Create Debug -> Release symlink
+      fs.symlinkSync('Release', debugPath, 'dir');
+      console.log('✅ [fix-node-pty] Created Debug -> Release symlink for development mode');
+    }
+  } catch (error) {
+    console.error('❌ [fix-node-pty] Failed to apply node-pty startup fixes:', error.message);
+    // Don't fail startup if these fixes fail
   }
-} catch (error) {
-  console.error('❌ [fix-node-pty] Failed to apply node-pty startup fixes:', error.message);
-  // Don't fail startup if these fixes fail
-  process.exit(0);
 }
+
+if (require.main === module) {
+  main();
+}
+
+module.exports = { patchNodePtyAsarPathRewrites };

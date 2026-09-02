@@ -125,16 +125,13 @@ export const shouldKeepWebRtcViewerActive = ({
 
 export const shouldReconnectWebRtcAfterMediaStall = ({
   connectionState,
-  mediaTransportStalled,
+  mediaTransportStalled: _mediaTransportStalled,
   mediaTrackReadyState,
 }: {
   connectionState: RTCPeerConnectionState | null | undefined;
   mediaTransportStalled?: boolean;
   mediaTrackReadyState: MediaStreamTrackState | null | undefined;
-}): boolean =>
-  connectionState !== 'connected' ||
-  mediaTrackReadyState !== 'live' ||
-  mediaTransportStalled === true;
+}): boolean => connectionState !== 'connected' || mediaTrackReadyState !== 'live';
 
 export const shouldReconnectWebRtcAfterInputChannelLoss = ({
   peerConnectionState,
