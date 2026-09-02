@@ -192,4 +192,8 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { patchNodePtyAsarPathRewrites, stagePatchedNodePtyRuntimeSources };
+module.exports = {
+  patchNodePtyAsarPathRewrites,
+  resolveNodePtyPackagePath,
+  stagePatchedNodePtyRuntimeSources,
+};

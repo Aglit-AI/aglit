@@ -27,6 +27,11 @@ const remoteMacDeploy = fs.readFileSync(
 
 test('managed mac runtime deltas carry the patched node-pty package', () => {
   assert.match(deployScript, /stagePatchedNodePtyRuntimeSources\(/);
+  assert.match(deployScript, /const nodePtyPackagePath = resolveNodePtyPackagePath\(\)/);
+  assert.doesNotMatch(
+    deployScript,
+    /path\.join\(DESKTOP_APP_DIR, 'node_modules', 'node-pty'\)/
+  );
   assert.match(
     deployScript,
     /Managed macOS runtime delta is missing patched node-pty runtime output/

@@ -17,7 +17,10 @@ const {
   DEFAULT_PROVIDER_ENTRY_PACKAGES,
   collectProviderRuntimeDependencyClosure,
 } = require('./utils/provider-runtime-deps');
-const { stagePatchedNodePtyRuntimeSources } = require('./fix-node-pty-debug');
+const {
+  resolveNodePtyPackagePath,
+  stagePatchedNodePtyRuntimeSources,
+} = require('./fix-node-pty-debug');
 
 function lowerDeployProcessPriority() {
   if (process.env.AGLIT_DEPLOY_LOWER_PRIORITY !== '1') {
@@ -6218,8 +6221,14 @@ async function prepareManagedMacFastPayload({
         recursive: true,
       });
     }
+    const nodePtyPackagePath = resolveNodePtyPackagePath();
+    if (!nodePtyPackagePath) {
+      throw new Error(
+        'Managed macOS runtime delta could not resolve the installed node-pty package.'
+      );
+    }
     const stagedNodePtyPaths = stagePatchedNodePtyRuntimeSources(
-      path.join(DESKTOP_APP_DIR, 'node_modules', 'node-pty'),
+      nodePtyPackagePath,
       path.join(unpackedDir, 'node_modules', 'node-pty')
     );
     if (!stagedNodePtyPaths.some(filePath => filePath.endsWith('lib/unixTerminal.js'))) {
