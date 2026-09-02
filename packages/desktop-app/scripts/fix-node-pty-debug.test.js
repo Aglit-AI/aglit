@@ -64,7 +64,7 @@ test('stages packaged node-pty sources without the unsafe helper rewrite', t => 
     'package.json',
     'lib/index.js',
     path.join('prebuilds', `${process.platform}-${process.arch}`, 'spawn-helper'),
-    path.join('build', 'Release', 'pty.node'),
+    path.join('prebuilds', `${process.platform}-${process.arch}`, 'pty.node'),
   ];
   for (const relativePath of requiredArtifacts) {
     const sourcePath = path.join(sourcePackage, relativePath);

@@ -57,7 +57,7 @@ function stagePatchedNodePtyRuntimeSources(sourcePackagePath, targetPackagePath)
     'lib/index.js',
     'lib/unixTerminal.js',
     path.join('prebuilds', `${process.platform}-${process.arch}`, 'spawn-helper'),
-    path.join('build', 'Release', 'pty.node'),
+    path.join('prebuilds', `${process.platform}-${process.arch}`, 'pty.node'),
   ];
   const stagedPaths = requiredRelativePaths.map(relativePath =>
     path.join(targetPackagePath, relativePath)
