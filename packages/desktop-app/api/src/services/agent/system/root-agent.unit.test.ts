@@ -2,8 +2,8 @@ import { BASE_SYSTEM_PROMPT } from './root-agent';
 
 describe('desktop root agent prompt identity', () => {
   it('does not introduce itself as Lucas', () => {
-    expect(BASE_SYSTEM_PROMPT).not.toMatch(/You are Lucas/i);
-    expect(BASE_SYSTEM_PROMPT).toMatch(/never assume you are Lucas/i);
+    expect(BASE_SYSTEM_PROMPT).not.toMatch(/^You are Lucas/im);
+    expect(BASE_SYSTEM_PROMPT).toMatch(/never assume your name is Lucas/i);
     expect(BASE_SYSTEM_PROMPT).toMatch(/Runtime injects your actual name/i);
   });
 
