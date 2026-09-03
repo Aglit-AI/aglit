@@ -3,6 +3,25 @@ export const REMOTE_DESKTOP_HOST_DEFAULT_SESSION_ID = 'remote-desktop-host';
 export const isDedicatedRemoteDesktopHostPath = (pathname: string): boolean =>
   pathname === '/remote-desktop-host' || pathname.startsWith('/remote-desktop-host/');
 
+export const isIsolatedRemoteDesktopHostRenderer = (
+  location?: { pathname?: string | null; search?: string | null } | null
+): boolean => {
+  const pathname = typeof location?.pathname === 'string' ? location.pathname : '';
+  if (
+    isDedicatedRemoteDesktopHostPath(pathname) ||
+    pathname === '/host-remote-desktop' ||
+    pathname.startsWith('/host-remote-desktop/')
+  ) {
+    return true;
+  }
+  const search = typeof location?.search === 'string' ? location.search : '';
+  try {
+    return new URLSearchParams(search).get('aglitRemoteDesktopHost') === '1';
+  } catch {
+    return false;
+  }
+};
+
 export const isDefaultSelfViewerSessionId = (sessionId?: string | null): boolean => {
   const normalizedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
   return (

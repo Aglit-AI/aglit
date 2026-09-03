@@ -1,6 +1,7 @@
 import {
   isDedicatedRemoteDesktopHostPath,
   isDefaultSelfViewerSessionId,
+  isIsolatedRemoteDesktopHostRenderer,
 } from './remoteDesktopSessionIds';
 
 describe('isDefaultSelfViewerSessionId', () => {
@@ -34,5 +35,24 @@ describe('isDedicatedRemoteDesktopHostPath', () => {
   it('does not match normal app routes', () => {
     expect(isDedicatedRemoteDesktopHostPath('/')).toBe(false);
     expect(isDedicatedRemoteDesktopHostPath('/chats/session')).toBe(false);
+  });
+});
+
+describe('isIsolatedRemoteDesktopHostRenderer', () => {
+  it('matches the hidden host query and dedicated host paths', () => {
+    expect(
+      isIsolatedRemoteDesktopHostRenderer({
+        pathname: '/',
+        search: '?aglitRemoteDesktopHost=1',
+      })
+    ).toBe(true);
+    expect(isIsolatedRemoteDesktopHostRenderer({ pathname: '/remote-desktop-host' })).toBe(true);
+    expect(isIsolatedRemoteDesktopHostRenderer({ pathname: '/host-remote-desktop' })).toBe(true);
+  });
+
+  it('does not match ordinary product windows', () => {
+    expect(isIsolatedRemoteDesktopHostRenderer({ pathname: '/', search: '' })).toBe(false);
+    expect(isIsolatedRemoteDesktopHostRenderer({ pathname: '/chats/session' })).toBe(false);
+    expect(isIsolatedRemoteDesktopHostRenderer(null)).toBe(false);
   });
 });

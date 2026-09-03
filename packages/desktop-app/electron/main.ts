@@ -27,6 +27,10 @@ import {
   filterWebRtcSessionsForCurrentRuntimeGeneration,
 } from '../api/src/services/core/desktop/remote-desktop-webrtc-service';
 import {
+  createRemoteDesktopWebRtcRequestForwarder,
+  isRemoteDesktopHostRendererUrl,
+} from './remote-desktop-webrtc-request-forwarder';
+import {
   startLocalSdkServer,
   stopLocalSdkServer,
   type LocalSdkServerHandle,
@@ -3579,16 +3583,21 @@ const shouldStartHiddenForManagedRuntime = (): boolean => {
 
 const shouldKeepManagedRendererHotWhenHidden = (): boolean =>
   shouldStartHiddenForManagedRuntime() &&
-  parseBoolEnv(
-    process.env.AGLIT_MANAGED_KEEP_RENDERER_HOT_WHEN_HIDDEN,
-    process.platform !== 'linux'
-  );
+  // Capture, WebRTC publishing, and input dispatch live in dedicated unthrottled
+  // host/publisher renderers. Keeping the hidden product shell unthrottled as well
+  // duplicates compositor and timer work on managed Macs and can starve input.
+  // Preserve an explicit escape hatch for diagnostics that truly need a hot shell.
+  parseBoolEnv(process.env.AGLIT_MANAGED_KEEP_RENDERER_HOT_WHEN_HIDDEN, false);
 
 const shouldSkipManagedLocalWindowAtStartup = (): boolean =>
   parseBoolEnv(process.env.AGLIT_SKIP_LOCAL_WINDOW, false) ||
   (shouldStartHiddenForManagedRuntime() &&
     !parseBoolEnv(process.env.AGLIT_MANAGED_CREATE_LOCAL_WINDOW, false) &&
     process.platform === 'linux');
+
+const shouldSuppressLocalProductShellReveal = (): boolean =>
+  shouldStartHiddenForManagedRuntime() &&
+  !parseBoolEnv(process.env.AGLIT_MANAGED_CREATE_LOCAL_WINDOW, false);
 
 // For managed remote/headless guests (and the supervisor process that orchestrates
 // zero-downtime generations), force the app to be an "accessory" with no Dock icon
@@ -4286,6 +4295,38 @@ if (runtimeMode === 'bundled') {
 // Global variables
 let mainWindow: any = null;
 let remoteDesktopHostWindow: any = null;
+const collectRemoteDesktopHostWindows = (): any[] => {
+  const windows: any[] = [];
+  const consider = (win: any) => {
+    if (!win || win.isDestroyed?.() || windows.includes(win)) {
+      return;
+    }
+    windows.push(win);
+  };
+  consider(remoteDesktopHostWindow);
+  try {
+    const currentUrl =
+      typeof mainWindow?.webContents?.getURL === 'function' ? mainWindow.webContents.getURL() : '';
+    if (isRemoteDesktopHostRendererUrl(currentUrl)) {
+      consider(mainWindow);
+    }
+  } catch {
+    // URL reads can race while the renderer is still loading.
+  }
+  return windows;
+};
+const remoteDesktopWebRtcRequestForwarder = createRemoteDesktopWebRtcRequestForwarder({
+  getHostWindows: collectRemoteDesktopHostWindows,
+  onError: (error, payload) => {
+    console.warn('[RemoteDesktopWebRtc] Failed to push WebRTC request to isolated host', {
+      streamId: payload.streamId,
+      webrtcSessionId: payload.webrtcSessionId,
+      chatSessionId: payload.chatSessionId,
+      error,
+    });
+  },
+});
+remoteDesktopWebRtcRequestForwarder.start();
 let servicesInitialized = false;
 let supervisedGenerationKeepAliveInterval: NodeJS.Timeout | null = null;
 
@@ -4374,7 +4415,10 @@ const waitForRemoteDesktopHostRendererBoot = async (
  */
 const ensureRemoteDesktopHostWindow = async (baseUrl: string): Promise<void> => {
   if (!BrowserWindow) return;
-  if (remoteDesktopHostWindow && !remoteDesktopHostWindow.isDestroyed?.()) return;
+  if (remoteDesktopHostWindow && !remoteDesktopHostWindow.isDestroyed?.()) {
+    remoteDesktopWebRtcRequestForwarder.flush();
+    return;
+  }
 
   remoteDesktopHostWindow = new BrowserWindow({
     show: false,
@@ -4415,6 +4459,7 @@ const ensureRemoteDesktopHostWindow = async (baseUrl: string): Promise<void> => 
         attempt,
         ...lastProbe,
       });
+      remoteDesktopWebRtcRequestForwarder.flush();
       return;
     }
     console.warn('[RemoteDesktopWebRtc] Isolated host renderer failed readiness probe', {
@@ -4587,6 +4632,12 @@ const logMacDockState = (reason: string): void => {
 function focusMainApplicationWindow(options?: { forceReveal?: boolean }): void {
   if (isMacDemoModeHidden() && !options?.forceReveal) {
     console.log('[DemoMode] Suppressing app focus while Demo Mode is active.');
+    return;
+  }
+  if (shouldSuppressLocalProductShellReveal() && !options?.forceReveal) {
+    console.log(
+      '[ManagedRuntime] Suppressing local product shell reveal; hosted web/mobile is the UI.'
+    );
     return;
   }
   if (
@@ -10979,6 +11030,8 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     } catch (error) {
       console.warn('[RemoteDesktopWebRtc] Failed to start isolated host renderer:', error);
     }
+  } else if (managedHostOnlyWindow) {
+    remoteDesktopWebRtcRequestForwarder.flush();
   }
 }
 
@@ -11643,6 +11696,12 @@ async function handleDeepLink(url: string): Promise<void> {
         console.warn('⚠️ [DeepLink] Cannot open chat in MCP-only mode.');
         return false;
       }
+      if (shouldSuppressLocalProductShellReveal()) {
+        console.log(
+          '[DeepLink] Skipping local window create; hosted web/mobile is the product surface.'
+        );
+        return false;
+      }
       try {
         await createWindow({ mode: 'local' });
       } catch (error) {
@@ -11685,10 +11744,15 @@ async function handleDeepLink(url: string): Promise<void> {
       options?: { focus?: boolean }
     ): Promise<void> => {
       const shouldFocus = options?.focus !== false;
-      if (!shouldFocus) {
+      const suppressLocalShell = shouldSuppressLocalProductShellReveal();
+      if (!shouldFocus || suppressLocalShell) {
         const targetWindow = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
         if (!targetWindow) {
-          console.log('[DeepLink] Skipping no-focus chat dispatch because no main window exists');
+          console.log(
+            suppressLocalShell
+              ? '[DeepLink] Skipping local chat window; hosted web/mobile is the product surface.'
+              : '[DeepLink] Skipping no-focus chat dispatch because no main window exists'
+          );
           return;
         }
         sendToRendererWhenReady(channel, payload);
@@ -12129,6 +12193,11 @@ if (shouldStartElectronApp) {
       logMacDockState('app:activate:demo-mode-hidden');
       return;
     }
+    if (shouldSuppressLocalProductShellReveal()) {
+      // Local/dev and managed runtimes are a bridge. Product UI is hosted web/mobile.
+      logMacDockState('app:activate:hidden-runtime');
+      return;
+    }
     if (
       shouldStartHiddenForManagedRuntime() &&
       mainWindow &&
@@ -12169,6 +12238,7 @@ if (shouldStartElectronApp) {
 
   // Handle second instance (focus main window)
   app.on('second-instance', (event: any, argv: string[]) => {
+    const suppressLocalShell = shouldSuppressLocalProductShellReveal();
     const managedHostOnlyWindow = Boolean(
       shouldStartHiddenForManagedRuntime() &&
       mainWindow &&
@@ -12183,17 +12253,22 @@ if (shouldStartElectronApp) {
       process.platform === 'darwin' &&
       !isMacDemoModeHidden() &&
       !managedHostOnlyWindow &&
+      !suppressLocalShell &&
       app.dock &&
       typeof app.dock.show === 'function'
     ) {
       app.dock.show();
     }
     logMacDockState('app:second-instance:before');
-    if (!isMacDemoModeHidden() && !managedHostOnlyWindow && mainWindow) {
+    if (!isMacDemoModeHidden() && !managedHostOnlyWindow && !suppressLocalShell && mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.focus();
-    } else if (managedHostOnlyWindow) {
-      logMacDockState('app:second-instance:managed-host-only');
+    } else if (managedHostOnlyWindow || suppressLocalShell) {
+      logMacDockState(
+        managedHostOnlyWindow
+          ? 'app:second-instance:managed-host-only'
+          : 'app:second-instance:hidden-runtime'
+      );
     }
     logMacDockState('app:second-instance:after');
     try {

@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react';
+import { Suspense, lazy } from 'react';
 import ReactDOM from 'react-dom/client';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 
@@ -14,11 +14,11 @@ import '@fontsource/sora/600.css';
 import '@fontsource/sora/700.css';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
+import { readMetaContent } from './config/api-auth-storage';
 import {
   resolveBrowserHostedStartupPath,
   resolveInitialLocalView,
 } from './config/app-startup-paths';
-import { readMetaContent } from './config/api-auth-storage';
 import { isRemoteBrowserRoutePath, isRemoteDevHostLocation } from './config/remote-route-paths';
 import { clearRemoteRuntimeWindowState, isRemoteRuntimeScoped } from './config/remote-runtime';
 // Initialize i18n before rendering - must be imported early
@@ -26,7 +26,6 @@ import i18n from './i18n';
 import './index.css';
 import { RemoteTwoFactorPage } from './pages/RemoteTwoFactorPage';
 import { useThemeStore } from './stores/themeStore';
-import { useDocumentVisibility } from './hooks/useDocumentVisibility';
 
 // Keep the isolated WebRTC host genuinely lightweight. A static App import
 // makes Vite transform the entire desktop UI graph in the hidden host renderer
@@ -45,10 +44,6 @@ const WakeWordSummonListener = lazy(() =>
 );
 
 const RemoteAppLoader = () => {
-  const isDocumentVisible = useDocumentVisibility();
-  if (!isDocumentVisible) {
-    return <div data-aglit-dormant-remote-tab="true" aria-hidden="true" />;
-  }
   return <App remoteScoped />;
 };
 
@@ -253,9 +248,11 @@ if (typeof window !== 'undefined') {
 root.render(
   <QueryClientProvider client={queryClient}>
     {isDedicatedLocalRemoteDesktopHostPath ? (
-      <RemoteDesktopWebRtcHostProvider sessionId={null}>
-        <div data-testid="remote-desktop-webrtc-host-surface" />
-      </RemoteDesktopWebRtcHostProvider>
+      <Suspense fallback={null}>
+        <RemoteDesktopWebRtcHostProvider sessionId={null}>
+          <div data-testid="remote-desktop-webrtc-host-surface" />
+        </RemoteDesktopWebRtcHostProvider>
+      </Suspense>
     ) : isTwoFactorMode ? (
       <BrowserRouter>
         <Routes>

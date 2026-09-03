@@ -266,6 +266,32 @@ there is no last frame to paint, or once live video is decoded again.
 
 Reconnect timers, startup loops, and focus retries must remain idle while the document is hidden.
 
+Direct desktop WebRTC first connect does not wait for the hidden host renderer to poll. Session
+create emits on the in-process request bus; if that bus has no subscribers, the same process event
+fallback still reaches Electron main. Main immediately forwards `remote-desktop:webrtc-request` to
+the isolated host window, which accepts the offer regardless of chat session id, and that host keeps
+a 1-second discovery poll only as fallback. Offer and answer send ICE as soon as the first candidate
+is ready instead of waiting a full gathering timeout. A hidden product window may still back off to
+5 seconds; the isolated host renderer must not.
+
+```mermaid
+sequenceDiagram
+  participant Viewer as Remote viewer
+  participant API as Desktop API
+  participant Bus as Request bus
+  participant Main as Electron main
+  participant Host as Isolated host renderer
+  Viewer->>API: create WebRTC session / offer
+  API->>Bus: emitRemoteDesktopWebRtcRequest
+  Bus->>Main: subscribed forwarder
+  Main->>Host: remote-desktop:webrtc-request
+  Host->>Host: startHostForRequest immediately
+  Host-->>Viewer: host answer
+  opt IPC miss or host still booting
+    Host->>API: 1s pending-session poll fallback
+  end
+```
+
 Sending a chat message must not unmount or restart an already-open desktop viewer. Message dispatch
 can briefly expose an empty or ended live-stream snapshot while the session transitions back to
 streaming. The chat stream selector retains the last running visual stream through that transient

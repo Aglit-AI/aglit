@@ -11,10 +11,12 @@ import {
   isTransientWebRtcFailure,
   isKeyboardCaptureEnterInputType,
   mapSpecialKeyFromKeyboardEvent,
+  sdpHasIceCandidate,
   shouldKeepConnectedDesktopStaleWebRtcSession,
   shouldImmediatelyReconnectTerminalWebRtcPeer,
   shouldScheduleWebRtcPollingFailureReconnect,
   shouldTerminateWebRtcSessionAfterPollingFailure,
+  waitForIceGatheringComplete,
 } from './webRtcLiveStreamShared';
 
 describe('compactMobileWebRtcIceServers', () => {
@@ -71,6 +73,51 @@ describe('createWebRtcPeerConnectionConfiguration', () => {
     expect(
       createWebRtcPeerConnectionConfiguration([{ urls: 'stun:stun.l.google.com:19302' }])
     ).not.toHaveProperty('iceTransportPolicy');
+  });
+});
+
+class GatheringPeer {
+  iceGatheringState: RTCIceGatheringState = 'gathering';
+  localDescription: { type: string; sdp: string } | null = null;
+  private readonly listeners = new Map<string, Array<(event: Event) => void>>();
+
+  addEventListener(type: string, listener: (event: Event) => void): void {
+    this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
+  }
+
+  removeEventListener(type: string, listener: (event: Event) => void): void {
+    this.listeners.set(
+      type,
+      (this.listeners.get(type) ?? []).filter(candidate => candidate !== listener)
+    );
+  }
+
+  emit(type: string, event: Event = new Event(type)): void {
+    for (const listener of this.listeners.get(type) ?? []) {
+      listener(event);
+    }
+  }
+}
+
+describe('waitForIceGatheringComplete', () => {
+  it('detects ICE candidates already present in local SDP', () => {
+    expect(sdpHasIceCandidate('v=0\r\na=candidate:1 1 UDP 1 1.1.1.1 9 typ host\r\n')).toBe(true);
+    expect(sdpHasIceCandidate('v=0\r\na=ice-ufrag:abc\r\n')).toBe(false);
+  });
+
+  it('resolves as soon as the first ICE candidate arrives', async () => {
+    const peer = new GatheringPeer();
+    let settled = false;
+    const pending = waitForIceGatheringComplete(peer as unknown as RTCPeerConnection, {
+      timeoutMs: 1_000,
+      resolveOnFirstCandidate: true,
+    }).then(() => {
+      settled = true;
+    });
+    expect(settled).toBe(false);
+    peer.emit('icecandidate', { candidate: { candidate: 'candidate:1' } } as unknown as Event);
+    await pending;
+    expect(settled).toBe(true);
   });
 });
 

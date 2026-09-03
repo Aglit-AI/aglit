@@ -746,6 +746,7 @@ export const useWebRtcLiveStreamViewer = ({
       if (
         !shouldRunWebRtcViewerReconnect({
           visibilityState,
+          clientActive: webRtcClientActive,
         })
       ) {
         recordViewerDebugStep('reconnect-request-skipped-background', {
@@ -1012,6 +1013,7 @@ export const useWebRtcLiveStreamViewer = ({
     if (
       !shouldRunWebRtcViewerReconnect({
         visibilityState,
+        clientActive: webRtcClientActive,
       })
     ) {
       recordViewerDebugStep('start-skipped-background', {
@@ -1511,6 +1513,7 @@ export const useWebRtcLiveStreamViewer = ({
         await peer.setLocalDescription(offer);
         await waitForIceGatheringComplete(peer, {
           timeoutMs: 1_000,
+          resolveOnFirstCandidate: true,
           sessionId,
           streamId: normalizedStreamId,
           webrtcSessionId,
@@ -2282,6 +2285,7 @@ export const useWebRtcLiveStreamViewer = ({
       });
       await waitForIceGatheringComplete(peer, {
         timeoutMs: isMobileWebRtcClient() ? MOBILE_WEBRTC_INITIAL_ICE_GATHERING_TIMEOUT_MS : 350,
+        resolveOnFirstCandidate: true,
         sessionId,
         streamId,
         webrtcSessionId,

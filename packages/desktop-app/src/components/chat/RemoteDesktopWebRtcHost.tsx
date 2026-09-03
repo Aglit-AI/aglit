@@ -4,7 +4,9 @@ import { RuntimeApiEndpoint } from '@aglit-ai/types';
 
 import { getRuntimeAPI } from '../../api/runtime-api';
 import { getRemoteDesktopInputMaxAgeMs } from './live-stream/cloudflareRealtimeReconnectPolicy';
+import { REMOTE_DESKTOP_MEDIA_PROFILE } from './live-stream/remoteDesktopMediaProfile';
 import {
+  WEBRTC_FIRST_ICE_CANDIDATE_TIMEOUT_MS,
   WEBRTC_HOST_CURSOR_CHANNEL_LABEL,
   WEBRTC_INPUT_RELIABLE_CHANNEL_LABEL,
   WEBRTC_INPUT_VOLATILE_CHANNEL_LABEL,
@@ -24,8 +26,13 @@ import { publishWebRtcQualityDebugState } from './live-stream/webRtcQualityDebug
 import {
   REMOTE_DESKTOP_HOST_DEFAULT_SESSION_ID,
   isDefaultSelfViewerSessionId,
+  isIsolatedRemoteDesktopHostRenderer,
 } from './remoteDesktopSessionIds';
-import { resolveRemoteDesktopPeerPinReleaseState } from './remoteDesktopWebRtcHostLifecycle';
+import {
+  resolveRemoteDesktopPeerPinReleaseState,
+  resolveWebRtcDiscoveryPollDelayMs,
+  shouldHandlePushedRemoteDesktopWebRtcRequest,
+} from './remoteDesktopWebRtcHostLifecycle';
 import { shouldCollectRemoteDesktopHostStats } from './remoteDesktopWebRtcHostStats';
 
 type RemoteDesktopWebRtcRequest = {
@@ -217,11 +224,6 @@ type HostWebRtcInputPerfBucket = {
   lastDebugId?: string;
 };
 
-const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS = 1_000;
-const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_ACTIVE = 1_000;
-const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_WARM_IDLE = 1_500;
-const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_COLD_IDLE = 2_500;
-const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_HIDDEN = 5_000;
 const DISCONNECTED_GRACE_PERIOD_MS = 60_000;
 const PENDING_WEBRTC_SESSION_RETRY_TTL_MS = 30_000;
 const WARM_DESKTOP_CAPTURE_WEBRTC_SESSION_ID = 'warm-desktop-capture';
@@ -239,10 +241,10 @@ const HOST_EVENT_POLL_FAILURE_MAX_DELAY_MS = 5_000;
 const WEBRTC_HOSTS_PER_STREAM_WARN_THRESHOLD = 12;
 const WEBRTC_HOSTS_TOTAL_WARN_THRESHOLD = 24;
 const WEBRTC_VIEWER_HEARTBEAT_STALE_MS = 30_000;
-const DESKTOP_WEBRTC_TARGET_FPS = 30;
-const DESKTOP_WEBRTC_MAX_FPS = 30;
+const DESKTOP_WEBRTC_TARGET_FPS = REMOTE_DESKTOP_MEDIA_PROFILE.idealFrameRate;
+const DESKTOP_WEBRTC_MAX_FPS = REMOTE_DESKTOP_MEDIA_PROFILE.maxFrameRate;
 const DESKTOP_WEBRTC_MIN_FPS = 6;
-const DESKTOP_WEBRTC_MAX_BITRATE_BPS = 50_000_000;
+const DESKTOP_WEBRTC_MAX_BITRATE_BPS = REMOTE_DESKTOP_MEDIA_PROFILE.maxBitrate;
 const DESKTOP_WEBRTC_NATIVE_SOURCE_LOOKUP_TIMEOUT_MS = 20_000;
 const DESKTOP_WEBRTC_NATIVE_PROGRESS_TIMEOUT_MS = 2_500;
 const DESKTOP_WEBRTC_IPC_FRAME_FALLBACK_FPS = 1;
@@ -269,7 +271,7 @@ const WEBRTC_MOVE_INPUT_DISPATCH_DELAY_MS = 8;
 const WEBRTC_SLOW_INPUT_LOG_THRESHOLD_MS = 250;
 const WEBRTC_RELIABLE_INPUT_DISPATCH_TIMEOUT_MS = 3_000;
 const WEBRTC_RELIABLE_INPUT_MAX_PENDING = 32;
-const WEBRTC_HOST_ANSWER_ICE_GATHERING_TIMEOUT_MS = 1_000;
+const WEBRTC_HOST_ANSWER_ICE_GATHERING_TIMEOUT_MS = WEBRTC_FIRST_ICE_CANDIDATE_TIMEOUT_MS;
 const WEBRTC_HOST_ANSWER_TIMEOUT_MS = 20_000;
 const WEBRTC_FANOUT_PUBLISHER_IDLE_TTL_MS = 10 * 60 * 1000;
 const DESKTOP_WEBRTC_DISPLAY_MEDIA_TIMEOUT_MS = 8_000;
@@ -2102,6 +2104,7 @@ export function RemoteDesktopWebRtcHostProvider({
       await peer.setLocalDescription(offer);
       await waitForIceGatheringComplete(peer, {
         timeoutMs: WEBRTC_HOST_ANSWER_ICE_GATHERING_TIMEOUT_MS,
+        resolveOnFirstCandidate: true,
         sessionId: sessionIdRef.current ?? REMOTE_DESKTOP_HOST_DEFAULT_SESSION_ID,
         streamId: captureKey,
         webrtcSessionId: `fanout:${captureKey}`,
@@ -2698,19 +2701,14 @@ export function RemoteDesktopWebRtcHostProvider({
   }, []);
 
   const getNextDiscoveryPollDelay = useCallback((): number => {
-    if (activeHostsRef.current.size > 0) {
-      return BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_ACTIVE;
-    }
-    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
-      return BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_HIDDEN;
-    }
-    if (emptyDiscoveryPollCountRef.current >= 12) {
-      return BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_COLD_IDLE;
-    }
-    if (emptyDiscoveryPollCountRef.current >= 4) {
-      return BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS_WARM_IDLE;
-    }
-    return BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS;
+    return resolveWebRtcDiscoveryPollDelayMs({
+      hasActiveHosts: activeHostsRef.current.size > 0,
+      isIsolatedHost:
+        !sessionIdRef.current ||
+        isIsolatedRemoteDesktopHostRenderer(typeof window === 'undefined' ? null : window.location),
+      visibilityState: typeof document === 'undefined' ? null : document.visibilityState,
+      emptyDiscoveryPollCount: emptyDiscoveryPollCountRef.current,
+    });
   }, []);
 
   function isHostConnectionActive(connection: ActiveWebRtcHostConnection): boolean {
@@ -2735,7 +2733,16 @@ export function RemoteDesktopWebRtcHostProvider({
         return false;
       }
       const mountedSessionId = sessionIdRef.current;
-      if (mountedSessionId && request.chatSessionId && request.chatSessionId !== mountedSessionId) {
+      const isIsolatedHost =
+        !mountedSessionId ||
+        isIsolatedRemoteDesktopHostRenderer(typeof window === 'undefined' ? null : window.location);
+      if (
+        !shouldHandlePushedRemoteDesktopWebRtcRequest({
+          isIsolatedHost,
+          mountedSessionId,
+          requestChatSessionId: request.chatSessionId,
+        })
+      ) {
         if ((window as any).__AGLIT_DEBUG_WEBRTC__ === true) {
           logWebRtcHostDebug(
             '[RemoteDesktopWebRtcHost] Skipping pending request for different session',
@@ -4183,6 +4190,7 @@ export function RemoteDesktopWebRtcHostProvider({
                     await peer.setLocalDescription(answer);
                     await waitForIceGatheringComplete(peer, {
                       timeoutMs: WEBRTC_HOST_ANSWER_ICE_GATHERING_TIMEOUT_MS,
+                      resolveOnFirstCandidate: true,
                       sessionId: currentSessionId,
                       streamId: request.streamId,
                       webrtcSessionId: request.webrtcSessionId,
@@ -4690,7 +4698,16 @@ export function RemoteDesktopWebRtcHostProvider({
       const targetSessionId =
         typeof event.detail?.sessionId === 'string' ? event.detail.sessionId : null;
       const currentSessionId = sessionIdRef.current;
-      if (targetSessionId && currentSessionId && targetSessionId !== currentSessionId) {
+      const isIsolatedHost =
+        !currentSessionId ||
+        isIsolatedRemoteDesktopHostRenderer(typeof window === 'undefined' ? null : window.location);
+      if (
+        !shouldHandlePushedRemoteDesktopWebRtcRequest({
+          isIsolatedHost,
+          mountedSessionId: currentSessionId,
+          requestChatSessionId: targetSessionId,
+        })
+      ) {
         return;
       }
       const data = event.detail?.data as RemoteDesktopWebRtcRequest | undefined;

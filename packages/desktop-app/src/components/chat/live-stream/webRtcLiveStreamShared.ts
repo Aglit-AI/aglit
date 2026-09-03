@@ -4,6 +4,7 @@ import { hasRemoteWorkspaceContext, isPublicRemoteRuntime } from '../../../confi
 
 export const CHROME_APP_ID = 'com.google.Chrome';
 const ICE_GATHERING_TIMEOUT_MS = 1_500;
+export const WEBRTC_FIRST_ICE_CANDIDATE_TIMEOUT_MS = 350;
 export const FUNCTION_KEYS = Array.from({ length: 12 }, (_, index) => `F${index + 1}`);
 export const WEBRTC_SOFT_RETRY_DELAY_MS = 450;
 export const WEBRTC_SOFT_RETRY_LIMIT = 3;
@@ -324,6 +325,9 @@ export const formatWebRtcDebugPayload = (payload: unknown): string => {
 export const isChromeAppId = (value: string): boolean =>
   value.trim().toLowerCase() === CHROME_APP_ID.toLowerCase();
 
+export const sdpHasIceCandidate = (sdp?: string | null): boolean =>
+  typeof sdp === 'string' && /(?:^|\r?\n)a=candidate:/m.test(sdp);
+
 export const waitForIceGatheringComplete = async (
   peer: RTCPeerConnection,
   options?: {
@@ -331,9 +335,14 @@ export const waitForIceGatheringComplete = async (
     sessionId?: string | null;
     streamId?: string | null;
     webrtcSessionId?: string | null;
+    resolveOnFirstCandidate?: boolean;
   }
 ): Promise<void> => {
+  const resolveOnFirstCandidate = options?.resolveOnFirstCandidate === true;
   if (peer.iceGatheringState === 'complete') {
+    return;
+  }
+  if (resolveOnFirstCandidate && sdpHasIceCandidate(peer.localDescription?.sdp)) {
     return;
   }
 
@@ -341,7 +350,7 @@ export const waitForIceGatheringComplete = async (
 
   await new Promise<void>(resolve => {
     let settled = false;
-    let timeoutId: number | null = null;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
 
     const finish = () => {
       if (settled) {
@@ -349,8 +358,9 @@ export const waitForIceGatheringComplete = async (
       }
       settled = true;
       peer.removeEventListener('icegatheringstatechange', handleStateChange);
+      peer.removeEventListener('icecandidate', handleCandidate);
       if (timeoutId != null) {
-        window.clearTimeout(timeoutId);
+        globalThis.clearTimeout(timeoutId);
       }
       resolve();
     };
@@ -361,8 +371,18 @@ export const waitForIceGatheringComplete = async (
       }
     };
 
+    const handleCandidate = (event: Event) => {
+      const candidateEvent = event as RTCPeerConnectionIceEvent;
+      if (resolveOnFirstCandidate && candidateEvent.candidate) {
+        finish();
+      }
+    };
+
     peer.addEventListener('icegatheringstatechange', handleStateChange);
-    timeoutId = window.setTimeout(() => {
+    if (resolveOnFirstCandidate) {
+      peer.addEventListener('icecandidate', handleCandidate);
+    }
+    timeoutId = globalThis.setTimeout(() => {
       console.warn('[WebRTCLiveStreamWindow] Timed out waiting for ICE gathering to complete', {
         sessionId: options?.sessionId,
         streamId: options?.streamId,

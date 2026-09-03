@@ -1,0 +1,134 @@
+import {
+  subscribeRemoteDesktopWebRtcRequest,
+  subscribeRemoteDesktopWebRtcRequestProcessFallback,
+  type RemoteDesktopWebRtcRequestPayload,
+} from '../api/src/services/core/desktop/remote-desktop-webrtc-request-bus';
+
+export const REMOTE_DESKTOP_WEBRTC_REQUEST_IPC_CHANNEL = 'remote-desktop:webrtc-request';
+export const MAX_QUEUED_REMOTE_DESKTOP_WEBRTC_REQUESTS = 16;
+
+type HostWindowLike = {
+  isDestroyed?: () => boolean;
+  webContents?: {
+    getURL?: () => string;
+    send?: (channel: string, payload: unknown) => void;
+  };
+};
+
+export const isRemoteDesktopHostRendererUrl = (rawUrl?: string | null): boolean => {
+  if (typeof rawUrl !== 'string' || rawUrl.trim().length === 0) {
+    return false;
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    if (
+      parsed.pathname === '/remote-desktop-host' ||
+      parsed.pathname.startsWith('/remote-desktop-host/') ||
+      parsed.pathname === '/host-remote-desktop' ||
+      parsed.pathname.startsWith('/host-remote-desktop/')
+    ) {
+      return true;
+    }
+    return parsed.searchParams.get('aglitRemoteDesktopHost') === '1';
+  } catch {
+    return (
+      rawUrl.includes('aglitRemoteDesktopHost=1') ||
+      rawUrl.includes('/remote-desktop-host') ||
+      rawUrl.includes('/host-remote-desktop')
+    );
+  }
+};
+
+export const createRemoteDesktopWebRtcRequestForwarder = (options: {
+  getHostWindows: () => HostWindowLike[];
+  maxQueued?: number;
+  onError?: (error: unknown, payload: RemoteDesktopWebRtcRequestPayload) => void;
+}) => {
+  const maxQueued = options.maxQueued ?? MAX_QUEUED_REMOTE_DESKTOP_WEBRTC_REQUESTS;
+  const queued: RemoteDesktopWebRtcRequestPayload[] = [];
+  const unsubscribers: Array<() => void> = [];
+
+  const liveHostWindows = (): HostWindowLike[] => {
+    const seen = new Set<HostWindowLike>();
+    const windows: HostWindowLike[] = [];
+    for (const win of options.getHostWindows() ?? []) {
+      if (!win || seen.has(win) || win.isDestroyed?.()) {
+        continue;
+      }
+      if (typeof win.webContents?.send !== 'function') {
+        continue;
+      }
+      seen.add(win);
+      windows.push(win);
+    }
+    return windows;
+  };
+
+  const sendToHosts = (payload: RemoteDesktopWebRtcRequestPayload): boolean => {
+    const windows = liveHostWindows();
+    if (windows.length === 0) {
+      return false;
+    }
+    let sent = false;
+    for (const win of windows) {
+      try {
+        win.webContents!.send!(REMOTE_DESKTOP_WEBRTC_REQUEST_IPC_CHANNEL, payload);
+        sent = true;
+      } catch (error) {
+        options.onError?.(error, payload);
+      }
+    }
+    return sent;
+  };
+
+  const enqueue = (payload: RemoteDesktopWebRtcRequestPayload): void => {
+    queued.push(payload);
+    if (queued.length > maxQueued) {
+      queued.splice(0, queued.length - maxQueued);
+    }
+  };
+
+  const handle = (payload: RemoteDesktopWebRtcRequestPayload): void => {
+    if (!sendToHosts(payload)) {
+      enqueue(payload);
+    }
+  };
+
+  const flush = (): void => {
+    if (queued.length === 0) {
+      return;
+    }
+    const pending = queued.splice(0);
+    for (let index = 0; index < pending.length; index += 1) {
+      const payload = pending[index];
+      if (!sendToHosts(payload)) {
+        queued.unshift(...pending.slice(index));
+        break;
+      }
+    }
+  };
+
+  const start = (): void => {
+    if (unsubscribers.length > 0) {
+      return;
+    }
+    unsubscribers.push(
+      subscribeRemoteDesktopWebRtcRequest(handle),
+      subscribeRemoteDesktopWebRtcRequestProcessFallback(handle)
+    );
+  };
+
+  const stop = (): void => {
+    while (unsubscribers.length > 0) {
+      unsubscribers.pop()?.();
+    }
+  };
+
+  return {
+    start,
+    stop,
+    flush,
+    handle,
+    getQueuedCount: () => queued.length,
+  };
+};
