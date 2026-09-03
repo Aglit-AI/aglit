@@ -1814,6 +1814,43 @@ describe('ChatHistoryService', () => {
     expect(conversation!.sessionContext?.firstUserMessage).toBe('Original user request');
   });
 
+  it('does not use continuation follow-up text as the recents title', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const agentId = 'aglit-agle-agent';
+    const sessionId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeffff';
+    const sessionPath = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify({ title: 'Continue from where you left off.' }, null, 2),
+      'utf-8'
+    );
+
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
+    ensureSessionTimeline(sessionPath);
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'user',
+      content: 'Continue from where you left off.',
+      timestamp: '2026-09-03T19:50:00.000Z',
+    });
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'user',
+      content: 'Fix recents titles and agent names',
+      timestamp: '2026-09-03T19:51:00.000Z',
+    });
+
+    const service = await createService(tmpRoot);
+    const conversation = await service.getConversationById(sessionId, agentId, {
+      includeMessages: false,
+      includeToolExecutions: false,
+    });
+
+    expect(conversation).not.toBeNull();
+    expect(conversation!.title.toLowerCase()).not.toContain('continue from where you left off');
+    expect(conversation!.title).toBe('Fix recents titles and agent names');
+  });
+
   it('keeps the delegated agent as primary when a shared session is requested through root-agent', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
     const delegatedAgentId = 'gizmo-agent';

@@ -129,4 +129,42 @@ describe('session lifecycle state', () => {
 
     expect(readSessionTerminalReason(sessionId, agentId)).toBeNull();
   });
+
+  it('persists a bounded stop audit with target, task, origin, and explicit action', async () => {
+    const sessionId = 'session-stop-audit';
+    const agentId = 'agent-stop-audit';
+    const configPath = path.join(
+      userDataPath,
+      'agents',
+      agentId,
+      'sessions',
+      sessionId,
+      'session-config.json'
+    );
+    fs.mkdirSync(path.dirname(configPath), { recursive: true });
+    fs.writeFileSync(configPath, JSON.stringify({ taskId: 'task-bound-to-session' }));
+
+    for (let index = 0; index < 25; index += 1) {
+      await persistSessionTerminalState(sessionId, 'stopped', {
+        agentId,
+        stopAudit: {
+          timestamp: new Date(1_788_000_000_000 + index).toISOString(),
+          routeToolOrigin: 'chat_stop_route',
+          requestedTarget: { sessionId, agentId },
+          explicitUserActionSource: 'stop_button',
+        },
+      });
+    }
+
+    const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    expect(config.stopAudit).toHaveLength(20);
+    expect(config.stopAudit[0]).toMatchObject({
+      timestamp: new Date(1_788_000_000_005).toISOString(),
+      routeToolOrigin: 'chat_stop_route',
+      requestedTarget: { sessionId, agentId },
+      taskBinding: { taskId: 'task-bound-to-session' },
+      explicitUserActionSource: 'stop_button',
+    });
+    expect(config.stopAudit[19].timestamp).toBe(new Date(1_788_000_000_024).toISOString());
+  });
 });

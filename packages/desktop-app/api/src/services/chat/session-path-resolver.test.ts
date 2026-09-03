@@ -36,10 +36,66 @@ describe('session-path-resolver', () => {
 
   const createStorageManager = () =>
     ({
+      userDataPath: tmpRoot,
       getFullFilePath(parts: string[]) {
         return path.join(tmpRoot, ...parts);
       },
     }) as any;
+
+  it('reads an explicitly owned packaged session from the macOS dev sibling root', () => {
+    const appSupportRoot = path.join(tmpRoot, 'Application Support');
+    const devRoot = path.join(appSupportRoot, 'Aglit AI (Dev)');
+    const packagedRoot = path.join(appSupportRoot, 'Aglit AI');
+    const agentId = 'aglit-agle-agent';
+    const sessionId = 'packaged-session-visible-in-dev';
+    const packagedSessionPath = path.join(packagedRoot, 'agents', agentId, 'sessions', sessionId);
+    fs.mkdirSync(packagedSessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(packagedSessionPath, 'session-config.json'),
+      JSON.stringify({ agentId }),
+      'utf-8'
+    );
+
+    const storageManager = {
+      userDataPath: devRoot,
+      getFullFilePath(parts: string[]) {
+        return path.join(devRoot, ...parts);
+      },
+    } as any;
+
+    expect(resolveSessionPath(storageManager, { agentId, sessionId })).toBe(packagedSessionPath);
+  });
+
+  it('rejects a packaged dev-sibling session owned by another agent', () => {
+    const appSupportRoot = path.join(tmpRoot, 'Application Support');
+    const devRoot = path.join(appSupportRoot, 'Aglit AI (Dev)');
+    const packagedRoot = path.join(appSupportRoot, 'Aglit AI');
+    const sessionId = 'packaged-session-wrong-owner';
+    const candidate = path.join(
+      packagedRoot,
+      'agents',
+      'agent-one',
+      'sessions',
+      sessionId
+    );
+    fs.mkdirSync(candidate, { recursive: true });
+    fs.writeFileSync(
+      path.join(candidate, 'session-config.json'),
+      JSON.stringify({ agentId: 'agent-two' }),
+      'utf-8'
+    );
+
+    const storageManager = {
+      userDataPath: devRoot,
+      getFullFilePath(parts: string[]) {
+        return path.join(devRoot, ...parts);
+      },
+    } as any;
+
+    expect(resolveSessionPath(storageManager, { agentId: 'agent-one', sessionId })).toBe(
+      path.join(devRoot, 'agents', 'agent-one', 'sessions', sessionId)
+    );
+  });
 
   it('falls back to legacy agent-scoped sessions and infers agent id from the path', () => {
     const storageManager = createStorageManager();

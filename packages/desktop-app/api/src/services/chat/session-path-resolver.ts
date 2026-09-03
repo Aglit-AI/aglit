@@ -66,6 +66,27 @@ export const readSessionAgentIdFromPath = (sessionPath: string): string | null =
   return null;
 };
 
+const resolveDevelopmentSiblingSessionPath = (
+  storageManager: FileStorageManager,
+  agentId: string,
+  sessionId: string
+): string | null => {
+  const currentRoot = path.resolve(storageManager.userDataPath);
+  if (path.basename(currentRoot) !== 'Aglit AI (Dev)') {
+    return null;
+  }
+
+  const siblingRoot = path.join(path.dirname(currentRoot), 'Aglit AI');
+  const candidate = path.join(siblingRoot, 'agents', agentId, 'sessions', sessionId);
+  if (!fs.existsSync(candidate) || !hasSessionConversationState(candidate)) {
+    return null;
+  }
+
+  // The production sibling is read-only fallback data for local product validation. Preserve
+  // the explicit agent boundary and never let a guessed session id cross into another agent.
+  return readSessionAgentIdFromPath(candidate) === agentId ? candidate : null;
+};
+
 const migrateLegacyCodexState = (legacySessionPath: string, ownedSessionPath: string): void => {
   const legacyCodexPath = path.join(legacySessionPath, '.codex-home', '.codex');
   if (!fs.existsSync(legacyCodexPath)) return;
@@ -98,6 +119,21 @@ export const resolveSessionPath = (
   // legacy global tree: provider-native state (including Codex rollouts) lives with the agent
   // session, and splitting the transcript from that state makes exact native resume impossible.
   if (normalizedAgentId) {
+    if (!params.ensureDirectory && !fs.existsSync(ownedSessionPath)) {
+      const developmentSiblingPath = resolveDevelopmentSiblingSessionPath(
+        storageManager,
+        normalizedAgentId,
+        params.sessionId
+      );
+      if (developmentSiblingPath) {
+        rememberSessionPath(params.sessionId, {
+          path: developmentSiblingPath,
+          found: true,
+          expiresAt: Date.now() + FOUND_SESSION_TTL_MS,
+        });
+        return developmentSiblingPath;
+      }
+    }
     if (params.ensureDirectory) {
       fs.mkdirSync(ownedSessionPath, { recursive: true });
       const legacySessionPath = getCanonicalSessionPath(storageManager, params.sessionId, {

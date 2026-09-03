@@ -191,7 +191,7 @@ describe('chat-orchestrator persisted invocation refresh', () => {
     ]);
   });
 
-  it('projects a live provider owned by a draining generation into active UI state', () => {
+  it('projects a live provider owned by a previous generation into active UI state', () => {
     const state = (globalThis as any).__aglit_chat_orchestrator_hmr_state__;
     const streamId = 'persisted-cross-generation-stream';
     const sessionId = 'persisted-cross-generation-session';
@@ -241,7 +241,7 @@ describe('chat-orchestrator duplicate provider ownership', () => {
     jest.restoreAllMocks();
   });
 
-  it('cold-reaps the displaced tree and preserves native Codex resume ownership', () => {
+  it('gracefully releases the displaced tree and preserves native Codex resume ownership', () => {
     const sessionId = `test-duplicate-session-${Date.now()}`;
     const oldStreamId = `${TEST_STREAM_PREFIX}${Date.now()}-old`;
     const newStreamId = `${TEST_STREAM_PREFIX}${Date.now()}-new`;
@@ -270,7 +270,7 @@ describe('chat-orchestrator duplicate provider ownership', () => {
       { persist: false }
     );
 
-    expect(terminate).toHaveBeenCalledWith('SIGKILL');
+    expect(terminate).toHaveBeenCalledWith('SIGTERM');
     expect(orchestrator.getProviderInvocationEntry(oldStreamId)).toBeUndefined();
     expect(orchestrator.getProviderInvocationEntry(newStreamId)?.codexSessionId).toBe(
       'native-codex-resume-id'
@@ -354,7 +354,7 @@ describe('chat-orchestrator resident provider ownership', () => {
     orchestrator.unregisterProviderInvocation(streamId);
   });
 
-  it('drops stale pid-less provider entries from generation drain accounting', () => {
+  it('drops stale pid-less provider entries from the invocation registry', () => {
     const streamId = `${TEST_STREAM_PREFIX}stale-pidless-drain`;
     orchestrator.registerProviderInvocation(
       streamId,
@@ -370,36 +370,12 @@ describe('chat-orchestrator resident provider ownership', () => {
     );
 
     expect(
-      orchestrator.getDrainBlockingProviderInvocations().some(item => item.streamId === streamId)
+      orchestrator.getActiveProviderInvocations().some(item => item.streamId === streamId)
     ).toBe(false);
     expect(orchestrator.getProviderInvocationEntry(streamId)).toBeUndefined();
   });
 
-  it('keeps pending approval and input providers drain-blocking', () => {
-    jest.spyOn(process, 'kill').mockImplementation(() => true as any);
-    const streamId = `${TEST_STREAM_PREFIX}pending-approval-drain`;
-    orchestrator.registerProviderInvocation(
-      streamId,
-      {
-        agentId: 'root-agent',
-        sessionId: 'pending-approval-session',
-        startTime: Date.now(),
-        lastActivity: Date.now(),
-        provider: 'codex',
-        pid: 424_244,
-        status: 'active',
-        hasPendingApproval: true,
-        awaitingUserMessage: true,
-      },
-      { persist: false }
-    );
-    expect(orchestrator.getDrainBlockingProviderInvocations()).toEqual(
-      expect.arrayContaining([expect.objectContaining({ streamId })])
-    );
-    orchestrator.unregisterProviderInvocation(streamId, { persist: false });
-  });
-
-  it('signals a missing-session orphan but preserves drain ownership until its process exits', () => {
+  it('signals a missing-session orphan but preserves ownership until its process exits', () => {
     const streamId = `${TEST_STREAM_PREFIX}missing-session-path`;
     const sessionId = 'missing-session-path-session';
     const sessionPath = path.join(TEST_ACTIVE_INVOCATIONS_DIR, 'deleted-session');
@@ -439,7 +415,7 @@ describe('chat-orchestrator resident provider ownership', () => {
     expect(kill).toHaveBeenCalledWith(process.platform === 'win32' ? pid : -pid, 'SIGTERM');
     expect(orchestrator.getProviderInvocationEntry(streamId)).toMatchObject({ status: 'active' });
     expect(
-      orchestrator.getDrainBlockingProviderInvocations().some(item => item.streamId === streamId)
+      orchestrator.getActiveProviderInvocations().some(item => item.streamId === streamId)
     ).toBe(true);
     expect(fs.existsSync(path.join(TEST_ACTIVE_INVOCATIONS_DIR, `${streamId}.json`))).toBe(true);
 
@@ -459,7 +435,7 @@ describe('chat-orchestrator resident provider ownership', () => {
     orchestrator.clearFinalizedFlag(sessionId);
     expect(orchestrator.wasSessionNaturallyYielded(sessionId)).toBe(false);
   });
-  it('persists terminal state before cold-reaping an old-generation provider=task group', () => {
+  it('persists terminal state before gracefully stopping an old-generation provider=task group', () => {
     const streamId = `${TEST_STREAM_PREFIX}persisted-task`;
     const pid = 515_151;
     fs.writeFileSync(
@@ -486,7 +462,7 @@ describe('chat-orchestrator resident provider ownership', () => {
       pausedByUser: true,
       codexSessionId: 'durable-codex-thread',
     });
-    expect(kill).toHaveBeenCalledWith(process.platform === 'win32' ? pid : -pid, 'SIGKILL');
+    expect(kill).toHaveBeenCalledWith(process.platform === 'win32' ? pid : -pid, 'SIGTERM');
   });
 
   it('durably stops a dead persisted provider so recovery cannot restart it', () => {
@@ -705,6 +681,63 @@ describe('chat-orchestrator invokeSession', () => {
         ),
       ])
     ).resolves.toBe(true);
+  });
+
+  it('does not treat a pre-launch start event as a successful resume when spawn is skipped', async () => {
+    const encoder = new TextEncoder();
+    let closeTimer: NodeJS.Timeout | null = null;
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          encoder.encode(
+            `data: ${JSON.stringify({ type: 'start', sessionId: 'frozen-session' })}\n\n`
+          )
+        );
+        controller.enqueue(
+          encoder.encode(
+            `data: ${JSON.stringify({
+              type: 'session_focus',
+              sessionId: 'frozen-session',
+              requested: true,
+              opened: false,
+            })}\n\n`
+          )
+        );
+        controller.enqueue(
+          encoder.encode(
+            `data: ${JSON.stringify({
+              type: 'provider_invocation_in_progress',
+              sessionId: 'frozen-session',
+              status: 'running',
+              reused: true,
+            })}\n\n`
+          )
+        );
+        closeTimer = setTimeout(() => controller.close(), 250);
+      },
+      cancel() {
+        if (closeTimer) {
+          clearTimeout(closeTimer);
+          closeTimer = null;
+        }
+      },
+    });
+
+    jest.spyOn(globalThis, 'fetch' as any).mockResolvedValue({
+      ok: true,
+      status: 200,
+      body: stream,
+    } as unknown as Response);
+
+    await expect(
+      orchestrator.invokeSession({
+        agentId: 'aglit-agle-agent',
+        sessionId: 'frozen-session',
+        query: 'continue',
+        provider: 'grok',
+        returnAfterStart: true,
+      })
+    ).resolves.toBe(false);
   });
 
   it('stops sub-invocations on p1_system respond_to_user completion without waiting for session_stop', async () => {

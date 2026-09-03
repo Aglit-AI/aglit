@@ -43,6 +43,9 @@ import {
   shouldRestartForFinalization,
   skipScheduledRecoveryRestartIfFinalized,
   skipScheduledRecoveryRestartIfUserCancelled,
+  markAglitProviderFailoverInProgress,
+  isAglitProviderFailoverInProgress,
+  clearAglitProviderFailoverInProgress,
   unregisterProviderInvocation,
   wasSessionFinalized,
   wasSessionUserCancelled,
@@ -72,6 +75,7 @@ describe('Session Recovery Mechanism', () => {
     // Clean up after each test
     clearFinalizedFlag(testSessionId);
     clearUserCancelledFlag(testSessionId);
+    clearAglitProviderFailoverInProgress(testSessionId);
     unregisterProviderInvocation(testStreamId, { persist: false });
   });
 
@@ -478,6 +482,14 @@ describe('Session Recovery Mechanism', () => {
       expect(skipped).toBe(true);
       expect(onSkip).toHaveBeenCalledTimes(1);
       expect(isSessionActive(testSessionId)).toBe(false);
+    });
+
+    it('tracks Aglit provider failover so Codex native resume cannot steal the session', () => {
+      expect(isAglitProviderFailoverInProgress(testSessionId)).toBe(false);
+      markAglitProviderFailoverInProgress(testSessionId);
+      expect(isAglitProviderFailoverInProgress(testSessionId)).toBe(true);
+      clearAglitProviderFailoverInProgress(testSessionId);
+      expect(isAglitProviderFailoverInProgress(testSessionId)).toBe(false);
     });
 
     it('should skip a scheduled recovery restart after provider-exit promotion finalizes', () => {

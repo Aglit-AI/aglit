@@ -31,6 +31,7 @@ import {
   type ActiveSessionsChangeReason,
 } from '../services/chat/chat-orchestrator-service';
 import { coldStopResidentProviderProcessesForSession } from '../services/chat/provider-process-tree-service';
+import { parseExplicitChatStopSource } from '../services/chat/chat-stop-request-policy';
 import { persistSessionTerminalState } from '../services/chat/session-lifecycle-state-service';
 import { updateSessionVoiceMode } from '../services/chat/chat-history-service';
 import { PendingUserMessageService } from '../services/chat/pending-user-message-service';
@@ -1119,6 +1120,16 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   const stopSessionHandler = createTypedHandler<'/chats/{sessionId}/stop', 'post'>(
     async (req, res) => {
       const { sessionId } = req.params;
+      const explicitUserActionSource = parseExplicitChatStopSource(
+        (req.body as { source?: unknown } | undefined)?.source
+      );
+      if (!explicitUserActionSource) {
+        res.status(400).json({
+          success: false,
+          error: 'An explicit stop_button or voice_stop source is required.',
+        });
+        return;
+      }
 
       const agentIdParam = req.query.agentId?.trim();
 
@@ -1142,7 +1153,17 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       }
 
       markSessionAsUserCancelled(sessionId);
-      await persistSessionTerminalState(sessionId, 'stopped', { agentId: resolvedAgentId });
+      await persistSessionTerminalState(sessionId, 'stopped', {
+        agentId: resolvedAgentId,
+        stopAudit: {
+          routeToolOrigin: 'chat_stop_route',
+          requestedTarget: {
+            sessionId,
+            agentId: resolvedAgentId ?? null,
+          },
+          explicitUserActionSource,
+        },
+      });
       const coldStoppedProviders = coldStopPersistedProviderInvocationsForSession(sessionId);
       const coldStoppedResidentTrees = await coldStopResidentProviderProcessesForSession(sessionId);
       const killed = killProcessBySessionId(sessionId, 'SIGTERM');
@@ -1176,10 +1197,8 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           const finished = await waitForSessionCompletion(sessionId, 10000);
           if (!finished) {
             console.warn(
-              `⚠️ [ChatsRouter] Session ${sessionId} still active after SIGTERM; forcing SIGKILL`
+              `⚠️ [ChatsRouter] Session ${sessionId} still active after SIGTERM; preserving it for resumable recovery`
             );
-            killProcessBySessionId(sessionId, 'SIGKILL');
-            await waitForSessionCompletion(sessionId, 2000);
           }
         } catch (waitError) {
           console.warn(
@@ -1466,6 +1485,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         results: results.map(r => ({
           sessionId: r.sessionId,
           agentId: r.agentId,
+          agentName: r.agentName,
           title: r.title,
           snippet: r.snippet,
           lastActivity: r.lastActivity,

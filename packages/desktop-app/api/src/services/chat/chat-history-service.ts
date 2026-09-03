@@ -34,7 +34,10 @@ import * as path from 'path';
 import { inject, singleton } from 'tsyringe';
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../../config/app-scheme';
 import { DefaultAgentService } from '../agent/default-agent-service';
-import { resolveEnterpriseAgentDisplayName } from '../agent/enterprise-agent-display-name';
+import {
+  isSlugDerivedAgentDisplayName,
+  resolveEnterpriseAgentDisplayName,
+} from '../agent/enterprise-agent-display-name';
 import { PausedToolService } from '../agent/paused-tool-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { PerformanceMetricsService } from '../core/performance-metrics-service';
@@ -55,7 +58,9 @@ import {
   getSessionTimelineLastModified,
   hasSessionTimelineEntries,
   readAllSessionTimelineEntries,
+  readFirstSessionTimelineMatches,
   readRecentSessionTimelineEntries,
+  type SessionTimelineLogEntry,
 } from './session-timeline-log';
 import { readSessionAgentIdFromPath, resolveSessionPath } from './session-path-resolver';
 import { isSessionActive, wasSessionFinalized } from './chat-orchestrator-service';
@@ -272,7 +277,13 @@ const resolveCanonicalAgentName = (
     return null;
   }
   const trimmed = agentName.trim();
-  return trimmed.length > 0 ? trimmed : null;
+  if (!trimmed) {
+    return null;
+  }
+  if (isSlugDerivedAgentDisplayName(agentId, trimmed)) {
+    return resolveEnterpriseAgentDisplayName(agentId) ?? null;
+  }
+  return trimmed;
 };
 
 const getLatestVisualFramePathFromLiveStream = (
@@ -2071,11 +2082,24 @@ export class ChatHistoryService {
     const canonicalConversation = conversations.find(
       conversation => path.resolve(conversation.sessionPath) === path.resolve(canonicalSessionPath)
     );
-    const canonicalTitle = canonicalConversation?.title?.trim();
+    const pickNonGenericTitle = (...titles: Array<string | null | undefined>): string | undefined => {
+      for (const title of titles) {
+        const trimmed = title?.trim();
+        if (trimmed && !this.isGenericConversationTitle(trimmed)) {
+          return trimmed;
+        }
+      }
+      return undefined;
+    };
+    const mergedTitle = pickNonGenericTitle(
+      canonicalConversation?.title,
+      primaryConversation.title,
+      ...conversations.map(conversation => conversation.title)
+    );
 
     return {
       ...primaryConversation,
-      ...(canonicalTitle ? { title: canonicalTitle } : {}),
+      ...(mergedTitle ? { title: mergedTitle } : {}),
       agentId: primaryConversation.agentId || requestedAgentId,
       lastActivity,
       messages: mergedMessages,
@@ -2121,14 +2145,16 @@ export class ChatHistoryService {
     let aggregatedHasPendingApproval = isNativeApprovalPausedAction(pausedAction);
     let bestPreviewFramePath: string | undefined;
     let bestPreviewPriority = Number.NEGATIVE_INFINITY;
+    const isGenericUserPreview = (value?: string | null): boolean =>
+      !value?.trim() || this.isGenericConversationTitle(value);
     let mergedFirstUserMessage =
       typeof primaryContext.firstUserMessage === 'string' &&
-      primaryContext.firstUserMessage.trim().length > 0
+      !isGenericUserPreview(primaryContext.firstUserMessage)
         ? primaryContext.firstUserMessage.trim()
         : undefined;
     let mergedRecentPreviewFirstMessage =
       typeof primaryContext.recentPreviewFirstMessage === 'string' &&
-      primaryContext.recentPreviewFirstMessage.trim().length > 0
+      !isGenericUserPreview(primaryContext.recentPreviewFirstMessage)
         ? primaryContext.recentPreviewFirstMessage.trim()
         : undefined;
     let bestPreviewLatestMessage: string | undefined;
@@ -2209,20 +2235,23 @@ export class ChatHistoryService {
       if (context?.hasPendingApproval === true) {
         aggregatedHasPendingApproval = true;
       }
-      if (!mergedFirstUserMessage) {
+      if (!mergedFirstUserMessage || isGenericUserPreview(mergedFirstUserMessage)) {
         const firstUserMessage =
           typeof context?.firstUserMessage === 'string' &&
-          context.firstUserMessage.trim().length > 0
+          !isGenericUserPreview(context.firstUserMessage)
             ? context.firstUserMessage.trim()
             : undefined;
         if (firstUserMessage) {
           mergedFirstUserMessage = firstUserMessage;
         }
       }
-      if (!mergedRecentPreviewFirstMessage) {
+      if (
+        !mergedRecentPreviewFirstMessage ||
+        isGenericUserPreview(mergedRecentPreviewFirstMessage)
+      ) {
         const recentPreviewFirstMessage =
           typeof context?.recentPreviewFirstMessage === 'string' &&
-          context.recentPreviewFirstMessage.trim().length > 0
+          !isGenericUserPreview(context.recentPreviewFirstMessage)
             ? context.recentPreviewFirstMessage.trim()
             : undefined;
         if (recentPreviewFirstMessage) {
@@ -2914,6 +2943,7 @@ export class ChatHistoryService {
     // Check all paths in parallel
     const [
       sessionMtime,
+      sessionConfigMtime,
       conversationMtime,
       toolUseMtime,
       liveStreamsDirMtime,
@@ -2925,6 +2955,10 @@ export class ChatHistoryService {
     ] = await Promise.all([
       fsPromises
         .stat(sessionPath)
+        .then(s => s.mtimeMs)
+        .catch(() => 0),
+      fsPromises
+        .stat(path.join(sessionPath, 'session-config.json'))
         .then(s => s.mtimeMs)
         .catch(() => 0),
       Promise.resolve(getSessionTimelineLastModified(sessionPath)),
@@ -2960,6 +2994,7 @@ export class ChatHistoryService {
 
     return Math.max(
       sessionMtime,
+      sessionConfigMtime,
       conversationMtime,
       toolUseMtime,
       liveStreamsDirMtime,
@@ -2986,6 +3021,13 @@ export class ChatHistoryService {
       lastModified = Math.max(lastModified, sessionStat.mtimeMs);
     } catch (_) {
       // Ignore errors; lastModified will remain 0
+    }
+
+    try {
+      const sessionConfigStat = fs.statSync(path.join(sessionPath, 'session-config.json'));
+      lastModified = Math.max(lastModified, sessionConfigStat.mtimeMs);
+    } catch (_) {
+      // Ignore missing session-config; title/name updates still need this mtime when present.
     }
 
     lastModified = Math.max(lastModified, getSessionTimelineLastModified(sessionPath));
@@ -3117,8 +3159,7 @@ export class ChatHistoryService {
           ? extractedConfigTitle
           : '') ||
         logScan.taskTitle ||
-        fallbackTitleFromFirstUserMessage ||
-        extractedConfigTitle;
+        fallbackTitleFromFirstUserMessage;
       const baseTitle = preferredTitle || `Session ${sessionId.split('-').pop()}`;
       const titleSource: SessionConversation['sessionContext']['titleSource'] =
         extractedConfigTitle && !this.isGenericConversationTitle(extractedConfigTitle)
@@ -3822,26 +3863,20 @@ export class ChatHistoryService {
         ? messageOffset + loadedMessageCount + (hasOlderMessages ? 1 : 0)
         : allMessages.length;
 
-    // A long assistant/recovery tail can otherwise make a bounded initial page look like it has
-    // no user conversation at all. Add one recent older user turn as a context anchor without
-    // expanding the requested page or advancing its offset. The role-indexed timeline read skips
-    // assistant-only chunks using manifest counts, so this remains cheap even for giant sessions.
-    if (
-      options.includeMessages &&
-      messageOffset === 0 &&
-      loadedMessageCount > 0 &&
-      hasOlderMessages &&
-      !messages.some(message => message.role === 'user')
-    ) {
-      const [userAnchor] = await this.loadConversationMessages(sessionPath, [], {
+    // A bounded newest page can omit the original ask when later follow-ups or a long
+    // assistant/tool tail fill the window. Always pin the first visible user turn onto the
+    // initial page so scrolling to the top still shows what the user originally asked.
+    if (options.includeMessages && messageOffset === 0 && loadedMessageCount > 0) {
+      const [originalUserAsk] = await this.loadConversationMessages(sessionPath, [], {
         readLimit: 1,
         onlyUserMessages: true,
+        fromOldest: true,
       });
       if (
-        userAnchor &&
-        !messages.some(message => messageIdentityKey(message) === messageIdentityKey(userAnchor))
+        originalUserAsk &&
+        !messages.some(message => messageIdentityKey(message) === messageIdentityKey(originalUserAsk))
       ) {
-        messages = [userAnchor, ...messages];
+        messages = [originalUserAsk, ...messages];
       }
     }
 
@@ -3900,23 +3935,26 @@ ${toolsList}
 
     const lastMessageActivityMs = this.getLastVisibleUserAssistantMessageTimestamp(allMessages);
 
-    // Generate title using first user message (persist for stability unless user renames)
+    // Generate title using the first non-generic user message unless the user renamed it.
     const generatedTitle = this.generateTitle(
       allMessages,
       allToolExecutions,
       sessionId,
       providerSettings
     );
-    const baseTitle =
-      titleOverride && titleOverride.trim().length > 0
+    const explicitTitleOverride =
+      titleOverride &&
+      titleOverride.trim().length > 0 &&
+      !this.isGenericConversationTitle(titleOverride)
         ? titleOverride.trim()
-        : generatedTitle.title;
+        : '';
+    const baseTitle = explicitTitleOverride || generatedTitle.title;
     const title =
       stripPastedTags(baseTitle).trim() ||
       generatedTitle.title ||
       `Session ${sessionId.split('-').pop()}`;
     const titleSource: SessionConversation['sessionContext']['titleSource'] =
-      titleOverride && titleOverride.trim().length > 0 ? 'explicit' : generatedTitle.source;
+      explicitTitleOverride ? 'explicit' : generatedTitle.source;
 
     // Load agent name
     const agentName = await this.loadAgentName(sessionPath, agentId);
@@ -4753,7 +4791,7 @@ ${toolsList}
   private async loadConversationMessages(
     sessionPath: string,
     toolExecutions: ToolExecutionRecord[],
-    options: { readLimit?: number; onlyUserMessages?: boolean } = {}
+    options: { readLimit?: number; onlyUserMessages?: boolean; fromOldest?: boolean } = {}
   ): Promise<SessionMessage[]> {
     const messages: SessionMessage[] = [];
     const sessionId = path.basename(sessionPath);
@@ -4796,16 +4834,19 @@ ${toolsList}
       return true;
     };
 
+    const timelineReadOptions = {
+      limit: options.readLimit,
+      ...(options.onlyUserMessages ? { roles: ['user'] as Array<'user'> } : {}),
+      predicate: (entry: SessionTimelineLogEntry) =>
+        options.onlyUserMessages
+          ? entry.role === 'user' && isVisibleProjectedMessageEntry(entry)
+          : isVisibleProjectedMessageEntry(entry),
+    };
     const timelineEntries =
       options.readLimit !== undefined
-        ? readRecentSessionTimelineEntries(sessionPath, {
-            limit: options.readLimit,
-            ...(options.onlyUserMessages ? { roles: ['user'] as const } : {}),
-            predicate: entry =>
-              options.onlyUserMessages
-                ? entry.role === 'user' && isVisibleProjectedMessageEntry(entry)
-                : isVisibleProjectedMessageEntry(entry),
-          })
+        ? options.fromOldest
+          ? readFirstSessionTimelineMatches(sessionPath, timelineReadOptions)
+          : readRecentSessionTimelineEntries(sessionPath, timelineReadOptions)
         : this.readSessionTimelineEntries(sessionPath);
 
     const hasVisibleUserMessageInTimeline =
@@ -5315,8 +5356,7 @@ ${toolsList}
     const title =
       (titleOverride && !this.isGenericConversationTitle(titleOverride) ? titleOverride : null) ??
       scan.taskTitle ??
-      (scan.firstUserMessage ? this.normalizePreviewSnippet(scan.firstUserMessage, 80) : null) ??
-      titleOverride ??
+      this.buildTitleFromUserMessage(scan.firstUserMessage) ??
       `${agentName || 'Subtask'} ${params.childSessionId.split('-').pop()}`;
     const status: SubsessionSummary['status'] = isSessionActive(params.childSessionId)
       ? 'active'
@@ -5517,10 +5557,11 @@ ${toolsList}
       }
     }
 
-    // Try to get title from first user message
-    const firstUserMessage = messages.find(m => m.role === 'user');
-    if (firstUserMessage) {
-      const inferredTitle = this.buildTitleFromUserMessage(firstUserMessage.content);
+    for (const message of messages) {
+      if (message.role !== 'user') {
+        continue;
+      }
+      const inferredTitle = this.buildTitleFromUserMessage(message.content);
       if (inferredTitle) {
         return { title: inferredTitle, source: 'first_message' };
       }
@@ -5562,8 +5603,14 @@ ${toolsList}
       lower === 'untitled' ||
       lower === 'untitled task' ||
       lower === 'untitled chat' ||
+      lower === 'chat' ||
+      lower === 'new chat' ||
       lower === 'chat session task' ||
-      lower.startsWith('chat with ')
+      lower === 'active session' ||
+      lower.startsWith('chat with ') ||
+      /^(?:continue this same|continue this exact|continue the existing|continue from where you left off\b|resume on the\b|you are continuing\b|acknowledge this continuation\b|continuation-e2e-)/i.test(
+        normalized
+      )
     ) {
       return true;
     }
@@ -5662,6 +5709,9 @@ ${toolsList}
     const originalContent = stripPastedTags(content.trim());
     const contentWithoutPrefix = originalContent.replace(askPrefixPattern, '').trim();
     const baseContent = contentWithoutPrefix || originalContent;
+    if (this.isGenericConversationTitle(baseContent) || this.isGenericConversationTitle(originalContent)) {
+      return null;
+    }
     const tokens = baseContent.split(/\s+/).filter(token => token.length > 0);
 
     if (tokens.length === 0) {
@@ -5827,7 +5877,7 @@ ${toolsList}
             if (entryHidden) {
               if (!firstUserMessage) {
                 const displayText = this.resolveDisplayUserRequestText(entry.content);
-                if (displayText) {
+                if (displayText && this.buildTitleFromUserMessage(displayText)) {
                   firstUserMessage = this.normalizePreviewSnippet(displayText);
                 }
               }
@@ -5837,7 +5887,7 @@ ${toolsList}
             hasUserMessage = true;
             if (!firstUserMessage) {
               const text = this.normalizePreviewSnippet(entry.content);
-              if (text) {
+              if (text && this.buildTitleFromUserMessage(text)) {
                 firstUserMessage = text;
               }
             }
@@ -6089,20 +6139,7 @@ ${toolsList}
       return canonicalOverride;
     }
 
-    // Fallback to agent ID with title case
-    return (
-      resolveCanonicalAgentName(
-        agentId,
-        agentId
-          .split('-')
-          .map(word => word.charAt(0).toUpperCase() + word.slice(1))
-          .join(' ')
-      ) ??
-      agentId
-        .split('-')
-        .map(word => word.charAt(0).toUpperCase() + word.slice(1))
-        .join(' ')
-    );
+    return resolveCanonicalAgentName(agentId, agentId) ?? agentId;
   }
 
   private async getAgentNameFromConfig(agentId: string): Promise<string | null> {

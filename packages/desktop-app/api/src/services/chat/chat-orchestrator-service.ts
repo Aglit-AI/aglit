@@ -200,7 +200,7 @@ import {
   resolveProviderFinalizationRecoveryStrategy,
 } from './provider-finalization-policy';
 import { GeminiAdapter } from '../provider/adapters/gemini-adapter';
-import { applyGrokAglitProxyProcessEnv, GrokAdapter } from '../provider/adapters/grok-adapter';
+import { GrokAdapter } from '../provider/adapters/grok-adapter';
 import { MockAdapter } from '../provider/adapters/mock-adapter';
 import { OllamaAdapter } from '../provider/adapters/ollama-adapter';
 import { QwenAdapter } from '../provider/adapters/qwen-adapter';
@@ -480,7 +480,6 @@ interface ChatOrchestratorHMRState {
   persistedInvocationRecordsFullRefreshNeeded?: boolean;
   persistedInvocationRecordsLastIncrementalRefreshAt?: number;
   persistedInvocationRecordsLastFullRefreshAt?: number;
-  lastProviderRegistryActivityAt?: number;
   persistedInvocationRecordsRefreshPromise?: Promise<void>;
   persistedInvocationRecordsWatcher?: fs.FSWatcher;
 }
@@ -513,7 +512,6 @@ if (!globalAny[HMR_STATE_KEY]) {
     persistedInvocationRecordsFullRefreshNeeded: true,
     persistedInvocationRecordsLastIncrementalRefreshAt: 0,
     persistedInvocationRecordsLastFullRefreshAt: 0,
-    lastProviderRegistryActivityAt: 0,
   };
 }
 
@@ -534,10 +532,6 @@ hmrState.naturallyYieldedSessions ??= new Set<string>();
 const naturallyYieldedSessions = hmrState.naturallyYieldedSessions;
 const degradedFinalizationSessions = hmrState.degradedFinalizationSessions;
 const clarificationSessions = hmrState.clarificationSessions;
-// This is drain-accounting state, so it must survive HMR. Resetting it to Date.now() whenever
-// this module reloads makes an idle, draining generation look provider-active forever and blocks
-// the managed deploy supervisor from retiring it.
-hmrState.lastProviderRegistryActivityAt ??= 0;
 
 // Older HMR state objects do not contain the persisted-registry cache fields.
 hmrState.persistedInvocationRecordsCache ??= new Map<string, PersistedInvocationEntry>();
@@ -727,7 +721,9 @@ const getInternalServerHost = (): string => {
       return configuredRemoteHost;
     }
   }
-  return '127.0.0.1';
+  // Prefer hostname resolution over a hardcoded IPv4 loopback. Local dev may bind
+  // the API on ::1 only, and `localhost` reaches that bind while `127.0.0.1` does not.
+  return 'localhost';
 };
 const getInternalServerUrl = (): string =>
   `http://${getInternalServerHost()}:${getInternalServerPort()}`;
@@ -1772,9 +1768,10 @@ export const releaseProviderInvocationsForSession = async (
     )
   );
   for (const pid of pids) terminatePersistedInvocationPid(pid, 'SIGTERM');
-  let remainingPids = await waitForProviderTreesToExit(pids, options.gracefulTimeoutMs ?? 1_500);
-  for (const pid of remainingPids) terminatePersistedInvocationPid(pid, 'SIGKILL');
-  remainingPids = await waitForProviderTreesToExit(remainingPids, options.forceTimeoutMs ?? 1_500);
+  const remainingPids = await waitForProviderTreesToExit(
+    pids,
+    (options.gracefulTimeoutMs ?? 1_500) + (options.forceTimeoutMs ?? 1_500)
+  );
   if (remainingPids.length > 0) {
     errors.push(`Provider process trees did not exit: ${remainingPids.join(', ')}`);
     return {
@@ -1890,7 +1887,7 @@ export const coldStopPersistedProviderInvocation = (
     markSessionAsUserCancelled(record.sessionId);
   }
   if (record.pid && isProcessAlive(record.pid)) {
-    terminatePersistedInvocationPid(record.pid, 'SIGKILL');
+    terminatePersistedInvocationPid(record.pid, 'SIGTERM');
   }
   return true;
 };
@@ -2911,9 +2908,9 @@ const runInactiveCodexRecoverySweep = async (): Promise<void> => {
   if (hmrState.inactiveCodexRecoveryRunning) {
     return;
   }
-  // During a managed handoff the draining generation still owns the live provider tree. Only the
-  // promoted generation may recover it after that owner exits; otherwise both runtimes can race
-  // to resume the same native Codex thread and bind competing MCP stdio transports.
+  // During a managed handoff only the promoted generation may recover a live provider after the
+  // previous owner exits; otherwise both runtimes can race to resume the same native Codex
+  // thread and bind competing MCP stdio transports.
   if (process.env.AGLIT_SUPERVISED_GENERATION === '1' && !isCurrentManagedGenerationProcess()) {
     return;
   }
@@ -2988,11 +2985,11 @@ export function registerProviderInvocation(
         existingEntry.suppressStopEvent = true;
         try {
           if (typeof existingEntry.terminate === 'function') {
-            existingEntry.terminate('SIGKILL');
+            existingEntry.terminate('SIGTERM');
           } else if (existingEntry.pid && process.platform !== 'win32') {
-            process.kill(-existingEntry.pid, 'SIGKILL');
+            process.kill(-existingEntry.pid, 'SIGTERM');
           } else if (existingEntry.process) {
-            existingEntry.process.kill('SIGKILL');
+            existingEntry.process.kill('SIGTERM');
           }
         } catch (error) {
           console.warn(
@@ -3023,10 +3020,6 @@ export function registerProviderInvocation(
     entryWithStatus.autoApproveTools = overrideAutoApprove;
   }
   activeProviderInvocations.set(streamId, entryWithStatus);
-  hmrState.lastProviderRegistryActivityAt = Math.max(
-    hmrState.lastProviderRegistryActivityAt ?? 0,
-    entryWithStatus.lastActivity ?? Date.now()
-  );
 
   if (options.persist !== false) {
     persistActiveInvocationRecord(streamId, entryWithStatus);
@@ -3044,7 +3037,6 @@ export function unregisterProviderInvocation(
   }
 
   activeProviderInvocations.delete(streamId);
-  hmrState.lastProviderRegistryActivityAt = Date.now();
   lastToolEventSignature.delete(streamId);
   lastPersistedActivityByStreamId.delete(streamId);
   if (options.persist !== false) {
@@ -3219,7 +3211,7 @@ export function terminatePausedSession(
   }
   clearPauseTimeout(sessionId);
   const reason = options?.reason ?? 'resume';
-  const signal = options?.signal ?? (reason === 'timeout' ? 'SIGKILL' : 'SIGTERM');
+  const signal = options?.signal ?? 'SIGTERM';
   let terminated = false;
 
   for (const [streamId, entry] of activeProviderInvocations.entries()) {
@@ -3423,16 +3415,6 @@ export function killProviderInvocation(
         // Process may have already exited
       }
 
-      setTimeout(() => {
-        if (activeProviderInvocations.has(streamId)) {
-          try {
-            const killTarget = process.platform !== 'win32' ? -pid : pid;
-            process.kill(killTarget, 'SIGKILL');
-          } catch {
-            // Process may have already exited
-          }
-        }
-      }, 2000);
     }
 
     // Stop all live streams (desktop, browser, terminal) for this session
@@ -3743,50 +3725,6 @@ export function getActiveProviderInvocations(includeHidden = false): ActiveSessi
   }
 
   return result;
-}
-
-export function getDrainBlockingProviderInvocations(): ActiveSessionSnapshot[] {
-  pruneDeadActiveProviderInvocations();
-  const result: ActiveSessionSnapshot[] = [];
-
-  for (const [streamId, entry] of activeProviderInvocations.entries()) {
-    const sessionId = entry.sessionId;
-    if (entry.status && entry.status !== 'active') {
-      continue;
-    }
-    if (entry.finalized || entry.prewarm) {
-      continue;
-    }
-    if (sessionId && wasSessionFinalized(sessionId)) {
-      continue;
-    }
-    result.push({
-      streamId,
-      agentId: entry.agentId,
-      sessionId,
-      startTime: entry.startTime,
-      status: entry.status ?? 'active',
-      lastActivity: entry.lastActivity,
-      agentName: entry.agentName,
-      title: entry.title,
-      provider: entry.provider,
-      prewarm: entry.prewarm,
-      awaitingUserMessage: entry.awaitingUserMessage ?? false,
-      hasPendingApproval: entry.hasPendingApproval ?? false,
-      pausedAction: entry.pausedAction ?? null,
-      pausedByUser: entry.pausedByUser ?? false,
-    });
-  }
-
-  return result;
-}
-
-export function getLastProviderRegistryActivityAt(): number {
-  let latest = hmrState.lastProviderRegistryActivityAt ?? 0;
-  for (const entry of activeProviderInvocations.values()) {
-    latest = Math.max(latest, entry.lastActivity ?? entry.startTime ?? 0);
-  }
-  return latest;
 }
 
 export function getActiveToolCount(sessionId: string): number {
@@ -5191,6 +5129,10 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
     const reader = response.body.getReader();
 
     const stopOnSystemToolActions = ['respond_to_user', 'request_clarification'];
+    // `start` / `session_focus` are written before the launch-claim and
+    // cross-generation owner checks. Treating them as "provider started"
+    // makes queue_message report a resume while spawn is then skipped.
+    const preLaunchStreamEvents = new Set(['start', 'session_focus']);
 
     let firstEventResolve: (() => void) | null = null;
     let launchDeferred = false;
@@ -5215,6 +5157,9 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
           event.type === 'provider_invocation_in_progress'
         ) {
           launchRejected = true;
+        }
+        if (typeof event.type === 'string' && preLaunchStreamEvents.has(event.type)) {
+          return;
         }
         firstEventResolve?.();
         firstEventResolve = null;
@@ -5372,6 +5317,29 @@ function beginRecoveryDispatch(sessionId: string, reason: string): boolean {
 
 function endRecoveryDispatch(sessionId: string): void {
   recoveryDispatchSessionIds.delete(sessionId);
+}
+
+const aglitProviderFailoverSessionIds = new Set<string>();
+
+export function markAglitProviderFailoverInProgress(sessionId: string): void {
+  const normalized = sessionId.trim();
+  if (!normalized) {
+    return;
+  }
+  aglitProviderFailoverSessionIds.add(normalized);
+  for (const entry of activeProviderInvocations.values()) {
+    if (entry.sessionId === normalized) {
+      entry.suppressStopEvent = true;
+    }
+  }
+}
+
+export function clearAglitProviderFailoverInProgress(sessionId: string): void {
+  aglitProviderFailoverSessionIds.delete(sessionId.trim());
+}
+
+export function isAglitProviderFailoverInProgress(sessionId: string): boolean {
+  return aglitProviderFailoverSessionIds.has(sessionId.trim());
 }
 
 /**
@@ -6294,10 +6262,13 @@ export class ChatOrchestratorService {
     providerEnv.AGLIT_SDK_TRANSPORT = 'http';
     providerEnv.AGLIT_SDK_BYPASS_XPC = '1';
     providerEnv.AGLIT_SDK_ALLOW_SOCKET_FALLBACK = '0';
-    providerEnv.AGLIT_SDK_HTTP_BASE_URL = `http://127.0.0.1:${stableSupervisorPort}`;
+    providerEnv.AGLIT_SDK_HTTP_BASE_URL = `http://${getInternalServerHost()}:${stableSupervisorPort}`;
     Object.assign(hostEnv, providerEnv);
     if (provider === 'grok') {
-      applyGrokAglitProxyProcessEnv(hostEnv as Record<string, string>);
+      delete hostEnv.GROK_MODELS_BASE_URL;
+      delete hostEnv.GROK_CODE_XAI_API_KEY;
+      delete hostEnv.AGLIT_PROXY_DUMMY_TOKEN;
+      delete hostEnv.AGLIT_LOCAL_MODEL_PROXY_BASE_URL;
     }
     endBuildEnv();
 
@@ -6377,7 +6348,8 @@ export class ChatOrchestratorService {
       configEnv.AGLIT_GROK_DISABLE_TOOLS = '1';
     }
     if (provider === 'grok') {
-      applyGrokAglitProxyProcessEnv(configEnv);
+      delete configEnv.GROK_MODELS_BASE_URL;
+      delete configEnv.GROK_CODE_XAI_API_KEY;
     }
     if (provider === 'codex') {
       configEnv.AGLIT_CODEX_COMPUTER_USE_ENABLED = codexComputerUseEnabled ? '1' : '0';
@@ -6553,6 +6525,17 @@ export class ChatOrchestratorService {
         return;
       }
 
+      if (isAglitProviderFailoverInProgress(sessionId)) {
+        const failoverExitEntry = Array.from(activeProviderInvocations.entries()).find(
+          ([, entry]) => entry.sessionId === sessionId && entry.pid === handle.pid
+        );
+        if (failoverExitEntry) {
+          failoverExitEntry[1].suppressStopEvent = true;
+          unregisterProviderInvocation(failoverExitEntry[0]);
+        }
+        return;
+      }
+
       const exitEntry = Array.from(activeProviderInvocations.entries()).find(
         ([, entry]) => entry.sessionId === sessionId && entry.pid === handle.pid
       );
@@ -6659,7 +6642,8 @@ export class ChatOrchestratorService {
         hasUnresolvedTodos,
       });
       const hasProviderQuotaFailure =
-        request.provider === 'codex' && hasRecentCodexQuotaFailure(sessionId);
+        request.provider === 'codex' &&
+        hasRecentCodexQuotaFailure(sessionId, sessionPath || exitEntry?.[1]?.sessionPath);
       const hasProviderAuthFailure =
         request.provider === 'codex' && hasRecentCodexAuthFailure(sessionId);
       const shouldRetryErrorOnce =

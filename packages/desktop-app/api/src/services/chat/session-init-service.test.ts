@@ -202,6 +202,34 @@ describe('initializeAgentSession', () => {
     );
   });
 
+  it('falls back to a durable cold session when warm reservation persistence fails', async () => {
+    const reserveWarmSession = jest
+      .fn()
+      .mockRejectedValue(new Error('reserved session config write failed'));
+    const deps = createDeps({ reserveWarmSession });
+
+    const result = await initializeAgentSession(
+      {
+        agentId: 'agent-1',
+        provider: 'anthropic',
+        model: 'claude-3-7-sonnet',
+        userInitiated: true,
+      },
+      deps as any
+    );
+
+    expect(result.status).toBe(200);
+    expect(result.body.success).toBe(true);
+    expect(result.body.sessionId).not.toBe('warm-session-without-config');
+    const sessionId = String(result.body.sessionId);
+    const sessionConfig = await readSessionConfig(root, 'agent-1', sessionId);
+    expect(sessionConfig).toMatchObject({
+      agentId: 'agent-1',
+      hiddenUntilUserMessage: true,
+      userInitiated: true,
+    });
+  });
+
   it('creates a cold session and writes normalized config when warm reservation misses', async () => {
     const deps = createDeps({
       getAgent: jest.fn().mockResolvedValue({

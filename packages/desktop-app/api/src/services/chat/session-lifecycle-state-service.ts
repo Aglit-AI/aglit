@@ -6,6 +6,21 @@ import { writeSessionConfigFile } from './session-config-utils';
 
 export type SessionTerminalReason = 'completed' | 'stopped' | 'cancelled';
 
+export type SessionStopAuditRecord = {
+  timestamp: string;
+  routeToolOrigin: 'chat_stop_route' | 'p1_system_stop_session';
+  requestedTarget: {
+    sessionId: string;
+    agentId: string | null;
+  };
+  taskBinding: {
+    taskId: string | null;
+  };
+  explicitUserActionSource: 'stop_button' | 'voice_stop' | 'tool_stop';
+};
+
+const MAX_SESSION_STOP_AUDIT_RECORDS = 20;
+
 const getSessionConfigPaths = (
   sessionId: string,
   agentId?: string | null,
@@ -35,6 +50,10 @@ const updateSessionTerminalState = async (
     agentId?: string | null;
     explicitSessionPath?: string | null;
     reason?: SessionTerminalReason | null;
+    stopAudit?: Omit<SessionStopAuditRecord, 'timestamp' | 'taskBinding'> & {
+      timestamp?: string;
+      taskBinding?: SessionStopAuditRecord['taskBinding'];
+    };
   } = {}
 ): Promise<boolean> => {
   let updated = false;
@@ -55,15 +74,31 @@ const updateSessionTerminalState = async (
         ...withoutLegacyPause
       } = parsed;
       const nextReason = options.reason ?? null;
+      const existingStopAudit = Array.isArray(parsed.stopAudit)
+        ? parsed.stopAudit.filter(entry => entry && typeof entry === 'object')
+        : [];
+      const nextStopAudit = options.stopAudit
+        ? [
+            ...existingStopAudit,
+            {
+              ...options.stopAudit,
+              timestamp: options.stopAudit.timestamp ?? new Date().toISOString(),
+              taskBinding: options.stopAudit.taskBinding ?? {
+                taskId: typeof parsed.taskId === 'string' ? parsed.taskId : null,
+              },
+            },
+          ].slice(-MAX_SESSION_STOP_AUDIT_RECORDS)
+        : existingStopAudit;
       const hasLegacyPauseState =
         'pausedByUser' in parsed || 'pauseReason' in parsed || 'pausedAt' in parsed;
-      if (parsed.terminalReason === nextReason && !hasLegacyPauseState) {
+      if (parsed.terminalReason === nextReason && !hasLegacyPauseState && !options.stopAudit) {
         continue;
       }
       await writeSessionConfigFile(configPath, {
         ...withoutLegacyPause,
         terminalReason: nextReason,
         terminalAt: nextReason ? Date.now() : null,
+        ...(options.stopAudit ? { stopAudit: nextStopAudit } : {}),
         updatedAt: new Date().toISOString(),
       });
       updated = true;
@@ -82,7 +117,13 @@ const updateSessionTerminalState = async (
 export const persistSessionTerminalState = (
   sessionId: string,
   reason: SessionTerminalReason,
-  options: { agentId?: string | null } = {}
+  options: {
+    agentId?: string | null;
+    stopAudit?: Omit<SessionStopAuditRecord, 'timestamp' | 'taskBinding'> & {
+      timestamp?: string;
+      taskBinding?: SessionStopAuditRecord['taskBinding'];
+    };
+  } = {}
 ): Promise<boolean> => updateSessionTerminalState(sessionId, { ...options, reason });
 
 export const clearSessionTerminalState = (

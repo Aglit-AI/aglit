@@ -2,6 +2,7 @@ import Database, { Database as DatabaseType } from 'better-sqlite3';
 import * as fs from 'fs';
 import * as path from 'path';
 import { inject, singleton } from 'tsyringe';
+import { resolveEnterpriseAgentDisplayName } from '../agent/enterprise-agent-display-name';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { stripPastedTags } from '../../utils/text-utils';
 import {
@@ -16,7 +17,7 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_SE
   ? (...args) => console.log(...args)
   : () => {};
 
-const SEARCH_INDEX_SCHEMA_VERSION = 2;
+const SEARCH_INDEX_SCHEMA_VERSION = 3;
 const MAX_INDEXED_ENTRIES_PER_SESSION = 512;
 const MAX_INDEXED_ENTRY_CHARS = 8 * 1024;
 const MAX_INDEXED_SESSION_CHARS = 512 * 1024;
@@ -27,6 +28,7 @@ const BACKFILL_YIELD_MS = 20;
 export interface SearchResult {
   sessionId: string;
   agentId: string;
+  agentName?: string;
   title: string;
   snippet: string;
   lastActivity: Date;
@@ -241,10 +243,13 @@ export class ConversationSearchService {
         .filter(row => !this.isSessionHidden(row.agent_id, row.session_id))
         .map(row => {
           const fallbackTitle = `Session ${row.session_id.split('-').pop()}`;
-          const sanitizedTitle = stripPastedTags(row.title || '').trim() || fallbackTitle;
+          const sanitizedTitle = this.isGenericSearchTitle(row.title)
+            ? fallbackTitle
+            : stripPastedTags(row.title || '').trim() || fallbackTitle;
           return {
             sessionId: row.session_id,
             agentId: row.agent_id,
+            agentName: resolveEnterpriseAgentDisplayName(row.agent_id),
             title: sanitizedTitle,
             snippet: row.snippet,
             lastActivity: new Date(row.last_activity),
@@ -497,6 +502,34 @@ export class ConversationSearchService {
     }
   }
 
+  private isGenericSearchTitle(title?: string | null): boolean {
+    const normalized = title?.trim() ?? '';
+    if (!normalized) {
+      return true;
+    }
+    const lower = normalized.toLowerCase();
+    if (
+      lower === 'session' ||
+      lower === 'untitled' ||
+      lower === 'untitled task' ||
+      lower === 'untitled chat' ||
+      lower === 'chat' ||
+      lower === 'new chat' ||
+      lower === 'chat session task' ||
+      lower === 'active session' ||
+      lower.startsWith('chat with ') ||
+      /^(?:continue this same|continue this exact|continue the existing|continue from where you left off\b|resume on the\b|you are continuing\b|acknowledge this continuation\b|continuation-e2e-)/i.test(
+        normalized
+      )
+    ) {
+      return true;
+    }
+    return (
+      /^session\s+[0-9a-f]{6,}(?:-[0-9a-f]+)*$/i.test(normalized) ||
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(normalized)
+    );
+  }
+
   /**
    * Extract session metadata (title, lastActivity) from session files
    */
@@ -507,14 +540,13 @@ export class ConversationSearchService {
     let title = `Session ${sessionId.split('-').pop()}`;
     let lastActivity = Date.now();
 
-    // Try to get title from session-config.json
     const configPath = path.join(sessionPath, 'session-config.json');
     if (fs.existsSync(configPath)) {
       try {
         const config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
         if (config.title && typeof config.title === 'string') {
           const sanitizedConfigTitle = stripPastedTags(config.title).trim();
-          if (sanitizedConfigTitle) {
+          if (sanitizedConfigTitle && !this.isGenericSearchTitle(sanitizedConfigTitle)) {
             title = sanitizedConfigTitle;
           }
         }
@@ -523,31 +555,30 @@ export class ConversationSearchService {
       }
     }
 
-    // Try to get title from first user message if not in config
     if (hasSessionTimelineEntries(sessionPath)) {
       try {
-        const entries = readRecentSessionTimelineEntries(sessionPath, {
-          limit: 1,
-          newestFirst: true,
-          predicate: entry => entry.role === 'user',
-        });
         lastActivity = getSessionTimelineLastModified(sessionPath);
+        if (this.isGenericSearchTitle(title)) {
+          const entries = readRecentSessionTimelineEntries(sessionPath, {
+            limit: 20,
+            newestFirst: false,
+            predicate: entry => entry.role === 'user',
+          });
 
-        for (const entry of entries) {
-          try {
-            if (entry.role === 'user' && entry.content && typeof entry.content === 'string') {
-              const preview = stripPastedTags(entry.content)
-                .trim()
-                .split(/\s+/)
-                .slice(0, 6)
-                .join(' ');
-              if (preview.length > 0) {
-                title = preview.length > 50 ? preview.substring(0, 50) + '...' : preview;
-              }
-              break;
+          for (const entry of entries) {
+            if (entry.role !== 'user' || typeof entry.content !== 'string') {
+              continue;
             }
-          } catch {
-            // Skip malformed lines
+            const preview = stripPastedTags(entry.content)
+              .trim()
+              .split(/\s+/)
+              .slice(0, 6)
+              .join(' ');
+            if (!preview || this.isGenericSearchTitle(preview)) {
+              continue;
+            }
+            title = preview.length > 50 ? `${preview.substring(0, 50)}...` : preview;
+            break;
           }
         }
       } catch {

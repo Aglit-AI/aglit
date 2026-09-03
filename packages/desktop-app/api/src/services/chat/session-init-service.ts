@@ -7,6 +7,7 @@ import {
   ALWAYS_ENABLED_TOOL_IDS,
   DEFAULT_TERMINAL_PROFILE_IDS,
   ROOT_AGENT_ID,
+  normalizeProviderInput,
   resolveProviderModelSelection,
   type Provider,
   type SessionContext,
@@ -61,25 +62,11 @@ export interface InitSessionResult {
 const REMOTE_DESKTOP_SESSION_CONTEXT = 'remote-desktop';
 
 const normalizeProvider = (provider: string | undefined): Provider | undefined => {
-  if (!provider) return undefined;
-  const normalized = provider.toLowerCase();
-  if (normalized === 'aglit') return 'aglit';
-  if (normalized === 'anthropic' || normalized === 'claude') return 'claude';
-  if (normalized === 'openai' || normalized === 'codex') return 'codex';
-  if (normalized === 'google' || normalized === 'gemini') return 'gemini';
-  if (normalized === 'qwen' || normalized === 'tongyi' || normalized === 'alibaba') return 'qwen';
-  if (
-    normalized === 'copilot' ||
-    normalized === 'github' ||
-    normalized === 'githubcopilot' ||
-    normalized === 'github-copilot'
-  ) {
-    return 'copilot';
+  const shared = normalizeProviderInput(provider);
+  if (shared) {
+    return shared;
   }
-  if (normalized === 'ollama') return 'ollama';
-  if (normalized === 'mock') return 'mock';
-  if (normalized === 'custom') return 'custom';
-  return undefined;
+  return provider?.trim().toLowerCase() === 'alibaba' ? 'qwen' : undefined;
 };
 
 const getDefaultRootAgent = (): any => {

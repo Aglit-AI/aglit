@@ -536,6 +536,62 @@ export const readFirstSessionTimelineEntries = (
   return entries;
 };
 
+export const readFirstSessionTimelineMatches = (
+  sessionPath: string,
+  options: ReadTimelineOptions
+): SessionTimelineLogEntry[] => {
+  const target =
+    typeof options.limit === 'number' && Number.isFinite(options.limit)
+      ? Math.max(0, Math.trunc(options.limit))
+      : Number.POSITIVE_INFINITY;
+  if (target === 0) {
+    return [];
+  }
+
+  const manifest = loadSessionTimelineManifest(sessionPath);
+  const collected: SessionTimelineLogEntry[] = [];
+  const predicate = options.predicate;
+  const requestedRoles = options.roles?.filter(
+    (role, index, roles) => roles.indexOf(role) === index
+  );
+
+  for (const chunk of manifest.chunks) {
+    if (!chunk) {
+      continue;
+    }
+    if (requestedRoles?.length && requestedRoles.every(role => (chunk.counts[role] ?? 0) <= 0)) {
+      continue;
+    }
+    const chunkPath = getSessionTimelineChunkPath(sessionPath, chunk.chunkId);
+    if (!fs.existsSync(chunkPath)) {
+      continue;
+    }
+    let parsedEntries: SessionTimelineLogEntry[] = [];
+    try {
+      parsedEntries = parseChunkEntries(fs.readFileSync(chunkPath, 'utf-8'));
+    } catch {
+      continue;
+    }
+    for (const entry of parsedEntries) {
+      if (!entry) {
+        continue;
+      }
+      if (requestedRoles?.length && !requestedRoles.includes(entry.role as keyof TimelineRoleCounts)) {
+        continue;
+      }
+      if (predicate && !predicate(entry)) {
+        continue;
+      }
+      collected.push(entry);
+      if (collected.length >= target) {
+        return collected;
+      }
+    }
+  }
+
+  return collected;
+};
+
 export const readRecentSessionTimelineEntries = (
   sessionPath: string,
   options: ReadTimelineOptions

@@ -5306,6 +5306,55 @@ export function createSystemRouter(
     path: '/remote-desktop/realtime/publisher/orchestrate',
     method: 'POST',
     handler: async (req: Request, res: Response) => {
+      const configuredSupervisorPort = Number.parseInt(
+        process.env.AGLIT_RUNTIME_SUPERVISOR_PORT || '',
+        10
+      );
+      const isManagedDevelopmentRuntime =
+        process.env.NODE_ENV !== 'production' &&
+        (process.env.AGLIT_MANAGED_DEVICE === '1' ||
+          process.env.AGLIT_MANAGED_RUNTIME === '1' ||
+          Boolean(process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim()));
+      const preferLocalPublisher =
+        process.env.AGLIT_PERSISTENT_PUBLISHER_MODE?.trim().toLowerCase() === 'local';
+      const supervisorPort =
+        Number.isFinite(configuredSupervisorPort) && configuredSupervisorPort > 0
+          ? configuredSupervisorPort
+          : isManagedDevelopmentRuntime
+            ? 49118
+            : null;
+
+      const forwardToSupervisor = async (): Promise<boolean> => {
+        if (!supervisorPort) return false;
+        try {
+          const response = await fetch(
+            buildPersistentPublisherSupervisorUrl(
+              process.env.AGLIT_RUNTIME_SUPERVISOR_HOST,
+              supervisorPort
+            ),
+            {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify(req.body),
+              signal: AbortSignal.timeout(2_000),
+            }
+          );
+          if (!response.ok) return false;
+          const payload = await response.json().catch(() => ({}));
+          res.status(response.status).json({ ...payload, mode: 'supervisor' });
+          return true;
+        } catch {
+          return false;
+        }
+      };
+
+      // A managed device must have one capture/publisher owner. Local dev can
+      // change the web UI and APIs without starting a second ScreenCaptureKit
+      // pipeline beside the packaged supervisor's publisher.
+      if (isManagedDevelopmentRuntime && !preferLocalPublisher && (await forwardToSupervisor())) {
+        return;
+      }
+
       const { orchestrateLocalPersistentPublisher } =
         await import('../services/remote/persistent-publisher-orchestrator');
       if (await orchestrateLocalPersistentPublisher(req.body)) {
@@ -5318,31 +5367,16 @@ export function createSystemRouter(
         res.json({ success: true, mode: 'electron-bridge' });
         return;
       }
-      const supervisorPort = Number.parseInt(process.env.AGLIT_RUNTIME_SUPERVISOR_PORT || '', 10);
-      if (!Number.isFinite(supervisorPort) || supervisorPort <= 0) {
+      if (!supervisorPort) {
         res
           .status(503)
           .json({ success: false, error: 'Persistent publisher supervisor unavailable' });
         return;
       }
-      try {
-        const response = await fetch(
-          buildPersistentPublisherSupervisorUrl(
-            process.env.AGLIT_RUNTIME_SUPERVISOR_HOST,
-            supervisorPort
-          ),
-          {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(req.body),
-          }
-        );
-        const payload = await response.json().catch(() => ({}));
-        res.status(response.status).json(payload);
-      } catch (error) {
+      if (!(await forwardToSupervisor())) {
         res.status(503).json({
           success: false,
-          error: error instanceof Error ? error.message : String(error),
+          error: 'Persistent publisher supervisor unavailable',
         });
       }
     },

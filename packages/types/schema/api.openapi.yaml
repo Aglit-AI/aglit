@@ -148,6 +148,18 @@ paths:
           description: Agent that owns the session.
           schema:
             type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [source]
+              additionalProperties: false
+              properties:
+                source:
+                  type: string
+                  enum: [stop_button, voice_stop]
       responses:
         '200':
           description: SSE event stream
