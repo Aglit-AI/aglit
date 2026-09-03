@@ -1,0 +1,244 @@
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+
+import { PathManager } from '../../utils/path-manager';
+import {
+  cropProofImage,
+  isEffectivelyBlackProofImage,
+  type NormalizedProofBoundingBox,
+} from './proof-image-quality';
+import { ensureSyntheticNonImageProofImage } from './first-party-providers/terminal/terminal-proof-image-service';
+
+export type ProofMediaKind = 'image' | 'video' | 'audio' | 'file';
+
+export type ResolvedProofMedia = {
+  assetUri: string;
+  assetPath: string;
+  mimeType: string;
+  kind: ProofMediaKind;
+  thumbnailAssetUri: string;
+  thumbnailPath: string;
+};
+
+type ScopedAsset = {
+  scope: string;
+  sessionId: string;
+  sessionPath: string;
+  localPath: string;
+  assetUri: string;
+};
+
+const MIME_BY_EXTENSION: Record<string, string> = {
+  '.aac': 'audio/aac',
+  '.flac': 'audio/flac',
+  '.gif': 'image/gif',
+  '.jpeg': 'image/jpeg',
+  '.jpg': 'image/jpeg',
+  '.m4a': 'audio/mp4',
+  '.m4v': 'video/mp4',
+  '.mkv': 'video/x-matroska',
+  '.mov': 'video/quicktime',
+  '.mp3': 'audio/mpeg',
+  '.mp4': 'video/mp4',
+  '.ogg': 'audio/ogg',
+  '.oga': 'audio/ogg',
+  '.ogv': 'video/ogg',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.wav': 'audio/wav',
+  '.webm': 'video/webm',
+  '.webp': 'image/webp',
+};
+
+const decodeSegment = (value: string): string => {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+};
+
+const encodePath = (value: string): string =>
+  value
+    .split(path.sep)
+    .filter(Boolean)
+    .map(segment => encodeURIComponent(segment))
+    .join('/');
+
+const inferMimeType = (localPath: string, requestedMimeType?: string): string => {
+  const explicit = requestedMimeType?.trim().toLowerCase();
+  if (explicit) return explicit;
+  return MIME_BY_EXTENSION[path.extname(localPath).toLowerCase()] ?? 'application/octet-stream';
+};
+
+const mediaKindForMimeType = (mimeType: string): ProofMediaKind => {
+  if (mimeType.startsWith('image/')) return 'image';
+  if (mimeType.startsWith('video/')) return 'video';
+  if (mimeType.startsWith('audio/')) return 'audio';
+  return 'file';
+};
+
+const resolveScopedAsset = (options: {
+  assetUri: string;
+  agentId: string;
+  sessionId: string;
+  agentSessionPath: string;
+}): ScopedAsset | null => {
+  const withoutFragment = options.assetUri.trim().split('#', 1)[0] ?? '';
+  const withoutQuery = withoutFragment.split('?', 1)[0] ?? withoutFragment;
+  const match = withoutQuery.match(/^\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/);
+  if (!match) return null;
+
+  let scope = decodeSegment(match[1]);
+  const assetSessionId = decodeSegment(match[2]);
+  const restSegments = match[3].split('/').filter(Boolean).map(decodeSegment);
+  if (
+    assetSessionId !== options.sessionId ||
+    (scope !== options.agentId && scope !== 'sessions') ||
+    restSegments.length === 0 ||
+    restSegments.some(segment => segment === '.' || segment === '..' || segment.includes(path.sep))
+  ) {
+    return null;
+  }
+
+  const sharedSessionPath = path.join(PathManager.getUserDataPath(), 'sessions', options.sessionId);
+  let sessionPath = scope === 'sessions' ? sharedSessionPath : options.agentSessionPath;
+  let resolvedSessionPath = path.resolve(sessionPath);
+  let localPath = path.resolve(resolvedSessionPath, ...restSegments);
+  // Older producers emitted the agent-scoped URI even when the asset was saved
+  // in the shared session directory. Keep those proof links working while all
+  // new results use the canonical scope that matches the file on disk.
+  if (
+    scope === options.agentId &&
+    (resolvedSessionPath === path.resolve(sharedSessionPath) || !fs.existsSync(localPath))
+  ) {
+    const sharedLocalPath = path.resolve(sharedSessionPath, ...restSegments);
+    if (fs.existsSync(sharedLocalPath)) {
+      scope = 'sessions';
+      sessionPath = sharedSessionPath;
+      resolvedSessionPath = path.resolve(sessionPath);
+      localPath = sharedLocalPath;
+    }
+  }
+  if (
+    !localPath.startsWith(`${resolvedSessionPath}${path.sep}`) ||
+    !fs.existsSync(localPath) ||
+    !fs.statSync(localPath).isFile()
+  ) {
+    return null;
+  }
+
+  return {
+    scope,
+    sessionId: assetSessionId,
+    sessionPath: resolvedSessionPath,
+    localPath,
+    assetUri: `/session-assets/${encodeURIComponent(scope)}/${encodeURIComponent(assetSessionId)}/${encodePath(restSegments.join(path.sep))}`,
+  };
+};
+
+const scopedUriForLocalPath = (asset: ScopedAsset, localPath: string): string | null => {
+  const resolvedPath = path.resolve(localPath);
+  if (!resolvedPath.startsWith(`${asset.sessionPath}${path.sep}`)) return null;
+  const relativePath = path.relative(asset.sessionPath, resolvedPath);
+  if (!relativePath || relativePath.startsWith('..')) return null;
+  return `/session-assets/${encodeURIComponent(asset.scope)}/${encodeURIComponent(asset.sessionId)}/${encodePath(relativePath)}`;
+};
+
+export const resolveProofMedia = async (options: {
+  agentId: string;
+  sessionId: string;
+  agentSessionPath: string;
+  assetUri: string;
+  mimeType?: string;
+  thumbnailAssetUri?: string;
+  boundingBox?: NormalizedProofBoundingBox;
+}): Promise<{ proof?: ResolvedProofMedia; error?: string }> => {
+  const source = resolveScopedAsset({
+    assetUri: options.assetUri,
+    agentId: options.agentId,
+    sessionId: options.sessionId,
+    agentSessionPath: options.agentSessionPath,
+  });
+  if (!source) {
+    return { error: 'The proof asset is missing or outside this agent session.' };
+  }
+
+  const mimeType = inferMimeType(source.localPath, options.mimeType);
+  const kind = mediaKindForMimeType(mimeType);
+  let thumbnail: ScopedAsset | null = null;
+
+  if (options.thumbnailAssetUri) {
+    thumbnail = resolveScopedAsset({
+      assetUri: options.thumbnailAssetUri,
+      agentId: options.agentId,
+      sessionId: options.sessionId,
+      agentSessionPath: options.agentSessionPath,
+    });
+    if (!thumbnail || mediaKindForMimeType(inferMimeType(thumbnail.localPath)) !== 'image') {
+      return { error: 'proof.thumbnailAssetUri must be a valid image in this agent session.' };
+    }
+  } else if (kind === 'image') {
+    thumbnail = source;
+  } else {
+    const generatedThumbnailUri = await ensureSyntheticNonImageProofImage({
+      sessionPath: source.sessionPath,
+      agentId: options.agentId,
+      sessionId: options.sessionId,
+      sourcePath: source.assetUri,
+    });
+    if (generatedThumbnailUri) {
+      thumbnail = resolveScopedAsset({
+        assetUri: generatedThumbnailUri,
+        agentId: options.agentId,
+        sessionId: options.sessionId,
+        agentSessionPath: options.agentSessionPath,
+      });
+    }
+  }
+
+  if (!thumbnail) {
+    return { error: 'A notification thumbnail could not be generated for the proof asset.' };
+  }
+
+  try {
+    if (await isEffectivelyBlackProofImage(thumbnail.localPath)) {
+      return { error: 'The proof thumbnail is effectively black.' };
+    }
+  } catch (error) {
+    return {
+      error: `Failed to inspect the proof thumbnail: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+
+  let thumbnailPath = thumbnail.localPath;
+  let thumbnailAssetUri = thumbnail.assetUri;
+  if (options.boundingBox) {
+    try {
+      thumbnailPath = await cropProofImage({
+        sourcePath: thumbnail.localPath,
+        sessionPath: thumbnail.sessionPath,
+        boundingBox: options.boundingBox,
+      });
+      thumbnailAssetUri = scopedUriForLocalPath(thumbnail, thumbnailPath) ?? '';
+      if (!thumbnailAssetUri) {
+        return { error: 'Failed to create a session-scoped proof thumbnail crop.' };
+      }
+    } catch (error) {
+      return {
+        error: `Failed to crop the proof thumbnail: ${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
+  }
+
+  return {
+    proof: {
+      assetUri: source.assetUri,
+      assetPath: source.localPath,
+      mimeType,
+      kind,
+      thumbnailAssetUri,
+      thumbnailPath,
+    },
+  };
+};

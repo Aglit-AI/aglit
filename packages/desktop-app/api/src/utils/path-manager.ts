@@ -1133,6 +1133,20 @@ export class PathManager {
     const binaryName = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
     const candidates = new Set<string>();
     candidates.add(path.resolve(path.join(os.homedir(), '.aglit-ai', 'bin', binaryName)));
+    const workspaceRoot = this.findWorkspaceRoot();
+    if (workspaceRoot) {
+      candidates.add(
+        path.resolve(
+          path.join(
+            workspaceRoot,
+            'node_modules',
+            '@ffmpeg-installer',
+            `${process.platform}-${process.arch}`,
+            binaryName
+          )
+        )
+      );
+    }
     const resourceRoot = this.getCanonicalDesktopResourceRoot();
     if (resourceRoot) {
       candidates.add(path.resolve(path.join(resourceRoot, 'bin', binaryName)));

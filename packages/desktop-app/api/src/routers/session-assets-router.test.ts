@@ -169,6 +169,84 @@ describe('session-assets-router host-file text serving', () => {
     expect(response.body.toString()).toBe('scoped-proof');
   });
 
+  it('serves an ownership-compatible legacy asset after the session directory is migrated', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'session-assets-router-'));
+    const agentId = 'aglit-agle-agent';
+    const sessionId = 'migrated-proof-session';
+    const ownedSessionPath = path.join(tempRoot, 'agents', agentId, 'sessions', sessionId);
+    const legacySessionPath = path.join(tempRoot, 'sessions', sessionId);
+    const legacyProofPath = path.join(legacySessionPath, 'proofs', 'recording.mov');
+    fs.mkdirSync(ownedSessionPath, { recursive: true });
+    fs.mkdirSync(path.dirname(legacyProofPath), { recursive: true });
+    fs.writeFileSync(
+      path.join(legacySessionPath, 'session-config.json'),
+      JSON.stringify({ agentId })
+    );
+    fs.writeFileSync(legacyProofPath, 'legacy-recording');
+    const storageManager = {
+      userDataPath: tempRoot,
+      getFullFilePath: (segments: string[]) => path.join(tempRoot, ...segments),
+    } as any;
+    const app = express();
+    app.use(
+      '/session-assets',
+      createSessionAssetsRouter(
+        { storageManager },
+        { prefix: 'session-assets', mode: 'rest', vmProxyDefault: false }
+      )
+    );
+
+    const response = await request(app)
+      .get(`/session-assets/sessions/${sessionId}/proofs/recording.mov`)
+      .set('x-aglit-vm-proxy', '1')
+      .query({ maxRetries: 1 });
+
+    expect(response.status).toBe(200);
+    expect(response.body.toString()).toBe('legacy-recording');
+  });
+
+  it('serves production sibling proof media during local dev validation', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'session-assets-router-'));
+    const devRoot = path.join(tempRoot, 'Aglit AI (Dev)');
+    const productionRoot = path.join(tempRoot, 'Aglit AI');
+    const agentId = 'aglit-agle-agent';
+    const sessionId = 'production-proof-session';
+    const devOwnedSessionPath = path.join(devRoot, 'agents', agentId, 'sessions', sessionId);
+    const productionLegacySessionPath = path.join(productionRoot, 'sessions', sessionId);
+    const productionProofPath = path.join(
+      productionLegacySessionPath,
+      'desktop',
+      'recording.mov'
+    );
+    fs.mkdirSync(devOwnedSessionPath, { recursive: true });
+    fs.mkdirSync(path.dirname(productionProofPath), { recursive: true });
+    fs.writeFileSync(
+      path.join(productionLegacySessionPath, 'session-config.json'),
+      JSON.stringify({ agentId })
+    );
+    fs.writeFileSync(productionProofPath, 'production-recording');
+    const storageManager = {
+      userDataPath: devRoot,
+      getFullFilePath: (segments: string[]) => path.join(devRoot, ...segments),
+    } as any;
+    const app = express();
+    app.use(
+      '/session-assets',
+      createSessionAssetsRouter(
+        { storageManager },
+        { prefix: 'session-assets', mode: 'rest', vmProxyDefault: false }
+      )
+    );
+
+    const response = await request(app)
+      .get(`/session-assets/sessions/${sessionId}/desktop/recording.mov`)
+      .set('x-aglit-vm-proxy', '1')
+      .query({ maxRetries: 1 });
+
+    expect(response.status).toBe(200);
+    expect(response.body.toString()).toBe('production-recording');
+  });
+
   it('does not serve a legacy global proof owned by a different agent', async () => {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'session-assets-router-'));
     const sessionId = 'proof-session';

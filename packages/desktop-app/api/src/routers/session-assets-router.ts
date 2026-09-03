@@ -372,6 +372,50 @@ const isHostFileRequest = (segments: string[]): boolean =>
 const isPathWithinRoot = (targetPath: string, rootPath: string): boolean =>
   targetPath === rootPath || targetPath.startsWith(`${rootPath}${path.sep}`);
 
+const resolveDevelopmentSiblingAsset = (
+  storageManager: FileStorageManager,
+  agentId: string,
+  sessionId: string,
+  relativeAssetPath: string
+): { sessionRoot: string; assetPath: string } | null => {
+  const currentRoot = path.resolve(storageManager.userDataPath);
+  if (path.basename(currentRoot) !== 'Aglit AI (Dev)') {
+    return null;
+  }
+  const productionRoot = path.join(path.dirname(currentRoot), 'Aglit AI');
+  const candidateSessionRoots = [
+    path.join(productionRoot, 'agents', agentId, 'sessions', sessionId),
+    path.join(productionRoot, 'sessions', sessionId),
+  ];
+  for (const sessionRoot of candidateSessionRoots) {
+    if (readSessionAgentIdFromPath(sessionRoot) !== agentId) {
+      continue;
+    }
+    const assetPath = path.resolve(sessionRoot, relativeAssetPath);
+    if (isPathWithinRoot(assetPath, sessionRoot) && fs.existsSync(assetPath)) {
+      return { sessionRoot, assetPath };
+    }
+  }
+  return null;
+};
+
+const readDevelopmentSiblingSessionAgentId = (
+  storageManager: FileStorageManager,
+  sessionId: string
+): string | null => {
+  const currentRoot = path.resolve(storageManager.userDataPath);
+  if (path.basename(currentRoot) !== 'Aglit AI (Dev)') {
+    return null;
+  }
+  const productionLegacySessionPath = path.join(
+    path.dirname(currentRoot),
+    'Aglit AI',
+    'sessions',
+    sessionId
+  );
+  return readSessionAgentIdFromPath(productionLegacySessionPath);
+};
+
 const resolveHostFilePath = (req: Request): string | null => {
   const rawPath =
     typeof req.query.path === 'string'
@@ -1093,6 +1137,9 @@ export function createSessionAssetsRouter(
             )
           : null) ||
         (typeof req.query.agentId === 'string' ? req.query.agentId : '') ||
+        (sessionId
+          ? readDevelopmentSiblingSessionAgentId(deps.storageManager, sessionId)
+          : null) ||
         'root-agent';
       const rawAssetPath = (req.params as unknown as { assetPath?: string | string[] }).assetPath;
 
@@ -1214,16 +1261,40 @@ export function createSessionAssetsRouter(
         const legacyOwner = fs.existsSync(legacySessionRoot)
           ? readSessionAgentIdFromPath(legacySessionRoot)
           : null;
+        relativeAssetPath = path.join(...relativeSegments);
+        const ownedAssetPath = path.resolve(ownedSessionRoot, relativeAssetPath);
+        const compatibleLegacyAssetPath = path.resolve(legacySessionRoot, relativeAssetPath);
+        const ownedSessionExists = fs.existsSync(ownedSessionRoot);
+        const ownedAssetExists = fs.existsSync(ownedAssetPath);
+        const compatibleLegacyAssetExists =
+          legacyOwner === agentId && fs.existsSync(compatibleLegacyAssetPath);
         // Agent/session-scoped assets live under agents/<agentId>/sessions/<sessionId>.
         // The global sessions tree is only a compatibility fallback for legacy sessions that
-        // are unowned or explicitly owned by the requested agent.
-        sessionRoot = fs.existsSync(ownedSessionRoot)
-          ? ownedSessionRoot
-          : !legacyOwner || legacyOwner === agentId
-            ? legacySessionRoot
-            : ownedSessionRoot;
-        relativeAssetPath = path.join(...relativeSegments);
+        // are unowned or explicitly owned by the requested agent. A migrated session may have a
+        // new owned conversation directory while its older proof media still lives in the legacy
+        // tree, so choose the compatible legacy file before entering the bounded processing wait.
+        if (ownedAssetExists) {
+          sessionRoot = ownedSessionRoot;
+        } else if (compatibleLegacyAssetExists) {
+          sessionRoot = legacySessionRoot;
+        } else if (ownedSessionExists || (legacyOwner && legacyOwner !== agentId)) {
+          sessionRoot = ownedSessionRoot;
+        } else {
+          sessionRoot = legacySessionRoot;
+        }
         assetPath = path.resolve(sessionRoot, relativeAssetPath);
+        if (!fs.existsSync(assetPath)) {
+          const developmentSiblingAsset = resolveDevelopmentSiblingAsset(
+            deps.storageManager,
+            agentId,
+            sessionId,
+            relativeAssetPath
+          );
+          if (developmentSiblingAsset) {
+            sessionRoot = developmentSiblingAsset.sessionRoot;
+            assetPath = developmentSiblingAsset.assetPath;
+          }
+        }
       }
 
       verboseLog(
