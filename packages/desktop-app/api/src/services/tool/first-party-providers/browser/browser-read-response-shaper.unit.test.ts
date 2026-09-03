@@ -113,6 +113,17 @@ describe('shapeBrowserReadResponse', () => {
       url: 'https://example.com/',
       title: 'Example',
     });
+    expect(structured.target).toEqual({
+      sessionId: 'browser-session',
+      windowId: 'window-1',
+      tabId: 42,
+      targetTabId: '42',
+      streamId: 'browser-tab-42',
+    });
+    expect(shaped.content?.[0]).toEqual({
+      type: 'text',
+      text: 'Navigated to https://example.com/ (tabId=42, windowId=window-1).',
+    });
     expect(structured.imageAssetUri).toBe(proofUri);
   });
 
@@ -153,7 +164,10 @@ describe('shapeBrowserReadResponse', () => {
         activeTabIndex: 0,
       },
     });
-    expect(shaped.content?.[0]).toEqual({ type: 'text', text: 'Found 1 browser tab(s).' });
+    expect(shaped.content?.[0]).toEqual({
+      type: 'text',
+      text: 'Found 1 browser tab(s).\ntabIds: 42\n- tabId=42 Aglit Workspace',
+    });
   });
 
   it.each(['query_dom', 'execute_javascript', 'view_logs'])(
@@ -167,7 +181,10 @@ describe('shapeBrowserReadResponse', () => {
           structuredResponse: { success: true, stdout: 'ready', result: { ready: true } },
         },
         view_logs: {
-          consoleLogSnapshot: { entries: [{ level: 'error', message: 'bootstrap failed' }], total: 1 },
+          consoleLogSnapshot: {
+            entries: [{ level: 'error', message: 'bootstrap failed' }],
+            total: 1,
+          },
         },
       };
       const once = shapeBrowserReadResponse(baseResult(action, extraMetaByAction[action]), {

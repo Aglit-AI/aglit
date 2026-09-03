@@ -154,7 +154,7 @@ describe('compactToolResultForModel', () => {
       tabIndex: 6,
       pageIndex: 6,
     });
-    expect(Buffer.byteLength(JSON.stringify(compacted), 'utf8')).toBeLessThan(700);
+    expect(Buffer.byteLength(JSON.stringify(compacted), 'utf8')).toBeLessThan(1024);
   });
 });
 
@@ -203,6 +203,57 @@ describe('McpStdioResponseSizeLimiter', () => {
     expect(stored.executionId).toBe('exec-123');
     expect(stored.toolId).toBe('p1_chat');
     expect(stored.result.metadata.giantPreview).toBe('Y'.repeat(150_000));
+  });
+
+  it('preserves browser routing ids when truncating oversized navigate results', async () => {
+    const result = await limiter.apply(
+      {
+        content: [
+          {
+            type: 'text',
+            text: 'Navigated to https://example.com/',
+          },
+        ],
+        isError: false,
+        structuredContent: {
+          action: 'navigate',
+          target: { tabId: '694851765', windowId: '694851740', streamId: '694851765' },
+        },
+        _meta: {
+          action: 'navigate',
+          tabId: '694851765',
+          windowId: '694851740',
+          targetTabId: '694851765',
+          streamId: '694851765',
+          giantBlob: 'X'.repeat(150_000),
+        },
+      } as any,
+      {
+        agentId: 'root-agent',
+        sessionId: 'session-123',
+        sessionPath: tempDir,
+        toolId: 'p1_browser',
+        action: 'navigate',
+      }
+    );
+
+    const text = String(getResultContent(result)[0]?.text ?? '');
+    expect(text).toContain('tabId=694851765');
+    expect(text).toContain('windowId=694851740');
+    expect(result._meta?.tabId).toBe('694851765');
+    expect(result._meta?.windowId).toBe('694851740');
+    expect(result._meta?.targetTabId).toBe('694851765');
+    expect(result._meta?.streamId).toBe('694851765');
+    expect(
+      (result as { structuredContent?: { target?: Record<string, string> } }).structuredContent
+        ?.target
+    ).toEqual({
+      tabId: '694851765',
+      targetTabId: '694851765',
+      windowId: '694851740',
+      streamId: '694851765',
+    });
+    expect(Buffer.byteLength(JSON.stringify(result), 'utf8')).toBeLessThanOrEqual(20480);
   });
 
   it('returns the original result when stdio size limiting is disabled', async () => {

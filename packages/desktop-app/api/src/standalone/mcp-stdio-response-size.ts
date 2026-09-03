@@ -19,10 +19,13 @@ const TRUNCATED_META_ALLOWLIST = new Set([
   'toolName',
   'toolExecutionId',
   'tabId',
+  'targetTabId',
+  'streamId',
   'provider',
   'mode',
   'searchMode',
 ]);
+const ROUTING_ID_KEYS = ['tabId', 'targetTabId', 'windowId', 'streamId', 'sessionId'] as const;
 const FULL_RESPONSE_RETENTION_MAX_FILES = 200;
 const FULL_RESPONSE_RETENTION_MAX_BYTES = 50 * 1024 * 1024;
 // Never duplicate an arbitrarily large tool payload into the session. Large browser DOM and
@@ -51,6 +54,40 @@ const collectContentText = (result: CallToolResult): string =>
         )
         .join('\n')
     : '';
+
+const asRoutingId = (value: unknown): string | undefined => {
+  if (typeof value === 'string' && value.trim()) {
+    return value.trim();
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(value);
+  }
+  return undefined;
+};
+
+const extractRoutingTarget = (result: CallToolResult): Record<string, string> => {
+  const target: Record<string, string> = {};
+  const structured = isRecord(result.structuredContent) ? result.structuredContent : {};
+  const structuredTarget = isRecord(structured.target) ? structured.target : {};
+  const meta = isRecord(result._meta) ? result._meta : {};
+  for (const key of ROUTING_ID_KEYS) {
+    for (const source of [structuredTarget, structured, meta]) {
+      if (target[key] !== undefined) {
+        continue;
+      }
+      const value = asRoutingId(source[key]);
+      if (value) {
+        target[key] = value;
+      }
+    }
+  }
+  return target;
+};
+
+const formatRoutingPrefix = (target: Record<string, string>): string => {
+  const parts = ROUTING_ID_KEYS.filter(key => target[key]).map(key => `${key}=${target[key]}`);
+  return parts.length > 0 ? `${parts.join(' ')}\n` : '';
+};
 
 const RESULT_KEYS_ALREADY_ON_META = new Set([
   'windowId',
@@ -446,17 +483,34 @@ export class McpStdioResponseSizeLimiter {
         TRUNCATED_RESULT_TARGET_BYTES - TRUNCATED_RESULT_RESERVED_META_BYTES
       )
     );
+    const routingTarget = extractRoutingTarget(modelResult);
+    const routingPrefix = formatRoutingPrefix(routingTarget);
+    const compactStructuredContent =
+      Object.keys(routingTarget).length > 0 ? { target: routingTarget } : undefined;
+    for (const [key, value] of Object.entries(routingTarget)) {
+      if (compactMeta[key] === undefined) {
+        compactMeta[key] = value;
+      }
+    }
+    const withRoutingPrefix = (body: string): string => {
+      const tabId = routingTarget.tabId;
+      if (!routingPrefix || (tabId && body.includes(tabId))) {
+        return body;
+      }
+      return `${routingPrefix}${body}`;
+    };
     let previewText = this.truncateToByteLength(textContent, textBudget);
     let compactResult: CallToolResult = {
       content: [
         {
           type: 'text',
-          text: `${previewText}\n\n${truncationNotice}`.trim(),
+          text: withRoutingPrefix(`${previewText}\n\n${truncationNotice}`.trim()),
         },
         ...nonTextContent,
       ],
       isError: modelResult.isError,
       _meta: compactMeta,
+      ...(compactStructuredContent ? { structuredContent: compactStructuredContent } : {}),
     };
 
     while (
@@ -467,7 +521,12 @@ export class McpStdioResponseSizeLimiter {
       previewText = this.truncateToByteLength(textContent, textBudget);
       compactResult = {
         ...compactResult,
-        content: [{ type: 'text', text: `${previewText}\n\n${truncationNotice}`.trim() }],
+        content: [
+          {
+            type: 'text',
+            text: withRoutingPrefix(`${previewText}\n\n${truncationNotice}`.trim()),
+          },
+        ],
       };
     }
 
@@ -477,9 +536,10 @@ export class McpStdioResponseSizeLimiter {
         Math.max(TRUNCATED_RESULT_MIN_TEXT_BYTES, maxSize - 1024)
       );
       compactResult = {
-        content: [{ type: 'text', text: minimalNotice }],
+        content: [{ type: 'text', text: withRoutingPrefix(minimalNotice).trim() }],
         isError: modelResult.isError,
         _meta: compactMeta,
+        ...(compactStructuredContent ? { structuredContent: compactStructuredContent } : {}),
       };
     }
 

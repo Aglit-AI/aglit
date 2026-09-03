@@ -518,11 +518,6 @@ export class NavigateTool extends BaseBrowserTool {
         `• networkRequestsPath: ${networkRequestsPath ?? 'Unavailable (network logs unavailable)'}`,
       ];
       const artifactText = ['**Captured Artifacts**', ...artifactLines].join('\n');
-      const navigationSummary =
-        navigationResult.url && navigationResult.url.trim().length > 0
-          ? `Navigated to ${navigationResult.url}`
-          : 'Navigation completed.';
-
       // Build toolReason: prefer explicit reason, otherwise show URL
       const toolReason = reasonText
         ? reasonText
@@ -542,6 +537,18 @@ export class NavigateTool extends BaseBrowserTool {
       }
 
       const displayWindowId = this.normalizeWindowIdForDisplay(resolvedBrowserId);
+      const routingParts: string[] = [];
+      if (resolvedTabId !== undefined && resolvedTabId !== null && String(resolvedTabId).trim()) {
+        routingParts.push(`tabId=${String(resolvedTabId)}`);
+      }
+      if (displayWindowId) {
+        routingParts.push(`windowId=${displayWindowId}`);
+      }
+      const routingSuffix = routingParts.length > 0 ? ` (${routingParts.join(', ')})` : '';
+      const navigationSummary =
+        navigationResult.url && navigationResult.url.trim().length > 0
+          ? `Navigated to ${navigationResult.url}${routingSuffix}`
+          : `Navigation completed.${routingSuffix}`;
       const structuredResponse = {
         success: navigationResult.success,
         sessionId: resolvedSessionId,

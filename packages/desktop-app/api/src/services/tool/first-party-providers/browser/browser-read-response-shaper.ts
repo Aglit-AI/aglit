@@ -54,6 +54,53 @@ const PROOF_KEYS = ['imageAssetUri', 'frameError'] as const;
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
+const asId = (value: unknown): string | undefined => {
+  if (typeof value === 'string' && value.trim()) {
+    return value.trim();
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(value);
+  }
+  return undefined;
+};
+
+const formatRoutingSuffix = (target: Record<string, unknown>): string => {
+  const tabId = asId(target.tabId) ?? asId(target.targetTabId);
+  const windowId = asId(target.windowId);
+  const parts: string[] = [];
+  if (tabId) {
+    parts.push(`tabId=${tabId}`);
+  }
+  if (windowId) {
+    parts.push(`windowId=${windowId}`);
+  }
+  return parts.length > 0 ? ` (${parts.join(', ')})` : '';
+};
+
+const formatTabInventory = (tabs: unknown): string => {
+  if (!Array.isArray(tabs) || tabs.length === 0) {
+    return '';
+  }
+  const ids = tabs.map((tab, index) => {
+    const record = isRecord(tab) ? tab : {};
+    return asId(record.tabId) ?? asId(record.id) ?? String(index);
+  });
+  const lines = tabs.map((tab, index) => {
+    const record = isRecord(tab) ? tab : {};
+    const tabId = asId(record.tabId) ?? asId(record.id) ?? String(index);
+    const windowId = asId(record.windowId);
+    const title =
+      typeof record.title === 'string' && record.title.trim() ? record.title.trim() : '';
+    const url = typeof record.url === 'string' && record.url.trim() ? record.url.trim() : '';
+    const active = record.isActive === true ? ' active' : '';
+    const windowPart = windowId ? ` windowId=${windowId}` : '';
+    const titlePart = title ? ` ${title}` : '';
+    const urlPart = url ? ` ${url}` : '';
+    return `- tabId=${tabId}${windowPart}${active}${titlePart}${urlPart}`;
+  });
+  return `\ntabIds: ${ids.join(', ')}\n${lines.join('\n')}`;
+};
+
 const copyDefined = (
   source: Record<string, unknown>,
   keys: readonly string[]
@@ -191,17 +238,17 @@ const summarize = (action: BrowserReadAction, value: unknown): string => {
   const result = isRecord(value) ? value : {};
   switch (action) {
     case 'navigate':
-      return `Navigated to ${typeof result.url === 'string' ? result.url : 'the requested page'}.`;
+      return `Navigated to ${typeof result.url === 'string' ? result.url : 'the requested page'}${formatRoutingSuffix(result)}.`;
     case 'list':
       return `Found ${typeof result.totalBrowsers === 'number' ? result.totalBrowsers : 0} browser session(s).`;
     case 'list_tabs':
-      return `Found ${typeof result.totalTabs === 'number' ? result.totalTabs : 0} browser tab(s).`;
+      return `Found ${typeof result.totalTabs === 'number' ? result.totalTabs : 0} browser tab(s).${formatTabInventory(result.tabs)}`;
     case 'list_windows':
       return `Found ${typeof result.totalWindows === 'number' ? result.totalWindows : 0} browser window(s).`;
     case 'list_history':
       return `Returned ${typeof result.returnedResults === 'number' ? result.returnedResults : 0} browser history item(s).`;
     case 'view':
-      return 'Captured the browser view.';
+      return `Captured the browser view${formatRoutingSuffix(result)}.`;
     case 'query_dom':
       return `DOM query returned ${typeof result.returnedCount === 'number' ? result.returnedCount : 0} match(es).`;
     case 'execute_javascript':
@@ -281,7 +328,13 @@ export function shapeBrowserReadResponse(
 
   return {
     content: [
-      { type: 'text', text: summarize(readAction, actionResult) },
+      {
+        type: 'text',
+        text: summarize(readAction, {
+          ...(isRecord(actionResult) ? actionResult : {}),
+          ...target,
+        }),
+      },
       ...(proof ? [proof] : []),
     ],
     isError: false,

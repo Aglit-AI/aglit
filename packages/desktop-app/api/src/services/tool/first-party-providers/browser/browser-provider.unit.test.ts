@@ -569,7 +569,10 @@ describe('BrowserProvider untargeted navigate session handling', () => {
     expect(context.tabId).toBeUndefined();
     expect(context.windowId).toBeUndefined();
     expect(result.content).toEqual([
-      { type: 'text', text: 'Found 1 browser tab(s).' },
+      {
+        type: 'text',
+        text: 'Found 1 browser tab(s).\ntabIds: 17\n- tabId=17 Aglit Workspace https://app.aglit.dev/',
+      },
       {
         type: 'resource_link',
         name: 'Browser frame',
