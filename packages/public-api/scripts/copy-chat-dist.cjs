@@ -8,19 +8,26 @@ const {
   readFileSync,
   writeFileSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   renameSync,
   utimesSync,
 } = require('fs');
+const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const {
+  rewriteRootServedRemoteAccessHtml,
+} = require('./remote-access-html-rewrite.cjs');
 
 const args = new Set(process.argv.slice(2));
 const repoRoot = path.resolve(__dirname, '../../..');
-const desktopDist = path.resolve(
+const defaultDesktopDist = path.resolve(
   __dirname,
   args.has('--dev') ? '../../desktop-app/dist-dev' : '../../desktop-app/dist'
 );
+let desktopDist = defaultDesktopDist;
+let isolatedDesktopBuildDir = null;
 const webAppPublicDir = path.resolve(__dirname, '../../web-app/public');
 const targetDirName =
   (args.has('--dev')
@@ -54,6 +61,14 @@ const removeDirectoryWithRetry = targetPath => {
     }
   }
 };
+const cleanupIsolatedDesktopBuild = () => {
+  if (!isolatedDesktopBuildDir) {
+    return;
+  }
+  removeDirectoryWithRetry(isolatedDesktopBuildDir);
+  isolatedDesktopBuildDir = null;
+};
+process.once('exit', cleanupIsolatedDesktopBuild);
 const shouldSkipBuild = process.env.AGLIT_SKIP_DESKTOP_CHAT_BUILD === '1';
 const shouldForceBuild = process.env.AGLIT_FORCE_DESKTOP_CHAT_BUILD === '1';
 const shouldForceProductionBuild = process.env.AGLIT_ALWAYS_BUILD_DESKTOP_CHAT === '1';
@@ -62,7 +77,11 @@ const retainedAssetMaxAgeMs = parsePositiveInt(
   72
 ) * 60 * 60 * 1000;
 const retainedAssetMaxBytes =
-  parsePositiveInt(process.env.AGLIT_REMOTE_ACCESS_ASSET_RETENTION_MB, 256) * 1024 * 1024;
+  parsePositiveInt(process.env.AGLIT_REMOTE_ACCESS_ASSET_RETENTION_MB, 64) * 1024 * 1024;
+const retainedAssetMaxFiles = parsePositiveInt(
+  process.env.AGLIT_REMOTE_ACCESS_ASSET_RETENTION_FILES,
+  600
+);
 
 function parsePositiveInt(value, fallback) {
   const parsed = Number.parseInt(String(value ?? ''), 10);
@@ -201,12 +220,11 @@ function getNewestMtime(rootPath) {
   return newest;
 }
 
-function isDesktopBundleStale() {
-  const desktopIndexPath = getDesktopDistIndex();
-  if (!desktopIndexPath) {
+function isBundleStale(bundleIndexPath) {
+  if (!bundleIndexPath) {
     return true;
   }
-  const bundleMtime = getFileMtime(desktopIndexPath);
+  const bundleMtime = getFileMtime(bundleIndexPath);
   const trackedInputs = [
     path.resolve(__dirname, '../../desktop-app/src'),
     path.resolve(__dirname, '../../desktop-app/public'),
@@ -216,6 +234,10 @@ function isDesktopBundleStale() {
     path.resolve(__dirname, '../../desktop-app/tsconfig.json'),
   ];
   return trackedInputs.some(inputPath => getNewestMtime(inputPath) > bundleMtime);
+}
+
+function isDesktopBundleStale() {
+  return isBundleStale(getDesktopDistIndex());
 }
 
 function bundlesMatch() {
@@ -308,6 +330,9 @@ function retainRecentVersionedAssets(previousOutputDir, nextOutputDir) {
   let retainedBytes = 0;
   let retainedCount = 0;
   for (const entry of candidates) {
+    if (retainedCount >= retainedAssetMaxFiles) {
+      break;
+    }
     const destinationPath = path.join(nextAssetsDir, entry.name);
     if (existsSync(destinationPath)) {
       continue;
@@ -330,16 +355,26 @@ function retainRecentVersionedAssets(previousOutputDir, nextOutputDir) {
   }
 }
 
+const publicBundleIsFresh =
+  !args.has('--dev') && Boolean(getPublicDistIndex()) && !isBundleStale(getPublicDistIndex());
 const shouldBuildDesktopBundle =
   !shouldSkipBuild &&
   (shouldForceBuild ||
     shouldForceProductionBuild ||
-    !hasUsableDesktopBundle() ||
-    isDesktopBundleStale());
+    (!publicBundleIsFresh && (!hasUsableDesktopBundle() || isDesktopBundleStale())));
 
 if (shouldBuildDesktopBundle) {
   const buildScript = args.has('--dev') ? 'build:ui:dev' : 'build:ui';
   console.log(`[copy-chat-dist] Building desktop chat bundle (${buildScript})...`);
+  if (!args.has('--dev')) {
+    isolatedDesktopBuildDir = mkdtempSync(
+      path.join(os.tmpdir(), 'aglit-remote-access-desktop-')
+    );
+    desktopDist = isolatedDesktopBuildDir;
+    console.log(
+      `[copy-chat-dist] Isolating production desktop output from live dev watchers: ${desktopDist}`
+    );
+  }
   const minimumOldSpaceMb = parsePositiveInt(
     process.env.AGLIT_REMOTE_CHAT_BUILD_MAX_OLD_SPACE_MB,
     3072
@@ -349,6 +384,15 @@ if (shouldBuildDesktopBundle) {
     // The outer managed rollout intentionally uses a small heap. The Vite chat build has a
     // higher measured floor, so inherit unrelated Node flags while raising any lower heap cap.
     NODE_OPTIONS: ensureMinimumOldSpace(process.env.NODE_OPTIONS, minimumOldSpaceMb),
+    ...(isolatedDesktopBuildDir
+      ? {
+          AGLIT_VITE_BUILD_OUT_DIR: isolatedDesktopBuildDir,
+          // Browser remote access only serves index.html. Electron's overlay entry points are
+          // built by the normal desktop/package workflow and needlessly enlarge this deploy's
+          // Rollup graph and peak memory when included here.
+          AGLIT_VITE_MAIN_ENTRY_ONLY: '1',
+        }
+      : {}),
   };
   const buildCommand = process.platform === 'win32' ? 'pnpm' : 'nice';
   const buildArgs =
@@ -386,9 +430,11 @@ if (shouldBuildDesktopBundle) {
   }
 } else if (shouldSkipBuild) {
   console.log('[copy-chat-dist] Skipping desktop chat build (AGLIT_SKIP_DESKTOP_CHAT_BUILD=1)');
-  if (!existsSync(desktopDist) && getPublicDistIndex()) {
-    console.log('[copy-chat-dist] Reusing existing chat-dist bundle');
+  if (getPublicDistIndex()) {
+    console.log('[copy-chat-dist] Reusing existing remote access bundle');
   }
+} else if (publicBundleIsFresh) {
+  console.log('[copy-chat-dist] Reusing current remote access bundle (UI sources unchanged)');
 } else if (hasUsableDesktopBundle()) {
   if (bundlesMatch()) {
     console.log('[copy-chat-dist] Using existing desktop bundle (already synced)');
@@ -401,7 +447,8 @@ if (shouldBuildDesktopBundle) {
   process.exit(1);
 }
 
-const reuseExistingChatDist = shouldSkipBuild && !existsSync(desktopDist) && getPublicDistIndex();
+const reuseExistingChatDist =
+  Boolean(getPublicDistIndex()) && (shouldSkipBuild || publicBundleIsFresh);
 
 if (!reuseExistingChatDist && !existsSync(desktopDist)) {
   console.error('[copy-chat-dist] Desktop dist not found at', desktopDist);
@@ -435,10 +482,11 @@ const rewriteRootServedRemoteAccessPageEntries = outputDir => {
       continue;
     }
     const originalHtml = readFileSync(htmlPath, 'utf8');
-    const rewrittenHtml = originalHtml
-      .replace(/(["'])\.\/assets\//g, `$1${REMOTE_ACCESS_PAGE_PREFIX}/assets/`)
-      .replace(/(["'])\/assets\//g, `$1${REMOTE_ACCESS_PAGE_PREFIX}/assets/`)
-      .replace(/(["'])\.\/favicon\.png/g, '$1/favicon.png');
+    // Vite's relative base is required for versioned chunks, but it also rewrites singleton
+    // public assets to route-relative URLs. On a concrete /devices/.../workspaces/... route that
+    // turns logo-icon.png into a protected scoped request before auth bootstrap. Keep chunks
+    // relative while pinning root-served branding assets to the metadata-free public origin.
+    const rewrittenHtml = rewriteRootServedRemoteAccessHtml(originalHtml);
     if (rewrittenHtml !== originalHtml) {
       writeFileSync(htmlPath, rewrittenHtml, 'utf8');
     }
@@ -631,3 +679,4 @@ if (!reuseExistingChatDist) {
 }
 
 console.log('[copy-chat-dist] Synced remote access bundle to', targetDir);
+cleanupIsolatedDesktopBuild();

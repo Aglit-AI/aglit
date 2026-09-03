@@ -528,14 +528,35 @@ const main = async () => {
   );
 
   const output = {
-    generatedAt: new Date().toISOString(),
     companies: dedupedCompanyEntries,
     workspaces: workspaceEntries,
     workspaceIdByVanityToken,
   };
 
-  await fs.writeFile(OUTPUT_PATH, `${JSON.stringify(output, null, 2)}\n`, 'utf8');
-  console.log(`Wrote ${workspaceEntries.length} workspace entries to ${OUTPUT_PATH}`);
+  const serializedOutput = `${JSON.stringify(output, null, 2)}\n`;
+  let existingOutput = null;
+  try {
+    existingOutput = await fs.readFile(OUTPUT_PATH, 'utf8');
+  } catch (error) {
+    if (error?.code !== 'ENOENT') {
+      throw error;
+    }
+  }
+  if (existingOutput === serializedOutput) {
+    console.log(
+      `Enterprise workspace snapshot already current (${workspaceEntries.length} entries): ${OUTPUT_PATH}`
+    );
+    return;
+  }
+
+  const temporaryOutputPath = `${OUTPUT_PATH}.${process.pid}.tmp`;
+  try {
+    await fs.writeFile(temporaryOutputPath, serializedOutput, 'utf8');
+    await fs.rename(temporaryOutputPath, OUTPUT_PATH);
+  } finally {
+    await fs.rm(temporaryOutputPath, { force: true });
+  }
+  console.log(`Updated ${workspaceEntries.length} workspace entries at ${OUTPUT_PATH}`);
 };
 
 await main();
