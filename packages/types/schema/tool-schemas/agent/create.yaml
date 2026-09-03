@@ -73,6 +73,9 @@ $defs:
         items:
           $ref: "#/$defs/AgentScenario"
         description: Scenarios.
+      providerSettings:
+        $ref: "#/$defs/ProviderModelSettings"
+        description: Chat and vision provider settings for the new agent.
     additionalProperties: false
   P1AgentCreateOutput:
     type: object

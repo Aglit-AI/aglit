@@ -72,7 +72,7 @@ export const TASK_RUNNER_AGENT: AgentConfig = {
   providerSettings: {
     chatProvider: 'aglit',
     chatModel: DEFAULT_AGLIT_MODEL,
-    reasoningEffort: 'xhigh',
+    reasoningEffort: 'high',
   },
   systemPrompt: `You are Aglit's hidden task runner agent.
 Execute the user's task objective directly and concisely.

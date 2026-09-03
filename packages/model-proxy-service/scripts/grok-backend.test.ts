@@ -6,9 +6,11 @@ import test from 'node:test';
 
 import {
   GROK_PROXY_MODEL_IDS,
+  isGrokProxyPostPath,
   isGrokRequestedModel,
   loadConfigFromEnv,
   resolveConfiguredGrokHomes,
+  rewriteGrokProxyPath,
 } from '../src/server.ts';
 
 test('identifies Grok model ids', () => {
@@ -16,6 +18,15 @@ test('identifies Grok model ids', () => {
   assert.equal(isGrokRequestedModel('GROK-4.5'), true);
   assert.equal(isGrokRequestedModel('gpt-5.6'), false);
   assert.equal(isGrokRequestedModel(null), false);
+});
+
+test('rewrites Codex native grok paths onto the xAI v1 API', () => {
+  assert.equal(rewriteGrokProxyPath('/backend-api/codex/chat/completions'), '/chat/completions');
+  assert.equal(rewriteGrokProxyPath('/backend-api/codex/responses'), '/responses');
+  assert.equal(rewriteGrokProxyPath('/v1/chat/completions'), '/chat/completions');
+  assert.equal(rewriteGrokProxyPath('/v1/responses'), '/responses');
+  assert.equal(isGrokProxyPostPath('/backend-api/codex/chat/completions'), true);
+  assert.equal(isGrokProxyPostPath('/backend-api/codex/models'), false);
 });
 
 test('loads Grok homes from env', () => {

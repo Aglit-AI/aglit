@@ -1721,7 +1721,11 @@ const handleGrokBackendProxyRequest = async (
       continue;
     }
 
-    const upstreamUrl = new URL(req.url || '/', `${grokApiBaseUrl}/`);
+    const requestUrl = new URL(req.url || '/', 'http://model-proxy.local');
+    const upstreamUrl = new URL(
+      `${rewriteGrokProxyPath(requestUrl.pathname)}${requestUrl.search}`,
+      `${grokApiBaseUrl}/`
+    );
     const headers = stripHopByHopHeaders(req.headers);
     headers.set('Authorization', `Bearer ${accessToken}`);
     headers.delete('chatgpt-account-id');
@@ -4528,6 +4532,34 @@ export const isGrokRequestedModel = (model: string | null | undefined): boolean 
   return model.trim().toLowerCase().startsWith('grok-');
 };
 
+export const rewriteGrokProxyPath = (pathname: string): string => {
+  const normalized = pathname.trim() || '/';
+  if (
+    normalized === '/backend-api/codex/chat/completions' ||
+    normalized === '/api/codex/chat/completions' ||
+    normalized === '/codex/chat/completions' ||
+    normalized === '/v1/chat/completions' ||
+    normalized === '/chat/completions'
+  ) {
+    return '/chat/completions';
+  }
+  if (
+    normalized === '/backend-api/codex/responses' ||
+    normalized === '/api/codex/responses' ||
+    normalized === '/codex/responses' ||
+    normalized === '/v1/responses' ||
+    normalized === '/responses'
+  ) {
+    return '/responses';
+  }
+  return normalized;
+};
+
+export const isGrokProxyPostPath = (pathname: string): boolean => {
+  const rewritten = rewriteGrokProxyPath(pathname);
+  return rewritten === '/chat/completions' || rewritten === '/responses';
+};
+
 const handleCodexModelsRequest = (res: ServerResponse, config?: ServiceConfig) => {
   const grokEnabled =
     Boolean(config?.grokApiKey?.trim()) ||
@@ -4800,6 +4832,26 @@ const handleProxyRequest = async (
     };
   }
 
+  const grokHomes = resolveConfiguredGrokHomes(config);
+  const grokEnabled = grokHomes.length > 0 || Boolean(config.grokApiKey?.trim());
+  if (
+    grokEnabled &&
+    isGrokRequestedModel(requestedModel) &&
+    req.method === 'POST' &&
+    isGrokProxyPostPath(requestPathname)
+  ) {
+    await handleGrokBackendProxyRequest(
+      req,
+      res,
+      forwardedBody,
+      config,
+      runtimeState,
+      responseMetrics,
+      attemptMetrics
+    );
+    return;
+  }
+
   if (config.backend === 'codex' && isNativeCodexRelayPath(requestPathname)) {
     await handleNativeCodexBackendRelayRequest(
       req,
@@ -4821,34 +4873,12 @@ const handleProxyRequest = async (
     return;
   }
 
-  const grokHomes = resolveConfiguredGrokHomes(config);
-  const grokEnabled = grokHomes.length > 0 || Boolean(config.grokApiKey?.trim());
   if (
     grokEnabled &&
     req.method === 'GET' &&
     (req.url === '/v1/models' || req.url?.startsWith('/v1/models?'))
   ) {
     handleCodexModelsRequest(res, config);
-    return;
-  }
-  if (
-    grokEnabled &&
-    isGrokRequestedModel(requestedModel) &&
-    req.method === 'POST' &&
-    (req.url === '/v1/responses' ||
-      req.url?.startsWith('/v1/responses?') ||
-      req.url === '/v1/chat/completions' ||
-      req.url?.startsWith('/v1/chat/completions?'))
-  ) {
-    await handleGrokBackendProxyRequest(
-      req,
-      res,
-      forwardedBody,
-      config,
-      runtimeState,
-      responseMetrics,
-      attemptMetrics
-    );
     return;
   }
 

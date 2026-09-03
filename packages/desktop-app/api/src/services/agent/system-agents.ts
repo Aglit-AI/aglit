@@ -7,6 +7,7 @@
 import type { AgentConfig } from '@aglit-ai/types';
 
 import { DefaultConfigurationService } from '../default-configuration-service';
+import { GROK_AGENT, GROK_AGENT_ID } from './system/grok-agent';
 
 export const VOICE_INTENT_CLASSIFIER_AGENT_ID = 'voice-intent-classifier';
 export const VISION_ANALYSIS_AGENT_ID = 'vision-analysis';
@@ -147,16 +148,20 @@ Rules:
 };
 
 function getManagedAgent(agentId: string): AgentConfig | null {
-  return (DefaultConfigurationService.getDefaultById('agents', agentId) as AgentConfig | null) ?? null;
+  return (
+    (DefaultConfigurationService.getDefaultById('agents', agentId) as AgentConfig | null) ?? null
+  );
 }
 
 /**
  * Get all system agents that should be registered at startup.
  */
 export function getSystemAgents(): AgentConfig[] {
-  const managedAgents = [getManagedAgent(GIZMO_AGENT_ID), getManagedAgent(MYRA_PERSONALIZATION_AGENT_ID)].filter(
-    (agent): agent is AgentConfig => Boolean(agent)
-  );
+  const managedAgents = [
+    getManagedAgent(GIZMO_AGENT_ID),
+    getManagedAgent(GROK_AGENT_ID) ?? GROK_AGENT,
+    getManagedAgent(MYRA_PERSONALIZATION_AGENT_ID),
+  ].filter((agent): agent is AgentConfig => Boolean(agent));
 
   return [
     VOICE_INTENT_CLASSIFIER_AGENT,

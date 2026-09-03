@@ -37,8 +37,24 @@ const MCP_TIMEOUT_MS = String(2147483647);
  * Grok Build native tools that would bypass Aglit's audited MCP path.
  * Keep MCP-backed p1_* tools as the execution surface.
  */
+const DEFAULT_GROK_CLI_MODEL_IDS = new Set(['grok-4.6', 'grok-4.6-build']);
+
+const resolveGrokCliModelFlag = (model: string | undefined): string[] => {
+  const trimmed = model?.trim();
+  if (!trimmed) {
+    return [];
+  }
+  // Session-scoped GROK_HOME often fails catalog refresh. Passing the CLI default
+  // id then errors with `unknown model id` and the process exits before the turn.
+  if (DEFAULT_GROK_CLI_MODEL_IDS.has(trimmed.toLowerCase())) {
+    return [];
+  }
+  return ['--model', trimmed];
+};
+
 export const GROK_NATIVE_DISALLOWED_TOOLS = [
   'run_terminal_command',
+  'run_terminal_cmd',
   'read_file',
   'search_replace',
   'list_dir',
@@ -46,6 +62,7 @@ export const GROK_NATIVE_DISALLOWED_TOOLS = [
   'todo_write',
   'kill_command_or_subagent',
   'get_command_or_subagent_output',
+  'memory_search',
   'scheduler_create',
   'scheduler_delete',
   'scheduler_list',
@@ -90,13 +107,63 @@ function escapeTomlString(value: string): string {
 }
 
 function copyFileIfMissing(source: string, dest: string): boolean {
-  if (!fs.existsSync(source) || fs.existsSync(dest)) {
+  return copyAuthFile(source, dest, { overwrite: false });
+}
+
+function copyAuthFile(source: string, dest: string, options: { overwrite: boolean }): boolean {
+  if (!fs.existsSync(source) || (!options.overwrite && fs.existsSync(dest))) {
     return false;
   }
   fs.mkdirSync(path.dirname(dest), { recursive: true, mode: 0o700 });
   fs.copyFileSync(source, dest);
+  fs.chmodSync(dest, 0o600);
   return true;
 }
+
+const parseGrokAuthExpiryMs = (authPath: string): number | null => {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(authPath, 'utf8')) as unknown;
+    if (!parsed || typeof parsed !== 'object') {
+      return null;
+    }
+    let latest: number | null = null;
+    for (const value of Object.values(parsed as Record<string, unknown>)) {
+      if (!value || typeof value !== 'object') {
+        continue;
+      }
+      const expiresAt = (value as { expires_at?: unknown }).expires_at;
+      if (typeof expiresAt !== 'string') {
+        continue;
+      }
+      const expiryMs = Date.parse(expiresAt);
+      if (!Number.isFinite(expiryMs)) {
+        continue;
+      }
+      latest = latest == null ? expiryMs : Math.max(latest, expiryMs);
+    }
+    return latest;
+  } catch {
+    return null;
+  }
+};
+
+const pickGrokAuthSource = (sourceDirs: string[]): string | null => {
+  const now = Date.now();
+  const existing = sourceDirs
+    .map(dir => path.join(dir, 'auth.json'))
+    .filter(candidate => fs.existsSync(candidate));
+  if (existing.length === 0) {
+    return null;
+  }
+  const unexpired = existing.filter(candidate => {
+    const expiryMs = parseGrokAuthExpiryMs(candidate);
+    return expiryMs == null || expiryMs > now;
+  });
+  const pool = unexpired.length > 0 ? unexpired : existing;
+  return [...pool].sort(
+    (left, right) => (parseGrokAuthExpiryMs(right) ?? 0) - (parseGrokAuthExpiryMs(left) ?? 0)
+  )[0];
+};
 
 function resolveSessionGrokHome(sessionPath: string): string {
   return path.join(sessionPath, '.grok-home');
@@ -104,39 +171,16 @@ function resolveSessionGrokHome(sessionPath: string): string {
 
 type GrokAglitProxyConfig = {
   token: string;
-  envKey: 'AGLIT_PUBLIC_API_ACCESS_TOKEN' | 'AGLIT_PROXY_DUMMY_TOKEN';
+  envKey: 'AGLIT_PUBLIC_API_ACCESS_TOKEN';
   baseUrl: string;
 };
 
-const DEFAULT_PUBLIC_GROK_PROXY_BASE_URL = 'https://app.aglit.ai/api/models/v1';
-const DEFAULT_LOCAL_GROK_PROXY_BASE_URL = 'http://127.0.0.1:49280/v1';
-
 export const resolveGrokAglitProxyConfig = (
-  env?: Record<string, string | undefined> | NodeJS.ProcessEnv | null
+  _env?: Record<string, string | undefined> | NodeJS.ProcessEnv | null
 ): GrokAglitProxyConfig | null => {
-  if (!env) {
-    return null;
-  }
-  const publicToken = env.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim();
-  if (publicToken) {
-    return {
-      token: publicToken,
-      envKey: 'AGLIT_PUBLIC_API_ACCESS_TOKEN',
-      baseUrl: (env.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL || DEFAULT_PUBLIC_GROK_PROXY_BASE_URL)
-        .trim()
-        .replace(/\/+$/, ''),
-    };
-  }
-  const localToken = env.AGLIT_PROXY_DUMMY_TOKEN?.trim();
-  if (localToken) {
-    return {
-      token: localToken,
-      envKey: 'AGLIT_PROXY_DUMMY_TOKEN',
-      baseUrl: (env.AGLIT_LOCAL_MODEL_PROXY_BASE_URL || DEFAULT_LOCAL_GROK_PROXY_BASE_URL)
-        .trim()
-        .replace(/\/+$/, ''),
-    };
-  }
+  // The Aglit public models proxy is Codex-backed. Pointing Grok CLI at it deletes grok.com
+  // OIDC, 404/403s the turn, and surfaces as "Grok is not signed in" even when a valid
+  // grok.com session exists. Grok always uses grok.com OIDC.
   return null;
 };
 
@@ -222,16 +266,16 @@ export class GrokAdapter implements ProviderAdapter {
         continue;
       }
       if (current === '--model' && i + 1 < providerArgs.length) {
-        modelArgs.push('--model', providerArgs[i + 1]);
+        modelArgs.push(...resolveGrokCliModelFlag(providerArgs[i + 1]));
         i += 1;
         continue;
       }
       if (current.startsWith('--model=')) {
-        modelArgs.push('--model', current.slice('--model='.length));
+        modelArgs.push(...resolveGrokCliModelFlag(current.slice('--model='.length)));
         continue;
       }
       if (current === '-m' && i + 1 < providerArgs.length) {
-        modelArgs.push('--model', providerArgs[i + 1]);
+        modelArgs.push(...resolveGrokCliModelFlag(providerArgs[i + 1]));
         i += 1;
         continue;
       }
@@ -244,9 +288,7 @@ export class GrokAdapter implements ProviderAdapter {
         process.env.XAI_MODEL ||
         process.env.AGLIT_MODEL
       )?.trim();
-      if (envModel) {
-        modelArgs.push('--model', envModel);
-      }
+      modelArgs.push(...resolveGrokCliModelFlag(envModel));
     }
 
     const headlessFlags = [
@@ -273,7 +315,7 @@ export class GrokAdapter implements ProviderAdapter {
     return {
       cliArgs,
       isInteractive,
-      interactivePreferred: true,
+      interactivePreferred: false,
       sandboxBehavior: 'bypass',
       promptText: prompt,
     };
@@ -281,8 +323,12 @@ export class GrokAdapter implements ProviderAdapter {
 
   async getCommandSpec(_nodeExecutable: string, sanitized: SanitizedArgs): Promise<CommandSpec> {
     const cliPath = this.cliPath;
+    const promptFlagIndex = sanitized.cliArgs.lastIndexOf('-p');
     console.log(`[GrokAdapter] getCommandSpec called`);
     console.log(`   Grok CLI path: ${cliPath}`);
+    console.log(
+      `   hasDashP=${promptFlagIndex >= 0} promptLength=${sanitized.promptText?.length ?? 0} interactive=${sanitized.isInteractive}`
+    );
     return {
       commandExecutable: cliPath,
       commandArgs: sanitized.cliArgs,
@@ -351,6 +397,7 @@ enabled = false
 command = "${escapeTomlString(nodeExecutable)}"
 args = [${mcpArgs}]
 enabled = true
+expose_image_base64 = true
 startup_timeout_sec = 60
 tool_timeout_sec = ${MAX_MCP_TIMEOUT_SEC}
 ${
@@ -406,7 +453,7 @@ ${mcpServers}`.trimStart();
         ''
       ).trim() || '49118';
     const localSdkHttpBaseUrl =
-      process.env.AGLIT_SDK_HTTP_BASE_URL?.trim() || `http://127.0.0.1:${stableSupervisorPort}`;
+      process.env.AGLIT_SDK_HTTP_BASE_URL?.trim() || `http://localhost:${stableSupervisorPort}`;
     const grokHomeDir = resolveSessionGrokHome(context.sessionPath);
     const hostHomeDir = os.homedir();
 
@@ -468,31 +515,48 @@ ${mcpServers}`.trimStart();
     }
 
     const destAuth = path.join(sessionHome, 'auth.json');
-    const useAglitModelProvider = Boolean(resolveGrokAglitProxyConfig(context?.env));
-    if (useAglitModelProvider) {
-      // Grok prefers a grok.com session JWT over env_key when auth.json exists.
-      // That JWT is not valid on the Aglit public model proxy and returns 403.
+    const hostGrokHome = path.join(os.homedir(), '.grok');
+    const appGrokHome = PathManager.getGrokHomeDir();
+    const seedSources = [appGrokHome, hostGrokHome];
+    const sourceAuth = pickGrokAuthSource(seedSources);
+    if (sourceAuth) {
       try {
-        if (fs.existsSync(destAuth)) {
-          fs.rmSync(destAuth, { force: true });
+        if (copyAuthFile(sourceAuth, destAuth, { overwrite: true })) {
+          console.log(`✅ [GrokAdapter] Seeded Grok auth from ${sourceAuth}`);
         }
       } catch (error) {
-        console.warn(`⚠️ [GrokAdapter] Failed to clear session Grok auth at ${destAuth}:`, error);
+        console.warn(`⚠️ [GrokAdapter] Failed to seed auth from ${sourceAuth}:`, error);
       }
-    } else {
-      const hostGrokHome = path.join(os.homedir(), '.grok');
-      const appGrokHome = PathManager.getGrokHomeDir();
-      const seedSources = [appGrokHome, hostGrokHome];
-      for (const sourceDir of seedSources) {
-        const sourceAuth = path.join(sourceDir, 'auth.json');
-        try {
-          if (copyFileIfMissing(sourceAuth, destAuth)) {
-            console.log(`✅ [GrokAdapter] Seeded Grok auth from ${sourceAuth}`);
-            break;
+      const appAuth = path.join(appGrokHome, 'auth.json');
+      if (path.resolve(sourceAuth) !== path.resolve(appAuth)) {
+        const appExpiryMs = parseGrokAuthExpiryMs(appAuth);
+        if (appExpiryMs == null || appExpiryMs <= Date.now()) {
+          try {
+            if (copyAuthFile(sourceAuth, appAuth, { overwrite: true })) {
+              console.log(`✅ [GrokAdapter] Refreshed expired app Grok auth from ${sourceAuth}`);
+            }
+          } catch (error) {
+            console.warn(
+              `⚠️ [GrokAdapter] Failed to refresh app Grok auth from ${sourceAuth}:`,
+              error
+            );
           }
-        } catch (error) {
-          console.warn(`⚠️ [GrokAdapter] Failed to seed auth from ${sourceAuth}:`, error);
         }
+      }
+    }
+    const destModelsCache = path.join(sessionHome, 'models_cache.json');
+    for (const sourceDir of seedSources) {
+      const sourceModelsCache = path.join(sourceDir, 'models_cache.json');
+      try {
+        if (copyFileIfMissing(sourceModelsCache, destModelsCache)) {
+          console.log(`✅ [GrokAdapter] Seeded Grok models cache from ${sourceModelsCache}`);
+          break;
+        }
+      } catch (error) {
+        console.warn(
+          `⚠️ [GrokAdapter] Failed to seed models cache from ${sourceModelsCache}:`,
+          error
+        );
       }
     }
 
@@ -511,23 +575,55 @@ ${mcpServers}`.trimStart();
   }
 
   attachImage(imagePath: string, mimeType: string, sanitizedArgs: SanitizedArgs): SanitizedArgs {
-    const promptIndex = sanitizedArgs.cliArgs.lastIndexOf('-p');
+    const cliArgs = [...sanitizedArgs.cliArgs];
+    let promptText = sanitizedArgs.promptText ?? '';
+
+    const promptIndex = cliArgs.lastIndexOf('-p');
+    if (promptIndex >= 0 && promptIndex + 1 < cliArgs.length) {
+      promptText = cliArgs[promptIndex + 1] ?? promptText;
+      cliArgs.splice(promptIndex, 2);
+    }
+
+    const promptJsonIndex = cliArgs.lastIndexOf('--prompt-json');
+    if (promptJsonIndex >= 0 && promptJsonIndex + 1 < cliArgs.length) {
+      cliArgs.splice(promptJsonIndex, 2);
+    }
+
     const imageHint = `Please inspect the attached image at ${imagePath} (${mimeType}).`;
-    if (promptIndex >= 0 && promptIndex + 1 < sanitizedArgs.cliArgs.length) {
-      const cliArgs = [...sanitizedArgs.cliArgs];
-      const existingPrompt = cliArgs[promptIndex + 1] ?? '';
-      cliArgs[promptIndex + 1] = `${imageHint}\n\n${existingPrompt}`.trim();
+    const textBlock = (promptText || imageHint).trim();
+    let imageData: string | null = null;
+    try {
+      imageData = fs.readFileSync(imagePath).toString('base64');
+    } catch (error) {
+      console.warn(
+        `[GrokAdapter] Failed to read image for prompt-json attach: ${imagePath}`,
+        error
+      );
+    }
+
+    if (!imageData) {
+      cliArgs.push('-p', textBlock);
       return {
         ...sanitizedArgs,
         cliArgs,
-        promptText: cliArgs[promptIndex + 1],
+        promptText: textBlock,
       };
     }
 
+    const promptJson = JSON.stringify([
+      { type: 'image', data: imageData, mimeType },
+      { type: 'text', text: textBlock },
+    ]);
+    cliArgs.push('--prompt-json', promptJson);
     return {
       ...sanitizedArgs,
-      cliArgs: [...sanitizedArgs.cliArgs, '-p', imageHint],
-      promptText: imageHint,
+      cliArgs,
+      promptText: textBlock,
+      imageAttachment: {
+        path: imagePath,
+        mimeType,
+        prompt: textBlock,
+      },
     };
   }
 
@@ -545,6 +641,14 @@ ${mcpServers}`.trimStart();
     runtime.stderrBuffer = '';
     runtime.deliveredResponse = false;
     this.streamSessions.delete(context.sessionId);
+    // Grok's first streaming-json lines are available_commands, which are not forwarded as
+    // session SSE. Emit a non-error start event so invokeSession does not treat a healthy
+    // spawn as a failed launch and restart/kill the CLI mid-turn.
+    context.safeWrite({
+      type: 'provider_invocation_started',
+      provider: 'grok',
+      sessionId: context.sessionId,
+    });
   }
 
   handleStdoutChunk(payload: StdoutChunkPayload, context: AdapterInvocationContext): void {

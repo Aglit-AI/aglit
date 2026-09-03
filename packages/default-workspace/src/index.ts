@@ -32,6 +32,7 @@ export {
   TASK_RUNNER_PROFILES,
 } from './agents/task-runner';
 export { GIZMO_AGENT, GIZMO_AGENT_ID } from './agents/gizmo';
+export { GROK_AGENT, GROK_AGENT_ID } from './agents/grok';
 export { DEFAULT_WORKSPACE_TASKS } from './tasks/index';
 export { DEFAULT_WORKSPACE_PACKAGE } from './manifest';
 
@@ -70,6 +71,7 @@ import {
   TASK_RUNNER_PROFILES,
 } from './agents/task-runner';
 import { GIZMO_AGENT, GIZMO_AGENT_ID } from './agents/gizmo';
+import { GROK_AGENT, GROK_AGENT_ID } from './agents/grok';
 import { ROOT_AGENT_CUSTOM_TOOLS } from './tools/root-agent-tools';
 
 export { MYRA_CUSTOM_TOOLS, MYRA_RANDOM_ART_STYLE_TOOL } from './tools/myra-tools';
@@ -122,6 +124,10 @@ export const DEFAULT_WORKSPACE_AGENTS: Record<string, DefaultWorkspaceAgent> = {
   },
   [GIZMO_AGENT_ID]: {
     agent: GIZMO_AGENT,
+    profiles: ROOT_AGENT_PROFILES,
+  },
+  [GROK_AGENT_ID]: {
+    agent: GROK_AGENT,
     profiles: ROOT_AGENT_PROFILES,
   },
 };

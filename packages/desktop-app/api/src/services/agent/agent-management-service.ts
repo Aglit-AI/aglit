@@ -1231,10 +1231,6 @@ export class AgentManagementService {
   private sseResponseRegistry: Map<string, Response> = new Map();
   private toolExecutionFileMap: Map<string, string> = new Map();
   private activeToolExecutions: Map<string, Map<string, AbortController>> = new Map();
-  private activeToolExecutionMetadata = new Map<
-    string,
-    { sessionId: string; toolName: string | null; action: string | null; startedAt: number }
-  >();
   private agentsReloadInFlight: Promise<void> | null = null;
   private rootAgentSyncInFlight: Promise<void> | null = null;
   private systemAgentsSyncInFlight: Promise<void> | null = null;
@@ -2272,7 +2268,9 @@ export class AgentManagementService {
         JSON.stringify(current.examplePhrases ?? []) !==
           JSON.stringify(packagedAgent.examplePhrases ?? []) ||
         JSON.stringify(current.introductionPhrases ?? []) !==
-          JSON.stringify(packagedAgent.introductionPhrases ?? []);
+          JSON.stringify(packagedAgent.introductionPhrases ?? []) ||
+        JSON.stringify(current.providerSettings ?? null) !==
+          JSON.stringify(packagedAgent.providerSettings ?? null);
 
       if (shouldRefresh) {
         this.userCreatedAgents.set(packagedAgent.id, {
@@ -7122,8 +7120,8 @@ export class AgentManagementService {
   private registerActiveToolExecution(
     sessionId: string | undefined,
     toolExecutionId: string | null,
-    toolName?: string,
-    toolArgs?: Record<string, any> | null
+    _toolName?: string,
+    _toolArgs?: Record<string, any> | null
   ): AbortController | null {
     if (!sessionId || !toolExecutionId) {
       return null;
@@ -7138,15 +7136,6 @@ export class AgentManagementService {
     }
     const controller = new AbortController();
     sessionMap.set(toolExecutionId, controller);
-    this.activeToolExecutionMetadata.set(toolExecutionId, {
-      sessionId,
-      toolName: typeof toolName === 'string' && toolName.trim() ? toolName.trim() : null,
-      action:
-        typeof toolArgs?.action === 'string' && toolArgs.action.trim()
-          ? toolArgs.action.trim()
-          : null,
-      startedAt: Date.now(),
-    });
     return controller;
   }
 
@@ -7159,40 +7148,12 @@ export class AgentManagementService {
     }
     const sessionMap = this.activeToolExecutions.get(sessionId);
     if (!sessionMap) {
-      this.activeToolExecutionMetadata.delete(toolExecutionId);
       return;
     }
     sessionMap.delete(toolExecutionId);
-    this.activeToolExecutionMetadata.delete(toolExecutionId);
     if (sessionMap.size === 0) {
       this.activeToolExecutions.delete(sessionId);
     }
-  }
-
-  /**
-   * Deployment drain accounting must include tools between provider turns. A generation is not
-   * idle merely because its provider registry is temporarily empty while an approved tool is
-   * still executing.
-   */
-  public getActiveToolExecutionCount(): number {
-    let count = 0;
-    for (const sessionMap of this.activeToolExecutions.values()) {
-      count += sessionMap.size;
-    }
-    return count;
-  }
-
-  /** Loopback-only deployment diagnostics; never include tool arguments or credentials. */
-  public getActiveToolExecutionSummaries(): Array<{
-    toolExecutionId: string;
-    sessionId: string;
-    toolName: string | null;
-    action: string | null;
-    startedAt: number;
-  }> {
-    return Array.from(this.activeToolExecutionMetadata.entries()).map(
-      ([toolExecutionId, metadata]) => ({ toolExecutionId, ...metadata })
-    );
   }
 
   /**
@@ -7311,7 +7272,6 @@ export class AgentManagementService {
       try {
         controller.abort(new ToolExecutionCancelledError(reason));
         sessionMap.delete(toolExecutionId);
-        this.activeToolExecutionMetadata.delete(toolExecutionId);
         cancelled += 1;
       } catch (error) {
         console.warn('⚠️ [AgentManagementService] Failed to abort tool execution:', error);

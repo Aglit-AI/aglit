@@ -344,9 +344,9 @@ cat > "$plist" <<PLIST
     <key>MODEL_PROXY_CODEX_HOME</key>
     <string>/Users/aglit/.codex</string>
     <key>MODEL_PROXY_GROK_HOME</key>
-    <string>/Users/aglit/.grok</string>
+    <string>/Users/aglit/grok-shiki</string>
     <key>MODEL_PROXY_GROK_HOMES</key>
-    <string>/Users/aglit/.grok</string>
+    <string>/Users/aglit/grok-shiki:/Users/aglit/.grok</string>
 PLIST
 if [ -n "$configured_codex_homes" ]; then
   printf '    <key>MODEL_PROXY_CODEX_HOMES</key>\n' >> "$plist"

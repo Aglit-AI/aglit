@@ -13,7 +13,19 @@ import {
   areAutomaticSpokenRepliesEnabled,
   buildAutomaticSpokenReplyInstruction,
 } from './automatic-spoken-replies';
+import { resolveEnterpriseAgentDisplayName } from './enterprise-agent-display-name';
 import { ROOT_AGENT_ID } from './system/root-agent';
+
+function resolvePromptAgentDisplayName(
+  agent: Pick<AgentConfig, 'id' | 'name'>
+): string | undefined {
+  const enterpriseName = resolveEnterpriseAgentDisplayName(agent.id);
+  if (enterpriseName) {
+    return enterpriseName;
+  }
+  const trimmedName = typeof agent.name === 'string' ? agent.name.trim() : '';
+  return trimmedName.length > 0 ? trimmedName : undefined;
+}
 
 /**
  * Information about an open application window for inclusion in system prompt
@@ -29,9 +41,9 @@ export interface OpenAppInfo {
 
 // Shared respond_to_user tool description
 const FINALIZE_MESSAGE_DESCRIPTION =
-  'Call p1_system respond_to_user with summary and followUpSuggestions (1-6). finalMessage is the only user-visible output. The tool remains unresolved while the same session waits for the user; its eventual result contains the next user message, which you must handle as the next turn. Image proof is required when the session contains tracked todos and optional for ordinary conversation or simple replies. Include proof when it materially helps the user; never capture irrelevant proof merely to respond. When proof is used, inspect the exact agent/session-scoped image first and provide proof.imageAssetUri. Never use an inferred ambient/latest stream frame.';
+  'Call p1_system respond_to_user with summary and followUpSuggestions (1-6). finalMessage is the only user-visible output. The tool remains unresolved while the same session waits for the user; its eventual result contains the next user message, which you must handle as the next turn. Scoped media proof is required when the session contains tracked todos and optional for ordinary conversation or simple replies. Include proof when it materially helps the user; never capture irrelevant proof merely to respond. When proof is used, inspect the exact agent/session-scoped image, video, audio, or file first and provide proof.assetUri (proof.imageAssetUri remains a legacy image-only alias). You may provide proof.thumbnailAssetUri; otherwise the runtime uses the image itself, extracts a video frame, or generates an image card for audio/other files so image-only notifications still have a preview. Never use an inferred ambient/latest stream frame.';
 const FINALIZE_MESSAGE_DESCRIPTION_COMPACT =
-  'Call p1_system respond_to_user with summary and followUpSuggestions. It waits in the same session and returns the next user message. Image proof is required for todo-backed completion and otherwise optional; never capture irrelevant proof for simple replies.';
+  'Call p1_system respond_to_user with summary and followUpSuggestions. It waits in the same session and returns the next user message. Scoped media proof is required for todo-backed completion and otherwise optional; image-only notification previews are derived automatically.';
 
 // Shared memory guideline description
 const MEMORY_GUIDELINES =
@@ -59,6 +71,9 @@ const RESOURCE_HEALTH_GUIDANCE =
 
 const RICH_MEDIA_PROOF_INSTRUCTION =
   'Rich-media proof: Match proof media to the outcome and use the richest practical evidence. Record video for interactive features, multi-step workflows, animation, streaming, gestures/input, reconnect behavior, and any result whose correctness depends on a sequence over time. Use a fresh inspected image for a simple static state, smaller visual change, or final rendered snapshot. For created artifacts, include a rendered preview and the underlying deliverable. A still image does not prove a behavioral sequence, and logs or prose do not replace visible proof.';
+
+const DEBUGGING_REPRO_GUIDANCE =
+  'Debug repro bar: For any user-visible product bug, open the actual affected surface first and reproduce the issue before reading source. Capture that repro as an image or a video. Use a still image only for a static end state. For flicker, jump, reorder, remount, or anything that happens over time, record a video of the issue and identify the exact frame that shows it. Do not start from git, grep, filename citations, or hypothesized code paths. Code is for after that live repro. Completion proof of a diagnosis or fix must be that image or recording of the live product; the verifier will reject source, diffs, tests, and logs as that proof and will tell you to recapture the live surface, for example the visible order, timestamps, or flicker frame.';
 
 const BACKGROUND_UI_SAFETY_GUIDANCE =
   "UI BACKGROUND SAFETY: Unless the user explicitly asks to focus, foreground, or take over an app, keep browser, custom-web, and desktop work background-scoped. Never use terminal or shell commands, osascript, JXA, Swift/CGEvent helpers, xdotool, deep links, or OS open commands to click, type, activate an app, focus a window, or switch tabs; those paths bypass the product background-targeting contract and can steal the user's focus. Use the canonical browser or desktop tool with an explicit tab/window target. Read-only view and capture actions must remain non-activating. If a required interaction cannot be delivered to the background target, report that blocker instead of silently bringing another app or tab forward.";
@@ -1089,7 +1104,7 @@ export function buildSystemPromptWithAssets(
       : null;
   const executeToolsGuidance = 'execute_tools is disabled; call tools directly.';
   const chatTitleGuidance =
-    'On the first tool call, set a specific chat title. Create a Task only for genuinely trackable work and reuse matching active work.';
+    'On the first tool call, set a specific chat title. Create a Task for research, debugging, investigation, feature work, bug fixes, delegated work, and other trackable work; reuse matching active work. Keep createTask false only for super-simple chats such as greetings, time checks, and capability descriptions.';
   const appToolDiscoveryGuidance = 'App tools appear only when installed.';
   const customToolRoutingGuidance =
     'For app/site work, prefer the matching custom tool; use the browser when none exists.';
@@ -1108,7 +1123,7 @@ export function buildSystemPromptWithAssets(
     'Every tool call needs a 2-4 word user-facing reason and a 0-100 risk score (read/setup 0-25, reversible edits 26-75, consequential external actions 76-100). Add a direct approval request only when approval is required.',
     'Use respond_to_user to display a reply, or request_clarification when unresolved work truly needs user input. Approvals, clarification, and respond_to_user all remain unresolved in the same invocation until the user acts; then the tool returns the approval result or next user message. Add no second wait and never treat these interactions as provider termination.',
     'Use short imperative todos only for multi-step work. Complete them promptly with matching inspected proof; visible outcomes need fresh visual proof.',
-    'Use Tasks for workspace-visible or delegated work and reuse matching active work instead of creating duplicates.',
+    'Use Tasks for research, debugging, investigation, workspace-visible feature work, or delegated work and reuse matching active work instead of creating duplicates. Keep createTask false only for super-simple chats such as greetings, time checks, and capability descriptions.',
     'PENDING_EXECUTION means still running. Wait for it; do not duplicate, finalize, or cancel it. Repair transient runtime failures and retry.',
   ].join(' ');
   const parts: string[] = [];
@@ -1124,6 +1139,7 @@ export function buildSystemPromptWithAssets(
   parts.push(APPROVAL_NOT_CLARIFICATION_GUIDANCE);
   parts.push(RESOURCE_HEALTH_GUIDANCE);
   parts.push(RICH_MEDIA_PROOF_INSTRUCTION);
+  parts.push(DEBUGGING_REPRO_GUIDANCE);
   parts.push(BACKGROUND_UI_SAFETY_GUIDANCE);
   parts.push(WINDOWS_STREAM_REPAIR_GUIDANCE);
   parts.push(appToolDiscoveryGuidance);
@@ -1140,8 +1156,15 @@ export function buildSystemPromptWithAssets(
   parts.push(toolResultInspectionGuidance);
   // parts.push(terminalWorkflowChecklist);
 
-  // Include the agent's identity
+  // Include the agent's identity. Managed devices such as Agle/Iris must use
+  // the resolved device display name rather than the default Lucas name.
   parts.push(`Your agent id is ${agent.id}`);
+  const displayName = resolvePromptAgentDisplayName(agent);
+  if (displayName) {
+    parts.push(
+      `Your name is ${displayName}. Introduce yourself and refer to yourself as ${displayName}. Do not call yourself Lucas unless that is your name.`
+    );
+  }
 
   // Add user info early so the agent knows who it's talking to
   if (userInfoSection) {

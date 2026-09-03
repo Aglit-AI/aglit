@@ -60,6 +60,44 @@ const buildLookupCandidates = (agentId: string): string[] => {
   return [...candidates];
 };
 
+const MANAGED_DEVICE_AGENT_ID_PATTERN = /^aglit-([a-z0-9]+)(?:-agent)?$/i;
+
+const titleCaseAgentId = (agentId: string): string =>
+  agentId
+    .split('-')
+    .filter(Boolean)
+    .map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
+    .join(' ');
+
+export function resolveManagedDeviceAgentDisplayName(
+  agentId: string | null | undefined
+): string | undefined {
+  if (typeof agentId !== 'string') {
+    return undefined;
+  }
+  const match = agentId.trim().match(MANAGED_DEVICE_AGENT_ID_PATTERN);
+  const deviceSlug = match?.[1]?.trim().toLowerCase();
+  if (!deviceSlug || deviceSlug === 'ai') {
+    return undefined;
+  }
+  return deviceSlug.charAt(0).toUpperCase() + deviceSlug.slice(1);
+}
+
+export function isSlugDerivedAgentDisplayName(
+  agentId: string | null | undefined,
+  agentName: string | null | undefined
+): boolean {
+  if (typeof agentId !== 'string' || typeof agentName !== 'string') {
+    return false;
+  }
+  const trimmedName = agentName.trim();
+  const trimmedId = agentId.trim();
+  if (!trimmedName || !trimmedId) {
+    return false;
+  }
+  return trimmedName.toLowerCase() === titleCaseAgentId(trimmedId).toLowerCase();
+}
+
 export function resolveEnterpriseAgentDisplayName(
   agentId: string | null | undefined
 ): string | undefined {
@@ -74,5 +112,5 @@ export function resolveEnterpriseAgentDisplayName(
     }
   }
 
-  return undefined;
+  return resolveManagedDeviceAgentDisplayName(agentId);
 }

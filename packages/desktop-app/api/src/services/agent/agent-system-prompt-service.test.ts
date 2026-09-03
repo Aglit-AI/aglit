@@ -98,6 +98,11 @@ describe('agent system prompt tool approval guidance', () => {
     expect(prompt).toContain('Record video for interactive features, multi-step workflows');
     expect(prompt).toContain('Use a fresh inspected image for a simple static state');
     expect(prompt).toContain('A still image does not prove a behavioral sequence');
+    expect(prompt).toContain('Debug repro bar');
+    expect(prompt).toContain('Capture that repro as an image or a video');
+    expect(prompt).toContain(
+      'record a video of the issue and identify the exact frame that shows it'
+    );
     expect(prompt).toContain('WINDOWS/Iris stream repair gate');
     expect(prompt).toContain('ports 49117, 49118, and 49119');
     expect(prompt).toContain('real WebRTC frame or exact host/browser evidence');
@@ -582,5 +587,56 @@ describe('agent system prompt tool approval guidance', () => {
     expect(rootPrompt).toContain('permission, clipboard, file-picker, security, approval');
     expect(rootPrompt).toContain("retry with the target's native browser/app controls first");
     expect(customPrompt).not.toContain('BROWSER/APP INPUT RECOVERY');
+  });
+});
+
+describe('agent system prompt identity and task creation', () => {
+  it('injects managed device names instead of Lucas', () => {
+    const aglePrompt = buildSystemPromptWithAssets({
+      id: 'aglit-agle-agent',
+      name: 'Lucas',
+      systemPrompt: '',
+      toolIds: [],
+    } as any);
+    const irisPrompt = buildSystemPromptWithAssets({
+      id: 'aglit-iris-agent',
+      name: 'Lucas',
+      systemPrompt: '',
+      toolIds: [],
+    } as any);
+
+    expect(aglePrompt).toContain('Your name is Agle.');
+    expect(aglePrompt).toContain('refer to yourself as Agle');
+    expect(aglePrompt).not.toContain('Your name is Lucas.');
+    expect(irisPrompt).toContain('Your name is Iris.');
+    expect(irisPrompt).not.toContain('Your name is Lucas.');
+  });
+
+  it('keeps a personal assistant name when no device mapping exists', () => {
+    const prompt = buildSystemPromptWithAssets({
+      id: ROOT_AGENT_ID,
+      name: 'Lucas',
+      systemPrompt: '',
+      toolIds: [],
+    } as any);
+
+    expect(prompt).toContain('Your name is Lucas.');
+  });
+
+  it('creates tasks for research and debug work, not super-simple chats', () => {
+    const prompt = buildSystemPromptWithAssets({
+      id: ROOT_AGENT_ID,
+      name: 'Agle',
+      systemPrompt: '',
+      toolIds: [],
+    } as any);
+
+    expect(prompt).toContain(
+      'Create a Task for research, debugging, investigation, feature work, bug fixes, delegated work, and other trackable work'
+    );
+    expect(prompt).toContain(
+      'Keep createTask false only for super-simple chats such as greetings, time checks, and capability descriptions'
+    );
+    expect(prompt).not.toContain('Create a Task only for genuinely trackable work');
   });
 });

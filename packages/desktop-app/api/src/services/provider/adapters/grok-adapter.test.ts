@@ -38,14 +38,76 @@ describe('GrokAdapter', () => {
     const sanitized = adapter.sanitizeArgs([], 'List available tools');
 
     expect(sanitized.isInteractive).toBe(false);
+    expect(sanitized.interactivePreferred).toBe(false);
     expect(sanitized.cliArgs).toContain('--output-format');
     expect(sanitized.cliArgs).toContain('streaming-json');
     expect(sanitized.cliArgs).toContain('--always-approve');
     expect(sanitized.cliArgs).toContain('--permission-mode');
     expect(sanitized.cliArgs).toContain('bypassPermissions');
     expect(sanitized.cliArgs).toContain('--disallowed-tools');
+    const disallowedIndex = sanitized.cliArgs.indexOf('--disallowed-tools');
+    expect(disallowedIndex).toBeGreaterThanOrEqual(0);
+    expect(sanitized.cliArgs[disallowedIndex + 1]).toContain('run_terminal_cmd');
+    expect(sanitized.cliArgs[disallowedIndex + 1]).toContain('run_terminal_command');
     expect(sanitized.cliArgs).toContain('-p');
     expect(sanitized.cliArgs.at(-1)).toBe('List available tools');
+  });
+
+  it('omits --model grok-4.6 so a session with an empty CLI catalog can still start', () => {
+    const adapter = new GrokAdapter();
+    const sanitized = adapter.sanitizeArgs(['--model', 'grok-4.6'], 'hi');
+    expect(sanitized.cliArgs).not.toContain('--model');
+    expect(sanitized.cliArgs).not.toContain('grok-4.6');
+  });
+
+  it('keeps explicit non-default Grok model flags', () => {
+    const adapter = new GrokAdapter();
+    const sanitized = adapter.sanitizeArgs(['--model', 'grok-4.5'], 'hi');
+    expect(sanitized.cliArgs).toContain('--model');
+    expect(sanitized.cliArgs).toContain('grok-4.5');
+  });
+
+  it('attaches images as ACP prompt-json content blocks instead of a path hint', () => {
+    const adapter = new GrokAdapter();
+    const sessionPath = makeTempDir('grok-adapter-image-');
+    const imagePath = path.join(sessionPath, 'pixel.png');
+    fs.writeFileSync(
+      imagePath,
+      Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+        'base64'
+      )
+    );
+
+    try {
+      const sanitized = adapter.sanitizeArgs([], 'What digits are in this image?');
+      const attached = adapter.attachImage(imagePath, 'image/png', sanitized);
+
+      expect(attached.cliArgs).not.toContain('-p');
+      expect(attached.cliArgs).toContain('--prompt-json');
+      const jsonIndex = attached.cliArgs.indexOf('--prompt-json');
+      const blocks = JSON.parse(attached.cliArgs[jsonIndex + 1] ?? '[]') as Array<
+        Record<string, unknown>
+      >;
+      expect(blocks).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: 'image',
+            mimeType: 'image/png',
+            data: expect.any(String),
+          }),
+          expect.objectContaining({
+            type: 'text',
+            text: 'What digits are in this image?',
+          }),
+        ])
+      );
+      expect(String(blocks.find(block => block.type === 'image')?.data ?? '')).toHaveLength(
+        fs.readFileSync(imagePath).toString('base64').length
+      );
+    } finally {
+      fs.rmSync(sessionPath, { recursive: true, force: true });
+    }
   });
 
   it('writes session-scoped MCP config with desktop approvals', () => {
@@ -63,6 +125,7 @@ describe('GrokAdapter', () => {
     }) as string;
 
     expect(config).toContain('[mcp_servers."aglit-aglit-lucas-agent"]');
+    expect(config).toContain('expose_image_base64 = true');
     expect(config).toContain('"--use-desktop-approvals"');
     expect(config).toContain('--agent-id');
     expect(config).toContain('aglit-lucas-agent');
@@ -73,7 +136,7 @@ describe('GrokAdapter', () => {
     expect(config).not.toContain('[model.');
   });
 
-  it('points Grok at the Aglit model proxy when a public proxy token is present', () => {
+  it('does not point Grok at the Aglit Codex model proxy when a public token is present', () => {
     const adapter = new GrokAdapter();
     const config = adapter.buildConfig({
       agentId: 'root-agent',
@@ -87,23 +150,51 @@ describe('GrokAdapter', () => {
       },
     }) as string;
 
-    expect(config).toContain('[endpoints]');
-    expect(config).toContain('models_base_url = "https://app.aglit.ai/api/models/v1"');
-    expect(config).toContain('[model."grok-4.6"]');
-    expect(config).toContain('base_url = "https://app.aglit.ai/api/models/v1"');
-    expect(config).toContain('env_key = ["XAI_API_KEY", "AGLIT_PUBLIC_API_ACCESS_TOKEN"]');
-    expect(config).toContain('api_backend = "responses"');
+    expect(config).not.toContain('[endpoints]');
+    expect(config).not.toContain('models_base_url');
+    expect(config).not.toContain('[model.');
+    expect(config).not.toContain('api_backend = "responses"');
   });
 
-  it('aliases the public proxy token onto XAI_API_KEY for Grok CLI auth', () => {
+  it('does not alias the public Codex proxy token onto Grok CLI auth', () => {
     const env = applyGrokAglitProxyProcessEnv({
       AGLIT_PUBLIC_API_ACCESS_TOKEN: 'token',
       AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: 'https://app.aglit.ai/api/models/v1',
     });
 
-    expect(env.XAI_API_KEY).toBe('token');
-    expect(env.GROK_CODE_XAI_API_KEY).toBe('token');
-    expect(env.GROK_MODELS_BASE_URL).toBe('https://app.aglit.ai/api/models/v1');
+    expect(env.XAI_API_KEY).toBeUndefined();
+    expect(env.GROK_CODE_XAI_API_KEY).toBeUndefined();
+    expect(env.GROK_MODELS_BASE_URL).toBeUndefined();
+  });
+
+  it('does not point Grok at the local Codex dummy proxy', () => {
+    const env = applyGrokAglitProxyProcessEnv({
+      AGLIT_PROXY_DUMMY_TOKEN: 'local-signed-proxy',
+      AGLIT_LOCAL_MODEL_PROXY_BASE_URL: 'http://127.0.0.1:55280/v1',
+    });
+
+    expect(env.XAI_API_KEY).toBeUndefined();
+    expect(env.GROK_CODE_XAI_API_KEY).toBeUndefined();
+    expect(env.GROK_MODELS_BASE_URL).toBeUndefined();
+  });
+
+  it('does not write Aglit proxy endpoints for the local dummy token', () => {
+    const adapter = new GrokAdapter();
+    const config = adapter.buildConfig({
+      agentId: 'root-agent',
+      sessionId: 'session-1',
+      commandPath: '/tmp/mcp-stdio-server.js',
+      projectPath: '/tmp/project',
+      env: {
+        AGLIT_PROXY_DUMMY_TOKEN: 'local-signed-proxy',
+        AGLIT_LOCAL_MODEL_PROXY_BASE_URL: 'http://127.0.0.1:55280/v1',
+        GROK_MODEL: 'grok-4.6',
+      },
+    }) as string;
+
+    expect(config).not.toContain('[endpoints]');
+    expect(config).not.toContain('[model.');
+    expect(config).not.toContain('models_base_url');
   });
 
   it('omits MCP servers when tools are disabled', () => {
@@ -146,20 +237,132 @@ describe('GrokAdapter', () => {
     }
   });
 
-  it('clears session auth.json when the Aglit model proxy token is present', () => {
+  it('still seeds grok.com auth when only the local dummy proxy token is present', () => {
+    const adapter = new GrokAdapter();
+    const sessionPath = makeTempDir('grok-adapter-dummy-');
+    const hostAuthPath = path.join(os.homedir(), '.grok', 'auth.json');
+    const hadHostAuth = fs.existsSync(hostAuthPath);
+    const appGrokHome = path.join(os.tmpdir(), 'aglit-grok-home');
+    const appModelsCache = path.join(appGrokHome, 'models_cache.json');
+    fs.mkdirSync(appGrokHome, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(appModelsCache, '{"models":{"grok-4.6":{}}}', 'utf8');
+
+    if (!hadHostAuth) {
+      fs.mkdirSync(path.dirname(hostAuthPath), { recursive: true, mode: 0o700 });
+      fs.writeFileSync(hostAuthPath, '{"test":true}', 'utf8');
+    }
+
+    try {
+      adapter.prepareSession('agent-test', 'session-test', sessionPath, sessionPath, {
+        env: { AGLIT_PROXY_DUMMY_TOKEN: 'local-signed-proxy' },
+      });
+      const seeded = path.join(sessionPath, '.grok-home', 'auth.json');
+      expect(fs.existsSync(seeded)).toBe(true);
+      expect(fs.existsSync(path.join(sessionPath, '.grok-home', 'models_cache.json'))).toBe(true);
+    } finally {
+      if (!hadHostAuth && fs.existsSync(hostAuthPath)) {
+        fs.rmSync(hostAuthPath, { force: true });
+      }
+      fs.rmSync(sessionPath, { recursive: true, force: true });
+      fs.rmSync(appModelsCache, { force: true });
+    }
+  });
+
+  it('still seeds grok.com auth when a public Codex proxy token is present', () => {
     const adapter = new GrokAdapter();
     const sessionPath = makeTempDir('grok-adapter-proxy-');
-    const sessionAuth = path.join(sessionPath, '.grok-home', 'auth.json');
-    fs.mkdirSync(path.dirname(sessionAuth), { recursive: true, mode: 0o700 });
-    fs.writeFileSync(sessionAuth, '{"https://auth.x.ai":{"key":"stale"}}', 'utf8');
+    const hostAuthPath = path.join(os.homedir(), '.grok', 'auth.json');
+    const hadHostAuth = fs.existsSync(hostAuthPath);
+    const previousHostAuth = hadHostAuth ? fs.readFileSync(hostAuthPath, 'utf8') : null;
+    fs.mkdirSync(path.dirname(hostAuthPath), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(
+      hostAuthPath,
+      JSON.stringify({
+        'https://auth.x.ai::test': {
+          email: 'host@example.com',
+          expires_at: '2099-01-01T00:00:00.000Z',
+        },
+      }),
+      'utf8'
+    );
 
     try {
       adapter.prepareSession('agent-test', 'session-test', sessionPath, sessionPath, {
         env: { AGLIT_PUBLIC_API_ACCESS_TOKEN: 'token' },
       });
-      expect(fs.existsSync(sessionAuth)).toBe(false);
+      const sessionAuth = path.join(sessionPath, '.grok-home', 'auth.json');
+      expect(fs.existsSync(sessionAuth)).toBe(true);
+      expect(JSON.parse(fs.readFileSync(sessionAuth, 'utf8'))).toEqual(
+        expect.objectContaining({
+          'https://auth.x.ai::test': expect.objectContaining({ email: 'host@example.com' }),
+        })
+      );
     } finally {
+      if (previousHostAuth == null) {
+        fs.rmSync(hostAuthPath, { force: true });
+      } else {
+        fs.writeFileSync(hostAuthPath, previousHostAuth, 'utf8');
+      }
       fs.rmSync(sessionPath, { recursive: true, force: true });
+    }
+  });
+
+  it('prefers unexpired host grok.com auth over expired app grok-home auth', () => {
+    const adapter = new GrokAdapter();
+    const sessionPath = makeTempDir('grok-adapter-unexpired-');
+    const appGrokHome = path.join(os.tmpdir(), 'aglit-grok-home');
+    const hostAuthPath = path.join(os.homedir(), '.grok', 'auth.json');
+    const hadHostAuth = fs.existsSync(hostAuthPath);
+    const previousHostAuth = hadHostAuth ? fs.readFileSync(hostAuthPath, 'utf8') : null;
+    fs.mkdirSync(appGrokHome, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(
+      path.join(appGrokHome, 'auth.json'),
+      JSON.stringify({
+        'https://auth.x.ai::expired': {
+          email: 'expired@example.com',
+          expires_at: '2020-01-01T00:00:00.000Z',
+        },
+      }),
+      'utf8'
+    );
+    fs.mkdirSync(path.dirname(hostAuthPath), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(
+      hostAuthPath,
+      JSON.stringify({
+        'https://auth.x.ai::fresh': {
+          email: 'fresh@example.com',
+          expires_at: '2099-01-01T00:00:00.000Z',
+        },
+      }),
+      'utf8'
+    );
+
+    try {
+      adapter.prepareSession('agent-test', 'session-test', sessionPath, sessionPath);
+      const seeded = JSON.parse(
+        fs.readFileSync(path.join(sessionPath, '.grok-home', 'auth.json'), 'utf8')
+      );
+      expect(seeded).toEqual(
+        expect.objectContaining({
+          'https://auth.x.ai::fresh': expect.objectContaining({ email: 'fresh@example.com' }),
+        })
+      );
+      const refreshedAppAuth = JSON.parse(
+        fs.readFileSync(path.join(appGrokHome, 'auth.json'), 'utf8')
+      );
+      expect(refreshedAppAuth).toEqual(
+        expect.objectContaining({
+          'https://auth.x.ai::fresh': expect.objectContaining({ email: 'fresh@example.com' }),
+        })
+      );
+    } finally {
+      if (previousHostAuth == null) {
+        fs.rmSync(hostAuthPath, { force: true });
+      } else {
+        fs.writeFileSync(hostAuthPath, previousHostAuth, 'utf8');
+      }
+      fs.rmSync(sessionPath, { recursive: true, force: true });
+      fs.rmSync(path.join(appGrokHome, 'auth.json'), { force: true });
     }
   });
 
@@ -195,6 +398,7 @@ describe('GrokAdapter', () => {
 
     expect(output.join('')).toBe('hello');
     expect(messages).toEqual(['hello']);
+    expect(writes.some(write => write.type === 'provider_invocation_started')).toBe(true);
     expect(writes.some(write => write.type === 'message_added')).toBe(true);
   });
 });

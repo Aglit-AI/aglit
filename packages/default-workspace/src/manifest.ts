@@ -1,6 +1,7 @@
 import { DEFAULT_BROWSER_PROFILE_IDS, MANAGED_BROWSER_PROFILE_DEFINITIONS } from '@aglit-ai/types';
 
 import { GIZMO_AGENT } from './agents/gizmo';
+import { GROK_AGENT } from './agents/grok';
 import {
   MYRA_PERSONALIZATION_AGENT,
   MYRA_PERSONALIZATION_PROFILES,
@@ -49,7 +50,7 @@ export const DEFAULT_WORKSPACE_PACKAGE = {
     ?.map(example => example.phrase)
     .filter((phrase): phrase is string => typeof phrase === 'string' && phrase.trim().length > 0),
   resources: {
-    agents: [ROOT_AGENT, GIZMO_AGENT, MYRA_PERSONALIZATION_AGENT, TASK_RUNNER_AGENT],
+    agents: [ROOT_AGENT, GIZMO_AGENT, GROK_AGENT, MYRA_PERSONALIZATION_AGENT, TASK_RUNNER_AGENT],
     tasks: DEFAULT_WORKSPACE_TASKS,
     customTools: [...ROOT_AGENT_CUSTOM_TOOLS, ...MYRA_CUSTOM_TOOLS],
     widgets: [],
