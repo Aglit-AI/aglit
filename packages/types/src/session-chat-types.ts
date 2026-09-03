@@ -529,13 +529,14 @@ export type SessionTodoCancelledType =
 
 /**
  * Proof that a todo was completed.
- * Proof is image-first and persists the canonical agent/session-scoped asset directly.
+ * The primary proof may be image, video, audio, or another scoped session asset.
+ * A separate image thumbnail is retained for image-only notifications and compact proof cards.
  * Legacy fields remain so existing stored todos can still render without migration.
  */
 export interface SessionTodoProof {
-  /** Stable proof identifier. New image-first records use the source image asset URI. */
+  /** Stable proof identifier. New media-proof records use the primary asset URI. */
   id: string;
-  /** Proof source label for display; new image-first records use visual_proof. */
+  /** Proof source label for display. */
   toolName: string;
   /** Human-readable display name for the tool */
   displayName?: string;
@@ -550,8 +551,14 @@ export interface SessionTodoProof {
    * Can be a session asset URI/path or absolute host path that resolves to a session asset.
    */
   framePath?: string;
-  /** Original image asset selected before an optional proof crop. */
+  /** Original image asset selected before an optional proof crop (legacy). */
   sourceFramePath?: string;
+  /** Canonical primary proof asset URI. */
+  assetUri?: string;
+  /** MIME type of the primary proof asset. */
+  mimeType?: string;
+  /** Image used for compact proof cards and image-only notification transports. */
+  thumbnailAssetUri?: string;
   /** Optional normalized crop applied to framePath. */
   boundingBox?: { x: number; y: number; width: number; height: number };
   /**
@@ -842,6 +849,7 @@ export interface SessionHistoryResponse {
 export interface ConversationSearchResult {
   sessionId: string;
   agentId: string;
+  agentName?: string;
   title: string;
   snippet: string; // Text snippet with match highlighted
   lastActivity: Date;

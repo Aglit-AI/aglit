@@ -94,15 +94,14 @@ describe('appendTodoProgressHint', () => {
     );
     expect(PROOF_QUALITY_HINT).toMatch(/black, blank, stale, ambiguous, or unrelated/i);
     expect(PROOF_QUALITY_HINT).toContain('do not use a random terminal snapshot as primary proof');
-    expect(PROOF_QUALITY_HINT).toContain('fresh screenshot, live frame, rendered preview');
-    expect(PROOF_QUALITY_HINT).toContain('open the exact proof asset');
-    expect(PROOF_QUALITY_HINT).toContain('inspect its pixels yourself');
-    expect(PROOF_QUALITY_HINT).toContain('notification and Tasks-page thumbnail');
+    expect(PROOF_QUALITY_HINT).toContain('fresh screenshot, live frame, or video');
+    expect(PROOF_QUALITY_HINT).toContain('inspect the exact primary proof asset');
+    expect(PROOF_QUALITY_HINT).toContain('notification and Tasks-page preview');
     expect(PROOF_QUALITY_HINT).toContain('prominent, unobscured, and readable when reduced');
-    expect(PROOF_QUALITY_HINT).toContain('tiny nested screens');
-    expect(PROOF_QUALITY_HINT).toContain('Recapture a clearer finished-state image');
+    expect(PROOF_QUALITY_HINT).toContain('Video proof automatically gets a frame thumbnail');
+    expect(PROOF_QUALITY_HINT).toContain('proof.thumbnailAssetUri');
     expect(PROOF_QUALITY_HINT).toContain('proof.boundingBox');
-    expect(PROOF_QUALITY_HINT).toContain('proof.imageAssetUri');
+    expect(PROOF_QUALITY_HINT).toContain('proof.assetUri');
   });
 
   it('always appends proof guidance outside the randomized reminder branches', () => {

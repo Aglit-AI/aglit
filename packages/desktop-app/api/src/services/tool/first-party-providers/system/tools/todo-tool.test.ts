@@ -22,6 +22,7 @@ import {
   isTerminalProofAsset,
   requiresFocusedPreviewCrop,
   requiresRenderedProductProof,
+  requiresTimeVaryingVideoProof,
   TodoTool,
 } from './todo-tool';
 
@@ -29,6 +30,12 @@ describe('TodoTool', () => {
   it('requires rendered product proof for fullscreen and other visible UI outcomes', () => {
     expect(requiresRenderedProductProof('Verify committed fullscreen fix')).toBe(true);
     expect(requiresRenderedProductProof('Run the regression unit tests')).toBe(false);
+  });
+
+  it('requires a screen recording for flicker and other time-varying visual outcomes', () => {
+    expect(requiresTimeVaryingVideoProof('Reproduce timestamp flicker')).toBe(true);
+    expect(requiresTimeVaryingVideoProof('Record reconnect jump')).toBe(true);
+    expect(requiresTimeVaryingVideoProof('Verify committed fullscreen fix')).toBe(false);
   });
 
   it('recognizes canonical terminal screenshot assets', () => {
@@ -257,7 +264,13 @@ describe('TodoTool', () => {
         ],
       }),
     } as any;
-    const notifyTodoCompleted = jest.fn().mockResolvedValue(undefined);
+    const proofVerification = {
+      verdict: 'pass' as const,
+      reason: 'The inspected proof directly demonstrates the completed item.',
+      missingEvidence: [],
+      verifierSessionId: 'proof-verifier-todo-test',
+    };
+    const notifyTodoCompleted = jest.fn().mockResolvedValue(proofVerification);
 
     const tool = new TodoTool(todoService, chatHistoryService, notifyTodoCompleted as any);
     const result = await tool.execute(
@@ -281,6 +294,9 @@ describe('TodoTool', () => {
       todoId,
       todoContent: completedTodo.content,
       completionSummary: 'Verified the mobile stream is visible and stable.',
+      assetUri: '/session-assets/agent-test/session-test/browser/tab-1/proof.png',
+      mimeType: 'image/png',
+      thumbnailAssetUri: '/session-assets/agent-test/session-test/browser/tab-1/proof.png',
       imageUrl: '/session-assets/agent-test/session-test/browser/tab-1/proof.png',
     });
     fs.rmSync(sessionPath, { recursive: true, force: true });
@@ -356,6 +372,52 @@ describe('TodoTool', () => {
           imageUrl: proofImageAssetUri,
         })
       );
+    } finally {
+      fs.rmSync(sessionPath, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects a still image as proof for a flicker todo', async () => {
+    const agentId = 'agent-test';
+    const sessionId = 'session-flicker-proof';
+    const todoId = 'todo-flicker';
+    const sessionPath = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-flicker-proof-'));
+    const proofPath = path.join(sessionPath, 'proofs', 'still.png');
+    fs.mkdirSync(path.dirname(proofPath), { recursive: true });
+    await sharp({ create: { width: 40, height: 40, channels: 3, background: '#ffffff' } })
+      .png()
+      .toFile(proofPath);
+    const imageAssetUri = `/session-assets/${agentId}/${sessionId}/proofs/still.png`;
+    const todoService = {
+      getSessionPath: jest.fn().mockReturnValue(sessionPath),
+      getItem: jest.fn().mockResolvedValue({
+        id: todoId,
+        content: 'Reproduce timestamp flicker',
+        status: 'pending',
+        type: 'todo',
+      }),
+      markTodoDone: jest.fn(),
+    } as any;
+
+    try {
+      const tool = new TodoTool(todoService, {} as any);
+      const result = await tool.execute(
+        {
+          action: 'mark_done',
+          todoId,
+          proof: { imageAssetUri },
+          completionSummary: 'The timestamps look stable in this screenshot.',
+        } as any,
+        { agentId, sessionId, id: 'exec-flicker-still' } as any
+      );
+
+      expect(result.isError).toBe(true);
+      expect((result.content as Array<{ text?: string }>)[0]).toEqual(
+        expect.objectContaining({
+          text: expect.stringContaining('primary proof must be a screen recording'),
+        })
+      );
+      expect(todoService.markTodoDone).not.toHaveBeenCalled();
     } finally {
       fs.rmSync(sessionPath, { recursive: true, force: true });
     }
@@ -688,7 +750,13 @@ describe('TodoTool', () => {
         cancelled: 0,
       }),
     } as any;
-    const notifyTodoCompleted = jest.fn().mockResolvedValue(undefined);
+    const proofVerification = {
+      verdict: 'pass' as const,
+      reason: 'The inspected proof directly demonstrates the completed item.',
+      missingEvidence: [],
+      verifierSessionId: 'proof-verifier-split-session',
+    };
+    const notifyTodoCompleted = jest.fn().mockResolvedValue(proofVerification);
     const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(userDataPath);
 
     try {
@@ -715,6 +783,13 @@ describe('TodoTool', () => {
       expect(notifyTodoCompleted).toHaveBeenCalledWith(
         expect.objectContaining({ imageUrl: proofImageAssetUri })
       );
+      expect((result as any)._meta?.result).toEqual(
+        expect.objectContaining({
+          status: 'completed',
+          proofVerification,
+        })
+      );
+      expect((result as any).content[0].text).toContain('Verifier accepted proof');
     } finally {
       userDataSpy.mockRestore();
       fs.rmSync(userDataPath, { recursive: true, force: true });
@@ -735,13 +810,13 @@ describe('TodoTool', () => {
       getSessionPath: jest.fn().mockReturnValue(sessionPath),
       getItem: jest.fn().mockResolvedValue({
         id: todoId,
-        content: 'Verify the reconnect workflow',
+        content: 'Verify the completed dialog',
         status: 'pending',
         type: 'todo',
       }),
       markTodoDone: jest.fn().mockResolvedValue({
         id: todoId,
-        content: 'Verify the reconnect workflow',
+        content: 'Verify the completed dialog',
         status: 'completed',
         type: 'todo',
       }),
@@ -765,7 +840,7 @@ describe('TodoTool', () => {
           action: 'mark_done',
           todoId,
           proof: { imageAssetUri: proofImageAssetUri },
-          completionSummary: 'Verified the reconnect workflow.',
+          completionSummary: 'Verified the completed dialog.',
         } as any,
         { agentId, sessionId, id: 'exec-rejected-proof' } as any
       );

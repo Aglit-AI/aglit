@@ -425,6 +425,10 @@ describe('ChatTool', () => {
     // Mock AgentManagementService
     mockAgentService = {
       getAgent: jest.fn().mockResolvedValue(mockAgentConfig),
+      resolvePendingApprovalFromUserMessage: jest.fn().mockResolvedValue({
+        handled: false,
+        success: false,
+      }),
     };
 
     // Mock SessionManager
@@ -2932,6 +2936,103 @@ describe('ChatTool', () => {
         type: 'text',
         text: expect.stringContaining('queued'),
       });
+    });
+
+    it('delivers a follow-up to a live request_clarification waiter without resuming', async () => {
+      const { invokeSession, hasProviderInvocationOwnerForSession } =
+        await import('../../../../chat/chat-orchestrator-service');
+      (hasProviderInvocationOwnerForSession as jest.Mock).mockReturnValue(true);
+      mockAgentService.resolvePendingApprovalFromUserMessage.mockResolvedValue({
+        handled: true,
+        success: true,
+        action: 'reply',
+      });
+
+      const result: CallToolResult = await chatTool.execute(
+        {
+          action: 'queue_message',
+          session_id: 'test-session-123',
+          message: 'Use the WIP base.',
+          resume_inactive_session: true,
+        } as any,
+        { agentId: 'test-agent', sessionId: 'test-session-123' }
+      );
+
+      expect(result.isError).toBe(false);
+      expect(mockAgentService.resolvePendingApprovalFromUserMessage).toHaveBeenCalledWith({
+        sessionId: 'test-session-123',
+        message: 'Use the WIP base.',
+        unknownIntentBehavior: 'ignore',
+      });
+      expect(invokeSession).not.toHaveBeenCalled();
+      expect(mockPendingUserMessageService.queue).toHaveBeenCalledWith(
+        'test-session-123',
+        'Use the WIP base.',
+        {
+          hiddenFromConversation: false,
+          source: 'queued_user_message',
+        }
+      );
+      expect(result.content[0]).toMatchObject({
+        type: 'text',
+        text: expect.stringContaining('delivered to the waiting request_clarification'),
+      });
+      expect(result._meta).toMatchObject({
+        deliveredToWaitingClarification: true,
+        resumedInactiveSession: false,
+      });
+    });
+
+    it('resumes a dead request_clarification session even when a zombie invocation still owns it', async () => {
+      const { invokeSession, hasProviderInvocationOwnerForSession } =
+        await import('../../../../chat/chat-orchestrator-service');
+      (hasProviderInvocationOwnerForSession as jest.Mock).mockReturnValue(true);
+      (invokeSession as jest.Mock).mockResolvedValueOnce(true);
+      mockAgentService.resolvePendingApprovalFromUserMessage.mockResolvedValue({
+        handled: false,
+        success: true,
+        action: 'reply',
+      });
+
+      const fsModule = jest.requireMock('fs') as typeof import('fs');
+      const existsSyncMock = fsModule.existsSync as jest.Mock;
+      const previousExistsSyncImpl = existsSyncMock.getMockImplementation();
+      existsSyncMock.mockImplementation((target: string) => {
+        if (target.includes('dead-clarify-session')) {
+          return true;
+        }
+        return previousExistsSyncImpl ? previousExistsSyncImpl(target) : false;
+      });
+      mockHasSessionTimelineEntries.mockImplementation((sessionPath: string) =>
+        sessionPath.includes('dead-clarify-session')
+      );
+
+      const result: CallToolResult = await chatTool.execute(
+        {
+          action: 'queue_message',
+          agent_id: 'test-agent',
+          session_id: 'dead-clarify-session',
+          message: 'hello?',
+          resume_inactive_session: true,
+        } as any,
+        { agentId: 'root-agent', sessionId: 'dead-clarify-session' }
+      );
+
+      expect(result.isError).toBe(false);
+      expect(invokeSession).toHaveBeenCalledWith(
+        expect.objectContaining({
+          agentId: 'test-agent',
+          sessionId: 'dead-clarify-session',
+          query: 'hello?',
+        })
+      );
+      expect(mockPendingUserMessageService.queue).not.toHaveBeenCalled();
+      expect(result._meta).toMatchObject({
+        deliveredToWaitingClarification: false,
+        resumedInactiveSession: true,
+      });
+
+      existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
     });
 
     it('should require session_id for queue_message', async () => {

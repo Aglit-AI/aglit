@@ -254,6 +254,8 @@ describe('CustomTool describe ranking', () => {
             text: JSON.stringify({
               success: true,
               response: 'x'.repeat(20_000),
+              tabId: 694851765,
+              windowId: '694851740',
               attachments: [attachmentPath],
             }),
           },
@@ -274,10 +276,69 @@ describe('CustomTool describe ranking', () => {
     expect(payload.assets).toEqual([attachmentPath]);
     expect(payload.result).toEqual(
       expect.objectContaining({
+        tabId: 694851765,
+        windowId: '694851740',
         attachments: [attachmentPath],
         assets: [attachmentPath],
       })
     );
+    expect(result._meta).toEqual(
+      expect.objectContaining({
+        tabId: '694851765',
+        windowId: '694851740',
+      })
+    );
+  });
+
+  it('keeps tabId before oversized response text in compacted invoke output', async () => {
+    const mockLocalToolsProviderService = {
+      getCustomTools: jest.fn().mockResolvedValue([]),
+      getCustomTool: jest.fn().mockResolvedValue({
+        id: 'custom_web_chatgpt',
+        tool: { name: 'ChatGPT' },
+      }),
+      executeTool: jest.fn().mockResolvedValue({
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              success: true,
+              response: 'x'.repeat(20_000),
+              tabId: 694851765,
+              windowId: '694851740',
+            }),
+          },
+        ],
+        isError: false,
+      }),
+    };
+    const tool = new CustomTool(mockLocalToolsProviderService as any, mockMetricsService as any);
+
+    const result = await tool.execute({
+      action: 'invoke',
+      x_aglit_tool_name: 'custom_web_chatgpt',
+      payload: { action: 'send_message' },
+    });
+    const compactText = String(
+      result.content?.[0] && 'text' in result.content[0] ? result.content[0].text : ''
+    );
+    const payload = parseFirstResult(result);
+
+    expect(payload.resultTruncated).toBe(true);
+    expect(payload.result).toEqual(
+      expect.objectContaining({
+        tabId: 694851765,
+        windowId: '694851740',
+      })
+    );
+    expect(result._meta).toEqual(
+      expect.objectContaining({
+        tabId: '694851765',
+        windowId: '694851740',
+      })
+    );
+    expect(compactText.indexOf('"tabId"')).toBeGreaterThan(-1);
+    expect(compactText.indexOf('"tabId"')).toBeLessThan(compactText.indexOf('"response"'));
   });
 
   it('omits intermediate text when compacting asset-ready image edit results', async () => {

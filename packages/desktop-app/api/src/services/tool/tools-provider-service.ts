@@ -156,6 +156,22 @@ const shouldInjectPendingUserMessages = (
   return true;
 };
 
+const formatPendingUserMessage = (pendingMessages: string[]): string | null => {
+  const message = pendingMessages.map(unwrapInternalFollowUpEnvelope).filter(Boolean).join('\n\n');
+  return message || null;
+};
+
+const buildPendingUserMessageNotice = (message: string, skippedTool = false): string =>
+  [
+    skippedTool
+      ? '[SYSTEM HINT] The requested tool was not executed because a user follow-up was already waiting. Use p1_system with action="speak" to acknowledge the follow-up before any other tool or extended reasoning.'
+      : '[SYSTEM HINT] Use p1_system with action="speak" to acknowledge the user\'s follow-up before any other tool or extended reasoning. Keep the acknowledgment to one short sentence. After the speak action completes, continue the work so subsequent reasoning starts in a new thought card.',
+    '',
+    '[INSTRUCTIONS] User follow-up received while the tool was running. Acknowledge it with the speak action, then follow the latest direction.',
+    '',
+    '[USER MESSAGE] ' + message,
+  ].join('\n');
+
 const tokenizeRecommendationText = (value: string): string[] =>
   (value.toLowerCase().replace(/_/g, ' ').match(RECOMMENDED_TOOL_TOKEN_REGEX) || []) as string[];
 
@@ -569,6 +585,37 @@ export class ToolsProviderService {
       };
     }
 
+    // A follow-up that arrived before this tool started must take priority over the
+    // model's now-stale tool request. Previously we only injected the message after
+    // executing the tool, so a queued correction could still allow one more mutating
+    // command to run. Keep the post-execution check below for messages that arrive
+    // after a tool has genuinely begun.
+    if (
+      enrichedContext?.sessionId &&
+      this.pendingUserMessageService &&
+      shouldInjectPendingUserMessages(toolId, args, enrichedContext)
+    ) {
+      const pendingMessageText = formatPendingUserMessage(
+        this.pendingUserMessageService.consumeAll(enrichedContext.sessionId)
+      );
+      if (pendingMessageText) {
+        return {
+          content: [
+            {
+              type: 'text',
+              text: buildPendingUserMessageNotice(pendingMessageText, true),
+            },
+          ],
+          isError: false,
+          _meta: {
+            ...(enrichedContext.id ? { executionId: enrichedContext.id } : {}),
+            x_aglit_user_msg: pendingMessageText,
+            x_aglit_tool_skipped_for_user_message: true,
+          },
+        };
+      }
+    }
+
     // Pre-execution streaming interceptor: initialize streams before tool runs
     // so annotations can be attached during execution
     try {
@@ -629,46 +676,32 @@ export class ToolsProviderService {
         this.pendingUserMessageService &&
         shouldInjectPendingUserMessages(toolId, args, enrichedContext)
       ) {
-        const pendingMessages = this.pendingUserMessageService.consumeAll(
-          enrichedContext.sessionId
+        const pendingMessageText = formatPendingUserMessage(
+          this.pendingUserMessageService.consumeAll(enrichedContext.sessionId)
         );
-        if (pendingMessages.length > 0) {
-          const pendingMessageText = pendingMessages
-            .map(unwrapInternalFollowUpEnvelope)
-            .filter(Boolean)
-            .join('\n\n');
-          if (pendingMessageText) {
-            if (DEBUG_REJECTION_REASON) {
-              console.log('🔎 [RejectionReason] Injecting pending user message into tool result', {
-                sessionId: enrichedContext.sessionId,
-                toolId,
-                pendingCount: pendingMessages.length,
-                firstMessagePreview: pendingMessages[0]?.slice(0, 120),
-              });
-            }
-            const pendingMessageNotice = [
-              '[SYSTEM HINT] Use p1_system with action="speak" to acknowledge the user\'s follow-up before any other tool or extended reasoning. Keep the acknowledgment to one short sentence. After the speak action completes, continue the work so subsequent reasoning starts in a new thought card.',
-              '',
-              '[INSTRUCTIONS] User follow-up received while the tool was running. Acknowledge it with the speak action, then follow the latest direction.',
-              '',
-              '[USER MESSAGE] ' + pendingMessageText,
-            ].join('\n');
-            const existingContent = Array.isArray(finalResult.content) ? finalResult.content : [];
-            finalResult = {
-              ...finalResult,
-              content: [
-                ...existingContent,
-                {
-                  type: 'text',
-                  text: pendingMessageNotice,
-                },
-              ],
-              _meta: {
-                ...finalResult._meta,
-                x_aglit_user_msg: pendingMessageText,
-              },
-            };
+        if (pendingMessageText) {
+          if (DEBUG_REJECTION_REASON) {
+            console.log('🔎 [RejectionReason] Injecting pending user message into tool result', {
+              sessionId: enrichedContext.sessionId,
+              toolId,
+              firstMessagePreview: pendingMessageText.slice(0, 120),
+            });
           }
+          const existingContent = Array.isArray(finalResult.content) ? finalResult.content : [];
+          finalResult = {
+            ...finalResult,
+            content: [
+              ...existingContent,
+              {
+                type: 'text',
+                text: buildPendingUserMessageNotice(pendingMessageText),
+              },
+            ],
+            _meta: {
+              ...finalResult._meta,
+              x_aglit_user_msg: pendingMessageText,
+            },
+          };
         }
       }
 

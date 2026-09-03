@@ -65,7 +65,7 @@ $defs:
     additionalProperties: false
   TodoMarkDoneInput:
     type: object
-    description: 'Mark a todo as completed or cancelled. Completion requires an explicit session-scoped image proof. Cancellation requires cancelledType + cancelledReason.'
+    description: 'Mark a todo as completed or cancelled. Completion requires an explicit session-scoped media proof. Cancellation requires cancelledType + cancelledReason.'
     properties:
       action:
         type: string
@@ -76,18 +76,34 @@ $defs:
         description: ID of the todo to mark.
       proof:
         type: object
-        description: Required for completion. The image must be an existing agent/session-scoped proof asset.
-        required:
-          - imageAssetUri
+        description: Required for completion. Image, video, audio, and other scoped session assets are accepted; a notification image is derived automatically when needed.
+        anyOf:
+          - required:
+              - assetUri
+          - required:
+              - imageAssetUri
         properties:
+          assetUri:
+            type: string
+            minLength: 1
+            description: Exact agent/session-scoped /session-assets/... primary proof asset.
           imageAssetUri:
             type: string
             minLength: 1
+            description: Deprecated image-only alias for assetUri.
+          mimeType:
+            type: string
+            minLength: 1
+            description: Optional MIME type override for the primary proof asset.
+          thumbnailAssetUri:
+            type: string
+            minLength: 1
+            description: Optional scoped image for proof cards and image-only notifications. Automatically derived when omitted.
           caption:
             type: string
           boundingBox:
             type: object
-            description: Optional normalized crop that isolates the relevant evidence.
+            description: Optional normalized crop applied to the image proof or derived notification thumbnail.
             required:
               - x
               - y

@@ -222,6 +222,7 @@ function createProviderWithStubs(options?: {
   pausedToolService?: Partial<{
     registerUserInputRequest: jest.Mock;
     waitForApprovalResolution: jest.Mock;
+    consumePendingApproval: jest.Mock;
     listPendingApprovalsForSession: jest.Mock;
     getPendingApprovalsForSession: jest.Mock;
   }>;
@@ -236,6 +237,7 @@ function createProviderWithStubs(options?: {
       status: 'approved',
       entry: { message: 'Continue with the same session.' },
     }),
+    consumePendingApproval: jest.fn(),
     listPendingApprovalsForSession: jest.fn().mockReturnValue([]),
     getPendingApprovalsForSession: jest.fn().mockReturnValue([]),
     ...(options?.pausedToolService ?? {}),
@@ -299,6 +301,82 @@ function createProviderWithStubs(options?: {
 }
 
 describe('SystemToolsProvider completion proof follow-up', () => {
+  it('passes a scoped proof recording to task verification', async () => {
+    const provider = createProviderWithStubs();
+    const verify = jest.fn().mockResolvedValue({
+      verdict: 'pass',
+      reason: 'The recording shows the completed workflow.',
+      missingEvidence: [],
+    });
+    (provider as any).completionProofVerifier.verify = verify;
+
+    await (provider as any).verifyCompletedTask({
+      task: { id: 'task-video', name: 'Verify reconnect workflow' },
+      agentId: 'source-agent',
+      sessionId: 'source-session',
+      proofImageAssetUri: '/session-assets/source-agent/source-session/final.png',
+      proofVideoAssetUri: '/session-assets/source-agent/source-session/reconnect.mp4',
+    });
+
+    expect(verify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'task',
+        itemId: 'task-video',
+        proofImageAssetUri: '/session-assets/source-agent/source-session/final.png',
+        proofVideoAssetUri: '/session-assets/source-agent/source-session/reconnect.mp4',
+      })
+    );
+  });
+
+  it('passes a todo primary video asset to verification instead of only its thumbnail', async () => {
+    const sendTodoCompletedPushNotification = jest.fn().mockResolvedValue(undefined);
+    const provider = createProviderWithStubs({
+      agentService: { sendTodoCompletedPushNotification },
+    });
+    const verify = jest.fn().mockResolvedValue({
+      verdict: 'pass',
+      reason: 'The recording shows the completed workflow.',
+      missingEvidence: [],
+    });
+    (provider as any).completionProofVerifier.verify = verify;
+
+    const verdict = await (provider as any).verifyCompletedTodo({
+      agentId: 'source-agent',
+      sessionId: 'source-session',
+      todoId: 'todo-video',
+      todoContent: 'Verify reconnect workflow',
+      completionSummary: 'The recording shows reconnect from start to finish.',
+      proofAssetUri: '/session-assets/source-agent/source-session/reconnect.mp4',
+      proofMimeType: 'video/mp4',
+      proofThumbnailAssetUri: '/session-assets/source-agent/source-session/reconnect-thumb.png',
+      imageUrl: '/session-assets/source-agent/source-session/reconnect-thumb.png',
+    });
+
+    expect(verify).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'todo',
+        itemId: 'todo-video',
+        proofImageAssetUri: '/session-assets/source-agent/source-session/reconnect-thumb.png',
+        proofVideoAssetUri: '/session-assets/source-agent/source-session/reconnect.mp4',
+      })
+    );
+    expect(verdict).toEqual(
+      expect.objectContaining({
+        verdict: 'pass',
+        reason: 'The recording shows the completed workflow.',
+      })
+    );
+    expect(sendTodoCompletedPushNotification).toHaveBeenCalledWith(
+      'source-agent',
+      expect.any(String),
+      'source-session',
+      'todo-video',
+      'Verify reconnect workflow',
+      'The recording shows reconnect from start to finish.',
+      '/session-assets/source-agent/source-session/reconnect-thumb.png'
+    );
+  });
+
   it('reopens a failed todo and sends one visible user-style follow-up to the same chat', async () => {
     const reopenTodo = jest.fn().mockResolvedValue(undefined);
     const list = jest.fn().mockResolvedValue([{ id: 'todo-1', status: 'pending' }]);
@@ -360,15 +438,70 @@ describe('SystemToolsProvider completion proof follow-up', () => {
       })
     );
   });
+
+  it('reopens a todo when the verifier cannot inspect the proof', async () => {
+    const reopenTodo = jest.fn().mockResolvedValue(undefined);
+    const list = jest.fn().mockResolvedValue([{ id: 'todo-error', status: 'pending' }]);
+    const getSummary = jest.fn().mockResolvedValue({ pending: 1 });
+    const provider = createProviderWithStubs({
+      sessionTodoService: { reopenTodo, list, getSummary },
+    });
+    const executeTool = jest.fn().mockResolvedValue({
+      content: [{ type: 'text', text: 'queued' }],
+      isError: false,
+    });
+    (provider as any).toolsProviderService = { executeTool };
+    (provider as any).completionProofVerifier.verify = jest.fn().mockResolvedValue({
+      verdict: 'error',
+      reason: 'The proof recording could not be decoded.',
+      missingEvidence: ['A readable proof recording with inspectable frames.'],
+    });
+
+    const verdict = await (provider as any).verifyCompletedTodo({
+      agentId: 'source-agent',
+      sessionId: 'source-session',
+      todoId: 'todo-error',
+      todoContent: 'Verify playback',
+      completionSummary: 'Playback is verified.',
+      proofAssetUri: '/session-assets/source-agent/source-session/proof.mp4',
+      proofMimeType: 'video/mp4',
+    });
+
+    expect(verdict.verdict).toBe('error');
+    expect(reopenTodo).toHaveBeenCalledWith(
+      'source-agent',
+      'source-session',
+      'todo-error',
+      expect.stringContaining('could not be decoded')
+    );
+    expect(executeTool).toHaveBeenCalledWith(
+      'p1_chat',
+      expect.objectContaining({
+        action: 'send_message',
+        session_id: 'source-session',
+        message: expect.stringContaining('readable proof recording'),
+      }),
+      expect.any(Object)
+    );
+  });
 });
 
 function attachRespondProof(
-  provider: TestSystemToolsProvider,
+  _provider: TestSystemToolsProvider,
   agentId: string,
   sessionId: string
 ): { imageAssetUri: string } {
   const imageAssetUri = `/session-assets/${agentId}/${sessionId}/proofs/test-proof.png`;
-  const proofPath = path.join(os.tmpdir(), `${sessionId}-test-proof.png`);
+  const proofPath = path.join(
+    PathManager.getUserDataPath(),
+    'agents',
+    agentId,
+    'sessions',
+    sessionId,
+    'proofs',
+    'test-proof.png'
+  );
+  fs.mkdirSync(path.dirname(proofPath), { recursive: true });
   fs.writeFileSync(
     proofPath,
     Buffer.from(
@@ -376,10 +509,6 @@ function attachRespondProof(
       'base64'
     )
   );
-  (provider as any).resolveRespondToUserProofImage = jest.fn().mockResolvedValue({
-    path: proofPath,
-    url: imageAssetUri,
-  });
   return { imageAssetUri };
 }
 
@@ -1656,6 +1785,77 @@ describe('SystemToolsProvider approval gating', () => {
     }
   });
 
+  it('uses the proof thumbnail for an audio proof on image-only completion notifications', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `respond-audio-proof-${Date.now()}-`));
+    const agentId = 'agent-audio-proof';
+    const sessionId = 'session-audio-proof';
+    const sessionDir = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+    const audioAssetUri = `/session-assets/${agentId}/${sessionId}/proofs/result.wav`;
+    const thumbnailAssetUri = `/session-assets/${agentId}/${sessionId}/proofs/result.png`;
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tmpRoot);
+    const sendSessionCompletedPushNotification = jest.fn().mockResolvedValue(undefined);
+    jest.spyOn(chatOrchestrator as any, 'isDesktopAppFocused').mockReturnValue(true);
+
+    try {
+      fs.mkdirSync(path.join(sessionDir, 'proofs'), { recursive: true });
+      fs.writeFileSync(
+        path.join(sessionDir, 'session-config.json'),
+        JSON.stringify({ createdAt: new Date().toISOString(), userInitiated: true }, null, 2),
+        'utf-8'
+      );
+      fs.writeFileSync(path.join(sessionDir, 'proofs', 'result.wav'), Buffer.from('audio'));
+      fs.writeFileSync(
+        path.join(sessionDir, 'proofs', 'result.png'),
+        Buffer.from(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+          'base64'
+        )
+      );
+
+      const provider = createProviderWithStubs({
+        agentService: {
+          getAgent: jest.fn().mockResolvedValue({ id: agentId, name: 'Agle', hidden: false }),
+          sendSessionCompletedPushNotification,
+        },
+        taskService: { resolveTaskBySessionId: jest.fn().mockResolvedValue(null) },
+      });
+      (provider as any).chatHistoryService = {
+        getConversationById: jest.fn().mockResolvedValue({
+          messages: [{ role: 'user', content: 'Confirm the generated sound.' }],
+        }),
+      };
+
+      const result = await provider.executeTool(
+        'p1_system',
+        {
+          action: 'respond_to_user',
+          finalMessage: 'The audio proof is ready.',
+          proof: {
+            assetUri: audioAssetUri,
+            mimeType: 'audio/wav',
+            thumbnailAssetUri,
+          },
+        },
+        { id: 'exec-respond-audio-proof', sessionId, agentId } as any
+      );
+
+      expect(result.isError).toBe(false);
+      await waitForCondition(() => sendSessionCompletedPushNotification.mock.calls.length === 1);
+      expect(sendSessionCompletedPushNotification).toHaveBeenCalledWith(
+        agentId,
+        'Agle',
+        sessionId,
+        'The audio proof is ready.',
+        'Confirm the generated sound.',
+        undefined,
+        thumbnailAssetUri
+      );
+    } finally {
+      userDataSpy.mockRestore();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
   it('sends mobile push for a background task completion', async () => {
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `respond-push-task-${Date.now()}-`));
     const agentId = 'agent-background-task';
@@ -1930,6 +2130,53 @@ describe('SystemToolsProvider approval gating', () => {
     expect(sendTaskClarificationRequiredPushNotification).not.toHaveBeenCalled();
   });
 
+  it('does not treat a pending request_clarification waiter as a tool approval', async () => {
+    const getSummary = jest.fn().mockResolvedValue({
+      unresolvedItems: [
+        {
+          id: 'todo-waiting-clarify',
+          content: 'Wait for the user reply',
+          status: 'pending',
+        },
+      ],
+    });
+    const sendTaskClarificationRequiredPushNotification = jest.fn();
+    const listPendingApprovalsForSession = jest.fn().mockReturnValue([
+      {
+        id: 'waiting-clarify-1',
+        sessionId: 'session-waiting-clarify-1',
+        status: 'pending',
+        pausedType: 'manual',
+        arguments: { action: 'request_clarification' },
+      },
+    ]);
+    const provider = createProviderWithStubs({
+      agentService: { sendTaskClarificationRequiredPushNotification },
+      sessionTodoService: { getSummary },
+      pausedToolService: { listPendingApprovalsForSession },
+    });
+
+    const result = await provider.executeTool(
+      'p1_system',
+      {
+        action: 'request_clarification',
+        inputType: 'external_approval',
+        summary: 'Which environment should I use?',
+      },
+      {
+        id: 'exec-request-clarification-manual-waiter',
+        sessionId: 'session-waiting-clarify-1',
+        agentId: 'agent-waiting-clarify-1',
+      } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect(toolText(result)).not.toContain('PENDING_APPROVAL');
+    expect(toolText(result)).toContain('[USER MESSAGE] Continue with the same session.');
+    expect(getSummary).toHaveBeenCalledWith('agent-waiting-clarify-1', 'session-waiting-clarify-1');
+    expect(sendTaskClarificationRequiredPushNotification).toHaveBeenCalled();
+  });
+
   it('keeps the provider alive while request_clarification waits for a reply', async () => {
     const getSummary = jest.fn().mockResolvedValue({
       unresolvedItems: [
@@ -1990,16 +2237,69 @@ describe('SystemToolsProvider approval gating', () => {
       );
 
       expect(result.isError).toBe(false);
-      expect(toolText(result)).toContain('[USER MESSAGE] Continue with the same session.');
+      expect(toolText(result)).toContain('[USER MESSAGE] Use WIP base');
       expect(getSummary).toHaveBeenCalledWith('agent-clarify-1', sessionId);
       expect(stateWhenNotified).toMatchObject({
         status: 'active',
       });
       expect(chatOrchestrator.getProviderInvocationEntry(streamId)).toBeDefined();
       expect((provider as any).toolApprovalService.registerUserInputRequest).toHaveBeenCalled();
+      expect((provider as any).toolApprovalService.consumePendingApproval).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({ status: 'approved', message: 'Use WIP base' })
+      );
+      expect((provider as any).toolApprovalService.waitForApprovalResolution).not.toHaveBeenCalled();
     } finally {
       pendingService.consumeAll(sessionId);
       chatOrchestrator.unregisterProviderInvocation(streamId, { persist: false });
+    }
+  });
+
+  it('resolves request_clarification from a follow-up queued after the waiter was consumed', async () => {
+    const getSummary = jest.fn().mockResolvedValue({
+      unresolvedItems: [
+        {
+          id: 'todo-queued-after-consume',
+          content: 'Wait for the queued follow-up',
+          status: 'pending',
+        },
+      ],
+    });
+    const sessionId = `session-clarify-queued-${Date.now()}`;
+    const pendingService = container.resolve(PendingUserMessageService as any) as {
+      queue: (id: string, msg: string) => void;
+      consumeAll: (id: string) => string[];
+    };
+    pendingService.consumeAll(sessionId);
+    const waitForApprovalResolution = jest.fn().mockImplementation(async () => {
+      pendingService.queue(sessionId, 'Unlock the debugger and keep going.');
+      return { status: 'aborted' };
+    });
+    const provider = createProviderWithStubs({
+      sessionTodoService: { getSummary },
+      pausedToolService: { waitForApprovalResolution },
+    });
+
+    try {
+      const result = await provider.executeTool(
+        'p1_system',
+        {
+          action: 'request_clarification',
+          inputType: 'external_approval',
+          summary: 'Need a follow-up before I can continue.',
+        },
+        {
+          id: 'exec-request-clarification-queued-after-consume',
+          sessionId,
+          agentId: 'agent-clarify-queued',
+        } as any
+      );
+
+      expect(result.isError).toBe(false);
+      expect(toolText(result)).toContain('[USER MESSAGE] Unlock the debugger and keep going.');
+      expect(waitForApprovalResolution).toHaveBeenCalled();
+    } finally {
+      pendingService.consumeAll(sessionId);
     }
   });
 
@@ -3066,12 +3366,21 @@ describe('SystemToolsProvider approval gating', () => {
       const provider = createProviderWithStubs({
         taskService: { ensureTaskForChatSession, syncChatSessionTaskMetadata },
       });
+      const sessionEvents: Array<Record<string, unknown>> = [];
+      const sessionEventSubscriber = (event: Record<string, unknown>) => {
+        sessionEvents.push(event);
+      };
+      chatOrchestrator.addSessionEventSubscriber(sessionId, sessionEventSubscriber);
 
-      const result = await provider.executeTool(
-        'p1_system',
-        { action: 'set_chat_title', title: 'Ship notification repair', createTask: true },
-        { id: 'exec-title-tracked', sessionId, agentId: 'root-agent' } as any
-      );
+      const result = await provider
+        .executeTool(
+          'p1_system',
+          { action: 'set_chat_title', title: 'Ship notification repair', createTask: true },
+          { id: 'exec-title-tracked', sessionId, agentId: 'root-agent' } as any
+        )
+        .finally(() => {
+          chatOrchestrator.removeSessionEventSubscriber(sessionId, sessionEventSubscriber);
+        });
 
       expect(result.isError).toBe(false);
       expect(ensureTaskForChatSession).toHaveBeenCalledWith(
@@ -3087,6 +3396,15 @@ describe('SystemToolsProvider approval gating', () => {
         taskId: 'task-explicit',
         ticketId: 'AGLE-42',
       });
+      expect(sessionEvents).toContainEqual(
+        expect.objectContaining({
+          type: 'session_title_updated',
+          title: 'Ship notification repair',
+          taskId: 'task-explicit',
+          ticketId: 'AGLE-42',
+          ticketNumber: 42,
+        })
+      );
       expect(
         JSON.parse(fs.readFileSync(path.join(sessionDir, 'session-config.json'), 'utf-8'))
       ).toMatchObject({

@@ -8,10 +8,15 @@ $defs:
       action:
         type: string
         const: wait
-        description: Action to perform.
+        description: >-
+          Wait only for another tool action to finish. Pass tool_execution_id of that
+          still-running tool. Do not use wait to pause for a user reply, and do not call
+          wait after respond_to_user or request_clarification.
       seconds:
         type: number
-        description: Seconds to wait (1-300). Acts as the max wait time for tool_execution_id waits.
+        description: >-
+          Max seconds to wait (1-300) for the tool identified by tool_execution_id to
+          finish. This is not a wait-for-user timer.
         minimum: 1
         maximum: 300
       interrupt_on_user_message:
@@ -19,7 +24,11 @@ $defs:
         description: 'Optional: If true, resolve early when a user follow-up message arrives.'
       tool_execution_id:
         type: string
-        description: 'Optional: Wait until the specified tool execution finishes (success or error). Intended for deferred/background tool executions that returned PENDING_EXECUTION/isExecuting=true.'
+        description: >-
+          Tool execution to wait on. Wait until that other tool finishes (success or
+          error). Use this for deferred/background executions that returned
+          PENDING_EXECUTION/isExecuting=true. Do not pass a respond_to_user or
+          request_clarification execution id.
       stream_id:
         type: string
         description: 'Live stream to show in the wait preview while this call is active. Populate this whenever the work being awaited has an associated browser, desktop, terminal, camera, or other live stream; omit it only when no relevant stream exists. The stream is presentation context only and does not change wait completion semantics.'

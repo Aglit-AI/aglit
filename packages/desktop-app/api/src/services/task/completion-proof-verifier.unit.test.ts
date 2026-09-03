@@ -75,7 +75,19 @@ describe('CompletionProofVerifier', () => {
     expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain('video or a screen recording');
     expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain('fresh inspected image');
     expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain('rendered preview');
+    expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain(
+      'source-session user-request excerpts'
+    );
     expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain('perform work, repair work');
+    expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain(
+      'Opening the affected surface and reproducing the issue is mandatory'
+    );
+    expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain(
+      'Repro proof must be an image or a video of the product'
+    );
+    expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain(
+      'require a recording of the issue and identification of the exact frame'
+    );
   });
 
   it('parses a strict failed verdict from fenced JSON', () => {
@@ -95,7 +107,7 @@ describe('CompletionProofVerifier', () => {
     });
   });
 
-  it('launches a hidden no-tools validator with the proof attached', async () => {
+  it('creates a hidden no-tools validator session with the proof attached', async () => {
     process.env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER = 'true';
     const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'completion-proof-verifier-'));
     const proofPath = path.join(
@@ -119,6 +131,12 @@ describe('CompletionProofVerifier', () => {
       isError: false,
     });
     const registerEphemeralAgent = jest.fn((agent: any) => agent);
+    const loadSourceContext = jest.fn().mockReturnValue({
+      sessionId: 'source-session',
+      userRequests: [
+        'Fix the blank browser previews and validate the repaired behavior in the real app.',
+      ],
+    });
     const verifier = new CompletionProofVerifier(
       {
         getAgent: jest.fn().mockResolvedValue({
@@ -128,7 +146,9 @@ describe('CompletionProofVerifier', () => {
         }),
         registerEphemeralAgent,
       } as any,
-      () => ({ executeTool }) as any
+      () => ({ executeTool }) as any,
+      undefined,
+      loadSourceContext
     );
 
     try {
@@ -158,7 +178,7 @@ describe('CompletionProofVerifier', () => {
         'p1_chat',
         expect.objectContaining({
           action: 'send_message',
-          session_id: reviewerSessionId('todo', 'todo-1'),
+          create_session_id: reviewerSessionId('todo', 'todo-1'),
           hidden: true,
           focus: false,
           reasoning_effort: 'low',
@@ -166,6 +186,7 @@ describe('CompletionProofVerifier', () => {
             path: fs.realpathSync(proofPath),
             mime_type: 'image/png',
           },
+          message: expect.stringContaining('Source session id: source-session'),
         }),
         expect.objectContaining({
           sessionId: reviewerSessionId('todo', 'todo-1'),
@@ -175,7 +196,85 @@ describe('CompletionProofVerifier', () => {
           }),
         })
       );
-      expect(executeTool.mock.calls[0]?.[1]).not.toHaveProperty('create_session_id');
+      expect(executeTool.mock.calls[0]?.[1]?.message).toContain(
+        'Fix the blank browser previews and validate the repaired behavior in the real app.'
+      );
+      expect(executeTool.mock.calls[0]?.[1]?.message).toContain(
+        'require a live product repro as an image or a video in the attached proof'
+      );
+      expect(loadSourceContext).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sourceAgentId: 'source-agent',
+          sourceSessionId: 'source-session',
+        })
+      );
+      expect(executeTool.mock.calls[0]?.[1]).not.toHaveProperty('session_id');
+    } finally {
+      userDataSpy.mockRestore();
+      fs.rmSync(tempUserData, { recursive: true, force: true });
+    }
+  });
+
+  it('samples a scoped proof recording into an inspectable chronological contact sheet', async () => {
+    process.env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER = 'true';
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'completion-proof-video-'));
+    const sessionPath = path.join(
+      tempUserData,
+      'agents',
+      'source-agent',
+      'sessions',
+      'source-session'
+    );
+    const videoPath = path.join(sessionPath, 'proof.mp4');
+    const contactSheetPath = path.join(sessionPath, 'proof-contact-sheet.jpg');
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(videoPath, 'video');
+    fs.writeFileSync(contactSheetPath, 'contact-sheet');
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    const executeTool = jest.fn().mockResolvedValue({
+      content: [
+        {
+          type: 'text',
+          text: '{"verdict":"pass","reason":"The recording shows the workflow completing.","missingEvidence":[]}',
+        },
+      ],
+      isError: false,
+    });
+    const createVideoContactSheet = jest.fn().mockResolvedValue(contactSheetPath);
+    const verifier = new CompletionProofVerifier(
+      {
+        getAgent: jest.fn().mockResolvedValue({ id: 'source-agent' }),
+        registerEphemeralAgent: jest.fn((agent: any) => agent),
+      } as any,
+      () => ({ executeTool }) as any,
+      createVideoContactSheet
+    );
+
+    try {
+      await expect(
+        verifier.verify({
+          kind: 'task',
+          sourceAgentId: 'source-agent',
+          sourceSessionId: 'source-session',
+          itemId: 'task-video',
+          title: 'Verify reconnect behavior',
+          completionClaim: 'Reconnect completes without losing the stream.',
+          proofVideoAssetUri: '/session-assets/source-agent/source-session/proof.mp4',
+        })
+      ).resolves.toMatchObject({ verdict: 'pass' });
+
+      expect(createVideoContactSheet).toHaveBeenCalledWith(fs.realpathSync(videoPath));
+      expect(executeTool).toHaveBeenCalledWith(
+        'p1_chat',
+        expect.objectContaining({
+          message: expect.stringContaining('Proof recording attached: yes'),
+          image_attachment: {
+            path: contactSheetPath,
+            mime_type: 'image/jpeg',
+          },
+        }),
+        expect.any(Object)
+      );
     } finally {
       userDataSpy.mockRestore();
       fs.rmSync(tempUserData, { recursive: true, force: true });
@@ -265,7 +364,10 @@ describe('CompletionProofVerifier', () => {
         getAgent: jest.fn().mockResolvedValue({ id: 'source-agent' }),
         registerEphemeralAgent: jest.fn((agent: any) => agent),
       } as any,
-      () => ({ executeTool }) as any
+      () => ({ executeTool }) as any,
+      undefined,
+      undefined,
+      jest.fn().mockReturnValueOnce(false).mockReturnValue(true)
     );
     const request = {
       kind: 'todo' as const,
@@ -281,7 +383,7 @@ describe('CompletionProofVerifier', () => {
 
     expect(executeTool).toHaveBeenCalledTimes(2);
     expect(executeTool.mock.calls[0]?.[1]).toMatchObject({
-      session_id: reviewerSessionId('todo', 'todo-retry'),
+      create_session_id: reviewerSessionId('todo', 'todo-retry'),
     });
     expect(executeTool.mock.calls[1]?.[1]).toMatchObject({
       session_id: reviewerSessionId('todo', 'todo-retry'),

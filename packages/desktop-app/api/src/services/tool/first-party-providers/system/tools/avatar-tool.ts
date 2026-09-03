@@ -1598,7 +1598,14 @@ export class AvatarTool extends BaseTool {
               fromVoiceSpeech: true,
               ...(streamed || audioSkipped || ttsDegradedReason || !audioPath ? {} : { audioPath }),
             },
-            proof: resolvedSpeakProof,
+            proof: resolvedSpeakProof
+              ? {
+                  assetUri: resolvedSpeakProof.imageAssetUri,
+                  mimeType: 'image/png',
+                  thumbnailAssetUri: resolvedSpeakProof.imageAssetUri,
+                  caption: resolvedSpeakProof.caption,
+                }
+              : undefined,
           });
           void this.postEmailRelayForSpeak(displayText, context);
           break;

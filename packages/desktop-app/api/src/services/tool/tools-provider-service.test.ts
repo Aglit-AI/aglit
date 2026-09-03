@@ -348,7 +348,7 @@ describe('ToolsProviderService Integration', () => {
       expect(result._meta?.x_aglit_user_msg).toBeUndefined();
     });
 
-    it('injects all pending messages into x_aglit_user_msg', async () => {
+    it('skips a stale tool when user messages were pending before execution', async () => {
       const pendingService = {
         consumeAll: jest.fn().mockReturnValue(['first', 'second']),
       };
@@ -384,6 +384,48 @@ describe('ToolsProviderService Integration', () => {
 
       expect(pendingService.consumeAll).toHaveBeenCalledWith('abc');
       expect(result._meta?.x_aglit_user_msg).toBe('first\n\nsecond');
+      expect(result._meta?.x_aglit_tool_skipped_for_user_message).toBe(true);
+      expect(mockFirstParty.executeTool).not.toHaveBeenCalled();
+    });
+
+    it('injects a user message that arrives while a tool is executing', async () => {
+      const pendingService = {
+        consumeAll: jest.fn().mockReturnValueOnce([]).mockReturnValueOnce(['new direction']),
+      };
+
+      mockFirstParty.getProviderDescriptors.mockResolvedValue([
+        {
+          id: 'p1',
+          displayName: 'First Party',
+          originalId: 'system',
+          type: 'first-party',
+        },
+      ]);
+      mockFirstParty.executeTool.mockResolvedValue({
+        content: [{ type: 'text', text: 'ok' }],
+      });
+
+      const pendingAwareService = new ToolsProviderService(
+        mockFirstParty,
+        mockLocal,
+        mockThirdParty,
+        mockAgentManagement,
+        mockStreamingInterceptor,
+        undefined,
+        pendingService as any,
+        mockSemanticService
+      );
+
+      const result = await pendingAwareService.executeTool(
+        'p1_chat',
+        { action: 'send_message', message: 'hi', agent_id: 'root-agent' },
+        { sessionId: 'abc' } as any
+      );
+
+      expect(mockFirstParty.executeTool).toHaveBeenCalledTimes(1);
+      expect(pendingService.consumeAll).toHaveBeenCalledTimes(2);
+      expect(result._meta?.x_aglit_user_msg).toBe('new direction');
+      expect(result._meta?.x_aglit_tool_skipped_for_user_message).toBeUndefined();
     });
   });
 

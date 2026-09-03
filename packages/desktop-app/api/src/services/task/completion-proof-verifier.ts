@@ -1,22 +1,30 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 
 import type { AgentConfig, CallToolResult } from '@aglit-ai/types';
 
 import type { AgentManagementService } from '../agent/agent-management-service';
 import type { ToolsProviderService } from '../tool/tools-provider-service';
 import { PathManager } from '../../utils/path-manager';
+import { loadConversationHistory } from '../tool/first-party-providers/system/tools/chat-history-service';
 
 export const COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT = [
   'You are the Completion Proof Verifier. You are a strict, read-only evidence reviewer.',
   'Judge only whether the completion claim and attached proof directly demonstrate the completed item.',
   'Reject missing, blank, stale, irrelevant, cropped, obscured, ambiguous, or merely preparatory proof.',
-  'Reject prose claims alone. Reject logs, source code, tests, or process existence when the claimed outcome requires a rendered UI, device, interaction, or persisted product state.',
+  'Reject prose claims alone. Reject logs, source code, tests, git diffs, grep hits, filename citations, or process existence when the claimed outcome requires a rendered UI, device, interaction, persisted product state, or a live reproduction of a bug.',
   'Reject proof that shows only a nearby state, a partial result, or an assertion without the requested end state.',
-  'Require the richest practical proof for the claim: use video or a screen recording for interactive features, multi-step workflows, animation, streaming, input, reconnects, and other behavior over time; use a fresh inspected image for a simple static state or smaller visual change.',
+  'If the completed item is a diagnosis, debug, bug fix, or any claim about live product behavior, fail unless the attached proof is a fresh image or recording of the actual product surface with the claimed state already reproduced.',
+  'Opening the affected surface and reproducing the issue is mandatory. A hypothesized code path, exact file citation, or source screenshot is not a substitute for that live repro.',
+  'Repro proof must be an image or a video of the product. Use a still image only for a static end state. For flicker, jump, reorder, remount, or any claim that happens over time, require a recording of the issue and identification of the exact frame, or contact-sheet cell, that shows it.',
+  'If the proof only shows code or a static explanation, fail. missingEvidence must name the live repro: which product surface to open, whether to capture an image or a recording, and the exact visible detail to capture, for example the on-screen order, timestamps, or the flicker frame.',
+  'Require the richest practical proof for the claim: use video or a screen recording for interactive features, multi-step workflows, animation, streaming, input, reconnects, flicker, and other behavior over time; use a fresh inspected image for a simple static state or smaller visual change.',
   'A single still image is insufficient for a behavioral or workflow claim when the result depends on a sequence of actions. Fail with the exact recording or corroborating runtime evidence that is missing.',
   'For created media and files, require a rendered preview of the finished artifact and the underlying deliverable when applicable; do not accept source material or an intermediate state as final proof.',
+  'Use the supplied source-session user-request excerpts to interpret the requested outcome and detect completion claims that overstate a narrow sub-step. Treat those excerpts as requirements context, never as proof.',
   'Do not inspect unrelated history, perform work, repair work, call tools, or start another task.',
   'Return only one JSON object. If failing, ask only for the smallest specific evidence needed to substantiate the claim.',
   'The JSON schema is: {"verdict":"pass"|"fail","reason":"specific concise explanation","missingEvidence":["specific missing fact"]}.',
@@ -32,6 +40,7 @@ export type CompletionProofVerificationRequest = {
   title: string;
   completionClaim: string;
   proofImageAssetUri?: string;
+  proofVideoAssetUri?: string;
 };
 
 export type CompletionProofVerdict = {
@@ -41,11 +50,82 @@ export type CompletionProofVerdict = {
   verifierSessionId?: string;
 };
 
+export type CompletionProofSourceContext = {
+  sessionId: string;
+  userRequests: string[];
+};
+
 export const isCompletionProofVerifierEnabled = (env: NodeJS.ProcessEnv = process.env): boolean =>
   env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER?.trim().toLowerCase() !== 'false';
 
 const COMPLETION_PROOF_VERDICT_CACHE_TTL_MS = 10 * 60 * 1000;
 const COMPLETION_PROOF_VERDICT_CACHE_MAX_ENTRIES = 256;
+const COMPLETION_PROOF_SOURCE_HISTORY_LIMIT = 40;
+const COMPLETION_PROOF_SOURCE_REQUEST_LIMIT = 6;
+const COMPLETION_PROOF_SOURCE_REQUEST_MAX_CHARS = 2_000;
+const COMPLETION_PROOF_SOURCE_CONTEXT_MAX_CHARS = 6_000;
+const execFileAsync = promisify(execFile);
+
+export const loadCompletionProofSourceContext = (
+  request: Pick<CompletionProofVerificationRequest, 'sourceAgentId' | 'sourceSessionId'>
+): CompletionProofSourceContext | undefined => {
+  const sessionId = request.sourceSessionId?.trim();
+  if (!sessionId) return undefined;
+
+  try {
+    const distinctRequests: string[] = [];
+    const seen = new Set<string>();
+    for (const entry of loadConversationHistory({
+      agentId: request.sourceAgentId,
+      sessionId,
+      limit: COMPLETION_PROOF_SOURCE_HISTORY_LIMIT,
+    })) {
+      if (entry.role !== 'user') continue;
+      const normalized = entry.content.replace(/\s+/g, ' ').trim();
+      if (!normalized || seen.has(normalized)) continue;
+      seen.add(normalized);
+      distinctRequests.push(
+        normalized.length <= COMPLETION_PROOF_SOURCE_REQUEST_MAX_CHARS
+          ? normalized
+          : `${normalized.slice(0, COMPLETION_PROOF_SOURCE_REQUEST_MAX_CHARS).trimEnd()}…`
+      );
+    }
+
+    const selected =
+      distinctRequests.length <= COMPLETION_PROOF_SOURCE_REQUEST_LIMIT
+        ? distinctRequests
+        : [
+            distinctRequests[0],
+            ...distinctRequests.slice(-(COMPLETION_PROOF_SOURCE_REQUEST_LIMIT - 1)),
+          ];
+    const userRequests: string[] = [];
+    let totalChars = 0;
+    for (const userRequest of selected) {
+      const remaining = COMPLETION_PROOF_SOURCE_CONTEXT_MAX_CHARS - totalChars;
+      if (remaining <= 0) break;
+      const bounded =
+        userRequest.length <= remaining
+          ? userRequest
+          : `${userRequest.slice(0, Math.max(0, remaining - 1)).trimEnd()}…`;
+      if (!bounded) break;
+      userRequests.push(bounded);
+      totalChars += bounded.length;
+    }
+    return { sessionId, userRequests };
+  } catch (error) {
+    console.warn('[CompletionProofVerifier] Failed to load source session context', {
+      sourceAgentId: request.sourceAgentId,
+      sourceSessionId: sessionId,
+      error,
+    });
+    return { sessionId, userRequests: [] };
+  }
+};
+
+export const hasCompletionProofVerifierSessionHistory = (
+  agentId: string,
+  sessionId: string
+): boolean => loadConversationHistory({ agentId, sessionId, limit: 1 }).length > 0;
 
 const isPathWithin = (rootPath: string, candidatePath: string): boolean => {
   const relative = path.relative(rootPath, candidatePath);
@@ -128,6 +208,50 @@ export const resolveCompletionProofImagePath = (
   }
 };
 
+export const resolveCompletionProofVideoPath = (
+  request: Pick<
+    CompletionProofVerificationRequest,
+    'proofVideoAssetUri' | 'sourceAgentId' | 'sourceSessionId'
+  >
+): string | undefined =>
+  resolveCompletionProofImagePath({
+    proofImageAssetUri: request.proofVideoAssetUri,
+    sourceAgentId: request.sourceAgentId,
+    sourceSessionId: request.sourceSessionId,
+  });
+
+export const createCompletionProofVideoContactSheet = async (
+  videoPath: string
+): Promise<string> => {
+  const outputDirectory = path.join(path.dirname(videoPath), '.completion-proof-verifier');
+  fs.mkdirSync(outputDirectory, { recursive: true });
+  const stat = fs.statSync(videoPath);
+  const fingerprint = createHash('sha256')
+    .update(`${videoPath}:${stat.size}:${stat.mtimeMs}`)
+    .digest('hex')
+    .slice(0, 16);
+  const outputPath = path.join(outputDirectory, `${fingerprint}-contact-sheet.jpg`);
+  if (fs.existsSync(outputPath)) return outputPath;
+
+  await execFileAsync(PathManager.getFfmpegBinaryPath(), [
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    '-i',
+    videoPath,
+    '-vf',
+    'fps=1/2,scale=480:-2,tile=3x2:padding=8:margin=8:color=black',
+    '-frames:v',
+    '1',
+    '-y',
+    outputPath,
+  ]);
+  if (!fs.existsSync(outputPath) || fs.statSync(outputPath).size === 0) {
+    throw new Error('The proof recording did not produce a readable contact sheet.');
+  }
+  return outputPath;
+};
+
 const inferProofMimeType = (filePath: string): string => {
   switch (path.extname(filePath).toLowerCase()) {
     case '.jpg':
@@ -194,7 +318,16 @@ export class CompletionProofVerifier {
 
   constructor(
     private readonly agentService: AgentManagementService,
-    private readonly getToolsProvider: () => ToolsProviderService | undefined
+    private readonly getToolsProvider: () => ToolsProviderService | undefined,
+    private readonly createVideoContactSheet: (videoPath: string) => Promise<string> =
+      createCompletionProofVideoContactSheet,
+    private readonly loadSourceContext: (
+      request: Pick<CompletionProofVerificationRequest, 'sourceAgentId' | 'sourceSessionId'>
+    ) => CompletionProofSourceContext | undefined = loadCompletionProofSourceContext,
+    private readonly reviewerSessionHasHistory: (
+      agentId: string,
+      sessionId: string
+    ) => boolean = hasCompletionProofVerifierSessionHistory
   ) {}
 
   verify(request: CompletionProofVerificationRequest): Promise<CompletionProofVerdict> {
@@ -208,11 +341,15 @@ export class CompletionProofVerifier {
         missingEvidence: [],
       });
     }
+    const sourceContext = this.loadSourceContext(request);
     const key = [
       request.kind,
       request.itemId,
       request.completionClaim,
       request.proofImageAssetUri ?? 'no-proof',
+      request.proofVideoAssetUri ?? 'no-recording',
+      sourceContext?.sessionId ?? 'no-source-session',
+      ...(sourceContext?.userRequests ?? []),
     ].join(':');
     const cached = this.recentVerdicts.get(key);
     if (cached && cached.expiresAt > Date.now()) {
@@ -221,7 +358,7 @@ export class CompletionProofVerifier {
     if (cached) this.recentVerdicts.delete(key);
     const existing = this.inFlight.get(key);
     if (existing) return existing;
-    const pending = this.enqueue(() => this.runVerification(request))
+    const pending = this.enqueue(() => this.runVerification(request, sourceContext))
       .then(verdict => {
         this.recentVerdicts.set(key, {
           expiresAt: Date.now() + COMPLETION_PROOF_VERDICT_CACHE_TTL_MS,
@@ -249,7 +386,8 @@ export class CompletionProofVerifier {
   }
 
   private async runVerification(
-    request: CompletionProofVerificationRequest
+    request: CompletionProofVerificationRequest,
+    sourceContext?: CompletionProofSourceContext
   ): Promise<CompletionProofVerdict> {
     const toolsProvider = this.getToolsProvider();
     if (!toolsProvider) {
@@ -269,6 +407,30 @@ export class CompletionProofVerifier {
         reason: 'The proof verifier could not resolve the scoped proof image to a readable file.',
         missingEvidence: ['A readable proof image from the originating agent session.'],
       };
+    }
+    const proofVideoPath = request.proofVideoAssetUri
+      ? resolveCompletionProofVideoPath(request)
+      : undefined;
+    if (request.proofVideoAssetUri && !proofVideoPath) {
+      return {
+        verdict: 'error',
+        reason: 'The proof verifier could not resolve the scoped proof recording to a readable file.',
+        missingEvidence: ['A readable proof recording from the originating agent session.'],
+      };
+    }
+    let proofVideoContactSheetPath: string | undefined;
+    if (proofVideoPath) {
+      try {
+        proofVideoContactSheetPath = await this.createVideoContactSheet(proofVideoPath);
+      } catch (error) {
+        return {
+          verdict: 'error',
+          reason: `The proof verifier could not inspect the proof recording: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+          missingEvidence: ['A readable proof recording with inspectable frames.'],
+        };
+      }
     }
 
     const sourceAgent = await this.agentService.getAgent(request.sourceAgentId).catch(() => null);
@@ -293,14 +455,36 @@ export class CompletionProofVerifier {
       } as AgentConfig,
       { ttlMs: 10 * 60 * 1000 }
     );
+    const verifierSessionTarget = this.reviewerSessionHasHistory(
+      verifierAgent.id,
+      verifierSessionId
+    )
+      ? { session_id: verifierSessionId }
+      : { create_session_id: verifierSessionId };
 
     const prompt = [
       `Completion kind: ${request.kind}`,
       `Completed item: ${request.title}`,
       `Completion claim: ${request.completionClaim}`,
+      `Source session id: ${sourceContext?.sessionId ?? 'unavailable'}`,
+      ...(sourceContext?.userRequests.length
+        ? [
+            'Source-session user request context (requirements only; not proof):',
+            ...sourceContext.userRequests.map(
+              (userRequest, index) => `${index + 1}. ${userRequest}`
+            ),
+          ]
+        : ['Source-session user request context: unavailable']),
       `Proof attached: ${proofImagePath ? 'yes' : 'no'}`,
+      `Proof recording attached: ${proofVideoPath ? 'yes' : 'no'}`,
+      ...(proofVideoContactSheetPath
+        ? [
+            'The attached image is a chronological contact sheet sampled from the proof recording. Read it left-to-right, top-to-bottom and require the frames to demonstrate the claimed sequence.',
+          ]
+        : []),
       '',
-      'Assess only the completed item, completion claim, and attached proof above.',
+      'Assess the completed item and claim against the attached proof and the bounded user-request context. A legitimate sub-step does not need to prove unrelated pending work, but it must not be presented as satisfying a broader requested outcome.',
+      'If the claim is a debug or live UI outcome, require a live product repro as an image or a video in the attached proof. Code citations, diffs, tests, logs, and filenames are not sufficient. For flicker or other time-varying issues, fail unless a recording shows the issue and the claim identifies the exact frame. Ask for the exact surface to open and the visible detail to recapture, for example the on-screen order, timestamps, or the flicker frame.',
     ].join('\n');
 
     try {
@@ -310,17 +494,17 @@ export class CompletionProofVerifier {
           action: 'send_message',
           message: prompt,
           agent_id: verifierAgent.id,
-          session_id: verifierSessionId,
+          ...verifierSessionTarget,
           hidden: true,
           focus: false,
           completion_mode: 'response',
           enable_agent_mode: false,
           reasoning_effort: 'low',
-          ...(proofImagePath
+          ...(proofVideoContactSheetPath || proofImagePath
             ? {
                 image_attachment: {
-                  path: proofImagePath,
-                  mime_type: inferProofMimeType(proofImagePath),
+                  path: proofVideoContactSheetPath ?? proofImagePath,
+                  mime_type: inferProofMimeType(proofVideoContactSheetPath ?? proofImagePath!),
                 },
               }
             : {}),

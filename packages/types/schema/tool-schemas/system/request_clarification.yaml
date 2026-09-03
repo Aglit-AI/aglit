@@ -11,9 +11,10 @@ $defs:
         type: string
         const: request_clarification
         description: >-
-          Ask the user for a free-form text reply. Use this only when genuinely unavailable user
-          input is required while todos are pending; approvals must use the native tool approval
-          flow instead.
+          Ask the user for a free-form text reply, then end this turn. This must be the
+          last action. Do not call any other tool, wait, or say anything after it. Use
+          this only when genuinely unavailable user input is required while todos are
+          pending; approvals must use the native tool approval flow instead.
       summary:
         type: string
         description: Short question or request shown in chat while the composer waits for raw text.

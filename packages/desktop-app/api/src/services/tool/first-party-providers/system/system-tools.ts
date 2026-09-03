@@ -60,6 +60,7 @@ import {
   normalizeProofBoundingBox,
   type NormalizedProofBoundingBox,
 } from '../../proof-image-quality';
+import { resolveProofMedia } from '../../proof-media-service';
 import type { AgentLearningService } from '../../../agent/agent-learning-service';
 import { AgentManagementService } from '../../../agent/agent-management-service';
 import { ROOT_AGENT_ID } from '../../../agent/system/root-agent';
@@ -470,13 +471,26 @@ export class SystemToolsProvider {
     this.todoTool = new TodoTool(
       this.sessionTodoService,
       this.chatHistoryService,
-      async ({ agentId, sessionId, todoId, todoContent, completionSummary, imageUrl }) => {
-        await this.verifyCompletedTodo({
+      async ({
+        agentId,
+        sessionId,
+        todoId,
+        todoContent,
+        completionSummary,
+        assetUri,
+        mimeType,
+        thumbnailAssetUri,
+        imageUrl,
+      }) => {
+        return this.verifyCompletedTodo({
           agentId,
           sessionId,
           todoId,
           todoContent,
           completionSummary,
+          proofAssetUri: assetUri,
+          proofMimeType: mimeType,
+          proofThumbnailAssetUri: thumbnailAssetUri,
           imageUrl,
         });
       },
@@ -542,8 +556,17 @@ export class SystemToolsProvider {
     todoId: string;
     todoContent: string;
     completionSummary: string;
+    proofAssetUri?: string;
+    proofMimeType?: string;
+    proofThumbnailAssetUri?: string;
     imageUrl?: string;
-  }): Promise<void> {
+  }): Promise<CompletionProofVerdict> {
+    const proofAssetUri = options.proofAssetUri?.trim();
+    const proofMimeType = options.proofMimeType?.trim().toLowerCase();
+    const hasVideoProof = Boolean(
+      proofAssetUri &&
+        (proofMimeType?.startsWith('video/') || /\.(?:mp4|mov|m4v|webm)(?:$|[?#])/i.test(proofAssetUri))
+    );
     const verdict = await this.completionProofVerifier.verify({
       kind: 'todo',
       sourceAgentId: options.agentId,
@@ -551,7 +574,8 @@ export class SystemToolsProvider {
       itemId: options.todoId,
       title: options.todoContent,
       completionClaim: options.completionSummary,
-      proofImageAssetUri: options.imageUrl,
+      proofImageAssetUri: hasVideoProof ? options.imageUrl : proofAssetUri || options.imageUrl,
+      proofVideoAssetUri: hasVideoProof ? proofAssetUri : undefined,
     });
     console.info('[SystemTools] Post-completion todo proof assessment', {
       todoId: options.todoId,
@@ -571,23 +595,21 @@ export class SystemToolsProvider {
         options.completionSummary,
         options.imageUrl
       );
-      return;
+      return verdict;
     }
-    if (verdict.verdict === 'fail') {
-      const reason = this.formatCompletionProofReopenReason(verdict);
-      await this.sessionTodoService.reopenTodo(
-        options.agentId,
-        options.sessionId,
-        options.todoId,
-        reason
-      );
-      const items = await this.sessionTodoService.list(options.agentId, options.sessionId);
-      const summary = await this.sessionTodoService.getSummary(options.agentId, options.sessionId);
-      emitEventToSession(options.sessionId, {
-        type: 'todos_updated',
-        data: { items, todos: items, pendingCount: summary.pending, summary },
-      });
-    }
+    const reason = this.formatCompletionProofReopenReason(verdict);
+    await this.sessionTodoService.reopenTodo(
+      options.agentId,
+      options.sessionId,
+      options.todoId,
+      reason
+    );
+    const items = await this.sessionTodoService.list(options.agentId, options.sessionId);
+    const summary = await this.sessionTodoService.getSummary(options.agentId, options.sessionId);
+    emitEventToSession(options.sessionId, {
+      type: 'todos_updated',
+      data: { items, todos: items, pendingCount: summary.pending, summary },
+    });
     await this.sendCompletionProofFollowUp({
       kind: 'todo',
       itemId: options.todoId,
@@ -595,6 +617,7 @@ export class SystemToolsProvider {
       sessionId: options.sessionId,
       verdict,
     });
+    return verdict;
   }
 
   private async verifyCompletedTask(options: {
@@ -602,6 +625,7 @@ export class SystemToolsProvider {
     agentId?: string;
     sessionId?: string;
     proofImageAssetUri?: string;
+    proofVideoAssetUri?: string;
   }): Promise<void> {
     const agentId = options.agentId?.trim() || ROOT_AGENT_ID;
     const taskRecord = options.task as Record<string, unknown>;
@@ -617,6 +641,7 @@ export class SystemToolsProvider {
       title: options.task.name,
       completionClaim,
       proofImageAssetUri: options.proofImageAssetUri,
+      proofVideoAssetUri: options.proofVideoAssetUri,
     });
     console.info('[SystemTools] Post-completion task proof assessment', {
       taskId: options.task.id,
@@ -642,9 +667,7 @@ export class SystemToolsProvider {
   }
 
   private formatCompletionProofReopenReason(verdict: CompletionProofVerdict): string {
-    const missing = verdict.missingEvidence
-      .map(item => item.trim())
-      .filter(Boolean);
+    const missing = verdict.missingEvidence.map(item => item.trim()).filter(Boolean);
     return [
       `Completion proof review failed: ${verdict.reason}`,
       missing.length > 0 ? `Missing evidence: ${missing.join('; ')}` : undefined,
@@ -660,23 +683,12 @@ export class SystemToolsProvider {
     sessionId?: string;
     verdict: CompletionProofVerdict;
   }): Promise<void> {
-    if (
-      options.verdict.verdict !== 'fail' ||
-      !options.sessionId ||
-      !this.toolsProviderService
-    ) {
+    if (options.verdict.verdict === 'pass' || !options.sessionId || !this.toolsProviderService) {
       return;
     }
 
-    const missing = options.verdict.missingEvidence
-      .map(item => item.trim())
-      .filter(Boolean);
-    const dedupeKey = [
-      options.kind,
-      options.itemId,
-      options.verdict.reason,
-      ...missing,
-    ].join(':');
+    const missing = options.verdict.missingEvidence.map(item => item.trim()).filter(Boolean);
+    const dedupeKey = [options.kind, options.itemId, options.verdict.reason, ...missing].join(':');
     if (this.completionProofFollowUpsSent.has(dedupeKey)) return;
     this.completionProofFollowUpsSent.add(dedupeKey);
     while (this.completionProofFollowUpsSent.size > 256) {
@@ -687,7 +699,9 @@ export class SystemToolsProvider {
 
     const message = [
       `The completion proof for this ${options.kind} is not satisfactory yet: ${options.verdict.reason}`,
-      missing.length > 0 ? `Please provide better proof that shows:\n${missing.map(item => `- ${item}`).join('\n')}` : 'Please provide fresh direct proof of the claimed completed result.',
+      missing.length > 0
+        ? `Please provide better proof that shows:\n${missing.map(item => `- ${item}`).join('\n')}`
+        : 'Please provide fresh direct proof of the claimed completed result.',
     ].join('\n\n');
 
     try {
@@ -2670,19 +2684,33 @@ export class SystemToolsProvider {
         args.proof && typeof args.proof === 'object' && !Array.isArray(args.proof)
           ? (args.proof as Record<string, unknown>)
           : null;
-      const explicitProofImageAssetUri =
-        typeof explicitProof?.imageAssetUri === 'string' ? explicitProof.imageAssetUri.trim() : '';
-      if (requiresCompletionProof && !explicitProofImageAssetUri) {
+      const explicitProofAssetUri =
+        (typeof explicitProof?.assetUri === 'string' ? explicitProof.assetUri.trim() : '') ||
+        (typeof explicitProof?.imageAssetUri === 'string'
+          ? explicitProof.imageAssetUri.trim()
+          : '');
+      const explicitProofMimeType =
+        typeof explicitProof?.mimeType === 'string' ? explicitProof.mimeType.trim() : '';
+      const explicitProofThumbnailAssetUri =
+        typeof explicitProof?.thumbnailAssetUri === 'string'
+          ? explicitProof.thumbnailAssetUri.trim()
+          : '';
+      if (requiresCompletionProof && !explicitProofAssetUri) {
         return this.createErrorResult(
-          'respond_to_user requires proof.imageAssetUri because this session contains tracked todos.'
+          'respond_to_user requires proof.assetUri because this session contains tracked todos.'
+        );
+      }
+      if (explicitProofAssetUri && !explicitProofAssetUri.startsWith('/session-assets/')) {
+        return this.createErrorResult(
+          'proof.assetUri must be an agent/session-scoped /session-assets/... media URI.'
         );
       }
       if (
-        explicitProofImageAssetUri &&
-        !explicitProofImageAssetUri.startsWith('/session-assets/')
+        explicitProofThumbnailAssetUri &&
+        !explicitProofThumbnailAssetUri.startsWith('/session-assets/')
       ) {
         return this.createErrorResult(
-          'proof.imageAssetUri must be an agent/session-scoped /session-assets/... image URI.'
+          'proof.thumbnailAssetUri must be an agent/session-scoped /session-assets/... image URI.'
         );
       }
       const requestedProofBoundingBox = explicitProof?.boundingBox;
@@ -2882,6 +2910,13 @@ export class SystemToolsProvider {
           isError: true,
         };
       }
+      const attachmentVideoAssetUriForVerifier = normalizedAttachments.uiAttachments.find(
+        attachment =>
+          attachment.url?.startsWith('/session-assets/') &&
+          (attachment.renderAs === 'video' ||
+            attachment.mimeType?.toLowerCase().startsWith('video/') ||
+            /\.(?:mp4|mov|m4v|webm)(?:$|[?#])/i.test(attachment.url))
+      )?.url;
 
       const followUpSuggestions = this.sanitizeFollowUpSuggestions(followUpInput);
       const targetAgent = await this.agentService.getAgent(targetAgentId).catch(() => null);
@@ -2976,19 +3011,71 @@ export class SystemToolsProvider {
       if (!context?.sessionId || targetAgentId === 'unknown') {
         return this.createErrorResult('respond_to_user requires agent and session context.');
       }
-      const proofImageForRelays = explicitProofImageAssetUri
-        ? await this.resolveRespondToUserProofImage({
-            targetAgentId,
+      const agentSessionPath = this.ensureSessionPaths(
+        targetAgentId,
+        context.sessionId
+      ).sessionPath;
+      const resolvedProofMediaResult = explicitProofAssetUri
+        ? await resolveProofMedia({
+            agentId: targetAgentId,
             sessionId: context.sessionId,
-            explicitProofImageAssetUri,
-            proofBoundingBox,
+            agentSessionPath,
+            assetUri: explicitProofAssetUri,
+            mimeType: explicitProofMimeType || undefined,
+            thumbnailAssetUri: explicitProofThumbnailAssetUri || undefined,
+            boundingBox: proofBoundingBox,
           })
         : {};
-      if (explicitProofImageAssetUri && (!proofImageForRelays.path || !proofImageForRelays.url)) {
+      const resolvedProofMedia = resolvedProofMediaResult.proof;
+      const proofImageForRelays = resolvedProofMedia
+        ? {
+            path: resolvedProofMedia.thumbnailPath,
+            url: resolvedProofMedia.thumbnailAssetUri,
+          }
+        : {};
+      if (explicitProofAssetUri && !resolvedProofMedia) {
         return this.createErrorResult(
-          'The explicit proof image could not be validated. Use an exact non-black /session-assets/... image from this agent session.'
+          resolvedProofMediaResult.error ||
+            'The explicit proof media could not be validated. Use an exact /session-assets/... asset from this agent session.'
         );
       }
+      if (
+        resolvedProofMedia &&
+        !normalizedAttachments.uiAttachments.some(
+          attachment =>
+            attachment.url === resolvedProofMedia.assetUri ||
+            attachment.sessionAssetUri === resolvedProofMedia.assetUri
+        )
+      ) {
+        const proofName =
+          (typeof explicitProof?.caption === 'string' && explicitProof.caption.trim()) ||
+          `Completion ${resolvedProofMedia.kind} proof`;
+        const renderAs =
+          resolvedProofMedia.kind === 'video' ||
+          resolvedProofMedia.kind === 'audio' ||
+          resolvedProofMedia.kind === 'image'
+            ? resolvedProofMedia.kind
+            : 'file';
+        normalizedAttachments.uiAttachments.push({
+          name: proofName,
+          mimeType: resolvedProofMedia.mimeType,
+          renderAs,
+          url: resolvedProofMedia.assetUri,
+          previewSessionAssetUri: resolvedProofMedia.thumbnailAssetUri,
+          previewUrl: resolvedProofMedia.thumbnailAssetUri,
+        });
+        normalizedAttachments.emailAttachments.push({
+          name: proofName,
+          mimeType: resolvedProofMedia.mimeType,
+          renderAs,
+          localPath: resolvedProofMedia.assetPath,
+          previewLocalPath: resolvedProofMedia.thumbnailPath,
+        });
+      }
+      const proofVideoAssetUriForVerifier =
+        resolvedProofMedia?.kind === 'video'
+          ? resolvedProofMedia.assetUri
+          : attachmentVideoAssetUriForVerifier;
       // A reply is not finalized until its visible assistant row is durable. Persist before
       // session_finalized or relay work so a terminal tool/process teardown cannot strand the
       // full finalMessage only inside the hidden tool-use record.
@@ -3047,10 +3134,20 @@ export class SystemToolsProvider {
               hiddenFromConversation: hideFinalMessageInConversation ? true : undefined,
               metadata: {
                 messageType: 'message', // Final answer from respond_to_user tool (not a 'thought')
+                source: 'respond_to_user',
+                fromRespondToUserTool: true,
+                completionKind: resolvedProofMedia ? 'task' : undefined,
                 proof: proofImageForRelays.url
                   ? {
+                      assetUri: resolvedProofMedia?.assetUri,
+                      mimeType: resolvedProofMedia?.mimeType,
+                      mediaType: resolvedProofMedia?.kind,
+                      thumbnailAssetUri: proofImageForRelays.url,
                       imageAssetUri: proofImageForRelays.url,
-                      sourceImageAssetUri: explicitProofImageAssetUri,
+                      sourceImageAssetUri:
+                        resolvedProofMedia?.kind === 'image'
+                          ? resolvedProofMedia.assetUri
+                          : undefined,
                       caption:
                         typeof explicitProof?.caption === 'string'
                           ? explicitProof.caption.trim()
@@ -3092,10 +3189,19 @@ export class SystemToolsProvider {
               metadata: {
                 messageType: 'message',
                 source: 'respond_to_user',
+                fromRespondToUserTool: true,
+                completionKind: resolvedProofMedia ? 'task' : undefined,
                 proof: proofImageForRelays.url
                   ? {
+                      assetUri: resolvedProofMedia?.assetUri,
+                      mimeType: resolvedProofMedia?.mimeType,
+                      mediaType: resolvedProofMedia?.kind,
+                      thumbnailAssetUri: proofImageForRelays.url,
                       imageAssetUri: proofImageForRelays.url,
-                      sourceImageAssetUri: explicitProofImageAssetUri,
+                      sourceImageAssetUri:
+                        resolvedProofMedia?.kind === 'image'
+                          ? resolvedProofMedia.assetUri
+                          : undefined,
                       caption:
                         typeof explicitProof?.caption === 'string'
                           ? explicitProof.caption.trim()
@@ -3161,6 +3267,7 @@ export class SystemToolsProvider {
             agentId: targetAgentId,
             sessionId: context.sessionId,
             proofImageAssetUri: proofImageForRelays.url,
+            proofVideoAssetUri: proofVideoAssetUriForVerifier,
           }).catch(error => {
             console.warn('[SystemTools] Task proof verification failed to run:', error);
           });
@@ -3403,8 +3510,13 @@ export class SystemToolsProvider {
         toolName: 'p1_system',
         finalMessage: resolvedFinalMessage.trim(),
         proof: {
+          assetUri: resolvedProofMedia?.assetUri,
+          mimeType: resolvedProofMedia?.mimeType,
+          mediaType: resolvedProofMedia?.kind,
+          thumbnailAssetUri: proofImageForRelays.url,
           imageAssetUri: proofImageForRelays.url,
-          sourceImageAssetUri: explicitProofImageAssetUri,
+          sourceImageAssetUri:
+            resolvedProofMedia?.kind === 'image' ? resolvedProofMedia.assetUri : undefined,
           caption:
             typeof explicitProof?.caption === 'string' ? explicitProof.caption.trim() : undefined,
           boundingBox: proofBoundingBox,
@@ -5943,6 +6055,8 @@ export class SystemToolsProvider {
       type: 'session_title_updated',
       title: appliedTitle,
       ...(linkedTaskId ? { taskId: linkedTaskId } : {}),
+      ...(linkedTicketId ? { ticketId: linkedTicketId } : {}),
+      ...(linkedTicketNumber ? { ticketNumber: linkedTicketNumber } : {}),
       ...(createTask ? { taskListChanged: true } : {}),
       timestamp: new Date().toISOString(),
     });
@@ -7983,24 +8097,61 @@ export class SystemToolsProvider {
     const sessionId = pendingEntry.sessionId!;
     const sessionPath = pendingEntry.sessionPath!;
     const action = pendingEntry.arguments.action as 'request_clarification' | 'respond_to_user';
-    let resolution: Awaited<ReturnType<PausedToolService['waitForApprovalResolution']>>;
-    try {
-      resolution = await this.toolApprovalService.waitForApprovalResolution(pendingEntry.id, {
-        abortSignal: context.abortSignal,
-        pollerKind: 'execution_owner',
-      });
-    } catch (error) {
+    const consumeQueuedFollowUps = (): string => {
+      try {
+        const pendingService = container.resolve(PendingUserMessageService);
+        return pendingService.consumeAll(sessionId).join('\n\n').trim();
+      } catch (error) {
+        console.warn('[SystemTools] Failed to consume queued follow-up for waiting reply:', error);
+        return '';
+      }
+    };
+    const appendUniqueFollowUp = (current: string, next: string): string => {
+      const leftover = next.trim();
+      if (!leftover) {
+        return current;
+      }
+      if (!current || current === leftover || current.includes(leftover)) {
+        return current || leftover;
+      }
+      return `${current}\n\n${leftover}`;
+    };
+
+    let userMessage = consumeQueuedFollowUps();
+    let resolutionStatus: 'approved' | 'rejected' | 'aborted' | undefined;
+    if (userMessage) {
       this.toolApprovalService.consumePendingApproval(pendingEntry.id, {
-        status: 'rejected',
+        status: 'approved',
         resolvedAt: new Date().toISOString(),
-        message: 'The waiting provider invocation ended before a reply was delivered.',
+        message: userMessage,
+        chosenActionId: 'reply',
       });
-      throw error;
+    } else {
+      let resolution: Awaited<ReturnType<PausedToolService['waitForApprovalResolution']>>;
+      try {
+        resolution = await this.toolApprovalService.waitForApprovalResolution(pendingEntry.id, {
+          abortSignal: context.abortSignal,
+          pollerKind: 'execution_owner',
+        });
+      } catch (error) {
+        this.toolApprovalService.consumePendingApproval(pendingEntry.id, {
+          status: 'rejected',
+          resolvedAt: new Date().toISOString(),
+          message: 'The waiting provider invocation ended before a reply was delivered.',
+        });
+        throw error;
+      }
+      resolutionStatus = resolution.status;
+      userMessage = resolution.entry?.message?.trim() ?? '';
+      if (resolution.status !== 'approved' || !userMessage) {
+        // The follow-up may have been queued after this waiter was already consumed.
+        userMessage = consumeQueuedFollowUps();
+      }
     }
-    const userMessage = resolution.entry?.message?.trim() ?? '';
-    if (resolution.status !== 'approved' || !userMessage) {
+    userMessage = appendUniqueFollowUp(userMessage, consumeQueuedFollowUps());
+    if (!userMessage) {
       return this.createErrorResult(
-        resolution.status === 'rejected'
+        resolutionStatus === 'rejected'
           ? 'The user stopped this waiting interaction.'
           : 'The waiting interaction ended before a user reply was delivered.'
       );
@@ -8100,7 +8251,9 @@ export class SystemToolsProvider {
       };
     }
 
-    const pendingApprovals = this.toolApprovalService.listPendingApprovalsForSession(sessionId);
+    const pendingApprovals = this.toolApprovalService
+      .listPendingApprovalsForSession(sessionId)
+      .filter(entry => entry.pausedType !== 'manual');
     if (pendingApprovals.length > 0) {
       const pendingApproval = pendingApprovals[pendingApprovals.length - 1];
       return {

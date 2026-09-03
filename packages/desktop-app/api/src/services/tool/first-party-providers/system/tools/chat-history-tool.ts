@@ -960,6 +960,7 @@ export class ChatHistoryTool extends BaseTool {
     const normalized = results.map(result => ({
       sessionId: result.sessionId,
       agentId: result.agentId,
+      agentName: result.agentName,
       title: result.title,
       snippet: result.snippet,
       lastActivity: toIsoString(result.lastActivity) ?? new Date().toISOString(),

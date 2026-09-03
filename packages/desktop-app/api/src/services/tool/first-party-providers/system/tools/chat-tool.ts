@@ -463,6 +463,27 @@ export class ChatTool extends ChatInvocationTool {
       const pendingMessageService = container.resolve(PendingUserMessageService);
       let resumedInactiveSession = false;
       let resumedPausedTaskRun = false;
+      let deliveredToWaitingClarification = false;
+      let resumeAfterDeadClarification = false;
+      try {
+        const waitingReply = await this.agentService.resolvePendingApprovalFromUserMessage?.({
+          sessionId,
+          message,
+          unknownIntentBehavior: 'ignore',
+        });
+        if (waitingReply?.action === 'reply' && waitingReply.success) {
+          if (waitingReply.handled) {
+            deliveredToWaitingClarification = true;
+          } else {
+            resumeAfterDeadClarification = true;
+          }
+        }
+      } catch (waitingReplyError) {
+        console.warn(
+          `⚠️ [ChatTool] Failed to deliver follow-up to waiting clarification for ${sessionId}:`,
+          waitingReplyError
+        );
+      }
       const sessionPath = agentId
         ? (resolvedSession?.sessionPath ?? this.getSessionPath(agentId, sessionId))
         : null;
@@ -475,7 +496,7 @@ export class ChatTool extends ChatInvocationTool {
         await this.persistTaskRuntimeIdentity(sessionPath, context);
       }
 
-      if (agentId) {
+      if (agentId && !deliveredToWaitingClarification) {
         try {
           const { invokeSession, wasSessionUserCancelled } =
             await import('../../../../chat/chat-orchestrator-service');
@@ -483,7 +504,9 @@ export class ChatTool extends ChatInvocationTool {
           // auditable while its chat provider starts. That record is not a provider owner and can
           // survive a generation handoff. Treating it as a running chat invocation leaves the
           // follow-up queued forever instead of restarting Codex for the existing session.
-          const hasRunningInvocation = hasProviderInvocationOwnerForSession(sessionId);
+          const hasRunningInvocation = resumeAfterDeadClarification
+            ? false
+            : hasProviderInvocationOwnerForSession(sessionId);
           const manuallyStopped = wasSessionUserCancelled(sessionId);
           const explicitInactiveResume =
             (args as { resume_inactive_session?: boolean; resumeInactiveSession?: boolean })
@@ -606,12 +629,14 @@ export class ChatTool extends ChatInvocationTool {
       // Immediate provider resume is an optimization, not the delivery boundary. Persist every
       // follow-up that was not handed directly to a provider so transient launch races, HMR, and
       // overlapping managed generations cannot turn an accepted user message into a hard error.
+      // Live request_clarification waiters also keep the mailbox: the waiter may already have been
+      // consumed before waitForUserReply starts, and the queued copy is how it recovers.
       // clientMessageId is the durable idempotency key, so retries remain exactly-once.
       if (!resumedInactiveSession) {
         pendingMessageService.queue(sessionId, message, {
           hiddenFromConversation,
           source: queuedMessageSource,
-          idempotencyKey: clientMessageId || undefined,
+          ...(clientMessageId ? { idempotencyKey: clientMessageId } : {}),
         });
         console.log(`⏱️ [ChatTool] Queued user message for ${sessionId} (${message.length} chars)`);
       }
@@ -650,9 +675,11 @@ export class ChatTool extends ChatInvocationTool {
         content: [
           {
             type: 'text',
-            text: resumedInactiveSession
-              ? `Session ${sessionId} was idle, so your message was sent as a follow-up and execution restarted.`
-              : `Message queued for session ${sessionId}. It will be injected into the next tool response.`,
+            text: deliveredToWaitingClarification
+              ? `Your message was delivered to the waiting request_clarification in session ${sessionId}.`
+              : resumedInactiveSession
+                ? `Session ${sessionId} was idle, so your message was sent as a follow-up and execution restarted.`
+                : `Message queued for session ${sessionId}. It will be injected into the next tool response.`,
           },
         ],
         isError: false,
@@ -660,6 +687,7 @@ export class ChatTool extends ChatInvocationTool {
           sessionId,
           action: 'queue_message',
           resumedInactiveSession,
+          deliveredToWaitingClarification,
           hiddenFromConversation,
         },
       };

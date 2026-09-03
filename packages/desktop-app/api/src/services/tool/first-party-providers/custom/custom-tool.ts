@@ -205,7 +205,8 @@ const pickCompactResultFields = (result: unknown): Record<string, unknown> | nul
     'outputFile',
   ];
   if (!hasTerminalAssets) {
-    keysToKeep.splice(3, 0, 'reason', 'response', 'message');
+    const insertAt = Math.max(keysToKeep.indexOf('windowId') + 1, 4);
+    keysToKeep.splice(insertAt, 0, 'reason', 'response', 'message');
   }
   for (const key of keysToKeep) {
     if (Object.prototype.hasOwnProperty.call(record, key)) {
@@ -819,6 +820,8 @@ export class CustomTool {
         isError: invokeFailed,
         _meta: {
           ...result._meta,
+          ...(tabId ? { tabId } : {}),
+          ...(windowId ? { windowId } : {}),
           // Preserve full invoke output for UI rendering while keeping content compact for the LLM.
           customToolOutput: invokeOutput,
           displayName: toolDisplayName,

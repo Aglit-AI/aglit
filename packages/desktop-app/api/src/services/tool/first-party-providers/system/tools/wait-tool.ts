@@ -160,14 +160,6 @@ export class WaitTool extends BaseTool {
     return 'p1_system_wait';
   }
 
-  get description(): string {
-    return `Pause execution for 1-${MAX_WAIT_SECONDS} seconds.`;
-  }
-
-  get shortDescription(): string {
-    return 'Pause execution for a specified duration.';
-  }
-
   get categories(): string[] {
     return ['System'];
   }
