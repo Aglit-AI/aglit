@@ -98,4 +98,45 @@ describe('authenticated mobile shell layout', () => {
     expect(appSource).toContain('onLoadEnd={event => {');
     expect(appSource).toContain('handleMobileWebViewRenderReady(true);');
   });
+
+  it('retains session route changes inside the current device and workspace', () => {
+    const appSource = fs.readFileSync(path.resolve(__dirname, 'App.tsx'), 'utf8');
+    const routeHandler = appSource.slice(
+      appSource.indexOf('const handleMobileRemoteRouteChanged'),
+      appSource.indexOf('const runtime =', appSource.indexOf('const handleMobileRemoteRouteChanged'))
+    );
+
+    expect(routeHandler.indexOf('setScopedChatTarget(nextScopedChatTarget)')).toBeGreaterThanOrEqual(
+      0
+    );
+    expect(routeHandler.indexOf('if (!employeeScopeChanged)')).toBeGreaterThan(
+      routeHandler.indexOf('setScopedChatTarget(nextScopedChatTarget)')
+    );
+    expect(routeHandler).toContain(
+      'const durableRouteSessionId = normalizeDurableMobileChatSessionId(route.sessionId);'
+    );
+    expect(routeHandler).toContain('durableRouteSessionId ??');
+    expect(routeHandler).toContain('previousScopedTarget.sessionId');
+    expect(appSource).toContain("normalized.startsWith('stream-only-')");
+  });
+
+  it('restores the persisted scoped chat before rendering the authenticated WebView', () => {
+    const appSource = fs.readFileSync(path.resolve(__dirname, 'App.tsx'), 'utf8');
+    const constantsSource = fs.readFileSync(
+      path.resolve(__dirname, 'config/mobileAppConstants.ts'),
+      'utf8'
+    );
+
+    expect(constantsSource).toContain('ACTIVE_REMOTE_CHAT_TARGET_STORAGE_KEY');
+    expect(appSource).toContain('const preservedSessionId =');
+    expect(appSource).toContain('previousScopedTarget.sessionId');
+    expect(appSource).toContain('persistScopedMobileChatTarget(nextScopedChatTarget);');
+    expect(appSource).toContain(
+      'await SecureStore.getItemAsync(ACTIVE_REMOTE_CHAT_TARGET_STORAGE_KEY)'
+    );
+    expect(appSource).toContain('await openScopedChatTarget(restoredTarget);');
+    expect(appSource.indexOf('await openScopedChatTarget(restoredTarget);')).toBeLessThan(
+      appSource.indexOf('setInitialLinkHydrationReady(true)')
+    );
+  });
 });

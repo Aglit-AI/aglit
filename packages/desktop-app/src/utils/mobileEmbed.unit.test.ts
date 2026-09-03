@@ -3,6 +3,7 @@
 import {
   hasMobileRemoteAuthMaterial,
   hasMobileRemoteRequestAuthMaterial,
+  persistMobileComposerDraftToNative,
   requestMobileRemoteSessionMaterial,
 } from './mobileEmbed';
 
@@ -81,5 +82,27 @@ describe('mobileEmbed remote auth material', () => {
     await expect(requestMobileRemoteSessionMaterial('eglit-device')).resolves.toBe(false);
     await expect(requestMobileRemoteSessionMaterial('eglit-device')).resolves.toBe(true);
     expect(postMessage).toHaveBeenCalledTimes(2);
+  });
+
+  it('delivers the latest composer draft when the native bridge mounts late', () => {
+    jest.useFakeTimers();
+    try {
+      persistMobileComposerDraftToNative('device:workspace', 'first');
+      persistMobileComposerDraftToNative('device:workspace', 'latest');
+
+      const postMessage = jest.fn();
+      (window as any).ReactNativeWebView = { postMessage };
+      window.dispatchEvent(new Event('aglitMobileBridgeReady'));
+
+      expect(postMessage).toHaveBeenCalled();
+      expect(JSON.parse(postMessage.mock.calls.at(-1)?.[0] ?? '{}')).toEqual({
+        type: 'persistMobileComposerDraft',
+        draftKey: 'device:workspace',
+        draft: 'latest',
+      });
+    } finally {
+      jest.runOnlyPendingTimers();
+      jest.useRealTimers();
+    }
   });
 });

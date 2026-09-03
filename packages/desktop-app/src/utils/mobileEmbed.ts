@@ -1,12 +1,10 @@
 export const detectMobileEmbed = (): boolean => {
-  if (typeof window === 'undefined') {
+
+    if (typeof window === 'undefined') {
     return false;
   }
 
-  const bridge = (
-    window as Window & { ReactNativeWebView?: { postMessage?: (value: string) => void } }
-  ).ReactNativeWebView;
-  if (typeof bridge?.postMessage === 'function') {
+  if (getMobileBridgePostMessage()) {
     return true;
   }
 
@@ -21,6 +19,157 @@ export const detectMobileEmbed = (): boolean => {
     return true;
   }
   return false;
+};
+
+const MOBILE_COMPOSER_DRAFT_RESTORED_EVENT = 'aglitMobileComposerDraftRestored';
+const MOBILE_COMPOSER_DRAFT_RETRY_DELAYS_MS = [250, 1_000, 3_000] as const;
+
+type PendingMobileComposerDraft = {
+  draft: string;
+  retryIndex: number;
+  timeoutId: number | null;
+};
+
+const pendingMobileComposerDrafts = new Map<string, PendingMobileComposerDraft>();
+let mobileComposerDraftLifecycleListenersInstalled = false;
+
+function getMobileBridgePostMessage(): ((value: string) => void) | null {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  const candidates: Window[] = [window];
+  try {
+    if (window.parent && window.parent !== window) {
+      candidates.push(window.parent);
+    }
+    if (window.top && !candidates.includes(window.top)) {
+      candidates.push(window.top);
+    }
+  } catch {
+    // Cross-origin parents are not readable; the local WebView bridge remains authoritative.
+  }
+  for (const candidate of candidates) {
+    try {
+      const bridge = (
+        candidate as Window & { ReactNativeWebView?: { postMessage?: (value: string) => void } }
+      ).ReactNativeWebView;
+      if (typeof bridge?.postMessage === 'function') {
+        return bridge.postMessage.bind(bridge);
+      }
+    } catch {
+      // Continue to the next same-origin candidate.
+    }
+  }
+  return null;
+}
+
+const deliverPendingMobileComposerDraft = (draftKey: string): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  const pending = pendingMobileComposerDrafts.get(draftKey);
+  if (!pending) {
+    return;
+  }
+  if (pending.timeoutId !== null) {
+    window.clearTimeout(pending.timeoutId);
+    pending.timeoutId = null;
+  }
+  const postMessage = getMobileBridgePostMessage();
+  if (postMessage) {
+    try {
+      postMessage(
+        JSON.stringify({ type: 'persistMobileComposerDraft', draftKey, draft: pending.draft })
+      );
+    } catch {
+      // Retry below while the native WebView message handler finishes mounting.
+    }
+  }
+  const delay = MOBILE_COMPOSER_DRAFT_RETRY_DELAYS_MS[pending.retryIndex];
+  if (delay === undefined) {
+    return;
+  }
+  pending.retryIndex += 1;
+  pending.timeoutId = window.setTimeout(() => {
+    pending.timeoutId = null;
+    deliverPendingMobileComposerDraft(draftKey);
+  }, delay);
+};
+
+const flushPendingMobileComposerDrafts = (): void => {
+  for (const [draftKey, pending] of pendingMobileComposerDrafts) {
+    pending.retryIndex = 0;
+    deliverPendingMobileComposerDraft(draftKey);
+  }
+};
+
+const installMobileComposerDraftLifecycleListeners = (): void => {
+  if (typeof window === 'undefined' || mobileComposerDraftLifecycleListenersInstalled) {
+    return;
+  }
+  mobileComposerDraftLifecycleListenersInstalled = true;
+  window.addEventListener('aglitMobileBridgeReady', flushPendingMobileComposerDrafts);
+  window.addEventListener('aglitMobileBridgeRuntimeUpdated', flushPendingMobileComposerDrafts);
+  window.addEventListener('pagehide', flushPendingMobileComposerDrafts);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      flushPendingMobileComposerDrafts();
+    }
+  });
+};
+
+export const persistMobileComposerDraftToNative = (draftKey: string, draft: string): void => {
+  const normalizedDraftKey = draftKey.trim();
+  if (typeof window === 'undefined' || !normalizedDraftKey) {
+    return;
+  }
+  installMobileComposerDraftLifecycleListeners();
+  const existing = pendingMobileComposerDrafts.get(normalizedDraftKey);
+  if (existing?.timeoutId !== null && existing?.timeoutId !== undefined) {
+    window.clearTimeout(existing.timeoutId);
+  }
+  pendingMobileComposerDrafts.set(normalizedDraftKey, {
+    draft,
+    retryIndex: 0,
+    timeoutId: null,
+  });
+  deliverPendingMobileComposerDraft(normalizedDraftKey);
+};
+
+export const requestMobileComposerDraftFromNative = (
+  draftKey: string,
+  timeoutMs = 1_500
+): Promise<string | null> => {
+  const postMessage = getMobileBridgePostMessage();
+  if (typeof window === 'undefined' || !postMessage || !draftKey.trim()) {
+    return Promise.resolve(null);
+  }
+  return new Promise(resolve => {
+    let settled = false;
+    const finish = (draft: string | null) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      window.removeEventListener(MOBILE_COMPOSER_DRAFT_RESTORED_EVENT, handleRestored);
+      window.clearTimeout(timeoutId);
+      resolve(draft);
+    };
+    const handleRestored = (event: Event) => {
+      const detail = (event as CustomEvent<{ draftKey?: unknown; draft?: unknown }>).detail;
+      if (detail?.draftKey !== draftKey) {
+        return;
+      }
+      finish(typeof detail.draft === 'string' ? detail.draft : null);
+    };
+    const timeoutId = window.setTimeout(() => finish(null), Math.max(250, timeoutMs));
+    window.addEventListener(MOBILE_COMPOSER_DRAFT_RESTORED_EVENT, handleRestored);
+    try {
+      postMessage(JSON.stringify({ type: 'requestMobileComposerDraft', draftKey }));
+    } catch {
+      finish(null);
+    }
+  });
 };
 
 export const hasMobileBridgeReady = (): boolean => {

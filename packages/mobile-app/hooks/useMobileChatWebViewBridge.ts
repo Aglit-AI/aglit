@@ -28,6 +28,65 @@ const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit_remote_session_token';
 const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit_remote_session_id';
 const SIGNING_KEYS_STORAGE_KEY = 'aglit_signing_keys';
 const ENCRYPTION_KEYS_STORAGE_KEY = 'aglit_encryption_keys';
+const MOBILE_COMPOSER_DRAFT_STORAGE_PREFIX = 'aglit_mobile_composer_draft_';
+
+type MobileComposerDraftWriteState = {
+  draft: string;
+  draftScopeKey: string;
+  writePromise: Promise<void> | null;
+};
+
+const mobileComposerDraftWriteStates = new Map<string, MobileComposerDraftWriteState>();
+
+const buildMobileComposerDraftStorageKey = (draftKey: string): string => {
+  let hash = 2_166_136_261;
+  for (let index = 0; index < draftKey.length; index += 1) {
+    hash ^= draftKey.charCodeAt(index);
+    hash = Math.imul(hash, 16_777_619);
+  }
+  return `${MOBILE_COMPOSER_DRAFT_STORAGE_PREFIX}${(hash >>> 0).toString(16)}`;
+};
+
+const persistMobileComposerDraft = async (
+  storageKey: string,
+  draftScopeKey: string,
+  draft: string
+): Promise<void> => {
+  const existing = mobileComposerDraftWriteStates.get(storageKey);
+  const state: MobileComposerDraftWriteState = existing ?? {
+    draft,
+    draftScopeKey,
+    writePromise: null,
+  };
+  state.draft = draft;
+  state.draftScopeKey = draftScopeKey;
+  mobileComposerDraftWriteStates.set(storageKey, state);
+
+  if (!state.writePromise) {
+    state.writePromise = (async () => {
+      let persistedDraft: string | null = null;
+      while (persistedDraft !== state.draft) {
+        const nextDraft = state.draft;
+        if (nextDraft) {
+          await SecureStore.setItemAsync(
+            storageKey,
+            JSON.stringify({ draftScopeKey: state.draftScopeKey, draft: nextDraft })
+          );
+        } else {
+          await SecureStore.deleteItemAsync(storageKey);
+        }
+        persistedDraft = nextDraft;
+      }
+    })().finally(() => {
+      state.writePromise = null;
+      if (mobileComposerDraftWriteStates.get(storageKey) === state) {
+        mobileComposerDraftWriteStates.delete(storageKey);
+      }
+    });
+  }
+
+  await state.writePromise;
+};
 
 let lastIgnoredChatAuthEventAt = 0;
 
@@ -542,6 +601,56 @@ export function useMobileChatWebViewBridge(props: any) {
             `window.dispatchEvent(new CustomEvent('aglit-native-microphone-permission', { detail: ${detailJson} })); true;`
           );
         }
+        return;
+      }
+      if (parsed.type === 'persistMobileComposerDraft') {
+        const draftKey = typeof parsed.draftKey === 'string' ? parsed.draftKey.trim() : '';
+        const draft = typeof parsed.draft === 'string' ? parsed.draft : '';
+        if (!draftKey) {
+          return;
+        }
+        // The WebView owns the durable composer scope. Native render-target state can be
+        // transient while a remote surface is remounted, so replacing this key can make a
+        // relaunch read a different SecureStore record than the one written before background.
+        const draftScopeKey = draftKey;
+        const storageKey = buildMobileComposerDraftStorageKey(draftScopeKey);
+        await persistMobileComposerDraft(storageKey, draftScopeKey, draft);
+        logAppEvent('mobile_composer_draft_persisted', {
+          storageKey,
+          draftLength: draft.length,
+        });
+        return;
+      }
+      if (parsed.type === 'requestMobileComposerDraft') {
+        const draftKey = typeof parsed.draftKey === 'string' ? parsed.draftKey.trim() : '';
+        if (!draftKey || !responseWebViewRef.current?.injectJavaScript) {
+          return;
+        }
+        const draftScopeKey = draftKey;
+        let draft: string | null = null;
+        try {
+          const raw = await SecureStore.getItemAsync(
+            buildMobileComposerDraftStorageKey(draftScopeKey)
+          );
+          const stored = raw
+            ? (JSON.parse(raw) as { draftScopeKey?: unknown; draft?: unknown })
+            : null;
+          if (stored?.draftScopeKey === draftScopeKey && typeof stored.draft === 'string') {
+            draft = stored.draft;
+          }
+        } catch {
+          draft = null;
+        }
+        logAppEvent('mobile_composer_draft_restored', {
+          storageKey: buildMobileComposerDraftStorageKey(draftScopeKey),
+          draftLength: draft?.length ?? 0,
+        });
+        const detailJson = JSON.stringify({ draftKey, draft });
+        injectSafeMobileJavaScript(
+          responseWebViewRef.current,
+          'mobile-composer-draft-response',
+          `window.dispatchEvent(new CustomEvent('aglitMobileComposerDraftRestored', { detail: ${detailJson} })); true;`
+        );
         return;
       }
       if (parsed.type === 'requestRemoteSessionMaterial') {

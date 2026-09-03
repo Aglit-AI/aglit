@@ -41,6 +41,7 @@ import {
 import { MobileAuthenticatedWebViewPage } from './components/pages/MobileAuthenticatedWebViewPage';
 import { MobileLoginPage } from './components/pages/MobileLoginPage';
 import {
+  ACTIVE_REMOTE_CHAT_TARGET_STORAGE_KEY,
   ACTIVE_REMOTE_DEVICE_STORAGE_KEY,
   APP_VERSION,
   CLIENT_INSTANCE_STORAGE_KEY,
@@ -165,6 +166,62 @@ function normalizeMobileWebWorkspaceId(workspaceId: string | null | undefined): 
 }
 
 type ScopedMobileChatTarget = ActiveChatTarget & { deviceId: string; workspaceId: string };
+
+function normalizeDurableMobileChatSessionId(
+  value: string | null | undefined
+): string | undefined {
+  const normalized = value?.trim();
+  if (!normalized || normalized.startsWith('stream-only-')) {
+    return undefined;
+  }
+  return normalized;
+}
+
+function parsePersistedScopedMobileChatTarget(
+  serialized: string | null | undefined
+): ScopedMobileChatTarget | null {
+  if (!serialized) {
+    return null;
+  }
+  try {
+    const value = JSON.parse(serialized) as Record<string, unknown>;
+    const deviceId = typeof value.deviceId === 'string' ? value.deviceId.trim() : '';
+    const workspaceId = typeof value.workspaceId === 'string' ? value.workspaceId.trim() : '';
+    const agentId = typeof value.agentId === 'string' ? value.agentId.trim() : '';
+    const sessionId = normalizeDurableMobileChatSessionId(
+      typeof value.sessionId === 'string' ? value.sessionId : undefined
+    );
+    if (!deviceId || !workspaceId || !sessionId) {
+      return null;
+    }
+    return {
+      agentId,
+      title: 'Chat',
+      deviceId,
+      workspaceId,
+      sessionId,
+      surface: 'chat',
+    };
+  } catch {
+    return null;
+  }
+}
+
+function persistScopedMobileChatTarget(target: ScopedMobileChatTarget): void {
+  const sessionId = normalizeDurableMobileChatSessionId(target.sessionId);
+  if (!sessionId) {
+    return;
+  }
+  void SecureStore.setItemAsync(
+    ACTIVE_REMOTE_CHAT_TARGET_STORAGE_KEY,
+    JSON.stringify({
+      agentId: target.agentId.trim(),
+      deviceId: target.deviceId.trim(),
+      workspaceId: target.workspaceId.trim(),
+      sessionId,
+    })
+  ).catch(() => {});
+}
 
 function parseScopedMobileChatUrl(url: string): ScopedMobileChatTarget | null {
   const target = parseDeepLink(url);
@@ -420,6 +477,7 @@ function AppContent(): React.JSX.Element {
     null
   );
   const [scopedChatTarget, setScopedChatTarget] = useState<ActiveChatTarget | null>(null);
+  const scopedChatTargetRef = useRef<ActiveChatTarget | null>(null);
   const handledNotificationResponsesRef = useRef<Map<string, number>>(new Map());
   const coldRemoteSessionRepairKeyRef = useRef<string | null>(null);
   const handleMobileWebViewRenderReady = useCallback(
@@ -463,11 +521,7 @@ function AppContent(): React.JSX.Element {
   }, [activeRemoteDeviceId]);
 
   useEffect(() => {
-    const openScopedChatUrl = async (url: string | null | undefined) => {
-      const target = typeof url === 'string' ? parseScopedMobileChatUrl(url) : null;
-      if (!target) {
-        return;
-      }
+    const openScopedChatTarget = async (target: ScopedMobileChatTarget) => {
       const remoteSession = remoteSessionByDeviceRef.current[target.deviceId];
       const hasCompleteRemoteSessionMaterial = Boolean(
         remoteSession?.sessionId &&
@@ -496,7 +550,9 @@ function AppContent(): React.JSX.Element {
       activeRemoteDeviceIdRef.current = target.deviceId;
       setActiveRemoteDeviceId(target.deviceId);
       setSelectedWorkspaceId(target.workspaceId);
+      scopedChatTargetRef.current = target;
       setScopedChatTarget(target);
+      persistScopedMobileChatTarget(target);
       void SecureStore.setItemAsync(ACTIVE_REMOTE_DEVICE_STORAGE_KEY, target.deviceId).catch(
         () => {}
       );
@@ -553,12 +609,31 @@ function AppContent(): React.JSX.Element {
       console.log('[DeepLink] Selected scoped mobile chat route', target);
     };
 
+    const openScopedChatUrl = async (url: string | null | undefined): Promise<boolean> => {
+      const target = typeof url === 'string' ? parseScopedMobileChatUrl(url) : null;
+      if (!target) {
+        return false;
+      }
+      await openScopedChatTarget(target);
+      return true;
+    };
+
     const subscription = Linking.addEventListener('url', event => {
-      openScopedChatUrl(event.url);
+      void openScopedChatUrl(event.url);
     });
 
     void Linking.getInitialURL()
-      .then(openScopedChatUrl)
+      .then(async initialUrl => {
+        if (await openScopedChatUrl(initialUrl)) {
+          return;
+        }
+        const restoredTarget = parsePersistedScopedMobileChatTarget(
+          await SecureStore.getItemAsync(ACTIVE_REMOTE_CHAT_TARGET_STORAGE_KEY).catch(() => null)
+        );
+        if (restoredTarget) {
+          await openScopedChatTarget(restoredTarget);
+        }
+      })
       .catch(() => {})
       .finally(() => setInitialLinkHydrationReady(true));
 
@@ -1928,12 +2003,44 @@ function AppContent(): React.JSX.Element {
   const handleMobileRemoteRouteChanged = useCallback(
     (route: MobileEmployeeRouteTarget) => {
       const currentSelection = useMobileRemoteSelectionStore.getState();
-      if (
-        !isMobileEmployeeRouteTargetChange(route, {
-          deviceId: currentSelection.selectedDeviceId,
-          workspaceId: normalizeMobileWebWorkspaceId(currentSelection.selectedWorkspaceId),
-        })
-      ) {
+      const employeeScopeChanged = isMobileEmployeeRouteTargetChange(route, {
+        deviceId: currentSelection.selectedDeviceId,
+        workspaceId: normalizeMobileWebWorkspaceId(currentSelection.selectedWorkspaceId),
+      });
+      const agentId = route.sessionInitAgentId ?? route.agentId ?? '';
+      const previousScopedTarget = scopedChatTargetRef.current;
+      const durableRouteSessionId = normalizeDurableMobileChatSessionId(route.sessionId);
+      const preservedSessionId =
+        durableRouteSessionId ??
+        (previousScopedTarget?.deviceId === route.deviceId &&
+        normalizeMobileWebWorkspaceId(previousScopedTarget.workspaceId) === route.workspaceId
+          ? previousScopedTarget.sessionId
+          : undefined);
+      const nextScopedChatTarget: ScopedMobileChatTarget = {
+        agentId: agentId || previousScopedTarget?.agentId || '',
+        title: 'Chat',
+        deviceId: route.deviceId,
+        workspaceId: route.workspaceId,
+        ...(preservedSessionId ? { sessionId: preservedSessionId } : {}),
+        mode: route.mode,
+        surface: 'chat',
+      };
+      scopedChatTargetRef.current = nextScopedChatTarget;
+      setScopedChatTarget(nextScopedChatTarget);
+      if (nextScopedChatTarget.sessionId) {
+        persistScopedMobileChatTarget(nextScopedChatTarget);
+      }
+      setNotificationChatTarget(previous => {
+        if (
+          previous &&
+          previous.deviceId.trim() === route.deviceId &&
+          normalizeMobileWebWorkspaceId(previous.workspaceId) === route.workspaceId
+        ) {
+          return previous;
+        }
+        return null;
+      });
+      if (!employeeScopeChanged) {
         return;
       }
       const previousDeviceId = activeRemoteDeviceIdRef.current;
@@ -1953,27 +2060,6 @@ function AppContent(): React.JSX.Element {
             }
           : null;
       applyRemoteSessionForDevice(route.deviceId, completeRemoteSession, { reloadWebView: true });
-
-      const agentId = route.sessionInitAgentId ?? route.agentId ?? '';
-      setScopedChatTarget({
-        agentId,
-        title: 'Chat',
-        deviceId: route.deviceId,
-        workspaceId: route.workspaceId,
-        ...(route.sessionId ? { sessionId: route.sessionId } : {}),
-        mode: route.mode,
-        surface: 'chat',
-      });
-      setNotificationChatTarget(previous => {
-        if (
-          previous &&
-          previous.deviceId.trim() === route.deviceId &&
-          normalizeMobileWebWorkspaceId(previous.workspaceId) === route.workspaceId
-        ) {
-          return previous;
-        }
-        return null;
-      });
       if (previousDeviceId !== route.deviceId) {
         coldRemoteSessionRepairKeyRef.current = null;
       }
