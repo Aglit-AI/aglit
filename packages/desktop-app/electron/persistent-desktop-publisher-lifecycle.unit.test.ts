@@ -149,6 +149,37 @@ describe('PersistentDesktopPublisherLifecycle', () => {
     expect(lifecycle.getStatus()).toEqual({ fingerprint: 'publisher-v1', pid: 401, alive: true });
   });
 
+  it('force-restarts a publisher even when its renderer is wedged before ready', async () => {
+    const events: string[] = [];
+    const wedged = makeProcess(450, events);
+    wedged.isReady = () => false;
+    wedged.orchestrate = async request => {
+      events.push(`orchestrate:450:${request.sessionId}`);
+    };
+    const replacement = makeProcess(451, events);
+    replacement.orchestrate = async request => {
+      events.push(`orchestrate:451:${request.sessionId}`);
+    };
+    let attempt = 0;
+    const lifecycle = new PersistentDesktopPublisherLifecycle(() =>
+      attempt++ === 0 ? wedged : replacement
+    );
+
+    await lifecycle.reconcile(release('publisher-v1'));
+    await lifecycle.orchestrate({
+      agentId: 'agent-1',
+      deviceId: 'device-1',
+      streamId: 'display-1',
+      streamType: 'desktop',
+      sessionId: 'chat-1',
+      workspaceId: 'workspace-1',
+      forceRestart: true,
+    });
+
+    expect(events).toEqual(['ready:450', 'orchestrate:451:chat-1', 'ready:451', 'stop:450']);
+    expect(lifecycle.getStatus()).toEqual({ fingerprint: 'publisher-v1', pid: 451, alive: true });
+  });
+
   it('replaces a publisher that fails while answering an orchestration request', async () => {
     const events: string[] = [];
     const failed = makeProcess(600, events);

@@ -55,6 +55,7 @@ const ClickHarness = ({
 const DirectInputHarness = ({
   directInputTransport,
   directInputFallback,
+  preferFallbackInputTransport = false,
   requireDirectInputTransport = false,
 }: {
   directInputTransport: {
@@ -66,6 +67,7 @@ const DirectInputHarness = ({
     ) => () => void;
   };
   directInputFallback?: (payload: Record<string, unknown>) => Promise<void>;
+  preferFallbackInputTransport?: boolean;
   requireDirectInputTransport?: boolean;
 }) => {
   const interaction = useVisualStreamInteraction({
@@ -78,6 +80,7 @@ const DirectInputHarness = ({
     enabled: true,
     directInputTransport,
     directInputFallback,
+    preferFallbackInputTransport,
     requireDirectInputTransport,
   });
 
@@ -325,6 +328,39 @@ describe('useVisualStreamInteraction', () => {
           chatSessionId: 'session-1',
           streamId: 'stream-1',
           webrtcSessionId: 'webrtc-1',
+          displayId: 2,
+        }),
+      })
+    );
+  });
+
+  it('prefers the ordered fallback when an embedded client cannot trust an open channel', async () => {
+    const sendReliable = jest.fn(() => true);
+    const fallbackMock = jest.fn(async () => undefined);
+    render(
+      <DirectInputHarness
+        preferFallbackInputTransport
+        directInputTransport={{
+          isReady: () => true,
+          sendReliable,
+          sendVolatile: jest.fn(() => true),
+        }}
+        directInputFallback={fallbackMock}
+      />
+    );
+
+    fireEvent.click(screen.getByText('Direct click'));
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    expect(sendReliable).not.toHaveBeenCalled();
+    expect(fallbackMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'click',
+        seq: 1,
+        inputDebugId: expect.any(String),
+        target: expect.objectContaining({
+          streamType: 'desktop',
+          chatSessionId: 'session-1',
           displayId: 2,
         }),
       })

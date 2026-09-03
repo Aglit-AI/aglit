@@ -50,6 +50,15 @@ describe('WebRTC viewer visibility lifecycle', () => {
     expect(shouldRunWebRtcViewerReconnect({ visibilityState: 'hidden' })).toBe(false);
   });
 
+  it('runs reconnect work in a hidden tab with an explicit automation activity lease', () => {
+    expect(
+      shouldRunWebRtcViewerReconnect({ visibilityState: 'hidden', clientActive: true })
+    ).toBe(true);
+    expect(
+      shouldRunWebRtcViewerReconnect({ visibilityState: 'hidden', clientActive: false })
+    ).toBe(false);
+  });
+
   it('allows the foreground lifecycle to recover only when needed', () => {
     expect(shouldRunWebRtcViewerReconnect({ visibilityState: 'visible' })).toBe(true);
   });

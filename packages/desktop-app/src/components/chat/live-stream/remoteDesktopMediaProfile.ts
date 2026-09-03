@@ -6,11 +6,11 @@
  * for pixels no viewer can use while retaining enough detail for desktop text.
  */
 export const REMOTE_DESKTOP_MEDIA_PROFILE = {
-  maxWidth: 1920,
-  maxHeight: 1200,
-  idealFrameRate: 20,
-  maxFrameRate: 24,
-  maxBitrate: 10_000_000,
+  maxWidth: 1600,
+  maxHeight: 1000,
+  idealFrameRate: 15,
+  maxFrameRate: 18,
+  maxBitrate: 8_000_000,
 } as const;
 
 export const buildRemoteDesktopDisplayMediaOptions = (): DisplayMediaStreamOptions => ({

@@ -660,7 +660,40 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
           hasTerminalContent || iPhoneEmptyPreview ? 'bg-black' : 'bg-zinc-100'
         }`}
       >
-        {loadedFrameSrc ? (
+        {terminalPreviewState.primaryContent !== null ? (
+          <div className="w-full">
+            <div
+              className="relative h-full overflow-hidden bg-black py-1.5"
+              style={maxHeight ? { maxHeight } : undefined}
+            >
+              <TerminalStreamView
+                content={terminalPreviewState.primaryContent}
+                chunk={terminalPreviewState.incrementalChunk}
+                chunkRevision={terminalPreviewState.incrementalChunkRevision}
+                className="h-full w-full"
+                variant="compact"
+                title={
+                  terminalHeaderTitle ||
+                  liveStreamEntry?.displayName ||
+                  streamLabel ||
+                  t('liveStream.preview.terminalTitle')
+                }
+                autoScroll={true}
+                disableScroll
+                autoFocusTerminal={false}
+                hideFromAccessibility
+              />
+              {archivedTerminalLoading ? (
+                <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/30 backdrop-blur-[1px]">
+                  <div className="flex items-center gap-2 rounded-md border border-slate-700/60 bg-slate-900/70 px-2.5 py-1.5 text-xs text-slate-200">
+                    <Loader2 size={14} className="animate-spin text-slate-200/80" />
+                    <span>{t('liveStream.preview.updating')}</span>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          </div>
+        ) : loadedFrameSrc ? (
           <div className="relative h-full w-full overflow-hidden bg-zinc-100">
             <SecureImage
               src={loadedFrameSrc}
@@ -710,43 +743,12 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
           </div>
         ) : hasTerminalContent ? (
           <div className="w-full">
-            {archivedTerminalLoading && !terminalPreviewState.hasRenderableContent ? (
+            {archivedTerminalLoading ? (
               <div className="flex items-center justify-center gap-2 py-8">
                 <Loader2 size={16} className="animate-spin text-slate-400" />
                 <span className="text-sm text-slate-400">
                   {t('liveStream.preview.loadingTerminalContent')}
                 </span>
-              </div>
-            ) : terminalPreviewState.primaryContent !== null ? (
-              <div
-                className="relative h-full overflow-hidden bg-black py-1.5"
-                style={maxHeight ? { maxHeight } : undefined}
-              >
-                <TerminalStreamView
-                  content={terminalPreviewState.primaryContent}
-                  chunk={terminalPreviewState.incrementalChunk}
-                  chunkRevision={terminalPreviewState.incrementalChunkRevision}
-                  className="h-full w-full"
-                  variant="compact"
-                  title={
-                    terminalHeaderTitle ||
-                    liveStreamEntry?.displayName ||
-                    streamLabel ||
-                    t('liveStream.preview.terminalTitle')
-                  }
-                  autoScroll={true}
-                  disableScroll
-                  autoFocusTerminal={false}
-                  hideFromAccessibility
-                />
-                {archivedTerminalLoading ? (
-                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/30 backdrop-blur-[1px]">
-                    <div className="flex items-center gap-2 rounded-md border border-slate-700/60 bg-slate-900/70 px-2.5 py-1.5 text-xs text-slate-200">
-                      <Loader2 size={14} className="animate-spin text-slate-200/80" />
-                      <span>{t('liveStream.preview.updating')}</span>
-                    </div>
-                  </div>
-                ) : null}
               </div>
             ) : (
               <div className="px-4 py-4">

@@ -13,6 +13,11 @@ export type RemoteDesktopInputControlUiState = {
   viewerSessionId?: string | null;
 };
 
+export const canDispatchRemoteDesktopInput = (input: {
+  streamType: string;
+  control: Pick<RemoteDesktopInputControlUiState, 'hasControl'>;
+}): boolean => input.streamType !== 'desktop' || input.control.hasControl === true;
+
 const MOBILE_REMOTE_DESKTOP_CONTROL_LEASE_TTL_MS = 10 * 60_000;
 const MOBILE_REMOTE_DESKTOP_CONTROL_LEASE_PREFIX = 'aglit-mobile-desktop-control';
 
@@ -275,6 +280,10 @@ export const formatRemoteDesktopControlBanner = (
         warning: 'This desktop is being controlled from another session',
       };
     }
+    return {
+      showTakeControl: true,
+      warning: 'Take control to use this desktop',
+    };
   }
   if (viewerOwnsControl && connectedEmails.length >= 2) {
     return {
@@ -286,6 +295,23 @@ export const formatRemoteDesktopControlBanner = (
     return {
       showTakeControl: false,
       warning: 'This desktop is also open in another tab',
+    };
+  }
+  return { showTakeControl: false, warning: null };
+};
+
+export const resolveRemoteDesktopControlBanner = (input: {
+  canTakeControl: boolean;
+  connected: boolean;
+  state?: RemoteDesktopInputControlUiState;
+}): { showTakeControl: boolean; warning: string | null } => {
+  if (input.state) {
+    return formatRemoteDesktopControlBanner(input.state);
+  }
+  if (input.canTakeControl && input.connected) {
+    return {
+      showTakeControl: true,
+      warning: 'Take control to use this desktop',
     };
   }
   return { showTakeControl: false, warning: null };

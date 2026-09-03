@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RuntimeApiEndpoint, type VisualFrame } from '@aglit-ai/types';
 
 import { runtimeAPI } from '../../../api/runtime-api';
+import { detectMobileEmbed } from '../../../utils/mobileEmbed';
 import { type LiveStreamInteractionMode } from './live-stream-props';
 import type { RemoteDesktopInputTransport } from './cloudflareRealtimeProtocol';
 import { getVisualStreamType, useVisualStreamInteraction } from './useVisualStreamInteraction';
@@ -273,8 +274,10 @@ const resolveDesktopInteractionContentRect = (
   };
 };
 
-const preventDefaultIfAllowed = (event: Pick<Event, 'cancelable' | 'preventDefault'>): void => {
-  if (event.cancelable) {
+const preventDefaultIfAllowed = (
+  event: Pick<Event, 'cancelable' | 'defaultPrevented' | 'preventDefault'>
+): void => {
+  if (event.cancelable && !event.defaultPrevented) {
     event.preventDefault();
   }
 };
@@ -431,6 +434,7 @@ export const useWebRtcLiveStreamInteractions = ({
   webRtcVideoRef,
   workspaceId,
 }: UseWebRtcLiveStreamInteractionsOptions) => {
+  const preferFallbackInputTransport = detectMobileEmbed();
   const defaultMode: LiveStreamInteractionMode =
     !isPreview && hasInteractionContext ? 'interact' : 'replay';
   const mode: LiveStreamInteractionMode = defaultMode;
@@ -734,10 +738,11 @@ export const useWebRtcLiveStreamInteractions = ({
       currentFrame?.captureHeight ??
       (frameImageNaturalSize.height > 0 ? frameImageNaturalSize.height : undefined),
     enabled: isInteractive && hasInteractionContext,
-    // Remote WebRTC control must remain on the peer's DataChannel. Falling back to
-    // the runtime HTTP endpoint makes input arrive seconds after the frame it was
-    // generated against and can replay stale clicks after the channel reconnects.
-    requireDirectInputTransport: true,
+    // Prefer the peer DataChannel, but keep the authenticated, target-scoped HTTP
+    // lane available while a mobile WebView repairs its input channel. The fallback
+    // scheduler preserves reliable ordering and target identity, so Send must not
+    // silently no-op while decoded video remains usable during a reconnect.
+    requireDirectInputTransport: false,
     directInputFallback: async payload => {
       const resolvedAgentId = (agentId ?? '').trim();
       if (!sessionId || !resolvedAgentId) {
@@ -759,6 +764,7 @@ export const useWebRtcLiveStreamInteractions = ({
         transport: 'http',
       });
     },
+    preferFallbackInputTransport,
     directInputTransport: {
       isReady: transport => {
         if (transport === 'volatile') {
@@ -4119,9 +4125,14 @@ export const useWebRtcLiveStreamInteractions = ({
     }
 
     const preventPageZoom = (event: globalThis.TouchEvent) => {
-      if (event.touches.length >= 2) {
-        preventDefaultIfAllowed(event);
-      }
+      // React delegates touch events through a passive document listener. Cancel the browser
+      // gesture here, on the explicitly non-passive stream listener, before React runs the remote
+      // input state machine. The synthetic handler sees defaultPrevented and does not attempt an
+      // illegal passive-listener preventDefault.
+      preventDefaultIfAllowed(event);
+    };
+    const handleNativeWheel = (event: globalThis.WheelEvent) => {
+      handleWheel(event as unknown as WheelEvent<HTMLDivElement>);
     };
     const preventGestureZoomStart = (event: Event) => {
       const gestureEvent = event as Event & { clientX?: number; clientY?: number };
@@ -4184,6 +4195,9 @@ export const useWebRtcLiveStreamInteractions = ({
       capture: true,
       passive: false,
     });
+    container.addEventListener('wheel', handleNativeWheel, {
+      passive: false,
+    });
     container.addEventListener('gesturestart', preventGestureZoomStart, {
       capture: true,
       passive: false,
@@ -4200,11 +4214,18 @@ export const useWebRtcLiveStreamInteractions = ({
     return () => {
       container.removeEventListener('touchstart', preventPageZoom, { capture: true });
       container.removeEventListener('touchmove', preventPageZoom, { capture: true });
+      container.removeEventListener('wheel', handleNativeWheel);
       container.removeEventListener('gesturestart', preventGestureZoomStart, { capture: true });
       container.removeEventListener('gesturechange', preventGestureZoomChange, { capture: true });
       container.removeEventListener('gestureend', preventGestureZoomEnd, { capture: true });
     };
-  }, [isInteractive, releaseActiveRemoteMouseButton, setClampedPanOffset, updateZoom]);
+  }, [
+    handleWheel,
+    isInteractive,
+    releaseActiveRemoteMouseButton,
+    setClampedPanOffset,
+    updateZoom,
+  ]);
 
   const handleTouchEnd = useCallback(
     (event: TouchEvent<HTMLDivElement>) => {

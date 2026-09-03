@@ -33,8 +33,10 @@ import {
   PREVIEW_HEIGHT_SIDE_COMPACT,
   type VisualStreamWindowProps,
 } from './live-stream-props';
-import { uniqueRemoteDesktopViewerEmails } from './remoteDesktopConnectedAccounts';
-import type { RemoteDesktopInputControlUiState } from './remoteDesktopInputControl';
+import {
+  canDispatchRemoteDesktopInput,
+  type RemoteDesktopInputControlUiState,
+} from './remoteDesktopInputControl';
 import { getVisualStreamType } from './useVisualStreamInteraction';
 import {
   type LocalCursorOverlayState,
@@ -486,7 +488,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   const [isNativePlayerFullscreen, setIsNativePlayerFullscreen] = useState(false);
   const [desktopInputControl, setDesktopInputControl] = useState<RemoteDesktopInputControlUiState>({
     connectedEmails: [],
-    hasControl: true,
+    hasControl: false,
     ownerEmail: null,
   });
   const takeDesktopInputControlRef = useRef<(() => void) | null>(null);
@@ -565,15 +567,10 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     };
   }, [sessionId, shouldAttachDedicatedWebRtc, streamId, webRtcStateKey]);
   const shouldAttachOwnedDedicatedWebRtc = shouldAttachDedicatedWebRtc && webRtcViewerClaimed;
-  const connectedDesktopAccounts = uniqueRemoteDesktopViewerEmails(
-    desktopInputControl.connectedEmails
-  );
-  const canDispatchDesktopInput =
-    streamType !== 'desktop' ||
-    desktopInputControl.hasControl ||
-    (!desktopInputControl.ownerEmail &&
-      !desktopInputControl.ownerViewerSessionId &&
-      connectedDesktopAccounts.length < 2);
+  const canDispatchDesktopInput = canDispatchRemoteDesktopInput({
+    streamType,
+    control: desktopInputControl,
+  });
   const isRtcInteractive =
     shouldAttachOwnedDedicatedWebRtc &&
     !interactionBlocked &&

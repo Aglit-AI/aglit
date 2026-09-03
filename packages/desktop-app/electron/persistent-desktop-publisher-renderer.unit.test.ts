@@ -25,15 +25,9 @@ describe('persistent desktop publisher renderer recovery', () => {
     expect(source).toContain('orchestrationScopeSeenAt.set(nextScopeKey, Date.now())');
   });
 
-  it('does not let a stale discovery poll tear down a newer orchestration', () => {
-    expect(source).toContain('const pollRevision = orchestrationRevision');
-    expect(source).toContain('if (pollRevision !== orchestrationRevision) return;');
-    expect(source).toContain('orchestrationRevision += 1');
-  });
-
-  it('never treats a recently orchestrated publisher as idle', () => {
-    expect(source).toContain('lastOrchestrationAt = Date.now()');
-    expect(source).toContain('Date.now() - lastOrchestrationAt >= ORCHESTRATION_SCOPE_TTL_MS');
+  it('keeps the persistent media publisher alive between viewers', () => {
+    expect(source).not.toContain('publisher-idle-expired');
+    expect(source).not.toContain('shouldStopIdlePersistentPublisher');
   });
 
   it('prunes against live shared-channel viewers instead of only orchestrated ids', () => {

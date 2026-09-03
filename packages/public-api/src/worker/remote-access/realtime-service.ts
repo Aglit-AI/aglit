@@ -872,8 +872,54 @@ export const createRemoteDesktopRealtimeHandlers = (
         409
       );
     }
+    const env = getRemoteEnv(c);
+    let providerState: Record<string, unknown>;
+    try {
+      providerState = await callCloudflareRealtime(env, {
+        action: 'get-session-state',
+        realtimeSessionId: authorized.record.realtimeSessionId,
+      });
+    } catch (error) {
+      if (
+        error instanceof CloudflareRealtimeApiError &&
+        (error.providerStatus === 404 || error.providerStatus === 410)
+      ) {
+        await deleteCloudflareRealtimeSession(env, authorized.record.realtimeSessionId);
+        return respond(
+          {
+            error: 'publisher_session_not_found',
+            message: 'The Cloudflare publisher session is gone and must reconnect.',
+            retryable: true,
+          },
+          409
+        );
+      }
+      throw error;
+    }
+    const providerTracks = Array.isArray(providerState.tracks)
+      ? providerState.tracks
+          .map(asRecord)
+          .filter((track): track is Record<string, unknown> => Boolean(track))
+      : [];
+    const publisherTrackActive = providerTracks.some(
+      track =>
+        track.location === 'local' &&
+        trimOptionalString(track.trackName) === videoTrackName &&
+        track.status === 'active'
+    );
+    if (!publisherTrackActive) {
+      await deleteCloudflareRealtimeSession(env, authorized.record.realtimeSessionId);
+      return respond(
+        {
+          error: 'publisher_track_not_active',
+          message: 'The Cloudflare publisher track is no longer active and must reconnect.',
+          retryable: true,
+        },
+        409
+      );
+    }
     const leaseExpiresAt = await storeCloudflareRealtimePublisherLease(
-      getRemoteEnv(c),
+      env,
       authorized.record,
       videoTrackName
     );
@@ -1012,9 +1058,6 @@ export const createRemoteDesktopRealtimeHandlers = (
       if (Array.isArray(responsePayload.tracks)) {
         await storeCloudflareRealtimeSession(getRemoteEnv(c), {
           ...authorized.record,
-          ...(authorized.record.participantRole === 'publisher'
-            ? { publisherLeaseRequired: true }
-            : {}),
           tracks: responsePayload.tracks,
         });
       }
@@ -1540,6 +1583,7 @@ export const createRemoteDesktopRealtimeHandlers = (
       );
       return respond(
         {
+          status: 'ready',
           publisherSessionId: publisher.realtimeSessionId,
           videoTrackName,
           ...(cursorDataChannelName ? { cursorDataChannelName } : {}),
@@ -1565,8 +1609,13 @@ export const createRemoteDesktopRealtimeHandlers = (
       },
     });
     return respond(
-      { error: 'publisher_not_ready', message: 'No ready publisher exists for this stream scope.' },
-      404
+      {
+        status: 'pending',
+        error: 'publisher_not_ready',
+        message: 'The persistent publisher is starting for this stream scope.',
+        retryAfterMs: 700,
+      },
+      200
     );
   };
 

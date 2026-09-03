@@ -19,7 +19,6 @@ import type { PersistentDesktopPublisherOrchestration } from './persistent-deskt
 import {
   isPersistentPublisherScopeExpired,
   selectPersistentPublisherViewersToKeep,
-  shouldStopIdlePersistentPublisher,
 } from './persistent-desktop-publisher-viewers';
 
 declare global {
@@ -32,8 +31,6 @@ let active: PersistentDesktopPublisherOrchestration | null = null;
 let capture: MediaStream | null = null;
 let pollTimer: number | null = null;
 let pollInFlight = false;
-let orchestrationRevision = 0;
-let lastOrchestrationAt = 0;
 let heartbeatTimer: number | null = null;
 let publisherSessionId: string | null = null;
 let operationTail = Promise.resolve();
@@ -158,11 +155,27 @@ const publishCurrentCapture = async (
     },
     managedDeviceTransport: requestPayload =>
       window.persistentDesktopPublisher.invokeManagedDevice(requestPayload),
-    onInput: (packet, viewerSessionId) =>
-      window.persistentDesktopPublisher.dispatchInput(
-        attachedViewerScopes.get(viewerSessionId) ?? active ?? request,
+    onInput: (packet, viewerSessionId) => {
+      const packetTarget = packet.target as {
+        chatSessionId?: unknown;
+        streamId?: unknown;
+        streamType?: unknown;
+      };
+      const packetChatSessionId = packetTarget.chatSessionId;
+      const packetScope =
+        typeof packetChatSessionId === 'string'
+          ? [...orchestrationScopes.values()].find(
+              scope =>
+                scope.sessionId === packetChatSessionId &&
+                scope.streamId === packetTarget.streamId &&
+                scope.streamType === packetTarget.streamType
+            )
+          : undefined;
+      return window.persistentDesktopPublisher.dispatchInput(
+        attachedViewerScopes.get(viewerSessionId) ?? packetScope ?? active ?? request,
         packet
-      ),
+      );
+    },
     onDisconnectDiagnostic: diagnostic => {
       const currentRequest = active ?? request;
       logPublisherEvent('disconnect-diagnostic', {
@@ -353,7 +366,6 @@ const pollOrchestration = async () => {
   if (!CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED) return;
   if (orchestrationScopes.size === 0 && requestedViewers.size === 0) return;
   pollInFlight = true;
-  const pollRevision = orchestrationRevision;
   try {
     const discoveredViewerSessionIds = new Set<string>();
     const liveInputViewerSessionIds = listPersistentCloudflareRealtimeViewerInputs();
@@ -475,37 +487,6 @@ const pollOrchestration = async () => {
       forgetRequestedViewer(viewerSessionId);
       logPublisherEvent('viewer-input-forgotten', { viewerSessionId });
     }
-    if (
-      shouldStopIdlePersistentPublisher({
-        orchestrationScopeCount: orchestrationScopes.size,
-        requestedViewerCount: requestedViewers.size,
-      }) &&
-      lastOrchestrationAt > 0 &&
-      Date.now() - lastOrchestrationAt >= ORCHESTRATION_SCOPE_TTL_MS
-    ) {
-      // Discovery is asynchronous. A new orchestration may have replaced an idle source while
-      // this older poll was awaiting the worker. Never let the stale poll tear down that new
-      // publisher or clear its freshly restored scope.
-      if (pollRevision !== orchestrationRevision) return;
-      logPublisherEvent('publisher-idle-expired', {
-        idleTtlMs: ORCHESTRATION_SCOPE_TTL_MS,
-        orchestrationRevision,
-        orchestrationScopeCount: orchestrationScopes.size,
-        requestedViewerCount: requestedViewers.size,
-      });
-      stopHeartbeat('publisher-idle-expired');
-      await stopPersistentCloudflareRealtimePublisher();
-      if (pollRevision !== orchestrationRevision) return;
-      capture?.getTracks().forEach(track => track.stop());
-      capture = null;
-      active = null;
-      attachedViewers.clear();
-      attachedViewerScopes.clear();
-      pendingExactViewers.clear();
-      exactViewerWaits.clear();
-      window.persistentDesktopPublisher.reportStatus({ state: 'booted' });
-      return;
-    }
     for (const [viewerSessionId, request] of requestedViewers) {
       if (hasPersistentCloudflareRealtimeViewerInput(viewerSessionId)) continue;
       void waitForExactViewerInput(request).catch(() => undefined);
@@ -525,8 +506,6 @@ const pollOrchestration = async () => {
 };
 
 const applyOrchestration = async (request: PersistentDesktopPublisherOrchestration) => {
-  orchestrationRevision += 1;
-  lastOrchestrationAt = Date.now();
   rememberRequestedViewer(request);
   orchestrationScopeSeenAt.set(orchestrationScopeKey(request), Date.now());
   if (request.viewerSessionId && !attachedViewers.has(request.viewerSessionId)) {
@@ -618,8 +597,6 @@ window.persistentDesktopPublisher.onOrchestrate(request => {
     });
 });
 window.persistentDesktopPublisher.onSuspend(() => {
-  orchestrationRevision += 1;
-  lastOrchestrationAt = 0;
   operationTail = operationTail
     .catch(() => undefined)
     .then(async () => {

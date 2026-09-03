@@ -51,6 +51,34 @@ describe('Cloudflare Realtime SFU adapter', () => {
     ).resolves.toEqual({ sessionId: 'sfu-session' });
   });
 
+  it('reads authoritative session state without a request body', async () => {
+    const fetchMock = jest.fn<typeof fetch>(async (input, init) => {
+      expect(String(input)).toBe(
+        'https://rtc.live.cloudflare.com/v1/apps/app-id/sessions/session-id'
+      );
+      expect(init?.method).toBe('GET');
+      expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer api-token');
+      expect(new Headers(init?.headers).get('Content-Type')).toBeNull();
+      expect(init?.body).toBeUndefined();
+      return new Response(
+        JSON.stringify({
+          tracks: [{ location: 'local', trackName: 'desktop-video', status: 'active' }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    });
+
+    await expect(
+      callCloudflareRealtime(
+        createEnv(),
+        { action: 'get-session-state', realtimeSessionId: 'session-id' },
+        fetchMock
+      )
+    ).resolves.toMatchObject({
+      tracks: [{ location: 'local', trackName: 'desktop-video', status: 'active' }],
+    });
+  });
+
   for (const [action, method, suffix] of [
     ['add-tracks', 'POST', '/tracks/new'],
     ['renegotiate', 'PUT', '/renegotiate'],

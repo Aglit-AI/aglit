@@ -59,6 +59,8 @@ export interface UseVisualStreamInteractionParams {
   };
   /** Optional fallback when WebRTC direct input transport is unavailable */
   directInputFallback?: (payload: Record<string, unknown>) => Promise<void>;
+  /** Prefer the ordered fallback lane even when a direct channel reports open. */
+  preferFallbackInputTransport?: boolean;
   /**
    * Require the direct transport and fail closed when it is unavailable.
    * WebRTC stream controls use this to guarantee that input never crosses the HTTP fallback path.
@@ -301,6 +303,7 @@ export function useVisualStreamInteraction({
   enabled = true,
   directInputTransport,
   directInputFallback,
+  preferFallbackInputTransport = false,
   requireDirectInputTransport = false,
 }: UseVisualStreamInteractionParams): UseVisualStreamInteractionResult {
   const directInputSequenceRef = useRef(0);
@@ -426,19 +429,31 @@ export function useVisualStreamInteraction({
   );
   fallbackInputScheduler.update(directInputFallback, buildDirectInputPayload);
   useEffect(() => {
-    if (requireDirectInputTransport || !directInputTransport?.subscribeReliableDeliveryFailures) {
+    if (
+      preferFallbackInputTransport ||
+      requireDirectInputTransport ||
+      !directInputTransport?.subscribeReliableDeliveryFailures
+    ) {
       return;
     }
     return directInputTransport.subscribeReliableDeliveryFailures(payload => {
       void fallbackInputScheduler.sendPreparedReliable(payload);
     });
-  }, [directInputTransport, fallbackInputScheduler, requireDirectInputTransport]);
+  }, [
+    directInputTransport,
+    fallbackInputScheduler,
+    preferFallbackInputTransport,
+    requireDirectInputTransport,
+  ]);
 
   const sendDirectInput = useCallback(
     (
       payload: Record<string, unknown>,
       options: { transport?: 'reliable' | 'volatile' } = {}
     ): boolean => {
+      if (preferFallbackInputTransport) {
+        return false;
+      }
       if (!directInputTransport?.isReady(options.transport)) {
         return false;
       }
@@ -459,7 +474,7 @@ export function useVisualStreamInteraction({
         return false;
       }
     },
-    [buildDirectInputPayload, directInputTransport]
+    [buildDirectInputPayload, directInputTransport, preferFallbackInputTransport]
   );
 
   const sendFallbackInput = useCallback(

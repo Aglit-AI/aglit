@@ -9,9 +9,10 @@ type UseWebRtcViewerStateOptions = {
 };
 
 // A browser visibility change must not replace an established WebRTC viewer/control identity.
-// Keep connected peers alive while hidden, but pause a never-connected or failed viewer so a
-// background tab cannot spin in a session-creation loop. Native mobile backgrounding suspends
-// only that device's viewer; it does not affect the publisher or any other viewer.
+// Browser tabs keep the same viewer active while hidden, including while the initial connection
+// is still being established. Visibility is presentation state, not viewer ownership; turning the
+// client off here tears down the peer/session and makes an ordinary tab switch look like a remount.
+// Native mobile backgrounding still suspends only that device's viewer.
 export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerStateOptions) => {
   const [webRtcRemoteStream, setWebRtcRemoteStream] = useState<MediaStream | null>(null);
   const [webRtcConnected, setWebRtcConnected] = useState(false);
@@ -28,7 +29,7 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
     if (typeof mobileState === 'string') {
       return true;
     }
-    return document.visibilityState !== 'hidden';
+    return true;
   });
   const [restartNonce, setRestartNonce] = useState(0);
 
@@ -55,16 +56,6 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
     webRtcConnectedRef.current = webRtcConnected;
     if (webRtcConnected) {
       webRtcHasConnectedRef.current = true;
-    }
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-      const mobileState = (window as any).__AGLIT_MOBILE_APP_STATE__;
-      setWebRtcClientActive(
-        mobileState === 'background'
-          ? false
-          : typeof mobileState === 'string'
-            ? true
-            : webRtcHasConnectedRef.current
-      );
     }
   }, [webRtcConnected]);
 
@@ -103,9 +94,6 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
       }
       if (typeof mobileState === 'string') {
         return true;
-      }
-      if (document.visibilityState === 'hidden') {
-        return webRtcHasConnectedRef.current;
       }
       return true;
     };

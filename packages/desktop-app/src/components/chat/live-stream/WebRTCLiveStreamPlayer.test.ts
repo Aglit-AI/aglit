@@ -3,7 +3,11 @@ import { shouldUseEmbeddedDesktopFullBleedLayout } from './embeddedDesktopStream
 import { getLatestVisualFramePath } from './webRtcLiveStreamPlayerFrames';
 import { shouldShowWebRtcFallbackFrame } from './webRtcLiveStreamRenderState';
 import { resolveLocalCursorCss, shouldRenderLocalCursorOverlay } from './localCursorOverlay';
-import { resolveDesktopControlBannerTopClassName } from './mobileStreamControlLayout';
+import {
+  resolveDesktopControlBannerPointerEventsClassName,
+  resolveDesktopControlBannerTopClassName,
+  shouldRequestDesktopControlForActivation,
+} from './mobileStreamControlLayout';
 import { resolveTinyLandscapeContentGeometry } from './streamViewportGeometry';
 import {
   resolveContainedDesktopSurfaceSize,
@@ -20,6 +24,43 @@ describe('resolveDesktopControlBannerTopClassName', () => {
 
   it('preserves the desktop banner position', () => {
     expect(resolveDesktopControlBannerTopClassName(false)).toBe('top-4');
+  });
+});
+
+describe('resolveDesktopControlBannerPointerEventsClassName', () => {
+  it('keeps the takeover banner hit-testable when Take control is available', () => {
+    expect(resolveDesktopControlBannerPointerEventsClassName({ canTakeControl: true })).toBe(
+      'pointer-events-auto'
+    );
+  });
+
+  it('keeps informational ownership banners transparent to stream input', () => {
+    expect(resolveDesktopControlBannerPointerEventsClassName({ canTakeControl: false })).toBe(
+      'pointer-events-none'
+    );
+  });
+});
+
+describe('shouldRequestDesktopControlForActivation', () => {
+  it('requests control at touch capture before the remote input surface handles the gesture', () => {
+    expect(shouldRequestDesktopControlForActivation({ phase: 'touch-start' })).toBe(true);
+  });
+
+  it.each(['touch', 'pen'])('requests control on %s pointer down', pointerType => {
+    expect(
+      shouldRequestDesktopControlForActivation({ phase: 'pointer-down', pointerType })
+    ).toBe(true);
+    expect(shouldRequestDesktopControlForActivation({ phase: 'click', pointerType })).toBe(false);
+  });
+
+  it('keeps mouse and keyboard activation on click', () => {
+    expect(
+      shouldRequestDesktopControlForActivation({ phase: 'pointer-down', pointerType: 'mouse' })
+    ).toBe(false);
+    expect(
+      shouldRequestDesktopControlForActivation({ phase: 'click', pointerType: 'mouse' })
+    ).toBe(true);
+    expect(shouldRequestDesktopControlForActivation({ phase: 'click' })).toBe(true);
   });
 });
 

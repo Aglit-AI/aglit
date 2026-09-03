@@ -1,4 +1,3 @@
-/* eslint-disable max-lines */
 import { SecureImage, resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { getRemoteWorkspaceIdFromLocation } from '@/config/api';
 import { useTypedTranslation } from '@/i18n';
@@ -29,9 +28,13 @@ import { MobileDraggableActionRail } from './MobileDraggableActionRail';
 import { shouldUseEmbeddedDesktopFullBleedLayout } from './embeddedDesktopStreamActivation';
 import type { LiveStreamWindowVariant } from './live-stream-props';
 import { resolveLocalCursorCss, shouldRenderLocalCursorOverlay } from './localCursorOverlay';
-import { resolveDesktopControlBannerTopClassName } from './mobileStreamControlLayout';
 import {
-  formatRemoteDesktopControlBanner,
+  resolveDesktopControlBannerPointerEventsClassName,
+  resolveDesktopControlBannerTopClassName,
+  shouldRequestDesktopControlForActivation,
+} from './mobileStreamControlLayout';
+import {
+  resolveRemoteDesktopControlBanner,
   shouldShowRemoteDesktopControlBanner,
 } from './remoteDesktopInputControl';
 import type { RemoteDesktopInputControlUiState } from './remoteDesktopInputControl';
@@ -59,6 +62,7 @@ import {
   readPreservedWebRtcFrame,
   rememberPreservedWebRtcFrame,
 } from './webRtcPreservedFrameCache';
+import { recoverConnectedWebRtcVideoElement } from './webRtcMediaElementRecovery';
 
 type WebRTCLiveStreamPlayerProps = {
   variant?: LiveStreamWindowVariant;
@@ -432,8 +436,12 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
     'left' | 'right'
   >(resolveMobileLandscapeActionRailSide);
   const desktopControlBanner =
-    streamType === 'desktop' && desktopInputControl
-      ? formatRemoteDesktopControlBanner(desktopInputControl)
+    streamType === 'desktop'
+      ? resolveRemoteDesktopControlBanner({
+          canTakeControl: Boolean(onTakeDesktopControl),
+          connected: Boolean(webRtcConnected),
+          state: desktopInputControl,
+        })
       : { showTakeControl: false, warning: null };
   const [webRtcVideoElement, setWebRtcVideoElement] = useState<HTMLVideoElement | null>(null);
   const [lastDecodedFrameDataUrl, setLastDecodedFrameDataUrl] = useState<string | null>(
@@ -489,6 +497,8 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   const speakerAudioEnabledRef = useRef(speakerAudioEnabled);
   const mediaPlaySequenceRef = useRef(0);
   const decodedVideoSourceRef = useRef<MediaStream | null>(null);
+  const foregroundMediaRecoveryInFlightRef = useRef(false);
+  const foregroundMediaRecoveryTimerRef = useRef<number | null>(null);
 
   const attachWebRtcVideoSource = useCallback(
     (video: HTMLVideoElement, remoteStream: MediaStream): boolean => {
@@ -871,6 +881,74 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       window.removeEventListener('pagehide', preserveBeforeBackgrounding);
     };
   }, [preserveCurrentVideoFrame, webRtcVideoElement, webRtcVideoRef]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') {
+      return;
+    }
+
+    const recoverForegroundMedia = () => {
+      if (
+        document.visibilityState === 'hidden' ||
+        foregroundMediaRecoveryInFlightRef.current
+      ) {
+        return;
+      }
+      foregroundMediaRecoveryInFlightRef.current = true;
+      const recovery = recoverConnectedWebRtcVideoElement({
+        connected: webRtcConnected,
+        onDecodedFrame: () => {
+          foregroundMediaRecoveryInFlightRef.current = false;
+          if (foregroundMediaRecoveryTimerRef.current !== null) {
+            window.clearTimeout(foregroundMediaRecoveryTimerRef.current);
+            foregroundMediaRecoveryTimerRef.current = null;
+          }
+          handleVideoMeasurement(true);
+        },
+        onPlayError: error => {
+          console.warn(
+            '[WebRTCLiveStreamWindow] Failed to recover WebRTC media element after foregrounding:',
+            error
+          );
+        },
+        remoteStream: webRtcRemoteStream,
+        speakerAudioEnabled: speakerAudioEnabledRef.current,
+        video: webRtcVideoElement ?? webRtcVideoRef.current,
+      });
+      if (!recovery.attempted) {
+        foregroundMediaRecoveryInFlightRef.current = false;
+        return;
+      }
+      foregroundMediaRecoveryTimerRef.current = window.setTimeout(() => {
+        foregroundMediaRecoveryTimerRef.current = null;
+        foregroundMediaRecoveryInFlightRef.current = false;
+      }, 2_000);
+      if (recovery.reattached) {
+        decodedVideoSourceRef.current = null;
+        setRenderableVideoSource(null);
+      }
+    };
+
+    document.addEventListener('visibilitychange', recoverForegroundMedia);
+    window.addEventListener('pageshow', recoverForegroundMedia);
+    window.addEventListener('focus', recoverForegroundMedia);
+    return () => {
+      if (foregroundMediaRecoveryTimerRef.current !== null) {
+        window.clearTimeout(foregroundMediaRecoveryTimerRef.current);
+        foregroundMediaRecoveryTimerRef.current = null;
+      }
+      foregroundMediaRecoveryInFlightRef.current = false;
+      document.removeEventListener('visibilitychange', recoverForegroundMedia);
+      window.removeEventListener('pageshow', recoverForegroundMedia);
+      window.removeEventListener('focus', recoverForegroundMedia);
+    };
+  }, [
+    handleVideoMeasurement,
+    webRtcConnected,
+    webRtcRemoteStream,
+    webRtcVideoElement,
+    webRtcVideoRef,
+  ]);
 
   useEffect(() => {
     if (!webRtcRemoteStream) {
@@ -1831,9 +1909,24 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         ) : null}
         {showDesktopControlBanner ? (
           <div
-            className={`pointer-events-none absolute inset-x-4 z-40 flex justify-center ${resolveDesktopControlBannerTopClassName(
+            className={`${resolveDesktopControlBannerPointerEventsClassName({
+              canTakeControl: Boolean(
+                desktopControlBanner.showTakeControl && onTakeDesktopControl
+              ),
+            })} absolute inset-x-4 z-40 flex justify-center ${resolveDesktopControlBannerTopClassName(
               mobileClient
             )}`}
+            onTouchStartCapture={event => {
+              if (
+                desktopControlBanner.showTakeControl &&
+                onTakeDesktopControl &&
+                shouldRequestDesktopControlForActivation({ phase: 'touch-start' })
+              ) {
+                event.preventDefault();
+                event.stopPropagation();
+                onTakeDesktopControl();
+              }
+            }}
           >
             <div className="flex max-w-[min(36rem,calc(100vw-2rem))] items-center gap-3 rounded-full border border-white/20 bg-black/70 px-3 py-1.5 text-center text-[12px] font-medium text-white shadow-lg backdrop-blur-sm">
               <span className="truncate">{desktopControlBanner.warning}</span>
@@ -1844,9 +1937,31 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
                   onClick={event => {
                     event.preventDefault();
                     event.stopPropagation();
-                    onTakeDesktopControl();
+                    const nativeEvent = event.nativeEvent as globalThis.MouseEvent & {
+                      pointerType?: string;
+                    };
+                    if (
+                      shouldRequestDesktopControlForActivation({
+                        phase: 'click',
+                        pointerType: nativeEvent.pointerType,
+                      })
+                    ) {
+                      onTakeDesktopControl();
+                    }
                   }}
                   onPointerDown={event => {
+                    if (
+                      shouldRequestDesktopControlForActivation({
+                        phase: 'pointer-down',
+                        pointerType: event.pointerType,
+                      })
+                    ) {
+                      event.preventDefault();
+                      onTakeDesktopControl();
+                    }
+                    event.stopPropagation();
+                  }}
+                  onPointerUp={event => {
                     event.stopPropagation();
                   }}
                 >

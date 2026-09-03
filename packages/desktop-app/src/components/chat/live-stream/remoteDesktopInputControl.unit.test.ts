@@ -1,5 +1,6 @@
 import {
   buildMobileRemoteDesktopControlLeaseKey,
+  canDispatchRemoteDesktopInput,
   clearMobileRemoteDesktopControlLease,
   formatRemoteDesktopControlBanner,
   nextRemoteDesktopControlOwner,
@@ -7,11 +8,33 @@ import {
   shouldShowRemoteDesktopControlBanner,
   shouldRestoreMobileRemoteDesktopControlLease,
   rememberMobileRemoteDesktopControlLease,
+  resolveRemoteDesktopControlBanner,
   viewerHasRemoteDesktopControl,
   viewerReclaimsRemoteDesktopControlOnHello,
 } from './remoteDesktopInputControl';
 
 describe('remote desktop input control', () => {
+  it('fails closed until the desktop viewer owns the input seat', () => {
+    expect(
+      canDispatchRemoteDesktopInput({
+        streamType: 'desktop',
+        control: { hasControl: false },
+      })
+    ).toBe(false);
+    expect(
+      canDispatchRemoteDesktopInput({
+        streamType: 'desktop',
+        control: { hasControl: true },
+      })
+    ).toBe(true);
+    expect(
+      canDispatchRemoteDesktopInput({
+        streamType: 'browser',
+        control: { hasControl: false },
+      })
+    ).toBe(true);
+  });
+
   it('restores an unexpired physical-mobile control lease and clears expiry', () => {
     const values = new Map<string, string>();
     const storage = {
@@ -336,6 +359,34 @@ describe('remote desktop input control', () => {
         connectedEmails: ['allen@aglit.ai'],
         hasControl: true,
         ownerEmail: 'allen@aglit.ai',
+      })
+    ).toEqual({ showTakeControl: false, warning: null });
+    expect(
+      formatRemoteDesktopControlBanner({
+        connectedEmails: [],
+        connectedViewerCount: 1,
+        hasControl: false,
+        ownerEmail: null,
+        viewerEmail: 'allen@aglit.ai',
+        viewerSessionId: 'viewer-mobile',
+      })
+    ).toEqual({
+      showTakeControl: true,
+      warning: 'Take control to use this desktop',
+    });
+    expect(
+      resolveRemoteDesktopControlBanner({
+        canTakeControl: true,
+        connected: true,
+      })
+    ).toEqual({
+      showTakeControl: true,
+      warning: 'Take control to use this desktop',
+    });
+    expect(
+      resolveRemoteDesktopControlBanner({
+        canTakeControl: true,
+        connected: false,
       })
     ).toEqual({ showTakeControl: false, warning: null });
     expect(

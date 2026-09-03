@@ -2411,6 +2411,36 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     ]);
   });
 
+  it('cancels browser touch and wheel defaults on non-passive stream listeners', () => {
+    const payloads: SentInputPayload[] = [];
+    render(createElement(InteractionHarness, { payloads }));
+    const stream = screen.getByTestId('stream');
+
+    const touchStart = new Event('touchstart', { bubbles: true, cancelable: true });
+    Object.defineProperty(touchStart, 'touches', {
+      configurable: true,
+      value: [{ clientX: 20, clientY: 25 }],
+    });
+    Object.defineProperty(touchStart, 'changedTouches', {
+      configurable: true,
+      value: [{ clientX: 20, clientY: 25 }],
+    });
+    stream.dispatchEvent(touchStart);
+
+    const wheel = new WheelEvent('wheel', {
+      bubbles: true,
+      cancelable: true,
+      clientX: 40,
+      clientY: 45,
+      deltaY: 18,
+    });
+    stream.dispatchEvent(wheel);
+
+    expect(touchStart.defaultPrevented).toBe(true);
+    expect(wheel.defaultPrevented).toBe(true);
+    expect(payloads.filter(payload => payload.type === 'scroll')).toHaveLength(1);
+  });
+
   it('uses fn as a local passthrough indicator for browser-reserved modified arrow chords', () => {
     const payloads: SentInputPayload[] = [];
     render(createElement(InteractionHarness, { payloads }));

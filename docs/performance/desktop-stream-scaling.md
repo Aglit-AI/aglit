@@ -9,8 +9,10 @@ authenticated, device-scoped runtime/public API boundaries.
 
 - A visible browser tab or Electron window may own its own viewer peer. This preserves concurrent
   desktop + web clients and two visible browser windows.
-- A hidden document preserves its last decoded frame immediately, waits 750 ms for a transient
-  visibility bounce, then closes its decoder and exact per-viewer signaling session.
+- A hidden document keeps its exact viewer alive for the existing two-minute idle grace so a quick
+  tab switch retains live media and input continuity. Real or synthetic viewer activity renews
+  that lease. When the lease expires, it preserves the last decoded frame, then closes its decoder
+  and exact per-viewer signaling session.
 - Returning to the document paints the preserved frame from the bounded in-memory cache while a
   new viewer attaches to the warm publisher.
 - After the final viewer closes, the publisher remains warm for the two-minute orchestration TTL.
@@ -33,12 +35,20 @@ sequenceDiagram
     API->>Pub: Attach viewer to device + stream source
     Pub->>SFU: One bounded capture/encoding
     SFU-->>Tab: Independent viewer media
-    Tab->>Tab: document hidden; preserve decoded frame
-    Tab->>API: Close viewer after 750 ms
+    Tab->>Tab: document hidden; start two-minute idle lease
+    alt tab returns or viewer activity occurs
+        Tab->>Tab: Cancel or renew idle lease
+        SFU-->>Tab: Continue existing live media
+    else idle lease expires
+        Tab->>Tab: Preserve last decoded frame
+        Tab->>API: Close exact viewer
+    end
     Note over Pub,SFU: Publisher remains warm for fast restore
-    Tab->>API: document visible; create fresh viewer
-    Tab->>Tab: Show preserved frame until live media arrives
-    SFU-->>Tab: Resume live media
+    opt document returns after viewer suspension
+        Tab->>API: Create fresh viewer
+        Tab->>Tab: Show preserved frame until live media arrives
+        SFU-->>Tab: Resume live media
+    end
 ```
 
 ## Validation expectations

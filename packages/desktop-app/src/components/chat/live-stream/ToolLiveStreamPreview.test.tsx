@@ -20,6 +20,20 @@ jest.mock('../../shared/SecureMedia', () => ({
   fetchTextWithSignedHeaders: jest.fn(async () => ''),
 }));
 
+jest.mock('./TerminalStreamView', () => ({
+  TerminalStreamView: ({
+    content,
+    title,
+  }: {
+    content: string;
+    title?: string;
+  }) => (
+    <div data-testid="terminal-compact-preview-content" data-terminal-header-title={title}>
+      {content}
+    </div>
+  ),
+}));
+
 const renderPreview = async (element: ReactElement) => {
   const host = document.createElement('div');
   document.body.appendChild(host);
@@ -149,10 +163,31 @@ describe('selectBestToolLiveStreamPreviewStream', () => {
       </TimelineToolPreviewProvider>
     );
 
-    expect(host.textContent).toContain('Open terminal');
     expect(host.textContent).not.toContain('Terminal · zsh');
     expect(host.textContent).not.toContain('Open a terminal for validation');
     expect(host.querySelector('.h-\\[120px\\]')).not.toBeNull();
+
+    await cleanup();
+  });
+
+  it('prefers terminal type output over a stale visual snapshot frame', async () => {
+    const { host, cleanup } = await renderPreview(
+      <ToolLiveStreamPreview
+        title="Terminal"
+        streamId="typed-terminal"
+        terminalSessionId="typed-terminal"
+        terminalContent={'echo TYPE_PREVIEW_OK\nTYPE_PREVIEW_OK'}
+        fallbackFrame={{
+          type: 'visual',
+          path: '/session-assets/agent/session/blank-snapshot.png',
+          timestamp: 1,
+        }}
+        resolveAssetUrl={path => path}
+      />
+    );
+
+    expect(host.textContent).toContain('TYPE_PREVIEW_OK');
+    expect(host.querySelector('img')).toBeNull();
 
     await cleanup();
   });

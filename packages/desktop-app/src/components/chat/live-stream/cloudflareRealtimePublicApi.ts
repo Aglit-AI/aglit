@@ -411,9 +411,22 @@ export const createCloudflareRealtimeViewerBindings = (
     const payload = (await response.json().catch(() => ({}))) as {
       error?: string;
       message?: string;
+      status?: 'pending' | 'ready';
+      retryAfterMs?: number;
       publisherSessionId?: string;
       videoTrackName?: string;
     };
+    if (response.ok && payload.status === 'pending') {
+      const error = new Error(
+        payload.message || 'Cloudflare Realtime publisher is still starting.'
+      );
+      (error as Error & { code?: string; retryAfterMs?: number }).code =
+        payload.error || 'publisher_not_ready';
+      if (typeof payload.retryAfterMs === 'number') {
+        (error as Error & { retryAfterMs?: number }).retryAfterMs = payload.retryAfterMs;
+      }
+      throw error;
+    }
     if (!response.ok || !payload.publisherSessionId || !payload.videoTrackName) {
       const error = new Error(payload.message || 'Cloudflare Realtime publisher is unavailable.');
       if (payload.error) {
@@ -441,6 +454,7 @@ export const createDefaultCloudflareRealtimeViewerBindings = (
     }),
     scope,
     iceServers,
-    apiBaseUrl
+    apiBaseUrl,
+    { verifyPublicAuthBeforeCreate: true }
   );
 };

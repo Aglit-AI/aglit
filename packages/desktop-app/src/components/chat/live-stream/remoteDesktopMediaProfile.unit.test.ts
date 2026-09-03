@@ -11,9 +11,9 @@ describe('remote desktop media profile', () => {
     expect(buildRemoteDesktopDisplayMediaOptions()).toEqual({
       audio: false,
       video: {
-        width: { max: 1920 },
-        height: { max: 1200 },
-        frameRate: { ideal: 20, max: 24 },
+        width: { max: 1600 },
+        height: { max: 1000 },
+        frameRate: { ideal: 15, max: 18 },
       },
     });
   });
@@ -21,7 +21,7 @@ describe('remote desktop media profile', () => {
   it('uses the same frame-rate ceiling for the publisher encoding', () => {
     expect(buildRemoteDesktopSendEncodings()).toEqual([
       {
-        maxBitrate: 10_000_000,
+        maxBitrate: 8_000_000,
         maxFramerate: REMOTE_DESKTOP_MEDIA_PROFILE.maxFrameRate,
       },
     ]);

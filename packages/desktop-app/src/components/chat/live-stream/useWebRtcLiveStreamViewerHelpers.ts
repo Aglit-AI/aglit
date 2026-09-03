@@ -94,9 +94,11 @@ export const getWebRtcViewerStopDelay = (reason: string): number => {
 
 export const shouldRunWebRtcViewerReconnect = ({
   visibilityState,
+  clientActive,
 }: {
   visibilityState: DocumentVisibilityState | undefined;
-}): boolean => visibilityState !== 'hidden';
+  clientActive?: boolean;
+}): boolean => clientActive ?? visibilityState !== 'hidden';
 
 // Browsers may suspend HTMLVideoElement progress and decoded-frame counters in a background tab
 // while the underlying WebRTC peer remains healthy. Never let that presentation-level pause feed

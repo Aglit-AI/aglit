@@ -636,6 +636,7 @@ export const mergeCloudflareRealtimeDataChannels = (
 
 type RealtimeOperation =
   | { action: 'create-session'; body?: Record<string, unknown>; correlationId: string }
+  | { action: 'get-session-state'; realtimeSessionId: string }
   | { action: 'add-tracks'; realtimeSessionId: string; body: Record<string, unknown> }
   | { action: 'renegotiate'; realtimeSessionId: string; body: Record<string, unknown> }
   | { action: 'close-tracks'; realtimeSessionId: string; body: Record<string, unknown> }
@@ -657,11 +658,14 @@ const callCloudflareRealtimeOnce = async (
   }
 
   const appPath = `/apps/${encodeURIComponent(appId)}`;
-  let method: 'POST' | 'PUT';
+  let method: 'GET' | 'POST' | 'PUT';
   let path: string;
   if (operation.action === 'create-session') {
     method = 'POST';
     path = `${appPath}/sessions/new?correlationId=${encodeURIComponent(operation.correlationId)}`;
+  } else if (operation.action === 'get-session-state') {
+    method = 'GET';
+    path = `${appPath}/sessions/${encodeURIComponent(operation.realtimeSessionId)}`;
   } else if (operation.action === 'add-tracks') {
     method = 'POST';
     path = `${appPath}/sessions/${encodeURIComponent(operation.realtimeSessionId)}/tracks/new`;
@@ -691,7 +695,7 @@ const callCloudflareRealtimeOnce = async (
       Authorization: `Bearer ${apiToken}`,
     },
   };
-  if (operation.action !== 'create-session') {
+  if (operation.action !== 'create-session' && operation.action !== 'get-session-state') {
     requestInit.headers = {
       ...requestInit.headers,
       'Content-Type': 'application/json',
@@ -762,7 +766,7 @@ export const callCloudflareRealtime = async (
   timeoutMs = CLOUDFLARE_REALTIME_REQUEST_TIMEOUT_MS
 ): Promise<Record<string, unknown>> => {
   const retryDelays =
-    operation.action === 'update-datachannels'
+    operation.action === 'update-datachannels' || operation.action === 'get-session-state'
       ? CLOUDFLARE_REALTIME_IDEMPOTENT_UPDATE_RETRY_DELAYS_MS
       : [];
 

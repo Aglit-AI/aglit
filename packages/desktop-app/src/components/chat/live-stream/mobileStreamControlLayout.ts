@@ -3,3 +3,19 @@ const MOBILE_DESKTOP_CONTROL_BANNER_TOP_CLASS_NAME =
 
 export const resolveDesktopControlBannerTopClassName = (mobileClient: boolean): string =>
   mobileClient ? MOBILE_DESKTOP_CONTROL_BANNER_TOP_CLASS_NAME : 'top-4';
+
+export const resolveDesktopControlBannerPointerEventsClassName = (input: {
+  canTakeControl: boolean;
+}): 'pointer-events-auto' | 'pointer-events-none' =>
+  input.canTakeControl ? 'pointer-events-auto' : 'pointer-events-none';
+
+export const shouldRequestDesktopControlForActivation = (input: {
+  phase: 'click' | 'pointer-down' | 'touch-start';
+  pointerType?: string;
+}): boolean => {
+  if (input.phase === 'touch-start') {
+    return true;
+  }
+  const isDirectTouch = input.pointerType === 'touch' || input.pointerType === 'pen';
+  return input.phase === 'pointer-down' ? isDirectTouch : !isDirectTouch;
+};

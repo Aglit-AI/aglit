@@ -1,7 +1,6 @@
 import {
   isPersistentPublisherScopeExpired,
   selectPersistentPublisherViewersToKeep,
-  shouldStopIdlePersistentPublisher,
 } from './persistent-desktop-publisher-viewers';
 
 describe('selectPersistentPublisherViewersToKeep', () => {
@@ -66,26 +65,6 @@ describe('selectPersistentPublisherViewersToKeep', () => {
     ).toEqual(new Set(['hello-viewer']));
   });
 
-  it('stops only after both warm scopes and exact viewers have expired', () => {
-    expect(
-      shouldStopIdlePersistentPublisher({
-        orchestrationScopeCount: 1,
-        requestedViewerCount: 0,
-      })
-    ).toBe(false);
-    expect(
-      shouldStopIdlePersistentPublisher({
-        orchestrationScopeCount: 0,
-        requestedViewerCount: 1,
-      })
-    ).toBe(false);
-    expect(
-      shouldStopIdlePersistentPublisher({
-        orchestrationScopeCount: 0,
-        requestedViewerCount: 0,
-      })
-    ).toBe(true);
-  });
 });
 
 describe('isPersistentPublisherScopeExpired', () => {

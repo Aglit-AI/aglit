@@ -272,6 +272,91 @@ describe('remote desktop Cloudflare Realtime routes', () => {
     }
   }, 15_000);
 
+  it('keeps a pre-heartbeat publisher discoverable during a rolling desktop upgrade', async () => {
+    const env = await createEnv();
+    const sessionsPath = `/remote-access/api/devices/${managedDeviceId}/workspaces/${managedWorkspaceId}/chats/chat-1/remote-desktop/realtime/sessions`;
+    const createUrl = `https://app.aglit.ai${sessionsPath}`;
+    const createBody = JSON.stringify({
+      agentId: 'agent-1',
+      participantRole: 'publisher',
+      streamId: 'display-1',
+    });
+    const tracksUrl = `${createUrl}/publisher-sfu-session/tracks`;
+    const tracksBody = JSON.stringify({
+      agentId: 'agent-1',
+      sessionDescription: { type: 'offer', sdp: 'publisher-offer' },
+      tracks: [{ location: 'local', mid: '0', trackName: 'desktop-video' }],
+    });
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const request = input instanceof Request ? input : new Request(input);
+      if (new URL(request.url).pathname.endsWith('/sessions/new')) {
+        return new Response(JSON.stringify({ sessionId: 'publisher-sfu-session' }), {
+          status: 201,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      expect(request.url).toContain('/sessions/publisher-sfu-session/tracks/new');
+      return new Response(
+        JSON.stringify({
+          sessionDescription: { type: 'answer', sdp: 'publisher-answer' },
+          tracks: [{ mid: '0', trackName: 'desktop-video' }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    });
+    try {
+      const app = createApp();
+      const createResponse = await app.request(
+        createUrl,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...createSignedDeviceHeaders({
+              method: 'POST',
+              requestUrl: createUrl,
+              body: createBody,
+            }),
+          },
+          body: createBody,
+        },
+        env
+      );
+      expect(createResponse.status).toBe(201);
+
+      const tracksResponse = await app.request(
+        tracksUrl,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...createSignedDeviceHeaders({
+              method: 'POST',
+              requestUrl: tracksUrl,
+              body: tracksBody,
+            }),
+          },
+          body: tracksBody,
+        },
+        env
+      );
+      expect(tracksResponse.status).toBe(200);
+
+      const viewerSourceResponse = await app.request(
+        `https://app.aglit.ai/remote-access/api/devices/${managedDeviceId}/workspaces/${managedWorkspaceId}/chats/viewer-chat/remote-desktop/realtime/agents/agent-1/viewer-source?streamId=display-1`,
+        viewerGetRequest(),
+        env
+      );
+      expect(viewerSourceResponse.status).toBe(200);
+      await expect(viewerSourceResponse.json()).resolves.toMatchObject({
+        publisherSessionId: 'publisher-sfu-session',
+        videoTrackName: 'desktop-video',
+      });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  }, 15_000);
+
   it('authorizes the device once and creates a viewer without probing chat or agent scope', async () => {
     const env = await createEnv();
     let orchestrationAttempts = 0;
@@ -1192,6 +1277,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
     );
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({
+      status: 'ready',
       publisherSessionId: 'ready-publisher',
       videoTrackName: 'desktop-video',
       cursorDataChannelName: 'desktop-cursor',
@@ -1219,6 +1305,17 @@ describe('remote desktop Cloudflare Realtime routes', () => {
       createdAt: new Date().toISOString(),
       publisherLeaseRequired: true,
       tracks: [{ location: 'local', kind: 'video', trackName: 'desktop-video', mid: '0' }],
+    });
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      expect(request.method).toBe('GET');
+      expect(request.url).toContain('/sessions/publisher-sfu-session');
+      return new Response(
+        JSON.stringify({
+          tracks: [{ location: 'local', trackName: 'desktop-video', status: 'active' }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
     });
     await expect(
       listCloudflareRealtimeSessionsForSourceScope(env, {
@@ -1253,6 +1350,56 @@ describe('remote desktop Cloudflare Realtime routes', () => {
         publisherLeaseExpiresAt: expect.any(String),
       }),
     ]);
+    fetchSpy.mockRestore();
+  });
+
+  it('rejects and removes a publisher lease when Cloudflare no longer has an active track', async () => {
+    const env = await createEnv();
+    const requestPath = `/remote-access/api/devices/${managedDeviceId}/workspaces/${managedWorkspaceId}/chats/chat-1/remote-desktop/realtime/sessions/stale-publisher/publisher-heartbeat`;
+    const requestUrl = `https://app.aglit.ai${requestPath}`;
+    const body = JSON.stringify({ videoTrackName: 'desktop-video' });
+    await storeCloudflareRealtimeSession(env, {
+      realtimeSessionId: 'stale-publisher',
+      participantId: 'publisher-id',
+      participantRole: 'publisher',
+      participantSubject: managedDeviceId,
+      deviceId: managedDeviceId,
+      workspaceId: managedWorkspaceId,
+      chatSessionId: 'chat-1',
+      agentId: 'agent-1',
+      streamId: 'display-1',
+      createdAt: new Date().toISOString(),
+      tracks: [{ location: 'local', kind: 'video', trackName: 'desktop-video', mid: '0' }],
+    });
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          tracks: [{ location: 'local', trackName: 'desktop-video', status: 'inactive' }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    const response = await createApp().request(
+      requestUrl,
+      {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          ...createSignedDeviceHeaders({ method: 'PUT', requestUrl, body }),
+        },
+        body,
+      },
+      env
+    );
+
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toMatchObject({
+      error: 'publisher_track_not_active',
+      retryable: true,
+    });
+    await expect(loadCloudflareRealtimeSession(env, 'stale-publisher')).resolves.toBeNull();
+    fetchSpy.mockRestore();
   });
 
   it('returns the device publisher regardless of the viewer UI context', async () => {
@@ -1280,6 +1427,7 @@ describe('remote desktop Cloudflare Realtime routes', () => {
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toMatchObject({
+      status: 'ready',
       publisherSessionId: 'persistent-publisher',
       videoTrackName: 'desktop-video',
     });
@@ -1314,8 +1462,12 @@ describe('remote desktop Cloudflare Realtime routes', () => {
         env,
         executionCtx
       );
-      expect(response.status).toBe(404);
-      await expect(response.json()).resolves.toMatchObject({ error: 'publisher_not_ready' });
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toMatchObject({
+        status: 'pending',
+        error: 'publisher_not_ready',
+        retryAfterMs: 700,
+      });
       await Promise.all(backgroundPromises);
       expect(fetchSpy).toHaveBeenCalledTimes(1);
     } finally {

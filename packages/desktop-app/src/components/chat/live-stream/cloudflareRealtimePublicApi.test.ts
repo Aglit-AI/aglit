@@ -138,6 +138,46 @@ describe('createCloudflareRealtimeViewerInvoker', () => {
     }
   });
 
+  it('treats an authenticated pending publisher as retryable without an HTTP 4xx', async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          status: 'pending',
+          error: 'publisher_not_ready',
+          message: 'The persistent publisher is starting for this stream scope.',
+          retryAfterMs: 700,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )) as typeof fetch;
+    const client = createPublicApiClient({
+      baseUrl: 'https://app.aglit.ai/',
+      fetch: async () => new Response('{}', { status: 500 }),
+    });
+    const scope = {
+      agentId: 'agent-1',
+      deviceId: 'device-1',
+      sessionId: 'stream-only-workspace-1-device-1',
+      streamId: 'display-1',
+      workspaceId: 'workspace-1',
+    };
+    const bindings = createCloudflareRealtimeViewerBindings(
+      client,
+      scope,
+      undefined,
+      'https://app.aglit.ai/'
+    );
+
+    try {
+      await expect(bindings.getViewerSource(scope)).rejects.toMatchObject({
+        code: 'publisher_not_ready',
+        retryAfterMs: 700,
+      });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it('refreshes the host CSRF cookie and replays realtime mutations once', async () => {
     const originalFetch = globalThis.fetch;
     const requests: Array<{ csrf: string | null; method?: string; url: string }> = [];
@@ -512,6 +552,10 @@ describe('createDefaultCloudflareRealtimeViewerBindings', () => {
         videoTrackName: 'aglit-remote-desktop-video',
       });
       expect(requests).toEqual([
+        {
+          method: 'GET',
+          url: 'http://localhost/api/users/me',
+        },
         {
           method: 'POST',
           url: 'http://localhost:49117/remote-access/api/devices/device-1/workspaces/workspace-1/chats/chat-1/remote-desktop/realtime/sessions',

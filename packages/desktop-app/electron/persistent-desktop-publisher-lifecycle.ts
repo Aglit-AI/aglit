@@ -241,20 +241,16 @@ export class PersistentDesktopPublisherLifecycle {
         await this.replaceCurrent(current.release, request);
         return null;
       }
-      // A viewer only requests this after the public source index has no ready
-      // publisher. Replace a publisher which still thinks it is ready; leave a
-      // genuine in-flight bootstrap alone so parallel viewers cannot churn it.
+      // A forced recovery is authoritative even when the renderer reports that
+      // it is still bootstrapping. A timed-out provider request can leave that
+      // state wedged indefinitely, so treating "not ready" as a reason to reuse
+      // the renderer makes the recovery endpoint a no-op. The short coalescing
+      // window still prevents parallel viewers from creating a restart storm.
       const forcedRestartWindowOpen =
         request.forceRestart === true &&
         Date.now() - this.lastForcedRestartAt >= FORCED_PUBLISHER_RESTART_COALESCE_MS;
-      const shouldForceRestart = forcedRestartWindowOpen && current.process.isReady?.() === true;
       if (forcedRestartWindowOpen) {
-        // A not-yet-ready publisher is already a recovery attempt. Mark the
-        // window before awaiting it so viewer and control sessions queued by the
-        // same source miss cannot immediately restart its successful result.
         this.lastForcedRestartAt = Date.now();
-      }
-      if (shouldForceRestart) {
         await this.replaceCurrent(current.release, request);
         return null;
       }

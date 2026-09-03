@@ -30,4 +30,11 @@ describe('isolated remote desktop host window startup', () => {
     expect(mainSource).toContain('event.preventDefault();');
     expect(mainSource).toContain("setTitle('Aglit Remote Desktop Host')");
   });
+
+  it('pushes viewer offers to the isolated host immediately', () => {
+    expect(mainSource).toContain('createRemoteDesktopWebRtcRequestForwarder');
+    expect(mainSource).toContain('remoteDesktopWebRtcRequestForwarder.start()');
+    expect(mainSource).toContain('remoteDesktopWebRtcRequestForwarder.flush()');
+    expect(mainSource).toContain("from './remote-desktop-webrtc-request-forwarder'");
+  });
 });

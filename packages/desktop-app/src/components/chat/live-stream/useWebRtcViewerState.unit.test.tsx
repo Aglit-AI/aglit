@@ -140,7 +140,7 @@ describe('useWebRtcViewerState visibility lifecycle', () => {
     expect(controls?.webRtcClientActive).toBe(true);
   });
 
-  it('pauses an unconnected viewer while hidden instead of looping reconnect attempts', () => {
+  it('keeps an unconnected browser viewer active while hidden so the same attempt can finish', () => {
     renderHarness();
 
     act(() => {
@@ -149,7 +149,7 @@ describe('useWebRtcViewerState visibility lifecycle', () => {
     });
 
     expect(controls?.webRtcConnected).toBe(false);
-    expect(controls?.webRtcClientActive).toBe(false);
+    expect(controls?.webRtcClientActive).toBe(true);
   });
 
   it('suspends only the current native mobile viewer while the app is backgrounded', () => {
