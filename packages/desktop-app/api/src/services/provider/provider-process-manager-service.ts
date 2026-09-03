@@ -149,7 +149,11 @@ export class ProviderProcessManagerService {
       if (process.platform !== 'win32') {
         spawnOptions.detached = true;
       }
-      child = spawn(command, args, spawnOptions);
+      // Node's spawn rejects argv entries that contain NUL. Resume transcripts can include
+      // tool output from binary-aware searches (`rg -a`) and would otherwise fail the whole
+      // follow-up turn.
+      const spawnArgs = args.map(arg => arg.replace(/\0/g, ''));
+      child = spawn(command, spawnArgs, spawnOptions);
     } catch (spawnError: any) {
       console.error(
         `❌ [ProviderProcessManagerService] FATAL: spawn() threw an error for provider=${provider}`,

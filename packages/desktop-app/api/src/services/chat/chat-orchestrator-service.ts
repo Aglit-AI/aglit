@@ -1360,7 +1360,11 @@ const pruneDeadActiveProviderInvocations = (): number => {
   let removed = 0;
   const currentTime = Date.now();
   for (const [streamId, entry] of activeProviderInvocations.entries()) {
-    if (entry.status && entry.status !== 'active') {
+    if (
+      entry.status &&
+      entry.status !== 'active' &&
+      entry.status !== 'starting'
+    ) {
       continue;
     }
     if (typeof entry.pid !== 'number' || !Number.isFinite(entry.pid)) {

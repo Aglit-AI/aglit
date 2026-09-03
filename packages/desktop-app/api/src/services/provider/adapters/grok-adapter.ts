@@ -308,16 +308,17 @@ export class GrokAdapter implements ProviderAdapter {
     ];
 
     const isInteractive = typeof prompt === 'undefined';
+    const promptText = prompt?.replace(/\0/g, '') ?? '';
     const cliArgs = isInteractive
       ? [...headlessFlags, ...sanitizedProviderArgs]
-      : [...headlessFlags, ...sanitizedProviderArgs, '-p', prompt ?? ''];
+      : [...headlessFlags, ...sanitizedProviderArgs, '-p', promptText];
 
     return {
       cliArgs,
       isInteractive,
       interactivePreferred: false,
       sandboxBehavior: 'bypass',
-      promptText: prompt,
+      promptText: isInteractive ? prompt : promptText,
     };
   }
 

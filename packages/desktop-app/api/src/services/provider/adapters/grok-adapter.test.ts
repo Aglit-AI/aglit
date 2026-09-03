@@ -53,6 +53,13 @@ describe('GrokAdapter', () => {
     expect(sanitized.cliArgs.at(-1)).toBe('List available tools');
   });
 
+  it('strips NUL bytes from the resume prompt so Node spawn can start', () => {
+    const adapter = new GrokAdapter();
+    const sanitized = adapter.sanitizeArgs([], 'Follow up\0 from a binary rg hit');
+    expect(sanitized.cliArgs.at(-1)).toBe('Follow up from a binary rg hit');
+    expect(sanitized.cliArgs.at(-1)?.includes('\0')).toBe(false);
+  });
+
   it('omits --model grok-4.6 so a session with an empty CLI catalog can still start', () => {
     const adapter = new GrokAdapter();
     const sanitized = adapter.sanitizeArgs(['--model', 'grok-4.6'], 'hi');
