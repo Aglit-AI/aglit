@@ -14,6 +14,7 @@ import {
   normalizeConversationToolExecutions,
   sanitizeBugReportPayload,
 } from './chatDialogStateHelpers';
+import { isRepeatedTerminalEvent } from './sessionTerminationEventGuards';
 
 type UseSessionTerminationEventsParams = any;
 
@@ -388,6 +389,26 @@ export const useSessionTerminationEvents = (params: UseSessionTerminationEventsP
             lastActivity: Date.now(),
           });
           setLoading(true);
+          return true;
+        }
+
+        // Viewer/signaling failures can deliver both terminal spellings, and reconnects can replay
+        // either event. The first event already ends streams and forces conversation hydration.
+        // Repeating those side effects feeds the hydrated value back through updateConversation
+        // and can synchronously recurse until the web renderer overflows its stack.
+        if (
+          isRepeatedTerminalEvent({
+            sessionEnded: sessionEndedRef.current,
+            endedSessionId: endedSessionIdRef.current,
+            trackedSessionId,
+          })
+        ) {
+          if (ENABLE_SESSION_DEBUG_LOGS) {
+            sessionDebugLog(() => [
+              '🛑 [ChatDialogController] Ignoring repeated terminal event',
+              { sessionId: trackedSessionId, eventType: event.type },
+            ]);
+          }
           return true;
         }
 

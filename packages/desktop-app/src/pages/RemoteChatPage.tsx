@@ -568,8 +568,10 @@ const buildSessionPlaceholderSnapshot = (
     pausedAction: previous?.pausedAction ?? null,
     sessionContext: {
       ...(previous?.sessionContext ?? {}),
-      __aglitPlaceholderSnapshot:
-        (previous?.messages?.length ?? 0) === 0 && (previous?.toolExecutions?.length ?? 0) === 0,
+      // Even when it carries the last painted transcript, this snapshot is only a reconnect
+      // placeholder. Keeping the marker truthful prevents cached rows from being mistaken for a
+      // fresh server hydrate and written back as authoritative state.
+      __aglitPlaceholderSnapshot: true,
     },
     ...(previous?.liveStreamSnapshots ? { liveStreamSnapshots: previous.liveStreamSnapshots } : {}),
     ...(previous?.followUpSuggestions ? { followUpSuggestions: previous.followUpSuggestions } : {}),
@@ -6136,9 +6138,13 @@ export function RemoteChatPage({
     : 'aglit-remote-chat-light-theme flex h-full min-h-0 max-h-full w-full flex-col overflow-hidden bg-[#fbfbfc]';
   const isRemoteWorkspaceStreamSurface =
     remoteRouteView === 'computer' || remoteRouteView === 'terminal';
-  const remoteChatDialogKey = isRemoteWorkspaceStreamSurface
-    ? `${remoteRouteDeviceId ?? 'device'}:${effectiveWorkspaceId ?? 'workspace'}:${remoteRouteView ?? 'stream'}`
-    : `${chatShellAgentId ?? 'unknown-agent'}:${sessionIdParam ?? 'latest'}`;
+  // A concrete chat session owns ChatDialog identity. Presentation changes between chat,
+  // computer, and terminal must not remount it or tear down its persistent media subtree.
+  const remoteChatDialogKey = sessionIdParam
+    ? `${chatShellAgentId ?? 'unknown-agent'}:${sessionIdParam}`
+    : isRemoteWorkspaceStreamSurface
+      ? `${remoteRouteDeviceId ?? 'device'}:${effectiveWorkspaceId ?? 'workspace'}`
+      : `${chatShellAgentId ?? 'unknown-agent'}:latest`;
   const showInitialAuthOverlay =
     isPublicChat && !isScopedRemoteChatRoute() && !hasCompletedInitialAuthValidation;
 

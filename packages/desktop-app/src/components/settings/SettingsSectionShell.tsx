@@ -69,6 +69,10 @@ export function SettingsSectionShell({
         <X className="h-4 w-4" />
       </button>
       <aside className={asideClassName}>
+        <div
+          aria-hidden="true"
+          className={useCompactLayout ? 'h-14' : 'h-14 md:hidden'}
+        />
         {sectionLabel ? (
           <p
             className={`pb-2 font-medium text-neutral-500 ${

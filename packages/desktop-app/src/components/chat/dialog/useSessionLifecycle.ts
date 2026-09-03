@@ -2,7 +2,7 @@ import { useCallback, useRef } from 'react';
 
 import type { SessionConversation } from '@aglit-ai/types';
 import { normalizeProviderInput } from '@aglit-ai/types';
-import { getRuntimeAPI } from '../../../api/runtime-api';
+import { getRuntimeAPI, type GetChatResponse } from '../../../api/runtime-api';
 import { getPublicChatAuthSessionId } from '../../../config/api';
 import { getRemoteRuntime } from '../../../config/remote-runtime';
 import { p1_chatTools } from '../../../generated/tool-client';
@@ -35,6 +35,7 @@ import {
   sanitizeConversationUserMessages,
   stripConversationSnapshots,
 } from './chatDialogStateHelpers';
+import { resolveRuntimeChatConversation } from './runtimeChatResponse';
 
 const resolveLatestMessageMs = (
   messages: Array<{ timestamp?: unknown }> | undefined
@@ -448,7 +449,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         }
 
         const toolChunk = useRuntimeChatHistory
-          ? (((toolResult as any)?.conversation as SessionConversation | undefined) ?? undefined)
+          ? resolveRuntimeChatConversation(toolResult as GetChatResponse)
           : (((toolResult as any)?.data?.conversation as SessionConversation | undefined) ??
             undefined);
         if (!toolChunk) {
@@ -702,10 +703,10 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
               }
             );
         const conversation = useRuntimeChatHistory
-          ? ((result as any)?.conversation as SessionConversation | undefined)
+          ? resolveRuntimeChatConversation(result as GetChatResponse)
           : ((result as any)?.data?.conversation as SessionConversation | undefined);
         const requestSucceeded = useRuntimeChatHistory
-          ? (result as any)?.success !== false
+          ? (result as any)?.success !== false && Boolean(conversation)
           : Boolean((result as any)?.success && (result as any)?.data);
 
         if (requestSucceeded) {
@@ -761,9 +762,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
           logRecentChatDebug('hydrate returned no data', {
             sessionId: targetSessionId,
             success: (result as any)?.success ?? null,
-            hasData: useRuntimeChatHistory
-              ? Boolean((result as any)?.conversation)
-              : Boolean((result as any)?.data),
+            hasData: useRuntimeChatHistory ? Boolean(conversation) : Boolean((result as any)?.data),
             error: (result as any)?.error ?? null,
           });
         }

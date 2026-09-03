@@ -235,6 +235,7 @@ const TodoItemCard = memo(function TodoItemCard({
     () => resolveProofFrameSrc(item.proof, proofExecution),
     [item.proof, proofExecution]
   );
+  const canExpandProofStream = Boolean(proofStream && item.proof && onViewProof);
   const streamId = proofStream?.streamId ?? null;
   const proofActionRaw =
     proofExecution &&
@@ -297,7 +298,7 @@ const TodoItemCard = memo(function TodoItemCard({
                 </p>
               )}
               <div className="mt-1.5 flex items-center gap-2 text-[10px]">
-                {item.status === 'completed' && item.proof ? (
+                {item.status === 'completed' && item.proof && proofExecution && !proofFrameSrc ? (
                   <button
                     type="button"
                     onClick={() => onViewToolExecution(item.proof!.id)}
@@ -347,17 +348,20 @@ const TodoItemCard = memo(function TodoItemCard({
           </div>
           {item.status === 'completed' &&
             item.proof &&
-            proofExecution &&
             !isManualUserCompletionProof && (
               <div className="w-full overflow-hidden border-t border-white/10 md:flex-1 md:min-w-[240px] md:border-l md:border-t-0">
                 <div
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => onViewProof?.(item.proof!)}
+                  {...(canExpandProofStream ? { role: 'button', tabIndex: 0 } : {})}
+                  onClick={
+                    canExpandProofStream ? () => onViewProof?.(item.proof!) : undefined
+                  }
                   onKeyDown={e => {
-                    if (e.key === 'Enter' || e.key === ' ') onViewProof?.(item.proof!);
+                    if (canExpandProofStream && (e.key === 'Enter' || e.key === ' ')) {
+                      e.preventDefault();
+                      onViewProof?.(item.proof!);
+                    }
                   }}
-                  className="cursor-pointer p-2.5"
+                  className={`${canExpandProofStream ? 'cursor-pointer' : ''} p-2.5`}
                 >
                   <div className="mb-1.5 text-[10px] uppercase tracking-wide text-slate-400/90">
                     {proofAction ? `${proofLabel} • ${proofAction}` : proofLabel}
@@ -371,7 +375,7 @@ const TodoItemCard = memo(function TodoItemCard({
                         loading="lazy"
                       />
                     </div>
-                  ) : hasFormattedProof ? (
+                  ) : hasFormattedProof && proofExecution ? (
                     <FormattedToolRequestAndResponse
                       execution={proofExecution}
                       showResponse={false}
@@ -401,36 +405,11 @@ const TodoItemCard = memo(function TodoItemCard({
           {item.status === 'completed' &&
             item.proof &&
             !proofExecution &&
-            (isManualUserCompletionProof ? (
+            isManualUserCompletionProof && (
               <div className="flex w-full items-center justify-center border-t border-white/10 bg-white/[0.04] p-3 md:flex-1 md:min-w-[240px] md:border-l md:border-t-0">
                 <span className="text-[11px] text-slate-400">Manually completed by user</span>
               </div>
-            ) : (
-              <div
-                role="button"
-                tabIndex={0}
-                onClick={() => onViewProof?.(item.proof!)}
-                onKeyDown={e => {
-                  if (e.key === 'Enter' || e.key === ' ') onViewProof?.(item.proof!);
-                }}
-                className="flex w-full cursor-pointer items-center justify-center border-t border-white/10 bg-white/[0.05] p-3 transition hover:bg-white/[0.08] md:flex-1 md:min-w-[240px] md:border-l md:border-t-0"
-              >
-                {proofFrameSrc ? (
-                  <div className={`${glassInsetClassName} w-full overflow-hidden`}>
-                    <SecureImage
-                      src={proofFrameSrc}
-                      alt={`${proofLabel} screenshot proof`}
-                      className="block w-full max-h-44 object-contain"
-                      loading="lazy"
-                    />
-                  </div>
-                ) : (
-                  <span className="text-[11px] text-slate-400">
-                    {proofAction ? `${proofLabel} • ${proofAction}` : proofLabel}
-                  </span>
-                )}
-              </div>
-            ))}
+            )}
         </div>
       </div>
     </div>

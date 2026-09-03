@@ -1897,11 +1897,15 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const handleSearchResultClick = React.useCallback(
     (result: ConversationSearchResult) => {
       // Convert search result to P1ChatConversationSummary format
-      const translatedTitle = sanitizeTitle(result.title, t('common.sessionHistory.session'));
+      const translatedTitle =
+        resolveConversationDisplayTitle({
+          title: result.title,
+          fallback: extractTaskTitleFromMessage(result.snippet),
+        }).title || sanitizeTitle(result.title, t('common.sessionHistory.session'));
       const summary: P1ChatConversationSummary = {
         id: result.sessionId,
         agentId: result.agentId,
-        agentName: result.agentId, // Will be resolved by the click handler
+        agentName: result.agentName || result.agentId,
         title: translatedTitle,
         lastActivity:
           typeof result.lastActivity === 'string'
@@ -2220,22 +2224,27 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           <div>
             {searchResults.map(result => {
               const taskPresentation = taskPresentationBySessionId[result.sessionId];
+              const matchingSummary =
+                summaries.find(summary => summary.id === result.sessionId) ??
+                visibleDisplaySummaries.find(entry => entry.summary.id === result.sessionId)
+                  ?.summary;
               const taskLabel =
                 taskPresentation?.ticketLabel?.trim() ||
-                taskLabelFromConversationTitle(result.title);
+                taskLabelFromConversationTitle(matchingSummary?.title || result.title);
               const requesterEmail = taskPresentation?.requestedByEmail?.trim().toLowerCase() || '';
               const searchMetadata = [
                 taskLabel,
-                collapseDisplayText(result.agentId),
+                collapseDisplayText(matchingSummary?.agentName || result.agentName),
                 requesterEmail,
                 formatRelativeTime(result.lastActivity),
               ].filter(Boolean);
               const resultDisplayTitle =
                 resolveConversationDisplayTitle({
-                  title: result.title,
+                  title: matchingSummary?.title || result.title,
+                  sessionContext: matchingSummary?.sessionContext,
                   taskId: taskLabel,
                   fallback: extractTaskTitleFromMessage(result.snippet),
-                }).title || sanitizeTitle(result.title, t('common.sessionHistory.session'));
+                }).title || t('common.sessionHistory.session');
               return (
                 <button
                   key={`${result.sessionId}-${result.score}`}

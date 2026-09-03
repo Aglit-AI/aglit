@@ -135,6 +135,17 @@ export const useSessionPreludeEvents = (params: UseSessionPreludeEventsParams) =
         const newTitle = event.title;
         if (typeof newTitle === 'string' && newTitle.trim().length > 0) {
           const title = newTitle.trim();
+          const taskId = typeof event.taskId === 'string' ? event.taskId.trim() : '';
+          const ticketId = typeof event.ticketId === 'string' ? event.ticketId.trim() : '';
+          const ticketNumber =
+            typeof event.ticketNumber === 'number' && Number.isFinite(event.ticketNumber)
+              ? event.ticketNumber
+              : null;
+          const taskIdentity = {
+            ...(taskId ? { taskId } : {}),
+            ...(ticketId ? { ticketId } : {}),
+            ...(ticketNumber !== null ? { ticketNumber } : {}),
+          };
           const conversationStore = useSessionConversationStore.getState();
           const cachedConversation = conversationStore.getConversation(trackedSessionId);
           const conversation =
@@ -145,6 +156,7 @@ export const useSessionPreludeEvents = (params: UseSessionPreludeEventsParams) =
               title,
               sessionContext: {
                 ...(conversation.sessionContext ?? {}),
+                ...taskIdentity,
                 titleSource: 'explicit',
               },
             });
@@ -156,6 +168,7 @@ export const useSessionPreludeEvents = (params: UseSessionPreludeEventsParams) =
               title,
               sessionContext: {
                 ...(prev.sessionContext ?? {}),
+                ...taskIdentity,
                 titleSource: 'explicit',
               },
             };

@@ -2,12 +2,14 @@ import { useQuery } from '@tanstack/react-query';
 
 import {
   readPersistedTaskPresentationMetadata,
+  resolveTaskPresentationLookupId,
   type PersistedTaskPresentationMetadata,
 } from '../utils/persistedTaskTitle';
 import { executeTool } from './useToolsAPI';
 
 type TaskTitleLookupScope = {
   taskId?: string | null;
+  sessionId?: string | null;
   agentId?: string | null;
   workspaceId?: string | null;
   deviceId?: string | null;
@@ -15,11 +17,17 @@ type TaskTitleLookupScope = {
 
 const usePersistedTaskPresentationQuery = ({
   taskId,
+  sessionId,
   agentId,
   workspaceId,
   deviceId,
 }: TaskTitleLookupScope) => {
   const normalizedTaskId = taskId?.trim() || '';
+  const normalizedSessionId = sessionId?.trim() || '';
+  const lookupId = resolveTaskPresentationLookupId({
+    taskId: normalizedTaskId,
+    sessionId: normalizedSessionId,
+  });
   const normalizedAgentId = agentId?.trim() || '';
   const normalizedWorkspaceId = workspaceId?.trim() || '';
   const normalizedDeviceId = deviceId?.trim() || '';
@@ -28,12 +36,12 @@ const usePersistedTaskPresentationQuery = ({
     queryKey: [
       'tasks',
       'display-title',
-      normalizedTaskId,
+      lookupId,
       normalizedDeviceId,
       normalizedWorkspaceId,
       normalizedAgentId,
     ],
-    enabled: Boolean(normalizedTaskId),
+    enabled: Boolean(lookupId),
     staleTime: 60_000,
     retry: 1,
     queryFn: async (): Promise<PersistedTaskPresentationMetadata> => {
@@ -41,7 +49,7 @@ const usePersistedTaskPresentationQuery = ({
         toolName: 'p1_task',
         args: {
           action: 'get',
-          taskId: normalizedTaskId,
+          taskId: lookupId,
         },
         x_aglit_ai_tool_reason: 'UI: Resolve task chat title',
         x_aglit_ai_risk_score: 10,

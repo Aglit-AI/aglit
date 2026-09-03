@@ -2462,6 +2462,22 @@ h6 {
   border-radius: inherit;
 }
 
+/* Keep one chat and live-stream subtree mounted while switching between chat-only and split
+   presentation. Hiding the stage preserves its video element and WebRTC viewer client. */
+.aglit-new-chat-desktop-frame.is-chat-only .aglit-new-chat-stream-stage {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.aglit-new-chat-desktop-frame.is-chat-only .aglit-new-chat-drawer {
+  width: 100%;
+  border-radius: inherit !important;
+}
+
+.aglit-new-chat-desktop-frame.is-chat-only .aglit-new-chat-panel-resize-handle {
+  display: none;
+}
+
 @media (min-width: 961px) {
   .aglit-new-chat-desktop-frame.is-chat-open .aglit-new-chat-stream-primary {
     /* Keep the selected stream as its own card when the chat panel slides in. */

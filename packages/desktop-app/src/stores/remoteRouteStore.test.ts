@@ -45,6 +45,7 @@ describe('parseRemoteRouteFromWindow', () => {
       mode: 'text',
     });
   });
+
 });
 
 describe('useRemoteRouteStore', () => {

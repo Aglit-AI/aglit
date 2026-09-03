@@ -48,7 +48,6 @@ import { useAuth } from './hooks/useAuth';
 import { useAutoUpdater } from './hooks/useAutoUpdater';
 import { useConsoleErrorToast } from './hooks/useConsoleErrorToast';
 import { createConversationPipeline } from './hooks/useConversationPipeline';
-import { useDocumentVisibility } from './hooks/useDocumentVisibility';
 import {
   RemoteMobileAppDownloadHint,
   isSelectedDeviceUnavailableError,
@@ -289,7 +288,6 @@ export default function App(props: AppProps = {}) {
 
 function RemoteScopedApp() {
   const { t } = useTypedTranslation();
-  const isDocumentVisible = useDocumentVisibility();
   const remote = useRemoteAppBootstrap();
   const shouldRenderShellForUnavailableDevice =
     remote.status === 'authenticated' && isSelectedDeviceUnavailableError(remote.error);
@@ -306,19 +304,6 @@ function RemoteScopedApp() {
     }
     window.location.replace(buildRemoteWorkspaceLoginUrl(window.location.href));
   }, [shouldRedirectBrowserHostedRemoteLogin]);
-
-  if (!isDocumentVisible) {
-    // A background browser tab must not retain a second copy of the chat timeline, decoded proof
-    // media, mini-chat dock, WebRTC surface, and page-level subscriptions. The route and canonical
-    // conversation state live outside this tree and rehydrate when the tab becomes visible again.
-    return (
-      <div
-        data-aglit-dormant-remote-tab="true"
-        className="h-screen w-full bg-[#fbfbfc]"
-        aria-hidden="true"
-      />
-    );
-  }
 
   if (remote.status === 'needs_2fa') {
     return <RemoteTwoFactorPage onComplete={remote.onTwoFactorComplete} />;

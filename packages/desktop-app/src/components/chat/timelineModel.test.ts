@@ -1,6 +1,11 @@
 import type { ToolExecutionRecord } from '@aglit-ai/types';
 
-import { dedupeTimelineTools, sortTimelineRecordsByTimestamp } from './timelineModel';
+import {
+  compareToolsByTimelineAsc,
+  dedupeTimelineTools,
+  resolveToolTimelineTimestamp,
+  sortTimelineRecordsByTimestamp,
+} from './timelineModel';
 
 describe('sortTimelineRecordsByTimestamp', () => {
   it('orders records by timestamp while preserving original order for ties', () => {
@@ -32,6 +37,112 @@ describe('sortTimelineRecordsByTimestamp', () => {
       'dated',
       'missing',
       'invalid',
+    ]);
+  });
+
+  it('does not reorder old messages when a resumed follow-up resets timeline sequence', () => {
+    const records = [
+      {
+        id: 'old-user',
+        role: 'user',
+        timestamp: '2026-09-01T23:08:50.000Z',
+        metadata: { timelineSequence: 1 },
+      },
+      {
+        id: 'old-reasoning',
+        role: 'assistant',
+        timestamp: '2026-09-01T23:11:48.000Z',
+        metadata: { timelineSequence: 31 },
+      },
+      {
+        id: 'old-final',
+        role: 'assistant',
+        timestamp: '2026-09-02T01:32:56.000Z',
+        metadata: { timelineSequence: 430 },
+      },
+      {
+        id: 'resumed-follow-up',
+        role: 'user',
+        timestamp: '2026-09-02T11:14:27.000Z',
+        metadata: { timelineSequence: 3 },
+      },
+    ];
+
+    expect(sortTimelineRecordsByTimestamp(records).map(record => record.id)).toEqual([
+      'old-user',
+      'old-reasoning',
+      'old-final',
+      'resumed-follow-up',
+    ]);
+  });
+});
+
+describe('resolveToolTimelineTimestamp', () => {
+  it('uses millisecond tool-use filenames instead of rounding to the second', () => {
+    const tool = {
+      id: 'respond-1',
+      toolName: 'p1_system',
+      timestamp: new Date('2026-09-03T04:42:01.900Z'),
+      metadata: {
+        toolUseFileName: '2026-09-03T04-42-01-585Z_respond-1.json',
+      },
+    } as unknown as ToolExecutionRecord;
+
+    expect(resolveToolTimelineTimestamp(tool)).toBe(Date.parse('2026-09-03T04:42:01.585Z'));
+  });
+
+  it('prefers millisecond JSON timestamps over second-only filenames', () => {
+    const tool = {
+      id: 'respond-1',
+      toolName: 'p1_system',
+      timestamp: new Date('2026-09-03T04:42:01.585Z'),
+      metadata: {
+        toolUseFileName: '2026-09-03T04-42-01Z_respond-1.json',
+      },
+    } as unknown as ToolExecutionRecord;
+
+    expect(resolveToolTimelineTimestamp(tool)).toBe(Date.parse('2026-09-03T04:42:01.585Z'));
+  });
+
+  it('prefers startedAt milliseconds when present', () => {
+    const tool = {
+      id: 'title-1',
+      toolName: 'p1_system',
+      timestamp: new Date('2026-09-03T04:42:01.900Z'),
+      metadata: {
+        startedAt: '2026-09-03T04:42:01.484Z',
+        toolUseFileName: '2026-09-03T04-42-01Z_title-1.json',
+      },
+    } as unknown as ToolExecutionRecord;
+
+    expect(resolveToolTimelineTimestamp(tool)).toBe(Date.parse('2026-09-03T04:42:01.484Z'));
+  });
+});
+
+describe('compareToolsByTimelineAsc', () => {
+  it('keeps same-second tools ordered by timeline sequence', () => {
+    const title = {
+      id: 'title-1',
+      toolName: 'p1_system',
+      timestamp: new Date('2026-09-03T04:42:01.000Z'),
+      metadata: {
+        sequence: 4,
+        toolUseFileName: '2026-09-03T04-42-01Z_title-1.json',
+      },
+    } as unknown as ToolExecutionRecord;
+    const reply = {
+      id: 'respond-1',
+      toolName: 'p1_system',
+      timestamp: new Date('2026-09-03T04:42:01.000Z'),
+      metadata: {
+        sequence: 6,
+        toolUseFileName: '2026-09-03T04-42-01Z_respond-1.json',
+      },
+    } as unknown as ToolExecutionRecord;
+
+    expect([reply, title].sort(compareToolsByTimelineAsc).map(tool => tool.id)).toEqual([
+      'title-1',
+      'respond-1',
     ]);
   });
 });

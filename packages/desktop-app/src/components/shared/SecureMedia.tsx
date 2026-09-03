@@ -181,6 +181,9 @@ const isRemoteChatMode = (): boolean => Boolean(getRemoteMediaRouting().pagePref
 const isWorkspaceMediaAuthReady = (): boolean =>
   isRemoteAccessAuthReady() || getRemoteRuntime().authReady;
 
+const isWorkspaceMediaRequestReady = (): boolean =>
+  isWorkspaceMediaAuthReady() || Boolean(getPublicChatAuthSessionId());
+
 const shouldSignRemoteMediaRequest = (): boolean => {
   if (isRemoteUserChat()) {
     return true;
@@ -964,7 +967,7 @@ function setCachedAssetDataUrl(cacheKey: string | undefined, dataUrl: string) {
   }
 }
 
-function isSuccessfulAssetResponse(response: Response | null): response is Response {
+function isSuccessfulAssetResponse(response: Response | null): boolean {
   return !!response && response.ok && response.status !== ASSET_PROCESSING_STATUS;
 }
 
@@ -1016,14 +1019,17 @@ function isAssetStillProcessingError(error: unknown): error is AssetStillProcess
  */
 async function fetchWithSignedHeaders(
   url: string,
-  options?: { assetId?: string }
+  options?: { assetId?: string; preferObjectUrl?: boolean }
 ): Promise<string> {
   const normalizedUrl = resolveSecureMediaRequestUrl(url) ?? url;
   const shouldSign = shouldSignRemoteMediaRequest();
   const mediaRouting = getRemoteMediaRouting();
   const sessionToken = getRemoteSessionToken();
   const cacheKey = getAssetCacheKey(normalizedUrl, options?.assetId);
-  const enableCache = urlNeedsSecureFetch(normalizedUrl) && !!cacheKey;
+  // Object URLs have document-scoped lifetimes and must be revoked by their owner, so they
+  // cannot use the shared data-URL cache.
+  const enableCache =
+    !options?.preferObjectUrl && urlNeedsSecureFetch(normalizedUrl) && !!cacheKey;
 
   if (enableCache && cacheKey) {
     const cached = getCachedAssetDataUrl(cacheKey);
@@ -1059,6 +1065,13 @@ async function fetchWithSignedHeaders(
     // Build base headers - signing headers are generated per request attempt
     // so retries never reuse a nonce.
     const authHeaders = getRemoteUserAuthHeaders();
+    if (mediaRouting.isWorkspace) {
+      const publicAuthSessionId = getPublicChatAuthSessionId();
+      if (publicAuthSessionId) {
+        authHeaders['x-aglit-public-chat-session'] = publicAuthSessionId;
+        authHeaders['X-Aglit-Auth-Mode'] = 'session';
+      }
+    }
     if (baseUrl.includes('/session-assets/') && !shouldSign) {
       delete authHeaders['X-Aglit-User-Email'];
     }
@@ -1221,6 +1234,13 @@ async function fetchWithSignedHeaders(
     }
 
     const blob = await finalResponse.blob();
+    if (
+      options?.preferObjectUrl &&
+      typeof URL !== 'undefined' &&
+      typeof URL.createObjectURL === 'function'
+    ) {
+      return URL.createObjectURL(blob);
+    }
     return assertNonHtmlDataUrl(await blobToDataUrl(blob), lastUrlUsed);
   })();
 
@@ -1917,7 +1937,10 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
 ) {
   const isDocumentVisible = useDocumentVisibility();
   const remoteScopeAuthReady = useRemoteScopeStore(state => state.authReady);
-  const workspaceMediaAuthReady = isWorkspaceMediaAuthReady();
+  const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
+  const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
+  const remoteScopeApiBasePath = useRemoteScopeStore(state => state.apiBasePath);
+  const workspaceMediaAuthReady = isWorkspaceMediaRequestReady();
   const [dataSrc, setDataSrc] = useState<string | undefined>(undefined);
   const [retryNonce, setRetryNonce] = useState(0);
   const mountedRef = useRef(true);
@@ -1953,13 +1976,6 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
     }
 
     const cacheKey = getAssetCacheKey(resolvedSrc, assetId);
-    const isSameAsset = cacheKey && cacheKey === currentAssetKeyRef.current;
-    if (dataSrc && isSameAsset && !isSignedSessionAssetUrl(dataSrc) && !isHtmlDataUrl(dataSrc)) {
-      currentUrlRef.current = resolvedSrc;
-      currentAssetKeyRef.current = cacheKey;
-      return;
-    }
-
     const needsSecureFetch = urlNeedsSecureFetch(resolvedSrc);
     if (currentUrlRef.current !== resolvedSrc) {
       signedUrlFailedSourcesRef.current.clear();
@@ -2114,6 +2130,9 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
     assetId,
     retryNonce,
     remoteScopeAuthReady,
+    remoteScopeWorkspaceId,
+    remoteScopeDeviceId,
+    remoteScopeApiBasePath,
     workspaceMediaAuthReady,
     isDocumentVisible,
   ]);
@@ -2190,60 +2209,137 @@ export const SecureVideo = memo(function SecureVideo({
   fallback,
   onSignedUrlReady,
   children,
+  onError: onVideoError,
   ...props
 }: SecureVideoProps) {
+  const isDocumentVisible = useDocumentVisibility();
+  const remoteScopeAuthReady = useRemoteScopeStore(state => state.authReady);
+  const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
+  const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
+  const remoteScopeApiBasePath = useRemoteScopeStore(state => state.apiBasePath);
+  const workspaceMediaAuthReady = isWorkspaceMediaRequestReady();
   const [dataSrc, setDataSrc] = useState<string | undefined>(undefined);
   const [isLoading, setIsLoading] = useState(true);
   const mountedRef = useRef(true);
   const currentUrlRef = useRef<string | undefined>(undefined);
+  const dataSrcRef = useRef<string | undefined>(undefined);
+  const authenticatedFallbackSourceRef = useRef<string | undefined>(undefined);
+  const onSignedUrlReadyRef = useRef(onSignedUrlReady);
+  dataSrcRef.current = dataSrc;
+  onSignedUrlReadyRef.current = onSignedUrlReady;
+
+  const replaceDataSrc = useCallback((nextSrc: string | undefined) => {
+    setDataSrc(currentSrc => {
+      if (currentSrc?.startsWith('blob:') && currentSrc !== nextSrc) {
+        URL.revokeObjectURL(currentSrc);
+      }
+      return nextSrc;
+    });
+  }, []);
+
+  const resolveWithAuthenticatedFetch = useCallback(
+    (resolvedSrc: string) => {
+      if (authenticatedFallbackSourceRef.current === resolvedSrc) {
+        return;
+      }
+      authenticatedFallbackSourceRef.current = resolvedSrc;
+      setIsLoading(true);
+      fetchWithSignedHeaders(resolvedSrc, { preferObjectUrl: true })
+        .then(fetchedSrc => {
+          if (mountedRef.current && currentUrlRef.current === resolvedSrc) {
+            replaceDataSrc(fetchedSrc);
+            setIsLoading(false);
+            onSignedUrlReadyRef.current?.(fetchedSrc);
+            return;
+          }
+          if (fetchedSrc.startsWith('blob:')) {
+            URL.revokeObjectURL(fetchedSrc);
+          }
+        })
+        .catch(error => {
+          console.warn('[SecureVideo] Failed to fetch with authenticated headers:', error);
+          if (mountedRef.current && currentUrlRef.current === resolvedSrc) {
+            authenticatedFallbackSourceRef.current = undefined;
+            replaceDataSrc(undefined);
+            setIsLoading(false);
+          }
+        });
+    },
+    [replaceDataSrc]
+  );
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (dataSrcRef.current?.startsWith('blob:')) {
+        URL.revokeObjectURL(dataSrcRef.current);
+      }
     };
   }, []);
 
   useEffect(() => {
-    if (!src) {
-      setDataSrc(undefined);
+    const resolvedSrc = resolveSecureMediaRequestUrl(src) ?? src;
+    if (!resolvedSrc) {
+      replaceDataSrc(undefined);
       setIsLoading(false);
       currentUrlRef.current = undefined;
+      authenticatedFallbackSourceRef.current = undefined;
       return;
     }
 
-    if (src === currentUrlRef.current && dataSrc) {
+    // Preserve the last decoded frame while hidden. Becoming visible reruns this effect and
+    // deliberately revalidates the signed URL, because browsers may evict background media.
+    if (!isDocumentVisible) {
       return;
     }
 
-    if (!isWorkspaceMediaAuthReady()) {
+    if (!workspaceMediaAuthReady) {
+      const sourceChanged = currentUrlRef.current !== resolvedSrc;
+      if (sourceChanged) {
+        replaceDataSrc(undefined);
+        authenticatedFallbackSourceRef.current = undefined;
+      }
+      setIsLoading(sourceChanged || !dataSrcRef.current);
+      currentUrlRef.current = resolvedSrc;
+      return;
+    }
+
+    if (!urlNeedsSecureFetch(resolvedSrc)) {
+      replaceDataSrc(resolvedSrc);
       setIsLoading(false);
-      setDataSrc(undefined);
-      currentUrlRef.current = src;
+      currentUrlRef.current = resolvedSrc;
+      onSignedUrlReadyRef.current?.(resolvedSrc);
       return;
     }
 
-    if (!urlNeedsSecureFetch(src)) {
-      setDataSrc(src);
-      setIsLoading(false);
-      currentUrlRef.current = src;
-      onSignedUrlReady?.(src);
-      return;
+    // Keep the last successfully rendered media visible while revalidating after a tab return.
+    // Only show the loading fallback for a new source or the initial load.
+    setIsLoading(currentUrlRef.current !== resolvedSrc || !dataSrcRef.current);
+    if (currentUrlRef.current !== resolvedSrc) {
+      authenticatedFallbackSourceRef.current = undefined;
     }
-
-    setIsLoading(true);
-    currentUrlRef.current = src;
+    currentUrlRef.current = resolvedSrc;
 
     const resolveVideoSource = async () => {
+      if (
+        shouldUseAuthenticatedSessionAssetFetch(
+          resolvedSrc,
+          getRemoteMediaRouting().isWorkspace
+        )
+      ) {
+        resolveWithAuthenticatedFetch(resolvedSrc);
+        return;
+      }
       // Prefer direct URL signing for videos so the media element can use byte-range requests.
       // This avoids loading large movies into memory as data URLs on mobile.
       try {
-        const signedUrl = await runtimeAPI.signSecurityUrl(src);
+        const signedUrl = await runtimeAPI.signSecurityUrl(resolvedSrc);
         if (hasUrlSignature(signedUrl)) {
-          if (mountedRef.current && currentUrlRef.current === src) {
-            setDataSrc(signedUrl);
+          if (mountedRef.current && currentUrlRef.current === resolvedSrc) {
+            replaceDataSrc(signedUrl);
             setIsLoading(false);
-            onSignedUrlReady?.(signedUrl);
+            onSignedUrlReadyRef.current?.(signedUrl);
           }
           return;
         }
@@ -2253,26 +2349,21 @@ export const SecureVideo = memo(function SecureVideo({
           error
         );
       }
-
-      fetchWithSignedHeaders(src)
-        .then(dataUrl => {
-          if (mountedRef.current && currentUrlRef.current === src) {
-            setDataSrc(dataUrl);
-            setIsLoading(false);
-            onSignedUrlReady?.(dataUrl);
-          }
-        })
-        .catch(error => {
-          console.warn('[SecureVideo] Failed to fetch with signed headers:', error);
-          if (mountedRef.current && currentUrlRef.current === src) {
-            setDataSrc(src);
-            setIsLoading(false);
-          }
-        });
+      resolveWithAuthenticatedFetch(resolvedSrc);
     };
 
     void resolveVideoSource();
-  }, [src, onSignedUrlReady]);
+  }, [
+    src,
+    isDocumentVisible,
+    remoteScopeAuthReady,
+    remoteScopeWorkspaceId,
+    remoteScopeDeviceId,
+    remoteScopeApiBasePath,
+    workspaceMediaAuthReady,
+    replaceDataSrc,
+    resolveWithAuthenticatedFetch,
+  ]);
 
   if (isLoading) {
     return fallback ? <>{fallback}</> : null;
@@ -2283,7 +2374,20 @@ export const SecureVideo = memo(function SecureVideo({
   }
 
   return (
-    <video src={dataSrc} {...props}>
+    <video
+      src={dataSrc}
+      {...props}
+      onError={event => {
+        onVideoError?.(event);
+        const resolvedSrc = resolveSecureMediaRequestUrl(src) ?? src;
+        if (resolvedSrc && urlNeedsSecureFetch(resolvedSrc)) {
+          // app.aglit.dev authenticates public API calls with a bearer header. A media element
+          // cannot attach that header, so retry a rejected signed URL through the authenticated
+          // fetch path and give the player a memory-efficient blob URL.
+          resolveWithAuthenticatedFetch(resolvedSrc);
+        }
+      }}
+    >
       {children}
     </video>
   );
@@ -2313,10 +2417,20 @@ export const SecureAudio = memo(
     { src, fallback, onSignedUrlReady, ...props },
     ref
   ) {
+    const isDocumentVisible = useDocumentVisibility();
+    const remoteScopeAuthReady = useRemoteScopeStore(state => state.authReady);
+    const remoteScopeWorkspaceId = useRemoteScopeStore(state => state.workspaceId);
+    const remoteScopeDeviceId = useRemoteScopeStore(state => state.deviceId);
+    const remoteScopeApiBasePath = useRemoteScopeStore(state => state.apiBasePath);
+    const workspaceMediaAuthReady = isWorkspaceMediaRequestReady();
     const [dataSrc, setDataSrc] = useState<string | undefined>(undefined);
     const [isLoading, setIsLoading] = useState(true);
     const mountedRef = useRef(true);
     const currentUrlRef = useRef<string | undefined>(undefined);
+    const dataSrcRef = useRef<string | undefined>(undefined);
+    const onSignedUrlReadyRef = useRef(onSignedUrlReady);
+    dataSrcRef.current = dataSrc;
+    onSignedUrlReadyRef.current = onSignedUrlReady;
 
     useEffect(() => {
       mountedRef.current = true;
@@ -2326,51 +2440,63 @@ export const SecureAudio = memo(
     }, []);
 
     useEffect(() => {
-      if (!src) {
+      const resolvedSrc = resolveSecureMediaRequestUrl(src) ?? src;
+      if (!resolvedSrc) {
         setDataSrc(undefined);
         setIsLoading(false);
         currentUrlRef.current = undefined;
         return;
       }
 
-      if (src === currentUrlRef.current && dataSrc) {
+      if (!isDocumentVisible) {
         return;
       }
 
-      if (!isWorkspaceMediaAuthReady()) {
+      if (!workspaceMediaAuthReady) {
+        const sourceChanged = currentUrlRef.current !== resolvedSrc;
+        if (sourceChanged) {
+          setDataSrc(undefined);
+        }
+        setIsLoading(sourceChanged || !dataSrcRef.current);
+        currentUrlRef.current = resolvedSrc;
+        return;
+      }
+
+      if (!urlNeedsSecureFetch(resolvedSrc)) {
+        setDataSrc(resolvedSrc);
         setIsLoading(false);
-        setDataSrc(undefined);
-        currentUrlRef.current = src;
+        currentUrlRef.current = resolvedSrc;
+        onSignedUrlReadyRef.current?.(resolvedSrc);
         return;
       }
 
-      if (!urlNeedsSecureFetch(src)) {
-        setDataSrc(src);
-        setIsLoading(false);
-        currentUrlRef.current = src;
-        onSignedUrlReady?.(src);
-        return;
-      }
+      setIsLoading(currentUrlRef.current !== resolvedSrc || !dataSrcRef.current);
+      currentUrlRef.current = resolvedSrc;
 
-      setIsLoading(true);
-      currentUrlRef.current = src;
-
-      fetchWithSignedHeaders(src)
+      fetchWithSignedHeaders(resolvedSrc)
         .then(dataUrl => {
-          if (mountedRef.current && currentUrlRef.current === src) {
+          if (mountedRef.current && currentUrlRef.current === resolvedSrc) {
             setDataSrc(dataUrl);
             setIsLoading(false);
-            onSignedUrlReady?.(dataUrl);
+            onSignedUrlReadyRef.current?.(dataUrl);
           }
         })
         .catch(error => {
           console.warn('[SecureAudio] Failed to fetch with signed headers:', error);
-          if (mountedRef.current && currentUrlRef.current === src) {
-            setDataSrc(src);
+          if (mountedRef.current && currentUrlRef.current === resolvedSrc) {
+            setDataSrc(resolvedSrc);
             setIsLoading(false);
           }
         });
-    }, [src, dataSrc, onSignedUrlReady]);
+    }, [
+      src,
+      isDocumentVisible,
+      remoteScopeAuthReady,
+      remoteScopeWorkspaceId,
+      remoteScopeDeviceId,
+      remoteScopeApiBasePath,
+      workspaceMediaAuthReady,
+    ]);
 
     if (isLoading) {
       return fallback ? <>{fallback}</> : null;

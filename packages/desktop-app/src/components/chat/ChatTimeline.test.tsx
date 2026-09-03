@@ -7,9 +7,10 @@ import { fireEvent } from '@testing-library/react';
 
 import { ChatTimeline } from './ChatTimeline';
 import {
-  type TextChatTimelineItem,
   TIMELINE_TOOL_CACHE_LIMIT,
+  type TextChatTimelineItem,
   boundTimelineToolExecutions,
+  buildTimelineItemKey,
   buildTimelineItems,
   collapseAssistantTimelineItems,
   mergeTimelineToolExecutions,
@@ -25,6 +26,7 @@ jest.mock('@/components/shared/SecureMedia', () => ({
   buildSessionAssetUrl: (value: string) => value,
   resolveSessionAssetSrc: (paths: string[]) => (paths.length > 0 ? paths[0] : null),
   SecureImage: (props: { alt?: string }) => <img alt={props.alt ?? ''} />,
+  SecureVideo: (props: React.VideoHTMLAttributes<HTMLVideoElement>) => <video {...props} />,
 }));
 
 jest.mock('../../utils/debugFlags', () => ({
@@ -53,10 +55,44 @@ jest.mock('../../i18n', () => ({
 jest.mock('../MarkdownRenderer', () => ({
   __esModule: true,
   default: ({ content }: { content: string }) => <div>{content}</div>,
+  getSessionMediaIdentity: (href: string) => href,
+  getSessionMediaIdentitiesFromMarkdown: () => new Set<string>(),
 }));
 
+jest.mock('../shared/ExpandableSecureMedia', () => {
+  const React = require('react') as typeof import('react');
+  return {
+    ExpandableSecureImage: (props: { alt?: string; dialogTitle?: string }) => (
+      <button
+        type="button"
+        aria-label={`Open ${props.dialogTitle || props.alt || 'Image'} in full screen`}
+      >
+        <img alt={props.alt ?? ''} />
+      </button>
+    ),
+    ExpandableSecureVideo: (props: { dialogTitle?: string; src?: string }) => {
+      const [open, setOpen] = React.useState(false);
+      return (
+        <>
+          <button
+            type="button"
+            aria-label={`Open ${props.dialogTitle ?? 'Video'} in full screen and play`}
+            onClick={() => setOpen(true)}
+          />
+          {open ? (
+            <div role="dialog">
+              <video src={props.src} controls />
+            </div>
+          ) : null}
+        </>
+      );
+    },
+  };
+});
+
 jest.mock('../Dialog', () => ({
-  Dialog: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  Dialog: ({ children, isOpen }: { children: React.ReactNode; isOpen?: boolean }) =>
+    isOpen ? <div role="dialog">{children}</div> : null,
 }));
 
 jest.mock('./AssistantReasoningTimeline', () => ({
@@ -725,7 +761,12 @@ describe('ChatTimeline', () => {
           role: 'assistant',
           content: 'Final answer line one.\nFinal answer line two.',
           timestamp: new Date('2026-02-25T16:52:29.771Z'),
-          metadata: { messageType: 'message', fromRespondToUserTool: true },
+          messageType: 'thought',
+          metadata: {
+            messageType: 'thought',
+            fromRespondToUserTool: true,
+            source: 'respond_to_user',
+          },
         },
       ],
       toolExecutions: [],
@@ -786,6 +827,208 @@ describe('ChatTimeline', () => {
     expect(host.textContent).toContain('Text-only reply verified.');
     expect(host.textContent).not.toContain('p1_browser');
     expect(host.querySelector('[data-testid="formatted-tool-preview"]')).toBeNull();
+
+    await cleanup();
+  });
+
+  it('renders respond_to_user proof on the reply instead of a green task-complete card', async () => {
+    const proofPath = '/session-assets/test-agent/session-1/desktop/final.png';
+    const session = {
+      id: 'session-1',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      sessionPath: '',
+      startTime: new Date('2026-02-25T16:52:10.000Z'),
+      lastActivity: new Date('2026-02-25T16:53:00.000Z'),
+      title: 'Test Session',
+      messages: [
+        {
+          role: 'user',
+          content: 'Finish the task',
+          timestamp: new Date('2026-02-25T16:52:15.081Z'),
+        },
+        {
+          role: 'assistant',
+          content: 'The finished UI is ready.',
+          timestamp: new Date('2026-02-25T16:52:29.771Z'),
+          messageType: 'message',
+          metadata: {
+            source: 'respond_to_user',
+            fromRespondToUserTool: true,
+            completionKind: 'task',
+            proof: {
+              assetUri: proofPath,
+              mimeType: 'image/png',
+              thumbnailAssetUri: proofPath,
+              caption: 'Finished UI',
+            },
+          },
+        },
+      ],
+      toolExecutions: [],
+      sessionContext: {},
+    };
+
+    const { host, cleanup } = await renderTimeline(
+      <ChatTimeline {...baseProps()} sessionProp={session as any} />
+    );
+
+    expect(host.textContent).toContain('The finished UI is ready.');
+    expect(host.textContent).not.toContain('Task complete');
+    expect(host.querySelector('[data-completed-todo-proof-card]')).toBeNull();
+    expect(host.querySelector('[data-completion-kind="task"]')).toBeNull();
+    expect(host.querySelector('img')).not.toBeNull();
+
+    await cleanup();
+  });
+
+  it('does not keep a green task-complete banner when a todo finished in the same turn', async () => {
+    const proofPath = '/session-assets/test-agent/session-1/desktop/final.png';
+    const session = {
+      id: 'session-1',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      sessionPath: '',
+      startTime: new Date('2026-02-25T16:52:10.000Z'),
+      lastActivity: new Date('2026-02-25T16:53:00.000Z'),
+      title: 'Test Session',
+      messages: [
+        {
+          role: 'user',
+          content: 'Finish the task',
+          timestamp: new Date('2026-02-25T16:52:15.081Z'),
+        },
+        {
+          role: 'assistant',
+          content: '✅ Verify the finished UI\nThe local product path is verified.',
+          timestamp: new Date('2026-02-25T16:52:20.000Z'),
+          messageType: 'message',
+          metadata: {
+            source: 'todo_completed',
+            fromTodoCompletedTool: true,
+            todoId: 'todo-1',
+            todoContent: 'Verify the finished UI',
+            completionSummary: 'The local product path is verified.',
+            completedTodoProofItems: [
+              {
+                id: 'todo-1',
+                content: 'Verify the finished UI',
+                kind: 'todo',
+                proofImagePath: proofPath,
+              },
+            ],
+          },
+        },
+      ],
+      toolExecutions: [
+        {
+          id: 'todo-done-1',
+          toolName: 'p1_todo',
+          toolId: 'p1_todo',
+          arguments: {
+            action: 'mark_done',
+            todoId: 'todo-1',
+          },
+          result: {
+            todoId: 'todo-1',
+            content: 'Verify the finished UI',
+            status: 'completed',
+            proof: {
+              assetUri: proofPath,
+              mimeType: 'image/png',
+              thumbnailAssetUri: proofPath,
+            },
+          },
+          timestamp: new Date('2026-02-25T16:52:20.000Z'),
+        },
+        {
+          id: 'respond-1',
+          toolName: 'p1_system',
+          toolId: 'p1_system',
+          arguments: {
+            action: 'respond_to_user',
+            finalMessage: 'The finished UI is ready.',
+          },
+          timestamp: new Date('2026-02-25T16:52:29.771Z'),
+          result: {
+            finalMessage: 'The finished UI is ready.',
+          },
+        },
+      ],
+      sessionContext: {},
+    };
+
+    const { host, cleanup } = await renderTimeline(
+      <ChatTimeline {...baseProps()} sessionProp={session as any} />
+    );
+
+    expect(host.textContent).toContain('The finished UI is ready.');
+    expect(host.textContent).not.toContain('Task complete');
+    expect(host.querySelector('[data-completion-kind="task"]')).toBeNull();
+    const replyCard = Array.from(host.querySelectorAll('[class*="break-words"]')).find(node =>
+      node.textContent?.includes('The finished UI is ready.')
+    );
+    expect(replyCard).toBeTruthy();
+    expect(replyCard?.querySelector('[data-completed-todo-proof-card]')).toBeNull();
+
+    await cleanup();
+  });
+
+  it('strips leftover task-complete proof rows off the respond_to_user reply card', async () => {
+    const proofPath = '/session-assets/test-agent/session-1/desktop/final.png';
+    const session = {
+      id: 'session-1',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      sessionPath: '',
+      startTime: new Date('2026-02-25T16:52:10.000Z'),
+      lastActivity: new Date('2026-02-25T16:53:00.000Z'),
+      title: 'Test Session',
+      messages: [
+        {
+          role: 'user',
+          content: 'Finish the task',
+          timestamp: new Date('2026-02-25T16:52:15.081Z'),
+        },
+        {
+          role: 'assistant',
+          content: 'The finished UI is ready.',
+          timestamp: new Date('2026-02-25T16:52:29.771Z'),
+          messageType: 'message',
+          metadata: {
+            source: 'respond_to_user',
+            fromRespondToUserTool: true,
+            completionKind: 'task',
+            completedTodoProofItems: [
+              {
+                id: 'task-complete',
+                content: 'Task complete',
+                kind: 'task',
+                proofImagePath: proofPath,
+              },
+            ],
+            proof: {
+              assetUri: proofPath,
+              mimeType: 'image/png',
+              thumbnailAssetUri: proofPath,
+              caption: 'Finished UI',
+            },
+          },
+        },
+      ],
+      toolExecutions: [],
+      sessionContext: {},
+    };
+
+    const { host, cleanup } = await renderTimeline(
+      <ChatTimeline {...baseProps()} sessionProp={session as any} />
+    );
+
+    expect(host.textContent).toContain('The finished UI is ready.');
+    expect(host.textContent).not.toContain('Task complete');
+    expect(host.querySelector('[data-completed-todo-proof-card]')).toBeNull();
+    expect(host.querySelector('[data-completion-kind="task"]')).toBeNull();
+    expect(host.querySelector('img')).not.toBeNull();
 
     await cleanup();
   });
@@ -936,7 +1179,7 @@ describe('ChatTimeline', () => {
             action: 'search_content',
             pattern: 'AGLIT_ENABLE_CODEX_NATIVE_SEARCH_TOOLS',
             path: 'packages/desktop-app/api',
-            x_aglit_ai_tool_reason: 'UI: Mirror codex-native-search search_content',
+            x_aglit_ai_tool_reason: 'Searching files..',
           },
           result: {
             content: [{ type: 'text', text: 'codex-adapter.ts: native search flag' }],
@@ -1010,6 +1253,67 @@ describe('ChatTimeline', () => {
     expect(host.textContent).not.toContain('Set a concise chat title');
 
     await cleanup();
+  });
+
+  it('keeps the respond_to_user card when title and reply share a second-precision filename', () => {
+    const session = {
+      id: 'session-same-second',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      sessionPath: '',
+      startTime: new Date('2026-02-25T16:52:10.000Z'),
+      lastActivity: new Date('2026-02-25T16:53:00.000Z'),
+      title: 'Test Session',
+      messages: [
+        {
+          role: 'user',
+          content: 'Hi',
+          timestamp: new Date('2026-02-25T16:52:15.081Z'),
+        },
+      ],
+      toolExecutions: [
+        {
+          id: 'respond-1',
+          toolName: 'p1_system',
+          toolId: 'p1_system',
+          arguments: {
+            action: 'respond_to_user',
+            finalMessage: 'Hi! How can I help?',
+          },
+          timestamp: new Date('2026-02-25T16:52:30.200Z'),
+          metadata: {
+            toolUseFileName: '2026-02-25T16-52-30Z_respond-1.json',
+          },
+        },
+        {
+          id: 'title-1',
+          toolName: 'p1_system',
+          toolId: 'p1_system',
+          arguments: {
+            action: 'set_chat_title',
+            title: 'Greeting',
+            x_aglit_ai_tool_reason: 'Set a concise chat title',
+          },
+          timestamp: new Date('2026-02-25T16:52:30.800Z'),
+          metadata: {
+            toolUseFileName: '2026-02-25T16-52-30Z_title-1.json',
+          },
+        },
+      ],
+      sessionContext: {},
+    };
+
+    const items = buildTimelineItems(session as any);
+    const assistantText = items
+      .filter(item => item.type === 'message' && item.data?.role === 'assistant')
+      .map(item => String(item.data?.content ?? ''))
+      .join('\n');
+    const keys = items.map((item, index) =>
+      buildTimelineItemKey('session-same-second', item, index)
+    );
+
+    expect(assistantText).toContain('Hi! How can I help?');
+    expect(new Set(keys).size).toBe(keys.length);
   });
 
   it('creates a visible assistant preview for a lone set-chat-title execution', () => {
@@ -1204,6 +1508,16 @@ describe('ChatTimeline', () => {
     expect(host.textContent).toContain('Done. The checklist is visible.');
     expect(host.textContent).toContain('Validate final checklist rendering');
     expect(host.querySelector('img')).not.toBeNull();
+    expect(host.querySelectorAll('[data-completed-todo-proof-card]')).toHaveLength(1);
+    const completedTodoTimelineItem = buildTimelineItems(session as any).find(
+      item =>
+        item.type === 'message' &&
+        (item.data.metadata as Record<string, unknown> | undefined)?.fromTodoCompletedTool === true
+    );
+    expect(completedTodoTimelineItem?.type).toBe('message');
+    expect(
+      completedTodoTimelineItem?.type === 'message' && completedTodoTimelineItem.data.tools
+    ).toBe(undefined);
     const timelineText = host.textContent ?? '';
     expect(timelineText.indexOf('Validate final checklist rendering')).toBeLessThan(
       timelineText.indexOf('Done. The checklist is visible.')
@@ -1215,6 +1529,217 @@ describe('ChatTimeline', () => {
       timelineText.indexOf('The later request is complete.')
     );
 
+    await cleanup();
+  });
+
+  it('does not render a blank assistant body above a todo completion proof card', async () => {
+    const session = {
+      id: 'session-todo-blank',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      sessionPath: '',
+      startTime: new Date('2026-09-02T00:00:00.000Z'),
+      lastActivity: new Date('2026-09-02T00:01:00.000Z'),
+      title: 'Test Session',
+      messages: [
+        {
+          role: 'user',
+          content: 'Finish it',
+          timestamp: new Date('2026-09-02T00:00:10.000Z'),
+        },
+      ],
+      toolExecutions: [
+        {
+          id: 'todo-1',
+          toolName: 'p1_todo',
+          toolId: 'p1_todo',
+          arguments: { action: 'mark_done', todoId: 'todo-1' },
+          result: {
+            todoId: 'todo-1',
+            content: 'Validate final checklist rendering',
+            status: 'completed',
+            proof: {
+              assetUri: '/session-assets/sessions/session-todo-blank/desktop/final.png',
+              mimeType: 'image/png',
+            },
+          },
+          timestamp: new Date('2026-09-02T00:00:20.000Z'),
+        },
+      ],
+      sessionContext: {},
+    };
+
+    const { host, cleanup } = await renderTimeline(
+      <ChatTimeline {...baseProps()} sessionProp={session as any} />
+    );
+
+    const onlyCard = host.querySelector('[data-todo-completed-only-card]');
+    expect(onlyCard).not.toBeNull();
+    expect(onlyCard?.querySelector('.whitespace-pre-wrap')).toBeNull();
+    expect(host.querySelector('[data-completed-todo-proof-card]')).not.toBeNull();
+    expect(host.textContent).toContain('Validate final checklist rendering');
+    expect(host.textContent).not.toContain('Test Agent');
+
+    await cleanup();
+  });
+
+  it('keeps the respond_to_user card when leftover thoughts arrive after the reply', async () => {
+    const reply =
+      'The first desktop stream connect is slow because the host usually does not learn about the viewer until a hidden-window poll fires.';
+    const leftoverThought = `${reply} Reconnects feel faster because capture is already warm.`;
+    const session = {
+      id: 'session-reply-buried',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      sessionPath: '',
+      startTime: new Date('2026-09-03T05:32:00.000Z'),
+      lastActivity: new Date('2026-09-03T05:48:00.000Z'),
+      title: 'The initial desktop stream connection',
+      messages: [
+        {
+          role: 'user',
+          content:
+            'the initial desktop stream connection time is pretty slow. can you debug to see why it takes so long to connect?',
+          timestamp: new Date('2026-09-03T05:32:27.000Z'),
+        },
+        {
+          role: 'assistant',
+          content: 'I will inspect the connect path.',
+          timestamp: new Date('2026-09-03T05:33:00.000Z'),
+          messageType: 'thought',
+          metadata: { messageType: 'thought', isReasoning: true },
+        },
+        {
+          role: 'assistant',
+          content: reply,
+          timestamp: new Date('2026-09-03T05:47:19.210Z'),
+          messageType: 'message',
+          metadata: {
+            messageType: 'message',
+            source: 'respond_to_user',
+            fromRespondToUserTool: true,
+          },
+        },
+        {
+          role: 'assistant',
+          content: leftoverThought,
+          timestamp: new Date('2026-09-03T05:47:39.112Z'),
+          messageType: 'thought',
+          metadata: { messageType: 'thought', isReasoning: true },
+        },
+      ],
+      toolExecutions: [],
+      sessionContext: {},
+    };
+
+    const { host, cleanup } = await renderTimeline(
+      <ChatTimeline {...baseProps()} sessionProp={session as any} />
+    );
+
+    expect(host.textContent).toContain('hidden-window poll');
+    expect(host.textContent).not.toContain('Reconnects feel faster');
+
+    await cleanup();
+  });
+
+  it('keeps timeline keys stable when a later event arrives', () => {
+    const baseSession = {
+      id: 'session-keys',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      sessionPath: '',
+      startTime: new Date('2026-09-02T00:00:00.000Z'),
+      lastActivity: new Date('2026-09-02T00:01:00.000Z'),
+      title: 'Test Session',
+      messages: [
+        {
+          role: 'user',
+          content: 'Hi',
+          timestamp: new Date('2026-09-02T00:00:10.000Z'),
+          metadata: { timelineSequence: 1 },
+        },
+        {
+          id: 'thought-1',
+          role: 'assistant',
+          content: 'Planning the reply.',
+          timestamp: new Date('2026-09-02T00:00:11.000Z'),
+          messageType: 'thought',
+          metadata: { messageType: 'thought', isReasoning: true, timelineSequence: 2 },
+        },
+      ],
+      toolExecutions: [],
+      sessionContext: {},
+    };
+    const before = buildTimelineItems(baseSession as any).map((item, index) =>
+      buildTimelineItemKey(baseSession.id, item, index)
+    );
+    const after = buildTimelineItems({
+      ...baseSession,
+      messages: [
+        ...baseSession.messages,
+        {
+          role: 'assistant',
+          content: 'Hello.',
+          timestamp: new Date('2026-09-02T00:00:12.000Z'),
+          messageType: 'message',
+          metadata: { fromRespondToUserTool: true, timelineSequence: 3 },
+        },
+      ],
+    } as any).map((item, index) => buildTimelineItemKey(baseSession.id, item, index));
+
+    expect(before.length).toBeGreaterThan(0);
+    expect(after.slice(0, before.length)).toEqual(before);
+  });
+
+  it('restores exactly one green proof card from a durable completed todo after refresh', async () => {
+    const proofPath = '/session-assets/sessions/session-1/desktop/final.png';
+    const session = {
+      id: 'session-1',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      sessionPath: '',
+      startTime: new Date('2026-09-02T00:00:00.000Z'),
+      lastActivity: new Date('2026-09-02T00:01:00.000Z'),
+      title: 'Test Session',
+      messages: [
+        {
+          role: 'user',
+          content: 'Finish it',
+          timestamp: new Date('2026-09-02T00:00:00.000Z'),
+        },
+      ],
+      toolExecutions: [],
+      sessionContext: {},
+    };
+    const todos = [
+      {
+        id: 'todo-after-refresh',
+        content: 'Verify the finished UI',
+        status: 'completed',
+        type: 'todo',
+        createdAt: '2026-09-02T00:00:10.000Z',
+        updatedAt: '2026-09-02T00:00:20.000Z',
+        completedAt: '2026-09-02T00:00:20.000Z',
+        completionSummary: 'The finished UI is visible.',
+        proof: {
+          id: proofPath,
+          toolName: 'visual_proof',
+          timestamp: Date.now(),
+          assetUri: proofPath,
+          mimeType: 'image/png',
+          thumbnailAssetUri: proofPath,
+        },
+      },
+    ];
+
+    const { host, cleanup } = await renderTimeline(
+      <ChatTimeline {...baseProps()} sessionProp={session as any} todos={todos as any} />
+    );
+
+    expect(host.querySelectorAll('[data-completed-todo-proof-card]')).toHaveLength(1);
+    expect(host.querySelector('[data-completion-kind="todo"]')).not.toBeNull();
+    expect(host.textContent).toContain('Verify the finished UI');
+    expect(host.textContent).toContain('The finished UI is visible.');
     await cleanup();
   });
 
@@ -1310,13 +1835,119 @@ describe('ChatTimeline', () => {
       builtItems.some(
         item =>
           item.type === 'message' &&
-          (item.data.metadata as Record<string, unknown> | undefined)?.fromTodoCompletedTool === true
+          (item.data.metadata as Record<string, unknown> | undefined)?.fromTodoCompletedTool ===
+            true
       )
     ).toBe(false);
     expect((host.textContent ?? '').indexOf(todoText)).toBeLessThan(
       (host.textContent ?? '').indexOf('The task is fully complete.')
     );
-    expect(host.querySelector('img')).not.toBeNull();
+    const completedTodoCard = host.querySelector('[data-completed-todo-proof-card]');
+    expect(completedTodoCard).not.toBeNull();
+    expect(completedTodoCard?.textContent).toContain(todoText);
+    expect(completedTodoCard?.querySelector('img')).not.toBeNull();
+    expect(host.textContent).not.toContain(`✅ ${todoText}`);
+
+    await cleanup();
+  });
+
+  it('keeps one persisted video proof card after tool executions disappear on refresh', async () => {
+    const todoText = 'Verify the durable video proof';
+    const videoPath = '/session-assets/test-agent/session-1/recordings/final-proof.mp4';
+    const thumbnailPath = '/session-assets/test-agent/session-1/proofs/final-proof.png';
+    const persistedMessage = {
+      role: 'assistant',
+      content: `✅ ${todoText}\nThe playback flow remains available after reload.`,
+      timestamp: new Date('2026-08-31T16:00:20.000Z'),
+      messageType: 'message',
+      metadata: {
+        source: 'todo_completed',
+        todoId: 'todo-video',
+        todoContent: todoText,
+        completionSummary: 'The playback flow remains available after reload.',
+        timelineSequence: 2,
+        completedTodoProofItems: [
+          {
+            id: 'todo-video',
+            content: todoText,
+            proofLabel: 'Reload proof',
+            proofAssetPath: videoPath,
+            proofMimeType: 'video/mp4',
+            proofImagePath: thumbnailPath,
+          },
+        ],
+      },
+      attachments: [
+        {
+          name: todoText,
+          mimeType: 'video/mp4',
+          renderAs: 'video',
+          sessionAssetUri: videoPath,
+          previewSessionAssetUri: thumbnailPath,
+        },
+      ],
+    };
+    const makeSession = (toolExecutions: unknown[]) =>
+      ({
+        id: 'session-1',
+        agentId: 'test-agent',
+        agentName: 'Test Agent',
+        sessionPath: '',
+        startTime: new Date('2026-08-31T16:00:00.000Z'),
+        lastActivity: new Date('2026-08-31T16:01:00.000Z'),
+        title: 'Test Session',
+        messages: [
+          {
+            role: 'user',
+            content: 'Validate video proof persistence',
+            timestamp: new Date('2026-08-31T16:00:10.000Z'),
+            metadata: { timelineSequence: 1 },
+          },
+          persistedMessage,
+        ],
+        toolExecutions,
+        sessionContext: {},
+      }) as any;
+    const optimisticTool = {
+      id: 'todo-video-tool',
+      toolName: 'p1_todo',
+      toolId: 'p1_todo',
+      arguments: { action: 'mark_done', todoId: 'todo-video' },
+      result: {
+        todoId: 'todo-video',
+        content: todoText,
+        status: 'completed',
+        proof: {
+          assetUri: videoPath,
+          mimeType: 'video/mp4',
+          thumbnailAssetUri: thumbnailPath,
+        },
+      },
+      timestamp: new Date('2026-08-31T16:00:20.000Z'),
+    };
+
+    const { host, rerender, cleanup } = await renderTimeline(
+      <ChatTimeline {...baseProps()} sessionProp={makeSession([optimisticTool])} />
+    );
+    expect(host.querySelectorAll('[data-completed-todo-proof-card]')).toHaveLength(1);
+
+    await rerender(<ChatTimeline {...baseProps()} sessionProp={makeSession([])} />);
+
+    expect(host.querySelectorAll('[data-completed-todo-proof-card]')).toHaveLength(1);
+    expect(host.textContent).toContain(todoText);
+    expect(host.textContent).not.toContain(`✅ ${todoText}`);
+    const playButton = host.querySelector(
+      'button[aria-label="Open Video proof: Verify the durable video proof in full screen and play"]'
+    );
+    expect(playButton).not.toBeNull();
+    fireEvent.click(playButton!);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const dialog = host.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    const dialogVideo = dialog?.querySelector('video');
+    expect(dialogVideo).not.toBeNull();
+    expect(dialogVideo?.hasAttribute('controls')).toBe(true);
+    expect(dialogVideo?.getAttribute('src')).toBe(videoPath);
 
     await cleanup();
   });

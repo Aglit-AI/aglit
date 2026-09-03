@@ -81,6 +81,7 @@ export function CompactChatHeader({
 }: CompactChatHeaderProps) {
   const { data: persistedTaskMetadata } = usePersistedTaskMetadata({
     taskId: chat.taskId,
+    sessionId: chat.sessionId,
     agentId: chat.agentId,
     workspaceId: chat.workspaceId,
     deviceId: chat.deviceId,

@@ -13,6 +13,7 @@ import type {
   SessionConversation,
   SessionMessage,
   SessionPausedAction,
+  SessionTodoItem,
   SubsessionSummary,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
@@ -63,7 +64,11 @@ import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentif
 import { formatToolReasonText, resolveToolReason } from '../utils/toolReason';
 import { UserInfoForSubstitution, stripAllTTSFormatting } from '../utils/ttsTextUtils';
 import { MessageItem } from './TextMessageItem';
-import { resolveCompletedTodoProofItem } from './completedTodoProofItems';
+import {
+  resolveCompletedTodoProofItem,
+  resolveCompletedTodoProofItemFromTodo,
+  resolveCompletedTodoProofItemsFromMetadata,
+} from './completedTodoProofItems';
 import { resolveSpeakProofAttachments } from './speakProofAttachment';
 import { shouldRequestOlderTimelineHistory } from './timelineHistoryPagination';
 import { useTextChatTimelineController } from './useTextChatTimelineController';
@@ -218,19 +223,19 @@ const isAssistantFinalMessage = (
       : undefined;
   const metadataMessageType =
     typeof metadata?.messageType === 'string' ? metadata.messageType.trim().toLowerCase() : '';
-  if (message.messageType === 'thought' || metadataMessageType === 'thought') {
-    return false;
-  }
-  return (
-    message.messageType === 'message' ||
-    metadataMessageType === 'message' ||
+  const hasAuditedFinalMarker =
     metadata?.fromRespondToUserTool === true ||
     metadata?.fromRequestClarificationTool === true ||
     metadata?.fromSpeakTool === true ||
     metadata?.fromVoiceSpeech === true ||
-    metadata?.providerExitAutoFinalized === true ||
-    metadata?.source === 'respond_to_user'
-  );
+    metadata?.source === 'respond_to_user';
+  if (hasAuditedFinalMarker) {
+    return true;
+  }
+  if (message.messageType === 'thought' || metadataMessageType === 'thought') {
+    return false;
+  }
+  return message.messageType === 'message' || metadataMessageType === 'message';
 };
 
 const isAssistantSpeakMessage = (
@@ -333,6 +338,17 @@ export const buildTimelineItemKey = (
   if (stableId) {
     return `${keyPrefix}-${sessionId}-${stableId.trim()}`;
   }
+  const todoId = typeof metadata.todoId === 'string' ? metadata.todoId.trim() : '';
+  if (
+    todoId &&
+    (metadata.fromTodoCompletedTool === true || metadata.source === 'todo_completed')
+  ) {
+    return `message-${sessionId}-todo-completed-${todoId}`;
+  }
+  const sequence = data.sequence ?? metadata.timelineSequence ?? metadata.sequence;
+  if (typeof sequence === 'number' && Number.isFinite(sequence)) {
+    return `${keyPrefix}-${sessionId}-seq-${sequence}`;
+  }
   const role =
     typeof data.role === 'string' && data.role.trim().length > 0 ? data.role.trim() : 'entry';
   const messageType =
@@ -341,10 +357,14 @@ export const buildTimelineItemKey = (
       : typeof metadata.messageType === 'string' && metadata.messageType.trim().length > 0
         ? metadata.messageType.trim()
         : 'message';
+  const content =
+    typeof data.content === 'string'
+      ? data.content.trim().slice(0, 96)
+      : '';
   if (timestampKey) {
-    return `${keyPrefix}-${sessionId}-${role}-${messageType}-${timestampKey}`;
+    return `${keyPrefix}-${sessionId}-${role}-${messageType}-${timestampKey}-${content}`;
   }
-  return `${keyPrefix}-${sessionId}-fallback-${index}`;
+  return `${keyPrefix}-${sessionId}-${role}-${messageType}-${content || 'fallback'}`;
 };
 
 const hasFullToolDataHydrated = (tool: ToolExecutionRecord | null | undefined): boolean => {
@@ -375,7 +395,11 @@ const prioritizeFallbackTools = (sortedTools: ToolExecutionRecord[]): ToolExecut
  */
 export function buildTimelineItems(
   session: SessionConversation | null,
-  options?: { includeHiddenMessages?: boolean; hidePrewarmGreeting?: boolean }
+  options?: {
+    includeHiddenMessages?: boolean;
+    hidePrewarmGreeting?: boolean;
+    todos?: SessionTodoItem[];
+  }
 ): TextChatTimelineItem[] {
   if (!session) return [];
 
@@ -833,6 +857,83 @@ export function buildTimelineItems(
   // Track assistant message content for deduplication
   const seenAssistantContent: string[] = [];
   const seenUserMessageIds = new Set<string>();
+  const completedTodoProofItemsById = new Map(
+    (session.toolExecutions ?? []).flatMap(tool => {
+      const item = resolveCompletedTodoProofItem(tool);
+      return item ? [[item.id, item] as const] : [];
+    })
+  );
+
+  const normalizePersistedCompletedTodoMessage = (message: SessionMessage): SessionMessage => {
+    const metadata =
+      message.metadata && typeof message.metadata === 'object'
+        ? (message.metadata as Record<string, unknown>)
+        : null;
+    const todoId = typeof metadata?.todoId === 'string' ? metadata.todoId.trim() : '';
+    if (message.role !== 'assistant' || metadata?.source !== 'todo_completed' || !todoId) {
+      return message;
+    }
+
+    const attachment = message.attachments?.find(candidate => {
+      const mimeType = candidate.mimeType?.toLowerCase() ?? '';
+      return (
+        candidate.renderAs === 'image' ||
+        candidate.renderAs === 'video' ||
+        candidate.renderAs === 'audio' ||
+        mimeType.startsWith('image/') ||
+        mimeType.startsWith('video/') ||
+        mimeType.startsWith('audio/')
+      );
+    });
+    const attachmentAssetPath =
+      attachment?.sessionAssetUri || attachment?.url || attachment?.localUri || undefined;
+    const attachmentPreviewPath =
+      attachment?.previewSessionAssetUri ||
+      attachment?.previewUrl ||
+      attachment?.previewPath ||
+      (attachment?.mimeType?.toLowerCase().startsWith('image/')
+        ? attachmentAssetPath
+        : undefined) ||
+      undefined;
+    const firstLine = resolveContentText(message.content).split('\n')[0]?.trim() ?? '';
+    const persistedBaseItem = resolveCompletedTodoProofItemsFromMetadata(
+      metadata ?? undefined
+    )[0] ??
+      completedTodoProofItemsById.get(todoId) ?? {
+        id: todoId,
+        content:
+          (typeof metadata.todoContent === 'string' ? metadata.todoContent.trim() : '') ||
+          firstLine.replace(/^✅\s*/u, '').trim() ||
+          'Completed todo',
+        ...(attachmentAssetPath || attachmentPreviewPath
+          ? {
+              proofAssetPath: attachmentAssetPath || attachmentPreviewPath,
+              ...(attachmentPreviewPath ? { proofImagePath: attachmentPreviewPath } : {}),
+              ...(attachment?.mimeType ? { proofMimeType: attachment.mimeType } : {}),
+            }
+          : {}),
+      };
+    const completionSummary =
+      typeof metadata.completionSummary === 'string'
+        ? metadata.completionSummary.trim()
+        : resolveContentText(message.content).split('\n').slice(1).join('\n').trim();
+    const persistedItem = {
+      ...persistedBaseItem,
+      ...(completionSummary ? { completionSummary } : {}),
+    };
+    const retainedAttachments = message.attachments?.filter(candidate => candidate !== attachment);
+
+    return {
+      ...message,
+      content: '',
+      messageType: 'message',
+      metadata: {
+        ...metadata,
+        completedTodoProofItems: [persistedItem],
+      },
+      ...(retainedAttachments?.length ? { attachments: retainedAttachments } : { attachments: [] }),
+    };
+  };
 
   // Process messages
   if (sourceMessages.length > 0) {
@@ -841,7 +942,7 @@ export function buildTimelineItems(
       if (message.role === 'system') return;
       if (hidePrewarmAssistant && message.role !== 'user') return;
 
-      let displayMessage = message;
+      let displayMessage = normalizePersistedCompletedTodoMessage(message);
       if (typeof message.content === 'string') {
         const { text, stripped } = stripPrependedSystemPrompt(message.content);
         const sanitized = stripTruncationNotice(text);
@@ -849,7 +950,7 @@ export function buildTimelineItems(
           displayMessage.role === 'user' ? resolveDisplayUserRequestText(sanitized) : '';
         const nextContent = displayUserRequest || sanitized;
         if (stripped || nextContent !== message.content) {
-          displayMessage = { ...message, content: nextContent };
+          displayMessage = { ...displayMessage, content: nextContent };
         }
       }
       if (displayMessage.role === 'assistant' && !includeHiddenMessages) {
@@ -1009,6 +1110,15 @@ export function buildTimelineItems(
 
   const assistantFinalMessages = sourceMessages
     .filter(isAssistantFinalMessage)
+    .filter(message => {
+      const metadata =
+        message.metadata && typeof message.metadata === 'object'
+          ? (message.metadata as Record<string, unknown>)
+          : undefined;
+      return (
+        metadata?.fromTodoCompletedTool !== true && metadata?.source !== 'todo_completed'
+      );
+    })
     .map(message => ({
       text: resolveContentText(message.content).trim(),
       timestamp: toTimestampValue(message.timestamp),
@@ -1226,6 +1336,7 @@ export function buildTimelineItems(
           type: 'message',
           timestamp: messageTimestamp,
           data: {
+            id: `todo-completed:${proofItem.id}`,
             role: 'assistant',
             content: '',
             timestamp: messageTimestamp,
@@ -1233,13 +1344,59 @@ export function buildTimelineItems(
             metadata: {
               ...(tool.metadata ?? {}),
               fromTodoCompletedTool: true,
+              todoId: proofItem.id,
               completedTodoProofItems: [proofItem],
             },
-            tools: [tool],
           },
         });
       });
     }
+  }
+
+  // The todo file is the durable source of truth. Tool executions are intentionally bounded and
+  // can be absent after refresh, so rebuild missing completion cards directly from completed
+  // todo records. Existing persisted/tool cards win to keep exactly one card per todo.
+  const representedCompletedTodoIds = new Set<string>();
+  for (const item of items) {
+    if (item.type !== 'message') continue;
+    const metadata =
+      item.data?.metadata && typeof item.data.metadata === 'object'
+        ? (item.data.metadata as Record<string, unknown>)
+        : undefined;
+    const proofItems = Array.isArray(metadata?.completedTodoProofItems)
+      ? metadata.completedTodoProofItems
+      : [];
+    for (const proofItem of proofItems) {
+      if (!proofItem || typeof proofItem !== 'object') continue;
+      const id = (proofItem as Record<string, unknown>).id;
+      if (typeof id === 'string' && id.trim()) representedCompletedTodoIds.add(id.trim());
+    }
+  }
+  for (const todo of options?.todos ?? []) {
+    const proofItem = resolveCompletedTodoProofItemFromTodo(todo);
+    if (!proofItem || representedCompletedTodoIds.has(proofItem.id)) continue;
+    const timestampValue = Date.parse(todo.completedAt || todo.updatedAt || todo.createdAt);
+    const messageTimestamp = new Date(
+      Number.isFinite(timestampValue) ? timestampValue : Date.now()
+    );
+    items.push({
+      type: 'message',
+      timestamp: messageTimestamp,
+      data: {
+        id: `todo-completed:${proofItem.id}`,
+        role: 'assistant',
+        content: '',
+        timestamp: messageTimestamp,
+        messageType: 'message',
+        metadata: {
+          source: 'todo_completed',
+          fromTodoCompletedTool: true,
+          todoId: proofItem.id,
+          completedTodoProofItems: [proofItem],
+        },
+      },
+    });
+    representedCompletedTodoIds.add(proofItem.id);
   }
 
   let hasAssistantMessage = items.some(
@@ -1551,6 +1708,8 @@ interface TextChatTimelineProps {
   // Primary identifiers - component fetches data from stores
   sessionId: string;
   agentId: string;
+  /** Durable todo records used to restore completion proof cards after refresh. */
+  todos?: SessionTodoItem[];
 
   // Optional session override (for cases where session is managed by parent)
   sessionProp?: SessionConversation | null;
@@ -1930,9 +2089,7 @@ export const mergeTimelineToolExecutions = (
 // This cache only bridges short incremental-hydration gaps. It must not become a second,
 // unbounded copy of every tool request, response, screenshot, and terminal payload in a chat.
 export const TIMELINE_TOOL_CACHE_LIMIT = 80;
-export const boundTimelineToolExecutions = (
-  tools: ToolExecutionRecord[]
-): ToolExecutionRecord[] =>
+export const boundTimelineToolExecutions = (tools: ToolExecutionRecord[]): ToolExecutionRecord[] =>
   tools.length > TIMELINE_TOOL_CACHE_LIMIT
     ? tools.slice(tools.length - TIMELINE_TOOL_CACHE_LIMIT)
     : tools;
@@ -2290,13 +2447,13 @@ export const collapseAssistantTimelineItems = (
         // where response-only rendering would either hide the proof or trail pills after the answer.
         flushAssistantChain();
       }
-      // A final response closes its assistant turn. During remote hydration the next thought can
-      // arrive before the user's just-sent message is persisted into the timeline; without this
-      // boundary it is merged into the previous assistant card until the user event catches up.
+      // A final response closes its assistant turn. Later thoughts or another final must not merge
+      // into that card or they bury the user-visible reply at the bottom of the timeline.
       if (
         activeAssistant &&
-        isAssistantFinalMessage(message as SessionMessage) &&
-        activeAssistant.chainEntries.some(entry => isAssistantFinalMessage(entry as SessionMessage))
+        activeAssistant.chainEntries.some(entry => isAssistantFinalMessage(entry as SessionMessage)) &&
+        (isAssistantThoughtMessage(message as SessionMessage) ||
+          isAssistantFinalMessage(message as SessionMessage))
       ) {
         flushAssistantChain();
       }
@@ -2331,6 +2488,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   // Primary identifiers
   sessionId,
   agentId,
+  todos,
   sessionProp,
   agentOverride = null,
   filteredExamplePhrases,
@@ -2598,10 +2756,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   }
   const stableToolExecutions = useMemo(() => {
     const tools = boundTimelineToolExecutions(
-      mergeTimelineToolExecutions(
-        timelineToolCacheRef.current.tools,
-        session.toolExecutions ?? []
-      )
+      mergeTimelineToolExecutions(timelineToolCacheRef.current.tools, session.toolExecutions ?? [])
     );
     timelineToolCacheRef.current = { sessionId: timelineSessionId, tools };
     return tools;
@@ -2620,8 +2775,9 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       buildTimelineItems(timelineSession, {
         includeHiddenMessages: effectiveShowHiddenMessages,
         hidePrewarmGreeting: shouldHidePrewarmGreeting,
+        todos,
       }),
-    [effectiveShowHiddenMessages, shouldHidePrewarmGreeting, timelineSession]
+    [effectiveShowHiddenMessages, shouldHidePrewarmGreeting, timelineSession, todos]
   );
 
   // Use controller hook to get store values and local UI state

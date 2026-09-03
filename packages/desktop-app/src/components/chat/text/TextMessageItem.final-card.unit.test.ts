@@ -13,8 +13,66 @@ describe('assistant final response card presentation', () => {
     );
     expect(source).toContain('if (isResponseOnlyCard) {');
     expect(source).toMatch(/if \(isResponseOnlyCard\) \{\s*return null;\s*\}/);
+    expect(source).toMatch(
+      /isToolExecutionHiddenFromPill\(tool\)\s*&&\s*!isDedicatedTerminalPreviewExecution\(tool\)/
+    );
+    expect(source).toMatch(
+      /data-prevent-assistant-dialog\s*\n\s*data-completed-todo-proof-card\s*\n\s*className=\{`\$\{isTodoCompletedOnlyCard \? '' : 'mt-3 '\}rounded-lg border border-emerald-200/
+    );
+    expect(source).toContain("data-todo-completed-only-card");
+    expect(source).toContain('isTodoCompletedOnlyCard');
+  });
+
+  it('limits markdown rendering to assistant model cards', () => {
     expect(source).toContain(
-      '(isToolExecutionHiddenFromPill(tool) && !isDedicatedTerminalPreviewExecution(tool))'
+      ') : isAssistantMessage && hasMarkdown(messageText) && !isThinkingAssistant ? ('
+    );
+  });
+
+  it('renders playable video and audio controls for persisted completion proof media', () => {
+    expect(source).toContain('item.proofAssetPath || item.proofImagePath ? (');
+    expect(source).toContain("item.proofMimeType?.startsWith('video/')");
+    expect(source).toMatch(/<ExpandableSecureVideo[\s\S]*?dialogTitle=/);
+    expect(source).toContain("item.proofMimeType?.startsWith('audio/')");
+    expect(source).toMatch(/<SecureAudio[\s\S]*?controls[\s\S]*?preload="metadata"/);
+    expect(source).toMatch(/item\.proofImagePath \? \([\s\S]*?<ExpandableSecureImage/);
+  });
+
+  it('keeps green completion chrome for todos and renders respond_to_user proof on the reply', () => {
+    expect(source).not.toContain('resolveCompletedTaskProofItemFromMetadata');
+    expect(source).toContain('collectAssistantMessageAttachments(message.attachments, messageMetadata)');
+    expect(source).toContain("data-completion-kind={item.kind ?? 'todo'}");
+    expect(source).toContain('isTodoCompletionCard');
+    expect(source).toContain('isRespondToUserReply');
+    expect(source).toContain(
+      'if (!isTodoCompletionCard || isRespondToUserReply || truncateToOneLine) return [];'
+    );
+    expect(source).not.toContain('Proof: {item.proofLabel}');
+  });
+
+  it('opens reply image and video attachments in the full-screen media dialog', () => {
+    expect(source).toMatch(/renderKind === 'image'[\s\S]*?<ExpandableSecureImage/);
+    expect(source).toMatch(/renderKind === 'video'[\s\S]*?<ExpandableSecureVideo/);
+    expect(source).toContain('data-prevent-assistant-dialog');
+  });
+
+  it('suppresses a duplicate markdown player for the same completed proof asset', () => {
+    expect(source).toContain('inlineMediaExclusions={completedTodoProofItems');
+    expect(source).toContain('.map(item => item.proofAssetPath)');
+  });
+
+  it('suppresses attachment aliases for the same completed proof asset', () => {
+    expect(source).toContain('completionProofAssetIdentities');
+    expect(source).toContain('.map(getSessionMediaIdentity)');
+    expect(source).toContain(
+      'completionProofAssetIdentities.has(getSessionMediaIdentity(candidate))'
+    );
+  });
+
+  it('suppresses an attachment when the final markdown already renders the same media', () => {
+    expect(source).toContain('getSessionMediaIdentitiesFromMarkdown(messageText)');
+    expect(source).toContain(
+      'inlineMessageMediaIdentities.has(getSessionMediaIdentity(candidate))'
     );
   });
 });

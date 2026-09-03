@@ -52,4 +52,18 @@ describe('ChatDialog renderer replacement reconciliation', () => {
     expect(source).toContain('connectedSessionId !== targetSessionId');
     expect(source).toContain('void hydrateSession(targetSessionId, { force: true });');
   });
+
+  it('does not regress an existing transcript to new-chat suggestions during reconnect', () => {
+    expect(source).toContain('lastStableTimelineSessionRef');
+    expect(source).toContain('an existing chat never flashes the');
+    expect(source).toContain('sessionWithFallback = stableTimelineSession');
+    expect(source).toContain(
+      'normalizeChatSessionId(stableTimelineSession.id) ===\n        normalizeChatSessionId(sessionWithFallback.id)'
+    );
+  });
+
+  it('prefers the newest transcript tail over a larger stale browser cache', () => {
+    expect(source).toContain('The newest message wins;');
+    expect(source).toContain('candidateScore.latestMessageMs > bestScore.latestMessageMs');
+  });
 });

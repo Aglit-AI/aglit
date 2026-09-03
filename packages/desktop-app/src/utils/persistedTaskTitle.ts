@@ -30,6 +30,14 @@ export type PersistedTaskPresentationMetadata = {
   requestedByEmail: string;
 };
 
+export const resolveTaskPresentationLookupId = ({
+  taskId,
+  sessionId,
+}: {
+  taskId?: string | null;
+  sessionId?: string | null;
+}): string => readString(taskId) || readString(sessionId);
+
 export const readPersistedTaskPresentationMetadata = (
   task: unknown
 ): PersistedTaskPresentationMetadata => {

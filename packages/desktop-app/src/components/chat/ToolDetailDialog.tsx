@@ -168,14 +168,16 @@ function ToolDetailDialogComponent({
   isRejecting = false,
   resolveAssetUrl,
   sessionId = null,
-  initialTab = 'request',
+  initialTab,
   forceFormattedTabsReady = false,
   renderInline = false,
   allowBackgroundInteraction = false,
 }: ToolDetailDialogProps): React.ReactElement | null {
   const { t } = useTypedTranslation();
   const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
-  const [activeTab, setActiveTab] = useState<TabType>(initialTab);
+  const [activeTab, setActiveTab] = useState<TabType>(
+    () => initialTab ?? (execution?.result != null ? 'response' : 'request')
+  );
   const [viewMode, setViewMode] = useState<'formatted' | 'curl' | 'stream'>('formatted');
   const [formattedTabsReady, setFormattedTabsReady] = useState<{
     request: boolean;

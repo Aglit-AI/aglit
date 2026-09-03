@@ -1,6 +1,15 @@
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 
-import { type CSSProperties, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type CSSProperties,
+  type ReactNode,
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import ReactMarkdown, { Components } from 'react-markdown';
 
 import 'highlight.js/styles/github-dark.css';
@@ -17,19 +26,126 @@ import remarkGfm from 'remark-gfm';
 import { isExternalLink, openExternalUrl } from '../utils/externalLinks';
 import { Dialog } from './Dialog';
 import { cn } from './layouts/typography';
-import { SecureImage } from './shared/SecureMedia';
+import { ExpandableSecureImage, ExpandableSecureVideo } from './shared/ExpandableSecureMedia';
+import { SecureAudio } from './shared/SecureMedia';
 
 interface MarkdownRendererProps {
   content: string;
   className?: string;
   components?: Components;
   enableBreaks?: boolean;
+  inlineMediaExclusions?: string[];
 }
 
 const listClassName = 'list-disc pl-5 space-y-1';
 const orderedListClassName = 'list-decimal pl-5 space-y-1';
 const MARKDOWN_MIME_PATTERN = /markdown|commonmark|gfm|mkd|mkdown|mdown|text\/md/i;
 const IMAGE_SIZE_TITLE_PREFIX = 'aglit-img-size:';
+const SESSION_VIDEO_LINK_PATTERN = /\.(?:m4v|mov|mp4|ogv|webm)(?:[?#]|$)/i;
+const SESSION_AUDIO_LINK_PATTERN = /\.(?:aac|flac|m4a|mp3|oga|ogg|wav)(?:[?#]|$)/i;
+
+export const getSessionMediaIdentity = (href: string): string => {
+  const trimmed = href.trim();
+  const schemeTail = trimmed.replace(/^aglit-ai(?:-dev)?:\/\/session\//i, '');
+  if (schemeTail !== trimmed) {
+    return `/session-assets/${schemeTail.split(/[?#]/, 1)[0]}`;
+  }
+  try {
+    const parsed = new URL(trimmed, 'https://session-asset.invalid');
+    const markerIndex = parsed.pathname.indexOf('/session-assets/');
+    return markerIndex >= 0 ? parsed.pathname.slice(markerIndex) : parsed.pathname;
+  } catch {
+    return trimmed.split(/[?#]/, 1)[0];
+  }
+};
+
+export const getSessionMediaIdentitiesFromMarkdown = (content: string): Set<string> => {
+  const identities = new Set<string>();
+  const markdownTargetPattern = /\]\(\s*<?([^\s)>]+)>?(?:\s+["'][^"']*["'])?\s*\)/g;
+  for (const match of content.matchAll(markdownTargetPattern)) {
+    const href = match[1]?.trim();
+    if (href && getSessionMediaLinkKind(href)) {
+      identities.add(getSessionMediaIdentity(href));
+    }
+  }
+  return identities;
+};
+
+const getSessionMediaLinkKind = (href: string | undefined): 'video' | 'audio' | null => {
+  if (
+    !href ||
+    (!href.startsWith('aglit-ai://session/') &&
+      !href.startsWith('aglit-ai-dev://session/') &&
+      !href.includes('/session-assets/'))
+  ) {
+    return null;
+  }
+  if (SESSION_VIDEO_LINK_PATTERN.test(href)) {
+    return 'video';
+  }
+  if (SESSION_AUDIO_LINK_PATTERN.test(href)) {
+    return 'audio';
+  }
+  return null;
+};
+
+const SessionMediaLink = ({
+  href,
+  kind,
+  className,
+  children,
+}: {
+  href: string;
+  kind: 'video' | 'audio';
+  className?: string;
+  children: ReactNode;
+}) => {
+  const [resolvedHref, setResolvedHref] = useState<string | undefined>(undefined);
+  if (kind === 'video') {
+    return (
+      <ExpandableSecureVideo
+        src={href}
+        linkLabel={children}
+        dialogTitle="Video recording"
+        className="max-h-72 w-full bg-black object-contain"
+      />
+    );
+  }
+
+  const label = (
+    <a
+      href={resolvedHref ?? href}
+      className={cn(
+        'text-sky-400 underline decoration-sky-400/50 underline-offset-2 transition-colors hover:text-sky-300 hover:decoration-sky-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70 rounded-sm px-0.5 py-0.5',
+        className
+      )}
+      target="_blank"
+      rel="noreferrer noopener"
+      onClick={event => {
+        // Avoid navigating the chat to an unsigned route during auth bootstrap. Once the secure
+        // component resolves the URL, this link opens the same playable asset in a new tab.
+        if (!resolvedHref) {
+          event.preventDefault();
+        }
+      }}
+    >
+      {children}
+    </a>
+  );
+
+  return (
+    <span data-session-media-link={kind} className="my-2 block max-w-full">
+      {label}
+      <SecureAudio
+        src={href}
+        controls
+        preload="metadata"
+        onSignedUrlReady={setResolvedHref}
+        className="mt-2 w-full"
+      />
+    </span>
+  );
+};
 
 const readHtmlAttribute = (tag: string, attribute: string): string | null => {
   const regex = new RegExp(`${attribute}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i');
@@ -477,9 +593,10 @@ const baseComponents: Components = {
     };
 
     return (
-      <SecureImage
+      <ExpandableSecureImage
         src={resolvedSrc}
         alt={alt}
+        dialogTitle={alt || metadata.displayTitle || 'Image'}
         title={metadata.displayTitle}
         className={cn('max-w-full h-auto rounded-lg my-2', className)}
         style={sizedStyle}
@@ -651,6 +768,7 @@ const MarkdownRendererInner = ({
   className,
   components,
   enableBreaks = false,
+  inlineMediaExclusions = [],
 }: MarkdownRendererProps) => {
   const openExternalLink = useCallback((href: string): boolean => {
     return openExternalUrl(href);
@@ -661,10 +779,23 @@ const MarkdownRendererInner = ({
     return preprocessSessionAssetUris(preprocessHtmlImageTags(content));
   }, [content]);
 
+  const excludedInlineMedia = useMemo(
+    () => new Set(inlineMediaExclusions.map(getSessionMediaIdentity)),
+    [inlineMediaExclusions]
+  );
+
   const mergedComponents = useMemo<Components>(
     () => ({
       ...baseComponents,
       a: ({ className, children, href, onClick, target, rel, ...props }) => {
+        const sessionMediaKind = getSessionMediaLinkKind(href);
+        if (sessionMediaKind && href && !excludedInlineMedia.has(getSessionMediaIdentity(href))) {
+          return (
+            <SessionMediaLink href={href} kind={sessionMediaKind} className={className}>
+              {children}
+            </SessionMediaLink>
+          );
+        }
         const isExternalHref = isExternalLink(href);
         return (
           <a
@@ -694,7 +825,7 @@ const MarkdownRendererInner = ({
       },
       ...components,
     }),
-    [components, openExternalLink]
+    [components, excludedInlineMedia, openExternalLink]
   );
 
   const remarkPlugins = useMemo(() => {

@@ -15,6 +15,7 @@ import {
 } from '../config/api';
 import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
 import { matchRemoteRoute } from '../config/remote-route-paths';
+import { detectMobileEmbed } from '../utils/mobileEmbed';
 import { useRemoteScopeStore } from './remoteScopeStore';
 
 export type { RemoteRouteView } from '@aglit-ai/types';
@@ -63,6 +64,8 @@ export type RemoteRouteState = {
 };
 
 type RemoteRouteSnapshot = RemoteRouteIdentity;
+
+const MOBILE_REMOTE_ROUTE_STORAGE_KEY = 'aglit.mobile.remote-route.v1';
 
 const dispatchRemoteRouteChanged = (
   route: RemoteRouteSnapshot,
@@ -175,6 +178,58 @@ export const normalizeRemoteRouteState = (nextState: RemoteRouteSnapshot): Remot
   return nextState;
 };
 
+const persistMobileRemoteRoute = (route: RemoteRouteSnapshot): void => {
+  if (typeof window === 'undefined' || !detectMobileEmbed()) {
+    return;
+  }
+  try {
+    window.localStorage.setItem(
+      MOBILE_REMOTE_ROUTE_STORAGE_KEY,
+      JSON.stringify({ version: 1, route: normalizeRemoteRouteState(route), updatedAt: Date.now() })
+    );
+  } catch {
+    // Route persistence is best effort; navigation must remain usable when storage is unavailable.
+  }
+};
+
+const restoreMobileRemoteRoute = (parsed: RemoteRouteSnapshot): RemoteRouteSnapshot => {
+  if (
+    typeof window === 'undefined' ||
+    !detectMobileEmbed() ||
+    parsed.view !== 'new-chat' ||
+    parsed.sessionId
+  ) {
+    return parsed;
+  }
+  try {
+    const raw = window.localStorage.getItem(MOBILE_REMOTE_ROUTE_STORAGE_KEY);
+    if (!raw) {
+      return parsed;
+    }
+    const stored = JSON.parse(raw) as { version?: unknown; route?: Partial<RemoteRouteSnapshot> };
+    if (stored.version !== 1 || !stored.route) {
+      return parsed;
+    }
+    const restored = normalizeRemoteRouteState({
+      deviceId: trimString(stored.route.deviceId),
+      workspaceId: normalizeWorkspaceId(stored.route.workspaceId),
+      view: normalizeRemoteRouteView(stored.route.view) ?? 'new-chat',
+      sessionId: trimString(stored.route.sessionId),
+      mode: stored.route.mode === 'voice' ? 'voice' : 'text',
+      agentId: trimString(stored.route.agentId),
+      sessionInitAgentId: trimString(stored.route.sessionInitAgentId),
+    });
+    const sameScope =
+      restored.deviceId === parsed.deviceId && restored.workspaceId === parsed.workspaceId;
+    if (!sameScope || restored.view === 'new-chat') {
+      return parsed;
+    }
+    return restored;
+  } catch {
+    return parsed;
+  }
+};
+
 const normalizeSessionInitAgentId = (value: unknown): string | null => {
   return trimString(value);
 };
@@ -261,7 +316,7 @@ export const parseRemoteRouteFromWindow = (): RemoteRouteSnapshot => {
   const queryView =
     normalizeRemoteRouteView(url.searchParams.get('surface')) ??
     normalizeRemoteRouteView(url.searchParams.get('view'));
-  return normalizeRemoteRouteState({
+  const parsed = normalizeRemoteRouteState({
     deviceId: routeState.deviceId ?? queryDeviceId,
     workspaceId: normalizeWorkspaceId(routeState.workspaceId) ?? queryWorkspaceId,
     view: routeState.matched ? routeState.page : (queryView ?? routeState.page),
@@ -274,12 +329,15 @@ export const parseRemoteRouteFromWindow = (): RemoteRouteSnapshot => {
       trimString(url.searchParams.get('agentId')) ?? trimString(url.searchParams.get('agent')),
     sessionInitAgentId: trimString(url.searchParams.get('sessionInitAgentId')),
   });
+  return restoreMobileRemoteRoute(parsed);
 };
 
 const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: boolean): void => {
   if (typeof window === 'undefined') {
     return;
   }
+
+  persistMobileRemoteRoute(nextState);
 
   const sourceUrl = new URL(window.location.href);
   const url = new URL(sourceUrl.origin);
@@ -354,6 +412,9 @@ const writeRemoteRouteToHistory = (nextState: RemoteRouteSnapshot, replace: bool
 };
 
 const initialState = parseRemoteRouteFromWindow();
+if (detectMobileEmbed()) {
+  writeRemoteRouteToHistory(initialState, true);
+}
 useRemoteScopeStore.getState().setRouteScope({
   workspaceId: initialState.workspaceId,
   deviceId: initialState.deviceId,
@@ -516,3 +577,26 @@ export const useRemoteRouteStore = create<RemoteRouteState>((set, get) => ({
     }
   },
 }));
+
+if (typeof window !== 'undefined') {
+  const mobileRouteWindow = window as Window & {
+    __AGLIT_MOBILE_ROUTE_RESTORE_LISTENER__?: () => void;
+  };
+  const previousListener = mobileRouteWindow.__AGLIT_MOBILE_ROUTE_RESTORE_LISTENER__;
+  if (previousListener) {
+    window.removeEventListener('aglitMobileBridgeReady', previousListener);
+    window.removeEventListener('aglitMobileBridgeRuntimeUpdated', previousListener);
+  }
+  const restoreRouteAfterMobileBridgeReady = (): void => {
+    if (!detectMobileEmbed()) {
+      return;
+    }
+    useRemoteRouteStore.getState().hydrateFromLocation();
+    writeRemoteRouteToHistory(toRemoteRouteSnapshot(useRemoteRouteStore.getState()), true);
+  };
+  mobileRouteWindow.__AGLIT_MOBILE_ROUTE_RESTORE_LISTENER__ =
+    restoreRouteAfterMobileBridgeReady;
+  window.addEventListener('aglitMobileBridgeReady', restoreRouteAfterMobileBridgeReady);
+  window.addEventListener('aglitMobileBridgeRuntimeUpdated', restoreRouteAfterMobileBridgeReady);
+  window.setTimeout(restoreRouteAfterMobileBridgeReady, 0);
+}

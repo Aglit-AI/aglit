@@ -61,13 +61,23 @@ export const softenConversationTitleCaps = (title?: string | null): string => {
     .join(' ');
 };
 
+const CONTINUATION_TITLE_PATTERN =
+  /^(?:continue this same|continue this exact|continue the existing|continue from where you left off\b|resume on the\b|you are continuing\b|acknowledge this continuation\b|continuation-e2e-)/i;
+
+export const isContinuationConversationTitle = (title?: string | null): boolean =>
+  CONTINUATION_TITLE_PATTERN.test(title?.trim() ?? '');
+
 export const isGenericConversationTitle = (title?: string | null): boolean => {
   const normalized = title?.trim() ?? '';
   if (!normalized) {
     return true;
   }
   const lower = normalized.toLowerCase();
-  if (GENERIC_TITLES.has(lower) || lower.startsWith('chat with ')) {
+  if (
+    GENERIC_TITLES.has(lower) ||
+    lower.startsWith('chat with ') ||
+    isContinuationConversationTitle(normalized)
+  ) {
     return true;
   }
   return SESSION_ID_TITLE_PATTERN.test(normalized) || UUID_TITLE_PATTERN.test(normalized);
@@ -186,7 +196,7 @@ export type ConversationDisplayTitleInput = {
   fallback?: string | null;
 };
 
-const readContextTitleCandidate = (sessionContext: unknown): string => {
+const readAuthoritativeTaskTitle = (sessionContext: unknown): string => {
   const context = asRecord(sessionContext);
   if (!context) {
     return '';
@@ -196,12 +206,20 @@ const readContextTitleCandidate = (sessionContext: unknown): string => {
     readTrimmedString(context.taskTitle) ||
     readTrimmedString(context.taskName) ||
     readTrimmedString(task?.title) ||
-    readTrimmedString(task?.name) ||
+    readTrimmedString(task?.name)
+  );
+};
+
+const readMessageDerivedTitle = (sessionContext: unknown): string => {
+  const context = asRecord(sessionContext);
+  if (!context) {
+    return '';
+  }
+  return (
     extractTaskTitleFromMessage(readTrimmedString(context.firstUserMessage)) ||
     extractTaskTitleFromMessage(readTrimmedString(context.recentPreviewFirstMessage)) ||
     buildTitleFromMessage(readTrimmedString(context.firstUserMessage)) ||
-    buildTitleFromMessage(readTrimmedString(context.recentPreviewFirstMessage)) ||
-    buildTitleFromMessage(readTrimmedString(context.recentPreviewLatestMessage))
+    buildTitleFromMessage(readTrimmedString(context.recentPreviewFirstMessage))
   );
 };
 
@@ -248,30 +266,37 @@ export const resolveConversationDisplayTitle = (
   const context = asRecord(input.sessionContext);
   const rawTitle = readTrimmedString(input.title);
   const taskLabel = readContextTaskLabel(input.sessionContext, input.taskId);
-  const contextTitle = readContextTitleCandidate(input.sessionContext);
+  const taskTitle = readAuthoritativeTaskTitle(input.sessionContext);
+  const messageTitle = readMessageDerivedTitle(input.sessionContext);
   const resolveTitle = (title: string): string =>
-    formatTaskConversationTitle(taskLabel, softenConversationTitleCaps(title));
+    softenConversationTitleCaps(formatTaskConversationTitle(taskLabel, title));
 
-  if (taskLabel && contextTitle && !isGenericConversationTitle(contextTitle)) {
-    return { title: resolveTitle(contextTitle), hasExplicitTitle: true };
+  if (taskLabel && taskTitle && !isGenericConversationTitle(taskTitle)) {
+    return { title: resolveTitle(taskTitle), hasExplicitTitle: true };
   }
 
   const explicitTitle =
-    context?.titleSource === 'explicit' && !isGenericConversationTitle(rawTitle) ? rawTitle : '';
+    (context?.titleSource === 'explicit' || context?.titleSource === 'agent') &&
+    !isGenericConversationTitle(rawTitle)
+      ? rawTitle
+      : '';
   if (explicitTitle) {
     return { title: resolveTitle(explicitTitle), hasExplicitTitle: true };
   }
 
-  if (contextTitle && !isGenericConversationTitle(contextTitle)) {
-    return {
-      title: resolveTitle(contextTitle),
-      hasExplicitTitle: Boolean(taskLabel),
-    };
-  }
-
+  // The summary title is the persisted chat title. Preview fields exist to describe
+  // conversation content and must not rename an ordinary chat as new messages arrive.
+  // Task records still own the title when they have an authoritative name above.
   if (rawTitle && !isGenericConversationTitle(rawTitle)) {
     return {
       title: resolveTitle(rawTitle),
+      hasExplicitTitle: false,
+    };
+  }
+
+  if (messageTitle && !isGenericConversationTitle(messageTitle)) {
+    return {
+      title: resolveTitle(messageTitle),
       hasExplicitTitle: Boolean(taskLabel),
     };
   }

@@ -96,28 +96,50 @@ export const useChatStreamEventSubscription = (
   const cursorRef = useRef<number>(useChatStreamEventBusStore.getState().lastEventId);
 
   useEffect(() => {
+    let disposed = false;
+    let flushScheduled = false;
+
+    const scheduleFlush = () => {
+      if (disposed || flushScheduled) {
+        return;
+      }
+      flushScheduled = true;
+      queueMicrotask(() => {
+        flushScheduled = false;
+        if (disposed) {
+          return;
+        }
+        const nextEvents = useChatStreamEventBusStore
+          .getState()
+          .getEventsAfter(cursorRef.current);
+        for (const envelope of nextEvents) {
+          if (envelope.id <= cursorRef.current) {
+            continue;
+          }
+          cursorRef.current = envelope.id;
+          handler(envelope);
+        }
+        if (useChatStreamEventBusStore.getState().lastEventId > cursorRef.current) {
+          scheduleFlush();
+        }
+      });
+    };
+
     const unsubscribe = useChatStreamEventBusStore.subscribe(
       state => state.lastEventId,
       nextEventId => {
         if (nextEventId <= cursorRef.current) {
           return;
         }
-        const nextEvents = useChatStreamEventBusStore.getState().getEventsAfter(cursorRef.current);
-        if (nextEvents.length === 0) {
-          cursorRef.current = nextEventId;
-          return;
-        }
-        for (const envelope of nextEvents) {
-          // Claim the event before invoking consumers. A terminal-event handler can
-          // synchronously publish a follow-up update, which re-enters this subscriber.
-          // Leaving the cursor behind until after the callback makes that nested publish
-          // replay the same session_stop/session_end event until the stack overflows.
-          cursorRef.current = envelope.id;
-          handler(envelope);
-        }
+        // Dispatch outside Zustand's synchronous subscriber notification. Multiple mounted chat
+        // controllers can each publish follow-up state while handling the same terminal event;
+        // invoking handlers inline lets those nested publishes re-enter another controller before
+        // its cursor advances and can recurse until the browser stack overflows.
+        scheduleFlush();
       }
     );
     return () => {
+      disposed = true;
       unsubscribe();
     };
   }, [handler]);

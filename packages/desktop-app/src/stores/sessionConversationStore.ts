@@ -513,6 +513,24 @@ const hasPartialMessageWindow = (conversation: SessionConversation): boolean => 
   );
 };
 
+const hasCompleteAuthoritativeMessageWindow = (conversation: SessionConversation): boolean => {
+  const context = conversation.sessionContext ?? {};
+  const loadedCount =
+    typeof context.loadedMessageCount === 'number' && Number.isFinite(context.loadedMessageCount)
+      ? context.loadedMessageCount
+      : undefined;
+  const totalCount =
+    typeof context.totalMessages === 'number' && Number.isFinite(context.totalMessages)
+      ? context.totalMessages
+      : undefined;
+  return Boolean(
+    context.hasOlderMessages === false &&
+    typeof loadedCount === 'number' &&
+    typeof totalCount === 'number' &&
+    loadedCount >= totalCount
+  );
+};
+
 export const mergeConversationPreservingLocalState = (
   existing: SessionConversation | null | undefined,
   incoming: SessionConversation
@@ -520,6 +538,24 @@ export const mergeConversationPreservingLocalState = (
   const sanitizedConversation = stripConversationHeavyToolData(
     stripConversationSnapshots(incoming)
   );
+  const incomingIsPlaceholder =
+    (
+      sanitizedConversation.sessionContext as
+        | { __aglitPlaceholderSnapshot?: boolean }
+        | undefined
+    )?.__aglitPlaceholderSnapshot === true;
+  const existingHasTimelineActivity = Boolean(
+    existing &&
+      ((existing.messages?.length ?? 0) > 0 ||
+        (existing.toolExecutions?.length ?? 0) > 0 ||
+        existing.pausedAction ||
+        existing.sessionContext?.lastDialogContent?.trim())
+  );
+  // A reconnect placeholder is a paint hint, not a server update. Never let it relabel or
+  // repersist an already hydrated transcript; the authoritative follow-up hydrate will merge next.
+  if (existing && incomingIsPlaceholder && existingHasTimelineActivity) {
+    return existing;
+  }
   if (!existing) {
     const mergedSessionContext = mergeSessionContext(
       undefined,
@@ -547,9 +583,19 @@ export const mergeConversationPreservingLocalState = (
     incomingMaxSequence !== null &&
     existingMaxSequence !== null &&
     incomingMaxSequence < existingMaxSequence;
-  const mergedSessionContext = incomingSnapshotPrecedesExisting
+  const incomingIsCompleteAuthoritativeWindow =
+    hasCompleteAuthoritativeMessageWindow(sanitizedConversation);
+  const mergedSessionContext =
+    incomingSnapshotPrecedesExisting && !incomingIsCompleteAuthoritativeWindow
     ? mergeSessionContext(sanitizedConversation.sessionContext, existing.sessionContext)
     : mergeSessionContext(existing.sessionContext, sanitizedConversation.sessionContext);
+  if (mergedSessionContext && !incomingIsPlaceholder) {
+    // The placeholder marker is client-only and must disappear as soon as any real runtime
+    // snapshot arrives, even when that runtime omits the marker rather than setting it to false.
+    delete (
+      mergedSessionContext as SessionContext & { __aglitPlaceholderSnapshot?: boolean }
+    ).__aglitPlaceholderSnapshot;
+  }
   const incomingKeys = new Set(nextMessages.flatMap(getMessageIdentityKeys));
   const incomingClientIds = new Set<string>();
   nextMessages.forEach(message => {
@@ -565,9 +611,8 @@ export const mergeConversationPreservingLocalState = (
   const incomingWindowEnd = incomingTimestamps.length > 0 ? Math.max(...incomingTimestamps) : 0;
   const incomingIsPartialNewestPage = hasPartialMessageWindow(sanitizedConversation);
   const shouldPreserveExistingMessages =
-    existingMessages.length > nextMessages.length ||
-    incomingIsPartialNewestPage ||
-    incomingSnapshotPrecedesExisting;
+    !incomingIsCompleteAuthoritativeWindow ||
+    incomingIsPartialNewestPage;
   const preservedMessages = existingMessages.filter(message => {
     if (message.clientMessageId && incomingClientIds.has(message.clientMessageId)) {
       return false;
@@ -588,6 +633,10 @@ export const mergeConversationPreservingLocalState = (
     if (message.status === 'queued' || (message.role === 'user' && message.clientMessageId)) {
       return true;
     }
+    // A complete authoritative hydrate replaces stale browser-cache rows even when the cache is
+    // longer. Length is not freshness: a session id can outlive a dev-data reset, and keeping the
+    // larger snapshot would permanently render the previous conversation for that id. Optimistic
+    // queued/client messages were handled above; partial or causally older snapshots still merge.
     if (!shouldPreserveExistingMessages) {
       return false;
     }
@@ -618,7 +667,9 @@ export const mergeConversationPreservingLocalState = (
 
   return {
     ...sanitizedConversation,
-    ...(incomingSnapshotPrecedesExisting ? { lastActivity: existing.lastActivity } : {}),
+    ...(incomingSnapshotPrecedesExisting && !incomingIsCompleteAuthoritativeWindow
+      ? { lastActivity: existing.lastActivity }
+      : {}),
     ...resolveConversationAgentIdentity(existing, sanitizedConversation),
     messages: mergedMessages,
     toolExecutions: reconciledApprovalState.toolExecutions,

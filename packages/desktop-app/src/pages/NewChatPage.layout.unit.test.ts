@@ -86,7 +86,7 @@ describe('NewChatPage stream and composer layout', () => {
 
   it('keeps an explicit route device ahead of stale bootstrap employee selection', () => {
     expect(newChatPageSource).toContain(
-      "const headerSelectorSelectedDeviceId =\n    routeDeviceId?.trim() ||\n    remoteHeaderSelectedDeviceId?.trim() ||"
+      'const headerSelectorSelectedDeviceId =\n    routeDeviceId?.trim() ||\n    remoteHeaderSelectedDeviceId?.trim() ||'
     );
     expect(newChatPageSource).toContain(
       'const requestedHeaderRouteDeviceRefreshRef = React.useRef<string | null>(null)'
@@ -266,6 +266,26 @@ describe('NewChatPage stream and composer layout', () => {
     expect(newChatPageSource).toContain('isRemoteScopedRoute || isMobileEmbeddedNewChat');
     expect(newChatPageSource).not.toContain('compactThumbnailsOnly');
     expect(newChatPageSource).not.toContain('new-chat-compact-stream-thumbnails');
+  });
+
+  it('persists mobile composer drafts within the active device and workspace scope', () => {
+    expect(newChatPageSource).toContain("'aglit.mobile.composer-draft.v1'");
+    expect(newChatPageSource).toContain('readMobileComposerDraft(mobileComposerDraftStorageKey)');
+    expect(newChatPageSource).toContain(
+      'persistMobileComposerDraft(mobileComposerDraftStorageKey, draft)'
+    );
+    expect(newChatPageSource).toContain(
+      'mobileComposerDraftStorageKeyRef.current !== mobileComposerDraftStorageKey'
+    );
+    expect(newChatPageSource).toContain(
+      "window.addEventListener('aglitMobileBridgeReady', handleMobileBridgeReady)"
+    );
+    expect(newChatPageSource).toContain(
+      'mobileComposerDraftStorageKeyRef.current = mobileComposerDraftStorageKey'
+    );
+    expect(newChatPageSource).toContain(
+      'setDraft(readMobileComposerDraft(mobileComposerDraftStorageKey))'
+    );
   });
 
   it('renders desktop stream launch failures inline with recovery context and retry guidance', () => {
@@ -562,8 +582,24 @@ describe('NewChatPage stream and composer layout', () => {
     );
   });
 
-  it('keeps the fullscreen stream mounted when chat opens', () => {
-    expect(newChatPageSource).toContain('activeChatSessionId && !fullscreenLiveStreamId ? (');
+  it('keeps one full-page chat and stream subtree mounted across presentation changes', () => {
+    expect(newChatPageSource).not.toContain('activeChatSessionId && !fullscreenLiveStreamId ? (');
+    expect(newChatPageSource).toContain(
+      'activeChatSessionId && shouldShowConcreteChatRuntimeLoading ? ('
+    );
+    expect(newChatPageSource).toContain(
+      "activeChatSessionId && !fullscreenLiveStreamId ? 'is-chat-only' : ''"
+    );
+    expect(newChatPageSource).toContain('key={activeChatSessionId}');
+    expect(newChatPageSource).toContain('embeddedPanel={true}');
+    expect(newChatPageSource.match(/<RemoteChatPage/g) ?? []).toHaveLength(1);
+    expect(indexCss).toContain(
+      '.aglit-new-chat-desktop-frame.is-chat-only .aglit-new-chat-stream-stage'
+    );
+    expect(remoteChatPageSource).toContain('const remoteChatDialogKey = sessionIdParam');
+    expect(remoteChatPageSource).not.toContain(
+      'const remoteChatDialogKey = isRemoteWorkspaceStreamSurface'
+    );
   });
 
   it('opens stream thumbnail selections in true fullscreen on compact screens', () => {
@@ -672,9 +708,7 @@ describe('NewChatPage stream and composer layout', () => {
   });
 
   it('keeps the desktop stream expand control large enough for touch and pointer input', () => {
-    expect(webRtcPlayerSource).toContain(
-      'flex h-11 w-11 items-center justify-center rounded-lg'
-    );
+    expect(webRtcPlayerSource).toContain('flex h-11 w-11 items-center justify-center rounded-lg');
     expect(webRtcPlayerSource).toContain('<Maximize size={20} />');
   });
 });

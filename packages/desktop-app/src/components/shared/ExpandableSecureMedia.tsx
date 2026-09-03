@@ -1,0 +1,207 @@
+import { type MouseEvent, type ReactNode, memo, useEffect, useState } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+
+import { Maximize2, Play } from 'lucide-react';
+
+import { Dialog } from '../Dialog';
+import {
+  SecureImage,
+  type SecureImageProps,
+  SecureVideo,
+  type SecureVideoProps,
+} from './SecureMedia';
+
+type MediaAssetKind = 'image' | 'video';
+
+type OpenMediaDialogState = {
+  src: string | undefined;
+  kind: MediaAssetKind;
+  title: string;
+} | null;
+
+const OPEN_MEDIA_HOST_ID = 'aglit-expandable-media-dialog-host';
+const openMediaListeners = new Set<(state: OpenMediaDialogState) => void>();
+let openMedia: OpenMediaDialogState = null;
+let openMediaHostRoot: Root | null = null;
+
+const publishOpenMedia = (state: OpenMediaDialogState): void => {
+  openMedia = state;
+  openMediaListeners.forEach(listener => listener(state));
+};
+
+export const openExpandableMediaDialog = (state: Exclude<OpenMediaDialogState, null>): void => {
+  ensureExpandableMediaDialogHost();
+  publishOpenMedia(state);
+};
+
+export const closeExpandableMediaDialog = (): void => {
+  publishOpenMedia(null);
+};
+
+function ensureExpandableMediaDialogHost(): void {
+  if (typeof document === 'undefined' || openMediaHostRoot) {
+    return;
+  }
+  const existing = document.getElementById(OPEN_MEDIA_HOST_ID);
+  const node = existing ?? document.createElement('div');
+  if (!existing) {
+    node.id = OPEN_MEDIA_HOST_ID;
+    document.body.appendChild(node);
+  }
+  openMediaHostRoot = createRoot(node);
+  openMediaHostRoot.render(<ExpandableMediaDialogHost />);
+}
+
+const MediaAssetDialog = memo(function MediaAssetDialog({
+  isOpen,
+  onClose,
+  src,
+  kind,
+  title,
+}: {
+  isOpen: boolean;
+  onClose: () => void;
+  src: string | undefined;
+  kind: MediaAssetKind;
+  title: string;
+}) {
+  return (
+    <Dialog
+      isOpen={isOpen}
+      onClose={onClose}
+      title={title}
+      showHeaderIcon={false}
+      maxWidth="7xl"
+      className="h-[96vh] !max-w-[96vw]"
+      contentClassName="flex min-h-0 items-center justify-center bg-black p-2 sm:p-3"
+      contentScrollable={false}
+      fullScreenOnCompact
+      zIndex={100030}
+    >
+      {isOpen ? (
+        kind === 'video' ? (
+          <SecureVideo
+            src={src}
+            controls
+            autoPlay
+            playsInline
+            preload="auto"
+            className="h-full max-h-full w-full max-w-full object-contain"
+          />
+        ) : (
+          <SecureImage
+            src={src}
+            alt={title}
+            loading="eager"
+            className="h-full max-h-full w-full max-w-full object-contain"
+          />
+        )
+      ) : null}
+    </Dialog>
+  );
+});
+
+export const ExpandableMediaDialogHost = memo(function ExpandableMediaDialogHost() {
+  const [state, setState] = useState<OpenMediaDialogState>(openMedia);
+  useEffect(() => {
+    openMediaListeners.add(setState);
+    setState(openMedia);
+    return () => {
+      openMediaListeners.delete(setState);
+    };
+  }, []);
+  return (
+    <MediaAssetDialog
+      isOpen={Boolean(state)}
+      onClose={closeExpandableMediaDialog}
+      src={state?.src}
+      kind={state?.kind ?? 'image'}
+      title={state?.title ?? ''}
+    />
+  );
+});
+
+export interface ExpandableSecureImageProps extends SecureImageProps {
+  dialogTitle?: string;
+}
+
+export const ExpandableSecureImage = memo(function ExpandableSecureImage({
+  src,
+  alt,
+  dialogTitle,
+  className,
+  ...props
+}: ExpandableSecureImageProps) {
+  const title = dialogTitle || alt || 'Image';
+
+  return (
+    <button
+      type="button"
+      data-prevent-assistant-dialog
+      className="group relative block max-w-full cursor-zoom-in overflow-hidden rounded-lg text-left"
+      onClick={event => {
+        event.preventDefault();
+        event.stopPropagation();
+        openExpandableMediaDialog({ src, kind: 'image', title });
+      }}
+      aria-label={`Open ${title} in full screen`}
+    >
+      <SecureImage src={src} alt={alt} className={className} {...props} />
+      <span className="pointer-events-none absolute right-2 top-2 rounded-md bg-black/65 p-1.5 text-white opacity-0 shadow transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+        <Maximize2 size={15} />
+      </span>
+    </button>
+  );
+});
+
+export interface ExpandableSecureVideoProps extends SecureVideoProps {
+  dialogTitle?: string;
+  linkLabel?: ReactNode;
+}
+
+export const ExpandableSecureVideo = memo(function ExpandableSecureVideo({
+  src,
+  dialogTitle = 'Video',
+  linkLabel,
+  className,
+}: ExpandableSecureVideoProps) {
+  const open = (event: MouseEvent<HTMLElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    openExpandableMediaDialog({ src, kind: 'video', title: dialogTitle });
+  };
+
+  return (
+    <span
+      data-prevent-assistant-dialog
+      className="my-2 block max-w-full"
+      onClick={event => event.stopPropagation()}
+    >
+      {linkLabel ? (
+        <button
+          type="button"
+          className="mb-2 rounded-sm px-0.5 py-0.5 text-sky-400 underline decoration-sky-400/50 underline-offset-2 transition-colors hover:text-sky-300 hover:decoration-sky-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70"
+          onClick={open}
+        >
+          {linkLabel}
+        </button>
+      ) : null}
+      <button
+        type="button"
+        className="group relative block w-full cursor-pointer overflow-hidden rounded-lg bg-black text-left"
+        onClick={open}
+        aria-label={`Open ${dialogTitle} in full screen and play`}
+      >
+        <span
+          aria-hidden="true"
+          className={`pointer-events-none flex min-h-36 w-full items-center justify-center bg-black ${className ?? ''}`}
+        >
+          <span className="inline-flex items-center gap-2 rounded-full bg-black/70 px-4 py-2 text-sm font-medium text-white shadow-lg">
+            <Play size={16} fill="currentColor" />
+            Play full screen
+          </span>
+        </span>
+      </button>
+    </span>
+  );
+});

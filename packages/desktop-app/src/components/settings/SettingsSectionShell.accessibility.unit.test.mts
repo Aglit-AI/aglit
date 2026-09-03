@@ -16,3 +16,11 @@ test('keeps the settings close control at least 44 points square', () => {
   assert.match(closeButton, /\bh-11\b/);
   assert.match(closeButton, /\bw-11\b/);
 });
+
+test('keeps small-viewport settings navigation below the close control', () => {
+  assert.match(
+    source,
+    /className=\{useCompactLayout \? 'h-14' : 'h-14 md:hidden'\}/,
+    'compact and responsive small-viewport settings navigation must both reserve a close-control row'
+  );
+});

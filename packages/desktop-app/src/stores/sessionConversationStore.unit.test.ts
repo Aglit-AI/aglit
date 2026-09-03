@@ -136,6 +136,94 @@ describe('mergeConversationPreservingLocalState agent identity', () => {
 });
 
 describe('mergeConversationPreservingLocalState newest-page windows', () => {
+  it('does not let a reconnect placeholder relabel a hydrated transcript', () => {
+    const existing = buildConversation([], {
+      messages: [
+        {
+          role: 'assistant',
+          content: 'durable reply',
+          timestamp: new Date('2026-09-02T21:49:50.108Z'),
+          messageType: 'message',
+        },
+      ],
+      sessionContext: { hasOlderMessages: false, loadedMessageCount: 1, totalMessages: 1 },
+    });
+    const placeholder = buildConversation([], {
+      messages: [],
+      sessionContext: {
+        __aglitPlaceholderSnapshot: true,
+        hasOlderMessages: false,
+        loadedMessageCount: 0,
+        totalMessages: 0,
+      } as SessionConversation['sessionContext'],
+    });
+
+    const merged = mergeConversationPreservingLocalState(existing, placeholder);
+
+    expect(merged).toBe(existing);
+    expect(merged.sessionContext).not.toHaveProperty('__aglitPlaceholderSnapshot', true);
+    expect(merged.sessionContext?.loadedMessageCount).toBe(1);
+  });
+
+  it('clears the client placeholder marker when the runtime hydrate arrives', () => {
+    const placeholder = buildConversation([], {
+      sessionContext: {
+        __aglitPlaceholderSnapshot: true,
+      } as SessionConversation['sessionContext'],
+    });
+    const incoming = buildConversation([], {
+      messages: [
+        {
+          role: 'user',
+          content: 'hi',
+          timestamp: new Date('2026-09-02T21:49:33.664Z'),
+        },
+      ],
+      sessionContext: { hasOlderMessages: false, loadedMessageCount: 1, totalMessages: 1 },
+    });
+
+    const merged = mergeConversationPreservingLocalState(placeholder, incoming);
+
+    expect((merged.messages ?? []).map(message => message.content)).toEqual(['hi']);
+    expect(merged.sessionContext).not.toHaveProperty('__aglitPlaceholderSnapshot');
+  });
+
+  it('lets a complete authoritative hydrate replace a larger stale cache', () => {
+    const existing = buildConversation([], {
+      messages: [
+        {
+          role: 'user',
+          content: 'old task request',
+          timestamp: new Date('2026-08-28T03:06:55.000Z'),
+          metadata: { timelineSequence: 100 },
+        },
+        {
+          role: 'assistant',
+          content: 'old task proof',
+          timestamp: new Date('2026-08-28T04:48:20.000Z'),
+          messageType: 'message',
+          metadata: { timelineSequence: 101 },
+        },
+      ],
+      sessionContext: { hasOlderMessages: false, loadedMessageCount: 2, totalMessages: 2 },
+    });
+    const incoming = buildConversation([], {
+      messages: [
+        {
+          role: 'user',
+          content: 'hi',
+          timestamp: new Date('2026-09-02T21:49:33.664Z'),
+          metadata: { timelineSequence: 1 },
+        },
+      ],
+      sessionContext: { hasOlderMessages: false, loadedMessageCount: 1, totalMessages: 1 },
+    });
+
+    const merged = mergeConversationPreservingLocalState(existing, incoming);
+
+    expect((merged.messages ?? []).map(message => message.content)).toEqual(['hi']);
+  });
+
   it('drops stale copies that sit inside a newer page window', () => {
     const existing = buildConversation([], {
       messages: [

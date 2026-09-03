@@ -4,10 +4,9 @@ import path from 'node:path';
 const appSource = fs.readFileSync(path.resolve(__dirname, './App.tsx'), 'utf8');
 
 describe('scoped remote chat dock', () => {
-  it('unmounts the heavy remote product tree while a browser tab is hidden', () => {
-    expect(appSource).toContain('const isDocumentVisible = useDocumentVisibility();');
-    expect(appSource).toContain('if (!isDocumentVisible)');
-    expect(appSource).toContain('data-aglit-dormant-remote-tab="true"');
+  it('keeps the remote product tree mounted while a browser tab is hidden', () => {
+    expect(appSource).not.toContain('data-aglit-dormant-remote-tab="true"');
+    expect(appSource).not.toContain('if (!isDocumentVisible)');
   });
 
   it('treats the concrete browser route as authoritative over lagging stores', () => {

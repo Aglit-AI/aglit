@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from 'react';
 
 import type {
   SessionConversation,
@@ -13,6 +20,11 @@ import {
   sseSubscriptionManager,
   type SSEConnectionState,
 } from '../../../hooks/internal/sseSubscriptionManager';
+import {
+  detectMobileEmbed,
+  persistMobileComposerDraftToNative,
+  requestMobileComposerDraftFromNative,
+} from '../../../utils/mobileEmbed';
 
 type UseChatDialogViewStateParams = {
   autoLaunch: boolean;
@@ -35,15 +47,49 @@ const CHAT_DRAFT_STORAGE_PREFIX = 'aglit:chat-draft:';
 const normalizeDraftSessionId = (value?: string | null): string | null =>
   typeof value === 'string' && value.trim() ? value.trim() : null;
 
+const getChatDraftStorage = (mobileEmbedded = detectMobileEmbed()): Storage | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  return mobileEmbedded ? window.localStorage : window.sessionStorage;
+};
+
 const readSessionDraft = (sessionId?: string | null): string | null => {
   const normalizedSessionId = normalizeDraftSessionId(sessionId);
-  if (!normalizedSessionId || typeof window === 'undefined') {
+  if (!normalizedSessionId) {
     return null;
   }
   try {
-    return window.sessionStorage.getItem(`${CHAT_DRAFT_STORAGE_PREFIX}${normalizedSessionId}`);
+    return (
+      getChatDraftStorage()?.getItem(`${CHAT_DRAFT_STORAGE_PREFIX}${normalizedSessionId}`) ?? null
+    );
   } catch {
     return null;
+  }
+};
+
+const persistSessionDraft = (
+  sessionId: string | null,
+  message: string,
+  mobileEmbedded: boolean
+): void => {
+  if (!sessionId) {
+    return;
+  }
+  const storageKey = `${CHAT_DRAFT_STORAGE_PREFIX}${sessionId}`;
+  try {
+    const storage = getChatDraftStorage(mobileEmbedded);
+    if (!storage) {
+      return;
+    }
+    if (message) {
+      storage.setItem(storageKey, message);
+    } else {
+      storage.removeItem(storageKey);
+    }
+    persistMobileComposerDraftToNative(storageKey, message);
+  } catch {
+    // Draft persistence is best effort when browser storage is unavailable.
   }
 };
 
@@ -81,9 +127,10 @@ export const useChatDialogViewState = ({
   autoApproveToolsOverride,
   areEquivalentTextChatFillerPhrases,
 }: UseChatDialogViewStateParams) => {
-  const [message, setMessage] = useState(() =>
+  const [message, setMessageState] = useState(() =>
     autoLaunch ? '' : (readSessionDraft(explicitSessionId) ?? initialMessage ?? '')
   );
+  const messageRef = useRef(message);
   const [loading, setLoading] = useState(false);
   const biometricToolApprovalEnabled = useProviderSettingsStore(
     state => state.biometricToolApprovalEnabled
@@ -113,21 +160,77 @@ export const useChatDialogViewState = ({
   });
   const sessionIdRef = useRef<string | null>(sessionId);
   const draftSessionId = normalizeSessionId(explicitSessionId) ?? sessionId;
+  const draftSessionIdRef = useRef<string | null>(draftSessionId);
+  draftSessionIdRef.current = draftSessionId;
+  const draftStorageKeyRef = useRef<string | null>(null);
+  const [mobileEmbedRevision, setMobileEmbedRevision] = useState(0);
   useEffect(() => {
-    if (!draftSessionId || typeof window === 'undefined') {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const handleMobileBridgeReady = () => {
+      setMobileEmbedRevision(previous => previous + 1);
+    };
+    window.addEventListener('aglitMobileBridgeReady', handleMobileBridgeReady);
+    window.addEventListener('aglitMobileBridgeRuntimeUpdated', handleMobileBridgeReady);
+    return () => {
+      window.removeEventListener('aglitMobileBridgeReady', handleMobileBridgeReady);
+      window.removeEventListener('aglitMobileBridgeRuntimeUpdated', handleMobileBridgeReady);
+    };
+  }, []);
+  const mobileEmbedded = detectMobileEmbed();
+  const setMessage = useCallback<Dispatch<SetStateAction<string>>>(nextValue => {
+    const nextMessage = typeof nextValue === 'function' ? nextValue(messageRef.current) : nextValue;
+    // Persist before scheduling React state. A tab switch or stream teardown can unmount this
+    // dialog in the same event turn, before an effect for the new state gets a chance to run.
+    messageRef.current = nextMessage;
+    persistSessionDraft(draftSessionIdRef.current, nextMessage, detectMobileEmbed());
+    setMessageState(nextMessage);
+  }, []);
+  useEffect(() => {
+    if (!draftSessionId) {
+      draftStorageKeyRef.current = null;
       return;
     }
     const storageKey = `${CHAT_DRAFT_STORAGE_PREFIX}${draftSessionId}`;
     try {
-      if (message) {
-        window.sessionStorage.setItem(storageKey, message);
-      } else {
-        window.sessionStorage.removeItem(storageKey);
+      const storage = getChatDraftStorage(mobileEmbedded);
+      if (!storage) {
+        return;
       }
+      if (draftStorageKeyRef.current !== storageKey) {
+        const previousStorageKey = draftStorageKeyRef.current;
+        draftStorageKeyRef.current = storageKey;
+        const storedDraft = storage.getItem(storageKey);
+        if (storedDraft !== null) {
+          messageRef.current = storedDraft;
+          setMessageState(storedDraft);
+          return;
+        }
+        if (previousStorageKey !== null) {
+          // The previous session's draft was already persisted synchronously by setMessage. Do
+          // not carry it into a newly selected session while its own draft is being restored.
+          messageRef.current = '';
+          setMessageState('');
+        }
+        if (mobileEmbedded) {
+          void requestMobileComposerDraftFromNative(storageKey).then(restoredDraft => {
+            if (draftStorageKeyRef.current === storageKey && restoredDraft !== null) {
+              messageRef.current = restoredDraft;
+              setMessageState(restoredDraft);
+            }
+          });
+          return;
+        }
+        if (previousStorageKey !== null) {
+          return;
+        }
+      }
+      persistSessionDraft(draftSessionId, messageRef.current, mobileEmbedded);
     } catch {
       // Draft persistence is best effort when browser storage is unavailable.
     }
-  }, [draftSessionId, message]);
+  }, [draftSessionId, mobileEmbedded, mobileEmbedRevision]);
   const [currentSession, setCurrentSession] = useState<SessionConversation | null>(null);
   const [providerQuotaDialog, setProviderQuotaDialog] = useState<any>(null);
   const [providerQuotaDialogOpen, setProviderQuotaDialogOpen] = useState(false);

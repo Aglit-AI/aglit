@@ -41,17 +41,10 @@ const resolveTimelineCausalSequence = (record: unknown): number | null => {
 
 export const sortTimelineRecordsByTimestamp = <
   T extends { timestamp?: Date | string | number | null },
->(
-  records: readonly T[]
-): T[] =>
-  records
+>(records: readonly T[]): T[] => {
+  const timestampOrdered = records
     .map((record, index) => ({ record, index }))
     .sort((left, right) => {
-      const leftSequence = resolveTimelineCausalSequence(left.record);
-      const rightSequence = resolveTimelineCausalSequence(right.record);
-      if (leftSequence !== null && rightSequence !== null && leftSequence !== rightSequence) {
-        return leftSequence - rightSequence;
-      }
       const leftTimestamp = toTimelineTimestampValue(left.record.timestamp);
       const rightTimestamp = toTimelineTimestampValue(right.record.timestamp);
       if (leftTimestamp !== null && rightTimestamp !== null) {
@@ -68,10 +61,103 @@ export const sortTimelineRecordsByTimestamp = <
         return 1;
       }
       return left.index - right.index;
-    })
-    .map(entry => entry.record);
+    });
+  const readRole = (record: T): string | null => {
+    const role = (record as T & { role?: unknown }).role;
+    return typeof role === 'string' ? role : null;
+  };
+  const compareWithinTurn = (
+    left: (typeof timestampOrdered)[number],
+    right: (typeof timestampOrdered)[number]
+  ): number => {
+    const leftTimestamp = toTimelineTimestampValue(left.record.timestamp);
+    const rightTimestamp = toTimelineTimestampValue(right.record.timestamp);
+    const leftSequence = resolveTimelineCausalSequence(left.record);
+    const rightSequence = resolveTimelineCausalSequence(right.record);
+    if (
+      leftSequence !== null &&
+      rightSequence !== null &&
+      leftSequence !== rightSequence &&
+      leftTimestamp !== null &&
+      rightTimestamp !== null &&
+      Math.abs(leftTimestamp - rightTimestamp) <= 5_000
+    ) {
+      return leftSequence - rightSequence;
+    }
+    if (leftTimestamp !== null && rightTimestamp !== null) {
+      const delta = leftTimestamp - rightTimestamp;
+      return delta !== 0 ? delta : left.index - right.index;
+    }
+    if (leftTimestamp !== null) return -1;
+    if (rightTimestamp !== null) return 1;
+    return left.index - right.index;
+  };
+  const originalEntries = records.map((record, index) => ({ record, index }));
+  const users = timestampOrdered.filter(entry => readRole(entry.record) === 'user');
+  if (users.length === 0) {
+    return timestampOrdered.sort(compareWithinTurn).map(entry => entry.record);
+  }
 
-const parseToolTimestampFromFileName = (fileName: string | null | undefined): number | null => {
+  const turnEntries = new Map<number, typeof originalEntries>();
+  users.forEach(user => turnEntries.set(user.index, []));
+  const prefix: typeof originalEntries = [];
+  let precedingUser: (typeof users)[number] | null = null;
+  for (const entry of originalEntries) {
+    if (readRole(entry.record) === 'user') {
+      precedingUser = entry;
+      continue;
+    }
+    const eventTimestamp = toTimelineTimestampValue(entry.record.timestamp);
+    const precedingTimestamp = precedingUser
+      ? toTimelineTimestampValue(precedingUser.record.timestamp)
+      : null;
+    const eventSequence = resolveTimelineCausalSequence(entry.record);
+    const precedingSequence = precedingUser
+      ? resolveTimelineCausalSequence(precedingUser.record)
+      : null;
+    const causallyFollowsSkewedUser =
+      precedingUser !== null &&
+      eventTimestamp !== null &&
+      precedingTimestamp !== null &&
+      eventTimestamp < precedingTimestamp &&
+      precedingTimestamp - eventTimestamp <= 60_000 &&
+      eventSequence !== null &&
+      precedingSequence !== null &&
+      eventSequence > precedingSequence;
+    let owner = causallyFollowsSkewedUser || eventTimestamp === null ? precedingUser : null;
+    if (!owner && eventTimestamp !== null) {
+      owner =
+        [...users]
+          .reverse()
+          .find(user => {
+            const timestamp = toTimelineTimestampValue(user.record.timestamp);
+            return timestamp !== null && timestamp <= eventTimestamp;
+          }) ??
+        users.find(user => {
+          const timestamp = toTimelineTimestampValue(user.record.timestamp);
+          return timestamp !== null && timestamp - eventTimestamp <= 60_000;
+        }) ??
+        null;
+    }
+    if (!owner) {
+      prefix.push(entry);
+      continue;
+    }
+    turnEntries.get(owner.index)?.push(entry);
+  }
+
+  return [
+    ...prefix.sort(compareWithinTurn).map(entry => entry.record),
+    ...users.flatMap(user => [
+      user.record,
+      ...(turnEntries.get(user.index) ?? []).sort(compareWithinTurn).map(entry => entry.record),
+    ]),
+  ];
+};
+
+const parseToolTimestampFromFileName = (
+  fileName: string | null | undefined
+): { ms: number; hasMilliseconds: boolean } | null => {
   if (!fileName) {
     return null;
   }
@@ -93,13 +179,13 @@ const parseToolTimestampFromFileName = (fileName: string | null | undefined): nu
   if (!hours || !minutes || !seconds) {
     return null;
   }
-  const iso =
-    millis && millis.trim().length > 0
-      ? `${datePart}T${hours}:${minutes}:${seconds}.${millis}Z`
-      : `${datePart}T${hours}:${minutes}:${seconds}Z`;
+  const hasMilliseconds = Boolean(millis && millis.trim().length > 0);
+  const iso = hasMilliseconds
+    ? `${datePart}T${hours}:${minutes}:${seconds}.${millis}Z`
+    : `${datePart}T${hours}:${minutes}:${seconds}Z`;
   const parsed = new Date(iso);
   const ms = parsed.getTime();
-  return Number.isFinite(ms) ? ms : null;
+  return Number.isFinite(ms) ? { ms, hasMilliseconds } : null;
 };
 
 export const resolveToolTimelineTimestamp = (
@@ -119,7 +205,7 @@ export const resolveToolTimelineTimestamp = (
     metadata.createdAt ??
     (tool as Record<string, unknown>).startedAt;
   const candidateMs = toTimelineTimestampValue(candidate as Date | string | number | undefined);
-  const fileNameMs = parseToolTimestampFromFileName(
+  const fileNameTimestamp = parseToolTimestampFromFileName(
     typeof metadata.toolUseFileName === 'string'
       ? metadata.toolUseFileName
       : typeof metadata.toolUseFilePath === 'string'
@@ -127,17 +213,17 @@ export const resolveToolTimelineTimestamp = (
         : undefined
   );
   const completedMs = toTimelineTimestampValue(tool.timestamp);
-  const startMs =
-    typeof candidateMs === 'number'
-      ? candidateMs
-      : typeof fileNameMs === 'number'
-        ? fileNameMs
-        : null;
-  if (typeof startMs === 'number') {
-    return startMs;
+  if (typeof candidateMs === 'number') {
+    return candidateMs;
+  }
+  if (fileNameTimestamp?.hasMilliseconds) {
+    return fileNameTimestamp.ms;
   }
   if (typeof completedMs === 'number') {
     return completedMs;
+  }
+  if (typeof fileNameTimestamp?.ms === 'number') {
+    return fileNameTimestamp.ms;
   }
   return 0;
 };
@@ -158,6 +244,18 @@ export const isToolHiddenFromConversation = (
   return metadata?.hiddenFromConversation === true || metadata?.hidden_from_conversation === true;
 };
 
+const compareToolsByCausalSequence = (
+  left: ToolExecutionRecord,
+  right: ToolExecutionRecord
+): number => {
+  const leftSequence = resolveTimelineCausalSequence(left);
+  const rightSequence = resolveTimelineCausalSequence(right);
+  if (leftSequence !== null && rightSequence !== null && leftSequence !== rightSequence) {
+    return leftSequence - rightSequence;
+  }
+  return 0;
+};
+
 export const compareToolsByTimelineAsc = (
   left: ToolExecutionRecord,
   right: ToolExecutionRecord
@@ -166,7 +264,7 @@ export const compareToolsByTimelineAsc = (
   if (timestampDiff !== 0) {
     return timestampDiff;
   }
-  return 0;
+  return compareToolsByCausalSequence(left, right);
 };
 
 export const compareToolsByTimelineDesc = (
@@ -177,7 +275,7 @@ export const compareToolsByTimelineDesc = (
   if (timestampDiff !== 0) {
     return timestampDiff;
   }
-  return 0;
+  return compareToolsByCausalSequence(right, left);
 };
 
 const hasAuthoritativeValue = (value: unknown): boolean => {

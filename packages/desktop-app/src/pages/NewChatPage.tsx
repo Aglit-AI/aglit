@@ -160,6 +160,8 @@ import type { ApiAgent } from '../types/api';
 import {
   detectMobileEmbed,
   hasMobileRemoteAuthMaterial,
+  persistMobileComposerDraftToNative,
+  requestMobileComposerDraftFromNative,
   requestMobileRemoteSessionMaterial,
 } from '../utils/mobileEmbed';
 import { resolveSessionTaskId } from '../utils/persistedTaskTitle';
@@ -179,6 +181,47 @@ const hasLiveStreamEntries = (streams: Record<string, LiveStream> | null | undef
 const NEW_CHAT_LIVE_STREAM_HYDRATION_TAIL = 8;
 const DESKTOP_AUTOSTART_LEASE_TTL_MS = 30_000;
 const DESKTOP_AUTOSTART_FAILURE_RETRY_DELAYS_MS = [2_000, 5_000, 15_000, 30_000] as const;
+const MOBILE_COMPOSER_DRAFT_STORAGE_PREFIX = 'aglit.mobile.composer-draft.v1';
+
+const buildMobileComposerDraftStorageKey = (
+  deviceId: string | null,
+  workspaceId: string | null
+): string | null => {
+  const normalizedDeviceId = deviceId?.trim();
+  if (!normalizedDeviceId) {
+    return null;
+  }
+  const normalizedWorkspaceId = workspaceId?.trim() || 'default';
+  return `${MOBILE_COMPOSER_DRAFT_STORAGE_PREFIX}:${encodeURIComponent(
+    normalizedDeviceId
+  )}:${encodeURIComponent(normalizedWorkspaceId)}`;
+};
+
+const readMobileComposerDraft = (storageKey: string | null): string => {
+  if (typeof window === 'undefined' || !storageKey) {
+    return '';
+  }
+  try {
+    return window.localStorage.getItem(storageKey) ?? '';
+  } catch {
+    return '';
+  }
+};
+
+const persistMobileComposerDraft = (storageKey: string | null, draft: string): void => {
+  if (typeof window === 'undefined' || !storageKey) {
+    return;
+  }
+  try {
+    if (draft.length > 0) {
+      window.localStorage.setItem(storageKey, draft);
+    } else {
+      window.localStorage.removeItem(storageKey);
+    }
+  } catch {
+    // Draft persistence is best effort; the composer remains usable without storage.
+  }
+};
 
 const getDesktopAutostartFailureRetryDelay = (failureCount: number): number =>
   DESKTOP_AUTOSTART_FAILURE_RETRY_DELAYS_MS[
@@ -2120,7 +2163,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const routeDeviceId = useRemoteRouteStore(state => state.deviceId);
   const routeView = useRemoteRouteStore(state => state.view);
   const routeSessionId = useRemoteRouteStore(state => state.sessionId);
-  const routeMode = useRemoteRouteStore(state => state.mode);
   const routeAgentId = useRemoteRouteStore(state => state.agentId);
   const routeSessionInitAgentId = useRemoteRouteStore(state => state.sessionInitAgentId);
   const replaceRemoteRoute = useRemoteRouteStore(state => state.replaceRoute);
@@ -2681,6 +2723,17 @@ export const NewChatPage = React.memo(function NewChatPage() {
     !remoteScopedDesktopStreamAuthReady &&
     !isRouteDeviceUnavailable
   );
+  // A transient auth/bootstrap refresh must not replace an already-mounted concrete chat.
+  // Replacing this subtree tears down ChatDialog and its persistent WebRTC surface, which loses
+  // the draft and forces the desktop stream to reconnect after a browser-tab visibility change.
+  const mountedConcreteChatRuntimeSessionRef = React.useRef<string | null>(null);
+  if (concreteRouteSessionId && !isConcreteChatRuntimePending) {
+    mountedConcreteChatRuntimeSessionRef.current = concreteRouteSessionId;
+  }
+  const shouldShowConcreteChatRuntimeLoading = Boolean(
+    isConcreteChatRuntimePending &&
+    mountedConcreteChatRuntimeSessionRef.current !== concreteRouteSessionId
+  );
   const shouldShowWorkspaceLoading =
     isRemoteScopedPage && !hasConcreteChatRoute && !effectiveRemoteWorkspaceTaskScopeId;
   React.useEffect(() => {
@@ -2992,7 +3045,64 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const emailTriggerHint = emailTriggerMailboxes.length > 0;
   const demoDeviceHint = isDemoComputer === true;
   const useWorkspaceTaskRailOnly = false;
-  const [draft, setDraft] = React.useState('');
+  const [mobileEmbedRevision, setMobileEmbedRevision] = React.useState(0);
+  React.useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const handleMobileBridgeReady = () => {
+      setMobileEmbedRevision(previous => previous + 1);
+    };
+    window.addEventListener('aglitMobileBridgeReady', handleMobileBridgeReady);
+    window.addEventListener('aglitMobileBridgeRuntimeUpdated', handleMobileBridgeReady);
+    return () => {
+      window.removeEventListener('aglitMobileBridgeReady', handleMobileBridgeReady);
+      window.removeEventListener('aglitMobileBridgeRuntimeUpdated', handleMobileBridgeReady);
+    };
+  }, []);
+  const mobileComposerDraftStorageKey = React.useMemo(
+    () =>
+      buildMobileComposerDraftStorageKey(
+        routeDeviceId ?? remoteScopeDeviceId,
+        resolvedRemoteWorkspaceId ?? canonicalSelectedWorkspaceId
+      ),
+    [
+      canonicalSelectedWorkspaceId,
+      mobileEmbedRevision,
+      remoteScopeDeviceId,
+      resolvedRemoteWorkspaceId,
+      routeDeviceId,
+    ]
+  );
+  const [draft, setDraft] = React.useState(() =>
+    readMobileComposerDraft(mobileComposerDraftStorageKey)
+  );
+  const mobileComposerDraftStorageKeyRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (mobileComposerDraftStorageKeyRef.current !== mobileComposerDraftStorageKey) {
+      mobileComposerDraftStorageKeyRef.current = mobileComposerDraftStorageKey;
+      const storedDraft = readMobileComposerDraft(mobileComposerDraftStorageKey);
+      if (storedDraft || !mobileComposerDraftStorageKey) {
+        setDraft(storedDraft);
+        return;
+      }
+      void requestMobileComposerDraftFromNative(mobileComposerDraftStorageKey).then(
+        restoredDraft => {
+          if (
+            mobileComposerDraftStorageKeyRef.current === mobileComposerDraftStorageKey &&
+            restoredDraft !== null
+          ) {
+            setDraft(restoredDraft);
+          }
+        }
+      );
+      return;
+    }
+    persistMobileComposerDraft(mobileComposerDraftStorageKey, draft);
+    if (mobileComposerDraftStorageKey) {
+      persistMobileComposerDraftToNative(mobileComposerDraftStorageKey, draft);
+    }
+  }, [draft, mobileComposerDraftStorageKey]);
   const [draftSessionId, setDraftSessionId] = React.useState<string | null>(null);
   const [desktopStreamStartState, setDesktopStreamStartState] = React.useState<
     'idle' | 'starting' | 'ready' | 'error'
@@ -7446,7 +7556,21 @@ export const NewChatPage = React.memo(function NewChatPage() {
   );
 
   React.useEffect(() => {
-    setDraft('');
+    mobileComposerDraftStorageKeyRef.current = mobileComposerDraftStorageKey;
+    const storedDraft = readMobileComposerDraft(mobileComposerDraftStorageKey);
+    if (storedDraft || !mobileComposerDraftStorageKey) {
+      setDraft(storedDraft);
+    } else {
+      const requestedStorageKey = mobileComposerDraftStorageKey;
+      void requestMobileComposerDraftFromNative(requestedStorageKey).then(restoredDraft => {
+        if (
+          mobileComposerDraftStorageKeyRef.current === requestedStorageKey &&
+          restoredDraft !== null
+        ) {
+          setDraft(restoredDraft);
+        }
+      });
+    }
     setDraftSessionId(null);
     setQueuedMessages([]);
     setSuggestionRailItems([]);
@@ -7454,7 +7578,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     lastPersonalizationUpdateRef.current = null;
     autoRefreshedWorkspaceIdRef.current = null;
     draftSessionPromiseRef.current = null;
-  }, [selectedWorkspace.id]);
+  }, [mobileComposerDraftStorageKey, selectedWorkspace.id]);
 
   React.useEffect(() => {
     if (!todoSessionId) {
@@ -8599,7 +8723,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             isRemoteLaunchedDesktopView || fullscreenLiveStreamId ? 'p-0' : 'pb-0 pt-3 sm:pt-4'
           }`}
         >
-          {activeChatSessionId && !fullscreenLiveStreamId ? (
+          {activeChatSessionId && shouldShowConcreteChatRuntimeLoading ? (
             <section
               style={{
                 viewTransitionName: chatPresentationTransitionName(activeChatSessionId),
@@ -8608,25 +8732,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 isRemoteLaunchedDesktopView ? 'aglit-new-chat-remote-desktop-panel' : ''
               }`}
             >
-              {isConcreteChatRuntimePending ? (
-                <div className="flex h-full min-h-0" role="status" aria-live="polite">
-                  <RemoteWorkspaceLoadingState
-                    title="Loading conversation"
-                    subtitle="Connecting to the selected device"
-                  />
-                </div>
-              ) : (
-                <RemoteChatPage
-                  key={`${activeChatAgentId}:${activeChatSessionId}:${routeMode}`}
-                  initialSurface="desktop"
-                  publicStreamSessionIdOverride={
-                    preservedStreamSessionId ?? latestDesktopStreamSessionId ?? streamOnlySessionId
-                  }
-                  embeddedPanel={false}
-                  employeeName={selectedEmployeeDisplayName}
-                  onEmbeddedClose={closeActiveChatPanel}
+              <div className="flex h-full min-h-0" role="status" aria-live="polite">
+                <RemoteWorkspaceLoadingState
+                  title="Loading conversation"
+                  subtitle="Connecting to the selected device"
                 />
-              )}
+              </div>
             </section>
           ) : (
             <section
@@ -8637,10 +8748,15 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 fullscreenLiveStreamId ? 'is-stream-fullscreen' : ''
               } ${hasPrimaryStreamStageSurface ? 'has-stream-surface has-mobile-stream' : ''} ${
                 embeddedLiveStreamExpanded ? 'is-mobile-stream-expanded' : ''
+              } ${
+                activeChatSessionId && !fullscreenLiveStreamId ? 'is-chat-only' : ''
               } ${isRemoteLaunchedDesktopView ? 'is-remote-launched-desktop' : ''}`}
               style={
                 {
                   '--aglit-new-chat-panel-width': `${chatPanelWidth}px`,
+                  viewTransitionName: activeChatSessionId
+                    ? chatPresentationTransitionName(activeChatSessionId)
+                    : undefined,
                 } as React.CSSProperties
               }
             >
@@ -8787,7 +8903,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 ) : null}
                 {activeChatSessionId ? (
                   <RemoteChatPage
-                    key={`${activeChatAgentId}:${activeChatSessionId}:${routeMode}`}
+                    key={activeChatSessionId}
                     initialSurface="desktop"
                     publicStreamSessionIdOverride={
                       preservedStreamSessionId ??

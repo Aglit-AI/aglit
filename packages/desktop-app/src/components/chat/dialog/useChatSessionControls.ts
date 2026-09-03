@@ -192,7 +192,7 @@ export const useChatSessionControls = (params: UseChatSessionControlsParams) => 
       }
       const agentIdentifier = resolvedAgent?.id ?? agentId ?? null;
       try {
-        await runtimeAPI.stopChat(targetSessionId);
+        await runtimeAPI.stopChat(targetSessionId, { source: 'stop_button' });
       } catch (stopApiError) {
         console.warn(
           '⚠️ [abortStreaming] stopRuntime API failed, falling back to p1_system stop_session:',

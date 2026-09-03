@@ -34,8 +34,12 @@ import {
 
 import { useToolPresentationStore } from '../../../stores/toolPresentationStore';
 import { openExternalUrl } from '../../../utils/externalLinks';
-import MarkdownRenderer from '../../MarkdownRenderer';
-import { SecureAudio, SecureImage, SecureVideo } from '../../shared/SecureMedia';
+import MarkdownRenderer, {
+  getSessionMediaIdentitiesFromMarkdown,
+  getSessionMediaIdentity,
+} from '../../MarkdownRenderer';
+import { ExpandableSecureImage, ExpandableSecureVideo } from '../../shared/ExpandableSecureMedia';
+import { SecureAudio, SecureImage } from '../../shared/SecureMedia';
 import {
   FormattedToolRequestAndResponse,
   hasFormattedView,
@@ -53,7 +57,10 @@ import { isToolExecutionPendingOrExecuting } from '../shared/toolExecutionStatus
 import { TimelineToolPreviewProvider } from '../tool-previews/TimelineToolPreviewContext';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
 import { resolveAssistantCardTimestamp } from './assistantCardTimestamp';
-import { resolveCompletedTodoProofItemsFromMetadata } from './completedTodoProofItems';
+import {
+  collectAssistantMessageAttachments,
+  resolveCompletedTodoProofItemsFromMetadata,
+} from './completedTodoProofItems';
 import {
   decodeCodexMarkersForPlainText,
   hasMarkdown,
@@ -669,9 +676,10 @@ const AttachmentList = ({
               }
               if (renderKind === 'image') {
                 return (
-                  <SecureImage
+                  <ExpandableSecureImage
                     src={href}
                     alt={displayName}
+                    dialogTitle={displayName}
                     className="max-h-[360px] w-full rounded-b-xl object-contain bg-slate-950"
                     loading="lazy"
                     decoding="async"
@@ -687,10 +695,10 @@ const AttachmentList = ({
               }
               if (renderKind === 'video') {
                 return (
-                  <SecureVideo
+                  <ExpandableSecureVideo
                     src={href}
                     poster={previewHref}
-                    controls
+                    dialogTitle={displayName}
                     className="max-h-[360px] w-full rounded-b-xl bg-slate-950"
                   />
                 );
@@ -711,7 +719,8 @@ const AttachmentList = ({
             return (
               <details
                 key={key}
-                open={renderKind === 'image'}
+                open={renderKind === 'image' || renderKind === 'video'}
+                data-prevent-assistant-dialog
                 className="overflow-hidden rounded-xl border border-slate-700/60 bg-slate-950/40 text-xs"
               >
                 <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-slate-200 hover:bg-slate-800/60 [&::-webkit-details-marker]:hidden">
@@ -808,8 +817,8 @@ export const MessageItem = memo(function MessageItem({
   const isAssistantMessage = message.role === 'assistant';
   const isSystemMessage = message.role === 'system';
   const displayTimestamp = isAssistantMessage
-    ? resolveAssistantCardTimestamp(message.timestamp, tools)
-    : message.timestamp;
+    ? resolveAssistantCardTimestamp(item.timestamp, tools)
+    : item.timestamp;
   const isLatestAssistant = Boolean(
     isAssistantMessage && isSameAssistantMessage(message, latestAssistantMessage)
   );
@@ -823,9 +832,6 @@ export const MessageItem = memo(function MessageItem({
   const rawMessageText = resolveMessageContentText(message.content);
   const messageText = stripPastedTags(rawMessageText);
 
-  const attachments: SessionMessageAttachment[] = Array.isArray(message.attachments)
-    ? (message.attachments as SessionMessageAttachment[])
-    : [];
   const subtasks = Array.isArray(message.subtasks) ? message.subtasks : [];
   const containerClass =
     isAssistantMessage || isSystemMessage
@@ -888,6 +894,10 @@ export const MessageItem = memo(function MessageItem({
     message?.metadata && typeof message.metadata === 'object'
       ? (message.metadata as Record<string, unknown>)
       : undefined;
+  const attachments = useMemo(
+    () => collectAssistantMessageAttachments(message.attachments, messageMetadata),
+    [message.attachments, messageMetadata]
+  );
   const metadataMessageType =
     typeof messageMetadata?.messageType === 'string'
       ? messageMetadata.messageType.trim().toLowerCase()
@@ -936,10 +946,59 @@ export const MessageItem = memo(function MessageItem({
     (messageMetadata?.fromRespondToUserTool === true ||
       messageMetadata?.fromRequestClarificationTool === true ||
       tools.some(isResponseOnlySystemExecution));
-  const completedTodoProofItems =
-    isFinalMessage && !truncateToOneLine
-      ? resolveCompletedTodoProofItemsFromMetadata(messageMetadata)
-      : [];
+  const isTodoCompletionCard =
+    isAssistantMessage &&
+    (messageMetadata?.fromTodoCompletedTool === true ||
+      messageMetadata?.source === 'todo_completed');
+  const isRespondToUserReply =
+    isAssistantMessage &&
+    (messageMetadata?.fromRespondToUserTool === true ||
+      messageMetadata?.source === 'respond_to_user');
+  const completedTodoProofItems = useMemo(() => {
+    // Green completion chrome is reserved for todo cards. A task-complete
+    // respond_to_user reply is the final card and must not grow a nested banner.
+    if (!isTodoCompletionCard || isRespondToUserReply || truncateToOneLine) return [];
+    return resolveCompletedTodoProofItemsFromMetadata(messageMetadata);
+  }, [isRespondToUserReply, isTodoCompletionCard, messageMetadata, truncateToOneLine]);
+  const isTodoCompletedOnlyCard =
+    isAssistantMessage && completedTodoProofItems.length > 0 && !messageText.trim();
+  const resolvedBubbleClass = isTodoCompletedOnlyCard
+    ? 'w-full break-words relative'
+    : bubbleClass;
+  const isTodoCardInteractive = isCardInteractive && !isTodoCompletedOnlyCard;
+  const completionProofAssetIdentities = useMemo(
+    () =>
+      new Set(
+        completedTodoProofItems
+          .flatMap(item => [item.proofAssetPath, item.proofImagePath])
+          .filter((value): value is string => Boolean(value))
+          .map(getSessionMediaIdentity)
+      ),
+    [completedTodoProofItems]
+  );
+  const inlineMessageMediaIdentities = useMemo(
+    () => getSessionMediaIdentitiesFromMarkdown(messageText),
+    [messageText]
+  );
+  const visibleAttachments = useMemo(
+    () =>
+      attachments.filter(attachment => {
+        const candidatePaths = [
+          attachment.url,
+          attachment.sessionAssetUri,
+          attachment.previewUrl,
+          attachment.previewSessionAssetUri,
+        ];
+        return !candidatePaths.some(candidate => {
+          return (
+            typeof candidate === 'string' &&
+            (completionProofAssetIdentities.has(getSessionMediaIdentity(candidate)) ||
+              inlineMessageMediaIdentities.has(getSessionMediaIdentity(candidate)))
+          );
+        });
+      }),
+    [attachments, completionProofAssetIdentities, inlineMessageMediaIdentities]
+  );
   const isExplicitThought =
     isAssistantMessage &&
     (messageType === 'thought' ||
@@ -1265,13 +1324,18 @@ export const MessageItem = memo(function MessageItem({
   return (
     <div className={containerClass}>
       <div
-        className={bubbleClass}
-        role={isCardInteractive ? 'button' : undefined}
-        tabIndex={isCardInteractive ? 0 : undefined}
-        onClick={isCardInteractive ? handleAssistantClick : undefined}
-        onKeyDown={isCardInteractive ? handleAssistantKeyDown : undefined}
+        className={resolvedBubbleClass}
+        role={isTodoCardInteractive ? 'button' : undefined}
+        tabIndex={isTodoCardInteractive ? 0 : undefined}
+        onClick={isTodoCardInteractive ? handleAssistantClick : undefined}
+        onKeyDown={isTodoCardInteractive ? handleAssistantKeyDown : undefined}
       >
-        <div className="relative z-10">
+        <div
+          className="relative z-10"
+          {...(isTodoCompletedOnlyCard ? { 'data-todo-completed-only-card': true } : {})}
+        >
+          {isTodoCompletedOnlyCard ? null : (
+            <>
           <div className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-neutral-500">
             {iconNode}
             <span
@@ -1303,9 +1367,12 @@ export const MessageItem = memo(function MessageItem({
                   truncatedDisplayText
                 )}
               </div>
-            ) : hasMarkdown(messageText) && !isThinkingAssistant ? (
+            ) : isAssistantMessage && hasMarkdown(messageText) && !isThinkingAssistant ? (
               <MarkdownRenderer
                 content={renderedContent}
+                inlineMediaExclusions={completedTodoProofItems
+                  .map(item => item.proofAssetPath)
+                  .filter((path): path is string => Boolean(path))}
                 className={`prose prose-neutral prose-xs max-w-none break-words ${thoughtClampClass} ${
                   isAssistantMessage ? assistantTextClass : userMessageTextClass
                 }`}
@@ -1323,34 +1390,79 @@ export const MessageItem = memo(function MessageItem({
               </div>
             )}
           </div>
+            </>
+          )}
 
           {completedTodoProofItems.length > 0 ? (
-            <div className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-950">
+            <div
+              data-prevent-assistant-dialog
+              data-completed-todo-proof-card
+              className={`${isTodoCompletedOnlyCard ? '' : 'mt-3 '}rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-950`}
+            >
               <ul className="space-y-1">
                 {completedTodoProofItems.map(item => (
-                  <li key={item.id} className="flex items-start gap-2">
+                  <li
+                    key={item.id}
+                    data-completion-kind={item.kind ?? 'todo'}
+                    className="flex items-start gap-2"
+                  >
                     <CheckCircle2 size={12} className="mt-0.5 shrink-0 text-emerald-600" />
                     <div className="min-w-0 flex-1">
                       <div>
                         <span>{item.content}</span>
-                        {item.proofLabel && item.proofImagePath ? (
-                          <span className="ml-1 text-[11px] text-emerald-700">
-                            Proof: {item.proofLabel}
-                          </span>
+                        {item.completionSummary ? (
+                          <p className="mt-1 text-[11px] leading-relaxed text-emerald-800">
+                            {item.completionSummary}
+                          </p>
                         ) : null}
                       </div>
-                      {item.proofImagePath ? (
+                      {item.proofAssetPath || item.proofImagePath ? (
                         <div className="mt-2 overflow-hidden rounded-md border border-emerald-200 bg-white/70">
-                          <SecureImage
-                            // Keep the scoped asset mounted while remote auth is bootstrapping.
-                            // SecureImage subscribes to auth readiness and resolves/retries the
-                            // path; resolving here would return undefined once and permanently
-                            // omit the image from this completed card.
-                            src={item.proofImagePath}
-                            alt={`Proof of completion: ${item.content}`}
-                            className="max-h-48 w-full object-contain"
-                            loading="lazy"
-                          />
+                          {item.proofMimeType?.startsWith('video/') ||
+                          /\.(?:mp4|m4v|mov|webm|ogv)(?:[?#]|$)/i.test(
+                            item.proofAssetPath || ''
+                          ) ? (
+                            <ExpandableSecureVideo
+                              src={item.proofAssetPath || item.proofImagePath}
+                              dialogTitle={`Video proof: ${item.content}`}
+                              className="max-h-64 w-full bg-black object-contain"
+                              aria-label={`Video proof: ${item.content}`}
+                            />
+                          ) : item.proofMimeType?.startsWith('audio/') ||
+                            /\.(?:aac|flac|m4a|mp3|oga|ogg|wav)(?:[?#]|$)/i.test(
+                              item.proofAssetPath || ''
+                            ) ? (
+                            <div className="space-y-2 p-2">
+                              {item.proofImagePath ? (
+                                <ExpandableSecureImage
+                                  src={item.proofImagePath}
+                                  alt={`Proof of completion: ${item.content}`}
+                                  dialogTitle={`Proof of completion: ${item.content}`}
+                                  className="max-h-40 w-full object-contain"
+                                  loading="lazy"
+                                />
+                              ) : null}
+                              <SecureAudio
+                                src={item.proofAssetPath || item.proofImagePath}
+                                controls
+                                preload="metadata"
+                                className="w-full"
+                                aria-label={`Audio proof: ${item.content}`}
+                              />
+                            </div>
+                          ) : (
+                            <ExpandableSecureImage
+                              // Keep the scoped asset mounted while remote auth is bootstrapping.
+                              // SecureImage subscribes to auth readiness and resolves/retries the
+                              // path; resolving here would return undefined once and permanently
+                              // omit the image from this completed card.
+                              src={item.proofImagePath}
+                              alt={`Proof of completion: ${item.content}`}
+                              dialogTitle={`Proof of completion: ${item.content}`}
+                              className="max-h-48 w-full object-contain"
+                              loading="lazy"
+                            />
+                          )}
                         </div>
                       ) : null}
                     </div>
@@ -1360,7 +1472,7 @@ export const MessageItem = memo(function MessageItem({
             </div>
           ) : null}
 
-          <AttachmentList session={session} attachments={attachments} />
+          <AttachmentList session={session} attachments={visibleAttachments} />
 
           {(() => {
             if (isResponseOnlyCard) {

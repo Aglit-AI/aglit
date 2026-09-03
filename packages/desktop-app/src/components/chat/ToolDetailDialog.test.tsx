@@ -227,8 +227,7 @@ describe('ToolDetailDialog', () => {
     await cleanup();
   });
 
-  it('shows response tab content when result exists', async () => {
-    // Response tab should render result content when present.
+  it('defaults to the response tab when a result exists', async () => {
     const { host, cleanup } = await renderDialog(
       <ToolDetailDialog
         execution={
@@ -242,15 +241,6 @@ describe('ToolDetailDialog', () => {
         onClose={jest.fn()}
       />
     );
-
-    const responseTab = Array.from(host.querySelectorAll('button')).find(button =>
-      button.textContent?.includes('Response')
-    );
-    expect(responseTab).not.toBeNull();
-
-    flushSync(() => {
-      responseTab?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    });
 
     expect(host.textContent).toContain('Done waiting');
 

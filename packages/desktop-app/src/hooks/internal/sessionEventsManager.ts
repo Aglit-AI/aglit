@@ -15,6 +15,10 @@ import {
   isEncryptedPayload as isSymmetricEncryptedPayload,
 } from '../../utils/symmetricCrypto';
 import { AsyncSubscriptionClaims } from './asyncSubscriptionClaims';
+import {
+  hasConnectionStateChanged,
+  snapshotConnectionStateListeners,
+} from './sessionConnectionStateDispatch';
 
 const shouldEnableSessionEventsDebugLogging = (): boolean => {
   if (typeof window !== 'undefined') {
@@ -674,10 +678,18 @@ class SessionEventsManager {
     state: SessionEventsStore['connectionState']
   ): void {
     const store = this.sessions.get(sessionId);
+    if (!hasConnectionStateChanged(store?.connectionState, state)) {
+      return;
+    }
     if (store) {
       store.connectionState = state;
     }
-    for (const listener of this.connectionStateListeners) {
+    // Snapshot the listener set before dispatch. A listener can synchronously hydrate the
+    // conversation store, causing React to replace its effect subscription. Iterating the live
+    // Set would also visit that newly-added listener in the same dispatch and can recurse until
+    // the renderer exhausts its call stack.
+    const listeners = snapshotConnectionStateListeners(this.connectionStateListeners);
+    for (const listener of listeners) {
       try {
         listener(sessionId, state);
       } catch (error) {

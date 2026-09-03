@@ -51,6 +51,14 @@ const normalizeTodos = (items: unknown[]): SessionTodoItem[] => {
           ? (record.status as SessionTodoItem['status'])
           : 'pending',
       proof: record.proof as SessionTodoItem['proof'],
+      completedAt:
+        typeof record.completedAt === 'string' && record.completedAt.trim().length > 0
+          ? record.completedAt
+          : undefined,
+      completionSummary:
+        typeof record.completionSummary === 'string' && record.completionSummary.trim().length > 0
+          ? record.completionSummary
+          : undefined,
       cancelledReason: record.cancelledReason as SessionTodoItem['cancelledReason'],
       cancelledType: record.cancelledType as SessionTodoItem['cancelledType'],
       reasonNotPossible: record.reasonNotPossible as SessionTodoItem['reasonNotPossible'],

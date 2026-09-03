@@ -119,6 +119,7 @@ const MiniChat = memo(function MiniChat({
   const linkedTaskId = resolveSessionTaskId(conversation) || chat.taskId || null;
   const { data: persistedTaskTitle = '' } = usePersistedTaskTitle({
     taskId: linkedTaskId,
+    sessionId: chat.sessionId,
     agentId: chat.agentId,
     workspaceId: chat.workspaceId,
     deviceId: chat.deviceId,
@@ -131,6 +132,7 @@ const MiniChat = memo(function MiniChat({
   const [isRuntimeSurfaceVisible, setIsRuntimeSurfaceVisible] = useState(
     () => typeof window === 'undefined' || typeof window.IntersectionObserver === 'undefined'
   );
+  const [keepRuntimeMountedWhileHidden, setKeepRuntimeMountedWhileHidden] = useState(false);
   const [authoritativeHydrationScopeKey, setAuthoritativeHydrationScopeKey] = useState<
     string | null
   >(null);
@@ -180,6 +182,12 @@ const MiniChat = memo(function MiniChat({
 
     const observer = new window.IntersectionObserver(
       entries => {
+        // Chromium may report every card as non-intersecting while the whole document is
+        // hidden. Preserve the last foreground intersection so the mounted WebRTC viewer can
+        // apply its bounded hidden-idle lease instead of being torn down immediately.
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+          return;
+        }
         const entry = entries[0];
         setIsRuntimeSurfaceVisible(Boolean(entry?.isIntersecting));
       },
@@ -194,6 +202,16 @@ const MiniChat = memo(function MiniChat({
     observer.observe(target);
     return () => observer.disconnect();
   }, [viewportRootRef]);
+
+  useEffect(() => {
+    if (minimized) {
+      setKeepRuntimeMountedWhileHidden(false);
+      return;
+    }
+    if (isDocumentVisible) {
+      setKeepRuntimeMountedWhileHidden(isRuntimeSurfaceVisible);
+    }
+  }, [isDocumentVisible, isRuntimeSurfaceVisible, minimized]);
 
   const attention = useMemo<MiniChatAttention>(() => {
     if (!minimized) return null;
@@ -429,12 +447,14 @@ const MiniChat = memo(function MiniChat({
     return null;
   }
 
+  const shouldMountRuntimeSurface =
+    !minimized &&
+    (isDocumentVisible ? isRuntimeSurfaceVisible : keepRuntimeMountedWhileHidden);
+
   return (
     <article
       ref={articleRef}
-      data-chat-runtime-mounted={
-        !minimized && isDocumentVisible && isRuntimeSurfaceVisible ? 'true' : 'false'
-      }
+      data-chat-runtime-mounted={shouldMountRuntimeSurface ? 'true' : 'false'}
       style={{ viewTransitionName: chatPresentationTransitionName(chat.sessionId) }}
       className={`aglit-web-mini-chat aglit-remote-chat-light-theme pointer-events-auto flex shrink-0 flex-col overflow-hidden rounded-[4px] border border-neutral-200 bg-white shadow-[0_12px_40px_rgba(15,23,42,0.18)] ${
         minimized
@@ -457,7 +477,7 @@ const MiniChat = memo(function MiniChat({
         className={`min-h-0 flex-1 bg-white ${minimized ? 'invisible h-0 overflow-hidden' : ''}`}
         aria-hidden={minimized}
       >
-        {!minimized && isDocumentVisible && isRuntimeSurfaceVisible && hasRenderableConversation ? (
+        {shouldMountRuntimeSurface && hasRenderableConversation ? (
           <ChatDialog
             isOpen={true}
             onClose={() => onClose(renderedChat)}

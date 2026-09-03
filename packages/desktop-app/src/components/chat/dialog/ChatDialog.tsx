@@ -1266,21 +1266,22 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (!storeSessionKey) return undefined;
     const summary = state.summaries.find(candidate => candidate.id === storeSessionKey);
     const context = asRecord(summary?.sessionContext);
-    return summary?.executionStatus ??
-      (typeof context?.executionStatus === 'string' ? context.executionStatus : undefined);
+    return (
+      summary?.executionStatus ??
+      (typeof context?.executionStatus === 'string' ? context.executionStatus : undefined)
+    );
   });
-  const durableExecutionStatus = [conversationFromStore, currentSession, initialSession]
-    .map(conversation => {
-      const context = asRecord(conversation?.sessionContext);
-      return typeof context?.executionStatus === 'string' ? context.executionStatus : undefined;
-    })
-    .find((status): status is string => Boolean(status)) ?? durableSummaryExecutionStatus;
+  const durableExecutionStatus =
+    [conversationFromStore, currentSession, initialSession]
+      .map(conversation => {
+        const context = asRecord(conversation?.sessionContext);
+        return typeof context?.executionStatus === 'string' ? context.executionStatus : undefined;
+      })
+      .find((status): status is string => Boolean(status)) ?? durableSummaryExecutionStatus;
   const storeActivityState = deriveSessionActivityState({
     ...storeActiveSession,
     status:
-      storeSessionKey && endedSessionsMap[storeSessionKey]
-        ? 'ended'
-        : storeActiveSession?.status,
+      storeSessionKey && endedSessionsMap[storeSessionKey] ? 'ended' : storeActiveSession?.status,
     executionStatus: durableExecutionStatus ?? storeActiveSession?.executionStatus,
   });
   const storeSessionEnded = storeActivityState.isEnded;
@@ -2691,7 +2692,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [agentChatModel]);
 
   const resetAndClose = useCallback(() => {
-    setMessage('');
     setErrorBanner(null);
     setProviderQuotaDialog(null);
     onClose();
@@ -3428,6 +3428,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const linkedTaskId = resolveSessionTaskId(sessionTitleSource);
   const { data: persistedTaskTitle = '' } = usePersistedTaskTitle({
     taskId: linkedTaskId,
+    sessionId: sessionTitleSource?.id ?? sessionId,
     agentId,
     workspaceId: workspaceId ?? remoteRouteWorkspaceId,
     deviceId: effectiveRemoteDeviceId,
@@ -4837,6 +4838,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     };
   }, [sessionIdForStreams, playTTSAudioFromUrl]);
 
+  // A reconnect can briefly replace every live session source with an empty placeholder. Keep the
+  // last conversation-bearing snapshot for the same session so an existing chat never flashes the
+  // new-chat suggestions while its durable transcript is being rebound.
+  const lastStableTimelineSessionRef = useRef<SessionConversation | null>(null);
   const sessionForTimeline = useMemo(() => {
     const isPlaceholderSession = (conversation: SessionConversation | null | undefined) =>
       (conversation?.sessionContext as { __aglitPlaceholderSnapshot?: boolean } | undefined)
@@ -4860,28 +4865,37 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     const chooseBetterSession = (
       candidate: SessionConversation | null | undefined,
       best: SessionConversation | null,
-      bestScore: { messageCount: number; toolCount: number }
+      bestScore: { latestMessageMs: number; messageCount: number; toolCount: number }
     ): {
       session: SessionConversation | null;
-      score: { messageCount: number; toolCount: number };
+      score: { latestMessageMs: number; messageCount: number; toolCount: number };
     } => {
       if (!candidate) {
         return { session: best, score: bestScore };
       }
+      const latestMessageMs = (candidate.messages ?? []).reduce((latest, message) => {
+        const timestamp = new Date(message.timestamp).getTime();
+        return Number.isFinite(timestamp) ? Math.max(latest, timestamp) : latest;
+      }, 0);
       const candidateScore = {
+        latestMessageMs,
         messageCount: candidate.messages?.length ?? 0,
         toolCount: candidate.toolExecutions?.length ?? 0,
       };
       // The timeline is a conversation surface. A stale tool-heavy snapshot must never outrank a
-      // freshly hydrated transcript merely because it contains more tool executions.
+      // freshly hydrated transcript merely because it contains more rows. The newest message wins;
+      // counts only break ties between snapshots of the same causal tail.
       if (
-        candidateScore.messageCount > bestScore.messageCount ||
-        (candidateScore.messageCount === bestScore.messageCount &&
-          candidateScore.toolCount > bestScore.toolCount)
+        candidateScore.latestMessageMs > bestScore.latestMessageMs ||
+        (candidateScore.latestMessageMs === bestScore.latestMessageMs &&
+          (candidateScore.messageCount > bestScore.messageCount ||
+            (candidateScore.messageCount === bestScore.messageCount &&
+              candidateScore.toolCount > bestScore.toolCount)))
       ) {
         return { session: candidate, score: candidateScore };
       }
       if (
+        candidateScore.latestMessageMs === bestScore.latestMessageMs &&
         candidateScore.messageCount === bestScore.messageCount &&
         candidateScore.toolCount === bestScore.toolCount &&
         best &&
@@ -4902,8 +4916,19 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       matchingCurrentSession ?? matchingConversationFromStore ?? matchingInitialSession ?? null;
     let bestScore =
       bestSession === matchingCurrentSession
-        ? { messageCount: currentMsgCount, toolCount: currentToolCount }
+        ? {
+            latestMessageMs: (matchingCurrentSession?.messages ?? []).reduce((latest, message) => {
+              const timestamp = new Date(message.timestamp).getTime();
+              return Number.isFinite(timestamp) ? Math.max(latest, timestamp) : latest;
+            }, 0),
+            messageCount: currentMsgCount,
+            toolCount: currentToolCount,
+          }
         : {
+            latestMessageMs: (bestSession?.messages ?? []).reduce((latest, message) => {
+              const timestamp = new Date(message.timestamp).getTime();
+              return Number.isFinite(timestamp) ? Math.max(latest, timestamp) : latest;
+            }, 0),
             messageCount: bestSession?.messages?.length ?? 0,
             toolCount: bestSession?.toolExecutions?.length ?? 0,
           };
@@ -4919,12 +4944,29 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       bestScore
     ));
 
-    const sessionWithFallback =
+    let sessionWithFallback =
       bestSession ??
       createPlaceholderSession({
         agentId,
         agentName: resolvedAgentName,
       });
+    const hasTimelineActivity = (conversation: SessionConversation): boolean =>
+      (conversation.messages?.length ?? 0) > 0 ||
+      (conversation.toolExecutions?.length ?? 0) > 0 ||
+      Boolean(conversation.pausedAction) ||
+      Boolean(
+        conversation.liveStreamSnapshots && Object.keys(conversation.liveStreamSnapshots).length > 0
+      ) ||
+      Boolean(conversation.sessionContext?.lastDialogContent?.trim());
+    const stableTimelineSession = lastStableTimelineSessionRef.current;
+    if (
+      !hasTimelineActivity(sessionWithFallback) &&
+      stableTimelineSession &&
+      normalizeChatSessionId(stableTimelineSession.id) ===
+        normalizeChatSessionId(sessionWithFallback.id)
+    ) {
+      sessionWithFallback = stableTimelineSession;
+    }
     const now = Date.now();
     const existingMessages = sessionWithFallback.messages ?? [];
     const hasVisibleUserMessage = existingMessages.some(
@@ -4978,6 +5020,28 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     resolvedAgentName,
     sessionId,
   ]);
+  useEffect(() => {
+    const hasTimelineActivity =
+      (sessionForTimeline.messages?.length ?? 0) > 0 ||
+      (sessionForTimeline.toolExecutions?.length ?? 0) > 0 ||
+      Boolean(sessionForTimeline.pausedAction) ||
+      Boolean(
+        sessionForTimeline.liveStreamSnapshots &&
+        Object.keys(sessionForTimeline.liveStreamSnapshots).length > 0
+      ) ||
+      Boolean(sessionForTimeline.sessionContext?.lastDialogContent?.trim());
+    if (hasTimelineActivity) {
+      lastStableTimelineSessionRef.current = sessionForTimeline;
+      return;
+    }
+    if (
+      lastStableTimelineSessionRef.current &&
+      normalizeChatSessionId(lastStableTimelineSessionRef.current.id) !==
+        normalizeChatSessionId(sessionForTimeline.id)
+    ) {
+      lastStableTimelineSessionRef.current = null;
+    }
+  }, [normalizeChatSessionId, sessionForTimeline]);
   useEffect(() => {
     if (localOptimisticTextMessages.length === 0) {
       return;
@@ -6907,6 +6971,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         sessionId={sessionIdForStreams ?? sessionForTimeline.id}
         agentId={agentId}
         sessionProp={sessionForTimeline}
+        todos={queuedMessages}
         agentOverride={agent ?? undefined}
         conversationLoading={
           !props.suppressConversationLoadingState &&
@@ -7613,6 +7678,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       beforeDelete={abortStreaming}
       onDeleted={() => {
         trackChatInteraction('chat_deleted', {});
+        setMessage('');
         if (onChatDeleted) {
           onChatDeleted();
         } else {

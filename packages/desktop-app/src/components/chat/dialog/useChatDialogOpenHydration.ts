@@ -1,10 +1,11 @@
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type { SessionConversation } from '@aglit-ai/types';
 
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 
 import { sseSubscriptionManager } from '../../../hooks/internal/sseSubscriptionManager';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
+import { areStructurallyEqual } from '../../../stores/structuralEqual';
 import type { ChatAgentSummary } from './types';
 import type { SessionHistoryPaginationState } from './useSessionHistory';
 
@@ -93,6 +94,7 @@ export const useChatDialogOpenHydration = (params: UseChatDialogOpenHydrationPar
     currentSession,
     getConversationHistoryHydrationSignature,
   } = params;
+  const adoptedInitialSessionsRef = useRef<Record<string, SessionConversation>>({});
 
   const hasSessionActivity = (conversation: SessionConversation | null | undefined): boolean => {
     if (!conversation) {
@@ -174,6 +176,7 @@ export const useChatDialogOpenHydration = (params: UseChatDialogOpenHydrationPar
     if (!isOpen && wasOpen && targetSessionId) {
       hydratedSessionsRef.current.delete(targetSessionId);
       recentToolHydratedSessionsRef.current.delete(targetSessionId);
+      delete adoptedInitialSessionsRef.current[targetSessionId];
       delete sharedConversationAdoptionSignatureRef.current[targetSessionId];
       delete hydrationRequestSignatureRef.current[targetSessionId];
     }
@@ -227,15 +230,28 @@ export const useChatDialogOpenHydration = (params: UseChatDialogOpenHydrationPar
       return;
     }
 
-    initializeSessionFromConversation(initialSession, { fromServer: true });
-    setHistoryPaginationBySession(prev => ({
-      ...prev,
-      [normalizedInitialSessionId]: deriveHistoryPaginationState(
-        initialSession,
-        prev[normalizedInitialSessionId] ?? defaultHistoryPaginationState()
-      ),
-    }));
-    setSessionId(normalizedInitialSessionId);
+    const previouslyAdoptedInitialSession =
+      adoptedInitialSessionsRef.current[normalizedInitialSessionId];
+    const shouldAdoptInitialSession =
+      !previouslyAdoptedInitialSession ||
+      !areStructurallyEqual(previouslyAdoptedInitialSession, initialSession);
+
+    if (shouldAdoptInitialSession) {
+      adoptedInitialSessionsRef.current[normalizedInitialSessionId] = initialSession;
+      initializeSessionFromConversation(initialSession, { fromServer: true });
+      setHistoryPaginationBySession(prev => ({
+        ...prev,
+        [normalizedInitialSessionId]: deriveHistoryPaginationState(
+          initialSession,
+          prev[normalizedInitialSessionId] ?? defaultHistoryPaginationState()
+        ),
+      }));
+    }
+    setSessionId(currentSessionId =>
+      currentSessionId === normalizedInitialSessionId
+        ? currentSessionId
+        : normalizedInitialSessionId
+    );
   }, [
     defaultHistoryPaginationState,
     deriveHistoryPaginationState,

@@ -1655,9 +1655,8 @@ const repairRemoteSessionAuth = async (
     };
     if (runtimeSessionId) {
       // Keep auth repair on the same supervisor generation as the protected
-      // request. A draining generation may still own an active chat session;
-      // repairing against the active generation would mint credentials that
-      // the pinned generation cannot validate on the immediate retry.
+      // request so a retry during the swap grace uses credentials the serving
+      // runtime can validate.
       headers['X-Aglit-Runtime-Session-Id'] = runtimeSessionId;
     }
     if (deviceId) {
@@ -3298,14 +3297,17 @@ export class RuntimeAPI {
   /**
    * Stop a running chat session.
    */
-  async stopChat(sessionId?: string): Promise<StopChatResponse> {
+  async stopChat(
+    sessionId: string | undefined,
+    options: { source: 'stop_button' | 'voice_stop' }
+  ): Promise<StopChatResponse> {
     const targetSessionId = sessionId ?? this.sessionId;
     if (!targetSessionId) {
       throw new Error('Session ID is required');
     }
 
     const path = this.getRoutePath(RuntimeApiEndpoint.STOP_CHAT, { sessionId: targetSessionId });
-    return makeRequest<StopChatResponse>(this.context, 'POST', path, undefined, {
+    return makeRequest<StopChatResponse>(this.context, 'POST', path, options, {
       sessionId: targetSessionId,
     });
   }
@@ -4741,8 +4743,11 @@ export const runtimeAPI = {
     return getRuntimeAPI().sendMessage(message, agentId, sessionId, options);
   },
 
-  stopChat(sessionId?: string): Promise<StopChatResponse> {
-    return getRuntimeAPI().stopChat(sessionId);
+  stopChat(
+    sessionId: string | undefined,
+    options: { source: 'stop_button' | 'voice_stop' }
+  ): Promise<StopChatResponse> {
+    return getRuntimeAPI().stopChat(sessionId, options);
   },
 
   updateVoiceMode(

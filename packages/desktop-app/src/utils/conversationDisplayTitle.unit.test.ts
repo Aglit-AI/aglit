@@ -62,6 +62,62 @@ describe('resolveConversationDisplayTitle', () => {
     });
   });
 
+  it('keeps the persisted chat title when recent preview messages change', () => {
+    expect(
+      resolveConversationDisplayTitle({
+        title: 'Fix Recent Chat Titles',
+        sessionContext: {
+          recentPreviewFirstMessage: 'Can you fix the recent chats panel?',
+          recentPreviewLatestMessage: 'This is the newest message in the chat',
+        },
+      })
+    ).toEqual({
+      title: 'Fix recent chat titles',
+      hasExplicitTitle: false,
+    });
+  });
+
+  it('keeps the original chat title instead of a resume or first-message rewrite', () => {
+    expect(
+      resolveConversationDisplayTitle({
+        title: 'Fix production stream tab retention',
+        sessionContext: {
+          ticketId: 'AGLE-2105',
+          titleSource: 'agent',
+          firstUserMessage: 'To be clear if it switches tabs and changes to black, that\'s the bug...',
+          recentPreviewLatestMessage: 'Resume on the repaired packaged runtime.',
+        },
+      })
+    ).toEqual({
+      title: 'Fix production stream tab retention',
+      hasExplicitTitle: true,
+    });
+  });
+
+  it('treats continuation follow-ups as generic titles', () => {
+    expect(
+      isGenericConversationTitle('Continue this same native session. Verify the stream.')
+    ).toBe(true);
+    expect(isGenericConversationTitle('Resume on the repaired packaged runtime')).toBe(true);
+    expect(isGenericConversationTitle('Continue from where you left off.')).toBe(true);
+  });
+
+  it('does not keep continuation follow-up text as the visible recents title', () => {
+    expect(
+      resolveConversationDisplayTitle({
+        title: 'Continue from where you left off.',
+        sessionContext: {
+          titleSource: 'first_message',
+          firstUserMessage: 'Continue from where you left off.',
+        },
+        fallback: 'Fix recents titles',
+      })
+    ).toEqual({
+      title: 'Fix recents titles',
+      hasExplicitTitle: false,
+    });
+  });
+
   it('uses the public task id and authoritative task title for task-linked chats', () => {
     expect(
       resolveConversationDisplayTitle({
@@ -90,5 +146,17 @@ describe('resolveConversationDisplayTitle', () => {
       'real send validation'
     );
     expect(taskLabelFromConversationTitle('AGLE-1933 real send validation')).toBe('AGLE-1933');
+  });
+
+  it('keeps mixed-case titles after stripping a task id prefix', () => {
+    expect(
+      resolveConversationDisplayTitle({
+        title: 'AGLE-2105 Stream Recovery',
+        sessionContext: { ticketId: 'AGLE-2105' },
+      })
+    ).toEqual({
+      title: 'Stream Recovery',
+      hasExplicitTitle: false,
+    });
   });
 });

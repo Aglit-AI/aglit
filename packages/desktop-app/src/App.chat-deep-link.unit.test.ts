@@ -54,4 +54,19 @@ describe('desktop chat deep-link routing', () => {
       helperSource.indexOf('sendToRendererWhenReady(channel, payload)', helperSource.indexOf('if (await'))
     );
   });
+
+  it('does not reveal the local Electron product shell from chat deep links in hidden runtime', () => {
+    expect(electronMainSource).toContain('const shouldSuppressLocalProductShellReveal = (): boolean =>');
+    expect(electronMainSource).toContain(
+      '[ManagedRuntime] Suppressing local product shell reveal; hosted web/mobile is the UI.'
+    );
+    expect(electronMainSource).toContain("logMacDockState('app:activate:hidden-runtime')");
+    expect(electronMainSource).toContain(
+      '[DeepLink] Skipping local chat window; hosted web/mobile is the product surface.'
+    );
+    const helperStart = electronMainSource.indexOf('const focusWindowAndSend = async');
+    const helperEnd = electronMainSource.indexOf('const navigateToView = async', helperStart);
+    const helperSource = electronMainSource.slice(helperStart, helperEnd);
+    expect(helperSource).toContain('shouldSuppressLocalProductShellReveal()');
+  });
 });

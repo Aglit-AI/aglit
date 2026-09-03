@@ -639,6 +639,81 @@ describe('WebChatDock presentation handoff', () => {
     }
   });
 
+  it('preserves an already mounted runtime across a hidden-tab idle lease', async () => {
+    mockConversation = {
+      id: 'session-1',
+      agentId: 'agent-1',
+      agentName: 'Agent',
+      messages: [{ id: 'cached-message', role: 'assistant', content: 'Cached reply' }],
+      sessionContext: {},
+      title: 'Persistent stream chat',
+    };
+    const originalVisibility = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+    const originalIntersectionObserver = window.IntersectionObserver;
+    const observed: Array<{
+      callback: IntersectionObserverCallback;
+      target: Element;
+    }> = [];
+    class TestIntersectionObserver implements IntersectionObserver {
+      readonly root = null;
+      readonly rootMargin = '0px';
+      readonly thresholds = [0];
+      constructor(private readonly callback: IntersectionObserverCallback) {}
+      disconnect = jest.fn();
+      observe = (target: Element) => {
+        observed.push({ callback: this.callback, target });
+      };
+      takeRecords = () => [];
+      unobserve = jest.fn();
+    }
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    window.IntersectionObserver = TestIntersectionObserver;
+    const view = render(<WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />);
+
+    try {
+      act(() => {
+        observed[0].callback(
+          [{ isIntersecting: true, target: observed[0].target } as IntersectionObserverEntry],
+          {} as IntersectionObserver
+        );
+      });
+      await waitFor(() => expect(view.getByTestId('chat-dialog-probe')).toBeTruthy());
+
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+      act(() => document.dispatchEvent(new Event('visibilitychange')));
+
+      expect(view.getByTestId('chat-dialog-probe')).toBeTruthy();
+      expect(mockDialogUnmountCount).toBe(0);
+
+      act(() => {
+        observed[0].callback(
+          [{ isIntersecting: false, target: observed[0].target } as IntersectionObserverEntry],
+          {} as IntersectionObserver
+        );
+      });
+      expect(view.getByTestId('chat-dialog-probe')).toBeTruthy();
+      expect(mockDialogUnmountCount).toBe(0);
+
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+      act(() => document.dispatchEvent(new Event('visibilitychange')));
+      act(() => {
+        observed[0].callback(
+          [{ isIntersecting: false, target: observed[0].target } as IntersectionObserverEntry],
+          {} as IntersectionObserver
+        );
+      });
+
+      await waitFor(() => expect(view.queryByTestId('chat-dialog-probe')).toBeNull());
+      expect(mockDialogUnmountCount).toBe(1);
+    } finally {
+      view.unmount();
+      window.IntersectionObserver = originalIntersectionObserver;
+      if (originalVisibility) {
+        Object.defineProperty(document, 'visibilityState', originalVisibility);
+      }
+    }
+  });
+
   it('reveals a newly appended chat at the right edge of the dock', () => {
     const { getByRole, rerender } = render(
       <WebChatDock chats={[chat]} onClose={jest.fn()} onExpand={jest.fn()} />

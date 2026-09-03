@@ -387,6 +387,59 @@ describe('sessionConversationStore', () => {
     expect(messages.at(-1)?.metadata).toMatchObject({ source: 'respond_to_user' });
   });
 
+  it('keeps historical messages before a follow-up whose provider sequence restarted', () => {
+    const sessionId = 'session-resumed-sequence-reset';
+    useSessionConversationStore.getState().updateConversation(
+      sessionId,
+      makeConversation(sessionId, [
+        {
+          id: `${sessionId}:agent-1:message:1`,
+          role: 'user',
+          content: 'Original request',
+          timestamp: new Date('2026-09-01T23:08:50.000Z'),
+          metadata: { timelineSequence: 1 },
+        },
+        {
+          id: `${sessionId}:agent-1:message:31`,
+          role: 'assistant',
+          content: 'Historical progress',
+          timestamp: new Date('2026-09-01T23:11:48.000Z'),
+          messageType: 'thought',
+          metadata: { timelineSequence: 31 },
+        },
+        {
+          id: `${sessionId}:agent-1:message:430`,
+          role: 'assistant',
+          content: 'Historical final reply',
+          timestamp: new Date('2026-09-02T01:32:56.000Z'),
+          messageType: 'message',
+          metadata: { timelineSequence: 430, source: 'respond_to_user' },
+        },
+        {
+          id: `${sessionId}:agent-1:message:3`,
+          role: 'user',
+          content: 'Resumed follow-up',
+          timestamp: new Date('2026-09-02T11:14:27.000Z'),
+          metadata: { timelineSequence: 3, source: 'queued_user_message' },
+        },
+      ])
+    );
+
+    const messages = useSessionConversationStore.getState().conversations[sessionId].messages;
+    expect(messages.map(message => message.content)).toEqual([
+      'Original request',
+      'Historical progress',
+      'Historical final reply',
+      'Resumed follow-up',
+    ]);
+    expect(messages.map(message => new Date(message.timestamp).toISOString())).toEqual([
+      '2026-09-01T23:08:50.000Z',
+      '2026-09-01T23:11:48.000Z',
+      '2026-09-02T01:32:56.000Z',
+      '2026-09-02T11:14:27.000Z',
+    ]);
+  });
+
   it('does not let late stale hydration replace a cached terminal reply', () => {
     const sessionId = 'session-terminal-wins-over-stale-hydration';
     const terminal = makeConversation(sessionId, [
