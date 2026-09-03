@@ -28,3 +28,22 @@ test('routes device UI requests to desktop Vite while keeping remote API request
   );
   assert.doesNotMatch(source, /return isDocumentNavigation \|\|\s*\(isRemoteUiRoute/);
 });
+
+test('keeps the stable local host proxy alive when one worker exits', () => {
+  const source = fs.readFileSync(path.join(__dirname, 'dev-local.js'), 'utf8');
+
+  assert.match(source, /A worker restart must not tear down the stable app\.aglit\.dev host proxy/);
+  assert.match(source, /const restartDelayMs = 2_000/);
+  assert.doesNotMatch(source, /Exhausted local recovery attempts/);
+  assert.doesNotMatch(source, /workerRestartAttempts/);
+});
+
+test('startup cleanup is limited to owned processes and known local ports', () => {
+  const source = fs.readFileSync(path.join(__dirname, 'dev-local.js'), 'utf8');
+
+  assert.match(source, /function releaseDevPorts\(\)/);
+  assert.doesNotMatch(source, /pkill/);
+  assert.doesNotMatch(source, /kill -9/);
+  assert.doesNotMatch(source, /SIGKILL/);
+  assert.doesNotMatch(source, /CommandLine -match ['"]wrangler\|workerd/);
+});

@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawn, execSync } = require('child_process');
 const dotenv = require('dotenv');
+const { applyDevUserDataIsolation } = require('./dev-user-data');
 
 function loadEnvFile(filePath, label) {
   if (!fs.existsSync(filePath)) {
@@ -175,23 +176,12 @@ if (!ensureSingleDesktopDevInstance()) {
   process.exit(0);
 }
 
-const explicitDevRoutingEnv = Object.fromEntries(
-  [
-    'SERVER_PORT',
-    'REMOTE_ACCESS_SERVER_PORT',
-    'REMOTE_CHAT_PORT',
-    'REMOTE_WEBHOOK_PORT',
-    'ELECTRON_BRIDGE_PORT',
-    'VITE_REMOTE_ACCESS_SERVER_PORT',
-  ]
-    .map(key => [key, process.env[key]])
-    .filter(([, value]) => typeof value === 'string' && value.length > 0)
-);
-
 loadEnvFile(path.join(repoRoot, '.env.shared'), '.env.shared');
 loadEnvFile(path.join(repoRoot, '.env.development'), '.env.development');
 loadEnvFile(path.join(localRoot, '.env.development'), 'packages/desktop-app/.env.development');
-Object.assign(process.env, explicitDevRoutingEnv);
+// This executable is always the development orchestrator, even when it was invoked by a
+// packaged Aglit terminal whose inherited NODE_ENV says production.
+applyDevUserDataIsolation(process.env, { force: true });
 
 const env = { ...process.env, NODE_ENV: 'development' };
 delete env.AGLIT_SUPERVISED_GENERATION;

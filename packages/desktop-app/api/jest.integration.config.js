@@ -44,8 +44,9 @@ module.exports = {
     '/packages/desktop-app/api/src/services/remote/remote-chat-terminal-stream.e2e.test.ts',
   ],
   testTimeout: 120000,
-  maxWorkers: runTvE2E ? 3 : process.env.CI ? 1 : '50%',
-  forceExit: true,
+  maxWorkers: 1,
+  workerIdleMemoryLimit: '512MB',
+  maxConcurrency: 2,
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'json', 'node'],
   modulePathIgnorePatterns: [
     '<rootDir>/extracted-asar/',

@@ -18,13 +18,13 @@ export TERM="${TERM:-xterm-256color}"
 # API dev server remains the source-of-truth for local chat/session data. Routing
 # app.aglit.dev through the packaged supervisor mixes prod and Dev userData and
 # makes cold chat hydration depend on an unrelated managed generation.
-export AGLIT_DEV_WITH_ELECTRON="${AGLIT_DEV_WITH_ELECTRON:-1}"
+export AGLIT_DEV_WITH_ELECTRON="${AGLIT_DEV_ELECTRON_ENABLED:-1}"
 default_local_remote_access_origin="http://127.0.0.1:55218"
-export SERVER_PORT="${SERVER_PORT:-55217}"
-export REMOTE_CHAT_PORT="${REMOTE_CHAT_PORT:-55219}"
-export REMOTE_WEBHOOK_PORT="${REMOTE_WEBHOOK_PORT:-55220}"
-export ELECTRON_BRIDGE_PORT="${ELECTRON_BRIDGE_PORT:-55221}"
-export MODEL_PROXY_PORT="${MODEL_PROXY_PORT:-55280}"
+export SERVER_PORT="${AGLIT_DEV_SERVER_PORT:-55217}"
+export REMOTE_CHAT_PORT="${AGLIT_DEV_REMOTE_CHAT_PORT:-55219}"
+export REMOTE_WEBHOOK_PORT="${AGLIT_DEV_REMOTE_WEBHOOK_PORT:-55220}"
+export ELECTRON_BRIDGE_PORT="${AGLIT_DEV_ELECTRON_BRIDGE_PORT:-55221}"
+export MODEL_PROXY_PORT="${AGLIT_DEV_MODEL_PROXY_PORT:-55280}"
 local_remote_access_config="$({ node -e '
   const value = process.argv[1];
   const url = new URL(value);
@@ -33,7 +33,7 @@ local_remote_access_config="$({ node -e '
   }
   const port = url.port || (url.protocol === "https:" ? "443" : "80");
   process.stdout.write(`${url.origin}\t${port}`);
-' "${AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN:-$default_local_remote_access_origin}"; } 2>&1)" || {
+' "${AGLIT_DEV_LOCAL_REMOTE_ACCESS_ORIGIN:-$default_local_remote_access_origin}"; } 2>&1)" || {
   echo "Invalid AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN: $local_remote_access_config" >&2
   exit 1
 }
@@ -88,16 +88,48 @@ is_port_listening() {
   lsof -tiTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1
 }
 
+kill_listening_port() {
+  local port="$1"
+  local pids
+  if [[ -z "$port" ]]; then
+    return 0
+  fi
+  pids="$(lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null || true)"
+  if [[ -n "$pids" ]]; then
+    echo "⚠️  Killing process(es) on port $port: $pids"
+    # shellcheck disable=SC2086
+    kill $pids 2>/dev/null || true
+    sleep 0.2
+    pids="$(lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null || true)"
+    if [[ -n "$pids" ]]; then
+      echo "⚠️  Forcing process(es) off port $port: $pids"
+      # shellcheck disable=SC2086
+      kill -9 $pids 2>/dev/null || true
+    fi
+  fi
+}
+
+cleanup_opt_out_services() {
+  if [[ "$AGLIT_DEV_WITH_PUBLIC_API" != "1" ]]; then
+    kill_listening_port 8787
+    kill_listening_port 8788
+    kill_listening_port 8789
+  fi
+  if [[ "$AGLIT_DEV_WITH_MOBILE" != "1" ]]; then
+    kill_listening_port 8081
+  fi
+}
+
 desktop_pane_command() {
-  printf '%s' "cd '$PROJECT_ROOT' && echo '=== DESKTOP ===' && AGLIT_LEAN_VM_PREFLIGHT_DONE=1 AGLIT_DEV_WITH_PUBLIC_API=0 node '$PROJECT_ROOT/scripts/dev/low-resource-run.js' -- pnpm --dir '$PROJECT_ROOT/packages/desktop-app' run dev"
+  printf '%s' "cd '$PROJECT_ROOT' && echo '=== DESKTOP ===' && AGLIT_DEV_WITH_PUBLIC_API=0 pnpm --dir '$PROJECT_ROOT/packages/desktop-app' run dev"
 }
 
 public_api_pane_command() {
-  printf '%s' "cd '$PROJECT_ROOT' && echo '=== PUBLIC API + MODEL PROXY ===' && AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN='$AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN' node '$PROJECT_ROOT/scripts/dev/low-resource-run.js' -- bash '$PROJECT_ROOT/scripts/dev/run-public-api-stack.sh'"
+  printf '%s' "cd '$PROJECT_ROOT' && echo '=== PUBLIC API + MODEL PROXY ===' && AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN='$AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN' bash '$PROJECT_ROOT/scripts/dev/run-public-api-stack.sh'"
 }
 
 web_app_pane_command() {
-  printf '%s' "cd '$PROJECT_ROOT' && echo '=== WEB APP ===' && node '$PROJECT_ROOT/scripts/dev/low-resource-run.js' -- pnpm --filter @aglit-ai/web-app run dev:app:local"
+  printf '%s' "cd '$PROJECT_ROOT' && echo '=== WEB APP ===' && pnpm --filter @aglit-ai/web-app run dev:app:local"
 }
 
 ensure_local_https_dev() {
@@ -275,11 +307,6 @@ if reuse_or_wait_for_dev_session; then
   exit 0
 fi
 
-if [[ "$OSTYPE" == "darwin"* && "${AGLIT_SKIP_LEAN_VM}" != "1" && "${AGLIT_LEAN_VM_PREFLIGHT_DONE}" != "1" ]]; then
-  node "$PROJECT_ROOT/scripts/dev/run-lean-vm-preflight.js" || true
-fi
-export AGLIT_LEAN_VM_PREFLIGHT_DONE=1
-
 # Run GCP setup/check before tmux so prompts stay in the main terminal
 if [[ "${AGLIT_SKIP_GCP_SETUP}" != "1" ]]; then
   node "$PROJECT_ROOT/scripts/install/ensure-gcloud.js" || true
@@ -290,48 +317,7 @@ if [[ "${AGLIT_SKIP_GCP_CHECK}" != "1" ]]; then
   node "$PROJECT_ROOT/scripts/dev/env-manager.js" check dev || true
 fi
 
-# Ensure stale dev ports are cleared before boot
-kill_listening_port() {
-  local port="$1"
-  local pids
-  pids="$(lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null || true)"
-  if [[ -n "$pids" ]]; then
-    echo "⚠️  Killing process(es) on port $port: $pids"
-    kill $pids 2>/dev/null || true
-    sleep 0.2
-    pids="$(lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null || true)"
-    if [[ -n "$pids" ]]; then
-      echo "⚠️  Forcing process(es) off port $port: $pids"
-      kill -9 $pids 2>/dev/null || true
-    fi
-  fi
-}
-
-run_low_resource() {
-  if [[ -x "$PROJECT_ROOT/scripts/dev/low-resource-run.js" || -f "$PROJECT_ROOT/scripts/dev/low-resource-run.js" ]]; then
-    node "$PROJECT_ROOT/scripts/dev/low-resource-run.js" -- "$@"
-  else
-    "$@"
-  fi
-}
-
-cleanup_opt_out_services() {
-  if [[ "$AGLIT_DEV_WITH_PUBLIC_API" != "1" ]]; then
-    kill_listening_port 8787
-    kill_listening_port 8788
-    kill_listening_port 8789
-  fi
-
-  if [[ "$AGLIT_DEV_WITH_MOBILE" != "1" ]]; then
-    kill_listening_port 8081
-    if [[ "$OSTYPE" == "darwin"* ]] && command -v xcrun >/dev/null 2>&1; then
-      xcrun simctl shutdown all >/dev/null 2>&1 || true
-    fi
-  fi
-}
-
-cleanup_opt_out_services
-trap 'cleanup_opt_out_services; release_dev_start_lock' EXIT
+trap release_dev_start_lock EXIT
 
 # Use Electron's standard userData path for dev
 if [[ "$OSTYPE" == "darwin"* ]]; then
@@ -354,7 +340,7 @@ run_helper_build() {
   local label="$1"
   local log_file="$2"
   shift 2
-  (cd "$PROJECT_ROOT" && run_low_resource "$@" >"$log_file" 2>&1) || {
+  (cd "$PROJECT_ROOT" && "$@" >"$log_file" 2>&1) || {
     echo "❌ Failed to build $label. See $log_file"
     cat "$log_file"
     BUILD_FAILED=1
@@ -521,7 +507,7 @@ fi
 if [[ "$AGLIT_DEV_WITH_MOBILE" != "1" ]]; then
   tmux send-keys -t "$SESSION_NAME:0.3" "cd '$PROJECT_ROOT' && echo '=== MOBILE DISABLED (set AGLIT_DEV_WITH_MOBILE=1 to enable) ==='" C-m
 else
-  tmux send-keys -t "$SESSION_NAME:0.3" "cd '$PROJECT_ROOT' && echo '=== MOBILE (Metro only; iOS uses physical iPhone) ===' && AGLIT_METRO_MAX_WORKERS=1 EXPO_NO_TELEMETRY=1 node '$PROJECT_ROOT/scripts/dev/low-resource-run.js' -- pnpm --filter @aglit-ai/mobile-app run dev:metro-only" C-m
+  tmux send-keys -t "$SESSION_NAME:0.3" "cd '$PROJECT_ROOT' && echo '=== MOBILE (Metro only; iOS uses physical iPhone) ===' && AGLIT_METRO_MAX_WORKERS=1 EXPO_NO_TELEMETRY=1 pnpm --filter @aglit-ai/mobile-app run dev:metro-only" C-m
 fi
 
 # Select pane 0 (desktop) as the active pane

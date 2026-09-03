@@ -230,14 +230,16 @@ export default defineConfig(async ({ mode, command }) => {
   ).origin;
   const remoteAccessProxyTarget =
     env.AGLIT_DEV_WITH_PUBLIC_API === '1' ? localPublicApiTarget : localRemoteAccessOrigin;
-  const maxParallelFileOps = parsePositiveInteger(
-    env.AGLIT_VITE_MAX_PARALLEL_FILE_OPS || env.ROLLUP_MAX_PARALLEL_FILE_OPS
-  );
+  const maxParallelFileOps =
+    parsePositiveInteger(
+      env.AGLIT_VITE_MAX_PARALLEL_FILE_OPS || env.ROLLUP_MAX_PARALLEL_FILE_OPS
+    ) || 16;
   // Gzip-size reporting recompresses every emitted asset and does not affect
   // the bundle. Keep it opt-in for this large desktop build so routine deploys
   // do not pay that CPU cost.
   const reportCompressedSize = isEnabledFlag(env.AGLIT_VITE_REPORT_COMPRESSED_SIZE);
   const minifyBuild = mode === 'production' && !isDisabledFlag(env.AGLIT_VITE_MINIFY);
+  const mainEntryOnly = isEnabledFlag(env.AGLIT_VITE_MAIN_ENTRY_ONLY);
   // Reuse Vite's dependency cache by default. Forcing optimization on every
   // launch is especially expensive in the managed VM and should be an
   // explicit recovery/debug action only.
@@ -247,6 +249,12 @@ export default defineConfig(async ({ mode, command }) => {
   // lean by default; developers can opt into the overlay explicitly, while the
   // normal modular type-check commands remain the correctness gate.
   const enableChecker = isEnabledFlag(env.AGLIT_VITE_ENABLE_CHECKER);
+  const configuredBuildOutDir = String(env.AGLIT_VITE_BUILD_OUT_DIR || '').trim();
+  const buildOutDir = configuredBuildOutDir
+    ? path.resolve(configuredBuildOutDir)
+    : mode === 'production'
+      ? 'dist'
+      : 'dist-dev';
 
   console.log(`📦 Vite config (mode: ${mode}):`);
   console.log(`   API Base URL: ${apiBaseUrl}`);
@@ -255,6 +263,9 @@ export default defineConfig(async ({ mode, command }) => {
   console.log(`   Desktop Host: ${desktopHost}`);
   console.log(`   Desktop Port: ${desktopPort}`);
   console.log(`   Local Remote Access Origin: ${localRemoteAccessOrigin}`);
+  if (command === 'build') {
+    console.log(`   Build Output: ${buildOutDir}`);
+  }
 
   const withOriginalHostHeaders = (options: ProxyOptions): ProxyOptions => ({
     ...options,
@@ -459,22 +470,26 @@ export default defineConfig(async ({ mode, command }) => {
     },
     build: {
       // Use separate output folders for dev vs prod to prevent conflicts
-      // Dev watch mode uses dist-dev/, production builds use dist/
-      outDir: mode === 'production' ? 'dist' : 'dist-dev',
+      // Dev watch mode uses dist-dev/, production builds use dist/ unless a deploy provides an
+      // isolated staging directory. Keeping deploy output outside this live checkout prevents
+      // Vite/nodemon/Wrangler from reacting to thousands of transient build files.
+      outDir: buildOutDir,
       sourcemap: false, // Disable for faster builds
       minify: minifyBuild ? 'esbuild' : false, // Minify production builds unless disabled for managed fast deploys
       target: 'esnext',
       rollupOptions: {
         ...(maxParallelFileOps ? { maxParallelFileOps } : {}),
         // Multiple entry points for main app and overlay windows
-        input: {
-          main: path.resolve(__dirname, 'index.html'),
-          'session-overlay': path.resolve(__dirname, 'session-overlay.html'),
-          'dialog-overlay': path.resolve(__dirname, 'dialog-overlay.html'),
-          'screen-overlay': path.resolve(__dirname, 'screen-overlay.html'),
-          'stream-dock': path.resolve(__dirname, 'stream-dock.html'),
-          'interactive-learning': path.resolve(__dirname, 'interactive-learning.html'),
-        },
+        input: mainEntryOnly
+          ? { main: path.resolve(__dirname, 'index.html') }
+          : {
+              main: path.resolve(__dirname, 'index.html'),
+              'session-overlay': path.resolve(__dirname, 'session-overlay.html'),
+              'dialog-overlay': path.resolve(__dirname, 'dialog-overlay.html'),
+              'screen-overlay': path.resolve(__dirname, 'screen-overlay.html'),
+              'stream-dock': path.resolve(__dirname, 'stream-dock.html'),
+              'interactive-learning': path.resolve(__dirname, 'interactive-learning.html'),
+            },
         output: {
           // Obfuscate output file names
           chunkFileNames: mode === 'production' ? 'assets/[hash].js' : 'assets/[name]-[hash].js',

@@ -1065,11 +1065,6 @@ function killProcessTree(pid) {
   } catch {
     // Ignore if process already exited.
   }
-  try {
-    process.kill(numericPid, 'SIGKILL');
-  } catch {
-    // Ignore if process already exited.
-  }
 }
 
 function readJsonFile(filePath) {
@@ -1520,14 +1515,14 @@ function loadAppleSignInKey() {
   return null;
 }
 
-function killExistingProcesses() {
-  console.log(`${YELLOW}Checking for existing wrangler/workerd processes...${RESET}`);
+function releaseDevPorts() {
+  console.log(`${YELLOW}Checking local Public API ports...${RESET}`);
+
+  const ports = [8787, 8788, 8789, 9229, 9230];
+  const pids = new Set();
 
   try {
     if (process.platform === 'win32') {
-      const ports = [8787, 8788, 8789, 9229, 9230];
-      let killedAny = false;
-
       for (const port of ports) {
         try {
           const output = execSync(
@@ -1537,87 +1532,41 @@ function killExistingProcesses() {
             .trim()
             .split(/\s+/)
             .filter(Boolean);
-
-          if (output.length > 0) {
-            execSync(`powershell -Command "Stop-Process -Id ${output.join(',')} -Force"`, {
-              stdio: 'ignore',
-            });
-            console.log(`${GREEN}âœ“ Killed processes using port ${port}${RESET}`);
-            killedAny = true;
-          }
-        } catch (err) {
-          // Port not in use or PowerShell failed - both are fine
+          output.forEach(pid => pids.add(pid));
+        } catch {
+          // An unused port has no owner.
         }
       }
-
-      try {
-        const output = execSync(
-          'powershell -Command "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match \'wrangler|workerd\' } | Select-Object -ExpandProperty ProcessId"',
-          { encoding: 'utf-8', stdio: 'pipe' }
-        )
-          .trim()
-          .split(/\s+/)
-          .filter(Boolean);
-
-        if (output.length > 0) {
-          execSync(`powershell -Command "Stop-Process -Id ${output.join(',')} -Force"`, {
-            stdio: 'ignore',
-          });
-          console.log(`${GREEN}âœ“ Killed remaining wrangler/workerd processes${RESET}`);
-          killedAny = true;
+      if (pids.size > 0) {
+        execSync(`powershell -Command "Stop-Process -Id ${[...pids].join(',')}"`, {
+          stdio: 'ignore',
+        });
+      }
+    } else {
+      for (const port of ports) {
+        try {
+          const output = execSync(`lsof -ti:${port}`, {
+            encoding: 'utf-8',
+            stdio: 'pipe',
+          })
+            .trim()
+            .split(/\s+/)
+            .filter(Boolean);
+          output.forEach(pid => pids.add(pid));
+        } catch {
+          // An unused port has no owner.
         }
-      } catch (err) {
-        // No processes found - this is fine
       }
-
-      if (!killedAny) {
-        console.log(`${GREEN}âœ“ No existing processes found${RESET}`);
-      }
-
-      const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
-      return delay(2000);
+      pids.forEach(pid => killProcessTree(pid));
     }
 
-    // Kill processes using our specific ports (more reliable than pkill)
-    const ports = [8787, 8788, 8789, 9229, 9230];
-    let killedAny = false;
-
-    for (const port of ports) {
-      try {
-        const pids = execSync(`lsof -ti:${port}`, { encoding: 'utf-8', stdio: 'pipe' })
-          .trim()
-          .split('\n')
-          .filter(Boolean);
-
-        if (pids.length > 0) {
-          execSync(`kill -9 ${pids.join(' ')}`, { stdio: 'ignore' });
-          console.log(`${GREEN}✓ Killed processes using port ${port}${RESET}`);
-          killedAny = true;
-        }
-      } catch (err) {
-        // Port not in use or lsof failed - both are fine
-      }
-    }
-
-    // Also kill any remaining wrangler/workerd processes
-    try {
-      execSync('pkill -9 -f "[w]rangler|[w]orkerd"', { stdio: 'ignore' });
-      console.log(`${GREEN}✓ Killed remaining wrangler/workerd processes${RESET}`);
-      killedAny = true;
-    } catch (err) {
-      // No processes found - this is fine
-    }
-
-    if (!killedAny) {
-      console.log(`${GREEN}✓ No existing processes found${RESET}`);
-    }
-
-    // Wait for ports to be released
-    const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
-    return delay(2000); // Increased from 1s to 2s for more reliable port release
+    console.log(
+      pids.size > 0
+        ? `${GREEN}✓ Released ${pids.size} process${pids.size === 1 ? '' : 'es'} from local ports${RESET}`
+        : `${GREEN}✓ Local ports are available${RESET}`
+    );
   } catch (error) {
-    console.log(`${YELLOW}Warning: Could not kill existing processes: ${error.message}${RESET}`);
-    // Continue anyway - the bind error will tell us if ports are still in use
+    console.log(`${YELLOW}Warning: Could not release local ports: ${error.message}${RESET}`);
   }
 }
 
@@ -2343,45 +2292,27 @@ async function main() {
   console.log('='.repeat(60));
   console.log('');
 
-  // Kill existing processes only after every remote-mode preflight has passed.
-  await killExistingProcesses();
+  // Release only this stack's known ports after every remote-mode preflight has passed.
+  releaseDevPorts();
   seedLocalModelCompanyAllowlist();
 
   const children = new Set();
-  const workerRestartAttempts = new Map();
   let shuttingDown = false;
   let localSubdomainHostProxy = null;
 
   const startManagedWorker = worker => {
     const child = startWorker(worker);
     children.add(child);
-    const stableTimer = setTimeout(() => {
-      workerRestartAttempts.set(worker.name, 0);
-    }, 60_000);
-    stableTimer.unref?.();
 
-    child.once('close', code => {
-      clearTimeout(stableTimer);
+    child.once('close', () => {
       children.delete(child);
       if (shuttingDown) {
         return;
       }
-      const nextAttempt = (workerRestartAttempts.get(worker.name) || 0) + 1;
-      workerRestartAttempts.set(worker.name, nextAttempt);
-      if (nextAttempt > 3) {
-        console.error(
-          `${worker.color}[${worker.name}]${RESET} Exhausted local recovery attempts; restarting the Public API stack.`
-        );
-        shuttingDown = true;
-        localSubdomainHostProxy?.close();
-        children.forEach(activeChild => activeChild.kill('SIGTERM'));
-        clearPublicApiDevLock();
-        process.exit(code || 1);
-        return;
-      }
-      const restartDelayMs = 1000 * nextAttempt;
+      // A worker restart must not tear down the stable app.aglit.dev host proxy or healthy workers.
+      const restartDelayMs = 2_000;
       console.warn(
-        `${worker.color}[${worker.name}]${RESET} Restarting local worker in ${restartDelayMs}ms (attempt ${nextAttempt}/3).`
+        `${worker.color}[${worker.name}]${RESET} Restarting local worker in ${restartDelayMs}ms.`
       );
       const restartTimer = setTimeout(() => {
         if (!shuttingDown) {

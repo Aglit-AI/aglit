@@ -114,6 +114,30 @@ function attachRemoteGatewayToCurrentServices(services: any, context: string): v
 
 function resetHmrBootstrapState(reason: string): void {
   try {
+    const {
+      disposeAllPerformanceMetricsServices,
+    } = require('./src/services/core/performance-metrics-service');
+    disposeAllPerformanceMetricsServices?.();
+  } catch (error) {
+    console.warn(
+      `[HMR] Failed to dispose performance monitors before ${reason}:`,
+      error instanceof Error ? error.message : error
+    );
+  }
+
+  try {
+    const {
+      disposeAllDesktopServiceInstances,
+    } = require('./src/services/core/desktop-automation-service');
+    disposeAllDesktopServiceInstances?.();
+  } catch (error) {
+    console.warn(
+      `[HMR] Failed to dispose desktop services before ${reason}:`,
+      error instanceof Error ? error.message : error
+    );
+  }
+
+  try {
     const { resetBootstrap } = require('./src/bootstrap');
     if (typeof resetBootstrap === 'function') {
       resetBootstrap();
@@ -126,6 +150,26 @@ function resetHmrBootstrapState(reason: string): void {
   }
 
   container.clearInstances();
+}
+
+async function disposeReplacedStorageServices(services: any, reason: string): Promise<void> {
+  try {
+    services?.conversationSearchService?.close?.();
+  } catch (error) {
+    console.warn(
+      `[HMR] Failed to close the replaced search index during ${reason}:`,
+      error instanceof Error ? error.message : error
+    );
+  }
+
+  try {
+    await services?.storageManager?.dispose?.();
+  } catch (error) {
+    console.warn(
+      `[HMR] Failed to close the replaced storage backend during ${reason}:`,
+      error instanceof Error ? error.message : error
+    );
+  }
 }
 
 function scheduleSttPrewarmRetry(): void {
@@ -539,6 +583,7 @@ async function reloadServices(changedFiles: string[]): Promise<boolean> {
   // only scheduler timer has already been disposed.
   const previousTaskScheduler = cachedServices?.taskScheduler;
   const previousDesktopCapturerService = cachedServices?.desktopCapturerService;
+  const previousServices = cachedServices;
   let replacementTaskScheduler: any = null;
 
   // This helper is a module-level singleton rather than a container service. Clear it before
@@ -588,6 +633,9 @@ async function reloadServices(changedFiles: string[]): Promise<boolean> {
       previousDesktopCapturerService !== nextServices.desktopCapturerService
     ) {
       await previousDesktopCapturerService.shutdown();
+    }
+    if (previousServices && previousServices !== nextServices) {
+      await disposeReplacedStorageServices(previousServices, 'service handoff');
     }
 
     const { voiceWebSocketService } = require('./src/services/voice/voice-websocket-service');
@@ -653,6 +701,7 @@ async function shutdown() {
       console.warn('[HMR Dev] Failed to shutdown WindowRecordingService:', error);
     }
   }
+  await disposeReplacedStorageServices(cachedServices, 'dev server shutdown');
   stopLocalSdkServer(localSdkServer?.server ?? null);
   remoteAccessHttpServer?.close();
   httpServer?.close();

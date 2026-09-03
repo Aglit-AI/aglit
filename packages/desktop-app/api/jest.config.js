@@ -20,4 +20,7 @@ module.exports = {
       },
     },
   },
+  maxWorkers: 1,
+  workerIdleMemoryLimit: '512MB',
+  maxConcurrency: 2,
 };

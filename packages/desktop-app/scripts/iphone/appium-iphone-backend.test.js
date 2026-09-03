@@ -413,6 +413,7 @@ test('dismisses the software keyboard through the Appium mobile keyboard command
 
 test('repairs a failed Appium session once on the same device', async () => {
   let tapCalls = 0;
+  const invalidations = [];
   const backend = new AppiumIphoneBackend({
     client: {
       async callTool(name) {
@@ -433,7 +434,8 @@ test('repairs a failed Appium session once on the same device', async () => {
     bundleId: null,
     port: 18100,
   });
-  backend.invalidate = async udid => {
+  backend.invalidate = async (udid, options) => {
+    invalidations.push({ udid, options });
     backend.sessions.delete(udid);
   };
   backend.startSession = async udid => {
@@ -451,6 +453,9 @@ test('repairs a failed Appium session once on the same device', async () => {
   assert.equal(result.ok, true);
   assert.equal(result.sessionId, 'session-2');
   assert.equal(tapCalls, 2);
+  assert.deepEqual(invalidations, [
+    { udid: 'phone-1', options: { resetProxy: true } },
+  ]);
   assert.match(backend.lastRecoveries.get('phone-1').error, /ECONNRESET/);
 });
 

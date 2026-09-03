@@ -1,33 +1,19 @@
 #!/usr/bin/env node
 
 const fs = require('fs');
+const crypto = require('crypto');
+const os = require('os');
 const path = require('path');
 
 const desktopRoot = path.resolve(__dirname, '..');
 const repoRoot = path.resolve(desktopRoot, '..', '..');
 const sourceRoot = path.join(repoRoot, 'packages', 'public-api', 'company-assets');
 const targetRoot = path.join(desktopRoot, 'public', 'remote-access', 'assets', 'company-assets');
-const stagingRoot = path.join(
-  desktopRoot,
-  'public',
-  'remote-access',
-  'assets',
-  `.company-assets-staging-${process.pid}`
-);
-const lockRoot = path.join(
-  desktopRoot,
-  'public',
-  'remote-access',
-  'assets',
-  '.company-assets-lock'
-);
-const backupRoot = path.join(
-  desktopRoot,
-  'public',
-  'remote-access',
-  'assets',
-  `.company-assets-backup-${process.pid}`
-);
+const syncKey = crypto.createHash('sha256').update(repoRoot).digest('hex').slice(0, 12);
+const temporaryRoot = path.join(os.tmpdir(), `aglit-company-assets-${syncKey}`);
+const stagingRoot = path.join(temporaryRoot, `staging-${process.pid}`);
+const lockRoot = path.join(temporaryRoot, 'lock');
+const backupRoot = path.join(temporaryRoot, `backup-${process.pid}`);
 const generatedWorkspacesPath = path.join(
   repoRoot,
   'packages',
@@ -62,6 +48,45 @@ const resetDirectory = directoryPath => {
       retryDelay: 50,
     });
   }
+};
+
+const listRelativeFiles = directoryPath => {
+  if (!fs.existsSync(directoryPath)) {
+    return [];
+  }
+  const files = [];
+  const visit = (currentPath, relativeRoot) => {
+    for (const entry of fs.readdirSync(currentPath, { withFileTypes: true })) {
+      const relativePath = path.join(relativeRoot, entry.name);
+      const absolutePath = path.join(currentPath, entry.name);
+      if (entry.isDirectory()) {
+        visit(absolutePath, relativePath);
+      } else if (entry.isFile()) {
+        files.push(relativePath);
+      }
+    }
+  };
+  visit(directoryPath, '');
+  return files.sort();
+};
+
+const directoriesMatch = (leftRoot, rightRoot) => {
+  const leftFiles = listRelativeFiles(leftRoot);
+  const rightFiles = listRelativeFiles(rightRoot);
+  if (leftFiles.length !== rightFiles.length) {
+    return false;
+  }
+  for (let index = 0; index < leftFiles.length; index += 1) {
+    if (leftFiles[index] !== rightFiles[index]) {
+      return false;
+    }
+    const left = fs.readFileSync(path.join(leftRoot, leftFiles[index]));
+    const right = fs.readFileSync(path.join(rightRoot, rightFiles[index]));
+    if (!left.equals(right)) {
+      return false;
+    }
+  }
+  return true;
 };
 
 const sleep = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
@@ -155,12 +180,19 @@ withLock(() => {
     });
   }
 
+  if (directoriesMatch(stagingRoot, targetRoot)) {
+    fs.rmSync(stagingRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    console.log(`[sync-public-company-assets] Already current: ${targetRoot}`);
+    return;
+  }
+
   fs.mkdirSync(path.dirname(targetRoot), { recursive: true });
   if (fs.existsSync(targetRoot)) {
     fs.renameSync(targetRoot, backupRoot);
   }
   fs.renameSync(stagingRoot, targetRoot);
   fs.rmSync(backupRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  console.log(`[sync-public-company-assets] Updated ${sourceRoot} -> ${targetRoot}`);
 });
 
-console.log(`[sync-public-company-assets] Synced ${sourceRoot} -> ${targetRoot}`);
+fs.rmSync(temporaryRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });

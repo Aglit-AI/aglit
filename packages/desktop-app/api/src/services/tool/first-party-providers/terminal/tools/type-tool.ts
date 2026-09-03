@@ -22,7 +22,7 @@ import {
   augmentResultWithTerminalHistory,
   resolveTerminalIdSelection,
 } from '../terminal-history-service';
-import { sanitizeTerminalOutput } from '../terminal-output-service';
+import { sanitizeTerminalOutput, sanitizeTerminalPreview } from '../terminal-output-service';
 import { extractReasonFromArgs, TERMINAL_SESSION_TOOL_ID } from './terminal-tool-utils';
 
 /**
@@ -34,6 +34,26 @@ interface ExtendedToolContext extends ToolExecutionContext {
 }
 
 const textProcessor = new PTYTextProcessor();
+
+const TYPE_PREVIEW_MAX_LINES = 40;
+const TYPE_PREVIEW_MAX_CHARS = 4000;
+
+const previewFromTerminalBacklog = (backlog: string, command?: string): string => {
+  const sanitized =
+    sanitizeTerminalOutput(backlog, command).trim() || sanitizeTerminalPreview(backlog).trim();
+  if (!sanitized) {
+    return '';
+  }
+  const lines = sanitized.replace(/\r\n/g, '\n').split('\n');
+  let tail =
+    lines.length > TYPE_PREVIEW_MAX_LINES
+      ? lines.slice(-TYPE_PREVIEW_MAX_LINES).join('\n')
+      : lines.join('\n');
+  if (tail.length > TYPE_PREVIEW_MAX_CHARS) {
+    tail = tail.slice(-TYPE_PREVIEW_MAX_CHARS);
+  }
+  return tail.trimEnd();
+};
 
 const isUiStreamStartupTerminalInput = (params: {
   reason: string;
@@ -290,9 +310,9 @@ Use \`p1_terminal\` with \`{"action":"view","windowId":"${resolvedTerminalId}"}\
           : '';
 
       // Re-fetch session to get updated state after command execution
-      let updatedSession = terminalService.getSession(resolvedTerminalId);
-      let isProcessRunning = !!updatedSession?.activeCommandEntryId;
-      let processStatus = isProcessRunning ? 'running' : 'idle';
+      const updatedSession = terminalService.getSession(resolvedTerminalId);
+      const isProcessRunning = !!updatedSession?.activeCommandEntryId;
+      const processStatus = isProcessRunning ? 'running' : 'idle';
       let commandExitCode: number | null = null;
 
       const uiStreamStartup = isUiStreamStartupTerminalInput({
@@ -324,6 +344,19 @@ Use \`p1_terminal\` with \`{"action":"view","windowId":"${resolvedTerminalId}"}\
           typeof submittedCommandEntry.exitCode === 'number'
             ? submittedCommandEntry.exitCode
             : null;
+      }
+
+      // `sendInput` only waits ~1s, so fast commands often return with an empty delta even
+      // though the PTY backlog already has the typed output. Fill the preview from that
+      // backlog so chat type previews are not a blank terminal card.
+      if (!normalizedOutput.trim()) {
+        const backlog =
+          typeof terminalService.getTerminalBacklog === 'function'
+            ? terminalService.getTerminalBacklog(resolvedTerminalId)
+            : (updatedSession?.ptyBacklog ?? '');
+        if (typeof backlog === 'string' && backlog.trim().length > 0) {
+          normalizedOutput = previewFromTerminalBacklog(backlog, rawText);
+        }
       }
 
       let outputSection = '';

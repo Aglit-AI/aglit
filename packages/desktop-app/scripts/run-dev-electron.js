@@ -4,19 +4,9 @@ const path = require('path');
 const fs = require('fs');
 const dotenv = require('dotenv');
 const { prepareDevElectronDist } = require('./prepare-dev-electron-dist');
+const { applyDevUserDataIsolation } = require('./dev-user-data');
 
 const args = process.argv.slice(2);
-const explicitDevPorts = Object.fromEntries(
-  [
-    'SERVER_PORT',
-    'REMOTE_ACCESS_SERVER_PORT',
-    'REMOTE_CHAT_PORT',
-    'REMOTE_WEBHOOK_PORT',
-    'ELECTRON_BRIDGE_PORT',
-  ]
-    .map(key => [key, process.env[key]])
-    .filter(([, value]) => typeof value === 'string' && value.length > 0)
-);
 const envFile = path.resolve(__dirname, '..', '..', '..', '.env.development');
 const platformSuffix =
   process.platform === 'darwin'
@@ -39,21 +29,7 @@ if (process.env.NODE_ENV !== 'production' && fs.existsSync(envFile)) {
   }
   dotenv.config({ path: envFile });
 }
-
-// A packaged managed generation uses the 492xx pool. Standalone Electron dev must never inherit
-// those defaults and reclaim the packaged app's listeners.
-const isolatedDevPorts = {
-  SERVER_PORT: '55217',
-  REMOTE_ACCESS_SERVER_PORT: '55218',
-  REMOTE_CHAT_PORT: '55219',
-  REMOTE_WEBHOOK_PORT: '55220',
-  ELECTRON_BRIDGE_PORT: '55221',
-};
-if (process.env.NODE_ENV !== 'production') {
-  for (const [key, fallback] of Object.entries(isolatedDevPorts)) {
-    process.env[key] = explicitDevPorts[key] || fallback;
-  }
-}
+applyDevUserDataIsolation(process.env);
 
 // Ensure node_modules/.bin is in PATH so that tools like `tsc` are available
 // to child processes (nodemon, cmd.exe) that don't inherit pnpm's PATH setup.

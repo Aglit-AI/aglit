@@ -102,10 +102,10 @@
     "watch": "tsc --watch --preserveWatchOutput",
     "clean": "rm -rf dist",
     "type-check": "tsc --noEmit",
-    "test": "node ../../scripts/dev/low-resource-run.js -- jest --runInBand",
-    "test:watch": "node ../../scripts/dev/low-resource-run.js -- jest --watch --runInBand",
-    "format": "node ../../scripts/dev/low-resource-run.js -- prettier --write \"src/**/*.{ts,tsx,js,jsx,json,css,md}\"",
-    "format:check": "node ../../scripts/dev/low-resource-run.js -- prettier --check \"src/**/*.{ts,tsx,js,jsx,json,css,md}\""
+    "test": "jest",
+    "test:watch": "jest --watch",
+    "format": "prettier --write \"src/**/*.{ts,tsx,js,jsx,json,css,md}\"",
+    "format:check": "prettier --check \"src/**/*.{ts,tsx,js,jsx,json,css,md}\""
   },
   "keywords": [
     "typescript",

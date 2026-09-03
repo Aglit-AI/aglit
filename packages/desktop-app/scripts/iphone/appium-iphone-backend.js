@@ -296,8 +296,28 @@ class AppiumIphoneBackend {
       stdio: ['ignore', 'ignore', 'pipe'],
     });
     child.stderr.on('data', () => {});
-    child.once('exit', () => this.proxyProcesses.delete(udid));
+    child.once('exit', () => {
+      if (this.proxyProcesses.get(udid) === child) {
+        this.proxyProcesses.delete(udid);
+      }
+    });
     this.proxyProcesses.set(udid, child);
+  }
+
+  async stopProxy(udid) {
+    const existing = this.proxyProcesses.get(udid);
+    if (!existing) return;
+    this.proxyProcesses.delete(udid);
+    if (existing.exitCode != null || existing.killed) return;
+    await new Promise(resolve => {
+      const timeout = setTimeout(resolve, 1_000);
+      timeout.unref?.();
+      existing.once('exit', () => {
+        clearTimeout(timeout);
+        resolve();
+      });
+      existing.kill('SIGTERM');
+    });
   }
 
   async waitForWda(port, timeoutMs = 10_000) {
@@ -407,17 +427,21 @@ class AppiumIphoneBackend {
     return session;
   }
 
-  async invalidate(udid) {
+  async invalidate(udid, options = {}) {
     const existing = this.sessions.get(udid);
     this.sessions.delete(udid);
-    if (!existing) return;
-    try {
-      await this.client.callTool('appium_session_management', {
-        action: 'delete',
-        sessionId: existing.sessionId,
-      });
-    } catch {
-      // A dead Appium session is repaired by the next ensureSession call.
+    if (existing) {
+      try {
+        await this.client.callTool('appium_session_management', {
+          action: 'delete',
+          sessionId: existing.sessionId,
+        });
+      } catch {
+        // A dead Appium session is repaired by the next ensureSession call.
+      }
+    }
+    if (options.resetProxy) {
+      await this.stopProxy(udid);
     }
   }
 
@@ -442,7 +466,7 @@ class AppiumIphoneBackend {
         action: payload.action,
         error: firstError?.message || String(firstError),
       });
-      await this.invalidate(udid);
+      await this.invalidate(udid, { resetProxy: true });
       try {
         try {
           await this.startSession(udid, previousBundleId, { reuseRunningWda: true });

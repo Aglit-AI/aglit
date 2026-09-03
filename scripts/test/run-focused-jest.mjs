@@ -84,15 +84,11 @@ for (let index = 0; index < rawPassthroughOptions.length; index += 1) {
   }
   passthroughOptions.push(value);
 }
-const existingNodeOptions = (process.env.NODE_OPTIONS ?? '')
-  .replace(/(?:^|\s)--max-old-space-size(?:=|\s+)\d+/g, ' ')
-  .trim();
-const nodeOptions = [existingNodeOptions, '--max-old-space-size=1024'].filter(Boolean).join(' ');
 const require = createRequire(import.meta.url);
 const jestBin = require.resolve('jest/bin/jest');
 
 console.log(
-  `[focused-jest] project=${selectedName} files=${absoluteTestFiles.length} heapLimitMb=1024 workers=1`
+  `[focused-jest] project=${selectedName} files=${absoluteTestFiles.length} runnerLimits=config`
 );
 
 const result = spawnSync(
@@ -101,14 +97,13 @@ const result = spawnSync(
     jestBin,
     '--config',
     config,
-    '--runInBand',
     ...passthroughOptions,
     '--runTestsByPath',
     ...absoluteTestFiles,
   ],
   {
     cwd: repoRoot,
-    env: { ...process.env, NODE_OPTIONS: nodeOptions },
+    env: process.env,
     stdio: 'inherit',
   }
 );

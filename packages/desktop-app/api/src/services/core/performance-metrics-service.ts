@@ -55,6 +55,26 @@ const AUTO_HEAP_PROFILE_HEAP_MB = Number.isFinite(parsedAutoHeapUsedProfileThres
   ? Math.max(0, parsedAutoHeapUsedProfileThreshold)
   : 768;
 
+type DisposablePerformanceMetricsService = {
+  dispose: () => void;
+};
+
+const performanceMetricsRegistry = globalThis as typeof globalThis & {
+  __AGLIT_PERFORMANCE_METRICS_SERVICES__?: Set<DisposablePerformanceMetricsService>;
+};
+const performanceMetricsServiceInstances =
+  performanceMetricsRegistry.__AGLIT_PERFORMANCE_METRICS_SERVICES__ ??
+  new Set<DisposablePerformanceMetricsService>();
+performanceMetricsRegistry.__AGLIT_PERFORMANCE_METRICS_SERVICES__ =
+  performanceMetricsServiceInstances;
+
+/** Dispose every live instance, including instances orphaned by an HMR cache reset. */
+export function disposeAllPerformanceMetricsServices(): void {
+  for (const service of Array.from(performanceMetricsServiceInstances)) {
+    service.dispose();
+  }
+}
+
 @singleton()
 export class PerformanceMetricsService extends EventEmitter {
   private metrics: Map<string, PerformanceMetric[]> = new Map();
@@ -69,9 +89,12 @@ export class PerformanceMetricsService extends EventEmitter {
   private heapSamplingSession: Session | null = null;
   private heapSamplingReady: Promise<void> | null = null;
   private heapProfileCaptured = false;
+  private memoryMonitoringTimer: NodeJS.Timeout | null = null;
+  private disposed = false;
 
   constructor() {
     super();
+    performanceMetricsServiceInstances.add(this);
     this.eventLoopDelay.enable();
     this.startMemoryMonitoring();
     if (AUTO_HEAP_PROFILE_RSS_MB > 0 || AUTO_HEAP_PROFILE_HEAP_MB > 0) {
@@ -86,17 +109,22 @@ export class PerformanceMetricsService extends EventEmitter {
    * Start monitoring memory usage at regular intervals
    */
   private startMemoryMonitoring() {
+    if (this.memoryMonitoringTimer) {
+      clearInterval(this.memoryMonitoringTimer);
+    }
     // Take memory snapshot every 30 seconds
-    const timer = setInterval(() => {
+    this.memoryMonitoringTimer = setInterval(() => {
       this.recordMemorySnapshot();
     }, 30000);
-    timer.unref();
+    this.memoryMonitoringTimer.unref();
   }
 
   /**
    * Record a single memory snapshot
    */
   private recordMemorySnapshot() {
+    if (this.disposed) return;
+
     const memUsage = process.memoryUsage();
     const snapshot: MemoryMetric = {
       heapUsed: memUsage.heapUsed,
@@ -177,6 +205,10 @@ export class PerformanceMetricsService extends EventEmitter {
           error => (error ? reject(error) : resolve())
         );
       });
+      if (this.disposed) {
+        inspector.disconnect();
+        return;
+      }
       this.heapSamplingSession = inspector;
     } catch (error) {
       try {
@@ -187,7 +219,7 @@ export class PerformanceMetricsService extends EventEmitter {
   }
 
   private async captureHeapSamplingProfile(): Promise<void> {
-    if (this.heapProfileCaptured) return;
+    if (this.disposed || this.heapProfileCaptured) return;
     this.heapProfileCaptured = true;
     await this.heapSamplingReady;
     const inspector = this.heapSamplingSession;
@@ -217,6 +249,29 @@ export class PerformanceMetricsService extends EventEmitter {
       inspector.disconnect();
       this.heapSamplingSession = null;
     }
+  }
+
+  /** Release timers and inspector state before the DI container drops this singleton. */
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+
+    if (this.memoryMonitoringTimer) {
+      clearInterval(this.memoryMonitoringTimer);
+      this.memoryMonitoringTimer = null;
+    }
+    this.eventLoopDelay.disable();
+
+    const inspector = this.heapSamplingSession;
+    this.heapSamplingSession = null;
+    if (inspector) {
+      try {
+        inspector.disconnect();
+      } catch {}
+    }
+
+    this.removeAllListeners();
+    performanceMetricsServiceInstances.delete(this);
   }
 
   /**

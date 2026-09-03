@@ -114,13 +114,9 @@ module.exports = {
   testTimeout: 10000,
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'json'],
 
-  // Memory optimization settings
-  maxWorkers: process.env.CI ? 1 : '50%',
+  maxWorkers: 1,
   workerIdleMemoryLimit: '512MB',
-  logHeapUsage: process.env.CI === 'true',
-  detectOpenHandles: true,
-  forceExit: true,
+  maxConcurrency: 2,
 
-  // Use v8 coverage provider for better memory efficiency
   coverageProvider: 'v8',
 };

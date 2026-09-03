@@ -266,10 +266,15 @@ export class WarmSessionManager {
         context: context ?? null,
       });
     } catch (configWriteError) {
+      // A reserved session is not usable until its durable owner/config is readable by the
+      // history route. Returning the id after this write fails makes init report success while
+      // the first scoped GET correctly returns "Conversation not found". Reject this reservation
+      // so initializeAgentSession takes its existing cold-session fallback instead.
       console.warn(
-        '⚠️ [WarmSessionManager] Failed to persist reserved warm session config:',
+        '⚠️ [WarmSessionManager] Failed to persist reserved warm session config; rejecting reservation:',
         configWriteError
       );
+      throw configWriteError;
     }
 
     this.clearTimer(record.sessionId);

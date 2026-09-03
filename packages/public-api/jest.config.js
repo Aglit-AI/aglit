@@ -14,4 +14,7 @@ module.exports = {
     '^\\./docs/docs-examples$': '<rootDir>/../types/src/docs/docs-examples.ts',
     '^\\./generated/docs-examples$': '<rootDir>/../types/src/docs/docs-examples.ts',
   },
+  maxWorkers: 1,
+  workerIdleMemoryLimit: '512MB',
+  maxConcurrency: 2,
 };

@@ -187,6 +187,46 @@ describe('TypeTool atomic command input', () => {
     });
   });
 
+  it('fills lastOutputPreview from the terminal backlog when sendInput returns no output', async () => {
+    const idleSession = {
+      isActive: true,
+      activeCommandEntryId: undefined,
+      commandHistory: [],
+      agentId: 'root-agent',
+    };
+    const terminalService = {
+      getSession: jest.fn().mockReturnValue(idleSession),
+      sendInput: jest.fn().mockResolvedValue({ output: '', duration: 1 }),
+      getTerminalBacklog: jest
+        .fn()
+        .mockReturnValue('admin@host % echo TYPE_PREVIEW_OK\nTYPE_PREVIEW_OK\nadmin@host %'),
+    };
+
+    const result = await new TypeTool().execute(
+      terminalService as any,
+      {
+        text: 'echo TYPE_PREVIEW_OK',
+        windowId: 'terminal-preview',
+        submit_command: true,
+        x_aglit_ai_tool_reason: 'Verify type preview',
+      },
+      { sessionId: 'session-preview' } as any
+    );
+
+    expect(terminalService.getTerminalBacklog).toHaveBeenCalledWith('terminal-preview');
+    expect(result._meta?.result).toMatchObject({
+      output: expect.stringContaining('TYPE_PREVIEW_OK'),
+    });
+    expect((result._meta as { terminal?: { lastOutputPreview?: string } } | undefined)?.terminal)
+      .toMatchObject({
+        lastOutputPreview: expect.stringContaining('TYPE_PREVIEW_OK'),
+      });
+    expect((result.content as Array<{ type: string; text: string }>)[0]).toMatchObject({
+      type: 'text',
+      text: expect.stringContaining('TYPE_PREVIEW_OK'),
+    });
+  });
+
   it('suppresses a PTY command echo with only its first byte duplicated', () => {
     const parser = new TerminalStreamParser();
     parser.setLastCommand('echo AGLE_1817_ATOMIC_MARKER_CLEAN');

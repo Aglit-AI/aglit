@@ -14,14 +14,10 @@ module.exports = {
     '^@aglit-ai/sdk$': '<rootDir>/../sdk/src/index.ts',
     '^@aglit-ai/sdk/(.*)$': '<rootDir>/../sdk/src/$1',
   },
-  // Resource optimization: run tests serially with low memory footprint
   maxWorkers: 1,
-  // Reduce default timeout - tests should fail fast
+  workerIdleMemoryLimit: '512MB',
+  maxConcurrency: 2,
   testTimeout: 60000,
-  // Force exit after tests complete (cleanup hanging processes)
-  forceExit: true,
-  // Detect open handles that prevent Jest from exiting
-  detectOpenHandles: true,
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'json'],
   // Ignore tests that need special setup or conversion
   testPathIgnorePatterns: [

@@ -1,9 +1,20 @@
 {
   "ignore_dirs": [
+    ".build-locks",
     ".build-logs",
     "packages/desktop-app/.cache",
+    "packages/desktop-app/api/dist",
     "packages/desktop-app/coverage",
+    "packages/desktop-app/dist",
+    "packages/desktop-app/dist-dev",
+    "packages/desktop-app/dist-dev-electron",
+    "packages/desktop-app/dist-electron",
     "packages/mobile-app/ios/build-host-device",
+    "packages/public-api/.wrangler",
+    "packages/public-api/remote-access-dev-dist",
+    "packages/public-api/remote-access-dist",
+    "packages/web-app/dist",
+    "packages/web-app/dist-app",
     "proof",
     "release",
     "release-proof"

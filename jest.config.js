@@ -57,4 +57,5 @@ module.exports = {
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'json'],
   maxWorkers: 1,
   workerIdleMemoryLimit: '512MB',
+  maxConcurrency: 2,
 };
