@@ -14,6 +14,13 @@ const macDeployScript = fs.readFileSync(
   path.join(repoRoot, 'scripts/deploy/deploy-remote-mac-app.sh'),
   'utf8'
 );
+const macBootstrapScript = fs.readFileSync(
+  path.join(repoRoot, 'scripts/deploy/bootstrap-remote-mac-vm.sh'),
+  'utf8'
+);
+const managedRegistry = require(
+  path.join(repoRoot, 'packages/public-api/src/worker/managed-device-registry.json')
+);
 const lowResourceRunner = fs.readFileSync(
   path.join(repoRoot, 'scripts/dev/low-resource-run.js'),
   'utf8'
@@ -49,8 +56,25 @@ test('fast canary aliases target only the Agle device ID', () => {
   }
 });
 
+test('Agle bootstrap disables only the unused VM Wi-Fi daemon', () => {
+  const agle = managedRegistry.find(device => device.deviceId === AGLE_DEVICE_ID);
+  assert.equal(agle?.macosVmOptimizations?.disableWifiDaemon, true);
+
+  const resourcePolicy = macBootstrapScript.match(
+    /def apply_guest_macos_vm_optimizations[\s\S]*?(?=\ndef )/
+  )?.[0];
+  assert.ok(resourcePolicy, 'managed Mac bootstrap must define the VM resource policy');
+  assert.match(resourcePolicy, /com\.apple\.airportd/);
+  assert.match(resourcePolicy, /launchctl disable/);
+  assert.doesNotMatch(resourcePolicy, /bluetoothd/);
+  assert.doesNotMatch(resourcePolicy, /replayd/);
+});
+
 test('managed mac signing keeps normal I/O priority inside a bounded timeout', () => {
-  assert.equal((macDeployScript.match(/GUEST_SIGN_TIMEOUT_SECONDS(?:\s*=)?\s*600/g) || []).length, 3);
+  assert.equal(
+    (macDeployScript.match(/GUEST_SIGN_TIMEOUT_SECONDS(?:\s*=)?\s*600/g) || []).length,
+    3
+  );
   const signingBlocks = macDeployScript.match(
     /# Signing is I\/O-bound[\s\S]*?find \{q\(os\.path\.join\(stage_app, 'Contents', 'MacOS'\)\)/g
   );
@@ -90,14 +114,15 @@ test('managed mac staging yields CPU and I/O to the serving runtime', () => {
     const markerIndex = macDeployScript.indexOf(marker);
     assert.ok(markerIndex >= 0, `missing staging marker: ${marker}`);
     const policyIndex = macDeployScript.lastIndexOf('/usr/sbin/taskpolicy -b -p $$', markerIndex);
-    assert.ok(policyIndex >= 0 && markerIndex - policyIndex < 300, `missing policy before ${marker}`);
+    assert.ok(
+      policyIndex >= 0 && markerIndex - policyIndex < 300,
+      `missing policy before ${marker}`
+    );
   }
 });
 
 test('managed mac deploys preflight SSH before building and bound every host command', () => {
-  const hostResolution = deployScript.indexOf(
-    'const rolloutHosts = resolveManagedRolloutHosts({'
-  );
+  const hostResolution = deployScript.indexOf('const rolloutHosts = resolveManagedRolloutHosts({');
   const transportPreflight = deployScript.indexOf(
     'preflightManagedRolloutTransports({ hosts: rolloutHosts })',
     hostResolution
@@ -117,7 +142,10 @@ test('managed mac deploys preflight SSH before building and bound every host com
     macDeployScript,
     /ssh "\$\{SSH_BASE_ARGS\[@\]\}" "\$TAILSCALE_HOST" "\$host_path_prefix \$command"/
   );
-  assert.doesNotMatch(macDeployScript, /\n\s*ssh "\$TAILSCALE_HOST" "\$host_path_prefix \$command"/);
+  assert.doesNotMatch(
+    macDeployScript,
+    /\n\s*ssh "\$TAILSCALE_HOST" "\$host_path_prefix \$command"/
+  );
 });
 
 test('managed fast deploys use low priority and cannot enable the SIGSTOP guard', () => {
@@ -138,22 +166,14 @@ test('managed fast deploys use low priority and cannot enable the SIGSTOP guard'
   assert.match(lowResourceRunner, /signalChildGroup\('SIGCONT'\)/);
   assert.match(lowResourceRunner, /const loadRatio = os\.loadavg\(\)\[0\] \/ cpuCount/);
   assert.match(deployScript, /AGLIT_DEPLOY_MANAGED_UI_BUILD_TIMEOUT_MS, 0/);
-  assert.match(
-    deployScript,
-    /AGLIT_VITE_MINIFY = process\.env\.AGLIT_VITE_MINIFY \|\| '1'/
-  );
+  assert.match(deployScript, /AGLIT_VITE_MINIFY = process\.env\.AGLIT_VITE_MINIFY \|\| '1'/);
   assert.match(
     deployScript,
     /AGLIT_VITE_MAX_PARALLEL_FILE_OPS\s*=\s*\n\s*process\.env\.AGLIT_VITE_MAX_PARALLEL_FILE_OPS \|\| '4'/
   );
-  assert.match(macDeployScript, /validate_local_source_revision/);
-  assert.match(macDeployScript, /if has\("dirty"\) then \.dirty else true end/);
-  assert.doesNotMatch(macDeployScript, /\.dirty \/\/ true/);
-  assert.match(macDeployScript, /expected_commit="\$\{AGLIT_DEPLOY_SOURCE_COMMIT:-\}"/);
-  assert.match(macDeployScript, /expected_ref="AGLIT_DEPLOY_SOURCE_COMMIT"/);
-  assert.match(macDeployScript, /AGLIT_MANAGED_DEPLOY_EXPECTED_REF:-origin\/master/);
-  assert.match(macDeployScript, /source app commit \$artifact_commit does not match \$expected_ref/);
-  assert.match(macDeployScript, /AGLIT_MANAGED_MAC_ALLOW_STALE_SOURCE=1 only for an audited rollback/);
+  assert.doesNotMatch(macDeployScript, /validate_local_source_revision/);
+  assert.doesNotMatch(macDeployScript, /AGLIT_MANAGED_MAC_ALLOW_STALE_SOURCE/);
+  assert.doesNotMatch(macDeployScript, /source app commit .* does not match/);
   assert.match(
     deployScript,
     /AGLIT_DEPLOY_NODE_OLD_SPACE_MB\s*=\s*(?:\n\s*)?process\.env\.AGLIT_DEPLOY_NODE_OLD_SPACE_MB \|\| '2048'/
@@ -162,10 +182,7 @@ test('managed fast deploys use low priority and cannot enable the SIGSTOP guard'
     deployScript,
     /AGLIT_DEPLOY_UI_OLD_SPACE_MB \|\| '4096'[\s\S]*nodeOptions\.replace\(\/\(\?:\^\|\\s\)--max-old-space-size=\\d\+\/g/
   );
-  assert.match(
-    deployScript,
-    /AGLIT_DESKTOP_RELEASE_R2_UPLOAD_CONCURRENCY,\s*4\s*\)/
-  );
+  assert.match(deployScript, /AGLIT_DESKTOP_RELEASE_R2_UPLOAD_CONCURRENCY,\s*4\s*\)/);
   assert.match(
     deployScript,
     /if \(process\.platform === 'darwin'\) \{[\s\S]*?do not starve the deploy's disk operations[\s\S]*?return command;/
@@ -192,10 +209,17 @@ test('managed fast deploys use low priority and cannot enable the SIGSTOP guard'
 });
 
 test('managed mac adapter retries reuse the verified prepared delta without rebuilding', () => {
-  assert.match(deployScript, /const reuseManagedFastPayload = args\.includes\('--reuse-managed-fast-payload'\)/);
   assert.match(
     deployScript,
-    /!reuseManagedFastPayload &&[\s\S]*?hasTrackedWorkingTreeChanges\(\)/
+    /const reuseManagedFastPayload = args\.includes\('--reuse-managed-fast-payload'\)/
+  );
+  assert.doesNotMatch(
+    deployScript,
+    /!reuseManagedFastPayload &&[\s\S]*?hasTrackedWorkingTreeChanges\(\)[\s\S]*?runManagedRolloutFromCommittedSource/
+  );
+  assert.match(
+    deployScript,
+    /!reuseManagedFastPayload &&[\s\S]*?committedSourceRequested[\s\S]*?runManagedRolloutFromCommittedSource/
   );
   assert.match(
     deployScript,
@@ -205,6 +229,14 @@ test('managed mac adapter retries reuse the verified prepared delta without rebu
     deployScript,
     /Reusing prepared managed macOS runtime delta .* for adapter-only retry/
   );
+  assert.match(
+    deployScript,
+    /!reuseManagedFastPayload &&[\s\S]*?shouldDeployPublicApiRemoteAccessBundleForManagedRollout/
+  );
+  assert.match(
+    deployScript,
+    /Skipping public API remote-access bundle deploy during adapter-only payload retry/
+  );
   assert.match(deployScript, /TeamIdentifier=8DVJD3J343/);
 });
 
@@ -212,8 +244,14 @@ test('managed Mac guest payload transfer discovers Tart vmnet gateways and keeps
   assert.match(macDeployScript, /def discover_host_vmnet_gateways\(/);
   assert.match(macDeployScript, /def discover_guest_default_gateway\(/);
   assert.match(macDeployScript, /def resolve_http_gateway_candidates\(/);
-  assert.match(macDeployScript, /current\.startswith\('bridge'\) or current\.startswith\('vmenet'\)/);
-  assert.match(macDeployScript, /HOST_FANOUT_HTTP_GATEWAY="\$\{AGLIT_MANAGED_MAC_HTTP_GATEWAY:-\}"/);
+  assert.match(
+    macDeployScript,
+    /current\.startswith\('bridge'\) or current\.startswith\('vmenet'\)/
+  );
+  assert.match(
+    macDeployScript,
+    /HOST_FANOUT_HTTP_GATEWAY="\$\{AGLIT_MANAGED_MAC_HTTP_GATEWAY:-\}"/
+  );
   assert.doesNotMatch(
     macDeployScript,
     /HOST_FANOUT_HTTP_GATEWAY="\$\{AGLIT_HOST_IOS_BRIDGE_BIND:-\}"/
@@ -274,26 +312,16 @@ test('runtime-only host payload does not require a redundant full app skeleton',
 
 test('managed iOS bridge follows the selected device bridge URL', () => {
   assert.match(macDeployScript, /new URL\(device\.bridgeUrl\)/);
-  assert.match(
-    macDeployScript,
-    /AGLIT_HOST_IOS_BRIDGE_BIND="\$configured_ios_bridge_bind"/
-  );
-  assert.match(
-    macDeployScript,
-    /AGLIT_HOST_IOS_BRIDGE_PORT="\$configured_ios_bridge_port"/
-  );
-  assert.match(
-    macDeployScript,
-    /HOST_FANOUT_HTTP_GATEWAY="\$\{AGLIT_HOST_IOS_BRIDGE_BIND:-\}"/
-  );
+  assert.match(macDeployScript, /AGLIT_HOST_IOS_BRIDGE_BIND="\$configured_ios_bridge_bind"/);
+  assert.match(macDeployScript, /AGLIT_HOST_IOS_BRIDGE_PORT="\$configured_ios_bridge_port"/);
+  assert.match(macDeployScript, /HOST_FANOUT_HTTP_GATEWAY="\$\{AGLIT_HOST_IOS_BRIDGE_BIND:-\}"/);
   const configuredGatewayCandidates = macDeployScript.match(
     /configured_http_gateway = os\.environ\.get\('HOST_FANOUT_HTTP_GATEWAY', ''\)\.strip\(\)/g
   );
   assert.equal(configuredGatewayCandidates?.length, 2);
-  const registry = require(path.join(
-    repoRoot,
-    'packages/public-api/src/worker/managed-device-registry.json'
-  ));
+  const registry = require(
+    path.join(repoRoot, 'packages/public-api/src/worker/managed-device-registry.json')
+  );
   const agle = registry.find(device => device.deviceId === AGLE_DEVICE_ID);
   assert.equal(agle?.iosDevices?.[0]?.bridgeUrl, 'http://192.168.2.1:51873');
 });
@@ -548,7 +576,10 @@ test('successful promotion defers changed supervisor activation without interrup
       /deferred changed supervisor activation until the next natural LaunchAgent/
     );
     assert.doesNotMatch(changedSupervisorBranch, /restart_supervisor\(vm_name, supervisor_port\)/);
-    assert.doesNotMatch(changedSupervisorBranch, /reload_managed_supervisor_launch_agent\(vm_name\)/);
+    assert.doesNotMatch(
+      changedSupervisorBranch,
+      /reload_managed_supervisor_launch_agent\(vm_name\)/
+    );
     assert.match(
       section,
       /else:[\s\S]*supervisor build is unchanged; preserving the current supervisor process/
@@ -564,23 +595,6 @@ test('successful promotion defers changed supervisor activation without interrup
       /except Exception as handoff_error:[\s\S]*set_managed_supervisor_app_path\(vm_name, previous_supervisor_app\)[\s\S]*reload_managed_supervisor_launch_agent\(vm_name\)[\s\S]*verify_managed_supervisor_handoff/
     );
   }
-});
-
-test('managed promotion does not retain a retired runtime for one-shot terminal input', () => {
-  const drainAccounting = fs.readFileSync(
-    path.join(
-      repoRoot,
-      'packages/desktop-app/api/src/services/deploy/runtime-drain-accounting.ts'
-    ),
-    'utf8'
-  );
-
-  assert.match(drainAccounting, /execution\.toolName === 'p1_terminal'/);
-  assert.match(drainAccounting, /execution\.action === 'type'/);
-  assert.match(
-    drainAccounting,
-    /!isDurableUserInputHandoff\(execution\)[\s\S]*!isDurableTerminalInputDispatch\(execution\)/
-  );
 });
 
 test('supervisor status falls back directly to Tart when guest SSH is saturated', () => {
@@ -623,10 +637,7 @@ test('unhealthy supervisor probes are concise and bounded before canonical recov
   assert.equal(supervisorDefinitions?.length, 2);
   for (const definition of supervisorDefinitions) {
     assert.match(definition, /probe_detail\[:300\]/);
-    assert.doesNotMatch(
-      definition,
-      /direct supervisor ssh probe failed[^\n]*\{exc\}/
-    );
+    assert.doesNotMatch(definition, /direct supervisor ssh probe failed[^\n]*\{exc\}/);
   }
 });
 
@@ -709,12 +720,8 @@ test('managed guest Python uses the SSH-first guest shell fallback', () => {
 });
 
 test('managed mac deploy transports all sensitive payloads outside argv', () => {
-  const hostRuntimeCommand = macDeployScript.match(
-    /host_env_cmd="\$\([\s\S]*?\n  \)"/
-  )?.[0];
-  const hostFanoutCommand = macDeployScript.match(
-    /remote_env_cmd="\$\([\s\S]*?\n\)"/
-  )?.[0];
+  const hostRuntimeCommand = macDeployScript.match(/host_env_cmd="\$\([\s\S]*?\n  \)"/)?.[0];
+  const hostFanoutCommand = macDeployScript.match(/remote_env_cmd="\$\([\s\S]*?\n\)"/)?.[0];
   assert.ok(hostRuntimeCommand);
   assert.ok(hostFanoutCommand);
   for (const command of [hostRuntimeCommand, hostFanoutCommand]) {
@@ -810,12 +817,8 @@ test('managed deploy secret consumers keep sentinel values out of live argv', as
     'print("READY", flush=True)',
     'time.sleep(30)',
   ].join(';');
-  const fdBootstrap = macDeployScript.match(
-    /^PYTHON_FD_ENV_BOOTSTRAP='([^']+)'$/m
-  )?.[1];
-  const stdinBootstrap = macDeployScript.match(
-    /^PYTHON_STDIN_ENV_BOOTSTRAP='([^']+)'$/m
-  )?.[1];
+  const fdBootstrap = macDeployScript.match(/^PYTHON_FD_ENV_BOOTSTRAP='([^']+)'$/m)?.[1];
+  const stdinBootstrap = macDeployScript.match(/^PYTHON_STDIN_ENV_BOOTSTRAP='([^']+)'$/m)?.[1];
   assert.ok(fdBootstrap);
   assert.ok(stdinBootstrap);
 
@@ -948,7 +951,7 @@ test('successful managed promotion refreshes watchdog without restarting the sup
   assert.equal(preservedSupervisorAssertions?.length, 2);
 });
 
-test('runtime-only rollout prunes abandoned stages and refuses unsafe low-disk staging', () => {
+test('runtime-only rollout prunes only transient paths and refuses unsafe low-disk staging', () => {
   const pruneDefinitions = macDeployScript.match(
     /def prune_guest_deploy_cache[\s\S]*?(?=\ndef sync_host_app_to_guest)/g
   );
@@ -956,21 +959,12 @@ test('runtime-only rollout prunes abandoned stages and refuses unsafe low-disk s
   for (const definition of pruneDefinitions) {
     assert.doesNotMatch(definition, /if delta_unpacked_runtime_only:\s*(?:#[^\n]*\n\s*)+return/);
     assert.match(definition, /find "\$deploy_root" -maxdepth 1 -type d/);
-    assert.match(definition, /generations_keep_override=None/);
-    assert.match(definition, /if generations_keep_override is not None/);
-    assert.match(
-      definition,
-      /if \[ "\$generations_keep" -gt 0 \]; then[\s\S]*?head -n "\$generations_keep"/
-    );
-    assert.match(definition, /escaped_generation_dir=.*\$generation_dir\//);
-    assert.match(definition, /pgrep -f "\$escaped_generation_dir"/);
-    assert.doesNotMatch(
-      definition,
-      /pgrep -f "\$generation_dir\/Aglit AI\.app\/Contents\/MacOS\/Aglit AI"/
-    );
+    assert.doesNotMatch(definition, /generations_keep/);
+    assert.doesNotMatch(definition, /find "\$deploy_root\/generations"/);
+    assert.doesNotMatch(definition, /rm -rf "\$generation_dir"/);
   }
   const lowDiskRecovery = macDeployScript.match(
-    /required_free_kib = \([\s\S]*?guest_runtime_delta_min_free_kib[\s\S]*?delta_unpacked_runtime_only[\s\S]*?guest_full_bundle_min_free_kib[\s\S]*?if free_kib < required_free_kib:\s*print\([\s\S]*?generations_keep_override=0\)[\s\S]*?free_kib = guest_free_kib\(vm_name\)/g
+    /required_free_kib = \([\s\S]*?guest_runtime_delta_min_free_kib[\s\S]*?delta_unpacked_runtime_only[\s\S]*?guest_full_bundle_min_free_kib[\s\S]*?if free_kib < required_free_kib:\s*print\([\s\S]*?immutable generations are retained/g
   );
   assert.equal(lowDiskRecovery?.length, 2);
   const lowDiskGuards = macDeployScript.match(
@@ -981,15 +975,19 @@ test('runtime-only rollout prunes abandoned stages and refuses unsafe low-disk s
     macDeployScript.match(/guest_runtime_delta_min_free_kib = 4 \* 1024 \* 1024/g)?.length,
     2
   );
-  assert.doesNotMatch(macDeployScript, /guest free space is low[\s\S]{0,200}continuing with supervised staged promotion/);
+  assert.doesNotMatch(
+    macDeployScript,
+    /guest free space is low[\s\S]{0,200}continuing with supervised staged promotion/
+  );
 });
 
-test('managed generation pruning preserves Chrome-owned native bridge generations', () => {
+test('scheduled deploy cleanup never traverses immutable runtime generations', () => {
   const scheduledPruneDefinitions = macDeployScript.match(
     /def schedule_guest_deploy_cache_prune[\s\S]*?(?=\ndef sync_host_app_to_guest)/g
   );
   assert.equal(scheduledPruneDefinitions?.length, 2);
   for (const definition of scheduledPruneDefinitions) {
+    assert.doesNotMatch(definition, /find "\$deploy_root\/generations"/);
     const pathGuard = definition.match(/path_is_running\(\) \{\{[\s\S]*?\n\}\}/)?.[0] || '';
     assert.match(pathGuard, /printf '%s' "\$1\/"/);
     assert.match(pathGuard, /pgrep -f "\$escaped_path"/);
@@ -1251,10 +1249,7 @@ test('supervisor updates are keyed from the exact packaged process artifacts', (
     buildInfoScript,
     /const publisherFingerprint = fingerprintRuntimeFiles\(publisherRuntimeFiles\)/
   );
-  assert.match(
-    buildInfoScript,
-    /if \(files\.length !== relativePaths\.length\) return null;/
-  );
+  assert.match(buildInfoScript, /if \(files\.length !== relativePaths\.length\) return null;/);
   assert.doesNotMatch(buildInfoScript, /trackedSupervisorSourceFiles/);
   assert.doesNotMatch(buildInfoScript, /trackedPublisherSourceFiles/);
   assert.match(buildInfoScript, /supervisorFingerprint,/);
@@ -1294,10 +1289,7 @@ test('packaged Windows sqlite worker can resolve unpacked bindings next to bette
     'utf8'
   );
   const sqliteWorker = fs.readFileSync(
-    path.join(
-      repoRoot,
-      'packages/desktop-app/api/src/services/core/sqlite-storage-worker.cjs'
-    ),
+    path.join(repoRoot, 'packages/desktop-app/api/src/services/core/sqlite-storage-worker.cjs'),
     'utf8'
   );
   assert.match(electronBuilderConfig, /node_modules\/bindings\/\*\*/);
@@ -1385,16 +1377,15 @@ test('managed mac private R2 fan-out keeps credentials off argv and verifies eve
   assert.match(macDeployScript, /managed R2 latest payload failed final integrity verification/);
   assert.match(macDeployScript, /descriptor\['sha512'\]/);
   assert.doesNotMatch(
-    deployScript.match(/function buildManagedDeployCommand[\s\S]*?(?=\nfunction parseManagedRolloutConcurrency)/)?.[0] || '',
+    deployScript.match(
+      /function buildManagedDeployCommand[\s\S]*?(?=\nfunction parseManagedRolloutConcurrency)/
+    )?.[0] || '',
     /CLOUDFLARE_API_TOKEN/
   );
 });
 
 test('managed mac host runtime disables the legacy production launch owner', () => {
-  assert.equal(
-    macDeployScript.match(/legacy_label = 'ai\.aglit\.desktop\.prod'/g)?.length,
-    2
-  );
+  assert.equal(macDeployScript.match(/legacy_label = 'ai\.aglit\.desktop\.prod'/g)?.length, 2);
   assert.equal(
     macDeployScript.match(
       /run\(\['launchctl', 'disable', f'gui\/\{os\.getuid\(\)\}\/\{legacy_label\}'\]\)/g

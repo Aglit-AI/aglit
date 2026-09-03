@@ -4417,6 +4417,44 @@ function isManagedMacBundleBootstrapCapable(appPath) {
 async function validateManagedMacBundle({ releaseDir }) {
   assertNoBundledEnvFiles({ releaseDir });
   await assertNoPersonalIdentifiers({ releaseDir });
+  assertManagedMacBundlePtySpawns(getManagedMacAppPath(releaseDir));
+}
+
+function assertManagedMacBundlePtySpawns(appPath) {
+  const unpackedRoot = path.join(appPath, 'Contents', 'Resources', 'app.asar.unpacked');
+  const nodePath = path.join(unpackedRoot, 'dist-electron', 'runtime', 'node');
+  const nodePtyPath = path.join(unpackedRoot, 'node_modules', 'node-pty');
+  if (!fs.existsSync(nodePath) || !fs.existsSync(nodePtyPath)) {
+    throw new Error(
+      `Managed macOS bundle is missing its PTY validation runtime under ${unpackedRoot}`
+    );
+  }
+
+  const validationSource = [
+    'const pty = require(process.argv[1]);',
+    "const terminal = pty.spawn('/bin/zsh', ['-f'], {",
+    "  name: 'xterm-256color', cols: 80, rows: 24, cwd: '/tmp',",
+    "  env: { PATH: '/usr/bin:/bin:/usr/sbin:/sbin' },",
+    '});',
+    "let output = '';",
+    "terminal.onData(chunk => { output += chunk; if (output.includes('AGLIT_PTY_OK')) { terminal.kill(); } });",
+    "terminal.onExit(() => process.exit(output.includes('AGLIT_PTY_OK') ? 0 : 1));",
+    "terminal.write('echo AGLIT_PTY_OK\\r');",
+    "setTimeout(() => { console.error('Timed out waiting for packaged PTY output'); terminal.kill(); }, 4000);",
+  ].join('\n');
+  const result = spawnSync(nodePath, ['-e', validationSource, nodePtyPath], {
+    encoding: 'utf8',
+    timeout: 6000,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  if (result.status !== 0) {
+    throw new Error(
+      `Managed macOS bundle cannot spawn a PTY (exit=${String(result.status)}): ${String(
+        result.stderr || result.stdout || 'unknown error'
+      ).trim()}`
+    );
+  }
+  success('Managed macOS packaged PTY spawn check passed');
 }
 
 function isManagedFastPathEligible(changedFiles) {
@@ -10756,7 +10794,7 @@ async function main() {
       if (
         process.env.AGLIT_DEPLOY_COMMITTED_SOURCE !== '1' &&
         !reuseManagedFastPayload &&
-        (committedSourceRequested || hasTrackedWorkingTreeChanges())
+        committedSourceRequested
       ) {
         await runManagedRolloutFromCommittedSource({ args, managedBundleMetadata });
         return;
@@ -11027,6 +11065,7 @@ async function main() {
       }
 
       if (
+        !reuseManagedFastPayload &&
         !skipPublicApiRemoteAccessDeploy &&
         shouldDeployPublicApiRemoteAccessBundleForManagedRollout(managedRolloutChangedFiles)
       ) {
@@ -11082,6 +11121,7 @@ async function main() {
         log('Skipping model proxy allowlist KV sync; allowlist inputs did not change.');
       }
       if (
+        !reuseManagedFastPayload &&
         !skipPublicApiRemoteAccessDeploy &&
         shouldDeployPublicApiRemoteAccessBundleForManagedRollout(managedRolloutChangedFiles)
       ) {
@@ -11089,6 +11129,8 @@ async function main() {
           isDryRun: false,
           changedFiles: managedRolloutChangedFiles,
         });
+      } else if (reuseManagedFastPayload) {
+        log('Skipping public API remote-access bundle deploy during adapter-only payload retry.');
       } else if (skipPublicApiRemoteAccessDeploy) {
         log(
           'Skipping public API remote-access bundle deploy (--skip-public-api-remote-access-deploy).'

@@ -228,54 +228,6 @@ if [[ ! -d "$SOURCE_APP" ]]; then
   exit 1
 fi
 
-validate_local_source_revision() {
-  [[ -n "$R2_ARTIFACT_DESCRIPTOR" ]] && return 0
-  [[ "${AGLIT_MANAGED_MAC_ALLOW_STALE_SOURCE:-0}" == "1" ]] && return 0
-
-  local build_info="$SOURCE_APP/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/build-info.json"
-  if [[ ! -f "$build_info" ]]; then
-    build_info="$SOURCE_APP/Contents/Resources/app/dist-electron/desktop-app/build-info.json"
-  fi
-  if [[ ! -f "$build_info" ]]; then
-    echo "Managed deploy refused: source app is missing build-info.json: $SOURCE_APP" >&2
-    exit 1
-  fi
-
-  local artifact_commit artifact_dirty expected_ref expected_commit
-  artifact_commit="$(jq -r '.gitCommit // empty' "$build_info")"
-  # jq's `false // true` evaluates to true, so a defaulting expression would reject every clean
-  # artifact. Preserve an explicit false value and default only when the field is absent.
-  artifact_dirty="$(jq -r 'if has("dirty") then .dirty else true end' "$build_info")"
-  # Committed-source rollouts intentionally materialize without a .git directory. In that mode,
-  # asking git to resolve a ref from ROOT_DIR can walk into an unrelated parent repository and
-  # reject a clean artifact against the wrong commit. The materializer already supplies the exact
-  # source commit used by write-build-info, so make that authoritative when it is available.
-  expected_commit="${AGLIT_DEPLOY_SOURCE_COMMIT:-}"
-  if [[ -n "$expected_commit" ]]; then
-    expected_ref="AGLIT_DEPLOY_SOURCE_COMMIT"
-  else
-    expected_ref="${AGLIT_MANAGED_DEPLOY_EXPECTED_REF:-origin/master}"
-    expected_commit="$(git -C "$ROOT_DIR" rev-parse --verify "${expected_ref}^{commit}" 2>/dev/null || true)"
-    if [[ -z "$expected_commit" ]]; then
-      expected_ref="HEAD"
-      expected_commit="$(git -C "$ROOT_DIR" rev-parse --verify HEAD)"
-    fi
-  fi
-
-  if [[ -z "$artifact_commit" || "$artifact_dirty" == "true" ]]; then
-    echo "Managed deploy refused: source app was built from an unidentified or dirty revision." >&2
-    echo "Rebuild with AGLIT_DEPLOY_SOURCE_COMMIT=$expected_commit, or set AGLIT_MANAGED_MAC_ALLOW_STALE_SOURCE=1 only for an audited rollback." >&2
-    exit 1
-  fi
-  if [[ "$artifact_commit" != "$expected_commit" ]]; then
-    echo "Managed deploy refused: source app commit $artifact_commit does not match $expected_ref ($expected_commit)." >&2
-    echo "Rebuild from the expected revision, or set AGLIT_MANAGED_MAC_ALLOW_STALE_SOURCE=1 only for an audited rollback." >&2
-    exit 1
-  fi
-}
-
-validate_local_source_revision
-
 if ! [[ "$SMOKE_WAIT_SECONDS" =~ ^[0-9]+$ ]]; then
   echo "--smoke-wait-seconds must be an integer" >&2
   exit 1
@@ -800,9 +752,6 @@ pkill -TERM -f "/Applications/Aglit AI.app/Contents/MacOS/Aglit AI" >/dev/null 2
 pkill -TERM -f "/Applications/Aglit AI.app/Contents/Resources/app/node_modules/cloudflared" >/dev/null 2>&1 || true
 pkill -TERM -f "/Applications/Aglit AI.app/Contents/Resources/app.asar.unpacked/node_modules/cloudflared" >/dev/null 2>&1 || true
 sleep 2
-pkill -KILL -f "/Applications/Aglit AI.app/Contents/MacOS/Aglit AI" >/dev/null 2>&1 || true
-pkill -KILL -f "/Applications/Aglit AI.app/Contents/Resources/app/node_modules/cloudflared" >/dev/null 2>&1 || true
-pkill -KILL -f "/Applications/Aglit AI.app/Contents/Resources/app.asar.unpacked/node_modules/cloudflared" >/dev/null 2>&1 || true
 if launchctl print "gui/$uid/$label" >/dev/null 2>&1; then
   echo "Warning: physical host managed runtime is still loaded after cleanup; continuing VM-only rollout." >&2
 fi
@@ -3650,73 +3599,26 @@ test -x "$stage_app/Contents/Frameworks/Aglit AI Helper (Renderer).app/Contents/
         timeout=30,
     )
 
-def prune_guest_deploy_cache(vm_name, current_stage_dir, generations_keep_override=None):
-    # Prune abandoned stages before every rollout, including runtime-only deploys.
-    # Running generations are protected below by both current markers and process checks.
-    # Skipping this on the fast path lets repeated candidates fill the guest before the
-    # next promotion, which can make the otherwise healthy serving app appear offline.
-    generations_keep = (
-        str(generations_keep_override)
-        if generations_keep_override is not None
-        else os.environ.get("AGLIT_MANAGED_GENERATIONS_KEEP", "2")
-    )
+def prune_guest_deploy_cache(vm_name, current_stage_dir):
+    # Deploy-time cleanup is intentionally limited to transient staging and backup paths.
+    # Immutable runtime generations may still back resumable providers or Chrome-owned native
+    # messaging children that are not visible to this deploy process. They are retention-only.
     tart_shell(
         vm_name,
         f'''
 set -e
 deploy_root={q(deploy_root)}
 current_stage_dir={q(current_stage_dir)}
-generations_keep={q(generations_keep)}
 mkdir -p "$deploy_root/backups"
 find "$deploy_root" -maxdepth 1 -type d \\( -name 'deploy-*.stage' -o -name 'manual-canonical-repair-*' \\) ! -path "$current_stage_dir" -exec rm -rf {{}} +
 find "$deploy_root/backups" -mindepth 1 -maxdepth 1 -exec rm -rf {{}} +
-if [ -d "$deploy_root/generations" ]; then
-  keep_file="$(mktemp)"
-  if [ -d "$deploy_root/current" ]; then
-    find "$deploy_root/current" -maxdepth 1 -type f -name '*.app-path' -print |
-      while IFS= read -r marker; do
-        app_path="$(cat "$marker" 2>/dev/null || true)"
-        generation_dir="$(printf '%s\\n' "$app_path" | sed 's#/Aglit AI\\.app$##')"
-        if [ -n "$generation_dir" ] && [ -d "$generation_dir" ]; then
-          printf '%s\\n' "$generation_dir" >> "$keep_file"
-        else
-          rm -f "$marker"
-        fi
-      done
-  fi
-  if [ "$generations_keep" -gt 0 ]; then
-    find "$deploy_root/generations" -maxdepth 1 -mindepth 1 -type d -print |
-      sort -r |
-      head -n "$generations_keep" >> "$keep_file"
-  fi
-  find "$deploy_root/generations" -maxdepth 1 -mindepth 1 -type d -print |
-    while IFS= read -r generation_dir; do
-      if grep -Fxq "$generation_dir" "$keep_file"; then
-        continue
-      fi
-      # Chrome owns the native-messaging bridge process, so it can outlive the Electron app that
-      # launched its generation. Preserve every generation referenced by a live process; deleting
-      # that executable tree leaves Chrome connected to a half-removed bridge.
-      escaped_generation_dir="$(printf '%s' "$generation_dir/" | sed 's/[][(){{}}.^$*+?|\/]/\\&/g')"
-      if pgrep -f "$escaped_generation_dir" >/dev/null 2>&1; then
-        continue
-      fi
-      rm -rf "$generation_dir"
-    done
-  rm -f "$keep_file"
-fi
 ''',
         timeout=900,
     )
 
 def schedule_guest_deploy_cache_prune(vm_name):
-    generations_keep = os.environ.get("AGLIT_MANAGED_GENERATIONS_KEEP", "2")
     cleanup_script = f'''set -u
 deploy_root={q(deploy_root)}
-generations_keep={q(generations_keep)}
-case "$generations_keep" in
-  ''|*[!0-9]*) generations_keep=2 ;;
-esac
 lock_dir="$deploy_root/.deploy-cache-prune.lock"
 if ! mkdir "$lock_dir" 2>/dev/null; then
   owner_pid="$(cat "$lock_dir/owner-pid" 2>/dev/null || true)"
@@ -3758,11 +3660,6 @@ while :; do
     esac
   done
 
-  if [ -d "$deploy_root/generations" ]; then
-    find "$deploy_root/generations" -mindepth 1 -maxdepth 1 -type d -exec stat -f '%m %N' {{}} \\; 2>/dev/null |
-      sort -nr | head -n "$generations_keep" | cut -d ' ' -f 2- >> "$keep_file"
-  fi
-
   for candidate in "$deploy_root"/deploy-*.stage "$deploy_root"/deploy-*.canonical-incoming.app "$deploy_root"/.deploy-*.canonical-incoming.app.*.tmp "$deploy_root"/manual-canonical-repair-* "$deploy_root"/broken-canonical-*.app; do
     [ -d "$candidate" ] || continue
     grep -Fxq "$candidate" "$keep_file" && continue
@@ -3776,17 +3673,6 @@ while :; do
     find "$deploy_root/backups" -mindepth 1 -maxdepth 1 -exec stat -f '%m %N' {{}} \\; 2>/dev/null |
       while IFS=' ' read -r candidate_mtime candidate; do
         [ "$candidate_mtime" -le "$cutoff_epoch" ] || continue
-        /usr/bin/nice -n 15 /bin/rm -rf "$candidate"
-      done
-  fi
-
-  if [ -d "$deploy_root/generations" ]; then
-    find "$deploy_root/generations" -mindepth 1 -maxdepth 1 -type d -print |
-      while IFS= read -r candidate; do
-        grep -Fxq "$candidate" "$keep_file" && continue
-        candidate_mtime="$(stat -f '%m' "$candidate" 2>/dev/null || echo 0)"
-        [ "$candidate_mtime" -le "$cutoff_epoch" ] || continue
-        path_is_running "$candidate" && continue
         /usr/bin/nice -n 15 /bin/rm -rf "$candidate"
       done
   fi
@@ -5373,10 +5259,6 @@ pkill -TERM -f '/Applications/.aglit-deploys/backups/Aglit AI-.*\\.app/Contents/
 pkill -TERM -f '/Applications/.aglit-deploys/generations/.*/Aglit AI\\.app/Contents/MacOS/Aglit AI' >/dev/null 2>&1 || true
 pkill -TERM -f 'chrome-native-host' >/dev/null 2>&1 || true
 sleep 3
-pkill -KILL -f {q(app_path + '/Contents/MacOS/Aglit AI')} >/dev/null 2>&1 || true
-pkill -KILL -f '/Applications/.aglit-deploys/backups/Aglit AI-.*\\.app/Contents/MacOS/Aglit AI' >/dev/null 2>&1 || true
-pkill -KILL -f '/Applications/.aglit-deploys/generations/.*/Aglit AI\\.app/Contents/MacOS/Aglit AI' >/dev/null 2>&1 || true
-pkill -KILL -f 'chrome-native-host' >/dev/null 2>&1 || true
 ''',
         timeout=20,
     )
@@ -5478,8 +5360,6 @@ launchctl bootout "$service" >/dev/null 2>&1 || true
 pkill -TERM -f '/Applications/[A]glit AI.app/Contents/MacOS/Aglit AI' >/dev/null 2>&1 || true
 pkill -TERM -f '/Applications/\.aglit-deploys/generations/.*/[A]glit AI.app/Contents/MacOS/Aglit AI' >/dev/null 2>&1 || true
 sleep 2
-pkill -KILL -f '/Applications/[A]glit AI.app/Contents/MacOS/Aglit AI' >/dev/null 2>&1 || true
-pkill -KILL -f '/Applications/\.aglit-deploys/generations/.*/[A]glit AI.app/Contents/MacOS/Aglit AI' >/dev/null 2>&1 || true
 launchctl enable "$service"
 launchctl bootstrap "gui/$uid" "$plist" 2>/dev/null || launchctl load -w "$plist"
 launchctl kickstart -k "$service" >/dev/null 2>&1 || true
@@ -6399,11 +6279,9 @@ try:
                 )
                 if free_kib < required_free_kib:
                     print(
-                        f'guest free space remains low after normal cache pruning '
-                        f'({free_kib} KiB available); pruning all unreferenced, stopped generations'
+                        f'guest free space remains low after transient cache pruning '
+                        f'({free_kib} KiB available); immutable generations are retained'
                     )
-                    prune_guest_deploy_cache(vm_name, stage_dir, generations_keep_override=0)
-                    free_kib = guest_free_kib(vm_name)
                 if free_kib < required_free_kib:
                     raise RuntimeError(
                         f'guest free space is too low for an isolated managed rollout '
@@ -8278,73 +8156,26 @@ test -x "$stage_app/Contents/Frameworks/Aglit AI Helper.app/Contents/MacOS/Aglit
         timeout=30,
     )
 
-def prune_guest_deploy_cache(vm_name, current_stage_dir, generations_keep_override=None):
-    # Prune abandoned stages before every rollout, including runtime-only deploys.
-    # Running generations are protected below by both current markers and process checks.
-    # Skipping this on the fast path lets repeated candidates fill the guest before the
-    # next promotion, which can make the otherwise healthy serving app appear offline.
-    generations_keep = (
-        str(generations_keep_override)
-        if generations_keep_override is not None
-        else os.environ.get("AGLIT_MANAGED_GENERATIONS_KEEP", "2")
-    )
+def prune_guest_deploy_cache(vm_name, current_stage_dir):
+    # Deploy-time cleanup is intentionally limited to transient staging and backup paths.
+    # Immutable runtime generations may still back resumable providers or Chrome-owned native
+    # messaging children that are not visible to this deploy process. They are retention-only.
     tart_shell(
         vm_name,
         f'''
 set -e
 deploy_root={q(deploy_root)}
 current_stage_dir={q(current_stage_dir)}
-generations_keep={q(generations_keep)}
 mkdir -p "$deploy_root/backups"
 find "$deploy_root" -maxdepth 1 -type d \\( -name 'deploy-*.stage' -o -name 'manual-canonical-repair-*' \\) ! -path "$current_stage_dir" -exec rm -rf {{}} +
 find "$deploy_root/backups" -mindepth 1 -maxdepth 1 -exec rm -rf {{}} +
-if [ -d "$deploy_root/generations" ]; then
-  keep_file="$(mktemp)"
-  if [ -d "$deploy_root/current" ]; then
-    find "$deploy_root/current" -maxdepth 1 -type f -name '*.app-path' -print |
-      while IFS= read -r marker; do
-        app_path="$(cat "$marker" 2>/dev/null || true)"
-        generation_dir="$(printf '%s\\n' "$app_path" | sed 's#/Aglit AI\\.app$##')"
-        if [ -n "$generation_dir" ] && [ -d "$generation_dir" ]; then
-          printf '%s\\n' "$generation_dir" >> "$keep_file"
-        else
-          rm -f "$marker"
-        fi
-      done
-  fi
-  if [ "$generations_keep" -gt 0 ]; then
-    find "$deploy_root/generations" -maxdepth 1 -mindepth 1 -type d -print |
-      sort -r |
-      head -n "$generations_keep" >> "$keep_file"
-  fi
-  find "$deploy_root/generations" -maxdepth 1 -mindepth 1 -type d -print |
-    while IFS= read -r generation_dir; do
-      if grep -Fxq "$generation_dir" "$keep_file"; then
-        continue
-      fi
-      # Chrome owns the native-messaging bridge process, so it can outlive the Electron app that
-      # launched its generation. Preserve every generation referenced by a live process; deleting
-      # that executable tree leaves Chrome connected to a half-removed bridge.
-      escaped_generation_dir="$(printf '%s' "$generation_dir/" | sed 's/[][(){{}}.^$*+?|\/]/\\&/g')"
-      if pgrep -f "$escaped_generation_dir" >/dev/null 2>&1; then
-        continue
-      fi
-      rm -rf "$generation_dir"
-    done
-  rm -f "$keep_file"
-fi
 ''',
         timeout=900,
     )
 
 def schedule_guest_deploy_cache_prune(vm_name):
-    generations_keep = os.environ.get("AGLIT_MANAGED_GENERATIONS_KEEP", "2")
     cleanup_script = f'''set -u
 deploy_root={q(deploy_root)}
-generations_keep={q(generations_keep)}
-case "$generations_keep" in
-  ''|*[!0-9]*) generations_keep=2 ;;
-esac
 lock_dir="$deploy_root/.deploy-cache-prune.lock"
 if ! mkdir "$lock_dir" 2>/dev/null; then
   owner_pid="$(cat "$lock_dir/owner-pid" 2>/dev/null || true)"
@@ -8386,11 +8217,6 @@ while :; do
     esac
   done
 
-  if [ -d "$deploy_root/generations" ]; then
-    find "$deploy_root/generations" -mindepth 1 -maxdepth 1 -type d -exec stat -f '%m %N' {{}} \\; 2>/dev/null |
-      sort -nr | head -n "$generations_keep" | cut -d ' ' -f 2- >> "$keep_file"
-  fi
-
   for candidate in "$deploy_root"/deploy-*.stage "$deploy_root"/deploy-*.canonical-incoming.app "$deploy_root"/.deploy-*.canonical-incoming.app.*.tmp "$deploy_root"/manual-canonical-repair-* "$deploy_root"/broken-canonical-*.app; do
     [ -d "$candidate" ] || continue
     grep -Fxq "$candidate" "$keep_file" && continue
@@ -8404,17 +8230,6 @@ while :; do
     find "$deploy_root/backups" -mindepth 1 -maxdepth 1 -exec stat -f '%m %N' {{}} \\; 2>/dev/null |
       while IFS=' ' read -r candidate_mtime candidate; do
         [ "$candidate_mtime" -le "$cutoff_epoch" ] || continue
-        /usr/bin/nice -n 15 /bin/rm -rf "$candidate"
-      done
-  fi
-
-  if [ -d "$deploy_root/generations" ]; then
-    find "$deploy_root/generations" -mindepth 1 -maxdepth 1 -type d -print |
-      while IFS= read -r candidate; do
-        grep -Fxq "$candidate" "$keep_file" && continue
-        candidate_mtime="$(stat -f '%m' "$candidate" 2>/dev/null || echo 0)"
-        [ "$candidate_mtime" -le "$cutoff_epoch" ] || continue
-        path_is_running "$candidate" && continue
         /usr/bin/nice -n 15 /bin/rm -rf "$candidate"
       done
   fi
@@ -9998,10 +9813,6 @@ pkill -TERM -f '/Applications/.aglit-deploys/backups/Aglit AI-.*\\.app/Contents/
 pkill -TERM -f '/Applications/.aglit-deploys/generations/.*/Aglit AI\\.app/Contents/MacOS/Aglit AI' >/dev/null 2>&1 || true
 pkill -TERM -f 'chrome-native-host' >/dev/null 2>&1 || true
 sleep 3
-pkill -KILL -f {q(app_path + '/Contents/MacOS/Aglit AI')} >/dev/null 2>&1 || true
-pkill -KILL -f '/Applications/.aglit-deploys/backups/Aglit AI-.*\\.app/Contents/MacOS/Aglit AI' >/dev/null 2>&1 || true
-pkill -KILL -f '/Applications/.aglit-deploys/generations/.*/Aglit AI\\.app/Contents/MacOS/Aglit AI' >/dev/null 2>&1 || true
-pkill -KILL -f 'chrome-native-host' >/dev/null 2>&1 || true
 ''',
         timeout=20,
     )
@@ -10102,8 +9913,6 @@ launchctl bootout "$service" >/dev/null 2>&1 || true
 pkill -TERM -f '/Applications/[A]glit AI.app/Contents/MacOS/Aglit AI' >/dev/null 2>&1 || true
 pkill -TERM -f '/Applications/\.aglit-deploys/generations/.*/[A]glit AI.app/Contents/MacOS/Aglit AI' >/dev/null 2>&1 || true
 sleep 2
-pkill -KILL -f '/Applications/[A]glit AI.app/Contents/MacOS/Aglit AI' >/dev/null 2>&1 || true
-pkill -KILL -f '/Applications/\.aglit-deploys/generations/.*/[A]glit AI.app/Contents/MacOS/Aglit AI' >/dev/null 2>&1 || true
 launchctl enable "$service"
 launchctl bootstrap "gui/$uid" "$plist" 2>/dev/null || launchctl load -w "$plist"
 launchctl kickstart -k "$service" >/dev/null 2>&1 || true
@@ -11011,11 +10820,9 @@ try:
                 )
                 if free_kib < required_free_kib:
                     print(
-                        f'guest free space remains low after normal cache pruning '
-                        f'({free_kib} KiB available); pruning all unreferenced, stopped generations'
+                        f'guest free space remains low after transient cache pruning '
+                        f'({free_kib} KiB available); immutable generations are retained'
                     )
-                    prune_guest_deploy_cache(vm_name, stage_dir, generations_keep_override=0)
-                    free_kib = guest_free_kib(vm_name)
                 if free_kib < required_free_kib:
                     raise RuntimeError(
                         f'guest free space is too low for an isolated managed rollout '

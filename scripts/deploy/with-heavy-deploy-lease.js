@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 
-const { spawn, spawnSync } = require('child_process');
+const { spawn } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -55,7 +55,6 @@ let child;
 let heartbeat;
 let releaseMonitor;
 let releaseSignalPath;
-let priorityRefresh;
 
 function processExists(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -94,21 +93,6 @@ function release() {
     fs.rmSync(releaseSignalPath, { force: true });
   }
   console.log(`[HeavyDeployLease] Released ${label}.`);
-}
-
-function stopPriorityRefresh() {
-  clearInterval(priorityRefresh);
-  priorityRefresh = undefined;
-}
-
-function enforceManagedDeployProcessGroupPriority(rootPid, niceValue) {
-  if (!Number.isInteger(rootPid) || rootPid <= 0 || process.platform !== 'darwin') return;
-  // BSD renice treats `-n` as a relative increment. The child already starts at +10, so using
-  // `-n 10` here compounded it to Darwin's +20 floor and starved builds behind Chrome. Pass the
-  // desired priority positionally so every refresh is idempotently absolute.
-  spawnSync('/usr/bin/renice', [String(niceValue), '-g', String(rootPid)], {
-    stdio: 'ignore',
-  });
 }
 
 function removeStaleLease() {
@@ -218,23 +202,7 @@ process.on('exit', release);
 
 async function main() {
   await acquire();
-  const lowerManagedDesktopPriority =
-    process.platform === 'darwin' &&
-    label.startsWith('desktop-managed') &&
-    fs.existsSync('/usr/bin/nice');
-  const childCommand = lowerManagedDesktopPriority ? '/usr/bin/nice' : command;
-  // Keep managed builds below the serving generation without starving them completely when
-  // Chrome, WindowServer, and task providers are busy. nice +20 can leave short compiler/schema
-  // probes in an uninterruptible/starved state for many minutes, which turns a delta rollout into
-  // an apparent hang. +10 preserves background priority while guaranteeing useful progress.
-  const managedDeployNice = 10;
-  const childArgs = lowerManagedDesktopPriority
-    ? ['-n', '10', command, ...commandArgs]
-    : commandArgs;
-  if (lowerManagedDesktopPriority) {
-    console.log(`[HeavyDeployLease] Launching ${label} at nice +10.`);
-  }
-  child = spawn(childCommand, childArgs, {
+  child = spawn(command, commandArgs, {
     cwd: process.cwd(),
     env: {
       ...process.env,
@@ -248,32 +216,12 @@ async function main() {
     detached: process.platform !== 'win32',
     shell: process.platform === 'win32',
   });
-  if (lowerManagedDesktopPriority && child.pid) {
-    // `/usr/bin/nice -n 10` performs the launch demotion. Setting the wrapper process to +10 here
-    // races with its exec: when setPriority wins first, nice applies another +10 and strands the
-    // deploy at Darwin's +20 floor. Let the wrapper establish +10 exactly once.
-    // Build tools can explicitly reset their own nice value after launch. The
-    // deploy is detached into its own process group, so periodically applying
-    // an absolute lower priority to that group keeps every late descendant
-    // below the serving generation without requiring privileged negative nice.
-    enforceManagedDeployProcessGroupPriority(child.pid, managedDeployNice);
-    priorityRefresh = setInterval(
-      () => enforceManagedDeployProcessGroupPriority(child.pid, managedDeployNice),
-      2_000
-    );
-    priorityRefresh.unref?.();
-    console.log(
-      `[HeavyDeployLease] Enforcing ${label} process-group nice +${managedDeployNice} (pgid=${child.pid}).`
-    );
-  }
   child.once('error', error => {
     console.error(`[HeavyDeployLease] Failed to start ${label}: ${error.message}`);
-    stopPriorityRefresh();
     release();
     process.exitCode = 1;
   });
   child.once('exit', (code, signal) => {
-    stopPriorityRefresh();
     release();
     if (signal) process.kill(process.pid, signal);
     else process.exitCode = Number.isInteger(code) ? code : 1;

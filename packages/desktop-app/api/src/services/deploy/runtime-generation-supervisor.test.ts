@@ -381,6 +381,65 @@ describe('RuntimeGenerationSupervisor managed app paths', () => {
     }
   });
 
+  it('retains immutable generation bundles on rollback and refuses to reuse their id', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-supervisor-retained-generation-'));
+    try {
+      const sourceApp = path.join(tempRoot, 'source', 'Aglit AI.app');
+      const marker = path.join(sourceApp, 'Contents', 'Resources', 'runtime-marker.txt');
+      fs.mkdirSync(path.dirname(marker), { recursive: true });
+      fs.writeFileSync(marker, 'resumable-runtime');
+
+      const supervisor = new RuntimeGenerationSupervisor({
+        autostartGeneration: false,
+        startTunnel: false,
+      }) as any;
+      supervisor.appPath = path.join(tempRoot, 'Aglit AI.app');
+
+      const prepared = await supervisor.prepareGenerationAppPath(sourceApp, 'retained-runtime', {
+        preserveCanonicalApp: true,
+      });
+      await prepared.rollback();
+
+      expect(fs.readFileSync(path.join(prepared.appPath, 'Contents', 'Resources', 'runtime-marker.txt'), 'utf8')).toBe(
+        'resumable-runtime'
+      );
+      await expect(
+        supervisor.prepareGenerationAppPath(sourceApp, 'retained-runtime', {
+          preserveCanonicalApp: true,
+        })
+      ).rejects.toThrow(/Refusing to replace existing immutable generation path/);
+    } finally {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('treats a broken immutable generation symlink as occupied', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-supervisor-broken-generation-'));
+    try {
+      const sourceApp = path.join(tempRoot, 'source', 'Aglit AI.app');
+      fs.mkdirSync(path.join(sourceApp, 'Contents'), { recursive: true });
+      const generationRoot = path.join(tempRoot, '.aglit-deploys', 'generations', 'broken-runtime');
+      const immutableAppPath = path.join(generationRoot, 'Aglit AI.app');
+      fs.mkdirSync(generationRoot, { recursive: true });
+      fs.symlinkSync(path.join(tempRoot, 'missing-runtime.app'), immutableAppPath);
+
+      const supervisor = new RuntimeGenerationSupervisor({
+        autostartGeneration: false,
+        startTunnel: false,
+      }) as any;
+      supervisor.appPath = path.join(tempRoot, 'Aglit AI.app');
+
+      await expect(
+        supervisor.prepareGenerationAppPath(sourceApp, 'broken-runtime', {
+          preserveCanonicalApp: true,
+        })
+      ).rejects.toThrow(/Refusing to replace existing immutable generation path/);
+      expect(fs.lstatSync(immutableAppPath).isSymbolicLink()).toBe(true);
+    } finally {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
   it('keeps the canonical bundle in place when rotating the same installed build', async () => {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-supervisor-same-build-'));
     try {
@@ -1291,11 +1350,6 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
         },
       },
     };
-    supervisor.getDrainStatus = jest.fn().mockResolvedValue({
-      activeProviderInvocations: 1,
-      activeProviderSessionIds: ['chat-old'],
-      activeSessionIds: ['chat-old'],
-    });
     await supervisor.promoteGeneration('next');
 
     expect(supervisor.state.activeGenerationId).toBe('next');
@@ -1623,24 +1677,6 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
         },
       },
     };
-    supervisor.getDrainStatus = jest.fn().mockImplementation(generation =>
-      Promise.resolve(
-        generation.id === 'media-owner'
-          ? {
-              activeProviderInvocations: 0,
-              activeTerminalSessions: 0,
-              activeWebRtcSessions: 1,
-              activeSessionIds: ['desktop-stream-1'],
-              activeWebRtcSessionIds: ['desktop-stream-1'],
-            }
-          : {
-              activeProviderInvocations: 0,
-              activeTerminalSessions: 0,
-              activeWebRtcSessions: 0,
-              activeSessionIds: [],
-            }
-      )
-    );
     supervisor.exportRemoteSessionsFromGeneration = jest.fn().mockResolvedValue([]);
 
     await supervisor.promoteGeneration('ui-api-next');
@@ -1702,12 +1738,6 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
         },
       },
     };
-    supervisor.getDrainStatus = jest.fn().mockResolvedValue({
-      activeProviderInvocations: 0,
-      activeTerminalSessions: 0,
-      activeWebRtcSessions: 0,
-      activeSessionIds: [],
-    });
     supervisor.exportRemoteSessionsFromGeneration = jest.fn().mockResolvedValue([]);
 
     let resolved = false;
@@ -1735,7 +1765,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     expect(resolved).toBe(true);
   });
 
-  it('does not run drain telemetry or session migration before the atomic target swap', async () => {
+  it('does not migrate sessions before the atomic target swap', async () => {
     const supervisor = makeSupervisor();
     supervisor.state = {
       activeGenerationId: 'old',
@@ -1773,12 +1803,10 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
         },
       },
     };
-    supervisor.getDrainStatus = jest.fn();
     supervisor.reapDrainedGenerations = jest.fn().mockResolvedValue(undefined);
 
     await supervisor.promoteGeneration('next');
 
-    expect(supervisor.getDrainStatus).not.toHaveBeenCalled();
     expect(supervisor.reapDrainedGenerations).not.toHaveBeenCalled();
     expect(supervisor.state.generations.old.status).toBe('draining');
     expect(supervisor.state.activeGenerationId).toBe('next');
@@ -1867,7 +1895,6 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
           },
         },
       };
-      supervisor.getDrainStatus = jest.fn().mockRejectedValue(new Error('handoff unavailable'));
       supervisor.exportRemoteSessionsFromGeneration = jest.fn().mockResolvedValue([]);
       supervisor.checkGenerationHealth = jest.fn().mockResolvedValue({
         ok: true,
@@ -2646,7 +2673,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     ).resolves.toMatchObject({ id: 'active' });
     expect(supervisor.selectCaptureReadyGeneration).not.toHaveBeenCalled();
   });
-  it('pins a connected desktop WebRTC session to its draining generation until replacement', async () => {
+  it('routes a connected desktop WebRTC session to the promoted generation immediately', async () => {
     const supervisor = makeSupervisor();
     await supervisor.stateLoadPromise;
     supervisor.state = {
@@ -2684,14 +2711,6 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
         },
       },
     };
-    supervisor.getDrainStatus = jest.fn().mockResolvedValue({
-      activeProviderInvocations: 0,
-      activeTaskRuns: 0,
-      activeToolExecutions: 0,
-      activeWorkCount: 0,
-      lastProviderActivityAt: Date.now() - 60_000,
-      activeSessionIds: [],
-    });
 
     supervisor.markWebRtcPeerState('old', 'session-1', 'connected');
     await supervisor.promoteGeneration('next');
@@ -2705,7 +2724,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     const beforeReplacement = await supervisor.selectGeneration(
       request('/remote-access/api/chats/session-1/remote-desktop/webrtc/sessions/peer-1/offer')
     );
-    expect({ phase: 'before', id: beforeReplacement?.id }).toEqual({ phase: 'before', id: 'old' });
+    expect({ phase: 'before', id: beforeReplacement?.id }).toEqual({ phase: 'before', id: 'next' });
     const replacementCreation = await supervisor.selectGeneration({
       ...request('/remote-access/api/chats/session-1/remote-desktop/webrtc/sessions'),
       method: 'POST',
@@ -2714,20 +2733,13 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
       phase: 'creation',
       id: 'next',
     });
-    expect(supervisor.state.sessionPins['sessionId:session-1']).toBe('next');
     const afterReplacement = await supervisor.selectGeneration(
       request('/remote-access/api/chats/session-1/remote-desktop/webrtc/sessions/peer-1/offer')
     );
     expect({ phase: 'after', id: afterReplacement?.id }).toEqual({ phase: 'after', id: 'next' });
     await supervisor.reapDrainedGenerations(true);
-    expect(supervisor.state.generations.old.status).toBe('draining');
-
-    supervisor.markWebRtcPeerState('next', 'session-1', 'connected');
-    supervisor.markWebRtcPeerState('old', 'session-1', 'disconnected');
-    await supervisor.reapDrainedGenerations(true);
 
     expect(supervisor.state.generations.old.status).toBe('stopped');
-    expect(supervisor.state.sessionPins['sessionId:session-1']).toBe('next');
   });
   it('rolls back to the still-live stream generation when routed verification fails', async () => {
     const supervisor = makeSupervisor();
@@ -2778,13 +2790,6 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
       remoteOk: true,
       checkedAt: Date.now(),
     });
-    supervisor.getDrainStatus = jest.fn().mockResolvedValue({
-      activeProviderInvocations: 0,
-      activeTaskRuns: 0,
-      activeToolExecutions: 0,
-      activeWorkCount: 0,
-      activeSessionIds: [],
-    });
     supervisor.verifyActiveGenerationRouting = jest.fn().mockImplementation(async () => {
       await supervisor.reapDrainedGenerations(true);
       throw new Error('candidate routed verification failed');
@@ -2798,6 +2803,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     expect(supervisor.state.generations.old.status).toBe('ready');
     expect(supervisor.state.generations.candidate.status).toBe('failed');
   });
+
   it('does not keep a draining generation alive for terminal-only activity', async () => {
     const supervisor = makeSupervisor();
     await supervisor.stateLoadPromise;
@@ -2836,12 +2842,6 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     };
     supervisor.previousActiveGenerationId = null;
     supervisor.lastPromoteTimestamp = 0;
-    supervisor.getDrainStatus = jest.fn().mockResolvedValue({
-      activeProviderInvocations: 0,
-      activeTerminalSessions: 1,
-      activeWebRtcSessions: 0,
-      activeSessionIds: [],
-    });
 
     await supervisor.reapDrainedGenerations();
 
@@ -3221,7 +3221,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
       }
     }
   });
-  it('preserves a retired generation until active provider work drains', async () => {
+  it('retires a generation after the swap grace even if provider work is still reported', async () => {
     const supervisor = makeSupervisor();
     const child = { kill: jest.fn() };
     supervisor.children.set('old', child);
@@ -3258,30 +3258,16 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     };
     supervisor.previousActiveGenerationId = null;
     supervisor.lastPromoteTimestamp = 0;
-    supervisor.getDrainStatus = jest
-      .fn()
-      .mockResolvedValueOnce({
-        activeProviderInvocations: 1,
-        activeTerminalSessions: 0,
-        activeWebRtcSessions: 0,
-        activeSessionIds: ['chat-old'],
-      })
-      .mockResolvedValue({
-        activeProviderInvocations: 0,
-        activeTerminalSessions: 0,
-        activeWebRtcSessions: 0,
-        activeSessionIds: [],
-      });
-
-    await supervisor.reapDrainedGenerations();
-    expect(supervisor.state.generations.old.status).toBe('draining');
 
     await supervisor.reapDrainedGenerations();
     expect(supervisor.state.generations.old.status).toBe('stopped');
     expect(supervisor.state.sessionPins).toEqual({});
+    await expect(
+      supervisor.selectGeneration(request('/agents/root-agent/tools/execute'))
+    ).resolves.toMatchObject({ id: 'next' });
   });
 
-  it('never ages out a detached tool-only execution', async () => {
+  it('retires a detached tool-only execution after the swap grace', async () => {
     const supervisor = makeSupervisor();
     const child = { kill: jest.fn() };
     supervisor.children.set('old', child);
@@ -3311,21 +3297,13 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     };
     supervisor.previousActiveGenerationId = null;
     supervisor.lastPromoteTimestamp = 0;
-    supervisor.getDrainStatus = jest.fn().mockResolvedValue({
-      activeProviderInvocations: 0,
-      activeTaskRuns: 0,
-      activeToolExecutions: 1,
-      activeWorkCount: 1,
-      activeToolExecutionDetails: [],
-      activeSessionIds: [],
-    });
 
     await supervisor.reapDrainedGenerations();
 
-    expect(supervisor.state.generations.old.status).toBe('draining');
+    expect(supervisor.state.generations.old.status).toBe('stopped');
   });
 
-  it('continues preserving old generations when a long tool belongs to an active task', async () => {
+  it('retires a generation after the swap grace even when a long tool belongs to an active task', async () => {
     const supervisor = makeSupervisor();
     supervisor.state = {
       activeGenerationId: 'next',
@@ -3353,30 +3331,13 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     };
     supervisor.previousActiveGenerationId = null;
     supervisor.lastPromoteTimestamp = 0;
-    supervisor.getDrainStatus = jest.fn().mockResolvedValue({
-      generationScoped: true,
-      activeProviderInvocations: 0,
-      activeTaskRuns: 1,
-      activeToolExecutions: 1,
-      activeWorkCount: 2,
-      activeToolExecutionDetails: [
-        {
-          toolExecutionId: 'tool-task-owned',
-          sessionId: 'task-session',
-          toolName: 'p1_terminal',
-          action: 'run',
-          startedAt: Date.now() - 30 * 60_000,
-        },
-      ],
-      activeSessionIds: ['task-session'],
-    });
 
     await supervisor.reapDrainedGenerations();
 
-    expect(supervisor.state.generations.old.status).toBe('draining');
+    expect(supervisor.state.generations.old.status).toBe('stopped');
   });
 
-  it('preserves a legacy generation while any task run remains reported', async () => {
+  it('retires a legacy generation after the swap grace even while task runs remain reported', async () => {
     const supervisor = makeSupervisor();
     supervisor.state = {
       activeGenerationId: 'next',
@@ -3404,17 +3365,10 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     };
     supervisor.previousActiveGenerationId = null;
     supervisor.lastPromoteTimestamp = 0;
-    supervisor.getDrainStatus = jest.fn().mockResolvedValue({
-      activeProviderInvocations: 1,
-      activeProviderSessionIds: ['stale-provider-without-a-resident-record'],
-      activeTaskRuns: 3,
-      activeToolExecutions: 0,
-      activeWorkCount: 4,
-    });
 
     await supervisor.reapDrainedGenerations();
 
-    expect(supervisor.state.generations.old.status).toBe('draining');
+    expect(supervisor.state.generations.old.status).toBe('stopped');
   });
 
   it('clears every retired-generation route pin after fixed grace', async () => {
@@ -3461,16 +3415,6 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     };
     supervisor.previousActiveGenerationId = null;
     supervisor.lastPromoteTimestamp = 0;
-    supervisor.getDrainStatus = jest.fn().mockImplementation(generation =>
-      Promise.resolve({
-        activeProviderInvocations: 0,
-        activeTerminalSessions: 0,
-        activeWebRtcSessions: 1,
-        activeSessionIds: ['live-session'],
-        activeWebRtcSessionIds: ['live-session'],
-        generationId: generation.id,
-      })
-    );
 
     await supervisor.reapDrainedGenerations();
 
@@ -3519,23 +3463,15 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     };
     supervisor.previousActiveGenerationId = 'old';
     supervisor.lastPromoteTimestamp = Date.now();
-    supervisor.getDrainStatus = jest.fn().mockResolvedValue({
-      activeProviderInvocations: 0,
-      activeTerminalSessions: 0,
-      activeWebRtcSessions: 0,
-      activeSessionIds: [],
-    });
 
     await supervisor.reapDrainedGenerations();
 
-    expect(supervisor.getDrainStatus).not.toHaveBeenCalled();
     expect(supervisor.state.generations.old.status).toBe('draining');
 
     supervisor.state.generations.old.drainingSince = Date.now() - 65_000;
 
     await supervisor.reapDrainedGenerations();
 
-    expect(supervisor.getDrainStatus).toHaveBeenCalledTimes(1);
     expect(supervisor.state.generations.old.status).toBe('stopped');
   });
 
@@ -3583,12 +3519,6 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
       supervisor.previousActiveGenerationId = 'old';
       supervisor.lastPromoteTimestamp = Date.now() - 60_000;
       supervisor.children.set('old', child);
-      supervisor.getDrainStatus = jest.fn().mockResolvedValue({
-        activeProviderInvocations: 0,
-        activeTerminalSessions: 0,
-        activeWebRtcSessions: 0,
-        activeSessionIds: [],
-      });
 
       await supervisor.reapDrainedGenerations();
 
@@ -3636,7 +3566,6 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     supervisor.children.set('old', child);
     supervisor.previousActiveGenerationId = null;
     supervisor.lastPromoteTimestamp = 0;
-    supervisor.getDrainStatus = jest.fn().mockResolvedValue(null);
 
     await supervisor.reapDrainedGenerations();
 
@@ -3644,7 +3573,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     expect(supervisor.state.generations.old.status).toBe('draining');
   });
 
-  it('preserves an unreadable draining generation because provider state is unknown', async () => {
+  it('retires an unreadable draining generation after the swap grace', async () => {
     const supervisor = makeSupervisor();
     supervisor.state = {
       activeGenerationId: 'next',
@@ -3679,14 +3608,13 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     };
     supervisor.previousActiveGenerationId = null;
     supervisor.lastPromoteTimestamp = 0;
-    supervisor.getDrainStatus = jest.fn().mockResolvedValue(null);
 
     await supervisor.reapDrainedGenerations();
 
-    expect(supervisor.state.generations.old.status).toBe('draining');
+    expect(supervisor.state.generations.old.status).toBe('stopped');
   });
 
-  it('never ages out an unreadable draining generation', async () => {
+  it('does not keep an unreadable draining generation alive past the swap grace', async () => {
     const supervisor = makeSupervisor();
     supervisor.state = {
       activeGenerationId: 'next',
@@ -3715,12 +3643,10 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     };
     supervisor.previousActiveGenerationId = null;
     supervisor.lastPromoteTimestamp = 0;
-    supervisor.getDrainStatus = jest.fn().mockResolvedValue(null);
-    supervisor.unreadableDrainSince.set('old', Date.now() - 3 * 60_000);
 
     await supervisor.reapDrainedGenerations();
 
-    expect(supervisor.state.generations.old.status).toBe('draining');
+    expect(supervisor.state.generations.old.status).toBe('stopped');
   });
 
   it('does not retain a disconnected peer owner beyond fixed swap grace', async () => {
@@ -3756,13 +3682,6 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     supervisor.children.set('old', child);
     supervisor.previousActiveGenerationId = null;
     supervisor.lastPromoteTimestamp = 0;
-    supervisor.getDrainStatus = jest.fn().mockResolvedValue({
-      activeProviderInvocations: 0,
-      activeTerminalSessions: 0,
-      activeWebRtcSessions: 0,
-      activeWebRtcSessionIds: [],
-      activeSessionIds: [],
-    });
 
     await supervisor.reapDrainedGenerations();
     expect(supervisor.state.generations.old.status).toBe('stopped');
@@ -3801,14 +3720,10 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
       },
     };
     supervisor.children.set('candidate', candidateChild);
-    supervisor.getDrainStatus = jest.fn().mockResolvedValue(null);
 
     await supervisor.reapDrainedGenerations();
 
     expect(candidateChild.kill).not.toHaveBeenCalled();
-    expect(supervisor.getDrainStatus).not.toHaveBeenCalledWith(
-      supervisor.state.generations.candidate
-    );
     expect(supervisor.state.generations.candidate.status).toBe('starting');
   });
 
@@ -3901,19 +3816,10 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
       },
     };
     supervisor.children.set('candidate', candidateChild);
-    supervisor.getDrainStatus = jest.fn().mockResolvedValue({
-      activeProviderInvocations: 0,
-      activeTerminalSessions: 0,
-      activeWebRtcSessions: 0,
-      activeSessionIds: [],
-    });
 
     await supervisor.reapDrainedGenerations();
 
     expect(candidateChild.kill).not.toHaveBeenCalled();
-    expect(supervisor.getDrainStatus).not.toHaveBeenCalledWith(
-      supervisor.state.generations.candidate
-    );
     expect(supervisor.state.generations.candidate.status).toBe('ready');
 
     supervisor.persistStateDurably = jest.fn().mockResolvedValue(undefined);
@@ -4101,12 +4007,6 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
         },
       };
       supervisor.children.set('active', child);
-      supervisor.getDrainStatus = jest.fn().mockResolvedValue({
-        activeProviderInvocations: 0,
-        activeTerminalSessions: 0,
-        activeWebRtcSessions: 0,
-        activeSessionIds: [],
-      });
       supervisor.spawnGeneration = jest.fn().mockResolvedValue({
         id: 'replacement',
         appPath: '/Applications/Aglit AI.app',
@@ -4170,157 +4070,6 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     }
   });
 
-  it('does not health-replace a live generation while provider, task, or tool work is active', async () => {
-    jest.useFakeTimers();
-    try {
-      const supervisor = makeSupervisor();
-      const active = {
-        id: 'active',
-        appPath: '/Applications/Aglit AI.app',
-        mainPort: 49217,
-        remotePort: 49218,
-        pid: process.pid,
-        status: 'ready',
-        startedAt: Date.now() - 60_000,
-      };
-      supervisor.state = {
-        activeGenerationId: 'active',
-        updatedAt: Date.now(),
-        sessionPins: {},
-        generations: { active },
-      };
-      supervisor.getDrainStatus = jest.fn().mockResolvedValue({
-        activeProviderInvocations: 0,
-        activeTaskRuns: 1,
-        activeToolExecutions: 1,
-        activeWorkCount: 2,
-        activeTerminalSessions: 0,
-        activeWebRtcSessions: 0,
-        activeSessionIds: ['task-session'],
-      });
-      supervisor.spawnGeneration = jest.fn();
-
-      const failedHealth = {
-        ok: false,
-        mainOk: false,
-        remoteOk: false,
-        checkedAt: Date.now(),
-        error: 'localhost probes timed out under load',
-      };
-      await supervisor.recoverActiveGenerationAfterHealthFailure(active, failedHealth);
-      await supervisor.recoverActiveGenerationAfterHealthFailure(active, failedHealth);
-      await jest.advanceTimersByTimeAsync(90_000);
-      await supervisor.recoverActiveGenerationAfterHealthFailure(active, failedHealth);
-
-      expect(supervisor.getDrainStatus).toHaveBeenCalledWith(active, 2_500);
-      expect(supervisor.spawnGeneration).not.toHaveBeenCalled();
-    } finally {
-      jest.useRealTimers();
-    }
-  });
-
-  it('preserves a live generation when both health endpoints fail and provider state is unreadable', async () => {
-    jest.useFakeTimers();
-    try {
-      const supervisor = makeSupervisor();
-      const active = {
-        id: 'active',
-        appPath: '/Applications/Aglit AI.app',
-        mainPort: 49217,
-        remotePort: 49218,
-        pid: process.pid,
-        status: 'ready',
-        startedAt: Date.now() - 60_000,
-      };
-      supervisor.state = {
-        activeGenerationId: 'active',
-        updatedAt: Date.now(),
-        sessionPins: {},
-        generations: { active },
-      };
-      supervisor.getDrainStatus = jest.fn().mockRejectedValue(new Error('probe timed out'));
-      supervisor.spawnGeneration = jest.fn().mockResolvedValue({
-        id: 'replacement',
-        appPath: '/Applications/Aglit AI.app',
-        mainPort: 49237,
-        remotePort: 49238,
-        status: 'starting',
-        startedAt: Date.now(),
-      });
-      supervisor.waitForGenerationReady = jest.fn().mockResolvedValue({});
-      supervisor.verifyDesktopCaptureReadyBeforePromotion = jest.fn().mockResolvedValue(undefined);
-      supervisor.promoteGeneration = jest.fn().mockImplementation(async () => {
-        supervisor.state.activeGenerationId = 'replacement';
-      });
-      supervisor.reapDrainedGenerations = jest.fn().mockResolvedValue(undefined);
-
-      const failedHealth = {
-        ok: false,
-        mainOk: false,
-        remoteOk: false,
-        checkedAt: Date.now(),
-        error: 'localhost probes timed out under load',
-      };
-      await supervisor.recoverActiveGenerationAfterHealthFailure(active, failedHealth);
-      await supervisor.recoverActiveGenerationAfterHealthFailure(active, failedHealth);
-      await jest.advanceTimersByTimeAsync(90_000);
-      const recoveryPromise = supervisor.recoverActiveGenerationAfterHealthFailure(
-        active,
-        failedHealth
-      );
-      await jest.advanceTimersByTimeAsync(2_000);
-      await recoveryPromise;
-
-      expect(supervisor.getDrainStatus).toHaveBeenCalledWith(active, 2_500);
-      expect(supervisor.spawnGeneration).not.toHaveBeenCalled();
-      expect(supervisor.promoteGeneration).not.toHaveBeenCalled();
-    } finally {
-      jest.useRealTimers();
-    }
-  });
-
-  it('preserves a partially reachable generation when provider state is unreadable', async () => {
-    jest.useFakeTimers();
-    try {
-      const supervisor = makeSupervisor();
-      const active = {
-        id: 'active',
-        appPath: '/Applications/Aglit AI.app',
-        mainPort: 49217,
-        remotePort: 49218,
-        pid: process.pid,
-        status: 'ready',
-        startedAt: Date.now() - 60_000,
-      };
-      supervisor.state = {
-        activeGenerationId: 'active',
-        updatedAt: Date.now(),
-        sessionPins: {},
-        generations: { active },
-      };
-      supervisor.getDrainStatus = jest.fn().mockRejectedValue(new Error('probe timed out'));
-      supervisor.spawnGeneration = jest.fn();
-
-      const failedHealth = {
-        ok: false,
-        mainOk: true,
-        remoteOk: false,
-        checkedAt: Date.now(),
-        error: 'remote health probe timed out',
-      };
-      for (let attempt = 0; attempt < 5; attempt += 1) {
-        await supervisor.recoverActiveGenerationAfterHealthFailure(active, failedHealth);
-      }
-      await jest.advanceTimersByTimeAsync(120_000);
-      await supervisor.recoverActiveGenerationAfterHealthFailure(active, failedHealth);
-
-      expect(supervisor.getDrainStatus).toHaveBeenCalledWith(active, 2_500);
-      expect(supervisor.spawnGeneration).not.toHaveBeenCalled();
-    } finally {
-      jest.useRealTimers();
-    }
-  });
-
   it('does not restart the active generation on brief remote-only health failures', async () => {
     jest.useFakeTimers();
     try {
@@ -4344,12 +4093,6 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
       supervisor.spawnGeneration = jest.fn();
       supervisor.waitForGenerationReady = jest.fn();
       supervisor.promoteGeneration = jest.fn();
-      supervisor.getDrainStatus = jest.fn().mockResolvedValue({
-        activeProviderInvocations: 0,
-        activeTerminalSessions: 0,
-        activeWebRtcSessions: 0,
-        activeSessionIds: [],
-      });
 
       const failedHealth = {
         ok: false,
@@ -4589,14 +4332,14 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     expect(supervisor.activeHealthFailures.has(generation.id)).toBe(false);
   });
 
-  it('rechecks the active pointer after drain telemetry before retiring a generation', async () => {
+  it('does not retire a generation that is promoted again during reap', async () => {
     const supervisor = makeSupervisor();
-    supervisor.reapOrphanGenerationProfiles = jest.fn().mockResolvedValue(undefined);
-    let resolveDrain!: (value: Record<string, unknown>) => void;
-    supervisor.getDrainStatus = jest.fn(
+    supervisor.reapUntrackedAglitAppRoots = jest.fn().mockResolvedValue(undefined);
+    let releaseCleanup!: () => void;
+    supervisor.reapOrphanGenerationProfiles = jest.fn(
       () =>
-        new Promise(resolve => {
-          resolveDrain = resolve;
+        new Promise<void>(resolve => {
+          releaseCleanup = resolve;
         })
     );
     const old = {
@@ -4630,13 +4373,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     await new Promise(resolve => setImmediate(resolve));
     supervisor.state.activeGenerationId = 'old';
     old.status = 'ready';
-    resolveDrain({
-      activeProviderInvocations: 0,
-      activeTaskRuns: 0,
-      activeToolExecutions: 0,
-      activeWebRtcSessions: 0,
-      activeSessionIds: [],
-    });
+    releaseCleanup();
     await reap;
 
     expect(supervisor.state.activeGenerationId).toBe('old');

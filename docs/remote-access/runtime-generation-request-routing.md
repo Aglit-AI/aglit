@@ -1,26 +1,18 @@
 # Runtime generation request routing
 
-Managed desktop deploys keep the previous generation alive while process-local work finishes.
-The stable supervisor routes each request by the state it needs, not merely by the presence of a
-session identifier.
+The stable supervisor has one promoted-generation pointer. Every new HTTP, websocket, SDK, MCP,
+task, stream, and input request follows that pointer. Already-proxied sockets may finish during
+the fixed 60-second swap grace; after that grace the previous Electron tree is terminated.
+Provider CLIs, MCP descendants, leftover work counters, and connected viewers do not keep
+the old runtime alive. MCP clients keep using the stable supervisor endpoint, so their target
+changes with the promoted pointer rather than with a generation-specific URL.
 
 ```mermaid
 flowchart TD
-  R[Authenticated request reaches stable supervisor] --> L{Process-local route?}
-  L -->|Yes| P{Exact live owner pin exists?}
-  P -->|Yes| O[Route to pinned generation]
-  P -->|No| A[Route to promoted generation]
-  L -->|No: durable/shared state| A
-  O --> CO[Per-generation admission accounting]
+  R[Authenticated request reaches stable supervisor] --> A[Route to promoted generation]
   A --> CA[Per-generation admission accounting]
-  CO --> H[Generation handler]
-  CA --> H
+  CA --> H[Generation handler]
 ```
-
-Process-local routes—including tool approval and live event-stream traffic—honor the exact
-generation pin because the owning process may hold an in-flight waiter. Shared durable routes use
-the promoted generation. These currently include chat-history reads, session proof/media assets,
-voice-mode persistence, and proactive-example generation.
 
 Short-request admission is tracked by a unique request id with the target generation id, method,
 path, and start time. Capacity is isolated per generation so a retired generation cannot consume
@@ -28,6 +20,6 @@ the promoted generation's request budget. Loopback supervisor status exposes the
 diagnosis; the public health surface does not expose them.
 
 `request_clarification` and `respond_to_user` are durable user-input handoffs. Once their visible
-message and waiting state are persisted, they do not retain a retired generation. A later user
-reply resumes through the persisted session lifecycle. Other active tools remain drain-blocking
-until they unregister.
+message and waiting state are persisted, a later user reply resumes through the promoted
+generation and persisted session lifecycle. In-flight MCP/SDK calls are not failed because the
+runtime changed; they continue against the promoted supervisor target.

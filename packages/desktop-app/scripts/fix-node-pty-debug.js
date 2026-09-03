@@ -49,7 +49,13 @@ function patchNodePtyRuntimeSources(nodePtyPackagePath) {
 function stagePatchedNodePtyRuntimeSources(sourcePackagePath, targetPackagePath) {
   fs.rmSync(targetPackagePath, { recursive: true, force: true });
   fs.mkdirSync(path.dirname(targetPackagePath), { recursive: true });
-  fs.cpSync(sourcePackagePath, targetPackagePath, { recursive: true });
+  // Preserve relative links exactly. Node's default cp behavior rewrites a relative symlink to
+  // its absolute source path, which leaves an app bundle pointing back into the build checkout
+  // and makes macOS codesign reject the staged bundle.
+  fs.cpSync(sourcePackagePath, targetPackagePath, {
+    recursive: true,
+    verbatimSymlinks: true,
+  });
   patchNodePtyRuntimeSources(targetPackagePath);
 
   const requiredRelativePaths = [
@@ -193,6 +199,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  patchNodePtyRuntimeSources,
   patchNodePtyAsarPathRewrites,
   resolveNodePtyPackagePath,
   stagePatchedNodePtyRuntimeSources,

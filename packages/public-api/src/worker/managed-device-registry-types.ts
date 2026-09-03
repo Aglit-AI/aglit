@@ -70,6 +70,10 @@ export type ManagedRegistryDeviceSpecs = {
   };
 };
 
+export type ManagedRegistryMacosVmOptimizations = {
+  disableWifiDaemon?: boolean;
+};
+
 export type ManagedDeviceRegistryEntry = {
   deviceId?: string;
   deviceName: string;
@@ -90,6 +94,7 @@ export type ManagedDeviceRegistryEntry = {
   emailTaskTriggers?: ManagedRegistryEmailTaskTriggers;
   iosDevices?: ManagedRegistryIosDevice[];
   vmName?: string;
+  macosVmOptimizations?: ManagedRegistryMacosVmOptimizations;
   remoteAccessAllowedEmailPatterns?: string[];
   workspaces?: ManagedRegistryWorkspace[];
   deviceIdentity?: ManagedRegistryDeviceIdentity;
@@ -214,6 +219,14 @@ const normalizeFlatDevice = (value: unknown): ManagedDeviceRegistryEntry | null 
       : {}),
     ...(normalizeOptionalString(record.vmName)
       ? { vmName: normalizeOptionalString(record.vmName) }
+      : {}),
+    ...(record.macosVmOptimizations && typeof record.macosVmOptimizations === 'object'
+      ? {
+          macosVmOptimizations: {
+            disableWifiDaemon:
+              (record.macosVmOptimizations as Record<string, unknown>).disableWifiDaemon === true,
+          },
+        }
       : {}),
     remoteAccessAllowedEmailPatterns: normalizeStringArray(record.remoteAccessAllowedEmailPatterns),
     workspaces: Array.isArray(record.workspaces)

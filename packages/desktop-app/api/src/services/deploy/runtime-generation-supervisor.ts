@@ -25,38 +25,8 @@ import {
   MANAGED_CHROME_EXTENSION_UPDATE_PORT,
   type ManagedChromeExtensionMetadata,
 } from './managed-chrome-extension';
-import { countDrainBlockingToolExecutions } from './runtime-drain-accounting';
 
 type GenerationStatus = 'starting' | 'ready' | 'draining' | 'stopped' | 'failed';
-
-type RuntimeDrainStatus = {
-  generationScoped?: boolean;
-  activeProviderInvocations: number;
-  activeTaskRuns?: number;
-  activeToolExecutions?: number;
-  activeWorkCount?: number;
-  lastProviderActivityAt?: number;
-  activeToolExecutionDetails?: Array<{
-    toolExecutionId: string;
-    sessionId: string;
-    toolName: string | null;
-    action: string | null;
-    startedAt: number;
-  }>;
-  activeProviderSessionIds?: string[];
-  activeSessionIds?: string[];
-  activeWebRtcSessions?: number;
-  activeWebRtcSessionIds?: string[];
-};
-
-const countRuntimeActiveWork = (status: RuntimeDrainStatus): number => {
-  const reportedToolExecutions = Math.max(0, status.activeToolExecutions ?? 0);
-  const normalizedToolExecutions = countDrainBlockingToolExecutions(status);
-  const reportedTotal =
-    status.activeWorkCount ??
-    (status.activeProviderInvocations || 0) + (status.activeTaskRuns || 0) + reportedToolExecutions;
-  return Math.max(0, reportedTotal - reportedToolExecutions + normalizedToolExecutions);
-};
 
 type RuntimeGeneration = {
   id: string;
@@ -868,17 +838,12 @@ const terminateProcessTree = async (
     }
   }
   await waitForPidsToExit(pids, forceAfterMs);
-  for (const pid of pids) {
-    if (!isPidAlive(pid)) {
-      continue;
-    }
-    try {
-      process.kill(pid, 'SIGKILL');
-    } catch {
-      // Already gone or not killable.
-    }
+  const remainingPids = pids.filter(isPidAlive);
+  if (remainingPids.length > 0) {
+    console.warn(
+      `[DeploySupervisor] Graceful process-tree shutdown timed out; preserving live pids ${remainingPids.join(', ')}`
+    );
   }
-  await waitForPidsToExit(pids, 500);
 };
 
 const terminateCloudflaredDescendants = async (rootPid: number | undefined): Promise<void> => {
@@ -903,15 +868,11 @@ const terminateCloudflaredDescendants = async (rootPid: number | undefined): Pro
     }
   }
   await waitForPidsToExit(tunnelPids, 1500);
-  for (const pid of tunnelPids) {
-    if (!isPidAlive(pid)) {
-      continue;
-    }
-    try {
-      process.kill(pid, 'SIGKILL');
-    } catch {
-      // Already gone or not killable.
-    }
+  const remainingPids = tunnelPids.filter(isPidAlive);
+  if (remainingPids.length > 0) {
+    console.warn(
+      `[DeploySupervisor] Cloudflare tunnel did not exit after SIGTERM; preserving live pids ${remainingPids.join(', ')}`
+    );
   }
 };
 
@@ -973,17 +934,12 @@ const terminateCloudflaredConnectorPids = async (pids: number[]): Promise<void> 
     }
   }
   await waitForPidsToExit(uniquePids, 1500);
-  for (const pid of uniquePids) {
-    if (!isPidAlive(pid)) {
-      continue;
-    }
-    try {
-      process.kill(pid, 'SIGKILL');
-    } catch {
-      // Already gone or not killable.
-    }
+  const remainingPids = uniquePids.filter(isPidAlive);
+  if (remainingPids.length > 0) {
+    console.warn(
+      `[DeploySupervisor] Cloudflare connector did not exit after SIGTERM; preserving live pids ${remainingPids.join(', ')}`
+    );
   }
-  await waitForPidsToExit(uniquePids, 500);
 };
 
 const terminateStaleSupervisorCloudflareConnectors = async (options: {
@@ -1060,26 +1016,6 @@ const fetchOk = async (url: string, timeoutMs = HEALTH_TIMEOUT_MS): Promise<bool
     return response.ok;
   } catch {
     return false;
-  } finally {
-    clearTimeout(timeout);
-  }
-};
-
-const fetchJson = async <T>(url: string, timeoutMs = HEALTH_TIMEOUT_MS): Promise<T | null> => {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
-  timeout.unref?.();
-  try {
-    const response = await fetch(url, {
-      signal: controller.signal,
-      headers: { Accept: 'application/json' },
-    });
-    if (!response.ok) {
-      return null;
-    }
-    return (await response.json()) as T;
-  } catch {
-    return null;
   } finally {
     clearTimeout(timeout);
   }
@@ -1209,15 +1145,10 @@ const runProcess = async (
     let settled = false;
     let timedOut = false;
     const timeout =
-      options.timeoutMs && options.timeoutMs > 0
+          options.timeoutMs && options.timeoutMs > 0
         ? setTimeout(() => {
             timedOut = true;
             child.kill('SIGTERM');
-            setTimeout(() => {
-              if (!settled && isPidAlive(child.pid)) {
-                child.kill('SIGKILL');
-              }
-            }, 1500).unref?.();
           }, options.timeoutMs)
         : null;
     timeout?.unref?.();
@@ -1781,7 +1712,6 @@ export class RuntimeGenerationSupervisor {
   private activeRecoveryPromise: Promise<void> | null = null;
   private promotionInFlightGenerationId: string | null = null;
   private readonly generationHealthChecks = new Map<string, Promise<RuntimeHealth>>();
-  private readonly unreadableDrainSince = new Map<string, number>();
   private readonly retiringGenerationIds = new Set<string>();
   private activeRestartAttempts: number[] = [];
   private readonly activeHealthFailures = new Map<
@@ -2279,13 +2209,12 @@ export class RuntimeGenerationSupervisor {
       }
     }
     await waitForPidsToExit(stalePids, 1500);
-    for (const pid of stalePids) {
-      try {
-        process.kill(pid, 0);
-        process.kill(pid, 'SIGKILL');
-      } catch {
-        // Already gone.
-      }
+    const remainingPids = stalePids.filter(isPidAlive);
+    if (remainingPids.length > 0) {
+      console.warn(
+        `[DeploySupervisor] Existing runtime supervisor did not exit after SIGTERM; refusing to force-kill pids ${remainingPids.join(', ')}`
+      );
+      return false;
     }
     await sleep(250);
     return true;
@@ -3255,8 +3184,8 @@ export class RuntimeGenerationSupervisor {
     }
 
     // Prefer an already-running, healthy generation over spawning another Electron runtime. This
-    // restores task scheduling and request routing atomically while preserving the wedged process
-    // as draining, including any provider children that still need to finish.
+    // restores task scheduling and request routing atomically. The previous process is labeled
+    // draining only for the bounded swap grace so already-proxied sockets can finish.
     const healthyFallback = await this.selectHealthyFallbackGeneration(failedGeneration.id, 'both');
     if (healthyFallback && this.state.activeGenerationId === failedGeneration.id) {
       console.warn(
@@ -3266,39 +3195,6 @@ export class RuntimeGenerationSupervisor {
       failedGeneration.lastError = `demoted after ${reason}`;
       this.persistState();
       return;
-    }
-
-    // A timed-out localhost health probe is not evidence that a live Electron process is safe
-    // to replace. In particular, model/provider calls deliberately outlive deploy rotations.
-    // Starting another full generation while one of those calls is active multiplies memory and
-    // CPU pressure, which can make the replacement miss the same probes and create a recovery
-    // loop. Preserve live work (and unknown work) here; an actual child exit still takes the
-    // unconditional recovery path below.
-    if (isPidAlive(failedGeneration.pid)) {
-      const protectedGenerations = Object.values(this.state.generations).filter(
-        generation =>
-          (generation.id === failedGeneration.id || generation.status === 'draining') &&
-          isPidAlive(generation.pid)
-      );
-      const drainStatuses = await Promise.all(
-        protectedGenerations.map(async generation => ({
-          generation,
-          status: await this.getDrainStatus(generation, ROUTING_HEALTH_TIMEOUT_MS).catch(
-            () => null
-          ),
-        }))
-      );
-      const activeWorkCount = drainStatuses.reduce(
-        (total, item) => total + (item.status ? countRuntimeActiveWork(item.status) : 0),
-        0
-      );
-      if (activeWorkCount > 0) {
-        this.activeHealthFailures.delete(failedGeneration.id);
-        console.warn(
-          `[DeploySupervisor] Preserving ${activeWorkCount} provider/task/tool operation(s) in ` +
-            `unhealthy generation ${failedGeneration.id} while starting a healthy replacement`
-        );
-      }
     }
 
     const existingStartingGeneration = Object.values(this.state.generations).find(
@@ -3465,7 +3361,21 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     await fs.promises.mkdir(path.dirname(immutableGenerationPath), { recursive: true });
     await removePathRecursive(incomingPath);
     await removePathRecursive(backupPath);
-    await removePathRecursive(immutableGenerationPath);
+    try {
+      // Generation bundles are immutable and may still back resumable provider processes even
+      // after the supervisor has lost their in-memory bookkeeping. lstat intentionally treats a
+      // broken symlink as occupied too; silently replacing one hid the deletion that broke every
+      // Codex resume on the affected VM.
+      await fs.promises.lstat(immutableGenerationPath);
+      throw new Error(
+        `Refusing to replace existing immutable generation path: ${immutableGenerationPath}`
+      );
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException)?.code;
+      if (code !== 'ENOENT') {
+        throw error;
+      }
+    }
 
     const isCanonicalManagedApp = shouldInstallManagedAppViaCanonicalPath(
       requestedAppPath,
@@ -3542,8 +3452,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
             }
           }
         }
-        await removePathRecursive(immutableGenerationPath);
-        await removePathRecursive(path.dirname(immutableGenerationPath));
+        // Never delete an immutable generation during rollback. A provider or native-messaging
+        // child can still have its runtime root pinned after promotion fails, and resumability is
+        // more important than reclaiming this bounded amount of disk space during a deploy.
         await removePathRecursive(incomingPath);
       },
     };
@@ -3933,19 +3844,13 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
 
   private async promoteGenerationWithRollback(id: string): Promise<PromotionOutcome> {
     const previousId = this.state.activeGenerationId;
-    const liveProviderAgentIds = await this.resolveLiveProviderMcpCanaryAgentIds(previousId);
     await this.verifyCandidateGenerationRouting(id, CANDIDATE_VERIFY_TIMEOUT_MS);
-    await this.verifyCandidateMcp(id, undefined, 'candidate', liveProviderAgentIds);
+    await this.verifyCandidateMcp(id, undefined, 'candidate');
     await this.verifyPublicCandidateCanary(id, PUBLIC_CANARY_VERIFY_TIMEOUT_MS);
     await this.verifyDesktopCaptureReadyBeforePromotion(id, previousId);
     await this.promoteGeneration(id);
     try {
-      await this.verifyCandidateMcp(
-        id,
-        this.stableRemotePort,
-        'post-promotion',
-        liveProviderAgentIds
-      );
+      await this.verifyCandidateMcp(id, this.stableRemotePort, 'post-promotion');
       // Promotion is only complete after the canonical runtime proves that a newly spawned
       // helper can capture a real frame. A helper warmed before the bundle swap can otherwise
       // leave the generation marked ready even though its next capture fails TCC.
@@ -4003,58 +3908,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
   private async verifyCandidateMcp(
     id: string,
     targetPort?: number,
-    phase: 'candidate' | 'post-promotion' = 'candidate',
-    agentIds: string[] = ['root-agent']
+    phase: 'candidate' | 'post-promotion' = 'candidate'
   ): Promise<void> {
-    for (const agentId of [...new Set(['root-agent', ...agentIds])]) {
-      await this.verifyCandidateMcpForAgent(id, agentId, targetPort, phase);
-    }
-  }
-
-  private async resolveLiveProviderMcpCanaryAgentIds(
-    generationId: string | null
-  ): Promise<string[]> {
-    if (!generationId) return ['root-agent'];
-    const generation = this.state.generations[generationId];
-    if (!generation || !this.isGenerationRoutable(generation)) return ['root-agent'];
-
-    const drainStatus = await this.getDrainStatus(generation, ROUTING_HEALTH_TIMEOUT_MS).catch(
-      () => null
-    );
-    const providerSessionIds = [...new Set(drainStatus?.activeProviderSessionIds ?? [])].filter(
-      sessionId => typeof sessionId === 'string' && sessionId.trim().length > 0
-    );
-    if (providerSessionIds.length === 0) return ['root-agent'];
-
-    const agentsRoot = path.join(PathManager.getUserDataPath(), 'agents');
-    let agentIds: string[] = [];
-    try {
-      agentIds = fs
-        .readdirSync(agentsRoot, { withFileTypes: true })
-        .filter(entry => entry.isDirectory())
-        .map(entry => entry.name);
-    } catch (error) {
-      console.warn(
-        '[DeploySupervisor] Could not enumerate live provider agents for MCP canary:',
-        error instanceof Error ? error.message : String(error)
-      );
-      return ['root-agent'];
-    }
-
-    const owners = new Set<string>(['root-agent']);
-    for (const sessionId of providerSessionIds) {
-      for (const agentId of agentIds) {
-        if (
-          fs.existsSync(
-            path.join(agentsRoot, agentId, 'sessions', sessionId, 'session-config.json')
-          )
-        ) {
-          owners.add(agentId);
-          break;
-        }
-      }
-    }
-    return [...owners];
+    await this.verifyCandidateMcpForAgent(id, 'root-agent', targetPort, phase);
   }
 
   private async verifyCandidateMcpForAgent(
@@ -4303,7 +4159,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       const remainingMs = Math.max(1, deadline - now());
       // The managed macOS cold-capture gate owns a 60-second budget. Passing only
       // half of it caused the helper to be restarted at 25-30 seconds and made the
-      // eventual candidate cleanup look like a random SIGKILL.
+      // eventual candidate cleanup look like an unexplained forced termination.
       const probeTimeoutMs = Math.min(60_000, remainingMs);
       const probeReady = await this.probeGenerationDesktopCaptureReady(generation, probeTimeoutMs);
       if (probeReady) {
@@ -5894,26 +5750,16 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     return this.reapPromise;
   }
 
-  private async getDrainStatus(
-    generation: RuntimeGeneration,
-    timeoutMs = HEALTH_TIMEOUT_MS
-  ): Promise<RuntimeDrainStatus | null> {
-    return fetchJson<RuntimeDrainStatus>(
-      `http://127.0.0.1:${generation.remotePort}/__aglit/runtime/drain-status`,
-      timeoutMs
-    );
-  }
-
   private async reapDrainedGenerationsOnce(force = false): Promise<void> {
     const activeId = this.state.activeGenerationId;
     await this.reapUntrackedAglitAppRoots('generation-reap');
     await this.reapOrphanGenerationProfiles();
 
-    // Promotion is an atomic pointer swap at the stable supervisor listener. After the short
-    // request grace, retire a generation only when its runtime confirms that it owns no active
-    // work. There is deliberately no age-based escape hatch: deploys must never terminate the
-    // process tree that owns a live provider, task, or tool execution. An unreadable status is
-    // unknown, not idle, so it also fails closed and preserves the generation indefinitely.
+    // Promotion is an atomic pointer swap at the stable supervisor listener. Already-proxied
+    // sockets may finish during GENERATION_SWAP_GRACE_MS. After that grace the old Electron
+    // tree is retired. MCP/SDK clients keep using this supervisor endpoint, so in-flight and
+    // later calls follow the promoted generation instead of pinning the old runtime. Provider
+    // CLIs, leftover work counters, and connected viewers must not extend that lifetime.
     for (const generation of Object.values(this.state.generations)) {
       if (generation.id === activeId) {
         continue;
@@ -5942,46 +5788,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         continue;
       }
 
-      if (!force && isDraining && !alreadyTerminal && !staleDetachedStart) {
-        const drainStatus = await this.getDrainStatus(generation).catch(error => {
-          console.warn(
-            `[DeploySupervisor] Could not read drain status for retired generation ${generation.id}; preserving it because active work is unknown:`,
-            error
-          );
-          return null;
-        });
-        const hasReadableProviderCount =
-          drainStatus !== null &&
-          Number.isFinite(drainStatus.activeProviderInvocations) &&
-          drainStatus.activeProviderInvocations >= 0;
-        if (!hasReadableProviderCount) {
-          if (!this.unreadableDrainSince.has(generation.id)) {
-            this.unreadableDrainSince.set(generation.id, now());
-            console.warn(
-              `[DeploySupervisor] Preserving retired generation ${generation.id}; drain status is unreadable.`
-            );
-          }
-          continue;
-        }
-
-        this.unreadableDrainSince.delete(generation.id);
-        const activeWorkCount = countRuntimeActiveWork(drainStatus);
-        if (!Number.isFinite(activeWorkCount) || activeWorkCount > 0) {
-          console.log(
-            `[DeploySupervisor] Preserving retired generation ${generation.id} with ${
-              Number.isFinite(activeWorkCount) ? activeWorkCount : 'unknown'
-            } active work item(s).`
-          );
-          continue;
-        }
-      }
-
       // Promotion is the admission handoff boundary. New HTTP, SDK, MCP, task, and stream work
-      // routes only to the promoted generation. The old process tree is retired only after the
-      // old runtime reports that all admitted work has naturally reached a terminal state. A
-      // forced reap is reserved for explicit shutdown/cleanup paths.
-      // Health/drain probes above are asynchronous. Promotion may have changed the active pointer
-      // while they were pending, so re-read the canonical state before the first destructive step.
+      // already routes only to the promoted generation. A forced reap is reserved for explicit
+      // shutdown/cleanup paths. Re-read the canonical state before the first destructive step
+      // because promotion may have changed the active pointer.
       const currentGeneration = this.state.generations[generation.id];
       const isStillRetirable =
         currentGeneration === generation &&
@@ -6009,7 +5819,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           continue;
         }
         this.children.delete(generation.id);
-        this.unreadableDrainSince.delete(generation.id);
         generation.status = 'stopped';
         generation.stoppedAt = now();
         generation.requiresReplacementWebRtcPeer = false;
@@ -6019,16 +5828,13 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           }
         }
         console.log(
-          `[DeploySupervisor] Stopped retired generation ${generation.id} after its active work drained.`
+          `[DeploySupervisor] Stopped retired generation ${generation.id} after the swap grace.`
         );
       } finally {
         this.retiringGenerationIds.delete(generation.id);
       }
     }
     this.persistState();
-    // The supervisor owns one fixed 10-second reap interval. Do not create an additional retry
-    // timer for every preserved drain: overlapping self-schedules multiply health probes and log
-    // traffic for long-running provider generations. The fixed interval performs the next check.
   }
 }
 

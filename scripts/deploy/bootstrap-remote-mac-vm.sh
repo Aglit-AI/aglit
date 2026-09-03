@@ -640,6 +640,30 @@ def seed_guest_permissions(vm_name):
         raise RuntimeError(f'Managed macOS permission setup returned no verification output for {vm_name}')
     print(f'  managed TCC permissions verified for {vm_name}: {output.splitlines()[-1]}')
 
+def apply_guest_macos_vm_optimizations(target):
+    policy = target.get('macosVmOptimizations')
+    if not isinstance(policy, dict) or policy.get('disableWifiDaemon') is not True:
+        return
+    vm_name = target.get('vmName')
+    result = tart_shell(
+        vm_name,
+        r'''
+set -e
+label="com.apple.airportd"
+sudo -n launchctl disable "system/$label"
+sudo -n launchctl bootout "system/$label" >/dev/null 2>&1 || true
+if ! sudo -n launchctl print-disabled system | /usr/bin/grep -F "\"$label\" => disabled" >/dev/null; then
+  printf 'Failed to persist disabled launchd state for %s\n' "$label" >&2
+  exit 65
+fi
+''',
+        timeout=20,
+    )
+    output = result.stdout.decode(errors='replace').strip()
+    if output:
+        print(output)
+    print(f'  disabled unused Wi-Fi daemon for {vm_name}')
+
 def bootstrap_guest_policy(vm_name):
     tart_shell(
         vm_name,
@@ -1116,6 +1140,7 @@ for target in guest_targets:
     ensure_vm_cpu_count(vm_name)
     ensure_vm_disk_size(vm_name)
     ensure_vm_running(vm_name)
+    apply_guest_macos_vm_optimizations(target)
     stop_stale_dev_runtime_port_collisions(vm_name)
     sync_vm_guest_time(vm_name)
     ensure_guest_display_capture_ready(vm_name)

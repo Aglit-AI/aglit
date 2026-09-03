@@ -3,6 +3,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+
 import {
   resolveIdentityRoot,
   restorePrivateKeyFromSecret,
@@ -33,6 +34,10 @@ type ManagedRegistryIosDevice = {
   passcode?: string;
 };
 
+type ManagedRegistryMacosVmOptimizations = {
+  disableWifiDaemon?: boolean;
+};
+
 type ManagedRegistryDevice = {
   deviceId?: string;
   deviceName: string;
@@ -52,6 +57,7 @@ type ManagedRegistryDevice = {
   };
   workspaces?: ManagedRegistryWorkspace[];
   iosDevices?: ManagedRegistryIosDevice[];
+  macosVmOptimizations?: ManagedRegistryMacosVmOptimizations;
   deviceIdentity?: ManagedRegistryDeviceIdentity;
 };
 
@@ -153,6 +159,13 @@ const normalizeDevice = (value: unknown): ManagedRegistryDevice | null => {
       ? (record.workspaces as ManagedRegistryWorkspace[])
       : [],
     iosDevices: normalizeIosDevices(record.iosDevices),
+    macosVmOptimizations:
+      record.macosVmOptimizations && typeof record.macosVmOptimizations === 'object'
+        ? {
+            disableWifiDaemon:
+              (record.macosVmOptimizations as Record<string, unknown>).disableWifiDaemon === true,
+          }
+        : undefined,
     deviceIdentity:
       record.deviceIdentity && typeof record.deviceIdentity === 'object'
         ? (record.deviceIdentity as ManagedRegistryDeviceIdentity)
@@ -370,6 +383,7 @@ if (command === 'resolve-windows') {
         requireAnywhereAccessTwoFactor: normalizeManagedRequireTwoFactor(device),
         managedWorkspaceIds: normalizeWorkspaceIds(device),
         iosDevices: device.iosDevices ?? [],
+        macosVmOptimizations: device.macosVmOptimizations ?? {},
         deviceIdentity: identity,
       };
     });
@@ -382,7 +396,8 @@ if (command === 'resolve-windows') {
         resolveRolloutHostDns(device) === resolveRolloutHostDns(selectedDevice) &&
         ((normalizedDeviceId && device.deviceId === normalizedDeviceId) ||
           (normalizedHostId &&
-            (device.dns === normalizedHostId || resolveRolloutHostDns(device) === normalizedHostId)))
+            (device.dns === normalizedHostId ||
+              resolveRolloutHostDns(device) === normalizedHostId)))
     )
     .map(device => {
       const privateKeyBase64 = loadPrivateKeyBase64(device);

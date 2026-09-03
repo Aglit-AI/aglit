@@ -71,6 +71,9 @@ test('stages packaged node-pty sources without the unsafe helper rewrite', t => 
     fs.mkdirSync(path.dirname(sourcePath), { recursive: true });
     fs.writeFileSync(sourcePath, relativePath === 'package.json' ? '{"name":"node-pty"}' : 'x');
   }
+  const releasePath = path.join(sourcePackage, 'build', 'Release');
+  fs.mkdirSync(releasePath, { recursive: true });
+  fs.symlinkSync('Release', path.join(sourcePackage, 'build', 'Debug'), 'dir');
 
   const stagedPaths = stagePatchedNodePtyRuntimeSources(sourcePackage, stagedPackage);
 
@@ -84,4 +87,6 @@ test('stages packaged node-pty sources without the unsafe helper rewrite', t => 
   const packagedHelperPath =
     '/Applications/Aglit AI.app/Contents/Resources/app.asar.unpacked/node_modules/node-pty/prebuilds/darwin-arm64/spawn-helper';
   assert.equal(executePatchedSource(stagedRuntime, packagedHelperPath), packagedHelperPath);
+  const stagedDebugPath = path.join(stagedPackage, 'build', 'Debug');
+  assert.equal(fs.readlinkSync(stagedDebugPath), 'Release');
 });
