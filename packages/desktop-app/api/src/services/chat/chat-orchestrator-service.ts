@@ -1840,7 +1840,7 @@ export const cleanupMissingSessionProviderInvocation = (
     terminatePersistedInvocationPid(pid);
     console.warn(
       `[ProviderInvocationRegistry] Signaled provider with missing session path stream=${record.streamId} ` +
-        `session=${sessionId || 'unknown'} pid=${pid ?? 'none'}; preserving drain ownership until exit`
+        `session=${sessionId || 'unknown'} pid=${pid ?? 'none'}; preserving ownership until exit`
     );
     return false;
   }

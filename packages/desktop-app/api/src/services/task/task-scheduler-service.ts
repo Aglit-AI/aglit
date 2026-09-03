@@ -3841,9 +3841,9 @@ export class TaskSchedulerService {
     }
 
     // The persisted invocation registry is shared across supervised generations. A newly
-    // promoted scheduler can briefly have a cold/incomplete resident cache while a provider pinned
-    // to a draining generation is still healthy. Consult the exact canonical task session on disk
-    // before launching another run so deploy handoff cannot create duplicate durable rows.
+    // promoted scheduler can briefly have a cold/incomplete resident cache. Consult the exact
+    // canonical task session on disk before launching another run so deploy handoff cannot
+    // create duplicate durable rows.
     if (linkedChatSessionId && this.isPersistedProviderInvocationAlive(linkedChatSessionId)) {
       return true;
     }
@@ -3922,24 +3922,6 @@ export class TaskSchedulerService {
       });
     }
     return activeRunCount;
-  }
-
-  /**
-   * Deployment drain accounting is intentionally stricter than scheduler capacity accounting.
-   * A long-running orchestration remains live between provider/tool turns even after the short
-   * launch-reservation TTL, so every unreleased in-memory run blocks generation reaping.
-   */
-  public getDrainBlockingRunCount(): number {
-    let inMemoryCount = 0;
-    for (const value of this.runningTaskCounts.values()) {
-      inMemoryCount += Math.max(0, value);
-    }
-    // `getActiveRunCount()` intentionally discovers providers and task processes across every
-    // managed generation so scheduler admission cannot start duplicates. Drain ownership is
-    // different: each generation must report only orchestration it launched and still owns.
-    // Counting cross-generation residents here makes every old generation see the active
-    // generation's tasks and therefore prevents any generation from ever reaping.
-    return inMemoryCount;
   }
 
   private isScheduledTaskSession(sessionId: string): boolean {

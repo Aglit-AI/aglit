@@ -23,21 +23,21 @@ to a replacement provider. After a provider exits, the periodic restart-resource
 any bridge whose parent is no longer that live provider. The promoted generation then uses the
 persisted native Codex resume id to spawn a new provider process, which creates a fresh MCP stdio
 bridge and binds it to the stable localhost HTTP supervisor. Automatic Codex recovery runs in
-managed generations, but only the currently promoted generation may dispatch it; draining
-generations fail closed and leave recovery to the promoted owner.
+managed generations, but only the currently promoted generation may dispatch it. The previous
+generation leaves recovery to the promoted owner after the swap grace.
 
 ## Retirement invariants
 
 The stable supervisor has one promoted-generation pointer. Promotion atomically moves all new
 HTTP, websocket, SDK, MCP, task, stream, and input admissions to that target. Requests are never
-rediscovered or pinned back onto a draining generation, and the proxy does not reject work based
+rediscovered or pinned back onto the previous generation, and the proxy does not reject work based
 on a per-generation backlog counter.
 
 The previous generation receives one fixed 60-second grace for sockets and responses that were
 already in flight. The supervisor then terminates and verifies the complete old process tree.
 Provider and task continuation is recovered from durable session, native-resume, task, approval,
-and todo state by the promoted generation; stale activity counters, unreadable drain probes,
-connected viewers, provider CLIs, and MCP descendants cannot extend the old Electron runtime's
+and todo state by the promoted generation; stale activity counters, connected viewers,
+provider CLIs, and MCP descendants cannot extend the old Electron runtime's
 lifetime. MCP clients continue using the stable supervisor endpoint, so their target changes with
 the promoted pointer rather than with a durable generation-specific URL.
 

@@ -20,13 +20,9 @@ sequenceDiagram
   Stable->>Stage: Start candidate generation
   Stable->>Stage: Verify API, alias, and capture readiness
   Stable-->>Deploy: Commit active-generation pointer
-  Stable->>Active: Keep connected WebRTC session routes pinned
-  loop Until provider work and desktop peers finish
-    Stable->>Active: Read loopback drain status
-    Active-->>Stable: Active provider/task/tool work
-    Active-->>Stable: Renderer reports WebRTC peer state
-  end
-  Stable->>Active: Stop only after work drains and peers migrate/disconnect
+  Stable->>Active: Route new MCP/SDK/HTTP to the promoted generation
+  Stable->>Active: Keep already-proxied sockets for 60s
+  Stable->>Active: Stop the previous Electron tree
 ```
 
 Operational invariants:
@@ -53,10 +49,10 @@ Operational invariants:
   requested generation and controller fingerprint, rechecking the stable public alias, and
   persisting the recovered generation path. Stale stdout and a healthy prior generation never
   count as promotion success.
-- A generation swap never terminates a live Codex/provider invocation. The retired generation
-  remains routed and running until its runtime reports zero active provider invocations and its
-  captured process tree contains no provider CLI, MCP bridge, or provider-owned tool descendant.
-  Process-tree residency is a fail-closed backstop for stale or incomplete drain telemetry.
+- A generation swap does not cancel in-flight MCP/SDK/HTTP requests. New requests follow the
+  promoted supervisor pointer immediately. Already-proxied sockets get a 60-second grace, then
+  the previous Electron tree is terminated. Provider CLIs and leftover work counters do not
+  keep the old runtime alive.
 - Provider startup applies the immutable terminal-security snapshot persisted in the session
   before consulting mutable profile storage. Legacy sessions without a snapshot may resolve their
   referenced profile, but a current session must not block launch on profile-store initialization
@@ -66,10 +62,9 @@ Operational invariants:
   present. A packaged runtime without `rg` keeps native search disabled and uses the normal MCP
   file-search path; config generation must never request a native hook that session preparation
   could not materialize.
-- A connected desktop WebRTC session pins its signaling routes to the generation that owns its
-  renderer peer. Promotion marks that generation as awaiting replacement and the reaper preserves
-  it while the peer remains connected; a replacement connection moves the route pin atomically,
-  and a disconnected owner becomes eligible for ordinary drain cleanup.
+- A connected desktop WebRTC session continues on already-open sockets during the 60-second
+  swap grace. New signaling follows the promoted generation. After the grace the previous
+  renderer is retired; the persistent publisher is not generation-scoped.
 - A transient WebRTC `disconnected` state does not release that pin. The renderer keeps ownership
   through its ICE recovery grace and reports disconnection only when the grace expires; stale
   capture-track callbacks are ignored when a replacement host already owns the session.
@@ -79,8 +74,7 @@ Operational invariants:
 - The desktop publisher is not generation-scoped. Ordinary UI/API rotations preserve the same
   publisher process and Cloudflare track identity; it rotates only when the publisher-specific
   build fingerprint changes.
-- Unreadable drain state is treated as unknown rather than idle for a bounded 30-minute safety
-  window, with 15-second retries. A forced administrative reap remains an explicit override.
+- A forced administrative reap remains an explicit override of the 60-second swap grace.
 - Build children run at low priority with a bounded run/pause duty cycle. Pre-build load above
   0.75 per logical CPU waits rather than competing with a serving canary runtime.
 - Managed UI builds allow 20 minutes by default so governor pause time cannot turn a protected,

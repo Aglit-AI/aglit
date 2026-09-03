@@ -75,7 +75,7 @@ describe('SqliteStorageBackend', () => {
     await expect(second.get('tasks', 'task:49')).resolves.toEqual({ index: 49 });
   });
 
-  it('retries a durable transaction when a draining generation outlives busy_timeout', async () => {
+  it('retries a durable transaction when a writer outlives busy_timeout', async () => {
     const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sqlite-storage-busy-'));
     const databasePath = path.join(userData, 'storage-v2.sqlite');
     const backend = createBackend(userData);

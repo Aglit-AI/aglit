@@ -51,18 +51,12 @@ import {
 } from '@aglit-ai/types';
 import { AgentManagementService } from './services/agent/agent-management-service';
 import { ChatHistoryService } from './services/chat/chat-history-service';
-import {
-  getDrainBlockingProviderInvocations,
-  getLastProviderRegistryActivityAt,
-  resumePausedSession,
-} from './services/chat/chat-orchestrator-service';
+import { resumePausedSession } from './services/chat/chat-orchestrator-service';
 import { PendingUserMessageService } from './services/chat/pending-user-message-service';
 import { SessionTodoService } from './services/chat/session-todo-service';
 import { ComputerMetricsService } from './services/core/computer-metrics-service';
 import { FileStorageManager } from './services/core/file-storage-manager';
 import { WindowRecordingService } from './services/core/window/window-recording-service';
-import { filterDrainBlockingToolExecutions } from './services/deploy/runtime-drain-accounting';
-import { TaskSchedulerService } from './services/task/task-scheduler-service';
 import { TaskService } from './services/task/task-service';
 import { resolveAglitReferenceAccessByReferenceId } from './services/package/aglit-reference-api-key-service';
 import { resolveManagedWorkspacePrimaryAgentId } from './services/workspace/workspace-service';
@@ -2858,82 +2852,10 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       });
     }
   });
-  app.get('/__aglit/runtime/drain-status', (req: any, res: any) => {
-    const remoteAddress = String(req.socket?.remoteAddress || '');
-    const forwardedFor = String(req.headers?.['x-forwarded-for'] || '');
-    const isLoopback =
-      remoteAddress === '127.0.0.1' ||
-      remoteAddress === '::1' ||
-      remoteAddress === '::ffff:127.0.0.1' ||
-      forwardedFor === '127.0.0.1' ||
-      forwardedFor === '::1';
-    if (!isLoopback) {
-      return res.status(404).json({ error: 'Not Found' });
-    }
-
-    // Provider/user-wait state is durable. Only live work that cannot be resumed by a promoted
-    // generation may retain this generation.
-    const activeProviderInvocations = getDrainBlockingProviderInvocations();
-    let activeTaskRuns = 0;
-    let activeToolExecutions = 0;
-    let activeToolExecutionDetails: ReturnType<
-      AgentManagementService['getActiveToolExecutionSummaries']
-    > = [];
-    try {
-      activeTaskRuns = container.resolve(TaskSchedulerService).getDrainBlockingRunCount();
-    } catch (error) {
-      console.warn('[RemoteAccess] Unable to read active task runs for drain status:', error);
-      return res.status(503).json({
-        error: 'active_work_state_unavailable',
-        generationId: process.env.AGLIT_DEPLOY_GENERATION_ID || null,
-      });
-    }
-    try {
-      const agentManagementService =
-        container.resolve<AgentManagementService>('AgentManagementService');
-      activeToolExecutionDetails = filterDrainBlockingToolExecutions(
-        agentManagementService.getActiveToolExecutionSummaries()
-      );
-      activeToolExecutions = activeToolExecutionDetails.length;
-    } catch (error) {
-      console.warn('[RemoteAccess] Unable to read active tool executions for drain status:', error);
-      return res.status(503).json({
-        error: 'active_work_state_unavailable',
-        generationId: process.env.AGLIT_DEPLOY_GENERATION_ID || null,
-      });
-    }
-    const activeProviderSessionIds = new Set<string>();
-    const activeSessionIds = new Set<string>();
-    activeProviderInvocations.forEach(invocation => {
-      if (invocation.streamId) activeProviderSessionIds.add(invocation.streamId);
-      if (invocation.sessionId) activeProviderSessionIds.add(invocation.sessionId);
-    });
-    activeProviderSessionIds.forEach(sessionId => activeSessionIds.add(sessionId));
-    return res.json({
-      generationScoped: true,
-      activeProviderInvocations: activeProviderInvocations.length,
-      activeTaskRuns,
-      activeToolExecutions,
-      activeToolExecutionDetails,
-      activeWorkCount: activeProviderInvocations.length + activeTaskRuns + activeToolExecutions,
-      lastProviderActivityAt: getLastProviderRegistryActivityAt(),
-      activeTerminalSessions: 0,
-      activeWebRtcSessions: 0,
-      activeRemoteSessions: 0,
-      activeProviderSessionIds: [...activeProviderSessionIds],
-      activeTerminalSessionIds: [],
-      activeSessionIds: [...activeSessionIds],
-      activeWebRtcSessionIds: [],
-      generationId: process.env.AGLIT_DEPLOY_GENERATION_ID || null,
-      timestamp: new Date().toISOString(),
-    });
-  });
-
   // Loopback-only endpoints for supervisor generation carry-over of remote E2E sessions.
   // These allow the supervisor to migrate active remote session state (including the
-  // server ECDH private key material) from a draining generation to the new active one.
-  // Once migrated + pins updated, the old gen can fully drain and stop; the new gen
-  // continues the live remote-access E2E sessions seamlessly.
+  // server ECDH private key material) from the previous generation to the new active one
+  // during the swap grace. The new gen continues live remote-access E2E sessions.
   const isLocalRequest = (r: any) => {
     const ra = String(r.socket?.remoteAddress || '');
     const ff = String(r.headers?.['x-forwarded-for'] || '');

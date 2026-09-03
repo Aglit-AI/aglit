@@ -335,8 +335,8 @@ bounded compatibility path, not a second stream identity or automation stack.
 The MCP stdio bridge and task-launched Codex
 processes likewise use the supervisor-owned stable HTTP endpoint. The supervisor starts and health
 checks a candidate on private ports, atomically changes its in-memory current target, gives
-already-proxied requests a fixed 15-second overlap, and then stops the old generation regardless of
-drain telemetry. New localhost SDK requests never follow chat/session routing pins and never
+already-proxied requests a fixed 60-second overlap, and then stops the old generation.
+New localhost SDK requests never follow chat/session routing pins and never
 discover generation-specific ports from `deploy.json`.
 IPC remains an explicitly requested compatibility mode only.
 

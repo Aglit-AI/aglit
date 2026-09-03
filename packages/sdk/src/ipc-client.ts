@@ -589,9 +589,9 @@ class PersistentIpcConnection {
       latest.endpoint !== this.config.endpoint ||
       latest.token !== this.config.token
     ) {
-      // Keep accepted work on the draining generation alive. If that generation exits, the
-      // socket close rejects the request and the retry path reloads this config. A subsequent
-      // request may continue over the old socket until the active work has settled.
+      // Keep in-flight IPC requests alive across sdk-ipc.json rotation. If the old
+      // generation exits, the socket close rejects the request and the retry path reloads
+      // this config against the promoted supervisor.
       if (this.pendingResponses.size > 0) {
         return;
       }

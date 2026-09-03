@@ -441,7 +441,7 @@ test('does not replay handler-level tool 404 responses', async () => {
   }
 });
 
-test('retries a read-only browser tool after a draining generation returns 504', async () => {
+test('retries a read-only browser tool after the previous generation returns 504', async () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sdk-http-browser-handoff-'));
   const configPath = path.join(tempDir, 'sdk-ipc.json');
   fs.writeFileSync(configPath, JSON.stringify({ token: 'browser-handoff-test-token' }));

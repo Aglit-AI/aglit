@@ -1685,7 +1685,6 @@ describe('TaskSchedulerService polling interval', () => {
     jest.spyOn(service as any, 'getLiveTaskProcessSessionIds').mockReturnValue(new Set());
 
     expect((service as any).getActiveRunCount()).toBe(1);
-    expect((service as any).getDrainBlockingRunCount()).toBe(0);
   });
 
   it('does not retry a task while a previous provider session for the same ticket is still active', async () => {
@@ -6798,7 +6797,6 @@ describe('TaskSchedulerService chat task session routing', () => {
     expect((service as any).runningTaskKeyCounts.has(singleFlightKey)).toBe(false);
     expect((service as any).hasActiveRun(task.id)).toBe(false);
     expect((service as any).hasActiveRunForKey(singleFlightKey)).toBe(false);
-    expect((service as any).getDrainBlockingRunCount()).toBe(0);
   });
 
   it('denies queue admission when the configured durable agent is not registered', async () => {

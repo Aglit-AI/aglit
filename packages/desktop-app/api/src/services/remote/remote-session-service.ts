@@ -1841,9 +1841,8 @@ export class RemoteSessionService {
 
   /**
    * Export active remote sessions (including server ECDH private key material) for supervisor
-   * to carry over to a new generation. Allows the draining gen to fully stop once its other
-   * work is done, while the new gen continues the live remote E2E sessions.
-   * (Called only over loopback by the local supervisor.)
+   * to carry over to a new generation during the swap grace, so the new gen can continue live
+   * remote E2E sessions. (Called only over loopback by the local supervisor.)
    */
   async exportActiveRemoteSessionsForCarryOver(): Promise<StoredSession[]> {
     await this.ensureInitialized();
@@ -1853,7 +1852,7 @@ export class RemoteSessionService {
   }
 
   /**
-   * Import remote sessions + key material carried over from a draining generation.
+   * Import remote sessions + key material carried over from the previous generation.
    * Pre-populates the encryption cache so the new gen can serve E2E immediately.
    */
   async importRemoteSessionsForCarryOver(sessions: StoredSession[]): Promise<number> {
@@ -1930,9 +1929,8 @@ export class RemoteSessionService {
   }
 
   /**
-   * After carry-over, prune the migrated sessions from this (old/draining) gen so that
-   * its drain-status no longer reports them as live work, allowing clean drain/reap
-   * once other activities finish. The key material and state now live in the new gen.
+   * After carry-over, prune the migrated sessions from this previous generation.
+   * The key material and state now live in the new gen.
    */
   async pruneMigratedRemoteSessions(sessionIds: string[]): Promise<void> {
     await this.ensureInitialized();
@@ -2052,8 +2050,8 @@ export class RemoteSessionService {
    *
    * Called on lookup miss so that a repair/bootstrap (which does ECDH + persist
    * on whichever gen handled the auth request) makes the resulting session
-   * immediately usable for encrypted follow-ups even if routing or drain hands
-   * the next request to a different generation that initialized earlier.
+   * immediately usable for encrypted follow-ups even if the next request lands
+   * on a different generation that initialized earlier.
    */
   private async refreshSessionsFromStorage(): Promise<void> {
     try {
@@ -2125,7 +2123,7 @@ export class RemoteSessionService {
    * Merge device encryption keys (the device-based source of truth) from the shared
    * on-disk store. Called on crypto miss so a key bootstrap/repair done by one gen
    * (writing deviceKeys under the fingerprint) is immediately usable by another gen
-   * that may receive the follow-up encrypted request (post-deploy promote, drain, etc).
+   * that may receive the follow-up encrypted request after a deploy promote.
    */
   private async refreshDeviceKeysFromStorage(): Promise<void> {
     try {
