@@ -3,7 +3,10 @@
 const fs = require('fs');
 const path = require('path');
 const yaml = require('yaml');
-const { runOpenApiTypescript } = require('./run-openapi-typescript');
+const {
+  generateOpenApiTypescriptContent,
+  writeFileIfChanged,
+} = require('./run-openapi-typescript');
 
 const rootDir = path.resolve(__dirname, '..', '..');
 const schemaPath = path.join(rootDir, 'packages/types/schema/public-api.openapi.yaml');
@@ -51,7 +54,7 @@ function ensureGeneratedHeader(filePath, header) {
     return;
   }
 
-  fs.writeFileSync(filePath, `${normalizedHeader}${withoutExistingHeader}`);
+  writeFileIfChanged(filePath, `${normalizedHeader}${withoutExistingHeader}`);
 }
 
 function toClientPath(openApiPath) {
@@ -300,9 +303,7 @@ function generateTypes() {
   }
 
   ensureDirectoryExists(outputPath);
-  runOpenApiTypescript({ rootDir, schemaPath, outputPath });
-
-  const generatedContent = fs.readFileSync(outputPath, 'utf8');
+  const generatedContent = generateOpenApiTypescriptContent({ rootDir, schemaPath });
   const spec = yaml.parse(fs.readFileSync(schemaPath, 'utf8'));
   const routeDefinitions = buildRouteDefinitions(spec);
   const exposureConfig = readPublicApiClientExposureConfig(spec);
@@ -460,30 +461,30 @@ ${clientRouteTypeMetadata
 } as const satisfies Record<keyof GeneratedPublicApiRoutes, GeneratedPublicApiRouteSpec>;
 `;
 
-  if (!generatedContent.includes('Helper Types for Public API Path Inference')) {
-    fs.writeFileSync(outputPath, generatedContent + helperTypes);
-  } else {
-    fs.writeFileSync(
-      outputPath,
-      generatedContent.replace(
+  const generatedTypesWithHelpers = !generatedContent.includes(
+    'Helper Types for Public API Path Inference'
+  )
+    ? generatedContent + helperTypes
+    : generatedContent.replace(
         /\/\/ ============================================================================\n\/\/ Helper Types for Public API Path Inference[\s\S]*$/,
         helperTypes.trimStart()
-      )
-    );
-  }
+      );
+  const publicApiTypesChanged = writeFileIfChanged(outputPath, generatedTypesWithHelpers);
 
   ensureDirectoryExists(publicApiClientGeneratedOutputPath);
-  fs.writeFileSync(publicApiClientGeneratedOutputPath, generatedClientRoutes);
+  const clientRoutesChanged = writeFileIfChanged(
+    publicApiClientGeneratedOutputPath,
+    generatedClientRoutes
+  );
   ensureGeneratedHeader(publicApiClientIndexPath, PUBLIC_API_CLIENT_INDEX_HEADER);
 
-  console.log('[sync-public-api-types] Generated Public API types at:', outputPath);
   console.log(
-    '[sync-public-api-types] Generated public-api-client route types at:',
-    publicApiClientGeneratedOutputPath
+    `[sync-public-api-types] Public API types ${publicApiTypesChanged ? 'updated' : 'already current'}:`,
+    outputPath
   );
   console.log(
-    '[sync-public-api-types] Updated public-api-client index header at:',
-    publicApiClientIndexPath
+    `[sync-public-api-types] Public API client routes ${clientRoutesChanged ? 'updated' : 'already current'}:`,
+    publicApiClientGeneratedOutputPath
   );
 }
 

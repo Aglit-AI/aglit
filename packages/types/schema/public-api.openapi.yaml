@@ -626,7 +626,7 @@ paths:
             minLength: 1
       responses:
         '200':
-          description: Ready same-scope publisher source.
+          description: Ready same-scope publisher source or an authenticated pending state.
           content:
             application/json:
               schema:
@@ -639,12 +639,6 @@ paths:
                 $ref: '#/components/schemas/PublicApiErrorResponse'
         '403':
           description: The authenticated user cannot access the requested device.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PublicApiErrorResponse'
-        '404':
-          description: No ready publisher exists for the exact scope.
           content:
             application/json:
               schema:
@@ -2716,12 +2710,21 @@ components:
           items:
             $ref: '#/components/schemas/RemoteDesktopRealtimeOrchestrationSession'
     RemoteDesktopRealtimeViewerSourceResponse:
+      oneOf:
+        - $ref: '#/components/schemas/RemoteDesktopRealtimeViewerSourceReadyResponse'
+        - $ref: '#/components/schemas/RemoteDesktopRealtimeViewerSourcePendingResponse'
+    RemoteDesktopRealtimeViewerSourceReadyResponse:
       type: object
       additionalProperties: false
       required:
+        - status
         - publisherSessionId
         - videoTrackName
       properties:
+        status:
+          type: string
+          enum:
+            - ready
         publisherSessionId:
           type: string
         videoTrackName:
@@ -2729,6 +2732,28 @@ components:
         cursorDataChannelName:
           type: string
           description: Present when the ready publisher exposes a local cursor DataChannel.
+    RemoteDesktopRealtimeViewerSourcePendingResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - status
+        - error
+        - message
+        - retryAfterMs
+      properties:
+        status:
+          type: string
+          enum:
+            - pending
+        error:
+          type: string
+          enum:
+            - publisher_not_ready
+        message:
+          type: string
+        retryAfterMs:
+          type: integer
+          minimum: 100
     PublicApiErrorResponse:
       type: object
       additionalProperties: false
