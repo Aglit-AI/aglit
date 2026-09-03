@@ -21,11 +21,19 @@ const TRUNCATED_META_ALLOWLIST = new Set([
   'tabId',
   'targetTabId',
   'streamId',
+  'appId',
   'provider',
   'mode',
   'searchMode',
 ]);
-const ROUTING_ID_KEYS = ['tabId', 'targetTabId', 'windowId', 'streamId', 'sessionId'] as const;
+const ROUTING_ID_KEYS = [
+  'tabId',
+  'targetTabId',
+  'windowId',
+  'streamId',
+  'sessionId',
+  'appId',
+] as const;
 const FULL_RESPONSE_RETENTION_MAX_FILES = 200;
 const FULL_RESPONSE_RETENTION_MAX_BYTES = 50 * 1024 * 1024;
 // Never duplicate an arbitrarily large tool payload into the session. Large browser DOM and
@@ -65,19 +73,57 @@ const asRoutingId = (value: unknown): string | undefined => {
   return undefined;
 };
 
+const NESTED_ROUTING_SOURCE_KEYS = ['target', 'result'] as const;
+
+const collectRoutingIdsFromRecord = (
+  target: Record<string, string>,
+  source: unknown,
+  depth = 0
+): void => {
+  if (!isRecord(source) || depth > 4) {
+    return;
+  }
+  for (const key of ROUTING_ID_KEYS) {
+    if (target[key] !== undefined) {
+      continue;
+    }
+    const value = asRoutingId(source[key]);
+    if (value) {
+      target[key] = value;
+    }
+  }
+  for (const nestedKey of NESTED_ROUTING_SOURCE_KEYS) {
+    collectRoutingIdsFromRecord(target, source[nestedKey], depth + 1);
+  }
+};
+
+const parseJsonRecord = (text: string): Record<string, unknown> | undefined => {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) {
+    return undefined;
+  }
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    return isRecord(parsed) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 const extractRoutingTarget = (result: CallToolResult): Record<string, string> => {
   const target: Record<string, string> = {};
   const structured = isRecord(result.structuredContent) ? result.structuredContent : {};
-  const structuredTarget = isRecord(structured.target) ? structured.target : {};
   const meta = isRecord(result._meta) ? result._meta : {};
-  for (const key of ROUTING_ID_KEYS) {
-    for (const source of [structuredTarget, structured, meta]) {
-      if (target[key] !== undefined) {
+  collectRoutingIdsFromRecord(target, structured);
+  collectRoutingIdsFromRecord(target, meta);
+  if (Array.isArray(result.content)) {
+    for (const item of result.content) {
+      if (!item || item.type !== 'text' || typeof item.text !== 'string') {
         continue;
       }
-      const value = asRoutingId(source[key]);
-      if (value) {
-        target[key] = value;
+      const parsed = parseJsonRecord(item.text);
+      if (parsed) {
+        collectRoutingIdsFromRecord(target, parsed);
       }
     }
   }
@@ -493,8 +539,13 @@ export class McpStdioResponseSizeLimiter {
       }
     }
     const withRoutingPrefix = (body: string): string => {
-      const tabId = routingTarget.tabId;
-      if (!routingPrefix || (tabId && body.includes(tabId))) {
+      if (!routingPrefix) {
+        return body;
+      }
+      const missing = ROUTING_ID_KEYS.filter(
+        key => routingTarget[key] && !body.includes(routingTarget[key])
+      );
+      if (missing.length === 0) {
         return body;
       }
       return `${routingPrefix}${body}`;

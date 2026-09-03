@@ -256,6 +256,139 @@ describe('McpStdioResponseSizeLimiter', () => {
     expect(Buffer.byteLength(JSON.stringify(result), 'utf8')).toBeLessThanOrEqual(20480);
   });
 
+  it('preserves nested custom-tool routing ids when truncating oversized JSON results', async () => {
+    const tabId = '694851765';
+    const windowId = '694851740';
+    const result = await limiter.apply(
+      {
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              action: 'invoke',
+              success: true,
+              toolId: 'custom_web_chatgpt',
+              result: {
+                success: true,
+                response: 'X'.repeat(150_000),
+                tabId,
+                windowId,
+              },
+            }),
+          },
+        ],
+        isError: false,
+        _meta: {
+          action: 'invoke',
+          giantBlob: 'Y'.repeat(10_000),
+        },
+      } as any,
+      {
+        agentId: 'root-agent',
+        sessionId: 'session-123',
+        sessionPath: tempDir,
+        toolId: 'p1_custom',
+        action: 'invoke',
+      }
+    );
+
+    const text = String(getResultContent(result)[0]?.text ?? '');
+    expect(text).toContain(`tabId=${tabId}`);
+    expect(text).toContain(`windowId=${windowId}`);
+    expect(result._meta?.tabId).toBe(tabId);
+    expect(result._meta?.windowId).toBe(windowId);
+    expect(Buffer.byteLength(JSON.stringify(result), 'utf8')).toBeLessThanOrEqual(20480);
+  });
+
+  it('preserves desktop window and app ids when truncating oversized accessibility results', async () => {
+    const result = await limiter.apply(
+      {
+        content: [
+          {
+            type: 'text',
+            text: 'Accessibility tree for Chrome',
+          },
+          {
+            type: 'text',
+            text: JSON.stringify({ nodes: 'X'.repeat(150_000) }),
+          },
+        ],
+        isError: false,
+        _meta: {
+          action: 'accessibility-tree',
+          appId: 'com.google.Chrome',
+          windowId: '101',
+        },
+      } as any,
+      {
+        agentId: 'root-agent',
+        sessionId: 'session-123',
+        sessionPath: tempDir,
+        toolId: 'p1_desktop',
+        action: 'accessibility',
+      }
+    );
+
+    const text = String(getResultContent(result)[0]?.text ?? '');
+    expect(text).toContain('windowId=101');
+    expect(text).toContain('appId=com.google.Chrome');
+    expect(result._meta?.windowId).toBe('101');
+    expect(result._meta?.appId).toBe('com.google.Chrome');
+    expect(Buffer.byteLength(JSON.stringify(result), 'utf8')).toBeLessThanOrEqual(20480);
+  });
+
+  it('preserves terminal window ids when truncating oversized view results', async () => {
+    const result = await limiter.apply(
+      {
+        content: [{ type: 'text', text: `**Output**\n${'line\n'.repeat(20_000)}` }],
+        isError: false,
+        _meta: {
+          action: 'view',
+          windowId: 'term-42',
+          sessionId: 'session-123',
+        },
+      } as any,
+      {
+        agentId: 'root-agent',
+        sessionId: 'session-123',
+        sessionPath: tempDir,
+        toolId: 'p1_terminal',
+        action: 'view',
+      }
+    );
+
+    const text = String(getResultContent(result)[0]?.text ?? '');
+    expect(text).toContain('windowId=term-42');
+    expect(result._meta?.windowId).toBe('term-42');
+    expect(result._meta?.sessionId).toBe('session-123');
+    expect(Buffer.byteLength(JSON.stringify(result), 'utf8')).toBeLessThanOrEqual(20480);
+  });
+
+  it('preserves camera stream ids when truncating oversized capture results', async () => {
+    const result = await limiter.apply(
+      {
+        content: [{ type: 'text', text: `Captured frames\n${'frame\n'.repeat(20_000)}` }],
+        isError: false,
+        _meta: {
+          action: 'capture',
+          streamId: 'camera-7',
+        },
+      } as any,
+      {
+        agentId: 'root-agent',
+        sessionId: 'session-123',
+        sessionPath: tempDir,
+        toolId: 'p1_camera',
+        action: 'capture',
+      }
+    );
+
+    const text = String(getResultContent(result)[0]?.text ?? '');
+    expect(text).toContain('streamId=camera-7');
+    expect(result._meta?.streamId).toBe('camera-7');
+    expect(Buffer.byteLength(JSON.stringify(result), 'utf8')).toBeLessThanOrEqual(20480);
+  });
+
   it('returns the original result when stdio size limiting is disabled', async () => {
     const original = {
       content: [{ type: 'text', text: 'hello' }],

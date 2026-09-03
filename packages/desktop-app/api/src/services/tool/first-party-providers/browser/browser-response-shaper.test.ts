@@ -70,7 +70,21 @@ describe('shapeBrowserActionResponse', () => {
       ...actionMeta,
     });
     expect(shaped.content).toHaveLength(2);
+    expect(shaped.content?.[0]).toEqual({
+      type: 'text',
+      text: 'Original action outcome (tabId=42, windowId=window-1)',
+    });
     expect(shaped.content?.filter(item => item.type === 'resource_link')).toHaveLength(1);
+    expect(shaped.structuredContent).toMatchObject({
+      action,
+      success: true,
+      target: {
+        sessionId: 'session-1',
+        windowId: 'window-1',
+        tabId: 42,
+      },
+      imageAssetUri: proofUri,
+    });
     expect(JSON.stringify(shaped)).not.toMatch(
       /beforeFrame|afterFrame|latestFramePath|latestFrameHostPath|capture|appIcon|localPath|"tabs"|"result"/
     );
@@ -105,7 +119,35 @@ describe('shapeBrowserActionResponse', () => {
     expect(shaped._meta).toMatchObject({ action, success: true });
     expect(serialized).not.toContain('"tabs"');
     expect(serialized).not.toContain('"result"');
-    expect(serialized.length).toBeLessThan(JSON.stringify(noisyResult(meta)).length / 2);
+    expect(serialized.length).toBeLessThan(JSON.stringify(noisyResult(meta)).length);
+  });
+
+  it('keeps switch-tab proof across repeated provider shaping', () => {
+    const first = shapeBrowserActionResponse(
+      'switch_tab',
+      noisyResult({
+        action: 'switch_tab',
+        tabId: 52,
+        tabIndex: 3,
+        title: 'Mail',
+        url: 'https://mail.example/',
+      })
+    );
+    const second = shapeBrowserActionResponse('switch_tab', first);
+
+    expect(second._meta).toMatchObject({
+      action: 'switch_tab',
+      success: true,
+      imageAssetUri: proofUri,
+    });
+    expect(second.structuredContent).toMatchObject({
+      action: 'switch_tab',
+      success: true,
+      imageAssetUri: proofUri,
+    });
+    expect(second.content?.filter(item => item.type === 'resource_link')).toEqual([
+      expect.objectContaining({ uri: proofUri }),
+    ]);
   });
 
   it('drops recorded steps while retaining the recording artifact and counts', () => {
@@ -178,6 +220,15 @@ describe('shapeBrowserActionResponse', () => {
     expect(shaped).toEqual({
       content: [{ type: 'text', text: 'Browser click failed: target disappeared' }],
       isError: true,
+      structuredContent: {
+        action: 'click',
+        success: false,
+        target: {
+          windowId: 'window-1',
+          tabId: 42,
+          error: 'target disappeared',
+        },
+      },
       _meta: {
         action: 'click',
         success: false,

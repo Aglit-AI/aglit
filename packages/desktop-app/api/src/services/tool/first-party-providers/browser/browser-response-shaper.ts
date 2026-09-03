@@ -108,6 +108,19 @@ const copyDefined = (
   }
 };
 
+const formatActionRoutingSuffix = (source: Record<string, unknown>): string => {
+  const tabId = source.tabId ?? source.targetTabId;
+  const windowId = source.windowId;
+  const parts: string[] = [];
+  if (tabId !== undefined && tabId !== null && String(tabId).trim() !== '') {
+    parts.push(`tabId=${String(tabId)}`);
+  }
+  if (windowId !== undefined && windowId !== null && String(windowId).trim() !== '') {
+    parts.push(`windowId=${String(windowId)}`);
+  }
+  return parts.length > 0 ? ` (${parts.join(', ')})` : '';
+};
+
 const buildActionSummary = (
   action: string,
   source: Record<string, unknown>,
@@ -150,13 +163,24 @@ const buildActionSummary = (
     }${source.recordingPath ? `; saved to ${String(source.recordingPath)}` : ''}.`;
   }
 
-  return (Array.isArray(result.content) ? result.content : []).find(
+  const base = (Array.isArray(result.content) ? result.content : []).find(
     item =>
       isRecord(item) &&
       item.type === 'text' &&
       asNonEmptyString(item.text) &&
       !String(item.text).startsWith('Proof imageAssetUri:')
   )?.text as string | undefined;
+  if (!base) {
+    return undefined;
+  }
+  const suffix = formatActionRoutingSuffix(source);
+  if (!suffix) {
+    return base;
+  }
+  if (tabId !== undefined && tabId !== null && base.includes(String(tabId))) {
+    return base;
+  }
+  return `${base}${suffix}`;
 };
 
 /**
@@ -213,9 +237,24 @@ export const shapeBrowserActionResponse = (
     });
   }
 
+  const target: Record<string, unknown> = {};
+  copyDefined(
+    target,
+    meta,
+    COMMON_META_KEYS.filter(key => key !== 'frameError')
+  );
+  const structuredContent: Record<string, unknown> = {
+    action,
+    success: result.isError !== true,
+    ...(Object.keys(target).length > 0 ? { target } : {}),
+    ...(proofUri ? { imageAssetUri: proofUri } : {}),
+    ...(meta.frameError !== undefined ? { frameError: meta.frameError } : {}),
+  };
+
   return {
     content,
     isError: result.isError === true,
+    structuredContent,
     _meta: meta,
   };
 };

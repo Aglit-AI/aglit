@@ -170,6 +170,42 @@ describe('shapeBrowserReadResponse', () => {
     });
   });
 
+  it('includes window ids in list_windows summaries', () => {
+    const shaped = shapeBrowserReadResponse(
+      baseResult('list_windows', {
+        windows: [
+          {
+            browserWindowId: 7,
+            totalTabs: 2,
+            activeTabId: 42,
+            activeTabTitle: 'Aglit Workspace',
+          },
+        ],
+        totalWindows: 1,
+      }),
+      { action: 'list_windows' }
+    );
+
+    expect(shaped.content?.[0]).toEqual({
+      type: 'text',
+      text: 'Found 1 browser window(s).\nwindowIds: 7\n- windowId=7 tabs=2 activeTabId=42 Aglit Workspace',
+    });
+  });
+
+  it('includes routing ids on query_dom summaries', () => {
+    const shaped = shapeBrowserReadResponse(
+      baseResult('query_dom', {
+        queryDom: { matches: [{ text: 'Hello' }], returnedCount: 1 },
+      }),
+      { action: 'query_dom' }
+    );
+
+    expect(shaped.content?.[0]).toEqual({
+      type: 'text',
+      text: 'DOM query returned 1 match(es) (tabId=42, windowId=window-1).',
+    });
+  });
+
   it.each(['query_dom', 'execute_javascript', 'view_logs'])(
     'is idempotent for already-shaped %s results',
     action => {

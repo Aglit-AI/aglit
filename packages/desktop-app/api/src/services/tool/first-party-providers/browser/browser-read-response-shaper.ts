@@ -101,6 +101,36 @@ const formatTabInventory = (tabs: unknown): string => {
   return `\ntabIds: ${ids.join(', ')}\n${lines.join('\n')}`;
 };
 
+const formatWindowInventory = (windows: unknown): string => {
+  if (!Array.isArray(windows) || windows.length === 0) {
+    return '';
+  }
+  const ids = windows.map((window, index) => {
+    const record = isRecord(window) ? window : {};
+    return (
+      asId(record.browserWindowId) ?? asId(record.windowId) ?? asId(record.id) ?? String(index)
+    );
+  });
+  const lines = windows.map((window, index) => {
+    const record = isRecord(window) ? window : {};
+    const windowId =
+      asId(record.browserWindowId) ?? asId(record.windowId) ?? asId(record.id) ?? String(index);
+    const tabCount = typeof record.totalTabs === 'number' ? ` tabs=${record.totalTabs}` : '';
+    const activeTabId = asId(record.activeTabId);
+    const activeTabPart = activeTabId ? ` activeTabId=${activeTabId}` : '';
+    const title =
+      typeof record.activeTabTitle === 'string' && record.activeTabTitle.trim()
+        ? ` ${record.activeTabTitle.trim()}`
+        : '';
+    const url =
+      typeof record.activeTabUrl === 'string' && record.activeTabUrl.trim()
+        ? ` ${record.activeTabUrl.trim()}`
+        : '';
+    return `- windowId=${windowId}${tabCount}${activeTabPart}${title}${url}`;
+  });
+  return `\nwindowIds: ${ids.join(', ')}\n${lines.join('\n')}`;
+};
+
 const copyDefined = (
   source: Record<string, unknown>,
   keys: readonly string[]
@@ -244,19 +274,19 @@ const summarize = (action: BrowserReadAction, value: unknown): string => {
     case 'list_tabs':
       return `Found ${typeof result.totalTabs === 'number' ? result.totalTabs : 0} browser tab(s).${formatTabInventory(result.tabs)}`;
     case 'list_windows':
-      return `Found ${typeof result.totalWindows === 'number' ? result.totalWindows : 0} browser window(s).`;
+      return `Found ${typeof result.totalWindows === 'number' ? result.totalWindows : 0} browser window(s).${formatWindowInventory(result.windows)}`;
     case 'list_history':
       return `Returned ${typeof result.returnedResults === 'number' ? result.returnedResults : 0} browser history item(s).`;
     case 'view':
       return `Captured the browser view${formatRoutingSuffix(result)}.`;
     case 'query_dom':
-      return `DOM query returned ${typeof result.returnedCount === 'number' ? result.returnedCount : 0} match(es).`;
+      return `DOM query returned ${typeof result.returnedCount === 'number' ? result.returnedCount : 0} match(es)${formatRoutingSuffix(result)}.`;
     case 'execute_javascript':
-      return 'JavaScript execution completed.';
+      return `JavaScript execution completed${formatRoutingSuffix(result)}.`;
     case 'view_logs':
-      return `Returned ${Array.isArray(result.entries) ? result.entries.length : 0} browser log entr${Array.isArray(result.entries) && result.entries.length === 1 ? 'y' : 'ies'}.`;
+      return `Returned ${Array.isArray(result.entries) ? result.entries.length : 0} browser log entr${Array.isArray(result.entries) && result.entries.length === 1 ? 'y' : 'ies'}${formatRoutingSuffix(result)}.`;
     case 'view_assets':
-      return `Returned ${typeof result.returnedCount === 'number' ? result.returnedCount : 0} browser asset(s).`;
+      return `Returned ${typeof result.returnedCount === 'number' ? result.returnedCount : 0} browser asset(s)${formatRoutingSuffix(result)}.`;
   }
 };
 
