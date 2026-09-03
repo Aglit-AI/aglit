@@ -510,9 +510,7 @@ export class PlaywrightBrowserProvider {
   private static nextAvailablePort = PlaywrightBrowserProvider.REMOTE_DEBUG_PORT;
   private static readonly activeDebuggingPorts: Set<number> = new Set();
   private static portLock: Promise<void> = Promise.resolve();
-  private static readonly IDLE_TIMEOUT_MS = 30_000; // 30 seconds - disconnect to stop "debugging" message
   private static readonly PROFILE_HISTORY_SAVE_DEBOUNCE_MS = 2_500;
-  private idleCheckInterval: NodeJS.Timeout;
 
   private sessionPorts: Map<string, number> = new Map();
   private profileSessionHistory: Map<string, Map<string, BrowserProfileSessionRecord>> = new Map();
@@ -550,37 +548,6 @@ export class PlaywrightBrowserProvider {
   ) {
     this.storageManager = storageManager;
     console.log('🔧 [BrowserService] Initialized with StorageManager integration');
-    // Check for idle sessions every 10 seconds
-    this.idleCheckInterval = setInterval(() => this.checkIdleSessions(), 10_000);
-    this.idleCheckInterval.unref();
-  }
-
-  private checkIdleSessions(): void {
-    const now = Date.now();
-    for (const session of this.sessions.values()) {
-      if (
-        now - session.lastActivity > PlaywrightBrowserProvider.IDLE_TIMEOUT_MS &&
-        this.shouldSuspendSessionWhenIdle(session)
-      ) {
-        this.suspendSession(session);
-      }
-    }
-  }
-
-  protected shouldSuspendSessionWhenIdle(session: BrowserSession): boolean {
-    return !this.isElectronAutomationRuntime(session.runtime);
-  }
-
-  private suspendSession(session: BrowserSession): void {
-    // Close idle browser sessions to stop "debugging your browser" message
-    const sessionId = session.internalSessionId;
-    console.log(
-      `🔌 [BrowserService] Closing idle browser session ${sessionId} after ${PlaywrightBrowserProvider.IDLE_TIMEOUT_MS / 1000}s of inactivity`
-    );
-    // Use closeSession but don't await - fire and forget during idle check
-    this.closeSession(sessionId, session.agentId).catch(error => {
-      console.warn(`⚠️ [BrowserService] Failed to close idle session ${sessionId}:`, error);
-    });
   }
 
   private normalizeBrowserId(windowId: string | undefined): string {

@@ -130,7 +130,7 @@ The tab is now active and ready for interaction. Use other browser tools to inte
           windowId,
           appId,
           appIcon,
-          action: 'switch',
+          action: 'switch_tab',
           tabIndex,
           tabId,
           url: result.url,

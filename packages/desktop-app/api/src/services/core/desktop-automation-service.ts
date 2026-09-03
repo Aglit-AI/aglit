@@ -53,6 +53,24 @@ if (!(globalThis as any)[recordingRegistryKey]) {
   (globalThis as any)[recordingRegistryKey] = sharedRecordingRegistry;
 }
 
+type HmrDisposableDesktopService = {
+  disposeForHmr: () => void;
+};
+const desktopServiceRegistry = globalThis as typeof globalThis & {
+  __AGLIT_DESKTOP_SERVICE_INSTANCES__?: Set<HmrDisposableDesktopService>;
+};
+const desktopServiceInstances =
+  desktopServiceRegistry.__AGLIT_DESKTOP_SERVICE_INSTANCES__ ??
+  new Set<HmrDisposableDesktopService>();
+desktopServiceRegistry.__AGLIT_DESKTOP_SERVICE_INSTANCES__ = desktopServiceInstances;
+
+/** Dispose every live instance, including service graphs orphaned by earlier HMR reloads. */
+export function disposeAllDesktopServiceInstances(): void {
+  for (const service of Array.from(desktopServiceInstances)) {
+    service.disposeForHmr();
+  }
+}
+
 const DEVICE_LATEST_FRAME_AGENT_ID = 'root-agent';
 const DEVICE_LATEST_FRAME_SESSION_ID = 'device-latest-frame';
 const DEVICE_LATEST_FRAME_RELATIVE_PATH = ['desktop', 'latest.png'];
@@ -420,7 +438,9 @@ export class DesktopService {
   private readonly streamErrorCounts = new Map<string, number>();
   private recordingLivenessSweepHandle: NodeJS.Timeout | null = null;
   private deviceThumbnailCaptureHandle: NodeJS.Timeout | null = null;
+  private deviceThumbnailInitialCaptureHandle: NodeJS.Timeout | null = null;
   private deviceThumbnailCaptureInFlight = false;
+  private disposedForHmr = false;
 
   private getCaptureIntervalMs(
     key: string,
@@ -448,6 +468,7 @@ export class DesktopService {
     @inject(StreamStateRepository) liveStreamStateService?: StreamStateRepository,
     @inject(WindowManagementService) windowManagementService?: WindowManagementService
   ) {
+    desktopServiceInstances.add(this);
     this.storageManager = storageManager;
     this.desktopCapturerService =
       desktopCapturerService ??
@@ -586,7 +607,7 @@ export class DesktopService {
   }
 
   private startRecordingLivenessSweep(): void {
-    if (this.recordingLivenessSweepHandle) {
+    if (this.disposedForHmr || this.recordingLivenessSweepHandle) {
       return;
     }
 
@@ -597,6 +618,8 @@ export class DesktopService {
   }
 
   private async sweepInactiveRecordings(): Promise<void> {
+    if (this.disposedForHmr) return;
+
     let changed = false;
 
     for (const [sessionId, recording] of Array.from(this.recordings.entries())) {
@@ -620,7 +643,7 @@ export class DesktopService {
   }
 
   private startDeviceThumbnailCaptureLoop(): void {
-    if (this.deviceThumbnailCaptureHandle) {
+    if (this.disposedForHmr || this.deviceThumbnailCaptureHandle) {
       return;
     }
     if (process.platform === 'win32' && process.env.AGLIT_MANAGED_DEVICE === '1') {
@@ -638,11 +661,19 @@ export class DesktopService {
       DesktopService.DEVICE_THUMBNAIL_CAPTURE_INTERVAL_MS
     );
     this.deviceThumbnailCaptureHandle.unref?.();
-    setTimeout(capture, 15000).unref?.();
+    this.deviceThumbnailInitialCaptureHandle = setTimeout(() => {
+      this.deviceThumbnailInitialCaptureHandle = null;
+      capture();
+    }, 15000);
+    this.deviceThumbnailInitialCaptureHandle.unref?.();
   }
 
   private async captureLatestDeviceDesktopThumbnail(): Promise<void> {
-    if (this.deviceThumbnailCaptureInFlight || !this.desktopCapturerService) {
+    if (
+      this.disposedForHmr ||
+      this.deviceThumbnailCaptureInFlight ||
+      !this.desktopCapturerService
+    ) {
       return;
     }
 
@@ -3689,6 +3720,37 @@ export class DesktopService {
         await this.stopDesktopStream(agentId, sessionId, streamId);
       }
     }
+  }
+
+  /** Stop background work before HMR discards this service graph. */
+  disposeForHmr(): void {
+    if (this.disposedForHmr) return;
+    this.disposedForHmr = true;
+
+    if (this.recordingLivenessSweepHandle) {
+      clearInterval(this.recordingLivenessSweepHandle);
+      this.recordingLivenessSweepHandle = null;
+    }
+    if (this.deviceThumbnailCaptureHandle) {
+      clearInterval(this.deviceThumbnailCaptureHandle);
+      this.deviceThumbnailCaptureHandle = null;
+    }
+    if (this.deviceThumbnailInitialCaptureHandle) {
+      clearTimeout(this.deviceThumbnailInitialCaptureHandle);
+      this.deviceThumbnailInitialCaptureHandle = null;
+    }
+
+    for (const handle of this.desktopStreamCaptureLoopHandles.values()) {
+      if (handle) clearTimeout(handle);
+    }
+    this.desktopStreamCaptureLoopHandles.clear();
+    this.desktopStreamCaptureLoopTokens.clear();
+    this.captureCache.clear();
+    this.activeDesktopStreams.clear();
+    this.interactiveStreams.clear();
+    this.pausedDesktopStreams.clear();
+    this.alwaysOnDesktopStreams.clear();
+    desktopServiceInstances.delete(this);
   }
 
   /**

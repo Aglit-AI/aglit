@@ -133,6 +133,7 @@ export class BrowserViewTool extends BaseBrowserTool {
       sessionId,
       agentId,
       windowId,
+      tabId: this.getTabId(args),
       browserProfileId: args?.browserProfileId,
       suppressControlIndicator:
         context?.suppressControlIndicator === true || context?.isRemoteSession === true,

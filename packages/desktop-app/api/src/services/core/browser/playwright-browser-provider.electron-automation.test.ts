@@ -27,9 +27,6 @@ interface PrivatePlaywrightBrowserProvider extends PlaywrightBrowserProvider {
     contexts: Array<{ pages: () => Array<{ url: () => string }> }>,
     appIdHint?: string
   ): { context: { pages: () => Array<{ url: () => string }> }; page: { url: () => string } } | null;
-  shouldSuspendSessionWhenIdle(session: {
-    runtime: 'chrome' | 'electron-automation' | 'aglit-self';
-  }): boolean;
 }
 
 const createProvider = (): PrivatePlaywrightBrowserProvider =>
@@ -134,11 +131,4 @@ describe('PlaywrightBrowserProvider electron-automation config selection', () =>
     expect(selected?.page).toBe(rendererPage);
   });
 
-  it('does not idle-suspend electron automation sessions', () => {
-    const provider = createProvider();
-
-    expect(provider.shouldSuspendSessionWhenIdle({ runtime: 'electron-automation' })).toBe(false);
-    expect(provider.shouldSuspendSessionWhenIdle({ runtime: 'aglit-self' })).toBe(false);
-    expect(provider.shouldSuspendSessionWhenIdle({ runtime: 'chrome' })).toBe(true);
-  });
 });

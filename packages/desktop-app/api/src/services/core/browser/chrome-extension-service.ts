@@ -307,9 +307,7 @@ export class ChromeExtensionService {
    * Get the path to the shared secret file
    */
   private getSecretFilePath(): string {
-    return this.storageManager.getFullFilePath([SECRET_FILE_NAME], {
-      ensureDirectory: false,
-    });
+    return path.join(this.getNativeHostUserDataPath(), SECRET_FILE_NAME);
   }
 
   private getNativeHostDebugInfo(): {
@@ -597,6 +595,35 @@ export class ChromeExtensionService {
     ];
   }
 
+  private isChromeProcessRunning(): boolean {
+    try {
+      if (process.platform === 'darwin') {
+        execFileSync('/usr/bin/pgrep', ['-x', 'Google Chrome'], { stdio: 'ignore' });
+        return true;
+      }
+
+      if (process.platform === 'win32') {
+        const output = execFileSync('tasklist.exe', ['/FI', 'IMAGENAME eq chrome.exe', '/NH'], {
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'ignore'],
+        });
+        return /\bchrome\.exe\b/i.test(output);
+      }
+
+      for (const processName of ['chrome', 'google-chrome', 'chromium', 'chromium-browser']) {
+        try {
+          execFileSync('pgrep', ['-x', processName], { stdio: 'ignore' });
+          return true;
+        } catch {
+          // Continue through the known browser process names.
+        }
+      }
+    } catch {
+      return false;
+    }
+    return false;
+  }
+
   private async bootstrapChromeWindowForExtension(
     reason: string,
     preferredUrl?: string
@@ -612,6 +639,18 @@ export class ChromeExtensionService {
     }
 
     const preferredProfile = this.resolvePreferredProfileDirectoryForExtension();
+    if (!preferredProfile) {
+      console.warn(
+        `⚠️ [ChromeExtensionService] Refusing extension recovery without a verified extension-bearing Chrome profile (${reason})`
+      );
+      return false;
+    }
+    if (this.isChromeProcessRunning()) {
+      console.warn(
+        `⚠️ [ChromeExtensionService] Chrome is already running; waiting for its existing extension-bearing profile instead of launching another window (${reason})`
+      );
+      return false;
+    }
     const profileArgs = preferredProfile ? [`--profile-directory=${preferredProfile}`] : [];
     const bundledExtensionPath = this.resolveBundledExtensionPathForBootstrap();
     const extensionArgs = bundledExtensionPath ? [`--load-extension=${bundledExtensionPath}`] : [];
@@ -1780,6 +1819,10 @@ export class ChromeExtensionService {
   }
 
   private getExpectedUserDataPathForHost(): string {
+    return this.normalizePathForComparison(this.getNativeHostUserDataPath());
+  }
+
+  private getNativeHostUserDataPath(): string {
     const currentUserDataPath = PathManager.getUserDataPath();
     const normalizedCurrentUserDataPath = this.normalizePathForComparison(currentUserDataPath);
     // Smoke runtimes own isolated port ranges and must never be redirected to the shared
@@ -1791,13 +1834,16 @@ export class ChromeExtensionService {
       normalizedCurrentUserDataPath.includes('aglit-smoke-release-userdata') ||
       normalizedCurrentUserDataPath.includes('aglit smoke release userdata')
     ) {
-      return normalizedCurrentUserDataPath;
+      return currentUserDataPath;
     }
     const currentMode: NativeHostOwnerMode = this.isDevUserDataPath() ? 'dev' : 'prod';
     if (this.getNativeHostOwnerMode() === currentMode) {
-      return normalizedCurrentUserDataPath;
+      return currentUserDataPath;
     }
-    return this.normalizePathForComparison(path.join(path.dirname(currentUserDataPath), 'Aglit AI'));
+    return path.join(
+      path.dirname(currentUserDataPath),
+      this.getNativeHostOwnerMode() === 'dev' ? 'Aglit AI (Dev)' : 'Aglit AI'
+    );
   }
 
   private getNativeHostOwnerMode(): NativeHostOwnerMode {
@@ -2736,8 +2782,12 @@ export class ChromeExtensionService {
       if (platform === 'darwin' || platform === 'linux') {
         const legacyPaths = Array.from(manifestPathMap.values())
           .flat()
-          .map(manifestPath => path.join(path.dirname(manifestPath), `${LEGACY_NATIVE_HOST_NAME}.json`));
-        await Promise.all(legacyPaths.map(legacyPath => fs.promises.rm(legacyPath, { force: true })));
+          .map(manifestPath =>
+            path.join(path.dirname(manifestPath), `${LEGACY_NATIVE_HOST_NAME}.json`)
+          );
+        await Promise.all(
+          legacyPaths.map(legacyPath => fs.promises.rm(legacyPath, { force: true }))
+        );
       } else if (platform === 'win32') {
         const legacyManifestPath = path.join(
           this.storageManager.getFullFilePath(['chrome-native-host'], { ensureDirectory: true }),
@@ -2746,7 +2796,9 @@ export class ChromeExtensionService {
         await fs.promises.rm(legacyManifestPath, { force: true });
         for (const hive of ['HKCU', 'HKLM']) {
           try {
-            await execAsync(`reg delete \"${hive}\\Software\\Google\\Chrome\\NativeMessagingHosts\\${LEGACY_NATIVE_HOST_NAME}\" /f`);
+            await execAsync(
+              `reg delete \"${hive}\\Software\\Google\\Chrome\\NativeMessagingHosts\\${LEGACY_NATIVE_HOST_NAME}\" /f`
+            );
           } catch {
             // Missing migration key is the expected steady state.
           }

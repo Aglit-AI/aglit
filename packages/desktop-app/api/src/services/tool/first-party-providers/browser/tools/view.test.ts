@@ -74,6 +74,14 @@ describe('BrowserViewTool', () => {
     );
 
     expect(runResult.result.isError).toBe(false);
+    expect(browserService.ensureSessionForAgent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionId: 'session-1',
+        agentId: 'agent-1',
+        windowId: 'ext-session-1',
+        tabId: undefined,
+      })
+    );
     expect(browserService.screenshot).toHaveBeenCalledWith(
       'session-1',
       expect.stringContaining('/tmp/aglit-session/browsers/ext-session-1/screenshots/view-'),
@@ -85,5 +93,65 @@ describe('BrowserViewTool', () => {
     expect(runResult.result._meta?.tabId).toBe(644951655);
     expect(runResult.result._meta?.windowId).toBe('644951655');
     expect(runResult.result._meta?.streamId).toBe('644951655');
+  });
+
+  it('binds an explicit background tab before capturing it without focus', async () => {
+    const browserService = {
+      ensureSessionForAgent: jest.fn().mockResolvedValue({
+        windowId: '694851157',
+        tabId: 694851214,
+      }),
+      screenshot: jest.fn().mockResolvedValue({
+        success: true,
+        screenshotPath: '/tmp/browser-view-explicit.png',
+      }),
+      toSharedPath: jest.fn().mockReturnValue('asset://browser-view-explicit.png'),
+      isExtensionSession: jest.fn().mockReturnValue(true),
+      resolveExtensionStreamWindowId: jest.fn(
+        (_sessionId: string, _windowId?: string, tabId?: number) =>
+          typeof tabId === 'number' ? String(tabId) : undefined
+      ),
+      getExtensionAppId: jest.fn().mockReturnValue('com.google.Chrome'),
+      getExtensionStreamId: jest.fn((windowId: string) => windowId),
+      getPageInfo: jest.fn().mockResolvedValue({
+        url: 'https://app.aglit.dev/',
+        title: 'Aglit',
+      }),
+      getSession: jest.fn(),
+    };
+    const sessionManager = {
+      getSessionPath: jest.fn().mockReturnValue('/tmp/aglit-session'),
+    };
+    const tool = new BrowserViewTool(browserService as any, sessionManager as any);
+
+    const runResult = await (tool as any).executeWithBrowser(
+      {
+        action: 'view',
+        windowId: '694851157',
+        tabId: 694851214,
+        background: true,
+        focus_window: false,
+        agentId: 'agent-1',
+      },
+      { sessionId: 'session-1', agentId: 'agent-1' } as ToolExecutionContext
+    );
+
+    expect(browserService.ensureSessionForAgent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionId: 'session-1',
+        agentId: 'agent-1',
+        windowId: '694851157',
+        tabId: 694851214,
+      })
+    );
+    expect(browserService.screenshot).toHaveBeenCalledWith(
+      'session-1',
+      expect.stringContaining('/tmp/aglit-session/browsers/694851157/screenshots/view-'),
+      expect.objectContaining({
+        tabId: 694851214,
+        allowFocus: false,
+      })
+    );
+    expect(runResult.result.isError).toBe(false);
   });
 });

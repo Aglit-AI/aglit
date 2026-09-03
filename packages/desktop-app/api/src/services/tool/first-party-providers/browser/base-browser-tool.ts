@@ -17,6 +17,7 @@ import { ToolExecutionContext } from '../../tool-provider-types';
 import { BaseTool } from '../base-tool';
 import { buildDefaultToolReason } from '../../tool-reason';
 import { resolveCanonicalToolAppIcon } from '../../tool-presentation-icon';
+import { isEffectivelyBlankProofImage } from '../../proof-image-quality';
 import { shapeBrowserReadResponse } from './browser-read-response-shaper';
 
 type ToolContentArray = NonNullable<CallToolResult['content']>;
@@ -1822,6 +1823,26 @@ export abstract class BaseBrowserTool extends BaseTool {
     return null;
   }
 
+  private async isEffectivelyBlankFramePath(
+    framePath: unknown,
+    agentId: string,
+    sessionId: string
+  ): Promise<boolean> {
+    if (typeof framePath !== 'string' || framePath.trim().length === 0) {
+      return false;
+    }
+    const hostPath = this.resolveSessionAssetHostPath(framePath, agentId, sessionId);
+    if (!hostPath || !existsSync(hostPath)) {
+      return false;
+    }
+    try {
+      return await isEffectivelyBlankProofImage(hostPath);
+    } catch (error) {
+      console.warn('[BaseBrowserTool] Failed to inspect browser preview frame quality:', error);
+      return false;
+    }
+  }
+
   private async publishFallbackFrameFromToolResult(params: {
     result: CallToolResult;
     args: Record<string, any>;
@@ -2286,8 +2307,13 @@ export abstract class BaseBrowserTool extends BaseTool {
         : await fetchFrame();
     const frameTs = resolveFrameTimestamp(frameResult.frame as any);
     const frameLooksStale = typeof frameTs === 'number' ? frameTs < actionStartTs : true;
+    const frameLooksBlank = await this.isEffectivelyBlankFramePath(
+      frameResult.frame?.path,
+      agentId,
+      sessionId
+    );
 
-    if (!frameResult.frame?.path || frameLooksStale) {
+    if (!frameResult.frame?.path || frameLooksStale || frameLooksBlank) {
       await captureFreshFrame();
       await new Promise(resolve => setTimeout(resolve, 600));
       frameResult = await fetchFrame();
@@ -2295,6 +2321,11 @@ export abstract class BaseBrowserTool extends BaseTool {
     const recapturedTs = resolveFrameTimestamp(frameResult.frame as any);
     const recapturedStillStale =
       typeof recapturedTs === 'number' ? recapturedTs < actionStartTs : true;
+    const recapturedStillBlank = await this.isEffectivelyBlankFramePath(
+      frameResult.frame?.path,
+      agentId,
+      sessionId
+    );
     if (!frameResult.frame?.path) {
       const publishedFallback = await this.publishFallbackFrameFromToolResult({
         result,
@@ -2322,7 +2353,7 @@ export abstract class BaseBrowserTool extends BaseTool {
         await new Promise(resolve => setTimeout(resolve, 150));
         frameResult = await fetchFrame();
       }
-    } else if (recapturedStillStale) {
+    } else if (recapturedStillStale || recapturedStillBlank) {
       const publishedFallback = await this.publishFallbackFrameFromToolResult({
         result,
         args,
@@ -2352,11 +2383,18 @@ export abstract class BaseBrowserTool extends BaseTool {
     }
     const finalTs = resolveFrameTimestamp(frameResult.frame as any);
     const finalStillStale = typeof finalTs === 'number' ? finalTs < actionStartTs : true;
-    if (!frameResult.frame?.path || finalStillStale) {
+    const finalStillBlank = await this.isEffectivelyBlankFramePath(
+      frameResult.frame?.path,
+      agentId,
+      sessionId
+    );
+    if (!frameResult.frame?.path || finalStillStale || finalStillBlank) {
       const content = Array.isArray(result.content) ? [...result.content] : [];
       content.push({
         type: 'text',
-        text: finalStillStale
+        text: finalStillBlank
+          ? '⚠️ Browser frame was blank for this step; continuing without a preview frame.'
+          : finalStillStale
           ? '⚠️ Browser frame did not update for this step; continuing with the latest available preview frame.'
           : '⚠️ Browser frame unavailable for this step; continuing without preview frame.',
       });
@@ -2368,7 +2406,11 @@ export abstract class BaseBrowserTool extends BaseTool {
           ...(appId ? { appId } : {}),
           ...(windowId ? { windowId } : {}),
           ...(streamId ? { streamId } : {}),
-          frameError: finalStillStale ? 'stale_browser_frame' : 'missing_browser_frame',
+          frameError: finalStillBlank
+            ? 'blank_browser_frame'
+            : finalStillStale
+              ? 'stale_browser_frame'
+              : 'missing_browser_frame',
         },
       };
     }

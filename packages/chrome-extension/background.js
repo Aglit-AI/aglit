@@ -27,10 +27,12 @@ let nextNetworkPolicyRuleId = 1;
 const SCRIPT_STORAGE_KEY = 'aglitUserScripts';
 const SCRIPT_BADGE_COLOR = '#2563EB';
 const DEBUGGER_IDLE_MS = 15000;
+const DEBUGGER_CONNECTION_TIMEOUT_MS = 5000;
 const DEBUGGER_COMMAND_TIMEOUT_MS = 15000;
 const SCRIPT_EXECUTION_TIMEOUT_MS = 12000;
 const NATIVE_MESSAGE_TIMEOUT_DEFAULT_MS = 8000;
 const NATIVE_MESSAGE_TIMEOUT_MAX_MS = 120000;
+const TAB_MESSAGE_TIMEOUT_MS = 1500;
 const debuggerDetachTimers = new Map(); // Map<tabId, timer> for per-tab idle detach
 const debuggerOperationLocks = new Map(); // Map<tabId, Promise<void>> for per-tab debugger action serialization
 const debuggerActionLocks = new Map(); // Map<tabId, Promise<void>> for per-tab debugger command sequencing
@@ -1463,17 +1465,29 @@ async function flushPendingActionRecordingScreenshots(recording) {
 
 function sendTabMessage(tabId, message) {
   return new Promise(resolve => {
+    let settled = false;
+    const finish = result => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+    const timer = setTimeout(() => {
+      finish({ ok: false, error: `Tab message timed out after ${TAB_MESSAGE_TIMEOUT_MS}ms` });
+    }, TAB_MESSAGE_TIMEOUT_MS);
     try {
       chrome.tabs.sendMessage(tabId, message, response => {
         const err = chrome.runtime.lastError;
         if (err) {
-          resolve({ ok: false, error: err.message || 'Failed to message tab' });
+          finish({ ok: false, error: err.message || 'Failed to message tab' });
           return;
         }
-        resolve(response || { ok: true });
+        finish(response || { ok: true });
       });
     } catch (error) {
-      resolve({ ok: false, error: error?.message || String(error) });
+      finish({ ok: false, error: error?.message || String(error) });
     }
   });
 }
@@ -2641,29 +2655,37 @@ async function updateUserScript(message) {
 }
 
 function attachDebugger(tabId) {
-  return new Promise((resolve, reject) => {
-    chrome.debugger.attach({ tabId }, '1.3', () => {
-      const err = chrome.runtime.lastError;
-      if (err) {
-        reject(new Error(err.message));
-        return;
-      }
-      resolve();
-    });
-  });
+  return withTimeout(
+    new Promise((resolve, reject) => {
+      chrome.debugger.attach({ tabId }, '1.3', () => {
+        const err = chrome.runtime.lastError;
+        if (err) {
+          reject(new Error(err.message));
+          return;
+        }
+        resolve();
+      });
+    }),
+    DEBUGGER_CONNECTION_TIMEOUT_MS,
+    `Debugger attach timed out after ${DEBUGGER_CONNECTION_TIMEOUT_MS}ms`
+  );
 }
 
 function detachDebugger(tabId) {
-  return new Promise((resolve, reject) => {
-    chrome.debugger.detach({ tabId }, () => {
-      const err = chrome.runtime.lastError;
-      if (err) {
-        reject(new Error(err.message));
-        return;
-      }
-      resolve();
-    });
-  });
+  return withTimeout(
+    new Promise((resolve, reject) => {
+      chrome.debugger.detach({ tabId }, () => {
+        const err = chrome.runtime.lastError;
+        if (err) {
+          reject(new Error(err.message));
+          return;
+        }
+        resolve();
+      });
+    }),
+    DEBUGGER_CONNECTION_TIMEOUT_MS,
+    `Debugger detach timed out after ${DEBUGGER_CONNECTION_TIMEOUT_MS}ms`
+  );
 }
 
 function sendDebuggerCommand(tabId, method, params, timeoutMs = DEBUGGER_COMMAND_TIMEOUT_MS) {
