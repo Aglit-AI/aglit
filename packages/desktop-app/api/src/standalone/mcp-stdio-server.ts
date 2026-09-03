@@ -165,7 +165,7 @@ const executeReadOnlyToolAcrossRuntimeHandoff = async (
       }
 
       process.stderr.write(
-        `🔄 [MCP Stdio] ${label} observed a runtime handoff; allowing ${SDK_HANDOFF_GRACE_MS}ms for the draining generation to finish\n`
+        `🔄 [MCP Stdio] ${label} observed a runtime handoff; allowing ${SDK_HANDOFF_GRACE_MS}ms for the in-flight call to finish against the promoted supervisor\n`
       );
       const afterGrace = await Promise.race([
         invocation.then(
@@ -1389,8 +1389,11 @@ function setupMCPHandlers(server: Server) {
         };
         const generationChanged = await refreshActiveServerPort();
         if (generationChanged) {
-          throw new Error(
-            'The managed runtime changed before this call. Tool schemas were refreshed; retry the action using the updated schema.'
+          // The supervisor already advertised the promoted generation. This call has not been
+          // sent yet, so execute it against the stable target instead of failing the tool and
+          // asking the model to retry.
+          process.stderr.write(
+            `🔄 [MCP Stdio] Runtime generation changed before ${toolId}; continuing against the promoted supervisor target\n`
           );
         }
         const response = isReadOnlyTaskToolAction(toolId, args)
@@ -1673,10 +1676,9 @@ const recoverLongLivedTransport = (signal: 'SIGHUP' | 'SIGTERM'): Promise<void> 
     process.stderr.write(
       `\n🔄 [MCP Stdio] Received ${signal}; preserving stdio and rehydrating runtime transport...\n`
     );
-    // Do not close the SDK socket here. It may own a tool request already accepted by the
-    // draining generation. The IPC client keeps that request alive and reloads sdk-ipc.json if
-    // the generation actually closes its socket; proactively closing it can duplicate or abort
-    // real tool execution.
+    // Do not close the SDK socket here. It may own an already-accepted tool request.
+    // The IPC client keeps that request alive and reloads sdk-ipc.json if the previous
+    // generation closes its socket; proactively closing it can duplicate or abort work.
     await refreshActiveServerPort().catch(error => {
       process.stderr.write(
         `⚠️ [MCP Stdio] Runtime target refresh after ${signal} failed: ${

@@ -293,7 +293,6 @@ export class ProviderProcessManagerService {
       });
     }
 
-    let pendingTerminationTimeout: NodeJS.Timeout | null = null;
     let groupTerminationAttempted = false;
     const tryKillProcessGroup = (signal: NodeJS.Signals, reason: string): void => {
       if (!child.pid || process.platform === 'win32') {
@@ -341,21 +340,6 @@ export class ProviderProcessManagerService {
             );
           }
 
-          if (pendingTerminationTimeout) {
-            clearTimeout(pendingTerminationTimeout);
-          }
-          pendingTerminationTimeout = setTimeout(() => {
-            if (!child.killed) {
-              try {
-                child.kill('SIGKILL');
-              } catch (forceError) {
-                console.warn(
-                  `⚠️ [ProviderProcessManagerService] Failed to force kill child process ${pid}:`,
-                  forceError
-                );
-              }
-            }
-          }, 2000);
         }
       });
     }
@@ -382,13 +366,9 @@ export class ProviderProcessManagerService {
     });
 
     child.on('close', (code: number | null, signal: NodeJS.Signals | null) => {
-      if (typeof pendingTerminationTimeout !== 'undefined' && pendingTerminationTimeout) {
-        clearTimeout(pendingTerminationTimeout);
-        pendingTerminationTimeout = null;
-      }
       if (!groupTerminationAttempted) {
         // Best-effort cleanup for detached descendants (codex vendor/MCP subprocesses).
-        tryKillProcessGroup('SIGKILL', 'cleanup detached descendants');
+        tryKillProcessGroup('SIGTERM', 'clean up detached descendants');
       }
       console.log(
         `🛑 [ProviderProcessManagerService] Child process closed for provider=${provider}, pid=${pid}, code=${code}, signal=${signal}`
@@ -422,9 +402,6 @@ export class ProviderProcessManagerService {
       try {
         if (child.pid && process.platform !== 'win32') {
           tryKillProcessGroup(signal ?? 'SIGTERM', 'kill process group');
-          if ((signal ?? 'SIGTERM') !== 'SIGKILL') {
-            setTimeout(() => tryKillProcessGroup('SIGKILL', 'force kill process group'), 400);
-          }
         } else {
           child.kill(signal);
         }

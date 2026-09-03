@@ -57,7 +57,7 @@ export const mirrorProviderNativeSearch = async (params: {
   const toolReason =
     typeof params.toolReason === 'string' && params.toolReason.trim().length > 0
       ? params.toolReason.trim()
-      : `UI: Mirror ${params.provider} ${parsed.request.action}`;
+      : 'Searching files..';
   const request = { ...parsed.request };
   if (
     typeof request.path === 'string' &&

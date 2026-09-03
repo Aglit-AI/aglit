@@ -201,7 +201,7 @@ export const mirrorProviderReadTool = async (params: {
   const reason =
     typeof params.toolReason === 'string' && params.toolReason.trim().length > 0
       ? params.toolReason.trim()
-      : `UI: Mirror ${params.provider} ${normalizedToolName} file read`;
+      : 'Reading file..';
 
   for (const target of targets) {
     try {

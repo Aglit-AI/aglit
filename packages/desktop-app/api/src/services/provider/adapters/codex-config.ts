@@ -13,7 +13,25 @@ export const CODEX_SUBAGENT_HANDOFF_INSTRUCTIONS =
   'Vite, Metro, Wrangler, or a type-check watch process merely to validate work; use the existing ' +
   'service or the deployed product route unless the user explicitly requested a local dev server. ' +
   'If a temporary server is genuinely required, record its process and ' +
-  'stop the complete process tree before finalizing. Never run a package install as an implicit ' +
+  'stop the complete process tree before finalizing. ' +
+  'Search resource rule: never run find against ~/Library/Application Support/Aglit AI, ~/Library, ' +
+  'or another broad user-data root; these scans can saturate the VM. Use rg or rg --files within ' +
+  'the repository, or query the exact session path/runtime API. ' +
+  'Coordination wait rule: never loop on p1_system wait while another task owns a resource or ' +
+  'verification lease. Repeated wait calls execute inside the shared runtime and can starve active ' +
+  'chats and streams. End the current turn with todos still pending and rely on a follow-up message ' +
+  'to resume the same native session. ' +
+  'Browser resource policy: reuse an existing verification tab instead of opening duplicates. ' +
+  'Never close a tab merely because it is hidden or backgrounded. Close transient tabs once they ' +
+  'are no longer needed, and close a task verification tab only after its proof has been recorded ' +
+  'and independently accepted. ' +
+  'Recording policy: run only one proof recording at a time and stop it immediately after the ' +
+  'required evidence is captured. ' +
+  'Local-dev routing hint: a periodic Public API or Wrangler restart can briefly produce ' +
+  'ERR_CONNECTION_CLOSED. Check the existing service and route health, wait for that same service ' +
+  'to recover, then refresh the same page; do not start a duplicate service or count the transient ' +
+  'connection error as product verification. ' +
+  'Never run a package install as an implicit ' +
   'repair for a failed formatter, test, build, or executable. ' +
   'Never call the native request_user_input action in background or delegated execution. When a ' +
   'genuinely unavailable credential, MFA, CAPTCHA, or external approval blocks progress, use ' +
@@ -32,7 +50,7 @@ export const normalizeCodexReasoningEffort = (raw?: string | null): CodexReasoni
   if (value === 'low' || value === 'medium' || value === 'high' || value === 'xhigh') {
     return value;
   }
-  return 'xhigh';
+  return 'high';
 };
 
 export const normalizeCodexServiceTier = (raw?: string | null): CodexServiceTier | null => {

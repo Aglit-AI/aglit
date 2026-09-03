@@ -37,6 +37,7 @@ import {
   resolveVisiblePendingFollowUp,
   shouldClearDurablePauseForInvocation,
   shouldHydrateOptionalProviderContextForTest,
+  resolveLockedProviderTransport,
   shouldUseAglitModelProviderForAttempt,
 } from './provider-request-handler';
 import { PathManager } from '../../utils/path-manager';
@@ -87,6 +88,35 @@ describe('concrete session provider lock', () => {
       });
 
       expect(readSessionProviderLockFromConversation(sessionPath)).toBe('codex');
+    } finally {
+      fs.rmSync(sessionPath, { recursive: true, force: true });
+    }
+  });
+
+  it('locks to the later Grok account after Codex quota failover', () => {
+    const sessionPath = fs.mkdtempSync(path.join(os.tmpdir(), 'provider-session-lock-grok-'));
+    try {
+      appendSessionTimelineEntry(sessionPath, {
+        role: 'user',
+        content: 'hi',
+        timestamp: new Date().toISOString(),
+        metadata: { provider: 'codex', model: 'gpt-5.6-sol' },
+      });
+      appendSessionTimelineEntry(sessionPath, {
+        role: 'assistant',
+        content: 'Aglit hit a provider limit and is retrying with another provider.',
+        timestamp: new Date().toISOString(),
+        hidden: true,
+        metadata: { provider: 'aglit', providerRetrying: true },
+      });
+      appendSessionTimelineEntry(sessionPath, {
+        role: 'assistant',
+        content: 'Working',
+        timestamp: new Date().toISOString(),
+        metadata: { provider: 'grok', model: 'grok-4.6' },
+      });
+
+      expect(readSessionProviderLockFromConversation(sessionPath)).toBe('grok');
     } finally {
       fs.rmSync(sessionPath, { recursive: true, force: true });
     }
@@ -164,7 +194,14 @@ describe('audited reply tool boundary', () => {
       {
         type: 'tool_complete',
         toolName: 'p1_system',
-        arguments: { action: 'respond_to_user' },
+        arguments: {
+          action: 'respond_to_user',
+          finalMessage: 'The completed reply is visible in full.',
+          summary: 'Completed the requested repair.',
+          followUpSuggestions: ['Review the focused coverage'],
+          attachments: [{ name: 'proof.png', path: '/tmp/proof.png' }],
+          bugs: [{ name: 'Recovered reply', description: 'No truncation remains.' }],
+        },
         isError: false,
       },
       {
@@ -182,6 +219,11 @@ describe('audited reply tool boundary', () => {
         type: 'session_finalized',
         sessionId: 'reply-session',
         auditedHandoff: true,
+        finalMessage: 'The completed reply is visible in full.',
+        summary: 'Completed the requested repair.',
+        followUpSuggestions: ['Review the focused coverage'],
+        attachments: [{ name: 'proof.png', path: '/tmp/proof.png' }],
+        bugs: [{ name: 'Recovered reply', description: 'No truncation remains.' }],
       })
     );
   });
@@ -507,7 +549,13 @@ describe('shouldUseAglitModelProviderForAttempt', () => {
     ).toBe(true);
   });
 
-  it('uses proxy env for the active Grok public-model-proxy candidate', () => {
+  it('forces Grok follow-ups onto local grok.com transport', () => {
+    expect(resolveLockedProviderTransport('grok', 'public-model-proxy')).toBe('local');
+    expect(resolveLockedProviderTransport('codex', 'public-model-proxy')).toBe('public-model-proxy');
+    expect(resolveLockedProviderTransport('grok', 'local')).toBe('local');
+  });
+
+  it('does not use Codex model-proxy env for Grok', () => {
     expect(
       shouldUseAglitModelProviderForAttempt({
         invocationProvider: 'grok',
@@ -519,7 +567,7 @@ describe('shouldUseAglitModelProviderForAttempt', () => {
           transport: 'public-model-proxy',
         },
       })
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it('uses proxy env for the active public-model-proxy candidate when explicitly forced', () => {

@@ -79,12 +79,12 @@ export const coldStopResidentProviderProcessesForSession = async (
     try {
       if (process.platform === 'win32') {
         await new Promise<void>(resolve => {
-          execFile('taskkill.exe', ['/PID', String(root.pid), '/T', '/F'], { timeout: 2_000 }, () =>
+          execFile('taskkill.exe', ['/PID', String(root.pid), '/T'], { timeout: 2_000 }, () =>
             resolve()
           );
         });
       } else {
-        process.kill(-(root.processGroupId || root.pid), 'SIGKILL');
+        process.kill(-(root.processGroupId || root.pid), 'SIGTERM');
       }
       stopped += 1;
     } catch (error) {

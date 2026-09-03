@@ -128,7 +128,7 @@ describe('mirrorProviderNativeSearch', () => {
               pattern: 'needle',
               path: '/workspace/packages/desktop-app',
               max_results: 5,
-              x_aglit_ai_tool_reason: 'UI: Mirror codex-native-search search_content',
+              x_aglit_ai_tool_reason: 'Searching files..',
             }),
           }),
           _meta: expect.objectContaining({ sessionPath }),

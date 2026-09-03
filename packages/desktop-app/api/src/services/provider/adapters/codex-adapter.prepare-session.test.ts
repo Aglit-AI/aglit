@@ -83,6 +83,25 @@ describe('CodexAdapter prepareSession', () => {
     expect(sanitized.cliArgs).not.toContain('continue existing AGLE task');
   });
 
+  it('attaches images to the resume subcommand instead of the top-level exec command', () => {
+    const adapter = new CodexAdapter();
+    const sanitized = adapter.sanitizeArgs([], 'inspect this recording', {
+      codexResumeSessionId: '11111111-2222-3333-4444-555555555555',
+      useStdinForPrompt: true,
+    });
+
+    const attached = adapter.attachImage('/tmp/contact-sheet.jpg', 'image/jpeg', sanitized);
+
+    expect(attached.cliArgs.slice(0, 4)).toEqual([
+      'exec',
+      'resume',
+      '--image',
+      '/tmp/contact-sheet.jpg',
+    ]);
+    expect(attached.cliArgs[attached.cliArgs.length - 1]).toBe('-');
+    expect(attached.imageAttachment?.prompt).toBe('inspect this recording');
+  });
+
   it('seeds session auth from the current app-managed Codex config', () => {
     const appCodexDir = path.join(tempRoot, 'app-codex', '.codex');
     const appXdgCodexDir = path.join(tempRoot, 'app-codex', '.config', 'codex');

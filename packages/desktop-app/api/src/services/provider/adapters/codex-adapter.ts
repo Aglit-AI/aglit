@@ -1545,7 +1545,11 @@ trust_level = "${projectTrustLevel}"
     }
 
     const execIndex = cliArgs.indexOf('exec');
-    const insertionIndex = execIndex >= 0 ? execIndex + 1 : 0;
+    const resumeIndex = cliArgs.indexOf('resume', execIndex + 1);
+    // `resume` is a Codex subcommand with its own --image option. Putting --image before the
+    // subcommand makes the top-level variadic image argument consume `resume` and the remaining
+    // flags, so Codex eventually rejects the stdin marker as an unexpected `-` argument.
+    const insertionIndex = resumeIndex >= 0 ? resumeIndex + 1 : execIndex >= 0 ? execIndex + 1 : 0;
     cliArgs.splice(insertionIndex, 0, '--image', imagePath);
 
     console.log(`[CodexAdapter] attachImage: final cliArgs=`, cliArgs);

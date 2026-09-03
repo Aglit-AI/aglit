@@ -50,4 +50,34 @@ describe('mirrorProviderReadTool', () => {
       { isIpc: true, allowError: true }
     );
   });
+
+  it('uses a user-facing fallback instead of exposing provider mirror internals', async () => {
+    await mirrorProviderReadTool({
+      context: {
+        agentId: 'agent-1',
+        sessionId: 'session-1',
+        sessionPath: '/tmp/user-data/agents/agent-1/sessions/session-1',
+        runtimeState: {},
+      } as any,
+      provider: 'codex-native-edit',
+      toolName: 'read_file',
+      toolInput: { path: '/tmp/edited.ts' },
+      toolUseId: 'native-edit-2:0',
+    });
+
+    expect(BaseRouter.handleApiRequest).toHaveBeenCalledWith(
+      expect.objectContaining({
+        body: expect.objectContaining({
+          params: expect.objectContaining({
+            arguments: expect.objectContaining({
+              action: 'view',
+              file_path: '/tmp/edited.ts',
+              x_aglit_ai_tool_reason: 'Reading file..',
+            }),
+          }),
+        }),
+      }),
+      { isIpc: true, allowError: true }
+    );
+  });
 });
