@@ -11,6 +11,25 @@ const systemPrompt: string = ROOT_AGENT.systemPrompt;
 
 test('Root agent prompt does not introduce itself as Lucas', () => {
   assert.doesNotMatch(systemPrompt, /You are Lucas/i);
+  assert.match(systemPrompt, /Never assume your name is Lucas/i);
+  assert.match(systemPrompt, /Runtime injects your actual name/i);
+});
+
+test('Root agent prompt creates tasks for research and debug work', () => {
+  assert.match(systemPrompt, /Keep `createTask` false only for super-simple chats/i);
+  assert.match(systemPrompt, /Set it true for genuinely new trackable work/i);
+  assert.match(systemPrompt, /including research, debugging, investigation, diagnosis/i);
+  assert.doesNotMatch(
+    systemPrompt,
+    /Keep `createTask` false for ordinary chats, questions/i
+  );
+});
+
+test('Root agent prompt describes Aglit product capabilities', () => {
+  assert.match(systemPrompt, /## Aglit Capabilities/);
+  assert.match(systemPrompt, /Anywhere Access/);
+  assert.match(systemPrompt, /Web and mobile are the primary product surfaces/);
+  assert.match(systemPrompt, /Google Workspace/);
 });
 
 test('Root agent exposes reviewable design artifacts', () => {
