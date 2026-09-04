@@ -158,7 +158,7 @@ namespace NativeAutomation {
     [StructLayout(LayoutKind.Sequential)]
     public struct INPUT {
       public uint type;
-      public MOUSEINPUT mi;
+      public INPUTUNION data;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -171,18 +171,61 @@ namespace NativeAutomation {
       public UIntPtr dwExtraInfo;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct KEYBDINPUT {
+      public ushort wVk;
+      public ushort wScan;
+      public uint dwFlags;
+      public uint time;
+      public UIntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    public struct INPUTUNION {
+      [FieldOffset(0)] public MOUSEINPUT mi;
+      [FieldOffset(0)] public KEYBDINPUT ki;
+    }
+
     public static void SendMouseInput(uint flags) {
       INPUT[] inputs = new INPUT[1];
       inputs[0].type = 0;
-      inputs[0].mi.dx = 0;
-      inputs[0].mi.dy = 0;
-      inputs[0].mi.mouseData = 0;
-      inputs[0].mi.dwFlags = flags;
-      inputs[0].mi.time = 0;
-      inputs[0].mi.dwExtraInfo = UIntPtr.Zero;
+      inputs[0].data.mi.dx = 0;
+      inputs[0].data.mi.dy = 0;
+      inputs[0].data.mi.mouseData = 0;
+      inputs[0].data.mi.dwFlags = flags;
+      inputs[0].data.mi.time = 0;
+      inputs[0].data.mi.dwExtraInfo = UIntPtr.Zero;
       uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT)));
       if (sent != inputs.Length) {
         throw new Win32Exception(Marshal.GetLastWin32Error(), "SendInput failed");
+      }
+    }
+
+    public static void SendUnicodeText(string text) {
+      if (string.IsNullOrEmpty(text)) {
+        return;
+      }
+      INPUT[] inputs = new INPUT[text.Length * 2];
+      int index = 0;
+      foreach (char ch in text) {
+        inputs[index].type = 1;
+        inputs[index].data.ki.wVk = 0;
+        inputs[index].data.ki.wScan = ch;
+        inputs[index].data.ki.dwFlags = 0x0004;
+        inputs[index].data.ki.time = 0;
+        inputs[index].data.ki.dwExtraInfo = UIntPtr.Zero;
+        index++;
+        inputs[index].type = 1;
+        inputs[index].data.ki.wVk = 0;
+        inputs[index].data.ki.wScan = ch;
+        inputs[index].data.ki.dwFlags = 0x0006;
+        inputs[index].data.ki.time = 0;
+        inputs[index].data.ki.dwExtraInfo = UIntPtr.Zero;
+        index++;
+      }
+      uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT)));
+      if (sent != inputs.Length) {
+        throw new Win32Exception(Marshal.GetLastWin32Error(), "SendInput unicode failed");
       }
     }
   }
@@ -759,18 +802,14 @@ for ($i = 0; $i -lt ${clickCount}; $i++) {
     const robot = await this.tryGetRobot();
 
     if (!robot) {
-      const sendKeys = this.escapeForPowerShellSendKeys(text);
       if (delay > 0) {
         for (const char of text) {
-          await this.requirePowerShellSuccess(
-            this.runPowerShellSendKeys(this.escapeForPowerShellSendKeys(char)),
-            'type'
-          );
+          await this.requirePowerShellSuccess(this.runPowerShellUnicodeText(char), 'type');
           await new Promise(resolve => setTimeout(resolve, delay));
         }
         return;
       }
-      await this.requirePowerShellSuccess(this.runPowerShellSendKeys(sendKeys), 'type');
+      await this.requirePowerShellSuccess(this.runPowerShellUnicodeText(text), 'type');
       return;
     }
 
@@ -789,12 +828,11 @@ for ($i = 0; $i -lt ${clickCount}; $i++) {
   async moveCursor(x: number, y: number): Promise<void> {
     const robot = await this.tryGetRobot();
     if (!robot) {
-      await this.requirePowerShellSuccess(
-        this.runPowerShellUser32Script(String.raw`
+      // Cursor moves are the hot path. Do not wait for PowerShell acks or they
+      // serialize behind every remote pointer sample and make Windows feel stuck.
+      this.persistentInputBridge.enqueueCoalesced(String.raw`
 [NativeAutomation.User32]::SetCursorPos([Int32]${Math.round(x)}, [Int32]${Math.round(y)}) | Out-Null
-`),
-        'moveCursor'
-      );
+`);
       return;
     }
     robot.moveMouse(x, y);
@@ -2148,6 +2186,15 @@ $result | ConvertTo-Json -Compress
     return this.runPersistentInputScript(
       String.raw`
 [System.Windows.Forms.SendKeys]::SendWait('${this.escapeForPowerShellLiteral(sendKeys)}')
+`,
+      5000
+    );
+  }
+
+  private runPowerShellUnicodeText(text: string): Promise<boolean> {
+    return this.runPersistentInputScript(
+      String.raw`
+[NativeAutomation.User32]::SendUnicodeText('${this.escapeForPowerShellLiteral(text)}')
 `,
       5000
     );

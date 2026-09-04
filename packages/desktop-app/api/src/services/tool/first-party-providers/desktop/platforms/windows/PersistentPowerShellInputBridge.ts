@@ -48,12 +48,43 @@ export class PersistentPowerShellInputBridge {
   private commandCounter = 0;
   private stdoutBuffer = '';
   private readonly pending = new Map<string, PendingCommand>();
+  private coalescedScript: string | null = null;
+  private coalescedInFlight = false;
 
   constructor(
     private readonly executable: string,
     private readonly bootstrapScript: string,
     private readonly defaultTimeoutMs: number
   ) {}
+
+  enqueueCoalesced(script: string, timeoutMs: number = this.defaultTimeoutMs): void {
+    this.coalescedScript = script;
+    if (this.coalescedInFlight) {
+      return;
+    }
+    this.coalescedInFlight = true;
+    void this.flushCoalesced(timeoutMs);
+  }
+
+  private async flushCoalesced(timeoutMs: number): Promise<void> {
+    try {
+      while (this.coalescedScript) {
+        const next = this.coalescedScript;
+        this.coalescedScript = null;
+        try {
+          await this.run(next, timeoutMs);
+        } catch (error) {
+          console.warn('[WindowsAutomation] Coalesced persistent input failed:', error);
+          break;
+        }
+      }
+    } finally {
+      this.coalescedInFlight = false;
+      if (this.coalescedScript) {
+        this.enqueueCoalesced(this.coalescedScript, timeoutMs);
+      }
+    }
+  }
 
   run(script: string, timeoutMs: number = this.defaultTimeoutMs): Promise<void> {
     const child = this.ensureChild();
