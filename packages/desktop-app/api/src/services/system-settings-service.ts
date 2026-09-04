@@ -156,7 +156,7 @@ export interface SystemSettings {
 @singleton()
 export class SystemSettingsService {
   private static readonly SETTINGS_DATABASE = 'system-settings';
-  private static readonly SETTINGS_CACHE_TTL_MS = 1_000;
+  private static readonly SETTINGS_CACHE_TTL_MS = 5_000;
   private cachedSettings: SystemSettings | null = null;
   private cacheExpiresAt = 0;
   private settingsRead: Promise<SystemSettings> | null = null;
@@ -164,8 +164,8 @@ export class SystemSettingsService {
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {}
 
   /**
-   * Get all system settings. Settings are read through a short-lived cache so request middleware
-   * does not repeatedly read and parse the same tiny file. Writes update the cache synchronously;
+   * Get all system settings. Settings are read through a write-through cache so request middleware
+   * does not repeatedly read and parse the same tiny file. Writes update the cache immediately;
    * out-of-process changes become visible after the bounded TTL.
    */
   async getSettings(): Promise<SystemSettings> {

@@ -14,16 +14,23 @@ const RECENT_VALUE_CACHE_MAX_BYTES = 8 * 1024 * 1024;
 const RECENT_VALUE_CACHE_MAX_ENTRY_BYTES = 256 * 1024;
 const STORAGE_DIAGNOSTIC_MIN_BYTES = 256 * 1024;
 const STORAGE_DIAGNOSTIC_MAX_LOG_BYTES = 1024 * 1024;
-const RECENT_DATABASE_CACHE_TTL_MS = 250;
-const RECENT_DATABASE_CACHE_MAX_ENTRIES = 8;
+const RECENT_DATABASE_CACHE_MAX_ENTRIES = 64;
 const RECENT_DATABASE_CACHE_MAX_BYTES = 8 * 1024 * 1024;
-const RECENT_DATABASE_CACHE_MAX_ENTRY_BYTES = 2 * 1024 * 1024;
+// Keep this below typical session terminal snapshots so those large JSON files cannot evict
+// tiny hot namespaces such as system-settings and oauth.
+const RECENT_DATABASE_CACHE_MAX_ENTRY_BYTES = 256 * 1024;
+
+// JSON key-value namespaces share the existing SQLite worker. Legacy `{namespace}.json` files are
+// imported once, then SQLite is authoritative. Override with a comma-separated allowlist via
+// AGLIT_SQLITE_STORAGE_NAMESPACES for tests or emergency rollback to JSON files.
+const DEFAULT_SQLITE_STORAGE_NAMESPACES = '*';
 
 type RecentValueEntry = { value: unknown; estimatedBytes: number };
 type RecentDatabaseEntry = {
   value: Record<string, any>;
   bytes: number;
-  expiresAt: number;
+  mtimeMs: number;
+  size: number;
 };
 
 const isRetryableRenameError = (error: unknown): boolean => {
@@ -102,10 +109,7 @@ export class FileStorageManager implements StorageInterface {
     this.userDataRoot = this.initializeUserDataPath();
     this.ensureDirectory(this.userDataRoot);
     this.sqliteNamespaces = new Set(
-      (
-        process.env.AGLIT_SQLITE_STORAGE_NAMESPACES ||
-        'tasks,task-runs/*,push-notification-dedupe,remote-access/snapshots,tool-metrics,managed-task-runtime,remote-access/mappings,remote-access/user-tunnels,workspaces,chat-history-cache'
-      )
+      (process.env.AGLIT_SQLITE_STORAGE_NAMESPACES || DEFAULT_SQLITE_STORAGE_NAMESPACES)
         .split(',')
         .map(value => this.normalizeDatabaseName(value.trim()))
         .filter(Boolean)
@@ -233,45 +237,9 @@ export class FileStorageManager implements StorageInterface {
           console.log(`[FileStorageManager] Created directory: ${path.dirname(dbPath)}`);
         }
 
-        // Read existing database content or create empty object
-        let dbContent: Record<string, any> = {};
-        if (await this.fileExists(dbPath)) {
-          try {
-            const data = await fsPromises.readFile(dbPath, 'utf8');
-            dbContent = JSON.parse(data);
-          } catch (parseError) {
-            console.warn(
-              `[StorageManager] Failed to parse ${database}.json, creating new:`,
-              parseError
-            );
-            dbContent = {};
-          }
-        }
-
-        // Update the key
+        const dbContent = (await this.readJsonObjectForWrite(dbPath, database)) ?? {};
         dbContent[key] = value;
-
-        // Write to a temporary file first to avoid readers seeing partial content
-        const tempPath = `${dbPath}.${Date.now()}-${Math.random().toString(36).slice(2, 8)}.tmp`;
-        const serialized = JSON.stringify(dbContent, null, 2);
-
-        await fsPromises.writeFile(tempPath, serialized, 'utf8');
-        try {
-          await renameWithRetry(tempPath, dbPath);
-        } catch (renameError) {
-          // Best-effort fallback when rename remains locked.
-          await fsPromises.writeFile(dbPath, serialized, 'utf8');
-          if (!this.suppressLogs) {
-            console.warn(
-              `[FileStorageManager] rename() fallback used for ${database}.${key}:`,
-              renameError
-            );
-          }
-        } finally {
-          await fsPromises.rm(tempPath, { force: true }).catch(() => {
-            // Ignore cleanup errors
-          });
-        }
+        await this.persistJsonDatabase(dbPath, dbContent, `${database}.${key}`);
       });
 
       if (!this.suppressLogs) {
@@ -300,8 +268,10 @@ export class FileStorageManager implements StorageInterface {
       const dbPath = path.join(this.userDataRoot, `${normalizedDatabase}.json`);
 
       await this.enqueueWrite(dbPath, async () => {
-        // Read existing database content
-        if (!(await this.fileExists(dbPath))) {
+        const dbContent = await this.readJsonObjectForWrite(dbPath, database, {
+          createIfMissing: false,
+        });
+        if (!dbContent) {
           if (!this.suppressLogs) {
             console.log(
               `[FileStorageManager] Database ${database} does not exist, delete is no-op`
@@ -309,42 +279,8 @@ export class FileStorageManager implements StorageInterface {
           }
           return;
         }
-
-        let dbContent: Record<string, any> = {};
-        try {
-          const data = await fsPromises.readFile(dbPath, 'utf8');
-          dbContent = JSON.parse(data);
-        } catch (parseError) {
-          console.warn(
-            `[FileStorageManager] Failed to parse ${database}.json for delete:`,
-            parseError
-          );
-          return;
-        }
-
-        // Delete the key
         delete dbContent[key];
-
-        // Write to a temporary file first to avoid readers seeing partial content (atomic write)
-        const tempPath = `${dbPath}.${Date.now()}-${Math.random().toString(36).slice(2, 8)}.tmp`;
-        const serialized = JSON.stringify(dbContent, null, 2);
-
-        await fsPromises.writeFile(tempPath, serialized, 'utf8');
-        try {
-          await renameWithRetry(tempPath, dbPath);
-        } catch (renameError) {
-          await fsPromises.writeFile(dbPath, serialized, 'utf8');
-          if (!this.suppressLogs) {
-            console.warn(
-              `[FileStorageManager] rename() fallback used for delete ${database}.${key}:`,
-              renameError
-            );
-          }
-        } finally {
-          await fsPromises.rm(tempPath, { force: true }).catch(() => {
-            // Ignore cleanup errors
-          });
-        }
+        await this.persistJsonDatabase(dbPath, dbContent, `delete ${database}.${key}`);
       });
 
       if (!this.suppressLogs) {
@@ -411,7 +347,10 @@ export class FileStorageManager implements StorageInterface {
   }
 
   private enqueueWrite(filePath: string, writer: () => Promise<void>): Promise<void> {
-    this.invalidateRecentDatabase(filePath);
+    // Bump the epoch so in-flight disk reads cannot cache a stale snapshot over a newer write.
+    // Keep the current in-memory copy until persistJsonDatabase write-through replaces it; readers
+    // wait on this queue and then validate mtime/size instead of blindly dropping the hot cache.
+    this.databaseCacheEpoch.set(filePath, (this.databaseCacheEpoch.get(filePath) ?? 0) + 1);
     const previous = this.writeQueue.get(filePath) ?? Promise.resolve();
     const next = previous
       .catch(() => {
@@ -422,7 +361,6 @@ export class FileStorageManager implements StorageInterface {
     this.writeQueue.set(filePath, next);
 
     return next.finally(() => {
-      this.invalidateRecentDatabase(filePath);
       if (this.writeQueue.get(filePath) === next) {
         this.writeQueue.delete(filePath);
       }
@@ -433,15 +371,6 @@ export class FileStorageManager implements StorageInterface {
     dbPath: string,
     database: string
   ): Promise<Record<string, any> | null> {
-    const cached = this.recentDatabases.get(dbPath);
-    if (cached && cached.expiresAt > Date.now() && !this.writeQueue.has(dbPath)) {
-      this.recentDatabases.delete(dbPath);
-      this.recentDatabases.set(dbPath, cached);
-      return cached.value;
-    }
-    if (cached) {
-      this.removeRecentDatabase(dbPath, cached);
-    }
     const pending = this.readQueue.get(dbPath);
     if (pending) {
       return pending;
@@ -455,6 +384,21 @@ export class FileStorageManager implements StorageInterface {
           // The following read will surface the latest usable state.
         });
       }
+      const cached = this.recentDatabases.get(dbPath);
+      try {
+        const stat = await fsPromises.stat(dbPath);
+        if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+          this.touchRecentDatabase(dbPath, cached);
+          return cached.value;
+        }
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException | undefined)?.code;
+        if (code === 'ENOENT') {
+          if (cached) this.removeRecentDatabase(dbPath, cached);
+          return null;
+        }
+      }
+      if (cached) this.removeRecentDatabase(dbPath, cached);
       try {
         const readStartedAt = performance.now();
         const data = await fsPromises.readFile(dbPath, 'utf8');
@@ -484,7 +428,14 @@ export class FileStorageManager implements StorageInterface {
           });
         }
         if ((this.databaseCacheEpoch.get(dbPath) ?? 0) === readEpoch) {
-          this.rememberDatabase(dbPath, parsed, bytes);
+          const afterStat = await fsPromises.stat(dbPath).catch(() => null);
+          this.rememberDatabase(
+            dbPath,
+            parsed,
+            bytes,
+            afterStat?.mtimeMs ?? Date.now(),
+            afterStat?.size ?? bytes
+          );
         }
         return parsed;
       } catch (error) {
@@ -517,26 +468,33 @@ export class FileStorageManager implements StorageInterface {
     });
   }
 
-  private invalidateRecentDatabase(dbPath: string): void {
-    this.databaseCacheEpoch.set(dbPath, (this.databaseCacheEpoch.get(dbPath) ?? 0) + 1);
-    const cached = this.recentDatabases.get(dbPath);
-    if (cached) this.removeRecentDatabase(dbPath, cached);
-  }
-
   private removeRecentDatabase(dbPath: string, entry: RecentDatabaseEntry): void {
     if (this.recentDatabases.get(dbPath) !== entry) return;
     this.recentDatabases.delete(dbPath);
     this.recentDatabaseBytes = Math.max(0, this.recentDatabaseBytes - entry.bytes);
   }
 
-  private rememberDatabase(dbPath: string, value: Record<string, any>, bytes: number): void {
+  private touchRecentDatabase(dbPath: string, entry: RecentDatabaseEntry): void {
+    if (this.recentDatabases.get(dbPath) !== entry) return;
+    this.recentDatabases.delete(dbPath);
+    this.recentDatabases.set(dbPath, entry);
+  }
+
+  private rememberDatabase(
+    dbPath: string,
+    value: Record<string, any>,
+    bytes: number,
+    mtimeMs: number,
+    size: number
+  ): void {
     if (bytes > RECENT_DATABASE_CACHE_MAX_ENTRY_BYTES) return;
     const existing = this.recentDatabases.get(dbPath);
     if (existing) this.removeRecentDatabase(dbPath, existing);
     const entry: RecentDatabaseEntry = {
       value,
       bytes,
-      expiresAt: Date.now() + RECENT_DATABASE_CACHE_TTL_MS,
+      mtimeMs,
+      size,
     };
     this.recentDatabases.set(dbPath, entry);
     this.recentDatabaseBytes += bytes;
@@ -549,6 +507,70 @@ export class FileStorageManager implements StorageInterface {
       const oldest = this.recentDatabases.get(oldestPath);
       if (!oldest) break;
       this.removeRecentDatabase(oldestPath, oldest);
+    }
+  }
+
+  private async readJsonObjectForWrite(
+    dbPath: string,
+    database: string,
+    options: { createIfMissing?: boolean } = {}
+  ): Promise<Record<string, any> | null> {
+    const cached = this.recentDatabases.get(dbPath);
+    if (cached) {
+      try {
+        const stat = await fsPromises.stat(dbPath);
+        if (cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+          return { ...cached.value };
+        }
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException | undefined)?.code;
+        if (code === 'ENOENT') {
+          this.removeRecentDatabase(dbPath, cached);
+          return options.createIfMissing === false ? null : {};
+        }
+      }
+      this.removeRecentDatabase(dbPath, cached);
+    }
+    try {
+      const data = await fsPromises.readFile(dbPath, 'utf8');
+      return JSON.parse(data) as Record<string, any>;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      if (code === 'ENOENT') {
+        return options.createIfMissing === false ? null : {};
+      }
+      console.warn(`[StorageManager] Failed to parse ${database}.json, creating new:`, error);
+      return options.createIfMissing === false ? null : {};
+    }
+  }
+
+  private async persistJsonDatabase(
+    dbPath: string,
+    dbContent: Record<string, any>,
+    logContext: string
+  ): Promise<void> {
+    await fsPromises.mkdir(path.dirname(dbPath), { recursive: true });
+    const tempPath = `${dbPath}.${Date.now()}-${Math.random().toString(36).slice(2, 8)}.tmp`;
+    const serialized = JSON.stringify(dbContent, null, 2);
+    await fsPromises.writeFile(tempPath, serialized, 'utf8');
+    try {
+      await renameWithRetry(tempPath, dbPath);
+    } catch (renameError) {
+      await fsPromises.writeFile(dbPath, serialized, 'utf8');
+      if (!this.suppressLogs) {
+        console.warn(`[FileStorageManager] rename() fallback used for ${logContext}:`, renameError);
+      }
+    } finally {
+      await fsPromises.rm(tempPath, { force: true }).catch(() => {
+        // Ignore cleanup errors
+      });
+    }
+    const bytes = Buffer.byteLength(serialized);
+    try {
+      const stat = await fsPromises.stat(dbPath);
+      this.rememberDatabase(dbPath, dbContent, bytes, stat.mtimeMs, stat.size);
+    } catch {
+      this.rememberDatabase(dbPath, dbContent, bytes, Date.now(), bytes);
     }
   }
 
