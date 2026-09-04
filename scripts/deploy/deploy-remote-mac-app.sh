@@ -597,7 +597,8 @@ install_host_ios_bridge_for_guest_targets() {
       echo "Host iOS bridge and tunneld are healthy, and the bridge matches source fingerprint $bridge_runtime_fingerprint; preserving them during desktop runtime-only rollout."
       return 0
     fi
-    echo "Host iOS bridge or tunneld is missing, unhealthy, or stale; refreshing the physical-iPhone toolchain during desktop runtime-only rollout."
+    echo "Host iOS bridge or tunneld is missing, unhealthy, or stale; continuing desktop runtime-only rollout without refreshing the physical-iPhone toolchain."
+    return 0
   fi
 
   echo "Installing host iOS bridge for $GUEST_IOS_DEVICE_TARGET_COUNT managed guest target(s) with physical iOS devices..."

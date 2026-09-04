@@ -998,15 +998,15 @@ test('scheduled deploy cleanup never traverses immutable runtime generations', (
 test('runtime-only desktop rollout preserves only a healthy source-matching host iOS bridge', () => {
   assert.match(
     macDeployScript,
-    /bridge_runtime_fingerprint="\$\(cat "\$bridge" "\$watchdog" "\$reliability" \| shasum -a 256/
+    /bridge_runtime_fingerprint="\$\(cat "\$bridge" "\$watchdog" "\$reliability" "\$appium_client" "\$appium_backend" \| shasum -a 256/
   );
   assert.match(
     macDeployScript,
-    /if \[\[ "\$DELTA_UNPACKED_RUNTIME_ONLY" == "1" \]\]; then[\s\S]*existing_bridge_url[\s\S]*installed_bridge_fingerprint_check[\s\S]*matches source fingerprint[\s\S]*preserving it during desktop runtime-only rollout/
+    /if \[\[ "\$DELTA_UNPACKED_RUNTIME_ONLY" == "1" \]\]; then[\s\S]*existing_bridge_url[\s\S]*installed_bridge_fingerprint_check[\s\S]*matches source fingerprint[\s\S]*preserving them during desktop runtime-only rollout/
   );
   assert.match(
     macDeployScript,
-    /Host iOS bridge is missing, unhealthy, or stale; refreshing it during desktop runtime-only rollout/
+    /Host iOS bridge or tunneld is missing, unhealthy, or stale; continuing desktop runtime-only rollout without refreshing the physical-iPhone toolchain/
   );
   assert.match(
     macDeployScript,
