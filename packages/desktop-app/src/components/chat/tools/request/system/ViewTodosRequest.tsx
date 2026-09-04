@@ -16,19 +16,19 @@ export const ViewTodosRequest = memo(({ args }: ToolRequestProps) => {
     <div className="space-y-1.5">
       <RequestHeader title={t('toolRequest.viewTodoList')} reason={reason as string | undefined} />
       {(statusFilter || includeProofs !== undefined) && (
-        <div className="rounded border border-slate-700/60 bg-slate-900/60 px-2 py-1.5 space-y-1">
+        <div className="space-y-1 rounded-md border border-neutral-200 bg-neutral-50 px-2 py-1.5">
           {statusFilter && (
             <div className="flex items-center gap-1.5 text-[10px]">
-              <span className="text-slate-500">{t('toolRequest.labels.filter')}:</span>
-              <code className="px-1.5 py-0.5 rounded bg-slate-800 text-violet-300 font-mono text-[9px]">
+              <span className="text-neutral-500">{t('toolRequest.labels.filter')}:</span>
+              <code className="rounded bg-neutral-100 px-1.5 py-0.5 font-mono text-[9px] text-neutral-800">
                 {statusFilter}
               </code>
             </div>
           )}
           {includeProofs !== undefined && (
             <div className="flex items-center gap-1.5 text-[10px]">
-              <span className="text-slate-500">{t('toolRequest.labels.includeProofs')}:</span>
-              <span className="text-slate-300">
+              <span className="text-neutral-500">{t('toolRequest.labels.includeProofs')}:</span>
+              <span className="text-neutral-700">
                 {includeProofs ? t('common.status.enabled') : t('common.status.disabled')}
               </span>
             </div>

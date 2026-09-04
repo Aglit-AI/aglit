@@ -83,7 +83,6 @@ const toTimestampValue = (value: Date | string | number | undefined): number | n
 };
 
 const TOOL_PREVIEW_MIN_VISIBLE_MS = 3000;
-const COMPACT_TOOL_PREVIEW_HEIGHT_CLASS = 'max-h-[120px]';
 
 const FILE_VIEW_TOOL_IDS = new Set(['p1_file_view', 'p1_file_read']);
 
@@ -246,7 +245,7 @@ const hasMeaningfulInlineFormattedPreview = (execution: ToolExecutionRecord): bo
   const args = getRecord(execution.arguments) ?? {};
   const output = extractToolPreviewOutput(execution);
   const outputMeta = getRecord(output?._meta);
-  const filePath = output?.filePath ?? outputMeta?.filePath ?? args.file_path;
+  const filePath = output?.filePath ?? outputMeta?.filePath ?? args.file_path ?? args.path;
   const mimeType = output?.mimeType ?? outputMeta?.mimeType;
   const content =
     extractPreviewText(output?.content) ??
@@ -254,8 +253,17 @@ const hasMeaningfulInlineFormattedPreview = (execution: ToolExecutionRecord): bo
     extractPreviewText(getRecord(execution.result)?.content);
   const hasError =
     execution.isError === true || output?.success === false || output?.isError === true;
+  const hasSearchQuery = [args.pattern, args.query, args.file_pattern, args.glob].some(
+    value => typeof value === 'string' && value.trim().length > 0
+  );
 
-  return hasError || hasPreviewableFilePath(filePath, mimeType) || Boolean(content);
+  return (
+    hasError ||
+    hasPreviewableFilePath(filePath, mimeType) ||
+    Boolean(content) ||
+    (typeof filePath === 'string' && filePath.trim().length > 0) ||
+    hasSearchQuery
+  );
 };
 
 const buildAssistantMessageKey = (message: AssistantChainMessage): string => {
@@ -340,20 +348,6 @@ const resolveSubtaskIconPresentation = (subtask: SubsessionSummary) => {
       ? null
       : resolveCoreToolPillGlyph(resolvedToolId, 'h-3 w-3 shrink-0 text-sky-100'),
   };
-};
-
-const shouldPreferImageOnlyToolPreview = (tool: ToolExecutionRecord): boolean => {
-  const metadata =
-    tool.metadata && typeof tool.metadata === 'object'
-      ? (tool.metadata as Record<string, unknown>)
-      : null;
-  const resolvedToolId =
-    typeof metadata?.resolvedToolId === 'string' ? metadata.resolvedToolId : '';
-  return (
-    tool.toolName === 'p1_custom' ||
-    tool.toolName?.startsWith('custom_') ||
-    resolvedToolId.startsWith('custom_')
-  );
 };
 
 const isDedicatedTerminalPreviewExecution = (tool: ToolExecutionRecord): boolean => {
@@ -845,7 +839,7 @@ export const MessageItem = memo(function MessageItem({
     ? isCardInteractive
       ? 'chat-message-assistant-plain chat-dialog-card-interactive chat-message-font w-full pl-4 pr-1 py-3 break-words relative overflow-hidden'
       : 'chat-message-assistant-plain chat-message-font w-full pl-4 pr-1 py-3 break-words relative overflow-hidden transition-shadow'
-    : 'chat-message-user-bubble chat-message-font w-full max-w-[640px] rounded-3xl border px-4 py-4 break-words relative overflow-hidden';
+    : 'chat-message-user-bubble chat-message-font w-full min-w-0 max-w-[640px] rounded-3xl border px-4 py-4 break-words relative overflow-hidden';
   const bubbleClass = [baseBubbleClass, isCardInteractive ? 'cursor-pointer' : '']
     .filter(Boolean)
     .join(' ');
@@ -1196,9 +1190,6 @@ export const MessageItem = memo(function MessageItem({
       window.clearTimeout(timeout);
     };
   }, [rawFormattedPreviewTool, rawFormattedPreviewToolKey]);
-  const preferFormattedPreviewImageOnly = formattedPreviewTool
-    ? shouldPreferImageOnlyToolPreview(formattedPreviewTool)
-    : false;
 
   useEffect(() => {
     const container = toolScrollContainerRef.current;
@@ -1354,10 +1345,10 @@ export const MessageItem = memo(function MessageItem({
             </span>
           </div>
 
-          <div className="relative break-words">
+          <div className={truncateToOneLine ? 'relative min-w-0' : 'relative break-words'}>
             {truncateToOneLine ? (
               <div
-                className={`overflow-hidden whitespace-nowrap text-clip ${
+                className={`min-w-0 w-full overflow-hidden whitespace-nowrap text-ellipsis ${
                   isAssistantMessage ? assistantTruncatedTextClass : userMessageTextClass
                 }`}
               >
@@ -1583,15 +1574,15 @@ export const MessageItem = memo(function MessageItem({
                         onToolBadgeClick?.(formattedPreviewTool);
                       }
                     }}
-                    className={`relative mt-3 w-full max-w-[56rem] cursor-pointer overflow-hidden text-neutral-900 focus:outline-none focus:ring-2 focus:ring-sky-400/40 ${COMPACT_TOOL_PREVIEW_HEIGHT_CLASS}`}
+                    className="relative mt-3 w-full max-w-[56rem] cursor-pointer rounded-[14px] border border-neutral-200 bg-white p-3 text-neutral-900 shadow-sm focus:outline-none focus:ring-2 focus:ring-sky-400/40"
                   >
-                    <div className="pointer-events-none h-full overflow-hidden" aria-hidden="true">
+                    <div className="pointer-events-none" aria-hidden="true">
                       <TimelineToolPreviewProvider>
                         <FormattedToolRequestAndResponse
                           execution={formattedPreviewTool}
+                          showRequest={true}
                           showResponse={true}
                           sessionId={session.id}
-                          preferImageOnly={preferFormattedPreviewImageOnly}
                         />
                       </TimelineToolPreviewProvider>
                     </div>

@@ -42,8 +42,8 @@ export const CalendarResponse = memo(({ args, isError, _meta }: ToolResponseProp
       title={t('toolResponse.calendarAction', { action: action || 'View' })}
       isError={isError}
     >
-      <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-300">
-        <span className="rounded-full bg-slate-800 px-2 py-0.5">
+      <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-neutral-700">
+        <span className="rounded-full bg-neutral-100 px-2 py-0.5">
           {result?.success ? t('toolResponse.success') : t('toolResponse.failed')}
         </span>
         {result?.operation && (
@@ -52,7 +52,7 @@ export const CalendarResponse = memo(({ args, isError, _meta }: ToolResponseProp
           </span>
         )}
         {eventCount > 0 && (
-          <span className="rounded-full bg-slate-800 px-2 py-0.5">
+          <span className="rounded-full bg-neutral-100 px-2 py-0.5">
             {t('toolResponse.eventCount', { count: eventCount })}
           </span>
         )}
@@ -63,9 +63,9 @@ export const CalendarResponse = memo(({ args, isError, _meta }: ToolResponseProp
           {previewEvents.map((event, index) => (
             <div
               key={`${event.id || event.title || index}`}
-              className="rounded border border-slate-700/60 bg-slate-900/60 p-2 text-xs text-slate-300"
+              className="rounded border border-slate-700/60 bg-neutral-50 p-2 text-xs text-neutral-700"
             >
-              <div className="font-semibold text-slate-100">
+              <div className="font-semibold text-neutral-900">
                 {event.title || t('toolResponse.untitled')}
               </div>
               <div className="text-slate-400">
@@ -99,8 +99,8 @@ export const RemindersResponse = memo(({ args, isError, _meta }: ToolResponsePro
       title={t('toolResponse.remindersAction', { action: action || 'View' })}
       isError={isError}
     >
-      <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-300">
-        <span className="rounded-full bg-slate-800 px-2 py-0.5">
+      <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-neutral-700">
+        <span className="rounded-full bg-neutral-100 px-2 py-0.5">
           {result?.success ? t('toolResponse.success') : t('toolResponse.failed')}
         </span>
         {result?.operation && (
@@ -109,7 +109,7 @@ export const RemindersResponse = memo(({ args, isError, _meta }: ToolResponsePro
           </span>
         )}
         {reminderCount > 0 && (
-          <span className="rounded-full bg-slate-800 px-2 py-0.5">
+          <span className="rounded-full bg-neutral-100 px-2 py-0.5">
             {t('toolResponse.reminderCount', { count: reminderCount })}
           </span>
         )}
@@ -120,7 +120,7 @@ export const RemindersResponse = memo(({ args, isError, _meta }: ToolResponsePro
           {previewReminders.map((reminder, index) => (
             <div
               key={`${reminder.id || reminder.title || index}`}
-              className="flex items-start gap-2 rounded border border-slate-700/60 bg-slate-900/60 p-2 text-xs text-slate-300"
+              className="flex items-start gap-2 rounded border border-slate-700/60 bg-neutral-50 p-2 text-xs text-neutral-700"
             >
               <div
                 className={`mt-1 h-3.5 w-3.5 rounded border ${
@@ -130,7 +130,7 @@ export const RemindersResponse = memo(({ args, isError, _meta }: ToolResponsePro
                 }`}
               />
               <div className="min-w-0">
-                <div className="font-semibold text-slate-100">
+                <div className="font-semibold text-neutral-900">
                   {reminder.title || t('toolResponse.reminder')}
                 </div>
                 {reminder.dueDate && (
@@ -166,8 +166,8 @@ export const NotesResponse = memo(({ args, isError, _meta }: ToolResponseProps) 
       title={t('toolResponse.notesAction', { action: action || 'View' })}
       isError={isError}
     >
-      <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-300">
-        <span className="rounded-full bg-slate-800 px-2 py-0.5">
+      <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-neutral-700">
+        <span className="rounded-full bg-neutral-100 px-2 py-0.5">
           {result?.success ? t('toolResponse.success') : t('toolResponse.failed')}
         </span>
         {result?.operation && (
@@ -176,7 +176,7 @@ export const NotesResponse = memo(({ args, isError, _meta }: ToolResponseProps) 
           </span>
         )}
         {noteCount > 0 && (
-          <span className="rounded-full bg-slate-800 px-2 py-0.5">
+          <span className="rounded-full bg-neutral-100 px-2 py-0.5">
             {t('toolResponse.noteCount', { count: noteCount })}
           </span>
         )}
@@ -187,10 +187,10 @@ export const NotesResponse = memo(({ args, isError, _meta }: ToolResponseProps) 
           {previewNotes.map((note, index) => (
             <div
               key={`${note.id || note.title || index}`}
-              className="overflow-hidden rounded border border-yellow-400/20 bg-slate-900/70 p-2 text-xs text-slate-300"
+              className="overflow-hidden rounded border border-yellow-400/20 bg-slate-900/70 p-2 text-xs text-neutral-700"
             >
               <div className="min-w-0 border-l-2 border-yellow-400/70 pl-2.5">
-                <div className="break-words text-[11px] font-semibold leading-snug text-slate-100">
+                <div className="break-words text-[11px] font-semibold leading-snug text-neutral-900">
                   {note.title || t('toolResponse.untitled')}
                 </div>
                 {note.folder && (
@@ -229,8 +229,8 @@ export const MailResponse = memo(({ args, isError, _meta }: ToolResponseProps) =
       title={t('toolResponse.mailAction', { action: action || 'View' })}
       isError={isError}
     >
-      <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-300">
-        <span className="rounded-full bg-slate-800 px-2 py-0.5">
+      <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-neutral-700">
+        <span className="rounded-full bg-neutral-100 px-2 py-0.5">
           {result?.success ? t('toolResponse.success') : t('toolResponse.failed')}
         </span>
         {result?.operation && (
@@ -239,7 +239,7 @@ export const MailResponse = memo(({ args, isError, _meta }: ToolResponseProps) =
           </span>
         )}
         {messageCount > 0 && (
-          <span className="rounded-full bg-slate-800 px-2 py-0.5">
+          <span className="rounded-full bg-neutral-100 px-2 py-0.5">
             {t('toolResponse.messageCount', { count: messageCount })}
           </span>
         )}
@@ -250,9 +250,9 @@ export const MailResponse = memo(({ args, isError, _meta }: ToolResponseProps) =
           {previewMessages.map((message, index) => (
             <div
               key={`${message.id || message.subject || index}`}
-              className="rounded border border-slate-700/60 bg-slate-900/60 p-2 text-xs text-slate-300"
+              className="rounded border border-slate-700/60 bg-neutral-50 p-2 text-xs text-neutral-700"
             >
-              <div className="font-semibold text-slate-100">
+              <div className="font-semibold text-neutral-900">
                 {message.subject || t('toolResponse.noSubject')}
               </div>
               {message.from && (
@@ -294,8 +294,8 @@ export const ContactsResponse = memo(({ args, isError, _meta }: ToolResponseProp
       title={t('toolResponse.contactsAction', { action: action || 'View' })}
       isError={isError}
     >
-      <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-300">
-        <span className="rounded-full bg-slate-800 px-2 py-0.5">
+      <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-neutral-700">
+        <span className="rounded-full bg-neutral-100 px-2 py-0.5">
           {result?.success ? t('toolResponse.success') : t('toolResponse.failed')}
         </span>
         {result?.operation && (
@@ -304,7 +304,7 @@ export const ContactsResponse = memo(({ args, isError, _meta }: ToolResponseProp
           </span>
         )}
         {contactCount > 0 && (
-          <span className="rounded-full bg-slate-800 px-2 py-0.5">
+          <span className="rounded-full bg-neutral-100 px-2 py-0.5">
             {t('toolResponse.contactCount', { count: contactCount })}
           </span>
         )}
@@ -320,13 +320,13 @@ export const ContactsResponse = memo(({ args, isError, _meta }: ToolResponseProp
             return (
               <div
                 key={`${contact.id || name || index}`}
-                className="flex items-center gap-1.5 rounded border border-slate-700/60 bg-slate-900/60 p-2 text-xs text-slate-300"
+                className="flex items-center gap-1.5 rounded border border-slate-700/60 bg-neutral-50 p-2 text-xs text-neutral-700"
               >
                 <div className="flex h-7 w-7 items-center justify-center rounded-full bg-cyan-500/15 text-xs font-semibold text-cyan-100">
                   {initials}
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="font-semibold text-slate-100">
+                  <div className="font-semibold text-neutral-900">
                     {name || t('toolResponse.contact')}
                   </div>
                   <div className="text-slate-400">

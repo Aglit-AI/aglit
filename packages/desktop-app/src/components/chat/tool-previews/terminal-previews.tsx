@@ -108,7 +108,7 @@ export const TerminalSnapshotPreview = memo(
       <div className="min-w-0 space-y-2">
         <ToolPreviewHeader icon={<Terminal size={12} />} title={previewTitle} />
         <div
-          className={`${isTimelinePreview ? 'h-[90px] min-h-[69px]' : 'h-[120px] min-h-[92px]'} w-full overflow-hidden rounded-lg`}
+          className="h-[120px] min-h-[92px] w-full overflow-hidden rounded-lg"
         >
           <TerminalStreamView
             content={terminalContent}

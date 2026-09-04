@@ -189,6 +189,7 @@ import { useLiveStreamEnvelopeEvents } from './useLiveStreamEnvelopeEvents';
 import { useLiveStreamReconcilePoll } from './useLiveStreamReconcilePoll';
 import { useLiveStreamUI } from './useLiveStreamUI';
 import {
+  getSessionFileActivityCollapsedStreams,
   getVisibleCollapsedStreams,
   isFreshPublicVisualStream,
   resolveCollapsedPreviewClickAction,
@@ -5011,9 +5012,30 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     };
   }, [
     agentId,
-    conversationFromStore,
-    currentSession,
-    initialSession,
+    conversationFromStore?.id,
+    conversationFromStore?.liveStreamSnapshots,
+    conversationFromStore?.messages,
+    conversationFromStore?.pausedAction,
+    conversationFromStore?.sessionContext,
+    conversationFromStore?.startTime,
+    conversationFromStore?.title,
+    conversationFromStore?.toolExecutions,
+    currentSession?.id,
+    currentSession?.liveStreamSnapshots,
+    currentSession?.messages,
+    currentSession?.pausedAction,
+    currentSession?.sessionContext,
+    currentSession?.startTime,
+    currentSession?.title,
+    currentSession?.toolExecutions,
+    initialSession?.id,
+    initialSession?.liveStreamSnapshots,
+    initialSession?.messages,
+    initialSession?.pausedAction,
+    initialSession?.sessionContext,
+    initialSession?.startTime,
+    initialSession?.title,
+    initialSession?.toolExecutions,
     localOptimisticTextMessages,
     normalizeLocalUserMessageContent,
     normalizeChatSessionId,
@@ -5733,7 +5755,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const publicStreamExpansionSessionKey =
     sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? null;
   const [hasExplicitPublicStreamExpansion, setHasExplicitPublicStreamExpansion] = useState(
-    props.initialRemoteSurface === 'computer'
+    true
   );
   const retainedLivePublicPaneStreamRef = useRef<LiveStream | null>(null);
   useEffect(() => {
@@ -5757,9 +5779,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       readPreferredRemoteChatDesktopSnapshot(publicStreamExpansionSessionKey) ||
       readPreferredRemoteChatDesktopSnapshot(publicStreamOnlySessionId)
     );
-    setHasExplicitPublicStreamExpansion(
-      hasHandoffSnapshot || props.initialRemoteSurface === 'computer'
-    );
+    if (hasHandoffSnapshot || props.initialRemoteSurface === 'computer') {
+      setHasExplicitPublicStreamExpansion(true);
+    }
   }, [props.initialRemoteSurface, publicStreamExpansionSessionKey, publicStreamOnlySessionId]);
   const openLiveStreamWithTracking = useCallback(
     (targetSessionId: string, streamId: string, source: string) => {
@@ -7022,6 +7044,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [agentId, handleOpenTerminal, isDesktopSplitLayout, openLiveStreamWithTracking]
   );
   const visibleCollapsedStreams = useMemo(() => {
+    const fileActivityStreams = getSessionFileActivityCollapsedStreams(orderedStreams, {
+      hidden: isVoiceMode,
+    });
     if (
       !shouldShowCollapsedStreamPreviews({
         isVoiceMode,
@@ -7032,7 +7057,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         isMiniChat: isMiniChatDialog,
       })
     ) {
-      return [];
+      // Public web/mobile hides the historical WebRTC preview rail, but the session
+      // files thumbnail is not a live viewer and is the only entry to the files dialog.
+      return fileActivityStreams;
     }
     const collapsedStreams = getVisibleCollapsedStreams({
       orderedStreams,

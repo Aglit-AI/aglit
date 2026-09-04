@@ -131,11 +131,6 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
 
   const canOpenStream = Boolean(row.streamId && onStreamPreviewClick);
   const hasFormatted = hasFormattedView(row.tool);
-  const preferImageOnly =
-    row.tool.toolName === 'p1_custom' ||
-    row.tool.toolName.startsWith('custom_') ||
-    (typeof row.tool.metadata?.resolvedToolId === 'string' &&
-      row.tool.metadata.resolvedToolId.startsWith('custom_'));
   const previewMinHeight = row.stream?.appId === TERMINAL_APP_ID ? 180 : 150;
   const timelinePreviewValue = useMemo(
     () => ({
@@ -198,9 +193,9 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
         <TimelineToolPreviewProvider value={timelinePreviewValue}>
           <FormattedToolRequestAndResponse
             execution={row.tool}
+            showRequest={true}
             showResponse={true}
             sessionId={sessionId}
-            preferImageOnly={preferImageOnly}
           />
         </TimelineToolPreviewProvider>
         {canOpenStream && (

@@ -13,8 +13,7 @@ import type { ChatConfigSection, ChatSessionSettingsTab } from './ChatSessionSet
 import {
   type AssistantChainMessage,
   buildAssistantDialogChain,
-  buildTimelineItems,
-  collapseAssistantTimelineItems,
+  getMemoizedCollapsedTimelineFromSession,
 } from '../text/TextChatTimeline';
 
 type Agent = components['schemas']['Agent'];
@@ -212,13 +211,21 @@ export function useDialogState(options: UseDialogStateOptions = {}): UseDialogSt
     setRejectReason('');
   }, []);
 
+  const shouldBuildReasoningTimeline = voiceReasoningDialogOpen || isAssistantReasoningOpen;
   const collapsedReasoningItems = useMemo(() => {
-    const items = buildTimelineItems(sessionForTimeline, {
+    if (!shouldBuildReasoningTimeline) {
+      return getMemoizedCollapsedTimelineFromSession(null);
+    }
+    return getMemoizedCollapsedTimelineFromSession(sessionForTimeline, {
       includeHiddenMessages: showHiddenMessages,
       hidePrewarmGreeting,
     });
-    return collapseAssistantTimelineItems(items, sessionForTimeline?.toolExecutions ?? []);
-  }, [hidePrewarmGreeting, sessionForTimeline, showHiddenMessages]);
+  }, [
+    hidePrewarmGreeting,
+    sessionForTimeline,
+    shouldBuildReasoningTimeline,
+    showHiddenMessages,
+  ]);
 
   const collectLatestReasoningChain = useCallback((): AssistantChainMessage[] => {
     if (!collapsedReasoningItems.length) {

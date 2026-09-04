@@ -1,4 +1,5 @@
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
+import { useTypedTranslation } from '@/i18n';
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
 
 import { memo, useEffect, useMemo, useState } from 'react';
@@ -251,6 +252,7 @@ import {
 
 interface FormattedToolRequestAndResponseProps {
   execution: ToolExecutionRecord;
+  showRequest?: boolean;
   showResponse?: boolean;
   sessionId?: string | null;
   preferImageOnly?: boolean;
@@ -599,22 +601,7 @@ function FormattedToolRequestAndResponseComponent({
     }
     return normalized;
   }, [execution.metadata, execution.toolName]);
-  const previewMeta = useMemo(() => {
-    const resolvedMeta = resolveToolPreviewMetadata(execution);
-    if (!isTimelinePreview || !resolvedMeta) {
-      return resolvedMeta;
-    }
-    const actionLabel =
-      toTrimmedString(resolvedMeta.actionLabel) ?? toTrimmedString(resolvedMeta.operationLabel);
-    return {
-      ...resolvedMeta,
-      ...(actionLabel ? { displayName: actionLabel } : {}),
-      actionLabel: undefined,
-      operationLabel: undefined,
-      toolReason: undefined,
-      reason: undefined,
-    };
-  }, [execution, isTimelinePreview]);
+  const previewMeta = useMemo(() => resolveToolPreviewMetadata(execution), [execution]);
   const executeToolsChildExecutions = useMemo(() => {
     if (toolId !== 'p1_system' || argsRecord.action !== 'execute_tools') {
       return [] as ToolExecutionRecord[];
@@ -3011,6 +2998,7 @@ const FormattedToolRequestAndResponseContent = memo(FormattedToolRequestAndRespo
 
 export const FormattedToolRequestAndResponse = memo(
   (props: FormattedToolRequestAndResponseProps) => {
+    const { t } = useTypedTranslation();
     const resolvePresentation = useToolPresentationStore(state => state.resolvePresentation);
     const presentation = useMemo(
       () => resolvePresentation({ execution: props.execution }),
@@ -3021,8 +3009,10 @@ export const FormattedToolRequestAndResponse = memo(
       props.execution.arguments && typeof props.execution.arguments === 'object'
         ? (props.execution.arguments as Record<string, unknown>)
         : undefined;
+    const showRequest = props.showRequest === true;
+    const showResponse = props.showResponse !== false;
     const hasBackendProof = Boolean(
-      props.showResponse && extractScreenshotUrl(props.execution.result, previewMeta)
+      showResponse && extractScreenshotUrl(props.execution.result, previewMeta)
     );
     const target = hasBackendProof
       ? resolveToolPreviewFocusTarget({ args, metadata: previewMeta })
@@ -3034,6 +3024,25 @@ export const FormattedToolRequestAndResponse = memo(
     const agentId = toTrimmedString(executionMetadata?.agentId) ?? undefined;
     const executionSessionId =
       props.sessionId ?? toTrimmedString(executionMetadata?.sessionId) ?? undefined;
+    const previewContent =
+      showRequest && showResponse ? (
+        <div className="space-y-3" data-tool-preview-stack>
+          <section className="space-y-1.5" data-tool-preview-request>
+            <div className="text-[10px] font-medium uppercase tracking-wide text-neutral-400">
+              {t('common.toolDetail.tabs.request')}
+            </div>
+            <FormattedToolRequestAndResponseContent {...props} showResponse={false} />
+          </section>
+          <section className="space-y-1.5" data-tool-preview-response>
+            <div className="text-[10px] font-medium uppercase tracking-wide text-neutral-400">
+              {t('common.toolDetail.tabs.response')}
+            </div>
+            <FormattedToolRequestAndResponseContent {...props} showResponse={true} />
+          </section>
+        </div>
+      ) : (
+        <FormattedToolRequestAndResponseContent {...props} />
+      );
 
     return (
       <ToolPreviewFocusProvider
@@ -3042,7 +3051,7 @@ export const FormattedToolRequestAndResponse = memo(
         sessionId={executionSessionId ?? undefined}
       >
         <ToolPreviewPresentationProvider presentation={presentation}>
-          <FormattedToolRequestAndResponseContent {...props} />
+          {previewContent}
         </ToolPreviewPresentationProvider>
       </ToolPreviewFocusProvider>
     );

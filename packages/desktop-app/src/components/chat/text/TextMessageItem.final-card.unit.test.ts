@@ -23,6 +23,16 @@ describe('assistant final response card presentation', () => {
     expect(source).toContain('isTodoCompletedOnlyCard');
   });
 
+  it('renders the shared request and response preview on the nicer timeline card', () => {
+    expect(source).toContain('showRequest={true}');
+    expect(source).toContain('showResponse={true}');
+    expect(source).toContain(
+      'rounded-[14px] border border-neutral-200 bg-white p-3 text-neutral-900 shadow-sm'
+    );
+    expect(source).not.toContain('COMPACT_TOOL_PREVIEW_HEIGHT_CLASS');
+    expect(source).not.toContain('preferImageOnly');
+  });
+
   it('limits markdown rendering to assistant model cards', () => {
     expect(source).toContain(
       ') : isAssistantMessage && hasMarkdown(messageText) && !isThinkingAssistant ? ('

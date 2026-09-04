@@ -8,6 +8,23 @@ import { CheckCircle2, XCircle } from 'lucide-react';
 import { ScreenshotPreview } from '../../../tool-previews/screenshot-preview';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
 
+const IMAGE_PROOF_EXTENSION_PATTERN =
+  /\.(?:avif|bmp|gif|heic|heif|jpe?g|png|svg|tiff?|webp)(?:[?#]|$)/i;
+
+const readTrimmedString = (value: unknown): string | undefined =>
+  typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
+
+const resolveProofPreviewUri = (proof: Record<string, unknown> | null): string | undefined => {
+  if (!proof) return undefined;
+  const thumbnailAssetUri = readTrimmedString(proof.thumbnailAssetUri);
+  if (thumbnailAssetUri) return thumbnailAssetUri;
+  const imageAssetUri = readTrimmedString(proof.imageAssetUri) ?? readTrimmedString(proof.framePath);
+  if (imageAssetUri) return imageAssetUri;
+  const assetUri = readTrimmedString(proof.assetUri);
+  if (assetUri && IMAGE_PROOF_EXTENSION_PATTERN.test(assetUri)) return assetUri;
+  return undefined;
+};
+
 /** Actual tool output format from mark-todo-done.ts */
 interface MarkTodoDoneToolOutput {
   todoId: string;
@@ -16,10 +33,12 @@ interface MarkTodoDoneToolOutput {
   completionSummary?: string;
   // For completed items
   proof?: {
-    id: string;
-    toolName: string;
+    id?: string;
+    toolName?: string;
     displayName?: string;
     caption?: string;
+    assetUri?: string;
+    thumbnailAssetUri?: string;
     imageAssetUri?: string;
     framePath?: string;
   };
@@ -46,16 +65,15 @@ export const MarkTodoDoneResponse = memo(({ args, result, isError, _meta }: Tool
       ? (args.proof as Record<string, unknown>)
       : null;
   const proofImageAssetUri =
-    typedResult?.proof?.imageAssetUri ||
-    typedResult?.proof?.framePath ||
-    (typeof argsProof?.imageAssetUri === 'string' ? argsProof.imageAssetUri : undefined);
+    resolveProofPreviewUri(
+      typedResult?.proof ? (typedResult.proof as Record<string, unknown>) : null
+    ) ?? resolveProofPreviewUri(argsProof);
   const proofFrameUrl = proofImageAssetUri ? resolveSessionAssetSrc([proofImageAssetUri]) : null;
   const proofLabel =
     typedResult?.proof?.displayName ||
     typedResult?.proof?.caption ||
-    (typeof argsProof?.caption === 'string' ? argsProof.caption : undefined) ||
-    typedResult?.proof?.toolName;
-  const todoLabel = content || (typeof args.todoId === 'string' ? args.todoId : undefined);
+    (typeof argsProof?.caption === 'string' ? argsProof.caption : undefined);
+  const todoLabel = content;
 
   return (
     <ScreenshotPreview

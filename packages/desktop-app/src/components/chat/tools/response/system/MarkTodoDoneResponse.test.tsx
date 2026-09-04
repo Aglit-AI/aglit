@@ -49,6 +49,8 @@ describe('MarkTodoDoneResponse', () => {
     expect(markup).toContain('✓ Capture final layout proof');
     expect(markup).toContain('Capture final layout proof');
     expect(markup).not.toContain('Todo:');
+    expect(markup).not.toContain('todo-1');
+    expect(markup).not.toContain('proof-1');
     expect(markup).not.toContain('Captured and inspected the finished layout.');
     expect(markup).not.toContain('Proof:');
     expect(markup).not.toContain('bg-emerald-50');
@@ -70,6 +72,8 @@ describe('MarkTodoDoneResponse', () => {
     );
 
     expect(markup).toContain('Todo:');
+    expect(markup).toContain('Capture final layout proof');
+    expect(markup).not.toContain('todo-1');
     expect(markup).toContain('Captured and inspected the finished layout.');
     expect(markup).toContain('bg-muted/40');
     expect(markup).not.toContain('bg-emerald-50');

@@ -174,6 +174,24 @@ export interface UserInfoForSubstitution {
   os?: string;
 }
 
+const EMAIL_LOCAL_SEPARATORS = /[._+\-]/;
+
+export function resolveUserGivenName(userInfo?: UserInfoForSubstitution): string | undefined {
+  const explicit = userInfo?.firstName?.trim();
+  if (explicit) return explicit;
+
+  const displayFirst = userInfo?.name?.trim().split(/\s+/).find(Boolean);
+  if (displayFirst) return displayFirst;
+
+  const local = userInfo?.email?.trim().split('@')[0];
+  if (!local) return undefined;
+  const rawToken = local.split(EMAIL_LOCAL_SEPARATORS).find(part => /[A-Za-z]/.test(part));
+  if (!rawToken) return undefined;
+  const token = rawToken.replace(/[^A-Za-z'-]/g, '');
+  if (!token) return undefined;
+  return token.charAt(0).toUpperCase() + token.slice(1).toLowerCase();
+}
+
 /**
  * Substitute knowledge variables with actual values.
  * Handles ${knowledge:firstName}, ${knowledge:firstName || 'there'}, etc.
@@ -183,8 +201,8 @@ export interface UserInfoForSubstitution {
  * @returns Text with knowledge variables substituted
  *
  * @example
- * substituteKnowledgeVariables("Hey ${knowledge:firstName || 'there'}!", { firstName: "Allen" })
- * // Returns: "Hey Allen!"
+ * substituteKnowledgeVariables("Hey ${knowledge:firstName}!", { email: "sam@example.com" })
+ * // Returns: "Hey Sam!"
  *
  * @example
  * substituteKnowledgeVariables("Hey ${knowledge:firstName || 'there'}!", {})
@@ -199,6 +217,7 @@ export function substituteKnowledgeVariables(
   // Build variables map with currentTime
   const vars: UserInfoForSubstitution = {
     ...userInfo,
+    firstName: resolveUserGivenName(userInfo),
     currentTime: new Date().toLocaleTimeString(undefined, {
       hour: 'numeric',
       minute: '2-digit',
@@ -257,8 +276,8 @@ export function stripNamespaceMarkers(text: string): string {
  * @returns Clean text suitable for display
  *
  * @example
- * stripAllTTSFormatting("${action:wave} Hey ${knowledge:firstName || 'there'}!", { firstName: "Allen" })
- * // Returns: "Hey Allen!"
+ * stripAllTTSFormatting("${action:wave} Hey ${knowledge:firstName}!", { email: "sam@example.com" })
+ * // Returns: "Hey Sam!"
  */
 export function stripAllTTSFormatting(
   text: string,

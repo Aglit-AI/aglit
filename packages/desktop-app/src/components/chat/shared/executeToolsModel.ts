@@ -602,12 +602,26 @@ export const findExecuteToolsChildMatch = (
   );
 };
 
+const executeToolsChildFilterCache = new WeakMap<
+  ToolExecutionRecord[],
+  Map<string, ToolExecutionRecord[]>
+>();
+
 export const filterExecuteToolsChildExecutions = (
   tools: ToolExecutionRecord[],
   messageTimestamp?: Date | string | number
 ): ToolExecutionRecord[] => {
   if (tools.length <= 1) {
     return tools;
+  }
+  const stampKey =
+    messageTimestamp === undefined
+      ? ''
+      : String(messageTimestamp instanceof Date ? messageTimestamp.getTime() : messageTimestamp);
+  const cachedForTools = executeToolsChildFilterCache.get(tools);
+  const cached = cachedForTools?.get(stampKey);
+  if (cached) {
+    return cached;
   }
   const wrappedChildExecutionIds = new Set<string>();
   const wrapperExecutionIds = new Set<string>();
@@ -636,32 +650,40 @@ export const filterExecuteToolsChildExecutions = (
       }
     });
   });
+  const remember = (result: ToolExecutionRecord[]): ToolExecutionRecord[] => {
+    const nextMap = cachedForTools ?? new Map<string, ToolExecutionRecord[]>();
+    nextMap.set(stampKey, result);
+    executeToolsChildFilterCache.set(tools, nextMap);
+    return result;
+  };
   if (wrappedChildExecutionIds.size === 0 && wrapperExecutionIds.size === 0) {
-    return tools;
+    return remember(tools);
   }
-  return tools.filter(tool => {
-    if (isSystemExecuteToolsTool(tool)) {
+  return remember(
+    tools.filter(tool => {
+      if (isSystemExecuteToolsTool(tool)) {
+        return true;
+      }
+      const executionId = getExecutionIdentifier(tool);
+      if (executionId && wrappedChildExecutionIds.has(executionId)) {
+        return false;
+      }
+      const metadata =
+        tool.metadata && typeof tool.metadata === 'object'
+          ? (tool.metadata as Record<string, unknown>)
+          : null;
+      if (metadata?.isSyntheticExecuteToolsChild === true && wrapperExecutionIds.size > 0) {
+        return false;
+      }
+      const parentExecutionId =
+        getNormalizedString(metadata?.executeToolsParentExecutionId) ??
+        getNormalizedString(metadata?.parentExecutionId);
+      if (parentExecutionId && wrapperExecutionIds.has(parentExecutionId)) {
+        return false;
+      }
       return true;
-    }
-    const executionId = getExecutionIdentifier(tool);
-    if (executionId && wrappedChildExecutionIds.has(executionId)) {
-      return false;
-    }
-    const metadata =
-      tool.metadata && typeof tool.metadata === 'object'
-        ? (tool.metadata as Record<string, unknown>)
-        : null;
-    if (metadata?.isSyntheticExecuteToolsChild === true && wrapperExecutionIds.size > 0) {
-      return false;
-    }
-    const parentExecutionId =
-      getNormalizedString(metadata?.executeToolsParentExecutionId) ??
-      getNormalizedString(metadata?.parentExecutionId);
-    if (parentExecutionId && wrapperExecutionIds.has(parentExecutionId)) {
-      return false;
-    }
-    return true;
-  });
+    })
+  );
 };
 
 export type ToolPillExecutionEntry = {

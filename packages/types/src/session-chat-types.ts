@@ -51,7 +51,12 @@ export const AGENT_LEARNING_AGENT_PREFIX = 'agent-learning-';
  * Check if a session ID represents a hidden/ephemeral session.
  */
 export function isHiddenSessionId(sessionId: string | null | undefined): boolean {
-  return sessionId === HIDDEN_SESSION_ID || sessionId === '';
+  if (!sessionId) return sessionId === '';
+  return (
+    sessionId === HIDDEN_SESSION_ID ||
+    sessionId === '' ||
+    sessionId.startsWith('proof-verifier-')
+  );
 }
 
 /**
@@ -62,7 +67,9 @@ export function isHiddenAgentId(agentId: string | null | undefined): boolean {
   return (
     agentId.startsWith(INTENT_CLASSIFIER_AGENT_PREFIX) ||
     agentId.startsWith(APPROVAL_CLASSIFIER_AGENT_PREFIX) ||
-    agentId.startsWith(AGENT_LEARNING_AGENT_PREFIX)
+    agentId.startsWith(AGENT_LEARNING_AGENT_PREFIX) ||
+    agentId === 'completion-proof-verifier' ||
+    agentId.startsWith('completion-proof-verifier')
   );
 }
 
@@ -729,6 +736,8 @@ export interface ConversationSummary {
   status?: 'active' | 'paused' | 'completed';
   /** Durable execution state; unlike status, this survives provider-process interruption. */
   executionStatus?: 'running' | 'queued' | 'resuming' | 'interrupted' | 'blocked' | 'completed';
+  /** True while request_clarification is waiting for a user reply. */
+  awaitingUserMessage?: boolean;
   sessionContext?: SessionContext;
 }
 

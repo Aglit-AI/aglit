@@ -33,7 +33,7 @@ const TagList = ({ items }: { items: string[] }) => {
       {items.map(item => (
         <span
           key={item}
-          className="rounded-full border border-slate-700/70 bg-slate-900/70 px-2 py-0.5 text-[11px] text-slate-300"
+          className="rounded-full border border-neutral-200 bg-neutral-100 px-2 py-0.5 text-[11px] text-neutral-700"
         >
           {item}
         </span>
@@ -62,7 +62,7 @@ export const CalendarRequest = memo(({ args }: ToolRequestProps) => {
         title={t('toolRequest.calendarAction', { action: action || 'View' })}
         reason={reason}
       />
-      <div className="rounded border border-slate-700/70 bg-slate-900/60 p-2">
+      <div className="rounded-md border border-neutral-200 bg-neutral-50 p-2">
         <div className="flex gap-1.5">
           <div className="w-1.5 rounded-full bg-red-400/80" />
           <div className="min-w-0 flex-1 space-y-1">
@@ -79,7 +79,7 @@ export const CalendarRequest = memo(({ args }: ToolRequestProps) => {
                 </span>
               )}
             </div>
-            <div className="grid gap-1.5 text-[10px] text-slate-300 sm:grid-cols-2">
+            <div className="grid gap-1.5 text-[10px] text-neutral-700 sm:grid-cols-2">
               <div className="flex items-center gap-1.5">
                 <span className="text-slate-500">{t('toolRequest.location')}</span>
                 <span className="truncate">{location || t('toolRequest.notSet')}</span>
@@ -90,7 +90,7 @@ export const CalendarRequest = memo(({ args }: ToolRequestProps) => {
               </div>
             </div>
             {notes && (
-              <div className="rounded border border-slate-800 bg-slate-950/60 p-2 text-[10px] text-slate-300">
+              <div className="rounded border border-slate-800 bg-neutral-50 p-2 text-[10px] text-neutral-700">
                 {notes}
               </div>
             )}
@@ -129,7 +129,7 @@ export const RemindersRequest = memo(({ args }: ToolRequestProps) => {
             <div className="text-xs font-semibold text-slate-100">
               {title || query || t('toolRequest.reminder')}
             </div>
-            <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-300">
+            <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-neutral-700">
               {args.listName && (
                 <span className="rounded-full bg-amber-400/10 px-2 py-0.5 text-amber-200">
                   {args.listName as string}
@@ -152,7 +152,7 @@ export const RemindersRequest = memo(({ args }: ToolRequestProps) => {
                 </span>
               )}
             </div>
-            <div className="grid gap-1.5 text-[10px] text-slate-300 sm:grid-cols-2">
+            <div className="grid gap-1.5 text-[10px] text-neutral-700 sm:grid-cols-2">
               <div className="flex items-center gap-1.5">
                 <span className="text-slate-500">{t('toolRequest.labels.due')}</span>
                 <span className="truncate">{dueDate || t('toolRequest.notSet')}</span>
@@ -163,7 +163,7 @@ export const RemindersRequest = memo(({ args }: ToolRequestProps) => {
               </div>
             </div>
             {notes && (
-              <div className="rounded border border-amber-400/20 bg-slate-950/60 p-2 text-[10px] text-slate-300">
+              <div className="rounded border border-amber-400/20 bg-neutral-50 p-2 text-[10px] text-neutral-700">
                 {notes}
               </div>
             )}
@@ -213,13 +213,13 @@ export const NotesRequest = memo(({ args }: ToolRequestProps) => {
               )}
             </div>
           </div>
-          <div className="mt-2 space-y-1 text-[10px] text-slate-300">
+          <div className="mt-2 space-y-1 text-[10px] text-neutral-700">
             <div className="flex items-start gap-1.5">
               <span className="text-slate-500">{t('toolRequest.labels.action')}</span>
               <span className="break-words">{action || 'view'}</span>
             </div>
             {content && (
-              <div className="break-words whitespace-pre-wrap rounded border border-slate-800 bg-slate-950/60 p-2 text-[10px] leading-relaxed text-slate-300">
+              <div className="break-words whitespace-pre-wrap rounded border border-slate-800 bg-neutral-50 p-2 text-[10px] leading-relaxed text-slate-300">
                 {content}
               </div>
             )}
@@ -251,7 +251,7 @@ export const MailRequest = memo(({ args }: ToolRequestProps) => {
         reason={reason}
       />
       <div className="rounded border border-blue-500/20 bg-slate-900/70 p-2">
-        <div className="flex flex-col gap-1.5 text-[10px] text-slate-300">
+        <div className="flex flex-col gap-1.5 text-[10px] text-neutral-700">
           <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
             <div className="text-xs font-semibold text-slate-100">
               {args.subject ? (args.subject as string) : t('toolRequest.noSubject')}
@@ -278,7 +278,7 @@ export const MailRequest = memo(({ args }: ToolRequestProps) => {
             <span className="break-words">{bcc || t('toolRequest.none')}</span>
           </div>
           {body && (
-            <div className="rounded border border-slate-800 bg-slate-950/60 p-2 text-[10px] text-slate-300">
+            <div className="rounded border border-slate-800 bg-neutral-50 p-2 text-[10px] text-neutral-700">
               {body}
             </div>
           )}
@@ -328,7 +328,7 @@ export const ContactsRequest = memo(({ args }: ToolRequestProps) => {
           </div>
           <TagList items={[action || 'view'].filter(Boolean)} />
         </div>
-        <div className="mt-1.5 grid gap-1.5 text-[10px] text-slate-300 sm:grid-cols-2">
+        <div className="mt-1.5 grid gap-1.5 text-[10px] text-neutral-700 sm:grid-cols-2">
           <div className="flex items-center gap-1.5">
             <span className="text-slate-500">{t('toolRequest.labels.first')}</span>
             <span className="truncate">{firstName || '—'}</span>

@@ -62,7 +62,11 @@ import {
 } from '../timelineModel';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
 import { formatToolReasonText, resolveToolReason } from '../utils/toolReason';
-import { UserInfoForSubstitution, stripAllTTSFormatting } from '../utils/ttsTextUtils';
+import {
+  UserInfoForSubstitution,
+  resolveUserGivenName,
+  stripAllTTSFormatting,
+} from '../utils/ttsTextUtils';
 import { MessageItem } from './TextMessageItem';
 import {
   resolveCompletedTodoProofItem,
@@ -189,7 +193,6 @@ const stripTruncationNotice = (text: string): string => {
   return text
     .replace(/\[Output truncated[^\]]*\]/gi, '')
     .replace(/\[Truncated[^\]]*\]/gi, '')
-    .replace(/\.\.\.$/g, '')
     .trim();
 };
 
@@ -197,6 +200,25 @@ const stripTruncationNotice = (text: string): string => {
  * Strips prepended system prompt markers from message text
  * Returns the cleaned text and whether anything was stripped
  */
+const isCompletionProofNagMessage = (
+  message: SessionConversation['messages'][number] | null | undefined
+): boolean => {
+  if (!message || message.role !== 'user') {
+    return false;
+  }
+  const metadata =
+    message.metadata && typeof message.metadata === 'object'
+      ? (message.metadata as Record<string, unknown>)
+      : null;
+  if (metadata?.completionProofFollowUp === true) {
+    return true;
+  }
+  const content = typeof message.content === 'string' ? message.content.trim() : '';
+  const normalized = content.toLowerCase();
+  // Historical nags used several bodies; hide any injected "completion proof for this" user bubble.
+  return normalized.includes('the completion proof for this');
+};
+
 const stripPrependedSystemPrompt = (text: string): { text: string; stripped: boolean } => {
   if (typeof text !== 'string') return { text: '', stripped: false };
 
@@ -409,7 +431,9 @@ export function buildTimelineItems(
   const allMessages = session.messages ?? [];
   const visibleMessages = includeHiddenMessages
     ? allMessages
-    : allMessages.filter(message => message.hidden !== true);
+    : allMessages.filter(
+        message => message.hidden !== true && !isCompletionProofNagMessage(message)
+      );
   // Causal event sequence is authoritative when persisted; timestamps only order legacy records
   // that predate explicit sequence metadata.
   const orderedVisibleMessages = sortTimelineRecordsByTimestamp(visibleMessages);
@@ -945,7 +969,8 @@ export function buildTimelineItems(
       let displayMessage = normalizePersistedCompletedTodoMessage(message);
       if (typeof message.content === 'string') {
         const { text, stripped } = stripPrependedSystemPrompt(message.content);
-        const sanitized = stripTruncationNotice(text);
+        const sanitized =
+          displayMessage.role === 'user' ? text : stripTruncationNotice(text);
         const displayUserRequest =
           displayMessage.role === 'user' ? resolveDisplayUserRequestText(sanitized) : '';
         const nextContent = displayUserRequest || sanitized;
@@ -1313,7 +1338,8 @@ export function buildTimelineItems(
         if (
           attachedTools.length > 0 &&
           retainedTools.length === 0 &&
-          !resolveContentText(item.data.content).trim()
+          !resolveContentText(item.data.content).trim() &&
+          !isAssistantThoughtMessage(item.data as SessionMessage)
         ) {
           items.splice(itemIndex, 1);
         }
@@ -2440,20 +2466,22 @@ export const collapseAssistantTimelineItems = (
       );
       if (
         activeAssistant &&
-        activeChainHasToolActivity &&
-        isAssistantFinalMessage(message as SessionMessage)
+        isAssistantFinalMessage(message as SessionMessage) &&
+        (activeChainHasToolActivity ||
+          activeAssistant.chainEntries.some(entry =>
+            isAssistantThoughtMessage(entry as SessionMessage)
+          ))
       ) {
-        // Tool activity owns its progress card. Never fold it into the terminal response card,
-        // where response-only rendering would either hide the proof or trail pills after the answer.
+        // Thoughts and tool activity own their progress card. Never fold them into the
+        // terminal response card, where response-only rendering hides the proof and pills.
         flushAssistantChain();
       }
-      // A final response closes its assistant turn. Later thoughts or another final must not merge
-      // into that card or they bury the user-visible reply at the bottom of the timeline.
+      // A later leftover thought stays folded under the reply. Another final must not merge
+      // into that card or it buries the user-visible reply.
       if (
         activeAssistant &&
         activeAssistant.chainEntries.some(entry => isAssistantFinalMessage(entry as SessionMessage)) &&
-        (isAssistantThoughtMessage(message as SessionMessage) ||
-          isAssistantFinalMessage(message as SessionMessage))
+        isAssistantFinalMessage(message as SessionMessage)
       ) {
         flushAssistantChain();
       }
@@ -2481,6 +2509,136 @@ export const collapseAssistantTimelineItems = (
 
   return collapsed;
 };
+
+const EMPTY_TIMELINE_ITEMS: TextChatTimelineItem[] = [];
+const EMPTY_TOOLS_CACHE_KEY: object = {};
+
+type TimelineBuildOptions = {
+  includeHiddenMessages?: boolean;
+  hidePrewarmGreeting?: boolean;
+  todos?: SessionTodoItem[];
+};
+
+type BuiltTimelineCacheEntry = {
+  sessionId: string;
+  toolExecutions: ToolExecutionRecord[] | undefined;
+  todos: SessionTodoItem[] | undefined;
+  includeHiddenMessages: boolean;
+  hidePrewarmGreeting: boolean;
+  title: string;
+  startTime: SessionConversation['startTime'] | undefined;
+  hiddenUntilUserMessage: boolean;
+  firstUserMessage: unknown;
+  recentPreviewFirstMessage: unknown;
+  items: TextChatTimelineItem[];
+};
+
+let builtTimelineCache = new WeakMap<object, BuiltTimelineCacheEntry>();
+let collapsedTimelineCache = new WeakMap<
+  TextChatTimelineItem[],
+  WeakMap<object, TextChatTimelineItem[]>
+>();
+
+const readSessionContextField = (
+  session: SessionConversation | null | undefined,
+  field: string
+): unknown => {
+  const context = session?.sessionContext;
+  if (!context || typeof context !== 'object') {
+    return undefined;
+  }
+  return (context as Record<string, unknown>)[field];
+};
+
+const resolveBuiltTimelineCacheKey = (session: SessionConversation): object | null => {
+  if (Array.isArray(session.messages)) {
+    return session.messages;
+  }
+  if (Array.isArray(session.toolExecutions)) {
+    return session.toolExecutions;
+  }
+  return null;
+};
+
+export const resetTimelineMemoCacheForTests = (): void => {
+  builtTimelineCache = new WeakMap();
+  collapsedTimelineCache = new WeakMap();
+};
+
+export function getMemoizedBuiltTimelineItems(
+  session: SessionConversation | null,
+  options?: TimelineBuildOptions
+): TextChatTimelineItem[] {
+  if (!session) {
+    return EMPTY_TIMELINE_ITEMS;
+  }
+  const includeHiddenMessages = options?.includeHiddenMessages === true;
+  const hidePrewarmGreeting = options?.hidePrewarmGreeting === true;
+  const todos = options?.todos;
+  const cacheKey = resolveBuiltTimelineCacheKey(session);
+  const existing = cacheKey ? builtTimelineCache.get(cacheKey) : undefined;
+  if (
+    existing &&
+    existing.sessionId === session.id &&
+    existing.toolExecutions === session.toolExecutions &&
+    existing.todos === todos &&
+    existing.includeHiddenMessages === includeHiddenMessages &&
+    existing.hidePrewarmGreeting === hidePrewarmGreeting &&
+    existing.title === (session.title ?? '') &&
+    existing.startTime === session.startTime &&
+    existing.hiddenUntilUserMessage === (session.sessionContext?.hiddenUntilUserMessage === true) &&
+    existing.firstUserMessage === readSessionContextField(session, 'firstUserMessage') &&
+    existing.recentPreviewFirstMessage ===
+      readSessionContextField(session, 'recentPreviewFirstMessage')
+  ) {
+    return existing.items;
+  }
+  const items = buildTimelineItems(session, options);
+  if (cacheKey) {
+    builtTimelineCache.set(cacheKey, {
+      sessionId: session.id,
+      toolExecutions: session.toolExecutions,
+      todos,
+      includeHiddenMessages,
+      hidePrewarmGreeting,
+      title: session.title ?? '',
+      startTime: session.startTime,
+      hiddenUntilUserMessage: session.sessionContext?.hiddenUntilUserMessage === true,
+      firstUserMessage: readSessionContextField(session, 'firstUserMessage'),
+      recentPreviewFirstMessage: readSessionContextField(session, 'recentPreviewFirstMessage'),
+      items,
+    });
+  }
+  return items;
+}
+
+export function getMemoizedCollapsedTimelineItems(
+  items: TextChatTimelineItem[],
+  toolExecutions?: ToolExecutionRecord[]
+): TextChatTimelineItem[] {
+  if (!items.length) {
+    return items;
+  }
+  const toolsKey: object = toolExecutions ?? EMPTY_TOOLS_CACHE_KEY;
+  const existingByTools = collapsedTimelineCache.get(items);
+  const cached = existingByTools?.get(toolsKey);
+  if (cached) {
+    return cached;
+  }
+  const collapsed = collapseAssistantTimelineItems(items, toolExecutions);
+  const nextByTools = existingByTools ?? new WeakMap<object, TextChatTimelineItem[]>();
+  nextByTools.set(toolsKey, collapsed);
+  collapsedTimelineCache.set(items, nextByTools);
+  return collapsed;
+}
+
+export function getMemoizedCollapsedTimelineFromSession(
+  session: SessionConversation | null,
+  options?: TimelineBuildOptions
+): TextChatTimelineItem[] {
+  const items = getMemoizedBuiltTimelineItems(session, options);
+  return getMemoizedCollapsedTimelineItems(items, session?.toolExecutions);
+}
 
 // Memoized carousel item to prevent re-renders during scroll
 
@@ -2575,16 +2733,21 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
   // Get user info for variable substitution in streaming text
   const { user } = useAuth();
-  const userInfoForSubstitution = useMemo(
-    (): UserInfoForSubstitution => ({
-      firstName: user?.firstName,
+  const userInfoForSubstitution = useMemo((): UserInfoForSubstitution => {
+    const name =
+      user?.firstName && user?.lastName ? `${user.firstName} ${user.lastName}` : user?.firstName;
+    return {
+      firstName: resolveUserGivenName({
+        firstName: user?.firstName,
+        lastName: user?.lastName,
+        name,
+        email: user?.email,
+      }),
       lastName: user?.lastName,
-      name:
-        user?.firstName && user?.lastName ? `${user.firstName} ${user.lastName}` : user?.firstName,
+      name,
       email: user?.email,
-    }),
-    [user?.firstName, user?.lastName, user?.email]
-  );
+    };
+  }, [user?.firstName, user?.lastName, user?.email]);
 
   const isAwaitingUserMessage =
     session.sessionContext?.awaitingUserMessage === true ||
@@ -2769,15 +2932,26 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     [session, stableToolExecutions]
   );
 
-  // Build timeline items internally from session
+  // Build timeline items internally from session. lastActivity and live-stream
+  // snapshot churn must not rebuild the message/tool tree.
   const items = useMemo(
     () =>
-      buildTimelineItems(timelineSession, {
+      getMemoizedBuiltTimelineItems(timelineSession, {
         includeHiddenMessages: effectiveShowHiddenMessages,
         hidePrewarmGreeting: shouldHidePrewarmGreeting,
         todos,
       }),
-    [effectiveShowHiddenMessages, shouldHidePrewarmGreeting, timelineSession, todos]
+    [
+      effectiveShowHiddenMessages,
+      shouldHidePrewarmGreeting,
+      timelineSession.id,
+      timelineSession.messages,
+      timelineSession.sessionContext,
+      timelineSession.startTime,
+      timelineSession.title,
+      timelineSession.toolExecutions,
+      todos,
+    ]
   );
 
   // Use controller hook to get store values and local UI state
@@ -2855,7 +3029,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     if (!items.length) {
       return items;
     }
-    return collapseAssistantTimelineItems(items, stableToolExecutions);
+    return getMemoizedCollapsedTimelineItems(items, stableToolExecutions);
   }, [items, stableToolExecutions]);
   const latestAssistantMessage = useMemo(() => {
     for (let i = displayItems.length - 1; i >= 0; i--) {

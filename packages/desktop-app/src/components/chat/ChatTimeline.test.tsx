@@ -2,7 +2,7 @@ import type { ReactElement } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 
-import { describe, expect, it, jest } from '@jest/globals';
+import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { fireEvent } from '@testing-library/react';
 
 import { ChatTimeline } from './ChatTimeline';
@@ -13,7 +13,10 @@ import {
   buildTimelineItemKey,
   buildTimelineItems,
   collapseAssistantTimelineItems,
+  getMemoizedBuiltTimelineItems,
+  getMemoizedCollapsedTimelineFromSession,
   mergeTimelineToolExecutions,
+  resetTimelineMemoCacheForTests,
 } from './text/TextChatTimeline';
 
 Object.defineProperty(HTMLElement.prototype, 'scrollTo', {
@@ -525,6 +528,52 @@ describe('ChatTimeline', () => {
     expect(collapsed[1].data.content).toBe('Final answer');
     expect(collapsed[1].data.timestamp).toBe(finalTimestamp);
     expect(collapsed[2].data.content).toBe('next question');
+  });
+
+  it('keeps a dedicated thought card when respond_to_user follows it', () => {
+    const thoughtTimestamp = new Date('2026-02-25T16:52:20.000Z');
+    const finalTimestamp = new Date('2026-02-25T16:52:29.771Z');
+    const collapsed = collapseAssistantTimelineItems([
+      {
+        type: 'message',
+        timestamp: new Date('2026-02-25T16:52:15.081Z'),
+        data: {
+          role: 'user',
+          content: 'finish the todo',
+          timestamp: new Date('2026-02-25T16:52:15.081Z'),
+        },
+      },
+      {
+        type: 'message',
+        timestamp: thoughtTimestamp,
+        data: {
+          role: 'assistant',
+          content: 'I will mark the remaining todo done.',
+          timestamp: thoughtTimestamp,
+          messageType: 'thought',
+          metadata: { isReasoning: true },
+        },
+      },
+      {
+        type: 'message',
+        timestamp: finalTimestamp,
+        data: {
+          role: 'assistant',
+          content: 'The todo is finished.',
+          timestamp: finalTimestamp,
+          metadata: { fromRespondToUserTool: true, source: 'respond_to_user' },
+        },
+      },
+    ]);
+
+    const assistantCards = collapsed.filter(
+      item => item.type === 'message' && item.data?.role === 'assistant'
+    );
+    expect(assistantCards).toHaveLength(2);
+    expect(assistantCards[0]?.data?.content).toBe('I will mark the remaining todo done.');
+    expect(assistantCards[0]?.data?.messageType).toBe('thought');
+    expect(assistantCards[1]?.data?.content).toBe('The todo is finished.');
+    expect(assistantCards[1]?.data?.metadata?.fromRespondToUserTool).toBe(true);
   });
 
   it('preserves repeated user messages without stable identity', () => {
@@ -2408,3 +2457,111 @@ describe('ChatTimeline', () => {
     await cleanup();
   });
 });
+
+describe('timeline memo cache',
+  () => {
+    beforeEach(() => {
+      resetTimelineMemoCacheForTests();
+    });
+
+    const messages = [
+      {
+        id: 'user-1',
+        role: 'user' as const,
+        content: 'hello',
+        timestamp: new Date('2026-09-03T12:00:00.000Z'),
+      },
+      {
+        id: 'assistant-1',
+        role: 'assistant' as const,
+        content: 'hi there',
+        timestamp: new Date('2026-09-03T12:00:01.000Z'),
+      },
+    ];
+    const toolExecutions = [
+      {
+        id: 'tool-1',
+        toolName: 'p1_file',
+        toolId: 'p1_file',
+        timestamp: new Date('2026-09-03T12:00:01.500Z'),
+        arguments: { action: 'view', file_path: '/tmp/AGENTS.md' },
+      },
+    ];
+
+    it('reuses the built timeline when only lastActivity changes',
+      () => {
+        const session = {
+          id: 'session-memo-1',
+          agentId: 'aglit-agle-agent',
+          agentName: 'Agle',
+          sessionPath: '',
+          startTime: new Date('2026-09-03T12:00:00.000Z'),
+          lastActivity: new Date('2026-09-03T12:00:02.000Z'),
+          title: 'Memoize chat dialog tree',
+          messages,
+          toolExecutions,
+          sessionContext: {},
+        };
+        const first = getMemoizedBuiltTimelineItems(session as any);
+        const second = getMemoizedBuiltTimelineItems({
+          ...session,
+          lastActivity: new Date('2026-09-03T12:00:09.000Z'),
+        } as any);
+        expect(second).toBe(first);
+        expect(second.length).toBeGreaterThan(0);
+      });
+
+    it('rebuilds the timeline when a message is appended',
+      () => {
+        const session = {
+          id: 'session-memo-2',
+          agentId: 'aglit-agle-agent',
+          agentName: 'Agle',
+          sessionPath: '',
+          startTime: new Date('2026-09-03T12:00:00.000Z'),
+          lastActivity: new Date('2026-09-03T12:00:02.000Z'),
+          title: 'Memoize chat dialog tree',
+          messages,
+          toolExecutions,
+          sessionContext: {},
+        };
+        const first = getMemoizedBuiltTimelineItems(session as any);
+        const nextMessages = [
+          ...messages,
+          {
+            id: 'assistant-2',
+            role: 'assistant' as const,
+            content: 'more later',
+            timestamp: new Date('2026-09-03T12:00:08.000Z'),
+          },
+        ];
+        const second = getMemoizedBuiltTimelineItems({
+          ...session,
+          messages: nextMessages,
+        } as any);
+        expect(second).not.toBe(first);
+        expect(second.some(item => item.data?.content === 'more later')).toBe(true);
+      });
+
+    it('shares collapsed timeline results across chat dialog callers',
+      () => {
+        const session = {
+          id: 'session-memo-3',
+          agentId: 'aglit-agle-agent',
+          agentName: 'Agle',
+          sessionPath: '',
+          startTime: new Date('2026-09-03T12:00:00.000Z'),
+          lastActivity: new Date('2026-09-03T12:00:02.000Z'),
+          title: 'Memoize chat dialog tree',
+          messages,
+          toolExecutions,
+          sessionContext: {},
+        };
+        const first = getMemoizedCollapsedTimelineFromSession(session as any);
+        const second = getMemoizedCollapsedTimelineFromSession({
+          ...session,
+          lastActivity: new Date('2026-09-03T12:00:10.000Z'),
+        } as any);
+        expect(second).toBe(first);
+      });
+  });

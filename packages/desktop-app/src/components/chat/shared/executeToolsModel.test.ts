@@ -480,4 +480,34 @@ describe('buildToolPillExecutions', () => {
     expect(entries[0]?.executeToolsChildren).toHaveLength(1);
     expect(entries[0]?.executeToolsChildren?.[0]?.toolName).toBe('p1_file');
   });
+
+  it('returns the same filtered array when called again with the same tools',
+    () => {
+      const wrapper = {
+        id: 'wrapper-cache',
+        toolName: 'p1_system',
+        toolId: 'p1_system',
+        arguments: {
+          action: 'execute_tools',
+          tools: [
+            {
+              toolName: 'p1_file',
+              toolExecutionId: 'child-cache',
+              parameters: { action: 'view', file_path: '/tmp/AGENTS.md' },
+            },
+          ],
+        },
+      } as ToolExecutionRecord;
+      const realChild = {
+        id: 'child-cache',
+        toolName: 'p1_file',
+        toolId: 'p1_file',
+        arguments: { action: 'view', file_path: '/tmp/AGENTS.md' },
+      } as ToolExecutionRecord;
+      const tools = [wrapper, realChild];
+      const first = filterExecuteToolsChildExecutions(tools, 1);
+      const second = filterExecuteToolsChildExecutions(tools, 1);
+      expect(second).toBe(first);
+      expect(first).toEqual([wrapper]);
+    });
 });

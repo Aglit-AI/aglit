@@ -24,6 +24,7 @@ describe('MarkTodoDoneRequest', () => {
       <MarkTodoDoneRequest
         args={{
           todoId: 'todo-1',
+          toolExecutionId: 'exec-proof-1',
           proof: {
             imageAssetUri: '/session-assets/sessions/test/proof.png',
             caption: 'Finished result',
@@ -35,18 +36,49 @@ describe('MarkTodoDoneRequest', () => {
     expect(markup).toContain('src="/session-assets/sessions/test/proof.png"');
     expect(markup).toContain('alt="chat.markTodoDone"');
     expect(markup).not.toContain('todo-1');
+    expect(markup).not.toContain('toolRequest.labels.todoId');
+    expect(markup).not.toContain('exec-proof-1');
     expect(markup).not.toContain('Finished result');
     expect(markup).not.toContain('emerald');
   });
 
-  it('uses neutral metadata when image proof is unavailable', () => {
+  it('uses assetUri image proof without showing todo or proof IDs', () => {
     const markup = renderRequest(
-      <MarkTodoDoneRequest args={{ todoId: 'todo-1', proof: { caption: 'Finished result' } }} />
+      <MarkTodoDoneRequest
+        args={{
+          todoId: 'todo-1',
+          toolExecutionId: 'exec-proof-2',
+          proof: {
+            assetUri: '/session-assets/agent/session/proof.webp',
+          },
+        }}
+      />
     );
 
-    expect(markup).toContain('todo-1');
+    expect(markup).toContain('src="/session-assets/agent/session/proof.webp"');
+    expect(markup).not.toContain('todo-1');
+    expect(markup).not.toContain('toolRequest.labels.todoId');
+    expect(markup).not.toContain('exec-proof-2');
+  });
+
+  it('uses neutral metadata when image proof is unavailable', () => {
+    const markup = renderRequest(
+      <MarkTodoDoneRequest
+        args={{
+          todoId: 'todo-1',
+          toolExecutionId: 'exec-proof-3',
+          proof: { caption: 'Finished result' },
+        }}
+      />
+    );
+
+    expect(markup).not.toContain('todo-1');
+    expect(markup).not.toContain('toolRequest.labels.todoId');
+    expect(markup).not.toContain('exec-proof-3');
     expect(markup).toContain('Finished result');
-    expect(markup).toContain('bg-slate-900/60');
+    expect(markup).toContain('border-neutral-200');
+    expect(markup).toContain('bg-neutral-50');
+    expect(markup).not.toContain('bg-slate-900/60');
     expect(markup).not.toContain('bg-emerald-50');
   });
 });
