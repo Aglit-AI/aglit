@@ -2051,6 +2051,50 @@ describe('ChatTimeline', () => {
     await cleanup();
   });
 
+  it('synthesizes a waiting respond_to_user reply before the persisted message hydrates', () => {
+    const session = {
+      id: 'session-waiting-reply',
+      agentId: 'aglit-agle-agent',
+      agentName: 'Agle',
+      sessionPath: '',
+      startTime: new Date('2026-09-04T07:11:00.000Z'),
+      lastActivity: new Date('2026-09-04T07:11:57.000Z'),
+      title: 'Waiting reply',
+      messages: [
+        {
+          role: 'user',
+          content: 'please finish',
+          timestamp: new Date('2026-09-04T07:11:01.000Z'),
+        },
+        {
+          role: 'assistant',
+          content: 'All todos complete. Now I need to respond_to_user with the summary.',
+          timestamp: new Date('2026-09-04T07:11:50.000Z'),
+          messageType: 'thought',
+          metadata: { isReasoning: true, messageType: 'thought' },
+        },
+      ],
+      toolExecutions: [
+        {
+          id: 'respond-waiting',
+          toolName: 'p1_system',
+          toolId: 'p1_system',
+          arguments: {
+            action: 'respond_to_user',
+            finalMessage: 'Agle here. The work is done.',
+          },
+          isExecuting: true,
+          status: 'executing',
+          timestamp: new Date('2026-09-04T07:11:57.000Z'),
+        },
+      ],
+      sessionContext: {},
+    };
+
+    const items = buildTimelineItems(session as any);
+    expect(items.some(item => item.data?.content === 'Agle here. The work is done.')).toBe(true);
+  });
+
   it('shows the respond_to_user final instead of the Codex thought in mini-chat history', async () => {
     const session = {
       id: 'session-1c44315e',
@@ -2337,6 +2381,59 @@ describe('ChatTimeline', () => {
     expect(assistantCards[1]?.data?.content).toBe('Inspecting the file');
   });
 
+  it('does not synthesize a speak card that repeats a respond_to_user reply', () => {
+    const fullReply =
+      'Remote Login is on, but Brian does not have this Mac\'s SSH key yet. Please add it, or enable Tailscale SSH.\n\nSSH to Brian now reaches sshd.';
+    const speakTool = {
+      id: 'speak-overlap',
+      toolName: 'p1_system',
+      toolId: 'p1_system',
+      arguments: {
+        action: 'speak',
+        text: 'Remote Login is on, but Brian does not have this Mac\'s SSH key yet. Please add it, or enable Tailscale SSH.',
+      },
+      result: {
+        text: 'Remote Login is on, but Brian does not have this Mac\'s SSH key yet. Please add it, or enable Tailscale SSH.',
+      },
+      status: 'completed',
+      timestamp: new Date('2026-09-04T08:03:58.000Z'),
+    };
+    const session = {
+      id: 'session-speak-overlap',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      sessionPath: '',
+      startTime: new Date('2026-09-04T08:00:00.000Z'),
+      lastActivity: new Date('2026-09-04T08:04:00.000Z'),
+      title: 'Speak overlap',
+      messages: [
+        {
+          role: 'user',
+          content: 'keep going',
+          timestamp: new Date('2026-09-04T08:00:10.000Z'),
+        },
+        {
+          role: 'assistant',
+          content: fullReply,
+          timestamp: new Date('2026-09-04T08:00:43.000Z'),
+          messageType: 'message',
+          metadata: { fromRespondToUserTool: true, source: 'respond_to_user' },
+        },
+      ],
+      toolExecutions: [speakTool],
+      sessionContext: {},
+    };
+
+    const collapsed = collapseAssistantTimelineItems(buildTimelineItems(session as any));
+    const assistantCards = collapsed.filter(
+      item => item.type === 'message' && item.data?.role === 'assistant'
+    );
+    const visibleText = assistantCards.map(item => item.data?.content).filter(Boolean);
+
+    expect(visibleText).toEqual([fullReply]);
+    expect(assistantCards.some(item => item.data?.metadata?.fromSpeakTool === true)).toBe(false);
+  });
+
   it('hides synthetic filler text when an assistant thought is already visible', async () => {
     const session = {
       id: 'session-1',
@@ -2458,110 +2555,145 @@ describe('ChatTimeline', () => {
   });
 });
 
-describe('timeline memo cache',
-  () => {
-    beforeEach(() => {
-      resetTimelineMemoCacheForTests();
-    });
-
-    const messages = [
-      {
-        id: 'user-1',
-        role: 'user' as const,
-        content: 'hello',
-        timestamp: new Date('2026-09-03T12:00:00.000Z'),
-      },
-      {
-        id: 'assistant-1',
-        role: 'assistant' as const,
-        content: 'hi there',
-        timestamp: new Date('2026-09-03T12:00:01.000Z'),
-      },
-    ];
-    const toolExecutions = [
-      {
-        id: 'tool-1',
-        toolName: 'p1_file',
-        toolId: 'p1_file',
-        timestamp: new Date('2026-09-03T12:00:01.500Z'),
-        arguments: { action: 'view', file_path: '/tmp/AGENTS.md' },
-      },
-    ];
-
-    it('reuses the built timeline when only lastActivity changes',
-      () => {
-        const session = {
-          id: 'session-memo-1',
-          agentId: 'aglit-agle-agent',
-          agentName: 'Agle',
-          sessionPath: '',
-          startTime: new Date('2026-09-03T12:00:00.000Z'),
-          lastActivity: new Date('2026-09-03T12:00:02.000Z'),
-          title: 'Memoize chat dialog tree',
-          messages,
-          toolExecutions,
-          sessionContext: {},
-        };
-        const first = getMemoizedBuiltTimelineItems(session as any);
-        const second = getMemoizedBuiltTimelineItems({
-          ...session,
-          lastActivity: new Date('2026-09-03T12:00:09.000Z'),
-        } as any);
-        expect(second).toBe(first);
-        expect(second.length).toBeGreaterThan(0);
-      });
-
-    it('rebuilds the timeline when a message is appended',
-      () => {
-        const session = {
-          id: 'session-memo-2',
-          agentId: 'aglit-agle-agent',
-          agentName: 'Agle',
-          sessionPath: '',
-          startTime: new Date('2026-09-03T12:00:00.000Z'),
-          lastActivity: new Date('2026-09-03T12:00:02.000Z'),
-          title: 'Memoize chat dialog tree',
-          messages,
-          toolExecutions,
-          sessionContext: {},
-        };
-        const first = getMemoizedBuiltTimelineItems(session as any);
-        const nextMessages = [
-          ...messages,
-          {
-            id: 'assistant-2',
-            role: 'assistant' as const,
-            content: 'more later',
-            timestamp: new Date('2026-09-03T12:00:08.000Z'),
-          },
-        ];
-        const second = getMemoizedBuiltTimelineItems({
-          ...session,
-          messages: nextMessages,
-        } as any);
-        expect(second).not.toBe(first);
-        expect(second.some(item => item.data?.content === 'more later')).toBe(true);
-      });
-
-    it('shares collapsed timeline results across chat dialog callers',
-      () => {
-        const session = {
-          id: 'session-memo-3',
-          agentId: 'aglit-agle-agent',
-          agentName: 'Agle',
-          sessionPath: '',
-          startTime: new Date('2026-09-03T12:00:00.000Z'),
-          lastActivity: new Date('2026-09-03T12:00:02.000Z'),
-          title: 'Memoize chat dialog tree',
-          messages,
-          toolExecutions,
-          sessionContext: {},
-        };
-        const first = getMemoizedCollapsedTimelineFromSession(session as any);
-        const second = getMemoizedCollapsedTimelineFromSession({
-          ...session,
-          lastActivity: new Date('2026-09-03T12:00:10.000Z'),
-        } as any);
-        expect(second).toBe(first);
-      });
+describe('timeline memo cache', () => {
+  beforeEach(() => {
+    resetTimelineMemoCacheForTests();
   });
+
+  const messages = [
+    {
+      id: 'user-1',
+      role: 'user' as const,
+      content: 'hello',
+      timestamp: new Date('2026-09-03T12:00:00.000Z'),
+    },
+    {
+      id: 'assistant-1',
+      role: 'assistant' as const,
+      content: 'hi there',
+      timestamp: new Date('2026-09-03T12:00:01.000Z'),
+    },
+  ];
+  const toolExecutions = [
+    {
+      id: 'tool-1',
+      toolName: 'p1_file',
+      toolId: 'p1_file',
+      timestamp: new Date('2026-09-03T12:00:01.500Z'),
+      arguments: { action: 'view', file_path: '/tmp/AGENTS.md' },
+    },
+  ];
+
+  it('reuses the built timeline when only lastActivity changes', () => {
+    const session = {
+      id: 'session-memo-1',
+      agentId: 'aglit-agle-agent',
+      agentName: 'Agle',
+      sessionPath: '',
+      startTime: new Date('2026-09-03T12:00:00.000Z'),
+      lastActivity: new Date('2026-09-03T12:00:02.000Z'),
+      title: 'Memoize chat dialog tree',
+      messages,
+      toolExecutions,
+      sessionContext: {},
+    };
+    const first = getMemoizedBuiltTimelineItems(session as any);
+    const second = getMemoizedBuiltTimelineItems({
+      ...session,
+      lastActivity: new Date('2026-09-03T12:00:09.000Z'),
+    } as any);
+    expect(second).toBe(first);
+    expect(second.length).toBeGreaterThan(0);
+  });
+
+  it('rebuilds the timeline when a message is appended', () => {
+    const session = {
+      id: 'session-memo-2',
+      agentId: 'aglit-agle-agent',
+      agentName: 'Agle',
+      sessionPath: '',
+      startTime: new Date('2026-09-03T12:00:00.000Z'),
+      lastActivity: new Date('2026-09-03T12:00:02.000Z'),
+      title: 'Memoize chat dialog tree',
+      messages,
+      toolExecutions,
+      sessionContext: {},
+    };
+    const first = getMemoizedBuiltTimelineItems(session as any);
+    const nextMessages = [
+      ...messages,
+      {
+        id: 'assistant-2',
+        role: 'assistant' as const,
+        content: 'more later',
+        timestamp: new Date('2026-09-03T12:00:08.000Z'),
+      },
+    ];
+    const second = getMemoizedBuiltTimelineItems({
+      ...session,
+      messages: nextMessages,
+    } as any);
+    expect(second).not.toBe(first);
+    expect(second.some(item => item.data?.content === 'more later')).toBe(true);
+  });
+
+  it('rebuilds the timeline when a tool result is filled in on the same arrays', () => {
+    const sessionTools = [
+      {
+        id: 'respond-1',
+        toolName: 'p1_system',
+        toolId: 'p1_system',
+        arguments: {
+          action: 'respond_to_user',
+        },
+        isExecuting: true,
+        timestamp: new Date('2026-09-03T12:00:08.000Z'),
+      },
+    ];
+    const session = {
+      id: 'session-memo-inplace',
+      agentId: 'aglit-agle-agent',
+      agentName: 'Agle',
+      sessionPath: '',
+      startTime: new Date('2026-09-03T12:00:00.000Z'),
+      lastActivity: new Date('2026-09-03T12:00:02.000Z'),
+      title: 'Memoize chat dialog tree',
+      messages,
+      toolExecutions: sessionTools,
+      sessionContext: {},
+    };
+    const first = getMemoizedBuiltTimelineItems(session as any);
+    sessionTools[0] = {
+      ...sessionTools[0],
+      isExecuting: true,
+      arguments: {
+        action: 'respond_to_user',
+        finalMessage: 'Here is the finished reply.',
+      } as { action: string; finalMessage: string },
+    };
+    const second = getMemoizedBuiltTimelineItems(session as any);
+    expect(second).not.toBe(first);
+    expect(second.some(item => item.data?.content === 'Here is the finished reply.')).toBe(true);
+  });
+
+  it('shares collapsed timeline results across chat dialog callers', () => {
+    const session = {
+      id: 'session-memo-3',
+      agentId: 'aglit-agle-agent',
+      agentName: 'Agle',
+      sessionPath: '',
+      startTime: new Date('2026-09-03T12:00:00.000Z'),
+      lastActivity: new Date('2026-09-03T12:00:02.000Z'),
+      title: 'Memoize chat dialog tree',
+      messages,
+      toolExecutions,
+      sessionContext: {},
+    };
+    const first = getMemoizedCollapsedTimelineFromSession(session as any);
+    const second = getMemoizedCollapsedTimelineFromSession({
+      ...session,
+      lastActivity: new Date('2026-09-03T12:00:10.000Z'),
+    } as any);
+    expect(second).toBe(first);
+  });
+});

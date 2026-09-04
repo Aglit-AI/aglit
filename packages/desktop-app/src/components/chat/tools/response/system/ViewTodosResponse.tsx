@@ -53,8 +53,14 @@ const normalizeTodoStatus = (status: string | undefined): TodoItem['status'] => 
 };
 
 const extractToolText = (result: unknown): string => {
+  if (typeof result === 'string') {
+    return result;
+  }
   if (!result || typeof result !== 'object') return '';
   const content = (result as { content?: unknown }).content;
+  if (typeof content === 'string') {
+    return content;
+  }
   if (!Array.isArray(content)) return '';
   return content
     .map(item =>
@@ -114,9 +120,7 @@ export const ViewTodosResponse = memo(({ result, _meta }: ToolResponseProps) => 
   const summary =
     typedResult?.summary ?? (todos.length > 0 ? { total: todos.length, completed } : null);
   const hasDefinitiveEmptyState =
-    Array.isArray(typedResult?.items) &&
-    typedResult.items.length === 0 &&
-    typedResult.summary?.total === 0;
+    Array.isArray(typedResult?.items) && typedResult.items.length === 0;
 
   return (
     <div className="space-y-1.5">

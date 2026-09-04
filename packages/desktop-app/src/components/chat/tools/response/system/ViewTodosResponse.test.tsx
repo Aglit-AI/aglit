@@ -1,9 +1,10 @@
-import { describe, expect, it } from '@jest/globals';
-import { act } from 'react-dom/test-utils';
+import type { ReactElement } from 'react';
 import { createRoot } from 'react-dom/client';
+import { act } from 'react-dom/test-utils';
+
+import { describe, expect, it } from '@jest/globals';
 
 import { ViewTodosResponse } from './ViewTodosResponse';
-import type { ReactElement } from 'react';
 
 const renderResponse = async (element: ReactElement) => {
   const host = document.createElement('div');
@@ -52,6 +53,21 @@ describe('ViewTodosResponse', () => {
     expect(host.textContent).toContain('1/2 done');
     expect(host.textContent).toContain('Plan release');
     expect(host.textContent).toContain('Ship release');
+
+    await cleanup();
+  });
+
+  it('renders todos from a plain string p1_todo view result', async () => {
+    const { host, cleanup } = await renderResponse(
+      <ViewTodosResponse
+        args={{}}
+        result={`Todo List:\n1. ○ [todo] [pending] Reproduce missing replies (id: abc)\n2. ○ [todo] [completed] Diagnose reply rendering (id: def)`}
+      />
+    );
+
+    expect(host.textContent).not.toContain('Loading todos');
+    expect(host.textContent).toContain('Reproduce missing replies');
+    expect(host.textContent).toContain('Diagnose reply rendering');
 
     await cleanup();
   });

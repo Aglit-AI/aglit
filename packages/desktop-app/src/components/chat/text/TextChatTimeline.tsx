@@ -361,10 +361,7 @@ export const buildTimelineItemKey = (
     return `${keyPrefix}-${sessionId}-${stableId.trim()}`;
   }
   const todoId = typeof metadata.todoId === 'string' ? metadata.todoId.trim() : '';
-  if (
-    todoId &&
-    (metadata.fromTodoCompletedTool === true || metadata.source === 'todo_completed')
-  ) {
+  if (todoId && (metadata.fromTodoCompletedTool === true || metadata.source === 'todo_completed')) {
     return `message-${sessionId}-todo-completed-${todoId}`;
   }
   const sequence = data.sequence ?? metadata.timelineSequence ?? metadata.sequence;
@@ -379,10 +376,7 @@ export const buildTimelineItemKey = (
       : typeof metadata.messageType === 'string' && metadata.messageType.trim().length > 0
         ? metadata.messageType.trim()
         : 'message';
-  const content =
-    typeof data.content === 'string'
-      ? data.content.trim().slice(0, 96)
-      : '';
+  const content = typeof data.content === 'string' ? data.content.trim().slice(0, 96) : '';
   if (timestampKey) {
     return `${keyPrefix}-${sessionId}-${role}-${messageType}-${timestampKey}-${content}`;
   }
@@ -675,9 +669,6 @@ export function buildTimelineItems(
       return false;
     }
     const resultText = resolveRespondToUserResultText(tool);
-    if (resultText === 'PENDING_EXECUTION' || resultText === 'PENDING_APPROVAL') {
-      return false;
-    }
     const contextStatus =
       typeof tool.toolExecutionContext?.status === 'string'
         ? tool.toolExecutionContext.status.trim().toLowerCase()
@@ -692,6 +683,20 @@ export function buildTimelineItems(
       typeof tool.status === 'string'
         ? tool.status.trim().toLowerCase()
         : contextStatus || metadataStatus;
+    if (resultText === 'PENDING_APPROVAL' || status === 'error') {
+      return false;
+    }
+    const rawArgs = tool.arguments as Record<string, unknown> | undefined;
+    const finalMessageFromArgs =
+      typeof rawArgs?.finalMessage === 'string' ? rawArgs.finalMessage.trim() : '';
+    // respond_to_user stays executing while it waits for the next user turn. The reply text is
+    // already in the tool arguments and must render immediately, not only after a full refresh.
+    if (finalMessageFromArgs) {
+      return true;
+    }
+    if (resultText === 'PENDING_EXECUTION') {
+      return false;
+    }
     if (
       status === 'error' ||
       status === 'executing' ||
@@ -969,8 +974,7 @@ export function buildTimelineItems(
       let displayMessage = normalizePersistedCompletedTodoMessage(message);
       if (typeof message.content === 'string') {
         const { text, stripped } = stripPrependedSystemPrompt(message.content);
-        const sanitized =
-          displayMessage.role === 'user' ? text : stripTruncationNotice(text);
+        const sanitized = displayMessage.role === 'user' ? text : stripTruncationNotice(text);
         const displayUserRequest =
           displayMessage.role === 'user' ? resolveDisplayUserRequestText(sanitized) : '';
         const nextContent = displayUserRequest || sanitized;
@@ -1140,17 +1144,28 @@ export function buildTimelineItems(
         message.metadata && typeof message.metadata === 'object'
           ? (message.metadata as Record<string, unknown>)
           : undefined;
-      return (
-        metadata?.fromTodoCompletedTool !== true && metadata?.source !== 'todo_completed'
-      );
+      return metadata?.fromTodoCompletedTool !== true && metadata?.source !== 'todo_completed';
     })
-    .map(message => ({
-      text: resolveContentText(message.content).trim(),
-      timestamp: toTimestampValue(message.timestamp),
-    }))
+    .map(message => {
+      const metadata =
+        message.metadata && typeof message.metadata === 'object'
+          ? (message.metadata as Record<string, unknown>)
+          : undefined;
+      return {
+        text: resolveContentText(message.content).trim(),
+        timestamp: toTimestampValue(message.timestamp),
+        isAuditedRespondToUserFinal:
+          metadata?.source === 'respond_to_user' || metadata?.fromRespondToUserTool === true,
+      };
+    })
     .filter(
-      (message): message is { text: string; timestamp: number } =>
-        Boolean(message.text) && message.timestamp !== null
+      (
+        message
+      ): message is {
+        text: string;
+        timestamp: number;
+        isAuditedRespondToUserFinal: boolean;
+      } => Boolean(message.text) && message.timestamp !== null
     );
   const attachedFinalizationToolKeys = new Set<string>();
   items.forEach(item => {
@@ -1199,14 +1214,30 @@ export function buildTimelineItems(
         message.text.trim() === text.trim()
     );
   };
-  const hasAssistantFinalInTurn = (toolTimestamp: number): boolean => {
+  const hasOverlappingAssistantFinalMessage = (toolTimestamp: number, text: string): boolean => {
     const effectiveTimestamp =
       Number.isFinite(toolTimestamp) && toolTimestamp > 0
         ? toolTimestamp
         : Number.POSITIVE_INFINITY;
     const { startMs, endMs } = findMessageWindow(effectiveTimestamp);
     return assistantFinalMessages.some(
-      message => message.timestamp > startMs && message.timestamp < endMs
+      message =>
+        message.timestamp > startMs &&
+        message.timestamp < endMs &&
+        hasOverlappingContent(message.text, text)
+    );
+  };
+  const hasAuditedRespondToUserFinalInTurn = (toolTimestamp: number): boolean => {
+    const effectiveTimestamp =
+      Number.isFinite(toolTimestamp) && toolTimestamp > 0
+        ? toolTimestamp
+        : Number.POSITIVE_INFINITY;
+    const { startMs, endMs } = findMessageWindow(effectiveTimestamp);
+    return assistantFinalMessages.some(
+      message =>
+        message.isAuditedRespondToUserFinal &&
+        message.timestamp > startMs &&
+        message.timestamp < endMs
     );
   };
   if (session.toolExecutions?.length) {
@@ -1257,13 +1288,15 @@ export function buildTimelineItems(
       ) {
         return;
       }
-      // A provider final elsewhere in this user turn must not suppress a distinct speak or
-      // clarification card. respond_to_user retries and provider-exit auto-finals in the same
-      // turn collapse onto the existing final.
-      if (respondToUserText && hasAssistantFinalInTurn(toolTimestamp)) {
+      // Only skip synthesizing a reply when this turn already has an audited respond_to_user
+      // message. A Codex/Grok thought must not swallow the user-visible final until refresh.
+      if (respondToUserText && hasAuditedRespondToUserFinalInTurn(toolTimestamp)) {
         return;
       }
       if (hasMatchingAssistantFinalMessage(toolTimestamp, messageText)) {
+        return;
+      }
+      if (hasOverlappingAssistantFinalMessage(toolTimestamp, messageText)) {
         return;
       }
       const messageTimestamp = toolTimestamp
@@ -2480,7 +2513,9 @@ export const collapseAssistantTimelineItems = (
       // into that card or it buries the user-visible reply.
       if (
         activeAssistant &&
-        activeAssistant.chainEntries.some(entry => isAssistantFinalMessage(entry as SessionMessage)) &&
+        activeAssistant.chainEntries.some(entry =>
+          isAssistantFinalMessage(entry as SessionMessage)
+        ) &&
         isAssistantFinalMessage(message as SessionMessage)
       ) {
         flushAssistantChain();
@@ -2510,6 +2545,63 @@ export const collapseAssistantTimelineItems = (
   return collapsed;
 };
 
+const isAuditedRespondToUserMessage = (
+  message: SessionConversation['messages'][number] | null | undefined
+): boolean => {
+  if (!message || message.role !== 'assistant') {
+    return false;
+  }
+  const metadata =
+    message.metadata && typeof message.metadata === 'object'
+      ? (message.metadata as Record<string, unknown>)
+      : undefined;
+  return metadata?.source === 'respond_to_user' || metadata?.fromRespondToUserTool === true;
+};
+
+export const filterThoughtCardsHiddenByLaterFinal = (
+  items: TextChatTimelineItem[]
+): TextChatTimelineItem[] => {
+  if (items.length === 0) {
+    return items;
+  }
+  const thoughtIndexesToHide = new Set<number>();
+  let turnStart = 0;
+  const markTurn = (endExclusive: number) => {
+    let hasAuditedFinal = false;
+    for (let index = turnStart; index < endExclusive; index += 1) {
+      const item = items[index];
+      if (item?.type === 'message' && isAuditedRespondToUserMessage(item.data as SessionMessage)) {
+        hasAuditedFinal = true;
+        break;
+      }
+    }
+    if (!hasAuditedFinal) {
+      return;
+    }
+    for (let index = turnStart; index < endExclusive; index += 1) {
+      const item = items[index];
+      if (
+        item?.type === 'message' &&
+        isAssistantThoughtMessage(item.data as SessionMessage) &&
+        !isAuditedRespondToUserMessage(item.data as SessionMessage)
+      ) {
+        thoughtIndexesToHide.add(index);
+      }
+    }
+  };
+  items.forEach((item, index) => {
+    if (item.type === 'message' && item.data?.role === 'user') {
+      markTurn(index);
+      turnStart = index + 1;
+    }
+  });
+  markTurn(items.length);
+  if (thoughtIndexesToHide.size === 0) {
+    return items;
+  }
+  return items.filter((_, index) => !thoughtIndexesToHide.has(index));
+};
+
 const EMPTY_TIMELINE_ITEMS: TextChatTimelineItem[] = [];
 const EMPTY_TOOLS_CACHE_KEY: object = {};
 
@@ -2522,6 +2614,7 @@ type TimelineBuildOptions = {
 type BuiltTimelineCacheEntry = {
   sessionId: string;
   toolExecutions: ToolExecutionRecord[] | undefined;
+  contentFingerprint: string;
   todos: SessionTodoItem[] | undefined;
   includeHiddenMessages: boolean;
   hidePrewarmGreeting: boolean;
@@ -2533,10 +2626,62 @@ type BuiltTimelineCacheEntry = {
   items: TextChatTimelineItem[];
 };
 
+type CollapsedTimelineCacheEntry = {
+  fingerprint: string;
+  items: TextChatTimelineItem[];
+};
+
+const fingerprintToolRecord = (tool: ToolExecutionRecord | undefined): string => {
+  if (!tool) {
+    return '';
+  }
+  const metadata =
+    tool.metadata && typeof tool.metadata === 'object'
+      ? (tool.metadata as Record<string, unknown>)
+      : {};
+  const rawArgs =
+    tool.arguments && typeof tool.arguments === 'object'
+      ? (tool.arguments as Record<string, unknown>)
+      : {};
+  const finalMessage = typeof rawArgs.finalMessage === 'string' ? rawArgs.finalMessage.length : 0;
+  return [
+    tool.id ?? '',
+    tool.isExecuting ? '1' : '0',
+    tool.isError ? '1' : '0',
+    String(tool.status ?? ''),
+    tool.result == null ? '0' : '1',
+    String(finalMessage),
+    metadata.waitingForUserResolved === true ? '1' : '0',
+    metadata.isExecuting === true ? '1' : '0',
+  ].join(':');
+};
+
+const fingerprintTimelineContent = (
+  session: SessionConversation,
+  options?: TimelineBuildOptions
+): string => {
+  const messages = session.messages ?? [];
+  const tools = session.toolExecutions ?? [];
+  const messageTail = messages.slice(-4).map(message => {
+    const contentLength = typeof message.content === 'string' ? message.content.length : 0;
+    return `${message.id ?? ''}:${message.role}:${message.messageType ?? ''}:${contentLength}`;
+  });
+  return [
+    messages.length,
+    messageTail.join(','),
+    tools.length,
+    tools.map(fingerprintToolRecord).join(','),
+    options?.todos?.length ?? 0,
+  ].join('|');
+};
+
+const fingerprintToolList = (tools?: ToolExecutionRecord[]): string =>
+  (tools ?? []).map(fingerprintToolRecord).join(',');
+
 let builtTimelineCache = new WeakMap<object, BuiltTimelineCacheEntry>();
 let collapsedTimelineCache = new WeakMap<
   TextChatTimelineItem[],
-  WeakMap<object, TextChatTimelineItem[]>
+  WeakMap<object, CollapsedTimelineCacheEntry>
 >();
 
 const readSessionContextField = (
@@ -2577,10 +2722,12 @@ export function getMemoizedBuiltTimelineItems(
   const todos = options?.todos;
   const cacheKey = resolveBuiltTimelineCacheKey(session);
   const existing = cacheKey ? builtTimelineCache.get(cacheKey) : undefined;
+  const contentFingerprint = fingerprintTimelineContent(session, options);
   if (
     existing &&
     existing.sessionId === session.id &&
     existing.toolExecutions === session.toolExecutions &&
+    existing.contentFingerprint === contentFingerprint &&
     existing.todos === todos &&
     existing.includeHiddenMessages === includeHiddenMessages &&
     existing.hidePrewarmGreeting === hidePrewarmGreeting &&
@@ -2598,6 +2745,7 @@ export function getMemoizedBuiltTimelineItems(
     builtTimelineCache.set(cacheKey, {
       sessionId: session.id,
       toolExecutions: session.toolExecutions,
+      contentFingerprint,
       todos,
       includeHiddenMessages,
       hidePrewarmGreeting,
@@ -2620,14 +2768,15 @@ export function getMemoizedCollapsedTimelineItems(
     return items;
   }
   const toolsKey: object = toolExecutions ?? EMPTY_TOOLS_CACHE_KEY;
+  const fingerprint = fingerprintToolList(toolExecutions);
   const existingByTools = collapsedTimelineCache.get(items);
   const cached = existingByTools?.get(toolsKey);
-  if (cached) {
-    return cached;
+  if (cached && cached.fingerprint === fingerprint) {
+    return cached.items;
   }
   const collapsed = collapseAssistantTimelineItems(items, toolExecutions);
-  const nextByTools = existingByTools ?? new WeakMap<object, TextChatTimelineItem[]>();
-  nextByTools.set(toolsKey, collapsed);
+  const nextByTools = existingByTools ?? new WeakMap<object, CollapsedTimelineCacheEntry>();
+  nextByTools.set(toolsKey, { fingerprint, items: collapsed });
   collapsedTimelineCache.set(items, nextByTools);
   return collapsed;
 }
@@ -2946,10 +3095,12 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       shouldHidePrewarmGreeting,
       timelineSession.id,
       timelineSession.messages,
+      timelineSession.messages?.length,
       timelineSession.sessionContext,
       timelineSession.startTime,
       timelineSession.title,
       timelineSession.toolExecutions,
+      fingerprintToolList(timelineSession.toolExecutions),
       todos,
     ]
   );
@@ -3029,7 +3180,9 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     if (!items.length) {
       return items;
     }
-    return getMemoizedCollapsedTimelineItems(items, stableToolExecutions);
+    return filterThoughtCardsHiddenByLaterFinal(
+      getMemoizedCollapsedTimelineItems(items, stableToolExecutions)
+    );
   }, [items, stableToolExecutions]);
   const latestAssistantMessage = useMemo(() => {
     for (let i = displayItems.length - 1; i >= 0; i--) {
