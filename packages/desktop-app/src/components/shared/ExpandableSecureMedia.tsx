@@ -1,5 +1,5 @@
 import { type MouseEvent, type ReactNode, memo, useEffect, useState } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { type Root, createRoot } from 'react-dom/client';
 
 import { Maximize2, Play } from 'lucide-react';
 
@@ -146,7 +146,13 @@ export const ExpandableSecureImage = memo(function ExpandableSecureImage({
       }}
       aria-label={`Open ${title} in full screen`}
     >
-      <SecureImage src={src} alt={alt} className={className} {...props} />
+      <SecureImage
+        src={src}
+        alt={alt}
+        className={className}
+        fallback={<span className="block min-h-[160px] w-full bg-slate-950" aria-hidden="true" />}
+        {...props}
+      />
       <span className="pointer-events-none absolute right-2 top-2 rounded-md bg-black/65 p-1.5 text-white opacity-0 shadow transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
         <Maximize2 size={15} />
       </span>

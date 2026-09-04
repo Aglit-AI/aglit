@@ -639,7 +639,9 @@ const AttachmentList = ({
       <div className="flex flex-col gap-2">
         {attachments.map((attachment, attachmentIdx) => {
           const href = formatAttachmentUrl(session, attachment);
-          const previewHref = formatAttachmentPreviewUrl(session, attachment);
+          const previewHref =
+            formatAttachmentPreviewUrl(session, attachment) ??
+            (resolveAttachmentRenderKind(attachment) === 'image' ? href : undefined);
           const displayName = resolveAttachmentDisplayName(attachment, attachmentIdx);
           const sizeLabel = formatAttachmentSize(attachment.size);
           const metaLabel = [sizeLabel, attachment.mimeType].filter(Boolean).join(' · ');
@@ -674,7 +676,7 @@ const AttachmentList = ({
                     src={href}
                     alt={displayName}
                     dialogTitle={displayName}
-                    className="max-h-[360px] w-full rounded-b-xl object-contain bg-slate-950"
+                    className="max-h-[360px] min-h-[160px] w-full rounded-b-xl object-contain bg-slate-950"
                     loading="lazy"
                     decoding="async"
                   />
@@ -725,6 +727,7 @@ const AttachmentList = ({
                         alt=""
                         className="h-full w-full object-cover"
                         loading="lazy"
+                        fallback={<Icon size={16} className="text-slate-300" />}
                       />
                     ) : (
                       <Icon size={16} className="text-slate-300" />
@@ -956,9 +959,7 @@ export const MessageItem = memo(function MessageItem({
   }, [isRespondToUserReply, isTodoCompletionCard, messageMetadata, truncateToOneLine]);
   const isTodoCompletedOnlyCard =
     isAssistantMessage && completedTodoProofItems.length > 0 && !messageText.trim();
-  const resolvedBubbleClass = isTodoCompletedOnlyCard
-    ? 'w-full break-words relative'
-    : bubbleClass;
+  const resolvedBubbleClass = isTodoCompletedOnlyCard ? 'w-full break-words relative' : bubbleClass;
   const isTodoCardInteractive = isCardInteractive && !isTodoCompletedOnlyCard;
   const completionProofAssetIdentities = useMemo(
     () =>
@@ -1007,8 +1008,8 @@ export const MessageItem = memo(function MessageItem({
   const thoughtClampClass = isThought ? 'line-clamp-3' : '';
   const assistantMessageTextClass = compactSpacing ? 'text-sm leading-relaxed' : 'text-sm';
   const userMessageTextClass = compactSpacing
-    ? 'text-sky-100 text-sm leading-relaxed'
-    : 'text-sky-100 text-sm';
+    ? 'chat-message-user-text text-sm leading-relaxed'
+    : 'chat-message-user-text text-sm';
   const assistantTextBaseClass = isFinalMessage
     ? `text-neutral-950 ${assistantMessageTextClass}`
     : showAssistantThinkingStyle
@@ -1327,60 +1328,62 @@ export const MessageItem = memo(function MessageItem({
         >
           {isTodoCompletedOnlyCard ? null : (
             <>
-          <div className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-neutral-500">
-            {iconNode}
-            <span
-              className={
-                isAssistantMessage
-                  ? 'text-neutral-700 font-semibold'
-                  : isUserMessage
-                    ? 'text-sky-100 font-semibold'
-                    : 'text-slate-300 font-semibold'
-              }
-            >
-              {labelText}
-            </span>
-            <span className="text-[11px] text-neutral-400">
-              {formatTimestamp(displayTimestamp)}
-            </span>
-          </div>
+              <div className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-neutral-500">
+                {iconNode}
+                <span
+                  className={
+                    isAssistantMessage
+                      ? 'text-neutral-700 font-semibold'
+                      : isUserMessage
+                        ? 'chat-message-user-text font-semibold'
+                        : 'text-slate-300 font-semibold'
+                  }
+                >
+                  {labelText}
+                </span>
+                <span className="text-[11px] text-neutral-400">
+                  {formatTimestamp(displayTimestamp)}
+                </span>
+              </div>
 
-          <div className={truncateToOneLine ? 'relative min-w-0' : 'relative break-words'}>
-            {truncateToOneLine ? (
-              <div
-                className={`min-w-0 w-full overflow-hidden whitespace-nowrap text-ellipsis ${
-                  isAssistantMessage ? assistantTruncatedTextClass : userMessageTextClass
-                }`}
-              >
-                {isAssistantMessage && isActiveThinkingAssistant ? (
-                  <span className="assistant-text-glow inline-block">{truncatedDisplayText}</span>
+              <div className={truncateToOneLine ? 'relative min-w-0' : 'relative break-words'}>
+                {truncateToOneLine ? (
+                  <div
+                    className={`min-w-0 w-full overflow-hidden whitespace-nowrap text-ellipsis ${
+                      isAssistantMessage ? assistantTruncatedTextClass : userMessageTextClass
+                    }`}
+                  >
+                    {isAssistantMessage && isActiveThinkingAssistant ? (
+                      <span className="assistant-text-glow inline-block">
+                        {truncatedDisplayText}
+                      </span>
+                    ) : (
+                      truncatedDisplayText
+                    )}
+                  </div>
+                ) : isAssistantMessage && hasMarkdown(messageText) && !isThinkingAssistant ? (
+                  <MarkdownRenderer
+                    content={renderedContent}
+                    inlineMediaExclusions={completedTodoProofItems
+                      .map(item => item.proofAssetPath)
+                      .filter((path): path is string => Boolean(path))}
+                    className={`prose prose-neutral prose-xs max-w-none break-words ${thoughtClampClass} ${
+                      isAssistantMessage ? assistantTextClass : userMessageTextClass
+                    }`}
+                    enableBreaks
+                  />
                 ) : (
-                  truncatedDisplayText
+                  <div
+                    className={`whitespace-pre-wrap break-words ${thoughtClampClass} ${
+                      isAssistantMessage ? assistantTextClass : userMessageTextClass
+                    }`}
+                  >
+                    {isThinkingAssistant
+                      ? stripCodexBoldWrapper(decodeCodexMarkersForPlainText(truncatedMessageText))
+                      : decodeCodexMarkersForPlainText(truncatedMessageText)}
+                  </div>
                 )}
               </div>
-            ) : isAssistantMessage && hasMarkdown(messageText) && !isThinkingAssistant ? (
-              <MarkdownRenderer
-                content={renderedContent}
-                inlineMediaExclusions={completedTodoProofItems
-                  .map(item => item.proofAssetPath)
-                  .filter((path): path is string => Boolean(path))}
-                className={`prose prose-neutral prose-xs max-w-none break-words ${thoughtClampClass} ${
-                  isAssistantMessage ? assistantTextClass : userMessageTextClass
-                }`}
-                enableBreaks
-              />
-            ) : (
-              <div
-                className={`whitespace-pre-wrap break-words ${thoughtClampClass} ${
-                  isAssistantMessage ? assistantTextClass : userMessageTextClass
-                }`}
-              >
-                {isThinkingAssistant
-                  ? stripCodexBoldWrapper(decodeCodexMarkersForPlainText(truncatedMessageText))
-                  : decodeCodexMarkersForPlainText(truncatedMessageText)}
-              </div>
-            )}
-          </div>
             </>
           )}
 

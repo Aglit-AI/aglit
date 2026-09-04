@@ -18,4 +18,19 @@ describe('shouldUseAuthenticatedSessionAssetFetch', () => {
       false
     );
   });
+
+  it('authenticates agent-scoped proof assets even outside workspace routing', () => {
+    expect(
+      shouldUseAuthenticatedSessionAssetFetch(
+        '/session-assets/aglit-agle-agent/session-1/browsers/1/screenshots/view.png',
+        false
+      )
+    ).toBe(true);
+    expect(
+      shouldUseAuthenticatedSessionAssetFetch(
+        '/remote-access/api/session-assets/aglit-agle-agent/session-1/proof.png',
+        false
+      )
+    ).toBe(true);
+  });
 });

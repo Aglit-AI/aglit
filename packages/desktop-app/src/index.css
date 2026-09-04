@@ -575,10 +575,19 @@ body,
   background: rgb(14 165 233 / 0.1);
 }
 
+.chat-message-user-text {
+  color: rgb(224 242 254);
+}
+
 .aglit-remote-chat-light-theme .chat-message-user-bubble,
 .aglit-new-chat-embedded-panel .chat-message-user-bubble {
   border-color: rgb(212 212 212 / 0.95);
   background: #f4f4f5;
+  color: #171717;
+}
+
+.aglit-remote-chat-light-theme .chat-message-user-text,
+.aglit-new-chat-embedded-panel .chat-message-user-text {
   color: #171717;
 }
 
