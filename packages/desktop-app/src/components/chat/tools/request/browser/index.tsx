@@ -27,8 +27,8 @@ export const BrowserNavigateWithNetworkLogsRequest = memo(({ args }: ToolRequest
   return (
     <div className="space-y-1.5">
       <RequestHeader title={t('toolRequest.navigateWithNetworkLogs')} reason={reason} />
-      <div className="px-2 py-1.5 rounded bg-slate-800 border border-slate-700/60">
-        <code className="text-[10px] text-blue-200 break-all">{resolvedUrl}</code>
+      <div className="rounded-md border border-neutral-200 bg-neutral-50 px-2 py-1.5">
+        <code className="break-all font-mono text-[11px] text-neutral-700">{resolvedUrl}</code>
       </div>
       <KeyValueGrid
         rows={[
@@ -75,7 +75,7 @@ export const BrowserExecuteJavascriptRequest = memo(({ args }: ToolRequestProps)
   return (
     <div className="space-y-1.5">
       <RequestHeader title={t('toolRequest.executeJavascript')} reason={effectiveReason} />
-      <pre className="px-2 py-1.5 rounded bg-slate-900 border border-slate-700/60 text-[10px] text-slate-300 font-mono overflow-x-auto max-h-[100px]">
+      <pre className="max-h-[100px] overflow-x-auto rounded-md border border-neutral-200 bg-neutral-50 px-2 py-1.5 font-mono text-[10px] text-neutral-700">
         {script.length > 500 ? script.slice(0, 500) + '...' : script}
       </pre>
       <KeyValueGrid
@@ -284,8 +284,8 @@ export const BrowserOpenTabRequest = memo(({ args }: ToolRequestProps) => {
     <div className="space-y-1.5">
       <RequestHeader title={t('toolRequest.openNewTab')} reason={effectiveReason} />
       {resolvedUrl && (
-        <div className="px-2 py-1.5 rounded bg-slate-800 border border-slate-700/60">
-          <code className="text-[10px] text-blue-200 break-all">{resolvedUrl}</code>
+        <div className="rounded-md border border-neutral-200 bg-neutral-50 px-2 py-1.5">
+          <code className="break-all font-mono text-[11px] text-neutral-700">{resolvedUrl}</code>
         </div>
       )}
       <KeyValueGrid
@@ -558,8 +558,8 @@ export const BrowserDownloadFileRequest = memo(({ args }: ToolRequestProps) => {
     <div className="space-y-1.5">
       <RequestHeader title={t('toolRequest.downloadFile')} reason={effectiveReason} />
       {resolvedUrl && (
-        <div className="px-2 py-1.5 rounded bg-slate-800 border border-slate-700/60">
-          <code className="text-[10px] text-blue-200 break-all">{resolvedUrl}</code>
+        <div className="rounded-md border border-neutral-200 bg-neutral-50 px-2 py-1.5">
+          <code className="break-all font-mono text-[11px] text-neutral-700">{resolvedUrl}</code>
         </div>
       )}
       {resolvedFileName && (

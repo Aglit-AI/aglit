@@ -3,6 +3,11 @@ import { inject, singleton } from 'tsyringe';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 import { BrowserService } from '../../../../core/browser/browser-automation-service';
+import {
+  applyBrowserListingSnapshots,
+  captureBrowserListingSnapshots,
+  windowsFromTabs,
+} from '../browser-listing-snapshots';
 
 const normalizeExtensionNumericId = (value: unknown): number | undefined => {
   if (typeof value === 'number' && Number.isFinite(value)) {
@@ -55,6 +60,23 @@ const sanitizeListedTabUrl = (rawUrl: string): string => {
   }
 };
 
+const withTabListingSnapshots = async (
+  result: CallToolResult,
+  tabs: Array<{ windowId?: number | string; title?: string; url?: string; isActive?: boolean }>,
+  context: ToolExecutionContext | undefined,
+  agentId: string | undefined,
+  parsedBrowserWindowId: number | undefined
+): Promise<CallToolResult> => {
+  const snapshots = await captureBrowserListingSnapshots({
+    kind: 'tabs',
+    windows: windowsFromTabs(tabs),
+    context,
+    agentId,
+    ...(typeof parsedBrowserWindowId === 'number' ? { browserWindowId: parsedBrowserWindowId } : {}),
+  });
+  return applyBrowserListingSnapshots(result, snapshots, 'tabs');
+};
+
 /**
  * List Tabs tool - displays all open tabs in a browser session
  */
@@ -75,6 +97,7 @@ export class ListTabsTool extends BaseBrowserTool {
   get shortDescription(): string {
     return 'List all open browser tabs';
   }
+
 
   get categories(): string[] {
     return ['Browser', 'Automation', 'Web'];
@@ -246,7 +269,17 @@ export class ListTabsTool extends BaseBrowserTool {
             runtime: 'extension-direct',
           },
         };
-        return { result, sessionId, skipAutomaticCapture: true };
+        return {
+          result: await withTabListingSnapshots(
+            result,
+            filteredExtensionTabs,
+            context,
+            agentId,
+            parsedBrowserWindowId
+          ),
+          sessionId,
+          skipAutomaticCapture: true,
+        };
       }
       let windowId: string | undefined;
       try {
@@ -417,7 +450,13 @@ export class ListTabsTool extends BaseBrowserTool {
         },
       };
       return {
-        result,
+        result: await withTabListingSnapshots(
+          result,
+          tabs,
+          context,
+          agentId,
+          parsedBrowserWindowId
+        ),
         sessionId,
         skipAutomaticCapture: true,
       };

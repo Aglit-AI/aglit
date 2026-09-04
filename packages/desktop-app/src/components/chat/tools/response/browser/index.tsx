@@ -18,11 +18,44 @@ import {
 } from 'lucide-react';
 
 import { ToolPillIcon } from '../../../shared/ToolPillIcon';
+import { BrowserWindowAlbum } from '../../../tool-previews/browser-window-album';
 import { ScreenshotPreview } from '../../../tool-previews/screenshot-preview';
 import { BrowserToolIcon, KeyValueGrid } from '../../browserPreviewUtils';
 import { ToolResponseProps, extractToolFramePath, extractTypedOutput } from '../../shared';
 
 export { BrowserNavigateResponse } from './BrowserNavigateResponse';
+
+type BrowserWindowPreview = {
+  browserWindowId?: number | string;
+  title?: string;
+  totalTabs?: number;
+  sessionAssetUri?: string;
+  tabStripSessionAssetUri?: string;
+  activeTabTitle?: string;
+};
+
+const extractListingResult = <T,>(
+  result: unknown,
+  executionMeta?: Record<string, unknown>
+): T | null => {
+  const record = result && typeof result === 'object' ? (result as Record<string, unknown>) : null;
+  const structured =
+    record?.structuredContent && typeof record.structuredContent === 'object'
+      ? (record.structuredContent as Record<string, unknown>)
+      : null;
+  const structuredResult =
+    structured?.result && typeof structured.result === 'object'
+      ? (structured.result as T)
+      : null;
+  return structuredResult ?? extractTypedOutput<T>(result, executionMeta);
+};
+
+const previewSrc = (value?: string): string | undefined => {
+  if (!value || !value.trim()) {
+    return undefined;
+  }
+  return resolveSessionAssetSrc([value.trim()]) ?? value.trim();
+};
 
 // p1_browser (action=navigate_with_network_logs)
 export const BrowserNavigateWithNetworkLogsResponse = memo(
@@ -267,7 +300,7 @@ export const BrowserExecuteJavascriptResponse = memo(({ isError, _meta }: ToolRe
         ]}
       />
       {stdout && (
-        <pre className="px-2 py-1.5 rounded bg-slate-900 border border-slate-700/60 text-xs text-slate-300 font-mono overflow-x-auto max-h-[120px]">
+        <pre className="max-h-[120px] overflow-x-auto rounded-md border border-neutral-200 bg-neutral-50 px-2 py-1.5 font-mono text-xs text-neutral-700">
           {stdout}
         </pre>
       )}
@@ -282,149 +315,99 @@ export const BrowserExecuteJavascriptResponse = memo(({ isError, _meta }: ToolRe
 BrowserExecuteJavascriptResponse.displayName = 'BrowserExecuteJavascriptResponse';
 
 // p1_browser (action=list_tabs)
-export const BrowserListTabsResponse = memo(({ isError, _meta }: ToolResponseProps) => {
+export const BrowserListTabsResponse = memo(({ result, isError, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
-  const result = extractTypedOutput<{
+  const listing = extractListingResult<{
     success?: boolean;
-    operation?: string;
-    result?: unknown;
-    consoleOutput?: string[];
     error?: string;
-    tabs?: Array<{ title?: string; url?: string; active?: boolean }>;
-    activeTabIndex?: number;
-    tabIndex?: number;
-    url?: string;
-    title?: string;
-    remainingTabs?: number;
-    logs?: unknown[];
-    totalCount?: number;
-    page?: number;
-    fileName?: string;
-    fileSize?: number;
-    fileType?: string;
-    streamId?: string;
-    filePath?: string;
-    status?: string;
-    progress?: number;
-  }>(_meta?.result, _meta);
-  const {
-    success,
-    operation,
-    actionResult,
-    consoleOutput,
-    error,
-    tabs,
-    activeTabIndex,
-    tabIndex,
-    url,
-    title,
-    remainingTabs,
-    logs,
-    totalCount,
-    page,
-    fileName,
-    fileSize,
-    fileType,
-    streamId,
-    filePath,
-    status,
-    progress,
-  } = {
-    success: result?.success,
-    operation: result?.operation,
-    actionResult: result?.result,
-    consoleOutput: result?.consoleOutput,
-    error: result?.error,
-    tabs: result?.tabs || [],
-    activeTabIndex: result?.activeTabIndex,
-    tabIndex: result?.tabIndex,
-    url: result?.url,
-    title: result?.title,
-    remainingTabs: result?.remainingTabs,
-    logs: result?.logs,
-    totalCount: result?.totalCount,
-    page: result?.page,
-    fileName: result?.fileName,
-    fileSize: result?.fileSize,
-    fileType: result?.fileType,
-    streamId: result?.streamId,
-    filePath: result?.filePath,
-    status: result?.status,
-    progress: result?.progress,
-  };
-  const tabList = tabs || [];
+    tabs?: Array<{ title?: string; url?: string; active?: boolean; isActive?: boolean }>;
+    totalTabs?: number;
+    windowPreviews?: BrowserWindowPreview[];
+  }>(result, _meta);
+  const tabList = listing?.tabs ?? [];
+  const previews = listing?.windowPreviews ?? [];
   const appIcon =
     typeof _meta?.appIcon === 'string' && _meta.appIcon.trim().length > 0
       ? _meta.appIcon.trim()
       : null;
   const framePath = extractToolFramePath(_meta);
-  const screenshotUrl = framePath ? resolveSessionAssetSrc([framePath]) : undefined;
+  const albumItems =
+    previews.length > 0
+      ? previews.map((preview, index) => ({
+          key: String(preview.browserWindowId ?? index),
+          src: previewSrc(preview.tabStripSessionAssetUri ?? preview.sessionAssetUri),
+          title: preview.title || `Window ${preview.browserWindowId ?? index + 1}`,
+          subtitle:
+            typeof preview.totalTabs === 'number'
+              ? `${preview.totalTabs} tab${preview.totalTabs === 1 ? '' : 's'}`
+              : undefined,
+          crop: 'tabs' as const,
+        }))
+      : framePath
+        ? [
+            {
+              key: 'tab-strip',
+              src: previewSrc(framePath),
+              title: t('toolResponse.tabCount', { count: tabList.length }),
+              crop: 'tabs' as const,
+            },
+          ]
+        : [];
+  const icon = appIcon ? (
+    <ToolPillIcon
+      src={appIcon}
+      sizeClassName="h-3.5 w-3.5"
+      fallback={isError ? <XCircle size={12} /> : <Layers size={12} />}
+    />
+  ) : isError ? (
+    <XCircle size={12} />
+  ) : (
+    <Layers size={12} />
+  );
+  const tabRows =
+    tabList.length > 0 ? (
+      <div className="max-h-[100px] space-y-1 overflow-y-auto">
+        {tabList.slice(0, 10).map((tab, i) => (
+          <div
+            key={i}
+            className={`rounded px-2 py-1 text-xs ${
+              tab.active || tab.isActive
+                ? 'bg-blue-500/20 text-blue-200'
+                : 'bg-slate-800 text-slate-400'
+            }`}
+          >
+            {tab.title || tab.url || t('toolResponse.tabFallback', { index: i })}
+          </div>
+        ))}
+        {tabList.length > 10 && (
+          <div className="text-xs text-slate-500">
+            {t('toolResponse.andMore', { count: tabList.length - 10 })}
+          </div>
+        )}
+      </div>
+    ) : null;
   return (
-    <ScreenshotPreview
-      screenshotUrl={screenshotUrl}
-      icon={
-        appIcon ? (
-          <ToolPillIcon
-            src={appIcon}
-            sizeClassName="h-3.5 w-3.5"
-            fallback={isError ? <XCircle size={12} /> : <Layers size={12} />}
-          />
-        ) : isError ? (
-          <XCircle size={12} />
-        ) : (
-          <Layers size={12} />
-        )
-      }
+    <BrowserWindowAlbum
       title={t('toolResponse.tabCount', { count: tabList.length })}
+      icon={icon}
+      items={albumItems}
+      fallback={
+        <>
+          {listing?.error ? (
+            <KeyValueGrid rows={[{ label: t('toolResponse.labels.error'), value: listing.error }]} />
+          ) : null}
+          {tabRows}
+        </>
+      }
     >
-      <KeyValueGrid
-        rows={[
-          { label: t('toolResponse.labels.success'), value: success },
-          { label: t('toolResponse.labels.operation'), value: operation },
-          { label: t('toolResponse.labels.result'), value: actionResult, mono: true },
-          { label: t('toolResponse.labels.console'), value: consoleOutput },
-          { label: t('toolResponse.labels.error'), value: error },
-          { label: t('toolResponse.labels.activeTab'), value: activeTabIndex },
-          { label: t('toolResponse.labels.tab'), value: tabIndex },
-          { label: t('toolResponse.labels.url'), value: url },
-          { label: t('toolResponse.labels.title'), value: title },
-          { label: t('toolResponse.labels.remaining'), value: remainingTabs },
-          { label: t('toolResponse.labels.logs'), value: logs },
-          { label: t('toolResponse.labels.total'), value: totalCount },
-          { label: t('toolResponse.labels.page'), value: page },
-          { label: t('toolResponse.labels.file'), value: fileName },
-          { label: t('toolResponse.labels.size'), value: fileSize },
-          { label: t('toolResponse.labels.type'), value: fileType },
-          { label: t('toolResponse.labels.stream'), value: streamId, mono: true },
-          { label: t('toolResponse.labels.path'), value: filePath, mono: true },
-          { label: t('toolResponse.labels.status'), value: status },
-          { label: t('toolResponse.labels.progress'), value: progress },
-        ]}
-      />
-      {tabList.length > 0 && (
-        <div className="space-y-1 max-h-[100px] overflow-y-auto">
-          {tabList.slice(0, 10).map((tab, i) => (
-            <div
-              key={i}
-              className={`text-xs px-2 py-1 rounded ${tab.active ? 'bg-blue-500/20 text-blue-200' : 'bg-slate-800 text-slate-400'}`}
-            >
-              {tab.title || tab.url || t('toolResponse.tabFallback', { index: i })}
-            </div>
-          ))}
-          {tabList.length > 10 && (
-            <div className="text-xs text-slate-500">
-              {t('toolResponse.andMore', { count: tabList.length - 10 })}
-            </div>
-          )}
-        </div>
-      )}
-    </ScreenshotPreview>
+      {tabRows}
+    </BrowserWindowAlbum>
   );
 });
 BrowserListTabsResponse.displayName = 'BrowserListTabsResponse';
 
-export const BrowserListWindowsResponse = memo(({ isError, _meta }: ToolResponseProps) => {
-  const result = extractTypedOutput<{
+export const BrowserListWindowsResponse = memo(({ result, isError, _meta }: ToolResponseProps) => {
+  const listing = extractListingResult<{
     success?: boolean;
     totalWindows?: number;
     activeWindowIndex?: number;
@@ -434,26 +417,49 @@ export const BrowserListWindowsResponse = memo(({ isError, _meta }: ToolResponse
       activeTabId?: number;
       activeTabTitle?: string;
       activeTabUrl?: string;
+      sessionAssetUri?: string;
     }>;
+    windowPreviews?: BrowserWindowPreview[];
     error?: string;
-  }>(_meta?.result, _meta);
+  }>(result, _meta);
+  const windows = listing?.windows ?? [];
+  const previews = listing?.windowPreviews ?? [];
+  const albumItems = (windows.length > 0 ? windows : previews).map((window, index) => {
+    const preview = previews.find(
+      candidate => String(candidate.browserWindowId) === String(window.browserWindowId)
+    );
+    const title =
+      ('activeTabTitle' in window ? window.activeTabTitle : undefined) ||
+      preview?.title ||
+      preview?.activeTabTitle ||
+      `Window ${window.browserWindowId ?? index + 1}`;
+    const totalTabs = window.totalTabs ?? preview?.totalTabs;
+    return {
+      key: String(window.browserWindowId ?? index),
+      src: previewSrc(window.sessionAssetUri ?? preview?.sessionAssetUri),
+      title,
+      subtitle: typeof totalTabs === 'number' ? `${totalTabs} tab${totalTabs === 1 ? '' : 's'}` : undefined,
+      crop: 'window' as const,
+    };
+  });
 
   return (
-    <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5 text-neutral-950">
-        {isError ? <XCircle size={12} /> : <Layers size={12} />}
-        <span className="font-medium text-xs">Browser Windows</span>
-      </div>
-      <KeyValueGrid
-        rows={[
-          { label: 'Success', value: result?.success },
-          { label: 'Total windows', value: result?.totalWindows },
-          { label: 'Active window', value: result?.activeWindowIndex },
-          { label: 'Windows', value: result?.windows },
-          { label: 'Error', value: result?.error },
-        ]}
-      />
-    </div>
+    <BrowserWindowAlbum
+      title={`Browser Windows${typeof listing?.totalWindows === 'number' ? ` · ${listing.totalWindows}` : ''}`}
+      icon={isError ? <XCircle size={12} /> : <Layers size={12} />}
+      items={albumItems}
+      fallback={
+        <KeyValueGrid
+          rows={[
+            { label: 'Success', value: listing?.success },
+            { label: 'Total windows', value: listing?.totalWindows },
+            { label: 'Active window', value: listing?.activeWindowIndex },
+            { label: 'Windows', value: listing?.windows },
+            { label: 'Error', value: listing?.error },
+          ]}
+        />
+      }
+    />
   );
 });
 BrowserListWindowsResponse.displayName = 'BrowserListWindowsResponse';

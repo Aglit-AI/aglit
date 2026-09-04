@@ -4,6 +4,10 @@ import { inject, singleton } from 'tsyringe';
 import { BrowserService } from '../../../../core/browser/browser-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
+import {
+  applyBrowserListingSnapshots,
+  captureBrowserListingSnapshots,
+} from '../browser-listing-snapshots';
 
 type BrowserPageSummary = Awaited<ReturnType<BrowserService['getAllPages']>>[number];
 
@@ -34,6 +38,7 @@ export class ListWindowsTool extends BaseBrowserTool {
   get shortDescription(): string {
     return 'List browser windows and their tabs';
   }
+
 
   get categories(): string[] {
     return ['Browser', 'Automation', 'Web'];
@@ -188,26 +193,40 @@ export class ListWindowsTool extends BaseBrowserTool {
         payload.browserWindowId = parsedBrowserWindowId;
       }
 
-      const result: CallToolResult = {
-        content: [
-          {
-            type: 'text',
-            text: toJsonText(payload),
+      const snapshots = await captureBrowserListingSnapshots({
+        kind: 'windows',
+        windows,
+        context,
+        agentId,
+        ...(typeof parsedBrowserWindowId === 'number'
+          ? { browserWindowId: parsedBrowserWindowId }
+          : {}),
+      });
+      const result: CallToolResult = applyBrowserListingSnapshots(
+        {
+          content: [
+            {
+              type: 'text',
+              text: toJsonText(payload),
+            },
+          ],
+          isError: false,
+          _meta: {
+            sessionId,
+            windowId,
+            action: 'list_windows',
+            windows,
+            totalWindows: windows.length,
+            activeWindowIndex,
+            listingPreview: 'window-album',
+            ...(typeof parsedBrowserWindowId === 'number'
+              ? { browserWindowId: parsedBrowserWindowId }
+              : {}),
           },
-        ],
-        isError: false,
-        _meta: {
-          sessionId,
-          windowId,
-          action: 'list_windows',
-          windows,
-          totalWindows: windows.length,
-          activeWindowIndex,
-          ...(typeof parsedBrowserWindowId === 'number'
-            ? { browserWindowId: parsedBrowserWindowId }
-            : {}),
         },
-      };
+        snapshots,
+        'windows'
+      );
 
       return {
         result,

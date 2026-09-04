@@ -22,6 +22,47 @@ $defs:
         const: list_windows
       success:
         type: boolean
+      totalWindows:
+        type: integer
+      activeWindowIndex:
+        type: integer
+      imageAssetUri:
+        type: string
+        description: Session-scoped photo-album snapshot of the listed browser windows.
+      windows:
+        type: array
+        items:
+          type: object
+          additionalProperties: true
+          properties:
+            browserWindowId:
+              oneOf:
+                - type: integer
+                - type: string
+            totalTabs:
+              type: integer
+            activeTabTitle:
+              type: string
+            sessionAssetUri:
+              type: string
+              description: Session-scoped snapshot of this browser window.
+            tabStripSessionAssetUri:
+              type: string
+              description: Session-scoped crop of this window's tab strip.
+      windowPreviews:
+        type: array
+        items:
+          type: object
+          additionalProperties: true
+          properties:
+            browserWindowId:
+              oneOf:
+                - type: integer
+                - type: string
+            sessionAssetUri:
+              type: string
+            tabStripSessionAssetUri:
+              type: string
     required:
       - success
       - action

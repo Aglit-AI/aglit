@@ -237,9 +237,16 @@ const selectActionResult = (
         'activeTabIndex',
         'includeAllWindows',
         'runtime',
+        'windowPreviews',
       ]);
     case 'list_windows':
-      return copyDefined(meta, ['windows', 'totalWindows', 'activeWindowIndex']);
+      return copyDefined(meta, [
+        'windows',
+        'totalWindows',
+        'activeWindowIndex',
+        'windowPreviews',
+        'listingPreview',
+      ]);
     case 'list_history':
       return copyDefined(meta, [
         'browserProfileId',

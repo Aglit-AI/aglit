@@ -52,7 +52,7 @@ const isLikelyImageUrl = (value?: string | null): boolean => {
 };
 
 const PROVIDERS_WITH_VIEW_IMAGE_TOOL = new Set(['codex']);
-// Note: Exclude Gemini. For Gemini we prefer its native read_file tool on the local screenshot path
+// Exclude Gemini and Grok: both prefer native read_file on the local screenshot path
 // rather than sending base64 image blobs in tool results.
 const PROVIDERS_SUPPORTING_TOOL_RESULT_IMAGES = new Set(['claude', 'qwen']);
 
@@ -267,7 +267,7 @@ export class BrowserViewTool extends BaseBrowserTool {
 
     const guidanceLines: string[] = ['🖼️ Captured browser view.'];
     guidanceLines.push(`Proof imageAssetUri: ${sharedScreenshotPath}`);
-    // Provide a local path so vision-capable providers with native file tools (e.g., Gemini read_file)
+    // Provide a local path so vision-capable providers with native file tools (Gemini/Grok read_file)
     // can load the image without base64.
     guidanceLines.push(`Local screenshot path: ${sessionRelativeScreenshotPath}`);
 

@@ -48,6 +48,14 @@ DOM matches, JavaScript result, log snapshot, asset page, history page, or navig
 Derived aliases such as `returnValue`, verbose markdown, duplicate JSON text, capture/trace inventories,
 local screenshot paths, secondary proof resources, and full scripts are not returned.
 
+`list_windows` and `list_tabs` attach session-scoped snapshot URIs when window capture is available:
+- `list_windows` uses a photo-album composite as the primary `imageAssetUri`, plus per-window
+  `sessionAssetUri` values on `result.windows` / `result.windowPreviews`.
+- `list_tabs` uses a tab-strip crop (top of each browser window) as the primary `imageAssetUri`,
+  plus `tabStripSessionAssetUri` on `result.windowPreviews`.
+These URIs stay session-scoped (`/session-assets/<agentId>/<sessionId>/browser/listings/...`).
+Local filesystem paths are not returned in the model-facing payload.
+
 Errors are passed through unchanged so the original diagnostic message and backend error context remain
 available. Actions outside the covered read set are also unchanged.
 

@@ -32,6 +32,15 @@ describe('p1_browser download_file timeline preview', () => {
     expect(formattedPreviewSource).toContain('<BrowserDownloadPreview');
   });
 
+  it('can render request and response together on the shared preview surface', () => {
+    expect(formattedPreviewSource).toContain('showRequest?: boolean');
+    expect(formattedPreviewSource).toContain('data-tool-preview-stack');
+    expect(formattedPreviewSource).toContain('data-tool-preview-request');
+    expect(formattedPreviewSource).toContain('data-tool-preview-response');
+    expect(formattedPreviewSource).toContain("t('common.toolDetail.tabs.request')");
+    expect(formattedPreviewSource).toContain("t('common.toolDetail.tabs.response')");
+  });
+
   it('uses the standardized preview surface without legacy black or blue icon framing', () => {
     expect(browserPreviewSource).toContain("title={title || t('toolPreviews.browser.downloadFile')}");
     expect(browserPreviewSource).toContain('icon={icon}');

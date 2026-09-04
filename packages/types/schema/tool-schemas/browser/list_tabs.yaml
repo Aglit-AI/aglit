@@ -16,6 +16,30 @@ $defs:
         const: list_tabs
       success:
         type: boolean
+      totalTabs:
+        type: integer
+      imageAssetUri:
+        type: string
+        description: Session-scoped zoomed snapshot of the browser tab strip.
+      windowPreviews:
+        type: array
+        items:
+          type: object
+          additionalProperties: true
+          properties:
+            browserWindowId:
+              oneOf:
+                - type: integer
+                - type: string
+            title:
+              type: string
+            totalTabs:
+              type: integer
+            sessionAssetUri:
+              type: string
+            tabStripSessionAssetUri:
+              type: string
+              description: Session-scoped crop zoomed into this window's tabs.
     required:
       - success
       - action

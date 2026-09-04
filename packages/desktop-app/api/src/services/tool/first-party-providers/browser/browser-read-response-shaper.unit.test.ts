@@ -192,6 +192,53 @@ describe('shapeBrowserReadResponse', () => {
     });
   });
 
+  it('keeps window snapshot URIs in list_windows structured results', () => {
+    const shaped = shapeBrowserReadResponse(
+      baseResult('list_windows', {
+        windows: [
+          {
+            browserWindowId: 7,
+            totalTabs: 2,
+            activeTabId: 42,
+            activeTabTitle: 'Aglit Workspace',
+            sessionAssetUri: '/session-assets/aglit-agle-agent/session-1/browser/listings/window.webp',
+          },
+        ],
+        totalWindows: 1,
+        windowPreviews: [
+          {
+            browserWindowId: 7,
+            sessionAssetUri: '/session-assets/aglit-agle-agent/session-1/browser/listings/window.webp',
+            tabStripSessionAssetUri:
+              '/session-assets/aglit-agle-agent/session-1/browser/listings/tabs.webp',
+          },
+        ],
+        imageAssetUri: '/session-assets/aglit-agle-agent/session-1/browser/listings/window-album.webp',
+      }),
+      { action: 'list_windows' }
+    );
+
+    expect(shaped.structuredContent).toMatchObject({
+      imageAssetUri: '/session-assets/aglit-agle-agent/session-1/browser/listings/window-album.webp',
+      result: {
+        windows: [
+          {
+            browserWindowId: 7,
+            sessionAssetUri:
+              '/session-assets/aglit-agle-agent/session-1/browser/listings/window.webp',
+          },
+        ],
+        windowPreviews: [
+          {
+            browserWindowId: 7,
+            tabStripSessionAssetUri:
+              '/session-assets/aglit-agle-agent/session-1/browser/listings/tabs.webp',
+          },
+        ],
+      },
+    });
+  });
+
   it('includes routing ids on query_dom summaries', () => {
     const shaped = shapeBrowserReadResponse(
       baseResult('query_dom', {
