@@ -382,7 +382,9 @@ describe('RuntimeGenerationSupervisor managed app paths', () => {
   });
 
   it('retains immutable generation bundles on rollback and refuses to reuse their id', async () => {
-    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-supervisor-retained-generation-'));
+    const tempRoot = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'aglit-supervisor-retained-generation-')
+    );
     try {
       const sourceApp = path.join(tempRoot, 'source', 'Aglit AI.app');
       const marker = path.join(sourceApp, 'Contents', 'Resources', 'runtime-marker.txt');
@@ -400,9 +402,12 @@ describe('RuntimeGenerationSupervisor managed app paths', () => {
       });
       await prepared.rollback();
 
-      expect(fs.readFileSync(path.join(prepared.appPath, 'Contents', 'Resources', 'runtime-marker.txt'), 'utf8')).toBe(
-        'resumable-runtime'
-      );
+      expect(
+        fs.readFileSync(
+          path.join(prepared.appPath, 'Contents', 'Resources', 'runtime-marker.txt'),
+          'utf8'
+        )
+      ).toBe('resumable-runtime');
       await expect(
         supervisor.prepareGenerationAppPath(sourceApp, 'retained-runtime', {
           preserveCanonicalApp: true,
@@ -4391,6 +4396,11 @@ describe('runtime generation supervisor proxy timeouts', () => {
     ).toBe(true);
     expect(isLongLivedRemoteProxyRequest('/remote-access/api/chats/active')).toBe(true);
     expect(isLongLivedRemoteProxyRequest('/remote-access/api/chats/stream')).toBe(true);
+    expect(
+      isLongLivedRemoteProxyRequest(
+        '/remote-access/api/chats/session-1/remote-desktop/webrtc/sessions/webrtc-1/events?waitMs=25000'
+      )
+    ).toBe(true);
     expect(isLongLivedRemoteProxyRequest('/remote-access/api/other', 'text/event-stream')).toBe(
       true
     );

@@ -2436,7 +2436,7 @@ export const useWebRtcLiveStreamViewer = ({
                     agentId: resolvedWebRtcAgentId,
                     role: 'viewer',
                     since: webRtcSinceRef.current,
-                    waitMs: isMobileWebRtcClient() ? 30_000 : 25_000,
+                    waitMs: 25_000,
                   },
                   query: signalingQuery,
                   cache: 'no-store',

@@ -342,11 +342,13 @@ export const createElectronPersistentDesktopPublisherLifecycle = (options: {
     // separate development runtime always uses app.aglit.dev. Localhost is never a publisher
     // control plane.
     const baseUrl = await resolveSignedRequestBaseUrl(publisherProcess.desiredPublicApiBaseUrl);
-    console.info('[PersistentDesktopPublisher] invoke-managed-device', {
-      deviceId: identity.deviceId,
-      publicApiOrigin: baseUrl,
-      path: request.path,
-    });
+    if (!String(request.path || '').endsWith('/publisher-heartbeat')) {
+      console.info('[PersistentDesktopPublisher] invoke-managed-device', {
+        deviceId: identity.deviceId,
+        publicApiOrigin: baseUrl,
+        path: request.path,
+      });
+    }
     const payload = await signedManagedDeviceRequest({
       baseUrl,
       body: request.body,

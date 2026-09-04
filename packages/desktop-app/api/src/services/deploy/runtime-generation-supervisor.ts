@@ -373,13 +373,16 @@ export const isLongLivedRemoteProxyRequest = (
     return (
       url.pathname.endsWith('/events/stream') ||
       url.pathname.endsWith('/chats/active') ||
-      url.pathname.endsWith('/chats/stream')
+      url.pathname.endsWith('/chats/stream') ||
+      (url.pathname.includes('/remote-desktop/webrtc/sessions/') &&
+        url.pathname.endsWith('/events'))
     );
   } catch {
     return (
       requestUrl.includes('/events/stream') ||
       requestUrl.includes('/chats/active') ||
-      requestUrl.includes('/chats/stream')
+      requestUrl.includes('/chats/stream') ||
+      (requestUrl.includes('/remote-desktop/webrtc/sessions/') && requestUrl.includes('/events'))
     );
   }
 };
@@ -1145,7 +1148,7 @@ const runProcess = async (
     let settled = false;
     let timedOut = false;
     const timeout =
-          options.timeoutMs && options.timeoutMs > 0
+      options.timeoutMs && options.timeoutMs > 0
         ? setTimeout(() => {
             timedOut = true;
             child.kill('SIGTERM');
@@ -5549,7 +5552,8 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           ? `generation proxy timed out after ${proxyTimeoutMs}ms`
           : `generation proxy failed: ${error.message}`;
         console.warn(
-          `[DeploySupervisor] ${message}; preserving active generation and leaving recovery to health monitor`
+          `[DeploySupervisor] ${message}; preserving active generation and leaving recovery to health monitor`,
+          { method: req.method, path: url.pathname }
         );
       }
       if (res.destroyed || res.headersSent) {

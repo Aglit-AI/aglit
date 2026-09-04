@@ -1180,7 +1180,7 @@ export function addRemoteDesktopWebRtcRoutes(
       const since = Number.parseInt(String(req.query?.since ?? '0'), 10);
       const requestedWaitMs = Number.parseInt(String(req.query?.waitMs ?? '0'), 10);
       const waitMs = Number.isFinite(requestedWaitMs)
-        ? Math.max(0, Math.min(30_000, requestedWaitMs))
+        ? Math.max(0, Math.min(25_000, requestedWaitMs))
         : 0;
       const role = req.query?.role === 'host' ? 'host' : 'viewer';
 

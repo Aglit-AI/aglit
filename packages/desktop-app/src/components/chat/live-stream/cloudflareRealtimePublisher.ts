@@ -140,6 +140,7 @@ export class CloudflareRealtimePublisher {
   private closed = false;
   private reconnectAttempt = 0;
   private publisherLeaseTimer: ReturnType<typeof setTimeout> | null = null;
+  private publisherLeaseInFlight: Promise<void> | null = null;
   private publisherLeaseFailures = 0;
 
   private emitDisconnectDiagnostic(
@@ -287,14 +288,28 @@ export class CloudflareRealtimePublisher {
     this.publisherLeaseFailures = 0;
   }
 
+  private queuePublisherLeaseRenewal(peer: RTCPeerConnection, sessionId: string): void {
+    if (this.closed || peer !== this.peer || sessionId !== this.sessionId) return;
+    if (this.publisherLeaseInFlight) return;
+    this.publisherLeaseInFlight = this.renewPublisherLease(peer, sessionId)
+      .then(() => this.startPublisherLeaseTimer(peer, sessionId))
+      .catch(error => this.handlePublisherLeaseFailure(peer, sessionId, error))
+      .finally(() => {
+        this.publisherLeaseInFlight = null;
+      });
+  }
+
+  private ensurePublisherLeaseTimer(peer: RTCPeerConnection, sessionId: string): void {
+    if (this.publisherLeaseTimer != null || this.publisherLeaseInFlight) return;
+    this.startPublisherLeaseTimer(peer, sessionId);
+  }
+
   private startPublisherLeaseTimer(peer: RTCPeerConnection, sessionId: string): void {
     this.clearPublisherLeaseTimer();
     if (!this.options.api.heartbeatPublisher || this.closed) return;
     this.publisherLeaseTimer = globalThis.setTimeout(() => {
       this.publisherLeaseTimer = null;
-      void this.renewPublisherLease(peer, sessionId)
-        .then(() => this.startPublisherLeaseTimer(peer, sessionId))
-        .catch(error => this.handlePublisherLeaseFailure(peer, sessionId, error));
+      this.queuePublisherLeaseRenewal(peer, sessionId);
     }, PUBLISHER_LEASE_HEARTBEAT_INTERVAL_MS);
   }
 
@@ -847,10 +862,10 @@ export class CloudflareRealtimePublisher {
         this.clearReconnectTimer();
         this.options.onStateChange?.('connected');
         if (this.sessionId) {
-          const sessionId = this.sessionId;
-          void this.renewPublisherLease(peer, sessionId)
-            .then(() => this.startPublisherLeaseTimer(peer, sessionId))
-            .catch(error => this.handlePublisherLeaseFailure(peer, sessionId, error));
+          // ICE flaps can emit `connected` repeatedly. Restart the periodic timer if it was
+          // cleared, but do not fire a lease renewal on every transition — that floods the
+          // public API and device tunnel with overlapping 15-30s heartbeat requests.
+          this.ensurePublisherLeaseTimer(peer, this.sessionId);
         }
       } else if (peer.connectionState === 'failed') {
         this.clearPublisherLeaseTimer();

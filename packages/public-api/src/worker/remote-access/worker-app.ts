@@ -78,6 +78,7 @@ import {
   normalizeRemoteSessionResponseCookies,
 } from './auth-session';
 import { registerRemoteDesktopRealtimeRoutes } from './realtime-handlers';
+import { isLongLivedRemoteChatProxyRequest } from './long-lived-proxy-request';
 import { createRemoteDesktopRealtimeHandlers } from './realtime-service';
 import {
   buildWorkspaceBootstrapAuthFallback,
@@ -1888,6 +1889,10 @@ const TRANSIENT_TUNNEL_STATUSES = new Set([502, 503, 504, 520, 521, 522, 523, 52
 // for a busy desktop runtime; aborting an otherwise healthy streaming fetch tears down the local
 // Worker proxy and turns every concurrent app request into a transient 502.
 const REMOTE_CHAT_PROXY_EVENT_STREAM_CONNECT_TIMEOUT_MS = 30_000;
+// WebRTC signaling long-polls hold until waitMs (25s) or an event arrives. Aborting them at the
+// scoped 15s / default 30s proxy budget kills the origin request, immediately retries, and stacks
+// overlapping 30s holds on the device tunnel.
+const REMOTE_CHAT_PROXY_LONG_POLL_TIMEOUT_MS = 45_000;
 const isTransientTunnelStatus = (status: number): boolean => TRANSIENT_TUNNEL_STATUSES.has(status);
 
 const isRetryableRemoteProxyFetchError = (error: unknown): boolean => {
@@ -8632,11 +8637,13 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         const isEventStream = acceptHeader.toLowerCase().includes('text/event-stream');
         const upstreamTimeoutMs = isEventStream
           ? REMOTE_CHAT_PROXY_EVENT_STREAM_CONNECT_TIMEOUT_MS
-          : canUseWorkspaceTunnelFallback(forwardedPath)
-            ? 2_500
-            : hasScopedAccessContext
-              ? 15_000
-              : 30_000;
+          : isLongLivedRemoteChatProxyRequest(forwardedPath, acceptHeader)
+            ? REMOTE_CHAT_PROXY_LONG_POLL_TIMEOUT_MS
+            : canUseWorkspaceTunnelFallback(forwardedPath)
+              ? 2_500
+              : hasScopedAccessContext
+                ? 15_000
+                : 30_000;
         const abortController = new AbortController();
         const timeoutId = setTimeout(() => abortController.abort(), upstreamTimeoutMs);
         const fetchOptions = isEventStream
