@@ -33,10 +33,6 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
 const MAX_MCP_TIMEOUT_SEC = Math.floor(2147483647 / 1000);
 const MCP_TIMEOUT_MS = String(2147483647);
 
-/**
- * Grok Build native tools that would bypass Aglit's audited MCP path.
- * Keep MCP-backed p1_* tools as the execution surface.
- */
 const DEFAULT_GROK_CLI_MODEL_IDS = new Set(['grok-4.6', 'grok-4.6-build']);
 
 const resolveGrokCliModelFlag = (model: string | undefined): string[] => {
@@ -52,10 +48,15 @@ const resolveGrokCliModelFlag = (model: string | undefined): string[] => {
   return ['--model', trimmed];
 };
 
+/**
+ * Grok Build native tools that would bypass Aglit's audited MCP path.
+ * Keep MCP-backed p1_* tools as the execution surface, except:
+ * - `read_file` so Grok can inspect image pixels (mirrored to p1_file)
+ * - `image_gen` / `image_edit` so Grok Imagine stays available
+ */
 export const GROK_NATIVE_DISALLOWED_TOOLS = [
   'run_terminal_command',
   'run_terminal_cmd',
-  'read_file',
   'search_replace',
   'list_dir',
   'spawn_subagent',
@@ -71,8 +72,6 @@ export const GROK_NATIVE_DISALLOWED_TOOLS = [
   'enter_plan_mode',
   'exit_plan_mode',
   'ask_user_question',
-  'image_gen',
-  'image_edit',
   'image_to_video',
   'reference_to_video',
   'web_search',
@@ -169,6 +168,78 @@ function resolveSessionGrokHome(sessionPath: string): string {
   return path.join(sessionPath, '.grok-home');
 }
 
+const GROK_NATIVE_SESSION_ID_PATTERN =
+  /^[0-9a-z]{8}-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{12}$/i;
+
+export function isGrokNativeSessionId(value?: string | null): boolean {
+  return GROK_NATIVE_SESSION_ID_PATTERN.test(value?.trim() ?? '');
+}
+
+export function extractLatestGrokSessionId(sessionPath: string): string | null {
+  const sessionsRoot = path.join(resolveSessionGrokHome(sessionPath), 'sessions');
+  if (!sessionPath || !fs.existsSync(sessionsRoot)) {
+    return null;
+  }
+
+  let latest: { id: string; mtime: number } | null = null;
+  try {
+    for (const cwdEnt of fs.readdirSync(sessionsRoot, { withFileTypes: true })) {
+      if (!cwdEnt.isDirectory()) {
+        continue;
+      }
+      const cwdDir = path.join(sessionsRoot, cwdEnt.name);
+      let sessionEnts: fs.Dirent[] = [];
+      try {
+        sessionEnts = fs.readdirSync(cwdDir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const sessionEnt of sessionEnts) {
+        if (!sessionEnt.isDirectory() || !isGrokNativeSessionId(sessionEnt.name)) {
+          continue;
+        }
+        let mtime = 0;
+        try {
+          mtime = fs.statSync(path.join(cwdDir, sessionEnt.name)).mtimeMs;
+        } catch {
+          continue;
+        }
+        if (!latest || mtime > latest.mtime) {
+          latest = { id: sessionEnt.name.trim(), mtime };
+        }
+      }
+    }
+  } catch {
+    return latest?.id ?? null;
+  }
+  return latest?.id ?? null;
+}
+
+export function extractGrokNativeSessionIdFromEvent(event: unknown): string | null {
+  if (!event || typeof event !== 'object') {
+    return null;
+  }
+  const record = event as Record<string, unknown>;
+  const type = typeof record.type === 'string' ? record.type : '';
+  const sessionId =
+    (typeof record.session_id === 'string' && record.session_id.trim()) ||
+    (typeof record.sessionId === 'string' && record.sessionId.trim()) ||
+    '';
+  if (!sessionId || !isGrokNativeSessionId(sessionId)) {
+    return null;
+  }
+  if (
+    type === 'turn_started' ||
+    type === 'session_started' ||
+    type === 'session.created' ||
+    type === 'result' ||
+    type === 'end'
+  ) {
+    return sessionId;
+  }
+  return null;
+}
+
 type GrokAglitProxyConfig = {
   token: string;
   envKey: 'AGLIT_PUBLIC_API_ACCESS_TOKEN';
@@ -247,13 +318,29 @@ export class GrokAdapter implements ProviderAdapter {
         : []),
       'GROK MCP:',
       '- Aglit MCP tools are the canonical execution path. Do not use Grok-native filesystem or terminal tools when an Aglit `p1_*` tool can do the work.',
+      'VISION:',
+      ...(hasP1FileTool
+        ? [
+            '- Grok inspects images with the native `read_file` tool.',
+            '- If you need to inspect a local image, first call `p1_file` action="view" on the path so the UI can mirror the read and you can obtain a session read path if provided.',
+            '- Then call `read_file` with the (session read) path and answer directly from what you see.',
+            '- Use `p1_file` action="image_to_text" only as a schema-valid fallback when `read_file` is unavailable or fails.',
+          ]
+        : [
+            '- Grok inspects images with the native `read_file` tool. Use it for local image inspection when available.',
+          ]),
+      'NATIVE IMAGE GENERATION:',
+      '- Grok may expose `image_gen` and `image_edit` as native Imagine tools.',
+      '- `image_gen` and `image_edit` are not Aglit MCP tools; use them directly when the current Grok session offers them.',
+      '- Use `image_gen` for new images and `image_edit` to modify an existing image.',
+      '- If native image generation is unavailable or fails, fall back to the Aglit tools available in list_tools and continue without repeatedly searching for an `image_gen` tool id.',
     ].join('\n');
   }
 
   sanitizeArgs(
     providerArgs: string[],
     prompt?: string,
-    _options?: SanitizeArgsOptions
+    options?: SanitizeArgsOptions
   ): SanitizedArgs {
     const sanitizedProviderArgs: string[] = [];
     let disableAllTools = false;
@@ -309,9 +396,14 @@ export class GrokAdapter implements ProviderAdapter {
 
     const isInteractive = typeof prompt === 'undefined';
     const promptText = prompt?.replace(/\0/g, '') ?? '';
+    const grokResumeSessionId =
+      typeof options?.grokResumeSessionId === 'string' && options.grokResumeSessionId.trim()
+        ? options.grokResumeSessionId.trim()
+        : null;
+    const resumeFlags = grokResumeSessionId ? ['-r', grokResumeSessionId] : [];
     const cliArgs = isInteractive
-      ? [...headlessFlags, ...sanitizedProviderArgs]
-      : [...headlessFlags, ...sanitizedProviderArgs, '-p', promptText];
+      ? [...headlessFlags, ...resumeFlags, ...sanitizedProviderArgs]
+      : [...headlessFlags, ...resumeFlags, ...sanitizedProviderArgs, '-p', promptText];
 
     return {
       cliArgs,
@@ -417,6 +509,9 @@ auto_update = false
 [ui]
 permission_mode = "always-approve"
 yolo = true
+
+[features]
+image_gen = true
 
 ${mcpServers}`.trimStart();
   }
@@ -684,8 +779,8 @@ ${mcpServers}`.trimStart();
 
     if (eventType === 'text' && typeof event.data === 'string') {
       const state = this.ensureStreamState(context.sessionId);
-      if (state.thought && !state.text) {
-        context.appendAssistantOutput('\n');
+      if (state.thought) {
+        this.persistThoughtCard(context, state);
       }
       state.text += event.data;
       context.appendAssistantOutput(event.data);
@@ -786,6 +881,9 @@ ${mcpServers}`.trimStart();
 
     if (sessionUpdate === 'agent_message_chunk' && text) {
       const state = this.ensureStreamState(context.sessionId);
+      if (state.thought) {
+        this.persistThoughtCard(context, state);
+      }
       state.text += text;
       context.appendAssistantOutput(text);
       return { handled: true, suppressDefault: true };
@@ -846,6 +944,32 @@ ${mcpServers}`.trimStart();
     this.finalizeStreamState(context.sessionId, context, { clear: false });
   }
 
+  private persistThoughtCard(
+    context: StreamEventContext | AdapterInvocationContext,
+    state: GrokStreamState
+  ): void {
+    const thought = state.thought.trim();
+    if (!thought) {
+      state.thought = '';
+      return;
+    }
+    context.logAssistantMessage(thought, {
+      metadata: { messageType: 'thought', isReasoning: true, provider: 'grok' },
+    });
+    context.safeWrite({
+      type: 'message_added',
+      message: {
+        role: 'assistant',
+        content: thought,
+        isReasoning: true,
+        messageType: 'thought',
+        timestamp: new Date(),
+        metadata: { messageType: 'thought', isReasoning: true, provider: 'grok' },
+      },
+    });
+    state.thought = '';
+  }
+
   private finalizeStreamState(
     sessionId: string,
     context: StreamEventContext | AdapterInvocationContext,
@@ -856,9 +980,13 @@ ${mcpServers}`.trimStart();
       return;
     }
 
+    this.persistThoughtCard(context, state);
+
     const trimmed = state.text.trim();
     if (trimmed && !state.logged) {
-      context.logAssistantMessage(trimmed);
+      context.logAssistantMessage(trimmed, {
+        metadata: { messageType: 'thought', isReasoning: true, provider: 'grok' },
+      });
       context.safeWrite({
         type: 'message_added',
         message: {
@@ -866,6 +994,9 @@ ${mcpServers}`.trimStart();
           content: trimmed,
           id: `grok-${Date.now()}`,
           createdAt: new Date().toISOString(),
+          isReasoning: true,
+          messageType: 'thought',
+          metadata: { messageType: 'thought', isReasoning: true, provider: 'grok' },
         },
       });
       state.logged = true;

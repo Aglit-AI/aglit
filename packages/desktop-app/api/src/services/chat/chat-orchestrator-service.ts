@@ -200,7 +200,7 @@ import {
   resolveProviderFinalizationRecoveryStrategy,
 } from './provider-finalization-policy';
 import { GeminiAdapter } from '../provider/adapters/gemini-adapter';
-import { GrokAdapter } from '../provider/adapters/grok-adapter';
+import { extractLatestGrokSessionId, GrokAdapter } from '../provider/adapters/grok-adapter';
 import { MockAdapter } from '../provider/adapters/mock-adapter';
 import { OllamaAdapter } from '../provider/adapters/ollama-adapter';
 import { QwenAdapter } from '../provider/adapters/qwen-adapter';
@@ -251,6 +251,7 @@ export interface ProviderInvocationRequest {
    */
   isSubInvocation?: boolean;
   codexResumeSessionId?: string | null;
+  grokResumeSessionId?: string | null;
 }
 
 export interface ProviderInvocationHandle {
@@ -288,6 +289,7 @@ interface ProviderInvocationRegistryEntry {
   provider?: string;
   model?: string;
   codexSessionId?: string;
+  grokSessionId?: string;
   /** True if p1_system respond_to_user was called during this session */
   finalized?: boolean;
   /** True when session is waiting for user approval (tool or permission) */
@@ -1198,6 +1200,7 @@ interface PersistedInvocationEntry {
   provider?: string;
   model?: string;
   codexSessionId?: string;
+  grokSessionId?: string;
   lastActivity?: number;
   prewarm?: boolean;
   hiddenUntilUserMessage?: boolean;
@@ -1308,6 +1311,7 @@ const persistActiveInvocationRecord = (
       provider: entry.provider,
       model: entry.model,
       codexSessionId: entry.codexSessionId,
+      grokSessionId: entry.grokSessionId,
       lastActivity: entry.lastActivity,
       prewarm: entry.prewarm,
       hiddenUntilUserMessage: entry.hiddenUntilUserMessage,
@@ -1383,6 +1387,26 @@ const pruneDeadActiveProviderInvocations = (): number => {
     lastToolEventSignature.delete(streamId);
     lastPersistedActivityByStreamId.delete(streamId);
     removePersistedInvocationRecord(streamId);
+    removed += 1;
+  }
+  // Cross-generation leftovers keep disk records after the owning Electron process is gone.
+  // In-memory prune cannot see them, and a dead pid must not keep the session "owned".
+  for (const record of readPersistedInvocationRecords()) {
+    if (
+      record.status &&
+      record.status !== 'active' &&
+      record.status !== 'starting' &&
+      record.status !== 'releasing'
+    ) {
+      continue;
+    }
+    if (activeProviderInvocations.has(record.streamId)) {
+      continue;
+    }
+    if (typeof record.pid === 'number' && isProcessAlive(record.pid)) {
+      continue;
+    }
+    removePersistedInvocationRecord(record.streamId);
     removed += 1;
   }
   if (removed > 0) {
@@ -1724,6 +1748,7 @@ export const releaseProviderInvocationsForSession = async (
       provider: entry.provider,
       model: entry.model,
       codexSessionId: entry.codexSessionId,
+      grokSessionId: entry.grokSessionId,
     });
   }
 
@@ -1875,6 +1900,7 @@ export const coldStopPersistedProviderInvocation = (
           provider: current.provider,
           model: current.model,
           codexSessionId: current.codexSessionId,
+          grokSessionId: current.grokSessionId,
         } satisfies PersistedInvocationEntry)
       : null);
   if (!record) return false;
@@ -2662,7 +2688,7 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
       }
     }
 
-    if (provider !== 'codex' || !recordSessionId || !record.agentId) {
+    if ((provider !== 'codex' && provider !== 'grok') || !recordSessionId || !record.agentId) {
       continue;
     }
 
@@ -2697,26 +2723,40 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
       continue;
     }
 
-    codexSessionId =
-      codexSessionId ?? extractLatestCodexSessionIdFromLog(path.join(sessionPath, 'codex-cli.log'));
-
-    if (!codexSessionId) {
+    const grokSessionId =
+      provider === 'grok'
+        ? typeof record.grokSessionId === 'string' && record.grokSessionId.trim().length > 0
+          ? record.grokSessionId.trim()
+          : extractLatestGrokSessionId(sessionPath)
+        : null;
+    if (provider === 'codex') {
+      codexSessionId =
+        codexSessionId ??
+        extractLatestCodexSessionIdFromLog(path.join(sessionPath, 'codex-cli.log'));
+      if (!codexSessionId) {
+        removePersistedInvocationRecord(record.streamId);
+        console.warn(
+          `⚠️ [ProviderInvocationRegistry] Removed stale Codex invocation without native session id; inactive-session recovery may restart it if it has no explicit user handoff session=${recordSessionId}`
+        );
+        continue;
+      }
+    } else if (!grokSessionId) {
       removePersistedInvocationRecord(record.streamId);
       console.warn(
-        `⚠️ [ProviderInvocationRegistry] Removed stale Codex invocation without native session id; inactive-session recovery may restart it if it has no explicit user handoff session=${recordSessionId}`
+        `⚠️ [ProviderInvocationRegistry] Removed stale Grok invocation without native session id; follow-up resume may restart it if it has no explicit user handoff session=${recordSessionId}`
       );
       continue;
     }
 
     if (isPersistedInvocationOwnerStale(record)) {
       if (isProcessAlive(record.pid)) {
-        // The app owner may have restarted while the detached Codex process remains healthy.
+        // The app owner may have restarted while the detached provider process remains healthy.
         // Preserve it; a future provider event or durable task adoption can reclaim ownership.
         inactiveRecoverySkippedSessionIds.add(recordSessionId);
         continue;
       }
       console.warn(
-        `⚠️ [ProviderInvocationRegistry] Removing exited Codex invocation before native resume session=${recordSessionId} pid=${record.pid ?? 'none'} owner=${record.ownerProcessPid ?? 'none'}`
+        `⚠️ [ProviderInvocationRegistry] Removing exited ${provider} invocation before native resume session=${recordSessionId} pid=${record.pid ?? 'none'} owner=${record.ownerProcessPid ?? 'none'}`
       );
       removePersistedInvocationRecord(record.streamId);
     } else if (
@@ -2731,14 +2771,14 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
       continue;
     }
 
-    if (hasRecentCodexQuotaFailure(recordSessionId, sessionPath)) {
+    if (provider === 'codex' && hasRecentCodexQuotaFailure(recordSessionId, sessionPath)) {
       inactiveRecoverySkippedSessionIds.add(recordSessionId);
       console.log(
         `[ProviderInvocationRegistry] Skipping stale Codex recovery for ${recordSessionId}; provider quota/rate-limit cooldown is active`
       );
       continue;
     }
-    if (hasRecentCodexAuthFailure(recordSessionId, sessionPath)) {
+    if (provider === 'codex' && hasRecentCodexAuthFailure(recordSessionId, sessionPath)) {
       inactiveRecoverySkippedSessionIds.add(recordSessionId);
       console.warn(
         `[ProviderInvocationRegistry] Skipping stale Codex recovery for ${recordSessionId}; Codex authentication is expired`
@@ -2750,14 +2790,14 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
       markSessionAsFinalized(recordSessionId);
       removePersistedInvocationRecord(record.streamId);
       console.log(
-        `[ProviderInvocationRegistry] Skipping stale Codex recovery for ${recordSessionId}; session has structured terminal evidence`
+        `[ProviderInvocationRegistry] Skipping stale ${provider} recovery for ${recordSessionId}; session has structured terminal evidence`
       );
       continue;
     }
     if (hasRecoveryDispatchInFlight(recordSessionId)) {
       inactiveRecoverySkippedSessionIds.add(recordSessionId);
       console.log(
-        `[ProviderInvocationRegistry] Skipping stale Codex recovery for ${recordSessionId}; recovery dispatch is already in flight`
+        `[ProviderInvocationRegistry] Skipping stale ${provider} recovery for ${recordSessionId}; recovery dispatch is already in flight`
       );
       continue;
     }
@@ -2776,15 +2816,21 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
     attempted += 1;
     inactiveRecoverySkippedSessionIds.add(recordSessionId);
 
+    const nativeSessionId = provider === 'grok' ? grokSessionId : codexSessionId;
     console.log(
-      `🔄 [ProviderInvocationRegistry] Recovering stale Codex invocation session=${recordSessionId} codexSession=${codexSessionId}`
+      `🔄 [ProviderInvocationRegistry] Recovering stale ${provider} invocation session=${recordSessionId} nativeSession=${nativeSessionId}`
     );
-    const recoveryModel = normalizeCodexRecoveryModel(
-      typeof record.model === 'string' ? record.model : null
-    );
-    persistCodexRecoveryProviderSettings(sessionPath, recoveryModel);
+    const recoveryModel =
+      provider === 'codex'
+        ? normalizeCodexRecoveryModel(typeof record.model === 'string' ? record.model : null)
+        : typeof record.model === 'string'
+          ? record.model
+          : null;
+    if (provider === 'codex') {
+      persistCodexRecoveryProviderSettings(sessionPath, recoveryModel);
+    }
 
-    if (!beginRecoveryDispatch(recordSessionId, 'stale-codex-invocation')) {
+    if (!beginRecoveryDispatch(recordSessionId, `stale-${provider}-invocation`)) {
       admission.reservation.release();
       continue;
     }
@@ -2792,13 +2838,14 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
       agentId: record.agentId,
       sessionId: recordSessionId,
       query:
-        'Resume this same native Codex thread from its persisted state. Continue only unfinished work and preserve the existing session identity.',
+        `Resume this same native ${provider === 'grok' ? 'Grok' : 'Codex'} thread from its persisted state. Continue only unfinished work and preserve the existing session identity.`,
       model: recoveryModel,
-      provider: 'codex',
+      provider,
       suppressUserMessageLog: true,
       recordUserMessage: false,
       isRecoverySession: true,
-      codexResumeSessionId: codexSessionId,
+      ...(provider === 'codex' ? { codexResumeSessionId: nativeSessionId } : {}),
+      ...(provider === 'grok' ? { grokResumeSessionId: nativeSessionId } : {}),
     }).finally(() => {
       endRecoveryDispatch(recordSessionId);
       admission.reservation.release();
@@ -2810,7 +2857,7 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
     }
 
     console.warn(
-      `⚠️ [ProviderInvocationRegistry] Native Codex resume failed for ${record.sessionId}; not falling back to transcript recovery because a native thread id exists`
+      `⚠️ [ProviderInvocationRegistry] Native ${provider} resume failed for ${record.sessionId}; not falling back to transcript recovery because a native thread id exists`
     );
     failed += 1;
   }
@@ -2966,6 +3013,7 @@ export function registerProviderInvocation(
   const existing = activeProviderInvocations.get(streamId);
   const targetSessionId = entry.sessionId ?? existing?.sessionId;
   let inheritedCodexSessionId = existing?.codexSessionId;
+  let inheritedGrokSessionId = existing?.grokSessionId;
   let inheritedPendingApproval = existing?.hasPendingApproval === true;
   let inheritedPausedAction = existing?.pausedAction ?? null;
   const overrideAutoApprove =
@@ -2982,6 +3030,7 @@ export function registerProviderInvocation(
       }
       if (existingEntry.sessionId === targetSessionId) {
         inheritedCodexSessionId ??= existingEntry.codexSessionId;
+        inheritedGrokSessionId ??= existingEntry.grokSessionId;
         if (existingEntry.hasPendingApproval === true) {
           inheritedPendingApproval = true;
           inheritedPausedAction ??= existingEntry.pausedAction ?? null;
@@ -3009,6 +3058,7 @@ export function registerProviderInvocation(
     ...(existing ?? {}),
     ...entry,
     codexSessionId: entry.codexSessionId ?? inheritedCodexSessionId,
+    grokSessionId: entry.grokSessionId ?? inheritedGrokSessionId,
     status: entry.status ?? existing?.status ?? 'active',
   };
   // Provider refreshes are not authoritative approval resolutions. Preserve an
@@ -3050,9 +3100,25 @@ export function unregisterProviderInvocation(
   notifyActiveSessionsChanged('session-end');
 }
 
+export function getGrokSessionIdForChatSession(sessionId: string): string | null {
+  const normalizedSessionId = sessionId.trim();
+  if (!normalizedSessionId) {
+    return null;
+  }
+  for (const entry of activeProviderInvocations.values()) {
+    if (entry.sessionId !== normalizedSessionId) {
+      continue;
+    }
+    if (typeof entry.grokSessionId === 'string' && entry.grokSessionId.trim()) {
+      return entry.grokSessionId.trim();
+    }
+  }
+  return null;
+}
+
 export function setProviderNativeSessionId(params: {
   sessionId: string;
-  provider: 'codex';
+  provider: 'codex' | 'grok';
   nativeSessionId: string;
 }): boolean {
   const sessionId = params.sessionId.trim();
@@ -3077,6 +3143,15 @@ export function setProviderNativeSessionId(params: {
       } else {
         entry.codexSessionId = nativeSessionId;
       }
+    } else if (params.provider === 'grok') {
+      if (entry.grokSessionId && entry.grokSessionId !== nativeSessionId) {
+        console.warn(
+          `[ProviderInvocationRegistry] Ignoring replacement Grok session id for ${sessionId}; ` +
+            `preserving ${entry.grokSessionId} instead of ${nativeSessionId}`
+        );
+      } else {
+        entry.grokSessionId = nativeSessionId;
+      }
     }
     entry.provider = params.provider;
     entry.lastActivity = Date.now();
@@ -3084,7 +3159,33 @@ export function setProviderNativeSessionId(params: {
     return true;
   }
 
-  return false;
+  // turn_started can arrive before the in-memory registry entry exists. Persist onto the
+  // durable session records so later Grok follow-ups can native-resume after process exit.
+  let persisted = false;
+  for (const record of readPersistedInvocationRecords()) {
+    if (record.sessionId !== sessionId) {
+      continue;
+    }
+    if (params.provider === 'codex') {
+      if (record.codexSessionId && record.codexSessionId !== nativeSessionId) {
+        continue;
+      }
+      record.codexSessionId = nativeSessionId;
+    } else if (params.provider === 'grok') {
+      if (record.grokSessionId && record.grokSessionId !== nativeSessionId) {
+        continue;
+      }
+      record.grokSessionId = nativeSessionId;
+    }
+    record.provider = params.provider;
+    record.lastActivity = Date.now();
+    writeJsonFileAtomicallySync(getInvocationPath(record.streamId), record);
+    hmrState.persistedInvocationRecordsCache?.set(path.basename(getInvocationPath(record.streamId)), {
+      ...record,
+    });
+    persisted = true;
+  }
+  return persisted;
 }
 
 const clearPauseTimeout = (sessionId: string): void => {
@@ -4786,6 +4887,7 @@ export interface InvokeSessionOptions {
   requestScopedModelProxyToken?: string | null;
   requestScopedUserToken?: string | null;
   codexResumeSessionId?: string | null;
+  grokResumeSessionId?: string | null;
   /** Durable task ownership supplied by the scheduler for an exact recovery launch. */
   taskRunIdentity?: {
     taskId: string;
@@ -5048,6 +5150,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
     requestScopedModelProxyToken = null,
     requestScopedUserToken = null,
     codexResumeSessionId = null,
+    grokResumeSessionId = null,
     taskRunIdentity,
     signal,
     returnAfterStart = false,
@@ -5082,6 +5185,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
       isSubInvocation,
       isRecoverySession,
       hasCodexResumeSessionId: Boolean(codexResumeSessionId),
+      hasGrokResumeSessionId: Boolean(grokResumeSessionId),
       hasTaskRunIdentity: Boolean(taskRunIdentity),
     });
     const response = await fetch(
@@ -5113,6 +5217,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
           voiceMode,
           prewarm,
           codexResumeSessionId,
+          grokResumeSessionId,
           taskRunIdentity,
           imageAttachment: imageAttachment
             ? {
@@ -6155,6 +6260,7 @@ export class ChatOrchestratorService {
     let sanitized = adapter.sanitizeArgs(finalProviderArgs, prompt, {
       useStdinForPrompt,
       codexResumeSessionId: provider === 'codex' ? request.codexResumeSessionId : null,
+      grokResumeSessionId: provider === 'grok' ? request.grokResumeSessionId : null,
     });
     let promptStdinContent: string | null = null;
     if (useStdinForPrompt) {
@@ -6622,9 +6728,23 @@ export class ChatOrchestratorService {
           ? exitEntry[1].codexSessionId.trim()
           : null;
       const nativeCodexSessionId = originalCodexResumeSessionId ?? activeCodexSessionId;
+      const originalGrokResumeSessionId =
+        request.provider === 'grok' &&
+        typeof request.grokResumeSessionId === 'string' &&
+        request.grokResumeSessionId.trim().length > 0
+          ? request.grokResumeSessionId.trim()
+          : null;
+      const activeGrokSessionId =
+        request.provider === 'grok' &&
+        typeof exitEntry?.[1]?.grokSessionId === 'string' &&
+        exitEntry[1].grokSessionId.trim().length > 0
+          ? exitEntry[1].grokSessionId.trim()
+          : null;
+      const nativeGrokSessionId = originalGrokResumeSessionId ?? activeGrokSessionId;
       const recoveryStrategy = resolveProviderFinalizationRecoveryStrategy({
         provider: request.provider,
         nativeCodexSessionId,
+        nativeSessionId: nativeCodexSessionId ?? nativeGrokSessionId,
       });
       const hasPendingNativeApproval = listPendingNativeApprovalSessionIds().has(sessionId);
       const shouldResumeAfterPendingApproval =
@@ -6897,21 +7017,26 @@ export class ChatOrchestratorService {
                       `${continuationMessage}\n\n` +
                       `Do not mention recovery, retries, or internal scaffolding to the user.`,
                     model: request.model ?? null,
-                    provider: 'codex',
+                    provider: request.provider,
                     suppressUserMessageLog: true,
                     recordUserMessage: false,
                     isRecoverySession: true,
-                    codexResumeSessionId: recoveryStrategy.nativeSessionId,
+                    ...(request.provider === 'codex'
+                      ? { codexResumeSessionId: recoveryStrategy.nativeSessionId }
+                      : {}),
+                    ...(request.provider === 'grok'
+                      ? { grokResumeSessionId: recoveryStrategy.nativeSessionId }
+                      : {}),
                     requestScopedPublicApiToken,
                   });
                   if (nativeResumeStarted) {
                     console.log(
-                      `✅ [ChatOrchestratorService] Restarted Codex session ${sessionId} via native resume`
+                      `✅ [ChatOrchestratorService] Restarted ${request.provider} session ${sessionId} via native resume`
                     );
                     return;
                   }
                   console.warn(
-                    `⚠️ [ChatOrchestratorService] Codex native resume failed for ${sessionId} (dispatch attempt ${dispatchAttempt}/${recoveryDispatchAttempts}); retrying native resume only because a native thread id exists`
+                    `⚠️ [ChatOrchestratorService] ${request.provider} native resume failed for ${sessionId} (dispatch attempt ${dispatchAttempt}/${recoveryDispatchAttempts}); retrying native resume only because a native thread id exists`
                   );
                   continue;
                 }

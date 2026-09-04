@@ -22,6 +22,7 @@ export interface SanitizedArgs {
 export interface SanitizeArgsOptions {
   useStdinForPrompt?: boolean;
   codexResumeSessionId?: string | null;
+  grokResumeSessionId?: string | null;
 }
 
 export interface CommandSpec {

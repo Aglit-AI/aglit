@@ -124,6 +124,7 @@ import {
   type WorkspaceStreamsPromptInfo,
   resolveOsLabel,
 } from '../agent/agent-system-prompt-service';
+import { resolveUserGivenName } from '../agent/user-display-name';
 import { getFrontmostAppsContext } from '../agent/frontmost-window-context-service';
 import type { PausedToolService } from '../agent/paused-tool-service';
 import type { ApiKeyService } from '../auth/api-key-service';
@@ -154,6 +155,7 @@ import {
   clearFinalizedFlag,
   emitEventToSession,
   extractLatestCodexSessionIdFromLog,
+  getGrokSessionIdForChatSession,
   getActiveProviderInvocations,
   getActiveToolCount,
   hasProviderInvocationOwnerForSession,
@@ -217,6 +219,10 @@ import {
   isLivePrewarmWaiterForAgent,
   shouldBypassCodexPrewarmResume,
 } from './prewarm-resume-policy';
+import {
+  extractGrokNativeSessionIdFromEvent,
+  extractLatestGrokSessionId,
+} from './adapters/grok-adapter';
 
 const DEFAULT_PROVIDER_IDLE_TIMEOUT_MS = 90_000;
 const TASK_PROVIDER_IDLE_TIMEOUT_MS = 15 * 60_000;
@@ -2037,6 +2043,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             if (activeSession.user.firstName) userInfo.firstName = activeSession.user.firstName;
             if (activeSession.user.lastName) userInfo.lastName = activeSession.user.lastName;
             if (activeSession.user.email) userInfo.email = activeSession.user.email;
+            const givenName = resolveUserGivenName(userInfo);
+            if (givenName) userInfo.firstName = givenName;
           }
         }
       } catch {
@@ -2741,11 +2749,16 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         attachments: requestAttachments,
         imageAttachment: requestBodyImageAttachment,
         codexResumeSessionId,
+        grokResumeSessionId,
         taskRunIdentity: requestBodyTaskRunIdentity,
       } = req.body ?? {};
       const normalizedCodexResumeSessionId =
         typeof codexResumeSessionId === 'string' && codexResumeSessionId.trim().length > 0
           ? codexResumeSessionId.trim()
+          : null;
+      const normalizedGrokResumeSessionId =
+        typeof grokResumeSessionId === 'string' && grokResumeSessionId.trim().length > 0
+          ? grokResumeSessionId.trim()
           : null;
       const remoteUserAccessToken =
         typeof (req as any).remoteUserAccessToken === 'string'
@@ -5679,14 +5692,23 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         (effectiveProviderForAgent === 'codex' && hasSessionTimelineEntries(sessionPath)
           ? extractLatestCodexSessionIdFromLog(path.join(sessionPath, 'codex-cli.log'))
           : null);
+      const persistedGrokSessionId = getGrokSessionIdForChatSession(actualSessionId);
+      const effectiveGrokResumeSessionId =
+        normalizedGrokResumeSessionId ??
+        persistedGrokSessionId ??
+        (effectiveProviderForAgent === 'grok' && hasSessionTimelineEntries(sessionPath)
+          ? extractLatestGrokSessionId(sessionPath)
+          : null);
       const nativeResumePrompt = buildCodexNativeRecoveryResumePrompt({
         attachmentPromptSection,
         userQuery,
       });
       let codexResumeSessionIdForAttempt = effectiveCodexResumeSessionId;
-      let invocationPromptForAttempt = effectiveCodexResumeSessionId
-        ? nativeResumePrompt
-        : effectivePrompt;
+      let grokResumeSessionIdForAttempt = effectiveGrokResumeSessionId;
+      let invocationPromptForAttempt =
+        effectiveCodexResumeSessionId || effectiveGrokResumeSessionId
+          ? nativeResumePrompt
+          : effectivePrompt;
       let codexInvalidNativeResumeObserved = false;
       let codexInvalidNativeResumeReason: ReturnType<typeof classifyInvalidCodexNativeResume> =
         null;
@@ -5938,6 +5960,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               ...(effectiveCodexResumeSessionId
                 ? { codexSessionId: effectiveCodexResumeSessionId }
                 : {}),
+              ...(effectiveGrokResumeSessionId
+                ? { grokSessionId: effectiveGrokResumeSessionId }
+                : {}),
               ...(isPrewarmInvocation ? { hiddenUntilUserMessage: true, prewarm: true } : {}),
               status: 'starting',
             },
@@ -5967,7 +5992,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           );
           const invocationProvider = effectiveProviderForAgent;
           invocationPromptForAttempt =
-            invocationProvider === 'codex' && codexResumeSessionIdForAttempt
+            (invocationProvider === 'codex' && codexResumeSessionIdForAttempt) ||
+            (invocationProvider === 'grok' && grokResumeSessionIdForAttempt)
               ? nativeResumePrompt
               : buildAttemptPrompt(invocationProvider);
           const invocationModel = invocationProvider
@@ -6043,6 +6069,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               imageAttachment: requestImageAttachment,
               disableTools: disableToolsRequested,
               codexResumeSessionId: codexResumeSessionIdForAttempt,
+              grokResumeSessionId: grokResumeSessionIdForAttempt,
               additionalEnv: additionalEnvForAttempt,
             })
             .then(async (invocationHandle: ProviderInvocationHandle) => {
@@ -6443,6 +6470,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 ...(codexResumeSessionIdForAttempt
                   ? { codexSessionId: codexResumeSessionIdForAttempt }
                   : {}),
+                ...(grokResumeSessionIdForAttempt
+                  ? { grokSessionId: grokResumeSessionIdForAttempt }
+                  : {}),
                 // Do not re-apply prewarm hidden flags here: the entry may have already been
                 // claimed/unhidden by an incoming user message while the invocation was starting.
               });
@@ -6691,6 +6721,23 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   if (!stored) {
                     console.warn(
                       `⚠️ [ProviderInvocationRouter] Could not persist Codex native session id for ${actualSessionId}`
+                    );
+                  }
+                }
+                const grokNativeSessionId =
+                  effectiveProviderForAgent === 'grok'
+                    ? extractGrokNativeSessionIdFromEvent(event)
+                    : null;
+                if (grokNativeSessionId) {
+                  grokResumeSessionIdForAttempt ??= grokNativeSessionId;
+                  const stored = setProviderNativeSessionId({
+                    sessionId: actualSessionId,
+                    provider: 'grok',
+                    nativeSessionId: grokNativeSessionId,
+                  });
+                  if (!stored) {
+                    console.warn(
+                      `⚠️ [ProviderInvocationRouter] Could not persist Grok native session id for ${actualSessionId}`
                     );
                   }
                 }

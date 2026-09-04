@@ -5,7 +5,12 @@ import * as os from 'os';
 import * as path from 'path';
 
 import { PathManager } from '../../../utils/path-manager';
-import { applyGrokAglitProxyProcessEnv, GrokAdapter } from './grok-adapter';
+import {
+  applyGrokAglitProxyProcessEnv,
+  extractGrokNativeSessionIdFromEvent,
+  extractLatestGrokSessionId,
+  GrokAdapter,
+} from './grok-adapter';
 
 const makeTempDir = (prefix: string): string => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 
@@ -47,10 +52,69 @@ describe('GrokAdapter', () => {
     expect(sanitized.cliArgs).toContain('--disallowed-tools');
     const disallowedIndex = sanitized.cliArgs.indexOf('--disallowed-tools');
     expect(disallowedIndex).toBeGreaterThanOrEqual(0);
-    expect(sanitized.cliArgs[disallowedIndex + 1]).toContain('run_terminal_cmd');
-    expect(sanitized.cliArgs[disallowedIndex + 1]).toContain('run_terminal_command');
+    const disallowedTools = sanitized.cliArgs[disallowedIndex + 1] ?? '';
+    expect(disallowedTools).toContain('run_terminal_cmd');
+    expect(disallowedTools).toContain('run_terminal_command');
+    expect(disallowedTools.split(',')).not.toContain('read_file');
+    expect(disallowedTools.split(',')).not.toContain('image_gen');
+    expect(disallowedTools.split(',')).not.toContain('image_edit');
     expect(sanitized.cliArgs).toContain('-p');
     expect(sanitized.cliArgs.at(-1)).toBe('List available tools');
+  });
+
+  it('tells Grok to inspect images with native read_file and use Imagine tools', () => {
+    const adapter = new GrokAdapter();
+    const withFileTool = adapter.getProviderToolGuardrail({
+      agentConfig: { toolIds: ['p1_file'] } as any,
+    });
+
+    expect(withFileTool).toContain('VISION:');
+    expect(withFileTool).toContain('native `read_file`');
+    expect(withFileTool).toContain('p1_file` action="view"');
+    expect(withFileTool).toContain('NATIVE IMAGE GENERATION:');
+    expect(withFileTool).toContain('image_gen');
+    expect(withFileTool).toContain('image_edit');
+  });
+
+  it('resumes an existing Grok CLI session with -r like Codex exec resume', () => {
+    const adapter = new GrokAdapter();
+    const sanitized = adapter.sanitizeArgs([], 'Continue the same work', {
+      grokResumeSessionId: '01a06919-9369-77f1-9304-5165b5a1de67',
+    });
+    const resumeIndex = sanitized.cliArgs.indexOf('-r');
+    expect(resumeIndex).toBeGreaterThanOrEqual(0);
+    expect(sanitized.cliArgs[resumeIndex + 1]).toBe('01a06919-9369-77f1-9304-5165b5a1de67');
+    expect(sanitized.cliArgs.indexOf('-p')).toBeGreaterThan(resumeIndex);
+    expect(sanitized.cliArgs.at(-1)).toBe('Continue the same work');
+  });
+
+  it('reads the latest Grok native session id from GROK_HOME', () => {
+    const sessionPath = makeTempDir('grok-native-sessions-');
+    const cwdDir = path.join(
+      sessionPath,
+      '.grok-home',
+      'sessions',
+      encodeURIComponent('/Users/admin/Projects/aglit-ai')
+    );
+    const older = path.join(cwdDir, '01a06919-9369-77f1-9304-5165b5a1de67');
+    const newer = path.join(cwdDir, '01a06933-63bc-7733-98f7-3d099b19f483');
+    fs.mkdirSync(older, { recursive: true });
+    fs.mkdirSync(newer, { recursive: true });
+    const olderTime = new Date('2026-09-03T21:08:00.000Z');
+    const newerTime = new Date('2026-09-03T21:36:00.000Z');
+    fs.utimesSync(older, olderTime, olderTime);
+    fs.utimesSync(newer, newerTime, newerTime);
+    try {
+      expect(extractLatestGrokSessionId(sessionPath)).toBe('01a06933-63bc-7733-98f7-3d099b19f483');
+      expect(
+        extractGrokNativeSessionIdFromEvent({
+          type: 'turn_started',
+          session_id: '01a06919-9369-77f1-9304-5165b5a1de67',
+        })
+      ).toBe('01a06919-9369-77f1-9304-5165b5a1de67');
+    } finally {
+      fs.rmSync(sessionPath, { recursive: true, force: true });
+    }
   });
 
   it('strips NUL bytes from the resume prompt so Node spawn can start', () => {
@@ -140,6 +204,8 @@ describe('GrokAdapter', () => {
     expect(config).toContain('chat-test-session');
     expect(config).toContain('[cli]');
     expect(config).toContain('auto_update = false');
+    expect(config).toContain('[features]');
+    expect(config).toContain('image_gen = true');
     expect(config).not.toContain('[model.');
   });
 
@@ -407,5 +473,75 @@ describe('GrokAdapter', () => {
     expect(messages).toEqual(['hello']);
     expect(writes.some(write => write.type === 'provider_invocation_started')).toBe(true);
     expect(writes.some(write => write.type === 'message_added')).toBe(true);
+  });
+
+  it('persists thought cards before tools so follow-ups keep a dedicated thought card', () => {
+    const adapter = new GrokAdapter();
+    const output: string[] = [];
+    const messages: Array<{ content: string; metadata?: Record<string, unknown> }> = [];
+    const writes: Array<Record<string, unknown>> = [];
+    const context = {
+      agentId: 'agent-test',
+      sessionId: 'session-thoughts',
+      sessionPath: '/tmp',
+      toolUseDir: '/tmp',
+      safeWrite: (payload: Record<string, unknown>) => {
+        writes.push(payload);
+      },
+      logAssistantMessage: (content: string, options?: { metadata?: Record<string, unknown> }) => {
+        messages.push({ content, metadata: options?.metadata });
+      },
+      appendAssistantOutput: (chunk: string) => {
+        output.push(chunk);
+      },
+      getAssistantOutput: () => output.join(''),
+      requestAbortDueToToolError: () => undefined,
+      verboseLog: () => undefined,
+      runtimeState: {},
+    };
+
+    adapter.handleInvocationStart({ prompt: 'finish the todo' }, context);
+    adapter.handleInvocationEvent(
+      {
+        method: 'session/update',
+        params: {
+          update: {
+            sessionUpdate: 'agent_thought_chunk',
+            content: { text: 'I will mark the remaining todo done.' },
+          },
+        },
+      },
+      context
+    );
+    adapter.handleInvocationEvent(
+      {
+        method: 'session/update',
+        params: {
+          update: {
+            sessionUpdate: 'tool_call',
+            title: 'p1_system',
+            toolCallId: 'call-1',
+          },
+        },
+      },
+      context
+    );
+
+    expect(messages).toEqual([
+      {
+        content: 'I will mark the remaining todo done.',
+        metadata: { messageType: 'thought', isReasoning: true, provider: 'grok' },
+      },
+    ]);
+    const thoughtWrite = writes.find(write => write.type === 'message_added') as
+      | { message?: Record<string, unknown> }
+      | undefined;
+    expect(thoughtWrite?.message).toEqual(
+      expect.objectContaining({
+        content: 'I will mark the remaining todo done.',
+        isReasoning: true,
+        messageType: 'thought',
+      })
+    );
   });
 });

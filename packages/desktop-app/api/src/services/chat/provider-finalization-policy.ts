@@ -25,17 +25,18 @@ export function classifyInvalidCodexNativeResume(
 
 export function resolveProviderFinalizationRecoveryStrategy(input: {
   provider: string;
-  nativeCodexSessionId: string | null;
+  nativeCodexSessionId?: string | null;
+  nativeSessionId?: string | null;
 }): ProviderFinalizationRecoveryStrategy {
-  if (input.provider !== 'codex') {
-    return { kind: 'fresh_once' };
+  const nativeSessionId = (input.nativeSessionId ?? input.nativeCodexSessionId)?.trim() ?? '';
+  if (input.provider === 'codex' || input.provider === 'grok') {
+    if (!nativeSessionId) {
+      return { kind: 'none' };
+    }
+    return { kind: 'native_resume', nativeSessionId };
   }
 
-  const nativeSessionId = input.nativeCodexSessionId?.trim();
-  if (!nativeSessionId) {
-    return { kind: 'none' };
-  }
-  return { kind: 'native_resume', nativeSessionId };
+  return { kind: 'fresh_once' };
 }
 
 export function hasAuditedSessionHandoff(input: {

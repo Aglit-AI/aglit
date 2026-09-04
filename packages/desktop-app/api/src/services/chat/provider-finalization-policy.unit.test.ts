@@ -59,6 +59,27 @@ describe('provider finalization recovery policy', () => {
     ).toEqual({ kind: 'fresh_once' });
   });
 
+  it('selects native resume for an exited Grok provider with a valid session', () => {
+    expect(
+      resolveProviderFinalizationRecoveryStrategy({
+        provider: 'grok',
+        nativeSessionId: '01a06919-9369-77f1-9304-5165b5a1de67',
+      })
+    ).toEqual({
+      kind: 'native_resume',
+      nativeSessionId: '01a06919-9369-77f1-9304-5165b5a1de67',
+    });
+  });
+
+  it('denies Grok recovery when its native session is missing', () => {
+    expect(
+      resolveProviderFinalizationRecoveryStrategy({
+        provider: 'grok',
+        nativeSessionId: null,
+      })
+    ).toEqual({ kind: 'none' });
+  });
+
   it('does not treat provider prose alone as an audited terminal handoff', () => {
     expect(
       hasAuditedSessionHandoff({
