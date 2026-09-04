@@ -23,6 +23,7 @@ import { emitEventToSession } from '../../../../chat/chat-orchestrator-service';
 import { deliverAssistantTimelineMessage } from '../../../../chat/assistant-message-delivery';
 import { getCanonicalSessionPath } from '../../../../chat/session-path-resolver';
 import { resolveOsLabel } from '../../../../agent/agent-system-prompt-service';
+import { resolveUserGivenName } from '../../../../agent/user-display-name';
 import { resolveSessionScopedApprovalImage } from '../../../../agent/approval-image-policy';
 import { TaskEmailRelayService } from '../../../../task/task-email-relay-service';
 import { DurableTaskRuntimeStore } from '../../../../task/durable-task-runtime-store';
@@ -218,7 +219,7 @@ async function getUserInfoVariables(): Promise<UserInfoVariables> {
         if (activeSession.user.firstName) vars.firstName = activeSession.user.firstName;
         if (activeSession.user.lastName) vars.lastName = activeSession.user.lastName;
         if (activeSession.user.email) vars.email = activeSession.user.email;
-        // Build full name
+        vars.firstName = resolveUserGivenName(vars);
         if (vars.firstName || vars.lastName) {
           vars.name = [vars.firstName, vars.lastName].filter(Boolean).join(' ');
         }

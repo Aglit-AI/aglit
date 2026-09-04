@@ -15,6 +15,7 @@ import {
 } from './automatic-spoken-replies';
 import { resolveEnterpriseAgentDisplayName } from './enterprise-agent-display-name';
 import { ROOT_AGENT_ID } from './system/root-agent';
+import { resolveUserGivenName } from './user-display-name';
 
 function resolvePromptAgentDisplayName(
   agent: Pick<AgentConfig, 'id' | 'name'>
@@ -326,9 +327,10 @@ function formatUserInfoForSystemPrompt(userInfo?: UserInfo | null): string | nul
   }
 
   const lines: string[] = ['User Information:'];
+  const givenName = resolveUserGivenName(userInfo);
 
-  if (userInfo.firstName || userInfo.lastName) {
-    const name = [userInfo.firstName, userInfo.lastName].filter(Boolean).join(' ');
+  if (givenName || userInfo.lastName) {
+    const name = [givenName, userInfo.lastName].filter(Boolean).join(' ');
     lines.push(`  Name: ${name}`);
   }
 
@@ -388,7 +390,7 @@ function formatUserInfoForSystemPrompt(userInfo?: UserInfo | null): string | nul
 
   // Compact variable substitution guidance
   lines.push(
-    "Use ${knowledge:key} in p1_system action=speak (e.g., ${knowledge:firstName || 'friend'})."
+    'Use ${knowledge:key} in p1_system action=speak (e.g., ${knowledge:firstName}). firstName comes from the user name or email local-part; never hardcode a person name.'
   );
 
   return lines.join('\n');
@@ -1104,7 +1106,7 @@ export function buildSystemPromptWithAssets(
       : null;
   const executeToolsGuidance = 'execute_tools is disabled; call tools directly.';
   const chatTitleGuidance =
-    'On the first tool call, set a specific chat title. Create a Task for research, debugging, investigation, feature work, bug fixes, delegated work, and other trackable work; reuse matching active work. Keep createTask false only for super-simple chats such as greetings, time checks, and capability descriptions.';
+    'On the first tool call of an untitled chat, set a specific chat title. Do not retitle an already titled or ticketed session unless the user explicitly asks. Never use titles that start with "Continue". Create a Task for research, debugging, investigation, feature work, bug fixes, delegated work, and other trackable work; reuse matching active work. Keep createTask false only for super-simple chats such as greetings, time checks, and capability descriptions.';
   const appToolDiscoveryGuidance = 'App tools appear only when installed.';
   const customToolRoutingGuidance =
     'For app/site work, prefer the matching custom tool; use the browser when none exists.';

@@ -639,4 +639,28 @@ describe('agent system prompt identity and task creation', () => {
     );
     expect(prompt).not.toContain('Create a Task only for genuinely trackable work');
   });
+
+  it('derives the user given name from email instead of hardcoding Allen', () => {
+    const prompt = buildSystemPromptWithAssets(
+      {
+        id: ROOT_AGENT_ID,
+        name: 'Agle',
+        systemPrompt: '',
+        toolIds: [],
+      } as any,
+      {
+        userInfo: {
+          email: 'sam.lee@example.com',
+        },
+      }
+    );
+
+    expect(prompt).toContain('Name: Sam');
+    expect(prompt).toContain('Email: sam.lee@example.com');
+    expect(prompt).toContain(
+      'firstName comes from the user name or email local-part; never hardcode a person name.'
+    );
+    expect(prompt).not.toContain("${knowledge:firstName || 'Allen'}");
+    expect(prompt).not.toContain("${knowledge:firstName || 'friend'}");
+  });
 });
