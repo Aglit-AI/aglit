@@ -262,6 +262,7 @@ import { TaskSchedulerService } from '../../../../task/task-scheduler-service';
 import { getAgentWorkspaceId, resolveWorkspaceScope } from './workspace-scope';
 import { runIdempotentQueuedChatMessage } from './chat-queue-idempotency';
 import { shouldResumeInactiveChatSession } from './chat-inactive-resume-policy';
+import { extractLatestGrokSessionId } from '../../../../provider/adapters/grok-adapter';
 
 const getTaskDispatchVisibilityMetadata = (
   context?: ToolExecutionContext
@@ -561,6 +562,8 @@ export class ChatTool extends ChatInvocationTool {
               provider === 'codex' || provider === 'aglit'
                 ? extractLatestCodexSessionIdFromLog(path.join(sessionPath, 'codex-cli.log'))
                 : null;
+            const grokResumeSessionId =
+              provider === 'grok' ? extractLatestGrokSessionId(sessionPath) : null;
             if (!hasConversationHistory) {
               console.log(
                 `⏱️ [ChatTool] Session ${sessionId} has no conversation history; queue_message will remain queued until the next tool response`
@@ -580,6 +583,7 @@ export class ChatTool extends ChatInvocationTool {
                   isRecoverySession: Boolean(taskRunIdentity),
                   taskRunIdentity: taskRunIdentity ?? undefined,
                   codexResumeSessionId,
+                  grokResumeSessionId,
                   returnAfterStart: true,
                 }).catch(error => {
                   console.warn(
@@ -1519,6 +1523,8 @@ export class ChatTool extends ChatInvocationTool {
       provider === 'codex' || provider === 'aglit'
         ? extractLatestCodexSessionIdFromLog(path.join(sessionPath, 'codex-cli.log'))
         : null;
+    const grokResumeSessionId =
+      provider === 'grok' ? extractLatestGrokSessionId(sessionPath) : null;
     // Provider runtimes own their native conversation state. Replaying a synthesized transcript
     // here both duplicates user-visible messages and can grow each follow-up exponentially. A
     // missing provider-native session is an invocation error to diagnose, never a reason to inject
@@ -1605,6 +1611,7 @@ export class ChatTool extends ChatInvocationTool {
             recordUserMessage: false,
             imageAttachment,
             codexResumeSessionId,
+            grokResumeSessionId,
             isRecoverySession: Boolean(taskRunIdentity),
             taskRunIdentity: taskRunIdentity ?? undefined,
             signal,
@@ -1684,6 +1691,7 @@ export class ChatTool extends ChatInvocationTool {
           imageAttachment,
           reasoningEffort,
           codexResumeSessionId,
+          grokResumeSessionId,
         });
       }
 
@@ -1740,6 +1748,7 @@ export class ChatTool extends ChatInvocationTool {
           recordUserMessage: false,
           imageAttachment,
           codexResumeSessionId,
+          grokResumeSessionId,
           isRecoverySession: Boolean(taskRunIdentity),
           taskRunIdentity: taskRunIdentity ?? undefined,
           signal,
@@ -3976,6 +3985,7 @@ export class ChatTool extends ChatInvocationTool {
     taskRunIdentity?: { taskId: string; runId: string; ownerId: string } | null;
     imageAttachment?: { path: string; mimeType: string };
     codexResumeSessionId?: string | null;
+    grokResumeSessionId?: string | null;
   }): void {
     void (async () => {
       try {
@@ -3991,6 +4001,7 @@ export class ChatTool extends ChatInvocationTool {
           recordUserMessage: false,
           imageAttachment: params.imageAttachment,
           codexResumeSessionId: params.codexResumeSessionId,
+          grokResumeSessionId: params.grokResumeSessionId,
           isRecoverySession: Boolean(
             params.taskRunIdentity ?? this.resolveTaskRuntimeIdentity(params.context)
           ),

@@ -62,7 +62,7 @@ export const softenConversationTitleCaps = (title?: string | null): string => {
 };
 
 const CONTINUATION_TITLE_PATTERN =
-  /^(?:continue this same|continue this exact|continue the existing|continue from where you left off\b|resume on the\b|you are continuing\b|acknowledge this continuation\b|continuation-e2e-)/i;
+  /^(?:continue\b|resume on the\b|you are continuing\b|acknowledge this continuation\b|continuation-e2e-)/i;
 
 export const isContinuationConversationTitle = (title?: string | null): boolean =>
   CONTINUATION_TITLE_PATTERN.test(title?.trim() ?? '');
@@ -271,7 +271,7 @@ export const resolveConversationDisplayTitle = (
   const resolveTitle = (title: string): string =>
     softenConversationTitleCaps(formatTaskConversationTitle(taskLabel, title));
 
-  if (taskLabel && taskTitle && !isGenericConversationTitle(taskTitle)) {
+  if (taskTitle && !isGenericConversationTitle(taskTitle)) {
     return { title: resolveTitle(taskTitle), hasExplicitTitle: true };
   }
 

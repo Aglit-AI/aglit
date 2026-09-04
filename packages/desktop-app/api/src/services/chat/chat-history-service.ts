@@ -68,6 +68,10 @@ import { isSuccessfulTerminalSystemToolResult } from './provider-finalization-po
 import { getManagedRemoteAccessDeviceOverrides } from '../remote/remote-access-service';
 import { projectToolExecutionsForChat } from './tool-execution-projection';
 import { resolveTaskIdentityFromToolExecutions } from './chat-task-identity';
+import {
+  isCompletionProofVerifierAgentId,
+  isCompletionProofVerifierSessionId,
+} from './recent-conversation-summary';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -1570,7 +1574,11 @@ export class ChatHistoryService {
         const entries = await fsPromises.readdir(agentsPath, { withFileTypes: true });
         discoveredAgentIds = entries
           .filter(entry => entry.isDirectory())
-          .filter(entry => includeHidden || !isHiddenAgentId(entry.name))
+          .filter(
+            entry =>
+              includeHidden ||
+              (!isHiddenAgentId(entry.name) && !isCompletionProofVerifierAgentId(entry.name))
+          )
           .map(entry => entry.name)
           .sort((left, right) => left.localeCompare(right));
       } catch {
@@ -1655,6 +1663,16 @@ export class ChatHistoryService {
       sessionContext.recentPreviewFramePath.trim().length > 0;
 
     return totalMessages <= 0 && totalToolCalls <= 0 && !hasPreviewText && !hasPreviewFrame;
+  }
+
+  private async loadLinkedTaskTitle(taskId?: string | null): Promise<string | undefined> {
+    const normalizedTaskId = typeof taskId === 'string' ? taskId.trim() : '';
+    if (!normalizedTaskId) {
+      return undefined;
+    }
+    const task = await this.taskService.getTask(normalizedTaskId).catch(() => null);
+    const name = typeof task?.name === 'string' ? task.name.trim() : '';
+    return name || undefined;
   }
 
   private getTaskLinkedConversationIdentity(conversation: SessionConversation): {
@@ -1898,6 +1916,12 @@ export class ChatHistoryService {
   }
 
   private isHiddenSessionConversation(conversation: SessionConversation): boolean {
+    if (
+      isCompletionProofVerifierSessionId(conversation.id) ||
+      isCompletionProofVerifierAgentId(conversation.agentId)
+    ) {
+      return true;
+    }
     const sessionContext =
       conversation.sessionContext && typeof conversation.sessionContext === 'object'
         ? (conversation.sessionContext as Record<string, unknown>)
@@ -2632,7 +2656,10 @@ export class ChatHistoryService {
     const sessionDirs = await this.selectRecentSessionDirectoryNames(
       sessionsPath,
       entries.filter(
-        entry => entry.isDirectory() && (includeHidden || entry.name !== HIDDEN_SESSION_ID)
+        entry =>
+          entry.isDirectory() &&
+          (includeHidden ||
+            (entry.name !== HIDDEN_SESSION_ID && !isCompletionProofVerifierSessionId(entry.name)))
       ),
       candidateLimit
     );
@@ -2649,7 +2676,10 @@ export class ChatHistoryService {
           if (!resolvedAgentId || (agentId && resolvedAgentId !== agentId)) {
             return null;
           }
-          if (!includeHidden && isHiddenAgentId(resolvedAgentId)) {
+          if (
+            !includeHidden &&
+            (isHiddenAgentId(resolvedAgentId) || isCompletionProofVerifierAgentId(resolvedAgentId))
+          ) {
             return null;
           }
           return await this.parseSessionMetadataAsync(sessionPath, resolvedAgentId, sessionDir, {
@@ -2674,7 +2704,12 @@ export class ChatHistoryService {
         .filter(entry => entry.isDirectory())
         .map(entry => entry.name)
         .filter(candidateAgentId => !agentId || candidateAgentId === agentId)
-        .filter(candidateAgentId => includeHidden || !isHiddenAgentId(candidateAgentId));
+        .filter(
+          candidateAgentId =>
+            includeHidden ||
+            (!isHiddenAgentId(candidateAgentId) &&
+              !isCompletionProofVerifierAgentId(candidateAgentId))
+        );
       const legacyResultsByAgent = await Promise.all(
         candidateAgentIds.map(async candidateAgentId => {
           const legacySessionsPath = path.join(legacyAgentsPath, candidateAgentId, 'sessions');
@@ -2685,7 +2720,11 @@ export class ChatHistoryService {
             const recentLegacySessionNames = await this.selectRecentSessionDirectoryNames(
               legacySessionsPath,
               legacyEntries.filter(
-                entry => entry.isDirectory() && (includeHidden || entry.name !== HIDDEN_SESSION_ID)
+                entry =>
+                  entry.isDirectory() &&
+                  (includeHidden ||
+                    (entry.name !== HIDDEN_SESSION_ID &&
+                      !isCompletionProofVerifierSessionId(entry.name)))
               ),
               candidateLimit
             );
@@ -3154,7 +3193,11 @@ export class ChatHistoryService {
         typeof extractedInfo.title === 'string' && extractedInfo.title.trim().length > 0
           ? extractedInfo.title.trim()
           : '';
+      const linkedTaskTitle = await this.loadLinkedTaskTitle(extractedInfo.taskId);
       const preferredTitle =
+        (linkedTaskTitle && !this.isGenericConversationTitle(linkedTaskTitle)
+          ? linkedTaskTitle
+          : '') ||
         (extractedConfigTitle && !this.isGenericConversationTitle(extractedConfigTitle)
           ? extractedConfigTitle
           : '') ||
@@ -3162,11 +3205,13 @@ export class ChatHistoryService {
         fallbackTitleFromFirstUserMessage;
       const baseTitle = preferredTitle || `Session ${sessionId.split('-').pop()}`;
       const titleSource: SessionConversation['sessionContext']['titleSource'] =
-        extractedConfigTitle && !this.isGenericConversationTitle(extractedConfigTitle)
+        linkedTaskTitle && !this.isGenericConversationTitle(linkedTaskTitle)
           ? 'explicit'
-          : logScan.taskTitle || fallbackTitleFromFirstUserMessage
-            ? 'first_message'
-            : 'session_id';
+          : extractedConfigTitle && !this.isGenericConversationTitle(extractedConfigTitle)
+            ? 'explicit'
+            : logScan.taskTitle || fallbackTitleFromFirstUserMessage
+              ? 'first_message'
+              : 'session_id';
       const title =
         stripPastedTags(baseTitle).trim() ||
         logScan.taskTitle ||
@@ -3205,6 +3250,13 @@ export class ChatHistoryService {
         ...(extractedInfo.taskId ? { taskId: extractedInfo.taskId } : {}),
         ...(extractedInfo.ticketId ? { ticketId: extractedInfo.ticketId } : {}),
         ...(extractedInfo.ticketNumber ? { ticketNumber: extractedInfo.ticketNumber } : {}),
+        ...(linkedTaskTitle
+          ? {
+              taskTitle: linkedTaskTitle,
+              taskName: linkedTaskTitle,
+              task: { name: linkedTaskTitle, title: linkedTaskTitle },
+            }
+          : {}),
         ...(extractedInfo.parentTaskId ? { parentTaskId: extractedInfo.parentTaskId } : {}),
         ...(extractedInfo.blockedByTaskIds && extractedInfo.blockedByTaskIds.length > 0
           ? { blockedByTaskIds: extractedInfo.blockedByTaskIds }
@@ -3948,13 +4000,26 @@ ${toolsList}
       !this.isGenericConversationTitle(titleOverride)
         ? titleOverride.trim()
         : '';
-    const baseTitle = explicitTitleOverride || generatedTitle.title;
+    const inferredTaskIdentity = resolveTaskIdentityFromToolExecutions(allToolExecutions);
+    const linkedTaskTitle = await this.loadLinkedTaskTitle(
+      extractedInfo.taskId ?? inferredTaskIdentity.taskId
+    );
+    const baseTitle =
+      (linkedTaskTitle && !this.isGenericConversationTitle(linkedTaskTitle)
+        ? linkedTaskTitle
+        : '') ||
+      explicitTitleOverride ||
+      generatedTitle.title;
     const title =
       stripPastedTags(baseTitle).trim() ||
       generatedTitle.title ||
       `Session ${sessionId.split('-').pop()}`;
     const titleSource: SessionConversation['sessionContext']['titleSource'] =
-      explicitTitleOverride ? 'explicit' : generatedTitle.source;
+      linkedTaskTitle && !this.isGenericConversationTitle(linkedTaskTitle)
+        ? 'explicit'
+        : explicitTitleOverride
+          ? 'explicit'
+          : generatedTitle.source;
 
     // Load agent name
     const agentName = await this.loadAgentName(sessionPath, agentId);
@@ -3993,7 +4058,6 @@ ${toolsList}
       sessionPath
     );
     const todoSummaryContext = readTodoSummaryContext(sessionPath);
-    const inferredTaskIdentity = resolveTaskIdentityFromToolExecutions(allToolExecutions);
     const taskId = extractedInfo.taskId ?? inferredTaskIdentity.taskId;
     const ticketId = extractedInfo.ticketId ?? inferredTaskIdentity.ticketId;
     const ticketNumber = extractedInfo.ticketNumber ?? inferredTaskIdentity.ticketNumber;
@@ -4015,6 +4079,13 @@ ${toolsList}
       ...(taskId ? { taskId } : {}),
       ...(ticketId ? { ticketId } : {}),
       ...(ticketNumber ? { ticketNumber } : {}),
+      ...(linkedTaskTitle
+        ? {
+            taskTitle: linkedTaskTitle,
+            taskName: linkedTaskTitle,
+            task: { name: linkedTaskTitle, title: linkedTaskTitle },
+          }
+        : {}),
       ...(extractedInfo.parentTaskId ? { parentTaskId: extractedInfo.parentTaskId } : {}),
       ...(extractedInfo.blockedByTaskIds && extractedInfo.blockedByTaskIds.length > 0
         ? { blockedByTaskIds: extractedInfo.blockedByTaskIds }
@@ -5608,7 +5679,7 @@ ${toolsList}
       lower === 'chat session task' ||
       lower === 'active session' ||
       lower.startsWith('chat with ') ||
-      /^(?:continue this same|continue this exact|continue the existing|continue from where you left off\b|resume on the\b|you are continuing\b|acknowledge this continuation\b|continuation-e2e-)/i.test(
+      /^(?:continue\b|resume on the\b|you are continuing\b|acknowledge this continuation\b|continuation-e2e-)/i.test(
         normalized
       )
     ) {
@@ -6966,13 +7037,19 @@ ${toolsList}
       entry.metadata && typeof entry.metadata === 'object'
         ? (entry.metadata as Record<string, unknown>)
         : undefined;
-    if (!metadata) {
-      return false;
+    if (metadata) {
+      if ((metadata as any).hidden_from_conversation === true) {
+        return true;
+      }
+      if ((metadata as any).hiddenFromConversation === true) {
+        return true;
+      }
+      if ((metadata as any).completionProofFollowUp === true) {
+        return true;
+      }
     }
-    if ((metadata as any).hidden_from_conversation === true) {
-      return true;
-    }
-    if ((metadata as any).hiddenFromConversation === true) {
+    const content = typeof entry.content === 'string' ? entry.content : '';
+    if (content.toLowerCase().includes('the completion proof for this')) {
       return true;
     }
     return false;
@@ -7223,6 +7300,13 @@ export async function updateSessionProfiles(
   }
 }
 
+const CONTINUATION_SESSION_TITLE_PATTERN =
+  /^(?:continue\b|resume on the\b|you are continuing\b|acknowledge this continuation\b|continuation-e2e-)/i;
+
+export function isContinuationSessionTitle(title?: string | null): boolean {
+  return CONTINUATION_SESSION_TITLE_PATTERN.test(title?.trim() ?? '');
+}
+
 /**
  * Update the title of a session on disk (standalone, no class dependency).
  * Used by agent-management-service when a tool sets x_aglit_ai_set_chat_title.
@@ -7248,6 +7332,13 @@ export async function updateSessionTitle(
     const existingTitle =
       typeof config.title === 'string' ? stripPastedTags(config.title).trim() : '';
     if (config.titleSource === 'user' && existingTitle) {
+      return existingTitle;
+    }
+    if (
+      existingTitle &&
+      isContinuationSessionTitle(trimmedTitle) &&
+      !isContinuationSessionTitle(existingTitle)
+    ) {
       return existingTitle;
     }
 

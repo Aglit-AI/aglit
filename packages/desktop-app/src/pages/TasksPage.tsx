@@ -307,17 +307,16 @@ const getBetterTaskTitle = (
   sessionLatestMessage?: string
 ): string => {
   const taskTitle = taskSummary.title?.trim() || taskSummary.id;
+  if (!isGenericTaskTitle(taskTitle)) {
+    return taskTitle;
+  }
   const sessionTitle = sessionSummary.title?.trim();
-  if (
-    sessionTitle &&
-    !isGenericTaskTitle(sessionTitle) &&
-    (isGenericTaskTitle(taskTitle) || taskTitle !== sessionTitle)
-  ) {
+  if (sessionTitle && !isGenericTaskTitle(sessionTitle)) {
     return sessionTitle;
   }
   const inferredTitle =
     buildTitleFromMessage(sessionFirstMessage) ?? buildTitleFromMessage(sessionLatestMessage);
-  if (inferredTitle && isGenericTaskTitle(taskTitle)) {
+  if (inferredTitle) {
     return inferredTitle;
   }
   return taskTitle;

@@ -35,6 +35,9 @@ describe('recent conversation summary serialization', () => {
 
     expect(summary.status).toBe('active');
     expect(summary.hasPendingApproval).toBe(false);
+    expect(summary.awaitingUserMessage).toBe(true);
+    expect(summary.executionStatus).toBe('blocked');
+    expect(summary.sessionContext?.awaitingUserMessage).toBe(true);
   });
 
   it('keeps approval-blocked provider sessions active', () => {

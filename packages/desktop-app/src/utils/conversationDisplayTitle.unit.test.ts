@@ -34,6 +34,21 @@ describe('resolveConversationDisplayTitle', () => {
     expect(isGenericConversationTitle('New Chat')).toBe(true);
   });
 
+  it('prefers a linked task title over a later specific session retitle', () => {
+    expect(
+      resolveConversationDisplayTitle({
+        title: 'Inspect git status',
+        sessionContext: {
+          task: { name: 'Revise root agent prompt' },
+          titleSource: 'agent',
+        },
+      })
+    ).toEqual({
+      title: 'Revise root agent prompt',
+      hasExplicitTitle: true,
+    });
+  });
+
   it('prefers a persisted task title over the generic session title', () => {
     expect(
       resolveConversationDisplayTitle({
@@ -100,6 +115,24 @@ describe('resolveConversationDisplayTitle', () => {
     ).toBe(true);
     expect(isGenericConversationTitle('Resume on the repaired packaged runtime')).toBe(true);
     expect(isGenericConversationTitle('Continue from where you left off.')).toBe(true);
+    expect(isGenericConversationTitle('Continue terminal work')).toBe(true);
+  });
+
+  it('keeps the linked task title when the session was retitled Continue...', () => {
+    expect(
+      resolveConversationDisplayTitle({
+        title: 'Continue terminal work',
+        taskId: 'faab5bbd-0dfd-4583-9ee6-73722cc5e559',
+        sessionContext: {
+          ticketId: 'AGLE-2122',
+          task: { name: 'Revise root agent prompt' },
+          titleSource: 'agent',
+        },
+      })
+    ).toEqual({
+      title: 'Revise root agent prompt',
+      hasExplicitTitle: true,
+    });
   });
 
   it('does not keep continuation follow-up text as the visible recents title', () => {

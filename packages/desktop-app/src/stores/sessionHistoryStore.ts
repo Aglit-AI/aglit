@@ -26,6 +26,15 @@ let recentConversationsActiveScopeKey: string | null = null;
 const RECENT_CONVERSATIONS_REQUEST_DEDUPE_MS = 750;
 const RECENT_CONVERSATIONS_MEMORY_CACHE_MS = 30000;
 
+const isInternalHiddenConversationId = (sessionId: string | null | undefined): boolean => {
+  if (!sessionId) return false;
+  return (
+    sessionId.startsWith('proof-verifier-') ||
+    sessionId.startsWith('deploy-mcp-canary-') ||
+    sessionId === 'resume-helper'
+  );
+};
+
 type LoadRecentConversationsOptions = {
   /** Optional "chats only from this user" query; omitted by default. */
   remoteAuthUserEmail?: string;
@@ -190,7 +199,8 @@ function loadPersistedRemoteRecents(
     if (parsed.savedAt && Date.now() - parsed.savedAt > 24 * 60 * 60 * 1000) return null; // 1 day expiry
     const summaries = parsed.summaries
       .map((s: any) => normalizeSummary(s))
-      .filter((s: any): s is P1ChatConversationSummary => !!s);
+      .filter((s: any): s is P1ChatConversationSummary => !!s)
+      .filter(summary => !isInternalHiddenConversationId(summary.id));
     return {
       summaries,
       totalCount: typeof parsed.totalCount === 'number' ? parsed.totalCount : summaries.length,
@@ -293,6 +303,10 @@ const normalizeSummary = (summary: RemoteSummaryLike): P1ChatConversationSummary
     title: resolveConversationDisplayTitle({
       title: typeof summary.title === 'string' ? summary.title : '',
       sessionContext: normalizedSessionContext,
+      taskId:
+        typeof normalizedSessionContext.taskId === 'string'
+          ? normalizedSessionContext.taskId
+          : null,
     }).title,
     lastActivity,
     messageCount: typeof summary.messageCount === 'number' ? summary.messageCount : 0,
@@ -390,7 +404,8 @@ const loadRecentConversationSummaries = async (
   }
   const summaries = sourceItems
     .map(item => normalizeSummary(item))
-    .filter((item): item is P1ChatConversationSummary => Boolean(item));
+    .filter((item): item is P1ChatConversationSummary => Boolean(item))
+    .filter(summary => !isInternalHiddenConversationId(summary.id));
 
   return {
     summaries,

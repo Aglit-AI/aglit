@@ -36,6 +36,7 @@ export interface RecentConversationSummaryPayload {
   toolExecutionCount: number;
   hasErrors: boolean;
   hasPendingApproval: boolean;
+  awaitingUserMessage?: boolean;
   pausedAction?: unknown;
   preview?: string;
   status: 'active' | 'paused' | 'completed';
@@ -152,9 +153,10 @@ export const serializeRecentConversationSummary = (
     status = 'paused';
   }
   const executionStatus = activeEntry?.executionStatus ?? 'completed';
+  const awaitingUserMessage = activeEntry?.awaitingUserMessage === true;
   const serializedSessionContext = sessionContext
-    ? { ...sessionContext, executionStatus }
-    : { executionStatus };
+    ? { ...sessionContext, executionStatus, awaitingUserMessage }
+    : { executionStatus, awaitingUserMessage };
 
   return {
     id: conversation.id,
@@ -183,6 +185,7 @@ export const serializeRecentConversationSummary = (
           : 0,
     hasErrors: fullConversation.hasErrors === true,
     hasPendingApproval: activeEntry?.hasPendingApproval ?? false,
+    awaitingUserMessage,
     ...(fullConversation.pausedAction ? { pausedAction: fullConversation.pausedAction } : {}),
     ...(typeof fullConversation.preview === 'string' ? { preview: fullConversation.preview } : {}),
     status,
@@ -191,10 +194,32 @@ export const serializeRecentConversationSummary = (
   };
 };
 
+export const isCompletionProofVerifierSessionId = (
+  sessionId: string | null | undefined
+): boolean =>
+  Boolean(
+    sessionId &&
+      (sessionId.startsWith('proof-verifier-') ||
+        sessionId.startsWith('deploy-mcp-canary-') ||
+        sessionId === 'resume-helper')
+  );
+
+export const isCompletionProofVerifierAgentId = (agentId: string | null | undefined): boolean =>
+  Boolean(
+    agentId &&
+      (agentId === 'completion-proof-verifier' || agentId.startsWith('completion-proof-verifier'))
+  );
+
 export const serializeRecentConversationSummaries = (
   conversations: Array<SessionConversation | ConversationSummary>,
   activeSessionMap: Map<string, SerializedActiveSessionState>
 ): RecentConversationSummaryPayload[] =>
-  conversations.map(conversation =>
-    serializeRecentConversationSummary(conversation, activeSessionMap.get(conversation.id))
-  );
+  conversations
+    .filter(
+      conversation =>
+        !isCompletionProofVerifierSessionId(conversation.id) &&
+        !isCompletionProofVerifierAgentId(conversation.agentId)
+    )
+    .map(conversation =>
+      serializeRecentConversationSummary(conversation, activeSessionMap.get(conversation.id))
+    );

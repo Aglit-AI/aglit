@@ -968,6 +968,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       if (!executionStatus) {
         continue;
       }
+      const awaitingUserMessage =
+        summary.awaitingUserMessage === true || context?.awaitingUserMessage === true;
       const reconciliationKey = [
         executionStatus,
         summary.agentId ?? '',
@@ -975,6 +977,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         summary.title ?? '',
         String(new Date(summary.lastActivity).getTime() || 0),
         summary.hasPendingApproval === true ? 'approval' : '',
+        awaitingUserMessage ? 'awaiting' : '',
       ].join(':');
       if (reconciledDurableSessionKeysRef.current.get(summary.id) === reconciliationKey) {
         continue;
@@ -987,6 +990,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         title: summary.title,
         lastActivity: new Date(summary.lastActivity).getTime() || Date.now(),
         hasPendingApproval: summary.hasPendingApproval === true,
+        awaitingUserMessage,
+        isStreaming: awaitingUserMessage ? false : undefined,
         showInRecentConversations: true,
       });
       if (executionStatus === 'completed') {
@@ -1379,6 +1384,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
               : undefined,
         executionStatus,
         hasPendingApproval: summary.hasPendingApproval === true,
+        awaitingUserMessage:
+          summary.awaitingUserMessage === true ||
+          summaryContext?.awaitingUserMessage === true,
       }).isRunActive;
       entries.set(summary.id, {
         summary: normalizedSummary,
