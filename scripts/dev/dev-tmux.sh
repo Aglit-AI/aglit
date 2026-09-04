@@ -13,13 +13,19 @@ set -e
 SESSION_NAME="aglit-dev"
 PROJECT_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 export TERM="${TERM:-xterm-256color}"
-# Keep local source runtime traffic outside the packaged supervisor and managed
-# generation pool (49117 and 49217 + n*20). Even when Electron is disabled, the
-# API dev server remains the source-of-truth for local chat/session data. Routing
-# app.aglit.dev through the packaged supervisor mixes prod and Dev userData and
-# makes cold chat hydration depend on an unrelated managed generation.
+# Isolated Electron stays off the packaged supervisor ports (49117 and 49217 + n*20).
+# `pnpm run dev` already sets AGLIT_LOCAL_REMOTE_ACCESS_PORT=49118 so hosted
+# app.aglit.dev uses the packaged supervisor / prod db. Honor that existing
+# config before falling back to isolated 55218.
 export AGLIT_DEV_WITH_ELECTRON="${AGLIT_DEV_ELECTRON_ENABLED:-1}"
 default_local_remote_access_origin="http://127.0.0.1:55218"
+if [[ -z "${AGLIT_DEV_LOCAL_REMOTE_ACCESS_ORIGIN:-}" ]]; then
+  if [[ -n "${AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN:-}" ]]; then
+    AGLIT_DEV_LOCAL_REMOTE_ACCESS_ORIGIN="$AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN"
+  elif [[ -n "${AGLIT_LOCAL_REMOTE_ACCESS_PORT:-}" ]]; then
+    AGLIT_DEV_LOCAL_REMOTE_ACCESS_ORIGIN="http://127.0.0.1:${AGLIT_LOCAL_REMOTE_ACCESS_PORT}"
+  fi
+fi
 export SERVER_PORT="${AGLIT_DEV_SERVER_PORT:-55217}"
 export REMOTE_CHAT_PORT="${AGLIT_DEV_REMOTE_CHAT_PORT:-55219}"
 export REMOTE_WEBHOOK_PORT="${AGLIT_DEV_REMOTE_WEBHOOK_PORT:-55220}"

@@ -39,6 +39,7 @@ import { callLocalSdkIpc } from '@aglit-ai/sdk';
 import { applyBundledRuntimeOverrides, setRuntimeMode } from '../shared/runtime-env';
 import { matchDesktopCaptureScreenSource } from './desktop-capture-source-resolver';
 import { createElectronPersistentDesktopPublisherLifecycle } from './persistent-desktop-publisher-process';
+import type { PersistentDesktopPublisherOrchestration } from './persistent-desktop-publisher-lifecycle';
 import {
   setupSessionOverlayHandlers,
   enableSessionOverlay,
@@ -378,16 +379,49 @@ let proactiveIdleLastSentAt = 0;
 const STARTUP_PROFILE_T0_MS = Date.now();
 // Get user data path with tilde expansion (env may not be loaded yet)
 // This constructs the expected Electron userData path before app is loaded
+function shouldUsePackagedUserDataInDevEarly(): boolean {
+  const explicit = (process.env.AGLIT_DEV_USE_PACKAGED_USER_DATA || '').trim().toLowerCase();
+  if (explicit === '0' || explicit === 'false' || explicit === 'no') {
+    return false;
+  }
+  return explicit === '1' || explicit === 'true' || explicit === 'yes';
+}
+
+function resolveUserDataAppNameEarly(): string {
+  if (isDevModeEarly() && !shouldUsePackagedUserDataInDevEarly()) {
+    return 'Aglit AI (Dev)';
+  }
+  return 'Aglit AI';
+}
+
+function rewriteManagedDevUserDataPathEarly(userDataPath: string): string {
+  if (!shouldUsePackagedUserDataInDevEarly()) {
+    return userDataPath;
+  }
+  const normalized = path.resolve(userDataPath).replace(/[\\/]+$/, '');
+  if (!normalized.endsWith(`${path.sep}Aglit AI (Dev)`)) {
+    return userDataPath;
+  }
+  const packaged = path.join(os.homedir(), 'Library', 'Application Support', 'Aglit AI');
+  if (!fs.existsSync(path.join(packaged, 'storage-v2.sqlite'))) {
+    return userDataPath;
+  }
+  return packaged;
+}
+
 function getUserDataPathEarly(): string {
   const override = process.env.AGLIT_USER_DATA_PATH;
   if (override) {
-    return override.startsWith('~/') ? path.join(os.homedir(), override.slice(2)) : override;
+    const expanded = override.startsWith('~/')
+      ? path.join(os.homedir(), override.slice(2))
+      : override;
+    return rewriteManagedDevUserDataPathEarly(expanded);
   }
   // Construct the expected Electron userData path based on app name
   // macOS: ~/Library/Application Support/{app.name}
   // Windows: %APPDATA%/{app.name}
   // Linux: ~/.config/{app.name}
-  const appName = isDevModeEarly() ? 'Aglit AI (Dev)' : 'Aglit AI';
+  const appName = resolveUserDataAppNameEarly();
   if (process.platform === 'darwin') {
     return path.join(os.homedir(), 'Library', 'Application Support', appName);
   } else if (process.platform === 'win32') {
@@ -11362,21 +11396,12 @@ if (shouldRunRuntimeSupervisor) {
         });
       }
       {
-        const start = Date.now();
-        logStartupMilestone('killOrphanChildProcesses_start');
-        if (isSupervisedRuntimeGeneration) {
-          logStartupMilestone('killOrphanChildProcesses_skipped', {
-            reason: 'supervised-runtime-generation',
-          });
-          console.log(
-            '[Startup] Skipping synchronous orphan cleanup in supervised runtime generation; background reaper handles stale preserved processes.'
-          );
-        } else {
-          await killOrphanChildProcesses('startup');
-          logStartupMilestone('killOrphanChildProcesses_end', {
-            durationMs: Date.now() - start,
-          });
-        }
+        logStartupMilestone('killOrphanChildProcesses_skipped', {
+          reason: 'startup-must-not-signal-live-providers',
+        });
+        console.log(
+          '[Startup] Skipping orphan process cleanup on launch; live provider trees must keep running.'
+        );
       }
 
       // Initialize services (this starts Express server)
@@ -11478,7 +11503,7 @@ if (shouldRunRuntimeSupervisor) {
             host: '127.0.0.1',
             mainWindow,
             autoUpdaterService,
-            orchestratePersistentPublisher: request => {
+            orchestratePersistentPublisher: (request: PersistentDesktopPublisherOrchestration) => {
               if (!localPersistentPublisherLifecycle) {
                 throw new Error('Publisher lifecycle unavailable');
               }

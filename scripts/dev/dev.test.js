@@ -148,13 +148,12 @@ test('shared dev ports do not overlap the managed generation pool', () => {
     ),
     'utf8'
   );
-  assert.match(
-    publicApiDevScript,
-    /AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN \|\| 'http:\/\/127\.0\.0\.1:55218'/
-  );
+  assert.match(publicApiDevScript, /AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN/);
+  assert.match(publicApiDevScript, /AGLIT_LOCAL_REMOTE_ACCESS_PORT/);
+  assert.match(publicApiDevScript, /'http:\/\/127\.0\.0\.1:55218'/);
   assert.doesNotMatch(
     publicApiDevScript,
-    /AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN \|\| 'http:\/\/127\.0\.0\.1:49118'/
+    /explicitOrigin \|\|[\s\S]*'http:\/\/127\.0\.0\.1:49118'/
   );
   assert.match(desktopOnlyScript, /devEnv\.REMOTE_CHAT_PORT \|\|= '55219'/);
   assert.match(desktopOnlyScript, /devEnv\.REMOTE_WEBHOOK_PORT \|\|= '55220'/);

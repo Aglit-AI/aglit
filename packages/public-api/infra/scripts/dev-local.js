@@ -13,7 +13,9 @@
  * 1. Loads environment from .env.development (default) or .env.production (--prod)
  * 2. Starts multiple wrangler dev instances for each worker
  * 3. Assigns different ports to avoid conflicts
- * 4. Runs the worker locally so device auth can reach the shared dev runtime on 127.0.0.1:55218
+ * 4. Runs the worker locally so hosted app.aglit.dev can reach the desktop
+ *    remote-access origin. `pnpm run dev` sets AGLIT_LOCAL_REMOTE_ACCESS_PORT=49118
+ *    (packaged supervisor / prod db). Unset, this falls back to isolated 55218.
  * 5. Default KV is local. `--prod` uses production KV bindings.
  */
 
@@ -100,7 +102,11 @@ const LOCAL_DESKTOP_RUNTIME_PORT = Number.parseInt(
   10
 );
 const LOCAL_REMOTE_ACCESS_ORIGIN = (() => {
-  const value = process.env.AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN || 'http://127.0.0.1:55218';
+  const explicitOrigin = String(process.env.AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN || '').trim();
+  const explicitPort = String(process.env.AGLIT_LOCAL_REMOTE_ACCESS_PORT || '').trim();
+  const value =
+    explicitOrigin ||
+    (explicitPort ? `http://127.0.0.1:${explicitPort}` : 'http://127.0.0.1:55218');
   const url = new URL(value);
   if (
     !/^https?:$/.test(url.protocol) ||

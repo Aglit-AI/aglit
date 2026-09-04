@@ -241,10 +241,11 @@ export class PathManager {
         : override.startsWith('~')
           ? path.join(os.homedir(), override.slice(1))
           : override;
+      basePath = this.rewriteManagedDevUserDataPath(basePath);
     } else {
       // Fallback: construct expected Electron userData path
       // This matches the logic in electron/main.ts getUserDataPathEarly()
-      const appName = this.isDevMode() ? 'Aglit AI (Dev)' : 'Aglit AI';
+      const appName = this.resolveUserDataAppName();
       if (process.platform === 'darwin') {
         basePath = path.join(os.homedir(), 'Library', 'Application Support', appName);
       } else if (process.platform === 'win32') {
@@ -542,6 +543,54 @@ export class PathManager {
    * Detect development mode for logging purposes.
    * Uses NODE_ENV and path-based detection to separate dev and production logs.
    */
+  /**
+   * Local `pnpm run dev` must not open the packaged production store. Sharing that
+   * sqlite with the running packaged app dual-writes task/session state and stalls
+   * every prod run. Opt in only with AGLIT_DEV_USE_PACKAGED_USER_DATA=1, and only
+   * when the packaged app is not already using the database.
+   */
+  static shouldUsePackagedUserDataInDev(): boolean {
+    const explicit = process.env.AGLIT_DEV_USE_PACKAGED_USER_DATA?.trim().toLowerCase();
+    if (explicit === '0' || explicit === 'false' || explicit === 'no') {
+      return false;
+    }
+    return explicit === '1' || explicit === 'true' || explicit === 'yes';
+  }
+
+  static resolveUserDataAppName(): string {
+    if (this.isDevMode() && !this.shouldUsePackagedUserDataInDev()) {
+      return 'Aglit AI (Dev)';
+    }
+    return 'Aglit AI';
+  }
+
+  static packagedUserDataPath(): string {
+    if (process.platform === 'darwin') {
+      return path.join(os.homedir(), 'Library', 'Application Support', 'Aglit AI');
+    }
+    if (process.platform === 'win32') {
+      const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+      return path.join(appData, 'Aglit AI');
+    }
+    return path.join(os.homedir(), '.config', 'Aglit AI');
+  }
+
+  static isDevUserDataDirectory(userDataPath: string): boolean {
+    const normalized = path.resolve(userDataPath).replace(/[\\/]+$/, '');
+    return normalized.endsWith(`${path.sep}Aglit AI (Dev)`);
+  }
+
+  static rewriteManagedDevUserDataPath(userDataPath: string): string {
+    if (!this.shouldUsePackagedUserDataInDev() || !this.isDevUserDataDirectory(userDataPath)) {
+      return userDataPath;
+    }
+    const packaged = this.packagedUserDataPath();
+    if (!fs.existsSync(path.join(packaged, 'storage-v2.sqlite'))) {
+      return userDataPath;
+    }
+    return packaged;
+  }
+
   static isDevMode(): boolean {
     if (process.env.NODE_ENV === 'production') return false;
     if (process.env.NODE_ENV === 'development') return true;

@@ -29,7 +29,15 @@ if (process.env.NODE_ENV !== 'production' && fs.existsSync(envFile)) {
   }
   dotenv.config({ path: envFile });
 }
-applyDevUserDataIsolation(process.env);
+applyDevUserDataIsolation(process.env, {
+  force: String(process.env.NODE_ENV || '').toLowerCase() !== 'production',
+});
+if (
+  String(process.env.NODE_ENV || '').toLowerCase() !== 'production' &&
+  !String(process.env.AGLIT_DEV_USE_PACKAGED_USER_DATA || '').trim()
+) {
+  process.env.AGLIT_DEV_USE_PACKAGED_USER_DATA = '0';
+}
 
 // Ensure node_modules/.bin is in PATH so that tools like `tsc` are available
 // to child processes (nodemon, cmd.exe) that don't inherit pnpm's PATH setup.
