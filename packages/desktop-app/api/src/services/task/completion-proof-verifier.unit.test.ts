@@ -8,6 +8,7 @@ import {
   COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT,
   CompletionProofVerifier,
   isCompletionProofVerifierEnabled,
+  formatActionableCompletionProofFollowUp,
   parseCompletionProofVerdict,
 } from './completion-proof-verifier';
 
@@ -88,6 +89,32 @@ describe('CompletionProofVerifier', () => {
     expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain(
       'require a recording of the issue and identification of the exact frame'
     );
+  });
+
+  it('formats fail follow-ups from specific recapture evidence only', () => {
+    expect(
+      formatActionableCompletionProofFollowUp({
+        verdict: 'fail',
+        reason: 'The dialog is not visible.',
+        missingEvidence: ['Open New Chat and capture the rendered dialog'],
+      })
+    ).toBe(
+      'The dialog is not visible.\n\nRecapture:\n- Open New Chat and capture the rendered dialog'
+    );
+    expect(
+      formatActionableCompletionProofFollowUp({
+        verdict: 'error',
+        reason: 'The proof verifier returned an invalid verdict.',
+        missingEvidence: [],
+      })
+    ).toBeNull();
+    expect(
+      formatActionableCompletionProofFollowUp({
+        verdict: 'fail',
+        reason: 'The proof verifier returned an invalid verdict.',
+        missingEvidence: [],
+      })
+    ).toBeNull();
   });
 
   it('parses a strict failed verdict from fenced JSON', () => {

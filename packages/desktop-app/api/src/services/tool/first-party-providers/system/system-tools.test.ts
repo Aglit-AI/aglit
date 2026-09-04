@@ -425,7 +425,9 @@ describe('SystemToolsProvider completion proof follow-up', () => {
         focus: false,
         completion_mode: 'queued',
         resume_inactive_session: true,
-        message: expect.stringContaining('A fresh image of the completed UI.'),
+        message: expect.stringMatching(
+          /The screenshot does not show the final result\.[\s\S]*Recapture:[\s\S]*A fresh image of the completed UI\./
+        ),
       }),
       expect.objectContaining({
         agentId: 'source-agent',
@@ -439,22 +441,17 @@ describe('SystemToolsProvider completion proof follow-up', () => {
     );
   });
 
-  it('reopens a todo when the verifier cannot inspect the proof', async () => {
+  it('does not reopen or nag when the verifier returns an invalid or error verdict', async () => {
     const reopenTodo = jest.fn().mockResolvedValue(undefined);
-    const list = jest.fn().mockResolvedValue([{ id: 'todo-error', status: 'pending' }]);
-    const getSummary = jest.fn().mockResolvedValue({ pending: 1 });
     const provider = createProviderWithStubs({
-      sessionTodoService: { reopenTodo, list, getSummary },
+      sessionTodoService: { reopenTodo },
     });
-    const executeTool = jest.fn().mockResolvedValue({
-      content: [{ type: 'text', text: 'queued' }],
-      isError: false,
-    });
+    const executeTool = jest.fn();
     (provider as any).toolsProviderService = { executeTool };
     (provider as any).completionProofVerifier.verify = jest.fn().mockResolvedValue({
       verdict: 'error',
-      reason: 'The proof recording could not be decoded.',
-      missingEvidence: ['A readable proof recording with inspectable frames.'],
+      reason: 'The proof verifier returned an invalid verdict.',
+      missingEvidence: [],
     });
 
     const verdict = await (provider as any).verifyCompletedTodo({
@@ -468,21 +465,8 @@ describe('SystemToolsProvider completion proof follow-up', () => {
     });
 
     expect(verdict.verdict).toBe('error');
-    expect(reopenTodo).toHaveBeenCalledWith(
-      'source-agent',
-      'source-session',
-      'todo-error',
-      expect.stringContaining('could not be decoded')
-    );
-    expect(executeTool).toHaveBeenCalledWith(
-      'p1_chat',
-      expect.objectContaining({
-        action: 'send_message',
-        session_id: 'source-session',
-        message: expect.stringContaining('readable proof recording'),
-      }),
-      expect.any(Object)
-    );
+    expect(reopenTodo).not.toHaveBeenCalled();
+    expect(executeTool).not.toHaveBeenCalled();
   });
 });
 
@@ -3260,6 +3244,73 @@ describe('SystemToolsProvider approval gating', () => {
       );
       expect(topLevelConfig.title).toBe(title);
       expect(agentConfig.title).toBe('Agent scoped title');
+    } finally {
+      userDataSpy.mockRestore();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('preserves a linked task title when a later invocation sets Continue...', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `preserve-linked-title-${Date.now()}-`));
+    const agentId = 'root-agent';
+    const sessionId = 'session-linked-title';
+    const sessionDir = path.join(tmpRoot, 'sessions', sessionId);
+    const existingTitle = 'Revise root agent prompt';
+
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tmpRoot);
+    try {
+      fs.mkdirSync(sessionDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(sessionDir, 'session-config.json'),
+        JSON.stringify(
+          {
+            createdAt: new Date().toISOString(),
+            title: existingTitle,
+            titleSource: 'agent',
+            taskId: 'task-linked',
+            ticketId: 'AGLE-2122',
+            ticketNumber: 2122,
+          },
+          null,
+          2
+        ),
+        'utf-8'
+      );
+
+      const provider = createProviderWithStubs({
+        taskService: {
+          resolveTaskBySessionId: jest.fn().mockResolvedValue({
+            id: 'task-linked',
+            ticketId: 'AGLE-2122',
+            ticketNumber: 2122,
+            name: existingTitle,
+          }),
+          syncChatSessionTaskMetadata: jest.fn().mockResolvedValue(null),
+        },
+      });
+      const result = await provider.executeTool(
+        'p1_system',
+        { action: 'set_chat_title', title: 'Continue terminal work' },
+        {
+          id: 'exec-title-preserve-linked',
+          sessionId,
+          agentId,
+          metadata: {
+            sessionPath: sessionDir,
+            conversationSessionPath: sessionDir,
+          },
+        } as any
+      );
+
+      expect(result.isError).toBe(false);
+      const sessionConfig = JSON.parse(
+        fs.readFileSync(path.join(sessionDir, 'session-config.json'), 'utf-8')
+      );
+      expect(sessionConfig.title).toBe(existingTitle);
+      expect(sessionConfig.titleSource).toBe('agent');
+      expect(result._meta?.result).toEqual(
+        expect.objectContaining({ success: true, title: existingTitle, createTask: false })
+      );
     } finally {
       userDataSpy.mockRestore();
       fs.rmSync(tmpRoot, { recursive: true, force: true });

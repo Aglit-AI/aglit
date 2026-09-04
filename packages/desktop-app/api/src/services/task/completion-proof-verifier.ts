@@ -285,6 +285,20 @@ const readText = (value: unknown, depth = 0): string | undefined => {
   return undefined;
 };
 
+export const formatActionableCompletionProofFollowUp = (
+  verdict: CompletionProofVerdict
+): string | null => {
+  if (verdict.verdict !== 'fail') {
+    return null;
+  }
+  const reason = verdict.reason.trim();
+  const missingEvidence = verdict.missingEvidence.map(item => item.trim()).filter(Boolean);
+  if (!reason || missingEvidence.length === 0) {
+    return null;
+  }
+  return [reason, '', 'Recapture:', ...missingEvidence.map(item => `- ${item}`)].join('\n');
+};
+
 export const parseCompletionProofVerdict = (value: unknown): CompletionProofVerdict | null => {
   const text = readText(value);
   if (!text) return null;
@@ -433,10 +447,10 @@ export class CompletionProofVerifier {
       }
     }
 
-    const sourceAgent = await this.agentService.getAgent(request.sourceAgentId).catch(() => null);
     // One hidden reviewer conversation per completed item. A failed item can be reopened and its
     // next proof attempt is reviewed in this same session, while unrelated items never share
-    // reviewer context.
+    // reviewer context. Do not inherit the source chat's locked Codex settings: a quota/429
+    // there would make the reviewer return no JSON, which used to spam a static follow-up.
     const reviewerItemKey = createHash('sha256')
       .update(`${request.sourceAgentId}:${request.kind}:${request.itemId}`)
       .digest('hex')
@@ -449,9 +463,6 @@ export class CompletionProofVerifier {
         hidden: true,
         toolIds: [],
         systemPrompt: COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT,
-        ...(sourceAgent?.providerSettings
-          ? { providerSettings: sourceAgent.providerSettings }
-          : {}),
       } as AgentConfig,
       { ttlMs: 10 * 60 * 1000 }
     );

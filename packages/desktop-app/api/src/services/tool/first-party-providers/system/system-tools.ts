@@ -80,6 +80,7 @@ import {
 } from '../../../agent/paused-tool-service';
 import {
   ChatHistoryService,
+  isContinuationSessionTitle,
   readSessionConfig,
   type SessionConfigPayload,
   updateSessionAgentMode,
@@ -145,6 +146,7 @@ import { TaskService } from '../../../task/task-service';
 import { TaskWebhookService } from '../../../task/task-webhook-service';
 import {
   CompletionProofVerifier,
+  formatActionableCompletionProofFollowUp,
   type CompletionProofVerdict,
 } from '../../../task/completion-proof-verifier';
 import { SemanticMatchingService } from '../../semantic-matching-service';
@@ -597,6 +599,16 @@ export class SystemToolsProvider {
       );
       return verdict;
     }
+    const followUp = formatActionableCompletionProofFollowUp(verdict);
+    if (!followUp) {
+      console.info('[SystemTools] Completion proof verifier error is observational only', {
+        todoId: options.todoId,
+        sessionId: options.sessionId,
+        verdict: verdict.verdict,
+        reason: verdict.reason,
+      });
+      return verdict;
+    }
     const reason = this.formatCompletionProofReopenReason(verdict);
     await this.sessionTodoService.reopenTodo(
       options.agentId,
@@ -616,6 +628,7 @@ export class SystemToolsProvider {
       agentId: options.agentId,
       sessionId: options.sessionId,
       verdict,
+      message: followUp,
     });
     return verdict;
   }
@@ -650,19 +663,28 @@ export class SystemToolsProvider {
       reason: verdict.reason,
       missingEvidence: verdict.missingEvidence,
     });
-    if (verdict.verdict === 'fail') {
-      await this.taskService.updateTask(options.task.id, {
-        status: 'active',
-        resolution: null,
-        resolutionNote: this.formatCompletionProofReopenReason(verdict),
+    const followUp = formatActionableCompletionProofFollowUp(verdict);
+    if (!followUp) {
+      console.info('[SystemTools] Completion proof verifier error is observational only', {
+        taskId: options.task.id,
+        sessionId: options.sessionId,
+        verdict: verdict.verdict,
+        reason: verdict.reason,
       });
+      return;
     }
+    await this.taskService.updateTask(options.task.id, {
+      status: 'active',
+      resolution: null,
+      resolutionNote: this.formatCompletionProofReopenReason(verdict),
+    });
     await this.sendCompletionProofFollowUp({
       kind: 'task',
       itemId: options.task.id,
       agentId,
       sessionId: options.sessionId,
       verdict,
+      message: followUp,
     });
   }
 
@@ -682,8 +704,9 @@ export class SystemToolsProvider {
     agentId: string;
     sessionId?: string;
     verdict: CompletionProofVerdict;
+    message: string;
   }): Promise<void> {
-    if (options.verdict.verdict === 'pass' || !options.sessionId || !this.toolsProviderService) {
+    if (!options.sessionId || !this.toolsProviderService || !options.message.trim()) {
       return;
     }
 
@@ -697,12 +720,7 @@ export class SystemToolsProvider {
       this.completionProofFollowUpsSent.delete(oldest);
     }
 
-    const message = [
-      `The completion proof for this ${options.kind} is not satisfactory yet: ${options.verdict.reason}`,
-      missing.length > 0
-        ? `Please provide better proof that shows:\n${missing.map(item => `- ${item}`).join('\n')}`
-        : 'Please provide fresh direct proof of the claimed completed result.',
-    ].join('\n\n');
+    const message = options.message.trim();
 
     try {
       const result = await this.toolsProviderService.executeTool(
@@ -6043,7 +6061,21 @@ export class SystemToolsProvider {
       updatedAt: new Date().toISOString(),
     });
 
-    const appliedTitle = (await updateSessionTitle(sessionPath, title)) ?? title;
+    const existingTitle =
+      typeof sessionConfig?.title === 'string' ? sessionConfig.title.trim() : '';
+    const alreadyLinked = Boolean(
+      linkedTaskId ||
+        (typeof sessionConfig?.taskId === 'string' && sessionConfig.taskId.trim()) ||
+        (typeof sessionConfig?.ticketId === 'string' && sessionConfig.ticketId.trim())
+    );
+    const keepExistingTitle =
+      Boolean(existingTitle) &&
+      (sessionConfig?.titleSource === 'user' ||
+        (isContinuationSessionTitle(title) && !isContinuationSessionTitle(existingTitle)) ||
+        (!createTask && alreadyLinked && !isContinuationSessionTitle(existingTitle)));
+    const appliedTitle = keepExistingTitle
+      ? existingTitle
+      : ((await updateSessionTitle(sessionPath, title)) ?? title);
     setSessionTitle(sessionId, appliedTitle);
     await this.taskService
       .syncChatSessionTaskMetadata(sessionId, { title: appliedTitle })
