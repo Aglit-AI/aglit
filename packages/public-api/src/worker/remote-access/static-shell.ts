@@ -469,7 +469,7 @@ export const isLocalDevRemoteSurfaceRequest = (request: Request, env: RemoteChat
 export const getLocalDevRemoteAccessOrigin = (env: RemoteChatEnv): string =>
   withoutTrailingSlash(
     env.DEV_REMOTE_ACCESS_ORIGIN?.trim() ||
-      `http://127.0.0.1:${env.REMOTE_ACCESS_SERVER_PORT?.trim() || '49218'}`
+      `http://127.0.0.1:${env.REMOTE_ACCESS_SERVER_PORT?.trim() || '49118'}`
   );
 
 export const resolveAuthProxyTunnelOrigin = (

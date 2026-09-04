@@ -148,13 +148,15 @@ describe('useRemoteAppBootstrap authorization request lifecycle', () => {
     expect(source).toContain('isRemoteDeviceUnavailableText(normalized)');
   });
 
-  it('deduplicates and briefly caches the user-global device list', () => {
+  it('keeps the user-global device list cached for the page lifetime with background revalidation', () => {
     expect(source).toContain('const REMOTE_USER_DEVICE_LIST_CACHE_MS = 30 * 1000');
     expect(source).toContain('let remoteUserDeviceListPromise: Promise<');
     expect(source).toContain('if (remoteUserDeviceListPromise) {');
-    expect(source).toContain('cachedDeviceList.expiresAt > now');
+    expect(source).toContain('if (!options.force && cachedDeviceList) {');
+    expect(source).toContain('cachedDeviceList.expiresAt <= now');
     expect(source).toContain('force: true,');
     expect(source).toContain('invalidateRemoteUserDeviceListCache();');
+    expect(source).toContain('areRemoteHeaderDeviceListsEquivalent');
   });
 
   it('routes a fresh key-binding 2FA challenge to the runtime verification screen', () => {

@@ -14,7 +14,8 @@ describe('full-page chat and stream continuity', () => {
     expect(newChatPageSource).toContain(
       'activeChatSessionId && shouldShowConcreteChatRuntimeLoading ? ('
     );
-    expect(newChatPageSource).toContain(
+    expect(newChatPageSource).toContain("rightChatPanelOpen ? 'is-chat-open' : ''");
+    expect(newChatPageSource).not.toContain(
       "activeChatSessionId && !fullscreenLiveStreamId ? 'is-chat-only' : ''"
     );
     expect(newChatPageSource).toContain('key={activeChatSessionId}');

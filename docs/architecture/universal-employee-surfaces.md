@@ -31,6 +31,10 @@ sequenceDiagram
   UI->>Proxy: Open chat in task owner scope
 ```
 
+## Header employee selector
+
+The hosted employee dropdown reads the authorized device inventory once in memory for the current page lifetime. Opening the menu shows that cached list immediately, while a background refresh can update the cache without blocking render. A full browser reload starts a new fetch. The selector keeps the rendered employee rows mounted after the first load so later opens reuse the same list instead of rebuilding it on every click.
+
 ## Mini chats
 
 The dock renders chats from all employee scopes. The currently expanded session is the only chat omitted from the dock. Per-employee retention limits remain in place so activity from one employee cannot evict another employee's dock state.

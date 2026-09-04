@@ -2720,7 +2720,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const isConcreteChatRuntimePending = Boolean(
     isRemoteScopedPage &&
     hasConcreteChatRoute &&
-    !remoteScopedDesktopStreamAuthReady &&
+    !remoteScopedAgentReady &&
     !isRouteDeviceUnavailable
   );
   // A transient auth/bootstrap refresh must not replace an already-mounted concrete chat.
@@ -8748,8 +8748,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
                 fullscreenLiveStreamId ? 'is-stream-fullscreen' : ''
               } ${hasPrimaryStreamStageSurface ? 'has-stream-surface has-mobile-stream' : ''} ${
                 embeddedLiveStreamExpanded ? 'is-mobile-stream-expanded' : ''
-              } ${
-                activeChatSessionId && !fullscreenLiveStreamId ? 'is-chat-only' : ''
               } ${isRemoteLaunchedDesktopView ? 'is-remote-launched-desktop' : ''}`}
               style={
                 {

@@ -132,6 +132,7 @@ const renderEmployeeSelector = async ({
   onRefreshDevices,
   onRefresh,
   onSelectDeviceWorkspace,
+  deferOpenUntilOptionsReady,
 }: {
   devices: RemoteHeaderDeviceOption[];
   workspaces: AglitWorkspace[];
@@ -142,6 +143,7 @@ const renderEmployeeSelector = async ({
   onRefreshDevices?: () => Promise<void> | void;
   onRefresh?: () => Promise<void> | void;
   onSelectDeviceWorkspace?: (deviceId: string, workspaceId: string) => void;
+  deferOpenUntilOptionsReady?: boolean;
 }) =>
   renderSelector(
     <RemoteWorkspaceDeviceSelector
@@ -157,6 +159,7 @@ const renderEmployeeSelector = async ({
       flattenWorkspaces={true}
       workspaceDeviceLabels={workspaceDeviceLabels}
       workspaceDeviceDescriptions={workspaceDeviceDescriptions}
+      deferOpenUntilOptionsReady={deferOpenUntilOptionsReady}
     />
   );
 
@@ -707,7 +710,7 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
     await cleanup();
   });
 
-  it('refreshes devices and workspaces when the flattened employee selector opens', async () => {
+  it('prefetches the employee list in the background and reuses it on open', async () => {
     const workspace = createWorkspace({
       id: '5c380cb04542b8c3a1d56ae108cd7c7d',
       label: 'Aglit',
@@ -728,16 +731,32 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
         },
       ],
     });
+    const iris = createManagedDevice({
+      deviceId: '7ff0961a4b103a28',
+      deviceName: 'Iris',
+      managedWorkspaces: [
+        {
+          workspaceId: workspace.id,
+          slug: workspace.slug,
+          companyId: 'aglit.ai',
+          companyName: 'Aglit AI',
+        },
+      ],
+    });
     const onRefreshDevices = jest.fn<() => Promise<void>>(() => Promise.resolve());
     const onRefresh = jest.fn<() => Promise<void>>(() => Promise.resolve());
 
     const { host, cleanup } = await renderEmployeeSelector({
-      devices: [agle],
+      devices: [agle, iris],
       workspaces: [workspace],
       selectedWorkspaceId: workspace.id,
       onRefreshDevices,
       onRefresh,
     });
+
+    expect(onRefreshDevices).toHaveBeenCalledTimes(1);
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    expect(host.textContent).toContain('Iris');
 
     await act(async () => {
       host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]')?.click();
@@ -745,6 +764,85 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
 
     expect(onRefreshDevices).toHaveBeenCalledTimes(1);
     expect(onRefresh).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('button[aria-label="Select employee"]')?.getAttribute('aria-expanded')).toBe(
+      'true'
+    );
+    expect(host.textContent).toContain('Employees');
+    expect(host.textContent).toContain('Iris');
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]')?.click();
+    });
+
+    expect(host.querySelector('button[aria-label="Select employee"]')?.getAttribute('aria-expanded')).toBe(
+      'false'
+    );
+    expect(host.textContent).toContain('Iris');
+
+    await cleanup();
+  });
+
+  it('opens immediately from cached employees while a refresh continues in the background', async () => {
+    const workspace = createWorkspace({
+      id: '5c380cb04542b8c3a1d56ae108cd7c7d',
+      label: 'Aglit',
+      slug: 'aglit-workspace',
+      companyId: 'aglit.ai',
+      companyName: 'Aglit AI',
+      primaryAssistantName: 'Agle',
+    });
+    const agle = createManagedDevice({
+      deviceId: '6274c588cc041450',
+      deviceName: 'Agle',
+      managedWorkspaces: [
+        {
+          workspaceId: workspace.id,
+          slug: workspace.slug,
+          companyId: 'aglit.ai',
+          companyName: 'Aglit AI',
+        },
+      ],
+    });
+    const iris = createManagedDevice({
+      deviceId: '7ff0961a4b103a28',
+      deviceName: 'Iris',
+      managedWorkspaces: [
+        {
+          workspaceId: workspace.id,
+          slug: workspace.slug,
+          companyId: 'aglit.ai',
+          companyName: 'Aglit AI',
+        },
+      ],
+    });
+    let resolveRefresh: (() => void) | null = null;
+    const onRefreshDevices = jest.fn<() => Promise<void>>(
+      () =>
+        new Promise<void>(resolve => {
+          resolveRefresh = resolve;
+        })
+    );
+
+    const { host, cleanup } = await renderEmployeeSelector({
+      devices: [agle, iris],
+      workspaces: [workspace],
+      selectedWorkspaceId: workspace.id,
+      onRefreshDevices,
+      deferOpenUntilOptionsReady: true,
+    });
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]')?.click();
+    });
+
+    expect(host.querySelector('button[aria-label="Select employee"]')?.getAttribute('aria-expanded')).toBe(
+      'true'
+    );
+    expect(host.textContent).toContain('Iris');
+    expect(resolveRefresh).toEqual(expect.any(Function));
+    await act(async () => {
+      resolveRefresh?.();
+    });
 
     await cleanup();
   });

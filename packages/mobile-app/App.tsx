@@ -97,7 +97,11 @@ import {
   requestMicrophonePermission,
 } from './notifications/mobilePushRegistration';
 import type { RemoteSessionRecord } from './remote-access/deviceSessionSelection';
-import { shouldRequireNativeLoginAfterRemoteRepair } from './remote-access/publicAuthRepairFallback';
+import {
+  isMobileWebLoginUrl,
+  shouldRequireNativeLoginAfterRemoteRepair,
+  shouldShowNativeLoginScreen,
+} from './remote-access/publicAuthRepairFallback';
 import {
   bootstrapOrRepairAnywhereAccessSession,
   useAnywhereAccessStore,
@@ -167,9 +171,7 @@ function normalizeMobileWebWorkspaceId(workspaceId: string | null | undefined): 
 
 type ScopedMobileChatTarget = ActiveChatTarget & { deviceId: string; workspaceId: string };
 
-function normalizeDurableMobileChatSessionId(
-  value: string | null | undefined
-): string | undefined {
+function normalizeDurableMobileChatSessionId(value: string | null | undefined): string | undefined {
   const normalized = value?.trim();
   if (!normalized || normalized.startsWith('stream-only-')) {
     return undefined;
@@ -778,11 +780,11 @@ function AppContent(): React.JSX.Element {
   const selectedMobileWebChatWorkspaceId = normalizeMobileWebWorkspaceId(selectedWorkspaceId);
   const mobileWebChatWorkspaceId = selectedMobileWebChatWorkspaceId;
   const mobileWebRouteAgentId = selectedMobileWebChatWorkspaceId ? '' : ROOT_AGENT_ID;
-  // A partial restore can retain a valid, scoped Anywhere Access session while
-  // public cookie/bearer auth needs repair. Keep that existing remote surface
-  // mounted; treating public-login-required as a full logout discards the
-  // recoverable session and contradicts the bootstrap decision to preserve it.
-  const shouldShowNativeLogin = !hasSession;
+  // A partial restore can retain remote keys and session ids while public auth
+  // still needs a native sign-in. Keep that recovered remote state, but never
+  // mount the authenticated WebView until public auth is ready. Otherwise the
+  // web shell renders its own login page inside the WebView.
+  const shouldShowNativeLogin = shouldShowNativeLoginScreen(hasSession, isPublicLoginRequired);
 
   useEffect(() => {
     const orientationUpdate = shouldShowNativeLogin
@@ -2248,10 +2250,17 @@ function AppContent(): React.JSX.Element {
         onMessage={handleWebViewMessage}
         onLoadStart={event => {
           handleMobileWebViewRenderReady(false);
+          const url = event.nativeEvent?.url ?? mobileWebChatSource?.uri ?? 'unknown-url';
+          if (isMobileWebLoginUrl(url)) {
+            console.warn(
+              '[mobile-web-shell] WebView loaded web login; returning to native sign-in'
+            );
+            setIsPublicLoginRequired(true);
+            return;
+          }
           if (!SHOW_WEBVIEW_DEBUG_OVERLAY) {
             return;
           }
-          const url = event.nativeEvent?.url ?? mobileWebChatSource?.uri ?? 'unknown-url';
           setWebViewDebugLabel(`Loading ${url}`);
         }}
         onLoadEnd={event => {
@@ -2259,15 +2268,22 @@ function AppContent(): React.JSX.Element {
           // HTML completion does not prove that the hashed module graph
           // hydrated. The bridge promotes readiness only after the shared web
           // runtime publishes its mounted-app debug state.
+          const loadedUrl = nativeEvent?.url ?? mobileWebChatSource?.uri ?? null;
+          if (isMobileWebLoginUrl(loadedUrl)) {
+            console.warn(
+              '[mobile-web-shell] WebView finished on web login; returning to native sign-in'
+            );
+            setIsPublicLoginRequired(true);
+            handleMobileWebViewRenderReady(false);
+            return;
+          }
           if (SHOW_WEBVIEW_DEBUG_OVERLAY) {
-            const url = nativeEvent?.url ?? mobileWebChatSource?.uri ?? 'unknown-url';
-            setWebViewDebugLabel(`Document loaded; waiting for chat UI ${url}`);
+            setWebViewDebugLabel(
+              `Document loaded; waiting for chat UI ${loadedUrl ?? 'unknown-url'}`
+            );
           }
           setNotificationChatTarget(currentTarget =>
-            reconcileNotificationChatTargetForUrl(
-              currentTarget,
-              nativeEvent?.url ?? mobileWebChatSource?.uri ?? null
-            )
+            reconcileNotificationChatTargetForUrl(currentTarget, loadedUrl)
           );
         }}
         onError={event => {

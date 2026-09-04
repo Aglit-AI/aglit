@@ -20,6 +20,14 @@ describe('remote chat page header', () => {
     expect(chatDialogSource).not.toContain('shouldShowInlineSessionTitle');
   });
 
+  it('does not replace a concrete session with the device-connecting bootstrap', () => {
+    expect(remoteChatPageSource).toContain('const showBootstrapLoading = Boolean(');
+    expect(remoteChatPageSource).toContain('!sessionIdParam &&');
+    expect(remoteChatPageSource).toContain(
+      'sessionIdParam || hasHostedExistingChatRoute ? \'root-agent\' : null'
+    );
+  });
+
   it('keeps the scoped-route header behavior and shared chat controls', () => {
     expect(remoteChatPageSource).toContain('hideHeader={embeddedPanel || Boolean(sessionIdParam)}');
     expect(remoteChatPageSource).toContain('allowSessionActions={true}');

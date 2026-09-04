@@ -4,7 +4,7 @@ import { SecureImage } from '@/components/shared/SecureMedia';
 import { buildRemoteAccessViewPath, resolveWorkspaceIconUrl } from '@/config/api';
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 
-import { type MouseEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { type MouseEvent, memo, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Faker, en } from '@faker-js/faker';
 import {
@@ -78,6 +78,7 @@ const SELECTOR_BACKGROUND_REFRESH_MS = 60 * 1000;
 const EMPLOYEE_SELECTION_PENDING_TIMEOUT_MS = 6000;
 const PERSONAL_DEVICE_NAME_RE =
   /^[A-Z][A-Za-z.'-]+(?:\s+[A-Z][A-Za-z.'-]+){0,2}['’]s\s+(?:MacBook|Mac|iMac|Windows|PC|Computer|Laptop|Desktop)\b/i;
+const personalEmployeeNameCache = new Map<string, string>();
 
 const mergeCanonicalDeviceOptions = (
   devices: readonly RemoteHeaderDeviceOption[]
@@ -583,14 +584,20 @@ const toEmployeeNameFromDevice = (device: RemoteHeaderDeviceOption): string => {
     device.shared !== true &&
     PERSONAL_DEVICE_NAME_RE.test(normalizedName)
   ) {
-    const faker = new Faker({ locale: [en] });
     const seedSource = device.deviceId || normalizedName;
+    const cachedName = personalEmployeeNameCache.get(seedSource);
+    if (cachedName) {
+      return cachedName;
+    }
+    const faker = new Faker({ locale: [en] });
     let seed = 0;
     for (let index = 0; index < seedSource.length; index += 1) {
       seed = (seed * 31 + seedSource.charCodeAt(index)) >>> 0;
     }
     faker.seed(seed || 1);
-    return faker.person.fullName();
+    const generatedName = faker.person.fullName();
+    personalEmployeeNameCache.set(seedSource, generatedName);
+    return generatedName;
   }
   return (
     normalizedName.replace(/\s+(mac|windows|linux|computer|pc)$/i, '').trim() || normalizedName
@@ -786,7 +793,7 @@ const shouldHandleEmployeeOptionClickInApp = (event: MouseEvent<HTMLAnchorElemen
   return !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey);
 };
 
-export function RemoteWorkspaceDeviceSelector({
+export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDeviceSelector({
   devices,
   selectedDeviceId,
   onRefreshDevices,
@@ -1087,6 +1094,12 @@ export function RemoteWorkspaceDeviceSelector({
     lastSelectorBackgroundRefreshAtRef.current = now;
     void refreshSelectorOptions().catch(() => undefined);
   };
+  const refreshSelectorOptionsInBackgroundRef = useRef(refreshSelectorOptionsInBackground);
+  refreshSelectorOptionsInBackgroundRef.current = refreshSelectorOptionsInBackground;
+
+  useEffect(() => {
+    refreshSelectorOptionsInBackgroundRef.current();
+  }, []);
 
   useEffect(() => {
     if (!pendingOpen || deferOpenUntilOptionsReady) {
@@ -1159,7 +1172,10 @@ export function RemoteWorkspaceDeviceSelector({
             if (openingSelectorRefresh) {
               return;
             }
-            if (deferOpenUntilOptionsReady && flattenedWorkspaceOptions.length === 0) {
+            const hasCachedEmployeeOptions =
+              flattenedWorkspaceOptions.length > 0 ||
+              lastNonEmptyFlattenedWorkspaceOptionsRef.current.length > 0;
+            if (deferOpenUntilOptionsReady && !hasCachedEmployeeOptions) {
               setOpeningSelectorRefresh(true);
               setOpeningSelectedLabel(selectedLabel);
               setPendingOpen(true);
@@ -1225,8 +1241,12 @@ export function RemoteWorkspaceDeviceSelector({
           />
         </button>
 
-        {isOpen ? (
-          <div className="absolute left-0 top-[calc(100%+0.6rem)] z-[1000] flex max-h-[min(30rem,calc(100vh-7rem))] w-[24rem] max-w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-[20px] border border-neutral-200 bg-white p-2 text-neutral-950 shadow-xl max-sm:fixed max-sm:left-2 max-sm:right-2 max-sm:top-20 max-sm:w-auto max-sm:max-w-none">
+        {isOpen || visibleFlattenedWorkspaceOptions.length > 0 ? (
+          <div
+            hidden={!isOpen}
+            aria-hidden={!isOpen}
+            className={`absolute left-0 top-[calc(100%+0.6rem)] z-[1000] max-h-[min(30rem,calc(100vh-7rem))] w-[24rem] max-w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-[20px] border border-neutral-200 bg-white p-2 text-neutral-950 shadow-xl max-sm:left-2 max-sm:right-2 max-sm:top-20 max-sm:w-auto max-sm:max-w-none ${isOpen ? 'flex max-sm:fixed' : 'hidden'}`}
+          >
             <div className="flex items-center justify-between gap-3 px-2 py-1.5">
               <div className="text-[10px] font-semibold uppercase tracking-[0.16em] text-neutral-500">
                 Employees
@@ -1831,4 +1851,4 @@ export function RemoteWorkspaceDeviceSelector({
       ) : null}
     </div>
   );
-}
+});

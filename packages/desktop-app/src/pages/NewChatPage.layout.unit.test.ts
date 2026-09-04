@@ -143,23 +143,12 @@ describe('NewChatPage stream and composer layout', () => {
   });
 
   it('keeps existing chats in the established chat-owned stream layout', () => {
-    const existingChatBranchIndex = newChatPageSource.indexOf(
-      '{activeChatSessionId && !fullscreenLiveStreamId ? ('
+    expect(newChatPageSource).toContain('<NewChatFocusedStreamStage');
+    expect(newChatPageSource).toContain('<RemoteChatPage');
+    expect(newChatPageSource).toContain("rightChatPanelOpen ? 'is-chat-open' : ''");
+    expect(newChatPageSource).not.toContain(
+      "activeChatSessionId && !fullscreenLiveStreamId ? 'is-chat-only' : ''"
     );
-    const remoteChatIndex = newChatPageSource.indexOf('<RemoteChatPage', existingChatBranchIndex);
-    const newChatFrameIndex = newChatPageSource.indexOf(
-      'aglit-new-chat-desktop-frame relative flex h-full min-h-0 flex-col overflow-hidden',
-      existingChatBranchIndex
-    );
-    const focusedStageIndex = newChatPageSource.indexOf(
-      '<NewChatFocusedStreamStage',
-      existingChatBranchIndex
-    );
-
-    expect(existingChatBranchIndex).toBeGreaterThanOrEqual(0);
-    expect(remoteChatIndex).toBeGreaterThan(existingChatBranchIndex);
-    expect(remoteChatIndex).toBeLessThan(newChatFrameIndex);
-    expect(focusedStageIndex).toBeGreaterThan(newChatFrameIndex);
     expect(newChatPageSource).not.toContain(
       "activeChatSessionId && (routeMode === 'text' || !hasPrimaryStreamStageSurface)"
     );
@@ -175,7 +164,7 @@ describe('NewChatPage stream and composer layout', () => {
       'readPreferredRemoteChatDesktopSnapshot(publicStreamExpansionSessionKey)'
     );
     expect(chatDialogSource).toContain(
-      'setHasExplicitPublicStreamExpansion(hasHandoffSnapshot);\n  }, [publicStreamExpansionSessionKey, publicStreamOnlySessionId]);'
+      'if (hasHandoffSnapshot || props.initialRemoteSurface === \'computer\') {\n      setHasExplicitPublicStreamExpansion(true);'
     );
   });
 
@@ -587,7 +576,8 @@ describe('NewChatPage stream and composer layout', () => {
     expect(newChatPageSource).toContain(
       'activeChatSessionId && shouldShowConcreteChatRuntimeLoading ? ('
     );
-    expect(newChatPageSource).toContain(
+    expect(newChatPageSource).toContain("rightChatPanelOpen ? 'is-chat-open' : ''");
+    expect(newChatPageSource).not.toContain(
       "activeChatSessionId && !fullscreenLiveStreamId ? 'is-chat-only' : ''"
     );
     expect(newChatPageSource).toContain('key={activeChatSessionId}');

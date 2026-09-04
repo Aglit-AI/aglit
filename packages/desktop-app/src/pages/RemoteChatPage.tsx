@@ -5816,7 +5816,7 @@ export function RemoteChatPage({
     normalizePrimaryAssistantAgentId(remoteRouteSessionInitAgentId) ??
     normalizePrimaryAssistantAgentId(remoteResolvedContext?.resolvedAgentId ?? null) ??
     remoteWorkspacePrimaryAssistantAgentId ??
-    (hasHostedExistingChatRoute ? 'root-agent' : null) ??
+    (sessionIdParam || hasHostedExistingChatRoute ? 'root-agent' : null) ??
     null;
   // Once a concrete chat has resolved its agent, keep that identity stable across
   // non-destructive auth/bootstrap transitions. Letting a transient refresh clear the
@@ -5855,6 +5855,7 @@ export function RemoteChatPage({
     initialSessionSnapshot
   );
   const showBootstrapLoading = Boolean(
+    !sessionIdParam &&
     !showLoginDialog &&
     !requiresTwoFactor &&
     !error &&

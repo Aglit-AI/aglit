@@ -335,7 +335,7 @@ const buildDevRemoteSurfaceProxyUrl = (url: URL, env: Env): URL | null => {
   if (isDevRemoteSurfaceApiPath(url.pathname)) {
     const remoteAccessOrigin =
       env.DEV_REMOTE_ACCESS_ORIGIN?.trim() ||
-      `http://127.0.0.1:${env.REMOTE_ACCESS_SERVER_PORT?.trim() || '49218'}`;
+      `http://127.0.0.1:${env.REMOTE_ACCESS_SERVER_PORT?.trim() || '49118'}`;
     const normalizedRemoteAccessOrigin = remoteAccessOrigin.replace(/\/+$/, '');
     return new URL(`${normalizedRemoteAccessOrigin}/remote-access/api${url.pathname}${url.search}`);
   }
