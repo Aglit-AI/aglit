@@ -44,7 +44,7 @@ describe('FileUpdateResponse', () => {
 
     expect(markup).toContain('.../desktop-app/src/example.tsx');
     expect(markup).not.toMatch(/Begin Patch|End Patch|Update File:/iu);
-    expect(markup).toContain('bg-card/60');
+    expect(markup).toContain('flex min-w-0 flex-col gap-1 py-1 text-neutral-900');
     expect(markup).toContain('bg-card/70');
     expect(markup).toContain('bg-rose-100/95');
     expect(markup).toContain('bg-emerald-100/95');

@@ -4,6 +4,7 @@ import type { LiveStream } from '@aglit-ai/types';
 
 import { ChatSurfaceDialog } from './ChatSurfaceDialog';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
+import { isSessionFileActivityStream } from '../live-stream/sessionFileActivityStream';
 
 type FilePreviewDialogProps = {
   isOpen: boolean;
@@ -26,7 +27,9 @@ export const FilePreviewDialog = memo(function FilePreviewDialog({
     return null;
   }
 
-  const title = stream.windowName || stream.appName || 'File';
+  const title = isSessionFileActivityStream(stream)
+    ? 'Files'
+    : stream.windowName || stream.appName || 'File';
   return (
     <ChatSurfaceDialog isOpen={isOpen} onClose={onClose} title={title}>
       <LiveStreamWindow
@@ -38,6 +41,7 @@ export const FilePreviewDialog = memo(function FilePreviewDialog({
         onClose={onClose}
         showControls={false}
         hideWindowHeader
+        showFooter={false}
         className="h-full min-h-0 w-full overflow-hidden"
       />
     </ChatSurfaceDialog>

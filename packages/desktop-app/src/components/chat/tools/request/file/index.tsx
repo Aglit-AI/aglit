@@ -4,7 +4,7 @@
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useTypedTranslation } from '@/i18n';
 
-import { memo } from 'react';
+import { memo, type ReactNode } from 'react';
 
 import { FileText, ShieldAlert } from 'lucide-react';
 
@@ -16,9 +16,37 @@ import {
 import { FilePreviewSurface } from '../../../shared/FilePreviewSurface';
 import { ScreenshotPreview } from '../../../tool-previews/screenshot-preview';
 import { KeyValueGrid } from '../../browserPreviewUtils';
-import { RequestHeader } from '../../components/BaseToolPreview';
 import { redactSessionPathForDisplay, redactSessionPathsInText } from '../../filePathPrivacy';
 import { ToolRequestProps } from '../../shared';
+
+const FILE_REQUEST_SURFACE_CLASS = 'flex min-w-0 flex-col gap-1 py-1 text-neutral-900';
+const FILE_REQUEST_TITLE_CLASS = 'text-xs font-medium';
+const FILE_REQUEST_PATH_CLASS = 'truncate font-mono text-[11px] text-neutral-700';
+const FILE_REQUEST_CODE_CLASS =
+  'max-h-[100px] overflow-x-auto rounded-md border border-neutral-200 bg-neutral-50 px-2 py-1.5 font-mono text-[11px] text-neutral-700';
+
+function FileActionRequest({
+  title,
+  path,
+  children,
+}: {
+  title: string;
+  path?: string;
+  children?: ReactNode;
+}) {
+  const displayPath = redactSessionPathForDisplay(path);
+  return (
+    <div className={FILE_REQUEST_SURFACE_CLASS}>
+      <div className={FILE_REQUEST_TITLE_CLASS}>{title}</div>
+      {displayPath ? (
+        <div className={FILE_REQUEST_PATH_CLASS} title={displayPath}>
+          {formatPath(displayPath)}
+        </div>
+      ) : null}
+      {children}
+    </div>
+  );
+}
 
 function formatPath(path: string | undefined): string {
   const redactedPath = sanitizeDiffDisplayText(redactSessionPathForDisplay(path) ?? '').trim();
@@ -88,7 +116,6 @@ export const FileViewRequest = memo(
         : typeof args.file_path === 'string'
           ? args.file_path
           : undefined;
-    const displayFilePath = redactSessionPathForDisplay(filePath);
     const lineRangeStart =
       typeof args.line_range_start === 'number' ? args.line_range_start : undefined;
     const lineRangeEnd = typeof args.line_range_end === 'number' ? args.line_range_end : undefined;
@@ -157,18 +184,10 @@ export const FileViewRequest = memo(
       { label: 'Window', value: windowId, mono: true },
     ].filter(row => row.value !== undefined && row.value !== null);
     return (
-      <div className="space-y-2">
-        <FilePreviewSurface filePath={filePath} sourceUrl={previewUrl} mimeType={previewMimeType} />
-        {displayFilePath && (
-          <div
-            className="overflow-hidden text-ellipsis whitespace-nowrap text-[10px] text-slate-300 font-mono"
-            title={displayFilePath}
-          >
-            {formatPath(displayFilePath)}
-          </div>
-        )}
+      <FileActionRequest title="Viewing file" path={filePath}>
         {metadataRows.length > 0 ? <KeyValueGrid rows={metadataRows} /> : null}
-      </div>
+        <FilePreviewSurface filePath={filePath} sourceUrl={previewUrl} mimeType={previewMimeType} />
+      </FileActionRequest>
     );
   }
 );
@@ -178,22 +197,11 @@ FileViewRequest.displayName = 'FileViewRequest';
 export const FileWriteRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const filePath = typeof args.file_path === 'string' ? args.file_path : undefined;
-  const displayFilePath = redactSessionPathForDisplay(filePath);
   const content = typeof args.content === 'string' ? args.content : undefined;
   const overwrite = typeof args.overwrite === 'boolean' ? args.overwrite : undefined;
   const windowId = typeof args.windowId === 'string' ? args.windowId : undefined;
-  const reason = args.x_aglit_ai_tool_reason as string | undefined;
   return (
-    <div className="space-y-1.5 rounded border border-slate-700/60 bg-slate-900/60 p-2">
-      <RequestHeader
-        title={`${t('toolRequest.writeFile')}${filePath ? ` ${formatPath(filePath)}` : ''}`}
-        reason={reason}
-      />
-      {displayFilePath && (
-        <div className="rounded border border-slate-700/60 bg-slate-950/70 px-2 py-1.5 text-[10px] text-slate-300 font-mono break-all">
-          {displayFilePath}
-        </div>
-      )}
+    <FileActionRequest title={t('toolRequest.writeFile')} path={filePath}>
       <KeyValueGrid
         rows={[
           { label: t('toolRequest.labels.overwrite'), value: overwrite },
@@ -201,12 +209,12 @@ export const FileWriteRequest = memo(({ args }: ToolRequestProps) => {
           { label: t('toolRequest.labels.window'), value: windowId, mono: true },
         ]}
       />
-      {content && (
-        <pre className="px-3 py-2 rounded bg-slate-950 border border-slate-800 text-xs text-slate-300 font-mono overflow-x-auto max-h-[100px]">
+      {content ? (
+        <pre className={FILE_REQUEST_CODE_CLASS}>
           {content.length > 400 ? content.slice(0, 400) + '\n...' : content}
         </pre>
-      )}
-    </div>
+      ) : null}
+    </FileActionRequest>
   );
 });
 FileWriteRequest.displayName = 'FileWriteRequest';
@@ -218,7 +226,6 @@ export const FileUpdateRequest = memo(({ args }: ToolRequestProps) => {
   const content = typeof args.content === 'string' ? args.content : undefined;
   const patchText = typeof args.patch === 'string' ? args.patch : undefined;
   const effectiveFilePath = filePath ?? extractPatchFilePath(patchText);
-  const displayFilePath = formatPath(effectiveFilePath);
   const mode =
     typeof args.mode === 'string'
       ? args.mode
@@ -229,7 +236,6 @@ export const FileUpdateRequest = memo(({ args }: ToolRequestProps) => {
   const endLine = typeof args.end_line === 'number' ? args.end_line : undefined;
   const lineNumbers = Array.isArray(args.line_numbers) ? args.line_numbers : undefined;
   const windowId = typeof args.windowId === 'string' ? args.windowId : undefined;
-  const reason = args.x_aglit_ai_tool_reason as string | undefined;
   const lineNumbersDisplay =
     lineNumbers && lineNumbers.length > 0
       ? lineNumbers
@@ -238,25 +244,16 @@ export const FileUpdateRequest = memo(({ args }: ToolRequestProps) => {
           .join(', ')
       : undefined;
   return (
-    <div className="space-y-1.5 rounded border border-border/60 bg-card/60 p-2">
-      {mode === 'patch' && (
-        <div className="flex items-center gap-1 text-[10px] text-foreground/80">
+    <FileActionRequest
+      title={`${t('toolRequest.updateFile')}${mode ? ` (${mode})` : ''}`}
+      path={effectiveFilePath}
+    >
+      {mode === 'patch' ? (
+        <div className="flex items-center gap-1 text-[10px] text-neutral-500">
           <FileText size={12} />
           <span className="font-medium">Patch</span>
         </div>
-      )}
-      <RequestHeader
-        title={`${t('toolRequest.updateFile')}${mode ? ` (${mode})` : ''}`}
-        reason={reason}
-      />
-      {displayFilePath && (
-        <div
-          className="max-w-full truncate rounded-md border border-border/60 bg-muted/40 px-2 py-1 text-[10px] font-mono text-foreground/75"
-          title={sanitizeDiffDisplayText(effectiveFilePath ?? '')}
-        >
-          {displayFilePath}
-        </div>
-      )}
+      ) : null}
       <KeyValueGrid
         rows={[
           { label: t('toolRequest.labels.mode'), value: mode },
@@ -273,14 +270,14 @@ export const FileUpdateRequest = memo(({ args }: ToolRequestProps) => {
       {patchText ? (
         <SplitDiffPreview
           diffText={patchText.length > 2000 ? patchText.slice(0, 2000) + '\n...' : patchText}
-          className="rounded border border-black/10"
+          className="rounded border border-neutral-200"
         />
       ) : content ? (
-        <pre className="px-3 py-2 rounded bg-slate-950 border border-slate-800 text-xs text-slate-300 font-mono overflow-x-auto max-h-[100px]">
+        <pre className={FILE_REQUEST_CODE_CLASS}>
           {content.length > 400 ? content.slice(0, 400) + '\n...' : content}
         </pre>
       ) : null}
-    </div>
+    </FileActionRequest>
   );
 });
 FileUpdateRequest.displayName = 'FileUpdateRequest';
@@ -289,24 +286,13 @@ FileUpdateRequest.displayName = 'FileUpdateRequest';
 export const FileDeleteRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const filePath = typeof args.file_path === 'string' ? args.file_path : undefined;
-  const displayFilePath = redactSessionPathForDisplay(filePath);
   const windowId = typeof args.windowId === 'string' ? args.windowId : undefined;
-  const reason = args.x_aglit_ai_tool_reason as string | undefined;
   return (
-    <div className="space-y-1.5 rounded border border-slate-700/60 bg-slate-900/60 p-2">
-      <RequestHeader
-        title={`${t('toolRequest.deleteFile')}${filePath ? ` ${formatPath(filePath)}` : ''}`}
-        reason={reason}
-      />
-      {displayFilePath && (
-        <div className="rounded border border-slate-700/60 bg-slate-950/70 px-2 py-1.5 text-[10px] text-slate-300 font-mono break-all">
-          {displayFilePath}
-        </div>
-      )}
+    <FileActionRequest title={t('toolRequest.deleteFile')} path={filePath}>
       <KeyValueGrid
         rows={[{ label: t('toolRequest.labels.window'), value: windowId, mono: true }]}
       />
-    </div>
+    </FileActionRequest>
   );
 });
 FileDeleteRequest.displayName = 'FileDeleteRequest';
@@ -384,38 +370,24 @@ FileSearchRequest.displayName = 'FileSearchRequest';
 export const FileOpenRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const filePath = typeof args.file_path === 'string' ? args.file_path : undefined;
-  const displayFilePath = redactSessionPathForDisplay(filePath);
   const windowId = typeof args.windowId === 'string' ? args.windowId : undefined;
-  const reason = args.x_aglit_ai_tool_reason as string | undefined;
   return (
-    <div className="space-y-1.5 rounded border border-amber-500/40 bg-amber-500/5 p-2">
-      <RequestHeader
-        title={`${t('toolRequest.openFile')}${filePath ? ` ${formatPath(filePath)}` : ''}`}
-        reason={reason}
-      />
-      {displayFilePath && (
-        <div className="rounded border border-slate-700/60 bg-slate-950/70 px-2 py-1.5 text-[10px] text-slate-300 font-mono break-all">
-          {displayFilePath}
-        </div>
-      )}
-      {/* Security Warning */}
-      <div className="rounded border border-rose-500/50 bg-rose-500/10 px-2 py-1.5">
+    <FileActionRequest title={t('toolRequest.openFile')} path={filePath}>
+      <div className="rounded-md border border-rose-200 bg-rose-50 px-2 py-1.5">
         <div className="flex items-start gap-1.5">
-          <ShieldAlert size={12} className="mt-0.5 flex-shrink-0 text-rose-400" />
+          <ShieldAlert size={12} className="mt-0.5 flex-shrink-0 text-rose-600" />
           <div>
-            <div className="text-[10px] font-semibold text-rose-300">
+            <div className="text-[10px] font-semibold text-rose-800">
               {t('toolRequest.securityWarning')}
             </div>
-            <p className="mt-0.5 text-[10px] text-rose-200/80">
-              {t('toolRequest.openFileWarning')}
-            </p>
+            <p className="mt-0.5 text-[10px] text-rose-700">{t('toolRequest.openFileWarning')}</p>
           </div>
         </div>
       </div>
       <KeyValueGrid
         rows={[{ label: t('toolRequest.labels.window'), value: windowId, mono: true }]}
       />
-    </div>
+    </FileActionRequest>
   );
 });
 FileOpenRequest.displayName = 'FileOpenRequest';

@@ -24,7 +24,6 @@ import {
   sanitizeDiffDisplayText,
 } from '../../../live-stream/SplitDiffPreview';
 import { FilePreviewSurface, inferPreviewKind } from '../../../shared/FilePreviewSurface';
-import { useIsTimelineToolPreview } from '../../../tool-previews/TimelineToolPreviewContext';
 import { KeyValueGrid } from '../../browserPreviewUtils';
 import { ToolPreviewHeader } from '../../components/ToolPreviewHeader';
 import { redactSessionPathForDisplay, redactSessionPathsInText } from '../../filePathPrivacy';
@@ -46,7 +45,7 @@ const FilePathLabel = ({ filePath }: { filePath?: string }) => {
   if (!label) return null;
   return (
     <div
-      className="max-w-full truncate rounded-md border border-border/60 bg-muted/40 px-2 py-1 text-[10px] font-mono text-foreground/75"
+      className="truncate font-mono text-[11px] text-neutral-700"
       title={sanitizeDiffDisplayText(redactSessionPathForDisplay(filePath) ?? '')}
     >
       {label}
@@ -210,7 +209,7 @@ export const FileWriteResponse = memo(({ args, isError, result, _meta }: ToolRes
   const success = !hasError;
   const bytesWritten = output?.bytesWritten;
   return (
-    <div className="space-y-1.5 rounded border border-border/60 bg-card/60 p-2 text-foreground">
+    <div className="flex min-w-0 flex-col gap-1 py-1 text-neutral-900">
       <ToolPreviewHeader
         icon={hasError ? <XCircle size={12} /> : <File size={12} />}
         title={success ? t('toolResponse.fileWritten') : t('toolResponse.writeFailed')}
@@ -253,7 +252,7 @@ export const FileUpdateResponse = memo(({ args, isError, result, _meta }: ToolRe
   const success = !hasError;
   const isPatchAction = action === 'patch';
   return (
-    <div className="space-y-1.5 rounded border border-border/60 bg-card/60 p-2 text-foreground">
+    <div className="flex min-w-0 flex-col gap-1 py-1 text-neutral-900">
       <ToolPreviewHeader
         icon={
           hasError ? (
@@ -300,7 +299,7 @@ export const FileDeleteResponse = memo(({ args, isError, result, _meta }: ToolRe
   const hasError = output?.success === false || rawIsError === true || isError;
   const success = !hasError;
   return (
-    <div className="space-y-1.5 rounded border border-border/60 bg-card/60 p-2 text-foreground">
+    <div className="flex min-w-0 flex-col gap-1 py-1 text-neutral-900">
       <ToolPreviewHeader
         icon={hasError ? <XCircle size={12} /> : <Trash2 size={12} />}
         title={success ? t('toolResponse.fileDeleted') : t('toolResponse.deleteFailed')}
@@ -343,7 +342,7 @@ export const FileImageAnalyzeResponse = memo(
     // Resolve the image URL for display
     const imageUrl = filePath ? resolveSessionAssetSrc([filePath]) : null;
     return (
-      <div className="space-y-2 rounded border border-slate-700/60 bg-slate-900/60 p-2">
+      <div className="flex min-w-0 flex-col gap-1.5 py-1 text-neutral-900">
         <div className="flex items-center gap-1.5 text-neutral-950">
           {hasError ? <XCircle size={12} /> : <ImageIcon size={12} />}
           <span className="font-medium text-xs">
@@ -351,30 +350,30 @@ export const FileImageAnalyzeResponse = memo(
           </span>
         </div>
         {imageUrl && (
-          <div className="rounded overflow-hidden border border-slate-700/60">
+          <div className="overflow-hidden rounded-md border border-neutral-200">
             <SecureImage
               src={imageUrl}
               alt={t('toolResponse.imageAnalyzed')}
-              className="w-full h-auto max-h-[150px] object-contain bg-slate-900"
+              className="h-auto max-h-[150px] w-full bg-neutral-50 object-contain"
             />
           </div>
         )}
         {query && (
           <div className="space-y-1">
-            <div className="text-[10px] font-medium text-slate-400">
+            <div className="text-[10px] font-medium text-neutral-500">
               {t('toolRequest.labels.query')}
             </div>
-            <div className="rounded border border-slate-700/60 bg-slate-950/70 px-2 py-1.5 text-[11px] text-slate-200">
+            <div className="rounded-md border border-neutral-200 bg-neutral-50 px-2 py-1.5 text-[11px] text-neutral-700">
               {redactSessionPathsInText(query)}
             </div>
           </div>
         )}
         {displayAnalysis && (
           <div className="space-y-1">
-            <div className="text-[10px] font-medium text-slate-400">
+            <div className="text-[10px] font-medium text-neutral-500">
               {t('toolResponse.labels.response')}
             </div>
-            <div className="rounded border border-slate-700/60 bg-slate-900/60 px-2 py-1.5 text-[11px] text-slate-300 max-h-[200px] overflow-y-auto">
+            <div className="max-h-[200px] overflow-y-auto rounded-md border border-neutral-200 bg-neutral-50 px-2 py-1.5 text-[11px] text-neutral-700">
               {displayAnalysis}
             </div>
           </div>
@@ -420,7 +419,7 @@ export const FileImageToTextResponse = memo(
     const success = !hasError;
     const imageUrl = filePath ? resolveSessionAssetSrc([filePath]) : null;
     return (
-      <div className="space-y-2 rounded border border-slate-700/60 bg-slate-900/60 p-2">
+      <div className="flex min-w-0 flex-col gap-1.5 py-1 text-neutral-900">
         <div className="flex items-center gap-1.5 text-neutral-950">
           {hasError ? <XCircle size={12} /> : <ImageIcon size={12} />}
           <span className="font-medium text-xs">
@@ -428,11 +427,11 @@ export const FileImageToTextResponse = memo(
           </span>
         </div>
         {imageUrl && (
-          <div className="rounded overflow-hidden border border-slate-700/60">
+          <div className="overflow-hidden rounded-md border border-neutral-200">
             <SecureImage
               src={imageUrl}
               alt={t('toolResponse.imageTextExtracted')}
-              className="w-full h-auto max-h-[150px] object-contain bg-slate-900"
+              className="h-auto max-h-[150px] w-full bg-neutral-50 object-contain"
             />
           </div>
         )}
@@ -448,10 +447,10 @@ export const FileImageToTextResponse = memo(
         />
         {text && (
           <div className="space-y-1">
-            <div className="text-[10px] font-medium text-slate-400">
+            <div className="text-[10px] font-medium text-neutral-500">
               {t('toolResponse.labels.text')}
             </div>
-            <div className="rounded border border-slate-700/60 bg-slate-900/60 px-2 py-1.5 text-[11px] text-slate-300 max-h-[200px] overflow-y-auto whitespace-pre-wrap">
+            <div className="max-h-[200px] overflow-y-auto rounded-md border border-neutral-200 bg-neutral-50 px-2 py-1.5 text-[11px] text-neutral-700 whitespace-pre-wrap">
               {text.length > 2000 ? text.slice(0, 2000) + '\n...' : text}
             </div>
           </div>
@@ -465,7 +464,6 @@ FileImageToTextResponse.displayName = 'FileImageToTextResponse';
 // p1_file_search
 export const FileSearchResponse = memo(({ args, isError, result, _meta }: ToolResponseProps) => {
   const { t } = useTypedTranslation();
-  const isTimelinePreview = useIsTimelineToolPreview();
   const action = typeof args.action === 'string' ? args.action.toLowerCase() : undefined;
   const argsPath = typeof args.path === 'string' ? args.path : undefined;
   const pattern = typeof args.pattern === 'string' ? args.pattern.trim() : '';
@@ -517,15 +515,11 @@ export const FileSearchResponse = memo(({ args, isError, result, _meta }: ToolRe
       className="flex min-w-0 flex-col gap-1.5 py-1 text-black"
       data-testid="file-search-response-card"
     >
-      {isTimelinePreview ? (
-        <div className="truncate text-xs font-medium">{hasError ? searchTitle : resultLabel}</div>
-      ) : (
-        <ToolPreviewHeader
-          icon={hasError ? <XCircle size={12} /> : <File size={12} />}
-          title={hasError ? searchTitle : resultLabel}
-          tone={hasError ? 'error' : 'default'}
-        />
-      )}
+      <ToolPreviewHeader
+        icon={hasError ? <XCircle size={12} /> : <File size={12} />}
+        title={hasError ? searchTitle : resultLabel}
+        tone={hasError ? 'error' : 'default'}
+      />
       {subject || displaySearchPath ? (
         <div className="truncate text-[10px] text-black/55">
           {subject ? `“${subject}”` : ''}
@@ -570,29 +564,25 @@ export const FileOpenResponse = memo(({ args, isError, result, _meta }: ToolResp
   const hasError = output?.success === false || rawIsError === true || isError;
   const success = !hasError;
   return (
-    <div className="space-y-1.5 rounded border border-slate-700/60 bg-slate-900/60 p-2">
+    <div className="flex min-w-0 flex-col gap-1 py-1 text-neutral-900">
       <div className="flex items-center gap-1.5 text-neutral-950">
         {hasError ? <XCircle size={12} /> : <ExternalLink size={12} />}
         <span className="font-medium text-xs">
           {success ? t('toolResponse.fileOpened') : t('toolResponse.openFailed')}
         </span>
       </div>
-      {displayFilePath && (
-        <div className="rounded border border-slate-700/60 bg-slate-950/70 px-2 py-1.5 text-[10px] text-slate-300 font-mono break-all">
-          {displayFilePath}
-        </div>
-      )}
+      <FilePathLabel filePath={displayFilePath} />
       <KeyValueGrid
         rows={[
           { label: t('toolResponse.labels.openedWith'), value: openedWith },
           { label: t('toolResponse.labels.extension'), value: extension },
         ]}
       />
-      {contentText && (
-        <pre className="px-3 py-2 rounded bg-slate-950 border border-slate-800 text-xs text-slate-300 font-mono overflow-x-auto max-h-[100px]">
+      {contentText ? (
+        <pre className="max-h-[100px] overflow-x-auto rounded-md border border-neutral-200 bg-neutral-50 px-2 py-1.5 font-mono text-[11px] text-neutral-700">
           {contentText.length > 600 ? contentText.slice(0, 600) + '\n...' : contentText}
         </pre>
-      )}
+      ) : null}
     </div>
   );
 });

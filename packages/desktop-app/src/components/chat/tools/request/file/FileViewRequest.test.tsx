@@ -31,6 +31,22 @@ describe('FileViewRequest image preview', () => {
     mockFetchTextWithSignedHeaders.mockReset();
   });
 
+  it('always shows a light request preview for source files', () => {
+    mockResolveSessionAssetSrc.mockReturnValue(null);
+
+    render(
+      <FileViewRequest
+        args={{
+          action: 'view',
+          file_path: '/tmp/foo.tsx',
+        }}
+      />
+    );
+
+    expect(screen.getByText('Viewing file')).toBeTruthy();
+    expect(screen.getByText('/tmp/foo.tsx')).toBeTruthy();
+  });
+
   it('does not render preview when resolver returns a raw host URL', () => {
     mockResolveSessionAssetSrc.mockReturnValue(
       'http://localhost:5173/Users/allen/Pictures/test.jpeg'
