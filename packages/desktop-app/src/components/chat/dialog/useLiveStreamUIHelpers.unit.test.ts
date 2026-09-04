@@ -1,4 +1,7 @@
-import { resolveCollapsedPreviewClickAction } from './useLiveStreamUIHelpers';
+import {
+  getSessionFileActivityCollapsedStreams,
+  resolveCollapsedPreviewClickAction,
+} from './useLiveStreamUIHelpers';
 
 describe('resolveCollapsedPreviewClickAction', () => {
   it('opens a terminal dialog, file preview, or focuses the live target', () => {
@@ -37,5 +40,30 @@ describe('resolveCollapsedPreviewClickAction', () => {
         appName: 'Desktop',
       } as any)
     ).toBe('open-desktop-fullscreen');
+  });
+});
+
+describe('getSessionFileActivityCollapsedStreams', () => {
+  const browserStream = {
+    streamId: 'browser-1',
+    appId: 'com.google.Chrome',
+    appName: 'Chrome',
+  } as any;
+  const filesStream = {
+    streamId: 'session-file-activity:session-1',
+    appId: 'file',
+    appName: 'Files',
+  } as any;
+
+  it('keeps only the session files thumbnail', () => {
+    expect(getSessionFileActivityCollapsedStreams([browserStream, filesStream])).toEqual([
+      filesStream,
+    ]);
+  });
+
+  it('hides the files thumbnail in voice mode', () => {
+    expect(
+      getSessionFileActivityCollapsedStreams([filesStream], { hidden: true })
+    ).toEqual([]);
   });
 });

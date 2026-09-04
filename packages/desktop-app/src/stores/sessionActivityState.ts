@@ -57,11 +57,14 @@ export const deriveSessionActivityState = (
     (!isStopped &&
       !isEnded &&
       (!hasDurableStatus || hasDurableExecutionActiveStatus));
-  const isAwaitingUserMessage = !isStopped && !isEnded && entry?.awaitingUserMessage === true;
-  const hasActiveStatus =
-    entry?.status === 'active' && entry?.prewarm !== true && !isAwaitingUserMessage;
   const hasActivePausedAction = isNativeApprovalPausedAction(entry?.pausedAction);
+  const isAwaitingUserMessage = !isStopped && !isEnded && entry?.awaitingUserMessage === true;
+  const isClarificationWait =
+    isAwaitingUserMessage && !hasActivePausedAction && entry?.hasPendingApproval !== true;
+  const hasActiveStatus =
+    entry?.status === 'active' && entry?.prewarm !== true && !isClarificationWait;
   const isRunActive =
+    !isClarificationWait &&
     canShowRunControls &&
     Boolean(
       options?.optimisticRunActive === true ||

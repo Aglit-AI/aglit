@@ -275,6 +275,7 @@ export const buildSessionFileActivityStream = (
     streamId: createSessionFileActivityStreamId(sessionId),
     appId: WELL_KNOWN_APP_IDS.FILE,
     appName: 'Files',
+    displayName: 'Files',
     appIcon: latestItem.stream.appIcon ?? null,
     windowId: createSessionFileActivityStreamId(sessionId),
     windowName: `${items.length} file${items.length === 1 ? '' : 's'} in this session`,

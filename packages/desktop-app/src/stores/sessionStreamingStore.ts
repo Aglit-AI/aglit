@@ -254,6 +254,14 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
       // Fall back to SSE manager (only has data in main window)
       const session = sseSubscriptionManager.getSession(sessionId);
       if (
+        session?.awaitingUserMessage === true &&
+        session?.pausedAction?.type !== 'tool' &&
+        session?.pausedAction?.type !== 'permission' &&
+        session?.hasPendingApproval !== true
+      ) {
+        return false;
+      }
+      if (
         (session?.status === 'active' && session?.prewarm !== true) ||
         session?.messageStreamActive ||
         session?.hasPendingApproval
@@ -278,10 +286,16 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
         return localActivity;
       }
       const session = sseSubscriptionManager.getSession(sessionId);
+      const waitingForClarification =
+        session?.awaitingUserMessage === true &&
+        session?.pausedAction?.type !== 'tool' &&
+        session?.pausedAction?.type !== 'permission' &&
+        session?.hasPendingApproval !== true;
       const managerRunActive = Boolean(
-        (session?.status === 'active' && session?.prewarm !== true) ||
-        session?.messageStreamActive ||
-        session?.hasPendingApproval
+        !waitingForClarification &&
+          ((session?.status === 'active' && session?.prewarm !== true) ||
+            session?.messageStreamActive ||
+            session?.hasPendingApproval)
       );
       return deriveSessionActivityState(undefined, {
         optimisticRunActive: options?.optimisticRunActive === true || managerRunActive,

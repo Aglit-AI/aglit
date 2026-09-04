@@ -307,7 +307,10 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
           }`}
           style={aggregateFrameStyle}
         >
-          <SessionFileActivityCollapsedPreview items={sessionFileActivityItems} />
+          <SessionFileActivityCollapsedPreview
+            items={sessionFileActivityItems}
+            onSelectFile={onExpand}
+          />
         </div>
       </StreamPreviewInteractiveCard>
     );
@@ -589,22 +592,31 @@ function normalizeCollapsedPreviewDisplayName(candidate: unknown): string | null
   return trimmed;
 }
 
-function SessionFileActivityCollapsedPreview({ items }: { items: SessionFileActivityItem[] }) {
-  const visibleItems = items.slice(0, 9);
-  const hiddenCount = Math.max(0, items.length - visibleItems.length);
+function SessionFileActivityCollapsedPreview({
+  items,
+  onSelectFile,
+}: {
+  items: SessionFileActivityItem[];
+  onSelectFile: () => void;
+}) {
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-slate-100 pt-3 text-slate-900">
-      <div className="flex items-center gap-1 border-b border-slate-300 px-1 pb-0 text-[8px] font-semibold uppercase tracking-normal text-slate-500">
+      <div className="flex items-center gap-1 border-b border-slate-300 px-1.5 py-1 text-[9px] font-medium leading-4 text-slate-500">
         <Files className="h-3 w-3 text-slate-500" />
         <span>
-          {items.length} file{items.length === 1 ? '' : 's'}
+          {items.length} file{items.length === 1 ? '' : 's'} modified
         </span>
       </div>
-      <div data-testid="session-file-activity-file-list" className="min-h-0 flex-1 overflow-hidden">
-        {visibleItems.map(item => (
-          <div
+      <div
+        data-testid="session-file-activity-file-list"
+        className="pointer-events-auto min-h-0 flex-1 overflow-y-auto overscroll-contain"
+      >
+        {items.map(item => (
+          <button
             key={item.stream.streamId}
-            className="flex min-w-0 items-center gap-1 border-b border-slate-300 bg-white/80 px-1 py-0"
+            type="button"
+            onClick={onSelectFile}
+            className="flex w-full min-w-0 items-center gap-1 border-b border-slate-300 bg-white/80 px-1 py-0.5 text-left hover:bg-white"
             title={item.filePath}
           >
             <span
@@ -615,11 +627,8 @@ function SessionFileActivityCollapsedPreview({ items }: { items: SessionFileActi
             <span className="min-w-0 flex-1 overflow-hidden whitespace-nowrap text-left font-mono text-[8px] leading-3 text-slate-700">
               {formatCollapsedFileName(item.displayPath)}
             </span>
-          </div>
+          </button>
         ))}
-        {hiddenCount > 0 ? (
-          <div className="px-1 py-0 text-[8px] font-medium text-slate-500">+{hiddenCount} more</div>
-        ) : null}
       </div>
     </div>
   );

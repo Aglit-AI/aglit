@@ -38,6 +38,55 @@ describe('deriveSessionActivityState durable task status', () => {
     });
   });
 
+  it('does not treat a clarification wait as a running session', () => {
+    expect(
+      deriveSessionActivityState({
+        status: 'active',
+        executionStatus: 'running',
+        isStreaming: true,
+        awaitingUserMessage: true,
+      })
+    ).toMatchObject({
+      isStopped: false,
+      isEnded: false,
+      isUnfinished: true,
+      isAwaitingUserMessage: true,
+      isRunActive: false,
+    });
+  });
+
+  it('keeps native tool approvals execution-active', () => {
+    expect(
+      deriveSessionActivityState({
+        status: 'active',
+        isStreaming: true,
+        hasPendingApproval: true,
+        awaitingUserMessage: true,
+        pausedAction: {
+          id: 'approval-1',
+          type: 'tool',
+          status: 'pending',
+          createdAt: new Date('2026-01-01T00:00:00.000Z'),
+          agentId: 'agent-1',
+          tool: {
+            name: 'p1_desktop',
+            presentation: {
+              resolvedToolId: 'p1_desktop',
+              displayName: 'Desktop',
+              actionLabel: 'View',
+              appIcon: null,
+              appId: null,
+            },
+            arguments: {},
+          },
+        },
+      })
+    ).toMatchObject({
+      isRunActive: true,
+      isAwaitingUserMessage: true,
+    });
+  });
+
   it('treats durable completion as terminal even when SSE still says active', () => {
     expect(
       deriveSessionActivityState({

@@ -1,9 +1,9 @@
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 
-import { memo, useMemo } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 
 import type { FileFrame } from '@aglit-ai/types';
-import { FileText, Files, Minus, Plus } from 'lucide-react';
+import { FileText, Minus, Plus } from 'lucide-react';
 
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { FilePreviewSurface, inferPreviewKind } from '../shared/FilePreviewSurface';
@@ -157,7 +157,19 @@ export const SessionFileActivityStreamWindow = memo(function SessionFileActivity
       getSessionFileActivityItems(sessionStreams ? Object.values(sessionStreams) : [], sessionId),
     [sessionId, sessionStreams]
   );
-  const footerText = `${items.length} file${items.length === 1 ? '' : 's'} changed in this session`;
+  const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null);
+  const selectedItem =
+    items.find(item => item.filePath === selectedFilePath) ?? items[0] ?? null;
+
+  useEffect(() => {
+    if (items.length === 0) {
+      setSelectedFilePath(null);
+      return;
+    }
+    if (!selectedFilePath || !items.some(item => item.filePath === selectedFilePath)) {
+      setSelectedFilePath(items[0]?.filePath ?? null);
+    }
+  }, [items, selectedFilePath]);
 
   return (
     <div
@@ -171,7 +183,7 @@ export const SessionFileActivityStreamWindow = memo(function SessionFileActivity
         <LiveStreamWindowHeader
           title="Files"
           appId="Files"
-          windowTitle={footerText}
+          windowTitle="Modified in this session"
           appIcon={event.appIcon}
           variant={variant}
           status={event.status}
@@ -182,36 +194,39 @@ export const SessionFileActivityStreamWindow = memo(function SessionFileActivity
       ) : null}
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className="flex items-center gap-2 border-b border-black/10 px-1 pb-2 text-xs font-medium text-black">
-          <Files className="h-4 w-4 text-black" />
-          <span>Session file activity</span>
-        </div>
         {items.length > 0 ? (
-          <div className="min-h-0 flex-1 overflow-auto">
-            <div className="min-h-full md:grid md:grid-cols-[18rem_minmax(0,1fr)]">
-              <aside className="border-b border-black/10 bg-white/35 md:sticky md:top-0 md:self-start md:border-b-0 md:border-r md:border-black/10">
-                <div className="px-3 py-2 text-[10px] font-semibold uppercase tracking-normal text-black/55">
-                  Changed files
-                </div>
-                {items.map(item => (
-                  <SessionFileActivitySidebarItem key={item.stream.streamId} item={item} />
-                ))}
-              </aside>
-              <div className="min-w-0">
-                <div className="space-y-5 p-3 md:p-4">
-                  {items.map(item => (
-                    <SessionFileActivityDiffSection
-                      key={item.stream.streamId}
-                      event={event}
-                      item={item}
-                    />
-                  ))}
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
+            <aside className="flex max-h-48 min-h-0 w-full shrink-0 flex-col overflow-hidden border-b border-black/10 bg-white/35 md:max-h-none md:h-full md:w-72 md:border-b-0 md:border-r md:border-black/10">
+              <div className="shrink-0 px-3 py-2.5">
+                <div className="text-sm font-medium leading-5 text-black">Modified in this session</div>
+                <div className="mt-0.5 text-xs leading-4 text-black/50">
+                  {items.length} file{items.length === 1 ? '' : 's'}
                 </div>
               </div>
+              <div
+                data-testid="session-file-activity-sidebar-list"
+                className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+              >
+                {items.map(item => (
+                  <SessionFileActivitySidebarItem
+                    key={item.stream.streamId}
+                    item={item}
+                    selected={selectedItem?.filePath === item.filePath}
+                    onSelect={() => setSelectedFilePath(item.filePath)}
+                  />
+                ))}
+              </div>
+            </aside>
+            <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain">
+              {selectedItem ? (
+                <div className="p-3 md:p-4">
+                  <SessionFileActivityDiffSection event={event} item={selectedItem} />
+                </div>
+              ) : null}
             </div>
           </div>
         ) : (
-          <div className="min-h-0 flex-1 overflow-auto p-3">
+          <div className="min-h-0 flex-1 overflow-y-auto p-3">
             <div className="flex h-40 items-center justify-center text-xs text-slate-500">
               No file changes yet.
             </div>
@@ -219,24 +234,39 @@ export const SessionFileActivityStreamWindow = memo(function SessionFileActivity
         )}
       </div>
 
-      {!borderless ? <LiveStreamWindowFooter text={footerText} variant={variant} /> : null}
+      {!borderless && !hideWindowHeader ? (
+        <LiveStreamWindowFooter
+          text={`${items.length} file${items.length === 1 ? '' : 's'}`}
+          variant={variant}
+        />
+      ) : null}
     </div>
   );
 });
 
-function SessionFileActivitySidebarItem({ item }: { item: SessionFileActivityItem }) {
+function SessionFileActivitySidebarItem({
+  item,
+  selected,
+  onSelect,
+}: {
+  item: SessionFileActivityItem;
+  selected: boolean;
+  onSelect: () => void;
+}) {
   const diffStats = summarizeDiff(item.diff);
   return (
-    <div className="flex min-w-0 items-center gap-2 border-t border-black/10 px-3 py-2">
+    <button
+      type="button"
+      onClick={onSelect}
+      className={`flex w-full min-w-0 items-center gap-2 border-t border-black/10 px-3 py-2 text-left transition-colors ${
+        selected ? 'bg-black/[0.06]' : 'hover:bg-black/[0.04]'
+      }`}
+      aria-current={selected ? 'true' : undefined}
+      title={item.displayPath}
+    >
       <FileText className="h-3.5 w-3.5 shrink-0 text-black/55" />
       <div className="min-w-0 flex-1">
-        <div
-          className="truncate font-mono text-[11px] text-black"
-          style={{ direction: 'rtl', textAlign: 'left' }}
-          title={item.displayPath}
-        >
-          {item.displayPath}
-        </div>
+        <div className="truncate text-[12px] font-medium text-black">{item.fileName}</div>
         <div className="mt-0.5 text-[10px] text-black/55">{formatOperation(item.operation)}</div>
       </div>
       {diffStats ? (
@@ -245,7 +275,7 @@ function SessionFileActivitySidebarItem({ item }: { item: SessionFileActivityIte
           <span className="text-black/65">-{diffStats.removed}</span>
         </div>
       ) : null}
-    </div>
+    </button>
   );
 }
 

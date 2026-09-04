@@ -485,6 +485,16 @@ export function shouldUseMobileFullscreenStreamLayout({
   );
 }
 
+export function getSessionFileActivityCollapsedStreams(
+  orderedStreams: readonly LiveStream[],
+  { hidden = false }: { hidden?: boolean } = {}
+): LiveStream[] {
+  if (hidden) {
+    return [];
+  }
+  return orderedStreams.filter(isSessionFileActivityStream);
+}
+
 export function shouldShowCollapsedStreamPreviews({
   isVoiceMode,
   isPublicLayout,

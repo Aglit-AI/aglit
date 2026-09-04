@@ -636,9 +636,9 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
           <ToolPreviewHeader
             icon={headerIcon}
             title={previewTitle}
-            reason={isTimelinePreview ? undefined : trimmedReason || parsedStreamLabels.secondary}
+            reason={trimmedReason || parsedStreamLabels.secondary}
             status={
-              !isTimelinePreview && trimmedActionLabel ? (
+              trimmedActionLabel ? (
                 <span className="text-[10px] font-normal text-neutral-400">
                   ({trimmedActionLabel})
                 </span>
