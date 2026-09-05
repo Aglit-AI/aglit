@@ -7,6 +7,7 @@ import { spawnSync } from 'child_process';
 import { CallToolResult } from '@aglit-ai/types';
 import { BaseTool } from '../../base-tool';
 import { ToolExecutionContext } from '../../../tool-provider-types';
+import { rewriteTartGuestBridgeUrl } from '../../common/tart-guest-gateway';
 
 type BridgeDevice = {
   udid?: string;
@@ -621,10 +622,12 @@ export class IphoneTool extends BaseTool {
 
   private resolveBridgeUrl(requestedBridgeUrl: unknown): string {
     if (typeof requestedBridgeUrl === 'string' && requestedBridgeUrl.trim().length > 0) {
-      return normalizeBridgeUrl(requestedBridgeUrl);
+      return rewriteTartGuestBridgeUrl(normalizeBridgeUrl(requestedBridgeUrl));
     }
     if (process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL?.trim()) {
-      return normalizeBridgeUrl(process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL);
+      return rewriteTartGuestBridgeUrl(
+        normalizeBridgeUrl(process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL)
+      );
     }
     const configuredBridgeUrl = this.getManagedDevice()?.iosDevices?.find(
       (device: unknown) =>
@@ -633,7 +636,7 @@ export class IphoneTool extends BaseTool {
         typeof (device as { bridgeUrl?: unknown }).bridgeUrl === 'string' &&
         (device as { bridgeUrl: string }).bridgeUrl.trim().length > 0
     )?.bridgeUrl;
-    return normalizeBridgeUrl(configuredBridgeUrl);
+    return rewriteTartGuestBridgeUrl(normalizeBridgeUrl(configuredBridgeUrl));
   }
 
   private getManagedDeviceId(): string {

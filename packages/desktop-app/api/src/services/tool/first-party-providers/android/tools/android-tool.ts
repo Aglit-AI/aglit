@@ -7,6 +7,7 @@ import { CallToolResult } from '@aglit-ai/types';
 
 import { BaseTool } from '../../base-tool';
 import { ToolExecutionContext } from '../../../tool-provider-types';
+import { discoverGuestDefaultGateway, isTartVmnetGateway } from '../../common/tart-guest-gateway';
 
 type AdbDevice = {
   serial: string;
@@ -79,6 +80,7 @@ const parseAdbDevices = (output: string): AdbDevice[] => {
 
 export class AndroidTool extends BaseTool {
   private static readonly streams = new Map<string, ChildProcess>();
+  private hostAdbPrefix: string[] | null = null;
 
   get id(): string {
     return 'p1_android';
@@ -396,11 +398,31 @@ export class AndroidTool extends BaseTool {
     };
   }
 
+  private resolveAdbHostPrefix(): string[] {
+    if (this.hostAdbPrefix) {
+      return this.hostAdbPrefix;
+    }
+    const configured = process.env.AGLIT_ANDROID_ADB_HOST?.trim();
+    if (configured) {
+      const [host, port] = configured.split(':');
+      this.hostAdbPrefix = ['-H', host, '-P', port || '5037'];
+      return this.hostAdbPrefix;
+    }
+    const gateway = discoverGuestDefaultGateway();
+    if (gateway && isTartVmnetGateway(gateway)) {
+      this.hostAdbPrefix = ['-H', gateway, '-P', '5037'];
+      return this.hostAdbPrefix;
+    }
+    this.hostAdbPrefix = [];
+    return this.hostAdbPrefix;
+  }
+
   private runAdb(
     args: string[],
     options: { timeoutMs?: number; maxBuffer?: number } = {}
   ): Promise<ProcessResult> {
-    return this.runExecutable(this.adbPath(), args, options);
+    const prefix = args[0] === '-H' ? [] : this.resolveAdbHostPrefix();
+    return this.runExecutable(this.adbPath(), [...prefix, ...args], options);
   }
 
   private runExecutable(

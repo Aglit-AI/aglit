@@ -163,6 +163,29 @@ describe('AndroidTool', () => {
     }
   });
 
+  it('sends ADB through an explicit host bridge when local USB is on the Tart host', async () => {
+    const previousHost = process.env.AGLIT_ANDROID_ADB_HOST;
+    process.env.AGLIT_ANDROID_ADB_HOST = '192.168.64.1:5037';
+    const runExecutable = jest
+      .spyOn(AndroidTool.prototype as any, 'runExecutable')
+      .mockResolvedValue(
+        bufferResult('List of devices attached\nPIXEL-SERIAL device model:Pixel_9\n')
+      );
+
+    try {
+      const result = await new AndroidTool().execute({ action: 'list' });
+      expect(result.isError).toBe(false);
+      expect(runExecutable).toHaveBeenCalledWith(
+        expect.any(String),
+        ['-H', '192.168.64.1', '-P', '5037', 'devices', '-l'],
+        expect.any(Object)
+      );
+    } finally {
+      if (previousHost === undefined) delete process.env.AGLIT_ANDROID_ADB_HOST;
+      else process.env.AGLIT_ANDROID_ADB_HOST = previousHost;
+    }
+  });
+
   it('uses a long key event for duration-aware hardware presses', async () => {
     const runAdb = jest
       .spyOn(AndroidTool.prototype as any, 'runAdb')

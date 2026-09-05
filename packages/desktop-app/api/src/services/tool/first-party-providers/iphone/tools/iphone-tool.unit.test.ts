@@ -4,6 +4,12 @@ import path from 'path';
 
 import { IphoneTool } from './iphone-tool';
 
+jest.mock('../../common/tart-guest-gateway', () => ({
+  rewriteTartGuestBridgeUrl: (url: string) => String(url || '').replace(/\/$/, ''),
+  discoverGuestDefaultGateway: () => null,
+  isTartVmnetGateway: () => false,
+}));
+
 const textResponse = (payload: unknown, init?: { status?: number }): Response =>
   ({
     ok: (init?.status ?? 200) >= 200 && (init?.status ?? 200) < 300,
