@@ -10,8 +10,24 @@ const {
   isSafeWdaRetryAction,
   isTartHostOnlyBind,
   isWdaTransportFailure,
+  rewriteTartGuestBridgeUrl,
   selectSupersededMetroProxyKeys,
 } = require('./iphone-bridge-reliability');
+
+test('rewrites a stale Tart vmnet bridge onto the live guest default-route gateway', () => {
+  assert.equal(
+    rewriteTartGuestBridgeUrl('http://192.168.2.1:51873', '192.168.64.1'),
+    'http://192.168.64.1:51873'
+  );
+  assert.equal(
+    rewriteTartGuestBridgeUrl('http://192.168.64.1:51873', '192.168.64.1'),
+    'http://192.168.64.1:51873'
+  );
+  assert.equal(
+    rewriteTartGuestBridgeUrl('http://10.0.0.8:51873', '192.168.64.1'),
+    'http://10.0.0.8:51873'
+  );
+});
 
 test('bounded keyed resources allow reuse but reject an unbounded new listener', () => {
   const resources = new Map([
@@ -35,6 +51,8 @@ test('replaces a superseded USB listener for the same phone and prunes closed li
         server: { listening: true },
         transport: 'usb-developer-tunnel',
         udid: 'phone-a',
+        listenPort: 8081,
+        listenHost: 'fd-old',
       },
     ],
     [
@@ -43,6 +61,8 @@ test('replaces a superseded USB listener for the same phone and prunes closed li
         server: { listening: true },
         transport: 'usb-developer-tunnel',
         udid: 'phone-b',
+        listenPort: 8081,
+        listenHost: 'fd-other',
       },
     ],
     ['192.168.2.1:8081', { server: { listening: false }, transport: 'network' }],
@@ -53,8 +73,36 @@ test('replaces a superseded USB listener for the same phone and prunes closed li
       proxyKey: 'fd-new::8081',
       transport: 'usb-developer-tunnel',
       udid: 'phone-a',
+      listenPort: 8081,
+      listenHost: 'fd-new',
     }),
     ['fd-old::8081', '192.168.2.1:8081']
+  );
+});
+
+test('keeps a same-device USB Metro listener when starting USB Vite on another port', () => {
+  const states = new Map([
+    [
+      'fd-host::8081',
+      {
+        server: { listening: true },
+        transport: 'usb-developer-tunnel',
+        udid: 'phone-a',
+        listenPort: 8081,
+        listenHost: 'fd-host',
+      },
+    ],
+  ]);
+
+  assert.deepEqual(
+    selectSupersededMetroProxyKeys(states, {
+      proxyKey: 'fd-host::5174',
+      transport: 'usb-developer-tunnel',
+      udid: 'phone-a',
+      listenPort: 5174,
+      listenHost: 'fd-host',
+    }),
+    []
   );
 });
 

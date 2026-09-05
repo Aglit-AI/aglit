@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { createDeadline } = require('./iphone-bridge-reliability');
+const { createDeadline, rewriteTartGuestBridgeUrl } = require('./iphone-bridge-reliability');
 
 const DEFAULT_MANAGED_DEVICE_ID = '6274c588cc041450';
 
@@ -49,11 +49,9 @@ function readManagedBridgeUrl() {
   return null;
 }
 
-const configuredBridgeUrl = (
-  process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL ||
-  readManagedBridgeUrl() ||
-  ''
-).replace(/\/$/, '');
+const configuredBridgeUrl = rewriteTartGuestBridgeUrl(
+  (process.env.AGLIT_HOST_IOS_DEVICE_BRIDGE_URL || readManagedBridgeUrl() || '').replace(/\/$/, '')
+);
 if (!configuredBridgeUrl) {
   throw new Error(
     'No host iOS bridge is configured for this managed device. Set AGLIT_HOST_IOS_DEVICE_BRIDGE_URL or add an exact deviceId registry entry.'

@@ -584,21 +584,38 @@ async function getUsbTunnelHostAddress(udid, attempts = 3) {
   return null;
 }
 
-async function validateMetroProxyFromHost(url) {
+function probeHttpOk(url, { path = '/', match = null, timeout = 3000 } = {}) {
   return new Promise(resolve => {
-    const request = http.get(`${url.replace(/\/$/, '')}/status`, { timeout: 3000 }, response => {
+    let settled = false;
+    const done = value => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    const request = http.get(`${url.replace(/\/$/, '')}${path}`, { timeout }, response => {
       let body = '';
       response.setEncoding('utf8');
       response.on('data', chunk => {
         body += chunk;
       });
-      response.on('end', () =>
-        resolve(response.statusCode === 200 && body.includes('packager-status:running'))
-      );
+      response.on('end', () => {
+        const ok = Number(response.statusCode) >= 200 && Number(response.statusCode) < 400;
+        done(Boolean(ok && (match ? body.includes(match) : true)));
+      });
     });
-    request.on('timeout', () => request.destroy());
-    request.on('error', () => resolve(false));
+    request.on('timeout', () => {
+      request.destroy();
+      done(false);
+    });
+    request.on('error', () => done(false));
   });
+}
+
+async function validateMetroProxyFromHost(url) {
+  if (await probeHttpOk(url, { path: '/status', match: 'packager-status:running' })) {
+    return true;
+  }
+  return probeHttpOk(url, { path: '/' });
 }
 
 async function validateMetroUpstreamFromHost(targetHost, targetPort) {
@@ -834,6 +851,8 @@ async function startMetroProxyUnlocked(payload) {
     proxyKey,
     transport,
     udid: normalizedUdid,
+    listenPort,
+    listenHost: bindAddress,
   })) {
     await closeMetroProxyState(supersededKey, metroProxyStates.get(supersededKey));
   }
@@ -907,6 +926,69 @@ async function startMetroProxyUnlocked(payload) {
 
 async function startMetroProxy(payload) {
   return await runMetroProxyOperation('metro-proxy', () => startMetroProxyUnlocked(payload));
+}
+
+function listMetroProxies() {
+  return {
+    ok: true,
+    activeProxyCount: metroProxyStates.size,
+    maxProxyCount: MAX_METRO_PROXY_LISTENERS,
+    proxies: [...metroProxyStates.values()].map(state => ({
+      listenHost: state.listenHost,
+      listenPort: state.listenPort,
+      advertisedHost: state.advertisedHost,
+      targetHost: state.targetHost,
+      targetPort: state.targetPort,
+      transport: state.transport,
+      udid: state.udid || undefined,
+      url: state.url,
+      startedAt: state.startedAt,
+    })),
+  };
+}
+
+async function stopMetroProxy(payload) {
+  return await runMetroProxyOperation('metro-proxy', async () => {
+    if (payload?.all === true) {
+      const stopped = [...metroProxyStates.keys()];
+      for (const key of stopped) {
+        await closeMetroProxyState(key, metroProxyStates.get(key));
+      }
+      persistMetroProxyConfigurations();
+      return {
+        ok: true,
+        stopped: true,
+        stoppedKeys: stopped,
+        activeProxyCount: metroProxyStates.size,
+        maxProxyCount: MAX_METRO_PROXY_LISTENERS,
+      };
+    }
+    const listenHost = String(payload?.listenHost || '').trim();
+    const listenPort = Number.parseInt(String(payload?.listenPort || ''), 10);
+    if (!listenHost || !Number.isFinite(listenPort) || listenPort <= 0) {
+      throw new Error('stopMetroProxy requires listenHost and listenPort, or all=true');
+    }
+    const proxyKey = `${listenHost}:${listenPort}`;
+    const state = metroProxyStates.get(proxyKey);
+    if (!state) {
+      return {
+        ok: false,
+        error: `No Metro proxy listener for ${proxyKey}`,
+        activeProxyCount: metroProxyStates.size,
+        maxProxyCount: MAX_METRO_PROXY_LISTENERS,
+        ...listMetroProxies(),
+      };
+    }
+    await closeMetroProxyState(proxyKey, state);
+    persistMetroProxyConfigurations();
+    return {
+      ok: true,
+      stopped: true,
+      proxyKey,
+      activeProxyCount: metroProxyStates.size,
+      maxProxyCount: MAX_METRO_PROXY_LISTENERS,
+    };
+  });
 }
 
 function safeCacheUdid(udid) {
@@ -3901,8 +3983,7 @@ async function executeAppiumInteractiveAction(payload) {
           select: 'SELECT',
           'play-pause': 'PLAY_PAUSE',
         };
-        const key =
-          keyMap[normalizedButton];
+        const key = keyMap[normalizedButton];
         if (!key) throw new Error(`Unsupported Appium iPhone button: ${payload.button}`);
         return await appiumIphoneBackend.execute(udid, {
           action: 'key',
@@ -4202,6 +4283,14 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'POST' && url.pathname === '/metro-proxy/start') {
       sendJson(res, 200, await startMetroProxy(await readJson(req)));
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/metro-proxy/list') {
+      sendJson(res, 200, listMetroProxies());
+      return;
+    }
+    if (req.method === 'POST' && url.pathname === '/metro-proxy/stop') {
+      sendJson(res, 200, await stopMetroProxy(await readJson(req)));
       return;
     }
 

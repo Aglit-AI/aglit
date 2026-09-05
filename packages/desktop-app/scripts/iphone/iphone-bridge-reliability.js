@@ -1,5 +1,9 @@
 'use strict';
 
+const { spawnSync } = require('node:child_process');
+
+const TART_VMNET_GATEWAY_RE = /^192\.168\.(?:2|64)\.1$/;
+
 function createDeadline(timeoutMs, now = Date.now) {
   const duration = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 1;
   const expiresAt = now() + duration;
@@ -57,6 +61,37 @@ function isTartHostOnlyBind(host, networkInterfaces = {}) {
   );
 }
 
+function isTartVmnetGateway(host) {
+  return TART_VMNET_GATEWAY_RE.test(String(host || ''));
+}
+
+function discoverGuestDefaultGateway() {
+  if (process.platform !== 'darwin') return null;
+  const result = spawnSync('/sbin/route', ['-n', 'get', 'default'], {
+    encoding: 'utf8',
+    timeout: 2000,
+  });
+  if (result.status !== 0) return null;
+  const match = /gateway:\s+(\S+)/.exec(result.stdout || '');
+  const gateway = match && match[1] ? match[1].trim() : '';
+  return gateway || null;
+}
+
+function rewriteTartGuestBridgeUrl(url, liveGateway = discoverGuestDefaultGateway()) {
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return url;
+  }
+  if (!isTartVmnetGateway(parsed.hostname)) return url;
+  if (!liveGateway || liveGateway === parsed.hostname || !isTartVmnetGateway(liveGateway)) {
+    return url;
+  }
+  parsed.hostname = liveGateway;
+  return parsed.toString().replace(/\/$/, '');
+}
+
 function assertBoundedKeyedResourceCapacity(resources, key, maxEntries, label = 'resource') {
   if (resources.has(key)) return;
   if (resources.size >= maxEntries) {
@@ -64,18 +99,30 @@ function assertBoundedKeyedResourceCapacity(resources, key, maxEntries, label = 
   }
 }
 
-function selectSupersededMetroProxyKeys(states, { proxyKey, transport, udid }) {
+function selectSupersededMetroProxyKeys(
+  states,
+  { proxyKey, transport, udid, listenPort, listenHost }
+) {
   const normalizedUdid = String(udid || '').trim();
+  const requestedPort = Number.parseInt(String(listenPort ?? ''), 10);
+  const requestedHost = String(listenHost || '').trim();
   const keys = [];
   for (const [key, state] of states) {
     if (key === proxyKey) continue;
     const listenerClosed = state?.server && state.server.listening === false;
-    const supersededUsbListener =
+    const sameUsbDevice =
       transport === 'usb-developer-tunnel' &&
       state?.transport === transport &&
       normalizedUdid &&
       state.udid === normalizedUdid;
-    if (listenerClosed || supersededUsbListener) keys.push(key);
+    const samePort = Number.isFinite(requestedPort) && Number(state.listenPort) === requestedPort;
+    const tunnelMoved = Boolean(
+      requestedHost && state.listenHost && state.listenHost !== requestedHost
+    );
+    const supersededUsbListener = sameUsbDevice && (samePort || tunnelMoved);
+    const supersededSamePort =
+      transport === 'network' && state?.transport === 'network' && samePort && tunnelMoved;
+    if (listenerClosed || supersededUsbListener || supersededSamePort) keys.push(key);
   }
   return keys;
 }
@@ -84,9 +131,12 @@ module.exports = {
   assertBoundedKeyedResourceCapacity,
   createDeadline,
   createKeyedOperationGate,
+  discoverGuestDefaultGateway,
   isDisconnectedOutput,
   isSafeWdaRetryAction,
   isTartHostOnlyBind,
+  isTartVmnetGateway,
   isWdaTransportFailure,
+  rewriteTartGuestBridgeUrl,
   selectSupersededMetroProxyKeys,
 };
