@@ -164,7 +164,14 @@ export function MobileEmailAuthDialog({
                   <View style={styles.twoFactorInputGroup}>
                     <View style={styles.twoFactorLabelRow}>
                       <Text style={styles.twoFactorLabelBlue}>6-DIGIT CODE</Text>
-                      <TouchableOpacity onPress={onRequestEmailCode} disabled={isSigningIn}>
+                      <TouchableOpacity
+                        onPress={onRequestEmailCode}
+                        disabled={isSigningIn}
+                        hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                        accessibilityRole="button"
+                        accessibilityLabel="Resend email code"
+                        testID="mobile-email-auth-resend-button"
+                      >
                         <Text
                           style={[
                             styles.twoFactorResendLink,

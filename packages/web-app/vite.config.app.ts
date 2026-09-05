@@ -86,6 +86,21 @@ function appHtmlPlugin(): Plugin {
     configureServer(server) {
       server.middlewares.use((req, _res, next) => {
         const url = req.url || '';
+        const isRemoteAccessApi = url.startsWith('/remote-access/api');
+        if (
+          !isRemoteAccessApi &&
+          url.startsWith('/remote-access') &&
+          url.indexOf('client=mobile') !== -1
+        ) {
+          req.url =
+            '/devices/6274c588cc041450/workspaces/5c380cb04542b8c3a1d56ae108cd7c7d?client=mobile&embed=mobile';
+        } else if (
+          !isRemoteAccessApi &&
+          url.startsWith('/remote-access') &&
+          !/[?&]login=/.test(url)
+        ) {
+          req.url = url.includes('?') ? url + '&login=1' : url + '?login=1';
+        }
         const isAsset = url.includes('.') && !url.endsWith('.html');
         const isApiOrInternal =
           url.startsWith('/@') ||

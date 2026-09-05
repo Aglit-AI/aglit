@@ -1,4 +1,4 @@
-import { Platform } from 'react-native';
+import { NativeModules, Platform } from 'react-native';
 import {
   getLocalPublicApiOrigin,
   LOCAL_APP_HOSTNAME,
@@ -17,7 +17,11 @@ import {
   isRemoteSessionSetupRequiredError,
   shouldClearRemoteSessionDeviceKeys,
 } from '@aglit-ai/public-api-client/mobile-remote-session-client';
-import { resolveRemoteSurfaceHostOverride } from './remoteSurfaceHostOverride';
+import {
+  preferDevClientLocalSurfaceHost,
+  resolveRemoteSurfaceHostOverride,
+  rewritePhysicalIosViteSurfaceHost,
+} from './remoteSurfaceHostOverride';
 
 const normalizeDevLoopbackHost = (value: string): string => {
   if (!__DEV__) {
@@ -113,6 +117,21 @@ const getRawEnvOverride = (key: string): string | undefined => {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
 };
 
+const resolveIosUsbTunnelHost = (): string => {
+  if (!__DEV__ || Platform.OS !== 'ios') {
+    return '';
+  }
+  const fromEnv = process.env.EXPO_PUBLIC_IOS_USB_TUNNEL_HOST?.trim() || '';
+  const normalizedEnv = fromEnv.replace(/^\[/, '').replace(/\]$/, '');
+  if (normalizedEnv === '127.0.0.1' || normalizedEnv === 'localhost') {
+    return '127.0.0.1';
+  }
+  // WKWebView cannot use USB IPv6 (-1003) or Tart host-only IPv4. Public Metro
+  // hostnames rewritten to :6173 are not Vite. Device loopback is the WebKit-safe
+  // target when a USB reverse exists.
+  return '127.0.0.1';
+};
+
 const DEFAULT_LOCAL_PUBLIC_API_BASE_URL = `${
   getRawEnvOverride('AGLIT_LOCAL_PUBLIC_API_ORIGIN') ?? getLocalPublicApiOrigin('localhost')
 }/api`;
@@ -190,10 +209,21 @@ const resolveRemoteSurfaceHostUrl = (remoteAccessApiUrl: string, appHostUrl: str
     shared: process.env.EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL,
     fallback: resolvePlatformEnv('REMOTE_SURFACE_HOST_URL'),
   });
+  const finalizeRemoteSurfaceHostUrl = (value: string): string =>
+    rewritePhysicalIosViteSurfaceHost({
+      isDev: Boolean(__DEV__),
+      isIos: Platform.OS === 'ios',
+      hostUrl: preferDevClientLocalSurfaceHost({
+        isDev: Boolean(__DEV__),
+        hostUrl: stripTrailingSlashes(
+          normalizeDevLoopbackHost(normalizeLocalhostForAndroid(value))
+        ),
+        localSurfaceHostUrl: localAppPublicOriginOverride,
+      }),
+      usbTunnelHost: resolveIosUsbTunnelHost(),
+    });
   if (override && override.trim().length > 0) {
-    return stripTrailingSlashes(
-      normalizeDevLoopbackHost(normalizeLocalhostForAndroid(override.trim()))
-    );
+    return finalizeRemoteSurfaceHostUrl(override.trim());
   }
 
   let origin = appHostUrl.replace(/\/+$/, '');
@@ -231,7 +261,7 @@ const resolveRemoteSurfaceHostUrl = (remoteAccessApiUrl: string, appHostUrl: str
     }
   }
 
-  return stripTrailingSlashes(normalizeDevLoopbackHost(normalizeLocalhostForAndroid(origin)));
+  return finalizeRemoteSurfaceHostUrl(origin);
 };
 
 export const REMOTE_ACCESS_API_URL = resolveRemoteAccessApiUrl(
@@ -243,6 +273,8 @@ export const REMOTE_SURFACE_HOST_URL = resolveRemoteSurfaceHostUrl(
   REMOTE_ACCESS_API_URL,
   APP_HOST_URL
 );
+export const getRemoteSurfaceHostUrl = (): string =>
+  resolveRemoteSurfaceHostUrl(REMOTE_ACCESS_API_URL, APP_HOST_URL);
 
 export const buildRemoteDeviceApiOrigin = (deviceId: string | null | undefined): string | null => {
   void deviceId;

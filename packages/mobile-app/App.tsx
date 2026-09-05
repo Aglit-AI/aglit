@@ -122,7 +122,7 @@ import {
 import { injectMobileWebViewBridgeRepair } from './utils/mobileWebViewBridgeRepair';
 
 const MOBILE_KEEP_AWAKE_TAG = 'aglit-mobile-app-keep-awake';
-const SHOW_WEBVIEW_DEBUG_OVERLAY = false;
+const SHOW_WEBVIEW_DEBUG_OVERLAY = true;
 const remoteRuntimeClient = createRuntimeApiClient({
   baseUrl: resolveRemoteRuntimeBaseUrlForDevice(null),
   context: 'remote',
@@ -1148,11 +1148,6 @@ function AppContent(): React.JSX.Element {
       loginToken: routeTarget?.loginToken,
       cacheBust: `${APP_VERSION}-${webViewRuntimeCacheBustRef.current}-${webViewReloadKey}`,
     });
-    // A physical-device dev bundle can load its shared UI from the host Vite
-    // proxy while public auth remains on app.aglit.ai. Posting session-sync to
-    // the Vite origin would incorrectly hit the deny-by-default device API.
-    // The bridge already injects the same authenticated headers/cookies for
-    // this local-proxy case, so reserve session-sync for a matching origin.
     const sessionSyncSource = haveSameOrigin(REMOTE_SURFACE_HOST_URL, API_BASE_URL)
       ? buildMobileWebSessionSyncSource({
           targetUrl: uri,
@@ -2116,7 +2111,7 @@ function AppContent(): React.JSX.Element {
     isRemoteSurface: false,
     mountedChatTarget: effectiveMobileWebChatTarget,
     setRemoteSurfaceChatOpen: noop,
-    setWebViewDebugLabel: SHOW_WEBVIEW_DEBUG_OVERLAY ? setWebViewDebugLabel : undefined,
+    setWebViewDebugLabel: undefined,
     onMobileSessionReplyResult: (result: {
       status?: string;
       replyId?: string;
@@ -2251,7 +2246,7 @@ function AppContent(): React.JSX.Element {
         onLoadStart={event => {
           handleMobileWebViewRenderReady(false);
           const url = event.nativeEvent?.url ?? mobileWebChatSource?.uri ?? 'unknown-url';
-          if (isMobileWebLoginUrl(url)) {
+          if (isMobileWebLoginUrl(url) && !hasSession) {
             console.warn(
               '[mobile-web-shell] WebView loaded web login; returning to native sign-in'
             );
@@ -2269,7 +2264,7 @@ function AppContent(): React.JSX.Element {
           // hydrated. The bridge promotes readiness only after the shared web
           // runtime publishes its mounted-app debug state.
           const loadedUrl = nativeEvent?.url ?? mobileWebChatSource?.uri ?? null;
-          if (isMobileWebLoginUrl(loadedUrl)) {
+          if (isMobileWebLoginUrl(loadedUrl) && !hasSession) {
             console.warn(
               '[mobile-web-shell] WebView finished on web login; returning to native sign-in'
             );
