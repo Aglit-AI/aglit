@@ -65,11 +65,7 @@ const readManagedModelProxySigningSecret = (): {
   secret: string | null;
   unavailableReason: string | null;
 } => {
-  if (
-    process.platform === 'win32' ||
-    process.env.AGLIT_MANAGED_DEVICE !== '1' ||
-    process.env.AGLIT_IS_PACKAGED !== '1'
-  ) {
+  if (process.platform === 'win32' || process.env.AGLIT_MANAGED_DEVICE !== '1') {
     return { secret: null, unavailableReason: 'managed_secret_file_not_applicable' };
   }
 

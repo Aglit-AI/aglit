@@ -7,15 +7,25 @@ import * as path from 'path';
 import { PathManager } from '../../../utils/path-manager';
 import {
   applyGrokAglitProxyProcessEnv,
+  extractGrokGatewayFailure,
+  extractGrokGatewayFailureFromUnifiedLog,
   extractGrokNativeSessionIdFromEvent,
   extractLatestGrokSessionId,
+  parseGrokApiErrorStatus,
   GrokAdapter,
 } from './grok-adapter';
 
 const makeTempDir = (prefix: string): string => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
 
+const makeJwt = (expSeconds: number): string => {
+  const header = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url');
+  const payload = Buffer.from(JSON.stringify({ exp: expSeconds })).toString('base64url');
+  return `${header}.${payload}.sig`;
+};
+
 describe('GrokAdapter', () => {
   const originalGrokCliPath = process.env.AGLIT_GROK_CLI_PATH;
+  const originalFetch = globalThis.fetch;
 
   beforeEach(() => {
     jest.spyOn(PathManager, 'getNodeExecutablePathShort').mockReturnValue('/usr/bin/node');
@@ -27,10 +37,16 @@ describe('GrokAdapter', () => {
     jest
       .spyOn(PathManager, 'getUserDataPath')
       .mockReturnValue(path.join(os.tmpdir(), 'aglit-user-data'));
+    globalThis.fetch = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 400,
+      json: async () => ({ error: 'invalid_grant' }),
+    }) as unknown as typeof fetch;
   });
 
   afterEach(() => {
     jest.restoreAllMocks();
+    globalThis.fetch = originalFetch;
     if (originalGrokCliPath === undefined) {
       delete process.env.AGLIT_GROK_CLI_PATH;
     } else {
@@ -209,7 +225,7 @@ describe('GrokAdapter', () => {
     expect(config).not.toContain('[model.');
   });
 
-  it('does not point Grok at the Aglit Codex model proxy when a public token is present', () => {
+  it('points Grok at the Aglit public model proxy when a public token is present', () => {
     const adapter = new GrokAdapter();
     const config = adapter.buildConfig({
       agentId: 'root-agent',
@@ -223,21 +239,35 @@ describe('GrokAdapter', () => {
       },
     }) as string;
 
-    expect(config).not.toContain('[endpoints]');
-    expect(config).not.toContain('models_base_url');
-    expect(config).not.toContain('[model.');
-    expect(config).not.toContain('api_backend = "responses"');
+    expect(config).toContain('[endpoints]');
+    expect(config).toContain('models_base_url = "https://app.aglit.ai/api/models/v1"');
+    expect(config).toContain('[model."grok-4.6"]');
+    expect(config).toContain('api_backend = "responses"');
+    expect(config).toContain('env_key = ["XAI_API_KEY", "AGLIT_PUBLIC_API_ACCESS_TOKEN"]');
   });
 
-  it('does not alias the public Codex proxy token onto Grok CLI auth', () => {
+  it('aliases the public model proxy token onto Grok CLI auth', () => {
     const env = applyGrokAglitProxyProcessEnv({
       AGLIT_PUBLIC_API_ACCESS_TOKEN: 'token',
       AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: 'https://app.aglit.ai/api/models/v1',
     });
 
-    expect(env.XAI_API_KEY).toBeUndefined();
-    expect(env.GROK_CODE_XAI_API_KEY).toBeUndefined();
-    expect(env.GROK_MODELS_BASE_URL).toBeUndefined();
+    expect(env.XAI_API_KEY).toBe('token');
+    expect(env.GROK_CODE_XAI_API_KEY).toBe('token');
+    expect(env.GROK_MODELS_BASE_URL).toBe('https://app.aglit.ai/api/models/v1');
+  });
+
+  it('keeps Grok HOME inside session GROK_HOME so host grok.com OIDC cannot override the proxy', () => {
+    const env = applyGrokAglitProxyProcessEnv({
+      AGLIT_PUBLIC_API_ACCESS_TOKEN: 'token',
+      AGLIT_PUBLIC_MODEL_PROXY_BASE_URL: 'https://app.aglit.ai/api/models/v1',
+      GROK_HOME: '/tmp/session/.grok-home',
+      HOME: '/Users/host',
+    });
+
+    expect(env.HOME).toBe('/tmp/session/.grok-home');
+    expect(env.ORIG_HOME).toBe('/Users/host');
+    expect(env.XAI_API_KEY).toBe('token');
   });
 
   it('does not point Grok at the local Codex dummy proxy', () => {
@@ -286,7 +316,7 @@ describe('GrokAdapter', () => {
     expect(config).not.toContain('--use-desktop-approvals');
   });
 
-  it('seeds auth.json into the session GROK_HOME', () => {
+  it('seeds auth.json into the session GROK_HOME', async () => {
     const adapter = new GrokAdapter();
     const sessionPath = makeTempDir('grok-adapter-prepare-');
     const hostAuthDir = path.join(os.homedir(), '.grok');
@@ -299,7 +329,7 @@ describe('GrokAdapter', () => {
     }
 
     try {
-      adapter.prepareSession('agent-test', 'session-test', sessionPath, sessionPath);
+      await adapter.prepareSession('agent-test', 'session-test', sessionPath, sessionPath);
       const seeded = path.join(sessionPath, '.grok-home', 'auth.json');
       expect(fs.existsSync(seeded)).toBe(true);
     } finally {
@@ -310,7 +340,7 @@ describe('GrokAdapter', () => {
     }
   });
 
-  it('still seeds grok.com auth when only the local dummy proxy token is present', () => {
+  it('still seeds grok.com auth when only the local dummy proxy token is present', async () => {
     const adapter = new GrokAdapter();
     const sessionPath = makeTempDir('grok-adapter-dummy-');
     const hostAuthPath = path.join(os.homedir(), '.grok', 'auth.json');
@@ -326,7 +356,7 @@ describe('GrokAdapter', () => {
     }
 
     try {
-      adapter.prepareSession('agent-test', 'session-test', sessionPath, sessionPath, {
+      await adapter.prepareSession('agent-test', 'session-test', sessionPath, sessionPath, {
         env: { AGLIT_PROXY_DUMMY_TOKEN: 'local-signed-proxy' },
       });
       const seeded = path.join(sessionPath, '.grok-home', 'auth.json');
@@ -341,7 +371,7 @@ describe('GrokAdapter', () => {
     }
   });
 
-  it('still seeds grok.com auth when a public Codex proxy token is present', () => {
+  it('does not seed grok.com OIDC when the public model proxy is configured', async () => {
     const adapter = new GrokAdapter();
     const sessionPath = makeTempDir('grok-adapter-proxy-');
     const hostAuthPath = path.join(os.homedir(), '.grok', 'auth.json');
@@ -358,18 +388,15 @@ describe('GrokAdapter', () => {
       }),
       'utf8'
     );
+    const sessionAuth = path.join(sessionPath, '.grok-home', 'auth.json');
+    fs.mkdirSync(path.dirname(sessionAuth), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(sessionAuth, '{"stale":true}', 'utf8');
 
     try {
-      adapter.prepareSession('agent-test', 'session-test', sessionPath, sessionPath, {
+      await adapter.prepareSession('agent-test', 'session-test', sessionPath, sessionPath, {
         env: { AGLIT_PUBLIC_API_ACCESS_TOKEN: 'token' },
       });
-      const sessionAuth = path.join(sessionPath, '.grok-home', 'auth.json');
-      expect(fs.existsSync(sessionAuth)).toBe(true);
-      expect(JSON.parse(fs.readFileSync(sessionAuth, 'utf8'))).toEqual(
-        expect.objectContaining({
-          'https://auth.x.ai::test': expect.objectContaining({ email: 'host@example.com' }),
-        })
-      );
+      expect(fs.existsSync(sessionAuth)).toBe(false);
     } finally {
       if (previousHostAuth == null) {
         fs.rmSync(hostAuthPath, { force: true });
@@ -380,7 +407,7 @@ describe('GrokAdapter', () => {
     }
   });
 
-  it('prefers unexpired host grok.com auth over expired app grok-home auth', () => {
+  it('prefers unexpired host grok.com auth over expired app grok-home auth', async () => {
     const adapter = new GrokAdapter();
     const sessionPath = makeTempDir('grok-adapter-unexpired-');
     const appGrokHome = path.join(os.tmpdir(), 'aglit-grok-home');
@@ -411,7 +438,7 @@ describe('GrokAdapter', () => {
     );
 
     try {
-      adapter.prepareSession('agent-test', 'session-test', sessionPath, sessionPath);
+      await adapter.prepareSession('agent-test', 'session-test', sessionPath, sessionPath);
       const seeded = JSON.parse(
         fs.readFileSync(path.join(sessionPath, '.grok-home', 'auth.json'), 'utf8')
       );
@@ -427,6 +454,120 @@ describe('GrokAdapter', () => {
         expect.objectContaining({
           'https://auth.x.ai::fresh': expect.objectContaining({ email: 'fresh@example.com' }),
         })
+      );
+    } finally {
+      if (previousHostAuth == null) {
+        fs.rmSync(hostAuthPath, { force: true });
+      } else {
+        fs.writeFileSync(hostAuthPath, previousHostAuth, 'utf8');
+      }
+      fs.rmSync(sessionPath, { recursive: true, force: true });
+      fs.rmSync(path.join(appGrokHome, 'auth.json'), { force: true });
+    }
+  });
+
+  it('treats JWT-expired grok.com auth as expired even when expires_at is in the future', async () => {
+    const adapter = new GrokAdapter();
+    const sessionPath = makeTempDir('grok-adapter-jwt-expired-');
+    const appGrokHome = path.join(os.tmpdir(), 'aglit-grok-home');
+    const hostAuthPath = path.join(os.homedir(), '.grok', 'auth.json');
+    const hadHostAuth = fs.existsSync(hostAuthPath);
+    const previousHostAuth = hadHostAuth ? fs.readFileSync(hostAuthPath, 'utf8') : null;
+    fs.mkdirSync(appGrokHome, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(
+      path.join(appGrokHome, 'auth.json'),
+      JSON.stringify({
+        'https://auth.x.ai::stale': {
+          email: 'stale@example.com',
+          key: makeJwt(Math.floor(Date.now() / 1000) - 3600),
+          expires_at: '2099-01-01T00:00:00.000Z',
+        },
+      }),
+      'utf8'
+    );
+    fs.mkdirSync(path.dirname(hostAuthPath), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(
+      hostAuthPath,
+      JSON.stringify({
+        'https://auth.x.ai::fresh': {
+          email: 'fresh@example.com',
+          key: makeJwt(Math.floor(Date.now() / 1000) + 3600),
+          expires_at: '2099-01-01T00:00:00.000Z',
+        },
+      }),
+      'utf8'
+    );
+
+    try {
+      await adapter.prepareSession('agent-test', 'session-test', sessionPath, sessionPath);
+      const seeded = JSON.parse(
+        fs.readFileSync(path.join(sessionPath, '.grok-home', 'auth.json'), 'utf8')
+      );
+      expect(seeded).toEqual(
+        expect.objectContaining({
+          'https://auth.x.ai::fresh': expect.objectContaining({ email: 'fresh@example.com' }),
+        })
+      );
+    } finally {
+      if (previousHostAuth == null) {
+        fs.rmSync(hostAuthPath, { force: true });
+      } else {
+        fs.writeFileSync(hostAuthPath, previousHostAuth, 'utf8');
+      }
+      fs.rmSync(sessionPath, { recursive: true, force: true });
+      fs.rmSync(path.join(appGrokHome, 'auth.json'), { force: true });
+    }
+  });
+
+  it('refreshes expired grok.com OAuth before seeding session GROK_HOME', async () => {
+    const adapter = new GrokAdapter();
+    const sessionPath = makeTempDir('grok-adapter-refresh-');
+    const appGrokHome = path.join(os.tmpdir(), 'aglit-grok-home');
+    const hostAuthPath = path.join(os.homedir(), '.grok', 'auth.json');
+    const hadHostAuth = fs.existsSync(hostAuthPath);
+    const previousHostAuth = hadHostAuth ? fs.readFileSync(hostAuthPath, 'utf8') : null;
+    const refreshedAccess = makeJwt(Math.floor(Date.now() / 1000) + 3600);
+    (globalThis.fetch as unknown as jest.Mock).mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        access_token: refreshedAccess,
+        refresh_token: 'rotated-refresh',
+        expires_in: 3600,
+      }),
+    });
+    fs.mkdirSync(appGrokHome, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(
+      path.join(appGrokHome, 'auth.json'),
+      JSON.stringify({
+        'https://auth.x.ai::expired': {
+          email: 'expired@example.com',
+          key: makeJwt(Math.floor(Date.now() / 1000) - 3600),
+          refresh_token: 'old-refresh',
+          oidc_client_id: 'b1a00492-073a-47ea-816f-4c329264a828',
+          expires_at: '2020-01-01T00:00:00.000Z',
+        },
+      }),
+      'utf8'
+    );
+    if (hadHostAuth) {
+      fs.rmSync(hostAuthPath, { force: true });
+    }
+
+    try {
+      await adapter.prepareSession('agent-test', 'session-test', sessionPath, sessionPath);
+      const seeded = JSON.parse(
+        fs.readFileSync(path.join(sessionPath, '.grok-home', 'auth.json'), 'utf8')
+      );
+      expect(seeded['https://auth.x.ai::expired']).toEqual(
+        expect.objectContaining({
+          key: refreshedAccess,
+          refresh_token: 'rotated-refresh',
+        })
+      );
+      expect(globalThis.fetch).toHaveBeenCalledWith(
+        'https://auth.x.ai/oauth2/token',
+        expect.objectContaining({ method: 'POST' })
       );
     } finally {
       if (previousHostAuth == null) {
@@ -472,7 +613,231 @@ describe('GrokAdapter', () => {
     expect(output.join('')).toBe('hello');
     expect(messages).toEqual(['hello']);
     expect(writes.some(write => write.type === 'provider_invocation_started')).toBe(true);
-    expect(writes.some(write => write.type === 'message_added')).toBe(true);
+    expect(writes.filter(write => write.type === 'text_delta').map(write => write.delta)).toEqual([
+      'hel',
+      'lo',
+    ]);
+    adapter.handleProcessExit(context);
+    const added = writes.find(write => write.type === 'message_added') as
+      | { message?: Record<string, unknown> }
+      | undefined;
+    expect(added?.message).toEqual(
+      expect.objectContaining({
+        content: 'hello',
+        role: 'assistant',
+      })
+    );
+    expect(added?.message?.messageType).not.toBe('thought');
+    expect(added?.message?.isReasoning).not.toBe(true);
+  });
+
+  it('extracts Grok 502 retry text as a gateway failure', () => {
+    expect(
+      parseGrokApiErrorStatus(
+        'API error (status 502 Bad Gateway): Grok is temporarily unavailable. Please try again in a moment. (HTTP 502).'
+      )
+    ).toBe(502);
+    expect(
+      extractGrokGatewayFailure(
+        'API error (status 502 Bad Gateway): Grok is temporarily unavailable. Please try again in a moment. (HTTP 502).'
+      )
+    ).toContain('502');
+    expect(extractGrokGatewayFailure('ordinary log line')).toBeNull();
+    expect(
+      extractGrokGatewayFailure(
+        JSON.stringify({
+          type: 'tool_call_update',
+          content: 'previous turn mentioned HTTP 502 and Aglit could not complete the request',
+        })
+      )
+    ).toBeNull();
+  });
+
+  it('extracts Grok 502 retries from grok-home unified.jsonl lines', () => {
+    const line = JSON.stringify({
+      ts: '2026-09-04T21:37:25.593Z',
+      msg: 'shell.turn.inference_retry',
+      ctx: {
+        attempt: 1,
+        max_retries: 15,
+        kind: 'api',
+        reason:
+          'API error (status 502 Bad Gateway): Grok is temporarily unavailable. Please try again in a moment. (HTTP 502).',
+      },
+    });
+    expect(extractGrokGatewayFailureFromUnifiedLog(line)).toContain('502');
+    expect(
+      extractGrokGatewayFailureFromUnifiedLog(
+        JSON.stringify({ msg: 'shell.turn.inference_start', ctx: { loop_index: 1 } })
+      )
+    ).toBeNull();
+    expect(
+      extractGrokGatewayFailureFromUnifiedLog(
+        JSON.stringify({
+          msg: 'prompt.dump',
+          message:
+            'API error (status 502 Bad Gateway): Grok is temporarily unavailable. Please try again in a moment. (HTTP 502).',
+        })
+      )
+    ).toBeNull();
+  });
+
+  it('aborts a live Grok turn when unified.jsonl records an in-process 502 retry', async () => {
+    const sessionPath = makeTempDir('grok-unified-502-');
+    const logPath = path.join(sessionPath, '.grok-home', 'logs', 'unified.jsonl');
+    fs.mkdirSync(path.dirname(logPath), { recursive: true });
+    fs.writeFileSync(logPath, '', 'utf8');
+
+    const adapter = new GrokAdapter();
+    const writes: Array<Record<string, unknown>> = [];
+    const aborts: string[] = [];
+    const context = {
+      agentId: 'agent-test',
+      sessionId: 'session-unified-502',
+      sessionPath,
+      toolUseDir: sessionPath,
+      safeWrite: (payload: Record<string, unknown>) => {
+        writes.push(payload);
+      },
+      logAssistantMessage: () => undefined,
+      appendAssistantOutput: () => undefined,
+      getAssistantOutput: () => '',
+      requestAbortDueToToolError: (toolName?: string) => {
+        aborts.push(toolName ?? '');
+      },
+      verboseLog: () => undefined,
+      runtimeState: {},
+    };
+
+    adapter.handleInvocationStart({ prompt: 'continue' }, context);
+    fs.appendFileSync(
+      logPath,
+      `${JSON.stringify({
+        msg: 'shell.turn.inference_retry',
+        ctx: {
+          kind: 'api',
+          reason:
+            'API error (status 502 Bad Gateway): Grok is temporarily unavailable. Please try again in a moment. (HTTP 502).',
+        },
+      })}\n`
+    );
+
+    await new Promise(resolve => setTimeout(resolve, 400));
+    expect(aborts).toEqual(['grok_gateway']);
+    expect(writes.some(write => write.type === 'provider_error')).toBe(true);
+    adapter.handleProcessExit(context);
+    fs.rmSync(sessionPath, { recursive: true, force: true });
+  });
+
+  it('aborts a live Grok turn on gateway 502 and reports the failure on exit', () => {
+    const adapter = new GrokAdapter();
+    const writes: Array<Record<string, unknown>> = [];
+    const aborts: string[] = [];
+    const context = {
+      agentId: 'agent-test',
+      sessionId: 'session-502',
+      sessionPath: '/tmp',
+      toolUseDir: '/tmp',
+      safeWrite: (payload: Record<string, unknown>) => {
+        writes.push(payload);
+      },
+      logAssistantMessage: () => undefined,
+      appendAssistantOutput: () => undefined,
+      getAssistantOutput: () => '',
+      requestAbortDueToToolError: (toolName?: string) => {
+        aborts.push(toolName ?? '');
+      },
+      verboseLog: () => undefined,
+      runtimeState: {},
+    };
+
+    adapter.handleInvocationStart({ prompt: 'continue' }, context);
+    adapter.handleStderrChunk(
+      {
+        raw: 'API error (status 502 Bad Gateway): Grok is temporarily unavailable. (HTTP 502).\n',
+        stripped:
+          'API error (status 502 Bad Gateway): Grok is temporarily unavailable. (HTTP 502).\n',
+      },
+      context
+    );
+
+    expect(writes.some(write => write.type === 'provider_error')).toBe(true);
+    expect(aborts).toEqual(['grok_gateway']);
+
+    context.exitSignal = 'SIGTERM';
+    const exitResult = adapter.handleProcessExit(context);
+    expect(exitResult?.providerEvent?.type).toBe('provider_error');
+    expect(exitResult?.providerEvent?.message).toContain('502');
+    expect((exitResult?.providerEvent?.details as { status?: number })?.status).toBe(502);
+  });
+
+  it('does not abort a live Grok turn when tool stdout quotes an earlier 502', () => {
+    const adapter = new GrokAdapter();
+    const writes: Array<Record<string, unknown>> = [];
+    const aborts: string[] = [];
+    const context = {
+      agentId: 'agent-test',
+      sessionId: 'session-quoted-502',
+      sessionPath: '/tmp',
+      toolUseDir: '/tmp',
+      safeWrite: (payload: Record<string, unknown>) => {
+        writes.push(payload);
+      },
+      logAssistantMessage: () => undefined,
+      appendAssistantOutput: () => undefined,
+      getAssistantOutput: () => '',
+      requestAbortDueToToolError: (toolName?: string) => {
+        aborts.push(toolName ?? '');
+      },
+      verboseLog: () => undefined,
+      runtimeState: {},
+    };
+
+    adapter.handleInvocationStart({ prompt: 'continue' }, context);
+    adapter.handleStdoutChunk(
+      {
+        raw: '',
+        stripped: `${JSON.stringify({
+          type: 'tool_call_update',
+          toolCallId: 'call-quoted-502',
+          content: [
+            {
+              type: 'content',
+              content: {
+                type: 'text',
+                text: 'API error (status 502 Bad Gateway): Grok is temporarily unavailable. (HTTP 502).',
+              },
+            },
+          ],
+        })}\n`,
+      },
+      context
+    );
+
+    expect(aborts).toEqual([]);
+    expect(writes.some(write => write.type === 'provider_error')).toBe(false);
+  });
+
+  it('treats a silent Grok exit as a provider error so routing can fail over', () => {
+    const adapter = new GrokAdapter();
+    const context = {
+      agentId: 'agent-test',
+      sessionId: 'session-silent',
+      sessionPath: '/tmp',
+      toolUseDir: '/tmp',
+      safeWrite: () => undefined,
+      logAssistantMessage: () => undefined,
+      appendAssistantOutput: () => undefined,
+      getAssistantOutput: () => '',
+      requestAbortDueToToolError: () => undefined,
+      verboseLog: () => undefined,
+      runtimeState: {},
+    };
+
+    adapter.handleInvocationStart({ prompt: 'hello' }, context);
+    expect(adapter.handleProcessExit(context)?.providerEvent?.message).toBe(
+      'Grok exited without a response.'
+    );
   });
 
   it('persists thought cards before tools so follow-ups keep a dedicated thought card', () => {
@@ -543,5 +908,6 @@ describe('GrokAdapter', () => {
         messageType: 'thought',
       })
     );
+    adapter.handleProcessExit(context);
   });
 });

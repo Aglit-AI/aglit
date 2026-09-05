@@ -1,6 +1,14 @@
 /// <reference types="jest" />
 /** @jest-environment node */
 
+import 'reflect-metadata';
+import { ReadableStream } from 'node:stream/web';
+import { MessageChannel, MessagePort } from 'node:worker_threads';
+
+(globalThis as any).ReadableStream = (globalThis as any).ReadableStream || ReadableStream;
+(globalThis as any).MessagePort = (globalThis as any).MessagePort || MessagePort;
+(globalThis as any).MessageChannel = (globalThis as any).MessageChannel || MessageChannel;
+
 jest.mock('../chat/chat-orchestrator-service', () => ({}));
 
 import {
@@ -37,6 +45,23 @@ describe('shouldFailoverAglitAttempt', () => {
         currentRouteCandidate: { provider: 'codex', transport: 'public-model-proxy' },
       })
     ).toBe(true);
+  });
+
+  it('fails over to Grok after Codex public-proxy retry-limit 429', () => {
+    expect(
+      shouldFailoverAglitAttempt({
+        hasRemainingCandidates: true,
+        errorMessage: 'exceeded retry limit, last status: 429 Too Many Requests',
+        currentRouteCandidate: { provider: 'codex', transport: 'public-model-proxy' },
+      })
+    ).toBe(true);
+    expect(
+      shouldFailoverAglitAttempt({
+        hasRemainingCandidates: false,
+        errorMessage: 'exceeded retry limit, last status: 429 Too Many Requests',
+        currentRouteCandidate: { provider: 'codex', transport: 'public-model-proxy' },
+      })
+    ).toBe(false);
   });
 
   it('fails over from the public Codex proxy after the account pool is exhausted', () => {
@@ -101,6 +126,39 @@ describe('shouldFailoverAglitAttempt', () => {
     ).toBe(true);
   });
 
+  it('rotates away from Grok after idle timeout or gateway outage with no output', () => {
+    const grokProxy = { provider: 'grok' as const, transport: 'public-model-proxy' as const };
+    expect(
+      shouldFailoverAglitAttempt({
+        ...remaining,
+        errorMessage: 'API error (status 502 Bad Gateway): Grok is temporarily unavailable.',
+        currentRouteCandidate: grokProxy,
+      })
+    ).toBe(true);
+    expect(
+      shouldFailoverAglitAttempt({
+        ...remaining,
+        idleTimeoutTriggered: true,
+        currentRouteCandidate: grokProxy,
+      })
+    ).toBe(true);
+    expect(
+      shouldFailoverAglitAttempt({
+        ...remaining,
+        providerEventType: 'provider_error',
+        errorMessage: 'Grok exited without a response.',
+        currentRouteCandidate: grokProxy,
+      })
+    ).toBe(true);
+    expect(
+      shouldFailoverAglitAttempt({
+        ...remaining,
+        providerEventType: 'provider_quota_exceeded',
+        currentRouteCandidate: grokProxy,
+      })
+    ).toBe(false);
+  });
+
   it('does not fail over after output, cancellation, or when no candidates remain', () => {
     expect(
       shouldFailoverAglitAttempt({
@@ -127,4 +185,3 @@ describe('shouldFailoverAglitAttempt', () => {
     ).toBe(false);
   });
 });
-

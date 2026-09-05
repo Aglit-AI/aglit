@@ -200,7 +200,12 @@ import {
   resolveProviderFinalizationRecoveryStrategy,
 } from './provider-finalization-policy';
 import { GeminiAdapter } from '../provider/adapters/gemini-adapter';
-import { extractLatestGrokSessionId, GrokAdapter } from '../provider/adapters/grok-adapter';
+import {
+  applyGrokAglitProxyProcessEnv,
+  extractLatestGrokSessionId,
+  GrokAdapter,
+  resolveGrokAglitProxyConfig,
+} from '../provider/adapters/grok-adapter';
 import { MockAdapter } from '../provider/adapters/mock-adapter';
 import { OllamaAdapter } from '../provider/adapters/ollama-adapter';
 import { QwenAdapter } from '../provider/adapters/qwen-adapter';
@@ -330,7 +335,14 @@ interface KillAllProviderInvocationsOptions {
   includePreservedProviders?: boolean;
 }
 
-const PRESERVED_PROVIDER_INVOCATIONS = new Set(['claude', 'codex', 'copilot', 'gemini', 'qwen']);
+const PRESERVED_PROVIDER_INVOCATIONS = new Set([
+  'claude',
+  'codex',
+  'copilot',
+  'gemini',
+  'grok',
+  'qwen',
+]);
 
 const getCurrentManagedGenerationAppPaths = (): Set<string> => {
   const currentDir = path.join(path.sep, 'Applications', '.aglit-deploys', 'current');
@@ -1364,11 +1376,7 @@ const pruneDeadActiveProviderInvocations = (): number => {
   let removed = 0;
   const currentTime = Date.now();
   for (const [streamId, entry] of activeProviderInvocations.entries()) {
-    if (
-      entry.status &&
-      entry.status !== 'active' &&
-      entry.status !== 'starting'
-    ) {
+    if (entry.status && entry.status !== 'active' && entry.status !== 'starting') {
       continue;
     }
     if (typeof entry.pid !== 'number' || !Number.isFinite(entry.pid)) {
@@ -2837,8 +2845,7 @@ export async function recoverStaleCodexProviderInvocations(): Promise<{
     const nativeStartedOk = await invokeSession({
       agentId: record.agentId,
       sessionId: recordSessionId,
-      query:
-        `Resume this same native ${provider === 'grok' ? 'Grok' : 'Codex'} thread from its persisted state. Continue only unfinished work and preserve the existing session identity.`,
+      query: `Resume this same native ${provider === 'grok' ? 'Grok' : 'Codex'} thread from its persisted state. Continue only unfinished work and preserve the existing session identity.`,
       model: recoveryModel,
       provider,
       suppressUserMessageLog: true,
@@ -3180,9 +3187,12 @@ export function setProviderNativeSessionId(params: {
     record.provider = params.provider;
     record.lastActivity = Date.now();
     writeJsonFileAtomicallySync(getInvocationPath(record.streamId), record);
-    hmrState.persistedInvocationRecordsCache?.set(path.basename(getInvocationPath(record.streamId)), {
-      ...record,
-    });
+    hmrState.persistedInvocationRecordsCache?.set(
+      path.basename(getInvocationPath(record.streamId)),
+      {
+        ...record,
+      }
+    );
     persisted = true;
   }
   return persisted;
@@ -3519,7 +3529,6 @@ export function killProviderInvocation(
       } catch {
         // Process may have already exited
       }
-
     }
 
     // Stop all live streams (desktop, browser, terminal) for this session
@@ -6375,10 +6384,14 @@ export class ChatOrchestratorService {
     providerEnv.AGLIT_SDK_HTTP_BASE_URL = `http://${getInternalServerHost()}:${stableSupervisorPort}`;
     Object.assign(hostEnv, providerEnv);
     if (provider === 'grok') {
-      delete hostEnv.GROK_MODELS_BASE_URL;
-      delete hostEnv.GROK_CODE_XAI_API_KEY;
       delete hostEnv.AGLIT_PROXY_DUMMY_TOKEN;
       delete hostEnv.AGLIT_LOCAL_MODEL_PROXY_BASE_URL;
+      if (resolveGrokAglitProxyConfig(hostEnv)) {
+        applyGrokAglitProxyProcessEnv(hostEnv as Record<string, string>);
+      } else {
+        delete hostEnv.GROK_MODELS_BASE_URL;
+        delete hostEnv.GROK_CODE_XAI_API_KEY;
+      }
     }
     endBuildEnv();
 
@@ -6425,7 +6438,7 @@ export class ChatOrchestratorService {
 
     const endPrepareSession = timeStart(`adapter.prepareSession (${provider})`);
     appendProviderStartupStage(sessionPath, 'prepare_session_started', { provider });
-    adapter.prepareSession(agentId, sessionId, sessionPath, cwd, { env: baseEnv });
+    await adapter.prepareSession(agentId, sessionId, sessionPath, cwd, { env: baseEnv });
     appendProviderStartupStage(sessionPath, 'prepare_session_finished', { provider });
     endPrepareSession();
 
@@ -6458,8 +6471,12 @@ export class ChatOrchestratorService {
       configEnv.AGLIT_GROK_DISABLE_TOOLS = '1';
     }
     if (provider === 'grok') {
-      delete configEnv.GROK_MODELS_BASE_URL;
-      delete configEnv.GROK_CODE_XAI_API_KEY;
+      if (resolveGrokAglitProxyConfig(configEnv)) {
+        applyGrokAglitProxyProcessEnv(configEnv);
+      } else {
+        delete configEnv.GROK_MODELS_BASE_URL;
+        delete configEnv.GROK_CODE_XAI_API_KEY;
+      }
     }
     if (provider === 'codex') {
       configEnv.AGLIT_CODEX_COMPUTER_USE_ENABLED = codexComputerUseEnabled ? '1' : '0';

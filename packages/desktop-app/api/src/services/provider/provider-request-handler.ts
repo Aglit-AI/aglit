@@ -44,6 +44,29 @@ export const shouldHydrateOptionalProviderContextForTest = (
   sessionTaskId: string | undefined
 ): boolean => !sessionTaskId;
 
+/**
+ * Same-request Aglit failover must be able to replace the PID this invocation already
+ * attached. Ordinary launches still cannot steal a different owner's live PID.
+ */
+export const resolveDurableAttachExpectedProviderPid = (options: {
+  currentRunProviderPid: number | null | undefined;
+  nextProviderPid: number;
+  attachedProviderPidForThisInvocation: number | null;
+}): number | null => {
+  const currentPid =
+    typeof options.currentRunProviderPid === 'number' &&
+    Number.isFinite(options.currentRunProviderPid)
+      ? options.currentRunProviderPid
+      : null;
+  if (currentPid == null || currentPid === options.nextProviderPid) {
+    return currentPid;
+  }
+  if (currentPid === options.attachedProviderPidForThisInvocation) {
+    return currentPid;
+  }
+  return null;
+};
+
 export const buildTaskWorkflowContextEnvironment = (input: {
   taskId?: string;
   runId?: string;
@@ -204,15 +227,22 @@ import { ScreenVisionService } from '../vision/screen-vision-service';
 import { getTelemetryProxyService } from '../core/telemetry-proxy-service';
 import {
   resolveAglitProviderCandidatesWithPublicModelProxyFirst,
+  resolveLockedAglitRouteCandidates,
   type AglitResolvedCandidate,
 } from './aglit-routing';
+import {
+  createLocalDevModelProxyAccessToken,
+  normalizeRequestScopedAccessToken,
+  resolveAglitPublicModelProxyAccessToken,
+} from './model-proxy-token';
+export { createLocalDevModelProxyAccessToken, resolveAglitPublicModelProxyAccessToken };
 import { getProviderCliStatusSnapshot } from './provider-auth-status';
 import {
   claimProviderSessionLaunch,
   releaseProviderSessionLaunch,
 } from './provider-session-launch-claim';
 import type { ProviderPlanInfo } from './adapters/base-adapter';
-import { UserOAuthRouter } from '../../routers/user-oauth-router';
+
 import { shouldCompleteQueuedMessageOnProviderExit } from './provider-exit-finalization';
 import {
   buildCodexNativeRecoveryResumePrompt,
@@ -226,6 +256,24 @@ import {
 
 const DEFAULT_PROVIDER_IDLE_TIMEOUT_MS = 90_000;
 const TASK_PROVIDER_IDLE_TIMEOUT_MS = 15 * 60_000;
+
+export const shouldAbortQuietProviderInvocation = (options: {
+  provider?: string | null;
+  assistantOutputObserved?: boolean;
+  activeToolCount?: number;
+  hasUnresolvedTodos?: boolean;
+}): boolean => {
+  if ((options.activeToolCount ?? 0) > 0) {
+    return false;
+  }
+  // Grok 502 retries keep the CLI alive with zero stdout for ~12 minutes.
+  // Abort so Aglit can fail over instead of swallowing follow-ups behind a
+  // Grok-only lock.
+  if (options.provider === 'grok' && options.assistantOutputObserved !== true) {
+    return true;
+  }
+  return false;
+};
 
 function resumeProviderSession(
   sessionId: string,
@@ -489,15 +537,9 @@ export const buildAglitFailoverThoughtMetadata = (providerEventType?: string | n
 });
 
 export const resolveLockedProviderTransport = (
-  provider: Provider | string | null | undefined,
+  _provider: Provider | string | null | undefined,
   transport: 'local' | 'public-model-proxy' | undefined
 ): 'local' | 'public-model-proxy' | undefined => {
-  // Grok uses grok.com OIDC. A Codex→Grok failover can persist
-  // `providerTransport: public-model-proxy` on the session; reusing that lock
-  // makes the next Grok turn fail with MODEL_PROXY_AUTH_UNAVAILABLE.
-  if (provider === 'grok') {
-    return 'local';
-  }
   return transport;
 };
 
@@ -507,10 +549,21 @@ export const shouldUseAglitModelProviderForAttempt = (options: {
   aglitRoutedAttempt: boolean;
   currentRouteCandidate?: AglitResolvedCandidate;
 }): boolean => {
-  if (
-    options.invocationProvider !== 'codex' ||
-    !options.aglitModelProxyEnv?.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim()
-  ) {
+  if (!options.aglitModelProxyEnv?.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim()) {
+    return false;
+  }
+
+  if (options.invocationProvider === 'grok') {
+    if (options.aglitRoutedAttempt) {
+      return (
+        !options.currentRouteCandidate ||
+        options.currentRouteCandidate.transport === 'public-model-proxy'
+      );
+    }
+    return true;
+  }
+
+  if (options.invocationProvider !== 'codex') {
     return false;
   }
 
@@ -811,6 +864,24 @@ export const shouldFailoverAglitAttempt = (options: {
   if (options.userCancelled || options.userInitiatedStop) {
     return false;
   }
+  if (options.currentRouteCandidate?.provider === 'grok') {
+    // Grok CLI already retries transient 502s in-process and often never prints
+    // them on stdout. If that attempt still produces no output (idle timeout,
+    // silent exit, or gateway outage), rotate forward so a follow-up cannot die
+    // silent on a Grok-only lock.
+    if (options.idleTimeoutTriggered === true) {
+      return true;
+    }
+    const classifiedGrokStatus =
+      extractRetryableProviderHttpStatus(options.detail) ??
+      extractRetryableProviderHttpStatus(options.errorMessage) ??
+      extractRetryableProviderHttpStatus(options.details);
+    if (isMajorProviderOutageStatus(classifiedGrokStatus)) {
+      return true;
+    }
+    const silentExitText = `${options.errorMessage ?? ''} ${options.detail ?? ''}`;
+    return /exited without a response/i.test(silentExitText);
+  }
   if (
     isAglitNonRetriableProviderError({
       detail: options.detail ?? options.errorMessage ?? null,
@@ -1014,136 +1085,6 @@ const getAglitPublicModelProxyBaseUrl = (): string =>
     .trim()
     .replace(/\/+$/, '');
 
-const MODEL_PROXY_TOKEN_PREFIX = 'aglit_model_proxy_v1';
-
-const normalizeRequestScopedAccessToken = (value: string | null | undefined): string | null => {
-  if (typeof value !== 'string') {
-    return null;
-  }
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return null;
-  }
-  return trimmed.replace(/^Bearer\s+/i, '');
-};
-
-type AglitModelProxyTokenSource =
-  | 'request-scoped'
-  | 'env'
-  | 'managed-device-identity'
-  | 'desktop-oauth'
-  | 'local-dev-worker-identity';
-
-type AglitModelProxyTokenResolution = {
-  token: string | null;
-  source: AglitModelProxyTokenSource | null;
-  diagnostics: {
-    hasRequestScopedToken: boolean;
-    hasEnvToken: boolean;
-    hasManagedDeviceIdentityToken: boolean;
-    hasDesktopOAuthToken: boolean;
-    hasLocalDevWorkerIdentityKey: boolean;
-    managedDeviceId: string | null;
-    localDevIdentitySource: string | null;
-    localDevIdentityEmailDomain: string | null;
-    unavailableReasons: string[];
-  };
-};
-
-const getEmailDomainForDiagnostics = (email: string | null | undefined): string | null => {
-  const normalized = email?.trim().toLowerCase();
-  const at = normalized?.lastIndexOf('@') ?? -1;
-  if (!normalized || at < 0 || at === normalized.length - 1) {
-    return null;
-  }
-  return normalized.slice(at + 1);
-};
-
-const base64UrlEncode = (input: string | Buffer): string =>
-  Buffer.from(input).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
-
-const resolveManagedModelProxyDeviceId = (): string | null => {
-  const deviceId = process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim();
-  return deviceId || null;
-};
-
-export const createLocalDevModelProxyAccessToken = (params: {
-  secretMaterial?: string | null;
-  email?: string | null;
-  userId?: string | null;
-  deviceId?: string | null;
-}): string | null => {
-  const secret = params.secretMaterial?.trim();
-  const email = params.email?.trim().toLowerCase() || null;
-  const deviceId = params.deviceId?.trim() || null;
-  if (!secret || secret.length < 32 || (!email && !deviceId)) {
-    return null;
-  }
-
-  const payload = {
-    scope: 'model-proxy',
-    ...(email ? { email } : {}),
-    ...(params.userId?.trim() ? { userId: params.userId.trim() } : {}),
-    ...(deviceId ? { deviceId } : {}),
-    nonce: crypto.randomUUID(),
-  };
-  const encodedPayload = base64UrlEncode(JSON.stringify(payload));
-  const signature = crypto.createHmac('sha256', secret).update(encodedPayload).digest();
-  return `${MODEL_PROXY_TOKEN_PREFIX}.${encodedPayload}.${base64UrlEncode(signature)}`;
-};
-
-const resolveLocalDevModelProxyIdentity = async (
-  storageManager: FileStorageManager
-): Promise<{ email: string; userId?: string; source: string } | null> => {
-  const envEmail =
-    process.env.AGLIT_DEV_MODEL_PROXY_EMAIL?.trim() ||
-    process.env.AGLIT_MODEL_PROXY_DEV_EMAIL?.trim() ||
-    process.env.AGLIT_PUBLIC_MODEL_PROXY_EMAIL?.trim();
-  if (envEmail) {
-    return {
-      email: envEmail,
-      ...(process.env.AGLIT_DEV_MODEL_PROXY_USER_ID?.trim()
-        ? { userId: process.env.AGLIT_DEV_MODEL_PROXY_USER_ID.trim() }
-        : {}),
-      source: 'env',
-    };
-  }
-
-  try {
-    const oauthStorage = await storageManager.get<{
-      userSessions?: Record<
-        string,
-        {
-          user?: { email?: string; userId?: string };
-          session?: { isActive?: boolean; lastActivity?: string; createdAt?: string };
-        }
-      >;
-    }>('oauth', 'sessions');
-    const sessions = Object.values(oauthStorage?.userSessions ?? {}).filter(session =>
-      Boolean(session?.user?.email?.trim())
-    );
-    const activeSessions = sessions.filter(session => session.session?.isActive === true);
-    const candidates = activeSessions.length > 0 ? activeSessions : sessions;
-    const sortedCandidates = [...candidates].sort((left, right) => {
-      const leftTime = Date.parse(left.session?.lastActivity ?? left.session?.createdAt ?? '') || 0;
-      const rightTime =
-        Date.parse(right.session?.lastActivity ?? right.session?.createdAt ?? '') || 0;
-      return rightTime - leftTime;
-    });
-    const session = sortedCandidates[0];
-    const email = session?.user?.email?.trim();
-    if (email) {
-      return {
-        email,
-        ...(session.user?.userId?.trim() ? { userId: session.user.userId.trim() } : {}),
-        source: activeSessions.length > 0 ? 'active-oauth-session' : 'stored-oauth-session',
-      };
-    }
-  } catch {}
-
-  return { email: 'local@aglit.ai', source: 'default-local-user' };
-};
-
 const appendAglitProxyDebugLog = (event: string, payload: Record<string, unknown>) => {
   try {
     fs.appendFileSync(
@@ -1240,102 +1181,6 @@ const appendSessionProviderDebugLog = (
   } catch {}
 };
 
-export const resolveAglitPublicModelProxyAccessToken = async (
-  storageManager: FileStorageManager,
-  requestScopedAccessToken?: string | null,
-  options?: {
-    allowDesktopTokenFallback?: boolean;
-  }
-): Promise<AglitModelProxyTokenResolution> => {
-  const diagnostics: AglitModelProxyTokenResolution['diagnostics'] = {
-    hasRequestScopedToken: false,
-    hasEnvToken: false,
-    hasManagedDeviceIdentityToken: false,
-    hasDesktopOAuthToken: false,
-    hasLocalDevWorkerIdentityKey: false,
-    managedDeviceId: null,
-    localDevIdentitySource: null,
-    localDevIdentityEmailDomain: null,
-    unavailableReasons: [],
-  };
-  const requestToken = normalizeRequestScopedAccessToken(requestScopedAccessToken);
-  if (requestToken) {
-    diagnostics.hasRequestScopedToken = true;
-    return { token: requestToken, source: 'request-scoped', diagnostics };
-  }
-  diagnostics.unavailableReasons.push('missing_request_scoped_model_proxy_token');
-
-  if (options?.allowDesktopTokenFallback === false) {
-    diagnostics.unavailableReasons.push('desktop_token_fallback_disabled');
-    return { token: null, source: null, diagnostics };
-  }
-
-  const envToken = process.env.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim();
-  if (envToken) {
-    diagnostics.hasEnvToken = true;
-    return { token: envToken.replace(/^Bearer\s+/i, ''), source: 'env', diagnostics };
-  }
-  diagnostics.unavailableReasons.push('missing_aglit_public_api_access_token_env');
-
-  // A local worker has local auth/allowlist state. Identify the signed request as the local
-  // authenticated user before considering the packaged managed-device identity, whose registry
-  // record may intentionally exist only in production.
-  if (process.env.NODE_ENV !== 'production') {
-    const workerIdentitySecret = process.env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?.trim();
-    diagnostics.hasLocalDevWorkerIdentityKey = Boolean(workerIdentitySecret);
-    if (workerIdentitySecret) {
-      const identity = await resolveLocalDevModelProxyIdentity(storageManager);
-      diagnostics.localDevIdentitySource = identity?.source ?? null;
-      diagnostics.localDevIdentityEmailDomain = getEmailDomainForDiagnostics(identity?.email);
-      const token = createLocalDevModelProxyAccessToken({
-        secretMaterial: workerIdentitySecret,
-        email: identity?.email,
-        userId: identity?.userId,
-      });
-      if (token) {
-        return { token, source: 'local-dev-worker-identity', diagnostics };
-      }
-      diagnostics.unavailableReasons.push('local_dev_model_proxy_token_create_failed');
-    } else {
-      diagnostics.unavailableReasons.push('missing_local_dev_worker_identity_secret');
-    }
-  }
-
-  const managedDeviceId = resolveManagedModelProxyDeviceId();
-  diagnostics.managedDeviceId = managedDeviceId;
-  const managedDeviceSigningSecret = process.env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY?.trim();
-  if (managedDeviceId && managedDeviceSigningSecret) {
-    const token = createLocalDevModelProxyAccessToken({
-      secretMaterial: managedDeviceSigningSecret,
-      deviceId: managedDeviceId,
-    });
-    if (token) {
-      diagnostics.hasManagedDeviceIdentityToken = true;
-      return { token, source: 'managed-device-identity', diagnostics };
-    }
-    diagnostics.unavailableReasons.push('managed_device_model_proxy_token_create_failed');
-  } else if (managedDeviceId) {
-    diagnostics.unavailableReasons.push('missing_managed_device_model_proxy_signing_secret');
-  } else {
-    diagnostics.unavailableReasons.push('missing_managed_device_model_proxy_device_id');
-  }
-
-  try {
-    const desktopOAuthToken =
-      await UserOAuthRouter.getAccessTokenAndRefreshIfExpired(storageManager);
-    if (desktopOAuthToken) {
-      diagnostics.hasDesktopOAuthToken = true;
-      return { token: desktopOAuthToken, source: 'desktop-oauth', diagnostics };
-    }
-    diagnostics.unavailableReasons.push('missing_active_desktop_oauth_session');
-  } catch {
-    diagnostics.unavailableReasons.push('desktop_oauth_token_unavailable');
-    verboseLog('ℹ️ [ProviderInvocationRouter] No usable Aglit public API token for model proxy');
-  }
-
-  return { token: null, source: null, diagnostics };
-};
-
 const resolveAglitProviderPlanInfo = (
   sessionOrchestratorService: ChatOrchestratorService,
   availableProviders: Iterable<AglitRouteTarget>
@@ -1368,7 +1213,9 @@ export const readSessionProviderLockFromConversation = (
       const entry = entries[index];
       try {
         if (entry?.role === 'user') {
-          continue;
+          // An unanswered follow-up must not inherit the previous provider lock.
+          // Walking past it is what trapped Grok 502 chats on a dead Grok account.
+          return undefined;
         }
         const metadata =
           entry?.metadata && typeof entry.metadata === 'object'
@@ -1399,6 +1246,11 @@ export const readSessionProviderLockFromConversation = (
 
   return undefined;
 };
+
+export const shouldClearGrokSessionLock = (options: {
+  provider?: string | null;
+  assistantOutputObserved?: boolean;
+}): boolean => options.provider === 'grok' && options.assistantOutputObserved !== true;
 
 export const resolveWorkspaceRootForTest = resolveAglitWorkspaceRoot;
 
@@ -2481,7 +2333,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         const modelLower = model.toLowerCase();
         switch (provider) {
           case 'aglit':
-            return true;
+            return modelLower === 'smart-auto' || modelLower === 'auto';
           case 'codex':
             return modelLower.startsWith('gpt-') || modelLower.includes('codex');
           case 'claude':
@@ -4566,7 +4418,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         const modelLower = model.toLowerCase();
         switch (provider) {
           case 'aglit':
-            return true;
+            return modelLower === 'smart-auto' || modelLower === 'auto';
           case 'codex':
             return modelLower.startsWith('gpt-') || modelLower.includes('codex');
           case 'claude':
@@ -4728,12 +4580,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             isRemoteAccessProviderRequest &&
             Boolean(aglitPublicModelProxyToken || localCodexSignedProxyBaseUrl),
         });
-        if (!aglitPublicModelProxyToken && localCodexSignedProxyBaseUrl) {
-          aglitRouteCandidates = aglitRouteCandidates.filter(
-            candidate =>
-              candidate.transport !== 'public-model-proxy' || candidate.provider === 'codex'
-          );
-        }
 
         if (aglitRouteCandidates.length === 0) {
           const routeTargets = effectiveAgentProviderSettings?.aglitRouteTargets ?? [];
@@ -4827,19 +4673,16 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           !tokenResolution.token &&
           !localCodexSignedProxyBaseUrl
         ) {
-          const errorMsg =
-            'The session model proxy credential is unavailable. Sign in again, then retry this message.';
-          safeWrite({
-            type: 'provider_error',
-            provider: effectiveProviderForAgent,
-            model: effectiveModelForAgent ?? undefined,
-            message: errorMsg,
-            details: { code: 'MODEL_PROXY_AUTH_UNAVAILABLE' },
-            sessionId: actualSessionId,
+          appendSessionProviderDebugLog(sessionPath, 'provider_locked_proxy_credential_missing', {
             agentId,
+            sessionId: actualSessionId,
+            provider: effectiveProviderForAgent,
+            transport: selectedProviderTransport,
+            tokenSource: tokenResolution.source,
+            tokenDiagnostics: tokenResolution.diagnostics,
           });
-          res.end();
-          return;
+          // Do not abort recovery/follow-ups here. The Grok-specific resolver below still
+          // tries managed/desktop tokens, and remaining Aglit candidates can still spawn.
         }
         const lockedCandidate: AglitResolvedCandidate = {
           provider: effectiveProviderForAgent as AglitRouteTarget,
@@ -4865,19 +4708,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           publicModelProxyOnly:
             isRemoteAccessProviderRequest &&
             Boolean(tokenResolution.token || localCodexSignedProxyBaseUrl),
-        })
-          .filter(
-            candidate =>
-              Boolean(tokenResolution.token) ||
-              candidate.transport !== 'public-model-proxy' ||
-              candidate.provider === 'codex'
-          )
-          .filter(
-            candidate =>
-              candidate.provider !== lockedCandidate.provider ||
-              candidate.transport !== lockedCandidate.transport
-          );
-        aglitRouteCandidates = [lockedCandidate, ...fallbackCandidates];
+        });
+        aglitRouteCandidates = resolveLockedAglitRouteCandidates(
+          lockedCandidate,
+          fallbackCandidates
+        );
         aglitRouteCandidateIndex = 0;
         aglitRoutedAttempt = true;
         if (tokenResolution.token || localCodexSignedProxyBaseUrl) {
@@ -4894,6 +4729,38 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         verboseLog(
           `ℹ️ [ProviderInvocationRouter] Reusing Aglit session lock ${lockedCandidate.provider} (${lockedCandidate.model ?? 'default'}) via ${lockedCandidate.transport}`
         );
+      }
+
+      if (effectiveProviderForAgent === 'grok') {
+        const grokProxyTokenResolution = aglitModelProxyEnv?.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim()
+          ? {
+              token: aglitModelProxyEnv.AGLIT_PUBLIC_API_ACCESS_TOKEN.trim(),
+              source: 'env' as const,
+            }
+          : await resolveAglitPublicModelProxyAccessToken(
+              storageManager,
+              requestScopedModelProxyToken,
+              {
+                allowDesktopTokenFallback: !isRemoteAccessProviderRequest,
+              }
+            );
+        if (grokProxyTokenResolution.token) {
+          aglitModelProxyEnv = await buildAglitModelProxyEnv(
+            'grok',
+            grokProxyTokenResolution.token,
+            null
+          );
+          selectedProviderTransport = 'public-model-proxy';
+          if (aglitRoutedAttempt && aglitRouteCandidates[aglitRouteCandidateIndex]) {
+            aglitRouteCandidates[aglitRouteCandidateIndex] = {
+              ...aglitRouteCandidates[aglitRouteCandidateIndex],
+              transport: 'public-model-proxy',
+            };
+          }
+          verboseLog(
+            'ℹ️ [ProviderInvocationRouter] Routing Grok through the Aglit public model proxy'
+          );
+        }
       }
 
       // Vision Provider/Model Resolution (same precedence as chat)
@@ -5304,6 +5171,14 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 : undefined;
 
           const now = new Date().toISOString();
+          const initialPersistProvider =
+            (selectedProviderForSession ?? effectiveProviderForAgent) === 'grok'
+              ? 'aglit'
+              : (selectedProviderForSession ?? effectiveProviderForAgent);
+          const initialPersistSource =
+            initialPersistProvider === 'aglit' && providerSource === 'session'
+              ? 'agent'
+              : providerSource;
           const updatedConfig: Record<string, any> = {
             ...existingConfig,
             ...(shouldClearDurablePauseForInvocation({
@@ -5317,8 +5192,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 }
               : {}),
             providerSettings: {
-              chatProvider: selectedProviderForSession ?? effectiveProviderForAgent,
-              chatModel: selectedModelForSession ?? effectiveModelForAgent,
+              chatProvider: initialPersistProvider,
+              ...(initialPersistProvider === 'aglit'
+                ? {}
+                : {
+                    chatModel: selectedModelForSession ?? effectiveModelForAgent,
+                  }),
               ...(effectiveReasoningEffort ? { reasoningEffort: effectiveReasoningEffort } : {}),
               visionProvider: effectiveVisionProvider,
               visionModel: effectiveVisionModel,
@@ -5326,9 +5205,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 ? { aglitRouteTargets: effectiveAgentProviderSettings.aglitRouteTargets }
                 : {}),
             },
-            providerSource,
+            providerSource: initialPersistSource,
             ...(selectedProviderRouter ? { providerRouter: selectedProviderRouter } : {}),
-            ...(selectedProviderTransport ? { providerTransport: selectedProviderTransport } : {}),
+            ...(initialPersistProvider === 'aglit'
+              ? {}
+              : selectedProviderTransport
+                ? { providerTransport: selectedProviderTransport }
+                : {}),
             visionProviderSource,
             ...(snapshotToolIds.length > 0 ? { toolIds: snapshotToolIds } : {}),
             ...(snapshotProfiles ? { profiles: snapshotProfiles } : {}),
@@ -5777,12 +5660,79 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       await new Promise<void>(resolve => {
         const invocationStartedAt = performance.now();
         let firstOutputReceived = false;
+        let attachedProviderPidForThisInvocation: number | null = null;
+        let persistedSuccessfulAglitLock = false;
+        const persistSuccessfulAglitProviderLock = () => {
+          if (persistedSuccessfulAglitLock) {
+            return;
+          }
+          if (!effectiveProviderForAgent || effectiveProviderForAgent === 'aglit') {
+            return;
+          }
+          persistedSuccessfulAglitLock = true;
+          void (async () => {
+            const rawConfig = await fs.promises.readFile(sessionConfigPath, 'utf8');
+            const existingConfig = JSON.parse(rawConfig) as Record<string, any>;
+            await writeSessionConfigFile(sessionConfigPath, {
+              ...existingConfig,
+              providerSettings: {
+                ...(existingConfig.providerSettings ?? {}),
+                chatProvider: effectiveProviderForAgent,
+                chatModel: effectiveModelForAgent,
+              },
+              providerSource: 'session',
+              providerRouter: 'aglit',
+              providerTransport: resolveLockedProviderTransport(
+                effectiveProviderForAgent,
+                selectedProviderTransport
+              ),
+              updatedAt: new Date().toISOString(),
+            });
+          })().catch(error => {
+            persistedSuccessfulAglitLock = false;
+            console.warn(
+              '[ProviderInvocationRouter] Failed to persist Aglit provider lock after output:',
+              error
+            );
+          });
+        };
+        const clearPersistedGrokSessionLock = () => {
+          void (async () => {
+            const rawConfig = await fs.promises.readFile(sessionConfigPath, 'utf8');
+            const existingConfig = JSON.parse(rawConfig) as Record<string, any>;
+            const { providerTransport: _ignoredTransport, ...rest } = existingConfig;
+            const nextProviderSettings = {
+              ...(existingConfig.providerSettings ?? {}),
+              chatProvider: 'aglit',
+            };
+            const leftoverModel =
+              typeof nextProviderSettings.chatModel === 'string'
+                ? nextProviderSettings.chatModel.trim().toLowerCase()
+                : '';
+            if (leftoverModel.startsWith('grok-') || leftoverModel === 'grok') {
+              delete nextProviderSettings.chatModel;
+            }
+            await writeSessionConfigFile(sessionConfigPath, {
+              ...rest,
+              providerSettings: nextProviderSettings,
+              providerSource: 'agent',
+              providerRouter: 'aglit',
+              updatedAt: new Date().toISOString(),
+            });
+          })().catch(error => {
+            console.warn(
+              '[ProviderInvocationRouter] Failed to clear Grok session lock after no-output failure:',
+              error
+            );
+          });
+        };
         const resetAglitAttemptState = () => {
           aglitDeferredProviderEvent = null;
           aglitAttemptProducedAssistantOutput = false;
           providerErrorWithSpecificMessageObserved = false;
           providerErrorDetailHint = null;
           stderrLineBuffer = '';
+          persistedSuccessfulAglitLock = false;
         };
         const advanceAglitRouteCandidate = (): boolean => {
           if (!hasRemainingAglitFailoverCandidates()) {
@@ -5810,30 +5760,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             delete aglitModelProxyEnv.AGLIT_PREFER_LOCAL_MODEL_PROXY;
           }
           resetAglitAttemptState();
-          void (async () => {
-            const rawConfig = await fs.promises.readFile(sessionConfigPath, 'utf8');
-            const existingConfig = JSON.parse(rawConfig) as Record<string, any>;
-            await writeSessionConfigFile(sessionConfigPath, {
-              ...existingConfig,
-              providerSettings: {
-                ...(existingConfig.providerSettings ?? {}),
-                chatProvider: nextCandidate.provider,
-                chatModel: nextCandidate.model,
-              },
-              providerSource: 'session',
-              providerRouter: 'aglit',
-              providerTransport: resolveLockedProviderTransport(
-                nextCandidate.provider,
-                nextCandidate.transport
-              ),
-              updatedAt: new Date().toISOString(),
-            });
-          })().catch(error => {
-            console.warn(
-              '[ProviderInvocationRouter] Failed to persist Aglit outage failover lock:',
-              error
-            );
-          });
+          // Do not persist the next provider until it actually produces output.
+          // Writing Grok here is what trapped follow-ups on a 502 that never answered.
           verboseLog(
             `🔁 [ProviderInvocationRouter] Aglit failover -> ${effectiveProviderForAgent} (${effectiveModelForAgent ?? 'default'}) [${aglitRouteCandidateIndex + 1}/${aglitRouteCandidates.length}]`
           );
@@ -5872,8 +5800,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           errorMessage?: string | null;
           details?: Record<string, unknown> | null;
         }): boolean => {
+          const outageStatus =
+            extractRetryableProviderHttpStatus(options.errorMessage) ??
+            extractRetryableProviderHttpStatus(options.details) ??
+            extractRetryableProviderHttpStatus(options.detail);
           const userInitiatedStop =
             !options.idleTimeoutTriggered &&
+            !isMajorProviderOutageStatus(outageStatus) &&
             (options.code === 143 || options.signal === 'SIGTERM' || options.signal === 'SIGINT');
           return shouldFailoverAglitAttempt({
             hasRemainingCandidates: hasRemainingAglitFailoverCandidates(),
@@ -6097,20 +6030,27 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               // without streamed output as abandonment.
               const requiresExtendedIdleWindow =
                 isTaskBackedSession || invocationProvider === 'codex';
-              const defaultIdleTimeoutMs = requiresExtendedIdleWindow
-                ? TASK_PROVIDER_IDLE_TIMEOUT_MS
-                : DEFAULT_PROVIDER_IDLE_TIMEOUT_MS;
+              const defaultIdleTimeoutMs =
+                invocationProvider === 'grok'
+                  ? DEFAULT_PROVIDER_IDLE_TIMEOUT_MS
+                  : requiresExtendedIdleWindow
+                    ? TASK_PROVIDER_IDLE_TIMEOUT_MS
+                    : DEFAULT_PROVIDER_IDLE_TIMEOUT_MS;
               const configuredIdleTimeoutMs =
                 Number.parseInt(
                   process.env.AGLIT_PROVIDER_IDLE_TIMEOUT_MS ?? String(defaultIdleTimeoutMs),
                   10
                 ) || defaultIdleTimeoutMs;
               const invocationIdleTimeoutMs = Math.max(
-                requiresExtendedIdleWindow ? TASK_PROVIDER_IDLE_TIMEOUT_MS : 30_000,
+                invocationProvider === 'grok'
+                  ? 30_000
+                  : requiresExtendedIdleWindow
+                    ? TASK_PROVIDER_IDLE_TIMEOUT_MS
+                    : 30_000,
                 configuredIdleTimeoutMs
               );
               let invocationIdleTimeoutHandle: NodeJS.Timeout | null = null;
-              const providerIdleTimeoutTriggered = false;
+              let providerIdleTimeoutTriggered = false;
               const clearInvocationIdleTimeout = () => {
                 if (invocationIdleTimeoutHandle) {
                   clearTimeout(invocationIdleTimeoutHandle);
@@ -6120,10 +6060,25 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               const armInvocationIdleTimeout = () => {
                 clearInvocationIdleTimeout();
                 invocationIdleTimeoutHandle = setTimeout(() => {
-                  if (attemptHandled) {
+                  if (attemptHandled || providerIdleTimeoutTriggered) {
                     return;
                   }
                   const activeTools = getActiveToolCount(actualSessionId);
+                  if (
+                    shouldAbortQuietProviderInvocation({
+                      provider: invocationProvider,
+                      assistantOutputObserved: aglitAttemptProducedAssistantOutput,
+                      activeToolCount: activeTools,
+                      hasUnresolvedTodos: hasUnresolvedSessionTodos(sessionPath),
+                    })
+                  ) {
+                    providerIdleTimeoutTriggered = true;
+                    console.warn(
+                      `⏱️ [ProviderInvocationRouter] Grok produced no output for ${invocationIdleTimeoutMs}ms in session ${actualSessionId}; aborting for failover`
+                    );
+                    terminateChild('SIGTERM');
+                    return;
+                  }
                   if (activeTools > 0) {
                     const invocationEntry = getActiveProviderInvocations(true).find(
                       entry => entry.sessionId === actualSessionId
@@ -6168,6 +6123,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   return;
                 }
                 aglitAttemptProducedAssistantOutput = true;
+                persistSuccessfulAglitProviderLock();
                 if (followUpLatencyMark && !followUpFirstTextLogged) {
                   followUpFirstTextLogged = true;
                   const deltaMs = Date.now() - followUpLatencyMark.deliveredAt;
@@ -6504,11 +6460,17 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                     ownerId: sessionConfigTaskRunOwnerId,
                     providerPid,
                     // Ordinary launches may claim only an empty provider slot (or idempotently
-                    // reattach their own PID). Replacing a different PID is scheduler-owned
-                    // recovery so two resumes cannot run the same task session concurrently.
-                    expectedProviderPid:
-                      currentRun?.providerPid === providerPid ? providerPid : null,
+                    // reattach their own PID). Same-request Aglit failover may replace the PID
+                    // this invocation already attached after Codex quota/outage.
+                    expectedProviderPid: resolveDurableAttachExpectedProviderPid({
+                      currentRunProviderPid: currentRun?.providerPid,
+                      nextProviderPid: providerPid,
+                      attachedProviderPidForThisInvocation,
+                    }),
                   });
+                  if (attached) {
+                    attachedProviderPidForThisInvocation = providerPid;
+                  }
                   appendSessionProviderDebugLog(sessionPath, 'provider_durable_owner_attached', {
                     taskId: sessionConfigTaskId,
                     runId: sessionConfigTaskRunId,
@@ -7121,6 +7083,16 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   };
                 }
 
+                const failedProviderForLock = effectiveProviderForAgent;
+                const failedAttemptProducedOutput = aglitAttemptProducedAssistantOutput;
+                if (
+                  shouldClearGrokSessionLock({
+                    provider: failedProviderForLock,
+                    assistantOutputObserved: failedAttemptProducedOutput,
+                  })
+                ) {
+                  clearPersistedGrokSessionLock();
+                }
                 if (
                   maybeRecoverTransientProviderFailure({
                     providerEventType: providerEventPayload?.type ?? null,

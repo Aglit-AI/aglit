@@ -188,12 +188,14 @@ export const resolveAglitProviderCandidatesWithPublicModelProxyFirst = (
     if (!routeTargets.includes(provider)) {
       continue;
     }
+    const requested = options.requestedModel?.trim() ?? '';
+    const requestedIsGrok = requested.toLowerCase().startsWith('grok-');
     const requestedModel =
-      provider === 'grok' &&
-      options.requestedModel &&
-      !options.requestedModel.trim().toLowerCase().startsWith('grok-')
+      provider === 'codex' && requestedIsGrok
         ? null
-        : options.requestedModel;
+        : provider === 'grok' && requested && !requestedIsGrok
+          ? null
+          : options.requestedModel;
     const proxyCandidate = resolveAglitProviderCandidates({
       ...options,
       requestedModel,
@@ -216,4 +218,19 @@ export const resolveAglitProviderCandidatesWithPublicModelProxyFirst = (
     ...proxyCandidates,
     ...localCandidates.filter(candidate => !proxiedProviders.has(candidate.provider)),
   ];
+};
+
+export const resolveLockedAglitRouteCandidates = (
+  lockedCandidate: AglitResolvedCandidate,
+  fallbackCandidates: AglitResolvedCandidate[]
+): AglitResolvedCandidate[] => {
+  const uniqueFallbacks = fallbackCandidates.filter(
+    candidate =>
+      candidate.provider !== lockedCandidate.provider ||
+      candidate.transport !== lockedCandidate.transport
+  );
+  // Keep the current provider first for continuity, but never drop Codex (or
+  // any other remaining candidate) after a Grok lock. A dead Grok 502 must be
+  // able to rotate back to Codex instead of trapping the follow-up.
+  return uniqueFallbacks.length > 0 ? [lockedCandidate, ...uniqueFallbacks] : [lockedCandidate];
 };

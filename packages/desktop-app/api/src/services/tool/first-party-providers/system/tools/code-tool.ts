@@ -213,7 +213,7 @@ export class CodeTool extends BaseTool {
         env: providerEnv,
       };
 
-      adapter.prepareSession(
+      await adapter.prepareSession(
         executionContext.mcpAgentId,
         executionContext.mcpSessionId,
         projectPath,

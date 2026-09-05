@@ -201,7 +201,7 @@ export interface ProviderAdapter {
     sessionPath: string,
     workingDirectory: string,
     context?: PrepareSessionContext
-  ): void;
+  ): void | Promise<void>;
 
   /**
    * Generate MCP server name for this agent

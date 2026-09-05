@@ -1542,16 +1542,22 @@ const resolveGrokAuthEntry = (
   if (!parsed) {
     return null;
   }
+  let refreshFallback: { issuer: string; record: GrokAuthRecord } | null = null;
   for (const [issuer, record] of Object.entries(parsed)) {
     if (!record || typeof record !== 'object') {
       continue;
     }
     const key = typeof record.key === 'string' ? record.key.trim() : '';
+    const refreshToken =
+      typeof record.refresh_token === 'string' ? record.refresh_token.trim() : '';
     if (key) {
       return { issuer, record };
     }
+    if (!refreshFallback && refreshToken) {
+      refreshFallback = { issuer, record };
+    }
   }
-  return null;
+  return refreshFallback;
 };
 
 const resolveGrokAccessToken = (config: ServiceConfig, grokHome: string): string | null => {
@@ -1710,7 +1716,12 @@ const handleGrokBackendProxyRequest = async (
     if (grokAccessTokenExpiresSoon(accessToken, activeHome)) {
       const refreshed = await refreshGrokAuthToken(config, activeHome);
       accessToken = resolveGrokAccessToken(config, activeHome);
-      if (!refreshed && grokAccessTokenExpiresSoon(accessToken, activeHome) && !accessToken) {
+      const jwtExp = accessToken ? decodeJwtPayload(accessToken)?.exp : null;
+      const jwtExpired =
+        typeof jwtExp === 'number' && Number.isFinite(jwtExp)
+          ? jwtExp * 1000 - Date.now() < 60_000
+          : false;
+      if (!accessToken || (!refreshed && jwtExpired)) {
         markCodexHomeFailure(config, runtimeState, activeHome, 'auth_unusable');
         lastError = `Grok auth token is unavailable for home ${activeHome}.`;
         continue;
@@ -1722,9 +1733,10 @@ const handleGrokBackendProxyRequest = async (
     }
 
     const requestUrl = new URL(req.url || '/', 'http://model-proxy.local');
-    const upstreamUrl = new URL(
-      `${rewriteGrokProxyPath(requestUrl.pathname)}${requestUrl.search}`,
-      `${grokApiBaseUrl}/`
+    const upstreamUrl = resolveGrokUpstreamUrl(
+      requestUrl.pathname,
+      requestUrl.search,
+      grokApiBaseUrl
     );
     const headers = stripHopByHopHeaders(req.headers);
     headers.set('Authorization', `Bearer ${accessToken}`);
@@ -1769,8 +1781,19 @@ const handleGrokBackendProxyRequest = async (
       });
       lastError = `Grok quota exhausted for home ${activeHome}.`;
       if (attempts < homes.length - 1) {
+        await upstream.arrayBuffer().catch(() => undefined);
         continue;
       }
+    }
+    if (shouldRotateGrokHomeOnUpstreamStatus(upstream.status) && attempts < homes.length - 1) {
+      lastError = `Grok upstream HTTP ${upstream.status} from home ${activeHome}.`;
+      console.warn('[ModelProxy] Rotating Grok home after upstream failure', {
+        grokHome: activeHome,
+        status: upstream.status,
+        remainingHomes: homes.length - attempts - 1,
+      });
+      await upstream.arrayBuffer().catch(() => undefined);
+      continue;
     }
     if (upstream.status < 400) {
       clearCodexHomeFailure(runtimeState, activeHome);
@@ -4530,6 +4553,19 @@ export const isGrokRequestedModel = (model: string | null | undefined): boolean 
     return false;
   }
   return model.trim().toLowerCase().startsWith('grok-');
+};
+
+export const shouldRotateGrokHomeOnUpstreamStatus = (status: number): boolean =>
+  status === 429 || status === 502 || status === 503 || status === 504;
+
+export const resolveGrokUpstreamUrl = (
+  pathname: string,
+  search: string,
+  grokApiBaseUrl: string
+): string => {
+  const relative = rewriteGrokProxyPath(pathname).replace(/^\//, '');
+  const base = `${grokApiBaseUrl.replace(/\/+$/, '')}/`;
+  return new URL(`${relative}${search || ''}`, base).toString();
 };
 
 export const rewriteGrokProxyPath = (pathname: string): string => {

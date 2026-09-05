@@ -14,6 +14,11 @@ import * as path from 'node:path';
 (globalThis as any).MessageChannel = (globalThis as any).MessageChannel || MessageChannel;
 
 jest.mock('../chat/chat-orchestrator-service', () => ({}));
+jest.mock('../../routers/user-oauth-router', () => ({
+  UserOAuthRouter: {
+    getAccessTokenAndRefreshIfExpired: jest.fn().mockResolvedValue(null),
+  },
+}));
 
 import {
   buildAglitExhaustedMessage,
@@ -38,6 +43,9 @@ import {
   shouldClearDurablePauseForInvocation,
   shouldHydrateOptionalProviderContextForTest,
   resolveLockedProviderTransport,
+  resolveDurableAttachExpectedProviderPid,
+  shouldAbortQuietProviderInvocation,
+  shouldClearGrokSessionLock,
   shouldUseAglitModelProviderForAttempt,
 } from './provider-request-handler';
 import { PathManager } from '../../utils/path-manager';
@@ -121,6 +129,69 @@ describe('concrete session provider lock', () => {
       fs.rmSync(sessionPath, { recursive: true, force: true });
     }
   });
+
+  it('does not keep a Grok lock across an unanswered follow-up', () => {
+    const sessionPath = fs.mkdtempSync(path.join(os.tmpdir(), 'provider-session-lock-unanswered-'));
+    try {
+      appendSessionTimelineEntry(sessionPath, {
+        role: 'assistant',
+        content: 'Cached the dropdown.',
+        timestamp: new Date().toISOString(),
+        metadata: { provider: 'grok', model: 'grok-4.6' },
+      });
+      appendSessionTimelineEntry(sessionPath, {
+        role: 'user',
+        content: 'Now the dropdown is not updating at all?',
+        timestamp: new Date().toISOString(),
+      });
+
+      expect(readSessionProviderLockFromConversation(sessionPath)).toBeUndefined();
+    } finally {
+      fs.rmSync(sessionPath, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('resolveDurableAttachExpectedProviderPid', () => {
+  it('claims an empty durable provider slot', () => {
+    expect(
+      resolveDurableAttachExpectedProviderPid({
+        currentRunProviderPid: null,
+        nextProviderPid: 12732,
+        attachedProviderPidForThisInvocation: null,
+      })
+    ).toBeNull();
+  });
+
+  it('reattaches the same PID', () => {
+    expect(
+      resolveDurableAttachExpectedProviderPid({
+        currentRunProviderPid: 12626,
+        nextProviderPid: 12626,
+        attachedProviderPidForThisInvocation: 12626,
+      })
+    ).toBe(12626);
+  });
+
+  it('lets same-request Aglit failover replace the PID this invocation already attached', () => {
+    expect(
+      resolveDurableAttachExpectedProviderPid({
+        currentRunProviderPid: 12626,
+        nextProviderPid: 12732,
+        attachedProviderPidForThisInvocation: 12626,
+      })
+    ).toBe(12626);
+  });
+
+  it('does not steal a different live PID from another owner', () => {
+    expect(
+      resolveDurableAttachExpectedProviderPid({
+        currentRunProviderPid: 18461,
+        nextProviderPid: 12732,
+        attachedProviderPidForThisInvocation: null,
+      })
+    ).toBeNull();
+  });
 });
 
 describe('major provider outage classification', () => {
@@ -131,6 +202,63 @@ describe('major provider outage classification', () => {
     expect(isMajorProviderOutageStatus(429)).toBe(false);
     expect(isMajorProviderOutageStatus(403)).toBe(false);
     expect(isMajorProviderOutageStatus(null)).toBe(false);
+  });
+});
+
+describe('shouldClearGrokSessionLock', () => {
+  it('clears a Grok lock only when that attempt produced no output', () => {
+    expect(
+      shouldClearGrokSessionLock({
+        provider: 'grok',
+        assistantOutputObserved: false,
+      })
+    ).toBe(true);
+    expect(
+      shouldClearGrokSessionLock({
+        provider: 'grok',
+        assistantOutputObserved: true,
+      })
+    ).toBe(false);
+    expect(
+      shouldClearGrokSessionLock({
+        provider: 'codex',
+        assistantOutputObserved: false,
+      })
+    ).toBe(false);
+  });
+});
+
+describe('shouldAbortQuietProviderInvocation', () => {
+  it('aborts a quiet Grok turn with no tools so routing can fail over', () => {
+    expect(
+      shouldAbortQuietProviderInvocation({
+        provider: 'grok',
+        assistantOutputObserved: false,
+        activeToolCount: 0,
+        hasUnresolvedTodos: true,
+      })
+    ).toBe(true);
+    expect(
+      shouldAbortQuietProviderInvocation({
+        provider: 'grok',
+        assistantOutputObserved: false,
+        activeToolCount: 1,
+      })
+    ).toBe(false);
+    expect(
+      shouldAbortQuietProviderInvocation({
+        provider: 'grok',
+        assistantOutputObserved: true,
+        activeToolCount: 0,
+      })
+    ).toBe(false);
+    expect(
+      shouldAbortQuietProviderInvocation({
+        provider: 'codex',
+        assistantOutputObserved: false,
+        activeToolCount: 0,
+      })
+    ).toBe(false);
   });
 });
 
@@ -549,13 +677,15 @@ describe('shouldUseAglitModelProviderForAttempt', () => {
     ).toBe(true);
   });
 
-  it('forces Grok follow-ups onto local grok.com transport', () => {
-    expect(resolveLockedProviderTransport('grok', 'public-model-proxy')).toBe('local');
-    expect(resolveLockedProviderTransport('codex', 'public-model-proxy')).toBe('public-model-proxy');
+  it('keeps Grok on public-model-proxy when that lock is persisted', () => {
+    expect(resolveLockedProviderTransport('grok', 'public-model-proxy')).toBe('public-model-proxy');
+    expect(resolveLockedProviderTransport('codex', 'public-model-proxy')).toBe(
+      'public-model-proxy'
+    );
     expect(resolveLockedProviderTransport('grok', 'local')).toBe('local');
   });
 
-  it('does not use Codex model-proxy env for Grok', () => {
+  it('uses the public model proxy for Grok when a proxy token is present', () => {
     expect(
       shouldUseAglitModelProviderForAttempt({
         invocationProvider: 'grok',
@@ -567,7 +697,14 @@ describe('shouldUseAglitModelProviderForAttempt', () => {
           transport: 'public-model-proxy',
         },
       })
-    ).toBe(false);
+    ).toBe(true);
+    expect(
+      shouldUseAglitModelProviderForAttempt({
+        invocationProvider: 'grok',
+        aglitModelProxyEnv: proxyEnv,
+        aglitRoutedAttempt: false,
+      })
+    ).toBe(true);
   });
 
   it('uses proxy env for the active public-model-proxy candidate when explicitly forced', () => {

@@ -12,8 +12,7 @@ type OrchestratorModule = typeof import('./chat-orchestrator-service');
 let orchestrator: OrchestratorModule;
 
 const TEST_STREAM_PREFIX = 'test-orchestrator-shutdown-stream-';
-const originalPreserveResourcesEnv =
-  process.env.AGLIT_PRESERVE_RESTART_RESOURCES_ON_APP_RESTART;
+const originalPreserveResourcesEnv = process.env.AGLIT_PRESERVE_RESTART_RESOURCES_ON_APP_RESTART;
 
 const cleanupTestStreams = () => {
   if (!orchestrator) {
@@ -37,8 +36,7 @@ describe('chat-orchestrator shutdown cleanup', () => {
     if (originalPreserveResourcesEnv === undefined) {
       delete process.env.AGLIT_PRESERVE_RESTART_RESOURCES_ON_APP_RESTART;
     } else {
-      process.env.AGLIT_PRESERVE_RESTART_RESOURCES_ON_APP_RESTART =
-        originalPreserveResourcesEnv;
+      process.env.AGLIT_PRESERVE_RESTART_RESOURCES_ON_APP_RESTART = originalPreserveResourcesEnv;
     }
     const registry = (globalThis as any).__AGLIT_DESKTOP_RECORDINGS__;
     if (registry instanceof Map) {
@@ -86,9 +84,11 @@ describe('chat-orchestrator shutdown cleanup', () => {
     process.env.AGLIT_PRESERVE_RESTART_RESOURCES_ON_APP_RESTART = '1';
     const codexKill = jest.fn();
     const geminiKill = jest.fn();
+    const grokKill = jest.fn();
     const mockKill = jest.fn();
     const codexStreamId = `${TEST_STREAM_PREFIX}${Date.now()}-codex`;
     const geminiStreamId = `${TEST_STREAM_PREFIX}${Date.now()}-gemini`;
+    const grokStreamId = `${TEST_STREAM_PREFIX}${Date.now()}-grok`;
     const mockStreamId = `${TEST_STREAM_PREFIX}${Date.now()}-mock`;
 
     orchestrator.registerProviderInvocation(
@@ -116,6 +116,18 @@ describe('chat-orchestrator shutdown cleanup', () => {
       { persist: false }
     );
     orchestrator.registerProviderInvocation(
+      grokStreamId,
+      {
+        agentId: 'root-agent',
+        sessionId: 'shutdown-grok-session',
+        startTime: Date.now(),
+        provider: 'grok',
+        process: { kill: grokKill },
+        status: 'active',
+      },
+      { persist: false }
+    );
+    orchestrator.registerProviderInvocation(
       mockStreamId,
       {
         agentId: 'root-agent',
@@ -132,9 +144,11 @@ describe('chat-orchestrator shutdown cleanup', () => {
 
     expect(codexKill).not.toHaveBeenCalled();
     expect(geminiKill).not.toHaveBeenCalled();
+    expect(grokKill).not.toHaveBeenCalled();
     expect(mockKill).toHaveBeenCalledWith('SIGTERM');
     expect(orchestrator.getProviderInvocationEntry(codexStreamId)?.status).toBe('active');
     expect(orchestrator.getProviderInvocationEntry(geminiStreamId)?.status).toBe('active');
+    expect(orchestrator.getProviderInvocationEntry(grokStreamId)?.status).toBe('active');
     expect(orchestrator.getProviderInvocationEntry(mockStreamId)?.status).toBe('stopped');
   });
 

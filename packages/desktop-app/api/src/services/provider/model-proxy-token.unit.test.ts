@@ -34,7 +34,6 @@ describe('resolveAglitPublicModelProxyAccessToken managed secret file', () => {
       });
       process.env.NODE_ENV = 'production';
       process.env.AGLIT_MANAGED_DEVICE = '1';
-      process.env.AGLIT_IS_PACKAGED = '1';
       process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID = '7ff0961a4b103a28';
       process.env.AGLIT_CODEX_SIGNED_PROXY_ENV_FILE = secretPath;
       delete process.env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY;
@@ -66,7 +65,6 @@ describe('resolveAglitPublicModelProxyAccessToken managed secret file', () => {
       fs.chmodSync(secretPath, 0o640);
       process.env.NODE_ENV = 'production';
       process.env.AGLIT_MANAGED_DEVICE = '1';
-      process.env.AGLIT_IS_PACKAGED = '1';
       process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID = '7ff0961a4b103a28';
       process.env.AGLIT_CODEX_SIGNED_PROXY_ENV_FILE = secretPath;
       delete process.env.AGLIT_REMOTE_WORKER_IDENTITY_PRIVATE_KEY;

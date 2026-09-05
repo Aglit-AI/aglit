@@ -191,7 +191,7 @@ describe('GrokAdapter MCP live', () => {
     fs.chmodSync(echoServerPath, 0o755);
 
     const adapter = new GrokAdapter();
-    adapter.prepareSession('grok-mcp-agent', 'grok-mcp-session', sessionPath, sessionPath);
+    await adapter.prepareSession('grok-mcp-agent', 'grok-mcp-session', sessionPath, sessionPath);
     const env = adapter.buildEnvironment({
       sessionPath,
       sessionId: 'grok-mcp-session',

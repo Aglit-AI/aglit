@@ -10,14 +10,41 @@ import {
   isGrokRequestedModel,
   loadConfigFromEnv,
   resolveConfiguredGrokHomes,
+  resolveGrokUpstreamUrl,
   rewriteGrokProxyPath,
+  shouldRotateGrokHomeOnUpstreamStatus,
 } from '../src/server.ts';
+
+test('rotates Grok homes on gateway and quota failures', () => {
+  assert.equal(shouldRotateGrokHomeOnUpstreamStatus(429), true);
+  assert.equal(shouldRotateGrokHomeOnUpstreamStatus(502), true);
+  assert.equal(shouldRotateGrokHomeOnUpstreamStatus(503), true);
+  assert.equal(shouldRotateGrokHomeOnUpstreamStatus(504), true);
+  assert.equal(shouldRotateGrokHomeOnUpstreamStatus(200), false);
+  assert.equal(shouldRotateGrokHomeOnUpstreamStatus(400), false);
+  assert.equal(shouldRotateGrokHomeOnUpstreamStatus(401), false);
+});
 
 test('identifies Grok model ids', () => {
   assert.equal(isGrokRequestedModel('grok-4.6'), true);
   assert.equal(isGrokRequestedModel('GROK-4.5'), true);
   assert.equal(isGrokRequestedModel('gpt-5.6'), false);
   assert.equal(isGrokRequestedModel(null), false);
+});
+
+test('joins Grok upstream URLs under /v1 instead of replacing it', () => {
+  assert.equal(
+    resolveGrokUpstreamUrl('/v1/responses', '', 'https://api.x.ai/v1'),
+    'https://api.x.ai/v1/responses'
+  );
+  assert.equal(
+    resolveGrokUpstreamUrl('/backend-api/codex/responses', '?stream=true', 'https://api.x.ai/v1'),
+    'https://api.x.ai/v1/responses?stream=true'
+  );
+  assert.equal(
+    resolveGrokUpstreamUrl('/v1/chat/completions', '', 'https://api.x.ai/v1/'),
+    'https://api.x.ai/v1/chat/completions'
+  );
 });
 
 test('rewrites Codex native grok paths onto the xAI v1 API', () => {

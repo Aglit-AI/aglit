@@ -94,6 +94,68 @@ type GrokInvocationRuntime = {
   stdoutBuffer: string;
   stderrBuffer: string;
   deliveredResponse: boolean;
+  gatewayFailureReported: boolean;
+  stopUnifiedLogWatch?: () => void;
+};
+
+const GROK_UNIFIED_LOG_POLL_MS = 250;
+const GROK_UNIFIED_LOG_READ_CHUNK_BYTES = 64 * 1024;
+const GROK_API_ERROR_PREFIX = 'API error (status ';
+const GROK_GATEWAY_STATUSES = new Set([502, 503, 504]);
+const GROK_INFERENCE_RETRY_MSG = 'shell.turn.inference_retry';
+
+export const parseGrokApiErrorStatus = (value: string | null | undefined): number | null => {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (!text.startsWith(GROK_API_ERROR_PREFIX)) {
+    return null;
+  }
+  const status = Number.parseInt(text.slice(GROK_API_ERROR_PREFIX.length), 10);
+  return Number.isInteger(status) ? status : null;
+};
+
+export const extractGrokGatewayFailure = (value: string | null | undefined): string | null => {
+  const text = typeof value === 'string' ? value.trim() : '';
+  const status = parseGrokApiErrorStatus(text);
+  if (status === null || !GROK_GATEWAY_STATUSES.has(status)) {
+    return null;
+  }
+  const newline = text.indexOf('\n');
+  return newline === -1 ? text : text.slice(0, newline);
+};
+
+export const extractGrokGatewayFailureFromUnifiedLog = (
+  chunk: string | null | undefined
+): string | null => {
+  if (typeof chunk !== 'string' || !chunk.trim()) {
+    return null;
+  }
+  for (const line of chunk.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      continue;
+    }
+    let parsed: {
+      msg?: unknown;
+      ctx?: { kind?: unknown; reason?: unknown } | null;
+    };
+    try {
+      parsed = JSON.parse(trimmed) as {
+        msg?: unknown;
+        ctx?: { kind?: unknown; reason?: unknown } | null;
+      };
+    } catch {
+      continue;
+    }
+    if (parsed.msg !== GROK_INFERENCE_RETRY_MSG || parsed.ctx?.kind !== 'api') {
+      continue;
+    }
+    const reason = typeof parsed.ctx?.reason === 'string' ? parsed.ctx.reason : '';
+    const failure = extractGrokGatewayFailure(reason);
+    if (failure) {
+      return failure;
+    }
+  }
+  return null;
 };
 
 function ensureFileWithContent(target: string, content: string): void {
@@ -119,6 +181,44 @@ function copyAuthFile(source: string, dest: string, options: { overwrite: boolea
   return true;
 }
 
+const GROK_AUTH_REFRESH_SKEW_MS = 60_000;
+const DEFAULT_GROK_OAUTH_TOKEN_URL = 'https://auth.x.ai/oauth2/token';
+const DEFAULT_GROK_OAUTH_CLIENT_ID = 'b1a00492-073a-47ea-816f-4c329264a828';
+const DEFAULT_PUBLIC_GROK_PROXY_BASE_URL = 'https://app.aglit.ai/api/models/v1';
+
+const decodeJwtExpiryMs = (token: string): number | null => {
+  const parts = token.split('.');
+  if (parts.length < 2) {
+    return null;
+  }
+  try {
+    const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as {
+      exp?: unknown;
+    };
+    return typeof payload.exp === 'number' && Number.isFinite(payload.exp)
+      ? payload.exp * 1000
+      : null;
+  } catch {
+    return null;
+  }
+};
+
+const parseGrokRecordExpiryMs = (record: Record<string, unknown>): number | null => {
+  const key = typeof record.key === 'string' ? record.key.trim() : '';
+  const jwtExpiryMs = key ? decodeJwtExpiryMs(key) : null;
+  let fileExpiryMs: number | null = null;
+  if (typeof record.expires_at === 'string') {
+    const parsed = Date.parse(record.expires_at);
+    if (Number.isFinite(parsed)) {
+      fileExpiryMs = parsed;
+    }
+  }
+  if (jwtExpiryMs != null && fileExpiryMs != null) {
+    return Math.min(jwtExpiryMs, fileExpiryMs);
+  }
+  return jwtExpiryMs ?? fileExpiryMs;
+};
+
 const parseGrokAuthExpiryMs = (authPath: string): number | null => {
   try {
     const parsed = JSON.parse(fs.readFileSync(authPath, 'utf8')) as unknown;
@@ -130,12 +230,8 @@ const parseGrokAuthExpiryMs = (authPath: string): number | null => {
       if (!value || typeof value !== 'object') {
         continue;
       }
-      const expiresAt = (value as { expires_at?: unknown }).expires_at;
-      if (typeof expiresAt !== 'string') {
-        continue;
-      }
-      const expiryMs = Date.parse(expiresAt);
-      if (!Number.isFinite(expiryMs)) {
+      const expiryMs = parseGrokRecordExpiryMs(value as Record<string, unknown>);
+      if (expiryMs == null) {
         continue;
       }
       latest = latest == null ? expiryMs : Math.max(latest, expiryMs);
@@ -144,6 +240,14 @@ const parseGrokAuthExpiryMs = (authPath: string): number | null => {
   } catch {
     return null;
   }
+};
+
+const grokAuthExpiresSoon = (authPath: string, now = Date.now()): boolean => {
+  const expiryMs = parseGrokAuthExpiryMs(authPath);
+  if (expiryMs == null) {
+    return false;
+  }
+  return expiryMs - now < GROK_AUTH_REFRESH_SKEW_MS;
 };
 
 const pickGrokAuthSource = (sourceDirs: string[]): string | null => {
@@ -156,12 +260,100 @@ const pickGrokAuthSource = (sourceDirs: string[]): string | null => {
   }
   const unexpired = existing.filter(candidate => {
     const expiryMs = parseGrokAuthExpiryMs(candidate);
-    return expiryMs == null || expiryMs > now;
+    return expiryMs == null || expiryMs - now >= GROK_AUTH_REFRESH_SKEW_MS;
   });
   const pool = unexpired.length > 0 ? unexpired : existing;
   return [...pool].sort(
     (left, right) => (parseGrokAuthExpiryMs(right) ?? 0) - (parseGrokAuthExpiryMs(left) ?? 0)
   )[0];
+};
+
+const refreshGrokAuthFile = async (authPath: string): Promise<boolean> => {
+  if (!fs.existsSync(authPath) || !grokAuthExpiresSoon(authPath)) {
+    return false;
+  }
+  let parsed: Record<string, Record<string, unknown>>;
+  try {
+    const raw = JSON.parse(fs.readFileSync(authPath, 'utf8')) as unknown;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return false;
+    }
+    parsed = raw as Record<string, Record<string, unknown>>;
+  } catch {
+    return false;
+  }
+
+  let refreshedAny = false;
+  for (const [issuer, record] of Object.entries(parsed)) {
+    if (!record || typeof record !== 'object') {
+      continue;
+    }
+    const expiryMs = parseGrokRecordExpiryMs(record);
+    if (expiryMs != null && expiryMs - Date.now() >= GROK_AUTH_REFRESH_SKEW_MS) {
+      continue;
+    }
+    const refreshToken =
+      typeof record.refresh_token === 'string' ? record.refresh_token.trim() : '';
+    if (!refreshToken) {
+      continue;
+    }
+    const clientId =
+      (typeof record.oidc_client_id === 'string' && record.oidc_client_id.trim()) ||
+      DEFAULT_GROK_OAUTH_CLIENT_ID;
+    try {
+      const response = await fetch(DEFAULT_GROK_OAUTH_TOKEN_URL, {
+        method: 'POST',
+        headers: {
+          accept: 'application/json',
+          'content-type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({
+          grant_type: 'refresh_token',
+          refresh_token: refreshToken,
+          client_id: clientId,
+        }).toString(),
+      });
+      const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+      if (!response.ok) {
+        console.warn('⚠️ [GrokAdapter] Grok OAuth refresh failed', {
+          authPath,
+          issuer,
+          status: response.status,
+        });
+        continue;
+      }
+      const accessToken =
+        typeof payload?.access_token === 'string' ? payload.access_token.trim() : '';
+      if (!accessToken) {
+        continue;
+      }
+      const nextRefresh =
+        typeof payload?.refresh_token === 'string' ? payload.refresh_token.trim() : refreshToken;
+      const expiresIn = typeof payload?.expires_in === 'number' ? payload.expires_in : null;
+      parsed[issuer] = {
+        ...record,
+        key: accessToken,
+        refresh_token: nextRefresh,
+        ...(expiresIn && Number.isFinite(expiresIn)
+          ? { expires_at: new Date(Date.now() + expiresIn * 1000).toISOString() }
+          : {}),
+      };
+      refreshedAny = true;
+    } catch (error) {
+      console.warn('⚠️ [GrokAdapter] Grok OAuth refresh error', {
+        authPath,
+        issuer,
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  if (!refreshedAny) {
+    return false;
+  }
+  fs.mkdirSync(path.dirname(authPath), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(authPath, JSON.stringify(parsed, null, 2), { encoding: 'utf8', mode: 0o600 });
+  return true;
 };
 
 function resolveSessionGrokHome(sessionPath: string): string {
@@ -247,12 +439,21 @@ type GrokAglitProxyConfig = {
 };
 
 export const resolveGrokAglitProxyConfig = (
-  _env?: Record<string, string | undefined> | NodeJS.ProcessEnv | null
+  env?: Record<string, string | undefined> | NodeJS.ProcessEnv | null
 ): GrokAglitProxyConfig | null => {
-  // The Aglit public models proxy is Codex-backed. Pointing Grok CLI at it deletes grok.com
-  // OIDC, 404/403s the turn, and surfaces as "Grok is not signed in" even when a valid
-  // grok.com session exists. Grok always uses grok.com OIDC.
-  return null;
+  const publicToken = env?.AGLIT_PUBLIC_API_ACCESS_TOKEN?.trim();
+  if (!publicToken) {
+    return null;
+  }
+  // The local Codex dummy signer is not a Grok backend. Only the public Aglit
+  // model proxy can refresh xAI OIDC and route grok-* models.
+  return {
+    token: publicToken,
+    envKey: 'AGLIT_PUBLIC_API_ACCESS_TOKEN',
+    baseUrl: (env?.AGLIT_PUBLIC_MODEL_PROXY_BASE_URL || DEFAULT_PUBLIC_GROK_PROXY_BASE_URL)
+      .trim()
+      .replace(/\/+$/, ''),
+  };
 };
 
 export const applyGrokAglitProxyProcessEnv = (
@@ -265,6 +466,21 @@ export const applyGrokAglitProxyProcessEnv = (
   env.XAI_API_KEY = proxy.token;
   env.GROK_CODE_XAI_API_KEY = proxy.token;
   env.GROK_MODELS_BASE_URL = proxy.baseUrl;
+  // Grok CLI prefers cached grok.com OIDC over XAI_API_KEY. Keep HOME inside the
+  // session GROK_HOME so ~/.grok/auth.json cannot override the public model proxy.
+  const grokHome = env.GROK_HOME?.trim();
+  if (grokHome) {
+    const hostHome = env.ORIG_HOME?.trim() || env.HOME?.trim() || os.homedir();
+    env.ORIG_HOME = hostHome;
+    env.HOME = grokHome;
+    if (process.platform === 'win32') {
+      env.USERPROFILE = grokHome;
+      if (grokHome.length >= 2 && grokHome[1] === ':') {
+        env.HOMEDRIVE = grokHome.slice(0, 2);
+        env.HOMEPATH = grokHome.slice(2) || '\\';
+      }
+    }
+  }
   return env;
 };
 
@@ -592,13 +808,13 @@ ${mcpServers}`.trimStart();
     return env;
   }
 
-  prepareSession(
+  async prepareSession(
     agentId: string,
     sessionId: string,
     sessionPath: string,
     workingDirectory: string,
     context?: PrepareSessionContext
-  ): void {
+  ): Promise<void> {
     console.log(
       `[GrokAdapter] Preparing session for agent ${agentId} (${sessionId}) at ${workingDirectory}`
     );
@@ -613,29 +829,58 @@ ${mcpServers}`.trimStart();
     const destAuth = path.join(sessionHome, 'auth.json');
     const hostGrokHome = path.join(os.homedir(), '.grok');
     const appGrokHome = PathManager.getGrokHomeDir();
-    const seedSources = [appGrokHome, hostGrokHome];
-    const sourceAuth = pickGrokAuthSource(seedSources);
-    if (sourceAuth) {
+    const seedSources = [sessionHome, appGrokHome, hostGrokHome];
+    const grokProxy = resolveGrokAglitProxyConfig(context?.env);
+    if (grokProxy) {
+      // Session-scoped grok.com OIDC overrides XAI_API_KEY and sends traffic to
+      // grok.com instead of the Aglit public model proxy. Drop it so Grok stays
+      // on the same proxy path Codex uses after rotation.
       try {
-        if (copyAuthFile(sourceAuth, destAuth, { overwrite: true })) {
-          console.log(`✅ [GrokAdapter] Seeded Grok auth from ${sourceAuth}`);
+        if (fs.existsSync(destAuth)) {
+          fs.rmSync(destAuth, { force: true });
         }
       } catch (error) {
-        console.warn(`⚠️ [GrokAdapter] Failed to seed auth from ${sourceAuth}:`, error);
+        console.warn(`⚠️ [GrokAdapter] Failed to clear session Grok OIDC for proxy auth:`, error);
       }
-      const appAuth = path.join(appGrokHome, 'auth.json');
-      if (path.resolve(sourceAuth) !== path.resolve(appAuth)) {
-        const appExpiryMs = parseGrokAuthExpiryMs(appAuth);
-        if (appExpiryMs == null || appExpiryMs <= Date.now()) {
-          try {
-            if (copyAuthFile(sourceAuth, appAuth, { overwrite: true })) {
-              console.log(`✅ [GrokAdapter] Refreshed expired app Grok auth from ${sourceAuth}`);
+    } else {
+      for (const sourceDir of seedSources) {
+        try {
+          const refreshed = await refreshGrokAuthFile(path.join(sourceDir, 'auth.json'));
+          if (refreshed) {
+            console.log(`✅ [GrokAdapter] Refreshed Grok OAuth token in ${sourceDir}`);
+          }
+        } catch (error) {
+          console.warn(
+            `⚠️ [GrokAdapter] Failed to refresh Grok OAuth token in ${sourceDir}:`,
+            error
+          );
+        }
+      }
+      const sourceAuth = pickGrokAuthSource(seedSources);
+      if (sourceAuth) {
+        try {
+          if (path.resolve(sourceAuth) !== path.resolve(destAuth)) {
+            if (copyAuthFile(sourceAuth, destAuth, { overwrite: true })) {
+              console.log(`✅ [GrokAdapter] Seeded Grok auth from ${sourceAuth}`);
             }
-          } catch (error) {
-            console.warn(
-              `⚠️ [GrokAdapter] Failed to refresh app Grok auth from ${sourceAuth}:`,
-              error
-            );
+          }
+        } catch (error) {
+          console.warn(`⚠️ [GrokAdapter] Failed to seed auth from ${sourceAuth}:`, error);
+        }
+        const appAuth = path.join(appGrokHome, 'auth.json');
+        if (path.resolve(sourceAuth) !== path.resolve(appAuth)) {
+          const appExpiryMs = parseGrokAuthExpiryMs(appAuth);
+          if (appExpiryMs == null || appExpiryMs - Date.now() < GROK_AUTH_REFRESH_SKEW_MS) {
+            try {
+              if (copyAuthFile(sourceAuth, appAuth, { overwrite: true })) {
+                console.log(`✅ [GrokAdapter] Refreshed expired app Grok auth from ${sourceAuth}`);
+              }
+            } catch (error) {
+              console.warn(
+                `⚠️ [GrokAdapter] Failed to refresh app Grok auth from ${sourceAuth}:`,
+                error
+              );
+            }
           }
         }
       }
@@ -733,9 +978,12 @@ ${mcpServers}`.trimStart();
 
   handleInvocationStart(_payload: InvocationStartPayload, context: AdapterInvocationContext): void {
     const runtime = this.getRuntime(context);
+    runtime.stopUnifiedLogWatch?.();
     runtime.stdoutBuffer = '';
     runtime.stderrBuffer = '';
     runtime.deliveredResponse = false;
+    runtime.gatewayFailureReported = false;
+    runtime.stopUnifiedLogWatch = this.startUnifiedLogWatch(context);
     this.streamSessions.delete(context.sessionId);
     // Grok's first streaming-json lines are available_commands, which are not forwarded as
     // session SSE. Emit a non-error start event so invokeSession does not treat a healthy
@@ -752,7 +1000,9 @@ ${mcpServers}`.trimStart();
   }
 
   handleStderrChunk(payload: StderrChunkPayload, context: AdapterInvocationContext): void {
-    this.getRuntime(context).stderrBuffer += payload.stripped;
+    const runtime = this.getRuntime(context);
+    runtime.stderrBuffer += payload.stripped;
+    this.reportGatewayFailureIfPresent(payload.stripped, context);
   }
 
   handleInvocationEvent(event: any, context: AdapterInvocationContext): StreamEventResult | null {
@@ -774,6 +1024,7 @@ ${mcpServers}`.trimStart();
       const state = this.ensureStreamState(context.sessionId);
       state.thought += event.data;
       context.appendAssistantOutput(event.data);
+      this.writeLiveDelta(context, event.data);
       return { handled: true, suppressDefault: true };
     }
 
@@ -784,12 +1035,17 @@ ${mcpServers}`.trimStart();
       }
       state.text += event.data;
       context.appendAssistantOutput(event.data);
+      this.writeLiveDelta(context, event.data);
       return { handled: true, suppressDefault: true };
     }
 
     if (eventType === 'error') {
       const errorMessage =
         typeof event.message === 'string' ? event.message : JSON.stringify(event.message ?? event);
+      this.reportGatewayFailureIfPresent(errorMessage, context);
+      if (this.getRuntime(context).gatewayFailureReported) {
+        return { handled: true };
+      }
       const normalized = errorMessage.toLowerCase();
       const isQuota =
         normalized.includes('usage limit') ||
@@ -844,6 +1100,8 @@ ${mcpServers}`.trimStart();
   handleProcessExit(context: AdapterInvocationContext): ProcessExitResult | void {
     this.finalizeStreamState(context.sessionId, context, { clear: true });
     const runtime = this.getRuntime(context);
+    runtime.stopUnifiedLogWatch?.();
+    runtime.stopUnifiedLogWatch = undefined;
     if (runtime.deliveredResponse) {
       return undefined;
     }
@@ -860,7 +1118,99 @@ ${mcpServers}`.trimStart();
         },
       };
     }
-    return undefined;
+    const gatewayFailure = extractGrokGatewayFailure(runtime.stderrBuffer);
+    if (gatewayFailure || runtime.gatewayFailureReported) {
+      return {
+        providerEvent: {
+          type: 'provider_error',
+          message: gatewayFailure ?? 'Grok is temporarily unavailable (HTTP 502).',
+          details: {
+            error: gatewayFailure ?? 'Grok is temporarily unavailable (HTTP 502).',
+            status: 502,
+          },
+        },
+      };
+    }
+    if (context.exitSignal) {
+      return undefined;
+    }
+    return {
+      providerEvent: {
+        type: 'provider_error',
+        message: 'Grok exited without a response.',
+        details: { error: 'Grok exited without a response' },
+      },
+    };
+  }
+
+  private reportGatewayFailureIfPresent(chunk: string, context: AdapterInvocationContext): void {
+    const runtime = this.getRuntime(context);
+    if (runtime.gatewayFailureReported) {
+      return;
+    }
+    const failure =
+      extractGrokGatewayFailureFromUnifiedLog(chunk) ?? extractGrokGatewayFailure(chunk);
+    if (!failure) {
+      return;
+    }
+    runtime.gatewayFailureReported = true;
+    context.safeWrite({
+      type: 'provider_error',
+      provider: 'grok',
+      message: failure,
+      details: { error: failure, status: 502 },
+      sessionId: context.sessionId,
+    });
+    context.requestAbortDueToToolError('grok_gateway');
+  }
+
+  private startUnifiedLogWatch(context: AdapterInvocationContext): () => void {
+    const logPath = path.join(context.sessionPath, '.grok-home', 'logs', 'unified.jsonl');
+    let offset = 0;
+    try {
+      offset = fs.statSync(logPath).size;
+    } catch {
+      offset = 0;
+    }
+    let stopped = false;
+    const poll = () => {
+      if (stopped || this.getRuntime(context).gatewayFailureReported) {
+        return;
+      }
+      try {
+        const size = fs.statSync(logPath).size;
+        if (size < offset) {
+          offset = 0;
+        }
+        if (size <= offset) {
+          return;
+        }
+        const fd = fs.openSync(logPath, 'r');
+        try {
+          const toRead = Math.min(size - offset, GROK_UNIFIED_LOG_READ_CHUNK_BYTES);
+          const buffer = Buffer.alloc(toRead);
+          const bytesRead = fs.readSync(fd, buffer, 0, toRead, offset);
+          offset += bytesRead;
+          const failure = extractGrokGatewayFailureFromUnifiedLog(
+            buffer.toString('utf8', 0, bytesRead)
+          );
+          if (failure) {
+            this.reportGatewayFailureIfPresent(failure, context);
+          }
+        } finally {
+          fs.closeSync(fd);
+        }
+      } catch {
+        // The log file is created after spawn; keep polling until the process exits.
+      }
+    };
+    const timer = setInterval(poll, GROK_UNIFIED_LOG_POLL_MS);
+    timer.unref?.();
+    poll();
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
   }
 
   private handleAcpUpdate(
@@ -886,6 +1236,7 @@ ${mcpServers}`.trimStart();
       }
       state.text += text;
       context.appendAssistantOutput(text);
+      this.writeLiveDelta(context, text);
       return { handled: true, suppressDefault: true };
     }
 
@@ -893,6 +1244,7 @@ ${mcpServers}`.trimStart();
       const state = this.ensureStreamState(context.sessionId);
       state.thought += text;
       context.appendAssistantOutput(text);
+      this.writeLiveDelta(context, text);
       return { handled: true, suppressDefault: true };
     }
 
@@ -925,6 +1277,7 @@ ${mcpServers}`.trimStart();
         stdoutBuffer: '',
         stderrBuffer: '',
         deliveredResponse: false,
+        gatewayFailureReported: false,
       };
       context.runtimeState[key] = runtime;
     }
@@ -942,6 +1295,17 @@ ${mcpServers}`.trimStart();
 
   private flushPendingAssistantMessage(context: AdapterInvocationContext): void {
     this.finalizeStreamState(context.sessionId, context, { clear: false });
+  }
+
+  private writeLiveDelta(context: AdapterInvocationContext, delta: string): void {
+    if (!delta) {
+      return;
+    }
+    context.safeWrite({
+      type: 'text_delta',
+      delta,
+      sessionId: context.sessionId,
+    });
   }
 
   private persistThoughtCard(
@@ -985,7 +1349,7 @@ ${mcpServers}`.trimStart();
     const trimmed = state.text.trim();
     if (trimmed && !state.logged) {
       context.logAssistantMessage(trimmed, {
-        metadata: { messageType: 'thought', isReasoning: true, provider: 'grok' },
+        metadata: { provider: 'grok' },
       });
       context.safeWrite({
         type: 'message_added',
@@ -994,9 +1358,7 @@ ${mcpServers}`.trimStart();
           content: trimmed,
           id: `grok-${Date.now()}`,
           createdAt: new Date().toISOString(),
-          isReasoning: true,
-          messageType: 'thought',
-          metadata: { messageType: 'thought', isReasoning: true, provider: 'grok' },
+          metadata: { provider: 'grok' },
         },
       });
       state.logged = true;
