@@ -13,6 +13,8 @@ const PROVIDER_PROCESS_PATTERNS = [
   'node_modules/.bin/copilot',
   '@github/copilot/npm-loader.js',
   '@github/copilot/bin/copilot',
+  'node_modules/.bin/grok',
+  '/.grok/bin/grok',
 ];
 
 const RESTART_RESOURCE_PROCESS_PATTERNS = ['screen-capture-helper', 'chrome-native-host.js'];

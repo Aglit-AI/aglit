@@ -33,8 +33,11 @@ let requiresLocalSdkAuthorization: RuntimeGenerationSupervisorModule['requiresLo
 let shouldInstallManagedAppViaCanonicalPath: RuntimeGenerationSupervisorModule['shouldInstallManagedAppViaCanonicalPath'];
 let selectAvailableRuntimeGenerationPortPair: RuntimeGenerationSupervisorModule['selectAvailableRuntimeGenerationPortPair'];
 let isAglitAppRootCommand: RuntimeGenerationSupervisorModule['isAglitAppRootCommand'];
+let isProviderCliCommand: RuntimeGenerationSupervisorModule['isProviderCliCommand'];
 let getPersistentPublisherInputTimeoutMs: RuntimeGenerationSupervisorModule['getPersistentPublisherInputTimeoutMs'];
 let resolveBundledPackageResourcesRootForAppPath: RuntimeGenerationSupervisorModule['resolveBundledPackageResourcesRootForAppPath'];
+let getGenerationProxyAgent: RuntimeGenerationSupervisorModule['getGenerationProxyAgent'];
+let GENERATION_PROXY_MAX_SOCKETS: RuntimeGenerationSupervisorModule['GENERATION_PROXY_MAX_SOCKETS'];
 let tempSdkRoot = '';
 
 beforeEach(async () => {
@@ -56,8 +59,11 @@ beforeEach(async () => {
     shouldInstallManagedAppViaCanonicalPath,
     selectAvailableRuntimeGenerationPortPair,
     isAglitAppRootCommand,
+    isProviderCliCommand,
     getPersistentPublisherInputTimeoutMs,
     resolveBundledPackageResourcesRootForAppPath,
+    getGenerationProxyAgent,
+    GENERATION_PROXY_MAX_SOCKETS,
   } = await import('./runtime-generation-supervisor'));
 });
 
@@ -304,6 +310,12 @@ describe('RuntimeGenerationSupervisor managed app paths', () => {
     expect(bodies.map(body => body.seq)).toEqual([1, 4, 3]);
   });
 
+  it('bounds generation proxy sockets so one remote tab cannot exhaust Node buffers', () => {
+    const agent = getGenerationProxyAgent();
+    expect(GENERATION_PROXY_MAX_SOCKETS).toBeLessThan(Infinity);
+    expect(agent.maxSockets).toBe(GENERATION_PROXY_MAX_SOCKETS);
+  });
+
   it('skips an externally occupied recovery port pair', () => {
     const occupied = new Set([49217, 49218]);
 
@@ -543,6 +555,17 @@ describe('RuntimeGenerationSupervisor process handoff', () => {
         '/usr/bin/rg /Applications/Aglit AI.app/Contents/MacOS/Aglit AI managed-startup.log'
       )
     ).toBe(false);
+  });
+
+  it('classifies Grok and Codex CLIs as provider processes', () => {
+    expect(isProviderCliCommand('/Users/admin/.grok/bin/grok --prompt hello')).toBe(true);
+    expect(
+      isProviderCliCommand(
+        '/Applications/Aglit AI.app/Contents/Resources/node_modules/.bin/codex exec resume'
+      )
+    ).toBe(true);
+    expect(isProviderCliCommand('/usr/bin/rg grok --prompt')).toBe(false);
+    expect(isProviderCliCommand('/bin/zsh -c grok --help')).toBe(false);
   });
 
   it('protects a fresh starting candidate across supervisor restart but not an unowned ready candidate', async () => {
@@ -3226,6 +3249,83 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
       }
     }
   });
+  it('retires a draining generation by SIGTERM-ing only the Electron pid', async () => {
+    const supervisor = makeSupervisor();
+    const electronPid = 424242;
+    const providerPid = 424243;
+    const child = { pid: electronPid, kill: jest.fn() };
+    supervisor.children.set('old', child);
+    supervisor.state = {
+      activeGenerationId: 'next',
+      updatedAt: Date.now(),
+      sessionPins: {},
+      generations: {
+        old: {
+          id: 'old',
+          appPath: '/Applications/Aglit AI.app',
+          mainPort: 49217,
+          remotePort: 49218,
+          pid: electronPid,
+          status: 'draining',
+          startedAt: Date.now() - 120_000,
+          drainingSince: Date.now() - 120_000,
+        },
+        next: {
+          id: 'next',
+          appPath: '/Applications/Aglit AI.app',
+          mainPort: 49237,
+          remotePort: 49238,
+          status: 'ready',
+          startedAt: Date.now(),
+          desktopCaptureReady: true,
+          lastHealth: {
+            ok: true,
+            mainOk: true,
+            remoteOk: true,
+            checkedAt: Date.now(),
+          },
+        },
+      },
+    };
+    supervisor.previousActiveGenerationId = null;
+    supervisor.lastPromoteTimestamp = 0;
+
+    const live = new Set([electronPid, providerPid]);
+    const originalKill = process.kill.bind(process);
+    const killSpy = jest.spyOn(process, 'kill').mockImplementation(((
+      pid: number,
+      signal?: NodeJS.Signals | number
+    ) => {
+      if (pid !== electronPid && pid !== providerPid) {
+        return originalKill(pid, signal as any);
+      }
+      if (signal === 0 || signal === undefined) {
+        if (!live.has(pid)) {
+          const error = new Error('ESRCH') as NodeJS.ErrnoException;
+          error.code = 'ESRCH';
+          throw error;
+        }
+        return true;
+      }
+      if (pid === electronPid && signal === 'SIGTERM') {
+        live.delete(electronPid);
+        return true;
+      }
+      return true;
+    }) as typeof process.kill);
+
+    try {
+      await supervisor.reapDrainedGenerations();
+      expect(killSpy).toHaveBeenCalledWith(electronPid, 'SIGTERM');
+      expect(
+        killSpy.mock.calls.some(call => call[0] === providerPid && call[1] === 'SIGTERM')
+      ).toBe(false);
+      expect(supervisor.state.generations.old.status).toBe('stopped');
+    } finally {
+      killSpy.mockRestore();
+    }
+  });
+
   it('retires a generation after the swap grace even if provider work is still reported', async () => {
     const supervisor = makeSupervisor();
     const child = { kill: jest.fn() };

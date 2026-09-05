@@ -12,6 +12,8 @@ import { pipeline } from 'stream';
 import { getRemoteInfraConfig } from '../../config/remote-config';
 import { getFetch } from '../../utils/fetch';
 import { PathManager } from '../../utils/path-manager';
+import { isProviderCliCommand } from '../../utils/provider-cli-process';
+import { configureRemoteAccessServerTimeouts } from '../../utils/remote-access-server-timeouts';
 import { TryCloudflareTunnelProvider } from '../remote/tunnel-providers/try-cloudflare-tunnel-provider';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { publishLocalSdkConfigForGeneration } from '../sdk/local-sdk-generation-config';
@@ -222,6 +224,20 @@ const ACTIVE_ROUTING_STALE_HEALTH_GRACE_MS = 60_000;
 const ROUTING_HEALTH_TIMEOUT_MS = 2_500;
 const PROXY_REQUEST_TIMEOUT_MS = 30_000;
 const REMOTE_BOOTSTRAP_PROXY_TIMEOUT_MS = 5_000;
+// Node's default Agent.maxSockets is Infinity. One remote tab polling tools, live-stream
+// state, and session-assets opens a new 127.0.0.1 socket per request through this proxy.
+// On this VM kern.ipc.somaxconn is 128; unbounded sockets surface as ENOBUFS and Cloudflare 530s.
+export const GENERATION_PROXY_MAX_SOCKETS = 32;
+export const SUPERVISOR_MAX_CONNECTIONS = 64;
+const generationProxyAgent = new http.Agent({
+  keepAlive: true,
+  maxSockets: GENERATION_PROXY_MAX_SOCKETS,
+  maxFreeSockets: 8,
+  keepAliveMsecs: 5_000,
+  scheduling: 'lifo',
+});
+
+export const getGenerationProxyAgent = (): http.Agent => generationProxyAgent;
 const configuredPromoteTimeoutMs = Number.parseInt(
   process.env.AGLIT_DEPLOY_PROMOTE_TIMEOUT_MS || '',
   10
@@ -260,8 +276,8 @@ const DESKTOP_CAPTURE_READY_VERIFY_TIMEOUT_MS = 60_000;
 const GENERATION_SWAP_GRACE_MS = 60_000;
 // A generation whose drain endpoint has disappeared cannot be retained forever: doing so leaves
 // a complete Electron/runtime tree resident after every rollout. Preserve uncertainty long enough
-// for transient startup and tunnel pressure to clear, then fall back to process ownership. The
-// provider-process scan below remains authoritative and still prevents terminating live work.
+// for transient startup and tunnel pressure to clear, then fall back to process ownership. Live
+// Grok/Codex (and sibling CLI) processes remain authoritative and block retirement until they exit.
 const STALE_STARTING_GENERATION_REAP_MS = 2 * 60_000;
 const ORPHAN_GENERATION_PROFILE_MIN_AGE_MS = 30 * 60_000;
 const ORPHAN_GENERATION_PROFILE_CLEANUP_LIMIT = 64;
@@ -687,6 +703,8 @@ const parseProcessList = (): Array<{ pid: number; ppid: number; command: string 
     .filter((entry): entry is { pid: number; ppid: number; command: string } => Boolean(entry));
 };
 
+export { isProviderCliCommand };
+
 export const isAglitAppRootCommand = (command: string): boolean => {
   const normalized = command.trim().toLowerCase();
   if (normalized.includes('/contents/frameworks/')) {
@@ -820,6 +838,28 @@ const listProcessTreePids = (rootPid: number): number[] => {
     pending.push(...(childrenByParent.get(pid) ?? []));
   }
   return Array.from(seen);
+};
+
+const terminateGenerationAppRoot = async (
+  rootPid: number | undefined,
+  options: { forceAfterMs?: number } = {}
+): Promise<boolean> => {
+  if (!rootPid || !isPidAlive(rootPid)) {
+    return true;
+  }
+  try {
+    process.kill(rootPid, 'SIGTERM');
+  } catch {
+    return !isPidAlive(rootPid);
+  }
+  await waitForPidsToExit([rootPid], options.forceAfterMs ?? 1_500);
+  if (isPidAlive(rootPid)) {
+    console.warn(
+      `[DeploySupervisor] Generation Electron pid ${rootPid} did not exit after SIGTERM; leaving descendants running`
+    );
+    return false;
+  }
+  return true;
 };
 
 const terminateProcessTree = async (
@@ -1959,6 +1999,7 @@ export class RuntimeGenerationSupervisor {
     // serving traffic. Supervisor state lives in unified storage; legacy route pins are cleared
     // on load because sessions are portable across generations.
     await this.stateLoadPromise;
+    PathManager.rotateManagedStartupLogs();
 
     if (this.isStandby) {
       await this.listenOnStablePort();
@@ -2108,6 +2149,8 @@ export class RuntimeGenerationSupervisor {
       this.server.once('error', reject);
       this.server.listen(this.stableRemotePort, this.host, () => {
         this.server.off('error', reject);
+        configureRemoteAccessServerTimeouts(this.server);
+        this.server.maxConnections = SUPERVISOR_MAX_CONNECTIONS;
         console.log(`[DeploySupervisor] Listening on http://${this.host}:${this.stableRemotePort}`);
         resolve();
       });
@@ -5497,6 +5540,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         method: req.method,
         path: req.url,
         headers,
+        agent: generationProxyAgent,
       },
       upstreamRes => {
         if (clientClosed || res.destroyed || res.writableEnded) {
@@ -5572,12 +5616,12 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       };
       respondWithProxyError();
     });
-    res.on('close', () => {
+    const abortUpstream = () => {
       clientClosed = true;
-      if (!res.writableEnded) {
-        upstream.destroy();
-      }
-    });
+      upstream.destroy();
+    };
+    res.on('close', abortUpstream);
+    req.on('aborted', abortUpstream);
     const method = (req.method || 'GET').toUpperCase();
     if (method === 'GET' || method === 'HEAD') {
       upstream.end();
@@ -5602,6 +5646,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       method: req.method,
       path: req.url,
       headers: { ...req.headers, host: `127.0.0.1:${generation.remotePort}` },
+      agent: generationProxyAgent,
     });
     upstream.on('upgrade', (upstreamRes, upstreamSocket, upstreamHead) => {
       const closeBoth = (): void => {
@@ -5759,11 +5804,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     await this.reapUntrackedAglitAppRoots('generation-reap');
     await this.reapOrphanGenerationProfiles();
 
-    // Promotion is an atomic pointer swap at the stable supervisor listener. Already-proxied
-    // sockets may finish during GENERATION_SWAP_GRACE_MS. After that grace the old Electron
-    // tree is retired. MCP/SDK clients keep using this supervisor endpoint, so in-flight and
-    // later calls follow the promoted generation instead of pinning the old runtime. Provider
-    // CLIs, leftover work counters, and connected viewers must not extend that lifetime.
+    // Promotion is an atomic pointer swap at the stable supervisor listener. MCP stdio already
+    // targets this supervisor port, so in-flight Grok/Codex tool calls follow the promoted
+    // generation once post-promotion MCP has been verified. After the swap grace, retire only
+    // the old Electron pid. Do not walk/kill its process tree: that is what aborted live CLIs.
     for (const generation of Object.values(this.state.generations)) {
       if (generation.id === activeId) {
         continue;
@@ -5808,18 +5852,24 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         continue;
       }
 
+      const activeGeneration = this.getActiveGeneration();
+      if (
+        !force &&
+        activeGeneration &&
+        activeGeneration.lastHealth &&
+        activeGeneration.lastHealth.ok !== true
+      ) {
+        console.warn(
+          `[DeploySupervisor] Deferring retirement of ${generation.id} until promoted generation ${activeGeneration.id} MCP/health is ok`
+        );
+        continue;
+      }
+
       this.retiringGenerationIds.add(generation.id);
       try {
         const generationRootPid = child?.pid || generation.pid;
-        const processTreePids = generationRootPid ? listProcessTreePids(generationRootPid) : [];
-        await terminateCloudflaredDescendants(generationRootPid);
-        await terminateProcessTree(generationRootPid);
-        const remainingProcessPids = processTreePids.filter(isPidAlive);
-        if (remainingProcessPids.length > 0) {
-          console.error(
-            `[DeploySupervisor] Generation ${generation.id} still owns live process resources ` +
-              `after retirement was requested; preserving pins for pids ${remainingProcessPids.join(', ')}.`
-          );
+        const electronExited = await terminateGenerationAppRoot(generationRootPid);
+        if (!electronExited && !force) {
           continue;
         }
         this.children.delete(generation.id);

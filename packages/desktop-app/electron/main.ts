@@ -12446,10 +12446,14 @@ if (shouldStartElectronApp) {
         }
 
         // Kill active provider invocations that should not survive app shutdown.
-        // CLI providers can be preserved so long-running sessions can reconnect
-        // after managed generation swaps.
+        // CLI providers (Codex/Grok/Claude/...) stay alive on supervised generation
+        // SIGTERM so a managed replace can drain without aborting in-flight turns.
         try {
-          killAllProviderInvocations(isUpdaterQuit ? 'SIGKILL' : 'SIGTERM');
+          if (
+            !(isSupervisedRuntimeGeneration && gracefulQuitRequestedFromSignal && !isUpdaterQuit)
+          ) {
+            killAllProviderInvocations(isUpdaterQuit ? 'SIGKILL' : 'SIGTERM');
+          }
         } catch (error) {
           console.warn('⚠️ [DesktopApp] Failed to kill provider invocations:', error);
         }
