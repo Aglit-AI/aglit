@@ -226,9 +226,11 @@ const PROXY_REQUEST_TIMEOUT_MS = 30_000;
 const REMOTE_BOOTSTRAP_PROXY_TIMEOUT_MS = 5_000;
 // Node's default Agent.maxSockets is Infinity. One remote tab polling tools, live-stream
 // state, and session-assets opens a new 127.0.0.1 socket per request through this proxy.
-// On this VM kern.ipc.somaxconn is 128; unbounded sockets surface as ENOBUFS and Cloudflare 530s.
+// Cap outbound sockets to the generation. Do not use a similarly small inbound
+// server.maxConnections: cloudflared alone holds ~60 origin TCP connections, and
+// 64 saturates the listener (RST on /health → Cloudflare 5xx).
 export const GENERATION_PROXY_MAX_SOCKETS = 32;
-export const SUPERVISOR_MAX_CONNECTIONS = 64;
+export const SUPERVISOR_MAX_CONNECTIONS = 512;
 const generationProxyAgent = new http.Agent({
   keepAlive: true,
   maxSockets: GENERATION_PROXY_MAX_SOCKETS,
@@ -704,6 +706,37 @@ const parseProcessList = (): Array<{ pid: number; ppid: number; command: string 
 };
 
 export { isProviderCliCommand };
+
+export const isRetiredGenerationHelperCommand = (
+  command: string,
+  generationAppPath: string
+): boolean => {
+  const normalizedCommand = command.replace(/\\/g, '/');
+  const normalizedAppPath = generationAppPath.replace(/\\/g, '/').replace(/\/+$/, '');
+  if (!normalizedAppPath || !normalizedCommand.includes(normalizedAppPath)) {
+    return false;
+  }
+  if (isProviderCliCommand(command) || isAglitAppRootCommand(command)) {
+    return false;
+  }
+  return (
+    normalizedCommand.includes('mcp-stdio-server.js') ||
+    normalizedCommand.includes('chrome-native-host.js')
+  );
+};
+
+const reapRetiredGenerationHelpers = (generationAppPath: string): void => {
+  for (const entry of parseProcessList()) {
+    if (!isRetiredGenerationHelperCommand(entry.command, generationAppPath)) {
+      continue;
+    }
+    try {
+      process.kill(entry.pid, 'SIGTERM');
+    } catch {
+      // Process may have already exited.
+    }
+  }
+};
 
 export const isAglitAppRootCommand = (command: string): boolean => {
   const normalized = command.trim().toLowerCase();
@@ -1748,6 +1781,7 @@ export class RuntimeGenerationSupervisor {
   private tunnelProcess: ChildProcess | null = null;
   private tunnelStartupPromise: Promise<void> | null = null;
   private tunnelMonitorTimer: NodeJS.Timeout | null = null;
+  private tunnelMonitorInFlight = false;
   private cloudflarePublicAliasFailures: { count: number; firstAt: number; lastAt: number } | null =
     null;
   private reapTimer: NodeJS.Timeout | null = null;
@@ -2096,7 +2130,7 @@ export class RuntimeGenerationSupervisor {
     if (activeOnStart) {
       setTimeout(() => {
         this.checkGenerationHealth(activeOnStart, {
-          includePublicAlias: true,
+          includePublicAlias: false,
           timeoutMs: 8000,
           recoveryMode: 'threshold',
         })
@@ -4398,7 +4432,27 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
   }
 
   private async monitorCloudflareTunnel(): Promise<void> {
-    if (this.isClosing || this.options.startTunnel === false) {
+    if (this.isClosing || this.options.startTunnel === false || this.tunnelMonitorInFlight) {
+      return;
+    }
+    this.tunnelMonitorInFlight = true;
+    try {
+      await this.monitorCloudflareTunnelOnce();
+    } finally {
+      this.tunnelMonitorInFlight = false;
+    }
+  }
+
+  private async monitorCloudflareTunnelOnce(): Promise<void> {
+    const processAlive = this.tunnelProcess?.pid ? isPidAlive(this.tunnelProcess.pid) : false;
+    const localOriginOk = await fetchOk(`http://127.0.0.1:${this.stableRemotePort}/health`, 1_500);
+    if (!localOriginOk) {
+      // Hairpinning the public alias while origin is already RSTing adds more
+      // cloudflared→49118 connections and turns a full listener into Cloudflare 5xx.
+      // Still repair a dead connector; that path does not need the hairpin.
+      if (!processAlive) {
+        await this.ensureCloudflareTunnel('connector process missing');
+      }
       return;
     }
     const publicAliasUrl = getPublicAliasHealthUrl();
@@ -4419,7 +4473,6 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       // telemetry while local generation health keeps its independent freshness boundary.
       this.persistState();
     }
-    const processAlive = this.tunnelProcess?.pid ? isPidAlive(this.tunnelProcess.pid) : false;
     if (!processAlive && publicAliasUrl && isPublicAliasTransportReachable(publicAliasStatus)) {
       this.cloudflarePublicAliasFailures = null;
       return;
@@ -5872,6 +5925,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         if (!electronExited && !force) {
           continue;
         }
+        reapRetiredGenerationHelpers(generation.appPath);
         this.children.delete(generation.id);
         generation.status = 'stopped';
         generation.stoppedAt = now();

@@ -3609,6 +3609,15 @@ exit 75
         stdout_text = result.stdout.decode(errors='replace').strip()
         raise RuntimeError(stderr_text or stdout_text or f'guest deploy lock failed with exit {result.returncode}')
     print(f'acquired guest deploy lock for {device_name} [{vm_name}]')
+    tart_shell(
+        vm_name,
+        r'''
+set +e
+sudo -n sysctl -w kern.ipc.somaxconn=1024 >/dev/null 2>&1 || true
+''',
+        timeout=15,
+        check=False,
+    )
 
 def release_guest_deploy_lock(vm_name, slug):
     lock_dir = guest_deploy_lock_dir(slug)
@@ -6621,15 +6630,21 @@ done''',
                 )
                 if handoff.get('updateRequired'):
                     candidate_fingerprint = (handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
-                    # Persist the promoted controller for the next natural LaunchAgent start, but do
-                    # not reload the healthy supervisor here. The supervisor owns the live Cloudflare
-                    # tunnel, so a deploy-time reload creates a user-visible alias outage while the
-                    # replacement tunnel registers. The active generation is already promoted and
-                    # healthy; deferring controller activation preserves both traffic and durability.
+                    # Supervisor-only fixes (socket caps, proxy agents, drain behavior) run in this
+                    # process. Updating the LaunchAgent plist without recycling pid leaves the old
+                    # controller live until a crash. Accept a brief tunnel blip so the promoted
+                    # controller is actually the process on 49118.
                     set_managed_supervisor_app_path(vm_name, generation_app_path)
                     print(
-                        'deferred changed supervisor activation until the next natural LaunchAgent '
-                        f'start ({candidate_fingerprint})'
+                        'supervisor code changed; restarting the LaunchAgent so the promoted '
+                        f'controller is live ({candidate_fingerprint})'
+                    )
+                    restart_supervisor(vm_name, supervisor_port)
+                    verify_managed_supervisor_handoff(
+                        vm_name,
+                        supervisor_port,
+                        generation_id,
+                        candidate_fingerprint,
                     )
                 else:
                     current_fingerprint = (handoff.get('currentBuild') or {}).get('supervisorFingerprint')
@@ -8194,6 +8209,15 @@ exit 75
         stdout_text = result.stdout.decode(errors='replace').strip()
         raise RuntimeError(stderr_text or stdout_text or f'guest deploy lock failed with exit {result.returncode}')
     print(f'acquired guest deploy lock for {device_name} [{vm_name}]')
+    tart_shell(
+        vm_name,
+        r'''
+set +e
+sudo -n sysctl -w kern.ipc.somaxconn=1024 >/dev/null 2>&1 || true
+''',
+        timeout=15,
+        check=False,
+    )
 
 def release_guest_deploy_lock(vm_name, slug):
     lock_dir = guest_deploy_lock_dir(slug)
@@ -11186,15 +11210,21 @@ done''',
                 )
                 if handoff.get('updateRequired'):
                     candidate_fingerprint = (handoff.get('candidateBuild') or {}).get('supervisorFingerprint')
-                    # Persist the promoted controller for the next natural LaunchAgent start, but do
-                    # not reload the healthy supervisor here. The supervisor owns the live Cloudflare
-                    # tunnel, so a deploy-time reload creates a user-visible alias outage while the
-                    # replacement tunnel registers. The active generation is already promoted and
-                    # healthy; deferring controller activation preserves both traffic and durability.
+                    # Supervisor-only fixes (socket caps, proxy agents, drain behavior) run in this
+                    # process. Updating the LaunchAgent plist without recycling pid leaves the old
+                    # controller live until a crash. Accept a brief tunnel blip so the promoted
+                    # controller is actually the process on 49118.
                     set_managed_supervisor_app_path(vm_name, generation_app_path)
                     print(
-                        'deferred changed supervisor activation until the next natural LaunchAgent '
-                        f'start ({candidate_fingerprint})'
+                        'supervisor code changed; restarting the LaunchAgent so the promoted '
+                        f'controller is live ({candidate_fingerprint})'
+                    )
+                    restart_supervisor(vm_name, supervisor_port)
+                    verify_managed_supervisor_handoff(
+                        vm_name,
+                        supervisor_port,
+                        generation_id,
+                        candidate_fingerprint,
                     )
                 else:
                     current_fingerprint = (handoff.get('currentBuild') or {}).get('supervisorFingerprint')

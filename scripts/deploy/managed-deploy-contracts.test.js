@@ -240,6 +240,27 @@ test('managed mac adapter retries reuse the verified prepared delta without rebu
   assert.match(deployScript, /TeamIdentifier=8DVJD3J343/);
 });
 
+test('managed guest deploys skip nested public-api Vite so the live origin is not starved', () => {
+  assert.match(deployScript, /function isManagedGuestBuildHost\(\) \{/);
+  assert.match(deployScript, /process\.env\.AGLIT_MANAGED_DEVICE === '1'/);
+  assert.match(deployScript, /AGLIT_MANAGED_DEVICE_ID/);
+  assert.match(deployScript, /\/Applications\/\.aglit-deploys\/generations/);
+  assert.match(
+    deployScript,
+    /Skipping public API remote-access build on a managed guest; Vite\/worker compile saturates the live origin\./
+  );
+  assert.match(
+    deployScript,
+    /Skipping public API remote-access bundle deploy on a managed guest; a local Vite\/worker build saturates the capture origin and 5xxs live traffic\./
+  );
+});
+
+test('managed mac guests persist a higher listen backlog than the Tart default', () => {
+  assert.match(macBootstrapScript, /kern\.ipc\.somaxconn=1024/);
+  assert.match(macBootstrapScript, /ai\.aglit\.sysctl\.plist/);
+  assert.equal((macDeployScript.match(/kern\.ipc\.somaxconn=1024/g) || []).length, 2);
+});
+
 test('managed Mac guest payload transfer discovers Tart vmnet gateways and keeps stdin attached', () => {
   assert.match(macDeployScript, /def discover_host_vmnet_gateways\(/);
   assert.match(macDeployScript, /def discover_guest_default_gateway\(/);
@@ -566,7 +587,7 @@ test('mac delta stages from a complete canonical bundle without stopping the liv
   }
 });
 
-test('successful promotion defers changed supervisor activation without interrupting traffic', () => {
+test('successful promotion restarts a changed supervisor so controller fixes go live', () => {
   assert.match(macDeployScript, /"promotionResponseRecovered": True/);
   assert.match(macDeployScript, /snapshot\.get\("activeGenerationId"\) == requested_id/);
   const prePromotionSupervisorVersionChecks = macDeployScript.match(
@@ -596,12 +617,12 @@ test('successful promotion defers changed supervisor activation without interrup
     );
     assert.match(
       changedSupervisorBranch,
-      /deferred changed supervisor activation until the next natural LaunchAgent/
+      /supervisor code changed; restarting the LaunchAgent so the promoted/
     );
-    assert.doesNotMatch(changedSupervisorBranch, /restart_supervisor\(vm_name, supervisor_port\)/);
-    assert.doesNotMatch(
+    assert.match(changedSupervisorBranch, /restart_supervisor\(vm_name, supervisor_port\)/);
+    assert.match(
       changedSupervisorBranch,
-      /reload_managed_supervisor_launch_agent\(vm_name\)/
+      /verify_managed_supervisor_handoff\(\s*vm_name,\s*supervisor_port,\s*generation_id,\s*candidate_fingerprint,/
     );
     assert.match(
       section,

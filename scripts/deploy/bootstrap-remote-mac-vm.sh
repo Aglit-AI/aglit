@@ -712,6 +712,27 @@ fi
 if command -v pmset >/dev/null 2>&1; then
   sudo pmset -a sleep 0 disksleep 0 displaysleep 0 powernap 0 standby 0 autopoweroff 0 hibernatemode 0 >/dev/null 2>&1 || true
 fi
+# Tart guests default to kern.ipc.somaxconn=128, same as a stock Mac, which is too
+# small for cloudflared + one remote tab. Persist 1024 across reboot.
+sudo sysctl -w kern.ipc.somaxconn=1024 >/dev/null
+sudo mkdir -p /Library/LaunchDaemons
+sudo tee /Library/LaunchDaemons/ai.aglit.sysctl.plist >/dev/null <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>ai.aglit.sysctl</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/sbin/sysctl</string>
+    <string>kern.ipc.somaxconn=1024</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+</dict>
+</plist>
+PLIST
+sudo launchctl bootout system/ai.aglit.sysctl >/dev/null 2>&1 || true
+sudo launchctl bootstrap system /Library/LaunchDaemons/ai.aglit.sysctl.plist >/dev/null 2>&1 || sudo launchctl load -w /Library/LaunchDaemons/ai.aglit.sysctl.plist >/dev/null 2>&1 || true
 label="ai.aglit.desktop.keepawake"
 plist="$HOME/Library/LaunchAgents/$label.plist"
 mkdir -p "$(dirname "$plist")" "$HOME/Library/Logs/Aglit AI"

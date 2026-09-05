@@ -38,6 +38,8 @@ let getPersistentPublisherInputTimeoutMs: RuntimeGenerationSupervisorModule['get
 let resolveBundledPackageResourcesRootForAppPath: RuntimeGenerationSupervisorModule['resolveBundledPackageResourcesRootForAppPath'];
 let getGenerationProxyAgent: RuntimeGenerationSupervisorModule['getGenerationProxyAgent'];
 let GENERATION_PROXY_MAX_SOCKETS: RuntimeGenerationSupervisorModule['GENERATION_PROXY_MAX_SOCKETS'];
+let SUPERVISOR_MAX_CONNECTIONS: RuntimeGenerationSupervisorModule['SUPERVISOR_MAX_CONNECTIONS'];
+let isRetiredGenerationHelperCommand: RuntimeGenerationSupervisorModule['isRetiredGenerationHelperCommand'];
 let tempSdkRoot = '';
 
 beforeEach(async () => {
@@ -64,6 +66,8 @@ beforeEach(async () => {
     resolveBundledPackageResourcesRootForAppPath,
     getGenerationProxyAgent,
     GENERATION_PROXY_MAX_SOCKETS,
+    SUPERVISOR_MAX_CONNECTIONS,
+    isRetiredGenerationHelperCommand,
   } = await import('./runtime-generation-supervisor'));
 });
 
@@ -314,6 +318,30 @@ describe('RuntimeGenerationSupervisor managed app paths', () => {
     const agent = getGenerationProxyAgent();
     expect(GENERATION_PROXY_MAX_SOCKETS).toBeLessThan(Infinity);
     expect(agent.maxSockets).toBe(GENERATION_PROXY_MAX_SOCKETS);
+  });
+
+  it('keeps inbound supervisor maxConnections above cloudflared origin occupancy', () => {
+    expect(SUPERVISOR_MAX_CONNECTIONS).toBeGreaterThanOrEqual(512);
+    expect(SUPERVISOR_MAX_CONNECTIONS).toBeGreaterThan(GENERATION_PROXY_MAX_SOCKETS);
+  });
+
+  it('reaps retired-generation MCP helpers without matching Grok or Electron', () => {
+    const appPath = '/Applications/.aglit-deploys/generations/deploy-old/Aglit AI.app';
+    expect(
+      isRetiredGenerationHelperCommand(
+        `/usr/bin/node ${appPath}/Contents/Resources/app.asar.unpacked/dist-electron/desktop-app/standalone/mcp-stdio-server.js --agent-id aglit-agle-agent`,
+        appPath
+      )
+    ).toBe(true);
+    expect(
+      isRetiredGenerationHelperCommand(
+        `${appPath}/Contents/MacOS/Aglit AI --aglit-runtime-supervisor`,
+        appPath
+      )
+    ).toBe(false);
+    expect(
+      isRetiredGenerationHelperCommand('/Users/admin/.grok/bin/grok -p resume this task', appPath)
+    ).toBe(false);
   });
 
   it('skips an externally occupied recovery port pair', () => {
@@ -3054,18 +3082,36 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     }
   });
 
+  const mockTunnelMonitorFetch = (options: {
+    localOk?: boolean;
+    aliasStatus?: number | null;
+    aliasError?: Error;
+  }) =>
+    jest.fn(async (url: URL | RequestInfo) => {
+      const rawUrl = String(url);
+      if (rawUrl.includes('127.0.0.1')) {
+        if (options.localOk === false) {
+          return { ok: false, status: 503, json: async () => ({ status: 'unavailable' }) } as any;
+        }
+        return { ok: true, status: 200, json: async () => ({ status: 'ok' }) } as any;
+      }
+      if (options.aliasError) {
+        throw options.aliasError;
+      }
+      const aliasStatus = options.aliasStatus ?? 200;
+      return {
+        ok: aliasStatus === 200,
+        status: aliasStatus,
+        json: async () => ({ status: aliasStatus === 200 ? 'ok' : 'unavailable' }),
+      } as any;
+    });
+
   it('does not restart the Cloudflare connector when public alias reaches the supervisor with 503', async () => {
     const previousAliasUrl = process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL;
     process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL =
       'https://device-api.aglit.ai/remote-access/api/health';
     const originalFetch = global.fetch;
-    global.fetch = jest.fn(async (url: URL | RequestInfo) => {
-      const rawUrl = String(url);
-      if (rawUrl.startsWith('https://device-api.aglit.ai/')) {
-        return { ok: false, status: 503, json: async () => ({ status: 'unavailable' }) } as any;
-      }
-      return { ok: true, status: 200, json: async () => ({ status: 'ok' }) } as any;
-    }) as any;
+    global.fetch = mockTunnelMonitorFetch({ aliasStatus: 503 }) as any;
     try {
       const supervisor = makeSupervisor();
       supervisor.options.startTunnel = true;
@@ -3091,7 +3137,9 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL =
       'https://device-api.aglit.ai/remote-access/api/health';
     const originalFetch = global.fetch;
-    global.fetch = jest.fn().mockRejectedValue(new Error('hairpin route unavailable')) as any;
+    global.fetch = mockTunnelMonitorFetch({
+      aliasError: new Error('hairpin route unavailable'),
+    }) as any;
     try {
       const supervisor = makeSupervisor();
       supervisor.options.startTunnel = true;
@@ -3119,7 +3167,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL =
       'https://device-api.aglit.ai/remote-access/api/health';
     const originalFetch = global.fetch;
-    global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 502 }) as any;
+    global.fetch = mockTunnelMonitorFetch({ aliasStatus: 502 }) as any;
     try {
       const supervisor = makeSupervisor();
       supervisor.options.startTunnel = true;
@@ -3145,7 +3193,7 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL =
       'https://device-api.aglit.ai/remote-access/api/health';
     const originalFetch = global.fetch;
-    global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 530 }) as any;
+    global.fetch = mockTunnelMonitorFetch({ aliasStatus: 530 }) as any;
     try {
       const supervisor = makeSupervisor();
       supervisor.options.startTunnel = true;
@@ -3175,7 +3223,10 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL =
       'https://device-api.aglit.ai/remote-access/api/health';
     const originalFetch = global.fetch;
-    global.fetch = jest.fn().mockRejectedValue(new Error('alias unavailable')) as any;
+    global.fetch = mockTunnelMonitorFetch({
+      localOk: false,
+      aliasError: new Error('alias unavailable'),
+    }) as any;
     try {
       const supervisor = makeSupervisor();
       supervisor.options.startTunnel = true;
@@ -3196,12 +3247,41 @@ describe('RuntimeGenerationSupervisor zero-outage routing', () => {
     }
   });
 
+  it('does not hairpin the public alias when local origin health fails', async () => {
+    const previousAliasUrl = process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL;
+    process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL =
+      'https://device-api.aglit.ai/remote-access/api/health';
+    const originalFetch = global.fetch;
+    const fetchMock = mockTunnelMonitorFetch({ localOk: false, aliasStatus: 200 });
+    global.fetch = fetchMock as any;
+    try {
+      const supervisor = makeSupervisor();
+      supervisor.options.startTunnel = true;
+      supervisor.tunnelProcess = { pid: process.pid };
+      supervisor.ensureCloudflareTunnel = jest.fn().mockResolvedValue(undefined);
+
+      await supervisor.monitorCloudflareTunnel();
+
+      expect(
+        fetchMock.mock.calls.some(call => String(call[0]).includes('device-api.aglit.ai'))
+      ).toBe(false);
+      expect(supervisor.ensureCloudflareTunnel).not.toHaveBeenCalled();
+    } finally {
+      global.fetch = originalFetch;
+      if (previousAliasUrl === undefined) {
+        delete process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL;
+      } else {
+        process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL = previousAliasUrl;
+      }
+    }
+  });
+
   it('persists recovered public alias telemetry without refreshing stale local health', async () => {
     const previousAliasUrl = process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL;
     process.env.AGLIT_PUBLIC_REMOTE_ACCESS_HEALTH_URL =
       'https://device-api.aglit.ai/remote-access/api/health';
     const originalFetch = global.fetch;
-    global.fetch = jest.fn().mockResolvedValue({ ok: true, status: 200 }) as any;
+    global.fetch = mockTunnelMonitorFetch({ aliasStatus: 200 }) as any;
     try {
       const supervisor = makeSupervisor();
       supervisor.options.startTunnel = true;
