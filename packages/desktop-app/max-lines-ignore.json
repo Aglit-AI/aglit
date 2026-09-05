@@ -48,7 +48,6 @@
   "api/src/services/core/window/jxa-window-management-service.ts",
   "api/src/services/core/window/window-recording-service.ts",
   "api/src/services/default/agent-sync-service.ts",
-  "api/src/services/deploy/runtime-generation-supervisor.test.ts",
   "api/src/services/deploy/runtime-generation-supervisor.ts",
   "api/src/services/home/personalization-service.ts",
   "api/src/services/live-stream/live-stream-controller-service.ts",

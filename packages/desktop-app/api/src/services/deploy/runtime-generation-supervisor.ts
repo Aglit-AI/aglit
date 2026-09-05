@@ -707,10 +707,7 @@ const parseProcessList = (): Array<{ pid: number; ppid: number; command: string 
 
 export { isProviderCliCommand };
 
-export const isRetiredGenerationHelperCommand = (
-  command: string,
-  generationAppPath: string
-): boolean => {
+const isRetiredGenerationHelperCommand = (command: string, generationAppPath: string): boolean => {
   const normalizedCommand = command.replace(/\\/g, '/');
   const normalizedAppPath = generationAppPath.replace(/\\/g, '/').replace(/\/+$/, '');
   if (!normalizedAppPath || !normalizedCommand.includes(normalizedAppPath)) {
