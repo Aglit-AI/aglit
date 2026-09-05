@@ -218,6 +218,9 @@ echo "Disk size: ${VM_DISK_SIZE_GB:-unchanged} GiB"
 echo "Permissions only: $PERMISSIONS_ONLY"
 echo "Host transport: ssh"
 
+echo "Ensuring managed host has a user-space python3 (not the Xcode CLT stub)..."
+ssh "$TAILSCALE_HOST" 'bash -s' < "$ROOT_DIR/scripts/deploy/ensure-managed-mac-host-python.sh"
+
 CODEX_SETUP_TAR_REMOTE="/tmp/aglit-codex-proxy-setup-$$.tar"
 TCC_SETUP_SCRIPT_REMOTE="/tmp/aglit-managed-macos-tcc-$$.py"
 echo "Uploading managed macOS permission setup to host..."
@@ -284,6 +287,39 @@ def find_tart_binary():
     raise RuntimeError('Tart is not installed on the managed host or is not on PATH.')
 
 tart = find_tart_binary()
+
+def require_restored_guest_vms():
+    listed = subprocess.run(
+        [tart, 'list', '--format', 'json'],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
+    names = set()
+    if listed.returncode == 0:
+        try:
+            payload = json.loads(listed.stdout.decode('utf-8') or '[]')
+            names = {
+                str(entry.get('Name') or '').strip()
+                for entry in payload
+                if isinstance(entry, dict)
+            }
+        except Exception:
+            names = set()
+    missing = [
+        str(target.get('vmName') or '').strip()
+        for target in guest_targets
+        if str(target.get('vmName') or '').strip() and str(target.get('vmName') or '').strip() not in names
+    ]
+    if missing:
+        raise RuntimeError(
+            'Tart VM(s) missing on this host: '
+            + ', '.join(missing)
+            + '. Restore the Aglit-captured image first: '
+            + 'pnpm run bootstrap:managed-mac -- --target-host <host>'
+        )
+
+require_restored_guest_vms()
 
 TART_LOCKED_SUBCOMMANDS = {'exec', 'get', 'set', 'stop'}
 

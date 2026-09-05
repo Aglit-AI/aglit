@@ -47,7 +47,7 @@ Use `--reuse-capture 1 --optimize-capture 1` to run Hyper-V `Optimize-VHD -Mode 
 
 For large Mac Tart exports, prefer `--via-r2`. It uploads chunks directly from the source host to R2 with the existing Cloudflare API token, downloads those chunks directly on the target host, verifies size and SHA-256, then runs `tart import`. This avoids slow local relay transfers while keeping the workflow in `@aglit-ai/vms`.
 
-From the repo root, `pnpm run bootstrap:managed-mac -- --target-host <host>` is the canonical one-command managed Mac bootstrap. It restores the captured `tahoe-base` Tart image via R2, replaces the target image intentionally, runs the existing bootstrap in direct VM-only mode, and leaves app install/upgrade to the managed deploy path after registry targeting is verified.
+From the repo root, `pnpm run bootstrap:managed-mac -- --target-host <host>` is the canonical one-command managed Mac bootstrap. It restores the captured `tahoe-base` Tart image via R2, replaces the target image intentionally, runs the existing bootstrap in direct VM-only mode, and leaves app install/upgrade to the managed deploy path after registry targeting is verified. Physical Mac hosts do not need Xcode Command Line Tools: bootstrap installs a user-space CPython at `~/.local/bin/python3` so Tart fanout never invokes the `/usr/bin/python3` stub. When the image is already in R2, restore onto a new host with `--via-r2 --target-only` so the target downloads chunks itself instead of re-uploading from the capture host.
 
 When a managed Mac host owns a configured physical iPhone, the managed deploy also verifies the
 root `ai.aglit.ios-tunneld` LaunchDaemon and the user-level host iOS bridge. Provisioning tunneld is

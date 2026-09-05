@@ -299,12 +299,36 @@ const run = (command, args, options = {}) => {
   return result.stdout;
 };
 
-const runRemotePython = (target, source) => {
-  const result = spawnSync('ssh', [target, 'python3', '-'], {
-    input: source,
+const ensureManagedMacHostPython = target => {
+  const scriptPath = path.join(repoRoot, 'scripts/deploy/ensure-managed-mac-host-python.sh');
+  const result = spawnSync('ssh', [target, 'bash', '-s'], {
+    input: fs.readFileSync(scriptPath),
     stdio: ['pipe', 'inherit', 'inherit'],
     encoding: 'utf8',
   });
+  if (result.error) {
+    throw result.error;
+  }
+  if ((result.status ?? 1) !== 0) {
+    throw new Error(
+      `failed to install user-space python on ${target} with exit status ${result.status}`
+    );
+  }
+};
+
+const runRemotePython = (target, source, { ensureHostPython = false } = {}) => {
+  if (ensureHostPython) {
+    ensureManagedMacHostPython(target);
+  }
+  const result = spawnSync(
+    'ssh',
+    [target, 'env', 'PATH=$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH', 'python3', '-'],
+    {
+      input: source,
+      stdio: ['pipe', 'inherit', 'inherit'],
+      encoding: 'utf8',
+    }
+  );
   if (result.error) {
     throw result.error;
   }
@@ -330,15 +354,7 @@ const runRemoteRuby = (target, source) => {
 const runRemoteNode = (target, source) => {
   const result = spawnSync(
     'ssh',
-    [
-      '-o',
-      'ServerAliveInterval=15',
-      '-o',
-      'ServerAliveCountMax=12',
-      target,
-      'node',
-      '-',
-    ],
+    ['-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=12', target, 'node', '-'],
     {
       input: source,
       stdio: ['pipe', 'inherit', 'inherit'],
@@ -494,16 +510,10 @@ const remoteUploadMacImageChunks = (manifest, image, args = {}) => {
     sourceExportPath: normalizeString(image.sourceExportPath) || `${image.sourcePath}.tvm`,
     vmName: image.vmName,
     chunkSize:
-      Math.max(
-        16,
-        Number.parseInt(normalizeString(args['chunk-size-mb']) || '256', 10)
-      ) *
+      Math.max(16, Number.parseInt(normalizeString(args['chunk-size-mb']) || '256', 10)) *
       1024 *
       1024,
-    concurrency: Math.max(
-      1,
-      Number.parseInt(normalizeString(args.concurrency) || '8', 10)
-    ),
+    concurrency: Math.max(1, Number.parseInt(normalizeString(args.concurrency) || '8', 10)),
     startPart:
       Number.parseInt(args['upload-start-part'] || args['start-part'] || '', 10) ||
       Number.parseInt(process.env.AGLIT_VM_UPLOAD_START_PART || '', 10) ||
@@ -688,16 +698,10 @@ const remoteUploadWindowsImageChunks = (manifest, image, args = {}) => {
     sourcePath: normalizeString(image.sourcePath),
     vmName: image.vmName,
     chunkSize:
-      Math.max(
-        4,
-        Number.parseInt(normalizeString(args['chunk-size-mb']) || '256', 10)
-      ) *
+      Math.max(4, Number.parseInt(normalizeString(args['chunk-size-mb']) || '256', 10)) *
       1024 *
       1024,
-    concurrency: Math.max(
-      1,
-      Number.parseInt(normalizeString(args.concurrency) || '8', 10)
-    ),
+    concurrency: Math.max(1, Number.parseInt(normalizeString(args.concurrency) || '8', 10)),
     startPart:
       Number.parseInt(args['upload-start-part'] || args['start-part'] || '', 10) ||
       Number.parseInt(process.env.AGLIT_VM_UPLOAD_START_PART || '', 10) ||
@@ -961,12 +965,12 @@ const relayUploadWindowsImageChunks = async (manifest, image, args = {}) => {
   const sourcePath = normalizeString(image.sourcePath);
   const size = Number(preparedCapture.captureSize);
   if (!Number.isSafeInteger(size) || size <= 0) {
-    throw new Error(`Windows capture size is invalid for Wrangler relay: ${preparedCapture.captureSize}`);
+    throw new Error(
+      `Windows capture size is invalid for Wrangler relay: ${preparedCapture.captureSize}`
+    );
   }
   const chunkSize =
-    Math.max(4, Number.parseInt(normalizeString(args['chunk-size-mb']) || '256', 10)) *
-    1024 *
-    1024;
+    Math.max(4, Number.parseInt(normalizeString(args['chunk-size-mb']) || '256', 10)) * 1024 * 1024;
   const partCount = Math.ceil(size / chunkSize);
   const startPart = Math.min(
     partCount,
@@ -974,10 +978,7 @@ const relayUploadWindowsImageChunks = async (manifest, image, args = {}) => {
       Number.parseInt(process.env.AGLIT_VM_UPLOAD_START_PART || '', 10) ||
       0
   );
-  const concurrency = Math.max(
-    1,
-    Number.parseInt(normalizeString(args.concurrency) || '8', 10)
-  );
+  const concurrency = Math.max(1, Number.parseInt(normalizeString(args.concurrency) || '8', 10));
   if (args.resume === '1' && startPart === 0) {
     throw new Error(
       'Wrangler relay resume requires an explicit --upload-start-part at the last confirmed contiguous chunk'
@@ -1083,7 +1084,9 @@ stream.pipe(process.stdout);
       } catch (error) {
         lastError = error;
         console.error(`Wrangler relay attempt ${attempt} failed: ${error.message}`);
-        await new Promise(resolve => setTimeout(resolve, Math.min(30000, 2000 * 2 ** (attempt - 1))));
+        await new Promise(resolve =>
+          setTimeout(resolve, Math.min(30000, 2000 * 2 ** (attempt - 1)))
+        );
       }
     }
     throw lastError;
@@ -1186,6 +1189,7 @@ stream.on('end', () => console.log(digest.digest('hex')));
 
 const remoteDownloadAndRestoreMacImageChunks = (manifest, image, args) => {
   const target = targetSshHost(image, args);
+  ensureManagedMacHostPython(target);
   const restorePath =
     normalizeString(args['target-path'] || args.path) || defaultMacRestorePath(image);
   const replace = args.replace === '1' || args.force === '1';
@@ -1672,7 +1676,9 @@ const restoreWindowsImage = (manifest, image, args) => {
       throw new Error(`Managed target device not found: ${targetDeviceId}`);
     }
     if (targetDevice.platform !== 'win' || targetDevice.runtimeTarget === 'host') {
-      throw new Error(`Managed target device must be a VM-backed Windows device: ${targetDeviceId}`);
+      throw new Error(
+        `Managed target device must be a VM-backed Windows device: ${targetDeviceId}`
+      );
     }
     if (normalizeString(targetDevice.vmName) !== normalizeString(image.vmName)) {
       throw new Error(
@@ -1714,11 +1720,7 @@ const restoreWindowsImage = (manifest, image, args) => {
     // Resolve the default on the Hyper-V host, whose CPU topology may differ
     // from the machine running this command. An explicit processor count still
     // wins for hosts that need a fixed allocation.
-    processorCount: parsePositiveIntegerOption(
-      args['processor-count'],
-      'processor-count',
-      0
-    ),
+    processorCount: parsePositiveIntegerOption(args['processor-count'], 'processor-count', 0),
     hostProcessorReserve: parsePositiveIntegerOption(
       args['host-processor-reserve'],
       'host-processor-reserve',
@@ -2214,9 +2216,9 @@ const restoreImages = (manifest, images, args) => {
           ? ['--host-id', hostId]
           : targetDeviceId
             ? ['--device-id', targetDeviceId]
-          : deviceId
-            ? ['--device-id', deviceId]
-            : [];
+            : deviceId
+              ? ['--device-id', deviceId]
+              : [];
     if (bootstrapArgs.length === 0) {
       throw new Error(
         platform === 'mac'

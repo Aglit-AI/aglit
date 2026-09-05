@@ -873,6 +873,13 @@ run_managed_guest_shell() {
   quoted_vm="$(shell_quote "$vm_name")"
   quoted_command="$(shell_quote "$guest_command")"
 
+  if [[ -z "$guest_dns" ]]; then
+    guest_dns="$(
+      run_host_shell "PATH=\"\$HOME/.local/bin:\$PATH\" tart ip $quoted_vm" 2>/dev/null \
+        | tail -n 1 | tr -d '[:space:]'
+    )"
+  fi
+
   if [[ -n "$guest_dns" ]]; then
     local quoted_endpoint
     quoted_endpoint="$(shell_quote "admin@$guest_dns")"
@@ -2181,19 +2188,38 @@ if [[ "$HOST_TARGET_COUNT" != "0" ]]; then
 fi
 
 echo "Deploying from host into managed guest VMs..."
+if [[ "$HOST_LOCAL_MODE" != "1" ]]; then
+  echo "Ensuring managed host has a user-space python3 (not the Xcode CLT stub)..."
+  ssh "${SSH_BASE_ARGS[@]}" "$TAILSCALE_HOST" 'bash -s' \
+    < "$ROOT_DIR/scripts/deploy/ensure-managed-mac-host-python.sh"
+fi
 host_fanout_python="$host_payload_app/Contents/Resources/python-standalone/python/bin/python3.11"
 if [[ "$HOST_LOCAL_MODE" != "1" ]]; then
   host_fanout_python="$(
     run_host_shell '
-if [ -x "$HOME/.local/bin/python3" ]; then
-  printf "%s" "$HOME/.local/bin/python3"
-elif [ -x /opt/homebrew/bin/python3 ]; then
-  printf "%s" /opt/homebrew/bin/python3
-elif [ -x /usr/local/bin/python3 ]; then
-  printf "%s" /usr/local/bin/python3
-else
-  printf "%s" /usr/bin/python3
-fi
+python_usable() {
+  bin="$1"
+  [ -x "$bin" ] || return 1
+  case "$bin" in
+    /usr/bin/python3|/usr/bin/python)
+      xcode-select -p >/dev/null 2>&1 || return 1
+      ;;
+  esac
+  out="$("$bin" -c "import ssl,sys; print(sys.version_info[0])" 2>/dev/null)" || return 1
+  [ "$out" = "3" ]
+}
+for candidate in \
+  "$HOME/.local/bin/python3" \
+  "$HOME/.local/opt/python-3.12/bin/python3" \
+  /opt/homebrew/bin/python3 \
+  /usr/local/bin/python3; do
+  if python_usable "$candidate"; then
+    printf "%s" "$candidate"
+    exit 0
+  fi
+done
+echo "No usable managed-host python3 found after bootstrap. Expected ~/.local/bin/python3." >&2
+exit 1
 '
   )"
 elif [[ ! -x "$host_fanout_python" ]]; then
@@ -2859,7 +2885,16 @@ def q(value):
     return shlex.quote(value)
 
 def tart_get(vm_name):
-    result = run([tart, 'get', vm_name, '--format', 'json'])
+    try:
+        result = run([tart, 'get', vm_name, '--format', 'json'])
+    except RuntimeError as exc:
+        if 'does not exist' in str(exc):
+            raise RuntimeError(
+                f'Tart VM {vm_name!r} does not exist on this managed host. '
+                'Restore the Aglit-captured image first: '
+                'pnpm run bootstrap:managed-mac -- --target-host <host>'
+            ) from exc
+        raise
     return json.loads(result.stdout.decode('utf-8'))
 
 def sync_vm_guest_time(vm_name):
@@ -3067,12 +3102,20 @@ def ensure_vm_running(vm_name):
                 timeout=GUEST_METADATA_TIMEOUT_SECONDS,
             )
             return
-        except Exception as exc:
-            raise RuntimeError(
-                f'Tart VM "{vm_name}" is running but the guest agent is unreachable; '
-                f'refusing to restart or repair a running VM during deploy. '
-                f'Recover the guest agent out-of-band, then rerun deploy: {exc}'
-            ) from exc
+        except Exception as exec_exc:
+            try:
+                tart_shell(vm_name, 'true', timeout=GUEST_METADATA_TIMEOUT_SECONDS)
+                print(
+                    f'Tart exec is unreachable for {vm_name}; guest SSH via tart ip succeeded, continuing deploy',
+                    file=sys.stderr,
+                )
+                return
+            except Exception as shell_exc:
+                raise RuntimeError(
+                    f'Tart VM "{vm_name}" is running but the guest agent is unreachable; '
+                    f'refusing to restart or repair a running VM during deploy. '
+                    f'Recover the guest agent out-of-band, then rerun deploy: {exec_exc}'
+                ) from shell_exc
     raise RuntimeError(f'Tart VM "{vm_name}" is not running; refusing to start VM during deploy.')
 
 def ensure_vm_display(vm_name):
@@ -3105,7 +3148,9 @@ def ensure_vm_launcher_display(vm_name):
 set -euo pipefail
 
 # launchd uses a minimal PATH; Tart locates the Softnet helper by name.
-export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+# ~/.local/bin holds the user-space CPython bootstrap installs so hosts without
+# Xcode CLT do not invoke the /usr/bin/python3 stub.
+export PATH="${{HOME}}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 vm_name="${{AGLIT_TART_VM_NAME:-{vm_name}}}"
 vm_display="${{AGLIT_TART_VM_DISPLAY:-{capture_display}}}"
@@ -3156,7 +3201,7 @@ target_cpu() {{
 }}
 
 vm_state() {{
-  "$tart_bin" get "$vm_name" --format json 2>/dev/null | /usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin).get("State") or "")' 2>/dev/null || true
+  "$tart_bin" get "$vm_name" --format json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("State") or "")' 2>/dev/null || true
 }}
 
 while true; do
@@ -3379,9 +3424,20 @@ def ensure_guest_display_capture_ready(vm_name):
 
 def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=True):
     ssh_target = guest_supervisor_ssh_targets.get(vm_name) if 'guest_supervisor_ssh_targets' in globals() else None
+    if ssh_target and '@' not in str(ssh_target):
+        ssh_target = f'admin@{ssh_target}'
+    if not ssh_target:
+        # tart exec uses a vsock gRPC socket that can die while the guest stays up.
+        # tart ip still works in that state; SSH to the vmnet address is the durable shell.
+        try:
+            ip_result = run([tart, 'ip', vm_name], timeout=8, check=False)
+            raw = ip_result.stdout.decode('utf-8', 'replace').strip() if ip_result.stdout else ''
+            ip = raw.splitlines()[-1].strip() if raw else ''
+            if ip.count('.') == 3 and all(part.isdigit() and 0 <= int(part) <= 255 for part in ip.split('.')):
+                ssh_target = f'admin@{ip}'
+        except Exception:
+            ssh_target = None
     if ssh_target:
-        if '@' not in ssh_target:
-            ssh_target = f'admin@{ssh_target}'
         try:
             encoded_command = base64.b64encode(shell_command.encode('utf-8')).decode('ascii')
             runner = (
@@ -3404,14 +3460,10 @@ def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=
                 check=check,
             )
         except Exception as exc:
-            # The remote shell can keep running after the local SSH client times out. Retrying the
-            # same mutation through Tart races two transports against one candidate directory and
-            # can delete files after they were verified. Fail this attempt and let the serialized
-            # deploy lock govern a later retry.
-            raise RuntimeError(
-                f'direct guest shell failed for {vm_name} via {ssh_target}; refusing concurrent '
-                f'Tart fallback: {exc}'
-            ) from exc
+            print(
+                f'direct guest shell failed for {vm_name} via {ssh_target}: {exc}; falling back to tart exec',
+                file=sys.stderr,
+            )
     tart_exec_args = [tart, 'exec']
     if input_bytes is not None:
         tart_exec_args.append('-i')
@@ -7433,7 +7485,16 @@ def q(value):
     return shlex.quote(value)
 
 def tart_get(vm_name):
-    result = run([tart, 'get', vm_name, '--format', 'json'])
+    try:
+        result = run([tart, 'get', vm_name, '--format', 'json'])
+    except RuntimeError as exc:
+        if 'does not exist' in str(exc):
+            raise RuntimeError(
+                f'Tart VM {vm_name!r} does not exist on this managed host. '
+                'Restore the Aglit-captured image first: '
+                'pnpm run bootstrap:managed-mac -- --target-host <host>'
+            ) from exc
+        raise
     return json.loads(result.stdout.decode('utf-8'))
 
 def reserve_tcp_port():
@@ -7626,12 +7687,20 @@ def ensure_vm_running(vm_name):
                 timeout=GUEST_METADATA_TIMEOUT_SECONDS,
             )
             return
-        except Exception as exc:
-            raise RuntimeError(
-                f'Tart VM "{vm_name}" is running but the guest agent is unreachable; '
-                f'refusing to restart or repair a running VM during deploy. '
-                f'Recover the guest agent out-of-band, then rerun deploy: {exc}'
-            ) from exc
+        except Exception as exec_exc:
+            try:
+                tart_shell(vm_name, 'true', timeout=GUEST_METADATA_TIMEOUT_SECONDS)
+                print(
+                    f'Tart exec is unreachable for {vm_name}; guest SSH via tart ip succeeded, continuing deploy',
+                    file=sys.stderr,
+                )
+                return
+            except Exception as shell_exc:
+                raise RuntimeError(
+                    f'Tart VM "{vm_name}" is running but the guest agent is unreachable; '
+                    f'refusing to restart or repair a running VM during deploy. '
+                    f'Recover the guest agent out-of-band, then rerun deploy: {exec_exc}'
+                ) from shell_exc
     raise RuntimeError(f'Tart VM "{vm_name}" is not running; refusing to start VM during deploy.')
 
 def ensure_vm_display(vm_name):
@@ -7664,7 +7733,9 @@ def ensure_vm_launcher_display(vm_name):
 set -euo pipefail
 
 # launchd uses a minimal PATH; Tart locates the Softnet helper by name.
-export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+# ~/.local/bin holds the user-space CPython bootstrap installs so hosts without
+# Xcode CLT do not invoke the /usr/bin/python3 stub.
+export PATH="${{HOME}}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 vm_name="${{AGLIT_TART_VM_NAME:-{vm_name}}}"
 vm_display="${{AGLIT_TART_VM_DISPLAY:-{capture_display}}}"
@@ -7715,7 +7786,7 @@ target_cpu() {{
 }}
 
 vm_state() {{
-  "$tart_bin" get "$vm_name" --format json 2>/dev/null | /usr/bin/python3 -c 'import json,sys; print(json.load(sys.stdin).get("State") or "")' 2>/dev/null || true
+  "$tart_bin" get "$vm_name" --format json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("State") or "")' 2>/dev/null || true
 }}
 
 while true; do
@@ -7938,9 +8009,20 @@ def ensure_guest_display_capture_ready(vm_name):
 
 def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=True):
     ssh_target = guest_supervisor_ssh_targets.get(vm_name) if 'guest_supervisor_ssh_targets' in globals() else None
+    if ssh_target and '@' not in str(ssh_target):
+        ssh_target = f'admin@{ssh_target}'
+    if not ssh_target:
+        # tart exec uses a vsock gRPC socket that can die while the guest stays up.
+        # tart ip still works in that state; SSH to the vmnet address is the durable shell.
+        try:
+            ip_result = run([tart, 'ip', vm_name], timeout=8, check=False)
+            raw = ip_result.stdout.decode('utf-8', 'replace').strip() if ip_result.stdout else ''
+            ip = raw.splitlines()[-1].strip() if raw else ''
+            if ip.count('.') == 3 and all(part.isdigit() and 0 <= int(part) <= 255 for part in ip.split('.')):
+                ssh_target = f'admin@{ip}'
+        except Exception:
+            ssh_target = None
     if ssh_target:
-        if '@' not in ssh_target:
-            ssh_target = f'admin@{ssh_target}'
         try:
             encoded_command = base64.b64encode(shell_command.encode('utf-8')).decode('ascii')
             runner = (
@@ -7963,14 +8045,10 @@ def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=
                 check=check,
             )
         except Exception as exc:
-            # The remote shell can keep running after the local SSH client times out. Retrying the
-            # same mutation through Tart races two transports against one candidate directory and
-            # can delete files after they were verified. Fail this attempt and let the serialized
-            # deploy lock govern a later retry.
-            raise RuntimeError(
-                f'direct guest shell failed for {vm_name} via {ssh_target}; refusing concurrent '
-                f'Tart fallback: {exc}'
-            ) from exc
+            print(
+                f'direct guest shell failed for {vm_name} via {ssh_target}: {exc}; falling back to tart exec',
+                file=sys.stderr,
+            )
     tart_exec_args = [tart, 'exec']
     if input_bytes is not None:
         tart_exec_args.append('-i')

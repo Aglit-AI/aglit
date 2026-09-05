@@ -358,6 +358,29 @@ test('managed LaunchAgent fallback probe is self-contained', () => {
   }
 });
 
+test('managed Mac bootstrap installs user-space python instead of the Xcode CLT stub', () => {
+  const ensureScript = fs.readFileSync(
+    path.join(repoRoot, 'scripts/deploy/ensure-managed-mac-host-python.sh'),
+    'utf8'
+  );
+  const vmImagesScript = fs.readFileSync(
+    path.join(repoRoot, 'packages/vms/scripts/vm-images.mjs'),
+    'utf8'
+  );
+  assert.match(ensureScript, /python-build-standalone/);
+  assert.match(ensureScript, /\.local\/opt\/python-3\.12/);
+  assert.match(ensureScript, /xcode-select -p/);
+  assert.match(macBootstrapScript, /ensure-managed-mac-host-python\.sh/);
+  assert.match(macDeployScript, /ensure-managed-mac-host-python\.sh/);
+  assert.match(macDeployScript, /No usable managed-host python3 found after bootstrap/);
+  assert.doesNotMatch(macDeployScript, /else\n\s+printf "%s" \/usr\/bin\/python3/);
+  assert.match(macDeployScript, /\$\{\{HOME\}\}\/\.local\/bin:\/opt\/homebrew\/bin/);
+  assert.match(vmImagesScript, /ensureManagedMacHostPython/);
+  assert.match(vmImagesScript, /PATH=\$HOME\/\.local\/bin:/);
+  assert.match(macBootstrapScript, /require_restored_guest_vms/);
+  assert.match(macDeployScript, /pnpm run bootstrap:managed-mac -- --target-host/);
+});
+
 test('managed Tart guests prefer a verified local host gateway over DERP', () => {
   assert.match(macDeployScript, /RUNNING_INSIDE_TART_GUEST.*== "1"/);
   assert.match(macDeployScript, /route -n get default/);
@@ -700,7 +723,9 @@ test('managed guest shell is SSH-first with Tart fallback', () => {
     assert.match(definition, /encoded_command = base64\.b64encode/);
     assert.match(definition, /subprocess\.run\(\[\"\/bin\/sh\", \"-lc\", command\]/);
     assert.match(definition, /falling back to tart exec/);
-    assert.match(definition, /\[tart, 'exec', vm_name/);
+    assert.match(definition, /tart, 'ip', vm_name/);
+    assert.match(definition, /\[tart, 'exec'\]/);
+    assert.match(definition, /tart_exec_args.extend\(\[vm_name/);
   }
 });
 
@@ -1141,8 +1166,8 @@ test('managed mac Tart readiness bypasses guest SSH routing', () => {
   assert.equal(readinessChecks?.length, 2);
   for (const readiness of readinessChecks) {
     assert.match(readiness, /\[tart, 'exec', vm_name, '\/bin\/sh', '-lc', 'true'\]/);
+    assert.match(readiness, /tart_shell\(vm_name, 'true'/);
     assert.match(readiness, /timeout=GUEST_METADATA_TIMEOUT_SECONDS/);
-    assert.doesNotMatch(readiness, /tart_shell\(vm_name, 'true'/);
   }
 });
 
