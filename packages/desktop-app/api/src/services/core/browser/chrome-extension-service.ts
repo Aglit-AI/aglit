@@ -291,6 +291,10 @@ export class ChromeExtensionService {
   private readonly nativeHostPortCanonicalizationIntervalMs = 5000;
   private readonly nativeMessageMaxAttempts = 2;
   private readonly nativeMessageRetryBaseBackoffMs = 250;
+  // Keep the default below the tool soft-timeout. Title/href probes after every
+  // screenshot used the 45s ceiling and serialized behind the next browser action.
+  static readonly DEFAULT_EXECUTE_JAVASCRIPT_TIMEOUT_MS = 8_000;
+  static readonly PROBE_EXECUTE_JAVASCRIPT_TIMEOUT_MS = 2_000;
   private lastChromeWindowBootstrapAttemptMs = 0;
   private readonly chromeWindowBootstrapCooldownMs = 60000;
   private readonly serializedTabOperations = new Map<string, Promise<void>>();
@@ -375,30 +379,20 @@ export class ChromeExtensionService {
 
   private isSafeNativeMessageRetry(message: any): boolean {
     const type = typeof message?.type === 'string' ? message.type : '';
-    // Native-extension messages carry a stable clientRequestId. The extension side deduplicates
-    // by clientRequestId+type, so one retry is safe even for CDP-driven click/type commands.
+    // Click/type/screenshot/eval sit on the execute-tool hot path. Retrying a 5-10s
+    // native timeout doubles every action past 10s even when the host is healthy.
+    // Only retry idempotent reads and tab lifecycle that the extension dedupes.
     return (
       type === 'ping' ||
       type === 'status' ||
       type === 'listTabs' ||
-      type === 'getPageInfo' ||
       type === 'getNetworkLogs' ||
       type === 'getDownloadProgress' ||
       type === 'setNetworkPolicy' ||
-      type === 'executeScript' ||
-      type === 'evalRuntime' ||
-      type === 'captureScreenshot' ||
-      type === 'setFileInputFiles' ||
-      type === 'dispatchMouseClick' ||
-      type === 'dispatchMouseWheel' ||
-      type === 'insertText' ||
-      type === 'dispatchKeyEvent' ||
-      type === 'sendDebuggerCommand' ||
       type === 'navigateTab' ||
       type === 'openTab' ||
       type === 'closeTab' ||
-      type === 'switchTab' ||
-      type === 'download'
+      type === 'switchTab'
     );
   }
 
@@ -1227,7 +1221,7 @@ export class ChromeExtensionService {
       const timeoutMs =
         typeof options?.timeoutMs === 'number' && Number.isFinite(options.timeoutMs)
           ? Math.min(Math.max(Math.trunc(options.timeoutMs), 1000), 60000)
-          : 45000;
+          : ChromeExtensionService.DEFAULT_EXECUTE_JAVASCRIPT_TIMEOUT_MS;
       const executeMessage = {
         type: 'executeScript',
         code,
@@ -1432,6 +1426,7 @@ export class ChromeExtensionService {
   async getPageInfo(options?: {
     tabId?: number;
     skipAvailabilityCheck?: boolean;
+    timeoutMs?: number;
   }): Promise<{ title?: string; url?: string } | null> {
     try {
       const available = await this.ensureAvailable(options);
@@ -1439,9 +1434,13 @@ export class ChromeExtensionService {
         return null;
       }
 
+      const timeoutMs =
+        typeof options?.timeoutMs === 'number' && Number.isFinite(options.timeoutMs)
+          ? Math.min(Math.max(Math.trunc(options.timeoutMs), 250), 5000)
+          : 1500;
       const response = await this.sendNativeMessage(
         { type: 'getPageInfo', tabId: options?.tabId },
-        5000
+        timeoutMs
       );
       if (response.ok) {
         return {
@@ -3340,7 +3339,7 @@ export class ChromeExtensionService {
               button: options.button,
               clickCount: options.clickCount,
             },
-            10000
+            3000
           )
       );
 

@@ -659,6 +659,23 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
     const withIdentity = service.ensureNativeMessageRequestIdentity({ type: 'openTab' });
     expect(typeof withIdentity.clientRequestId).toBe('string');
     expect(withIdentity.clientRequestId.length).toBeGreaterThan(0);
+
+    expect(
+      service.isSafeNativeMessageRetry({
+        type: 'executeScript',
+        timeoutMs: ChromeExtensionService.PROBE_EXECUTE_JAVASCRIPT_TIMEOUT_MS,
+        code: 'document.title',
+      })
+    ).toBe(false);
+    expect(
+      service.isSafeNativeMessageRetry({
+        type: 'executeScript',
+        timeoutMs: ChromeExtensionService.DEFAULT_EXECUTE_JAVASCRIPT_TIMEOUT_MS,
+        code: 'document.title',
+      })
+    ).toBe(false);
+    expect(service.isSafeNativeMessageRetry({ type: 'captureScreenshot' })).toBe(false);
+    expect(service.isSafeNativeMessageRetry({ type: 'dispatchMouseClick' })).toBe(false);
   });
 
   it('includes the unpacked extension when building Linux Chrome bootstrap args', () => {
@@ -876,7 +893,7 @@ describe('ChromeExtensionService cross-install native host fallback', () => {
         type: 'executeScript',
         tabId: 123,
       }),
-      45000
+      ChromeExtensionService.DEFAULT_EXECUTE_JAVASCRIPT_TIMEOUT_MS
     );
   });
 

@@ -84,10 +84,14 @@ describe('BrowserAutomationService live stream presentation', () => {
         .fn()
         .mockResolvedValue({ success: true, dataUrl: 'data:image/png;base64,AA==' }),
       executeJavaScript: jest.fn(),
+      getPageInfo: jest.fn().mockResolvedValue({
+        title: 'ChatGPT',
+        url: 'https://chatgpt.com/c/example',
+      }),
     };
     service.getPageInfo = jest.fn().mockResolvedValue({
-      title: 'ChatGPT',
-      url: 'https://chatgpt.com/c/example',
+      title: 'unused',
+      url: 'https://example.invalid',
     });
     service.toSessionAssetUri = jest
       .fn()
@@ -106,6 +110,9 @@ describe('BrowserAutomationService live stream presentation', () => {
 
     await service.captureExtensionLiveFrameNow('session-1', 'agent-1', '17', 'click');
 
+    expect(service.chromeExtensionService.executeJavaScript).not.toHaveBeenCalled();
+    expect(service.chromeExtensionService.getPageInfo).toHaveBeenCalledTimes(1);
+    expect(service.getPageInfo).not.toHaveBeenCalled();
     expect(publishEvent).toHaveBeenCalledWith(
       'agent-1',
       'session-1',

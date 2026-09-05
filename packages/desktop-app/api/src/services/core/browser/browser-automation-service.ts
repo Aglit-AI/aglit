@@ -645,6 +645,75 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     };
   }
 
+  private async probeExtensionPagePresentation(
+    tabId: number,
+    controllerMetadata?: Record<string, unknown>
+  ): Promise<{
+    title?: string;
+    href?: string;
+    siteName?: string;
+    faviconUrl?: string;
+  } | null> {
+    try {
+      const result = await this.chromeExtensionService.executeJavaScript(
+        `(() => {
+          const firstContent = (selectors) => {
+            for (const selector of selectors) {
+              const element = document.querySelector(selector);
+              const raw = element?.getAttribute?.('content') ?? element?.textContent ?? '';
+              const value = typeof raw === 'string' ? raw.trim() : '';
+              if (value) return value;
+            }
+            return '';
+          };
+          const firstHref = (selectors) => {
+            for (const selector of selectors) {
+              const element = document.querySelector(selector);
+              const raw = element?.getAttribute?.('href') ?? '';
+              const value = typeof raw === 'string' ? raw.trim() : '';
+              if (value) return new URL(value, location.href).toString();
+            }
+            return '';
+          };
+          return {
+            title: typeof document.title === 'string' ? document.title : '',
+            href: typeof location.href === 'string' ? location.href : '',
+            siteName: firstContent([
+              'meta[property="og:site_name"]',
+              'meta[name="application-name"]',
+              'meta[name="apple-mobile-web-app-title"]'
+            ]),
+            faviconUrl: firstHref([
+              'link[rel="apple-touch-icon"]',
+              'link[rel="mask-icon"]',
+              'link[rel="shortcut icon"]',
+              'link[rel="icon"]'
+            ])
+          };
+        })()`,
+        this.withExtensionAvailability({
+          ...(controllerMetadata ?? {}),
+          tabId,
+          timeoutMs: ChromeExtensionService.PROBE_EXECUTE_JAVASCRIPT_TIMEOUT_MS,
+        })
+      );
+      if (!result.success || !result.result || typeof result.result !== 'object') {
+        return null;
+      }
+      const probed = result.result as Record<string, unknown>;
+      const trim = (value: unknown): string | undefined =>
+        typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
+      return {
+        title: trim(probed.title),
+        href: trim(probed.href),
+        siteName: trim(probed.siteName),
+        faviconUrl: trim(probed.faviconUrl),
+      };
+    } catch {
+      return null;
+    }
+  }
+
   private async resolveStandardBrowserSiteMetadata(
     sessionId: string
   ): Promise<StandardBrowserSiteMetadata | null> {
@@ -655,60 +724,14 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       if (extensionSession?.browserType === 'safari' || typeof tabId !== 'number') {
         return null;
       }
-      try {
-        const result = await this.chromeExtensionService.executeJavaScript(
-          `(() => {
-            const firstContent = (selectors) => {
-              for (const selector of selectors) {
-                const element = document.querySelector(selector);
-                const raw = element?.getAttribute?.('content') ?? element?.textContent ?? '';
-                const value = typeof raw === 'string' ? raw.trim() : '';
-                if (value) return value;
-              }
-              return '';
-            };
-            const firstHref = (selectors) => {
-              for (const selector of selectors) {
-                const element = document.querySelector(selector);
-                const raw = element?.getAttribute?.('href') ?? '';
-                const value = typeof raw === 'string' ? raw.trim() : '';
-                if (value) return new URL(value, location.href).toString();
-              }
-              return '';
-            };
-            return {
-              siteName: firstContent([
-                'meta[property="og:site_name"]',
-                'meta[name="application-name"]',
-                'meta[name="apple-mobile-web-app-title"]'
-              ]),
-              faviconUrl: firstHref([
-                'link[rel="apple-touch-icon"]',
-                'link[rel="mask-icon"]',
-                'link[rel="shortcut icon"]',
-                'link[rel="icon"]'
-              ])
-            };
-          })()`,
-          { tabId, skipAvailabilityCheck: true }
-        );
-        if (result.success && result.result && typeof result.result === 'object') {
-          const metadata = result.result as Record<string, unknown>;
-          return {
-            siteName:
-              typeof metadata.siteName === 'string' && metadata.siteName.trim().length > 0
-                ? metadata.siteName.trim()
-                : undefined,
-            faviconUrl:
-              typeof metadata.faviconUrl === 'string' && metadata.faviconUrl.trim().length > 0
-                ? metadata.faviconUrl.trim()
-                : undefined,
-          };
-        }
-      } catch {
+      const probed = await this.probeExtensionPagePresentation(tabId);
+      if (!probed) {
         return null;
       }
-      return null;
+      return {
+        siteName: probed.siteName,
+        faviconUrl: probed.faviconUrl,
+      };
     }
 
     const page = this.getSession(sessionId)?.page;
@@ -5027,49 +5050,16 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
 
         let pageTitle: string | undefined;
         let pageUrl: string | undefined;
-
         if (extensionSession?.browserType !== 'safari' && typeof extensionTabId === 'number') {
-          try {
-            const result = await this.chromeExtensionService.executeJavaScript(
-              'document.title',
-              this.withExtensionAvailability({
-                ...controllerMetadata,
-                tabId: extensionTabId,
-              })
-            );
-            if (result.success && typeof result.result === 'string') {
-              pageTitle = result.result;
-            }
-          } catch {
-            // Ignore fallback failures.
-          }
-          try {
-            const result = await this.chromeExtensionService.executeJavaScript(
-              'location.href',
-              this.withExtensionAvailability({
-                ...controllerMetadata,
-                tabId: extensionTabId,
-              })
-            );
-            if (result.success && typeof result.result === 'string') {
-              pageUrl = result.result;
-            }
-          } catch {
-            // Ignore fallback failures.
-          }
+          const pageInfo = await this.chromeExtensionService.getPageInfo({
+            tabId: extensionTabId,
+            skipAvailabilityCheck: true,
+            timeoutMs: 1_500,
+          });
+          pageTitle = typeof pageInfo?.title === 'string' ? pageInfo.title : undefined;
+          pageUrl = typeof pageInfo?.url === 'string' ? pageInfo.url : undefined;
         }
-
-        if (!pageTitle || !pageUrl) {
-          try {
-            const info = await this.getPageInfo(sessionId);
-            pageTitle = pageTitle ?? info?.title;
-            pageUrl = pageUrl ?? info?.url;
-          } catch {
-            pageTitle = pageTitle ?? undefined;
-          }
-        }
-
-        const standardSiteMetadata = await this.resolveStandardBrowserSiteMetadata(sessionId);
+        const standardSiteMetadata: StandardBrowserSiteMetadata | null = null;
 
         const browserType = extensionSession?.browserType ?? 'chrome';
         const { appId, appName, appIcon, tabName, windowName } =
