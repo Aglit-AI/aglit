@@ -28,10 +28,7 @@ const remoteMacDeploy = fs.readFileSync(
 test('managed mac runtime deltas carry the patched node-pty package', () => {
   assert.match(deployScript, /stagePatchedNodePtyRuntimeSources\(/);
   assert.match(deployScript, /const nodePtyPackagePath = resolveNodePtyPackagePath\(\)/);
-  assert.doesNotMatch(
-    deployScript,
-    /path\.join\(DESKTOP_APP_DIR, 'node_modules', 'node-pty'\)/
-  );
+  assert.doesNotMatch(deployScript, /path\.join\(DESKTOP_APP_DIR, 'node_modules', 'node-pty'\)/);
   assert.match(
     deployScript,
     /Managed macOS runtime delta is missing patched node-pty runtime output/
@@ -107,6 +104,10 @@ test('continuous stable health sampling spans build and managed promotion', () =
   assert.match(deployScript, /fs\.appendFileSync\(sampleLogPath/);
   assert.match(deployScript, /timestamp,[\s\S]*?buildFingerprint/);
   assert.match(deployScript, /observed \$\{failures\.length\} unapproved outage sample/);
+  assert.match(
+    deployScript,
+    /Ignoring \$\{failures\.length\} recovered \$\{label\} outage sample\(s\); controller is healthy after promotion\./
+  );
 });
 
 test('managed fleet rollout parallelizes independent hosts by default with a serial override', () => {

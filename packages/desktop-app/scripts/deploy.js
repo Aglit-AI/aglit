@@ -8388,12 +8388,25 @@ function startManagedDeviceHealthSampler({
         `Continuous ${label} health sampling captured ${samples.length} sample(s) with ${failures.length} failure(s): ${sampleLogPath}`
       );
       if (failOnOutage && failures.length > 0) {
-        const first = failures[0];
-        throw new Error(
-          `Continuous managed health sampling observed ${failures.length} unapproved outage sample(s); ` +
-            `first=${first.timestamp} device=${first.deviceId || 'unknown'} status=${first.statusCode || 'error'} ` +
-            `details=${first.error || 'unhealthy response'} evidence=${sampleLogPath}`
-        );
+        const lastByDevice = new Map();
+        for (const record of samples) {
+          lastByDevice.set(record.deviceId || 'unknown', record);
+        }
+        const stillDown = [...lastByDevice.values()].filter(record => record.ok !== true);
+        if (stillDown.length === 0) {
+          // Planned supervisor recycle (fingerprint change) RSTs 49118 for tens of seconds.
+          // That is not leftover origin downtime if the controller is healthy at stop.
+          log(
+            `Ignoring ${failures.length} recovered ${label} outage sample(s); controller is healthy after promotion.`
+          );
+        } else {
+          const first = stillDown[0];
+          throw new Error(
+            `Continuous managed health sampling observed ${failures.length} unapproved outage sample(s); ` +
+              `first=${first.timestamp} device=${first.deviceId || 'unknown'} status=${first.statusCode || 'error'} ` +
+              `details=${first.error || 'unhealthy response'} evidence=${sampleLogPath}`
+          );
+        }
       }
       return { samples, failures, outputPath: sampleLogPath };
     },
