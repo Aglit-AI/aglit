@@ -679,10 +679,21 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
         },
       ],
     });
+    let hangNextRefresh = false;
+    let resolveRefresh: (() => void) | null = null;
+    const onRefreshDevices = jest.fn<() => Promise<void>>(() => {
+      if (!hangNextRefresh) {
+        return Promise.resolve();
+      }
+      return new Promise<void>(resolve => {
+        resolveRefresh = resolve;
+      });
+    });
     const selector = (devices: RemoteHeaderDeviceOption[], workspaces: AglitWorkspace[]) => (
       <RemoteWorkspaceDeviceSelector
         devices={devices}
         selectedDeviceId={agle.deviceId}
+        onRefreshDevices={onRefreshDevices}
         onSelectDevice={jest.fn()}
         workspaces={workspaces}
         selectedWorkspaceId={workspace.id}
@@ -694,6 +705,7 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
 
     const { host, rerender, cleanup } = await renderSelector(selector([agle, iris], [workspace]));
 
+    hangNextRefresh = true;
     await act(async () => {
       host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]')?.click();
     });
@@ -706,6 +718,14 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
     expect(host.textContent).toContain('Employees');
     expect(host.textContent).toContain('Agle');
     expect(host.textContent).toContain('Iris');
+
+    await act(async () => {
+      resolveRefresh?.();
+    });
+
+    expect(host.textContent).toContain('Employees');
+    expect(host.textContent).toContain('Agle');
+    expect(host.textContent).not.toContain('Iris');
 
     await cleanup();
   });
@@ -762,11 +782,11 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]')?.click();
     });
 
-    expect(onRefreshDevices).toHaveBeenCalledTimes(1);
-    expect(onRefresh).toHaveBeenCalledTimes(1);
-    expect(host.querySelector('button[aria-label="Select employee"]')?.getAttribute('aria-expanded')).toBe(
-      'true'
-    );
+    expect(onRefreshDevices).toHaveBeenCalledTimes(2);
+    expect(onRefresh).toHaveBeenCalledTimes(2);
+    expect(
+      host.querySelector('button[aria-label="Select employee"]')?.getAttribute('aria-expanded')
+    ).toBe('true');
     expect(host.textContent).toContain('Employees');
     expect(host.textContent).toContain('Iris');
 
@@ -774,9 +794,74 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]')?.click();
     });
 
-    expect(host.querySelector('button[aria-label="Select employee"]')?.getAttribute('aria-expanded')).toBe(
-      'false'
+    expect(
+      host.querySelector('button[aria-label="Select employee"]')?.getAttribute('aria-expanded')
+    ).toBe('false');
+    expect(host.textContent).toContain('Iris');
+
+    await cleanup();
+  });
+
+  it('applies a background employee list update while the menu is open', async () => {
+    const workspace = createWorkspace({
+      id: '5c380cb04542b8c3a1d56ae108cd7c7d',
+      label: 'Aglit',
+      slug: 'aglit-workspace',
+      companyId: 'aglit.ai',
+      companyName: 'Aglit AI',
+      primaryAssistantName: 'Agle',
+    });
+    const agle = createManagedDevice({
+      deviceId: '6274c588cc041450',
+      deviceName: 'Agle',
+      managedWorkspaces: [
+        {
+          workspaceId: workspace.id,
+          slug: workspace.slug,
+          companyId: 'aglit.ai',
+          companyName: 'Aglit AI',
+        },
+      ],
+    });
+    const iris = createManagedDevice({
+      deviceId: '7ff0961a4b103a28',
+      deviceName: 'Iris',
+      managedWorkspaces: [
+        {
+          workspaceId: workspace.id,
+          slug: workspace.slug,
+          companyId: 'aglit.ai',
+          companyName: 'Aglit AI',
+        },
+      ],
+    });
+    const selector = (devices: RemoteHeaderDeviceOption[]) => (
+      <RemoteWorkspaceDeviceSelector
+        devices={devices}
+        selectedDeviceId={agle.deviceId}
+        onSelectDevice={jest.fn()}
+        workspaces={[workspace]}
+        selectedWorkspaceId={workspace.id}
+        onSelectWorkspace={jest.fn()}
+        flattenWorkspaces={true}
+      />
     );
+
+    const { host, rerender, cleanup } = await renderSelector(selector([agle]));
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]')?.click();
+    });
+
+    expect(host.textContent).toContain('Employees');
+    expect(host.textContent).toContain('Agle');
+    expect(host.textContent).not.toContain('Iris');
+
+    await rerender(selector([agle, iris]));
+
+    expect(
+      host.querySelector('button[aria-label="Select employee"]')?.getAttribute('aria-expanded')
+    ).toBe('true');
     expect(host.textContent).toContain('Iris');
 
     await cleanup();
@@ -835,9 +920,9 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]')?.click();
     });
 
-    expect(host.querySelector('button[aria-label="Select employee"]')?.getAttribute('aria-expanded')).toBe(
-      'true'
-    );
+    expect(
+      host.querySelector('button[aria-label="Select employee"]')?.getAttribute('aria-expanded')
+    ).toBe('true');
     expect(host.textContent).toContain('Iris');
     expect(resolveRefresh).toEqual(expect.any(Function));
     await act(async () => {

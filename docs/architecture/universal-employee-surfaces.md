@@ -33,7 +33,7 @@ sequenceDiagram
 
 ## Header employee selector
 
-The hosted employee dropdown reads the authorized device inventory once in memory for the current page lifetime. Opening the menu shows that cached list immediately, while a background refresh can update the cache without blocking render. A full browser reload starts a new fetch. The selector keeps the rendered employee rows mounted after the first load so later opens reuse the same list instead of rebuilding it on every click.
+Opening the hosted employee dropdown shows the in-memory employee list immediately so the menu does not wait on the network. Each open also refreshes that list in the background and applies the result without blocking render. In-flight refreshes are coalesced so a prefetch and a click do not stack duplicate requests; a click during prefetch queues one follow-up refresh. While that refresh is in flight, the open menu keeps the last complete rows so a temporary shrink does not flicker. After the refresh settles, the menu replaces those cached rows with the fresh employee list even if it is smaller. The selector keeps the rendered employee rows mounted after the first load so later opens reuse the same list instead of rebuilding it on every click.
 
 ## Mini chats
 

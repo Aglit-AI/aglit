@@ -74,7 +74,6 @@ type PendingEmployeeSelection = {
 };
 
 const DEVICE_OFFLINE_AFTER_MS = 5 * 60 * 1000;
-const SELECTOR_BACKGROUND_REFRESH_MS = 60 * 1000;
 const EMPLOYEE_SELECTION_PENDING_TIMEOUT_MS = 6000;
 const PERSONAL_DEVICE_NAME_RE =
   /^[A-Z][A-Za-z.'-]+(?:\s+[A-Z][A-Za-z.'-]+){0,2}['’]s\s+(?:MacBook|Mac|iMac|Windows|PC|Computer|Laptop|Desktop)\b/i;
@@ -828,7 +827,9 @@ export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDevice
   const containerRef = useRef<HTMLDivElement | null>(null);
   const pendingOpenFallbackTimerRef = useRef<number | null>(null);
   const pendingEmployeeSelectionTimerRef = useRef<number | null>(null);
-  const lastSelectorBackgroundRefreshAtRef = useRef(0);
+  const selectorRefreshInFlightRef = useRef(false);
+  const selectorRefreshQueuedRef = useRef(false);
+  const [selectorRefreshing, setSelectorRefreshing] = useState(false);
 
   useEscapeToClose(isOpen, () => setIsOpen(false), 1000);
 
@@ -1025,14 +1026,16 @@ export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDevice
     const previousOptions = lastNonEmptyFlattenedWorkspaceOptionsRef.current;
     const shouldKeepPreviousOpenOptions =
       isOpen &&
+      selectorRefreshing &&
       previousOptions.length > 0 &&
       flattenedWorkspaceOptions.length < previousOptions.length;
-    if (flattenedWorkspaceOptions.length > 0 && !shouldKeepPreviousOpenOptions) {
+    if (!shouldKeepPreviousOpenOptions) {
       lastNonEmptyFlattenedWorkspaceOptionsRef.current = flattenedWorkspaceOptions;
     }
-  }, [flattenedWorkspaceOptions, isOpen]);
+  }, [flattenedWorkspaceOptions, isOpen, selectorRefreshing]);
   const visibleFlattenedWorkspaceOptions =
     isOpen &&
+    selectorRefreshing &&
     flattenedWorkspaceOptions.length < lastNonEmptyFlattenedWorkspaceOptionsRef.current.length &&
     lastNonEmptyFlattenedWorkspaceOptionsRef.current.length > 0
       ? lastNonEmptyFlattenedWorkspaceOptionsRef.current
@@ -1087,12 +1090,23 @@ export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDevice
     if (typeof window === 'undefined') {
       return;
     }
-    const now = Date.now();
-    if (now - lastSelectorBackgroundRefreshAtRef.current < SELECTOR_BACKGROUND_REFRESH_MS) {
+    if (selectorRefreshInFlightRef.current) {
+      selectorRefreshQueuedRef.current = true;
       return;
     }
-    lastSelectorBackgroundRefreshAtRef.current = now;
-    void refreshSelectorOptions().catch(() => undefined);
+    selectorRefreshInFlightRef.current = true;
+    setSelectorRefreshing(true);
+    void refreshSelectorOptions()
+      .catch(() => undefined)
+      .finally(() => {
+        selectorRefreshInFlightRef.current = false;
+        if (selectorRefreshQueuedRef.current) {
+          selectorRefreshQueuedRef.current = false;
+          refreshSelectorOptionsInBackgroundRef.current();
+          return;
+        }
+        setSelectorRefreshing(false);
+      });
   };
   const refreshSelectorOptionsInBackgroundRef = useRef(refreshSelectorOptionsInBackground);
   refreshSelectorOptionsInBackgroundRef.current = refreshSelectorOptionsInBackground;

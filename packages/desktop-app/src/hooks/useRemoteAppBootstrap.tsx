@@ -1330,13 +1330,24 @@ const areRemoteHeaderDeviceListsEquivalent = (
   }
   return current.every((device, index) => {
     const other = next[index];
+    const currentWorkspaces = device.managedWorkspaces ?? [];
+    const nextWorkspaces = other.managedWorkspaces ?? [];
     return (
       device.deviceId === other.deviceId &&
       device.deviceName === other.deviceName &&
       device.lastDesktopFrameUrl === other.lastDesktopFrameUrl &&
       device.lastDesktopFrameUpdatedAt === other.lastDesktopFrameUpdatedAt &&
       device.isHealthy === other.isHealthy &&
-      device.platform === other.platform
+      device.platform === other.platform &&
+      currentWorkspaces.length === nextWorkspaces.length &&
+      currentWorkspaces.every((workspace, workspaceIndex) => {
+        const otherWorkspace = nextWorkspaces[workspaceIndex];
+        return (
+          workspace.workspaceId === otherWorkspace.workspaceId &&
+          workspace.slug === otherWorkspace.slug &&
+          workspace.primaryAssistantName === otherWorkspace.primaryAssistantName
+        );
+      })
     );
   });
 };
@@ -3487,15 +3498,16 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       const cachedResponse = remoteUserDeviceListCache?.response ?? null;
       if (cachedResponse) {
         await applyDeviceList(cachedResponse, { refreshNames: false });
-        void loadRemoteUserDeviceList(publicApiClient, {
-          workspaceId: workspaceReferenceId,
-          deviceId: remoteHeaderSelectedDeviceId,
-          force: true,
-        })
-          .then(freshResponse => applyDeviceList(freshResponse))
-          .catch(error => {
-            console.warn('[RemoteSurface] Failed to refresh remote header devices', error);
+        try {
+          const freshResponse = await loadRemoteUserDeviceList(publicApiClient, {
+            workspaceId: workspaceReferenceId,
+            deviceId: remoteHeaderSelectedDeviceId,
+            force: true,
           });
+          await applyDeviceList(freshResponse);
+        } catch (error) {
+          console.warn('[RemoteSurface] Failed to refresh remote header devices', error);
+        }
         return;
       }
 
