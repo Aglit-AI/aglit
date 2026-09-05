@@ -4,11 +4,13 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 
 import { PathManager } from '../../utils/path-manager';
+import { appendSessionTimelineEntry, ensureSessionTimeline } from '../chat/session-timeline-log';
 import {
   COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT,
   CompletionProofVerifier,
   isCompletionProofVerifierEnabled,
   formatActionableCompletionProofFollowUp,
+  loadCompletionProofSourceContext,
   parseCompletionProofVerdict,
 } from './completion-proof-verifier';
 
@@ -77,7 +79,7 @@ describe('CompletionProofVerifier', () => {
     expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain('fresh inspected image');
     expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain('rendered preview');
     expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain(
-      'source-session user-request excerpts'
+      'source-session user-request excerpts and todo titles'
     );
     expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain('perform work, repair work');
     expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain(
@@ -89,6 +91,150 @@ describe('CompletionProofVerifier', () => {
     expect(COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT).toContain(
       'require a recording of the issue and identification of the exact frame'
     );
+  });
+
+  it('keeps the original user request and todos after a tool-heavy tail', () => {
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'completion-proof-source-context-'));
+    const sessionPath = path.join(
+      tempUserData,
+      'agents',
+      'source-agent',
+      'sessions',
+      'source-session'
+    );
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    try {
+      ensureSessionTimeline(sessionPath);
+      appendSessionTimelineEntry(sessionPath, {
+        role: 'user',
+        content: 'Fix blank browser previews in the real app.',
+        timestamp: new Date().toISOString(),
+      } as any);
+      for (let index = 0; index < 80; index += 1) {
+        appendSessionTimelineEntry(sessionPath, {
+          role: 'tool',
+          content: `tool-output-${index}`,
+          timestamp: new Date().toISOString(),
+        } as any);
+      }
+      appendSessionTimelineEntry(sessionPath, {
+        role: 'user',
+        content: 'Also confirm the preview still works after refresh.',
+        timestamp: new Date().toISOString(),
+      } as any);
+      fs.writeFileSync(
+        path.join(sessionPath, 'todo-list.json'),
+        JSON.stringify({
+          items: [
+            {
+              id: '1',
+              type: 'todo',
+              status: 'completed',
+              order: 1,
+              content: 'Trace source session storage',
+            },
+            {
+              id: '2',
+              type: 'todo',
+              status: 'pending',
+              order: 2,
+              content: 'Verify source context in runtime',
+            },
+            {
+              id: '3',
+              type: 'message',
+              status: 'pending',
+              order: 3,
+              content: 'internal scheduler message',
+            },
+          ],
+          nextOrder: 4,
+        })
+      );
+
+      expect(
+        loadCompletionProofSourceContext({
+          sourceAgentId: 'source-agent',
+          sourceSessionId: 'source-session',
+        })
+      ).toEqual({
+        sessionId: 'source-session',
+        userRequests: [
+          'Fix blank browser previews in the real app.',
+          'Also confirm the preview still works after refresh.',
+        ],
+        todos: [
+          '[completed] Trace source session storage',
+          '[pending] Verify source context in runtime',
+        ],
+      });
+    } finally {
+      userDataSpy.mockRestore();
+      fs.rmSync(tempUserData, { recursive: true, force: true });
+    }
+  });
+
+  it('prefers the agent timeline when the canonical copy has no user requests', () => {
+    const tempUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'completion-proof-source-paths-'));
+    const agentSessionPath = path.join(
+      tempUserData,
+      'agents',
+      'source-agent',
+      'sessions',
+      'source-session'
+    );
+    const canonicalSessionPath = path.join(tempUserData, 'sessions', 'source-session');
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
+    try {
+      ensureSessionTimeline(canonicalSessionPath);
+      appendSessionTimelineEntry(canonicalSessionPath, {
+        role: 'assistant',
+        content: 'Canonical copy has no user turns.',
+        timestamp: new Date().toISOString(),
+      } as any);
+      ensureSessionTimeline(agentSessionPath);
+      appendSessionTimelineEntry(agentSessionPath, {
+        role: 'user',
+        content: 'can u heck rthe logs? many api reqyesrs are taking 10+ seconds',
+        timestamp: new Date().toISOString(),
+      } as any);
+      for (let index = 0; index < 80; index += 1) {
+        appendSessionTimelineEntry(agentSessionPath, {
+          role: 'tool',
+          content: `tool-output-${index}`,
+          timestamp: new Date().toISOString(),
+        } as any);
+      }
+      fs.writeFileSync(
+        path.join(agentSessionPath, 'todo-list.json'),
+        JSON.stringify({
+          items: [
+            {
+              id: '1',
+              type: 'todo',
+              status: 'completed',
+              order: 1,
+              content: 'Report slow-request findings',
+            },
+          ],
+          nextOrder: 2,
+        })
+      );
+
+      expect(
+        loadCompletionProofSourceContext({
+          sourceAgentId: 'source-agent',
+          sourceSessionId: 'source-session',
+        })
+      ).toEqual({
+        sessionId: 'source-session',
+        userRequests: ['can u heck rthe logs? many api reqyesrs are taking 10+ seconds'],
+        todos: ['[completed] Report slow-request findings'],
+      });
+    } finally {
+      userDataSpy.mockRestore();
+      fs.rmSync(tempUserData, { recursive: true, force: true });
+    }
   });
 
   it('formats fail follow-ups from specific recapture evidence only', () => {
@@ -163,6 +309,7 @@ describe('CompletionProofVerifier', () => {
       userRequests: [
         'Fix the blank browser previews and validate the repaired behavior in the real app.',
       ],
+      todos: ['[pending] Verify source context in runtime'],
     });
     const verifier = new CompletionProofVerifier(
       {
@@ -225,6 +372,9 @@ describe('CompletionProofVerifier', () => {
       );
       expect(executeTool.mock.calls[0]?.[1]?.message).toContain(
         'Fix the blank browser previews and validate the repaired behavior in the real app.'
+      );
+      expect(executeTool.mock.calls[0]?.[1]?.message).toContain(
+        '[pending] Verify source context in runtime'
       );
       expect(executeTool.mock.calls[0]?.[1]?.message).toContain(
         'require a live product repro as an image or a video in the attached proof'

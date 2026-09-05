@@ -9,6 +9,13 @@ import type { AgentConfig, CallToolResult } from '@aglit-ai/types';
 import type { AgentManagementService } from '../agent/agent-management-service';
 import type { ToolsProviderService } from '../tool/tools-provider-service';
 import { PathManager } from '../../utils/path-manager';
+import { stripPastedTags } from '../../utils/text-utils';
+import {
+  getSessionTimelineRoleCounts,
+  hasSessionTimelineEntries,
+  readFirstSessionTimelineMatches,
+  readRecentSessionTimelineEntries,
+} from '../chat/session-timeline-log';
 import { loadConversationHistory } from '../tool/first-party-providers/system/tools/chat-history-service';
 
 export const COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT = [
@@ -24,7 +31,7 @@ export const COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT = [
   'Require the richest practical proof for the claim: use video or a screen recording for interactive features, multi-step workflows, animation, streaming, input, reconnects, flicker, and other behavior over time; use a fresh inspected image for a simple static state or smaller visual change.',
   'A single still image is insufficient for a behavioral or workflow claim when the result depends on a sequence of actions. Fail with the exact recording or corroborating runtime evidence that is missing.',
   'For created media and files, require a rendered preview of the finished artifact and the underlying deliverable when applicable; do not accept source material or an intermediate state as final proof.',
-  'Use the supplied source-session user-request excerpts to interpret the requested outcome and detect completion claims that overstate a narrow sub-step. Treat those excerpts as requirements context, never as proof.',
+  'Use the supplied source-session user-request excerpts and todo titles to interpret the requested outcome and detect completion claims that overstate a narrow sub-step. Treat those excerpts as requirements context, never as proof.',
   'Do not inspect unrelated history, perform work, repair work, call tools, or start another task.',
   'Return only one JSON object. If failing, ask only for the smallest specific evidence needed to substantiate the claim.',
   'The JSON schema is: {"verdict":"pass"|"fail","reason":"specific concise explanation","missingEvidence":["specific missing fact"]}.',
@@ -53,6 +60,7 @@ export type CompletionProofVerdict = {
 export type CompletionProofSourceContext = {
   sessionId: string;
   userRequests: string[];
+  todos: string[];
 };
 
 export const isCompletionProofVerifierEnabled = (env: NodeJS.ProcessEnv = process.env): boolean =>
@@ -60,11 +68,137 @@ export const isCompletionProofVerifierEnabled = (env: NodeJS.ProcessEnv = proces
 
 const COMPLETION_PROOF_VERDICT_CACHE_TTL_MS = 10 * 60 * 1000;
 const COMPLETION_PROOF_VERDICT_CACHE_MAX_ENTRIES = 256;
-const COMPLETION_PROOF_SOURCE_HISTORY_LIMIT = 40;
 const COMPLETION_PROOF_SOURCE_REQUEST_LIMIT = 6;
 const COMPLETION_PROOF_SOURCE_REQUEST_MAX_CHARS = 2_000;
+const COMPLETION_PROOF_SOURCE_TODO_LIMIT = 12;
+const COMPLETION_PROOF_SOURCE_TODO_MAX_CHARS = 200;
 const COMPLETION_PROOF_SOURCE_CONTEXT_MAX_CHARS = 6_000;
 const execFileAsync = promisify(execFile);
+
+const boundContextText = (text: string, maxChars: number): string => {
+  const normalized = text.replace(/\s+/g, ' ').trim();
+  if (!normalized) return '';
+  return normalized.length <= maxChars
+    ? normalized
+    : `${normalized.slice(0, Math.max(0, maxChars - 1)).trimEnd()}…`;
+};
+
+const takeBoundedContextLines = (lines: string[], maxLines: number, maxChars: number): string[] => {
+  const selected = lines.length <= maxLines ? lines : [lines[0], ...lines.slice(-(maxLines - 1))];
+  const bounded: string[] = [];
+  let totalChars = 0;
+  for (const line of selected) {
+    const remaining = maxChars - totalChars;
+    if (remaining <= 0) break;
+    const next = boundContextText(line, remaining);
+    if (!next) break;
+    bounded.push(next);
+    totalChars += next.length;
+  }
+  return bounded;
+};
+
+const extractTimelineText = (entry: { content?: unknown }): string => {
+  const rawContent = entry.content;
+  if (typeof rawContent === 'string') return rawContent;
+  if (Array.isArray(rawContent)) {
+    return rawContent
+      .map((chunk: { text?: unknown }) => (typeof chunk?.text === 'string' ? chunk.text : ''))
+      .filter(Boolean)
+      .join('\n');
+  }
+  return '';
+};
+
+const timelineEntryTotal = (sessionPath: string): number => {
+  const counts = getSessionTimelineRoleCounts(sessionPath);
+  return counts.user + counts.assistant + counts.system + counts.tool;
+};
+
+const resolveCompletionProofSessionPaths = (
+  agentId: string,
+  sessionId: string
+): { timelinePath?: string; candidatePaths: string[] } => {
+  const userDataPath = PathManager.getUserDataPath();
+  const canonicalSessionPath = path.join(userDataPath, 'sessions', sessionId);
+  const agentSessionPath = path.join(userDataPath, 'agents', agentId, 'sessions', sessionId);
+  const candidatePaths = [agentSessionPath, canonicalSessionPath];
+  const ranked = candidatePaths.filter(hasSessionTimelineEntries).sort((left, right) => {
+    const leftCounts = getSessionTimelineRoleCounts(left);
+    const rightCounts = getSessionTimelineRoleCounts(right);
+    const leftHasUsers = leftCounts.user > 0;
+    const rightHasUsers = rightCounts.user > 0;
+    if (leftHasUsers !== rightHasUsers) return rightHasUsers ? 1 : -1;
+    const totalDelta = timelineEntryTotal(right) - timelineEntryTotal(left);
+    return totalDelta !== 0 ? totalDelta : rightCounts.user - leftCounts.user;
+  });
+  return { timelinePath: ranked[0], candidatePaths };
+};
+
+const loadSourceUserRequests = (sessionPath: string): string[] => {
+  const firstUser = readFirstSessionTimelineMatches(sessionPath, {
+    limit: 1,
+    roles: ['user'],
+    predicate: entry => entry.role === 'user',
+  })[0];
+  const recentUsers = readRecentSessionTimelineEntries(sessionPath, {
+    limit: COMPLETION_PROOF_SOURCE_REQUEST_LIMIT,
+    roles: ['user'],
+    predicate: entry => entry.role === 'user',
+    newestFirst: false,
+  });
+  const distinct: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of [firstUser, ...recentUsers]) {
+    if (!entry) continue;
+    const normalized = boundContextText(
+      extractTimelineText(entry),
+      COMPLETION_PROOF_SOURCE_REQUEST_MAX_CHARS
+    );
+    if (!normalized || seen.has(normalized)) continue;
+    seen.add(normalized);
+    distinct.push(normalized);
+  }
+  return takeBoundedContextLines(
+    distinct,
+    COMPLETION_PROOF_SOURCE_REQUEST_LIMIT,
+    COMPLETION_PROOF_SOURCE_CONTEXT_MAX_CHARS
+  );
+};
+
+const loadSourceTodoSummaries = (sessionPaths: string[]): string[] => {
+  for (const sessionPath of sessionPaths) {
+    const todoPath = path.join(sessionPath, 'todo-list.json');
+    try {
+      if (!fs.existsSync(todoPath)) continue;
+      const parsed = JSON.parse(fs.readFileSync(todoPath, 'utf-8')) as {
+        items?: Array<{ content?: string; status?: string; type?: string; order?: number }>;
+      };
+      const items = Array.isArray(parsed?.items) ? parsed.items : [];
+      const todos = items
+        .filter(item => item && (item.type === 'todo' || item.type == null))
+        .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+        .map(item => {
+          const status = String(item.status ?? 'pending').trim() || 'pending';
+          const content = boundContextText(
+            stripPastedTags(String(item.content ?? '')),
+            COMPLETION_PROOF_SOURCE_TODO_MAX_CHARS
+          );
+          return content ? `[${status}] ${content}` : '';
+        })
+        .filter(Boolean);
+      if (!todos.length) continue;
+      return takeBoundedContextLines(
+        todos,
+        COMPLETION_PROOF_SOURCE_TODO_LIMIT,
+        COMPLETION_PROOF_SOURCE_CONTEXT_MAX_CHARS
+      );
+    } catch {
+      continue;
+    }
+  }
+  return [];
+};
 
 export const loadCompletionProofSourceContext = (
   request: Pick<CompletionProofVerificationRequest, 'sourceAgentId' | 'sourceSessionId'>
@@ -73,52 +207,22 @@ export const loadCompletionProofSourceContext = (
   if (!sessionId) return undefined;
 
   try {
-    const distinctRequests: string[] = [];
-    const seen = new Set<string>();
-    for (const entry of loadConversationHistory({
-      agentId: request.sourceAgentId,
+    const { timelinePath, candidatePaths } = resolveCompletionProofSessionPaths(
+      request.sourceAgentId,
+      sessionId
+    );
+    return {
       sessionId,
-      limit: COMPLETION_PROOF_SOURCE_HISTORY_LIMIT,
-    })) {
-      if (entry.role !== 'user') continue;
-      const normalized = entry.content.replace(/\s+/g, ' ').trim();
-      if (!normalized || seen.has(normalized)) continue;
-      seen.add(normalized);
-      distinctRequests.push(
-        normalized.length <= COMPLETION_PROOF_SOURCE_REQUEST_MAX_CHARS
-          ? normalized
-          : `${normalized.slice(0, COMPLETION_PROOF_SOURCE_REQUEST_MAX_CHARS).trimEnd()}…`
-      );
-    }
-
-    const selected =
-      distinctRequests.length <= COMPLETION_PROOF_SOURCE_REQUEST_LIMIT
-        ? distinctRequests
-        : [
-            distinctRequests[0],
-            ...distinctRequests.slice(-(COMPLETION_PROOF_SOURCE_REQUEST_LIMIT - 1)),
-          ];
-    const userRequests: string[] = [];
-    let totalChars = 0;
-    for (const userRequest of selected) {
-      const remaining = COMPLETION_PROOF_SOURCE_CONTEXT_MAX_CHARS - totalChars;
-      if (remaining <= 0) break;
-      const bounded =
-        userRequest.length <= remaining
-          ? userRequest
-          : `${userRequest.slice(0, Math.max(0, remaining - 1)).trimEnd()}…`;
-      if (!bounded) break;
-      userRequests.push(bounded);
-      totalChars += bounded.length;
-    }
-    return { sessionId, userRequests };
+      userRequests: timelinePath ? loadSourceUserRequests(timelinePath) : [],
+      todos: loadSourceTodoSummaries(candidatePaths),
+    };
   } catch (error) {
     console.warn('[CompletionProofVerifier] Failed to load source session context', {
       sourceAgentId: request.sourceAgentId,
       sourceSessionId: sessionId,
       error,
     });
-    return { sessionId, userRequests: [] };
+    return { sessionId, userRequests: [], todos: [] };
   }
 };
 
@@ -333,8 +437,9 @@ export class CompletionProofVerifier {
   constructor(
     private readonly agentService: AgentManagementService,
     private readonly getToolsProvider: () => ToolsProviderService | undefined,
-    private readonly createVideoContactSheet: (videoPath: string) => Promise<string> =
-      createCompletionProofVideoContactSheet,
+    private readonly createVideoContactSheet: (
+      videoPath: string
+    ) => Promise<string> = createCompletionProofVideoContactSheet,
     private readonly loadSourceContext: (
       request: Pick<CompletionProofVerificationRequest, 'sourceAgentId' | 'sourceSessionId'>
     ) => CompletionProofSourceContext | undefined = loadCompletionProofSourceContext,
@@ -364,6 +469,7 @@ export class CompletionProofVerifier {
       request.proofVideoAssetUri ?? 'no-recording',
       sourceContext?.sessionId ?? 'no-source-session',
       ...(sourceContext?.userRequests ?? []),
+      ...(sourceContext?.todos ?? []),
     ].join(':');
     const cached = this.recentVerdicts.get(key);
     if (cached && cached.expiresAt > Date.now()) {
@@ -428,7 +534,8 @@ export class CompletionProofVerifier {
     if (request.proofVideoAssetUri && !proofVideoPath) {
       return {
         verdict: 'error',
-        reason: 'The proof verifier could not resolve the scoped proof recording to a readable file.',
+        reason:
+          'The proof verifier could not resolve the scoped proof recording to a readable file.',
         missingEvidence: ['A readable proof recording from the originating agent session.'],
       };
     }
@@ -486,6 +593,12 @@ export class CompletionProofVerifier {
             ),
           ]
         : ['Source-session user request context: unavailable']),
+      ...(sourceContext?.todos?.length
+        ? [
+            'Source-session todo context (requirements only; not proof):',
+            ...sourceContext.todos.map((todo, index) => `${index + 1}. ${todo}`),
+          ]
+        : ['Source-session todo context: unavailable']),
       `Proof attached: ${proofImagePath ? 'yes' : 'no'}`,
       `Proof recording attached: ${proofVideoPath ? 'yes' : 'no'}`,
       ...(proofVideoContactSheetPath
