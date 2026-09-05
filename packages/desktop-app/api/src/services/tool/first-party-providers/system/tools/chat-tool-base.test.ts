@@ -15,10 +15,11 @@ jest.mock('./chat-history-service', () => ({
   formatConversationHistory: jest.fn().mockReturnValue(''),
 }));
 
-const mockReadAllSessionTimelineEntries = jest.fn();
+const mockReadRecentSessionTimelineEntries = jest.fn();
 jest.mock('../../../../chat/session-timeline-log', () => ({
   appendSessionTimelineEntry: jest.fn(),
-  readAllSessionTimelineEntries: (...args: unknown[]) => mockReadAllSessionTimelineEntries(...args),
+  readRecentSessionTimelineEntries: (...args: unknown[]) =>
+    mockReadRecentSessionTimelineEntries(...args),
 }));
 
 jest.mock('tsyringe', () => ({
@@ -117,12 +118,12 @@ describe('resolveChatAttachmentInputPath', () => {
 describe('ChatInvocationTool.invokeProvider', () => {
   beforeEach(() => {
     mockLoadConversationHistory.mockReset();
-    mockReadAllSessionTimelineEntries.mockReset();
+    mockReadRecentSessionTimelineEntries.mockReset();
   });
 
   it('returns the latest assistant message when present', async () => {
     mockLoadConversationHistory.mockReturnValue([{ role: 'assistant', content: 'ASSISTANT_OK' }]);
-    mockReadAllSessionTimelineEntries.mockReturnValue([]);
+    mockReadRecentSessionTimelineEntries.mockReturnValue([]);
 
     const tool = new TestChatInvocationTool();
     await expect(
@@ -138,7 +139,7 @@ describe('ChatInvocationTool.invokeProvider', () => {
 
   it('falls back to p1_system respond_to_user finalMessage when no assistant message is persisted', async () => {
     mockLoadConversationHistory.mockReturnValue([]);
-    mockReadAllSessionTimelineEntries.mockReturnValue([
+    mockReadRecentSessionTimelineEntries.mockReturnValue([
       {
         role: 'tool',
         timestamp: new Date().toISOString(),

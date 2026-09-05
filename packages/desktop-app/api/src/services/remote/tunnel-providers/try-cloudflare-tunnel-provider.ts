@@ -11,11 +11,11 @@ type LogFn = (...args: any[]) => void;
 
 const TRANSIENT_ABORT_LOG_SUMMARY_MS = 5 * 60_000;
 
+const EXPECTED_CLOUDFLARE_CLIENT_ABORT =
+  /Incoming request ended abruptly: context canceled|Failed to proxy HTTP: (?:Incoming request ended abruptly: )?context canceled|Failed to proxy HTTP: http2: stream closed|error="http2: stream closed"|http2: stream closed/i;
+
 export function isExpectedCloudflareClientAbort(line: string): boolean {
-  return (
-    /Incoming request ended abruptly: context canceled/i.test(line) ||
-    /Failed to proxy HTTP: (?:Incoming request ended abruptly: )?context canceled/i.test(line)
-  );
+  return EXPECTED_CLOUDFLARE_CLIENT_ABORT.test(line);
 }
 
 export interface TryCloudflareTunnelProviderOptions {

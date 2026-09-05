@@ -11,6 +11,7 @@ import {
   readRecentSessionTimelineEntries,
   subscribeToSessionTimelineChanges,
 } from './session-timeline-log';
+import { readSessionAgentIdFromPath } from './session-path-resolver';
 
 const VERBOSE_SEARCH_LOGS = process.env.AGLIT_VERBOSE_SEARCH_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_SEARCH_LOGS
@@ -311,48 +312,39 @@ export class ConversationSearchService {
       if (!db) {
         return stats;
       }
-      const agentsPath = this.storageManager.getFullFilePath(['agents']);
+      const sessionsPath = this.storageManager.getFullFilePath(['sessions']);
 
-      if (!fs.existsSync(agentsPath)) {
-        verboseLog('🔍 [ConversationSearchService] No agents directory found');
+      if (!fs.existsSync(sessionsPath)) {
+        verboseLog('🔍 [ConversationSearchService] No canonical sessions directory found');
         return stats;
       }
 
-      const agents = (await fs.promises.readdir(agentsPath, { withFileTypes: true }))
+      const sessionDirs = (await fs.promises.readdir(sessionsPath, { withFileTypes: true }))
         .filter(entry => entry.isDirectory())
         .map(entry => entry.name);
 
       let visitedSessions = 0;
 
-      for (const agentId of agents) {
-        const sessionsPath = path.join(agentsPath, agentId, 'sessions');
-        if (!fs.existsSync(sessionsPath)) {
-          continue;
-        }
-
-        const sessionDirs = (await fs.promises.readdir(sessionsPath, { withFileTypes: true }))
-          .filter(entry => entry.isDirectory())
-          .map(entry => entry.name);
-
-        for (const sessionId of sessionDirs) {
-          try {
-            const result = await this.indexSession(db, agentId, sessionId);
-            if (result === 'indexed') {
-              stats.indexed++;
-            } else if (result === 'skipped') {
-              stats.skipped++;
-            }
-            visitedSessions += 1;
-            if (visitedSessions % BACKFILL_YIELD_EVERY === 0) {
-              await new Promise(resolve => setTimeout(resolve, BACKFILL_YIELD_MS));
-            }
-          } catch (error) {
-            stats.errors++;
-            console.warn(
-              `⚠️ [ConversationSearchService] Failed to index session ${sessionId}:`,
-              error
-            );
+      for (const sessionId of sessionDirs) {
+        try {
+          const sessionPath = path.join(sessionsPath, sessionId);
+          const agentId = readSessionAgentIdFromPath(sessionPath) || 'unknown-agent';
+          const result = await this.indexSession(db, agentId, sessionId, sessionPath);
+          if (result === 'indexed') {
+            stats.indexed++;
+          } else if (result === 'skipped') {
+            stats.skipped++;
           }
+          visitedSessions += 1;
+          if (visitedSessions % BACKFILL_YIELD_EVERY === 0) {
+            await new Promise(resolve => setTimeout(resolve, BACKFILL_YIELD_MS));
+          }
+        } catch (error) {
+          stats.errors++;
+          console.warn(
+            `⚠️ [ConversationSearchService] Failed to index session ${sessionId}:`,
+            error
+          );
         }
       }
 

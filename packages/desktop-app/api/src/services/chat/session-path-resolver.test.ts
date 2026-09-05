@@ -71,13 +71,7 @@ describe('session-path-resolver', () => {
     const devRoot = path.join(appSupportRoot, 'Aglit AI (Dev)');
     const packagedRoot = path.join(appSupportRoot, 'Aglit AI');
     const sessionId = 'packaged-session-wrong-owner';
-    const candidate = path.join(
-      packagedRoot,
-      'agents',
-      'agent-one',
-      'sessions',
-      sessionId
-    );
+    const candidate = path.join(packagedRoot, 'agents', 'agent-one', 'sessions', sessionId);
     fs.mkdirSync(candidate, { recursive: true });
     fs.writeFileSync(
       path.join(candidate, 'session-config.json'),
@@ -97,7 +91,7 @@ describe('session-path-resolver', () => {
     );
   });
 
-  it('falls back to legacy agent-scoped sessions and infers agent id from the path', () => {
+  it('does not scan leftover agent archives when resolving a session without agent id', () => {
     const storageManager = createStorageManager();
     const sessionId = 'legacy-session';
     const legacySessionPath = path.join(
@@ -114,7 +108,12 @@ describe('session-path-resolver', () => {
       'utf-8'
     );
 
-    expect(resolveSessionPath(storageManager, { sessionId })).toBe(legacySessionPath);
+    expect(resolveSessionPath(storageManager, { sessionId })).toBe(
+      path.join(tmpRoot, 'sessions', sessionId)
+    );
+    expect(resolveSessionPath(storageManager, { agentId: 'aglit-agle-agent', sessionId })).toBe(
+      legacySessionPath
+    );
     expect(readSessionAgentIdFromPath(legacySessionPath)).toBe('aglit-agle-agent');
   });
 
@@ -145,7 +144,10 @@ describe('session-path-resolver', () => {
       'utf-8'
     );
 
-    expect(resolveSessionPath(storageManager, { sessionId })).toBe(agentSessionPath);
+    expect(resolveSessionPath(storageManager, { sessionId })).toBe(canonicalSessionPath);
+    expect(resolveSessionPath(storageManager, { agentId: 'aglit-agle-agent', sessionId })).toBe(
+      agentSessionPath
+    );
   });
 
   it('keeps agent-scoped storage canonical when a matching legacy global session exists', () => {

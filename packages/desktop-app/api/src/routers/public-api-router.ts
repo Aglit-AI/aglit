@@ -340,10 +340,10 @@ export function createPublicApiRouter(
       const conversation = await sessionsService.getConversationById(sessionId, agentId, {
         includeMessages: parseBooleanQuery(req.query.includeMessages, true),
         includeToolExecutions: parseBooleanQuery(req.query.includeToolExecutions, true),
-        includeFullToolData: parseBooleanQuery(req.query.includeFullToolData, true),
-        messageLimit: parseOptionalNonNegativeIntQuery(req.query.messageLimit),
+        includeFullToolData: parseBooleanQuery(req.query.includeFullToolData, false),
+        messageLimit: parseOptionalNonNegativeIntQuery(req.query.messageLimit) ?? 100,
         messageOffset: parseOptionalNonNegativeIntQuery(req.query.messageOffset),
-        toolExecutionLimit: parseOptionalNonNegativeIntQuery(req.query.toolExecutionLimit),
+        toolExecutionLimit: parseOptionalNonNegativeIntQuery(req.query.toolExecutionLimit) ?? 100,
         toolExecutionOffset: parseOptionalNonNegativeIntQuery(req.query.toolExecutionOffset),
       });
 

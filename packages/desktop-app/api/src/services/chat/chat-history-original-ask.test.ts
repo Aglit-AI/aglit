@@ -39,6 +39,7 @@ const createService = async (tmpRoot: string) => {
   const taskService = {
     syncChatSessionTaskMetadata: jest.fn().mockResolvedValue(null),
     applyChatSessionTaskLifecycleEvent: jest.fn().mockResolvedValue(null),
+    getTask: jest.fn().mockResolvedValue(null),
   } as any;
   return new ChatHistoryService(
     storageManager,
@@ -109,7 +110,163 @@ describe('original user ask hydration', () => {
     const userMessages = (conversation?.messages ?? []).filter(message => message.role === 'user');
     expect(userMessages[0]?.content).toContain('navigation should definutley not truncate yab id');
     expect(
-      userMessages.some(message => String(message.content).includes('Continue from where you left off'))
+      userMessages.some(message =>
+        String(message.content).includes('Continue from where you left off')
+      )
     ).toBe(true);
+  }, 30000);
+
+  it('keeps the original user ask after grouped newest-page projection', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const agentId = 'aglit-agle-agent';
+    const sessionId = 'session-grouped-original-ask';
+    const agentSessionPath = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+    const canonicalSessionPath = path.join(tmpRoot, 'sessions', sessionId);
+
+    fs.mkdirSync(agentSessionPath, { recursive: true });
+    fs.mkdirSync(canonicalSessionPath, { recursive: true });
+    const sessionConfig = JSON.stringify(
+      { agentId, providerSettings: { chatProvider: 'grok', chatModel: 'grok-4.6' } },
+      null,
+      2
+    );
+    fs.writeFileSync(path.join(agentSessionPath, 'session-config.json'), sessionConfig, 'utf-8');
+    fs.writeFileSync(
+      path.join(canonicalSessionPath, 'session-config.json'),
+      sessionConfig,
+      'utf-8'
+    );
+
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
+    ensureSessionTimeline(agentSessionPath);
+    ensureSessionTimeline(canonicalSessionPath);
+    appendSessionTimelineEntry(agentSessionPath, {
+      role: 'user',
+      content: 'Original AGLE-2140 request that should remain visible.',
+      timestamp: '2026-09-04T00:48:00.000Z',
+    });
+    for (let index = 0; index < 40; index += 1) {
+      appendSessionTimelineEntry(agentSessionPath, {
+        role: 'assistant',
+        content: `Thought ${index}`,
+        timestamp: `2026-09-04T01:${String(index).padStart(2, '0')}:00.000Z`,
+        metadata: { messageType: 'thought' },
+      });
+    }
+    appendSessionTimelineEntry(canonicalSessionPath, {
+      role: 'user',
+      content: 'Continue from where you left off.',
+      timestamp: '2026-09-04T10:09:46.000Z',
+    });
+    appendSessionTimelineEntry(canonicalSessionPath, {
+      role: 'assistant',
+      content: 'Working on the follow-up.',
+      timestamp: '2026-09-04T10:09:47.000Z',
+      metadata: { messageType: 'message' },
+    });
+
+    const service = await createService(tmpRoot);
+    const conversation = await service.getConversationById(sessionId, agentId, {
+      includeMessages: true,
+      includeToolExecutions: false,
+      messageLimit: 5,
+      messageOffset: 0,
+    });
+
+    const userMessages = (conversation?.messages ?? []).filter(message => message.role === 'user');
+    expect(userMessages[0]?.content).toContain(
+      'Original AGLE-2140 request that should remain visible.'
+    );
+    expect(
+      conversation?.messages?.some(message => String(message.content).startsWith('Thought '))
+    ).toBe(false);
+    expect(conversation?.sessionContext?.hasOlderMessages).toBe(false);
+  }, 90000);
+
+  it('pages user/reply cards without pulling thought or tool history', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const agentId = 'aglit-agle-agent';
+    const sessionId = 'session-primary-cards-only';
+    const sessionPath = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify(
+        { agentId, providerSettings: { chatProvider: 'grok', chatModel: 'grok-4.6' } },
+        null,
+        2
+      ),
+      'utf-8'
+    );
+
+    const { ensureSessionTimeline, appendSessionTimelineEntry } =
+      await import('./session-timeline-log');
+    ensureSessionTimeline(sessionPath);
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'user',
+      content: 'Please finish the rollout.',
+      timestamp: '2026-09-04T12:00:00.000Z',
+    });
+    for (let index = 0; index < 40; index += 1) {
+      appendSessionTimelineEntry(sessionPath, {
+        role: 'assistant',
+        content: `Thought ${index}`,
+        timestamp: `2026-09-04T12:01:${String(index).padStart(2, '0')}.000Z`,
+        metadata: { messageType: 'thought' },
+      });
+      appendSessionTimelineEntry(sessionPath, {
+        role: 'tool',
+        tool_name: 'p1_terminal',
+        tool_use_id: `tool-${index}`,
+        content: 'ok',
+        timestamp: `2026-09-04T12:01:${String(index).padStart(2, '0')}.500Z`,
+        arguments: { action: 'view' },
+        metadata: { displayName: 'Terminal' },
+      } as any);
+    }
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'assistant',
+      content: '✅ Ship the managed rollout\nBundle is live on canary.',
+      timestamp: '2026-09-04T12:02:00.000Z',
+      metadata: {
+        messageType: 'message',
+        source: 'todo_completed',
+        fromTodoCompletedTool: true,
+      },
+    });
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'tool',
+      tool_name: 'p1_system',
+      tool_use_id: 'respond-final',
+      content: 'OK',
+      timestamp: '2026-09-04T12:02:01.000Z',
+      hiddenFromConversation: true,
+      metadata: { hiddenFromConversation: true, isExecuting: false },
+      arguments: {
+        action: 'respond_to_user',
+        finalMessage: 'The rollout is complete.',
+      },
+    } as any);
+
+    const service = await createService(tmpRoot);
+    const conversation = await service.getConversationById(sessionId, agentId, {
+      includeMessages: true,
+      includeToolExecutions: false,
+      messageLimit: 10,
+      messageOffset: 0,
+    });
+
+    expect((conversation?.messages ?? []).map(message => message.content)).toEqual([
+      'Please finish the rollout.',
+      '✅ Ship the managed rollout\nBundle is live on canary.',
+      'The rollout is complete.',
+    ]);
+    expect(conversation?.toolExecutions).toEqual([]);
+    expect(conversation?.sessionContext?.hasOlderMessages).toBe(false);
+    expect(conversation?.sessionContext?.hasOlderToolExecutions).toBe(true);
+    expect(conversation?.sessionContext?.totalToolCalls).toBeGreaterThan(0);
+    expect(conversation?.sessionContext?.nextToolExecutionOffset).toBe(0);
   }, 30000);
 });

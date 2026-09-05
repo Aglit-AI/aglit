@@ -1389,11 +1389,10 @@ export class PausedToolService {
     if (!userDataPath) {
       return [];
     }
-    const agentsRoot = path.join(userDataPath, 'agents');
+    const toolUseDirs = [path.join(userDataPath, 'sessions', sessionId, 'tool-use')];
     const restored: PendingApprovalEntry[] = [];
     try {
-      for (const agentId of fs.readdirSync(agentsRoot)) {
-        const toolUseDir = path.join(agentsRoot, agentId, 'sessions', sessionId, 'tool-use');
+      for (const toolUseDir of toolUseDirs) {
         if (!fs.existsSync(toolUseDir)) {
           continue;
         }
@@ -1699,44 +1698,22 @@ export class PausedToolService {
     if (!userDataPath) {
       return [];
     }
-    const agentsRoot = path.join(userDataPath, 'agents');
     const suffix = `_${toolExecutionId}.json`;
     try {
-      const agentIds = fs.readdirSync(agentsRoot);
       const matches: string[] = [];
-      for (const agentId of agentIds) {
-        if (sessionId) {
-          const toolUseDir = path.join(agentsRoot, agentId, 'sessions', sessionId, 'tool-use');
-          if (!fs.existsSync(toolUseDir)) {
-            continue;
-          }
-          const files = fs
-            .readdirSync(toolUseDir)
-            .filter(fileName => fileName.endsWith(suffix))
-            .sort();
-          for (const fileName of files) {
-            matches.push(path.join(toolUseDir, fileName));
-          }
+      const toolUseDirs = sessionId
+        ? [path.join(userDataPath, 'sessions', sessionId, 'tool-use')]
+        : [];
+      for (const toolUseDir of toolUseDirs) {
+        if (!fs.existsSync(toolUseDir)) {
           continue;
         }
-
-        const sessionsRoot = path.join(agentsRoot, agentId, 'sessions');
-        if (!fs.existsSync(sessionsRoot)) {
-          continue;
-        }
-        const sessionIds = fs.readdirSync(sessionsRoot);
-        for (const candidateSessionId of sessionIds) {
-          const toolUseDir = path.join(sessionsRoot, candidateSessionId, 'tool-use');
-          if (!fs.existsSync(toolUseDir)) {
-            continue;
-          }
-          const files = fs
-            .readdirSync(toolUseDir)
-            .filter(fileName => fileName.endsWith(suffix))
-            .sort();
-          for (const fileName of files) {
-            matches.push(path.join(toolUseDir, fileName));
-          }
+        const files = fs
+          .readdirSync(toolUseDir)
+          .filter(fileName => fileName.endsWith(suffix))
+          .sort();
+        for (const fileName of files) {
+          matches.push(path.join(toolUseDir, fileName));
         }
       }
       return matches.sort();

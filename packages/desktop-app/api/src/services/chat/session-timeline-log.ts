@@ -36,6 +36,7 @@ type SessionTimelineManifest = {
   nextSequence: number;
   activeChunkId: number;
   chunks: SessionTimelineChunkSummary[];
+  userTurnTimestamps?: number[];
 };
 
 export type SessionTimelineLogEntry = ConversationLogEntry & {
@@ -147,6 +148,11 @@ const normalizeManifest = (value: unknown): SessionTimelineManifest => {
 
   const resolvedActiveChunkId =
     chunks.length > 0 ? chunks[chunks.length - 1]!.chunkId : activeChunkId;
+  const userTurnTimestamps = Array.isArray(candidate.userTurnTimestamps)
+    ? candidate.userTurnTimestamps.filter(
+        (value): value is number => typeof value === 'number' && Number.isFinite(value)
+      )
+    : undefined;
 
   return {
     version: SESSION_TIMELINE_VERSION,
@@ -154,6 +160,7 @@ const normalizeManifest = (value: unknown): SessionTimelineManifest => {
     nextSequence,
     activeChunkId: resolvedActiveChunkId,
     chunks,
+    ...(userTurnTimestamps && userTurnTimestamps.length > 0 ? { userTurnTimestamps } : {}),
   };
 };
 
@@ -483,12 +490,18 @@ export const appendSessionTimelineEntry = (
   const updatedChunks = ensured.manifest.chunks.map(chunk =>
     chunk.chunkId === updatedChunk.chunkId ? updatedChunk : chunk
   );
+  const userTurnTimestamps = [...(ensured.manifest.userTurnTimestamps ?? [])];
+  if (normalizedEntry.role === 'user') {
+    const parsedTimestamp = Date.parse(normalizedEntry.timestamp);
+    userTurnTimestamps.push(Number.isFinite(parsedTimestamp) ? parsedTimestamp : Date.now());
+  }
 
   writeSessionTimelineManifest(sessionPath, {
     ...ensured.manifest,
     nextSequence: sequence + 1,
     activeChunkId: updatedChunk.chunkId,
     chunks: updatedChunks,
+    ...(userTurnTimestamps.length > 0 ? { userTurnTimestamps } : {}),
   });
 
   notifySessionTimelineChanged(sessionPath);
@@ -576,7 +589,10 @@ export const readFirstSessionTimelineMatches = (
       if (!entry) {
         continue;
       }
-      if (requestedRoles?.length && !requestedRoles.includes(entry.role as keyof TimelineRoleCounts)) {
+      if (
+        requestedRoles?.length &&
+        !requestedRoles.includes(entry.role as keyof TimelineRoleCounts)
+      ) {
         continue;
       }
       if (predicate && !predicate(entry)) {
@@ -720,6 +736,39 @@ export const getSessionTimelineLastModified = (sessionPath: string): number => {
 export const hasSessionTimelineEntries = (sessionPath: string): boolean => {
   const manifest = loadSessionTimelineManifest(sessionPath);
   return manifest.chunks.some(chunk => chunk.entryCount > 0);
+};
+
+export const readSessionUserTurnTimestamps = (sessionPath: string): number[] => {
+  const manifest = loadSessionTimelineManifest(sessionPath);
+  const expectedCount = manifest.chunks.reduce((total, chunk) => total + chunk.counts.user, 0);
+  if (expectedCount <= 0) {
+    return [];
+  }
+  if (
+    Array.isArray(manifest.userTurnTimestamps) &&
+    manifest.userTurnTimestamps.length === expectedCount
+  ) {
+    return manifest.userTurnTimestamps;
+  }
+
+  const entries = readFirstSessionTimelineMatches(sessionPath, { roles: ['user'] });
+  const timestamps: number[] = [];
+  let fallbackTimestamp = 0;
+  let lastTimestamp = Number.NEGATIVE_INFINITY;
+  for (const entry of entries) {
+    let numericTimestamp = entry.timestamp ? Date.parse(entry.timestamp) : Number.NaN;
+    if (!Number.isFinite(numericTimestamp)) {
+      numericTimestamp = Number.isFinite(lastTimestamp) ? lastTimestamp + 1 : fallbackTimestamp++;
+    }
+    lastTimestamp = numericTimestamp;
+    timestamps.push(numericTimestamp);
+  }
+
+  writeSessionTimelineManifest(sessionPath, {
+    ...manifest,
+    ...(timestamps.length > 0 ? { userTurnTimestamps: timestamps } : {}),
+  });
+  return timestamps;
 };
 
 export const clearSessionTimeline = (sessionPath: string): void => {

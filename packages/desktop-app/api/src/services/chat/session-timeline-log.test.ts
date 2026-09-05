@@ -11,6 +11,7 @@ import {
   getSessionTimelineRoleCounts,
   readFirstSessionTimelineEntries,
   readRecentSessionTimelineEntries,
+  readSessionUserTurnTimestamps,
 } from './session-timeline-log';
 
 describe('session-timeline-log', () => {
@@ -75,5 +76,35 @@ describe('session-timeline-log', () => {
       'entry-3',
       'entry-4',
     ]);
+  });
+
+  it('records user-turn timestamps on the timeline manifest', () => {
+    const sessionPath = path.join(tmpRoot, 'sessions', 'session-user-turns');
+    ensureSessionTimeline(sessionPath);
+
+    const first = Date.parse('2026-09-05T12:00:00.000Z');
+    const second = Date.parse('2026-09-05T12:01:00.000Z');
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'user',
+      content: 'first',
+      timestamp: new Date(first).toISOString(),
+    } as any);
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'tool',
+      content: 'noise',
+      timestamp: new Date(first + 1).toISOString(),
+    } as any);
+    appendSessionTimelineEntry(sessionPath, {
+      role: 'user',
+      content: 'second',
+      timestamp: new Date(second).toISOString(),
+    } as any);
+
+    expect(readSessionUserTurnTimestamps(sessionPath)).toEqual([first, second]);
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(sessionPath, 'timeline', 'manifest.json'), 'utf-8')
+    ) as { userTurnTimestamps?: number[] };
+    expect(manifest.userTurnTimestamps).toEqual([first, second]);
+    expect(fs.existsSync(path.join(sessionPath, 'timeline', 'user-turns.jsonl'))).toBe(false);
   });
 });

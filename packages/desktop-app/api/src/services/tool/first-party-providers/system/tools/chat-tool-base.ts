@@ -13,7 +13,7 @@ import {
 import {
   appendSessionTimelineEntry,
   hasSessionTimelineEntries,
-  readAllSessionTimelineEntries,
+  readRecentSessionTimelineEntries,
 } from '../../../../chat/session-timeline-log';
 import { PathManager } from '../../../../../utils/path-manager';
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
@@ -477,9 +477,12 @@ export abstract class ChatInvocationTool extends BaseTool {
         }
       }
 
-      const timelineEntries = readAllSessionTimelineEntries(params.sessionPath);
-      for (let i = timelineEntries.length - 1; i >= 0; i--) {
-        const entry = timelineEntries[i];
+      const timelineEntries = readRecentSessionTimelineEntries(params.sessionPath, {
+        limit: 50,
+        newestFirst: true,
+        predicate: entry => entry.tool_name === 'p1_system',
+      });
+      for (const entry of timelineEntries) {
         if (entry.tool_name !== 'p1_system') {
           continue;
         }

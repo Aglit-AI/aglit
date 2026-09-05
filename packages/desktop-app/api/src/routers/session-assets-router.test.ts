@@ -213,11 +213,7 @@ describe('session-assets-router host-file text serving', () => {
     const sessionId = 'production-proof-session';
     const devOwnedSessionPath = path.join(devRoot, 'agents', agentId, 'sessions', sessionId);
     const productionLegacySessionPath = path.join(productionRoot, 'sessions', sessionId);
-    const productionProofPath = path.join(
-      productionLegacySessionPath,
-      'desktop',
-      'recording.mov'
-    );
+    const productionProofPath = path.join(productionLegacySessionPath, 'desktop', 'recording.mov');
     fs.mkdirSync(devOwnedSessionPath, { recursive: true });
     fs.mkdirSync(path.dirname(productionProofPath), { recursive: true });
     fs.writeFileSync(
@@ -278,6 +274,62 @@ describe('session-assets-router host-file text serving', () => {
     expect(response.status).toBe(202);
     expect(response.body).toMatchObject({ status: 'processing' });
     expect(response.body.toString()).not.toContain('other-agent-proof');
+  });
+
+  it('does not hold missing live-stream latest.png for the default 10s retry window', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'session-assets-router-'));
+    const agentId = 'aglit-agle-agent';
+    const sessionId = 'missing-latest-frame';
+    const storageManager = {
+      userDataPath: tempRoot,
+      getFullFilePath: (segments: string[]) => path.join(tempRoot, ...segments),
+    } as any;
+    const app = express();
+    app.use(
+      '/session-assets',
+      createSessionAssetsRouter(
+        { storageManager },
+        { prefix: 'session-assets', mode: 'rest', vmProxyDefault: false }
+      )
+    );
+
+    const startedAt = Date.now();
+    const response = await request(app)
+      .get(`/session-assets/${agentId}/${sessionId}/live-streams/desktop/latest.png`)
+      .set('x-aglit-vm-proxy', '1');
+    const elapsedMs = Date.now() - startedAt;
+
+    expect(response.status).toBe(202);
+    expect(response.body).toMatchObject({ status: 'processing' });
+    expect(elapsedMs).toBeLessThan(1000);
+  });
+
+  it('does not hold missing proof images for the default 10s retry window', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'session-assets-router-'));
+    const agentId = 'aglit-agle-agent';
+    const sessionId = 'missing-proof';
+    const storageManager = {
+      userDataPath: tempRoot,
+      getFullFilePath: (segments: string[]) => path.join(tempRoot, ...segments),
+    } as any;
+    const app = express();
+    app.use(
+      '/session-assets',
+      createSessionAssetsRouter(
+        { storageManager },
+        { prefix: 'session-assets', mode: 'rest', vmProxyDefault: false }
+      )
+    );
+
+    const startedAt = Date.now();
+    const response = await request(app)
+      .get(`/session-assets/${agentId}/${sessionId}/proofs/final.png`)
+      .set('x-aglit-vm-proxy', '1');
+    const elapsedMs = Date.now() - startedAt;
+
+    expect(response.status).toBe(202);
+    expect(response.body).toMatchObject({ status: 'processing' });
+    expect(elapsedMs).toBeLessThan(1000);
   });
 
   it('returns only a bounded live-stream state tail for large persisted sessions', async () => {

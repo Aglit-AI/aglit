@@ -3165,7 +3165,7 @@ export class RuntimeAPI {
 
     appendBooleanParam('includeMessages', options?.includeMessages, true);
     appendBooleanParam('includeToolExecutions', options?.includeToolExecutions, true);
-    appendBooleanParam('includeFullToolData', options?.includeFullToolData, true);
+    appendBooleanParam('includeFullToolData', options?.includeFullToolData, false);
     appendNumberParam('messageLimit', options?.messageLimit);
     appendNumberParam('messageOffset', options?.messageOffset);
     appendNumberParam('toolExecutionLimit', options?.toolExecutionLimit);

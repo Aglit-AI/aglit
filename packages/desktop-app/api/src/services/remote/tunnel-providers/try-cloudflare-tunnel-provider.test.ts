@@ -64,7 +64,20 @@ describe('TryCloudflareTunnelProvider', () => {
       )
     ).toBe(true);
     expect(
+      isExpectedCloudflareClientAbort(
+        'ERR failed to serve incoming request error="Failed to proxy HTTP: http2: stream closed"'
+      )
+    ).toBe(true);
+    expect(
+      isExpectedCloudflareClientAbort(
+        'ERR failed to serve incoming request error="http2: stream closed"'
+      )
+    ).toBe(true);
+    expect(
       isExpectedCloudflareClientAbort('ERR failed to connect to origin: connection refused')
+    ).toBe(false);
+    expect(
+      isExpectedCloudflareClientAbort('ERR control stream encountered a failure while serving')
     ).toBe(false);
   });
 

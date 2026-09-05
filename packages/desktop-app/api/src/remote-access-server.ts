@@ -51,6 +51,7 @@ import {
 } from '@aglit-ai/types';
 import { AgentManagementService } from './services/agent/agent-management-service';
 import { ChatHistoryService } from './services/chat/chat-history-service';
+import { readSessionAgentIdFromPath } from './services/chat/session-path-resolver';
 import { resumePausedSession } from './services/chat/chat-orchestrator-service';
 import { PendingUserMessageService } from './services/chat/pending-user-message-service';
 import { SessionTodoService } from './services/chat/session-todo-service';
@@ -1559,24 +1560,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
   };
 
-  const doesSessionExistInAgentsRoot = (
-    agentsRoot: string,
-    agentId: string,
-    sessionId: string
-  ): boolean => {
-    const normalizedAgentId = agentId.trim();
-    const normalizedSessionId = sessionId.trim();
-    if (!normalizedAgentId || !normalizedSessionId) {
-      return false;
-    }
-    try {
-      const sessionPath = path.join(agentsRoot, normalizedAgentId, 'sessions', normalizedSessionId);
-      return fs.existsSync(sessionPath) && fs.statSync(sessionPath).isDirectory();
-    } catch {
-      return false;
-    }
-  };
-
   const resolvePersistedSessionAgentCandidates = (
     sessionId: string,
     explicitAgentId?: string | null
@@ -1596,53 +1579,17 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
     try {
       const storageManager = getStorageManager();
-      const candidateRoots = new Set<string>([path.join(storageManager.userDataPath, 'agents')]);
-      const configParentDir = path.dirname(storageManager.userDataPath);
-      if (fs.existsSync(configParentDir)) {
-        for (const siblingName of fs.readdirSync(configParentDir)) {
-          if (!siblingName || siblingName.startsWith('.')) {
-            continue;
-          }
-          candidateRoots.add(path.join(configParentDir, siblingName, 'agents'));
+      const canonicalPath = path.join(storageManager.userDataPath, 'sessions', normalizedSessionId);
+      if (fs.existsSync(canonicalPath) && fs.statSync(canonicalPath).isDirectory()) {
+        const canonicalAgentId = readSessionAgentIdFromPath(canonicalPath);
+        if (canonicalAgentId) {
+          return [canonicalAgentId];
         }
       }
-
-      const candidates = Array.from(candidateRoots)
-        .filter(agentsRoot => fs.existsSync(agentsRoot))
-        .flatMap(agentsRoot =>
-          fs
-            .readdirSync(agentsRoot)
-            .filter(entry => entry && !entry.startsWith('.'))
-            .filter(agentId =>
-              doesSessionExistInAgentsRoot(agentsRoot, agentId, normalizedSessionId)
-            )
-        );
-
-      if (candidates.length === 0) {
-        return [];
+      if (normalizedExplicitAgentId) {
+        return [normalizedExplicitAgentId];
       }
-
-      candidates.sort((left, right) => {
-        const leftIsExplicit = normalizedExplicitAgentId
-          ? left === normalizedExplicitAgentId
-          : false;
-        const rightIsExplicit = normalizedExplicitAgentId
-          ? right === normalizedExplicitAgentId
-          : false;
-        if (leftIsExplicit !== rightIsExplicit) {
-          return leftIsExplicit ? -1 : 1;
-        }
-
-        const leftIsRoot = left === 'root-agent';
-        const rightIsRoot = right === 'root-agent';
-        if (leftIsRoot !== rightIsRoot) {
-          return leftIsRoot ? 1 : -1;
-        }
-
-        return left.localeCompare(right);
-      });
-
-      return candidates;
+      return [];
     } catch {
       return [];
     }

@@ -28,7 +28,7 @@ import {
 } from '../chat/chat-orchestrator-service';
 import {
   getSessionTimelineLastModified,
-  readAllSessionTimelineEntries,
+  readSessionUserTurnTimestamps,
 } from '../chat/session-timeline-log';
 import { readSessionAgentIdFromPath } from '../chat/session-path-resolver';
 import type { BrowserService } from '../core/browser/browser-automation-service';
@@ -1483,8 +1483,8 @@ export class LiveStreamControllerService implements LiveStreamController {
       !currentDisplayName || generatedIdentifierNames.has(currentDisplayName);
     const shouldPersistDisplayName = Boolean(
       derivedDisplayName &&
-        ((explicitDisplayName && fallbackStreamType === 'terminal' && actionTypeValue === 'open') ||
-          (!explicitDisplayName && actionReason && currentDisplayNameIsGenerated))
+      ((explicitDisplayName && fallbackStreamType === 'terminal' && actionTypeValue === 'open') ||
+        (!explicitDisplayName && actionReason && currentDisplayNameIsGenerated))
     );
 
     const existingAnnotations = Array.isArray((currentStream as any).annotations)
@@ -2806,31 +2806,7 @@ export class LiveStreamControllerService implements LiveStreamController {
       let cache = this.turnCache.get(cacheKey);
 
       if (!cache || cache.mtime !== timelineMtime) {
-        const entries = readAllSessionTimelineEntries(sessionPath);
-        const turns: Array<{ timestamp: number }> = [];
-        let fallbackTimestamp = 0;
-        let lastTimestamp = Number.NEGATIVE_INFINITY;
-
-        for (const entry of entries) {
-          try {
-            if (entry.role !== 'user') {
-              continue;
-            }
-            let numericTimestamp = entry.timestamp ? Date.parse(entry.timestamp) : Number.NaN;
-            if (!Number.isFinite(numericTimestamp)) {
-              if (Number.isFinite(lastTimestamp)) {
-                numericTimestamp = lastTimestamp + 1;
-              } else {
-                numericTimestamp = fallbackTimestamp++;
-              }
-            }
-            lastTimestamp = numericTimestamp;
-            turns.push({ timestamp: numericTimestamp });
-          } catch {
-            continue;
-          }
-        }
-
+        const turns = readSessionUserTurnTimestamps(sessionPath).map(timestamp => ({ timestamp }));
         cache = { mtime: timelineMtime, turns };
         this.turnCache.set(cacheKey, cache);
       }

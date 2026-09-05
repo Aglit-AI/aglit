@@ -192,27 +192,6 @@ export const resolveSessionPath = (
     }
   }
 
-  try {
-    const agentsPath = storageManager.getFullFilePath(['agents'], { ensureParent: false });
-    const agentEntries = fs.readdirSync(agentsPath, { withFileTypes: true });
-    for (const agentEntry of agentEntries) {
-      if (!agentEntry.isDirectory() || agentEntry.name.startsWith('.')) {
-        continue;
-      }
-      const legacyPath = getAgentSessionPath(storageManager, agentEntry.name, params.sessionId);
-      if (fs.existsSync(legacyPath)) {
-        rememberSessionPath(params.sessionId, {
-          path: legacyPath,
-          found: true,
-          expiresAt: Date.now() + FOUND_SESSION_TTL_MS,
-        });
-        return legacyPath;
-      }
-    }
-  } catch {
-    // Fall through to canonical path so callers keep their existing not-found behavior.
-  }
-
   if (params.ensureDirectory) {
     fs.mkdirSync(ownedSessionPath, { recursive: true });
     rememberSessionPath(params.sessionId, {

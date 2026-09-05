@@ -216,11 +216,12 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
     const transformed = transformAsyncScript(code, maxWaitMs);
 
     if (!transformed.needsPolling) {
-      // No async, execute directly
+      // No async, execute directly. Cap the native roundtrip well below the 30s
+      // poll budget so a hung eval cannot make every execute tool take 10s+.
       return await this.browserService.executeJavaScript(windowId, transformed.initScript, {
         tabId,
         frameUrlIncludes,
-        timeoutMs: maxWaitMs,
+        timeoutMs: Math.min(maxWaitMs, 8_000),
       });
     }
 
@@ -231,23 +232,21 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
       {
         tabId,
         frameUrlIncludes,
-        timeoutMs: maxWaitMs,
+        timeoutMs: Math.min(maxWaitMs, 8_000),
       }
     );
     if (!initResult.success) {
       return initResult;
     }
 
-    // Poll for completion
-    // Note: AppleScript execution has ~3-5s overhead per call, so use a longer interval
     const startTime = Date.now();
-    const pollIntervalMs = 2000;
+    const pollIntervalMs = 250;
 
     while (Date.now() - startTime < maxWaitMs) {
       const pollResult = await this.browserService.executeJavaScript(
         windowId,
         transformed.pollScript,
-        { tabId, frameUrlIncludes, timeoutMs: maxWaitMs }
+        { tabId, frameUrlIncludes, timeoutMs: 2_000 }
       );
 
       if (pollResult.success && pollResult.returnValue) {

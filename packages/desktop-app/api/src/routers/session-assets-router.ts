@@ -1137,9 +1137,7 @@ export function createSessionAssetsRouter(
             )
           : null) ||
         (typeof req.query.agentId === 'string' ? req.query.agentId : '') ||
-        (sessionId
-          ? readDevelopmentSiblingSessionAgentId(deps.storageManager, sessionId)
-          : null) ||
+        (sessionId ? readDevelopmentSiblingSessionAgentId(deps.storageManager, sessionId) : null) ||
         'root-agent';
       const rawAssetPath = (req.params as unknown as { assetPath?: string | string[] }).assetPath;
 
@@ -1328,15 +1326,18 @@ export function createSessionAssetsRouter(
         return null;
       };
 
-      // Retry logic to handle race conditions during session teardown or async asset generation
+      // Missing proofs, recents previews, and live-stream frames used to retry 40 * 250ms
+      // (= 10s) on the server. Chat/recents load many of those in parallel, so one absent
+      // PNG froze the remote UI. Return 202 immediately; SecureMedia already retries 202.
+      // Callers that still need a short write-race wait can pass maxRetries/retryDelayMs.
       const maxRetries =
         parseNumericQuery((req.query as Record<string, unknown>).maxRetries) ??
         parseNumericQuery((req.query as Record<string, unknown>).retries) ??
-        40;
+        1;
       const retryDelay =
         parseNumericQuery((req.query as Record<string, unknown>).retryDelayMs) ??
         parseNumericQuery((req.query as Record<string, unknown>).delayMs) ??
-        250; // ms
+        0;
 
       let stat = null;
       let lastError = null;
