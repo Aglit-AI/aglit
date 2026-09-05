@@ -345,8 +345,17 @@ const parseSessionAssetUri = (uri: string): string | undefined => {
       : basePath;
   }
 
-  return undefined;
+  const [agentId, sessionId, ...rest] = segments;
+  if (!agentId || !sessionId || rest.length === 0) {
+    return undefined;
+  }
+  return `${getRemoteSessionAssetPrefix()}/session-assets/${encodeURIComponent(
+    agentId
+  )}/${encodeURIComponent(sessionId)}/${rest.map(part => encodeURIComponent(part)).join('/')}`;
 };
+
+const canStreamSessionAssetVideo = (url: string | undefined): boolean =>
+  typeof url === 'string' && url.includes('/session-assets/');
 
 async function ensurePublicOwnerTokenForSession(sessionId: string | null): Promise<string | null> {
   const normalizedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
@@ -1028,8 +1037,7 @@ async function fetchWithSignedHeaders(
   const cacheKey = getAssetCacheKey(normalizedUrl, options?.assetId);
   // Object URLs have document-scoped lifetimes and must be revoked by their owner, so they
   // cannot use the shared data-URL cache.
-  const enableCache =
-    !options?.preferObjectUrl && urlNeedsSecureFetch(normalizedUrl) && !!cacheKey;
+  const enableCache = !options?.preferObjectUrl && urlNeedsSecureFetch(normalizedUrl) && !!cacheKey;
 
   if (enableCache && cacheKey) {
     const cached = getCachedAssetDataUrl(cacheKey);
@@ -2295,6 +2303,14 @@ export const SecureVideo = memo(function SecureVideo({
     }
 
     if (!workspaceMediaAuthReady) {
+      // Session recordings can still stream through signed/authenticated fetch while
+      // workspace token auth is settling. Do not wipe the player to an empty state.
+      if (canStreamSessionAssetVideo(resolvedSrc)) {
+        currentUrlRef.current = resolvedSrc;
+        setIsLoading(!dataSrcRef.current);
+        resolveWithAuthenticatedFetch(resolvedSrc);
+        return;
+      }
       const sourceChanged = currentUrlRef.current !== resolvedSrc;
       if (sourceChanged) {
         replaceDataSrc(undefined);
@@ -2323,10 +2339,8 @@ export const SecureVideo = memo(function SecureVideo({
 
     const resolveVideoSource = async () => {
       if (
-        shouldUseAuthenticatedSessionAssetFetch(
-          resolvedSrc,
-          getRemoteMediaRouting().isWorkspace
-        )
+        canStreamSessionAssetVideo(resolvedSrc) ||
+        shouldUseAuthenticatedSessionAssetFetch(resolvedSrc, getRemoteMediaRouting().isWorkspace)
       ) {
         resolveWithAuthenticatedFetch(resolvedSrc);
         return;

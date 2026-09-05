@@ -33,6 +33,9 @@ const FRAME_PATH_KEYS = [
   'previewImageUrl',
   'screenshotPath',
   'sessionAssetUri',
+  'latestFrameSessionAssetUri',
+  'imageAssetUri',
+  'screenshotUri',
 ] as const;
 
 /** Resolve the authoritative frame path emitted by first-party tool metadata. */
@@ -49,6 +52,23 @@ export function extractToolFramePath(metadata?: Record<string, unknown>): string
   for (const key of FRAME_PATH_KEYS) {
     const path = metadata[key];
     if (typeof path === 'string' && path.trim()) return path.trim();
+  }
+
+  const nestedResult =
+    metadata.result && typeof metadata.result === 'object' && !Array.isArray(metadata.result)
+      ? (metadata.result as Record<string, unknown>)
+      : null;
+  if (nestedResult) {
+    for (const key of FRAME_RECORD_KEYS) {
+      const frame = nestedResult[key];
+      if (!frame || typeof frame !== 'object' || Array.isArray(frame)) continue;
+      const path = (frame as Record<string, unknown>).path;
+      if (typeof path === 'string' && path.trim()) return path.trim();
+    }
+    for (const key of FRAME_PATH_KEYS) {
+      const path = nestedResult[key];
+      if (typeof path === 'string' && path.trim()) return path.trim();
+    }
   }
 
   return undefined;

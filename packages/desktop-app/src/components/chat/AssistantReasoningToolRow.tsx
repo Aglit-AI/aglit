@@ -189,7 +189,7 @@ export const AssistantReasoningToolRow: React.FC<AssistantReasoningToolRowProps>
 
   const previewNode = hasFormatted ? (
     <LazyPreview minHeight={previewMinHeight}>
-      <div className="w-full rounded-[14px] border border-neutral-200 bg-white p-3 shadow-sm">
+      <div className="w-full overflow-hidden rounded-[14px] max-h-[160px]">
         <TimelineToolPreviewProvider value={timelinePreviewValue}>
           <FormattedToolRequestAndResponse
             execution={row.tool}

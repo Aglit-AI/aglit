@@ -83,6 +83,7 @@ const toTimestampValue = (value: Date | string | number | undefined): number | n
 };
 
 const TOOL_PREVIEW_MIN_VISIBLE_MS = 3000;
+const COMPACT_TOOL_PREVIEW_HEIGHT_CLASS = 'max-h-[160px]';
 
 const FILE_VIEW_TOOL_IDS = new Set(['p1_file_view', 'p1_file_read']);
 
@@ -1154,8 +1155,33 @@ export const MessageItem = memo(function MessageItem({
   );
   const formattedPreviewKeyRef = useRef<string | null>(rawFormattedPreviewToolKey);
   const formattedPreviewShownAtRef = useRef<number>(rawFormattedPreviewToolKey ? Date.now() : 0);
+  const userPinnedPreviewKeyRef = useRef<string | null>(null);
+
+  const showToolPreviewInTimeline = useCallback((tool: ToolExecutionRecord) => {
+    if (!hasMeaningfulInlineFormattedPreview(tool)) {
+      return;
+    }
+    const key = resolveToolExecutionKey(tool, 'formatted-preview');
+    userPinnedPreviewKeyRef.current = key;
+    formattedPreviewKeyRef.current = key;
+    formattedPreviewShownAtRef.current = Date.now();
+    setFormattedPreviewTool(tool);
+  }, []);
 
   useEffect(() => {
+    const pinnedKey = userPinnedPreviewKeyRef.current;
+    if (pinnedKey) {
+      const pinnedTool = toolPillDisplayTargets.find(
+        tool => resolveToolExecutionKey(tool, 'formatted-preview') === pinnedKey
+      );
+      if (pinnedTool && hasMeaningfulInlineFormattedPreview(pinnedTool)) {
+        formattedPreviewKeyRef.current = pinnedKey;
+        setFormattedPreviewTool(previous => (previous === pinnedTool ? previous : pinnedTool));
+        return;
+      }
+      userPinnedPreviewKeyRef.current = null;
+    }
+
     const currentKey = formattedPreviewKeyRef.current;
     if (currentKey === rawFormattedPreviewToolKey) {
       setFormattedPreviewTool(previous =>
@@ -1190,7 +1216,7 @@ export const MessageItem = memo(function MessageItem({
     return () => {
       window.clearTimeout(timeout);
     };
-  }, [rawFormattedPreviewTool, rawFormattedPreviewToolKey]);
+  }, [rawFormattedPreviewTool, rawFormattedPreviewToolKey, toolPillDisplayTargets]);
 
   useEffect(() => {
     const container = toolScrollContainerRef.current;
@@ -1418,9 +1444,9 @@ export const MessageItem = memo(function MessageItem({
                           ) ? (
                             <ExpandableSecureVideo
                               src={item.proofAssetPath || item.proofImagePath}
-                              dialogTitle={`Video proof: ${item.content}`}
+                              dialogTitle={item.content}
                               className="max-h-64 w-full bg-black object-contain"
-                              aria-label={`Video proof: ${item.content}`}
+                              aria-label={item.content}
                             />
                           ) : item.proofMimeType?.startsWith('audio/') ||
                             /\.(?:aac|flac|m4a|mp3|oga|ogg|wav)(?:[?#]|$)/i.test(
@@ -1430,8 +1456,8 @@ export const MessageItem = memo(function MessageItem({
                               {item.proofImagePath ? (
                                 <ExpandableSecureImage
                                   src={item.proofImagePath}
-                                  alt={`Proof of completion: ${item.content}`}
-                                  dialogTitle={`Proof of completion: ${item.content}`}
+                                  alt={item.content}
+                                  dialogTitle={item.content}
                                   className="max-h-40 w-full object-contain"
                                   loading="lazy"
                                 />
@@ -1441,7 +1467,7 @@ export const MessageItem = memo(function MessageItem({
                                 controls
                                 preload="metadata"
                                 className="w-full"
-                                aria-label={`Audio proof: ${item.content}`}
+                                aria-label={item.content}
                               />
                             </div>
                           ) : (
@@ -1451,8 +1477,8 @@ export const MessageItem = memo(function MessageItem({
                               // path; resolving here would return undefined once and permanently
                               // omit the image from this completed card.
                               src={item.proofImagePath}
-                              alt={`Proof of completion: ${item.content}`}
-                              dialogTitle={`Proof of completion: ${item.content}`}
+                              alt={item.content}
+                              dialogTitle={item.content}
                               className="max-h-48 w-full object-contain"
                               loading="lazy"
                             />
@@ -1557,6 +1583,7 @@ export const MessageItem = memo(function MessageItem({
                           isApproving={isApproving}
                           executeToolsChildren={entry.executeToolsChildren}
                           onToolClick={clickedTool => {
+                            showToolPreviewInTimeline(clickedTool);
                             onToolBadgeClick?.(clickedTool);
                           }}
                         />
@@ -1577,9 +1604,9 @@ export const MessageItem = memo(function MessageItem({
                         onToolBadgeClick?.(formattedPreviewTool);
                       }
                     }}
-                    className="relative mt-3 w-full max-w-[56rem] cursor-pointer rounded-[14px] border border-neutral-200 bg-white p-3 text-neutral-900 shadow-sm focus:outline-none focus:ring-2 focus:ring-sky-400/40"
+                    className={`relative mt-3 w-full max-w-[56rem] cursor-pointer overflow-hidden rounded-[14px] text-neutral-900 focus:outline-none focus:ring-2 focus:ring-sky-400/40 ${COMPACT_TOOL_PREVIEW_HEIGHT_CLASS}`}
                   >
-                    <div className="pointer-events-none" aria-hidden="true">
+                    <div className="pointer-events-none h-full overflow-hidden" aria-hidden="true">
                       <TimelineToolPreviewProvider>
                         <FormattedToolRequestAndResponse
                           execution={formattedPreviewTool}

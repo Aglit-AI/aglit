@@ -1,5 +1,4 @@
 import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
-import { useTypedTranslation } from '@/i18n';
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
 
 import { memo, useEffect, useMemo, useState } from 'react';
@@ -2998,7 +2997,6 @@ const FormattedToolRequestAndResponseContent = memo(FormattedToolRequestAndRespo
 
 export const FormattedToolRequestAndResponse = memo(
   (props: FormattedToolRequestAndResponseProps) => {
-    const { t } = useTypedTranslation();
     const resolvePresentation = useToolPresentationStore(state => state.resolvePresentation);
     const presentation = useMemo(
       () => resolvePresentation({ execution: props.execution }),
@@ -3011,6 +3009,7 @@ export const FormattedToolRequestAndResponse = memo(
         : undefined;
     const showRequest = props.showRequest === true;
     const showResponse = props.showResponse !== false;
+    const hasResponseData = props.execution.result != null || props.execution.isError === true;
     const hasBackendProof = Boolean(
       showResponse && extractScreenshotUrl(props.execution.result, previewMeta)
     );
@@ -3026,20 +3025,15 @@ export const FormattedToolRequestAndResponse = memo(
       props.sessionId ?? toTrimmedString(executionMetadata?.sessionId) ?? undefined;
     const previewContent =
       showRequest && showResponse ? (
-        <div className="space-y-3" data-tool-preview-stack>
-          <section className="space-y-1.5" data-tool-preview-request>
-            <div className="text-[10px] font-medium uppercase tracking-wide text-neutral-400">
-              {t('common.toolDetail.tabs.request')}
-            </div>
-            <FormattedToolRequestAndResponseContent {...props} showResponse={false} />
-          </section>
-          <section className="space-y-1.5" data-tool-preview-response>
-            <div className="text-[10px] font-medium uppercase tracking-wide text-neutral-400">
-              {t('common.toolDetail.tabs.response')}
-            </div>
+        hasResponseData ? (
+          <div data-tool-preview-response>
             <FormattedToolRequestAndResponseContent {...props} showResponse={true} />
-          </section>
-        </div>
+          </div>
+        ) : (
+          <div data-tool-preview-request>
+            <FormattedToolRequestAndResponseContent {...props} showResponse={false} />
+          </div>
+        )
       ) : (
         <FormattedToolRequestAndResponseContent {...props} />
       );

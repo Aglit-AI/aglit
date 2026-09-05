@@ -151,7 +151,7 @@ export const FileViewResponse = memo(
     const hasRenderablePreview =
       hasError || show3dPreview || hasSourcePreview || hasInlineTextPreview;
 
-    if (!hasRenderablePreview) {
+    if (!hasRenderablePreview && !displayFilePath) {
       return null;
     }
 

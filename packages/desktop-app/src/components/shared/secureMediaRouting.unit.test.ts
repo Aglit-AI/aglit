@@ -10,10 +10,10 @@ describe('shouldUseAuthenticatedSessionAssetFetch', () => {
     ).toBe(true);
   });
 
-  it('does not change public media or non-session resources', () => {
+  it('authenticates global session proof assets so cards survive reload', () => {
     expect(
       shouldUseAuthenticatedSessionAssetFetch('/session-assets/sessions/session-1/frame.png', false)
-    ).toBe(false);
+    ).toBe(true);
     expect(shouldUseAuthenticatedSessionAssetFetch('/remote-access/assets/logo.png', true)).toBe(
       false
     );

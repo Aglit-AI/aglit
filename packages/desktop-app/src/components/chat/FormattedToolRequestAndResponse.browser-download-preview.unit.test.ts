@@ -22,7 +22,9 @@ describe('p1_browser download_file timeline preview', () => {
     expect(formattedPreviewSource).toContain('execution.presentation?.actionLabel');
     expect(formattedPreviewSource).toContain('previewMeta?.appIcon');
     expect(formattedPreviewSource).toContain('execution.presentation?.appIcon');
-    expect(formattedPreviewSource).toContain('icon={downloadIcon ? <ToolIcon src={downloadIcon} /> : null}');
+    expect(formattedPreviewSource).toContain(
+      'icon={downloadIcon ? <ToolIcon src={downloadIcon} /> : null}'
+    );
     expect(formattedPreviewSource).toContain('resolveSessionAssetSrc([previewFrame.path])');
   });
 
@@ -32,17 +34,21 @@ describe('p1_browser download_file timeline preview', () => {
     expect(formattedPreviewSource).toContain('<BrowserDownloadPreview');
   });
 
-  it('can render request and response together on the shared preview surface', () => {
+  it('transitions the shared preview from request to response after data exists', () => {
     expect(formattedPreviewSource).toContain('showRequest?: boolean');
-    expect(formattedPreviewSource).toContain('data-tool-preview-stack');
+    expect(formattedPreviewSource).toContain('hasResponseData');
     expect(formattedPreviewSource).toContain('data-tool-preview-request');
     expect(formattedPreviewSource).toContain('data-tool-preview-response');
-    expect(formattedPreviewSource).toContain("t('common.toolDetail.tabs.request')");
-    expect(formattedPreviewSource).toContain("t('common.toolDetail.tabs.response')");
+    expect(formattedPreviewSource).not.toContain('data-tool-preview-stack');
+    expect(formattedPreviewSource).toContain(
+      'props.execution.result != null || props.execution.isError === true'
+    );
   });
 
   it('uses the standardized preview surface without legacy black or blue icon framing', () => {
-    expect(browserPreviewSource).toContain("title={title || t('toolPreviews.browser.downloadFile')}");
+    expect(browserPreviewSource).toContain(
+      "title={title || t('toolPreviews.browser.downloadFile')}"
+    );
     expect(browserPreviewSource).toContain('icon={icon}');
     expect(browserPreviewSource).toContain(
       'className="space-y-3 rounded-lg border border-border bg-background/60 px-4 py-3"'

@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 
 import type { SessionConversation } from '@aglit-ai/types';
+import type { SSEConnectionState } from '../../../hooks/internal/sseSubscriptionManager';
 import { useDocumentVisibility } from '../../../hooks/useDocumentVisibility';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 
@@ -13,6 +14,7 @@ export type UseLiveStreamReconcilePollParams = {
   storeSessionStopped: boolean;
   agentId: string;
   resolvedAgentId: string | null | undefined;
+  sseConnectionState?: SSEConnectionState;
   hydrateSessionLiveStreams: (
     agentId: string,
     sessionId: string,
@@ -29,11 +31,18 @@ export const useLiveStreamReconcilePoll = ({
   storeSessionStopped,
   agentId,
   resolvedAgentId,
+  sseConnectionState,
   hydrateSessionLiveStreams,
 }: UseLiveStreamReconcilePollParams) => {
   const isDocumentVisible = useDocumentVisibility();
   useEffect(() => {
     if (!isDocumentVisible || !isOpen || storeSessionEnded || storeSessionStopped) {
+      return;
+    }
+    // SSE is the steady-state source of live-stream updates. REST snapshot polling
+    // cancels in-flight HTTP/2 streams and should only run while that subscription
+    // is degraded or disconnected.
+    if (sseConnectionState === 'connected') {
       return;
     }
     const targetSessionId = sessionId ?? currentSession?.id ?? storeSessionKey ?? null;
@@ -73,13 +82,16 @@ export const useLiveStreamReconcilePoll = ({
       return;
     }
 
-    const interval = window.setInterval(() => {
+    const reconcile = () => {
       if (!hasReconcilableStreams()) {
         return;
       }
       const shouldForce = hasPlaceholderStreams();
       void hydrateSessionLiveStreams(targetAgentId, targetSessionId, { force: shouldForce });
-    }, 5000);
+    };
+
+    reconcile();
+    const interval = window.setInterval(reconcile, 5000);
 
     return () => {
       window.clearInterval(interval);
@@ -93,6 +105,7 @@ export const useLiveStreamReconcilePoll = ({
     isOpen,
     resolvedAgentId,
     sessionId,
+    sseConnectionState,
     storeSessionEnded,
     storeSessionKey,
     storeSessionStopped,

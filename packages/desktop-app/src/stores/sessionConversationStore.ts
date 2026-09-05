@@ -9,18 +9,16 @@ import {
 import { reconcileAuthoritativeApprovalClear } from './reconcileAuthoritativeApprovalClear';
 import { resolveConversationAgentIdentity } from './resolveConversationAgentIdentity';
 import { resolveMessageTimelineSequence, sortMessagesByCausalOrder } from './sessionMessageOrder';
-import { areStructurallyEqual } from './structuralEqual';
 
 type SessionContext = SessionConversation['sessionContext'];
 type LastDialogKind = SessionContext['lastDialogKind'];
 
 const MAX_CACHED_CONVERSATIONS = 16;
-// Keep the persisted window aligned with the bounded in-memory LRU. A user can have more than
-// twelve mini chats open, and dropping the older half from sessionStorage forces every refresh
-// to wait on sequential remote hydration before those cards can render again.
 const MAX_PERSISTED_CONVERSATIONS = MAX_CACHED_CONVERSATIONS;
 const MAX_PERSISTED_MESSAGES = 24;
-const CONVERSATION_CACHE_STORAGE_KEY = 'aglit:session-conversation-cache:v1';
+// v3 drops the unbounded v2 sessionStorage payload that JSON.stringified every
+// live transcript on the chat/stream tab and eventually overflowed the stack.
+const CONVERSATION_CACHE_STORAGE_KEY = 'aglit:session-conversation-cache:v3';
 
 const stripConversationSnapshots = (conversation: SessionConversation): SessionConversation => {
   const { liveStreamSnapshots: _liveStreamSnapshots, ...rest } = conversation;
@@ -207,13 +205,13 @@ const persistConversationCache = (
     if (!conversation) {
       return;
     }
-    persistedConversations[sessionId] = {
-      ...conversation,
-      messages: (conversation.messages ?? []).slice(-MAX_PERSISTED_MESSAGES),
-      toolExecutions: (conversation.toolExecutions ?? [])
-        .map(execution => stripToolExecutionFullData(execution))
-        .slice(-MAX_PERSISTED_MESSAGES),
-    };
+    persistedConversations[sessionId] = stripConversationHeavyToolData(
+      stripConversationSnapshots({
+        ...conversation,
+        messages: (conversation.messages ?? []).slice(-MAX_PERSISTED_MESSAGES),
+        toolExecutions: (conversation.toolExecutions ?? []).slice(-MAX_PERSISTED_MESSAGES),
+      })
+    );
     const hydratedAt = hydratedAtBySessionId[sessionId];
     if (typeof hydratedAt === 'number' && Number.isFinite(hydratedAt)) {
       persistedHydratedAt[sessionId] = hydratedAt;
@@ -261,7 +259,7 @@ const pruneHydratedAt = (
   return next;
 };
 
-const upsertConversationWithLru = (
+const upsertConversation = (
   conversations: Record<string, SessionConversation>,
   sessionId: string,
   conversation: SessionConversation
@@ -327,6 +325,96 @@ const getDialogKindPriority = (kind?: LastDialogKind | null): number => {
     return -1;
   }
   return dialogKindPriority[kind] ?? 0;
+};
+
+const minNumber = (values: number[], fallback = 0): number => {
+  if (values.length === 0) {
+    return fallback;
+  }
+  let min = values[0]!;
+  for (let index = 1; index < values.length; index += 1) {
+    if (values[index]! < min) {
+      min = values[index]!;
+    }
+  }
+  return min;
+};
+
+const maxNumber = (values: number[], fallback = 0): number => {
+  if (values.length === 0) {
+    return fallback;
+  }
+  let max = values[0]!;
+  for (let index = 1; index < values.length; index += 1) {
+    if (values[index]! > max) {
+      max = values[index]!;
+    }
+  }
+  return max;
+};
+
+const conversationMessageKey = (message: SessionMessage | undefined): string => {
+  if (!message) {
+    return '';
+  }
+  const contentLength = typeof message.content === 'string' ? message.content.length : 0;
+  return [
+    getExplicitMessageId(message),
+    message.clientMessageId?.trim() ?? '',
+    message.role,
+    message.messageType ?? '',
+    String(contentLength),
+  ].join(':');
+};
+
+const conversationMessageFallbackKey = (message: SessionMessage): string => {
+  const identities = getMessageIdentityKeys(message);
+  if (identities.length > 0) {
+    return identities.slice().sort().join('|');
+  }
+  return [
+    message.role,
+    message.messageType ?? '',
+    String(normalizeDialogTimestamp(message.timestamp)),
+    conversationMessageKey(message),
+  ].join(':');
+};
+
+export const areConversationsEquivalent = (
+  left: SessionConversation | null | undefined,
+  right: SessionConversation | null | undefined
+): boolean => {
+  if (left === right) {
+    return true;
+  }
+  if (!left || !right || left.id !== right.id) {
+    return false;
+  }
+  const leftMessages = left.messages ?? [];
+  const rightMessages = right.messages ?? [];
+  if (leftMessages.length !== rightMessages.length) {
+    return false;
+  }
+  const leftTools = left.toolExecutions ?? [];
+  const rightTools = right.toolExecutions ?? [];
+  if (leftTools.length !== rightTools.length) {
+    return false;
+  }
+  if (Boolean(left.pausedAction) !== Boolean(right.pausedAction)) {
+    return false;
+  }
+  if (
+    (left.sessionContext?.lastDialogContent ?? '') !==
+    (right.sessionContext?.lastDialogContent ?? '')
+  ) {
+    return false;
+  }
+  return (
+    conversationMessageKey(leftMessages[0]) === conversationMessageKey(rightMessages[0]) &&
+    conversationMessageKey(leftMessages[leftMessages.length - 1]) ===
+      conversationMessageKey(rightMessages[rightMessages.length - 1]) &&
+    (leftTools[leftTools.length - 1]?.id ?? '') === (rightTools[rightTools.length - 1]?.id ?? '')
+  );
 };
 
 export const mergeSessionContext = (
@@ -531,7 +619,7 @@ const hasCompleteAuthoritativeMessageWindow = (conversation: SessionConversation
   );
 };
 
-export const mergeConversationPreservingLocalState = (
+const mergeConversationPreservingLocalStateUnsafe = (
   existing: SessionConversation | null | undefined,
   incoming: SessionConversation
 ): SessionConversation => {
@@ -539,17 +627,14 @@ export const mergeConversationPreservingLocalState = (
     stripConversationSnapshots(incoming)
   );
   const incomingIsPlaceholder =
-    (
-      sanitizedConversation.sessionContext as
-        | { __aglitPlaceholderSnapshot?: boolean }
-        | undefined
-    )?.__aglitPlaceholderSnapshot === true;
+    (sanitizedConversation.sessionContext as { __aglitPlaceholderSnapshot?: boolean } | undefined)
+      ?.__aglitPlaceholderSnapshot === true;
   const existingHasTimelineActivity = Boolean(
     existing &&
-      ((existing.messages?.length ?? 0) > 0 ||
-        (existing.toolExecutions?.length ?? 0) > 0 ||
-        existing.pausedAction ||
-        existing.sessionContext?.lastDialogContent?.trim())
+    ((existing.messages?.length ?? 0) > 0 ||
+      (existing.toolExecutions?.length ?? 0) > 0 ||
+      existing.pausedAction ||
+      existing.sessionContext?.lastDialogContent?.trim())
   );
   // A reconnect placeholder is a paint hint, not a server update. Never let it relabel or
   // repersist an already hydrated transcript; the authoritative follow-up hydrate will merge next.
@@ -587,14 +672,13 @@ export const mergeConversationPreservingLocalState = (
     hasCompleteAuthoritativeMessageWindow(sanitizedConversation);
   const mergedSessionContext =
     incomingSnapshotPrecedesExisting && !incomingIsCompleteAuthoritativeWindow
-    ? mergeSessionContext(sanitizedConversation.sessionContext, existing.sessionContext)
-    : mergeSessionContext(existing.sessionContext, sanitizedConversation.sessionContext);
+      ? mergeSessionContext(sanitizedConversation.sessionContext, existing.sessionContext)
+      : mergeSessionContext(existing.sessionContext, sanitizedConversation.sessionContext);
   if (mergedSessionContext && !incomingIsPlaceholder) {
     // The placeholder marker is client-only and must disappear as soon as any real runtime
     // snapshot arrives, even when that runtime omits the marker rather than setting it to false.
-    delete (
-      mergedSessionContext as SessionContext & { __aglitPlaceholderSnapshot?: boolean }
-    ).__aglitPlaceholderSnapshot;
+    delete (mergedSessionContext as SessionContext & { __aglitPlaceholderSnapshot?: boolean })
+      .__aglitPlaceholderSnapshot;
   }
   const incomingKeys = new Set(nextMessages.flatMap(getMessageIdentityKeys));
   const incomingClientIds = new Set<string>();
@@ -607,12 +691,12 @@ export const mergeConversationPreservingLocalState = (
   const incomingTimestamps = nextMessages
     .map(message => normalizeDialogTimestamp(message.timestamp))
     .filter(timestamp => timestamp > 0);
-  const incomingWindowStart = incomingTimestamps.length > 0 ? Math.min(...incomingTimestamps) : 0;
-  const incomingWindowEnd = incomingTimestamps.length > 0 ? Math.max(...incomingTimestamps) : 0;
+  const incomingWindowStart = minNumber(incomingTimestamps);
+  const incomingWindowEnd = maxNumber(incomingTimestamps);
+  const incomingFallbackKeys = new Set(nextMessages.map(conversationMessageFallbackKey));
   const incomingIsPartialNewestPage = hasPartialMessageWindow(sanitizedConversation);
   const shouldPreserveExistingMessages =
-    !incomingIsCompleteAuthoritativeWindow ||
-    incomingIsPartialNewestPage;
+    !incomingIsCompleteAuthoritativeWindow || incomingIsPartialNewestPage;
   const preservedMessages = existingMessages.filter(message => {
     if (message.clientMessageId && incomingClientIds.has(message.clientMessageId)) {
       return false;
@@ -630,7 +714,30 @@ export const mergeConversationPreservingLocalState = (
       }
       return false;
     }
+    if (incomingFallbackKeys.has(conversationMessageFallbackKey(message))) {
+      return false;
+    }
     if (message.status === 'queued' || (message.role === 'user' && message.clientMessageId)) {
+      return true;
+    }
+    const metadata =
+      message.metadata && typeof message.metadata === 'object'
+        ? (message.metadata as Record<string, unknown>)
+        : {};
+    const isPrimaryCard =
+      message.role === 'user' ||
+      message.messageType === 'message' ||
+      metadata.fromRespondToUserTool === true ||
+      metadata.fromRequestClarificationTool === true ||
+      metadata.fromSpeakTool === true ||
+      metadata.fromTodoCompletedTool === true ||
+      metadata.source === 'todo_completed' ||
+      metadata.source === 'respond_to_user' ||
+      metadata.source === 'request_clarification' ||
+      metadata.source === 'speak';
+    // Primary-card pages never include reasoning. Keep already-rendered thought cards even when
+    // the incoming primary window is complete, so a message-only hydrate cannot wipe live work.
+    if (!isPrimaryCard) {
       return true;
     }
     // A complete authoritative hydrate replaces stale browser-cache rows even when the cache is
@@ -644,9 +751,6 @@ export const mergeConversationPreservingLocalState = (
       return true;
     }
     const timestamp = normalizeDialogTimestamp(message.timestamp);
-    // A newest-page snapshot is authoritative inside its window. Keep older already-loaded
-    // history and live messages that arrived after the snapshot; drop stale copies from a
-    // previous newest page that would freeze the transcript at an earlier point.
     return timestamp < incomingWindowStart || timestamp > incomingWindowEnd;
   });
   const mergedMessages = sortMessagesByCausalOrder(
@@ -677,6 +781,17 @@ export const mergeConversationPreservingLocalState = (
       ? { sessionContext: reconciledApprovalState.sessionContext }
       : {}),
   };
+};
+
+export const mergeConversationPreservingLocalState = (
+  existing: SessionConversation | null | undefined,
+  incoming: SessionConversation
+): SessionConversation => {
+  try {
+    return mergeConversationPreservingLocalStateUnsafe(existing, incoming);
+  } catch {
+    return stripConversationHeavyToolData(stripConversationSnapshots(incoming));
+  }
 };
 
 export type SessionConversationIdentity = {
@@ -733,19 +848,20 @@ export const useSessionConversationStore = create<SessionConversationState>()((s
   hydratedAtBySessionId: persistedConversationCache.hydratedAtBySessionId,
   updateConversation: (sessionId, conversation) => {
     set(state => {
-      const existing = state.conversations[sessionId];
-      const nextConversation = mergeConversationPreservingLocalState(existing, conversation);
-      if (existing && areStructurallyEqual(existing, nextConversation)) {
+      try {
+        const existing = state.conversations[sessionId];
+        const nextConversation = mergeConversationPreservingLocalState(existing, conversation);
+        if (existing && areConversationsEquivalent(existing, nextConversation)) {
+          return state;
+        }
+        const conversations = upsertConversation(state.conversations, sessionId, nextConversation);
+        const hydratedAtBySessionId = pruneHydratedAt(conversations, state.hydratedAtBySessionId);
+        schedulePersistConversationCache(conversations, hydratedAtBySessionId);
+        return { conversations, hydratedAtBySessionId };
+      } catch (error) {
+        console.warn('[sessionConversationStore] updateConversation failed', error);
         return state;
       }
-      const conversations = upsertConversationWithLru(
-        state.conversations,
-        sessionId,
-        nextConversation
-      );
-      const hydratedAtBySessionId = pruneHydratedAt(conversations, state.hydratedAtBySessionId);
-      schedulePersistConversationCache(conversations, hydratedAtBySessionId);
-      return { conversations, hydratedAtBySessionId };
     });
   },
   appendMessage: (sessionId, message, identity) => {
@@ -777,11 +893,7 @@ export const useSessionConversationStore = create<SessionConversationState>()((s
           mergeSessionContext({}, dialogPatch) ?? {},
           identity
         );
-        const conversations = upsertConversationWithLru(
-          state.conversations,
-          sessionId,
-          nextConversation
-        );
+        const conversations = upsertConversation(state.conversations, sessionId, nextConversation);
         const hydratedAtBySessionId = pruneHydratedAt(conversations, state.hydratedAtBySessionId);
         schedulePersistConversationCache(conversations, hydratedAtBySessionId);
         return {
@@ -822,11 +934,7 @@ export const useSessionConversationStore = create<SessionConversationState>()((s
         lastActivity: new Date(),
         ...(mergedSessionContext ? { sessionContext: mergedSessionContext } : {}),
       };
-      const conversations = upsertConversationWithLru(
-        state.conversations,
-        sessionId,
-        nextConversation
-      );
+      const conversations = upsertConversation(state.conversations, sessionId, nextConversation);
       const hydratedAtBySessionId = pruneHydratedAt(conversations, state.hydratedAtBySessionId);
       schedulePersistConversationCache(conversations, hydratedAtBySessionId);
       return {
@@ -851,11 +959,7 @@ export const useSessionConversationStore = create<SessionConversationState>()((s
             }
           ) ?? {}
         );
-        const conversations = upsertConversationWithLru(
-          state.conversations,
-          sessionId,
-          nextConversation
-        );
+        const conversations = upsertConversation(state.conversations, sessionId, nextConversation);
         const hydratedAtBySessionId = pruneHydratedAt(conversations, state.hydratedAtBySessionId);
         schedulePersistConversationCache(conversations, hydratedAtBySessionId);
         return {
@@ -889,11 +993,7 @@ export const useSessionConversationStore = create<SessionConversationState>()((s
         lastActivity: new Date(),
         ...(mergedSessionContext ? { sessionContext: mergedSessionContext } : {}),
       };
-      const conversations = upsertConversationWithLru(
-        state.conversations,
-        sessionId,
-        nextConversation
-      );
+      const conversations = upsertConversation(state.conversations, sessionId, nextConversation);
       const hydratedAtBySessionId = pruneHydratedAt(conversations, state.hydratedAtBySessionId);
       schedulePersistConversationCache(conversations, hydratedAtBySessionId);
       return {
@@ -933,11 +1033,7 @@ export const useSessionConversationStore = create<SessionConversationState>()((s
           [],
           mergeSessionContext({}, dialogPatch) ?? {}
         );
-        const conversations = upsertConversationWithLru(
-          state.conversations,
-          sessionId,
-          nextConversation
-        );
+        const conversations = upsertConversation(state.conversations, sessionId, nextConversation);
         const hydratedAtBySessionId = pruneHydratedAt(conversations, state.hydratedAtBySessionId);
         schedulePersistConversationCache(conversations, hydratedAtBySessionId);
         return {
@@ -951,11 +1047,7 @@ export const useSessionConversationStore = create<SessionConversationState>()((s
         lastActivity: new Date(),
         ...(mergedSessionContext ? { sessionContext: mergedSessionContext } : {}),
       };
-      const conversations = upsertConversationWithLru(
-        state.conversations,
-        sessionId,
-        nextConversation
-      );
+      const conversations = upsertConversation(state.conversations, sessionId, nextConversation);
       const hydratedAtBySessionId = pruneHydratedAt(conversations, state.hydratedAtBySessionId);
       schedulePersistConversationCache(conversations, hydratedAtBySessionId);
       return {
@@ -999,7 +1091,7 @@ export const useSessionConversationStore = create<SessionConversationState>()((s
         }
         return msg;
       });
-      const conversations = upsertConversationWithLru(state.conversations, sessionId, {
+      const conversations = upsertConversation(state.conversations, sessionId, {
         ...existing,
         messages,
       });
@@ -1028,7 +1120,7 @@ export const useSessionConversationStore = create<SessionConversationState>()((s
       const messages = existing.messages.filter(
         msg => !(msg.role === 'assistant' && msg.status === 'queued')
       );
-      const conversations = upsertConversationWithLru(state.conversations, sessionId, {
+      const conversations = upsertConversation(state.conversations, sessionId, {
         ...existing,
         messages,
       });

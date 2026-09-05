@@ -8,6 +8,7 @@ import type {
 import { shouldQueueTextInputForPendingApproval } from './useToolApproval';
 import { ENABLE_SESSION_DEBUG_LOGS } from '../../../utils/debugFlags';
 export {
+  INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
   INITIAL_SESSION_HISTORY_PAGE_SIZE,
   LIVE_STREAM_HYDRATION_TAIL,
   OLDER_SESSION_HISTORY_PAGE_SIZE,
@@ -52,8 +53,9 @@ const TRANSIENT_CAPACITY_TOKENS = [
 ];
 
 export const createChatStreamEventOwnerId = (
-  cryptoApi: Pick<Crypto, 'randomUUID'> | undefined =
-    typeof crypto !== 'undefined' ? crypto : undefined,
+  cryptoApi: Pick<Crypto, 'randomUUID'> | undefined = typeof crypto !== 'undefined'
+    ? crypto
+    : undefined,
   now: () => number = Date.now,
   random: () => number = Math.random
 ): string => {

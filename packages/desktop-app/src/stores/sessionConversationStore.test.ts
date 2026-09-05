@@ -243,7 +243,7 @@ describe('sessionConversationStore', () => {
     jest.advanceTimersByTime(251);
 
     const cached = JSON.parse(
-      window.sessionStorage.getItem('aglit:session-conversation-cache:v1') || '{}'
+      window.sessionStorage.getItem('aglit:session-conversation-cache:v3') || '{}'
     ) as { conversations?: Record<string, SessionConversation> };
     expect(cached.conversations?.[sessionId]?.messages?.[0]?.content).toBe(
       'Fresh streamed response'
@@ -272,7 +272,7 @@ describe('sessionConversationStore', () => {
     jest.advanceTimersByTime(251);
 
     const cached = JSON.parse(
-      window.sessionStorage.getItem('aglit:session-conversation-cache:v1') || '{}'
+      window.sessionStorage.getItem('aglit:session-conversation-cache:v3') || '{}'
     ) as { conversations?: Record<string, SessionConversation> };
     expect(cached.conversations?.[sessionId]?.messages?.[0]?.content).toBe(
       'Partial response completed'
@@ -353,6 +353,31 @@ describe('sessionConversationStore', () => {
     ).not.toThrow();
     expect(listener).not.toHaveBeenCalled();
     unsubscribe();
+  });
+
+  it('does not throw when a conversation carries a host-object snapshot during update', () => {
+    const sessionId = 'session-host-snapshot';
+    const snapshot: Record<string, unknown> = { kind: 'webrtc' };
+    Object.setPrototypeOf(snapshot, {
+      get track() {
+        return snapshot;
+      },
+    });
+    const original = makeConversation(sessionId, [
+      {
+        id: `${sessionId}:agent-1:message:1`,
+        role: 'assistant',
+        content: 'Live',
+        timestamp: new Date('2026-09-05T06:00:00.000Z'),
+      },
+    ]);
+    (original as SessionConversation & { liveStreamSnapshots?: unknown }).liveStreamSnapshots =
+      snapshot;
+
+    expect(() =>
+      useSessionConversationStore.getState().updateConversation(sessionId, original)
+    ).not.toThrow();
+    expect(useSessionConversationStore.getState().conversations[sessionId]?.id).toBe(sessionId);
   });
 
   it('orders a final reply after older reasoning by canonical timeline sequence', () => {

@@ -5,6 +5,7 @@ import {
   dedupeTimelineTools,
   resolveToolTimelineTimestamp,
   sortTimelineRecordsByTimestamp,
+  splitGappedOriginalAsk,
 } from './timelineModel';
 
 describe('sortTimelineRecordsByTimestamp', () => {
@@ -74,6 +75,49 @@ describe('sortTimelineRecordsByTimestamp', () => {
       'old-final',
       'resumed-follow-up',
     ]);
+  });
+});
+
+describe('splitGappedOriginalAsk', () => {
+  it('keeps a pinned original ask out of the scroll window while older history remains', () => {
+    const originalAsk = {
+      id: 'ask',
+      role: 'user',
+      timestamp: '2026-09-03T07:13:56.094Z',
+    };
+    const followUp = {
+      id: 'follow-up',
+      role: 'user',
+      timestamp: '2026-09-03T20:09:46.099Z',
+    };
+    const latest = {
+      id: 'latest',
+      role: 'assistant',
+      timestamp: '2026-09-03T20:09:47.000Z',
+    };
+
+    const split = splitGappedOriginalAsk([originalAsk, followUp, latest], true);
+
+    expect(split.pinnedOriginalAsk?.id).toBe('ask');
+    expect(split.timelineMessages.map(message => message.id)).toEqual(['follow-up', 'latest']);
+  });
+
+  it('leaves the original ask in the timeline once older history is fully loaded', () => {
+    const originalAsk = {
+      id: 'ask',
+      role: 'user',
+      timestamp: '2026-09-03T07:13:56.094Z',
+    };
+    const latest = {
+      id: 'latest',
+      role: 'assistant',
+      timestamp: '2026-09-03T20:09:47.000Z',
+    };
+
+    const split = splitGappedOriginalAsk([originalAsk, latest], false);
+
+    expect(split.pinnedOriginalAsk).toBeNull();
+    expect(split.timelineMessages.map(message => message.id)).toEqual(['ask', 'latest']);
   });
 });
 

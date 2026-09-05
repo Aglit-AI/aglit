@@ -25,6 +25,27 @@ describe('shouldRequestOlderTimelineHistory', () => {
     expect(shouldRequestOlderTimelineHistory(readyState)).toBe(true);
   });
 
+  it('does not paginate while the viewport is still at the latest messages', () => {
+    expect(
+      shouldRequestOlderTimelineHistory({
+        ...readyState,
+        scrollTop: 0,
+        isAtBottom: true,
+      })
+    ).toBe(false);
+  });
+
+  it('paginates again at the top after an older page finishes', () => {
+    expect(
+      shouldRequestOlderTimelineHistory({
+        ...readyState,
+        scrollTop: 0,
+        isLoadingOlderHistory: false,
+        isRequestPending: false,
+      })
+    ).toBe(true);
+  });
+
   it.each([
     ['outside the upper threshold', { scrollTop: 73 }],
     ['without older history', { hasOlderHistory: false }],

@@ -8,7 +8,10 @@ import {
   setPublicChatSessionOwnerToken,
 } from '../config/api';
 import { getRemoteRuntime } from '../config/remote-runtime';
-import { INITIAL_SESSION_HISTORY_PAGE_SIZE } from '../constants/sessionHistoryPagination';
+import {
+  INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
+  INITIAL_SESSION_HISTORY_PAGE_SIZE,
+} from '../constants/sessionHistoryPagination';
 import { resolveConversationDisplayTitle } from '../utils/conversationDisplayTitle';
 import { getRemoteScopedReferenceIdFromUrl } from '../utils/remoteScopedNavigation';
 import { useProviderSettingsStore } from './providerSettingsStore';
@@ -200,7 +203,7 @@ function loadPersistedRemoteRecents(
     const summaries = parsed.summaries
       .map((s: any) => normalizeSummary(s))
       .filter((s: any): s is P1ChatConversationSummary => !!s)
-      .filter(summary => !isInternalHiddenConversationId(summary.id));
+      .filter((summary: P1ChatConversationSummary) => !isInternalHiddenConversationId(summary.id));
     return {
       summaries,
       totalCount: typeof parsed.totalCount === 'number' ? parsed.totalCount : summaries.length,
@@ -507,12 +510,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
       return recentConversationsLoadPromise;
     }
 
-    const requestKey = buildRecentConversationRequestKey(
-      limit,
-      agentId,
-      normalizedOffset,
-      options
-    );
+    const requestKey = buildRecentConversationRequestKey(limit, agentId, normalizedOffset, options);
     const scopeKey = buildRecentConversationScopeKey();
     const now = Date.now();
     // Reuse the scoped in-memory cache on every surface, including remote workspaces.
@@ -651,7 +649,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
         includeFullToolData: false,
         messageLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
         messageOffset: 0,
-        toolExecutionLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
+        toolExecutionLimit: INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
         toolExecutionOffset: 0,
       });
       if (

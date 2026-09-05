@@ -4,8 +4,10 @@ import type { SessionConversation } from '@aglit-ai/types';
 import { useEffect, useRef } from 'react';
 
 import { sseSubscriptionManager } from '../../../hooks/internal/sseSubscriptionManager';
-import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
-import { areStructurallyEqual } from '../../../stores/structuralEqual';
+import {
+  areConversationsEquivalent,
+  useSessionConversationStore,
+} from '../../../stores/sessionConversationStore';
 import type { ChatAgentSummary } from './types';
 import type { SessionHistoryPaginationState } from './useSessionHistory';
 
@@ -234,7 +236,7 @@ export const useChatDialogOpenHydration = (params: UseChatDialogOpenHydrationPar
       adoptedInitialSessionsRef.current[normalizedInitialSessionId];
     const shouldAdoptInitialSession =
       !previouslyAdoptedInitialSession ||
-      !areStructurallyEqual(previouslyAdoptedInitialSession, initialSession);
+      !areConversationsEquivalent(previouslyAdoptedInitialSession, initialSession);
 
     if (shouldAdoptInitialSession) {
       adoptedInitialSessionsRef.current[normalizedInitialSessionId] = initialSession;

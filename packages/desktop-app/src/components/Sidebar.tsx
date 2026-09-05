@@ -45,7 +45,10 @@ import {
 } from '../config/api';
 import { resolveLocalViewPath } from '../config/app-startup-paths';
 import { matchRemoteRoute } from '../config/remote-route-paths';
-import { INITIAL_SESSION_HISTORY_PAGE_SIZE } from '../constants/sessionHistoryPagination';
+import {
+  INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
+  INITIAL_SESSION_HISTORY_PAGE_SIZE,
+} from '../constants/sessionHistoryPagination';
 import { p1_chatTools } from '../generated/tool-client';
 import { useAuth } from '../hooks/useAuth';
 import { useAgentStore } from '../stores/agentStore';
@@ -488,7 +491,7 @@ export const Sidebar = memo(function Sidebar({
             include_full_tool_data: false,
             message_limit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
             message_offset: 0,
-            tool_execution_limit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
+            tool_execution_limit: INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
             tool_execution_offset: 0,
           },
           'UI: Load conversation from history',

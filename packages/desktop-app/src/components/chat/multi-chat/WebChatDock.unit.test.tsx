@@ -604,6 +604,56 @@ describe('WebChatDock presentation handoff', () => {
     }
   });
 
+  it('hydrates only the visible page of a large mini-chat dock', async () => {
+    mockGetChat.mockResolvedValue({
+      success: true,
+      conversation: { id: 'session-1', agentId: 'agent-1', agentName: 'Agent', messages: [] },
+    });
+    const originalIntersectionObserver = window.IntersectionObserver;
+    const observed: Array<{
+      callback: IntersectionObserverCallback;
+      target: Element;
+    }> = [];
+    class TestIntersectionObserver implements IntersectionObserver {
+      readonly root = null;
+      readonly rootMargin = '0px';
+      readonly thresholds = [0];
+      constructor(private readonly callback: IntersectionObserverCallback) {}
+      disconnect = jest.fn();
+      observe = (target: Element) => {
+        observed.push({ callback: this.callback, target });
+      };
+      takeRecords = () => [];
+      unobserve = jest.fn();
+    }
+    window.IntersectionObserver = TestIntersectionObserver;
+    const chats = Array.from({ length: 13 }, (_, index) => ({
+      ...chat,
+      sessionId: `session-${index + 1}`,
+      title: `Chat ${index + 1}`,
+    }));
+    const view = render(<WebChatDock chats={chats} onClose={jest.fn()} onExpand={jest.fn()} />);
+
+    try {
+      expect(observed).toHaveLength(13);
+      expect(mockGetChat).not.toHaveBeenCalled();
+
+      act(() => {
+        observed[11].callback(
+          [{ isIntersecting: true, target: observed[11].target } as IntersectionObserverEntry],
+          {} as IntersectionObserver
+        );
+      });
+
+      await waitFor(() => expect(mockGetChat).toHaveBeenCalledTimes(1));
+      expect(mockGetChat.mock.calls[0]?.[0]).toBe('session-12');
+      expect(view.queryAllByTestId('chat-dialog-probe')).toHaveLength(1);
+    } finally {
+      view.unmount();
+      window.IntersectionObserver = originalIntersectionObserver;
+    }
+  });
+
   it('keeps hidden browser tabs cache-only until the document becomes visible', async () => {
     mockConversation = {
       id: 'session-1',
@@ -748,9 +798,7 @@ describe('WebChatDock presentation handoff', () => {
     Object.defineProperty(dock, 'scrollWidth', { configurable: true, value: 760 });
     Object.defineProperty(dock, 'scrollTo', { configurable: true, value: scrollTo });
 
-    rerender(
-      <WebChatDock chats={[secondChat, chat]} onClose={jest.fn()} onExpand={jest.fn()} />
-    );
+    rerender(<WebChatDock chats={[secondChat, chat]} onClose={jest.fn()} onExpand={jest.fn()} />);
 
     expect(scrollTo).toHaveBeenCalledWith({ left: 760, behavior: 'smooth' });
   });

@@ -33,8 +33,7 @@ export const shouldPollPublicLiveStreamState = ({
   isPublicLayout: boolean;
   hasUsablePreferredStream: boolean;
   hasSelectedRenderableStream: boolean;
-}): boolean =>
-  isPublicLayout && !hasUsablePreferredStream && !hasSelectedRenderableStream;
+}): boolean => isPublicLayout && !hasUsablePreferredStream && !hasSelectedRenderableStream;
 
 export function shouldKeepDesktopStreamSurfaceMounted({
   stream,
@@ -359,6 +358,22 @@ export function resolveCollapsedPreviewClickAction(
   return 'focus-target';
 }
 
+export function shouldMountCollapsedPreviewActivityDialog({
+  isCompactPublicViewport,
+  isMiniChat = false,
+}: {
+  isCompactPublicViewport: boolean;
+  isMiniChat?: boolean;
+}): boolean {
+  if (isMiniChat) {
+    return true;
+  }
+  // Compact public chat already expands the persistent live-stream surface to
+  // fullscreen. Opening ActivityStreamDialog in parallel mounts a second WebRTC
+  // viewer and overflows the JS stack on physical iOS WebViews.
+  return !isCompactPublicViewport;
+}
+
 export function getVisibleCollapsedStreams({
   orderedStreams,
   isPublicLayout,
@@ -495,12 +510,23 @@ export function getSessionFileActivityCollapsedStreams(
   return orderedStreams.filter(isSessionFileActivityStream);
 }
 
+export function getCompactPublicCollapsedStreams(
+  orderedStreams: readonly LiveStream[],
+  fileActivityStreams: readonly LiveStream[]
+): LiveStream[] {
+  const files = [...fileActivityStreams];
+  const desktop =
+    orderedStreams.find(stream => isRunningDesktopLiveStream(stream)) ??
+    orderedStreams.find(stream => isDesktopStream(stream) && canRenderInLiveStreamSurface(stream));
+  if (!desktop || files.some(stream => stream.streamId === desktop.streamId)) {
+    return files;
+  }
+  return [desktop, ...files];
+}
+
 export function shouldShowCollapsedStreamPreviews({
   isVoiceMode,
-  isPublicLayout,
   isExistingRouteChatSession,
-  hasVisibleChatMessages: _hasVisibleChatMessages,
-  windowed = false,
   isMiniChat = false,
 }: {
   isVoiceMode: boolean;

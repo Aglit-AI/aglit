@@ -3,7 +3,7 @@ import { useCallback, type Dispatch, type MutableRefObject, type SetStateAction 
 import type { SessionConversation, SessionMessage } from '@aglit-ai/types';
 
 import {
-  mergeConversationPreservingLocalState,
+  areConversationsEquivalent,
   useSessionConversationStore,
 } from '../../../stores/sessionConversationStore';
 import {
@@ -99,10 +99,14 @@ export const useChatSessionEventCache = ({
       const conversation = stripConversationSnapshots(buildConversationFromEvents(context, events));
       onConversationRebuilt?.(targetSessionId, context, conversation);
       useSessionConversationStore.getState().updateConversation(targetSessionId, conversation);
+      const mergedConversation =
+        useSessionConversationStore.getState().getConversation(targetSessionId) ?? conversation;
 
       if (sessionIdRef.current === targetSessionId) {
         setCurrentSession(prev => {
-          const mergedConversation = mergeConversationPreservingLocalState(prev, conversation);
+          if (prev && areConversationsEquivalent(prev, mergedConversation)) {
+            return prev;
+          }
           if (!prev || prev.id !== targetSessionId) {
             return mergedConversation;
           }

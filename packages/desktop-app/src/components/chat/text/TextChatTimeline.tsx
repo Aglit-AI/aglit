@@ -30,7 +30,10 @@ import {
 } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
-import { INITIAL_SESSION_HISTORY_PAGE_SIZE } from '../../../constants/sessionHistoryPagination';
+import {
+  INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
+  INITIAL_SESSION_HISTORY_PAGE_SIZE,
+} from '../../../constants/sessionHistoryPagination';
 import { useAuth } from '../../../hooks/useAuth';
 import { useTypedTranslation } from '../../../i18n';
 import { useAgentStore } from '../../../stores/agentStore';
@@ -155,6 +158,36 @@ const isActionableTimelineTool = (tool: ToolExecutionRecord): boolean => {
   );
 };
 
+const isLatestActionTimelineTool = (tool: ToolExecutionRecord): boolean => {
+  if (!isActionableTimelineTool(tool)) {
+    return false;
+  }
+  const metadata =
+    tool.metadata && typeof tool.metadata === 'object'
+      ? (tool.metadata as Record<string, unknown>)
+      : null;
+  const toolId =
+    (typeof tool.toolId === 'string' && tool.toolId.trim().length > 0
+      ? tool.toolId
+      : typeof tool.toolName === 'string'
+        ? tool.toolName
+        : typeof metadata?.resolvedToolId === 'string'
+          ? (metadata.resolvedToolId as string)
+          : '') ?? '';
+  const args = (tool.arguments as Record<string, unknown> | undefined) ?? null;
+  return resolveSystemToolAction(toolId, args, metadata) !== 'set_chat_title';
+};
+
+const messageHasActionableTools = (message: { tools?: ToolExecutionRecord[] | unknown }): boolean =>
+  Array.isArray(message.tools) &&
+  (message.tools as ToolExecutionRecord[]).some(tool => isActionableTimelineTool(tool));
+
+const messageHasLatestActionTools = (message: {
+  tools?: ToolExecutionRecord[] | unknown;
+}): boolean =>
+  Array.isArray(message.tools) &&
+  (message.tools as ToolExecutionRecord[]).some(tool => isLatestActionTimelineTool(tool));
+
 const isChatSendMessageExecution = (tool: ToolExecutionRecord | null | undefined): boolean => {
   if (!tool) {
     return false;
@@ -260,6 +293,19 @@ const isAssistantFinalMessage = (
   return message.messageType === 'message' || metadataMessageType === 'message';
 };
 
+const isAuditedRespondToUserMessage = (
+  message: SessionConversation['messages'][number] | null | undefined
+): boolean => {
+  if (!message || message.role !== 'assistant') {
+    return false;
+  }
+  const metadata =
+    message.metadata && typeof message.metadata === 'object'
+      ? (message.metadata as Record<string, unknown>)
+      : undefined;
+  return metadata?.source === 'respond_to_user' || metadata?.fromRespondToUserTool === true;
+};
+
 const isAssistantSpeakMessage = (
   message: SessionConversation['messages'][number] | null | undefined
 ): boolean => {
@@ -336,8 +382,9 @@ const defaultFormatTimestamp = (value: Date | string): string => {
 export const buildTimelineItemKey = (
   sessionId: string,
   item: TextChatTimelineItem,
-  index: number
+  _index: number
 ): string => {
+  void _index;
   const timestampKey = item.timestamp instanceof Date ? item.timestamp.getTime() : item.timestamp;
   const keyPrefix = item.type === 'message' ? 'message' : 'tool';
   const data =
@@ -414,6 +461,7 @@ export function buildTimelineItems(
   options?: {
     includeHiddenMessages?: boolean;
     hidePrewarmGreeting?: boolean;
+    hasOlderHistory?: boolean;
     todos?: SessionTodoItem[];
   }
 ): TextChatTimelineItem[] {
@@ -423,6 +471,8 @@ export function buildTimelineItems(
   const includeHiddenMessages = options?.includeHiddenMessages === true;
   const hidePrewarmGreeting = options?.hidePrewarmGreeting === true;
   const allMessages = session.messages ?? [];
+  const hasOlderMessages =
+    options?.hasOlderHistory === true || session.sessionContext?.hasOlderMessages === true;
   const visibleMessages = includeHiddenMessages
     ? allMessages
     : allMessages.filter(
@@ -431,10 +481,7 @@ export function buildTimelineItems(
   // Causal event sequence is authoritative when persisted; timestamps only order legacy records
   // that predate explicit sequence metadata.
   const orderedVisibleMessages = sortTimelineRecordsByTimestamp(visibleMessages);
-  const userIndices = orderedVisibleMessages
-    .map((message, index) => (message.role === 'user' ? index : -1))
-    .filter(index => index >= 0);
-  const displayMessages: typeof orderedVisibleMessages = [];
+  const displayMessages: typeof orderedVisibleMessages = [...orderedVisibleMessages];
   const resolveFallbackUserRequest = (): SessionMessage | null => {
     const context =
       session.sessionContext && typeof session.sessionContext === 'object'
@@ -476,39 +523,11 @@ export function buildTimelineItems(
       hidden: false,
     };
   };
-  if (userIndices.length === 0) {
-    const fallbackUserRequest = resolveFallbackUserRequest();
+  if (!displayMessages.some(message => message.role === 'user')) {
+    const fallbackUserRequest = hasOlderMessages ? null : resolveFallbackUserRequest();
     if (fallbackUserRequest) {
-      displayMessages.push(fallbackUserRequest);
+      displayMessages.unshift(fallbackUserRequest);
     }
-    displayMessages.push(
-      ...(includeHiddenMessages
-        ? orderedVisibleMessages
-        : orderedVisibleMessages.filter(message => {
-            if (isAssistantThoughtMessage(message)) {
-              return false;
-            }
-            return true;
-          }))
-    );
-  } else {
-    userIndices.forEach((userIndex, windowIndex) => {
-      const windowEnd =
-        windowIndex + 1 < userIndices.length
-          ? userIndices[windowIndex + 1]
-          : orderedVisibleMessages.length;
-      const userMessage = orderedVisibleMessages[userIndex];
-      if (userMessage) {
-        displayMessages.push(userMessage);
-      }
-      for (let i = userIndex + 1; i < windowEnd; i += 1) {
-        const message = orderedVisibleMessages[i];
-        if (!message || message.role !== 'assistant') {
-          continue;
-        }
-        displayMessages.push(message);
-      }
-    });
   }
   const sourceMessages = displayMessages;
   const hasVisibleUserMessage = sourceMessages.some(message => message.role === 'user');
@@ -1522,6 +1541,28 @@ export function buildTimelineItems(
       if (bucketTools.length === 0) {
         return;
       }
+      const lastFinalMs = items.reduce((latest, item) => {
+        if (
+          item.type !== 'message' ||
+          item.data?.role !== 'assistant' ||
+          !isAuditedRespondToUserMessage(item.data as SessionMessage)
+        ) {
+          return latest;
+        }
+        const messageMs = item.timestamp instanceof Date ? item.timestamp.getTime() : 0;
+        if (messageMs <= startMs || messageMs >= endMs) {
+          return latest;
+        }
+        return messageMs > latest ? messageMs : latest;
+      }, Number.NEGATIVE_INFINITY);
+      const toolsBeforeFinal =
+        lastFinalMs > startMs
+          ? bucketTools.filter(tool => resolveToolTimestamp(tool) <= lastFinalMs)
+          : bucketTools;
+      const toolsAfterFinal =
+        lastFinalMs > startMs
+          ? bucketTools.filter(tool => resolveToolTimestamp(tool) > lastFinalMs)
+          : [];
       const existingAssistantIndex = items.findIndex(item => {
         if (item.type !== 'message' || item.data?.role !== 'assistant') {
           return false;
@@ -1546,13 +1587,16 @@ export function buildTimelineItems(
         const messageMs = item.timestamp instanceof Date ? item.timestamp.getTime() : 0;
         return messageMs > startMs && messageMs < endMs;
       });
-      if (existingAssistantIndex >= 0) {
+      const attachToolsToExistingAssistant = (toolsToAttach: ToolExecutionRecord[]): boolean => {
+        if (toolsToAttach.length === 0 || existingAssistantIndex < 0) {
+          return false;
+        }
         const existing = items[existingAssistantIndex]!;
         const existingMessage = existing.data as AssistantChainMessage;
         const existingTools = Array.isArray(existingMessage.tools)
           ? (existingMessage.tools as ToolExecutionRecord[])
           : [];
-        const nextTools = [...existingTools, ...bucketTools];
+        const nextTools = [...existingTools, ...toolsToAttach];
         let nextMessage: AssistantChainMessage = { ...existingMessage, tools: nextTools };
         const existingText = resolveContentText(existingMessage.content).trim();
         if (!existingText) {
@@ -1569,32 +1613,44 @@ export function buildTimelineItems(
           }
         }
         items[existingAssistantIndex] = { ...existing, data: nextMessage };
-        addedSynthetic = true;
-        return;
-      }
-      const fallbackThought = resolveFallbackToolThought(bucketTools);
-      const maxToolTimestamp = bucketTools.reduce((latest, tool) => {
-        const toolTime = resolveToolTimestamp(tool);
-        return toolTime > latest ? toolTime : latest;
-      }, startMs + 1);
-      let messageMs = Math.max(startMs + 1, maxToolTimestamp);
-      if (messageMs <= lastAssistantMs) {
-        messageMs = lastAssistantMs + 1;
-      }
-      lastAssistantMs = messageMs;
-      items.push({
-        type: 'message',
-        timestamp: new Date(messageMs),
-        data: {
-          role: 'assistant',
-          content: fallbackThought?.text ?? '',
+        return true;
+      };
+      const appendSyntheticToolThought = (toolsToAttach: ToolExecutionRecord[]): boolean => {
+        if (toolsToAttach.length === 0) {
+          return false;
+        }
+        const fallbackThought = resolveFallbackToolThought(toolsToAttach);
+        const maxToolTimestamp = toolsToAttach.reduce((latest, tool) => {
+          const toolTime = resolveToolTimestamp(tool);
+          return toolTime > latest ? toolTime : latest;
+        }, startMs + 1);
+        let messageMs = Math.max(startMs + 1, maxToolTimestamp, lastFinalMs + 1);
+        if (messageMs <= lastAssistantMs) {
+          messageMs = lastAssistantMs + 1;
+        }
+        lastAssistantMs = messageMs;
+        items.push({
+          type: 'message',
           timestamp: new Date(messageMs),
-          messageType: fallbackThought?.isReasoning ? 'thought' : undefined,
-          metadata: fallbackThought?.isReasoning ? { isReasoning: true } : undefined,
-          tools: bucketTools,
-        },
-      });
-      addedSynthetic = true;
+          data: {
+            role: 'assistant',
+            content: fallbackThought?.text ?? '',
+            timestamp: new Date(messageMs),
+            messageType: fallbackThought?.isReasoning ? 'thought' : undefined,
+            metadata: fallbackThought?.isReasoning ? { isReasoning: true } : undefined,
+            tools: toolsToAttach,
+          },
+        });
+        return true;
+      };
+      if (attachToolsToExistingAssistant(toolsBeforeFinal)) {
+        addedSynthetic = true;
+      } else if (appendSyntheticToolThought(toolsBeforeFinal)) {
+        addedSynthetic = true;
+      }
+      if (appendSyntheticToolThought(toolsAfterFinal)) {
+        addedSynthetic = true;
+      }
     });
     if (addedSynthetic) {
       hasAssistantMessage = true;
@@ -1889,7 +1945,7 @@ const SubtasksDialog = memo(function SubtasksDialog({
           include_full_tool_data: false,
           message_limit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
           message_offset: 0,
-          tool_execution_limit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
+          tool_execution_limit: INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
           tool_execution_offset: 0,
         },
         'UI: Load subtask chat details',
@@ -2470,32 +2526,7 @@ export const collapseAssistantTimelineItems = (
         flushAssistantChain();
       }
       const activeChainHasToolActivity = activeAssistant?.chainEntries.some(entry =>
-        Array.isArray(entry.tools)
-          ? (entry.tools as ToolExecutionRecord[]).some(tool => {
-              const metadata =
-                tool.metadata && typeof tool.metadata === 'object'
-                  ? (tool.metadata as Record<string, unknown>)
-                  : null;
-              const toolId =
-                typeof tool.toolId === 'string'
-                  ? tool.toolId
-                  : typeof tool.toolName === 'string'
-                    ? tool.toolName
-                    : '';
-              const action = resolveSystemToolAction(
-                toolId,
-                (tool.arguments as Record<string, unknown> | undefined) ?? null,
-                metadata
-              );
-              return !(
-                normalizeToolIdentifier(toolId) === 'p1_system' &&
-                (action === 'set_chat_title' ||
-                  action === 'respond_to_user' ||
-                  action === 'request_clarification' ||
-                  action === 'speak')
-              );
-            })
-          : false
+        messageHasActionableTools(entry)
       );
       if (
         activeAssistant &&
@@ -2509,13 +2540,32 @@ export const collapseAssistantTimelineItems = (
         // terminal response card, where response-only rendering hides the proof and pills.
         flushAssistantChain();
       }
+      const activeChainHasFinal = Boolean(
+        activeAssistant?.chainEntries.some(entry =>
+          isAssistantFinalMessage(entry as SessionMessage)
+        )
+      );
+      const activeChainHasAuditedReply = Boolean(
+        activeAssistant?.chainEntries.some(entry =>
+          isAuditedRespondToUserMessage(entry as SessionMessage)
+        )
+      );
+      if (
+        activeAssistant &&
+        activeChainHasAuditedReply &&
+        !isAssistantFinalMessage(message as SessionMessage) &&
+        !isSameAssistantMessage(latestActiveMessage, message) &&
+        messageHasLatestActionTools(message)
+      ) {
+        // Resume/continue work after a visible reply stays on its own card so the latest
+        // action pill is not merged into the response-only final.
+        flushAssistantChain();
+      }
       // A later leftover thought stays folded under the reply. Another final must not merge
       // into that card or it buries the user-visible reply.
       if (
         activeAssistant &&
-        activeAssistant.chainEntries.some(entry =>
-          isAssistantFinalMessage(entry as SessionMessage)
-        ) &&
+        activeChainHasFinal &&
         isAssistantFinalMessage(message as SessionMessage)
       ) {
         flushAssistantChain();
@@ -2545,19 +2595,6 @@ export const collapseAssistantTimelineItems = (
   return collapsed;
 };
 
-const isAuditedRespondToUserMessage = (
-  message: SessionConversation['messages'][number] | null | undefined
-): boolean => {
-  if (!message || message.role !== 'assistant') {
-    return false;
-  }
-  const metadata =
-    message.metadata && typeof message.metadata === 'object'
-      ? (message.metadata as Record<string, unknown>)
-      : undefined;
-  return metadata?.source === 'respond_to_user' || metadata?.fromRespondToUserTool === true;
-};
-
 export const filterThoughtCardsHiddenByLaterFinal = (
   items: TextChatTimelineItem[]
 ): TextChatTimelineItem[] => {
@@ -2567,24 +2604,29 @@ export const filterThoughtCardsHiddenByLaterFinal = (
   const thoughtIndexesToHide = new Set<number>();
   let turnStart = 0;
   const markTurn = (endExclusive: number) => {
-    let hasAuditedFinal = false;
+    let lastAuditedFinalIndex = -1;
     for (let index = turnStart; index < endExclusive; index += 1) {
       const item = items[index];
       if (item?.type === 'message' && isAuditedRespondToUserMessage(item.data as SessionMessage)) {
-        hasAuditedFinal = true;
-        break;
+        lastAuditedFinalIndex = index;
       }
     }
-    if (!hasAuditedFinal) {
+    if (lastAuditedFinalIndex < 0) {
       return;
     }
+    // Hide historical reasoning that led up to the reply. After that reply, keep only
+    // thoughts that still carry the latest user-facing action so resume work can show
+    // its pill without resurrecting leftover title/metadata cards.
     for (let index = turnStart; index < endExclusive; index += 1) {
       const item = items[index];
       if (
-        item?.type === 'message' &&
-        isAssistantThoughtMessage(item.data as SessionMessage) &&
-        !isAuditedRespondToUserMessage(item.data as SessionMessage)
+        item?.type !== 'message' ||
+        !isAssistantThoughtMessage(item.data as SessionMessage) ||
+        isAuditedRespondToUserMessage(item.data as SessionMessage)
       ) {
+        continue;
+      }
+      if (index < lastAuditedFinalIndex || !messageHasLatestActionTools(item.data)) {
         thoughtIndexesToHide.add(index);
       }
     }
@@ -2609,6 +2651,7 @@ type TimelineBuildOptions = {
   includeHiddenMessages?: boolean;
   hidePrewarmGreeting?: boolean;
   todos?: SessionTodoItem[];
+  hasOlderHistory?: boolean;
 };
 
 type BuiltTimelineCacheEntry = {
@@ -2672,6 +2715,8 @@ const fingerprintTimelineContent = (
     tools.length,
     tools.map(fingerprintToolRecord).join(','),
     options?.todos?.length ?? 0,
+    session.sessionContext?.hasOlderMessages === true ? '1' : '0',
+    options?.hasOlderHistory === true ? '1' : '0',
   ].join('|');
 };
 
@@ -3089,8 +3134,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         includeHiddenMessages: effectiveShowHiddenMessages,
         hidePrewarmGreeting: shouldHidePrewarmGreeting,
         todos,
+        hasOlderHistory: effectiveHasOlderHistory,
       }),
     [
+      effectiveHasOlderHistory,
       effectiveShowHiddenMessages,
       shouldHidePrewarmGreeting,
       timelineSession.id,
@@ -3979,6 +4026,12 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   }, [displayItems, isAtBottom, scrollToTimelineEnd]);
 
   const didInitialScrollRef = useRef(false);
+  const [initialViewportReady, setInitialViewportReady] = useState(false);
+
+  useEffect(() => {
+    didInitialScrollRef.current = false;
+    setInitialViewportReady(false);
+  }, [session.id, sessionId]);
 
   useEffect(() => {
     if (!displayItems.length || !scrollContainerRef.current) {
@@ -3993,6 +4046,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
     const frameIds: number[] = [];
     let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
+    const markInitialViewportReady = () => {
+      setIsAtBottom(true);
+      setInitialViewportReady(true);
+    };
 
     const scheduleScroll = (remainingFrames: number) => {
       const frameId = requestAnimationFrame(() => {
@@ -4003,7 +4060,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         scrollToTimelineEnd('auto');
 
         if (remainingFrames <= 0) {
-          setIsAtBottom(true);
+          markInitialViewportReady();
           return;
         }
 
@@ -4022,7 +4079,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         return;
       }
       scrollToTimelineEnd('auto');
-      setIsAtBottom(true);
+      markInitialViewportReady();
     }, 120);
 
     return () => {
@@ -4031,7 +4088,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         clearTimeout(timeoutHandle);
       }
     };
-  }, [displayItems.length, scrollToTimelineEnd]);
+  }, [displayItems.length, scrollToTimelineEnd, session.id, sessionId]);
 
   useLayoutEffect(() => {
     const restoreState = olderHistoryRestoreRef.current;
@@ -4184,7 +4241,11 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     }
 
     if (onLoadOlderHistory) {
-      await Promise.resolve(onLoadOlderHistory());
+      try {
+        await Promise.resolve(onLoadOlderHistory());
+      } finally {
+        olderHistoryLoadPendingRef.current = false;
+      }
       return;
     }
     requestTextTimelineLoadOlderHistory(sessionId);
@@ -4196,26 +4257,34 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     trackTimelineEvent,
   ]);
   useEffect(() => {
-    if (
-      hasVisibleUserMessage ||
-      !effectiveHasOlderHistory ||
-      !canRequestOlderHistory ||
-      effectiveLoadingOlderHistory ||
-      olderHistoryLoadPendingRef.current
-    ) {
+    if (!initialViewportReady) {
       return;
     }
-    // The backend normally anchors the newest page with a real user turn. If an older
-    // projection or hydration race omits that anchor, keep paging until the causal user
-    // context is present instead of rendering an assistant-only conversation.
-    olderHistoryLoadPendingRef.current = true;
-    void handleLoadOlderHistory();
+    const container = scrollContainerRef.current;
+    if (!container) {
+      return;
+    }
+    if (
+      shouldRequestOlderTimelineHistory({
+        allowRequest: true,
+        scrollTop: container.scrollTop,
+        triggerOffset: TIMELINE_OLDER_HISTORY_TRIGGER_PX,
+        hasOlderHistory: effectiveHasOlderHistory,
+        canRequestOlderHistory,
+        isLoadingOlderHistory: effectiveLoadingOlderHistory,
+        isRequestPending: olderHistoryLoadPendingRef.current,
+        isAtBottom: isAtBottomRef.current,
+      })
+    ) {
+      olderHistoryLoadPendingRef.current = true;
+      void handleLoadOlderHistory();
+    }
   }, [
     canRequestOlderHistory,
     effectiveHasOlderHistory,
     effectiveLoadingOlderHistory,
     handleLoadOlderHistory,
-    hasVisibleUserMessage,
+    initialViewportReady,
   ]);
   const handleStreamPreviewOpen = useCallback(
     (streamId: string, frameTimestamp?: number | null) => {
@@ -4277,6 +4346,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
             canRequestOlderHistory,
             isLoadingOlderHistory: effectiveLoadingOlderHistory,
             isRequestPending: olderHistoryLoadPendingRef.current,
+            isAtBottom: nextIsAtBottom,
           })
         ) {
           olderHistoryLoadPendingRef.current = true;
@@ -4723,6 +4793,22 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           ref={timelineContentRef}
           className={`flex flex-col justify-end min-h-full ${timelineConversationPaddingClass}`}
         >
+          {effectiveHasOlderHistory || effectiveLoadingOlderHistory ? (
+            <div className="flex w-full justify-center pb-3">
+              <button
+                type="button"
+                onClick={() => {
+                  void handleLoadOlderHistory();
+                }}
+                disabled={effectiveLoadingOlderHistory}
+                className="rounded-full border border-slate-700/80 bg-slate-900/70 px-3 py-1 text-xs font-medium text-slate-300 transition hover:border-slate-500 hover:text-white disabled:cursor-wait disabled:opacity-70"
+              >
+                {effectiveLoadingOlderHistory
+                  ? t('chat.timeline.loadingOlderHistory')
+                  : t('chat.timeline.loadOlderHistory')}
+              </button>
+            </div>
+          ) : null}
           {shouldVirtualizeTimeline && !shouldRenderVirtualFallback ? (
             <div
               className="relative w-full"

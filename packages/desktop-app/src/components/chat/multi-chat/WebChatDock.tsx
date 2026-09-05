@@ -13,7 +13,10 @@ import type { SessionConversation } from '@aglit-ai/types';
 
 import { getRuntimeAPI } from '../../../api/runtime-api';
 import { isFloatingChatViewport } from '../../../constants/responsiveLayout';
-import { INITIAL_SESSION_HISTORY_PAGE_SIZE } from '../../../constants/sessionHistoryPagination';
+import {
+  INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
+  INITIAL_SESSION_HISTORY_PAGE_SIZE,
+} from '../../../constants/sessionHistoryPagination';
 import { usePersistedTaskTitle } from '../../../hooks/usePersistedTaskTitle';
 import { useAgentStore } from '../../../stores/agentStore';
 import { useRemoteNewChatLaunchStore } from '../../../stores/remoteNewChatLaunchStore';
@@ -113,8 +116,7 @@ const MiniChat = memo(function MiniChat({
       : undefined;
   const isSessionActive = deriveSessionActivityState({
     ...activeSession,
-    executionStatus:
-      conversationExecutionStatus ?? activeSession?.executionStatus,
+    executionStatus: conversationExecutionStatus ?? activeSession?.executionStatus,
   }).isRunActive;
   const linkedTaskId = resolveSessionTaskId(conversation) || chat.taskId || null;
   const { data: persistedTaskTitle = '' } = usePersistedTaskTitle({
@@ -174,9 +176,12 @@ const MiniChat = memo(function MiniChat({
   }, []);
 
   useEffect(() => {
-    const target = articleRef.current;
-    if (!target || typeof window.IntersectionObserver === 'undefined') {
+    if (typeof window.IntersectionObserver === 'undefined') {
       setIsRuntimeSurfaceVisible(true);
+      return;
+    }
+    const target = articleRef.current;
+    if (!target) {
       return;
     }
 
@@ -201,7 +206,7 @@ const MiniChat = memo(function MiniChat({
     );
     observer.observe(target);
     return () => observer.disconnect();
-  }, [viewportRootRef]);
+  }, [viewportRootRef, chat.sessionId, minimized]);
 
   useEffect(() => {
     if (minimized) {
@@ -264,12 +269,21 @@ const MiniChat = memo(function MiniChat({
     if (!isDocumentVisible) {
       return;
     }
+    if (minimized && !hasPendingLaunch) {
+      return;
+    }
+    const observerAvailable =
+      typeof window !== 'undefined' && typeof window.IntersectionObserver !== 'undefined';
+    if (observerAvailable && !isRuntimeSurfaceVisible && !hasPendingLaunch) {
+      return;
+    }
+    if (hasAuthoritativeConversation) {
+      return;
+    }
     let cancelled = false;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
-    // A persisted dock descriptor and sessionStorage transcript are display caches,
-    // not proof that the selected runtime still owns the session. Always perform one
-    // no-store hydration on mount so refreshes pick up durable history and stale dock
-    // shells receive the authoritative 404 needed for cleanup.
+    // Hydrate only the visible page of the dock. Thirteen open mini chats used to each
+    // fetch a full conversation on mount, including offscreen cards, and retry for 10s.
     void hydrationQueue
       .run(hydrationScopeKey, () =>
         getRuntimeAPI().getChat(
@@ -281,7 +295,7 @@ const MiniChat = memo(function MiniChat({
             includeFullToolData: false,
             messageLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
             messageOffset: 0,
-            toolExecutionLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
+            toolExecutionLimit: INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
             toolExecutionOffset: 0,
           },
           chat.workspaceId,
@@ -325,7 +339,7 @@ const MiniChat = memo(function MiniChat({
         const cachedMessages =
           useSessionConversationStore.getState().getConversation(chat.sessionId)?.messages
             ?.length ?? 0;
-        const retryDelays = cachedMessages > 0 ? [] : [1_000, 2_000, 5_000, 10_000];
+        const retryDelays = cachedMessages > 0 ? [] : [750, 1500];
         if (hydrationAttempt < retryDelays.length) {
           retryTimer = setTimeout(
             () => setHydrationAttempt(attempt => attempt + 1),
@@ -340,7 +354,20 @@ const MiniChat = memo(function MiniChat({
         clearTimeout(retryTimer);
       }
     };
-  }, [hydrationScopeKey, hydrationAttempt, isDocumentVisible]);
+  }, [
+    hydrationScopeKey,
+    hydrationAttempt,
+    isDocumentVisible,
+    minimized,
+    isRuntimeSurfaceVisible,
+    hasPendingLaunch,
+    hasAuthoritativeConversation,
+    chat.sessionId,
+    chat.agentId,
+    chat.workspaceId,
+    chat.deviceId,
+    hydrationQueue,
+  ]);
 
   useEffect(() => {
     if (!conversation) return;
@@ -443,13 +470,8 @@ const MiniChat = memo(function MiniChat({
     };
   }, [chat.examplePhrases, chat.participants, renderedChat.agentId, storedAgent, storedAgentName]);
 
-  if (!hasRenderableConversation) {
-    return null;
-  }
-
   const shouldMountRuntimeSurface =
-    !minimized &&
-    (isDocumentVisible ? isRuntimeSurfaceVisible : keepRuntimeMountedWhileHidden);
+    !minimized && (isDocumentVisible ? isRuntimeSurfaceVisible : keepRuntimeMountedWhileHidden);
 
   return (
     <article

@@ -87,6 +87,11 @@ const MediaAssetDialog = memo(function MediaAssetDialog({
             playsInline
             preload="auto"
             className="h-full max-h-full w-full max-w-full object-contain"
+            fallback={
+              <span className="flex min-h-36 w-full items-center justify-center text-sm text-white/80">
+                Loading video
+              </span>
+            }
           />
         ) : (
           <SecureImage
@@ -170,6 +175,8 @@ export const ExpandableSecureVideo = memo(function ExpandableSecureVideo({
   dialogTitle = 'Video',
   linkLabel,
   className,
+  poster,
+  ...videoProps
 }: ExpandableSecureVideoProps) {
   const open = (event: MouseEvent<HTMLElement>) => {
     event.preventDefault();
@@ -192,22 +199,33 @@ export const ExpandableSecureVideo = memo(function ExpandableSecureVideo({
           {linkLabel}
         </button>
       ) : null}
-      <button
-        type="button"
-        className="group relative block w-full cursor-pointer overflow-hidden rounded-lg bg-black text-left"
-        onClick={open}
-        aria-label={`Open ${dialogTitle} in full screen and play`}
-      >
-        <span
-          aria-hidden="true"
-          className={`pointer-events-none flex min-h-36 w-full items-center justify-center bg-black ${className ?? ''}`}
+      <span className="group relative block w-full overflow-hidden rounded-lg bg-black">
+        <SecureVideo
+          src={src}
+          poster={poster}
+          controls
+          playsInline
+          preload="metadata"
+          className={className ?? 'max-h-[360px] w-full bg-black'}
+          fallback={
+            <span className="flex min-h-36 w-full items-center justify-center bg-black">
+              <span className="inline-flex items-center gap-2 rounded-full bg-black/70 px-4 py-2 text-sm font-medium text-white shadow-lg">
+                <Play size={16} fill="currentColor" />
+                Loading video
+              </span>
+            </span>
+          }
+          {...videoProps}
+        />
+        <button
+          type="button"
+          className="absolute right-2 top-2 rounded-md bg-black/65 p-1.5 text-white opacity-0 shadow transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
+          onClick={open}
+          aria-label={`Open ${dialogTitle} in full screen and play`}
         >
-          <span className="inline-flex items-center gap-2 rounded-full bg-black/70 px-4 py-2 text-sm font-medium text-white shadow-lg">
-            <Play size={16} fill="currentColor" />
-            Play full screen
-          </span>
-        </span>
-      </button>
+          <Maximize2 size={15} />
+        </button>
+      </span>
     </span>
   );
 });

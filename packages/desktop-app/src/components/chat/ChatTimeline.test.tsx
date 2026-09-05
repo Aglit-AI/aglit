@@ -13,6 +13,7 @@ import {
   buildTimelineItemKey,
   buildTimelineItems,
   collapseAssistantTimelineItems,
+  filterThoughtCardsHiddenByLaterFinal,
   getMemoizedBuiltTimelineItems,
   getMemoizedCollapsedTimelineFromSession,
   mergeTimelineToolExecutions,
@@ -656,6 +657,46 @@ describe('ChatTimeline', () => {
     expect(assistantMessages).toHaveLength(1);
   });
 
+  it('keeps the original ask and later follow-ups in causal order', () => {
+    const session = {
+      id: 'agle-2141',
+      agentId: 'aglit-agle-agent',
+      agentName: 'Agle',
+      sessionPath: '',
+      startTime: new Date('2026-09-03T07:13:56.094Z'),
+      lastActivity: new Date('2026-09-03T20:09:47.000Z'),
+      title: 'AGLE-2141',
+      messages: [
+        {
+          role: 'user',
+          content: 'Original long-running request for AGLE-2141',
+          timestamp: new Date('2026-09-03T07:13:56.094Z'),
+        },
+        {
+          role: 'user',
+          content: 'Continue from where you left off.',
+          timestamp: new Date('2026-09-03T20:09:46.099Z'),
+        },
+        {
+          role: 'assistant',
+          content: 'Working on the follow-up.',
+          timestamp: new Date('2026-09-03T20:09:47.000Z'),
+          messageType: 'message',
+        },
+      ],
+      toolExecutions: [],
+      sessionContext: { hasOlderMessages: true, loadedMessageCount: 2, totalMessages: 40 },
+    };
+
+    const items = buildTimelineItems(session as any);
+    const userMessages = items.filter(item => item.data?.role === 'user');
+
+    expect(userMessages.map(item => item.data.content)).toEqual([
+      'Original long-running request for AGLE-2141',
+      'Continue from where you left off.',
+    ]);
+  });
+
   it('interleaves user interruptions with assistant updates by timestamp before collapse', () => {
     const session = {
       id: 'session-1',
@@ -1132,6 +1173,117 @@ describe('ChatTimeline', () => {
     expect(finalItem?.data?.tools).toBeUndefined();
     expect(terminalItem).toBeDefined();
     expect(terminalItem).not.toBe(finalItem);
+  });
+
+  it('shows a tool pill for the latest actionable execution', () => {
+    const session = {
+      id: 'session-latest-tool-pill',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      sessionPath: '',
+      startTime: new Date('2026-09-04T20:00:00.000Z'),
+      lastActivity: new Date('2026-09-04T20:00:04.000Z'),
+      title: 'Latest action',
+      messages: [
+        {
+          role: 'user',
+          content: 'Continue the rollout',
+          timestamp: new Date('2026-09-04T20:00:01.000Z'),
+        },
+      ],
+      toolExecutions: [
+        {
+          id: 'latest-file-search',
+          toolName: 'p1_file',
+          toolId: 'p1_file',
+          arguments: { action: 'search_content', pattern: 'attach' },
+          status: 'running',
+          timestamp: new Date('2026-09-04T20:00:03.000Z'),
+          metadata: {
+            toolReason: 'Search the attach path',
+            displayName: 'File',
+            actionLabel: 'Searching file contents',
+          },
+        },
+      ],
+      sessionContext: {},
+    };
+
+    const items = buildTimelineItems(session as any);
+    const toolItem = items.find(item =>
+      item.data?.tools?.some((tool: any) => tool.id === 'latest-file-search')
+    );
+
+    expect(toolItem).toBeDefined();
+    expect(toolItem?.data?.role).toBe('assistant');
+    expect(toolItem?.data?.tools).toHaveLength(1);
+  });
+
+  it('keeps the latest-action tool pill visible after a respond_to_user reply', () => {
+    const session = {
+      id: 'session-resume-latest-tool-pill',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      sessionPath: '',
+      startTime: new Date('2026-09-04T20:00:00.000Z'),
+      lastActivity: new Date('2026-09-04T20:00:12.000Z'),
+      title: 'Resume latest action',
+      messages: [
+        {
+          role: 'user',
+          content: 'Continue the rollout',
+          timestamp: new Date('2026-09-04T20:00:01.000Z'),
+        },
+        {
+          role: 'assistant',
+          content: 'I will keep going.',
+          timestamp: new Date('2026-09-04T20:00:04.000Z'),
+          messageType: 'thought',
+          metadata: { isReasoning: true },
+        },
+        {
+          role: 'assistant',
+          content: 'Continuing from the last checkpoint.',
+          timestamp: new Date('2026-09-04T20:00:06.000Z'),
+          messageType: 'message',
+          metadata: { fromRespondToUserTool: true, source: 'respond_to_user' },
+        },
+      ],
+      toolExecutions: [
+        {
+          id: 'latest-file-search',
+          toolName: 'p1_file',
+          toolId: 'p1_file',
+          arguments: { action: 'search_content', pattern: 'attach' },
+          status: 'running',
+          timestamp: new Date('2026-09-04T20:00:10.000Z'),
+          metadata: {
+            toolReason: 'Search the attach path',
+            displayName: 'File',
+            actionLabel: 'Searching file contents',
+          },
+        },
+      ],
+      sessionContext: {},
+    };
+
+    const displayItems = filterThoughtCardsHiddenByLaterFinal(
+      collapseAssistantTimelineItems(buildTimelineItems(session as any))
+    );
+    const finalItem = displayItems.find(
+      item => item.data?.metadata?.fromRespondToUserTool === true
+    );
+    const latestActionItem = displayItems.find(item =>
+      item.data?.tools?.some((tool: any) => tool.id === 'latest-file-search')
+    );
+
+    expect(finalItem).toBeDefined();
+    expect(latestActionItem).toBeDefined();
+    expect(latestActionItem).not.toBe(finalItem);
+    expect(latestActionItem?.data?.role).toBe('assistant');
+    expect(latestActionItem?.data?.tools).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: 'latest-file-search' })])
+    );
   });
 
   it('keeps a standalone completed file preview visible after the final response', async () => {
@@ -2001,7 +2153,7 @@ describe('ChatTimeline', () => {
     await cleanup();
   });
 
-  it('does not append stale pending tool text after a final assistant response', async () => {
+  it('keeps an in-progress tool after a reply as the latest-action pill', async () => {
     const session = {
       id: 'session-1',
       agentId: 'test-agent',
@@ -2026,7 +2178,7 @@ describe('ChatTimeline', () => {
       ],
       toolExecutions: [
         {
-          id: 'stale-tool',
+          id: 'latest-sheets-tool',
           toolName: 'custom_web_google_sheets',
           toolId: 'custom_web_google_sheets',
           arguments: {
@@ -2041,12 +2193,26 @@ describe('ChatTimeline', () => {
       sessionContext: {},
     };
 
+    const displayItems = filterThoughtCardsHiddenByLaterFinal(
+      collapseAssistantTimelineItems(buildTimelineItems(session as any))
+    );
+    const finalItem = displayItems.find(
+      item => item.data?.metadata?.fromRespondToUserTool === true
+    );
+    const latestActionItem = displayItems.find(item =>
+      item.data?.tools?.some((tool: any) => tool.id === 'latest-sheets-tool')
+    );
+
+    expect(finalItem).toBeDefined();
+    expect(latestActionItem).toBeDefined();
+    expect(latestActionItem).not.toBe(finalItem);
+
     const { host, cleanup } = await renderTimeline(
       <ChatTimeline {...baseProps()} sessionProp={session as any} />
     );
 
     expect(host.textContent).toContain('Completed the sheet and attached proof.');
-    expect(host.textContent).not.toContain('Waiting for the Sheets creation call to finish');
+    expect(host.textContent).toContain('Waiting for the Sheets creation call to finish');
 
     await cleanup();
   });
@@ -2383,17 +2549,17 @@ describe('ChatTimeline', () => {
 
   it('does not synthesize a speak card that repeats a respond_to_user reply', () => {
     const fullReply =
-      'Remote Login is on, but Brian does not have this Mac\'s SSH key yet. Please add it, or enable Tailscale SSH.\n\nSSH to Brian now reaches sshd.';
+      "Remote Login is on, but Brian does not have this Mac's SSH key yet. Please add it, or enable Tailscale SSH.\n\nSSH to Brian now reaches sshd.";
     const speakTool = {
       id: 'speak-overlap',
       toolName: 'p1_system',
       toolId: 'p1_system',
       arguments: {
         action: 'speak',
-        text: 'Remote Login is on, but Brian does not have this Mac\'s SSH key yet. Please add it, or enable Tailscale SSH.',
+        text: "Remote Login is on, but Brian does not have this Mac's SSH key yet. Please add it, or enable Tailscale SSH.",
       },
       result: {
-        text: 'Remote Login is on, but Brian does not have this Mac\'s SSH key yet. Please add it, or enable Tailscale SSH.',
+        text: "Remote Login is on, but Brian does not have this Mac's SSH key yet. Please add it, or enable Tailscale SSH.",
       },
       status: 'completed',
       timestamp: new Date('2026-09-04T08:03:58.000Z'),

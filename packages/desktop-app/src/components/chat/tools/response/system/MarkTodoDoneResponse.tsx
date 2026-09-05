@@ -10,15 +10,26 @@ import { ToolResponseProps, extractTypedOutput } from '../../shared';
 
 const IMAGE_PROOF_EXTENSION_PATTERN =
   /\.(?:avif|bmp|gif|heic|heif|jpe?g|png|svg|tiff?|webp)(?:[?#]|$)/i;
+const INTERNAL_PROOF_LABEL_PATTERN =
+  /^(?:tool:\s*)?(?:image|visual|video|audio|media)(?:\s+proof)?$|^p1_[a-z0-9_]+$|^media_proof$|^screenshot$|^proof$/i;
 
 const readTrimmedString = (value: unknown): string | undefined =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
+
+const toUserFacingProofLabel = (value: unknown): string | undefined => {
+  const label = readTrimmedString(value);
+  if (!label || INTERNAL_PROOF_LABEL_PATTERN.test(label) || /^tool:\s+/i.test(label)) {
+    return undefined;
+  }
+  return label;
+};
 
 const resolveProofPreviewUri = (proof: Record<string, unknown> | null): string | undefined => {
   if (!proof) return undefined;
   const thumbnailAssetUri = readTrimmedString(proof.thumbnailAssetUri);
   if (thumbnailAssetUri) return thumbnailAssetUri;
-  const imageAssetUri = readTrimmedString(proof.imageAssetUri) ?? readTrimmedString(proof.framePath);
+  const imageAssetUri =
+    readTrimmedString(proof.imageAssetUri) ?? readTrimmedString(proof.framePath);
   if (imageAssetUri) return imageAssetUri;
   const assetUri = readTrimmedString(proof.assetUri);
   if (assetUri && IMAGE_PROOF_EXTENSION_PATTERN.test(assetUri)) return assetUri;
@@ -70,9 +81,9 @@ export const MarkTodoDoneResponse = memo(({ args, result, isError, _meta }: Tool
     ) ?? resolveProofPreviewUri(argsProof);
   const proofFrameUrl = proofImageAssetUri ? resolveSessionAssetSrc([proofImageAssetUri]) : null;
   const proofLabel =
-    typedResult?.proof?.displayName ||
-    typedResult?.proof?.caption ||
-    (typeof argsProof?.caption === 'string' ? argsProof.caption : undefined);
+    toUserFacingProofLabel(typedResult?.proof?.displayName) ||
+    toUserFacingProofLabel(typedResult?.proof?.caption) ||
+    toUserFacingProofLabel(argsProof?.caption);
   const todoLabel = content;
 
   return (

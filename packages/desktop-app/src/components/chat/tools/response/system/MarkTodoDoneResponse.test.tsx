@@ -78,4 +78,29 @@ describe('MarkTodoDoneResponse', () => {
     expect(markup).toContain('bg-muted/40');
     expect(markup).not.toContain('bg-emerald-50');
   });
+
+  it('hides internal proof labels in the text fallback', () => {
+    const markup = renderResponse(
+      <MarkTodoDoneResponse
+        args={{ todoId: 'todo-1' }}
+        result={{
+          todoId: 'todo-1',
+          content: 'Validate reload and playback',
+          status: 'completed',
+          completionSummary: 'Image and video cards survived reload.',
+          proof: {
+            displayName: 'Image proof',
+            caption: 'Tool: Image proof',
+            toolName: 'p1_todo',
+          },
+        }}
+      />
+    );
+
+    expect(markup).toContain('Image and video cards survived reload.');
+    expect(markup).not.toContain('Proof:');
+    expect(markup).not.toContain('Image proof');
+    expect(markup).not.toContain('Tool: Image proof');
+    expect(markup).not.toContain('p1_todo');
+  });
 });

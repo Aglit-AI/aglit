@@ -31,7 +31,6 @@ import { useEscapeToClose } from '../../../hooks/useEscapeToClose';
 import { usePersistedTaskTitle } from '../../../hooks/usePersistedTaskTitle';
 import { useToast } from '../../../hooks/useToast';
 import { executeTool } from '../../../hooks/useToolsAPI';
-import { useAllTools } from '../../../hooks/useUser';
 import { useVoicePlayback } from '../../../hooks/useVoicePlayback';
 import { useVoiceService } from '../../../hooks/useVoiceService';
 import { useWorkspaceThemeStyle } from '../../../hooks/useWorkspaceBranding';
@@ -42,6 +41,7 @@ import { useAttachmentStore } from '../../../stores/attachmentStore';
 import type { PendingAttachmentState } from '../../../stores/attachmentStore';
 import {
   type SessionStreamMap,
+  isDesktopStream,
   isStreamRunning,
   useLiveStreamStore,
 } from '../../../stores/liveStreamStore';
@@ -189,11 +189,13 @@ import { useLiveStreamEnvelopeEvents } from './useLiveStreamEnvelopeEvents';
 import { useLiveStreamReconcilePoll } from './useLiveStreamReconcilePoll';
 import { useLiveStreamUI } from './useLiveStreamUI';
 import {
+  getCompactPublicCollapsedStreams,
   getSessionFileActivityCollapsedStreams,
   getVisibleCollapsedStreams,
   isFreshPublicVisualStream,
   resolveCollapsedPreviewClickAction,
   shouldAllowPublicSidebarStreamPane,
+  shouldMountCollapsedPreviewActivityDialog,
   shouldShowCollapsedStreamPreviews,
   shouldUseMobileFullscreenStreamLayout,
 } from './useLiveStreamUIHelpers';
@@ -222,6 +224,8 @@ import { useToolApprovals } from './useToolApprovals';
 import { useToolStateEvents } from './useToolStateEvents';
 import { useToolSummary } from './useToolSummary';
 import { useToolTimelineEvents } from './useToolTimelineEvents';
+
+const EMPTY_AVAILABLE_TOOLS_BY_ID = new Map<string, MCPTool>();
 
 const isElectronDesktopShell = (): boolean =>
   typeof window !== 'undefined' && Boolean((window as { electronAPI?: unknown }).electronAPI);
@@ -2345,6 +2349,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       if (!isClientVisible()) {
         return;
       }
+      // Mini chats all mount ChatDialog with isOpen. Window focus must not force-hydrate
+      // every docked session; that re-enters updateConversation on huge transcripts.
+      if (windowed) {
+        return;
+      }
       const targetSessionId =
         sessionIdRef.current ??
         sessionId ??
@@ -2423,6 +2432,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     initialSession?.agentId,
     initialSession?.id,
     isOpen,
+    windowed,
     normalizedRouteSessionId,
     resolvedAgent?.id,
     sessionId,
@@ -2781,6 +2791,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     storeSessionStopped,
     agentId,
     resolvedAgentId: agent?.id,
+    sseConnectionState: activeSessionsConnectionState,
     hydrateSessionLiveStreams,
   });
   useSessionEventProcessor({
@@ -3424,7 +3435,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
   const [waveSignal, setWaveSignal] = useState(0);
   const [isWaveActive, setIsWaveActive] = useState(false);
-  const { tools: allTools, getAllTools } = useAllTools();
+
   const sessionTitleSource = currentSession ?? initialSession;
   const linkedTaskId = resolveSessionTaskId(sessionTitleSource);
   const { data: persistedTaskTitle = '' } = usePersistedTaskTitle({
@@ -3533,10 +3544,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     return () => window.clearTimeout(timeoutId);
   }, [waveSignal]);
 
-  useEffect(() => {
-    void getAllTools();
-  }, [getAllTools]);
-
   const resolvedWakeWords = wakeWordsProp ?? agent?.wakeWords;
   const overlayOpenStreamRef = useRef<(targetSessionId: string, streamId: string) => void>(
     () => {}
@@ -3592,16 +3599,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     onToolAction: handleOverlayToolAction,
   });
 
-  const availableToolsById = useMemo(() => {
-    const map = new Map<string, MCPTool>();
-    allTools.forEach(tool => {
-      const id = typeof tool.id === 'string' && tool.id ? tool.id : tool.name;
-      if (typeof id === 'string' && id.trim().length > 0) {
-        map.set(id, tool);
-      }
-    });
-    return map;
-  }, [allTools]);
+  const availableToolsById = EMPTY_AVAILABLE_TOOLS_BY_ID;
 
   const { sessionProfileIds, fetchedProfiles } = useSessionProfiles({
     currentSession: currentSession ?? null,
@@ -5754,9 +5752,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [handleOpenLiveStream]);
   const publicStreamExpansionSessionKey =
     sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? null;
-  const [hasExplicitPublicStreamExpansion, setHasExplicitPublicStreamExpansion] = useState(
-    true
-  );
+  const [hasExplicitPublicStreamExpansion, setHasExplicitPublicStreamExpansion] = useState(true);
   const retainedLivePublicPaneStreamRef = useRef<LiveStream | null>(null);
   useEffect(() => {
     if (!publicStreamExpansionSessionKey) {
@@ -7009,6 +7005,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         onExamplePhraseSelect={isMiniChatDialog ? handleExamplePhraseClick : undefined}
         showExampleChipsInEmptyState={isMiniChatDialog}
         compactSizing={useUniversalWindowedSizing}
+        hasOlderHistory={hasOlderHistory}
+        loadingOlderHistory={loadingOlderHistory}
+        onLoadOlderHistory={loadOlderHistory}
       />
     </div>
   );
@@ -7033,7 +7032,19 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         return;
       }
       if (clickAction === 'open-desktop-fullscreen' || clickAction === 'focus-target') {
-        setActivityDialogStream(stream);
+        if (
+          shouldMountCollapsedPreviewActivityDialog({
+            isCompactPublicViewport,
+            isMiniChat: isMiniChatDialog,
+          })
+        ) {
+          setActivityDialogStream(stream);
+        } else {
+          // Compact public chat must keep a single WebRTC viewer. The activity
+          // dialog plus the persistent surface overflows the JS stack on iOS.
+          setActivityDialogStream(null);
+          setHasExplicitPublicStreamExpansion(true);
+        }
         openLiveStreamWithTracking(previewSessionId, stream.streamId, 'collapsed_preview');
         if (isDesktopSplitLayout) {
           setIsSplitStreamPaneCollapsed(false);
@@ -7041,7 +7052,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         return;
       }
     },
-    [agentId, handleOpenTerminal, isDesktopSplitLayout, openLiveStreamWithTracking]
+    [
+      agentId,
+      handleOpenTerminal,
+      isCompactPublicViewport,
+      isDesktopSplitLayout,
+      isMiniChatDialog,
+      openLiveStreamWithTracking,
+    ]
   );
   const visibleCollapsedStreams = useMemo(() => {
     const fileActivityStreams = getSessionFileActivityCollapsedStreams(orderedStreams, {
@@ -7057,8 +7075,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         isMiniChat: isMiniChatDialog,
       })
     ) {
-      // Public web/mobile hides the historical WebRTC preview rail, but the session
-      // files thumbnail is not a live viewer and is the only entry to the files dialog.
+      // Public web/mobile hides the historical WebRTC preview rail, but compact
+      // existing chats still need one desktop takeover target plus the files thumbnail.
+      if (isCompactPublicViewport && !isMiniChatDialog) {
+        return getCompactPublicCollapsedStreams(orderedStreams, fileActivityStreams);
+      }
       return fileActivityStreams;
     }
     const collapsedStreams = getVisibleCollapsedStreams({
@@ -7137,10 +7158,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                       deviceId={effectiveRemoteDeviceId}
                       emphasized={useUniversalWindowedSizing && !isMiniChatDialog}
                       selected={stream.streamId === livePublicPaneStream?.streamId}
-                      allowLiveWebRtcPreview={!isPersistentLiveStreamExpanded}
+                      allowLiveWebRtcPreview={
+                        !isPersistentLiveStreamExpanded && !isDesktopStream(stream)
+                      }
                       liveSurfaceTargetRef={
                         stream.streamId === livePublicPaneStream?.streamId &&
-                        !isPersistentLiveStreamExpanded
+                        !isPersistentLiveStreamExpanded &&
+                        !isDesktopStream(stream)
                           ? setCollapsedLiveStreamTarget
                           : undefined
                       }

@@ -6,6 +6,7 @@ export interface OlderTimelineHistoryRequestState {
   canRequestOlderHistory: boolean;
   isLoadingOlderHistory: boolean;
   isRequestPending: boolean;
+  isAtBottom?: boolean;
 }
 
 export const shouldRequestOlderTimelineHistory = ({
@@ -16,8 +17,10 @@ export const shouldRequestOlderTimelineHistory = ({
   canRequestOlderHistory,
   isLoadingOlderHistory,
   isRequestPending,
+  isAtBottom = false,
 }: OlderTimelineHistoryRequestState): boolean =>
   allowRequest &&
+  !isAtBottom &&
   scrollTop <= triggerOffset &&
   hasOlderHistory &&
   canRequestOlderHistory &&

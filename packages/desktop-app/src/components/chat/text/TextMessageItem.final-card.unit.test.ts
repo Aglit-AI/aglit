@@ -19,18 +19,26 @@ describe('assistant final response card presentation', () => {
     expect(source).toMatch(
       /data-prevent-assistant-dialog\s*\n\s*data-completed-todo-proof-card\s*\n\s*className=\{`\$\{isTodoCompletedOnlyCard \? '' : 'mt-3 '\}rounded-lg border border-emerald-200/
     );
-    expect(source).toContain("data-todo-completed-only-card");
+    expect(source).toContain('data-todo-completed-only-card');
     expect(source).toContain('isTodoCompletedOnlyCard');
   });
 
-  it('renders the shared request and response preview on the nicer timeline card', () => {
+  it('renders the shared request and response preview on the nicer compact timeline card', () => {
     expect(source).toContain('showRequest={true}');
     expect(source).toContain('showResponse={true}');
-    expect(source).toContain(
+    expect(source).toContain('rounded-[14px] text-neutral-900');
+    expect(source).not.toContain(
       'rounded-[14px] border border-neutral-200 bg-white p-3 text-neutral-900 shadow-sm'
     );
-    expect(source).not.toContain('COMPACT_TOOL_PREVIEW_HEIGHT_CLASS');
+    expect(source).toContain("const COMPACT_TOOL_PREVIEW_HEIGHT_CLASS = 'max-h-[160px]'");
+    expect(source).toContain('overflow-hidden rounded-[14px]');
+    expect(source).toContain('pointer-events-none h-full overflow-hidden');
     expect(source).not.toContain('preferImageOnly');
+  });
+
+  it('pins a clicked tool pill onto the shared timeline request and response card', () => {
+    expect(source).toContain('userPinnedPreviewKeyRef');
+    expect(source).toContain('showToolPreviewInTimeline(clickedTool)');
   });
 
   it('limits markdown rendering to assistant model cards', () => {
@@ -50,7 +58,9 @@ describe('assistant final response card presentation', () => {
 
   it('keeps green completion chrome for todos and renders respond_to_user proof on the reply', () => {
     expect(source).not.toContain('resolveCompletedTaskProofItemFromMetadata');
-    expect(source).toContain('collectAssistantMessageAttachments(message.attachments, messageMetadata)');
+    expect(source).toContain(
+      'collectAssistantMessageAttachments(message.attachments, messageMetadata)'
+    );
     expect(source).toContain("data-completion-kind={item.kind ?? 'todo'}");
     expect(source).toContain('isTodoCompletionCard');
     expect(source).toContain('isRespondToUserReply');

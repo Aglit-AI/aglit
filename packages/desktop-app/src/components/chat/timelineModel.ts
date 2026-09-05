@@ -39,9 +39,42 @@ const resolveTimelineCausalSequence = (record: unknown): number | null => {
   return null;
 };
 
+const MIN_GAPPED_ORIGINAL_ASK_MS = 30_000;
+
+export const splitGappedOriginalAsk = <
+  T extends { role?: string; timestamp?: Date | string | number | null },
+>(
+  messages: readonly T[],
+  hasOlderHistory: boolean
+): { pinnedOriginalAsk: T | null; timelineMessages: T[] } => {
+  if (!hasOlderHistory || messages.length < 2) {
+    return { pinnedOriginalAsk: null, timelineMessages: [...messages] };
+  }
+  const ordered = sortTimelineRecordsByTimestamp(messages);
+  const first = ordered[0];
+  if (!first || first.role !== 'user') {
+    return { pinnedOriginalAsk: null, timelineMessages: ordered };
+  }
+  const rest = ordered.slice(1);
+  const firstTs = toTimelineTimestampValue(first.timestamp);
+  const restStart = toTimelineTimestampValue(rest[0]?.timestamp);
+  const restEnd = toTimelineTimestampValue(rest[rest.length - 1]?.timestamp);
+  if (firstTs === null || restStart === null || restEnd === null) {
+    return { pinnedOriginalAsk: null, timelineMessages: ordered };
+  }
+  const firstGap = restStart - firstTs;
+  const restSpan = Math.max(0, restEnd - restStart);
+  if (firstGap > Math.max(restSpan, MIN_GAPPED_ORIGINAL_ASK_MS)) {
+    return { pinnedOriginalAsk: first, timelineMessages: rest };
+  }
+  return { pinnedOriginalAsk: null, timelineMessages: ordered };
+};
+
 export const sortTimelineRecordsByTimestamp = <
   T extends { timestamp?: Date | string | number | null },
->(records: readonly T[]): T[] => {
+>(
+  records: readonly T[]
+): T[] => {
   const timestampOrdered = records
     .map((record, index) => ({ record, index }))
     .sort((left, right) => {
@@ -127,12 +160,10 @@ export const sortTimelineRecordsByTimestamp = <
     let owner = causallyFollowsSkewedUser || eventTimestamp === null ? precedingUser : null;
     if (!owner && eventTimestamp !== null) {
       owner =
-        [...users]
-          .reverse()
-          .find(user => {
-            const timestamp = toTimelineTimestampValue(user.record.timestamp);
-            return timestamp !== null && timestamp <= eventTimestamp;
-          }) ??
+        [...users].reverse().find(user => {
+          const timestamp = toTimelineTimestampValue(user.record.timestamp);
+          return timestamp !== null && timestamp <= eventTimestamp;
+        }) ??
         users.find(user => {
           const timestamp = toTimelineTimestampValue(user.record.timestamp);
           return timestamp !== null && timestamp - eventTimestamp <= 60_000;

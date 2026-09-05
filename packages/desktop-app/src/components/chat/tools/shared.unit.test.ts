@@ -15,6 +15,26 @@ describe('extractToolFramePath', () => {
       })
     ).toBe('/session-assets/browser/frame-after.png');
   });
+
+  it('reads persisted imageAssetUri after slim browser shaping', () => {
+    expect(
+      extractToolFramePath({
+        action: 'switch_tab',
+        success: true,
+        imageAssetUri: '/session-assets/agent/session/browser/switch-tab.png',
+      })
+    ).toBe('/session-assets/agent/session/browser/switch-tab.png');
+  });
+
+  it('reads imageAssetUri from a nested result envelope', () => {
+    expect(
+      extractToolFramePath({
+        result: {
+          imageAssetUri: '/session-assets/agent/session/browser/switch-tab.png',
+        },
+      })
+    ).toBe('/session-assets/agent/session/browser/switch-tab.png');
+  });
 });
 
 describe('normalizeTerminalOutput', () => {

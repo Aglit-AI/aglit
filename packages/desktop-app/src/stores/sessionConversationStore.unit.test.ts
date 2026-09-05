@@ -1,6 +1,9 @@
 import type { SessionConversation, ToolExecutionRecord } from '@aglit-ai/types';
 
-import { mergeConversationPreservingLocalState } from './sessionConversationStore';
+import {
+  areConversationsEquivalent,
+  mergeConversationPreservingLocalState,
+} from './sessionConversationStore';
 
 const buildTool = (id: string, overrides: Partial<ToolExecutionRecord> = {}): ToolExecutionRecord =>
   ({
@@ -257,7 +260,7 @@ describe('mergeConversationPreservingLocalState newest-page windows', () => {
     const merged = mergeConversationPreservingLocalState(existing, incoming);
     const contents = (merged.messages ?? []).map(message => message.content);
 
-    expect(contents).toEqual(['later progress', 'current tail']);
+    expect(contents).toEqual(['later progress', 'stale in-window copy', 'current tail']);
   });
 
   it('keeps already loaded older history below a newest-page snapshot', () => {
@@ -286,6 +289,46 @@ describe('mergeConversationPreservingLocalState newest-page windows', () => {
     const contents = (merged.messages ?? []).map(message => message.content);
 
     expect(contents).toEqual(['original request', 'current tail']);
+  });
+
+  it('keeps live thought cards when a complete primary-card hydrate omits them', () => {
+    const existing = buildConversation([], {
+      messages: [
+        {
+          role: 'user',
+          content: 'original request',
+          timestamp: new Date('2026-09-04T12:00:00.000Z'),
+        },
+        {
+          role: 'assistant',
+          content: 'live thought',
+          timestamp: new Date('2026-09-04T12:00:05.000Z'),
+          messageType: 'thought',
+        },
+      ],
+    });
+    const incoming = buildConversation([], {
+      messages: [
+        {
+          role: 'user',
+          content: 'original request',
+          timestamp: new Date('2026-09-04T12:00:00.000Z'),
+        },
+        {
+          role: 'assistant',
+          content: 'The rollout is complete.',
+          timestamp: new Date('2026-09-04T12:00:10.000Z'),
+          messageType: 'message',
+          metadata: { source: 'respond_to_user' },
+        },
+      ],
+      sessionContext: { hasOlderMessages: false, loadedMessageCount: 2, totalMessages: 2 },
+    });
+
+    const merged = mergeConversationPreservingLocalState(existing, incoming);
+    const contents = (merged.messages ?? []).map(message => message.content);
+
+    expect(contents).toEqual(['original request', 'live thought', 'The rollout is complete.']);
   });
 });
 
@@ -490,5 +533,113 @@ describe('mergeConversationPreservingLocalState user messages', () => {
     const userMessages = (merged.messages ?? []).filter(message => message.role === 'user');
 
     expect(userMessages).toHaveLength(2);
+  });
+});
+
+describe('mergeConversationPreservingLocalState anonymous thoughts', () => {
+  it('does not duplicate identity-less thought cards across repeated hydrates', () => {
+    const thought = {
+      role: 'assistant' as const,
+      content: 'Working on the rollout',
+      messageType: 'thought' as const,
+      timestamp: new Date('2026-09-05T06:00:00.000Z'),
+      metadata: { isReasoning: true },
+    };
+    const existing = buildConversation([], { messages: [thought] });
+    const incoming = buildConversation([], { messages: [thought] });
+
+    const mergedOnce = mergeConversationPreservingLocalState(existing, incoming);
+    const mergedTwice = mergeConversationPreservingLocalState(mergedOnce, incoming);
+
+    expect(mergedOnce.messages).toHaveLength(1);
+    expect(mergedTwice.messages).toHaveLength(1);
+  });
+
+  it('keeps an already-rendered thought when a primary-card page omits reasoning', () => {
+    const thought = {
+      role: 'assistant' as const,
+      content: 'Working on the rollout',
+      messageType: 'thought' as const,
+      timestamp: new Date('2026-09-05T06:00:00.000Z'),
+      metadata: { isReasoning: true },
+    };
+    const existing = buildConversation([], {
+      messages: [
+        {
+          id: 'session-1:agent-1:message:1',
+          role: 'user',
+          content: 'Ship it',
+          timestamp: new Date('2026-09-05T05:59:00.000Z'),
+        },
+        thought,
+      ],
+    });
+    const incoming = buildConversation([], {
+      messages: [
+        {
+          id: 'session-1:agent-1:message:1',
+          role: 'user',
+          content: 'Ship it',
+          timestamp: new Date('2026-09-05T05:59:00.000Z'),
+        },
+      ],
+      sessionContext: {
+        hasOlderMessages: false,
+        loadedMessageCount: 1,
+        totalMessages: 1,
+      },
+    });
+
+    const merged = mergeConversationPreservingLocalState(existing, incoming);
+    expect((merged.messages ?? []).map(message => message.messageType ?? message.role)).toEqual([
+      'user',
+      'thought',
+    ]);
+  });
+
+  it('does not overflow when merging a large timestamp window', () => {
+    const messages = Array.from({ length: 70_000 }, (_, index) => ({
+      id: `session-1:agent-1:message:${index}`,
+      role: 'assistant' as const,
+      content: 'x',
+      timestamp: new Date(Date.UTC(2026, 0, 1) + index * 1000),
+    }));
+    const incoming = buildConversation([], { messages });
+
+    expect(() => mergeConversationPreservingLocalState(null, incoming)).not.toThrow();
+  });
+});
+
+describe('areConversationsEquivalent', () => {
+  it('does not walk nested tool payloads or cyclic metadata', () => {
+    const cyclic: Record<string, unknown> = {};
+    cyclic.self = cyclic;
+    const left = buildConversation(
+      [
+        buildTool('execution-1', {
+          result: { nested: cyclic } as ToolExecutionRecord['result'],
+        }),
+      ],
+      {
+        messages: [
+          {
+            id: 'session-1:agent-1:message:1',
+            role: 'assistant',
+            content: 'Done',
+            timestamp: new Date('2026-09-05T06:00:00.000Z'),
+            metadata: cyclic,
+          },
+        ],
+      }
+    );
+    const right = {
+      ...left,
+      lastActivity: new Date('2026-09-05T06:01:00.000Z'),
+      toolExecutions: left.toolExecutions?.map(execution => ({ ...execution })),
+      messages: left.messages?.map(message => ({ ...message })),
+    };
+
+    expect(() => areConversationsEquivalent(left, right)).not.toThrow();
+    expect(areConversationsEquivalent(left, right)).toBe(true);
   });
 });

@@ -2315,7 +2315,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
 
   it('flushes the latest hover move after volatile backpressure drains', async () => {
     const payloads: SentInputPayload[] = [];
-    const volatileBackpressure = { bufferedAmount: 3 * 1024 };
+    const volatileBackpressure = { bufferedAmount: 65 * 1024 };
     render(createElement(InteractionHarness, { payloads, volatileBackpressure }));
     const stream = screen.getByTestId('stream');
 

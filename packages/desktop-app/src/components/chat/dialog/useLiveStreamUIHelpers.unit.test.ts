@@ -1,6 +1,8 @@
 import {
+  getCompactPublicCollapsedStreams,
   getSessionFileActivityCollapsedStreams,
   resolveCollapsedPreviewClickAction,
+  shouldMountCollapsedPreviewActivityDialog,
 } from './useLiveStreamUIHelpers';
 
 describe('resolveCollapsedPreviewClickAction', () => {
@@ -43,6 +45,30 @@ describe('resolveCollapsedPreviewClickAction', () => {
   });
 });
 
+describe('shouldMountCollapsedPreviewActivityDialog', () => {
+  it('keeps the windowed activity dialog for mini-chat and non-compact layouts', () => {
+    expect(
+      shouldMountCollapsedPreviewActivityDialog({
+        isCompactPublicViewport: false,
+      })
+    ).toBe(true);
+    expect(
+      shouldMountCollapsedPreviewActivityDialog({
+        isCompactPublicViewport: true,
+        isMiniChat: true,
+      })
+    ).toBe(true);
+  });
+
+  it('skips the activity dialog on compact public chat so fullscreen owns the only viewer', () => {
+    expect(
+      shouldMountCollapsedPreviewActivityDialog({
+        isCompactPublicViewport: true,
+      })
+    ).toBe(false);
+  });
+});
+
 describe('getSessionFileActivityCollapsedStreams', () => {
   const browserStream = {
     streamId: 'browser-1',
@@ -62,8 +88,38 @@ describe('getSessionFileActivityCollapsedStreams', () => {
   });
 
   it('hides the files thumbnail in voice mode', () => {
+    expect(getSessionFileActivityCollapsedStreams([filesStream], { hidden: true })).toEqual([]);
+  });
+});
+
+describe('getCompactPublicCollapsedStreams', () => {
+  const browserStream = {
+    streamId: 'browser-1',
+    appId: 'com.google.Chrome',
+    appName: 'Chrome',
+    status: 'running',
+  } as any;
+  const filesStream = {
+    streamId: 'session-file-activity:session-1',
+    appId: 'file',
+    appName: 'Files',
+  } as any;
+  const desktopStream = {
+    streamId: 'display-1',
+    appId: 'desktop',
+    appName: 'Desktop',
+    status: 'running',
+  } as any;
+
+  it('prepends one desktop takeover target to the files thumbnail', () => {
     expect(
-      getSessionFileActivityCollapsedStreams([filesStream], { hidden: true })
-    ).toEqual([]);
+      getCompactPublicCollapsedStreams([browserStream, filesStream, desktopStream], [filesStream])
+    ).toEqual([desktopStream, filesStream]);
+  });
+
+  it('keeps files only when no desktop stream is present', () => {
+    expect(getCompactPublicCollapsedStreams([browserStream, filesStream], [filesStream])).toEqual([
+      filesStream,
+    ]);
   });
 });

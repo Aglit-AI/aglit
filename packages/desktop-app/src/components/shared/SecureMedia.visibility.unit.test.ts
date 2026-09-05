@@ -37,4 +37,11 @@ describe('secure media tab and scope recovery', () => {
     expect(source).toContain("currentSrc?.startsWith('blob:')");
     expect(source).toContain('URL.revokeObjectURL(currentSrc)');
   });
+
+  it('streams session-asset videos before workspace token auth is ready', () => {
+    expect(streamingMediaSource).toContain('canStreamSessionAssetVideo(resolvedSrc)');
+    expect(streamingMediaSource).toMatch(
+      /if \(!workspaceMediaAuthReady\)[\s\S]*canStreamSessionAssetVideo\(resolvedSrc\)[\s\S]*resolveWithAuthenticatedFetch\(resolvedSrc\)/
+    );
+  });
 });

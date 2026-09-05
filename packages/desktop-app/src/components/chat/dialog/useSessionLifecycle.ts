@@ -10,13 +10,13 @@ import { typedApi } from '../../../api/desktop-api';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
 import { isRemoteSessionSetupRequiredReason } from '@aglit-ai/public-api-client';
 import {
-  mergeConversationPreservingLocalState,
+  areConversationsEquivalent,
   mergeSessionContext,
   useSessionConversationStore,
 } from '../../../stores/sessionConversationStore';
-import { areStructurallyEqual } from '../../../stores/structuralEqual';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import {
+  INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
   INITIAL_SESSION_HISTORY_PAGE_SIZE,
   RECENT_TOOL_HYDRATION_FORCE_COOLDOWN_MS,
   SESSION_CONVERSATION_CACHE_TTL_MS,
@@ -251,19 +251,15 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         }
       }
       conversationForState = stripConversationSnapshots(conversationForState);
-      const existingStoreConversation = useSessionConversationStore
-        .getState()
-        .getConversation(normalized.id);
-      conversationForState = mergeConversationPreservingLocalState(
-        existingStoreConversation,
-        conversationForState
-      );
 
       // Always sync to cross-window store for overlay windows
       // This ensures conversation data is available even when switching modes
       useSessionConversationStore
         .getState()
         .updateConversation(normalized.id, conversationForState);
+      conversationForState =
+        useSessionConversationStore.getState().getConversation(normalized.id) ??
+        conversationForState;
 
       const authoritativeActivity = useSessionStreamingStore
         .getState()
@@ -282,29 +278,25 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
       // Only update local state if this is the currently active session in this controller
       if (sessionIdRef.current === normalized.id) {
         setCurrentSession((prev: any) => {
-          const mergedConversationForState = mergeConversationPreservingLocalState(
-            prev,
-            conversationForState
-          );
-          if (prev && areStructurallyEqual(prev, mergedConversationForState)) {
+          if (prev && areConversationsEquivalent(prev, conversationForState)) {
             return prev;
           }
           if (!prev || prev.id !== normalized.id) {
-            return mergedConversationForState;
+            return conversationForState;
           }
           const prevCount = prev.messages?.length ?? 0;
-          const nextCount = mergedConversationForState.messages?.length ?? 0;
+          const nextCount = conversationForState.messages?.length ?? 0;
           if (options?.fromServer && prevCount > 0 && nextCount === 0) {
             return prev;
           }
           if (options?.fromServer && prevCount > nextCount) {
             const prevLastMs = resolveLatestMessageMs(prev.messages ?? []);
-            const nextLastMs = resolveLatestMessageMs(mergedConversationForState.messages ?? []);
+            const nextLastMs = resolveLatestMessageMs(conversationForState.messages ?? []);
             if (nextLastMs !== null && (prevLastMs === null || nextLastMs > prevLastMs)) {
-              return mergedConversationForState;
+              return conversationForState;
             }
             const nextFinalMessageMs = resolveLatestAssistantFinalMessageMs(
-              mergedConversationForState.messages ?? []
+              conversationForState.messages ?? []
             );
             if (nextFinalMessageMs !== null) {
               const prevHasTrailingThoughtAfterFinal = (prev.messages ?? []).some(
@@ -329,12 +321,12 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
                 }
               );
               if (prevHasTrailingThoughtAfterFinal) {
-                return mergedConversationForState;
+                return conversationForState;
               }
             }
             return prev;
           }
-          return mergedConversationForState;
+          return conversationForState;
         });
       }
 
@@ -418,7 +410,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
                 includeMessages: false,
                 includeToolExecutions: true,
                 includeFullToolData: false,
-                toolExecutionLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
+                toolExecutionLimit: INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
                 toolExecutionOffset: 0,
               },
               workspaceId ?? undefined,
@@ -432,7 +424,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
                 include_messages: false,
                 include_tool_executions: true,
                 include_full_tool_data: false,
-                tool_execution_limit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
+                tool_execution_limit: INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
                 tool_execution_offset: 0,
               },
               'UI: Hydrate recent tool history',
@@ -519,7 +511,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
             if (!prev || prev.id !== targetSessionId) {
               return prev;
             }
-            return areStructurallyEqual(prev, mergedConversation) ? prev : mergedConversation;
+            return areConversationsEquivalent(prev, mergedConversation) ? prev : mergedConversation;
           });
         }
 
@@ -547,7 +539,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
         return;
       }
       const useRuntimeChatHistory = shouldUseRuntimeChatHistory();
-      const shouldHydrateToolsInBackground = true;
+      const shouldHydrateToolsInBackground = false;
 
       const conversationStore = useSessionConversationStore.getState();
       const existingConversation = conversationStore.getConversation(targetSessionId);
@@ -671,7 +663,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
                 messageOffset: 0,
                 ...(!shouldHydrateToolsInBackground
                   ? {
-                      toolExecutionLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
+                      toolExecutionLimit: INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
                       toolExecutionOffset: 0,
                     }
                   : {}),
@@ -691,7 +683,7 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
                 message_offset: 0,
                 ...(!shouldHydrateToolsInBackground
                   ? {
-                      tool_execution_limit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
+                      tool_execution_limit: INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
                       tool_execution_offset: 0,
                     }
                   : {}),
@@ -739,9 +731,12 @@ export const useSessionLifecycle = (params: UseSessionLifecycleParams) => {
             const streamsAgentId = conversation.agentId ?? targetAgentId;
             if (streamsAgentId) {
               void hydrateSessionLiveStreams(streamsAgentId, targetSessionId);
-              if (shouldHydrateToolsInBackground) {
-                void hydrateRecentToolWindow(targetSessionId, streamsAgentId, { force });
-              }
+            }
+            if ((conversation.toolExecutions?.length ?? 0) > 0) {
+              recentToolHydratedSessionsRef.current.add(targetSessionId);
+              recentToolHydrationCompletedAtRef.current[targetSessionId] = Date.now();
+            } else if (streamsAgentId) {
+              void hydrateRecentToolWindow(targetSessionId, streamsAgentId);
             }
           } else {
             const resultRecord = useRuntimeChatHistory

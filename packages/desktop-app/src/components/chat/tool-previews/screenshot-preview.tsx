@@ -31,7 +31,7 @@ export const ScreenshotPreview = memo(
         <ToolPreviewHeader icon={icon} title={title} status={status} reason={reason} />
         {description && <div className="text-xs text-muted-foreground">{description}</div>}
         {screenshotUrl && !imageError && (
-          <div className="h-40 overflow-hidden rounded-lg border border-border bg-background">
+          <div className="h-40 overflow-hidden rounded-lg bg-background">
             <SecureImage
               src={screenshotUrl}
               alt={title}

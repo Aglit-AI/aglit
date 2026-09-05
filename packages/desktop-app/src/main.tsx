@@ -260,7 +260,13 @@ root.render(
         </Routes>
       </BrowserRouter>
     ) : isRemotePageMode ? (
-      <Suspense fallback={null}>
+      <Suspense
+        fallback={
+          <div className="flex h-screen min-h-screen w-full items-center justify-center bg-[#fbfbfc]">
+            <div className="aglit-remote-loading-mark" aria-label="Loading Aglit" />
+          </div>
+        }
+      >
         <RemoteAppLoader />
       </Suspense>
     ) : (

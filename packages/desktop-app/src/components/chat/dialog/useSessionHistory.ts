@@ -117,8 +117,16 @@ export const useSessionHistory = ({
           : loadedToolExecutions,
         totalMessages,
         totalToolExecutions,
-        hasOlderMessages,
-        hasOlderToolExecutions,
+        hasOlderMessages:
+          current && current.loadedMessages > loadedMessages && current.hasOlderMessages
+            ? true
+            : hasOlderMessages,
+        hasOlderToolExecutions:
+          current &&
+          current.loadedToolExecutions > loadedToolExecutions &&
+          current.hasOlderToolExecutions
+            ? true
+            : hasOlderToolExecutions,
         loadingOlder: current?.loadingOlder === true,
       };
     },
