@@ -98,6 +98,7 @@ async function main() {
   if (isWindows) {
     run('pnpm', ['run', 'build:windows-audio-capture-helper']);
     run('pnpm', ['run', 'build:windows-window-enumeration-helper']);
+    run('pnpm', ['run', 'build:windows-input-helper']);
   }
   if (process.env.AGLIT_ENABLE_HOME_ASSISTANT_HELPER_BUILD === '1') {
     run('pnpm', ['run', 'build:home-assistant-helper']);

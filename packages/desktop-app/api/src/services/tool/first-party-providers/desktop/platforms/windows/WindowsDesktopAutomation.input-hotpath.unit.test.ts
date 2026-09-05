@@ -2,12 +2,14 @@
 
 require('reflect-metadata');
 
-const {
-  WindowsDesktopAutomation,
-} = require('./WindowsDesktopAutomation');
-const {
-  PersistentPowerShellInputBridge,
-} = require('./PersistentPowerShellInputBridge');
+jest.mock('../../../../../core/desktop/windows-webrtc-input-worker', () => ({
+  dispatchWinWebRtcInput: jest.fn(async () => {
+    throw new Error('native helper disabled in hotpath tests');
+  }),
+}));
+
+const { WindowsDesktopAutomation } = require('./WindowsDesktopAutomation');
+const { PersistentPowerShellInputBridge } = require('./PersistentPowerShellInputBridge');
 
 describe('WindowsDesktopAutomation managed input hot path', () => {
   const originalManaged = process.env.AGLIT_MANAGED_DEVICE;
@@ -31,9 +33,7 @@ describe('WindowsDesktopAutomation managed input hot path', () => {
 
   it('types through SendInput unicode instead of SendKeys', async () => {
     const automation = new WindowsDesktopAutomation();
-    const runner = jest
-      .spyOn(automation, 'runPersistentInputScript')
-      .mockResolvedValue(true);
+    const runner = jest.spyOn(automation, 'runPersistentInputScript').mockResolvedValue(true);
 
     await automation.type('hello');
 

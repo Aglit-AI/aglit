@@ -19,6 +19,7 @@ import { DesktopTool } from './types';
 import { ScreenVisionService } from '../../../vision/screen-vision-service';
 import { DesktopWindowTool } from './tools/window';
 import { prewarmMacWebRtcInputWorker } from '../../../core/desktop/macos-webrtc-input-worker';
+import { prewarmWinWebRtcInputWorker } from '../../../core/desktop/windows-webrtc-input-worker';
 
 /**
  * Desktop Provider - Provides desktop automation tools
@@ -127,6 +128,7 @@ export class DesktopProvider {
     this.registerTools([DesktopWindowTool]);
 
     prewarmMacWebRtcInputWorker();
+    prewarmWinWebRtcInputWorker();
     this.prewarmVisionWorker();
     logger.log(`🖥️  [DesktopProvider] Initialized with ${this.tools.size} desktop tools`);
   }

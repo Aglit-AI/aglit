@@ -83,6 +83,7 @@ if (serial) {
   run('pnpm run build:camera-capture-helper');
   run('pnpm run build:windows-audio-capture-helper');
   run('pnpm run build:windows-window-enumeration-helper');
+  run('pnpm run build:windows-input-helper');
   if (buildHomeAssistantHelper) {
     run('pnpm run build:home-assistant-helper');
   } else {
@@ -101,6 +102,7 @@ if (serial) {
       '"pnpm run build:camera-capture-helper" ' +
       '"pnpm run build:windows-audio-capture-helper" ' +
       '"pnpm run build:windows-window-enumeration-helper" ' +
+      '"pnpm run build:windows-input-helper" ' +
       (buildHomeAssistantHelper ? '"pnpm run build:home-assistant-helper" ' : '') +
       '"pnpm run build:sdk-xpc-client" ' +
       '"pnpm run build:sdk-xpc-broker" ' +

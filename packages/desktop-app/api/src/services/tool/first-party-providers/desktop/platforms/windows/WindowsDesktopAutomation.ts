@@ -20,6 +20,7 @@ import {
   extractJsonValue,
 } from '../../../../../core/window/window-utils';
 import { PersistentPowerShellInputBridge } from './PersistentPowerShellInputBridge';
+import { dispatchWinWebRtcInput } from '../../../../../core/desktop/windows-webrtc-input-worker';
 
 const execFileAsync = promisify(execFile);
 const DEFAULT_POWERSHELL_TIMEOUT_MS = 20000;
@@ -645,6 +646,7 @@ function Get-MenuStructureNodes {
 export class WindowsDesktopAutomation implements IDesktopAutomation {
   private robot: any = null;
   private robotAvailable: boolean | null = null;
+  private nativeInputAvailable: boolean | null = null;
   private cursorSnapshotCache: WindowsCursorSnapshot | null = null;
   private cursorSnapshotPromise: Promise<WindowsCursorSnapshot> | null = null;
   private readonly persistentInputBridge = new PersistentPowerShellInputBridge(
@@ -709,6 +711,44 @@ export class WindowsDesktopAutomation implements IDesktopAutomation {
     }
   }
 
+  private mapClickType(clickType: ClickType): 'left' | 'right' | 'double' {
+    if (clickType === 'double') {
+      return 'double';
+    }
+    if (clickType === 'right') {
+      return 'right';
+    }
+    return 'left';
+  }
+
+  private async dispatchNativeInput(
+    command: Parameters<typeof dispatchWinWebRtcInput>[0],
+    options?: { waitForResponse?: boolean }
+  ): Promise<void> {
+    await dispatchWinWebRtcInput(command, undefined, options);
+    this.nativeInputAvailable = true;
+  }
+
+  private async tryDispatchNativeInput(
+    command: Parameters<typeof dispatchWinWebRtcInput>[0],
+    options?: { waitForResponse?: boolean }
+  ): Promise<boolean> {
+    if (this.nativeInputAvailable === false) {
+      return false;
+    }
+    try {
+      await this.dispatchNativeInput(command, options);
+      return true;
+    } catch (error) {
+      this.nativeInputAvailable = false;
+      console.warn(
+        '⚠️ [WindowsAutomation] Native input helper failed; falling back to PowerShell:',
+        error instanceof Error ? error.message : error
+      );
+      return false;
+    }
+  }
+
   async click(x: number, y: number, clickType: ClickType, holdMs: number = 0): Promise<void> {
     const robot = await this.tryGetRobot();
 
@@ -729,6 +769,18 @@ export class WindowsDesktopAutomation implements IDesktopAutomation {
       clickCount,
       holdDuration,
     });
+
+    if (
+      await this.tryDispatchNativeInput({
+        type: 'click',
+        x: roundedX,
+        y: roundedY,
+        clickType: this.mapClickType(clickType),
+        holdMs: holdDuration,
+      })
+    ) {
+      return;
+    }
 
     const powerShellClickSucceeded = await this.runPowerShellUser32Script(String.raw`
 $x = [Int32]${roundedX}
@@ -783,6 +835,21 @@ for ($i = 0; $i -lt ${clickCount}; $i++) {
     const robot = await this.tryGetRobot();
     const normalizedKey = this.normalizeRobotKey(key);
     const normalizedModifiers = this.normalizeRobotModifiers(modifiers);
+    if (
+      await this.tryDispatchNativeInput({
+        type: 'key',
+        key: normalizedKey,
+        keyEvent: direction,
+        modifiers: {
+          shift: modifiers?.shift,
+          control: modifiers?.control,
+          option: modifiers?.option,
+          command: modifiers?.command,
+        },
+      })
+    ) {
+      return;
+    }
     if (!robot) {
       if (direction === 'up') {
         return;
@@ -800,6 +867,10 @@ for ($i = 0; $i -lt ${clickCount}; $i++) {
 
   async type(text: string, delay: number = 0): Promise<void> {
     const robot = await this.tryGetRobot();
+
+    if (delay <= 0 && (await this.tryDispatchNativeInput({ type: 'type', text }))) {
+      return;
+    }
 
     if (!robot) {
       if (delay > 0) {
@@ -826,6 +897,14 @@ for ($i = 0; $i -lt ${clickCount}; $i++) {
   }
 
   async moveCursor(x: number, y: number): Promise<void> {
+    if (
+      await this.tryDispatchNativeInput(
+        { type: 'move', x: Math.round(x), y: Math.round(y) },
+        { waitForResponse: false }
+      )
+    ) {
+      return;
+    }
     const robot = await this.tryGetRobot();
     if (!robot) {
       // Cursor moves are the hot path. Do not wait for PowerShell acks or they
@@ -843,6 +922,16 @@ for ($i = 0; $i -lt ${clickCount}; $i++) {
     const roundedX = Math.round(x);
     const roundedY = Math.round(y);
     const clickButton = clickType === 'right' ? 'right' : 'left';
+    if (
+      await this.tryDispatchNativeInput({
+        type: 'mouseDown',
+        x: roundedX,
+        y: roundedY,
+        clickType: this.mapClickType(clickType),
+      })
+    ) {
+      return;
+    }
     const powerShellMouseDownSucceeded = await this.runPowerShellUser32Script(String.raw`
 [NativeAutomation.User32]::SetCursorPos([Int32]${roundedX}, [Int32]${roundedY}) | Out-Null
 Set-AglitForegroundWindowAtPoint -x ([Int32]${roundedX}) -y ([Int32]${roundedY})
@@ -859,6 +948,14 @@ Invoke-AglitMouseInput -flags @([uint32]${clickButton === 'right' ? 0x0008 : 0x0
   }
 
   async mouseDrag(x: number, y: number): Promise<void> {
+    if (
+      await this.tryDispatchNativeInput(
+        { type: 'mouseDrag', x: Math.round(x), y: Math.round(y), clickType: 'left' },
+        { waitForResponse: false }
+      )
+    ) {
+      return;
+    }
     await this.moveCursor(x, y);
   }
 
@@ -867,6 +964,16 @@ Invoke-AglitMouseInput -flags @([uint32]${clickButton === 'right' ? 0x0008 : 0x0
     const roundedX = Math.round(x);
     const roundedY = Math.round(y);
     const clickButton = clickType === 'right' ? 'right' : 'left';
+    if (
+      await this.tryDispatchNativeInput({
+        type: 'mouseUp',
+        x: roundedX,
+        y: roundedY,
+        clickType: this.mapClickType(clickType),
+      })
+    ) {
+      return;
+    }
     const powerShellMouseUpSucceeded = await this.runPowerShellUser32Script(String.raw`
 [NativeAutomation.User32]::SetCursorPos([Int32]${roundedX}, [Int32]${roundedY}) | Out-Null
 Set-AglitForegroundWindowAtPoint -x ([Int32]${roundedX}) -y ([Int32]${roundedY})
@@ -889,6 +996,18 @@ Invoke-AglitMouseInput -flags @([uint32]${clickButton === 'right' ? 0x0010 : 0x0
     const vertical = direction === 'up' || direction === 'down';
     const sign = direction === 'up' || direction === 'left' ? -1 : 1;
     const scrollAmount = Math.abs(amount) * sign;
+    if (
+      await this.tryDispatchNativeInput(
+        {
+          type: 'scroll',
+          deltaX: vertical ? 0 : scrollAmount,
+          deltaY: vertical ? scrollAmount : 0,
+        },
+        { waitForResponse: false }
+      )
+    ) {
+      return;
+    }
 
     if (!robot) {
       const wheelFlag = vertical ? 0x0800 : 0x01000;
@@ -2044,7 +2163,7 @@ $result | ConvertTo-Json -Compress
   }
 
   getAutomationMethod(): string {
-    return 'win32';
+    return this.nativeInputAvailable ? 'windows_input_helper' : 'win32';
   }
 
   getAppIdentifierFromWindow(window: DesktopWindow): string {

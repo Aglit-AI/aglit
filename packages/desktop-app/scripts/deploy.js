@@ -751,6 +751,10 @@ const MANAGED_DESKTOP_TARGET_RULES = {
     'packages/desktop-app/native/screen-capture-helper/',
     'packages/desktop-app/scripts/build-screen-capture-helper.js',
   ],
+  'build-windows-input-helper': [
+    'packages/desktop-app/native/windows-input-helper/',
+    'packages/desktop-app/scripts/build-windows-input-helper.js',
+  ],
   'sync-interfaces': ['scripts/sync/', 'packages/desktop-app/api/src/'],
 };
 const MANAGED_FAST_PATH_ALLOWED_PREFIXES = [
@@ -768,6 +772,8 @@ const MANAGED_FAST_PATH_ALLOWED_PREFIXES = [
   'packages/desktop-app/scripts/build-mcp-stdio-server.js',
   'packages/desktop-app/scripts/build-screen-capture-helper.js',
   'packages/desktop-app/native/screen-capture-helper/',
+  'packages/desktop-app/scripts/build-windows-input-helper.js',
+  'packages/desktop-app/native/windows-input-helper/',
   'packages/desktop-app/scripts/bundle-node.js',
   'packages/desktop-app/scripts/sync-runtime-scripts.js',
   'packages/desktop-app/scripts/sync-managed-unpacked-runtime.js',
@@ -797,6 +803,8 @@ const MANAGED_RUNTIME_ONLY_TRACKED_PREFIXES = [
   'packages/desktop-app/scripts/build-mcp-stdio-server.js',
   'packages/desktop-app/scripts/build-screen-capture-helper.js',
   'packages/desktop-app/native/screen-capture-helper/',
+  'packages/desktop-app/scripts/build-windows-input-helper.js',
+  'packages/desktop-app/native/windows-input-helper/',
   'packages/desktop-app/scripts/bundle-node.js',
   'packages/desktop-app/scripts/sync-runtime-scripts.js',
   'packages/desktop-app/scripts/sync-managed-unpacked-runtime.js',
@@ -3862,6 +3870,7 @@ function buildManagedMacBundleArtifacts({
   } else {
     run('pnpm run build:screen-capture-helper', { env: helperBuildEnv, cwd: DESKTOP_APP_DIR });
     run('pnpm run build:camera-capture-helper', { env, cwd: DESKTOP_APP_DIR });
+    run('pnpm run build:windows-input-helper', { env, cwd: DESKTOP_APP_DIR });
     if (process.env.AGLIT_ENABLE_HOME_ASSISTANT_HELPER_BUILD === '1') {
       run('pnpm run build:home-assistant-helper', { env, cwd: DESKTOP_APP_DIR });
     } else {
@@ -4670,6 +4679,13 @@ function buildManagedFastPathArtifacts({
     run('pnpm run build:screen-capture-helper', { env: helperBuildEnv, cwd: DESKTOP_APP_DIR });
   } else {
     log('Skipping screen capture helper build; native helper inputs did not change.');
+  }
+
+  if (shouldRunManagedDesktopTarget('build-windows-input-helper', targetChangedFiles)) {
+    log('Building Windows input helper for managed fast path because its native sources changed.');
+    run('pnpm run build:windows-input-helper', { env, cwd: DESKTOP_APP_DIR });
+  } else {
+    log('Skipping Windows input helper build; native helper inputs did not change.');
   }
 
   const packagedRuntimeMissing =

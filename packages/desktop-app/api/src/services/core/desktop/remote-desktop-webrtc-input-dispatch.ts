@@ -8,6 +8,7 @@ import { BrowserService } from '../browser/browser-automation-service';
 import { DesktopService } from '../desktop-automation-service';
 import { PathManager } from '../../../utils/path-manager';
 import { dispatchMacWebRtcInput } from './macos-webrtc-input-worker';
+import { dispatchWinWebRtcInput } from './windows-webrtc-input-worker';
 import {
   withGlobalPointerLease,
   releaseGlobalPointerLease,
@@ -299,7 +300,7 @@ const enqueueUserActionWrite = (filePath: string, writer: () => Promise<void>): 
 };
 
 const shouldPersistWebRtcUserAction = (message: WebRtcInputMessage): boolean =>
-  message.type !== 'move';
+  message.type !== 'move' && message.type !== 'mouseDrag' && message.type !== 'scroll';
 
 const buildPersistedWebRtcUserAction = (
   message: WebRtcInputMessage,
@@ -1766,15 +1767,159 @@ export const resetRemoteDesktopWebRtcInputDispatchForTests = (): void => {
   lastDesktopInterruptChordAt = 0;
 };
 
-export const tryDispatchDirectDesktopWebRtcInput = async (
+const tryDispatchDirectWindowsDesktopWebRtcInput = async (
   sessionId: string,
   message: WebRtcInputMessage,
   options: { allowCriticalInput?: boolean } = {}
 ): Promise<boolean> => {
   if (
-    process.platform !== 'darwin' ||
-    (message.target.streamType !== 'desktop' && message.target.streamType !== 'app')
+    !options.allowCriticalInput &&
+    (message.type === 'click' ||
+      message.type === 'mouseDown' ||
+      message.type === 'mouseDrag' ||
+      message.type === 'mouseUp' ||
+      message.type === 'drag' ||
+      message.type === 'type' ||
+      message.type === 'key' ||
+      message.type === 'clipboard' ||
+      message.type === 'gesture' ||
+      message.type === 'fileDrop')
   ) {
+    return false;
+  }
+
+  const waitForMove = { waitForResponse: false } as const;
+  const waitForClick = { waitForResponse: true } as const;
+
+  if (message.type === 'move') {
+    const point = await toScreenPoint(message.target, message, message.coordinateSystem);
+    await dispatchWinWebRtcInput({ type: 'move', x: point.x, y: point.y }, undefined, waitForMove);
+    return true;
+  }
+  if (message.type === 'scroll') {
+    const point =
+      typeof message.x === 'number' && typeof message.y === 'number'
+        ? await toScreenPoint(
+            message.target,
+            { x: message.x, y: message.y },
+            message.coordinateSystem
+          )
+        : null;
+    await dispatchWinWebRtcInput(
+      {
+        type: 'scroll',
+        deltaX: message.deltaX ?? 0,
+        deltaY: message.deltaY ?? 0,
+        ...(point ? { x: point.x, y: point.y } : {}),
+      },
+      undefined,
+      waitForMove
+    );
+    return true;
+  }
+  if (message.type === 'click') {
+    const point = await toScreenPoint(message.target, message, message.coordinateSystem);
+    await dispatchWinWebRtcInput(
+      {
+        type: 'click',
+        x: point.x,
+        y: point.y,
+        clickType:
+          message.clickType === 'right'
+            ? 'right'
+            : message.clickType === 'double'
+              ? 'double'
+              : 'left',
+      },
+      undefined,
+      waitForClick
+    );
+    validateDesktopInputSession(sessionId, message.target);
+    return true;
+  }
+  if (message.type === 'mouseDown' || message.type === 'mouseDrag' || message.type === 'mouseUp') {
+    const point = await toScreenPoint(message.target, message, message.coordinateSystem);
+    await dispatchWinWebRtcInput(
+      {
+        type: message.type,
+        x: point.x,
+        y: point.y,
+        clickType: message.clickType === 'right' ? 'right' : 'left',
+      },
+      undefined,
+      message.type === 'mouseDrag' ? waitForMove : waitForClick
+    );
+    if (message.type === 'mouseDown') {
+      validateDesktopInputSession(sessionId, message.target);
+    }
+    return true;
+  }
+  if (message.type === 'drag') {
+    const start = await toScreenPoint(
+      message.target,
+      { x: message.fromX, y: message.fromY },
+      message.coordinateSystem
+    );
+    const end = await toScreenPoint(
+      message.target,
+      { x: message.toX, y: message.toY },
+      message.coordinateSystem
+    );
+    await dispatchWinWebRtcInput(
+      {
+        type: 'drag',
+        fromX: start.x,
+        fromY: start.y,
+        toX: end.x,
+        toY: end.y,
+      },
+      undefined,
+      waitForClick
+    );
+    return true;
+  }
+  if (message.type === 'type') {
+    await dispatchWinWebRtcInput({ type: 'type', text: message.text }, undefined, waitForClick);
+    return true;
+  }
+  if (message.type === 'key') {
+    for (let index = 0; index < (message.repeat ?? 1); index += 1) {
+      await dispatchWinWebRtcInput(
+        {
+          type: 'key',
+          key: message.key,
+          keyEvent: message.keyEvent ?? 'press',
+          modifiers: message.modifiers,
+        },
+        undefined,
+        waitForClick
+      );
+    }
+    return true;
+  }
+  return false;
+};
+
+export const tryDispatchDirectDesktopWebRtcInput = async (
+  sessionId: string,
+  message: WebRtcInputMessage,
+  options: { allowCriticalInput?: boolean } = {}
+): Promise<boolean> => {
+  if (message.target.streamType !== 'desktop' && message.target.streamType !== 'app') {
+    return false;
+  }
+  if (process.platform === 'win32') {
+    try {
+      return await tryDispatchDirectWindowsDesktopWebRtcInput(sessionId, message, options);
+    } catch (error) {
+      console.warn(
+        '[remote-desktop-webrtc-input] Windows native helper failed; falling back to standard automation',
+        error
+      );
+      return false;
+    }
+  }
+  if (process.platform !== 'darwin') {
     return false;
   }
 

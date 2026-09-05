@@ -31,10 +31,15 @@ jest.mock('./macos-webrtc-input-worker', () => ({
   dispatchMacWebRtcInput: jest.fn(async () => undefined),
 }));
 
+jest.mock('./windows-webrtc-input-worker', () => ({
+  dispatchWinWebRtcInput: jest.fn(async () => undefined),
+}));
+
 const { container } = require('tsyringe');
 const { BrowserService } = require('../browser/browser-automation-service');
 const { DesktopService } = require('../desktop-automation-service');
 const { dispatchMacWebRtcInput } = require('./macos-webrtc-input-worker');
+const { dispatchWinWebRtcInput } = require('./windows-webrtc-input-worker');
 const { resetGlobalPointerLeaseForTests } =
   require('./remote-desktop-global-pointer-arbiter') as typeof import('./remote-desktop-global-pointer-arbiter');
 const {
@@ -676,15 +681,23 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
   it('keeps Windows typing behind the preceding focus-changing click on the same stream', async () => {
     setProcessPlatform('win32');
     let releaseClick: (() => void) | undefined;
+    let markClickStarted: (() => void) | undefined;
+    const clickStarted = new Promise<void>(resolve => {
+      markClickStarted = resolve;
+    });
     const clickPending = new Promise<void>(resolve => {
       releaseClick = resolve;
+    });
+    (dispatchWinWebRtcInput as jest.Mock).mockImplementationOnce(() => {
+      markClickStarted?.();
+      return clickPending;
     });
     const desktopService = {
       getAvailabilityStatus: jest.fn(async () => ({ available: true })),
       getDisplays: jest.fn(async () => [
         { id: '1', bounds: { x: 0, y: 0, width: 1440, height: 900 } },
       ]),
-      click: jest.fn(() => clickPending),
+      click: jest.fn(async () => undefined),
       type: jest.fn(async () => undefined),
     };
     (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
@@ -712,14 +725,25 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
       target,
       text: 'after-click',
     });
-    await Promise.resolve();
-    await Promise.resolve();
+    await clickStarted;
     expect(desktopService.type).not.toHaveBeenCalled();
+    expect(dispatchWinWebRtcInput).toHaveBeenCalledTimes(1);
+    expect(dispatchWinWebRtcInput).toHaveBeenCalledWith(
+      { type: 'click', x: 100, y: 120, clickType: 'left' },
+      undefined,
+      { waitForResponse: true }
+    );
 
     releaseClick?.();
     await Promise.all([click, type]);
-    expect(desktopService.click).toHaveBeenCalledTimes(1);
-    expect(desktopService.type).toHaveBeenCalledWith('after-click');
+    expect(desktopService.click).not.toHaveBeenCalled();
+    expect(desktopService.type).not.toHaveBeenCalled();
+    expect(dispatchWinWebRtcInput).toHaveBeenNthCalledWith(
+      2,
+      { type: 'type', text: 'after-click' },
+      undefined,
+      { waitForResponse: true }
+    );
   });
 
   it('preserves Shift+Enter modifiers for macOS desktop WebRTC key dispatch', async () => {
@@ -1372,6 +1396,113 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
     expect(dispatchMacWebRtcInput).not.toHaveBeenCalled();
   });
 
+  it('does not direct-dispatch critical Windows input from preflight callers', async () => {
+    setProcessPlatform('win32');
+
+    const handled = await tryDispatchDirectDesktopWebRtcInput('session-1', {
+      type: 'click',
+      target: {
+        ...defaultWebRtcTargetIdentity,
+        streamType: 'desktop',
+        displayId: 1,
+      },
+      x: 10,
+      y: 20,
+      clickType: 'left',
+      coordinateSystem: 'display',
+    });
+
+    expect(handled).toBe(false);
+    expect(dispatchWinWebRtcInput).not.toHaveBeenCalled();
+  });
+
+  it('keeps Windows desktop WebRTC pointer moves fire-and-forget on the direct worker path', async () => {
+    setProcessPlatform('win32');
+    const desktopService = {
+      getDisplays: jest.fn(async () => [
+        {
+          id: '1',
+          bounds: { x: 100, y: 50, width: 1440, height: 900 },
+        },
+      ]),
+    };
+
+    (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
+      if (token === BrowserService) {
+        return {};
+      }
+      if (token === DesktopService) {
+        return desktopService;
+      }
+      throw new Error(`Unexpected resolve token: ${String(token)}`);
+    });
+
+    const handled = await tryDispatchDirectDesktopWebRtcInput('session-1', {
+      type: 'move',
+      target: {
+        ...defaultWebRtcTargetIdentity,
+        streamType: 'desktop',
+        displayId: 1,
+      },
+      x: 10,
+      y: 20,
+      coordinateSystem: 'display',
+    });
+
+    expect(handled).toBe(true);
+    expect(dispatchWinWebRtcInput).toHaveBeenCalledWith(
+      { type: 'move', x: 110, y: 70 },
+      undefined,
+      { waitForResponse: false }
+    );
+  });
+
+  it('routes Windows desktop WebRTC clicks through the direct worker when allowed', async () => {
+    setProcessPlatform('win32');
+    const desktopService = {
+      getDisplays: jest.fn(async () => [
+        {
+          id: '1',
+          bounds: { x: 100, y: 50, width: 1440, height: 900 },
+        },
+      ]),
+    };
+
+    (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
+      if (token === BrowserService) {
+        return {};
+      }
+      if (token === DesktopService) {
+        return desktopService;
+      }
+      throw new Error(`Unexpected resolve token: ${String(token)}`);
+    });
+
+    const handled = await tryDispatchDirectDesktopWebRtcInput(
+      'session-1',
+      {
+        type: 'click',
+        target: {
+          ...defaultWebRtcTargetIdentity,
+          streamType: 'desktop',
+          displayId: 1,
+        },
+        x: 10,
+        y: 20,
+        clickType: 'left',
+        coordinateSystem: 'display',
+      },
+      { allowCriticalInput: true }
+    );
+
+    expect(handled).toBe(true);
+    expect(dispatchWinWebRtcInput).toHaveBeenCalledWith(
+      { type: 'click', x: 110, y: 70, clickType: 'left' },
+      undefined,
+      { waitForResponse: true }
+    );
+  });
+
   it('keeps macOS desktop WebRTC pointer moves on the direct worker path', async () => {
     setProcessPlatform('darwin');
     const browserService = {};
@@ -2021,6 +2152,62 @@ describe('remote-desktop-webrtc-input-dispatch', () => {
         x: 10,
         y: 20,
       });
+
+      await jest.advanceTimersByTimeAsync(2000);
+
+      const userActionsPath = path.join(tempRoot, 'sessions', 'session-1', 'user-actions.json');
+      expect(fs.existsSync(userActionsPath)).toBe(false);
+    } finally {
+      process.env.AGLIT_USER_DATA_PATH = priorUserDataPath;
+      jest.useRealTimers();
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('does not persist hover-adjacent drag or scroll samples to disk', async () => {
+    jest.useFakeTimers();
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-webrtc-user-actions-motion-'));
+    const priorUserDataPath = process.env.AGLIT_USER_DATA_PATH;
+    process.env.AGLIT_USER_DATA_PATH = tempRoot;
+    setProcessPlatform('darwin');
+
+    (container.resolve as jest.Mock).mockImplementation((token: unknown) => {
+      if (token === BrowserService) {
+        return {};
+      }
+      if (token === DesktopService) {
+        return {
+          getDisplays: jest.fn(async () => [
+            { id: '1', bounds: { x: 0, y: 0, width: 1440, height: 900 } },
+          ]),
+        };
+      }
+      throw new Error(`Unexpected resolve token: ${String(token)}`);
+    });
+
+    try {
+      await dispatchWebRtcInput('agent-1', 'session-1', {
+        type: 'mouseDrag',
+        target: {
+          ...defaultWebRtcTargetIdentity,
+          streamType: 'desktop',
+          displayId: 1,
+        },
+        x: 10,
+        y: 20,
+        coordinateSystem: 'display',
+      } as any);
+      await dispatchWebRtcInput('agent-1', 'session-1', {
+        type: 'scroll',
+        target: {
+          ...defaultWebRtcTargetIdentity,
+          streamType: 'desktop',
+          displayId: 1,
+        },
+        deltaX: 0,
+        deltaY: 40,
+        coordinateSystem: 'display',
+      } as any);
 
       await jest.advanceTimersByTimeAsync(2000);
 

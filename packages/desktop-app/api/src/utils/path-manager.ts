@@ -652,6 +652,44 @@ export class PathManager {
     return this.getDesktopLogDirectory();
   }
 
+  static readonly MANAGED_STARTUP_LOG_MAX_BYTES = 8 * 1024 * 1024;
+  static readonly MANAGED_STARTUP_LOG_COPY_MAX_BYTES = 32 * 1024 * 1024;
+
+  /**
+   * launchd keeps stdout/stderr FDs open on managed-startup.*.log. Rename does not
+   * stop writes; truncate the same inode. Skip copying files that are already too
+   * large to duplicate on a memory-tight guest.
+   */
+  static rotateInPlaceLogIfOversized(
+    filePath: string,
+    maxBytes = PathManager.MANAGED_STARTUP_LOG_MAX_BYTES
+  ): void {
+    try {
+      const stats = fs.statSync(filePath);
+      if (!stats.isFile() || stats.size < maxBytes) {
+        return;
+      }
+      if (stats.size <= PathManager.MANAGED_STARTUP_LOG_COPY_MAX_BYTES) {
+        const rotatedPath = `${filePath}.1`;
+        fs.rmSync(rotatedPath, { force: true });
+        fs.copyFileSync(filePath, rotatedPath);
+      } else {
+        console.warn(
+          `[PathManager] Truncating oversized log without backup path=${filePath} sizeBytes=${stats.size}`
+        );
+      }
+      fs.truncateSync(filePath, 0);
+    } catch {
+      // File may not exist yet; launchd creates it on first write.
+    }
+  }
+
+  static rotateManagedStartupLogs(maxBytes = PathManager.MANAGED_STARTUP_LOG_MAX_BYTES): void {
+    const logDir = this.getHelperLogDirectory();
+    this.rotateInPlaceLogIfOversized(path.join(logDir, 'managed-startup.out.log'), maxBytes);
+    this.rotateInPlaceLogIfOversized(path.join(logDir, 'managed-startup.err.log'), maxBytes);
+  }
+
   static normalizeSelfAutomationAppId(value?: string | null): string {
     const raw = (value ?? '').trim().toLowerCase();
     if (!raw) {
@@ -1895,6 +1933,76 @@ export class PathManager {
     }
 
     return [this.getCameraCaptureHelperPath()];
+  }
+
+  static getWindowsInputHelperCandidates(): string[] {
+    const candidates: string[] = [];
+    const addCandidate = (candidate: string | null | undefined) => {
+      if (!candidate) {
+        return;
+      }
+      const trimmed = candidate.trim();
+      if (!trimmed || candidates.includes(trimmed)) {
+        return;
+      }
+      candidates.push(trimmed);
+    };
+
+    const override = process.env.AGLIT_WINDOWS_INPUT_HELPER_PATH;
+    if (override && override.trim().length > 0) {
+      addCandidate(override);
+    }
+
+    const workspaceRoot = this.findWorkspaceRoot();
+    if (workspaceRoot) {
+      addCandidate(
+        path.join(
+          workspaceRoot,
+          'packages',
+          'desktop-app',
+          'dist-electron',
+          'desktop-app',
+          'native',
+          'WindowsInputHelper.exe'
+        )
+      );
+      addCandidate(
+        path.join(
+          workspaceRoot,
+          'packages',
+          'desktop-app',
+          'native',
+          'windows-input-helper',
+          'bin',
+          'Release',
+          'net8.0',
+          'win-x64',
+          'publish',
+          'WindowsInputHelper.exe'
+        )
+      );
+      addCandidate(
+        path.join(
+          workspaceRoot,
+          'packages',
+          'desktop-app',
+          'native',
+          'windows-input-helper',
+          'bin',
+          'Debug',
+          'net8.0',
+          'win-x64',
+          'publish',
+          'WindowsInputHelper.exe'
+        )
+      );
+    }
+
+    addCandidate(
+      this.getRuntimePath('dist-electron', 'desktop-app', 'native', 'WindowsInputHelper.exe')
+    );
+    addCandidate(path.join(this.getAppInstallationPath(), 'native', 'WindowsInputHelper.exe'));
+    return candidates;
   }
 
   static getHomeAssistantHelperPath(): string {

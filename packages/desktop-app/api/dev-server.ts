@@ -594,6 +594,10 @@ async function reloadServices(changedFiles: string[]): Promise<boolean> {
       shutdownMacWebRtcInputWorker,
     } = require('./src/services/core/desktop/macos-webrtc-input-worker');
     await shutdownMacWebRtcInputWorker?.();
+    const {
+      shutdownWinWebRtcInputWorker,
+    } = require('./src/services/core/desktop/windows-webrtc-input-worker');
+    await shutdownWinWebRtcInputWorker?.();
   } catch (error) {
     console.warn(
       '[HMR] Failed to stop macOS input helper before service reload:',
