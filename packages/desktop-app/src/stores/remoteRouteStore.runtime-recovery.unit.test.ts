@@ -10,14 +10,13 @@ describe('remote route runtime recovery', () => {
     expect(source).toContain('sessionId: null');
   });
 
-  it('restores only a same-scope concrete route inside the mobile client', () => {
+  it('does not overlay a stored mobile chat onto an explicit new-chat landing', () => {
     expect(source).toContain(
       "const MOBILE_REMOTE_ROUTE_STORAGE_KEY = 'aglit.mobile.remote-route.v1'"
     );
-    expect(source).toContain('!detectMobileEmbed()');
-    expect(source).toContain('restored.deviceId === parsed.deviceId');
-    expect(source).toContain('restored.workspaceId === parsed.workspaceId');
-    expect(source).toContain("restored.view === 'new-chat'");
+    expect(source).toContain(
+      'Do not overlay the last stored chat onto an explicit new-chat landing'
+    );
     expect(source).toContain('persistMobileRemoteRoute(nextState)');
     expect(source).toContain("window.addEventListener('aglitMobileBridgeReady'");
     expect(source).toContain("window.addEventListener('aglitMobileBridgeRuntimeUpdated'");

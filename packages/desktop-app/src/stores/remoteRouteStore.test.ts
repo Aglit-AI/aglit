@@ -30,6 +30,41 @@ import { REMOTE_ROUTE_CHANGED_EVENT } from '@aglit-ai/types';
 import { parseRemoteRouteFromWindow, useRemoteRouteStore } from './remoteRouteStore';
 
 describe('parseRemoteRouteFromWindow', () => {
+  afterEach(() => {
+    delete (window as Window & { __AGLIT_MOBILE_CLIENT__?: boolean }).__AGLIT_MOBILE_CLIENT__;
+    window.localStorage.removeItem('aglit.mobile.remote-route.v1');
+  });
+
+  it('keeps an explicit new-chat landing instead of the last stored mobile chat', () => {
+    (window as Window & { __AGLIT_MOBILE_CLIENT__?: boolean }).__AGLIT_MOBILE_CLIENT__ = true;
+    window.localStorage.setItem(
+      'aglit.mobile.remote-route.v1',
+      JSON.stringify({
+        version: 1,
+        route: {
+          deviceId: 'device-1',
+          workspaceId: 'workspace-1',
+          view: 'chat',
+          sessionId: 'old-session',
+          mode: 'text',
+          agentId: 'agent-old',
+        },
+      })
+    );
+    window.history.replaceState(
+      null,
+      '',
+      '/remote-access?workspaceId=workspace-1&deviceId=device-1&view=new-chat'
+    );
+
+    expect(parseRemoteRouteFromWindow()).toMatchObject({
+      deviceId: 'device-1',
+      workspaceId: 'workspace-1',
+      view: 'new-chat',
+      sessionId: null,
+    });
+  });
+
   it('maps query-form remote-access computer URLs to the computer view', () => {
     window.history.replaceState(
       null,
@@ -45,7 +80,6 @@ describe('parseRemoteRouteFromWindow', () => {
       mode: 'text',
     });
   });
-
 });
 
 describe('useRemoteRouteStore', () => {

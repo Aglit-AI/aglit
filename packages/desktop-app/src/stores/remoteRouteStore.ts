@@ -193,41 +193,11 @@ const persistMobileRemoteRoute = (route: RemoteRouteSnapshot): void => {
 };
 
 const restoreMobileRemoteRoute = (parsed: RemoteRouteSnapshot): RemoteRouteSnapshot => {
-  if (
-    typeof window === 'undefined' ||
-    !detectMobileEmbed() ||
-    parsed.view !== 'new-chat' ||
-    parsed.sessionId
-  ) {
-    return parsed;
-  }
-  try {
-    const raw = window.localStorage.getItem(MOBILE_REMOTE_ROUTE_STORAGE_KEY);
-    if (!raw) {
-      return parsed;
-    }
-    const stored = JSON.parse(raw) as { version?: unknown; route?: Partial<RemoteRouteSnapshot> };
-    if (stored.version !== 1 || !stored.route) {
-      return parsed;
-    }
-    const restored = normalizeRemoteRouteState({
-      deviceId: trimString(stored.route.deviceId),
-      workspaceId: normalizeWorkspaceId(stored.route.workspaceId),
-      view: normalizeRemoteRouteView(stored.route.view) ?? 'new-chat',
-      sessionId: trimString(stored.route.sessionId),
-      mode: stored.route.mode === 'voice' ? 'voice' : 'text',
-      agentId: trimString(stored.route.agentId),
-      sessionInitAgentId: trimString(stored.route.sessionInitAgentId),
-    });
-    const sameScope =
-      restored.deviceId === parsed.deviceId && restored.workspaceId === parsed.workspaceId;
-    if (!sameScope || restored.view === 'new-chat') {
-      return parsed;
-    }
-    return restored;
-  } catch {
-    return parsed;
-  }
+  // Do not overlay the last stored chat onto an explicit new-chat landing.
+  // That made mobile cold start open a previous/random session instead of
+  // the blank new-chat surface. Concrete `/chats/:sessionId` URLs still win
+  // because they already carry a session id.
+  return parsed;
 };
 
 const normalizeSessionInitAgentId = (value: unknown): string | null => {
@@ -594,8 +564,7 @@ if (typeof window !== 'undefined') {
     useRemoteRouteStore.getState().hydrateFromLocation();
     writeRemoteRouteToHistory(toRemoteRouteSnapshot(useRemoteRouteStore.getState()), true);
   };
-  mobileRouteWindow.__AGLIT_MOBILE_ROUTE_RESTORE_LISTENER__ =
-    restoreRouteAfterMobileBridgeReady;
+  mobileRouteWindow.__AGLIT_MOBILE_ROUTE_RESTORE_LISTENER__ = restoreRouteAfterMobileBridgeReady;
   window.addEventListener('aglitMobileBridgeReady', restoreRouteAfterMobileBridgeReady);
   window.addEventListener('aglitMobileBridgeRuntimeUpdated', restoreRouteAfterMobileBridgeReady);
   window.setTimeout(restoreRouteAfterMobileBridgeReady, 0);
