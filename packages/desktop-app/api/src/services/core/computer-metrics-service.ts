@@ -5,6 +5,11 @@ import * as fs from 'fs';
 import * as os from 'os';
 import { singleton } from 'tsyringe';
 
+import {
+  GENERATION_PROXY_MAX_SOCKETS,
+  readSupervisorMaxConnections,
+} from '../deploy/supervisor-socket-limits';
+
 type CpuSnapshot = {
   idleMs: number;
   totalMs: number;
@@ -157,6 +162,68 @@ const computeProcessCpuPercent = (
   return roundToTenth(Math.max(0, Math.min(100, normalizedPercent)));
 };
 
+const SUPERVISOR_LISTEN_PORT = Number.parseInt(
+  process.env.AGLIT_LOCAL_REMOTE_ACCESS_PORT || '49118',
+  10
+);
+const GENERATION_LISTEN_PORTS = [49217, 49218, 49237, 49238, 49239, 49240, 49241];
+
+const countPortOccupancy = (lsofOutput: string, port: number): number => {
+  const inbound = `:${port}->`;
+  let count = 0;
+  for (const line of lsofOutput.split('\n')) {
+    if (!line.includes(inbound) || line.includes('(LISTEN)')) {
+      continue;
+    }
+    count += 1;
+  }
+  return count;
+};
+
+export const parseSupervisorSocketOccupancy = (
+  lsofOutput: string,
+  listenPort = SUPERVISOR_LISTEN_PORT
+): { socketsOpen: number; proxySocketsOpen: number } => {
+  let proxySocketsOpen = 0;
+  for (const port of GENERATION_LISTEN_PORTS) {
+    proxySocketsOpen += countPortOccupancy(lsofOutput, port);
+  }
+  return {
+    socketsOpen: countPortOccupancy(lsofOutput, listenPort),
+    proxySocketsOpen,
+  };
+};
+
+const readSupervisorSocketOccupancy = (): {
+  socketsOpen: number | null;
+  proxySocketsOpen: number | null;
+} => {
+  if (process.platform === 'win32') {
+    return { socketsOpen: null, proxySocketsOpen: null };
+  }
+  const ports = [SUPERVISOR_LISTEN_PORT, ...GENERATION_LISTEN_PORTS];
+  const args = ['-nP', ...ports.map(port => `-iTCP:${port}`)];
+  try {
+    const output = execFileSync('/usr/sbin/lsof', args, {
+      encoding: 'utf8',
+      timeout: 1500,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    return parseSupervisorSocketOccupancy(output);
+  } catch {
+    try {
+      const output = execFileSync('/usr/bin/lsof', args, {
+        encoding: 'utf8',
+        timeout: 1500,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      });
+      return parseSupervisorSocketOccupancy(output);
+    } catch {
+      return { socketsOpen: null, proxySocketsOpen: null };
+    }
+  }
+};
+
 const readDiskUsage = (
   targetPath: string
 ): { usedBytes: number; totalBytes: number; percentUsed: number } | null => {
@@ -266,6 +333,17 @@ export class ComputerMetricsService {
       }
     }
 
+    const socketOccupancy = readSupervisorSocketOccupancy();
+    const socketsOpen = socketOccupancy.socketsOpen;
+    const proxySocketsOpen = socketOccupancy.proxySocketsOpen;
+    const socketsMax = readSupervisorMaxConnections();
+    const socketsPercent =
+      typeof socketsOpen === 'number' ? roundToTenth((socketsOpen / socketsMax) * 100) : null;
+    const proxySocketsPercent =
+      typeof proxySocketsOpen === 'number'
+        ? roundToTenth((proxySocketsOpen / GENERATION_PROXY_MAX_SOCKETS) * 100)
+        : null;
+
     const metrics = {
       capturedAt: new Date(now).toISOString(),
       system: {
@@ -293,6 +371,12 @@ export class ComputerMetricsService {
         diskUsedBytes: null,
         processCount,
         source,
+        socketsOpen,
+        socketsMax,
+        socketsPercent,
+        proxySocketsOpen,
+        proxySocketsMax: GENERATION_PROXY_MAX_SOCKETS,
+        proxySocketsPercent,
       },
     };
     this.cachedMetrics = metrics;

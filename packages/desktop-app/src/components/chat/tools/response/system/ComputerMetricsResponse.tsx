@@ -1,6 +1,6 @@
-import { memo, type ReactNode } from 'react';
+import { type ReactNode, memo } from 'react';
 
-import { Activity, Cpu, HardDrive, MemoryStick } from 'lucide-react';
+import { Activity, Cpu, HardDrive, MemoryStick, Network } from 'lucide-react';
 
 import { ToolPreviewHeader } from '../../components/ToolPreviewHeader';
 import { type ToolResponseProps, extractTypedOutput } from '../../shared';
@@ -16,6 +16,11 @@ interface ResourceMetrics {
   diskTotalBytes?: number;
   diskPercent?: number;
   processCount?: number;
+  socketsOpen?: number;
+  socketsMax?: number;
+  socketsPercent?: number;
+  proxySocketsOpen?: number;
+  proxySocketsMax?: number;
 }
 
 interface ComputerMetricsOutput {
@@ -25,9 +30,7 @@ interface ComputerMetricsOutput {
 }
 
 const readPercent = (value: unknown): number | null =>
-  typeof value === 'number' && Number.isFinite(value)
-    ? Math.min(100, Math.max(0, value))
-    : null;
+  typeof value === 'number' && Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : null;
 
 const formatPercent = (value: number | null) =>
   value === null ? '—' : `${value < 10 ? value.toFixed(1) : Math.round(value)}%`;
@@ -86,76 +89,88 @@ const Metric = ({
   </div>
 );
 
-export const ComputerMetricsResponse = memo(
-  ({ result, isError, _meta }: ToolResponseProps) => {
-    const output = extractTypedOutput<ComputerMetricsOutput>(result, _meta);
-    const system = output?.system;
-    const aglit = output?.aglit;
-    const cpuPercent = readPercent(system?.cpuPercent);
-    const memoryPercent = readPercent(system?.memoryPercent);
-    const diskPercent = readPercent(system?.diskPercent);
-    const hasMetrics = [cpuPercent, memoryPercent, diskPercent].some(value => value !== null);
-    const underPressure = [cpuPercent, memoryPercent, diskPercent].some(
-      value => value !== null && value >= 90
-    );
-    const aglitCpu = readPercent(aglit?.cpuPercent);
-    const aglitMemory = formatBytes(aglit?.memoryUsedBytes);
-    const aglitDetails = [
-      aglitCpu === null ? null : `${formatPercent(aglitCpu)} CPU`,
-      aglitMemory ? `${aglitMemory} memory` : null,
-      typeof aglit?.processCount === 'number'
-        ? `${aglit.processCount} process${aglit.processCount === 1 ? '' : 'es'}`
-        : null,
-    ].filter((value): value is string => Boolean(value));
+export const ComputerMetricsResponse = memo(({ result, isError, _meta }: ToolResponseProps) => {
+  const output = extractTypedOutput<ComputerMetricsOutput>(result, _meta);
+  const system = output?.system;
+  const aglit = output?.aglit;
+  const cpuPercent = readPercent(system?.cpuPercent);
+  const memoryPercent = readPercent(system?.memoryPercent);
+  const diskPercent = readPercent(system?.diskPercent);
+  const socketsPercent = readPercent(aglit?.socketsPercent);
+  const hasMetrics = [cpuPercent, memoryPercent, diskPercent, socketsPercent].some(
+    value => value !== null
+  );
+  const underPressure = [cpuPercent, memoryPercent, diskPercent, socketsPercent].some(
+    value => value !== null && value >= 90
+  );
+  const aglitCpu = readPercent(aglit?.cpuPercent);
+  const aglitMemory = formatBytes(aglit?.memoryUsedBytes);
+  const aglitDetails = [
+    aglitCpu === null ? null : `${formatPercent(aglitCpu)} CPU`,
+    aglitMemory ? `${aglitMemory} memory` : null,
+    typeof aglit?.processCount === 'number'
+      ? `${aglit.processCount} process${aglit.processCount === 1 ? '' : 'es'}`
+      : null,
+  ].filter((value): value is string => Boolean(value));
 
-    return (
-      <div className="min-w-[17rem] text-foreground">
-        <ToolPreviewHeader
-          icon={<Activity />}
-          title={isError ? 'Computer metrics unavailable' : 'Computer metrics'}
-          tone={isError ? 'error' : underPressure ? 'warning' : 'success'}
-        />
-        {hasMetrics && !isError ? (
-          <>
-            <div className="mt-1.5 grid grid-cols-3 gap-1.5">
-              <Metric
-                detail={
-                  typeof system?.cpuCoreCount === 'number'
-                    ? `${system.cpuCoreCount} cores`
+  return (
+    <div className="min-w-[17rem] text-foreground">
+      <ToolPreviewHeader
+        icon={<Activity />}
+        title={isError ? 'Computer metrics unavailable' : 'Computer metrics'}
+        tone={isError ? 'error' : underPressure ? 'warning' : 'success'}
+      />
+      {hasMetrics && !isError ? (
+        <>
+          <div className="mt-1.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+            <Metric
+              detail={
+                typeof system?.cpuCoreCount === 'number' ? `${system.cpuCoreCount} cores` : null
+              }
+              icon={<Cpu />}
+              label="CPU"
+              percent={cpuPercent}
+            />
+            <Metric
+              detail={formatBytes(system?.memoryUsedBytes)}
+              icon={<MemoryStick />}
+              label="Memory"
+              percent={memoryPercent}
+            />
+            <Metric
+              detail={formatBytes(system?.diskUsedBytes)}
+              icon={<HardDrive />}
+              label="Disk"
+              percent={diskPercent}
+            />
+            <Metric
+              detail={
+                typeof aglit?.socketsOpen === 'number' && typeof aglit?.socketsMax === 'number'
+                  ? `${aglit.socketsOpen}/${aglit.socketsMax}`
+                  : typeof aglit?.proxySocketsOpen === 'number' &&
+                      typeof aglit?.proxySocketsMax === 'number'
+                    ? `proxy ${aglit.proxySocketsOpen}/${aglit.proxySocketsMax}`
                     : null
-                }
-                icon={<Cpu />}
-                label="CPU"
-                percent={cpuPercent}
-              />
-              <Metric
-                detail={formatBytes(system?.memoryUsedBytes)}
-                icon={<MemoryStick />}
-                label="Memory"
-                percent={memoryPercent}
-              />
-              <Metric
-                detail={formatBytes(system?.diskUsedBytes)}
-                icon={<HardDrive />}
-                label="Disk"
-                percent={diskPercent}
-              />
-            </div>
-            {aglitDetails.length > 0 ? (
-              <div className="mt-1.5 truncate text-[10px] text-muted-foreground">
-                <span className="font-medium text-foreground/80">Aglit</span>
-                {' · '}
-                {aglitDetails.join(' · ')}
-              </div>
-            ) : null}
-          </>
-        ) : (
-          <div className="mt-1 text-[10px] text-muted-foreground">
-            {isError ? 'The resource snapshot could not be captured.' : 'No metrics were returned.'}
+              }
+              icon={<Network />}
+              label="Sockets"
+              percent={socketsPercent}
+            />
           </div>
-        )}
-      </div>
-    );
-  }
-);
+          {aglitDetails.length > 0 ? (
+            <div className="mt-1.5 truncate text-[10px] text-muted-foreground">
+              <span className="font-medium text-foreground/80">Aglit</span>
+              {' · '}
+              {aglitDetails.join(' · ')}
+            </div>
+          ) : null}
+        </>
+      ) : (
+        <div className="mt-1 text-[10px] text-muted-foreground">
+          {isError ? 'The resource snapshot could not be captured.' : 'No metrics were returned.'}
+        </div>
+      )}
+    </div>
+  );
+});
 ComputerMetricsResponse.displayName = 'ComputerMetricsResponse';

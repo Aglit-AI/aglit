@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 
 import type { Provider } from '@aglit-ai/types';
 import { providerDisplayLabel } from '@aglit-ai/types';
-import { Cpu, HardDrive, Server } from 'lucide-react-native';
+import { Cpu, HardDrive, Network, Server } from 'lucide-react-native';
 
 import { useTypedTranslation } from '../../i18n';
 import { formatMetricBytes, formatMetricPercent } from '../../lib/mobileAppHelpers';
@@ -149,6 +149,10 @@ export function MobileAccountSettingsDrawer() {
           cpuPercent?: number;
           memoryUsedBytes?: number;
           diskUsedBytes?: number;
+          socketsOpen?: number;
+          socketsMax?: number;
+          proxySocketsOpen?: number;
+          proxySocketsMax?: number;
         };
       }
     | null
@@ -187,6 +191,21 @@ export function MobileAccountSettingsDrawer() {
               )}`
             : '--',
         aglit: formatMetricBytes(computerMetrics?.aglit?.diskUsedBytes),
+      },
+      {
+        key: 'sockets',
+        title: 'Sockets',
+        icon: Network,
+        total:
+          typeof computerMetrics?.aglit?.socketsOpen === 'number' &&
+          typeof computerMetrics?.aglit?.socketsMax === 'number'
+            ? `${computerMetrics.aglit.socketsOpen} / ${computerMetrics.aglit.socketsMax}`
+            : '--',
+        aglit:
+          typeof computerMetrics?.aglit?.proxySocketsOpen === 'number' &&
+          typeof computerMetrics?.aglit?.proxySocketsMax === 'number'
+            ? `${computerMetrics.aglit.proxySocketsOpen} / ${computerMetrics.aglit.proxySocketsMax}`
+            : '--',
       },
     ],
     [computerMetrics]

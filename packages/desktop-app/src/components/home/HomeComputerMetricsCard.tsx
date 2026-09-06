@@ -5,7 +5,7 @@ import { useTypedTranslation } from '@/i18n';
 import React from 'react';
 
 import type { ComputerMetricsToolResult } from '@aglit-ai/types';
-import { Cpu, HardDrive, Server } from 'lucide-react';
+import { Cpu, HardDrive, Network, Server } from 'lucide-react';
 
 const formatPercent = (value: number | null | undefined): string =>
   typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(1)}%` : '--';
@@ -34,18 +34,6 @@ const formatCount = (value: number | null | undefined): string =>
   typeof value === 'number' && Number.isFinite(value)
     ? String(Math.max(0, Math.round(value)))
     : '--';
-
-const formatSource = (
-  value: ComputerMetricsToolResult['aglit']['source'] | null | undefined
-): string => {
-  if (value === 'electron-app') {
-    return 'Electron';
-  }
-  if (value === 'node-process') {
-    return 'Node';
-  }
-  return '--';
-};
 
 type MetricCardProps = {
   title: string;
@@ -179,12 +167,22 @@ export function ComputerMetricsCards({ containerClassName = 'mb-8' }: ComputerMe
           aglitLabel={t('home.computerMetrics.aglit')}
         />
         <MetricCard
-          title="Processes"
-          icon={Cpu}
-          totalValue={formatSource(metrics?.aglit.source)}
-          aglitValue={formatCount(metrics?.aglit.processCount)}
-          totalLabel="Runtime"
-          aglitLabel="Count"
+          title={t('home.computerMetrics.sockets')}
+          icon={Network}
+          totalValue={
+            typeof metrics?.aglit.socketsOpen === 'number' &&
+            typeof metrics?.aglit.socketsMax === 'number'
+              ? `${formatCount(metrics.aglit.socketsOpen)} / ${formatCount(metrics.aglit.socketsMax)}`
+              : '--'
+          }
+          aglitValue={
+            typeof metrics?.aglit.proxySocketsOpen === 'number' &&
+            typeof metrics?.aglit.proxySocketsMax === 'number'
+              ? `${formatCount(metrics.aglit.proxySocketsOpen)} / ${formatCount(metrics.aglit.proxySocketsMax)}`
+              : '--'
+          }
+          totalLabel={t('home.computerMetrics.socketsOpenMax')}
+          aglitLabel={t('home.computerMetrics.socketsProxy')}
         />
       </div>
     </section>

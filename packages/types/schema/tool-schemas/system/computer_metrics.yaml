@@ -83,6 +83,30 @@ $defs:
             enum:
               - electron-app
               - node-process
+          socketsOpen:
+            type: number
+            nullable: true
+            description: Occupied inbound TCP connections on the stable supervisor listener.
+          socketsMax:
+            type: number
+            nullable: true
+            description: Supervisor server.maxConnections.
+          socketsPercent:
+            type: number
+            nullable: true
+            description: Inbound sockets open divided by max, as a percent.
+          proxySocketsOpen:
+            type: number
+            nullable: true
+            description: Occupied supervisor-to-generation proxy sockets.
+          proxySocketsMax:
+            type: number
+            nullable: true
+            description: Generation proxy Agent maxSockets.
+          proxySocketsPercent:
+            type: number
+            nullable: true
+            description: Proxy sockets open divided by max, as a percent.
         required:
           - cpuPercent
           - memoryUsedBytes

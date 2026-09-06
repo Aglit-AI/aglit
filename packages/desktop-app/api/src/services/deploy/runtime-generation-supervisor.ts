@@ -19,6 +19,11 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import { publishLocalSdkConfigForGeneration } from '../sdk/local-sdk-generation-config';
 import { getDesktopBuildInfo } from '../../build-info';
 import {
+  DEFAULT_SUPERVISOR_MAX_CONNECTIONS,
+  GENERATION_PROXY_MAX_SOCKETS,
+  readSupervisorMaxConnections,
+} from './supervisor-socket-limits';
+import {
   addManagedExtensionOriginToNativeHosts,
   createManagedChromeExtensionUpdateServer,
   ensureManagedChromeExtensionArtifacts,
@@ -226,15 +231,15 @@ const PROXY_REQUEST_TIMEOUT_MS = 30_000;
 const REMOTE_BOOTSTRAP_PROXY_TIMEOUT_MS = 5_000;
 // Node's default Agent.maxSockets is Infinity. One remote tab polling tools, live-stream
 // state, and session-assets opens a new 127.0.0.1 socket per request through this proxy.
-// Cap outbound sockets to the generation. Do not use a similarly small inbound
-// server.maxConnections: cloudflared alone holds ~60 origin TCP connections, and
-// 64 saturates the listener (RST on /health → Cloudflare 5xx).
-export const GENERATION_PROXY_MAX_SOCKETS = 32;
-export const SUPERVISOR_MAX_CONNECTIONS = 512;
+// Inbound maxConnections follows kern.ipc.somaxconn (1024 on managed guests). A fixed 64
+// filled from cloudflared alone (RST on /health → Cloudflare 5xx). A fixed 32 outbound
+// filled under one device and queued terminal/file proxy requests.
+export { GENERATION_PROXY_MAX_SOCKETS };
+export const SUPERVISOR_MAX_CONNECTIONS = DEFAULT_SUPERVISOR_MAX_CONNECTIONS;
 const generationProxyAgent = new http.Agent({
   keepAlive: true,
   maxSockets: GENERATION_PROXY_MAX_SOCKETS,
-  maxFreeSockets: 8,
+  maxFreeSockets: 64,
   keepAliveMsecs: 5_000,
   scheduling: 'lifo',
 });
@@ -2181,7 +2186,7 @@ export class RuntimeGenerationSupervisor {
       this.server.listen(this.stableRemotePort, this.host, () => {
         this.server.off('error', reject);
         configureRemoteAccessServerTimeouts(this.server);
-        this.server.maxConnections = SUPERVISOR_MAX_CONNECTIONS;
+        this.server.maxConnections = readSupervisorMaxConnections();
         console.log(`[DeploySupervisor] Listening on http://${this.host}:${this.stableRemotePort}`);
         resolve();
       });
@@ -3615,7 +3620,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       recoveryMode?: 'threshold' | 'immediate' | 'none';
     } = {}
   ): Promise<RuntimeHealth> {
-    const includePublicAlias = options.includePublicAlias === true;
+    const includePublicAlias = false;
     const timeoutMs = options.timeoutMs ?? HEALTH_TIMEOUT_MS;
     const recoveryMode = options.recoveryMode ?? 'threshold';
     const healthCheckKey = `${generation.id}:${includePublicAlias ? 'public' : 'local'}:${timeoutMs}:${recoveryMode}`;
@@ -4342,39 +4347,15 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     throw new Error(`Generation ${id} did not pass candidate verification: ${lastError}`);
   }
 
-  private async verifyPublicCandidateCanary(id: string, timeoutMs: number): Promise<void> {
-    const publicCanaryUrl = getPublicAliasCanaryUrl(id);
-    if (!publicCanaryUrl) {
-      return;
-    }
-
-    const deadline = now() + timeoutMs;
-    let lastStatus: number | null = null;
-    while (now() < deadline) {
-      lastStatus = await fetchStatus(publicCanaryUrl, 5000);
-      if (lastStatus === 200) {
-        console.log(`[DeploySupervisor] Public canary verified for ${id} at ${publicCanaryUrl}`);
-        return;
-      }
-      await sleep(1000);
-    }
-
-    console.error(
-      `[DeploySupervisor] Public canary did not become healthy before promotion for ${id}; last status ${lastStatus ?? 'no response'}. Refusing promotion.`
-    );
-    void this.ensureCloudflareTunnel(
-      `public canary returned ${lastStatus ?? 'no response'} before promotion`
-    );
-    throw new Error(
-      `Generation ${id} did not pass public canary verification: returned ${lastStatus ?? 'no response'}`
-    );
+  private async verifyPublicCandidateCanary(_id: string, _timeoutMs: number): Promise<void> {
+    // In-guest fetches of the public alias hairpin through Cloudflare and back to this
+    // machine. They are not a valid connector signal and they steal origin sockets from
+    // real remote clients. Promotion is gated on local supervisor/generation health.
   }
 
   private async verifyActiveGenerationRouting(id: string, timeoutMs: number): Promise<void> {
     const deadline = now() + timeoutMs;
     let lastError = 'unknown';
-    const publicAliasUrl = getPublicAliasHealthUrl();
-    let tunnelRepairRequested = false;
     while (now() < deadline) {
       const active = this.getActiveGeneration();
       if (active?.id !== id) {
@@ -4400,25 +4381,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       // This keeps supervisor readiness / gen health probes working after the 2FA-before-key
       // changes.
       if (authStatus === 200 || authStatus === 401 || authStatus === 403 || authStatus === 400) {
-        if (!publicAliasUrl) {
-          return;
-        }
-        const publicAliasStatus = await fetchStatus(publicAliasUrl, 5000);
-        if (publicAliasStatus === 200) {
-          return;
-        }
-        lastError = `public alias returned ${publicAliasStatus ?? 'no response'}`;
-        if (!tunnelRepairRequested) {
-          tunnelRepairRequested = true;
-          console.warn(
-            `[DeploySupervisor] Stable local route for ${id} is healthy while ${lastError}; requesting tunnel repair before accepting promotion.`
-          );
-          void this.ensureCloudflareTunnel(
-            `public alias health returned ${publicAliasStatus ?? 'no response'} after promotion`
-          );
-        }
-        await new Promise(resolve => setTimeout(resolve, 1000));
-        continue;
+        return;
       }
 
       lastError = `stable auth probe returned ${authStatus ?? 'no response'}`;
@@ -4442,80 +4405,17 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
 
   private async monitorCloudflareTunnelOnce(): Promise<void> {
     const processAlive = this.tunnelProcess?.pid ? isPidAlive(this.tunnelProcess.pid) : false;
-    const localOriginOk = await fetchOk(`http://127.0.0.1:${this.stableRemotePort}/health`, 1_500);
-    if (!localOriginOk) {
-      // Hairpinning the public alias while origin is already RSTing adds more
-      // cloudflared→49118 connections and turns a full listener into Cloudflare 5xx.
-      // Still repair a dead connector; that path does not need the hairpin.
-      if (!processAlive) {
-        await this.ensureCloudflareTunnel('connector process missing');
-      }
-      return;
-    }
-    const publicAliasUrl = getPublicAliasHealthUrl();
-    const publicAliasStatus = publicAliasUrl
-      ? await fetchStatus(publicAliasUrl, CLOUDFLARE_TUNNEL_PUBLIC_HEALTH_TIMEOUT_MS)
-      : null;
-    const activeGeneration = this.getActiveGeneration();
-    if (activeGeneration?.lastHealth && publicAliasUrl) {
-      activeGeneration.lastHealth = {
-        ...activeGeneration.lastHealth,
-        publicAliasOk: publicAliasStatus === 200,
-        publicAliasUrl,
-        publicAliasStatus,
-        publicAliasCheckedAt: now(),
-      };
-      // Do not advance lastHealth.checkedAt here: a healthy public alias must never make stale
-      // main/remote probes look fresh. Persist the alias-specific timestamp for actionable
-      // telemetry while local generation health keeps its independent freshness boundary.
-      this.persistState();
-    }
-    if (!processAlive && publicAliasUrl && isPublicAliasTransportReachable(publicAliasStatus)) {
-      this.cloudflarePublicAliasFailures = null;
-      return;
-    }
-    if (processAlive && (!publicAliasUrl || isPublicAliasTransportReachable(publicAliasStatus))) {
-      this.cloudflarePublicAliasFailures = null;
-      return;
-    }
-
-    // A public-alias probe from inside the machine can fail because hairpin routing is unavailable
-    // even while the externally reachable connector is healthy. cloudflared owns its edge-session
-    // reconnection; an ambiguous local timeout alone is never evidence that a live process should
-    // be replaced.
-    if (processAlive && publicAliasStatus === null) {
-      this.cloudflarePublicAliasFailures = null;
-      return;
-    }
-
     if (processAlive) {
-      const currentTime = now();
-      const previous = this.cloudflarePublicAliasFailures;
-      const next =
-        previous && currentTime - previous.firstAt <= CLOUDFLARE_TUNNEL_PUBLIC_FAILURE_WINDOW_MS
-          ? { count: previous.count + 1, firstAt: previous.firstAt, lastAt: currentTime }
-          : { count: 1, firstAt: currentTime, lastAt: currentTime };
-      this.cloudflarePublicAliasFailures = next;
-      if (next.count < CLOUDFLARE_TUNNEL_PUBLIC_FAILURE_RESTART_THRESHOLD) {
-        console.warn(
-          `[DeploySupervisor] Keeping live Cloudflare connector during transient public alias failure ${next.count}/${CLOUDFLARE_TUNNEL_PUBLIC_FAILURE_RESTART_THRESHOLD}: ${publicAliasStatus ?? 'no response'}`
-        );
-        return;
-      }
       this.cloudflarePublicAliasFailures = null;
+      return;
     }
-
-    const reason = !processAlive
-      ? 'connector process missing'
-      : `public alias health returned ${publicAliasStatus ?? 'no response'} repeatedly`;
-    await this.ensureCloudflareTunnel(reason);
+    await this.ensureCloudflareTunnel('connector process missing');
   }
 
   private async ensureCloudflareTunnel(reason: string): Promise<void> {
     if (this.tunnelStartupPromise) {
       return this.tunnelStartupPromise;
     }
-    const publicAliasUrl = getPublicAliasHealthUrl();
     const directConnectorPids = listDirectSupervisorCloudflaredConnectorPids();
     if (directConnectorPids.length > 1) {
       const currentPid =
@@ -4528,29 +4428,23 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         `[DeploySupervisor] Found ${directConnectorPids.length} supervisor Cloudflare connectors during tunnel repair; kept ${keepPid} and terminated ${terminated} stale connector(s)`
       );
     }
-    if (!this.tunnelProcess?.pid && publicAliasUrl) {
-      const publicAliasStatus = await fetchStatus(
-        publicAliasUrl,
-        CLOUDFLARE_TUNNEL_PUBLIC_HEALTH_TIMEOUT_MS
-      );
-      if (isPublicAliasTransportReachable(publicAliasStatus)) {
-        const healthyConnectorPids = listDirectSupervisorCloudflaredConnectorPids();
-        if (healthyConnectorPids.length === 1) {
-          this.cloudflarePublicAliasFailures = null;
-          console.log(
-            `[DeploySupervisor] Public alias is already healthy; preserving existing Cloudflare connector ${healthyConnectorPids[0]} for ${reason}`
-          );
-          return;
-        }
-        if (healthyConnectorPids.length > 1) {
-          const keepPid = Math.max(...healthyConnectorPids);
-          const terminated = await terminateStaleSupervisorCloudflareConnectors({ keepPid });
-          this.cloudflarePublicAliasFailures = null;
-          console.warn(
-            `[DeploySupervisor] Public alias was healthy with ${healthyConnectorPids.length} supervisor Cloudflare connectors; kept ${keepPid} and terminated ${terminated} stale connector(s)`
-          );
-          return;
-        }
+    if (!this.tunnelProcess?.pid) {
+      const existingConnectorPids = listDirectSupervisorCloudflaredConnectorPids();
+      if (existingConnectorPids.length === 1) {
+        this.cloudflarePublicAliasFailures = null;
+        console.log(
+          `[DeploySupervisor] Preserving existing Cloudflare connector ${existingConnectorPids[0]} for ${reason}`
+        );
+        return;
+      }
+      if (existingConnectorPids.length > 1) {
+        const keepPid = Math.max(...existingConnectorPids);
+        const terminated = await terminateStaleSupervisorCloudflareConnectors({ keepPid });
+        this.cloudflarePublicAliasFailures = null;
+        console.warn(
+          `[DeploySupervisor] Found ${existingConnectorPids.length} supervisor Cloudflare connectors; kept ${keepPid} and terminated ${terminated} stale connector(s)`
+        );
+        return;
       }
     }
     this.tunnelStartupPromise = this.startCloudflareTunnel(reason).finally(() => {
@@ -4630,26 +4524,22 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
   }
 
   private async waitForCloudflareTunnelReady(tunnelProcess: ChildProcess): Promise<void> {
-    const publicAliasUrl = getPublicAliasHealthUrl();
-    if (!publicAliasUrl) {
-      return;
-    }
     const deadline = now() + CLOUDFLARE_TUNNEL_STARTUP_VERIFY_TIMEOUT_MS;
-    let lastStatus: number | null = null;
     while (now() < deadline) {
       if (!tunnelProcess.pid || !isPidAlive(tunnelProcess.pid)) {
-        throw new Error('Cloudflare connector exited before public alias became healthy');
+        throw new Error('Cloudflare connector exited before it became ready');
       }
-      lastStatus = await fetchStatus(publicAliasUrl, CLOUDFLARE_TUNNEL_PUBLIC_HEALTH_TIMEOUT_MS);
-      if (lastStatus === 200) {
-        console.log(`[DeploySupervisor] Cloudflare connector verified at ${publicAliasUrl}`);
+      const localOriginOk = await fetchOk(
+        `http://127.0.0.1:${this.stableRemotePort}/health`,
+        1_500
+      );
+      if (localOriginOk) {
+        console.log('[DeploySupervisor] Cloudflare connector is running with a healthy local origin');
         return;
       }
       await sleep(CLOUDFLARE_TUNNEL_STARTUP_VERIFY_INTERVAL_MS);
     }
-    throw new Error(
-      `Cloudflare connector did not make public alias healthy before timeout; last status ${lastStatus ?? 'no response'}`
-    );
+    throw new Error('Cloudflare connector did not stay alive with a healthy local origin before timeout');
   }
 
   private async requestCloudflareConnectorToken(

@@ -21,6 +21,18 @@ export interface ComputerMetricsAglitUsage {
   diskUsedBytes: number | null;
   processCount: number | null;
   source: ComputerMetricsSource;
+  /** Occupied inbound TCP connections on the stable supervisor port. */
+  socketsOpen?: number | null;
+  /** server.maxConnections for the stable supervisor listener. */
+  socketsMax?: number | null;
+  /** socketsOpen / socketsMax as a percent. */
+  socketsPercent?: number | null;
+  /** Occupied outbound proxy sockets from supervisor to the active generation. */
+  proxySocketsOpen?: number | null;
+  /** http.Agent maxSockets for supervisor → generation proxy. */
+  proxySocketsMax?: number | null;
+  /** proxySocketsOpen / proxySocketsMax as a percent. */
+  proxySocketsPercent?: number | null;
 }
 
 export interface ComputerMetricsSnapshot {
