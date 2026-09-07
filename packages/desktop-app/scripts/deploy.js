@@ -4429,15 +4429,35 @@ async function validateManagedMacBundle({ releaseDir }) {
   assertManagedMacBundlePtySpawns(getManagedMacAppPath(releaseDir));
 }
 
+function resolveManagedMacPtyRuntime(appPath) {
+  const resourcesPath = path.join(appPath, 'Contents', 'Resources');
+  const candidates = [
+    {
+      nodePath: path.join(resourcesPath, 'app.asar.unpacked', 'dist-electron', 'runtime', 'node'),
+      nodePtyPath: path.join(resourcesPath, 'app.asar.unpacked', 'node_modules', 'node-pty'),
+    },
+    {
+      nodePath: path.join(resourcesPath, 'app', 'dist-electron', 'runtime', 'node'),
+      nodePtyPath: path.join(resourcesPath, 'app', 'node_modules', 'node-pty'),
+    },
+  ];
+  return candidates.find(
+    candidate => fs.existsSync(candidate.nodePath) && fs.existsSync(candidate.nodePtyPath)
+  );
+}
+
 function assertManagedMacBundlePtySpawns(appPath) {
-  const unpackedRoot = path.join(appPath, 'Contents', 'Resources', 'app.asar.unpacked');
-  const nodePath = path.join(unpackedRoot, 'dist-electron', 'runtime', 'node');
-  const nodePtyPath = path.join(unpackedRoot, 'node_modules', 'node-pty');
-  if (!fs.existsSync(nodePath) || !fs.existsSync(nodePtyPath)) {
+  const runtime = resolveManagedMacPtyRuntime(appPath);
+  if (!runtime) {
     throw new Error(
-      `Managed macOS bundle is missing its PTY validation runtime under ${unpackedRoot}`
+      `Managed macOS bundle is missing its PTY validation runtime under ${path.join(
+        appPath,
+        'Contents',
+        'Resources'
+      )}`
     );
   }
+  const { nodePath, nodePtyPath } = runtime;
 
   const validationSource = [
     'const pty = require(process.argv[1]);',

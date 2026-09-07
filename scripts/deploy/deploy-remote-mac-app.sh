@@ -125,6 +125,7 @@ if [[ ! -f "$MANAGED_MACOS_TCC_SCRIPT_PATH" ]]; then
   exit 1
 fi
 MANAGED_MACOS_TCC_SCRIPT_B64="$(base64 < "$MANAGED_MACOS_TCC_SCRIPT_PATH" | tr -d '\n')"
+MANAGED_MACOS_RETENTION_SCRIPT_B64="$(base64 < "$ROOT_DIR/scripts/deploy/managed-macos-deploy-retention.py" | tr -d '\n')"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -1549,7 +1550,7 @@ deploy_host_runtime_targets() {
       "${AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL:-}" \
       "${AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL:-}" \
       "${AGLIT_MANAGED_GENERATION_NICE:-0}" \
-      "${AGLIT_MANAGED_GENERATIONS_KEEP:-2}" \
+      "${AGLIT_MANAGED_GENERATIONS_KEEP:-1}" \
       "$PYTHON_STDIN_ENV_BOOTSTRAP"
   )"
   if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
@@ -1568,7 +1569,7 @@ deploy_host_runtime_targets() {
       AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL="${AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL:-}" \
       AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL="${AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL:-}" \
       AGLIT_MANAGED_GENERATION_NICE="${AGLIT_MANAGED_GENERATION_NICE:-0}" \
-      AGLIT_MANAGED_GENERATIONS_KEEP="${AGLIT_MANAGED_GENERATIONS_KEEP:-2}" \
+      AGLIT_MANAGED_GENERATIONS_KEEP="${AGLIT_MANAGED_GENERATIONS_KEEP:-1}" \
       python3 -c "$PYTHON_FD_ENV_BOOTSTRAP" 3< <(HOST_RUNTIME_TARGETS_B64="$HOST_TARGETS_B64" emit_managed_secret_env_preamble) <<'PY'
 import base64
 import json
@@ -1645,7 +1646,7 @@ def write_launch_agent(app_path, target):
         'AGLIT_MANAGED_GENERATION_NICE': os.environ.get('AGLIT_MANAGED_GENERATION_NICE') or '0',
         'AGLIT_MANAGED_APP_RENICE': '0',
         'AGLIT_MANAGED_APP_NICE': '0',
-        'AGLIT_MANAGED_GENERATIONS_KEEP': os.environ.get('AGLIT_MANAGED_GENERATIONS_KEEP', '2'),
+        'AGLIT_MANAGED_GENERATIONS_KEEP': os.environ.get('AGLIT_MANAGED_GENERATIONS_KEEP', '1'),
         'AGLIT_MANAGED_DEVICE_REGISTRY_FILE': os.environ.get(
             'AGLIT_MANAGED_DEVICE_REGISTRY_FILE',
             os.path.expanduser('~/Projects/aglit-ai/packages/public-api/src/worker/managed-device-registry.json'),
@@ -1950,7 +1951,7 @@ def write_launch_agent(app_path, target):
         'AGLIT_MANAGED_GENERATION_NICE': os.environ.get('AGLIT_MANAGED_GENERATION_NICE') or '0',
         'AGLIT_MANAGED_APP_RENICE': '0',
         'AGLIT_MANAGED_APP_NICE': '0',
-        'AGLIT_MANAGED_GENERATIONS_KEEP': os.environ.get('AGLIT_MANAGED_GENERATIONS_KEEP', '2'),
+        'AGLIT_MANAGED_GENERATIONS_KEEP': os.environ.get('AGLIT_MANAGED_GENERATIONS_KEEP', '1'),
         'AGLIT_MANAGED_DEVICE_REGISTRY_FILE': os.environ.get(
             'AGLIT_MANAGED_DEVICE_REGISTRY_FILE',
             os.path.expanduser('~/Projects/aglit-ai/packages/public-api/src/worker/managed-device-registry.json'),
@@ -2226,7 +2227,7 @@ elif [[ ! -x "$host_fanout_python" ]]; then
   host_fanout_python="$(command -v python3)"
 fi
 remote_env_cmd="$(
-  printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_HOST_IDENTIFIER=%q HOST_FANOUT_HTTP_GATEWAY=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNPACKED_RUNTIME_DELTA=%q HOST_FANOUT_ALLOW_ACTIVE_WEBRTC_PROMOTION=%q HOST_FANOUT_SKIP_DESKTOP_CAPTURE_READY_GATE=%q HOST_FANOUT_CAPTURE_DISPLAY=%q HOST_FANOUT_TART_RUN_EXTRA_ARGS=%q HOST_FANOUT_GUEST_LOCK_TTL_SECONDS=%q HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS=%q HOST_FANOUT_GUEST_METADATA_TIMEOUT_SECONDS=%q HOST_FANOUT_MANAGED_MACOS_TCC_SCRIPT_B64=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q AGLIT_WEBRTC_MEDIA_FANOUT=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL=%q AGLIT_MANAGED_GENERATION_NICE=%q AGLIT_MANAGED_GENERATIONS_KEEP=%q %q -c %q' \
+  printf 'env PATH=%q PYTHONDONTWRITEBYTECODE=%q HOST_FANOUT_DEPLOY_ROOT=%q HOST_FANOUT_DEPLOY_ID=%q HOST_FANOUT_HOST_IDENTIFIER=%q HOST_FANOUT_HTTP_GATEWAY=%q HOST_FANOUT_PAYLOAD_ROOT=%q HOST_FANOUT_PAYLOAD_NAME=%q HOST_FANOUT_TARGET_APP=%q HOST_FANOUT_SMOKE_WAIT_SECONDS=%q HOST_FANOUT_SIGN_STAGED_APP=%q HOST_FANOUT_SIGN_IDENTITY=%q HOST_FANOUT_DELTA_JS_ONLY=%q HOST_FANOUT_DELTA_UNPACKED_RUNTIME_ONLY=%q HOST_FANOUT_ALLOW_UNPACKED_RUNTIME_DELTA=%q HOST_FANOUT_ALLOW_ACTIVE_WEBRTC_PROMOTION=%q HOST_FANOUT_SKIP_DESKTOP_CAPTURE_READY_GATE=%q HOST_FANOUT_CAPTURE_DISPLAY=%q HOST_FANOUT_TART_RUN_EXTRA_ARGS=%q HOST_FANOUT_GUEST_LOCK_TTL_SECONDS=%q HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS=%q HOST_FANOUT_GUEST_METADATA_TIMEOUT_SECONDS=%q HOST_FANOUT_MANAGED_MACOS_TCC_SCRIPT_B64=%q HOST_FANOUT_MANAGED_MACOS_RETENTION_SCRIPT_B64=%q AGLIT_CLOUDFLARE_TURN_TTL_SECONDS=%q AGLIT_WEBRTC_MEDIA_FANOUT=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL=%q AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL=%q AGLIT_MANAGED_GENERATION_NICE=%q AGLIT_MANAGED_GENERATIONS_KEEP=%q %q -c %q' \
     '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin' \
     '1' \
     "$DEPLOY_ROOT" \
@@ -2250,12 +2251,13 @@ remote_env_cmd="$(
     "$PROMOTE_TIMEOUT_SECONDS" \
     "$GUEST_METADATA_TIMEOUT_SECONDS" \
     "$MANAGED_MACOS_TCC_SCRIPT_B64" \
+    "$MANAGED_MACOS_RETENTION_SCRIPT_B64" \
     "${AGLIT_CLOUDFLARE_TURN_TTL_SECONDS:-}" \
     "${AGLIT_WEBRTC_MEDIA_FANOUT:-}" \
     "${AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL:-}" \
     "${AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL:-}" \
     "${AGLIT_MANAGED_GENERATION_NICE:-0}" \
-    "${AGLIT_MANAGED_GENERATIONS_KEEP:-2}" \
+    "${AGLIT_MANAGED_GENERATIONS_KEEP:-1}" \
     "$host_fanout_python" \
     "$PYTHON_STDIN_ENV_BOOTSTRAP"
 )"
@@ -2286,12 +2288,13 @@ if [[ "$HOST_LOCAL_MODE" == "1" ]]; then
     HOST_FANOUT_PROMOTE_TIMEOUT_SECONDS="$PROMOTE_TIMEOUT_SECONDS" \
     HOST_FANOUT_GUEST_METADATA_TIMEOUT_SECONDS="$GUEST_METADATA_TIMEOUT_SECONDS" \
     HOST_FANOUT_MANAGED_MACOS_TCC_SCRIPT_B64="$MANAGED_MACOS_TCC_SCRIPT_B64" \
+    HOST_FANOUT_MANAGED_MACOS_RETENTION_SCRIPT_B64="$MANAGED_MACOS_RETENTION_SCRIPT_B64" \
     AGLIT_CLOUDFLARE_TURN_TTL_SECONDS="${AGLIT_CLOUDFLARE_TURN_TTL_SECONDS:-}" \
     AGLIT_WEBRTC_MEDIA_FANOUT="${AGLIT_WEBRTC_MEDIA_FANOUT:-}" \
     AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL="${AGLIT_CLOUDFLARE_STREAM_WEBRTC_PUBLISH_URL:-}" \
     AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL="${AGLIT_CLOUDFLARE_STREAM_WEBRTC_PLAYBACK_URL:-}" \
     AGLIT_MANAGED_GENERATION_NICE="${AGLIT_MANAGED_GENERATION_NICE:-0}" \
-    AGLIT_MANAGED_GENERATIONS_KEEP="${AGLIT_MANAGED_GENERATIONS_KEEP:-2}" \
+    AGLIT_MANAGED_GENERATIONS_KEEP="${AGLIT_MANAGED_GENERATIONS_KEEP:-1}" \
     python3 -c "$PYTHON_FD_ENV_BOOTSTRAP" 3< <(HOST_FANOUT_GUEST_TARGETS_B64="$GUEST_TARGETS_B64" emit_managed_secret_env_preamble) <<'PY'
 import base64
 import contextlib
@@ -2343,6 +2346,7 @@ skip_desktop_capture_ready_gate = (
 )
 capture_display = os.environ.get('HOST_FANOUT_CAPTURE_DISPLAY', '1440x900px').strip() or '1440x900px'
 managed_macos_tcc_script_b64 = os.environ.get('HOST_FANOUT_MANAGED_MACOS_TCC_SCRIPT_B64', '')
+managed_macos_retention_script_b64 = os.environ['HOST_FANOUT_MANAGED_MACOS_RETENTION_SCRIPT_B64']
 managed_macos_tcc_script_bytes = base64.b64decode(managed_macos_tcc_script_b64) if managed_macos_tcc_script_b64 else b''
 tart_run_extra_args_raw = os.environ.get('HOST_FANOUT_TART_RUN_EXTRA_ARGS', '').strip()
 guest_full_bundle_min_free_kib = 12 * 1024 * 1024
@@ -3664,7 +3668,7 @@ test -x "$stage_app/Contents/Frameworks/Aglit AI Helper (Renderer).app/Contents/
 def prune_guest_deploy_cache(vm_name, current_stage_dir):
     # Deploy-time cleanup is intentionally limited to transient staging and backup paths.
     # Immutable runtime generations may still back resumable providers or Chrome-owned native
-    # messaging children that are not visible to this deploy process. They are retention-only.
+    # messaging children. The deferred session-aware cleaner owns generation retention.
     tart_shell(
         vm_name,
         f'''
@@ -3679,6 +3683,11 @@ find "$deploy_root/backups" -mindepth 1 -maxdepth 1 -exec rm -rf {{}} +
     )
 
 def schedule_guest_deploy_cache_prune(vm_name):
+    retention_command = (
+        "import base64; exec(compile(base64.b64decode("
+        + repr(managed_macos_retention_script_b64)
+        + "), '<managed-macos-deploy-retention>', 'exec'))"
+    )
     cleanup_script = f'''set -u
 deploy_root={q(deploy_root)}
 lock_dir="$deploy_root/.deploy-cache-prune.lock"
@@ -3738,6 +3747,9 @@ while :; do
         /usr/bin/nice -n 15 /bin/rm -rf "$candidate"
       done
   fi
+
+  # Session-aware retention is off the promotion path. A failed inventory leaves bundles intact.
+  python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --apply --keep {q(str(max(1, int(os.environ.get('AGLIT_MANAGED_GENERATIONS_KEEP', '1')))))} || echo "Generation retention deferred; see error above."
 
   rm -f "$keep_file" "$lock_dir/owner-pid"
   if [ -f "$lock_dir/rerun" ]; then
@@ -6948,6 +6960,7 @@ skip_desktop_capture_ready_gate = (
 )
 capture_display = os.environ.get('HOST_FANOUT_CAPTURE_DISPLAY', '1440x900px').strip() or '1440x900px'
 managed_macos_tcc_script_b64 = os.environ.get('HOST_FANOUT_MANAGED_MACOS_TCC_SCRIPT_B64', '')
+managed_macos_retention_script_b64 = os.environ['HOST_FANOUT_MANAGED_MACOS_RETENTION_SCRIPT_B64']
 managed_macos_tcc_script_bytes = base64.b64decode(managed_macos_tcc_script_b64) if managed_macos_tcc_script_b64 else b''
 tart_run_extra_args_raw = os.environ.get('HOST_FANOUT_TART_RUN_EXTRA_ARGS', '').strip()
 guest_full_bundle_min_free_kib = 12 * 1024 * 1024
@@ -8262,7 +8275,7 @@ test -x "$stage_app/Contents/Frameworks/Aglit AI Helper.app/Contents/MacOS/Aglit
 def prune_guest_deploy_cache(vm_name, current_stage_dir):
     # Deploy-time cleanup is intentionally limited to transient staging and backup paths.
     # Immutable runtime generations may still back resumable providers or Chrome-owned native
-    # messaging children that are not visible to this deploy process. They are retention-only.
+    # messaging children. The deferred session-aware cleaner owns generation retention.
     tart_shell(
         vm_name,
         f'''
@@ -8277,6 +8290,11 @@ find "$deploy_root/backups" -mindepth 1 -maxdepth 1 -exec rm -rf {{}} +
     )
 
 def schedule_guest_deploy_cache_prune(vm_name):
+    retention_command = (
+        "import base64; exec(compile(base64.b64decode("
+        + repr(managed_macos_retention_script_b64)
+        + "), '<managed-macos-deploy-retention>', 'exec'))"
+    )
     cleanup_script = f'''set -u
 deploy_root={q(deploy_root)}
 lock_dir="$deploy_root/.deploy-cache-prune.lock"
@@ -8336,6 +8354,9 @@ while :; do
         /usr/bin/nice -n 15 /bin/rm -rf "$candidate"
       done
   fi
+
+  # Session-aware retention is off the promotion path. A failed inventory leaves bundles intact.
+  python3 -c {q(retention_command)} --deploy-root {q(deploy_root)} --apply --keep {q(str(max(1, int(os.environ.get('AGLIT_MANAGED_GENERATIONS_KEEP', '1')))))} || echo "Generation retention deferred; see error above."
 
   rm -f "$keep_file" "$lock_dir/owner-pid"
   if [ -f "$lock_dir/rerun" ]; then

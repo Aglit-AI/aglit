@@ -27,25 +27,33 @@ function log(message) {
 }
 
 function resolveDotnetPath() {
+  const candidates = [];
+  const addCandidate = candidate => {
+    if (candidate && !candidates.includes(candidate)) {
+      candidates.push(candidate);
+    }
+  };
+
   const dotnetRoot = process.env.DOTNET_ROOT;
   if (dotnetRoot) {
-    const candidate = path.join(dotnetRoot, 'dotnet.exe');
-    if (fs.existsSync(candidate)) {
-      return candidate;
-    }
+    addCandidate(path.join(dotnetRoot, 'dotnet.exe'));
+    addCandidate(path.join(dotnetRoot, 'dotnet'));
+  }
+  if (process.env.HOME) {
+    addCandidate(path.join(process.env.HOME, '.dotnet', 'dotnet'));
   }
 
   const localAppData = process.env.LOCALAPPDATA;
   if (localAppData) {
-    const candidate = path.join(localAppData, 'Microsoft', 'dotnet', 'dotnet.exe');
-    if (fs.existsSync(candidate)) {
-      return candidate;
-    }
+    addCandidate(path.join(localAppData, 'Microsoft', 'dotnet', 'dotnet.exe'));
   }
 
   const programFiles = process.env.ProgramFiles;
   if (programFiles) {
-    const candidate = path.join(programFiles, 'dotnet', 'dotnet.exe');
+    addCandidate(path.join(programFiles, 'dotnet', 'dotnet.exe'));
+  }
+
+  for (const candidate of candidates) {
     if (fs.existsSync(candidate)) {
       return candidate;
     }

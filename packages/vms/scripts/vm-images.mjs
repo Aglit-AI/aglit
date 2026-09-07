@@ -338,11 +338,15 @@ const runRemotePython = (target, source, { ensureHostPython = false } = {}) => {
 };
 
 const runRemoteRuby = (target, source) => {
-  const result = spawnSync('ssh', [target, 'ruby', '-'], {
-    input: source,
-    stdio: ['pipe', 'inherit', 'inherit'],
-    encoding: 'utf8',
-  });
+  const result = spawnSync(
+    'ssh',
+    ['-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=12', target, 'ruby', '-'],
+    {
+      input: source,
+      stdio: ['pipe', 'inherit', 'inherit'],
+      encoding: 'utf8',
+    }
+  );
   if (result.error) {
     throw result.error;
   }
@@ -1244,6 +1248,22 @@ def get_object(config, key)
   response
 end
 
+def stream_object_to_file(config, key, path)
+  uri = api_uri(config, key)
+  request = Net::HTTP::Get.new(uri)
+  request['Authorization'] = "Bearer #{config['token']}"
+  File.open(path, 'wb') do |part|
+    Net::HTTP.start(uri.hostname, uri.port, use_ssl: true, read_timeout: 300, open_timeout: 30) do |http|
+      http.request(request) do |response|
+        unless response.code.to_i < 300
+          raise "R2 GET #{key} failed: #{response.code} #{response.body&.byteslice(0, 500)}"
+        end
+        response.read_body { |piece| part.write(piece) }
+      end
+    end
+  end
+end
+
 def try_get_json(config, key)
   JSON.parse(get_object(config, key).body)
 rescue StandardError => error
@@ -1281,24 +1301,30 @@ archive = "/tmp/aglit-vm-#{config['vmName']}-#{Time.now.to_i}.tvm"
 digest = Digest::SHA256.new
 written = 0
 started = Time.now
+part_path = "#{archive}.part"
 File.open(archive, 'wb') do |output|
   Integer(chunk_manifest['partCount']).times do |index|
     key = "#{chunk_manifest['partPrefix']}/#{index.to_s.rjust(6, '0')}"
-    response = nil
     loop do
       begin
-        response = get_object(config, key)
+        stream_object_to_file(config, key, part_path)
+        File.open(part_path, 'rb') do |part|
+          while (piece = part.read(8 * 1024 * 1024))
+            output.write(piece)
+            digest.update(piece)
+            written += piece.bytesize
+          end
+        end
         break
       rescue StandardError => error
+        FileUtils.rm_f(part_path)
         puts "waiting for chunk #{index + 1}/#{chunk_manifest['partCount']}: #{error}"
         STDOUT.flush
         sleep 15
       end
     end
-    body = response.body
-    output.write(body)
-    digest.update(body)
-    written += body.bytesize
+    FileUtils.rm_f(part_path)
+    GC.start
     elapsed = [Time.now - started, 1].max
     rate = written / elapsed / 1024.0 / 1024.0
     total_mib = Integer(chunk_manifest['size'] || 0) > 0 ? Integer(chunk_manifest['size']) / 1024.0 / 1024.0 : 0
@@ -1311,6 +1337,7 @@ File.open(archive, 'wb') do |output|
     STDOUT.flush
   end
 end
+FileUtils.rm_f(part_path)
 
 while chunk_manifest['sha256'].to_s.empty?
   refreshed = try_get_json(config, config['manifestKey'])

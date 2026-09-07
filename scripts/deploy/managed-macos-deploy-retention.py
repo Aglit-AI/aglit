@@ -1,0 +1,265 @@
+#!/usr/bin/env python3
+"""Collect unused app bundles, never session data or live executable dependencies."""
+
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import time
+
+
+GENERATION = re.compile(r"deploy-\d{8}-\d{6}-[A-Za-z0-9._-]+$")
+SESSION_DIRS = {".codex", ".codex-home", "codex-home", "codex-proxy-home"}
+
+
+def runtime_references():
+    # Include executable mappings, cwd and open files, not just Electron's PID.
+    # Chrome-owned bridges and provider-owned MCP children outlive their Electron parent.
+    commands = subprocess.run(
+        ["/bin/ps", "-axo", "args="], capture_output=True, text=True, check=True, timeout=30
+    ).stdout
+    files = subprocess.run(
+        ["/usr/sbin/lsof", "-nP", "-Fpn"], capture_output=True, text=True,
+        check=True, timeout=60,
+    )
+    if files.stderr.strip():
+        raise RuntimeError("Incomplete open-file inventory; refusing generation cleanup")
+    return commands + "\n" + files.stdout
+
+
+def session_homes(home):
+    support = home / "Library/Application Support"
+    homes = [home / ".codex"]
+    for name in ("Aglit AI", "Aglit AI (Dev)"):
+        user_data = support / name
+        homes.extend(user_data / p for p in (
+            "codex-proxy-home/.codex", "codex-home", ".codex-home",
+        ))
+        agents = user_data / "agents"
+        if agents.is_dir():
+            for agent in agents.iterdir():
+                sessions = agent / "sessions"
+                if sessions.is_dir():
+                    for session in sessions.iterdir():
+                        homes.append(session / ".codex-home")
+        sessions = user_data / "sessions"
+        if sessions.is_dir():
+            homes.extend(session / ".codex-home" for session in sessions.iterdir())
+    return homes
+
+
+def walk_error(error):
+    raise error
+
+
+def session_links(homes, *, root=None, preserve=False):
+    """Protect bundles targeted by persistent session symlinks; never follow or edit them."""
+    targets = []
+    preserved = {}
+    for home in homes:
+        if home.is_symlink() or home.resolve() != home.absolute():
+            targets.append(str(home.resolve()))
+        if not home.exists():
+            continue
+        for link in iter_symlinks(home):
+            target = link.resolve()
+            if root is not None:
+                target = preserve_codex_executable(link, target, root, preserved, apply=preserve)
+            targets.append(str(target))
+    return "\n".join(targets)
+
+
+def iter_symlinks(root):
+    pending = [root]
+    while pending:
+        with os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                if entry.is_symlink():
+                    yield Path(entry.path)
+                elif entry.is_dir(follow_symlinks=False):
+                    pending.append(entry.path)
+
+
+def file_digest(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def preserve_codex_executable(link, target, root, preserved=None, *, apply=True):
+    """Detach Codex's arg0 helper links from retired bundles without changing versions."""
+    try:
+        relative = target.relative_to(root / "generations")
+    except ValueError:
+        return target
+    # Only Codex's generated executable helpers are migrated automatically. Unknown
+    # persistent references keep their whole generation until explicitly understood.
+    if (not GENERATION.fullmatch(relative.parts[0])
+            or link.name not in {"apply_patch", "applypatch", "codex-execve-wrapper"}
+            or "/.codex/tmp/arg0/" not in str(link)
+            or target.name != "codex" or not target.is_file()
+            or "/node_modules/@openai/codex-" not in str(target)):
+        return target
+    preserved = {} if preserved is None else preserved
+    target_stat = target.stat()
+    cache_key = (str(target), target_stat.st_ino, target_stat.st_size, target_stat.st_mtime_ns)
+    digest = preserved.get(cache_key)
+    if digest is None:
+        digest = file_digest(target)
+        preserved[cache_key] = digest
+    # This is retained provider runtime data, outside the disposable generation tree.
+    # Content addressing deduplicates identical executables across all old deploys.
+    destination = root / "session-runtime" / "codex" / digest / "codex"
+    if destination.parent.resolve() != destination.parent:
+        raise RuntimeError("Session runtime storage must not contain symlink ancestors")
+    if not apply:
+        return destination
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if destination.exists():
+        if (destination.is_symlink()
+                or destination.stat().st_mode & 0o777 != target_stat.st_mode & 0o777
+                or (digest not in preserved and file_digest(destination) != digest)):
+            raise RuntimeError("Preserved Codex executable failed integrity verification")
+    else:
+        temporary = destination.with_name(".codex-" + str(os.getpid()))
+        try:
+            shutil.copy2(target, temporary)
+            if file_digest(temporary) != digest:
+                raise RuntimeError("Codex executable copy failed integrity verification")
+            os.replace(temporary, destination)
+        finally:
+            temporary.unlink(missing_ok=True)
+    preserved[digest] = True
+    # Do not replace a link another runtime changed during the inventory/copy.
+    if not link.is_symlink() or link.resolve() != target:
+        raise RuntimeError("Session helper changed during preservation; retry cleanup")
+    replacement = link.with_name(link.name + ".retention-" + str(os.getpid()))
+    try:
+        replacement.symlink_to(destination)
+        os.replace(replacement, link)
+    finally:
+        replacement.unlink(missing_ok=True)
+    return destination
+
+
+def contains_session_data(candidate):
+    # Old builds accidentally wrote provider HOME beside the executable. Such a bundle
+    # needs an explicit data migration, never automatic recursive removal.
+    for directory, dirs, files in os.walk(candidate, followlinks=False, onerror=walk_error):
+        if SESSION_DIRS.intersection(dirs + files):
+            return True
+        if any(name.startswith("rollout-") and name.endswith(".jsonl") for name in files):
+            return True
+        if "history.jsonl" in files or any(re.match(r"state_\d+\.sqlite", n) for n in files):
+            return True
+    return False
+
+
+def current_references(root):
+    current = root / "current"
+    if not current.is_dir():
+        raise RuntimeError("Missing current deployment markers; refusing cleanup")
+    markers = list(current.glob("*.app-path"))
+    if not markers:
+        raise RuntimeError("No current deployment markers; refusing cleanup")
+    values = []
+    for marker in markers:
+        value = marker.read_text().strip()
+        if not value or not Path(value).is_absolute() or not Path(value).exists():
+            raise RuntimeError("Invalid current deployment marker: " + str(marker))
+        values.extend((value, str(Path(value).resolve())))
+    return "\n".join(values)
+
+
+def references_path(references, candidate):
+    # A slash boundary prevents deploy-1 from matching deploy-10.
+    return str(candidate) + "/" in references or str(candidate) in references.splitlines()
+
+
+def prune(root, *, apply=False, keep=1, min_age_seconds=3600, homes=None,
+          get_references=runtime_references, now=None):
+    root = Path(root).absolute()
+    generations = root / "generations"
+    if root.is_symlink() or generations.is_symlink() or root.resolve() != root:
+        raise RuntimeError("Deploy root and generations must not be symlinks")
+    if keep < 1 or min_age_seconds < 60:
+        raise ValueError("Keep at least one generation and a minimum age of 60 seconds")
+    now = time.time() if now is None else now
+    # The deploy path schedules us only after releasing this lock. Manual invocations
+    # must not race candidate staging/promotion either.
+    if list(root.glob(".guest-deploy-lock-*")):
+        raise RuntimeError("Guest deployment in progress; retry after it releases its lock")
+    markers = current_references(root)
+    references = get_references()
+    links = session_links(session_homes(Path.home()) if homes is None else homes,
+                          root=root, preserve=apply)
+    candidates = sorted(
+        (p for p in generations.iterdir()
+         if not p.is_symlink() and p.is_dir() and GENERATION.fullmatch(p.name)),
+        key=lambda p: p.stat().st_mtime, reverse=True,
+    )
+    newest = set(candidates[:keep])
+    results = []
+    for candidate in candidates:
+        reason = None
+        if candidate in newest:
+            reason = "newest-generation"
+        elif now - candidate.stat().st_mtime < min_age_seconds:
+            reason = "recent-generation"
+        elif references_path(markers, candidate):
+            reason = "current-marker"
+        elif references_path(references, candidate):
+            reason = "live-process-or-open-file"
+        elif references_path(links, candidate):
+            reason = "persistent-session-symlink"
+        elif set(p.name for p in candidate.iterdir()) != {"Aglit AI.app"}:
+            reason = "unexpected-generation-content"
+        elif (candidate / "Aglit AI.app").is_symlink():
+            reason = "symlinked-application"
+        elif contains_session_data(candidate):
+            reason = "embedded-session-data-needs-migration"
+        if reason is None and apply:
+            # Inventory again immediately before each destructive operation. Never signal
+            # processes or change session pins to make a generation eligible.
+            if list(root.glob(".guest-deploy-lock-*")):
+                raise RuntimeError("A deployment started; stopping cleanup")
+            if references_path(current_references(root), candidate):
+                reason = "current-marker-recheck"
+            elif references_path(get_references(), candidate):
+                reason = "live-reference-recheck"
+            else:
+                shutil.rmtree(candidate)
+        record = {"generation": candidate.name,
+                  "action": "keep" if reason else ("removed" if apply else "would-remove")}
+        if reason:
+            record["reason"] = reason
+        results.append(record)
+        print(json.dumps(record), flush=True)
+    return results
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--deploy-root", default="/Applications/.aglit-deploys")
+    parser.add_argument("--apply", action="store_true", help="Delete eligible bundles; default is dry run")
+    parser.add_argument("--keep", type=int, default=1)
+    parser.add_argument("--min-age-seconds", type=int, default=3600)
+    args = parser.parse_args()
+    # flock is crash-safe and separate from the scheduler's coalescing lock.
+    root = Path(args.deploy_root).absolute()
+    if root.resolve() != root or root.is_symlink():
+        raise RuntimeError("Deploy root must not be a symlink")
+    with (root / ".generation-retention.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        prune(root, apply=args.apply, keep=args.keep, min_age_seconds=args.min_age_seconds)
+
+
+if __name__ == "__main__":
+    main()
