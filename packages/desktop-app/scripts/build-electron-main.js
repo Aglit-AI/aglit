@@ -12,6 +12,14 @@ const distDir = resolveElectronDistDir({ packageDir });
 const outDir = path.join(distDir, 'desktop-app', 'electron');
 
 const entryPoints = {
+  'conversation-search-worker': path.join(
+    packageDir,
+    'api',
+    'src',
+    'services',
+    'chat',
+    'conversation-search-worker.ts'
+  ),
   main: path.join(electronDir, 'main.ts'),
   'runtime-supervisor': path.join(electronDir, 'runtime-supervisor.ts'),
   preload: path.join(electronDir, 'preload.ts'),

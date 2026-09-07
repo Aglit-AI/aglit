@@ -127,3 +127,64 @@ must preserve the consolidated authorization boundary and the OpenAPI-managed HT
 
 No deployment or new successful product E2E gate followed these measurements. The debugging task
 remains open; eventual stream connection is not proof of acceptable startup latency.
+
+### Shared-device request work and search indexing
+
+A subsequent native sample (`/tmp/aglit-dev-multiclient.sample.txt`, runtime 2535) captured FTS5
+replacement work on the Electron main thread inside a timer callback. `session_id` was UNINDEXED
+in `conversations_fts`, yet incremental indexing deleted by that column: changing one conversation
+could scan all indexed documents. This database was separate from the migrated key/value store.
+
+ConversationSearchService is now an asynchronous facade over one dedicated search worker per
+runtime. The worker owns the existing file-backed timeline readers, backfill and SQLite connection;
+it does not share the general storage queue or block authentication and stream setup. Timeline
+notifications are deduplicated by path, submitted in batches of 32, and yield between sessions.
+Identical in-flight searches share a query. Shutdown/HMR waits for the replaced worker to terminate.
+
+Search schema 4 rebuilds only the derived search index once, preserving canonical session files.
+Indexed metadata records the FTS row ID so subsequent replacements/deletions are point operations.
+A content hash avoids tokenizing unchanged human messages after tool/frame updates; activity
+timestamps still advance. Search/native-module failures are surfaced rather than reported as an
+empty result or handled by moving SQL back onto the request thread. Historical search results
+populate during the existing paced backfill.
+
+```mermaid
+flowchart LR
+  Clients[Authenticated clients] --> Requests[Short-request proxy pool: 128 sockets per origin]
+  Clients --> Streams[Long-lived proxy pool: 384 sockets per origin]
+  Requests --> API[Shared runtime API]
+  API --> Reads[Coalesced unfinished KV reads]
+  Reads --> KV[SQLite storage worker]
+  API --> Pages[Coalesced scoped chat-page hydration]
+  Pages --> Files[Canonical session files]
+  API --> Search[Search worker]
+  Timeline[Timeline change events] --> Pending[Deduplicated session paths]
+  Pending --> Search
+  Search --> Files
+  Search --> FTS[FTS index with point replacements]
+  Streams --> Events[Shared event subscriptions]
+  Events --> Bound[Per-client backlog bound and reconnect]
+```
+
+Additional shared-device changes:
+
+- The existing StorageInterface stays unchanged. Only unfinished identical reads are shared;
+  writes separate earlier/later reads, completed snapshots are not retained in a new TTL cache,
+  and callers receive independently mutable values. Existing task/workspace caches remain intact.
+- Identical chat detail pages share hydration by session, agent, projection and invalidation
+  generation. Every request still passes consolidated authorization. Response objects are copied
+  before caller-specific enrichment/filtering.
+- Chat/task list config reads use asynchronous I/O in batches of 16. Chat scans reuse the config
+  already read for identity rather than immediately reading it a second time.
+- Scheduler process/registry checks and native app-icon lookup no longer use synchronous child
+  processes. Icon callers share unfinished lookups and one installed-bundle fallback scan.
+- Workspace clone/build/diff/history commands, Chrome recovery process probes and Gatekeeper
+  checks run asynchronously, so one client's native operation does not suspend other clients.
+- Long-lived SSE/SDK requests cannot occupy the ordinary proxy pool. The combined per-origin
+  socket budget remains 512. SSE writers disconnect an individual client after its queued bytes
+  exceed 1 MiB (plus the last accepted event), rather than accumulating unlimited history.
+  Encryption failures close the stream; plaintext fallback is removed.
+
+These changes address measured blocking and identified request amplification. They do not claim
+that every filesystem call in the desktop codebase is asynchronous or establish a production
+latency percentile without a live rollout measurement.

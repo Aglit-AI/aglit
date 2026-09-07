@@ -1,4 +1,7 @@
-import { execSync } from 'child_process';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
+
+const execFileAsync = promisify(execFile);
 
 import { CallToolResult } from '@aglit-ai/types';
 
@@ -34,11 +37,11 @@ import { restartMacWebRtcInputWorker } from '../../../../core/desktop/macos-webr
  *
  * Returns dialog info if a Gatekeeper dialog is found that mentions the given app name.
  */
-function checkForGatekeeperDialog(appDisplayName: string): {
+async function checkForGatekeeperDialog(appDisplayName: string): Promise<{
   found: boolean;
   dialogText?: string;
   buttons?: string[];
-} | null {
+} | null> {
   if (process.platform !== 'darwin') {
     return null;
   }
@@ -68,10 +71,11 @@ tell application "System Events"
   return dialogInfo
 end tell`;
 
-    const result = execSync(`osascript -e '${script.replace(/'/g, "'\"'\"'")}'`, {
+    const { stdout } = await execFileAsync('osascript', ['-e', script], {
       encoding: 'utf8',
       timeout: 5000,
-    }).trim();
+    });
+    const result = stdout.trim();
 
     if (!result) {
       return null;
@@ -899,7 +903,7 @@ export class DesktopWindowTool extends BaseDesktopTool {
         let systemDialogInfo: { dialogText?: string; buttons?: string[] } | undefined;
         if (windows.length === 0) {
           const appDisplayName = getAppDisplayNameFromBundleId(appId);
-          const gatekeeperDialog = checkForGatekeeperDialog(appDisplayName);
+          const gatekeeperDialog = await checkForGatekeeperDialog(appDisplayName);
           if (gatekeeperDialog?.found) {
             systemDialogInfo = {
               dialogText: gatekeeperDialog.dialogText,

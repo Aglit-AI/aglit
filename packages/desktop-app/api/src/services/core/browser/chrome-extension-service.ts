@@ -5,7 +5,7 @@
  * Provides methods to execute JavaScript via the extension with fallback to AppleScript.
  */
 
-import { exec, execFileSync, spawn } from 'child_process';
+import { exec, execFile, execFileSync, spawn } from 'child_process';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -16,6 +16,7 @@ import { FileStorageManager } from '../file-storage-manager';
 import { PathManager } from '../../../utils/path-manager';
 
 const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
 // Chrome Web Store extension ID
 const EXTENSION_ID_WEBSTORE = 'bbobmchijgohbkajmidhccpdgmdfinno';
@@ -589,24 +590,29 @@ export class ChromeExtensionService {
     ];
   }
 
-  private isChromeProcessRunning(): boolean {
+  private async isChromeProcessRunning(): Promise<boolean> {
     try {
       if (process.platform === 'darwin') {
-        execFileSync('/usr/bin/pgrep', ['-x', 'Google Chrome'], { stdio: 'ignore' });
+        await execFileAsync('/usr/bin/pgrep', ['-x', 'Google Chrome'], { timeout: 2000 });
         return true;
       }
 
       if (process.platform === 'win32') {
-        const output = execFileSync('tasklist.exe', ['/FI', 'IMAGENAME eq chrome.exe', '/NH'], {
-          encoding: 'utf8',
-          stdio: ['ignore', 'pipe', 'ignore'],
-        });
+        const { stdout: output } = await execFileAsync(
+          'tasklist.exe',
+          ['/FI', 'IMAGENAME eq chrome.exe', '/NH'],
+          {
+            encoding: 'utf8',
+            timeout: 2000,
+            windowsHide: true,
+          }
+        );
         return /\bchrome\.exe\b/i.test(output);
       }
 
       for (const processName of ['chrome', 'google-chrome', 'chromium', 'chromium-browser']) {
         try {
-          execFileSync('pgrep', ['-x', processName], { stdio: 'ignore' });
+          await execFileAsync('pgrep', ['-x', processName], { timeout: 2000 });
           return true;
         } catch {
           // Continue through the known browser process names.
@@ -639,7 +645,7 @@ export class ChromeExtensionService {
       );
       return false;
     }
-    if (this.isChromeProcessRunning()) {
+    if (await this.isChromeProcessRunning()) {
       console.warn(
         `⚠️ [ChromeExtensionService] Chrome is already running; waiting for its existing extension-bearing profile instead of launching another window (${reason})`
       );

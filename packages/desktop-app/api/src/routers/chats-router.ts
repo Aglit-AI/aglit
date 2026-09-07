@@ -1485,7 +1485,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         Number.isFinite(parsedLimit) && parsedLimit > 0 ? Math.min(parsedLimit, 100) : 20;
 
       const searchService = container.resolve(ConversationSearchService);
-      const stats = searchService.getStats();
+      const stats = await searchService.getStats();
       console.log('🔍 [ChatsRouter] Search request:', {
         query,
         limit,

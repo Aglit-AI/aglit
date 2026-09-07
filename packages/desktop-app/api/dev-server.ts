@@ -154,7 +154,7 @@ function resetHmrBootstrapState(reason: string): void {
 
 async function disposeReplacedStorageServices(services: any, reason: string): Promise<void> {
   try {
-    services?.conversationSearchService?.close?.();
+    await services?.conversationSearchService?.close?.();
   } catch (error) {
     console.warn(
       `[HMR] Failed to close the replaced search index during ${reason}:`,

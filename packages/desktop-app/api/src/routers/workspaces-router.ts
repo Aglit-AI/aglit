@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from 'child_process';
+import { execFile, type ExecFileOptionsWithStringEncoding } from 'child_process';
 import { createHash, randomUUID } from 'crypto';
 import { appendFileSync, mkdirSync, promises as fs, type Dirent } from 'fs';
 import * as path from 'path';
@@ -1700,15 +1700,35 @@ function resolveRepositoryCloneDirectory(
   }
 }
 
-function runGitCloneCommand(
+// Package refresh/build/history work must never stop the shared API event loop.
+const runWorkspaceCommand = (
+  command: string,
+  args: string[],
+  options: Partial<ExecFileOptionsWithStringEncoding> = {}
+): Promise<{ status: number | null; stdout: string; stderr: string }> =>
+  new Promise(resolve => {
+    execFile(
+      command,
+      args,
+      { ...options, encoding: 'utf8', windowsHide: true },
+      (error, stdout, stderr) =>
+        resolve({
+          status: error ? (typeof error.code === 'number' ? error.code : null) : 0,
+          stdout,
+          stderr: stderr || error?.message || '',
+        })
+    );
+  });
+
+async function runGitCloneCommand(
   repositoryUrl: string,
   clonePath: string
-): {
+): Promise<{
   ok: boolean;
   protocol: 'ssh' | 'https';
   attemptedUrl: string;
   error?: string;
-} {
+}> {
   const cloneUrls = resolveGitHubCloneUrls(repositoryUrl);
   const attempts = cloneUrls
     ? [
@@ -1719,10 +1739,7 @@ function runGitCloneCommand(
 
   let lastError = 'git clone failed';
   for (const attempt of attempts) {
-    const result = spawnSync('git', ['clone', attempt.url, clonePath], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    const result = await runWorkspaceCommand('git', ['clone', attempt.url, clonePath]);
     if (result.status === 0) {
       return {
         ok: true,
@@ -1764,11 +1781,12 @@ async function runLocalPackageBuild(packageRoot: string): Promise<void> {
     return;
   }
 
-  const buildResult = spawnSync('pnpm', ['run', 'build'], {
-    cwd: packageRoot,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
+  const buildResult =
+    process.platform === 'win32'
+      ? await runWorkspaceCommand('cmd.exe', ['/d', '/s', '/c', 'pnpm run build'], {
+          cwd: packageRoot,
+        })
+      : await runWorkspaceCommand('pnpm', ['run', 'build'], { cwd: packageRoot });
   if (buildResult.status !== 0) {
     const output = (buildResult.stderr || buildResult.stdout || '').trim();
     throw new Error(output || `Failed to build package at ${packageRoot}.`);
@@ -1818,7 +1836,7 @@ async function ensureReferenceLocalGitClone(
 
   const cloneTargetExists = await pathExists(targetClonePath);
   if (!cloneTargetExists) {
-    const cloneResult = runGitCloneCommand(repositoryUrl, targetClonePath);
+    const cloneResult = await runGitCloneCommand(repositoryUrl, targetClonePath);
     if (!cloneResult.ok) {
       return reference;
     }
@@ -1949,7 +1967,7 @@ async function buildReferenceDiffText(options: {
   await fs.writeFile(rightPath, options.rightText, 'utf8');
 
   try {
-    const diffResult = spawnSync(
+    const diffResult = await runWorkspaceCommand(
       'git',
       [
         'diff',
@@ -1964,7 +1982,6 @@ async function buildReferenceDiffText(options: {
       {
         encoding: 'utf8',
         maxBuffer: MAX_REFERENCE_DIFF_BYTES,
-        stdio: ['ignore', 'pipe', 'pipe'],
       }
     );
 
@@ -3462,10 +3479,14 @@ async function loadGitReferenceHistory(
 
   let repoRoot = '';
   try {
-    repoRoot = execFileSync('git', ['-C', localPath, 'rev-parse', '--show-toplevel'], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    }).trim();
+    const result = await runWorkspaceCommand('git', [
+      '-C',
+      localPath,
+      'rev-parse',
+      '--show-toplevel',
+    ]);
+    if (result.status !== 0) return [];
+    repoRoot = result.stdout.trim();
   } catch {
     return [];
   }
@@ -3495,10 +3516,9 @@ async function loadGitReferenceHistory(
 
   let rawLog = '';
   try {
-    rawLog = execFileSync('git', gitArgs, {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    const result = await runWorkspaceCommand('git', gitArgs);
+    if (result.status !== 0) return [];
+    rawLog = result.stdout;
   } catch {
     return [];
   }
@@ -6784,7 +6804,7 @@ export function createWorkspaceRouter(
           const alreadyExists = await pathExists(targetClonePath);
           if (!alreadyExists) {
             await fs.mkdir(path.dirname(targetClonePath), { recursive: true });
-            const cloneResult = runGitCloneCommand(repositoryUrl, targetClonePath);
+            const cloneResult = await runGitCloneCommand(repositoryUrl, targetClonePath);
             if (!cloneResult.ok) {
               throw new Error(cloneResult.error || 'git clone failed');
             }

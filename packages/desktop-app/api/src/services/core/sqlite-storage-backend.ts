@@ -73,11 +73,11 @@ export const collectBetterSqlite3NativeCandidates = (moduleJsPath: string): stri
   ];
 };
 
-const resolveBetterSqliteNativePath = (moduleJsPath: string): string | null =>
+export const resolveBetterSqliteNativePath = (moduleJsPath: string): string | null =>
   collectBetterSqlite3NativeCandidates(moduleJsPath).find(candidate => fs.existsSync(candidate)) ??
   null;
 
-const resolveBetterSqlitePath = (): string => {
+export const resolveBetterSqlitePath = (): string => {
   let resolvedModulePath: string | null = null;
   let resolveError: unknown = null;
   try {
