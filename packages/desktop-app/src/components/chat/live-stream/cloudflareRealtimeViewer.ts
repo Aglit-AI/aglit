@@ -104,7 +104,6 @@ export class CloudflareRealtimeViewer {
   private lastSlowInputLogAt = 0;
   private canReplyGranted = false;
   private lastControlState: RemoteDesktopInputControlState | null = null;
-  private controlPlanePromise: Promise<void> | null = null;
   private reconnectTimer: number | null = null;
   private reconnectPromise: Promise<void> | null = null;
   private connectPromise: Promise<void> | null = null;
@@ -479,13 +478,18 @@ export class CloudflareRealtimeViewer {
     // Cloudflare permits the DataChannel transport to be established once per provider session.
     // Do it while this shared visual peer is still fresh, before video negotiation. Re-establishing
     // SCTP after tracks are attached makes Cloudflare reject the combined SDP as decoding_error.
+    let inputTransportReady = false;
     if (CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED) {
       try {
         await this.withTimeout(
-          this.ensureControlPlane(),
+          establishCloudflareDataChannelTransport(this.options.api, peer, session.sessionId, {
+            createBootstrapChannel: false,
+            providerOffer: true,
+          }),
           NEGOTIATION_PHASE_TIMEOUT_MS,
-          'establish viewer control plane'
+          'establish viewer data transport'
         );
+        inputTransportReady = true;
       } catch (error) {
         // Input is an optional capability of the visual session. A stale or exclusively-owned
         // publisher DataChannel must not prevent the independently healthy desktop video track
@@ -536,19 +540,29 @@ export class CloudflareRealtimeViewer {
     this.options.onStateChange?.('connected');
     this.reconnectAttempt = 0;
 
+    // SCTP must precede video, but attaching the application input channel need
+    // not. Finish the video SDP exchange first, then attach input without holding
+    // the first frame behind the provider's DataChannel request. Negotiations
+    // stay serialized on this peer.
+    if (inputTransportReady && peer === this.peer && !this.closed) {
+      void this.withTimeout(
+        this.establishControlPlane(),
+        NEGOTIATION_PHASE_TIMEOUT_MS,
+        'attach viewer input channel'
+      ).catch(error => {
+        if (peer !== this.peer || this.closed) return;
+        console.warn('[CloudflareRealtimeViewer] Input attachment failed after video connected', {
+          correlationId: this.options.correlationId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        this.options.onInputStateChange?.(false);
+      });
+    }
+
     // Input and video share one Cloudflare peer because SCTP can be established
     // only once per viewer session. Protocol-level hiccups can keep decoded video,
     // but a channel that never opens or closes requires a fresh subscriber session.
     // The persistent device publisher/capture is not replaced.
-  }
-
-  private ensureControlPlane(): Promise<void> {
-    if (this.controlPlanePromise) return this.controlPlanePromise;
-    if (this.inputChannel) return Promise.resolve();
-    this.controlPlanePromise = this.establishControlPlane().finally(() => {
-      this.controlPlanePromise = null;
-    });
-    return this.controlPlanePromise;
   }
 
   private async establishControlPlane(): Promise<void> {
@@ -558,11 +572,6 @@ export class CloudflareRealtimeViewer {
       throw new Error('Cloudflare Realtime visual session is not connected');
     }
     try {
-      await establishCloudflareDataChannelTransport(this.options.api, peer, sessionId, {
-        createBootstrapChannel: false,
-        providerOffer: true,
-      });
-      if (peer !== this.peer || sessionId !== this.sessionId || this.closed) return;
       const publisherSessionId = this.publisherSessionId;
       if (!publisherSessionId) {
         throw new Error('Cloudflare Realtime publisher source is not ready');
@@ -701,7 +710,9 @@ export class CloudflareRealtimeViewer {
         }, INPUT_CHANNEL_OPEN_TIMEOUT_MS);
       }
     } catch (error) {
-      this.disposeControlPlane();
+      if (peer === this.peer && sessionId === this.sessionId) {
+        this.disposeControlPlane();
+      }
       throw error;
     }
   }

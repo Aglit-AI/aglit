@@ -521,3 +521,32 @@ explained by the now-removed browser CSRF preflight. Do not claim negligible
 latency or ten independent-client validation. Evidence is saved locally in
 `/tmp/aglit-csrf-local-proof.json`, `/tmp/aglit-csrf-production-proof.json`, and
 `/tmp/aglit-csrf-public-deploy.log`. The performance task remains active.
+
+
+### Start video before input attachment (2026-09-07)
+
+`Server-Timing` now splits DataChannel attachment into authorization, source
+lookup, provider, and persistence phases. A real local request measured 14 ms,
+1 ms, 5293 ms, and 10 ms respectively: the dominant wait was the Cloudflare call.
+
+The viewer establishes SCTP first (required by Cloudflare), completes video SDP,
+then attaches the input channel without blocking the video connection. SDP
+negotiations remain serial; input failure preserves video, and abandoned input
+responses cannot dispose a replacement peer. The redundant control-plane promise
+wrapper was removed. A focused regression verifies video connects while the
+provider input request is pending and late results are ignored after close.
+
+Real local validation, restricted to the actual `webrtc-live-stream-video`
+element and a new MediaStream: first advancing frame 2660 ms, input ready 7664 ms.
+Normalized movement (0.48, 0.43) reached native coordinates (690, 386), verified by
+`p1_desktop` execution `d85b0a7d-1124-445e-8c2b-f6c09a131671`. Viewer checks: 22 passed.
+An earlier 1524 ms sample accidentally selected a recorded chat video and is not
+stream-start proof.
+
+A bounded diagnostic created a read-only remote channel in 190 ms, waited for it
+to open, then granted reply access in 5141 ms. Granting before channel creation or
+sending the handshake during the grant did not eliminate the wait. Do not add
+that split as a production workaround. Cloudflare documents at most one replying
+subscriber per publisher channel; the current shared input channel grants every
+viewer reply access, which lets newly opened viewers displace older ones. Input
+startup and multiple-viewer ownership remain unresolved architecture work.

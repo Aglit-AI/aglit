@@ -1303,9 +1303,11 @@ export const createRemoteDesktopRealtimeHandlers = (
   };
 
   const handleAddRemoteDesktopRealtimeDataChannels = async (c: HonoRequestContext) => {
+    const startedAt = performance.now();
     const respond = createRealtimeResponse(c);
     const authorized = await authorizeRealtimeSessionOperation(c);
     if (authorized instanceof Response) return authorized;
+    const authorizedAt = performance.now();
     const rawChannels = Array.isArray(authorized.body.dataChannels)
       ? authorized.body.dataChannels
       : [];
@@ -1380,12 +1382,14 @@ export const createRemoteDesktopRealtimeHandlers = (
       // participant/scope checks above.
     }
 
+    const sourceReadyAt = performance.now();
     try {
       const payload = await callCloudflareRealtime(getRemoteEnv(c), {
         action: 'add-datachannels',
         realtimeSessionId: authorized.record.realtimeSessionId,
         body: { dataChannels: normalizedChannels },
       });
+      const providerReadyAt = performance.now();
       const providerChannels = Array.isArray(payload.dataChannels)
         ? payload.dataChannels
         : asRecord(payload.dataChannel)
@@ -1436,6 +1440,15 @@ export const createRemoteDesktopRealtimeHandlers = (
           responseChannels
         ),
       });
+      c.header(
+        'Server-Timing',
+        [
+          `auth;dur=${(authorizedAt - startedAt).toFixed(1)}`,
+          `source;dur=${(sourceReadyAt - authorizedAt).toFixed(1)}`,
+          `provider;dur=${(providerReadyAt - sourceReadyAt).toFixed(1)}`,
+          `persist;dur=${(performance.now() - providerReadyAt).toFixed(1)}`,
+        ].join(', ')
+      );
       return respond(responsePayload, 200);
     } catch (error) {
       return handleCloudflareRealtimeError(error, respond);
