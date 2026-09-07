@@ -720,3 +720,25 @@ This removes connector teardown during subsequent controller upgrades; it does *
 zero-downtime stable-listener handoff. The supervisor still owns that listener and drains/closes it
 on replacement. The first migration from the old piped connector may reconnect. Canary rollout and
 actual connector-PID continuity evidence must be recorded before calling that behavior verified.
+
+### Routine rollout identity correction
+
+Inspection of the actual installed `/Applications/Aglit AI.app` confirmed that its package entrypoint
+is `electron-bootstrap.js`, which selects the standalone `runtime-supervisor.js` for managed
+supervisor mode. The previous fingerprint unnecessarily included application `main.js`. The corrected
+identity hashes the actual bootstrap, bundled supervisor, and separately loaded SQLite storage worker.
+The overall build identity includes the process fingerprints too. App-only changes can now use the
+existing promotion/switchover without restarting the supervisor/listener/publisher. Changes to the
+supervisor or its bootstrap/worker still require replacement; this is not a fingerprint bypass.
+
+An isolated build-info check using copies of the real packaged artifacts confirmed that changing
+application main changes the build identity but preserves supervisor identity, while changing either
+supervisor code or bootstrap changes supervisor identity. No live artifacts were modified for this check.
+
+Initial rollout of `50719889f` completed on the canary as generation
+`deploy-20260907-042419-dev-base`, build `0ee8a77c60ac`. The first migration replaced the old piped
+connector PID 80175 with detached connector PID 3006. A localhost health probe measured approximately
+20 seconds of connection refusal during that controller replacement. This is evidence of the remaining
+controller/listener restart gap, not a seamless-handoff success. The corrected fingerprint needs its
+one-time identity migration, followed by a routine rollout with controller/connector PID continuity
+verification. Hosted web deployment of the UI changes completed September 7 at 11:30 UTC.

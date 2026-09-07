@@ -13,7 +13,14 @@ const outputPath = path.join(distDesktopDir, 'build-info.json');
 // These are process identities, so derive them from the exact packaged bytes that execute.
 // Hand-maintained source allowlists are unsafe here: a transitive input dependency can change
 // without changing the allowlist, leaving the managed rollout running stale supervisor code.
-const supervisorRuntimeFiles = ['electron/main.js', 'electron/runtime-supervisor.js'];
+// electron-bootstrap.js selects runtime-supervisor.js before application main.js.
+// Hash that actual entrypoint so application-only changes can promote without
+// restarting the stable listener, connector, and persistent publisher.
+const supervisorRuntimeFiles = [
+  'electron/runtime-supervisor.js',
+  // FileStorageManager starts this worker separately from the bundled controller.
+  'api/src/services/core/sqlite-storage-worker.cjs',
+];
 const publisherRuntimeFiles = [
   'electron/persistent-desktop-publisher.html',
   'electron/persistent-desktop-publisher-preload.js',
@@ -154,7 +161,17 @@ const fingerprintRuntimeFiles = relativePaths => {
   return sha256(JSON.stringify(files.map(file => [file.path, file.sha256, file.bytes])));
 };
 
-const supervisorFingerprint = fingerprintRuntimeFiles(supervisorRuntimeFiles);
+const supervisorRuntimeFingerprint = fingerprintRuntimeFiles(supervisorRuntimeFiles);
+const supervisorBootstrapPath = path.join(packageDir, 'electron-bootstrap.js');
+const supervisorFingerprint =
+  supervisorRuntimeFingerprint && fs.existsSync(supervisorBootstrapPath)
+    ? sha256(
+        JSON.stringify({
+          bootstrap: sha256(fs.readFileSync(supervisorBootstrapPath)),
+          runtime: supervisorRuntimeFingerprint,
+        })
+      )
+    : null;
 const publisherFingerprint = fingerprintRuntimeFiles(publisherRuntimeFiles);
 
 const uiFiles = collectUiBuildFiles()
@@ -185,6 +202,8 @@ const uiBuild =
     : null;
 
 const fingerprintPayload = JSON.stringify({
+  supervisorFingerprint,
+  publisherFingerprint,
   files: buildFiles.map(file => [file.path, file.sha256, file.bytes]),
   uiBuild,
 });
