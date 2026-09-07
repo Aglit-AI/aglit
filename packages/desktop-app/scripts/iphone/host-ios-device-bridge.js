@@ -61,7 +61,7 @@ const WDA_TIMEOUT_MS = Math.min(
   30000
 );
 const WDA_RUNNER_TIMEOUT_MS = Number.parseInt(
-  process.env.AGLIT_IOS_WDA_RUNNER_TIMEOUT_MS || '86400000',
+  process.env.AGLIT_IOS_WDA_RUNNER_TIMEOUT_MS || '60000',
   10
 );
 const WDA_RUNNER_IDLE_TTL_MS = Number.parseInt(
@@ -1659,8 +1659,8 @@ function startWdaRunner(udid, passcode) {
       udid,
       '--output-log',
       outputLog,
-      '--timeout',
-      String(Math.ceil(WDA_RUNNER_TIMEOUT_MS / 1000)),
+      // xcuitest --timeout limits the entire runner lifetime, not startup.
+      // Keep startup bounded in waitForWda; idle/shutdown owns runner cleanup.
     ],
     {
       detached: process.platform !== 'win32',
@@ -3219,15 +3219,6 @@ async function screenshot(payload) {
     throw new Error('Missing udid');
   }
   if (activeMobileActionUdids.has(udid)) {
-    const cached = loadScreenshotCache(udid);
-    if (cached?.pngBase64) {
-      return {
-        ok: true,
-        backend: `${cached.backend || 'cached'}-during-mobile-action`,
-        cached: true,
-        pngBase64: cached.pngBase64,
-      };
-    }
     return {
       ok: false,
       busy: true,
@@ -3693,11 +3684,10 @@ async function launchAppUnlocked(payload, deadline) {
       : [];
   if (!udid) throw new Error('Missing udid');
   if (!bundleId) throw new Error('Missing bundleId');
-  // A reusable SpringBoard WDA session can reclaim focus after CoreDevice
-  // reports a successful app launch. Close it first so the physical app owns
-  // the foreground; a later control action can start a fresh WDA runner.
+  // A deliberate dev-client URL launch may replace its automation target.
+  // Ordinary foregrounding must preserve the reusable control session.
   const staleWdaRunner = wdaRunnerByUdid.get(udid);
-  if (staleWdaRunner) {
+  if (payloadUrl && staleWdaRunner) {
     await stopWdaRunner(udid, staleWdaRunner);
   }
   if (payloadUrl) {
@@ -3802,7 +3792,9 @@ async function launchAppUnlocked(payload, deadline) {
     };
   }
   if (hasPymobiledevice3()) {
-    const coreDeviceArgs = ['developer', 'core-device', 'launch-application'];
+    // CoreDevice defaults to killing the existing process. Ordinary launch is
+    // foreground/activate; preserving it is essential for lifecycle and drafts.
+    const coreDeviceArgs = ['developer', 'core-device', 'launch-application', '--no-kill-existing'];
     for (const envValue of launchEnv) {
       coreDeviceArgs.push('--env', envValue);
     }
@@ -3873,7 +3865,7 @@ async function launchAppUnlocked(payload, deadline) {
 async function launchApp(payload) {
   if (!payload.udid) throw new Error('Missing udid');
   return await runDeviceOperation(payload.udid, async () => {
-    await appiumIphoneBackend.invalidate(payload.udid);
+    if (payload.payloadUrl) await appiumIphoneBackend.invalidate(payload.udid);
     return await launchAppUnlocked(payload, createDeadline(LAUNCH_TIMEOUT_MS));
   });
 }

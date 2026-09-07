@@ -31,10 +31,9 @@ const allowNonPreservingInstallFallback =
 // recycle their WDA session promptly so one bad request cannot monopolize the
 // physical iPhone action gate or exceed the user-facing tool soft-timeout.
 const iosWdaTimeoutMs = process.env.AGLIT_IOS_WDA_TIMEOUT_MS || '15000';
-// The XCTest process is intentionally persistent and is reaped by the bridge's
-// five-minute idle timer. Keep the XCTest launch-test timeout comfortably above
-// that TTL so normal mobile QA does not pay repeated cold-start costs.
-const iosWdaRunnerTimeoutMs = process.env.AGLIT_IOS_WDA_RUNNER_TIMEOUT_MS || '86400000';
+// Bound readiness only. The persistent XCTest process has no execution deadline;
+// the bridge owns its separate idle/shutdown cleanup.
+const iosWdaRunnerTimeoutMs = process.env.AGLIT_IOS_WDA_RUNNER_TIMEOUT_MS || '60000';
 const iosHidTimeoutMs = process.env.AGLIT_IOS_HID_TIMEOUT_MS || '6000';
 const iosFallbackInstallTimeoutMs = process.env.AGLIT_IOS_FALLBACK_INSTALL_TIMEOUT_MS || '180000';
 const homeDir = os.homedir();

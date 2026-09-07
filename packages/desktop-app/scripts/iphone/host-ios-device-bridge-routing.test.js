@@ -4,8 +4,40 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
+const vm = require('node:vm');
+const { EventEmitter } = require('node:events');
 
 const bridgeSource = fs.readFileSync(path.join(__dirname, 'host-ios-device-bridge.js'), 'utf8');
+
+test('a short WDA startup budget never becomes an XCTest lifetime limit', async () => {
+  const start = bridgeSource.indexOf('function startWdaRunner(');
+  const end = bridgeSource.indexOf('\nasync function withWdaRunner', start);
+  const child = new EventEmitter();
+  child.stdout = new EventEmitter();
+  child.stderr = new EventEmitter();
+  let launchedArgs;
+  let readinessCalls = 0;
+  let cleanupScheduled = false;
+  const context = {
+    path, os: { tmpdir: () => '/tmp' }, fs,
+    process: { platform: 'darwin' },
+    pymobiledevice3Bin: 'pymobiledevice3',
+    WDA_XCTRUNNER_BUNDLE_ID: 'test.runner',
+    WDA_RUNNER_TIMEOUT_MS: 60000,
+    wdaRunnerByUdid: new Map(),
+    spawn: (_command, args) => { launchedArgs = args; return child; },
+    waitForWda: async () => { readinessCalls++; return { ok: true }; },
+    scheduleWdaRunnerIdleStop: () => { cleanupScheduled = true; },
+    clearTimeout,
+  };
+  vm.createContext(context);
+  const runner = vm.runInContext(`${bridgeSource.slice(start, end)}; startWdaRunner('phone')`, context);
+  await runner.readyPromise;
+  assert.equal(launchedArgs.includes('--timeout'), false);
+  assert.equal(readinessCalls, 1);
+  assert.equal(cleanupScheduled, true);
+  assert.equal(context.wdaRunnerByUdid.get('phone'), runner);
+});
 
 test('unlock tries a verified no-passcode swipe before requiring credentials', () => {
   const unlockStart = bridgeSource.indexOf('async function unlockWithPasscode');
