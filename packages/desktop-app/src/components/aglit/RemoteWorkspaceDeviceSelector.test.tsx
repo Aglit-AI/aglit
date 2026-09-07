@@ -730,7 +730,7 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
     await cleanup();
   });
 
-  it('prefetches the employee list in the background and reuses it on open', async () => {
+  it('refreshes employee options on opening without syncing workspaces on mount', async () => {
     const workspace = createWorkspace({
       id: '5c380cb04542b8c3a1d56ae108cd7c7d',
       label: 'Aglit',
@@ -774,16 +774,16 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
       onRefresh,
     });
 
-    expect(onRefreshDevices).toHaveBeenCalledTimes(1);
-    expect(onRefresh).toHaveBeenCalledTimes(1);
+    expect(onRefreshDevices).toHaveBeenCalledTimes(0);
+    expect(onRefresh).toHaveBeenCalledTimes(0);
     expect(host.textContent).not.toContain('Iris');
 
     await act(async () => {
       host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]')?.click();
     });
 
-    expect(onRefreshDevices).toHaveBeenCalledTimes(2);
-    expect(onRefresh).toHaveBeenCalledTimes(2);
+    expect(onRefreshDevices).toHaveBeenCalledTimes(1);
+    expect(onRefresh).toHaveBeenCalledTimes(1);
     expect(
       host.querySelector('button[aria-label="Select employee"]')?.getAttribute('aria-expanded')
     ).toBe('true');

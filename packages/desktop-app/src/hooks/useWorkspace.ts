@@ -765,43 +765,60 @@ export function useWorkspace(options?: {
       effectiveActiveAccess?.teamId,
     ]
   );
+  const referencesQueryKey = useMemo(
+    () => ['workspace-references', workspaceCacheKey, scopeFilters],
+    [workspaceCacheKey, scopeFilters]
+  );
   const loadReferences = useCallback(async (): Promise<AglitReferenceSummary[]> => {
     if (shouldUseBootstrapOnlyReferences) {
       const bootstrapReferences = includeActiveAccessReference([], effectiveActiveAccess);
       return dedupeReferencesByIdForSourceMode(bootstrapReferences, sourceMode);
     }
-    if (shouldUseBareDeviceLocalWorkspaceFetch()) {
-      const searchParams = new URLSearchParams();
-      searchParams.set('includeInternal', '1');
-      const payload = (await fetchDirectLocalJson(
-        `/workspaces?${searchParams.toString()}`
-      )) as AglitReferencesResponse | null;
-      return dedupeReferencesByIdForSourceMode(
-        normalizeReferences(payload?.references),
-        sourceMode
-      );
-    }
-    const applyDirectRemoteFetch = shouldUseDirectRemoteReferenceFetch();
-    const remoteReferences = await loadDirectRemoteReferences(scopeFilters);
-    if (applyDirectRemoteFetch) {
-      return dedupeReferencesByIdForSourceMode(remoteReferences ?? [], sourceMode);
-    }
-    const searchParams = new URLSearchParams();
-    searchParams.set('includeInternal', '1');
-    appendScopeFilterSearchParams(searchParams, scopeFilters);
-    const normalized = normalizeReferences(
-      (
-        await typedApi.call<AglitReferencesResponse>({
-          method: 'GET',
-          path: buildWorkspacePackageReferencesPath(
-            Object.fromEntries(searchParams.entries()) as Record<string, string>
-          ),
-        })
-      )?.references
-    );
+    return queryClient.fetchQuery({
+      queryKey: referencesQueryKey,
+      staleTime: 2_000,
+      queryFn: async () => {
+        if (shouldUseBareDeviceLocalWorkspaceFetch()) {
+          const searchParams = new URLSearchParams();
+          searchParams.set('includeInternal', '1');
+          const payload = (await fetchDirectLocalJson(
+            `/workspaces?${searchParams.toString()}`
+          )) as AglitReferencesResponse | null;
+          return dedupeReferencesByIdForSourceMode(
+            normalizeReferences(payload?.references),
+            sourceMode
+          );
+        }
+        const applyDirectRemoteFetch = shouldUseDirectRemoteReferenceFetch();
+        const remoteReferences = await loadDirectRemoteReferences(scopeFilters);
+        if (applyDirectRemoteFetch) {
+          return dedupeReferencesByIdForSourceMode(remoteReferences ?? [], sourceMode);
+        }
+        const searchParams = new URLSearchParams();
+        searchParams.set('includeInternal', '1');
+        appendScopeFilterSearchParams(searchParams, scopeFilters);
+        const normalized = normalizeReferences(
+          (
+            await typedApi.call<AglitReferencesResponse>({
+              method: 'GET',
+              path: buildWorkspacePackageReferencesPath(
+                Object.fromEntries(searchParams.entries()) as Record<string, string>
+              ),
+            })
+          )?.references
+        );
 
-    return dedupeReferencesByIdForSourceMode(normalized, sourceMode);
-  }, [effectiveActiveAccess, scopeFilters, shouldUseBootstrapOnlyReferences, sourceMode]);
+        return dedupeReferencesByIdForSourceMode(normalized, sourceMode);
+      },
+    });
+  }, [
+    effectiveActiveAccess,
+    queryClient,
+    referencesQueryKey,
+    scopeFilters,
+    shouldUseBootstrapOnlyReferences,
+    sourceMode,
+  ]);
 
   const refreshWorkspaces = useCallback(async () => {
     if (!isDocumentVisible) {
@@ -860,6 +877,11 @@ export function useWorkspace(options?: {
         }
       }
 
+      await queryClient.invalidateQueries({
+        queryKey: referencesQueryKey,
+        exact: true,
+        refetchType: 'none',
+      });
       const [referencesResult, agentsResult] = await Promise.allSettled([
         loadReferences(),
         shouldSkipAgentRefreshForRemoteWorkspaceBootstrap()
@@ -904,6 +926,7 @@ export function useWorkspace(options?: {
     isDocumentVisible,
     loadReferences,
     queryClient,
+    referencesQueryKey,
     refreshAgents,
     scopeFilters,
     setReferences,

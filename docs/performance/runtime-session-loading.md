@@ -615,3 +615,13 @@ dispatch. Evidence: `/tmp/aglit-scroll-proof-final.json`. The focused interactio
 and employee-picker files passed 82 checks; publisher/viewer checks passed 24,
 and the narrow publisher/viewer TypeScript check passed. The picker test now
 asserts hidden rows remain unmounted while prefetched metadata is retained.
+
+Follow-up workspace-read consolidation uses the existing TanStack Query client,
+keyed by authenticated cache epoch, device/workspace scope, source mode, and scope
+filters. Overlapping reads share a promise, with a two-second freshness window;
+explicit workspace sync invalidates that exact query before loading new state.
+The picker no longer initiates workspace synchronization on mount; opening it
+still refreshes its options. Local real reload showed two workspace GETs and one
+sync request, versus the earlier seven-plus GETs and three syncs. This reduces
+fan-out but the remaining individual GETs still measured 2358–2568 ms, so it is
+not an end-to-end latency success. Evidence: `/tmp/aglit-workspace-read-proof-2.json`.

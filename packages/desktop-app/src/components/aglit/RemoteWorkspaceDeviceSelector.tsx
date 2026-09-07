@@ -1112,10 +1112,6 @@ export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDevice
   refreshSelectorOptionsInBackgroundRef.current = refreshSelectorOptionsInBackground;
 
   useEffect(() => {
-    refreshSelectorOptionsInBackgroundRef.current();
-  }, []);
-
-  useEffect(() => {
     if (!pendingOpen || deferOpenUntilOptionsReady) {
       return;
     }
