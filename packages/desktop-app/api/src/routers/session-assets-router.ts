@@ -776,16 +776,19 @@ const hasUsableVisualFrame = (snapshot: LiveStreamSnapshot): boolean => {
   });
 };
 
-const framePathExistsForSession = (
+const framePathExistsForSession = async (
   framePath: string,
   sessionId: string,
   storageManager: FileStorageManager
-): boolean => {
+): Promise<boolean> => {
   if (!framePath.trim()) {
     return false;
   }
   if (path.isAbsolute(framePath)) {
-    return fs.existsSync(framePath);
+    return fs.promises.access(framePath).then(
+      () => true,
+      () => false
+    );
   }
 
   const sessionAssetPrefixes = [
@@ -815,17 +818,20 @@ const framePathExistsForSession = (
     const assetPath = storageManager.getFullFilePath(['sessions', sessionId, ...decodedSegments], {
       ensureDirectory: false,
     });
-    return fs.existsSync(assetPath);
+    return fs.promises.access(assetPath).then(
+      () => true,
+      () => false
+    );
   }
 
   return true;
 };
 
-const filterExistingSnapshotFrames = (
+const filterExistingSnapshotFrames = async (
   snapshot: LiveStreamSnapshot,
   sessionId: string,
   storageManager: FileStorageManager
-): LiveStreamSnapshot | null => {
+): Promise<LiveStreamSnapshot | null> => {
   const frames = Array.isArray(snapshot.frames) ? snapshot.frames : [];
   const existingFrames: unknown[] = [];
   for (
@@ -839,7 +845,7 @@ const filterExistingSnapshotFrames = (
     }
     const record = frame as Record<string, unknown>;
     const framePath = typeof record.path === 'string' ? record.path : '';
-    if (framePathExistsForSession(framePath, sessionId, storageManager)) {
+    if (await framePathExistsForSession(framePath, sessionId, storageManager)) {
       existingFrames.push(frame);
     }
   }
@@ -852,17 +858,17 @@ const filterExistingSnapshotFrames = (
   };
 };
 
-const readTailUtf8 = (filePath: string, maxBytes: number): string => {
-  const stat = fs.statSync(filePath);
+const readTailUtf8 = async (filePath: string, maxBytes: number): Promise<string> => {
+  const stat = await fs.promises.stat(filePath);
   if (!stat.isFile() || stat.size <= 0) {
     return '';
   }
   const bytesToRead = Math.min(stat.size, maxBytes);
   const start = stat.size - bytesToRead;
-  const fd = fs.openSync(filePath, 'r');
+  const fd = await fs.promises.open(filePath, 'r');
   try {
     const buffer = Buffer.alloc(bytesToRead);
-    const bytesRead = fs.readSync(fd, buffer, 0, bytesToRead, start);
+    const { bytesRead } = await fd.read(buffer, 0, bytesToRead, start);
     let text = buffer.subarray(0, bytesRead).toString('utf8');
     if (start > 0) {
       const firstNewline = text.indexOf('\n');
@@ -870,24 +876,21 @@ const readTailUtf8 = (filePath: string, maxBytes: number): string => {
     }
     return text;
   } finally {
-    fs.closeSync(fd);
+    await fd.close();
   }
 };
 
-const readLiveStreamEventSnapshots = (
+const readLiveStreamEventSnapshots = async (
   sessionId: string,
   storageManager: FileStorageManager
-): LiveStreamSnapshot[] => {
+): Promise<LiveStreamSnapshot[]> => {
   const eventsPath = storageManager.getFullFilePath(
     ['sessions', sessionId, ...LIVE_STREAM_EVENTS_SEGMENTS],
     { ensureDirectory: false }
   );
-  if (!fs.existsSync(eventsPath)) {
-    return [];
-  }
 
   try {
-    const raw = readTailUtf8(eventsPath, LIVE_STREAM_EVENT_FALLBACK_MAX_BYTES);
+    const raw = await readTailUtf8(eventsPath, LIVE_STREAM_EVENT_FALLBACK_MAX_BYTES);
     if (!raw.trim()) {
       return [];
     }
@@ -902,7 +905,7 @@ const readLiveStreamEventSnapshots = (
         if (!parsed || typeof parsed !== 'object' || !hasUsableVisualFrame(parsed)) {
           continue;
         }
-        const filtered = filterExistingSnapshotFrames(parsed, sessionId, storageManager);
+        const filtered = await filterExistingSnapshotFrames(parsed, sessionId, storageManager);
         if (filtered) {
           snapshots.push(filtered);
         }
@@ -912,6 +915,7 @@ const readLiveStreamEventSnapshots = (
     }
     return snapshots;
   } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
     console.warn(
       `⚠️ [SessionAssetsRouter] Failed to read live stream event fallback for ${sessionId}:`,
       error
@@ -920,12 +924,12 @@ const readLiveStreamEventSnapshots = (
   }
 };
 
-const loadMergedLiveStreamState = (
+const loadMergedLiveStreamState = async (
   requestedAgentId: string,
   sessionId: string,
   storageManager: FileStorageManager,
   liveStreamStateService?: StreamStateRepository
-): Record<string, LiveStreamSnapshot> | null => {
+): Promise<Record<string, LiveStreamSnapshot> | null> => {
   const candidates = candidateAgentsForSession(requestedAgentId, sessionId, storageManager);
   const merged = new Map<string, LiveStreamSnapshot>();
   let foundAny = false;
@@ -943,7 +947,7 @@ const loadMergedLiveStreamState = (
 
   if (liveStreamStateService) {
     for (const agentId of candidates) {
-      const snapshots = liveStreamStateService.loadStateWithFrames(agentId, sessionId);
+      const snapshots = await liveStreamStateService.loadStateWithFramesAsync(agentId, sessionId);
       if (!snapshots || typeof snapshots !== 'object' || Object.keys(snapshots).length === 0) {
         continue;
       }
@@ -959,11 +963,11 @@ const loadMergedLiveStreamState = (
 
   const statePath = storageManager.getFullFilePath(
     ['sessions', sessionId, 'live-streams', 'state.json'],
-    { ensureDirectory: false }
+    { ensureDirectory: false, ensureParent: false }
   );
-  if (fs.existsSync(statePath)) {
+  {
     try {
-      const raw = fs.readFileSync(statePath, 'utf8');
+      const raw = await fs.promises.readFile(statePath, 'utf8');
       const parsed = JSON.parse(raw) as Record<string, LiveStreamSnapshot>;
       if (parsed && typeof parsed === 'object') {
         foundAny = true;
@@ -975,14 +979,13 @@ const loadMergedLiveStreamState = (
         }
       }
     } catch (error) {
-      console.warn(
-        `⚠️ [SessionAssetsRouter] Failed to parse live stream state for ${sessionId}:`,
-        error
-      );
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        console.warn(`⚠️ [SessionAssetsRouter] Failed to parse live stream state for ${sessionId}:`, error);
+      }
     }
   }
 
-  const eventSnapshots = readLiveStreamEventSnapshots(sessionId, storageManager);
+  const eventSnapshots = await readLiveStreamEventSnapshots(sessionId, storageManager);
   if (eventSnapshots.length > 0) {
     foundAny = true;
     eventSnapshots.forEach((snapshot, index) => {
@@ -1015,6 +1018,23 @@ export function createSessionAssetsRouter(
     string,
     { expiresAt: number; value: Record<string, LiveStreamSnapshot> | null }
   >();
+  const pendingLiveStreamStates = new Map<
+    string,
+    Promise<Record<string, LiveStreamSnapshot> | null>
+  >();
+  const loadSharedLiveStreamState = (agentId: string, sessionId: string) => {
+    const key = `${agentId}\u0000${sessionId}`;
+    const pending = pendingLiveStreamStates.get(key);
+    if (pending) return pending;
+    const read = loadMergedLiveStreamState(
+      agentId,
+      sessionId,
+      deps.storageManager,
+      deps.liveStreamStateService
+    ).finally(() => pendingLiveStreamStates.delete(key));
+    pendingLiveStreamStates.set(key, read);
+    return read;
+  };
   const liveStreamStateResponseCacheTtlMs = 1_000;
   const liveStreamStateResponseCacheMaxSize = 64;
   let latestDeviceFrameCache: { buffer: Buffer; capturedAt: number } | null = null;
@@ -1205,15 +1225,10 @@ export function createSessionAssetsRouter(
         const mergedState =
           cachedState && cachedState.expiresAt > now
             ? cachedState.value
-            : loadMergedLiveStreamState(
-                agentId,
-                sessionId,
-                deps.storageManager,
-                deps.liveStreamStateService
-              );
+            : await loadSharedLiveStreamState(agentId, sessionId);
         if (!cachedState || cachedState.expiresAt <= now) {
           liveStreamStateResponseCache.set(cacheKey, {
-            expiresAt: now + liveStreamStateResponseCacheTtlMs,
+            expiresAt: Date.now() + liveStreamStateResponseCacheTtlMs,
             value: mergedState,
           });
           while (liveStreamStateResponseCache.size > liveStreamStateResponseCacheMaxSize) {

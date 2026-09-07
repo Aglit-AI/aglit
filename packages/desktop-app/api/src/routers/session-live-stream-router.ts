@@ -606,15 +606,18 @@ const snapshotMergeKey = (snapshot: LiveStream, fallbackStreamId: string): strin
   return `fallback:${fallbackStreamId}`;
 };
 
-const mergeSnapshotsAcrossAgents = (
+const mergeSnapshotsAcrossAgents = async (
   liveStreamStateService: StreamStateRepository,
   agentCandidates: string[],
   sessionId: string,
   requestedAgentId: string
-): Record<string, LiveStream> => {
+): Promise<Record<string, LiveStream>> => {
   const merged = new Map<string, LiveStream>();
   for (const candidateAgentId of agentCandidates) {
-    const snapshots = liveStreamStateService.loadStateWithFrames(candidateAgentId, sessionId);
+    const snapshots = await liveStreamStateService.loadStateWithFramesAsync(
+      candidateAgentId,
+      sessionId
+    );
     for (const [streamId, snapshotValue] of Object.entries(snapshots)) {
       const incoming = snapshotValue as LiveStream;
       const mergeKey = snapshotMergeKey(incoming, streamId);
@@ -639,14 +642,14 @@ const mergeSnapshotsAcrossAgents = (
   return Object.fromEntries(normalizedEntries);
 };
 
-const buildLiveStreamFanoutSnapshot = (
+const buildLiveStreamFanoutSnapshot = async (
   liveStreamEventStore: LiveStreamEventStore,
   liveStreamStateService: StreamStateRepository | undefined,
   agentId: string,
   sessionId: string,
   agentCandidates: string[],
   includeSnapshots: boolean
-): LiveStreamFanoutSnapshot => {
+): Promise<LiveStreamFanoutSnapshot> => {
   const events = normalizeEventsForRequest(
     mergeEventsAcrossAgents(liveStreamEventStore, agentCandidates, sessionId),
     agentId,
@@ -654,7 +657,12 @@ const buildLiveStreamFanoutSnapshot = (
   );
   const snapshots =
     includeSnapshots && liveStreamStateService
-      ? mergeSnapshotsAcrossAgents(liveStreamStateService, agentCandidates, sessionId, agentId)
+      ? await mergeSnapshotsAcrossAgents(
+          liveStreamStateService,
+          agentCandidates,
+          sessionId,
+          agentId
+        )
       : null;
   return {
     agentId,

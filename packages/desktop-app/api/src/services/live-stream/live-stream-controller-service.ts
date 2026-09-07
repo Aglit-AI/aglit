@@ -1017,6 +1017,10 @@ export class LiveStreamControllerService implements LiveStreamController {
    * This returns the in-memory state, ensuring up-to-date data even before disk flush.
    * For historical sessions, also discovers frame files from disk for visual streams.
    */
+  getStreamStateAsync(agentId: string, sessionId: string): Promise<Record<string, any>> {
+    return this.streamStateRepository.loadStateWithFramesAsync(agentId, sessionId);
+  }
+
   getStreamState(agentId: string, sessionId: string): Record<string, any> {
     return this.streamStateRepository.loadStateWithFrames(agentId, sessionId);
   }

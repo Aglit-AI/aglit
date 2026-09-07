@@ -299,3 +299,22 @@ can surface browser clipboard UI. The user's specific copy/paste indicator remai
 its relationship to typing lag has not been established. Earlier supervisor logs measured a
 424 ms local input acceptance delay. Removing main-thread filesystem work and stopping redundant
 hidden-tab hydration are the next fixes to validate against this reproduction.
+
+### Asynchronous request hydration (2026-09-06)
+
+The ten-chat reproduction still reached 17–30 seconds after the indexing-worker change.
+A native sample placed 230 of 315 main-thread samples in synchronous filesystem reads.
+Request hydration now uses asynchronous timeline manifest/chunk readers, tool records,
+todo summaries, agent metadata, and stream history reads. Reverse timeline reads retain
+byte/entry bounds and handle short reads without parsing uninitialized buffer bytes.
+
+Stream repository initial loads and frame discovery coalesce concurrent readers. Hydration
+preserves stream entries published or removed while disk reads are pending. Read-only state
+lookups do not create directories. The state-asset fallback also reads its bounded event tail
+and validates frame paths asynchronously, with one in-flight load per agent/session behind
+the existing authenticated route. Synchronous writer/legacy interfaces remain available;
+this change does not claim to eliminate every synchronous operation in the runtime.
+
+Validation is in progress: the focused API typecheck passed. Local cold module loading and
+runtime restarts interrupted the initial ten-tab attempt; these are not successful latency
+samples. The existing local conversation `6bbb7e7f-c3c4-4b62-bf1f-0792cd3af983` subsequently rendered its history and file attachments on `app.aglit.dev`. Production deployment and the repeat ten-chat comparison remain pending.

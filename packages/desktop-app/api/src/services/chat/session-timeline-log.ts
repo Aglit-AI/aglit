@@ -787,3 +787,275 @@ export const getSessionTimelineManifest = (sessionPath: string): SessionTimeline
   }
   return loadSessionTimelineManifest(sessionPath);
 };
+
+// Request handlers use asynchronous readers so disk waits never suspend desktop input.
+// Synchronous readers above remain available for worker-owned indexing and legacy writers.
+const loadSessionTimelineManifestAsync = async (
+  sessionPath: string
+): Promise<SessionTimelineManifest> => {
+  const manifestPath = getSessionTimelineManifestPath(sessionPath);
+
+  try {
+    const raw = await fs.promises.readFile(manifestPath, 'utf-8');
+    return normalizeManifest(JSON.parse(raw));
+  } catch {
+    return {
+      version: SESSION_TIMELINE_VERSION,
+      chunkSize: DEFAULT_CHUNK_SIZE,
+      nextSequence: 1,
+      activeChunkId: 0,
+      chunks: [],
+    };
+  }
+};
+
+const readRecentChunkMatchesAsync = async (
+  chunkPath: string,
+  needed: number,
+  predicate?: (entry: SessionTimelineLogEntry) => boolean
+): Promise<SessionTimelineLogEntry[]> => {
+  if (needed <= 0) return [];
+  const matches: SessionTimelineLogEntry[] = [];
+  let fd: import('fs/promises').FileHandle | null = null;
+  try {
+    fd = await fs.promises.open(chunkPath, 'r');
+    let position = (await fd.stat()).size;
+    let carry = Buffer.alloc(0);
+    let dropCurrentLine = false;
+
+    const finishLine = () => {
+      if (!dropCurrentLine && carry.length > 0) {
+        const entry = parseTimelineLine(carry.toString('utf8').replace(/\r$/, ''));
+        if (entry && (!predicate || predicate(entry))) matches.push(entry);
+      }
+      carry = Buffer.alloc(0);
+      dropCurrentLine = false;
+    };
+
+    while (position > 0 && matches.length < needed) {
+      const readBytes = Math.min(REVERSE_READ_BLOCK_BYTES, position);
+      position -= readBytes;
+      const buffer = Buffer.allocUnsafe(readBytes);
+      let filled = 0;
+      while (filled < readBytes) {
+        const { bytesRead } = await fd.read(buffer, filled, readBytes - filled, position + filled);
+        if (bytesRead === 0) break;
+        filled += bytesRead;
+      }
+      const block = buffer.subarray(0, filled);
+      let segmentEnd = block.length;
+      for (let index = block.length - 1; index >= 0; index -= 1) {
+        if (block[index] !== 0x0a) continue;
+        const segment = block.subarray(index + 1, segmentEnd);
+        if (!dropCurrentLine) {
+          if (segment.length + carry.length > MAX_TIMELINE_ENTRY_BYTES) {
+            carry = Buffer.alloc(0);
+            dropCurrentLine = true;
+          } else if (segment.length > 0) {
+            carry = Buffer.concat([segment, carry]);
+          }
+        }
+        finishLine();
+        if (matches.length >= needed) break;
+        segmentEnd = index;
+      }
+      if (matches.length >= needed) break;
+      const leadingSegment = block.subarray(0, segmentEnd);
+      if (!dropCurrentLine) {
+        if (leadingSegment.length + carry.length > MAX_TIMELINE_ENTRY_BYTES) {
+          carry = Buffer.alloc(0);
+          dropCurrentLine = true;
+        } else if (leadingSegment.length > 0) {
+          carry = Buffer.concat([leadingSegment, carry]);
+        }
+      }
+    }
+    if (position === 0 && matches.length < needed) finishLine();
+  } catch {
+    return [];
+  } finally {
+    if (fd !== null) await fd.close();
+  }
+  return matches;
+};
+
+export const readAllSessionTimelineEntriesAsync = async (
+  sessionPath: string
+): Promise<SessionTimelineLogEntry[]> => {
+  const manifest = await loadSessionTimelineManifestAsync(sessionPath);
+  const entries: SessionTimelineLogEntry[] = [];
+  for (const chunk of manifest.chunks) {
+    const chunkPath = getSessionTimelineChunkPath(sessionPath, chunk.chunkId);
+    try {
+      entries.push(...parseChunkEntries(await fs.promises.readFile(chunkPath, 'utf-8')));
+    } catch {
+      // Ignore chunk read failures while reconstructing history.
+    }
+  }
+  return entries;
+};
+
+export const readFirstSessionTimelineEntriesAsync = async (
+  sessionPath: string,
+  limit: number
+): Promise<SessionTimelineLogEntry[]> => {
+  const target = Number.isFinite(limit) ? Math.max(0, Math.trunc(limit)) : 0;
+  if (target === 0) return [];
+
+  const manifest = await loadSessionTimelineManifestAsync(sessionPath);
+  const entries: SessionTimelineLogEntry[] = [];
+  for (const chunk of manifest.chunks) {
+    const chunkPath = getSessionTimelineChunkPath(sessionPath, chunk.chunkId);
+    try {
+      const remaining = target - entries.length;
+      entries.push(
+        ...parseChunkEntries(await fs.promises.readFile(chunkPath, 'utf-8')).slice(0, remaining)
+      );
+    } catch {
+      // Ignore malformed or unreadable chunks while scanning the bounded prefix.
+    }
+    if (entries.length >= target) break;
+  }
+  return entries;
+};
+
+export const readFirstSessionTimelineMatchesAsync = async (
+  sessionPath: string,
+  options: ReadTimelineOptions
+): Promise<SessionTimelineLogEntry[]> => {
+  const target =
+    typeof options.limit === 'number' && Number.isFinite(options.limit)
+      ? Math.max(0, Math.trunc(options.limit))
+      : Number.POSITIVE_INFINITY;
+  if (target === 0) {
+    return [];
+  }
+
+  const manifest = await loadSessionTimelineManifestAsync(sessionPath);
+  const collected: SessionTimelineLogEntry[] = [];
+  const predicate = options.predicate;
+  const requestedRoles = options.roles?.filter(
+    (role, index, roles) => roles.indexOf(role) === index
+  );
+
+  for (const chunk of manifest.chunks) {
+    if (!chunk) {
+      continue;
+    }
+    if (requestedRoles?.length && requestedRoles.every(role => (chunk.counts[role] ?? 0) <= 0)) {
+      continue;
+    }
+    const chunkPath = getSessionTimelineChunkPath(sessionPath, chunk.chunkId);
+    let parsedEntries: SessionTimelineLogEntry[] = [];
+    try {
+      parsedEntries = parseChunkEntries(await fs.promises.readFile(chunkPath, 'utf-8'));
+    } catch {
+      continue;
+    }
+    for (const entry of parsedEntries) {
+      if (!entry) {
+        continue;
+      }
+      if (
+        requestedRoles?.length &&
+        !requestedRoles.includes(entry.role as keyof TimelineRoleCounts)
+      ) {
+        continue;
+      }
+      if (predicate && !predicate(entry)) {
+        continue;
+      }
+      collected.push(entry);
+      if (collected.length >= target) {
+        return collected;
+      }
+    }
+  }
+
+  return collected;
+};
+
+export const readRecentSessionTimelineEntriesAsync = async (
+  sessionPath: string,
+  options: ReadTimelineOptions
+): Promise<SessionTimelineLogEntry[]> => {
+  const manifest = await loadSessionTimelineManifestAsync(sessionPath);
+  const offset =
+    typeof options.offset === 'number' && Number.isFinite(options.offset)
+      ? Math.max(0, Math.trunc(options.offset))
+      : 0;
+  const target =
+    typeof options.limit === 'number' && Number.isFinite(options.limit)
+      ? Math.max(0, Math.trunc(options.limit))
+      : Number.POSITIVE_INFINITY;
+  if (target === 0) {
+    return [];
+  }
+
+  const collected: SessionTimelineLogEntry[] = [];
+  const predicate = options.predicate;
+  const requestedRoles = options.roles?.filter(
+    (role, index, roles) => roles.indexOf(role) === index
+  );
+  let skipped = 0;
+
+  for (let chunkIndex = manifest.chunks.length - 1; chunkIndex >= 0; chunkIndex -= 1) {
+    const chunk = manifest.chunks[chunkIndex];
+    if (!chunk) {
+      continue;
+    }
+    if (requestedRoles?.length && requestedRoles.every(role => (chunk.counts[role] ?? 0) <= 0)) {
+      continue;
+    }
+    const chunkPath = getSessionTimelineChunkPath(sessionPath, chunk.chunkId);
+
+    const neededFromChunk = Number.isFinite(target)
+      ? Math.max(0, offset - skipped) + Math.max(0, target - collected.length)
+      : Number.POSITIVE_INFINITY;
+    const parsedEntries = Number.isFinite(neededFromChunk)
+      ? await readRecentChunkMatchesAsync(chunkPath, neededFromChunk, predicate)
+      : await (async () => {
+          try {
+            return parseChunkEntries(await fs.promises.readFile(chunkPath, 'utf-8')).reverse();
+          } catch {
+            return [];
+          }
+        })();
+
+    for (const entry of parsedEntries) {
+      if (!entry) {
+        continue;
+      }
+      if (!Number.isFinite(neededFromChunk) && predicate && !predicate(entry)) {
+        continue;
+      }
+      if (skipped < offset) {
+        skipped += 1;
+        continue;
+      }
+      collected.push(entry);
+      if (collected.length >= target) {
+        break;
+      }
+    }
+
+    if (collected.length >= target) {
+      break;
+    }
+  }
+
+  return options.newestFirst ? collected : collected.reverse();
+};
+
+export const getSessionTimelineRoleCountsAsync = async (
+  sessionPath: string
+): Promise<TimelineRoleCounts> => {
+  const manifest = await loadSessionTimelineManifestAsync(sessionPath);
+  return manifest.chunks.reduce((total, chunk) => {
+    total.user += chunk.counts.user;
+    total.assistant += chunk.counts.assistant;
+    total.system += chunk.counts.system;
+    total.tool += chunk.counts.tool;
+    return total;
+  }, emptyCounts());
+};

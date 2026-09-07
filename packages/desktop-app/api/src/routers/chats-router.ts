@@ -994,7 +994,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
             }
           };
           forwardChangedSnapshots(
-            liveStreamStateService.loadStateWithFrames(agentIdForSession, sessionId)
+            await liveStreamStateService.loadStateWithFramesAsync(agentIdForSession, sessionId)
           );
           unsubscribeIdleSnapshots = liveStreamStateService.subscribe(
             agentIdForSession,
@@ -1031,7 +1031,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
             : resolveAgentIdForSession(sessionId, undefined, storageManager)) || undefined;
         if (resolvedAgentId && liveStreamStateService) {
           try {
-            const snapshots = liveStreamStateService.loadStateWithFrames(
+            const snapshots = await liveStreamStateService.loadStateWithFramesAsync(
               resolvedAgentId,
               sessionId
             );

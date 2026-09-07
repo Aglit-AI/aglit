@@ -25,7 +25,8 @@ import {
   normalizeProviderInput,
   sanitizeBugReports,
 } from '@aglit-ai/types';
-import type { LiveStream, LiveStreamController } from '@aglit-ai/types';
+import type { LiveStream } from '@aglit-ai/types';
+import type { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 import { createHash } from 'node:crypto';
 import * as fs from 'fs';
 import * as fsPromises from 'fs/promises';
@@ -54,13 +55,13 @@ import {
 import {
   appendSessionTimelineEntry,
   ensureSessionTimeline,
-  getSessionTimelineRoleCounts,
+  getSessionTimelineRoleCountsAsync,
   getSessionTimelineLastModified,
   hasSessionTimelineEntries,
-  readAllSessionTimelineEntries,
-  readFirstSessionTimelineEntries,
-  readFirstSessionTimelineMatches,
-  readRecentSessionTimelineEntries,
+  readAllSessionTimelineEntriesAsync,
+  readFirstSessionTimelineEntriesAsync,
+  readFirstSessionTimelineMatchesAsync,
+  readRecentSessionTimelineEntriesAsync,
   type SessionTimelineLogEntry,
 } from './session-timeline-log';
 import { readSessionAgentIdFromPath, resolveSessionPath } from './session-path-resolver';
@@ -208,10 +209,12 @@ const isSyntheticChatHistoryReplay = (entry: ConversationLogEntry): boolean =>
   typeof entry.content === 'string' &&
   entry.content.trimStart().startsWith(SYNTHETIC_CHAT_HISTORY_REPLAY_PREFIX);
 
-const readTodoSummaryContext = (sessionPath: string): Record<string, unknown> | null => {
+const readTodoSummaryContext = async (
+  sessionPath: string
+): Promise<Record<string, unknown> | null> => {
   const todoPath = path.join(sessionPath, 'todo-list.json');
   try {
-    const raw = fs.readFileSync(todoPath, 'utf8');
+    const raw = await fs.promises.readFile(todoPath, 'utf8');
     const parsed = JSON.parse(raw) as
       | { items?: Array<{ id?: string; type?: string; status?: string }> }
       | Array<{ id?: string; type?: string; status?: string }>;
@@ -1046,7 +1049,7 @@ export class ChatHistoryService {
   constructor(
     @inject('StorageManager') private storageManager: FileStorageManager,
     @inject('LiveStreamControllerService')
-    private liveStreamController: LiveStreamController,
+    private liveStreamController: LiveStreamControllerService,
     @inject(PausedToolService) private pausedToolService: PausedToolService,
     @inject(TaskService) private taskService: TaskService,
     @inject('WarmSessionManager') private warmSessionManager?: WarmSessionManager,
@@ -1264,7 +1267,7 @@ export class ChatHistoryService {
         if (!('sessionPath' in conversation) || typeof conversation.sessionPath !== 'string') {
           return;
         }
-        const snapshots = this.loadLiveStreamSnapshots(
+        const snapshots = await this.loadLiveStreamSnapshots(
           conversation.sessionPath,
           conversation.agentId,
           conversation.id
@@ -3263,7 +3266,11 @@ export class ChatHistoryService {
       const awaitingUserMessage = extractedInfo.awaitingUserMessage === true;
       const hiddenUntilUserMessage =
         extractedInfo.hiddenUntilUserMessage === true || awaitingUserMessage;
-      const liveStreamSnapshots = this.loadLiveStreamSnapshots(sessionPath, agentId, sessionId);
+      const liveStreamSnapshots = await this.loadLiveStreamSnapshots(
+        sessionPath,
+        agentId,
+        sessionId
+      );
       const recentPreviewFramePath = await this.resolveRecentPreviewFramePath(
         liveStreamSnapshots,
         sessionPath
@@ -3280,7 +3287,7 @@ export class ChatHistoryService {
           sampleStreamIds: Object.keys(liveStreamSnapshots).slice(0, 4),
         });
       }
-      const todoSummaryContext = readTodoSummaryContext(sessionPath);
+      const todoSummaryContext = await readTodoSummaryContext(sessionPath);
       const sessionContext = {
         titleSource,
         totalToolCalls: logScan.totalToolCalls,
@@ -3379,7 +3386,7 @@ export class ChatHistoryService {
     let allToolExecutions: ToolExecutionRecord[] = [];
     let msgTime = 0;
     let toolTime = 0;
-    const timelineRoleCounts = getSessionTimelineRoleCounts(sessionPath);
+    const timelineRoleCounts = await getSessionTimelineRoleCountsAsync(sessionPath);
     const toolExecutionCountEstimate = timelineRoleCounts.tool;
     const messageWindowLimit =
       hasPagedRequest && options.includeMessages && options.messageLimit !== undefined
@@ -3435,8 +3442,7 @@ export class ChatHistoryService {
     if (approvalCandidateIds.size > 0) {
       const toolUseDirectory = path.join(sessionPath, 'tool-use');
       try {
-        const files = fs
-          .readdirSync(toolUseDirectory)
+        const files = (await fs.promises.readdir(toolUseDirectory))
           .filter(fileName => fileName.endsWith('.json'))
           .sort()
           .reverse();
@@ -3452,7 +3458,7 @@ export class ChatHistoryService {
           }
           try {
             const persisted = JSON.parse(
-              fs.readFileSync(path.join(toolUseDirectory, fileName), 'utf8')
+              await fs.promises.readFile(path.join(toolUseDirectory, fileName), 'utf8')
             ) as Record<string, any>;
             const metadataApprovalStatus =
               typeof persisted.metadata?.approvalStatus === 'string'
@@ -3842,7 +3848,7 @@ export class ChatHistoryService {
             : null;
         return action === 'respond_to_user';
       }) ||
-      this.hasPersistedRespondToUser(sessionPath);
+      (await this.hasPersistedRespondToUser(sessionPath));
     if (sessionWasFinalized) {
       pausedAction = null;
     }
@@ -4107,12 +4113,12 @@ ${toolsList}
     const channel =
       extractedInfo.channel ?? deriveChannelFromContext(extractedInfo.contextText ?? null);
     const derivedSource = extractedInfo.source ?? (voiceMode ? 'voice' : undefined);
-    const liveStreamSnapshots = this.loadLiveStreamSnapshots(sessionPath, agentId, sessionId);
+    const liveStreamSnapshots = await this.loadLiveStreamSnapshots(sessionPath, agentId, sessionId);
     const recentPreviewFramePath = await this.resolveRecentPreviewFramePath(
       liveStreamSnapshots,
       sessionPath
     );
-    const todoSummaryContext = readTodoSummaryContext(sessionPath);
+    const todoSummaryContext = await readTodoSummaryContext(sessionPath);
     const taskId = extractedInfo.taskId ?? inferredTaskIdentity.taskId;
     const ticketId = extractedInfo.ticketId ?? inferredTaskIdentity.ticketId;
     const ticketNumber = extractedInfo.ticketNumber ?? inferredTaskIdentity.ticketNumber;
@@ -4295,8 +4301,8 @@ ${toolsList}
   /**
    * Load timeline entries from the chunked session log.
    */
-  private readSessionTimelineEntries(sessionPath: string): ConversationLogEntry[] {
-    return readAllSessionTimelineEntries(sessionPath) as ConversationLogEntry[];
+  private async readSessionTimelineEntries(sessionPath: string): Promise<ConversationLogEntry[]> {
+    return (await readAllSessionTimelineEntriesAsync(sessionPath)) as ConversationLogEntry[];
   }
 
   /**
@@ -4369,14 +4375,14 @@ ${toolsList}
 
     const timelineEntries =
       options.readLimit !== undefined
-        ? readRecentSessionTimelineEntries(sessionPath, {
+        ? await readRecentSessionTimelineEntriesAsync(sessionPath, {
             limit: options.readLimit,
             predicate: entry =>
               entry.role === 'tool' &&
               (!this.isConversationEntryHidden(entry) ||
                 isUserFacingSystemResponse(entry as ConversationLogEntry)),
           })
-        : this.readSessionTimelineEntries(sessionPath);
+        : await this.readSessionTimelineEntries(sessionPath);
     if (timelineEntries.length === 0) {
       return executions;
     }
@@ -4480,7 +4486,7 @@ ${toolsList}
               : undefined;
           if (options.includeFullToolData && toolUseFilePath && fs.existsSync(toolUseFilePath)) {
             try {
-              const rawToolContent = fs.readFileSync(toolUseFilePath, 'utf-8');
+              const rawToolContent = await fs.promises.readFile(toolUseFilePath, 'utf-8');
               const { value: parsedToolData, repaired } =
                 parseSessionConfigPayload<Record<string, any>>(rawToolContent);
               if (!parsedToolData) {
@@ -4612,13 +4618,13 @@ ${toolsList}
 
     return executions;
   }
-  private loadLiveStreamSnapshots(
+  private async loadLiveStreamSnapshots(
     sessionPath: string,
     agentId: string,
     sessionId: string
-  ): Record<string, LiveStream> {
+  ): Promise<Record<string, LiveStream>> {
     const result: Record<string, LiveStream> = {};
-    const managedDeviceNameOverride = this.resolveManagedRemoteAccessDeviceNameOverride();
+    const managedDeviceNameOverride = await this.resolveManagedRemoteAccessDeviceNameOverride();
     const addEntries = (entries: Record<string, unknown> | null | undefined): void => {
       if (!entries || typeof entries !== 'object') {
         return;
@@ -4646,12 +4652,15 @@ ${toolsList}
       }
     };
 
-    const loadSnapshotsForAgent = (
+    const loadSnapshotsForAgent = async (
       candidateAgentId: string,
       candidateSessionPath?: string
-    ): void => {
+    ): Promise<void> => {
       try {
-        const parsed = this.liveStreamController.getStreamState(candidateAgentId, sessionId);
+        const parsed = await this.liveStreamController.getStreamStateAsync(
+          candidateAgentId,
+          sessionId
+        );
         addEntries(parsed as Record<string, unknown>);
       } catch (error) {
         console.warn(
@@ -4665,7 +4674,7 @@ ${toolsList}
         path.join(candidateSessionPath ?? sessionPath, 'live-stream', 'state.json'),
       ]) {
         try {
-          const raw = fs.readFileSync(liveStreamsPath, 'utf-8');
+          const raw = await fs.promises.readFile(liveStreamsPath, 'utf-8');
           const parsed = JSON.parse(raw) as Record<string, unknown>;
           addEntries(parsed);
         } catch {
@@ -4674,7 +4683,7 @@ ${toolsList}
       }
     };
 
-    loadSnapshotsForAgent(agentId, sessionPath);
+    await loadSnapshotsForAgent(agentId, sessionPath);
 
     return result;
   }
@@ -4692,14 +4701,14 @@ ${toolsList}
     };
   }
 
-  private resolveManagedRemoteAccessDeviceNameOverride(): string {
+  private async resolveManagedRemoteAccessDeviceNameOverride(): Promise<string> {
     const managedOverride = getManagedRemoteAccessDeviceOverrides().deviceName?.trim() || '';
     if (managedOverride) {
       return managedOverride;
     }
 
     try {
-      const raw = fs.readFileSync(
+      const raw = await fs.promises.readFile(
         path.join(this.storageManager.userDataPath, 'system-settings.json'),
         'utf-8'
       );
@@ -4939,7 +4948,7 @@ ${toolsList}
       readSessionAgentIdFromPath(sessionPath) ||
       path.basename(path.dirname(path.dirname(sessionPath))) ||
       'unknown-agent';
-    const timelineRoleCounts = getSessionTimelineRoleCounts(sessionPath);
+    const timelineRoleCounts = await getSessionTimelineRoleCountsAsync(sessionPath);
 
     const isDisplayableHiddenUserEntry = (entry: ConversationLogEntry): boolean =>
       entry.role === 'user' &&
@@ -5024,9 +5033,9 @@ ${toolsList}
     const timelineEntries =
       options.readLimit !== undefined
         ? options.fromOldest
-          ? readFirstSessionTimelineMatches(sessionPath, timelineReadOptions)
-          : readRecentSessionTimelineEntries(sessionPath, timelineReadOptions)
-        : this.readSessionTimelineEntries(sessionPath);
+          ? await readFirstSessionTimelineMatchesAsync(sessionPath, timelineReadOptions)
+          : await readRecentSessionTimelineEntriesAsync(sessionPath, timelineReadOptions)
+        : await this.readSessionTimelineEntries(sessionPath);
 
     const hasVisibleUserMessageInTimeline =
       options.readLimit !== undefined
@@ -5598,7 +5607,7 @@ ${toolsList}
     }
   }
 
-  private hasPersistedRespondToUser(sessionPath: string): boolean {
+  private async hasPersistedRespondToUser(sessionPath: string): Promise<boolean> {
     const toolUseDir = path.join(sessionPath, 'tool-use');
     if (!fs.existsSync(toolUseDir)) {
       return false;
@@ -5606,8 +5615,7 @@ ${toolsList}
 
     let fileNames: string[] = [];
     try {
-      fileNames = fs
-        .readdirSync(toolUseDir)
+      fileNames = (await fs.promises.readdir(toolUseDir))
         .filter(fileName => fileName.endsWith('.json'))
         .sort()
         .slice(-40);
@@ -5618,7 +5626,10 @@ ${toolsList}
     for (let index = fileNames.length - 1; index >= 0; index -= 1) {
       const filePath = path.join(toolUseDir, fileNames[index]);
       try {
-        const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as Record<string, any>;
+        const parsed = JSON.parse(await fs.promises.readFile(filePath, 'utf8')) as Record<
+          string,
+          any
+        >;
         const request =
           parsed.request && typeof parsed.request === 'object'
             ? (parsed.request as Record<string, any>)
@@ -5939,16 +5950,18 @@ ${toolsList}
     return latest;
   }
 
-  private readLightweightTimelineEntries(sessionPath: string): ConversationLogEntry[] {
+  private async readLightweightTimelineEntries(
+    sessionPath: string
+  ): Promise<ConversationLogEntry[]> {
     // Recents and task cards must never hydrate a full session merely because the machine is
     // currently healthy. Doing that creates the pressure which this path is intended to avoid:
     // one list request can parse years of tool payloads before the pressure guard activates.
     // Retain an explicit diagnostics-only escape hatch, but make bounded tail reads deterministic.
     if (process.env.AGLIT_FULL_LIGHTWEIGHT_TIMELINE_SCAN === '1') {
-      return this.readSessionTimelineEntries(sessionPath);
+      return await this.readSessionTimelineEntries(sessionPath);
     }
     const limit = Math.max(40, positiveNumberOr(LIGHTWEIGHT_TIMELINE_SCAN_LIMIT, 240));
-    const recentEntries = readRecentSessionTimelineEntries(sessionPath, {
+    const recentEntries = await readRecentSessionTimelineEntriesAsync(sessionPath, {
       limit,
       predicate: entry =>
         entry.role === 'user' ||
@@ -5977,7 +5990,7 @@ ${toolsList}
     recentPreviewLatestKind: string | null;
     recentPreviewLatestIsReasoning: boolean | null;
   }> {
-    const timelineEntries = this.readLightweightTimelineEntries(sessionPath);
+    const timelineEntries = await this.readLightweightTimelineEntries(sessionPath);
     if (timelineEntries.length === 0) {
       return {
         firstUserMessage: null,
@@ -6245,7 +6258,7 @@ ${toolsList}
         if (!fs.existsSync(snapshotPath)) {
           continue;
         }
-        const snapshot = JSON.parse(fs.readFileSync(snapshotPath, 'utf-8')) as Record<
+        const snapshot = JSON.parse(await fs.promises.readFile(snapshotPath, 'utf-8')) as Record<
           string,
           unknown
         >;
@@ -6269,7 +6282,7 @@ ${toolsList}
 
     if (fs.existsSync(agentsMdPath)) {
       try {
-        const content = fs.readFileSync(agentsMdPath, 'utf-8');
+        const content = await fs.promises.readFile(agentsMdPath, 'utf-8');
         const nameMatch = content.match(/- \*\*Agent Name\*\*: (.+)/);
         if (nameMatch) {
           const extractedName = typeof nameMatch[1] === 'string' ? nameMatch[1].trim() : '';
@@ -6518,7 +6531,7 @@ ${toolsList}
       }
     }
 
-    const timelineEntries = readFirstSessionTimelineEntries(
+    const timelineEntries = await readFirstSessionTimelineEntriesAsync(
       sessionPath,
       LLM_INFO_TIMELINE_SCAN_LIMIT
     );
