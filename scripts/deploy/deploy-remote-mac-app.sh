@@ -3459,7 +3459,7 @@ def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=
                 'raise SystemExit(result.returncode)'
             )
             remote_command = shlex.join(['python3', '-c', runner, encoded_command])
-            return run(
+            ssh_result = run(
                 [
                     'ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=no',
                     '-o', 'UserKnownHostsFile=/dev/null', '-o', 'LogLevel=ERROR',
@@ -3470,6 +3470,11 @@ def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=
                 timeout=timeout,
                 check=check,
             )
+            # check=False allows a guest command to report failure, but SSH 255 means
+            # the transport itself failed and must use the existing Tart recovery path.
+            if ssh_result.returncode != 255:
+                return ssh_result
+            raise RuntimeError('guest SSH transport unavailable')
         except Exception as exc:
             print(
                 f'direct guest shell failed for {vm_name} via {ssh_target}: {exc}; falling back to tart exec',
@@ -8074,7 +8079,7 @@ def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=
                 'raise SystemExit(result.returncode)'
             )
             remote_command = shlex.join(['python3', '-c', runner, encoded_command])
-            return run(
+            ssh_result = run(
                 [
                     'ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=no',
                     '-o', 'UserKnownHostsFile=/dev/null', '-o', 'LogLevel=ERROR',
@@ -8085,6 +8090,11 @@ def tart_shell(vm_name, shell_command, *, timeout=None, input_bytes=None, check=
                 timeout=timeout,
                 check=check,
             )
+            # check=False allows a guest command to report failure, but SSH 255 means
+            # the transport itself failed and must use the existing Tart recovery path.
+            if ssh_result.returncode != 255:
+                return ssh_result
+            raise RuntimeError('guest SSH transport unavailable')
         except Exception as exc:
             print(
                 f'direct guest shell failed for {vm_name} via {ssh_target}: {exc}; falling back to tart exec',

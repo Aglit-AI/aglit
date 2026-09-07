@@ -871,3 +871,5 @@ The all-device rollout exposed an orphan sweep terminating a starting replacemen
 Eglit installed successfully. Iris reached runtime health but failed the required display gate; its Hyper-V display configuration requires a graceful VM shutdown before restoring 1440×900. Lucas needs a complete app bundle because its host runtime lacks the Electron executable. Failed targets remain unverified pending recovery.
 
 Promotion transport failure now uses the existing exact-generation status recovery only. It never replays the consuming POST through Tart after an SSH error, which previously replaced the original failure with a misleading missing-stage/build-info response.
+
+Brian exposed a separate false preflight failure: optional-status guest shell calls returned SSH authentication failure directly rather than trying the available Tart agent. SSH exit 255 now enters the existing transport fallback even when the caller requests a non-throwing command result; ordinary guest command exit statuses remain intact.
