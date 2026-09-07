@@ -102,7 +102,7 @@ describe('CodexAdapter prepareSession', () => {
     expect(attached.imageAttachment?.prompt).toBe('inspect this recording');
   });
 
-  it('seeds session auth from the current app-managed Codex config', () => {
+  it('seeds session auth from the current app-managed Codex config', async () => {
     const appCodexDir = path.join(tempRoot, 'app-codex', '.codex');
     const appXdgCodexDir = path.join(tempRoot, 'app-codex', '.config', 'codex');
     const workingDirectory = path.join(tempRoot, 'workspace');
@@ -119,14 +119,14 @@ describe('CodexAdapter prepareSession', () => {
     jest.spyOn(PathManager, 'getCodexXdgConfigDir').mockReturnValue(appXdgCodexDir);
 
     const adapter = new CodexAdapter();
-    adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory);
+    await adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory);
 
     const sessionAuthPath = path.join(sessionPath, '.codex-home', '.codex', 'auth.json');
     expect(fs.existsSync(sessionAuthPath)).toBe(true);
     expect(JSON.parse(fs.readFileSync(sessionAuthPath, 'utf8'))).toEqual({ source: 'app' });
   });
 
-  it('does not seed or keep Codex auth when using the public model proxy', () => {
+  it('does not seed or keep Codex auth when using the public model proxy', async () => {
     const appCodexDir = path.join(tempRoot, 'app-codex', '.codex');
     const appXdgCodexDir = path.join(tempRoot, 'app-codex', '.config', 'codex');
     const workingDirectory = path.join(tempRoot, 'workspace');
@@ -145,7 +145,7 @@ describe('CodexAdapter prepareSession', () => {
     jest.spyOn(PathManager, 'getCodexXdgConfigDir').mockReturnValue(appXdgCodexDir);
 
     const adapter = new CodexAdapter();
-    adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory, {
+    await adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory, {
       env: {
         AGLIT_FORCE_CODEX_AGLIT_MODEL_PROVIDER: '1',
         AGLIT_PUBLIC_API_ACCESS_TOKEN: 'test-token',
@@ -156,7 +156,7 @@ describe('CodexAdapter prepareSession', () => {
     expect(fs.existsSync(path.join(sessionCodexDir, 'version.json'))).toBe(true);
   });
 
-  it('does not seed or keep Codex auth when using the process local model proxy', () => {
+  it('does not seed or keep Codex auth when using the process local model proxy', async () => {
     const appCodexDir = path.join(tempRoot, 'app-codex', '.codex');
     const appXdgCodexDir = path.join(tempRoot, 'app-codex', '.config', 'codex');
     const workingDirectory = path.join(tempRoot, 'workspace');
@@ -180,7 +180,7 @@ describe('CodexAdapter prepareSession', () => {
 
     try {
       const adapter = new CodexAdapter();
-      adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory);
+      await adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory);
 
       expect(fs.existsSync(path.join(sessionCodexDir, 'auth.json'))).toBe(false);
       expect(fs.existsSync(path.join(sessionCodexDir, 'version.json'))).toBe(true);
@@ -198,7 +198,7 @@ describe('CodexAdapter prepareSession', () => {
     }
   });
 
-  it('guards native search with the explicit canonical project root, not the session cwd', () => {
+  it('guards native search with the explicit canonical project root, not the session cwd', async () => {
     const workingDirectory = path.join(tempRoot, 'session-cwd');
     const sessionPath = path.join(tempRoot, 'session');
     const projectPath = path.join(tempRoot, 'project');
@@ -207,7 +207,7 @@ describe('CodexAdapter prepareSession', () => {
     fs.mkdirSync(projectPath, { recursive: true, mode: 0o700 });
 
     const adapter = new CodexAdapter();
-    adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory, {
+    await adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory, {
       env: {
         AGLIT_CODEX_NATIVE_SEARCH_WORKSPACE_PATH: projectPath,
       },
@@ -228,7 +228,7 @@ describe('CodexAdapter prepareSession', () => {
     expect(hook).not.toContain(`const WORKSPACE_PATH = ${JSON.stringify(workingDirectory)}`);
   });
 
-  it('removes a stale native search hook when the explicit project root is unavailable', () => {
+  it('removes a stale native search hook when the explicit project root is unavailable', async () => {
     const workingDirectory = path.join(tempRoot, 'session-cwd');
     const sessionPath = path.join(tempRoot, 'session');
     const hookPath = path.join(
@@ -243,7 +243,7 @@ describe('CodexAdapter prepareSession', () => {
     fs.writeFileSync(hookPath, 'stale hook', 'utf8');
 
     const adapter = new CodexAdapter();
-    adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory, {
+    await adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory, {
       env: {
         AGLIT_CODEX_NATIVE_SEARCH_WORKSPACE_PATH: path.join(tempRoot, 'missing-project'),
       },
@@ -252,7 +252,7 @@ describe('CodexAdapter prepareSession', () => {
     expect(fs.existsSync(hookPath)).toBe(false);
   });
 
-  it('does not inherit stale config.toml into the session-scoped Codex home', () => {
+  it('does not inherit stale config.toml into the session-scoped Codex home', async () => {
     const appCodexDir = path.join(tempRoot, 'app-codex', '.codex');
     const appXdgCodexDir = path.join(tempRoot, 'app-codex', '.config', 'codex');
     const workingDirectory = path.join(tempRoot, 'workspace');
@@ -277,7 +277,7 @@ describe('CodexAdapter prepareSession', () => {
     jest.spyOn(PathManager, 'getCodexXdgConfigDir').mockReturnValue(appXdgCodexDir);
 
     const adapter = new CodexAdapter();
-    adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory);
+    await adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory);
 
     expect(fs.existsSync(path.join(sessionPath, '.codex-home', '.codex', 'config.toml'))).toBe(
       false
@@ -287,7 +287,7 @@ describe('CodexAdapter prepareSession', () => {
     ).toBe(false);
   });
 
-  it('seeds native Codex skills and vendor imports into the session-scoped Codex home', () => {
+  it('seeds native Codex skills and vendor imports into the session-scoped Codex home', async () => {
     const appCodexDir = path.join(tempRoot, 'app-codex', '.codex');
     const appXdgCodexDir = path.join(tempRoot, 'app-codex', '.config', 'codex');
     const workingDirectory = path.join(tempRoot, 'workspace');
@@ -319,7 +319,7 @@ describe('CodexAdapter prepareSession', () => {
     jest.spyOn(PathManager, 'getCodexXdgConfigDir').mockReturnValue(appXdgCodexDir);
 
     const adapter = new CodexAdapter();
-    adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory);
+    await adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory);
 
     expect(
       fs.readFileSync(
@@ -349,7 +349,7 @@ describe('CodexAdapter prepareSession', () => {
     ).toBe(true);
   });
 
-  it('registers project CUJs in the session native Codex skill catalog', () => {
+  it('registers project CUJs in the session native Codex skill catalog', async () => {
     const appCodexDir = path.join(tempRoot, 'app-codex', '.codex');
     const appXdgCodexDir = path.join(tempRoot, 'app-codex', '.config', 'codex');
     const workingDirectory = path.join(tempRoot, 'workspace');
@@ -369,7 +369,7 @@ describe('CodexAdapter prepareSession', () => {
     jest.spyOn(PathManager, 'getCodexXdgConfigDir').mockReturnValue(appXdgCodexDir);
 
     const adapter = new CodexAdapter();
-    adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory);
+    await adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory);
 
     const nativeSkillsDirectory = path.join(sessionPath, '.codex-home', '.codex', 'skills');
     const nativeCuj = fs
@@ -381,19 +381,19 @@ describe('CodexAdapter prepareSession', () => {
     ).toContain('src/viewer.ts.skills.md');
   });
 
-  it('never initializes Git in an arbitrary working directory', () => {
+  it('never initializes Git in an arbitrary working directory', async () => {
     const workingDirectory = path.join(tempRoot, 'broad-working-directory');
     const sessionPath = path.join(tempRoot, 'session');
     fs.mkdirSync(workingDirectory, { recursive: true, mode: 0o700 });
 
     const adapter = new CodexAdapter();
-    adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory);
+    await adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory);
 
     expect(fs.existsSync(path.join(sessionPath, '.git'))).toBe(true);
     expect(fs.existsSync(path.join(workingDirectory, '.git'))).toBe(false);
   });
 
-  it('replaces stale native Codex skill directories with the host source', () => {
+  it('replaces stale native Codex skill directories with the host source', async () => {
     const appCodexDir = path.join(tempRoot, 'app-codex', '.codex');
     const appXdgCodexDir = path.join(tempRoot, 'app-codex', '.config', 'codex');
     const workingDirectory = path.join(tempRoot, 'workspace');
@@ -416,7 +416,7 @@ describe('CodexAdapter prepareSession', () => {
     jest.spyOn(PathManager, 'getCodexXdgConfigDir').mockReturnValue(appXdgCodexDir);
 
     const adapter = new CodexAdapter();
-    adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory);
+    await adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory);
 
     expect(fs.existsSync(staleSkillDir)).toBe(false);
   });
@@ -854,7 +854,7 @@ describe('CodexAdapter prepareSession', () => {
     expect(config).not.toContain('env_key = "AGLIT_PUBLIC_API_ACCESS_TOKEN"');
   });
 
-  it('does not leak a process-global public API token into an unscoped invocation', () => {
+  it('does not leak a process-global public API token into an unscoped invocation', async () => {
     const previousToken = process.env.AGLIT_PUBLIC_API_ACCESS_TOKEN;
     process.env.AGLIT_PUBLIC_API_ACCESS_TOKEN = 'process-user-token';
     try {
@@ -882,7 +882,7 @@ describe('CodexAdapter prepareSession', () => {
       jest.spyOn(PathManager, 'getCodexConfigDir').mockReturnValue(appCodexDir);
       jest.spyOn(PathManager, 'getCodexXdgConfigDir').mockReturnValue(appXdgCodexDir);
 
-      adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory, {
+      await adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory, {
         env: {},
       });
       expect(
@@ -1006,7 +1006,7 @@ describe('CodexAdapter prepareSession', () => {
     expect(config).not.toContain('[plugins."computer-use@openai-bundled"]');
   });
 
-  it('links the shared bundled Codex Computer Use plugin without copying it per session', () => {
+  it('links the shared bundled Codex Computer Use plugin without copying it per session', async () => {
     const appCodexDir = path.join(tempRoot, 'app-codex', '.codex');
     const appXdgCodexDir = path.join(tempRoot, 'app-codex', '.config', 'codex');
     const workingDirectory = path.join(tempRoot, 'workspace');
@@ -1042,7 +1042,7 @@ describe('CodexAdapter prepareSession', () => {
     jest.spyOn(PathManager, 'getCodexXdgConfigDir').mockReturnValue(appXdgCodexDir);
 
     const adapter = new CodexAdapter();
-    adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory, {
+    await adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory, {
       env: {
         AGLIT_CODEX_COMPUTER_USE_ENABLED: '1',
       },
@@ -1126,7 +1126,7 @@ describe('CodexAdapter prepareSession', () => {
     ).toBe(true);
   });
 
-  it('detaches a legacy expanded plugin copy before removing it asynchronously', () => {
+  it('detaches a legacy expanded plugin copy before removing it asynchronously', async () => {
     const appCodexDir = path.join(tempRoot, 'app-codex', '.codex');
     const appXdgCodexDir = path.join(tempRoot, 'app-codex', '.config', 'codex');
     const workingDirectory = path.join(tempRoot, 'workspace');
@@ -1153,7 +1153,7 @@ describe('CodexAdapter prepareSession', () => {
     const asyncRemoveSpy = jest.spyOn(fs.promises, 'rm').mockResolvedValue(undefined);
 
     const adapter = new CodexAdapter();
-    adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory);
+    await adapter.prepareSession('agent-test', 'session-test', sessionPath, workingDirectory);
 
     expect(fs.existsSync(sessionPluginsDir)).toBe(false);
     expect(asyncRemoveSpy).toHaveBeenCalledWith(

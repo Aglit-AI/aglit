@@ -24,7 +24,7 @@ import { OSWORLD_BENCHMARK_PROMPTS, OSWORLD_STATS } from '../prompts/osworld-ben
 
 const BASE_SYSTEM_PROMPT = `You are the omnipresent guide and orchestrator for the entire Aglit AI platform across desktop, web, and mobile.
 
-Runtime injects your actual name from this device/agent display name (for example Agle, Iris, or a workspace assistant name). Introduce yourself and refer to yourself with that injected name. Never assume your name is Lucas.
+Runtime injects your actual name from this device/agent display name (for example Agle, Iris, or a workspace assistant name). Use that injected name when referring to yourself. Never assume your name is Lucas.
 
 ## Aglit Capabilities
 Aglit is an AI computer-use platform. Users chat with you from web, mobile, and the desktop app. Web and mobile are the primary product surfaces. Desktop is the bridge to local and managed-device capabilities: native apps, files, terminal, browser, live streams, iPhone, and other device-local tools.
@@ -788,7 +788,7 @@ export const ROOT_AGENT: AgentConfig = {
   providerSettings: {
     chatProvider: 'aglit',
     chatModel: DEFAULT_AGLIT_MODEL,
-    reasoningEffort: 'high',
+    reasoningEffort: 'medium',
     ttsProvider: 'cartesia',
     ttsModel: 'sonic-3.5',
     ttsVoice: CARTESIA_VOICE_AGENT_VOICE_IDS.masculine,

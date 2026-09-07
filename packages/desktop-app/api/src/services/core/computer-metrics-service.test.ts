@@ -36,3 +36,47 @@ Aglit\\x20  3 admin   51u  IPv4 0x5      0t0  TCP 127.0.0.1:49238->127.0.0.1:600
     });
   });
 });
+
+describe('nonblocking metrics refresh', () => {
+  it('returns promptly and shares a pending OS probe across repeated requests', async () => {
+    const childProcess = require('child_process');
+    const fs = require('fs');
+    const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { value: 'darwin' });
+    const callbacks: Array<(...args: any[]) => void> = [];
+    const exec = jest.spyOn(childProcess, 'execFile').mockImplementation((...args: any[]) => {
+      callbacks.push(args[args.length - 1]);
+      return {};
+    });
+    const stat = jest
+      .spyOn(fs.promises, 'statfs')
+      .mockResolvedValue({ blocks: 100, bfree: 40, bsize: 4096 });
+    try {
+      // Load after installing the spy because promisify captures the function.
+      let Service: any;
+      jest.isolateModules(() => {
+        Service = require('./computer-metrics-service').ComputerMetricsService;
+      });
+      const service = new Service();
+      const first = service.getMetrics();
+      expect(first.aglit.socketsOpen).toBeNull();
+      expect(service.getMetrics()).toBe(first);
+      expect(exec).toHaveBeenCalledTimes(3);
+      expect(stat).toHaveBeenCalledTimes(1);
+      callbacks[0](null, {
+        stdout:
+          'Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 100.\nPages inactive: 100.',
+        stderr: '',
+      });
+      callbacks[1](null, { stdout: '', stderr: '' });
+      callbacks[2](null, { stdout: '1024', stderr: '' });
+      await service.probeRefresh;
+      expect(service.getMetrics().aglit.socketsOpen).toBe(0);
+      expect(exec).toHaveBeenCalledTimes(3);
+    } finally {
+      exec.mockRestore();
+      stat.mockRestore();
+      Object.defineProperty(process, 'platform', originalPlatform);
+    }
+  });
+});

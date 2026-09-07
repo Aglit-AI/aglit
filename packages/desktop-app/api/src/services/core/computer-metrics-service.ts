@@ -1,5 +1,6 @@
 import type { ComputerMetricsSnapshot } from '@aglit-ai/types';
-import { execFileSync } from 'child_process';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
 import { app } from 'electron';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -7,7 +8,7 @@ import { singleton } from 'tsyringe';
 
 import {
   GENERATION_PROXY_MAX_SOCKETS,
-  readSupervisorMaxConnections,
+  DEFAULT_SUPERVISOR_MAX_CONNECTIONS,
 } from '../deploy/supervisor-socket-limits';
 
 type CpuSnapshot = {
@@ -55,14 +56,20 @@ export const parseMacVmStatAvailableBytes = (output: string): number | null => {
   return Math.round(availablePages * pageSize);
 };
 
-const readAvailableMemoryBytes = (): number => {
+const execFileAsync = promisify(execFile);
+
+const readAvailableMemoryBytes = async (): Promise<number> => {
   const fallbackFreeMemoryBytes = os.freemem();
   if (process.platform !== 'darwin') {
     return fallbackFreeMemoryBytes;
   }
 
   try {
-    const output = execFileSync('/usr/bin/vm_stat', { encoding: 'utf8', timeout: 1500 });
+    const { stdout: output } = await execFileAsync('/usr/bin/vm_stat', {
+      encoding: 'utf8',
+      timeout: 1500,
+      killSignal: 'SIGKILL',
+    });
     const availableBytes = parseMacVmStatAvailableBytes(output);
     if (availableBytes !== null) {
       return Math.min(os.totalmem(), Math.max(fallbackFreeMemoryBytes, availableBytes));
@@ -194,28 +201,28 @@ export const parseSupervisorSocketOccupancy = (
   };
 };
 
-const readSupervisorSocketOccupancy = (): {
+const readSupervisorSocketOccupancy = async (): Promise<{
   socketsOpen: number | null;
   proxySocketsOpen: number | null;
-} => {
+}> => {
   if (process.platform === 'win32') {
     return { socketsOpen: null, proxySocketsOpen: null };
   }
   const ports = [SUPERVISOR_LISTEN_PORT, ...GENERATION_LISTEN_PORTS];
   const args = ['-nP', ...ports.map(port => `-iTCP:${port}`)];
   try {
-    const output = execFileSync('/usr/sbin/lsof', args, {
+    const { stdout: output } = await execFileAsync('/usr/sbin/lsof', args, {
       encoding: 'utf8',
       timeout: 1500,
-      stdio: ['ignore', 'pipe', 'ignore'],
+      killSignal: 'SIGKILL',
     });
     return parseSupervisorSocketOccupancy(output);
   } catch {
     try {
-      const output = execFileSync('/usr/bin/lsof', args, {
+      const { stdout: output } = await execFileAsync('/usr/bin/lsof', args, {
         encoding: 'utf8',
         timeout: 1500,
-        stdio: ['ignore', 'pipe', 'ignore'],
+        killSignal: 'SIGKILL',
       });
       return parseSupervisorSocketOccupancy(output);
     } catch {
@@ -224,11 +231,11 @@ const readSupervisorSocketOccupancy = (): {
   }
 };
 
-const readDiskUsage = (
+const readDiskUsage = async (
   targetPath: string
-): { usedBytes: number; totalBytes: number; percentUsed: number } | null => {
+): Promise<{ usedBytes: number; totalBytes: number; percentUsed: number } | null> => {
   try {
-    const stats = fs.statfsSync(targetPath);
+    const stats = await fs.promises.statfs(targetPath);
     const totalBytes = Number(stats.blocks) * Number(stats.bsize);
     const usedBytes = (Number(stats.blocks) - Number(stats.bfree)) * Number(stats.bsize);
     if (!Number.isFinite(totalBytes) || totalBytes <= 0) {
@@ -245,6 +252,23 @@ const readDiskUsage = (
   }
 };
 
+const readSocketLimit = async (): Promise<number> => {
+  if (process.platform === 'darwin') {
+    try {
+      const { stdout } = await execFileAsync('/usr/sbin/sysctl', ['-n', 'kern.ipc.somaxconn'], {
+        encoding: 'utf8',
+        timeout: 500,
+        killSignal: 'SIGKILL',
+      });
+      const value = Number.parseInt(stdout.trim(), 10);
+      if (Number.isFinite(value) && value >= 128) return value;
+    } catch {
+      /* Keep the established supervisor fallback. */
+    }
+  }
+  return DEFAULT_SUPERVISOR_MAX_CONNECTIONS;
+};
+
 @singleton()
 export class ComputerMetricsService {
   private previousSystemCpuSnapshot: CpuSnapshot | null = null;
@@ -253,8 +277,43 @@ export class ComputerMetricsService {
   private cachedMetricsAtMs = 0;
   private readonly metricsCacheMs = 5_000;
 
+  private probeRefresh: Promise<void> | null = null;
+  private probesAtMs = 0;
+  private probes: {
+    memory: number;
+    disk: Awaited<ReturnType<typeof readDiskUsage>>;
+    sockets: Awaited<ReturnType<typeof readSupervisorSocketOccupancy>>;
+    socketLimit: number;
+  } | null = null;
+
+  private refreshProbes(): void {
+    if (this.probeRefresh || (this.probes && Date.now() - this.probesAtMs < this.metricsCacheMs))
+      return;
+    // Share one refresh across tool hints, task admission and UI polling. Never wait for
+    // OS processes or filesystem work on the API thread, even on the first request.
+    this.probeRefresh = Promise.all([
+      readAvailableMemoryBytes(),
+      readDiskUsage(os.homedir()),
+      readSupervisorSocketOccupancy(),
+      readSocketLimit(),
+    ])
+      .then(([memory, disk, sockets, socketLimit]) => {
+        this.probes = { memory, disk, sockets, socketLimit };
+        this.probesAtMs = Date.now();
+        this.cachedMetrics = null;
+      })
+      .catch(() => {
+        // Preserve the last sample until its freshness bound expires.
+      })
+      .finally(() => {
+        this.probeRefresh = null;
+      });
+  }
+
   getMetrics(): ComputerMetricsSnapshot {
     const now = Date.now();
+    this.refreshProbes();
+    const probes = now - this.probesAtMs <= 30_000 ? this.probes : null;
     if (this.cachedMetrics && now - this.cachedMetricsAtMs < this.metricsCacheMs) {
       return this.cachedMetrics;
     }
@@ -276,12 +335,12 @@ export class ComputerMetricsService {
     this.previousSystemCpuSnapshot = systemCpuSnapshot;
 
     const totalMemoryBytes = os.totalmem();
-    const availableMemoryBytes = readAvailableMemoryBytes();
+    const availableMemoryBytes = probes?.memory ?? os.freemem();
     const usedMemoryBytes = Math.max(0, totalMemoryBytes - availableMemoryBytes);
     const memoryPercent =
       totalMemoryBytes > 0 ? roundToTenth((usedMemoryBytes / totalMemoryBytes) * 100) : null;
 
-    const diskUsage = readDiskUsage(os.homedir());
+    const diskUsage = probes?.disk ?? null;
 
     const processCpuUsage = process.cpuUsage();
     const processCpuSnapshot: ProcessCpuSnapshot = {
@@ -333,10 +392,10 @@ export class ComputerMetricsService {
       }
     }
 
-    const socketOccupancy = readSupervisorSocketOccupancy();
+    const socketOccupancy = probes?.sockets ?? { socketsOpen: null, proxySocketsOpen: null };
     const socketsOpen = socketOccupancy.socketsOpen;
     const proxySocketsOpen = socketOccupancy.proxySocketsOpen;
-    const socketsMax = readSupervisorMaxConnections();
+    const socketsMax = probes?.socketLimit ?? DEFAULT_SUPERVISOR_MAX_CONNECTIONS;
     const socketsPercent =
       typeof socketsOpen === 'number' ? roundToTenth((socketsOpen / socketsMax) * 100) : null;
     const proxySocketsPercent =

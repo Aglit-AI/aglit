@@ -131,4 +131,42 @@ describe('Codex native search policy', () => {
 
     fs.rmSync(tempDir, { recursive: true, force: true });
   });
+  it('allows only the exact session memory root outside the workspace, including escaped paths', () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-memory-'));
+    const workspace = path.join(base, 'workspace');
+    const memory = path.join(base, 'Session (Dev)', '.codex', 'memories');
+    fs.mkdirSync(workspace, { recursive: true });
+    fs.mkdirSync(memory, { recursive: true });
+    fs.writeFileSync(path.join(memory, '..', 'auth.json'), '{}');
+    fs.symlinkSync(path.dirname(memory), path.join(memory, 'escape'), 'dir');
+    const script = path.join(base, 'guard.cjs');
+    fs.writeFileSync(
+      script,
+      buildCodexNativeSearchGuardSource({
+        rgPath: '/trusted/bin/rg',
+        workspacePath: workspace,
+        memoryPath: memory,
+      })
+    );
+    const run = (cwd: string, command: string) => {
+      const result = spawnSync(process.execPath, [script], {
+        input: JSON.stringify({ tool_name: 'Bash', cwd, tool_input: { command } }),
+        encoding: 'utf8',
+      });
+      expect(result.status).toBe(0);
+      return JSON.parse(result.stdout).hookSpecificOutput;
+    };
+    try {
+      expect(run(memory, 'rg --files').permissionDecision).toBe('allow');
+      const escaped = memory.replace(/[ ()]/g, char => String.fromCharCode(92) + char);
+      expect(run(workspace, `rg --files ${escaped}`).permissionDecision).toBe('allow');
+      expect(parseCodexNativeSearchCommand(`rg --files ${escaped}`)?.request.path).toBe(memory);
+      expect(run(memory, 'rg --files ..').permissionDecision).toBe('deny');
+      expect(run(memory, 'rg --files escape').permissionDecision).toBe('deny');
+      expect(run(path.dirname(memory), 'rg --files').permissionDecision).toBe('deny');
+      expect(run(workspace, 'rg --files $(pwd)').permissionDecision).toBe('deny');
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  });
 });

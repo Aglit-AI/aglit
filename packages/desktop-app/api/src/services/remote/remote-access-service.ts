@@ -6,7 +6,8 @@ import type {
   LiveStream,
 } from '@aglit-ai/types';
 import { getStreamTypeFromAppId } from '@aglit-ai/types';
-import { ChildProcess, execSync } from 'child_process';
+import { ChildProcess, execFile } from 'child_process';
+import { promisify } from 'util';
 import * as crypto from 'crypto';
 import EventEmitter from 'events';
 import * as fs from 'fs';
@@ -165,15 +166,19 @@ const roundSpecNumber = (value: number): number => Math.round(value * 10) / 10;
 const normalizeBatteryPercentage = (value: number): number =>
   Math.max(0, Math.min(100, Math.round(value)));
 
-const getRegisteredDeviceBatterySpecs = (): RegisteredDeviceSpecs['battery'] | undefined => {
+const execFileAsync = promisify(execFile);
+
+const getRegisteredDeviceBatterySpecs = async (): Promise<
+  RegisteredDeviceSpecs['battery'] | undefined
+> => {
   if (process.platform !== 'darwin') {
     return undefined;
   }
 
   try {
-    const raw = execSync('/usr/bin/pmset -g batt', {
+    const { stdout: raw } = await execFileAsync('/usr/bin/pmset', ['-g', 'batt'], {
       encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
+      killSignal: 'SIGKILL',
       timeout: 2000,
     });
     const firstLine = raw.split(/\r?\n/)[0] ?? '';
@@ -229,26 +234,35 @@ const parseSystemProfilerField = (raw: string, label: string): string | undefine
   return match?.[1]?.trim() || undefined;
 };
 
-const readCommandOutput = (command: string, timeout = 2000): string | undefined => {
+const readCommandOutput = async (
+  file: string,
+  args: string[],
+  timeout = 2000
+): Promise<string | undefined> => {
   try {
-    const output = execSync(command, {
+    const { stdout } = await execFileAsync(file, args, {
       encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
       timeout,
-    }).trim();
-    return output || undefined;
+      killSignal: 'SIGKILL',
+      windowsHide: true,
+    });
+    return stdout.trim() || undefined;
   } catch {
     return undefined;
   }
 };
 
-const getMacDeviceModelSpecs = (): Partial<RegisteredDeviceSpecs> => {
+const getMacDeviceModelSpecs = async (): Promise<Partial<RegisteredDeviceSpecs>> => {
   try {
-    const raw = execSync('/usr/sbin/system_profiler SPHardwareDataType', {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      timeout: 3000,
-    });
+    const { stdout: raw } = await execFileAsync(
+      '/usr/sbin/system_profiler',
+      ['SPHardwareDataType'],
+      {
+        encoding: 'utf8',
+        killSignal: 'SIGKILL',
+        timeout: 3000,
+      }
+    );
     const modelName = sanitizeRegisteredDeviceModelText(
       parseSystemProfilerField(raw, 'Model Name')
     );
@@ -256,7 +270,7 @@ const getMacDeviceModelSpecs = (): Partial<RegisteredDeviceSpecs> => {
       parseSystemProfilerField(raw, 'Model Identifier')
     );
     const hardwareModel = sanitizeRegisteredDeviceModelText(
-      readCommandOutput('/usr/sbin/sysctl -n hw.model')
+      await readCommandOutput('/usr/sbin/sysctl', ['-n', 'hw.model'])
     );
     const cpuModel = sanitizeRegisteredDeviceModelText(
       parseSystemProfilerField(raw, 'Chip') || parseSystemProfilerField(raw, 'Processor Name')
@@ -277,20 +291,17 @@ const getMacDeviceModelSpecs = (): Partial<RegisteredDeviceSpecs> => {
   }
 };
 
-const getWindowsDeviceModelSpecs = (): Partial<RegisteredDeviceSpecs> => {
+const getWindowsDeviceModelSpecs = async (): Promise<Partial<RegisteredDeviceSpecs>> => {
   try {
-    const raw = execSync(
+    const { stdout: raw } = await execFileAsync(
+      'powershell.exe',
       [
-        'powershell.exe',
         '-NoProfile',
+        '-NonInteractive',
         '-Command',
-        '"$cs=Get-CimInstance Win32_ComputerSystem; $cpu=Get-CimInstance Win32_Processor | Select-Object -First 1; @{Model=$cs.Model; Manufacturer=$cs.Manufacturer; Cpu=$cpu.Name} | ConvertTo-Json -Compress"',
-      ].join(' '),
-      {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'ignore'],
-        timeout: 3000,
-      }
+        '$cs=Get-CimInstance Win32_ComputerSystem; $cpu=Get-CimInstance Win32_Processor | Select-Object -First 1; @{Model=$cs.Model; Manufacturer=$cs.Manufacturer; Cpu=$cpu.Name} | ConvertTo-Json -Compress',
+      ],
+      { encoding: 'utf8', timeout: 3000, killSignal: 'SIGKILL', windowsHide: true }
     );
     const parsed = JSON.parse(raw) as { Model?: string; Manufacturer?: string; Cpu?: string };
     const modelName = sanitizeRegisteredDeviceModelText(parsed.Model);
@@ -334,7 +345,7 @@ const getLinuxDeviceModelSpecs = (): Partial<RegisteredDeviceSpecs> => {
   };
 };
 
-const getRegisteredDeviceModelSpecs = (): Partial<RegisteredDeviceSpecs> => {
+const readRegisteredDeviceModelSpecs = async (): Promise<Partial<RegisteredDeviceSpecs>> => {
   switch (process.platform) {
     case 'darwin':
       return getMacDeviceModelSpecs();
@@ -345,6 +356,35 @@ const getRegisteredDeviceModelSpecs = (): Partial<RegisteredDeviceSpecs> => {
     default:
       return {};
   }
+};
+
+let deviceModelCache: {
+  platform: string;
+  at: number;
+  value: Partial<RegisteredDeviceSpecs>;
+} | null = null;
+let deviceModelRefresh: Promise<Partial<RegisteredDeviceSpecs>> | null = null;
+const getRegisteredDeviceModelSpecs = (): Promise<Partial<RegisteredDeviceSpecs>> => {
+  const cacheTtl =
+    deviceModelCache && Object.keys(deviceModelCache.value).length ? 24 * 60 * 60_000 : 60_000;
+  if (
+    deviceModelCache?.platform === process.platform &&
+    Date.now() - deviceModelCache.at < cacheTtl
+  ) {
+    return Promise.resolve(deviceModelCache.value);
+  }
+  if (!deviceModelRefresh) {
+    const platform = process.platform;
+    deviceModelRefresh = readRegisteredDeviceModelSpecs()
+      .then(value => {
+        deviceModelCache = { platform, at: Date.now(), value };
+        return value;
+      })
+      .finally(() => {
+        deviceModelRefresh = null;
+      });
+  }
+  return deviceModelRefresh;
 };
 
 const resolveRootStoragePath = (): string => {
@@ -375,8 +415,10 @@ export async function getDetailedDeviceInfo(deviceNameOverride?: string | null):
 
   const cpuModel = os.cpus()[0]?.model?.trim() || undefined;
   const osVersion = os.release().trim() || undefined;
-  const battery = getRegisteredDeviceBatterySpecs();
-  const modelSpecs = getRegisteredDeviceModelSpecs();
+  const [battery, modelSpecs] = await Promise.all([
+    getRegisteredDeviceBatterySpecs(),
+    getRegisteredDeviceModelSpecs(),
+  ]);
   const sanitizedCpuModel =
     modelSpecs.cpuModel ?? sanitizeRegisteredDeviceModelText(cpuModel) ?? undefined;
 

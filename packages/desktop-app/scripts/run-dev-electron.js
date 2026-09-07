@@ -139,6 +139,15 @@ try {
 const nodemonBin = require.resolve('nodemon/bin/nodemon.js');
 const nodemonArgs = [...args];
 
+// An explicit proof run must survive unrelated edits in the shared workspace.
+// Keep nodemon's manual `rs` command available; ordinary dev still reloads automatically.
+if (process.env.AGLIT_DEV_AUTO_RESTART === '0') {
+  nodemonArgs.push('--ignore', '**/*');
+  console.log(
+    '[run-dev-electron] Validation mode: automatic Electron restarts are deferred. Type rs to rebuild/restart after edits; restart dev without AGLIT_DEV_AUTO_RESTART=0 to restore automatic reloads.'
+  );
+}
+
 if (skipElectronTypecheck && !nodemonArgs.includes('--exec')) {
   const fastExecCommand = [
     'node scripts/build-electron-main.js',

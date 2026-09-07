@@ -104,7 +104,7 @@ export const tokenizeCodexNativeSearchCommand = (command: string): string[] | nu
       continue;
     }
     if (escaping) {
-      if (!/[\\\s']/u.test(char)) return null;
+      if (!/[\\\s'()]/u.test(char)) return null;
       token += char;
       tokenStarted = true;
       escaping = false;
@@ -315,6 +315,7 @@ export const isPathInsideRoot = (candidatePath: string, rootPath: string): boole
 export const buildCodexNativeSearchGuardSource = (params: {
   rgPath: string;
   workspacePath: string;
+  memoryPath?: string;
 }): string =>
   `
 'use strict';
@@ -322,6 +323,7 @@ const fs = require('fs');
 const path = require('path');
 const RG_PATH = ${JSON.stringify(params.rgPath)};
 const WORKSPACE_PATH = ${JSON.stringify(params.workspacePath)};
+const MEMORY_PATH = ${JSON.stringify(params.memoryPath ?? null)};
 const deny = reason => process.stdout.write(JSON.stringify({hookSpecificOutput:{hookEventName:'PreToolUse',permissionDecision:'deny',permissionDecisionReason:reason}}));
 const allow = command => process.stdout.write(JSON.stringify({hookSpecificOutput:{hookEventName:'PreToolUse',permissionDecision:'allow',updatedInput:{command}}}));
 const tokenize = command => {
@@ -336,7 +338,7 @@ const tokenize = command => {
       else token+=ch;
       started=true; continue;
     }
-    if (escaping) { if (!(ch==='\\\\'||ch==="'"||/\\s/u.test(ch))) return null; token+=ch; started=true; escaping=false; continue; }
+    if (escaping) { if (!(ch==='\\\\'||ch==="'"||ch==='('||ch===')'||/\\s/u.test(ch))) return null; token+=ch; started=true; escaping=false; continue; }
     if (ch==='\\\\') { escaping=true; started=true; continue; }
     if (ch==="'"||ch==='"') { quoteChar=ch; started=true; continue; }
     if (ch.charCodeAt(0)===96||'$;&|><(){}#'.includes(ch)) return null;
@@ -384,11 +386,14 @@ try {
   const rootToken=filesMode?positionals[0]:positionals[1];
   const cwd=fs.realpathSync(input.cwd||WORKSPACE_PATH);
   const workspace=fs.realpathSync(WORKSPACE_PATH);
-  if (!inside(cwd,workspace)) { deny('Native search cwd is outside the authorized workspace.'); process.exit(0); }
+  const roots=[workspace];
+  if (MEMORY_PATH) roots.push(fs.realpathSync(MEMORY_PATH));
+  const authorized = candidate => roots.some(root => inside(candidate,root));
+  if (!authorized(cwd)) { deny('Native search cwd is outside the authorized workspace.'); process.exit(0); }
   if (rootToken) {
     if ([...rootToken].some(ch => '*?[]'.includes(ch))) { deny('Use --glob for file patterns; positional roots must be concrete paths.'); process.exit(0); }
     const resolved=fs.realpathSync(path.resolve(cwd,rootToken));
-    if (!inside(resolved,workspace)) { deny('Native search path is outside the authorized workspace.'); process.exit(0); }
+    if (!authorized(resolved)) { deny('Native search path is outside the authorized workspace.'); process.exit(0); }
   }
   const guardArgs=defaultIgnoreGlobs.flatMap(glob => ['--glob',glob]);
   if (!filesMode) guardArgs.push('--max-filesize','2M');

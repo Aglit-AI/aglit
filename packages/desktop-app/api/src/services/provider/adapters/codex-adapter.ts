@@ -1,5 +1,6 @@
 import type { AgentConfig } from '@aglit-ai/types';
-import { spawnSync } from 'child_process';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -53,15 +54,19 @@ function ensureFileWithContent(target: string, content: string) {
   fs.writeFileSync(target, content, 'utf8');
 }
 
-function runGit(args: string[], cwd: string): boolean {
+const execFileAsync = promisify(execFile);
+
+async function runGit(args: string[], cwd: string): Promise<boolean> {
   try {
-    const result = spawnSync('git', args, {
+    await execFileAsync('git', args, {
       cwd,
       encoding: 'utf8',
-      stdio: 'ignore',
       windowsHide: true,
+      timeout: 2_000,
+      killSignal: 'SIGKILL',
+      maxBuffer: 64 * 1024,
     });
-    return result.status === 0;
+    return true;
   } catch {
     return false;
   }
@@ -136,7 +141,7 @@ function ensureMinimalGitBaseline(workspacePath: string): boolean {
   }
 }
 
-function ensureCodexMemoryGitBaseline(workspacePath: string): void {
+async function ensureCodexMemoryGitBaseline(workspacePath: string): Promise<void> {
   try {
     fs.mkdirSync(workspacePath, { recursive: true, mode: 0o700 });
   } catch (error) {
@@ -145,12 +150,12 @@ function ensureCodexMemoryGitBaseline(workspacePath: string): void {
   }
 
   const gitDir = path.join(workspacePath, '.git');
-  if (!fs.existsSync(gitDir) && !runGit(['init', '-q'], workspacePath)) {
+  if (!fs.existsSync(gitDir) && !(await runGit(['init', '-q'], workspacePath))) {
     ensureMinimalGitBaseline(workspacePath);
     return;
   }
 
-  if (runGit(['rev-parse', '--verify', 'HEAD'], workspacePath)) {
+  if (await runGit(['rev-parse', '--verify', 'HEAD'], workspacePath)) {
     return;
   }
 
@@ -176,9 +181,14 @@ function ensureCodexMemoryGitBaseline(workspacePath: string): void {
     console.warn(`⚠️ [CodexAdapter] Failed to write session .gitignore:`, error);
   }
 
-  runGit(['config', 'user.email', 'codex-session@aglit.ai'], workspacePath);
-  runGit(['config', 'user.name', 'Aglit Codex Session'], workspacePath);
-  if (!runGit(['commit', '--allow-empty', '-q', '-m', 'Aglit session baseline'], workspacePath)) {
+  await runGit(['config', 'user.email', 'codex-session@aglit.ai'], workspacePath);
+  await runGit(['config', 'user.name', 'Aglit Codex Session'], workspacePath);
+  if (
+    !(await runGit(
+      ['commit', '--allow-empty', '-q', '-m', 'Aglit session baseline'],
+      workspacePath
+    ))
+  ) {
     ensureMinimalGitBaseline(workspacePath);
   }
 }
@@ -1331,13 +1341,13 @@ trust_level = "${projectTrustLevel}"
     return env;
   }
 
-  prepareSession(
+  async prepareSession(
     agentId: string,
     sessionId: string,
     _sessionPath: string,
     workingDirectory: string,
     context?: PrepareSessionContext
-  ): void {
+  ): Promise<void> {
     console.log(
       `[CodexAdapter] Preparing session for agent ${agentId} (${sessionId}) at ${workingDirectory}`
     );
@@ -1345,7 +1355,7 @@ trust_level = "${projectTrustLevel}"
     // The session directory is Aglit-owned and safe to initialize. The caller's working directory
     // may be the user's home directory or another broad scope; initializing Git there makes later
     // provider discovery traverse unrelated files and can stall the entire Electron main process.
-    ensureCodexMemoryGitBaseline(_sessionPath);
+    await ensureCodexMemoryGitBaseline(_sessionPath);
 
     // Seed a minimal Codex home in the session workspace so the sandboxed process can authenticate
     // and load cached model metadata (without copying large history/session files).
@@ -1358,7 +1368,7 @@ trust_level = "${projectTrustLevel}"
       try {
         fs.mkdirSync(sessionCodexDir, { recursive: true, mode: 0o700 });
         fs.mkdirSync(sessionXdgCodexDir, { recursive: true, mode: 0o700 });
-        ensureCodexMemoryGitBaseline(path.join(sessionCodexDir, 'memories'));
+        await ensureCodexMemoryGitBaseline(path.join(sessionCodexDir, 'memories'));
 
         const appCodexDir = PathManager.getCodexConfigDir();
         const legacyCodexDir = path.join(os.homedir(), '.codex');
@@ -1503,6 +1513,7 @@ trust_level = "${projectTrustLevel}"
             buildCodexNativeSearchGuardSource({
               rgPath,
               workspacePath: canonicalSearchWorkspace,
+              memoryPath: path.join(sessionCodexDir, 'memories'),
             })
           );
         } else if (fs.existsSync(nativeSearchHookPath)) {

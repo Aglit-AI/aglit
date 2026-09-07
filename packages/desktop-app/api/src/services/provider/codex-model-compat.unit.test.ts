@@ -10,6 +10,7 @@ describe('Codex model compatibility', () => {
   });
 
   it('preserves supported Codex and non-Codex selections', () => {
+    expect(normalizeCodexCompatibleModel('codex', 'gpt-6-astra')).toBe('gpt-6-astra');
     expect(normalizeCodexCompatibleModel('codex', 'gpt-5.6')).toBe('gpt-5.6-sol');
     expect(normalizeCodexCompatibleModel('codex', 'gpt-5.6-terra')).toBe('gpt-5.6-sol');
     expect(normalizeCodexCompatibleModel('codex', 'gpt-5.6-luna')).toBe('gpt-5.6-sol');

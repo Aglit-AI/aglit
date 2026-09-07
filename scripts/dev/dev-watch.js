@@ -1088,14 +1088,24 @@ async function main() {
       await new Promise(resolve => setTimeout(resolve, 2000));
     }
 
-    watchers.push(
-      runCommandBackground(
-        'pnpm',
-        ['--dir', DESKTOP_APP_DIR, 'run', 'dev:electron'],
-        ROOT_DIR,
-        'DESKTOP-ELECTRON'
-      )
+    const desktopElectronWatcher = runCommandBackground(
+      'pnpm',
+      ['--dir', DESKTOP_APP_DIR, 'run', 'dev:electron'],
+      ROOT_DIR,
+      'DESKTOP-ELECTRON'
     );
+    watchers.push(desktopElectronWatcher);
+    const validationInput = process.env.AGLIT_DEV_AUTO_RESTART === '0'
+      ? require('readline').createInterface({ input: process.stdin })
+      : null;
+    if (validationInput) {
+      validationInput.on('line', line => {
+        if (line.trim() === 'rs' && !desktopElectronWatcher.stdin.destroyed) {
+          desktopElectronWatcher.stdin.write('rs\n');
+        }
+      });
+      log('Validation mode: type rs to rebuild/restart Electron after an edit batch.', colors.yellow);
+    }
 
     // Wait for backend API before starting optional UI/watch surfaces.
     await new Promise(resolve => setTimeout(resolve, 3000));
@@ -1238,6 +1248,7 @@ async function main() {
       if (isShuttingDown) return;
       isShuttingDown = true;
 
+      validationInput?.close();
       log('Shutting down...', colors.yellow);
       watchers.forEach((watcher, index) => {
         try {

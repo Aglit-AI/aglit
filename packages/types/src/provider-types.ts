@@ -107,6 +107,7 @@ export const PROVIDER_MODELS: Record<Provider, ProviderModelInfo[]> = {
       isDefault: true,
       isDefaultVision: true,
     },
+    { id: 'gpt-6-astra', name: 'gpt-6-astra', supportsVision: true },
     { id: 'gpt-5.5', name: 'gpt-5.5', supportsVision: true },
     { id: 'gpt-5.4', name: 'gpt-5.4', supportsVision: true },
     { id: 'gpt-5.3-codex', name: 'gpt-5.3-codex', supportsVision: true },
@@ -143,6 +144,11 @@ export const PROVIDER_MODELS: Record<Provider, ProviderModelInfo[]> = {
     { id: 'claude-haiku-4-6', name: 'claude-haiku-4-6', supportsVision: true },
   ],
   codex: [
+    {
+      id: 'gpt-6-astra',
+      name: 'gpt-6-astra',
+      supportsVision: true,
+    },
     {
       id: 'gpt-5.6',
       name: 'gpt-5.6',
