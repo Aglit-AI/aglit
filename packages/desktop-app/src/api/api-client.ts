@@ -1,5 +1,4 @@
 import { createPublicApiClient } from '@aglit-ai/public-api-client';
-import { isBrowserHostedAppHostname } from '@aglit-ai/types';
 
 import {
   getApiUrl,
@@ -12,7 +11,6 @@ import {
   getRemoteSessionToken,
   getRemotePublicApiAuthHeaders,
   getRemoteUserAuthHeaders,
-  isRemoteAccessPagePath,
 } from '../config/api';
 import { setRemoteSessionOwnerToken } from '../config/api-auth-storage';
 import { getRemoteRuntime, isUserRemoteRuntime } from '../config/remote-runtime';
@@ -34,7 +32,6 @@ import {
 } from './api-client-helpers';
 import { runtimeAPI, type RuntimeEncryptedPayloadEnvelope } from './runtime-api';
 
-const HOST_SESSION_COOKIE_NAME = 'aglit_session_id';
 const HOST_CSRF_COOKIE_NAME = 'aglit_csrf_token';
 const LEGACY_CSRF_COOKIE_NAME = '_csrf';
 
@@ -67,16 +64,6 @@ const resolvePublicApiBaseUrl = (): string => {
   return '';
 };
 
-const hasRemotePublicApiAuthHeaders = (headers: Record<string, string>): boolean =>
-  Object.keys(headers).some(key => {
-    const normalized = key.toLowerCase();
-    return (
-      normalized === 'authorization' ||
-      normalized === 'x-aglit-authorization' ||
-      normalized === 'x-aglit-public-chat-session'
-    );
-  });
-
 /**
  * API client that automatically chooses between IPC (Electron) and REST (web)
  * based on the environment, without the calling code needing to know.
@@ -91,17 +78,11 @@ class ApiClient {
     credentials: 'include',
     resolveHeaders: () => getRemotePublicApiAuthHeaders(),
   });
-  private hostSessionHydrationPromise: Promise<void> | null = null;
 
   private async refreshHostCsrfCookie(): Promise<boolean> {
     if (typeof window === 'undefined') return false;
     try {
-      const response = await fetch('/api/users/me', {
-        method: 'GET',
-        credentials: 'include',
-        cache: 'no-store',
-        headers: { Accept: 'application/json', ...getRemotePublicApiAuthHeaders() },
-      });
+      const response = await this.publicApiClient.request('/users/me', {});
       return response.ok && Boolean(readBrowserCookie(HOST_CSRF_COOKIE_NAME));
     } catch {
       return false;
@@ -345,61 +326,6 @@ class ApiClient {
 
   private isElectron(): boolean {
     return !!(window.electronAPI && typeof window.electronAPI === 'object');
-  }
-
-  private shouldHydrateHostSessionCookies(): boolean {
-    if (typeof window === 'undefined') {
-      return false;
-    }
-
-    if (isRemoteAccessPagePath(window.location.pathname || '')) {
-      return false;
-    }
-
-    const { hostname } = window.location;
-    return isBrowserHostedAppHostname(hostname) || hostname.endsWith('.aglit.ai');
-  }
-
-  private hasUsableHostSessionCookies(): boolean {
-    return Boolean(
-      readBrowserCookie(HOST_SESSION_COOKIE_NAME) && readBrowserCookie(HOST_CSRF_COOKIE_NAME)
-    );
-  }
-
-  private async hydrateHostSessionCookies(): Promise<void> {
-    if (!this.shouldHydrateHostSessionCookies() || this.hasUsableHostSessionCookies()) {
-      return;
-    }
-
-    if (!this.hostSessionHydrationPromise) {
-      this.hostSessionHydrationPromise = (async () => {
-        try {
-          const remotePublicAuthHeaders = getRemotePublicApiAuthHeaders();
-          if (
-            isRemoteAccessPagePath(window.location.pathname) &&
-            !hasRemotePublicApiAuthHeaders(remotePublicAuthHeaders)
-          ) {
-            return;
-          }
-          const response = await this.publicApiClient.request(
-            '/users/me',
-            {},
-            {
-              headers: remotePublicAuthHeaders,
-            }
-          );
-          if (!response.ok) {
-            return;
-          }
-        } catch {
-          // Ignore validation failures; the request itself will surface the error.
-        } finally {
-          this.hostSessionHydrationPromise = null;
-        }
-      })();
-    }
-
-    await this.hostSessionHydrationPromise;
   }
 
   private getApiUrl(path: string): string {
@@ -665,7 +591,6 @@ class ApiClient {
         request.method !== 'HEAD' &&
         request.method !== 'OPTIONS'
       ) {
-        await this.hydrateHostSessionCookies();
         const csrfToken =
           readBrowserCookie(HOST_CSRF_COOKIE_NAME) ?? readBrowserCookie(LEGACY_CSRF_COOKIE_NAME);
         if (csrfToken && !hasHeader(headers, 'x-aglit-csrf')) {

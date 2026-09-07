@@ -452,3 +452,53 @@ existing ten-chat load. Evidence includes `/tmp/aglit-reconnect-check.log`,
 Production deployment and ten-chat latency verification remain pending. One local
 DataChannel request still took 5.3 seconds despite other negotiation requests
 completing in approximately 80–330 ms; retain this as an unresolved latency finding.
+
+
+### Public session and CSRF simplification (2026-09-07)
+
+The recovery changes above shipped in `ac0df6ff3` to the Agle managed canary
+(runtime fingerprint `1ac7a206274c`) and the public worker
+(`9eaaefbd-38d9-4a8f-9ca8-c2672fc4d27e`). Production input-channel recovery was
+measured at 8.05 seconds with advancing 1440-pixel video. A DataChannel attachment
+still took 5.6 seconds; the overall performance task remains open.
+
+The subsequent CSRF investigation found two avoidable operations:
+
+- The browser API client checked for an HttpOnly session cookie in
+  `document.cookie`, then fetched `/users/me` before mutations because that cookie
+  is intentionally invisible to JavaScript. Remove this preflight; read the CSRF
+  cookie at dispatch and let the consolidated server boundary validate the request.
+- Device auth bootstrap created a second public session and replaced only the
+  shared CSRF cookie. Remove public-session creation from device bootstrap; public
+  login owns the public session, and device bootstrap reuses authenticated context.
+  A valid host session cookie takes precedence over a cached public-session header,
+  matching the public API. Native/header authentication remains available when no
+  valid host cookie exists. No authn/authz or CSRF validation is bypassed.
+
+```mermaid
+sequenceDiagram
+  participant Browser
+  participant PublicAuth as Public login
+  participant Boundary as Consolidated auth boundary
+  participant Device as Device runtime
+  Browser->>PublicAuth: Authenticate
+  PublicAuth-->>Browser: Public session and paired CSRF token
+  Browser->>Boundary: Device bootstrap with existing authentication
+  Boundary->>Device: Authorized scoped bootstrap
+  Device-->>Browser: Device session (public login unchanged)
+  Browser->>Boundary: Mutation with current CSRF header
+  Boundary->>Boundary: Validate session, CSRF, and scope
+  Boundary->>Device: Authorized request
+```
+
+Scoped and account-page CSP explicitly allow same-origin, blob, and data media;
+blob previews must not fall back to `default-src 'self'`.
+
+Local real-product evidence: existing chat `6bbb7e7f-c3c4-4b62-bf1f-0792cd3af983`
+loaded, ten concurrent cursor-position tool calls returned HTTP 200 in 799–812 ms
+with no `/users/me` preflight, and ten auth checks returned authenticated in
+80–175 ms without changing the CSRF cookie. This measures ten concurrent calls,
+not ten independent browser clients. Blob preview opening produced no CSP
+violations, but that existing recording remained at Loading video; playback is
+not verified. Focused public CSRF checks passed (8). This follow-up is not yet
+deployed; production verification remains required.

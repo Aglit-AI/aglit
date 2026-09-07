@@ -135,6 +135,7 @@ export const buildSecurityHeaders = (
     'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
     'Content-Security-Policy': [
       "default-src 'self'",
+      "media-src 'self' blob: data:",
       `script-src 'self' blob: 'nonce-${nonce}' https://accounts.google.com https://apis.google.com https://static.cloudflareinsights.com https://www.googletagmanager.com${extraScriptSrc}`,
       `connect-src 'self' blob: https://app.aglit.ai https://app.aglit.test https://*.aglit.test https://app.aglit.dev:* https://*.aglit.dev:* https://api.github.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://*.aglit.ai https://*.aglit.dev https://*.trycloudflare.com https://cloudflareinsights.com https://www.google-analytics.com https://region1.google-analytics.com https://stats.g.doubleclick.net https://www.googletagmanager.com wss://*.aglit.ai wss://*.aglit.test wss://app.aglit.test wss://*.aglit.dev wss://app.aglit.dev:* wss://*.trycloudflare.com${extraConnectSrc}`,
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",

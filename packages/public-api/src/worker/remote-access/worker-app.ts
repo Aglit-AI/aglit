@@ -3940,6 +3940,40 @@ const resolveAuthenticatedUser = async (
     }
   }
 
+  const cookieHeader = c.req.header('cookie') ?? c.req.header('Cookie') ?? null;
+  const sessionId = authService.extractSessionFromCookie(cookieHeader);
+  const cookieAccessToken = parseCookieValue(cookieHeader, ACCESS_TOKEN_COOKIE);
+  const cookieRefreshToken = parseCookieValue(cookieHeader, REFRESH_TOKEN_COOKIE);
+  const cookieExpiresAt = parseCookieValue(cookieHeader, ACCESS_TOKEN_EXPIRES_COOKIE);
+  const publicEmailAuth = parseCookieValue(cookieHeader, PUBLIC_EMAIL_AUTH_SESSION_COOKIE)
+    ?.trim()
+    .toLowerCase();
+
+  if (sessionId) {
+    try {
+      const session = await authService.validateSession(sessionId);
+      if (session?.email) {
+        // The session is the consolidated authentication boundary. Do not re-verify
+        // optional OAuth token cookies on every proxied request: that performed two
+        // extra user KVs reads (plus a session-token read) for an identity the
+        // validated session already proves. Downstream requests use the worker's
+        // request-scoped signed identity rather than forwarding this OAuth token.
+        return {
+          email: session.email,
+          id: session.userId,
+          registeredUserId: session.userId,
+          source: 'session',
+          sessionId,
+          sessionCsrfToken: session.csrfToken,
+        };
+      }
+    } catch (error) {
+      console.error('[RemoteChatProxy] Session validation failed', error);
+    }
+  }
+
+  // Match the public API boundary: a valid browser session cookie is
+  // authoritative before legacy/native session headers cached by an open tab.
   const publicSessionHeader =
     c.req.header(PUBLIC_API_REMOTE_AUTH_SESSION_HEADER) ??
     c.req.header('X-Aglit-Public-Chat-Session') ??
@@ -3973,38 +4007,6 @@ const resolveAuthenticatedUser = async (
       });
     } catch (error) {
       console.warn('[RemoteChatProxy] Public session header validation failed', error);
-    }
-  }
-
-  const cookieHeader = c.req.header('cookie') ?? c.req.header('Cookie') ?? null;
-  const sessionId = authService.extractSessionFromCookie(cookieHeader);
-  const cookieAccessToken = parseCookieValue(cookieHeader, ACCESS_TOKEN_COOKIE);
-  const cookieRefreshToken = parseCookieValue(cookieHeader, REFRESH_TOKEN_COOKIE);
-  const cookieExpiresAt = parseCookieValue(cookieHeader, ACCESS_TOKEN_EXPIRES_COOKIE);
-  const publicEmailAuth = parseCookieValue(cookieHeader, PUBLIC_EMAIL_AUTH_SESSION_COOKIE)
-    ?.trim()
-    .toLowerCase();
-
-  if (sessionId) {
-    try {
-      const session = await authService.validateSession(sessionId);
-      if (session?.email) {
-        // The session is the consolidated authentication boundary. Do not re-verify
-        // optional OAuth token cookies on every proxied request: that performed two
-        // extra user KVs reads (plus a session-token read) for an identity the
-        // validated session already proves. Downstream requests use the worker's
-        // request-scoped signed identity rather than forwarding this OAuth token.
-        return {
-          email: session.email,
-          id: session.userId,
-          registeredUserId: session.userId,
-          source: 'session',
-          sessionId,
-          sessionCsrfToken: session.csrfToken,
-        };
-      }
-    } catch (error) {
-      console.error('[RemoteChatProxy] Session validation failed', error);
     }
   }
 
@@ -7225,32 +7227,14 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           : null;
       if (authenticatedEmail && isRecord(enriched)) {
         setPublicEmailAuthCookie(headers, authenticatedEmail, url.protocol === 'https:');
-        if (!trimOptionalString(enriched.authSessionId)) {
-          try {
-            const publicAuthUser = await userService.getUserByEmail(authenticatedEmail);
-            if (publicAuthUser) {
-              const authService = c.get('authService') as AuthorizationService;
-              const publicAuthSession = await authService.createSession(publicAuthUser);
-              headers.append(
-                'Set-Cookie',
-                `${authService.getCsrfCookieName()}=${encodeURIComponent(publicAuthSession.csrfToken)}; ${authService.getCsrfCookieOptions(
-                  {
-                    secure: url.protocol === 'https:',
-                    sameSite: 'Lax',
-                  }
-                )}`
-              );
-              enriched = {
-                ...enriched,
-                authSessionId: publicAuthSession.sessionId,
-              };
-            }
-          } catch (error) {
-            console.warn('[RemoteChatProxy] Failed to create public auth session for remote auth', {
-              emailDomain: emailDomainForLog(authenticatedEmail),
-              error: error instanceof Error ? error.message : String(error),
-            });
-          }
+        // Device bootstrap must not create or rotate the public login. The
+        // consolidated boundary already authenticated this request; reuse its
+        // session when present and leave the host session/CSRF cookie pair alone.
+        if (
+          authenticatedUser?.sessionId &&
+          normalizeEmailAddress(authenticatedUser.email) === authenticatedEmail
+        ) {
+          enriched = { ...enriched, authSessionId: authenticatedUser.sessionId };
         }
       }
       headers.set('content-type', 'application/json; charset=UTF-8');
