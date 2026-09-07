@@ -42,11 +42,7 @@ import {
   resolveTaskImageAttachments,
   type TaskImageAttachment,
 } from '../../../../task/task-image-context';
-import {
-  InvalidTaskListCursorError,
-  paginateTaskList,
-  prioritizeTaskList,
-} from '../../../../task/task-list-pagination';
+
 import { compactTasksForList } from '../../../../task/task-list-output';
 import { DurableTaskRuntimeStore } from '../../../../task/durable-task-runtime-store';
 import { container } from 'tsyringe';
@@ -2270,6 +2266,8 @@ export class TaskTool extends BaseTool {
   // LIST
   // ─────────────────────────────────────────────────────────────
 
+  private readonly taskListSnapshots = new WeakMap<Task[], Map<string, Task[]>>();
+
   private async listTasks(args: TaskToolArgs): Promise<CallToolResult> {
     const statusFilter = args.status as TaskStatus | undefined;
     const search = typeof args.search === 'string' ? args.search.toLowerCase().trim() : '';
@@ -2287,42 +2285,36 @@ export class TaskTool extends BaseTool {
       includeFastRunState: false,
       includeSessionMetadata: false,
     });
-    const filtered = tasks.filter(task => {
-      if (
-        !isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId, {
+    // Reuse the authorized snapshot across pages; each filter/range is evaluated
+    // against its SQL index rather than re-filtering and sorting the full catalogue.
+    let scopedSnapshots = this.taskListSnapshots.get(tasks);
+    if (!scopedSnapshots) {
+      scopedSnapshots = new Map();
+      this.taskListSnapshots.set(tasks, scopedSnapshots);
+    }
+    const scope = JSON.stringify([scopedWorkspaceId, defaultWorkspaceId, strictWorkspaceScope]);
+    let scopedTasks = scopedSnapshots.get(scope);
+    if (!scopedTasks) {
+      scopedTasks = tasks.filter(task =>
+        isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId, {
           strict: strictWorkspaceScope,
         })
-      ) {
-        return false;
-      }
-      const matchesStatus = statusFilter ? task.status === statusFilter : true;
-      if (!matchesStatus) return false;
-      if (!search) return true;
-      return (
-        (task.name || '').toLowerCase().includes(search) ||
-        (task.description || '').toLowerCase().includes(search)
       );
-    });
-
-    const prioritized =
-      args.prioritize_actionable === true
-        ? prioritizeTaskList(filtered, task => {
-            if (task.status === 'active') return 0;
-            if (task.status === 'paused') return 1;
-            if (task.status === 'draft') return 2;
-            return 3;
-          })
-        : filtered;
-    let pagination;
-    try {
-      pagination = paginateTaskList(prioritized, args);
-    } catch (error) {
-      if (error instanceof InvalidTaskListCursorError) {
-        return this.createErrorResult(error.message);
-      }
-      throw error;
+      scopedSnapshots.set(scope, scopedTasks);
     }
-    const { page, total, hasMore, nextCursor } = pagination;
+    const { page, total, hasMore, nextCursor } = await container
+      .resolve(FileStorageManager)
+      .queryTaskList(scopedTasks, {
+        scope,
+        status: statusFilter,
+        search,
+        prioritizeActionable: args.prioritize_actionable === true,
+        rangeStart: args.range_start,
+        rangeEnd: args.range_end,
+        dateField: args.date_field,
+        limit: args.limit,
+        cursor: args.cursor,
+      });
 
     const enriched = page;
 

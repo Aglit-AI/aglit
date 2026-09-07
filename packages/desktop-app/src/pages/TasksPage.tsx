@@ -371,7 +371,7 @@ const mergeTaskDefinitionWithSessionSummary = (
   const taskLatestKind = readTrimmedString(taskContext.recentPreviewLatestKind);
   const sessionLatestKind = readTrimmedString(sessionContext.recentPreviewLatestKind);
   const taskPreviewFramePath = readTrimmedString(taskContext.recentPreviewFramePath);
-  const sessionPreviewFramePath = readTrimmedString(sessionContext.recentPreviewFramePath);
+  const sessionPreviewFramePath = resolveTaskRecordProofPath(sessionContext);
   const sessionId = sessionSummary.id?.trim();
   const preferTaskDefinition = shouldPreferTaskDefinition(
     taskSummary.lastActivity,
@@ -448,7 +448,7 @@ const mergeTaskDefinitionWithSessionSummary = (
         : typeof fallbackContext.recentPreviewLatestIsReasoning === 'boolean'
           ? { recentPreviewLatestIsReasoning: fallbackContext.recentPreviewLatestIsReasoning }
           : {}),
-      ...(preferredPreviewFramePath ? { recentPreviewFramePath: preferredPreviewFramePath } : {}),
+      recentPreviewFramePath: preferredPreviewFramePath,
     } as P1ChatConversationSummary['sessionContext'],
   };
 };
@@ -545,40 +545,8 @@ const taskToSummary = (
   const runRecords = getTaskRunRecords(taskRecord);
   const effectiveStatus = getTaskEffectiveStatus(task);
   const taskProofFramePath = resolveTaskRecordProofPath(taskRecord);
-  const taskImageAttachmentPath = Array.isArray(taskRecord.imageAttachments)
-    ? taskRecord.imageAttachments
-        .map(attachment =>
-          attachment && typeof attachment === 'object'
-            ? readTrimmedString((attachment as Record<string, unknown>).imageAssetUri)
-            : undefined
-        )
-        .find(Boolean)
-    : undefined;
-  const runProofFramePath = runRecords
-    .map(run => readTrimmedString(run.proofThumbnailPath) ?? readTrimmedString(run.proofFramePath))
-    .find(Boolean);
-  const runPreviewFramePath = runRecords
-    .map(
-      run =>
-        readTrimmedString(run.recentPreviewFramePath) ??
-        readTrimmedString(run.previewFramePath) ??
-        readTrimmedString(run.latestPreviewFramePath) ??
-        readTrimmedString(run.latestFramePath) ??
-        readTrimmedString(run.thumbnailPath) ??
-        readTrimmedString(run.screenshotPath)
-    )
-    .find(Boolean);
   const recentPreviewFramePath =
-    taskProofFramePath ??
-    taskImageAttachmentPath ??
-    runProofFramePath ??
-    readTrimmedString(taskRecord.recentPreviewFramePath) ??
-    readTrimmedString(taskRecord.previewFramePath) ??
-    readTrimmedString(taskRecord.latestPreviewFramePath) ??
-    readTrimmedString(taskRecord.latestFramePath) ??
-    readTrimmedString(taskRecord.thumbnailPath) ??
-    readTrimmedString(taskRecord.screenshotPath) ??
-    runPreviewFramePath;
+    taskProofFramePath ?? runRecords.map(resolveTaskRecordProofPath).find(Boolean);
   const recentPreviewFirstMessage = readTrimmedString(taskRecord.recentPreviewFirstMessage);
   const recentPreviewLatestMessage = readTrimmedString(taskRecord.recentPreviewLatestMessage);
   const recentPreviewLatestKind = readTrimmedString(taskRecord.recentPreviewLatestKind);
@@ -766,11 +734,6 @@ const compareSummariesByActivityDesc = (
     return fallbackDelta;
   }
   return a.id.localeCompare(b.id);
-};
-
-const getSummaryWeekStartMs = (summary: P1ChatConversationSummary): number | null => {
-  const activityMs = getSummaryActivityMs(summary);
-  return activityMs > 0 ? startOfWeek(new Date(activityMs)).getTime() : null;
 };
 
 const isOnDemandTaskTemplateSummary = (summary: P1ChatConversationSummary): boolean => {
@@ -2091,7 +2054,10 @@ export const TasksPage = React.memo(function TasksPage() {
   });
   const currentWeekStartMs = React.useMemo(() => startOfWeek(new Date()).getTime(), []);
   const [selectedWeekStartMs, setSelectedWeekStartMs] = React.useState(currentWeekStartMs);
-  const [userSelectedWeek, setUserSelectedWeek] = React.useState(false);
+  const selectedWeekEndMs = React.useMemo(
+    () => addWeeks(new Date(selectedWeekStartMs), 1).getTime(),
+    [selectedWeekStartMs]
+  );
   const [notificationRecipientOptions, setNotificationRecipientOptions] = React.useState<
     TaskNotificationRecipientOption[]
   >([]);
@@ -2329,6 +2295,9 @@ export const TasksPage = React.memo(function TasksPage() {
     agentId: isRemoteScopedPage ? taskAgentId : null,
     deviceId: taskDeviceId,
     scopes: universalTaskScopes,
+    rangeStart: new Date(selectedWeekStartMs).toISOString(),
+    rangeEnd: new Date(selectedWeekEndMs).toISOString(),
+    dateField: 'activity',
   });
   const openAgentConfigForTarget = useAgentConfigStore(state => state.openForTarget);
   const agents = useAgentStore(state => state.agents);
@@ -2972,69 +2941,25 @@ export const TasksPage = React.memo(function TasksPage() {
     () => visibleTaskSummaries.filter(summary => summaryMatchesSearch(summary, taskSearch)),
     [taskSearch, visibleTaskSummaries]
   );
-  const availableWeekStarts = React.useMemo(() => {
-    const starts = new Set<number>();
-    for (const summary of filteredTaskSummaries) {
-      const weekStart = getSummaryWeekStartMs(summary);
-      if (weekStart != null) {
-        starts.add(weekStart);
-      }
-    }
-    return Array.from(starts).sort((a, b) => a - b);
-  }, [filteredTaskSummaries]);
-  React.useEffect(() => {
-    if (userSelectedWeek) {
-      return;
-    }
-    if (availableWeekStarts.includes(currentWeekStartMs)) {
-      setSelectedWeekStartMs(currentWeekStartMs);
-      return;
-    }
-    const latestWeek = availableWeekStarts[availableWeekStarts.length - 1];
-    if (latestWeek != null) {
-      setSelectedWeekStartMs(latestWeek);
-    }
-  }, [availableWeekStarts, currentWeekStartMs, userSelectedWeek]);
-  const selectedWeekEndMs = React.useMemo(
-    () => addWeeks(new Date(selectedWeekStartMs), 1).getTime(),
-    [selectedWeekStartMs]
-  );
-  const selectedWeekTaskSummaries = React.useMemo(
-    () =>
-      filteredTaskSummaries.filter(summary => {
-        const activityMs = getSummaryActivityMs(summary);
-        return activityMs >= selectedWeekStartMs && activityMs < selectedWeekEndMs;
-      }),
-    [filteredTaskSummaries, selectedWeekEndMs, selectedWeekStartMs]
-  );
   const visibleTaskColumnIds = React.useMemo(
     () => TASK_STATUS_COLUMN_OPTIONS.map(option => option.id),
     []
   );
   const statusFilteredTaskSummaries = React.useMemo(() => {
-    const sourceSummaries =
-      tasksView === 'list' ? filteredTaskSummaries : selectedWeekTaskSummaries;
+    const sourceSummaries = filteredTaskSummaries;
     return [...sourceSummaries].sort(
       tasksView === 'list' ? compareTaskListSummaries : compareSummariesByActivityDesc
     );
-  }, [filteredTaskSummaries, selectedWeekTaskSummaries, tasksView]);
-  const previousTaskWeekStart = React.useMemo(() => {
-    const previous = availableWeekStarts.filter(weekStart => weekStart < selectedWeekStartMs);
-    return previous[previous.length - 1] ?? null;
-  }, [availableWeekStarts, selectedWeekStartMs]);
-  const nextTaskWeekStart = React.useMemo(
-    () => availableWeekStarts.find(weekStart => weekStart > selectedWeekStartMs) ?? null,
-    [availableWeekStarts, selectedWeekStartMs]
-  );
+  }, [filteredTaskSummaries, tasksView]);
+  const previousTaskWeekStart = addWeeks(new Date(selectedWeekStartMs), -1).getTime();
+  const nextTaskWeekStart = selectedWeekEndMs;
   const handleSelectWeek = React.useCallback((weekStart: number | null) => {
     if (weekStart == null) {
       return;
     }
-    setUserSelectedWeek(true);
     setSelectedWeekStartMs(weekStart);
   }, []);
   const handleSelectCurrentWeek = React.useCallback(() => {
-    setUserSelectedWeek(true);
     setSelectedWeekStartMs(currentWeekStartMs);
   }, [currentWeekStartMs]);
   const handleTasksViewChange = React.useCallback(

@@ -1,3 +1,4 @@
+import type { TaskListPage, TaskListQuery } from './task-list-query';
 import type { StorageInterface } from '@aglit-ai/types/storage-types';
 import * as fs from 'fs';
 import { promises as fsPromises } from 'fs';
@@ -323,6 +324,12 @@ export class FileStorageManager implements StorageInterface {
       if (this.usesSqlite(this.normalizeDatabaseName(database))) throw error;
       return [];
     }
+  }
+
+  // Index the reconciled snapshot, including code-owned tasks, without changing the
+  // canonical file-compatible storage contract. SQL work stays off the API thread.
+  async queryTaskList<T>(tasks: T[], query: TaskListQuery): Promise<TaskListPage<T>> {
+    return this.getSqliteBackend().queryTaskList(tasks, query);
   }
 
   async entries<T>(database: string, prefix?: string): Promise<Array<[string, T]>> {

@@ -13,11 +13,6 @@ import {
 } from '../services/task/task-image-context';
 import { TaskService } from '../services/task/task-service';
 import {
-  InvalidTaskListCursorError,
-  paginateTaskList,
-} from '../services/task/task-list-pagination';
-import { compactTasksForList } from '../services/task/task-list-output';
-import {
   getConfiguredTaskAgentId,
   TaskSchedulerService,
 } from '../services/task/task-scheduler-service';
@@ -360,8 +355,6 @@ const materializeTaskForOutput = (task: Task): Task => {
   return preview ? ({ ...task, preview } as Task) : task;
 };
 
-const materializeTasksForOutput = (tasks: Task[]): Task[] => tasks.map(materializeTaskForOutput);
-
 const buildDirectJsonRpcResponse = (
   requestBody: unknown,
   result: Record<string, unknown>
@@ -406,6 +399,9 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
       );
     return true;
   }
+
+  // Lists use the canonical task tool, including indexed ranges and scoped cursors.
+  if (action === 'list') return false;
 
   const taskService = container.resolve(TaskService);
   const scheduler = container.resolve(TaskSchedulerService);
@@ -539,66 +535,6 @@ export const tryHandleDirectWorkspaceTaskToolExecution = async (
               task,
             },
             `Task created (${task.status}): ${task.name} [${task.id}]`
-          )
-        )
-      );
-      return true;
-    }
-    case 'list': {
-      const statusFilter = parseOptionalNonEmptyString(args.status);
-      const search = parseOptionalNonEmptyString(args.search)?.toLowerCase() ?? '';
-      const filtered = (
-        await taskService.listTasks({
-          ...(scopedReferenceId ? { workspaceId: scopedReferenceId } : {}),
-          ...(defaultWorkspaceId && !scopedReferenceId ? { defaultWorkspaceId } : {}),
-          includeLatestRuns: false,
-          includeFastRunState: false,
-        })
-      ).filter(task => {
-        if (!isWorkspaceTaskAccessible(task, scopedReferenceId, defaultWorkspaceId)) {
-          return false;
-        }
-        if (statusFilter && task.status !== statusFilter) {
-          return false;
-        }
-        if (!search) {
-          return true;
-        }
-        return (
-          (typeof task.name === 'string' ? task.name : '').toLowerCase().includes(search) ||
-          (typeof task.description === 'string' ? task.description : '')
-            .toLowerCase()
-            .includes(search)
-        );
-      });
-      let pagination;
-      try {
-        pagination = paginateTaskList(filtered, args);
-      } catch (error) {
-        if (error instanceof InvalidTaskListCursorError) {
-          res
-            .status(200)
-            .json(
-              buildDirectJsonRpcResponse(requestBody, createDirectToolErrorResult(error.message))
-            );
-          return true;
-        }
-        throw error;
-      }
-      const { page, total, hasMore, nextCursor } = pagination;
-      res.status(200).json(
-        buildDirectJsonRpcResponse(
-          requestBody,
-          createDirectToolSuccessResult(
-            {
-              success: true,
-              action: 'list',
-              tasks: compactTasksForList(materializeTasksForOutput(page)),
-              total,
-              hasMore,
-              ...(nextCursor ? { nextCursor } : {}),
-            },
-            `Listed ${page.length} of ${total} matching tasks`
           )
         )
       );

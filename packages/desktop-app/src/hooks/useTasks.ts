@@ -293,6 +293,9 @@ export function useTasks(options?: {
   agentId?: string | null;
   deviceId?: string | null;
   scopes?: readonly TaskEmployeeScope[];
+  rangeStart?: string;
+  rangeEnd?: string;
+  dateField?: 'activity' | 'created' | 'updated';
 }) {
   const queryClient = useQueryClient();
   const live = options?.live === true;
@@ -337,18 +340,31 @@ export function useTasks(options?: {
   // The strict workspace query still refreshes in the background, but scoped pages should not
   // start blank just because the device tunnel is slow.
   const remoteTasksPersisted = useMemo(() => {
-    if (employeeScopes.length > 0) return null;
+    if (employeeScopes.length > 0 || options?.rangeStart || options?.rangeEnd) return null;
     if (!remoteWorkspaceContext && !deviceId && !workspaceId) return null;
     return loadPersistedRemoteTasks(deviceId, workspaceId);
-  }, [deviceId, employeeScopes.length, remoteWorkspaceContext, workspaceId]);
+  }, [
+    deviceId,
+    employeeScopes.length,
+    remoteWorkspaceContext,
+    workspaceId,
+    options?.rangeStart,
+    options?.rangeEnd,
+  ]);
 
   const scopesToLoad: TaskEmployeeScope[] =
     employeeScopes.length > 0
       ? employeeScopes
       : [{ deviceId: deviceId || '', workspaceId: workspaceId || '', agentId, agentName: null }];
+  const scopeQueryKey = (scope: TaskEmployeeScope) => [
+    ...taskKeys.list(scope.workspaceId, scope.agentId, scope.deviceId),
+    options?.rangeStart ?? null,
+    options?.rangeEnd ?? null,
+    options?.dateField ?? 'activity',
+  ];
   const result = useQueries({
     queries: scopesToLoad.map(scope => ({
-      queryKey: taskKeys.list(scope.workspaceId, scope.agentId, scope.deviceId),
+      queryKey: scopeQueryKey(scope),
       queryFn: async ({ signal }): Promise<Task[]> => {
         const requestStartedAt =
           typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -365,7 +381,7 @@ export function useTasks(options?: {
           });
         }
         const loadScopeTasks = async (scope: TaskEmployeeScope): Promise<Task[]> => {
-          const queryKey = taskKeys.list(scope.workspaceId, scope.agentId, scope.deviceId);
+          const queryKey = scopeQueryKey(scope);
           const previousTasks = queryClient.getQueryData<Task[]>(queryKey) ?? [];
           const loadedTasks: Task[] = [];
           const seenCursors = new Set<string>();
@@ -377,6 +393,9 @@ export function useTasks(options?: {
               args: {
                 action: 'list',
                 prioritize_actionable: true,
+                ...(options?.rangeStart ? { range_start: options.rangeStart } : {}),
+                ...(options?.rangeEnd ? { range_end: options.rangeEnd } : {}),
+                date_field: options?.dateField ?? 'activity',
                 limit: 100,
                 ...(cursor ? { cursor } : {}),
                 ...(scope.workspaceId ? { workspaceId: scope.workspaceId } : {}),
@@ -462,7 +481,12 @@ export function useTasks(options?: {
           // Persist for remote so tasks UI shows last known list immediately on next load/refresh.
           const wsId = scope.workspaceId || null;
           const devId = scope.deviceId || getRemoteDeviceId() || null;
-          if (employeeScopes.length === 0 && (remoteWorkspaceContext || devId || wsId)) {
+          if (
+            !options?.rangeStart &&
+            !options?.rangeEnd &&
+            employeeScopes.length === 0 &&
+            (remoteWorkspaceContext || devId || wsId)
+          ) {
             if (devId || wsId) {
               persistRemoteTasks(devId, wsId, tasks);
             }

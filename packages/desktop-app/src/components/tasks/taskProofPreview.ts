@@ -43,15 +43,32 @@ const readLastExplicitImageFromText = (value: unknown): string | undefined => {
   return matches?.at(-1)?.trim();
 };
 
-export const resolveTaskRecordProofPath = (
+const readTaskRecordProofPath = (
   record: Record<string, unknown> | null | undefined
 ): string | undefined => {
   if (!record) return undefined;
+  const proof = asRecord(record.proof);
   return pickString(
+    proof?.thumbnailAssetUri,
+    proof?.imageAssetUri,
+    proof?.framePath,
+    isRenderableImagePath(pickString(proof?.assetUri)) ? proof?.assetUri : undefined,
     record.proofThumbnailPath,
     record.proofFramePath,
     readLastExplicitImageFromText(record.resolutionNote),
     readLastExplicitImageFromText(record.description)
+  );
+};
+
+export const resolveTaskRecordProofPath = (
+  record: Record<string, unknown> | null | undefined
+): string | undefined => {
+  if (!record) return undefined;
+  return (
+    readTaskRecordProofPath(record) ??
+    [record.latestRun, record.lastRun, record.run]
+      .map(value => readTaskRecordProofPath(asRecord(value)))
+      .find(Boolean)
   );
 };
 
@@ -111,20 +128,34 @@ const readExecution = (execution: ToolExecutionRecord) => {
   const requestProof = asRecord(requestArgs?.proof);
   const resultMeta = asRecord(result?._meta);
   const responseMeta = asRecord(fullResponse?._meta);
-  const resultProof =
-    asRecord(asRecord(resultMeta?.result)?.proof) ?? asRecord(resultMeta?.proof);
+  const resultProof = asRecord(asRecord(resultMeta?.result)?.proof) ?? asRecord(resultMeta?.proof);
   const responseProof =
     asRecord(asRecord(responseMeta?.result)?.proof) ?? asRecord(responseMeta?.proof);
   const toolName = pickString(execution.toolName, request?.toolName);
   const action = pickString(args?.action, requestArgs?.action);
   const explicitProofPath = pickString(
+    responseProof?.thumbnailAssetUri,
     responseProof?.imageAssetUri,
+    responseProof?.framePath,
+    resultProof?.thumbnailAssetUri,
+    resultProof?.framePath,
     resultProof?.imageAssetUri,
     argsProof?.imageAssetUri,
     requestProof?.imageAssetUri
   );
 
+  const isCompletion =
+    (toolName === 'p1_todo' && action === 'mark_done') ||
+    (toolName === 'p1_system' &&
+      (action === 'respond_to_user' ||
+        typeof args?.finalMessage === 'string' ||
+        typeof requestArgs?.finalMessage === 'string')) ||
+    (toolName === 'p1_task' &&
+      (action === 'record_run' ||
+        args?.status === 'completed' ||
+        asRecord(resultMeta?.result)?.status === 'completed'));
   return {
+    isCompletion,
     framePath: isRenderableImagePath(rawFramePath) ? rawFramePath : undefined,
     explicitProofPath: isRenderableImagePath(explicitProofPath) ? explicitProofPath : undefined,
     isRespondToUser:
@@ -150,8 +181,6 @@ export const resolvePreviewFramePathFromToolExecutions = (
 ): string | undefined => {
   if (!executions?.length) return undefined;
 
-  let latestFramePath: string | undefined;
-  let latestRespondFramePath: string | undefined;
   let explicitProofPath: string | undefined;
   let proofExecutionId: string | undefined;
   const frameByExecutionId = new Map<string, string>();
@@ -164,7 +193,7 @@ export const resolvePreviewFramePathFromToolExecutions = (
     const execution = executions[index];
     const metadata = asRecord(execution.metadata);
     const parsed = readExecution(execution);
-    if (parsed.explicitProofPath) {
+    if (parsed.isCompletion && parsed.explicitProofPath) {
       explicitProofPath ??= parsed.explicitProofPath;
       if (parsed.isRespondToUser) {
         proofExecutionId ??= parsed.proofExecutionId;
@@ -178,19 +207,14 @@ export const resolvePreviewFramePathFromToolExecutions = (
       continue;
     }
     if (parsed.framePath) {
-      latestFramePath ??= parsed.framePath;
       frameByExecutionId.set(execution.id, parsed.framePath);
     }
-    if (parsed.isRespondToUser) {
-      latestRespondFramePath ??= parsed.framePath;
+    if (parsed.isCompletion) {
       proofExecutionId ??= parsed.proofExecutionId;
     }
   }
 
   return (
-    explicitProofPath ??
-    (proofExecutionId ? frameByExecutionId.get(proofExecutionId) : undefined) ??
-    latestRespondFramePath ??
-    latestFramePath
+    explicitProofPath ?? (proofExecutionId ? frameByExecutionId.get(proofExecutionId) : undefined)
   );
 };

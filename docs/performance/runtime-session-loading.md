@@ -761,3 +761,74 @@ The fingerprint-migration rollout (`fbfd86dfd`, generation `deploy-20260907-0433
 replaced supervisor PID 2694 with 9572 while preserving connector PID 3006. Health recovered
 following the expected listener restart. This confirms connector adoption, not seamless
 controller replacement; the subsequent routine rollout must verify listener continuity.
+
+### Indexed task ranges and one list implementation
+
+`p1_task list` accepts schema-generated `range_start` (inclusive), `range_end` (exclusive),
+and `date_field` (`activity`, `created`, `updated`). Both Tasks board and list request the
+selected local-calendar week using UTC boundaries; moving between weeks does not depend
+on downloading all history or discovering nonempty weeks. An empty current week stays empty
+instead of silently switching to an older week. Activity is backend-owned: `lastRunAt`, falling
+back to `createdAt`. Updating metadata alone does not move a task into a newer activity week.
+
+```mermaid
+sequenceDiagram
+  participant UI as Tasks board/list
+  participant Auth as Consolidated auth/scope middleware
+  participant Tool as Canonical task list tool
+  participant Source as TaskService / FileStorageManager
+  participant SQL as SQLite worker read index
+  UI->>Auth: Explicit scope + week bounds + cursor
+  Auth->>Tool: Authorized request
+  Tool->>Source: Reconciled task snapshot
+  Note over Source: Persistent task JSON + code-owned definitions + runtime overlays
+  Tool->>SQL: Authorized snapshot identity + filters
+  Note over SQL: Index each snapshot once; reuse across ranges/pages
+  SQL-->>UI: Matching page + count + deterministic cursor
+```
+
+The worker builds a bounded temporary SQL read index (up to 32 reconciled snapshots), with
+indexes for creation, update, and activity order, including actionable-first order. It is
+rebuildable, contains no independent canonical state, and adds no persistent write amplification.
+The existing file-compatible storage interface and bundled-workspace precedence stay authoritative.
+A cold or invalidated TaskService snapshot still requires reconciliation; this change does not
+claim to eliminate that initial scan or replace the existing source-cache freshness policy.
+Filtering, counting, sorting, and keyset pagination happen in the SQLite worker. Cursors bind
+to the scope, range, search, status, and date ordering; task ID deterministically breaks date ties.
+Cancelled UI queries cannot publish stale pages, and range keys cannot reuse all-history persisted data.
+
+Removed the duplicate task-list branch in `remote-access-workspace-task-fast-path.ts`: it ignored
+range filters and separately hydrated session metadata. Lists now use the same canonical tool
+implementation through the existing authenticated execution path.
+
+Real local hosted validation distinguished 13 prior-week tasks from the full 29-task scope;
+other employee scopes returned their own counts (including zero), with the known missing-agent
+registration isolated. Prior-week board/list navigation excluded the current-week task and used
+explicit range query keys. Supporting checks covered both Node SQLite and better-sqlite3, range
+boundaries, stable cursor ordering, and rejection of a cursor used with a different scope.
+The focused hook check and lint passed; the API graph check reports unrelated existing typing
+errors in `session-resource-links.ts` and no errors in the changed task/index code.
+
+The preceding routine rollout retained supervisor PID 9572 and connector PID 3006, with 21 managed
+health samples and zero failures. Production progressive loading published its first fresh 100-row
+page at approximately 4.3 seconds in the measured run. The new date-range query still requires its
+own canary timing check. The new separately loaded index module is copied into packaged worker
+artifacts and included in the supervisor fingerprint, so this worker-code upgrade correctly
+requires a controller restart; its listener gap is not claimed to be eliminated.
+
+### Completion evidence on task cards
+
+Task board/list thumbnails now use explicit task/run proof or evidence referenced by a
+completion tool call. They no longer choose the latest desktop/browser frame, a session's
+ambient preview, or the input image attached when a task was created. Without explicit proof,
+the card omits its thumbnail. Legacy explicit completion image links in task records remain
+renderable, and session-scoped asset paths retain their original agent/session scope.
+Compact task lists preserve the small latest-run proof record while omitting workflow snapshots
+and logs; no per-card run hydration is added. Both views share the proof resolver.
+
+Local proof validation used the existing completed AGLE-12 task in the Aug 23–29 board:
+its explicit completion image rendered at natural width 877; cards without completion proof
+had no thumbnail. Browser capture execution `fd6e88a1-398e-49f8-ae30-7d752ba131a7`
+shows the real hosted product. The same page's prior-week list excluded the current task;
+returning to Sep 6–12 restored it. Local proxy aliases can point at the same runtime, so
+repeated employee copies in this local check are not a production multi-device load claim.

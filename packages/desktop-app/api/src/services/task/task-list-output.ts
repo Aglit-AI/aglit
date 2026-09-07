@@ -8,8 +8,23 @@ import type { Task } from '@aglit-ai/types';
  */
 export const compactTaskForList = (task: Task): Task => {
   if (!task.latestRun) return task;
-  const { latestRun: _latestRun, ...summary } = task;
-  return summary as Task;
+  const { latestRun, ...summary } = task;
+  const run = latestRun as Record<string, unknown>;
+  if (!run.proof && !run.proofFramePath && !run.proofThumbnailPath) return summary as Task;
+  // Completion proof belongs in the list response; workflow snapshots and logs do not.
+  return {
+    ...summary,
+    latestRun: {
+      id: run.id,
+      taskId: run.taskId,
+      status: run.status,
+      startedAt: run.startedAt,
+      finishedAt: run.finishedAt,
+      proof: run.proof,
+      proofFramePath: run.proofFramePath,
+      proofThumbnailPath: run.proofThumbnailPath,
+    },
+  } as Task;
 };
 
 export const compactTasksForList = (tasks: Task[]): Task[] => tasks.map(compactTaskForList);

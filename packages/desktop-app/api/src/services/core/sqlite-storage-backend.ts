@@ -1,9 +1,18 @@
+import type { TaskListPage, TaskListQuery } from './task-list-query';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { PathManager } from '../../utils/path-manager';
 
-type StorageOperation = 'get' | 'put' | 'delete' | 'list' | 'entries' | 'health' | 'task-runtime';
+type StorageOperation =
+  | 'get'
+  | 'put'
+  | 'delete'
+  | 'list'
+  | 'entries'
+  | 'health'
+  | 'task-runtime'
+  | 'task-list';
 
 type PendingRequest = {
   resolve: (value: unknown) => void;
@@ -197,6 +206,22 @@ export class SqliteStorageBackend {
   async entries<T>(namespace: string, prefix?: string): Promise<Array<[string, T]>> {
     const rows = (await this.request('entries', namespace, { prefix })) as Array<[string, string]>;
     return rows.map(([key, value]) => [key, JSON.parse(value) as T]);
+  }
+
+  private readonly taskSnapshots = new WeakMap<object, string>();
+  private nextTaskSnapshot = 0;
+
+  async queryTaskList<T>(tasks: T[], query: TaskListQuery): Promise<TaskListPage<T>> {
+    let snapshot = this.taskSnapshots.get(tasks);
+    if (!snapshot) {
+      snapshot = String(++this.nextTaskSnapshot);
+      this.taskSnapshots.set(tasks, snapshot);
+    }
+    const result = (await this.request('task-list', '', { snapshot, query })) as TaskListPage<T> & {
+      missingSnapshot?: boolean;
+    };
+    if (!result.missingSnapshot) return result;
+    return (await this.request('task-list', '', { snapshot, tasks, query })) as TaskListPage<T>;
   }
 
   async health(): Promise<boolean> {

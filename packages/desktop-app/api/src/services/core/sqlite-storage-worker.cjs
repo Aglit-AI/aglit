@@ -1241,8 +1241,11 @@ function executeTaskRuntime(action, payload) {
   throw new Error(`Unsupported task runtime action: ${action}`);
 }
 
+const queryTaskList = require('./sqlite-task-list-index.cjs')(database);
+
 function execute(message) {
   const { operation, namespace, legacyPath } = message;
+  if (operation === 'task-list') return queryTaskList(message);
   if (operation === 'health') {
     return database.prepare('SELECT 1 AS ok').get().ok === 1;
   }

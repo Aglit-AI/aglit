@@ -172,6 +172,10 @@ async function build() {
     );
     fs.mkdirSync(path.dirname(sqliteStorageWorkerOut), { recursive: true });
     fs.copyFileSync(sqliteStorageWorkerEntry, sqliteStorageWorkerOut);
+    fs.copyFileSync(
+      path.join(path.dirname(sqliteStorageWorkerEntry), 'sqlite-task-list-index.cjs'),
+      path.join(path.dirname(sqliteStorageWorkerOut), 'sqlite-task-list-index.cjs')
+    );
 
     console.log(`[build-electron-main] Wrote bundled Electron files to ${outDir}`);
   } catch (error) {

@@ -9,6 +9,7 @@ import { SecureImage, resolveSessionAssetSrc } from '../shared/SecureMedia';
 import { buildTaskIssueKeyMap, getTaskTriggerTags } from './TaskBoardPanel';
 import { isTaskSummaryFocused } from './taskFocus';
 import { isTaskRunActive } from './taskMetadata';
+import { resolveTaskRecordProofPath } from './taskProofPreview';
 import { getTaskDependencyIds } from './taskStatus';
 
 type TaskListPanelProps = {
@@ -116,39 +117,10 @@ const getTaskPreviewFrameSrc = (summary: P1ChatConversationSummary): string | nu
     (value): value is Record<string, unknown> =>
       Boolean(value) && typeof value === 'object' && !Array.isArray(value)
   );
-  const runFramePath = runCandidates
-    .map(run =>
-      pickString(
-        run.proofThumbnailPath,
-        run.proofFramePath,
-        run.recentPreviewFramePath,
-        run.previewFramePath,
-        run.latestPreviewFramePath,
-        run.latestFramePath,
-        run.thumbnailPath,
-        run.screenshotPath
-      )
-    )
-    .find(Boolean);
   const framePath =
-    pickString(
-      context?.proofThumbnailPath,
-      context?.proofFramePath,
-      task?.proofThumbnailPath,
-      task?.proofFramePath,
-      context?.recentPreviewFramePath,
-      context?.previewFramePath,
-      context?.latestPreviewFramePath,
-      context?.latestFramePath,
-      context?.thumbnailPath,
-      context?.screenshotPath,
-      task?.recentPreviewFramePath,
-      task?.previewFramePath,
-      task?.latestPreviewFramePath,
-      task?.latestFramePath,
-      task?.thumbnailPath,
-      task?.screenshotPath
-    ) ?? runFramePath;
+    resolveTaskRecordProofPath(task) ??
+    resolveTaskRecordProofPath(context) ??
+    runCandidates.map(resolveTaskRecordProofPath).find(Boolean);
   if (!framePath) {
     return null;
   }

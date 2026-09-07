@@ -51,7 +51,10 @@ import {
   isTaskRunActive,
 } from './taskMetadata';
 import { sanitizeTaskPresentationText } from './taskPresentation';
-import { resolvePreviewFramePathFromToolExecutions } from './taskProofPreview';
+import {
+  resolvePreviewFramePathFromToolExecutions,
+  resolveTaskRecordProofPath,
+} from './taskProofPreview';
 import {
   type TaskStatusBucket,
   getTaskDependencyIds,
@@ -278,13 +281,6 @@ const pickNonEmptyString = (...candidates: unknown[]): string | undefined => {
     }
   }
   return undefined;
-};
-
-const readStringList = (value: unknown): string[] => {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-  return value.map(item => (typeof item === 'string' ? item.trim() : '')).filter(Boolean);
 };
 
 const getChatSessionId = (summary: P1ChatConversationSummary): string => {
@@ -586,28 +582,10 @@ const getPreviewFrameSrc = (
 ): string | undefined => {
   const context = getSummaryContext(summary);
   const task = asRecord(context?.task);
-  const summaryFramePath = pickNonEmptyString(
-    context?.proofThumbnailPath,
-    context?.proofFramePath,
-    task?.proofThumbnailPath,
-    task?.proofFramePath,
-    ...readStringList(context?.recentPreviewFramePaths),
-    ...readStringList(context?.previewFramePaths),
-    context?.recentPreviewFramePath,
-    context?.previewFramePath,
-    context?.latestPreviewFramePath,
-    context?.latestFramePath,
-    context?.screenshotPath,
-    ...readStringList(task?.recentPreviewFramePaths),
-    ...readStringList(task?.previewFramePaths),
-    task?.recentPreviewFramePath,
-    task?.previewFramePath,
-    task?.latestPreviewFramePath,
-    task?.latestFramePath,
-    task?.screenshotPath
-  );
-  const activeFramePath = resolvePreviewFramePathFromToolExecutions(conversation?.toolExecutions);
-  const framePath = activeFramePath ?? summaryFramePath;
+  const framePath =
+    resolveTaskRecordProofPath(task) ??
+    resolveTaskRecordProofPath(context) ??
+    resolvePreviewFramePathFromToolExecutions(conversation?.toolExecutions);
   if (!isRenderablePreviewFramePath(framePath)) {
     return undefined;
   }

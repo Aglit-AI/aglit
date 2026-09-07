@@ -20,6 +20,7 @@ const supervisorRuntimeFiles = [
   'electron/runtime-supervisor.js',
   // FileStorageManager starts this worker separately from the bundled controller.
   'api/src/services/core/sqlite-storage-worker.cjs',
+  'api/src/services/core/sqlite-task-list-index.cjs',
 ];
 const publisherRuntimeFiles = [
   'electron/persistent-desktop-publisher.html',
