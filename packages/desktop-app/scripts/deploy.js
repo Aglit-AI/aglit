@@ -4427,6 +4427,7 @@ async function validateManagedMacBundle({ releaseDir }) {
   assertNoBundledEnvFiles({ releaseDir });
   await assertNoPersonalIdentifiers({ releaseDir });
   assertManagedMacBundlePtySpawns(getManagedMacAppPath(releaseDir));
+  assertManagedMacBundleStorageWorkerStarts(getManagedMacAppPath(releaseDir));
 }
 
 function resolveManagedMacPtyRuntime(appPath) {
@@ -4484,6 +4485,33 @@ function assertManagedMacBundlePtySpawns(appPath) {
     );
   }
   success('Managed macOS packaged PTY spawn check passed');
+}
+
+
+function assertManagedMacBundleStorageWorkerStarts(appPath) {
+  const runtime = resolveManagedMacPtyRuntime(appPath);
+  if (!runtime) throw new Error('Managed macOS bundle has no standalone Node runtime');
+  const workerPath = path.join(
+    path.dirname(runtime.nodePath), '..', 'desktop-app', 'api', 'src', 'services', 'core',
+    'sqlite-storage-worker.cjs'
+  );
+  const validationSource = [
+    "const { Worker } = require('node:worker_threads');",
+    "const worker = new Worker(process.argv[1], { workerData: { databasePath: ':memory:' } });",
+    "const timer = setTimeout(() => { console.error('Packaged storage worker timed out'); process.exitCode = 1; void worker.terminate(); }, 5000);",
+    "worker.on('error', error => { clearTimeout(timer); console.error(error.message); process.exitCode = 1; });",
+    "worker.on('message', message => {",
+    "  if (message.ready) worker.postMessage({ id: 1, operation: 'health' });",
+    "  else if (message.id === 1) { clearTimeout(timer); process.exitCode = message.result === true ? 0 : 1; void worker.terminate(); }",
+    "});",
+  ].join('\n');
+  const result = spawnSync(runtime.nodePath, ['-e', validationSource, workerPath], {
+    encoding: 'utf8', timeout: 7000, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  if (result.status !== 0) {
+    throw new Error(`Managed macOS packaged storage worker failed: ${String(result.stderr || result.error || result.status).trim()}`);
+  }
+  success('Managed macOS packaged storage worker health check passed');
 }
 
 function isManagedFastPathEligible(changedFiles) {
