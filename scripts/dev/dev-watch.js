@@ -15,6 +15,7 @@ const net = require('net');
 const { spawn, spawnSync, execSync } = require('child_process');
 const path = require('path');
 const chokidar = require('chokidar');
+const { acquireDevRuntimeOwner } = require('./dev-runtime-owner');
 
 function resolveDevLogDir() {
   if (process.env.AGLIT_DEV_LOG_DIR) {
@@ -989,6 +990,12 @@ function cleanupDevPorts() {
 }
 
 async function main() {
+  const ownership = await acquireDevRuntimeOwner();
+  if (!ownership.acquired) {
+    log(`Development runtime already owned by another dev watcher; reuse the existing stack. No builds or port cleanup were started.`, colors.yellow);
+    devLogStream.end();
+    return;
+  }
   log('Starting Development Watch with Dependency Management', colors.bright);
   if (DESKTOP_ONLY_MODE) {
     log(
