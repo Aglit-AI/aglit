@@ -69,14 +69,13 @@ describe('preferDevClientLocalSurfaceHost', () => {
     );
   });
 
-  it('keeps the public HTTPS surface on physical iOS', () => {
+  it('preserves the configured local HTTPS surface', () => {
     assert.equal(
       preferDevClientLocalSurfaceHost({
         isDev: true,
-        hostUrl: 'https://app.aglit.ai/',
-        keepPublicSurface: true,
+        hostUrl: 'https://app.aglit.dev',
       }),
-      'https://app.aglit.ai'
+      'https://app.aglit.dev'
     );
   });
 });

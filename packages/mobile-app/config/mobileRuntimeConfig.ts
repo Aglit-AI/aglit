@@ -222,8 +222,6 @@ const resolveRemoteSurfaceHostUrl = (remoteAccessApiUrl: string, appHostUrl: str
           normalizeDevLoopbackHost(normalizeLocalhostForAndroid(value))
         ),
         localSurfaceHostUrl: localAppPublicOriginOverride,
-        // WKWebView cannot load USB NCM 169.254 or IPv6 literals (-1003/-1004).
-        keepPublicSurface: isPhysicalIos,
       }),
       usbTunnelHost: isPhysicalIos ? undefined : resolveIosUsbTunnelHost(),
     });

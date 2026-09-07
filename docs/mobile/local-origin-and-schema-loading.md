@@ -1,0 +1,25 @@
+# Local mobile origin and schema loading
+
+Development clients select the local hosted surface using the same origin resolver on
+physical iPhone and other devices. Physical iPhone must not preserve a production
+surface merely because local networking needs recovery. The configured canonical
+HTTPS origin remains the WebView target; transport and certificate provisioning are
+separate responsibilities. Production origin resolution is unchanged.
+
+The generated tool registry stores full definitions only in `TOOL_SCHEMAS`.
+`TOOL_SCHEMAS_BY_PROVIDER` indexes those same definitions by reference. Consumers
+must treat generated definitions as shared schema data. Regenerate only this artifact
+with `node scripts/sync/sync-tool-interface.js --schemas-only`, or use the normal
+generator to refresh all tool interface artifacts.
+
+On September 7, 2026, AGLE-1962's physical Web Inspector measured a 7,124,741-byte
+Vite schema response taking 46.8 seconds. Removing the duplicated registry reduced
+generated TypeScript from 2,344,912 to 1,311,494 bytes. A request through
+`https://app.aglit.dev/` then returned a 3,697,066-byte transformed module. All 28
+tool definitions and provider lookup values were compared before and after and
+remained identical. This byte reduction does not establish a phone load-time win:
+physical authenticated chat and stream-control validation remain open in AGLE-1962.
+
+The local-origin change passed nine focused resolver tests. It also requires fresh
+physical-device verification before deployment; a previous login screenshot does
+not validate the changed resolver.

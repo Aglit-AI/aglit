@@ -22,12 +22,8 @@ export const preferDevClientLocalSurfaceHost = (input: {
   isDev: boolean;
   hostUrl: string;
   localSurfaceHostUrl?: string;
-  keepPublicSurface?: boolean;
 }): string => {
   const trimmedHostUrl = input.hostUrl.trim();
-  if (input.keepPublicSurface) {
-    return (trimmedHostUrl || 'https://app.aglit.ai').replace(/\/+$/, '');
-  }
   if (!trimmedHostUrl) {
     const localSurfaceHostUrl =
       input.localSurfaceHostUrl?.trim() || DEFAULT_DEV_CLIENT_LOCAL_SURFACE_HOST;

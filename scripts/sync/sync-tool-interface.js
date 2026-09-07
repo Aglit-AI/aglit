@@ -571,7 +571,6 @@ const generateToolSchemas = () => {
   const allTools = {};
   const runtimeTools = {};
   const providerSchemas = {};
-  const providerRuntimeSchemas = {};
   const allDefs = {}; // Collect all $defs from all files
 
   /**
@@ -1006,11 +1005,7 @@ const generateToolSchemas = () => {
       if (!providerSchemas[providerName]) {
         providerSchemas[providerName] = {};
       }
-      if (!providerRuntimeSchemas[providerName]) {
-        providerRuntimeSchemas[providerName] = {};
-      }
       providerSchemas[providerName][toolId] = allTools[toolId];
-      providerRuntimeSchemas[providerName][toolId] = runtimeTools[toolId];
     }
   }
 
@@ -1202,7 +1197,13 @@ const generateToolSchemas = () => {
     '/**',
     ' * Schema map organized by provider.',
     ' */',
-    `export const TOOL_SCHEMAS_BY_PROVIDER: Record<string, Record<string, ToolSchemaDefinition>> = ${JSON.stringify(providerRuntimeSchemas, null, 2)};`,
+    'export const TOOL_SCHEMAS_BY_PROVIDER: Record<string, Record<string, ToolSchemaDefinition>> = {',
+    ...Object.entries(providerSchemas).map(([provider, tools]) =>
+      `  ${JSON.stringify(provider)}: { ${Object.keys(tools)
+        .map(toolId => `${JSON.stringify(toolId)}: TOOL_SCHEMAS[${JSON.stringify(toolId)}]`)
+        .join(', ')} },`
+    ),
+    '};',
     '',
     '/**',
     ' * Get the schema definition for a tool by ID.',
@@ -1435,6 +1436,10 @@ ${entries.join('\n')}
 };
 
 const run = () => {
+  if (process.argv.includes('--schemas-only')) {
+    generateToolSchemas();
+    return;
+  }
   generateOutputs();
   const allTools = generateToolSchemas();
   generateToolClient(allTools);
