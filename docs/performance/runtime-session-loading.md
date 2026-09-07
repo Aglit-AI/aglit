@@ -919,13 +919,25 @@ sequenceDiagram
     end
 ```
 
-Fleet verification at this point: Agle and Lucas run `c52249000421`; Milly, Miki,
-and Mike run `a676f96fa168`. Each active Mac build was independently read through
-its supervisor and generation health endpoint; all five report capture readiness
-and the cleanup guard. Eglit and Iris run `dcf9a8e60c37` and passed Windows install, runtime, display,
-and public-access gates. Iris required a graceful VM shutdown to restore the
-expected Hyper-V display configuration. Brian remains pending a signed full-bundle
-install because its guest lacks a signing identity.
+Final fleet verification (2026-09-07): all eight stable device aliases returned
+HTTP 200 with `status=ok`. Each Mac's active build was independently read through
+its supervisor and generation health endpoint; all six report capture readiness
+and the promotion cleanup guard. Both Windows running APIs reported the expected
+build, and their installed SQLite worker dependencies were verified.
+
+| Devices | Active build | Verification |
+| --- | --- | --- |
+| Agle, Lucas, Brian | `c52249000421` | Main/remote runtime, capture, supervisor guard, stable alias |
+| Milly, Miki, Mike | `a676f96fa168` | Main/remote runtime, capture, supervisor guard, stable alias |
+| Eglit, Iris | `dcf9a8e60c37` | Runtime build, installer/display gates, SQLite dependencies, stable alias |
+
+Iris required a graceful VM shutdown to restore the expected Hyper-V display
+configuration. Lucas required a full bundle to restore its missing executable.
+Brian used an already-signed full bundle because its guest lacked a signing
+identity, and its final exact promotion passed as
+`deploy-20260907-070743-tahoe-base`. Both Lucas and Brian's previously failing
+stable aliases recovered to HTTP 200. The final health snapshot is recorded at
+`/tmp/aglit-all-devices-final-health.json` on the deployment machine.
 
 Post-deploy production validation used the real Agle workspace Tasks route. It
 rendered ten visible task tickets, and observed tool requests returned HTTP 200;
