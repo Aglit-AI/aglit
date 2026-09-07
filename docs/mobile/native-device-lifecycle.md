@@ -44,3 +44,16 @@ Home is visibly confirmed by `646eac6a-ebb1-492f-a6c9-3661f9b8f36c`; normal laun
 `ab245b94-3268-49af-ab4e-a573d7440a3f` returns the original app PID `52872`;
 capture `1604df17-6d4b-41a1-9cdc-2555bcfea4af` shows the same chat and draft after
 return. Root inspected all three frames. Stream-control acceptance is still open.
+
+## Selector clicks
+
+Native accessibility selectors now use Appium's native `elementClick` via
+`appium_gesture` with an explicit element ID. The bridge no longer turns that
+identity into a WDA rectangle center and a synthetic coordinate tap. Explicit
+coordinate requests still use coordinates; WebView selectors retain their
+existing context-aware element click. All 15 focused Appium tests pass.
+
+Physical dispatch `291f4278-8b3b-4ac7-a2fa-e41ee6475f0c` confirmed the installed
+helper used the native element-click path. The following capture still showed
+the clipped stream/chat layout, so this is not proof of successful viewer
+expansion. AGLE-1962 continues the actual layout/hit-testing and input checks.

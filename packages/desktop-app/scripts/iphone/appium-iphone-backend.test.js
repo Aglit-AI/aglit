@@ -67,7 +67,13 @@ test('routes warm coordinate taps through logical Appium points and keyboard act
     client,
     fetch: async (url, init) => {
       fetchCalls.push({ url, init });
-      return { ok: true, status: 200, async json() { return { value: null }; } };
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return { value: null };
+        },
+      };
     },
     bootstrapWda: async () => {
       throw new Error('warm session should not bootstrap');
@@ -188,26 +194,15 @@ test('taps accessibility elements through their explicit Appium element identity
       },
     },
     {
-      name: 'appium_perform_actions',
+      name: 'appium_gesture',
       args: {
-        actions: [
-          {
-            type: 'pointer',
-            id: 'finger1',
-            parameters: { pointerType: 'touch' },
-            actions: [
-              { type: 'pointerMove', duration: 0, x: 311, y: 170, origin: 'viewport' },
-              { type: 'pointerDown', button: 0 },
-              { type: 'pause', duration: 100 },
-              { type: 'pointerUp', button: 0 },
-            ],
-          },
-        ],
+        action: 'tap',
+        elementUUID: 'element-456',
         sessionId: 'session-1',
       },
     },
   ]);
-  assert.equal(fetchCalls.length, 1);
+  assert.equal(fetchCalls.length, 0);
 });
 
 test('targets labelled and explicitly selected web controls in their WebView context', async () => {
@@ -331,11 +326,11 @@ test('targets labelled and explicitly selected web controls in their WebView con
     text: 'physical marker',
   });
   assert.equal(setValueResult.ok, true);
-  assert.equal(calls.some(call => call.name === 'appium_set_value'), false);
   assert.equal(
-    fetchCalls.at(-1).url,
-    'http://127.0.0.1:9100/session/session-1/execute/sync'
+    calls.some(call => call.name === 'appium_set_value'),
+    false
   );
+  assert.equal(fetchCalls.at(-1).url, 'http://127.0.0.1:9100/session/session-1/execute/sync');
   const executeBody = JSON.parse(fetchCalls.at(-1).options.body);
   assert.deepEqual(executeBody.args, [
     'css selector',
@@ -411,7 +406,7 @@ test('dismisses the software keyboard through the Appium mobile keyboard command
   ]);
 });
 
-test('repairs a failed Appium session once on the same device', async () => {
+test('repairs an explicitly rejected Appium session once on the same device', async () => {
   let tapCalls = 0;
   const invalidations = [];
   const backend = new AppiumIphoneBackend({
@@ -419,7 +414,7 @@ test('repairs a failed Appium session once on the same device', async () => {
       async callTool(name) {
         assert.equal(name, 'appium_perform_actions');
         tapCalls += 1;
-        if (tapCalls === 1) throw new Error('read ECONNRESET');
+        if (tapCalls === 1) throw new Error('invalid session id');
         return { content: [{ type: 'text', text: 'ok' }] };
       },
     },
@@ -453,10 +448,8 @@ test('repairs a failed Appium session once on the same device', async () => {
   assert.equal(result.ok, true);
   assert.equal(result.sessionId, 'session-2');
   assert.equal(tapCalls, 2);
-  assert.deepEqual(invalidations, [
-    { udid: 'phone-1', options: { resetProxy: true } },
-  ]);
-  assert.match(backend.lastRecoveries.get('phone-1').error, /ECONNRESET/);
+  assert.deepEqual(invalidations, [{ udid: 'phone-1', options: { resetProxy: true } }]);
+  assert.match(backend.lastRecoveries.get('phone-1').error, /invalid session/);
 });
 
 test('keeps an idle physical session warm without changing device state', async () => {
@@ -530,4 +523,47 @@ test('preserves an idle session when WDA recovers after the short keepalive prob
   ]);
   assert.equal(backend.sessions.get('phone-1').sessionId, 'session-1');
   assert.equal(backend.lastRecoveries.has('phone-1'), false);
+});
+
+test('Home backgrounds indefinitely through native lifecycle while volume remains a hardware key', async () => {
+  const calls = [];
+  const backend = new AppiumIphoneBackend({
+    client: {
+      async callTool(name, args) {
+        calls.push({ name, args });
+        return { content: [{ type: 'text', text: 'ok' }] };
+      },
+    },
+  });
+  backend.sessions.set('phone', { sessionId: 'session', bundleId: 'ai.aglit.mobile' });
+  await backend.execute('phone', { action: 'key', key: 'HOME' });
+  await backend.execute('phone', { action: 'key', key: 'VOLUME_UP' });
+  assert.deepEqual(calls, [
+    {
+      name: 'appium_app_lifecycle',
+      args: { action: 'background', seconds: -1, sessionId: 'session' },
+    },
+    { name: 'appium_mobile_press_key', args: { key: 'VOLUME_UP', sessionId: 'session' } },
+  ]);
+});
+
+test('does not replay input with an unknown outcome or destroy its session after a socket failure', async () => {
+  const backend = new AppiumIphoneBackend({ bootstrapWda: async () => ({ ok: true }) });
+  let attempts = 0;
+  let invalidated = false;
+  backend.executeOnce = async () => { attempts++; throw new Error('read ECONNRESET'); };
+  backend.invalidate = async () => { invalidated = true; };
+  await assert.rejects(backend.executeWithRecovery('phone', { action: 'tap', x: 10, y: 20 }), /result is unknown.*not replayed/);
+  assert.equal(attempts, 1);
+  assert.equal(invalidated, false);
+});
+
+test('read-only capture can recover a broken connection within the same device', async () => {
+  const backend = new AppiumIphoneBackend({ bootstrapWda: async () => ({ ok: true }) });
+  let attempts = 0;
+  backend.executeOnce = async () => { if (++attempts === 1) throw new Error('read ECONNRESET'); return { ok: true }; };
+  backend.invalidate = async () => {};
+  backend.startSession = async () => {};
+  assert.deepEqual(await backend.executeWithRecovery('phone', { action: 'screenshot' }), { ok: true });
+  assert.equal(attempts, 2);
 });

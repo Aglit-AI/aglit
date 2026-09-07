@@ -77,31 +77,6 @@ class AppiumIphoneBackend {
     this.keepAliveTimer.unref?.();
   }
 
-  async requestWda(session, method, pathname, body) {
-    const response = await this.fetch(`http://127.0.0.1:${session.port}${pathname}`, {
-      method,
-      ...(body === undefined
-        ? {}
-        : {
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(body),
-          }),
-    });
-    let payload = null;
-    try {
-      payload = await response.json();
-    } catch {
-      // Preserve the HTTP status below when WDA closes an error response without JSON.
-    }
-    const wdaError = payload?.value?.error;
-    if (!response.ok || wdaError) {
-      throw new Error(
-        payload?.value?.message || payload?.message || wdaError || `WDA request failed (${response.status})`
-      );
-    }
-    return payload?.value ?? payload;
-  }
-
   async requestAppium(session, method, pathname, body) {
     const response = await this.fetch(`${APPIUM_SERVER_URL}${pathname}`, {
       method,
@@ -204,29 +179,9 @@ class AppiumIphoneBackend {
     );
   }
 
-  async resolveTapPoint(session, payload) {
-    let x = Number(payload.x);
-    let y = Number(payload.y);
-    if (payload.elementUUID) {
-      if (!session.wdaSessionId) {
-        throw new Error('invalid session: WDA session identity is unavailable');
-      }
-      const encodedWdaSessionId = encodeURIComponent(session.wdaSessionId);
-      const encodedElementId = encodeURIComponent(payload.elementUUID);
-      const rect = await this.requestWda(
-        session,
-        'GET',
-        `/session/${encodedWdaSessionId}/element/${encodedElementId}/rect`
-      );
-      if (
-        !rect ||
-        !['x', 'y', 'width', 'height'].every(key => Number.isFinite(Number(rect[key])))
-      ) {
-        throw new Error('WDA did not return a valid element rectangle');
-      }
-      x = Number(rect.x) + Number(rect.width) / 2;
-      y = Number(rect.y) + Number(rect.height) / 2;
-    }
+  resolveTapPoint(payload) {
+    const x = Number(payload.x);
+    const y = Number(payload.y);
     if (!Number.isFinite(x) || !Number.isFinite(y)) {
       throw new Error('tap requires numeric WDA point coordinates');
     }
@@ -460,6 +415,15 @@ class AppiumIphoneBackend {
       return await this.executeOnce(udid, payload);
     } catch (firstError) {
       if (!isRecoverableSessionError(firstError)) throw firstError;
+      const readOnly = payload.action === 'screenshot' || payload.action === 'source';
+      const rejectedSession = /invalid session|session (?:does not exist|not found)/i.test(
+        firstError?.message || String(firstError)
+      );
+      if (!readOnly && !rejectedSession) {
+        throw new Error(
+          `iPhone ${payload.action} result is unknown after a connection failure; it was not replayed. Inspect the current device before issuing more input. ${firstError?.message || firstError}`
+        );
+      }
       const previousBundleId = this.sessions.get(udid)?.bundleId || payload.bundleId;
       this.lastRecoveries.set(udid, {
         at: new Date().toISOString(),
@@ -611,10 +575,13 @@ class AppiumIphoneBackend {
         // The WebView-context gesture already completed and the native context
         // was restored above.
       } else if (elementUUID) {
-        const point = await this.resolveTapPoint(session, { elementUUID });
-        result = await this.performTouchTap(session, point);
+        result = await this.client.callTool('appium_gesture', {
+          action: 'tap',
+          elementUUID,
+          sessionId: session.sessionId,
+        });
       } else {
-        const point = await this.resolveTapPoint(session, { x: payload.x, y: payload.y });
+        const point = this.resolveTapPoint(payload);
         result = await this.performTouchTap(session, point);
       }
     } else if (payload.action === 'longPress') {
@@ -750,10 +717,20 @@ class AppiumIphoneBackend {
         sessionId: session.sessionId,
       });
     } else if (payload.action === 'key') {
-      result = await this.client.callTool('appium_mobile_press_key', {
-        key: payload.key,
-        sessionId: session.sessionId,
-      });
+      // Physical Home can acknowledge without leaving the foreground app on
+      // Face ID iPhones. Native backgroundApp performs the system transition;
+      // -1 prevents Appium from automatically bringing the app back after 5s.
+      result =
+        payload.key === 'HOME'
+          ? await this.client.callTool('appium_app_lifecycle', {
+              action: 'background',
+              seconds: -1,
+              sessionId: session.sessionId,
+            })
+          : await this.client.callTool('appium_mobile_press_key', {
+              key: payload.key,
+              sessionId: session.sessionId,
+            });
     } else if (payload.action === 'hideKeyboard') {
       result = await this.client.callTool('appium_mobile_keyboard', {
         action: 'hide',
