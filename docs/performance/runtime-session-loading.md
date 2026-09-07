@@ -188,3 +188,33 @@ Additional shared-device changes:
 These changes address measured blocking and identified request amplification. They do not claim
 that every filesystem call in the desktop codebase is asynchronous or establish a production
 latency percentile without a live rollout measurement.
+
+### Canary rollout evidence — 2026-09-07 UTC
+
+User authorized immediate deployment and waived the physical-iPhone gate. Managed fast rollout
+deployed generation `deploy-20260906-224224-dev-base` to Agle only (`6274c588cc041450`),
+build fingerprint `0017d24217a1`. The packaged payload includes the conversation-search worker.
+The supervisor controller update interrupted stable health briefly (7 failed samples of 31);
+the rollout recovered and its final stable-alias health check passed.
+
+Six simultaneous typed localhost HTTP requests through the production runtime returned 200:
+chat lists took 629–632 ms on the first batch and 12–17 ms warm; searches took 35–37 ms
+initially and 11 ms warm. These are small diagnostic samples, not internet latency percentiles.
+
+The authenticated production page rendered and its WebRTC video had a live `srcObject`,
+1440×900 decoded dimensions, and advancing time from 5.296 to 31.834 seconds. The exact
+background viewer tab was closed after inspection. Proof asset:
+`/session-assets/root-agent/codex-cli-aglit/browsers/ext-codex-cli-aglit/screenshots/view-1788759989169.png`.
+Cursor interaction and simultaneous physical-device viewers remain unverified.
+
+The browser still measured device-thumbnail requests at 8.9–22.6 seconds, workspace requests
+at 5.2–5.5 seconds, and a user-global push-device request at 5.9 seconds during the post-rollout
+load. Thus the end-to-end latency issue is not fully resolved; AGLE-28 remains open.
+The thumbnail route still initiates capture on reads with a three-second capture timeout;
+capture, proxy queuing, and browser concurrency need separate timing before attributing the
+remaining delay. Do not infer that fast localhost chat reads prove every remote API is fast.
+
+Local hosted chat rendered, but its stream was initially routed to packaged port 49118 because
+the tmux environment supplied a stale explicit origin. Restarting the owned dev stack with
+`AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN=http://127.0.0.1:55218` and matching port corrected the
+runtime/proxy configuration. No persistent startup guard was added in this rollout.
