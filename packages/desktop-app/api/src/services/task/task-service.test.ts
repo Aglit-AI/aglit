@@ -275,6 +275,45 @@ describe('TaskService email trigger runtime state', () => {
     expect(afterSecondWrite?.updatedAt).toBe(afterFirstWrite?.updatedAt);
   });
 
+  it('does not retain the cancelled run detail when the same run resumes', async () => {
+    const task = await taskService.createTask({
+      name: 'Resume paused verification',
+      status: 'active',
+      workspaceId: 'ws_aglit',
+    } as any);
+    const run = {
+      id: 'resumed-verification-run',
+      startedAt: '2026-09-07T10:00:00.000Z',
+      chatSessionId: 'resumed-verification-session',
+    };
+    await taskService.recordTaskRun(task.id, {
+      ...run,
+      status: 'cancelled',
+      finishedAt: '2026-09-07T10:01:00.000Z',
+    });
+    await taskService.recordTaskRun(task.id, { ...run, status: 'running' });
+
+    const executionTask = await taskService.getTaskForExecution(task.id);
+    expect(executionTask?.latestRunStatus).toBe('running');
+    expect(executionTask?.latestRun).toBeUndefined();
+    const detail = await taskService.getTask(task.id);
+    expect(detail?.latestRun).toMatchObject({ id: run.id, status: 'running' });
+    expect(detail?.latestRun?.finishedAt).toBeUndefined();
+
+    // Existing installations can still contain the old hydrated projection.
+    await storageManager.put('tasks', `task:${task.id}`, {
+      ...executionTask,
+      latestRun: { ...run, status: 'cancelled' },
+    });
+    const fastTasks = await taskService.listTasks({
+      includeLatestRuns: false,
+      includeFastRunState: true,
+    });
+    const fastTask = fastTasks.find(candidate => candidate.id === task.id);
+    expect(fastTask?.latestRunStatus).toBe('running');
+    expect(fastTask?.latestRun).toBeUndefined();
+  });
+
   it('limits bundled managed workspace tasks to the current device workspace ids', async () => {
     const bundleRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-managed-workspaces-'));
     writeBundledWorkspace(bundleRoot, {
@@ -1048,6 +1087,33 @@ describe('TaskService email trigger runtime state', () => {
       })
     );
   });
+  it('preserves a paused task when provider teardown reports session stopped', async () => {
+    const sourceTask = await taskService.createTask({
+      name: 'Verify physical stream control',
+      status: 'active',
+      workspaceId: 'ws_aglit',
+    } as any);
+    await taskService.ensureTaskForChatSession({
+      taskId: sourceTask.id,
+      sessionId: 'paused-provider-session',
+      agentId: 'aglit-agle-agent',
+      workspaceId: 'ws_aglit',
+      title: sourceTask.name,
+    });
+    await taskService.updateTask(sourceTask.id, { status: 'paused' });
+
+    const updated = await taskService.applyChatSessionTaskLifecycleEvent(
+      'paused-provider-session',
+      'session_stopped',
+      'Session stopped by user before completion.'
+    );
+
+    expect(updated?.status).toBe('paused');
+    const persisted = await taskService.getTask(sourceTask.id);
+    expect(persisted?.status).toBe('paused');
+    expect(persisted?.resolution).toBeUndefined();
+  });
+
   it('does not apply session lifecycle events when several tasks share the session', async () => {
     const first = await taskService.createTask({
       name: 'First shared-session objective',

@@ -1972,13 +1972,18 @@ export class TaskService {
           resolution: 'completed',
           resolutionNote: latestUpdate ?? 'The agent delivered its final response.',
         });
-      case 'session_stopped':
+      case 'session_stopped': {
+        const currentTask = await this.resolveTaskBySessionId(sessionId);
+        // Pausing a task also stops its provider. That process teardown must
+        // not turn the persisted pause into terminal cancellation.
+        if (currentTask?.status === 'paused') return currentTask;
         return this.syncChatSessionTaskMetadata(sessionId, {
           latestUpdate,
           status: 'completed',
           resolution: 'cancelled',
           resolutionNote: latestUpdate ?? 'Session stopped by user before completion.',
         });
+      }
     }
   }
 
@@ -2169,6 +2174,10 @@ export class TaskService {
   }
 
   private async attachFastRunState(task: Task): Promise<Task> {
+    // Older writes persisted hydrated detail responses. The fast projection must
+    // never expose that stale nested run alongside current run summary fields.
+    const { latestRun: _storedLatestRun, ...taskWithoutRun } = task;
+    task = taskWithoutRun as Task;
     if (!this.shouldAttachFastRunState(task)) {
       return task;
     }
@@ -3987,8 +3996,9 @@ export class TaskService {
     const managedTask = await isManagedTaskId(this.storageManager, canonicalTaskId);
     let updatedTask: Task;
     if (!managedTask) {
+      const { latestRun: _hydratedLatestRun, ...taskWithoutRun } = task;
       updatedTask = {
-        ...task,
+        ...taskWithoutRun,
         lastRunAt: recordedLastRunAt,
         latestRunStatus: run.status,
         latestRunStartedAt: run.startedAt,
