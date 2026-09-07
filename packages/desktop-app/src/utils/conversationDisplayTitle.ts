@@ -63,9 +63,14 @@ export const softenConversationTitleCaps = (title?: string | null): string => {
 
 const CONTINUATION_TITLE_PATTERN =
   /^(?:continue\b|resume on the\b|you are continuing\b|acknowledge this continuation\b|continuation-e2e-)/i;
+const INTERNAL_BROWSER_ACTION_TITLE_PATTERN =
+  /^(?:p1_browser(?:\s|$)|(?:🖱️\s*)?clicked(?:\s+selector\b|\s+at\b|\s+\d+(?:\s+\d+)*\b|\s*\()|(?:debug|debugger)\s*:)/i;
 
 export const isContinuationConversationTitle = (title?: string | null): boolean =>
   CONTINUATION_TITLE_PATTERN.test(title?.trim() ?? '');
+
+export const isInternalBrowserActionTitle = (title?: string | null): boolean =>
+  INTERNAL_BROWSER_ACTION_TITLE_PATTERN.test(title?.trim() ?? '');
 
 export const isGenericConversationTitle = (title?: string | null): boolean => {
   const normalized = title?.trim() ?? '';
@@ -76,7 +81,8 @@ export const isGenericConversationTitle = (title?: string | null): boolean => {
   if (
     GENERIC_TITLES.has(lower) ||
     lower.startsWith('chat with ') ||
-    isContinuationConversationTitle(normalized)
+    isContinuationConversationTitle(normalized) ||
+    isInternalBrowserActionTitle(normalized)
   ) {
     return true;
   }
@@ -247,7 +253,7 @@ export const formatTaskConversationTitle = (taskLabel: string, title: string): s
   }
   if (normalizedLabel) {
     const prefixedTitlePattern = new RegExp(
-      `^${normalizedLabel.replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&')}(?::|\\s+-\\s+|\\s+)`,
+      `^${normalizedLabel.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&')}(?::|\\s+-\\s+|\\s+)`,
       'i'
     );
     if (prefixedTitlePattern.test(normalizedTitle)) {

@@ -12051,37 +12051,13 @@ export class AgentManagementService {
     }
   }
 
-  private resolveProviderAndModelForSession(sessionPath: string): {
-    provider: string;
-    model: string | null;
-  } {
-    // Session config is stored in session-config.json, not metadata.json
-    const configPath = path.join(sessionPath, 'session-config.json');
-    let provider = 'claude';
-    let model: string | null = null;
-    if (fs.existsSync(configPath)) {
-      try {
-        const config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
-        if (config.provider) {
-          provider = config.provider;
-        }
-        if (typeof config.model === 'string' && config.model.trim().length > 0) {
-          model = config.model.trim();
-        }
-      } catch (err) {
-        console.warn('⚠️ [AgentManagementService] Failed to read session config:', err);
-      }
-    }
-    return { provider, model };
-  }
-
   private async sendSessionResumeRequest(options: {
     agentId: string;
     sessionId: string;
     sessionPath: string;
     resumeMessage: string;
   }): Promise<void> {
-    const { agentId, sessionId, sessionPath, resumeMessage } = options;
+    const { agentId, sessionId, resumeMessage } = options;
     if (isAutomaticSessionResumptionDisabled()) {
       console.warn(
         `⏸️ [AgentManagementService] Automatic session resumption disabled; not spawning provider for ${sessionId}`
@@ -12089,40 +12065,30 @@ export class AgentManagementService {
       return;
     }
 
-    const { provider, model } = this.resolveProviderAndModelForSession(sessionPath);
-    const serverPort = process.env.SERVER_PORT || process.env.PORT || '49117';
-    const http = await import('http');
-
-    const requestBody = JSON.stringify({
-      agentId,
-      provider,
-      model,
-      query: resumeMessage,
-      sessionId,
-      suppressUserMessageLog: true,
-    });
-
-    await new Promise<void>((resolve, reject) => {
-      const req = http.request(
-        {
-          hostname: 'localhost',
-          port: parseInt(serverPort, 10),
-          path: `/chats/${encodeURIComponent(agentId)}/stream`,
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Content-Length': Buffer.byteLength(requestBody),
-          },
-        },
-        res => {
-          res.on('data', () => {});
-          res.on('end', () => resolve());
-        }
-      );
-      req.on('error', reject);
-      req.write(requestBody);
-      req.end();
-    });
+    // Recovery is another queued turn, not a separate provider-launch path. ChatTool owns
+    // native-thread selection, active-invocation checks, and durable task-run attachment.
+    const result = await this.requireToolsProviderService().executeTool(
+      'p1_chat',
+      {
+        action: 'queue_message',
+        agent_id: agentId,
+        session_id: sessionId,
+        message: resumeMessage,
+        resume_inactive_session: true,
+        focus: false,
+        x_aglit_ai_tool_reason: 'Continue session after tool recovery',
+      },
+      {
+        id: `session-recovery:${crypto.randomUUID()}`,
+        agentId,
+        sessionId,
+        hiddenFromConversation: true,
+        metadata: { recoveredProviderRestart: true },
+      }
+    );
+    if (result.isError || result._meta?.agentToolError === true) {
+      throw new Error('Session recovery could not be queued.');
+    }
   }
 
   private normalizeReasonValue(value: unknown): string | null {

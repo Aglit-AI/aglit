@@ -26,6 +26,7 @@ let recentConversationsLoadPromise: Promise<LoadRecentConversationsResult> | nul
 let recentConversationsLastRequestKey: string | null = null;
 let recentConversationsLastRequestAt = 0;
 let recentConversationsActiveScopeKey: string | null = null;
+let recentConversationsRequestGeneration = 0;
 const RECENT_CONVERSATIONS_REQUEST_DEDUPE_MS = 750;
 const RECENT_CONVERSATIONS_MEMORY_CACHE_MS = 30000;
 
@@ -534,6 +535,11 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
     }
     recentConversationsLastRequestKey = requestKey;
     recentConversationsLastRequestAt = now;
+    const requestGeneration = ++recentConversationsRequestGeneration;
+    const isCurrentRequest = () =>
+      requestGeneration === recentConversationsRequestGeneration &&
+      recentConversationsLastRequestKey === requestKey &&
+      buildRecentConversationScopeKey() === scopeKey;
 
     recentConversationsLoadPromise = (async () => {
       set({ loading: true });
@@ -544,8 +550,9 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
           normalizedOffset,
           options
         );
-        if (recentConversationsLastRequestKey !== requestKey) {
-          set({ loading: false });
+        // The same query can overlap across SSE refreshes. Query identity alone
+        // cannot distinguish an older response from the latest request.
+        if (!isCurrentRequest()) {
           return { success: false, skipped: true };
         }
         set(state => {
@@ -600,6 +607,9 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
 
         return { success: true };
       } catch (error) {
+        if (!isCurrentRequest()) {
+          return { success: false, skipped: true };
+        }
         if (isRemoteChatMode() && isUnsupportedRemotePublicHistoryError(error)) {
           set(state => ({
             summaries: normalizedOffset > 0 ? state.summaries : [],
@@ -632,7 +642,9 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
         set({ loading: false });
         return { success: false };
       } finally {
-        recentConversationsLoadPromise = null;
+        if (requestGeneration === recentConversationsRequestGeneration) {
+          recentConversationsLoadPromise = null;
+        }
       }
     })();
 

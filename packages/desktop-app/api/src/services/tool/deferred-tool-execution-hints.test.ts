@@ -6,6 +6,7 @@ import {
   buildDeferredToolExecutionRecoveryHint,
   findDeferredToolExecutionHints,
   stampDeferredToolSoftTimeout,
+  stampDeferredToolResultViewed,
 } from './deferred-tool-execution-hints';
 
 describe('deferred tool execution hints', () => {
@@ -89,4 +90,27 @@ describe('deferred tool execution hints', () => {
     expect(hint).toContain('view_tool_result');
     expect(hint).toContain(toolExecutionId);
   });
+  it.each([false, true])('removes a viewed final result from recovery hints (error=%s)', async isError => {
+    const sessionPath = path.join(tmpRoot, 'session');
+    const dir = path.join(sessionPath, 'tool-use');
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, '2026-09-07T00-00-00Z_33333333-3333-4333-8333-333333333333.json');
+    const response = { content: [{ type: 'text', text: 'Original proof and result' }], isError };
+    fs.writeFileSync(file, JSON.stringify({
+      request: { toolName: 'p1_browser' }, response, isError,
+      metadata: { deferredSoftTimeout: true, isExecuting: true },
+    }));
+    await stampDeferredToolResultViewed(file);
+    expect((await findDeferredToolExecutionHints(sessionPath)).executing).toHaveLength(1);
+    const record = JSON.parse(fs.readFileSync(file, 'utf-8'));
+    record.metadata.isExecuting = false;
+    fs.writeFileSync(file, JSON.stringify(record));
+    expect((await findDeferredToolExecutionHints(sessionPath))[isError ? 'failed' : 'completed']).toHaveLength(1);
+    await stampDeferredToolResultViewed(file);
+    expect(await findDeferredToolExecutionHints(sessionPath)).toEqual({
+      executing: [], completed: [], failed: [],
+    });
+    expect(JSON.parse(fs.readFileSync(file, 'utf-8')).response).toEqual(response);
+  });
+
 });

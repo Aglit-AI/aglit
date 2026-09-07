@@ -566,11 +566,9 @@ export class ChatTool extends ChatInvocationTool {
             ? false
             : hasProviderInvocationOwnerForSession(sessionId);
           const manuallyStopped = wasSessionUserCancelled(sessionId);
-          const explicitInactiveResume =
-            (args as { resume_inactive_session?: boolean; resumeInactiveSession?: boolean })
-              .resume_inactive_session === true ||
-            (args as { resumeInactiveSession?: boolean }).resumeInactiveSession === true;
-          const allowInactiveResume = explicitInactiveResume || Boolean(resolvedSession);
+          const explicitInactiveResume = (args as { resume_inactive_session?: boolean })
+            .resume_inactive_session;
+          const allowInactiveResume = explicitInactiveResume ?? Boolean(resolvedSession);
           const shouldResumeInactiveSession = shouldResumeInactiveChatSession({
             explicitInactiveResume,
             resolvedSessionExists: Boolean(resolvedSession),
@@ -621,7 +619,19 @@ export class ChatTool extends ChatInvocationTool {
                 : null;
             const grokResumeSessionId =
               provider === 'grok' ? extractLatestGrokSessionId(sessionPath) : null;
-            if (!hasConversationHistory) {
+            const reviewerNeedsNativeThread =
+              context?.metadata?.completionProofFollowUp === true &&
+              (provider === 'codex' || provider === 'aglit' || provider === 'grok') &&
+              !codexResumeSessionId &&
+              !grokResumeSessionId;
+            if (reviewerNeedsNativeThread) {
+              // A tool-only SDK session has timeline records but no native owner to resume.
+              // Keep feedback visible and queued; never create a competing worker for its caller.
+              console.info('[ChatTool] Reviewer feedback queued without starting a new native thread', {
+                sessionId,
+                provider,
+              });
+            } else if (!hasConversationHistory) {
               console.log(
                 `⏱️ [ChatTool] Session ${sessionId} has no conversation history; queue_message will remain queued until the next tool response`
               );

@@ -1460,6 +1460,10 @@ export function RemoteChatPage({
   );
   const [isInitialSessionSnapshotLoading, setIsInitialSessionSnapshotLoading] = useState(false);
   const [isInitialSessionSnapshotReady, setIsInitialSessionSnapshotReady] = useState(true);
+  const [initialSessionLoadError, setInitialSessionLoadError] = useState<{
+    sessionId: string;
+    message: string;
+  } | null>(null);
   const cacheHydratedRef = useRef(false);
   // Track whether signing key restoration from React Native is complete
   // This prevents session validation from racing ahead before keys are available
@@ -5336,6 +5340,7 @@ export function RemoteChatPage({
     // A concrete hosted route must not paint a placeholder as if it were authoritative history.
     // Keep the existing shell mounted while the bounded initial page hydrates.
     const shouldBlockOnInitialPreload = true;
+    setInitialSessionLoadError(null);
     setInitialSessionSnapshot(preloadSnapshot);
     setIsInitialSessionSnapshotReady(!shouldBlockOnInitialPreload);
     setIsInitialSessionSnapshotLoading(shouldBlockOnInitialPreload);
@@ -5464,7 +5469,26 @@ export function RemoteChatPage({
           return;
         }
         console.warn('[RemoteChatDebug] preload:failed', error);
-        setInitialSessionSnapshot(preloadSnapshot);
+        const retainedSnapshot = preloadSnapshot(initialSessionSnapshot);
+        if (
+          (retainedSnapshot.messages?.length ?? 0) > 0 ||
+          (retainedSnapshot.toolExecutions?.length ?? 0) > 0
+        ) {
+          // A failed refresh must not unmount an already hydrated conversation.
+          return;
+        }
+        const status =
+          typeof error === 'object' && error !== null && 'status' in error
+            ? Number((error as { status?: unknown }).status)
+            : null;
+        // A failed history read is not an empty conversation. Keep the failure scoped
+        // to this route so navigation cannot inherit another conversation's error.
+        setInitialSessionLoadError({
+          sessionId: sessionIdParam,
+          message: t(
+            status === 404 || status === 410 ? 'common.error.notFound' : 'common.error.loadFailed'
+          ),
+        });
       } finally {
         logRemoteChatDebug('preload:finally', {
           sessionIdParam,
@@ -5495,6 +5519,7 @@ export function RemoteChatPage({
     isAuditMode,
     includeFullToolDataForAudit,
     remoteNewChatLaunchGateVersion,
+    t,
   ]);
 
   // Load agent info from API if not injected (fallback).
@@ -6082,8 +6107,13 @@ export function RemoteChatPage({
   // Show error only if we have an error OR (no agent/agentId AND not in any loading/auth state)
   // Don't show error if: initializing, showing login, showing 2FA, authenticated but loading agent, or waiting for signing keys
   const isLoadingAgent = isAuthenticated && !resolvedAgentId;
+  const visibleError =
+    error ??
+    (initialSessionLoadError?.sessionId === sessionIdParam
+      ? initialSessionLoadError.message
+      : null);
   if (
-    error ||
+    visibleError ||
     (!resolvedAgentId &&
       !showLoginDialog &&
       !isInitializing &&
@@ -6101,7 +6131,7 @@ export function RemoteChatPage({
             <span className="text-2xl">⚠️</span>
           </div>
           <h1 className="text-xl font-semibold text-neutral-950">{t('common.error.loadFailed')}</h1>
-          <p className="text-sm text-neutral-600">{error || t('common.error.notFound')}</p>
+          <p className="text-sm text-neutral-600">{visibleError || t('common.error.notFound')}</p>
           <div className="pt-2">
             <button
               type="button"

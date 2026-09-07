@@ -3535,6 +3535,86 @@ describe('ChatTool', () => {
       existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
     });
 
+    it.each(['codex', 'grok'])('queues reviewer feedback for a %s tool-only session without starting a worker', async provider => {
+      const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
+      (invokeSession as jest.Mock).mockResolvedValueOnce(true);
+      mockAgentService.getAgent.mockResolvedValueOnce({
+        ...mockAgentConfig,
+        providerSettings: { chatProvider: provider, chatModel: 'gpt-5' },
+      });
+      const fsModule = jest.requireMock('fs') as typeof import('fs');
+      const existsSyncMock = fsModule.existsSync as jest.Mock;
+      const previousExistsSyncImpl = existsSyncMock.getMockImplementation();
+      existsSyncMock.mockImplementation((target: string) => {
+        if (target.includes('codex-queued-session')) {
+          return true;
+        }
+        return previousExistsSyncImpl ? previousExistsSyncImpl(target) : false;
+      });
+      mockHasSessionTimelineEntries.mockImplementation((sessionPath: string) =>
+        sessionPath.includes('codex-queued-session')
+      );
+
+      const result: CallToolResult = await chatTool.execute(
+        {
+          action: 'queue_message',
+          agent_id: 'test-agent',
+          session_id: 'codex-queued-session',
+          message: 'Continue from the timeline.',
+        } as any,
+        { agentId: 'root-agent', sessionId: 'codex-queued-session', metadata: { completionProofFollowUp: true } }
+      );
+
+      expect(invokeSession).not.toHaveBeenCalled();
+      expect(mockPendingUserMessageService.queue).toHaveBeenCalledWith(
+        'codex-queued-session', expect.any(String), expect.any(Object)
+      );
+      expect(result._meta?.resumedInactiveSession).toBe(false);
+
+      existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
+    });
+
+    it('resumes reviewer feedback in its existing native thread', async () => {
+      const provider = 'codex';
+      mockResolveCodexNativeSessionId.mockReturnValue('native-existing-thread');
+      const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
+      (invokeSession as jest.Mock).mockResolvedValueOnce(true);
+      mockAgentService.getAgent.mockResolvedValueOnce({
+        ...mockAgentConfig,
+        providerSettings: { chatProvider: provider, chatModel: 'gpt-5' },
+      });
+      const fsModule = jest.requireMock('fs') as typeof import('fs');
+      const existsSyncMock = fsModule.existsSync as jest.Mock;
+      const previousExistsSyncImpl = existsSyncMock.getMockImplementation();
+      existsSyncMock.mockImplementation((target: string) => {
+        if (target.includes('codex-queued-session')) {
+          return true;
+        }
+        return previousExistsSyncImpl ? previousExistsSyncImpl(target) : false;
+      });
+      mockHasSessionTimelineEntries.mockImplementation((sessionPath: string) =>
+        sessionPath.includes('codex-queued-session')
+      );
+
+      const result: CallToolResult = await chatTool.execute(
+        {
+          action: 'queue_message',
+          agent_id: 'test-agent',
+          session_id: 'codex-queued-session',
+          message: 'Continue from the timeline.',
+        } as any,
+        { agentId: 'root-agent', sessionId: 'codex-queued-session', metadata: { completionProofFollowUp: true } }
+      );
+
+      expect(invokeSession).toHaveBeenCalledWith(expect.objectContaining({ codexResumeSessionId: 'native-existing-thread' }));
+      expect(mockPendingUserMessageService.queue).toHaveBeenCalledWith(
+        'codex-queued-session', expect.any(String), expect.any(Object)
+      );
+      expect(result._meta?.resumedInactiveSession).toBe(true);
+
+      existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
+    });
+
     it('should handle queue service errors gracefully', async () => {
       mockPendingUserMessageService.queue.mockImplementationOnce(() => {
         throw new Error('Queue service unavailable');

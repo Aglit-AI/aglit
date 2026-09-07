@@ -4,7 +4,7 @@ describe('shouldResumeInactiveChatSession', () => {
   it('resumes a resolved inactive session without the hidden resume flag', () => {
     expect(
       shouldResumeInactiveChatSession({
-        explicitInactiveResume: false,
+        explicitInactiveResume: undefined,
         resolvedSessionExists: true,
         hasRunningInvocation: false,
         manuallyStopped: false,
@@ -12,9 +12,20 @@ describe('shouldResumeInactiveChatSession', () => {
     ).toBe(true);
   });
 
+  it('honors queue-only requests for a resolved inactive session', () => {
+    expect(
+      shouldResumeInactiveChatSession({
+        explicitInactiveResume: false,
+        resolvedSessionExists: true,
+        hasRunningInvocation: false,
+        manuallyStopped: false,
+      })
+    ).toBe(false);
+  });
+
   it('does not relaunch a running or manually stopped session', () => {
     const baseState = {
-      explicitInactiveResume: false,
+      explicitInactiveResume: undefined,
       resolvedSessionExists: true,
     };
 

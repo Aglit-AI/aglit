@@ -4,6 +4,10 @@ export type CodexServiceTier = 'fast' | 'flex';
 export const CODEX_SUBAGENT_HANDOFF_INSTRUCTIONS =
   'Subagent policy: do not spawn subagents. Complete the current task in this Codex thread and ' +
   'use the provided Aglit task/chat tools for workspace-visible delegation or follow-up work. ' +
+  'Session continuity: a native resume already contains the conversation and its latest checkpoint. ' +
+  'Continue the current objective directly. Do not inventory or consolidate Codex memory files ' +
+  'as startup or recovery housekeeping. Retrieve a specific missing fact from the scoped task, ' +
+  'todo, or proof record only when needed for the next action. ' +
   'Shared-checkout policy: for an existing repository, work only in the current checkout. Never ' +
   'create or reuse a git worktree, clone, alternate checkout, or task-specific repository, and ' +
   'never repoint or share node_modules across checkouts. Preserve unrelated concurrent edits. ' +

@@ -599,7 +599,7 @@ describe('CodexAdapter prepareSession', () => {
     const adapter = new CodexAdapter();
 
     expect(adapter.sanitizeArgs([], 'hello').cliArgs).toContain('features.computer_use=false');
-    expect(adapter.sanitizeArgs([], 'hello').cliArgs).toContain('features.memories=true');
+    expect(adapter.sanitizeArgs([], 'hello').cliArgs).toContain('features.memories=false');
     expect(adapter.sanitizeArgs([], 'hello').cliArgs).toContain('features.image_generation=true');
 
     const overridden = adapter.sanitizeArgs(['-c', 'features.computer_use=true'], 'hello');
@@ -607,14 +607,21 @@ describe('CodexAdapter prepareSession', () => {
     expect(overridden.cliArgs).not.toContain('features.computer_use=false');
   });
 
-  it('keeps Codex native memories enabled unless explicitly overridden', () => {
+  it('keeps native memory consolidation opt-in without changing native resume', () => {
     const adapter = new CodexAdapter();
 
-    expect(adapter.sanitizeArgs([], 'hello').cliArgs).toContain('features.memories=true');
+    expect(adapter.sanitizeArgs([], 'hello').cliArgs).toContain('features.memories=false');
 
-    const overridden = adapter.sanitizeArgs(['-c', 'features.memories=false'], 'hello');
-    expect(overridden.cliArgs.filter(arg => arg === 'features.memories=false')).toHaveLength(1);
-    expect(overridden.cliArgs).not.toContain('features.memories=true');
+    const overridden = adapter.sanitizeArgs(['-c', 'features.memories=true'], 'hello');
+    expect(overridden.cliArgs.filter(arg => arg === 'features.memories=true')).toHaveLength(1);
+    expect(overridden.cliArgs).not.toContain('features.memories=false');
+
+    const resumed = adapter.sanitizeArgs([], 'Continue the task', {
+      codexResumeSessionId: '01a07444-6503-7671-add9-141ff8d67346',
+    });
+    expect(resumed.cliArgs).toContain('features.memories=false');
+    expect(resumed.cliArgs.slice(0, 2)).toEqual(['exec', 'resume']);
+    expect(resumed.cliArgs).toContain('01a07444-6503-7671-add9-141ff8d67346');
   });
 
   it('keeps Codex native image generation enabled unless explicitly overridden', () => {
@@ -915,7 +922,7 @@ describe('CodexAdapter prepareSession', () => {
     expect(config).toContain('service_tier = "fast"');
     expect(config).toContain('tools_view_image = true');
     expect(config).toContain('computer_use = false');
-    expect(config).toContain('memories = true');
+    expect(config).toContain('memories = false');
     expect(config).toContain('shell_tool = false');
     expect(config).toContain('unified_exec = true');
     expect(config).toContain('experimental_use_exec_command_tool = false');

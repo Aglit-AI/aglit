@@ -4626,6 +4626,11 @@ ${toolsList}
             executions[existingIndex] = {
               ...existing,
               ...toolRecord,
+              // Completion enriches the execution; it must not move its timeline anchor.
+              timestamp:
+                existing.timestamp.getTime() <= toolRecord.timestamp.getTime()
+                  ? existing.timestamp
+                  : toolRecord.timestamp,
               presentation: mergeToolPresentation(
                 existing.presentation,
                 toolRecord.presentation ?? {}

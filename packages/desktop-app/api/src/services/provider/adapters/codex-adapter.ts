@@ -806,7 +806,8 @@ export class CodexAdapter implements ProviderAdapter {
       /features\.memories\s*=/i.test(arg)
     );
     if (!hasMemoriesOverride) {
-      sanitizedProviderArgs.push('-c', 'features.memories=true');
+      // Aglit persists task/session memory; avoid a second per-session consolidation pipeline.
+      sanitizedProviderArgs.push('-c', 'features.memories=false');
     }
     const hasImageGenerationOverride = sanitizedProviderArgs.some(arg =>
       /features\.image_generation\s*=/i.test(arg)
@@ -1101,7 +1102,7 @@ apply_patch_freeform = false
 computer_use = ${computerUseEnabled ? 'true' : 'false'}
 hooks = ${nativeSearchEnabled ? 'true' : 'false'}
 image_generation = true
-memories = true
+memories = false
 multi_agent = false
 plugins = ${computerUseEnabled ? 'true' : 'false'}
 shell_tool = ${nativeSearchEnabled ? 'true' : 'false'}
@@ -1165,7 +1166,7 @@ apply_patch_freeform = false
 computer_use = ${computerUseEnabled ? 'true' : 'false'}
 hooks = ${nativeSearchEnabled ? 'true' : 'false'}
 image_generation = true
-memories = true
+memories = false
 multi_agent = false
 plugins = ${computerUseEnabled ? 'true' : 'false'}
 shell_tool = ${nativeSearchEnabled ? 'true' : 'false'}

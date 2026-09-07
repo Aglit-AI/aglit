@@ -27,6 +27,55 @@ import {
 } from './todo-tool';
 
 describe('TodoTool', () => {
+  it.each(['completed', 'pending', 'cancelled'])(
+    'always returns available proof for %s todos',
+    async status => {
+      const proof = {
+        id: 'proof-1',
+        toolName: 'p1_browser',
+        assetUri: '/session-assets/agent-test/session-test/proofs/result.png',
+        framePath: '/session-assets/agent-test/session-test/proofs/result.png',
+        mimeType: 'image/png',
+        timestamp: 1,
+        streamId: 'browser-stream-1',
+        sourceFramePath: '/session-assets/agent-test/session-test/proofs/full-result.png',
+        boundingBox: { x: 0.1, y: 0.2, width: 0.5, height: 0.5 },
+      };
+      const todoService = {
+        list: jest
+          .fn()
+          .mockResolvedValue([
+            {
+              id: 'todo-1',
+              content: 'Verify result',
+              status,
+              type: 'todo',
+              proof,
+              cancelledReason: 'User cancelled obsolete work',
+            },
+          ]),
+        getSummary: jest.fn().mockResolvedValue({
+          total: 1,
+          pending: status === 'pending' ? 1 : 0,
+          inProgress: 0,
+          completed: status === 'completed' ? 1 : 0,
+          cancelled: 0,
+        }),
+      };
+      const tool = new TodoTool(todoService as any, {} as any);
+      const result = await tool.execute({ action: 'view' }, {
+        agentId: 'agent-test',
+        sessionId: 'session-test',
+        id: 'view-proof',
+      } as any);
+      expect(result.isError).toBe(false);
+      expect((result._meta?.result as any).items[0].proof).toMatchObject(proof);
+      expect((result.content[0] as any).text).toContain(proof.framePath);
+      if (status === 'cancelled')
+        expect((result.content[0] as any).text).toContain('User cancelled obsolete work');
+    }
+  );
+
   it('requires rendered product proof for fullscreen and other visible UI outcomes', () => {
     expect(requiresRenderedProductProof('Verify committed fullscreen fix')).toBe(true);
     expect(requiresRenderedProductProof('Run the regression unit tests')).toBe(false);
@@ -846,6 +895,75 @@ describe('TodoTool', () => {
       );
 
       expect(result.isError).toBe(false);
+      expect(todoService.markTodoDone).toHaveBeenCalled();
+      expect(notifyTodoCompleted.mock.invocationCallOrder[0]).toBeGreaterThan(
+        todoService.markTodoDone.mock.invocationCallOrder[0]
+      );
+    } finally {
+      fs.rmSync(sessionPath, { recursive: true, force: true });
+    }
+  });
+
+  it.each(['completed', 'pending'])(
+    'reports persisted %s status when the verifier returns an error',
+    async persistedStatus => {
+    const agentId = 'agent-test';
+    const sessionId = 'session-rejected-proof';
+    const todoId = 'todo-rejected-proof';
+    const sessionPath = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-rejected-proof-'));
+    const proofPath = path.join(sessionPath, 'proof.png');
+    await sharp({ create: { width: 40, height: 40, channels: 3, background: '#ffffff' } })
+      .png()
+      .toFile(proofPath);
+    const proofImageAssetUri = `/session-assets/${agentId}/${sessionId}/proof.png`;
+    const todoService = {
+      getSessionPath: jest.fn().mockReturnValue(sessionPath),
+      getItem: jest.fn().mockResolvedValue({
+        id: todoId,
+        content: 'Verify the completed dialog',
+        status: 'pending',
+        type: 'todo',
+      }),
+      markTodoDone: jest.fn().mockResolvedValue({
+        id: todoId,
+        content: 'Verify the completed dialog',
+        status: 'completed',
+        type: 'todo',
+      }),
+      list: jest.fn().mockResolvedValue([]),
+      getSummary: jest.fn().mockResolvedValue({
+        total: 1,
+        pending: 0,
+        inProgress: 0,
+        completed: 1,
+        cancelled: 0,
+      }),
+    } as any;
+    const notifyTodoCompleted = jest.fn().mockImplementation(async () => {
+      todoService.getItem.mockResolvedValue({
+        id: todoId, content: 'Verify the completed dialog', status: persistedStatus, type: 'todo',
+      });
+      return { verdict: 'error', reason: 'Tool runtime unavailable.', missingEvidence: [] };
+    });
+
+    try {
+      const tool = new TodoTool(todoService, {} as any, notifyTodoCompleted as any);
+      const result = await tool.execute(
+        {
+          action: 'mark_done',
+          todoId,
+          proof: { imageAssetUri: proofImageAssetUri },
+          completionSummary: 'Verified the completed dialog.',
+        } as any,
+        { agentId, sessionId, id: 'exec-rejected-proof' } as any
+      );
+
+      expect(result.isError).toBe(false);
+      expect((result as any)._meta.result.status).toBe(persistedStatus);
+      const text = (result.content as any[]).map(item => item.text || '').join(' ');
+      expect(text).not.toContain('Verifier reopened todo');
+      expect(text).toContain(persistedStatus === 'pending'
+        ? 'Todo is pending after review' : 'Saved todo status: completed');
       expect(todoService.markTodoDone).toHaveBeenCalled();
       expect(notifyTodoCompleted.mock.invocationCallOrder[0]).toBeGreaterThan(
         todoService.markTodoDone.mock.invocationCallOrder[0]

@@ -175,6 +175,7 @@ import {
   clearUserCancelledFlag,
   recordSessionActivity,
   clearClarificationFlag,
+  markSessionAsClarificationRequested,
   clearFinalizedFlag,
   emitEventToSession,
   extractLatestCodexSessionIdFromLog,
@@ -3756,6 +3757,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           resolveSuccessfulSystemToolInvocation(event)?.action === 'request_clarification'
         ) {
           observedProviderClarificationRequested = true;
+          markSessionAsClarificationRequested(actualSessionId);
         }
         handleSuccessfulProviderReleaseToolEvent(event, {
           sessionId: actualSessionId,

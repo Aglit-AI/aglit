@@ -34,6 +34,27 @@ describe('resolveConversationDisplayTitle', () => {
     expect(isGenericConversationTitle('New Chat')).toBe(true);
   });
 
+  it('treats browser action and debug output as internal titles', () => {
+    expect(isGenericConversationTitle('CLICKED 738 391')).toBe(true);
+    expect(isGenericConversationTitle('Clicked at (738, 391)')).toBe(true);
+    expect(isGenericConversationTitle('Debug: https://example.com')).toBe(true);
+    expect(isGenericConversationTitle('p1_browser session')).toBe(true);
+  });
+
+  it('falls back from browser action output to a real conversation title', () => {
+    expect(
+      resolveConversationDisplayTitle({
+        title: 'CLICKED 738 391',
+        sessionContext: {
+          firstUserMessage: 'Review the account settings page',
+        },
+      })
+    ).toEqual({
+      title: 'Review the account settings page',
+      hasExplicitTitle: false,
+    });
+  });
+
   it('prefers a linked task title over a later specific session retitle', () => {
     expect(
       resolveConversationDisplayTitle({
@@ -99,7 +120,8 @@ describe('resolveConversationDisplayTitle', () => {
         sessionContext: {
           ticketId: 'AGLE-2105',
           titleSource: 'agent',
-          firstUserMessage: 'To be clear if it switches tabs and changes to black, that\'s the bug...',
+          firstUserMessage:
+            "To be clear if it switches tabs and changes to black, that's the bug...",
           recentPreviewLatestMessage: 'Resume on the repaired packaged runtime.',
         },
       })

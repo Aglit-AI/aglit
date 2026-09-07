@@ -2,6 +2,7 @@ import { CallToolResult } from '@aglit-ai/types';
 import { inject, singleton, delay } from 'tsyringe';
 
 import { perfLog } from '../../utils/perf-log';
+import { attachSessionResourceLink } from './session-resource-links';
 import {
   ProviderDescriptor,
   ProviderTool,
@@ -37,8 +38,6 @@ import { areCustomToolsEnabled, isCustomToolIdentifier } from './custom-tools-fe
 import {
   appendTodoProgressHint,
   shouldAttachCompletionHints,
-  shouldRequireTodoStateCheck,
-  TODO_STATE_CHECK_REQUIRED_HINT,
   toolResultHasUnresolvedTodos,
 } from './todo-progress-hint';
 const RECOMMENDED_TOOL_STOPWORDS = new Set([
@@ -128,7 +127,13 @@ const shouldInjectPendingUserMessages = (
   args: Record<string, any> | undefined,
   context: ToolExecutionContext | undefined
 ): boolean => {
-  if (!context?.sessionId) {
+  // Session scope identifies the data being used, not the recipient of model input.
+  // Only the provider MCP transport returns this result to the owning conversation.
+  // SDK observers, UI hydration, and native-tool mirrors must leave its mailbox intact.
+  if (
+    !context?.sessionId ||
+    (context.source !== 'mcp_stdio' && context.source !== 'mcp-stdio')
+  ) {
     return false;
   }
 
@@ -136,20 +141,17 @@ const shouldInjectPendingUserMessages = (
     return false;
   }
 
-  const toolReason =
-    typeof args?.x_aglit_ai_tool_reason === 'string' ? args.x_aglit_ai_tool_reason : '';
   const hiddenFromConversation =
     context.hiddenFromConversation === true ||
     (context.metadata as Record<string, unknown> | undefined)?.hiddenFromConversation === true ||
     (args as Record<string, unknown> | undefined)?.hiddenFromConversation === true;
   const userInitiatedUiAction = args?.__userInitiated === true;
-  const uiOriginatedReason = /^UI:/i.test(toolReason.trim());
 
   // Queued user messages are model input. Hidden UI startup/refresh tools such as
   // todo loading, stream metadata upserts, and browser-stream bootstrapping should
   // never consume them, otherwise the message disappears into a hidden tool result
   // before the active provider turn can respond.
-  if (hiddenFromConversation || (userInitiatedUiAction && uiOriginatedReason)) {
+  if (hiddenFromConversation || userInitiatedUiAction) {
     return false;
   }
 
@@ -222,7 +224,6 @@ export class ToolsProviderService {
   private dependencyInjectionComplete = false;
   private refreshPromise: Promise<void> | null = null;
   private readonly resourceHintLastEmittedAtBySession = new Map<string, number>();
-  private readonly nonTodoToolCompletionsBySession = new Map<string, number>();
   private readonly RECOMMENDED_CUSTOM_TOOLS_LIMIT = 5;
 
   constructor(
@@ -668,10 +669,20 @@ export class ToolsProviderService {
         console.warn('[ToolsProviderService] Streaming interceptor error:', err);
       }
 
-      let finalResult = result;
+      let finalResult = attachSessionResourceLink(result, enrichedContext);
+
+      // A successful handoff ends this turn. Late input stays in the durable mailbox
+      // for the next native invocation; failed/skipped handoffs may still accept input.
+      const completedHandoff =
+        toolId === 'p1_system' &&
+        (args.action === 'respond_to_user' || args.action === 'request_clarification') &&
+        result.isError !== true &&
+        result._meta?.action === args.action &&
+        !result._meta?.x_aglit_tool_skipped_for_user_message;
 
       // Check for and inject pending user message
       if (
+        !completedHandoff &&
         enrichedContext?.sessionId &&
         this.pendingUserMessageService &&
         shouldInjectPendingUserMessages(toolId, args, enrichedContext)
@@ -705,7 +716,8 @@ export class ToolsProviderService {
         }
       }
 
-      if (!isQueueMessageAction) {
+      // Do not instruct another tool call after a successful native handoff.
+      if (!isQueueMessageAction && !completedHandoff) {
         const resourceHint = this.buildResourceHealthHint(enrichedContext);
         if (resourceHint) {
           const existingContent = Array.isArray(finalResult.content) ? finalResult.content : [];
@@ -727,26 +739,8 @@ export class ToolsProviderService {
           };
         }
 
-        let requiredTodoStateHint: string | undefined;
-        const todoSessionId = enrichedContext?.sessionId?.toString();
-        const todoAgentId = enrichedContext?.agentId?.toString();
-        if (todoSessionId && todoAgentId && this.sessionTodoService) {
-          if (toolId === 'p1_todo') {
-            this.nonTodoToolCompletionsBySession.set(todoSessionId, 0);
-          } else {
-            const completionCount =
-              (this.nonTodoToolCompletionsBySession.get(todoSessionId) ?? 0) + 1;
-            this.nonTodoToolCompletionsBySession.set(todoSessionId, completionCount);
-            const summary =
-              completionCount >= 4
-                ? await this.sessionTodoService.getSummary(todoAgentId, todoSessionId)
-                : null;
-            if (shouldRequireTodoStateCheck(completionCount, summary)) {
-              requiredTodoStateHint = TODO_STATE_CHECK_REQUIRED_HINT;
-              this.nonTodoToolCompletionsBySession.set(todoSessionId, 0);
-            }
-          }
-        }
+        // Completion checks belong to completion actions, not a periodic tool-count
+        // loop that forces agents to reread unchanged todos during investigation.
         const taskProgressCheckpoint = this.durableTaskRuntimeStore
           ? await resolveTaskProgressCheckpoint(this.durableTaskRuntimeStore, enrichedContext)
           : null;
@@ -769,16 +763,9 @@ export class ToolsProviderService {
         ]
           .filter((hint): hint is string => Boolean(hint))
           .join('\n\n');
-        if (
-          requiredTodoStateHint ||
-          todoProgressHint !== (finalResult._meta?.x_aglit_ai_hint as string | undefined)
-        ) {
-          const existingContent = Array.isArray(finalResult.content) ? finalResult.content : [];
+        if (todoProgressHint !== (finalResult._meta?.x_aglit_ai_hint as string | undefined)) {
           finalResult = {
             ...finalResult,
-            content: requiredTodoStateHint
-              ? [...existingContent, { type: 'text', text: requiredTodoStateHint }]
-              : existingContent,
             _meta: todoProgressHint
               ? {
                   ...finalResult._meta,

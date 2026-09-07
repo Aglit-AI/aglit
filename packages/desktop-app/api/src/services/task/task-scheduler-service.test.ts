@@ -7229,7 +7229,9 @@ describe('TaskSchedulerService chat task session routing', () => {
       ownerId: 'test-owner',
     };
     service.durableRuntime = {
+      getActiveBySessionId: jest.fn(async () => null),
       list: jest.fn(async () => [completedRun]),
+      claim: jest.fn(async () => resumedRun),
     };
     service.taskService.getTask.mockResolvedValue(task);
     service.resumeTaskRun = jest.fn(async () => resumedRun);
@@ -7244,6 +7246,38 @@ describe('TaskSchedulerService chat task session routing', () => {
       explicitContinuation: true,
       deferTick: true,
     });
+  });
+
+  it('retains the same scheduler lease when a direct reply races its queued launch', async () => {
+    const service = createService() as any;
+    service.leaseOwnerId = 'test-owner';
+    const activeRun = {
+      id: 'claimed-run', taskId: 'task', sessionId: 'session', state: 'starting',
+      ownerId: 'test-owner', leaseExpiresAt: Date.now() + 60_000, providerPid: null,
+    };
+    service.durableRuntime = { getActiveBySessionId: jest.fn(async () => activeRun) };
+    service.resumeTaskRun = jest.fn();
+    await expect(service.resumePausedTaskRunForSession('session')).resolves.toEqual({
+      taskId: 'task', runId: 'claimed-run', ownerId: 'test-owner',
+    });
+    expect(service.resumeTaskRun).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { ownerId: 'another-owner' },
+    { leaseExpiresAt: 0 },
+    { providerPid: 1234 },
+  ])('does not launch an unowned continuation when the existing lease conflicts: %j', async override => {
+    const service = createService() as any;
+    service.leaseOwnerId = 'test-owner';
+    service.durableRuntime = {
+      getActiveBySessionId: jest.fn(async () => ({
+        id: 'claimed-run', taskId: 'task', sessionId: 'session', state: 'starting',
+        ownerId: 'test-owner', leaseExpiresAt: Date.now() + 60_000, providerPid: null,
+        ...override,
+      })),
+    };
+    await expect(service.resumePausedTaskRunForSession('session')).rejects.toThrow('already owned');
   });
 
   it('rebinds a providerless recovered legacy UUID wrapper run to its delegated chat session', async () => {

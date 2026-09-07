@@ -818,6 +818,7 @@ interface SessionConversationState {
   getConversation: (sessionId: string) => SessionConversation | null;
   markConversationHydrated: (sessionId: string, hydratedAt?: number) => void;
   markMessageAsSent: (sessionId: string, clientMessageId: string) => void;
+  removeMessageByClientId: (sessionId: string, clientMessageId: string) => void;
   hasQueuedMessages: (sessionId: string) => boolean;
   getQueuedMessageCount: (sessionId: string) => number;
   removeQueuedAssistantMessages: (sessionId: string) => void;
@@ -862,6 +863,24 @@ export const useSessionConversationStore = create<SessionConversationState>()((s
         console.warn('[sessionConversationStore] updateConversation failed', error);
         return state;
       }
+    });
+  },
+  removeMessageByClientId: (sessionId, clientMessageId) => {
+    set(state => {
+      const existing = state.conversations[sessionId];
+      if (!existing || !clientMessageId) return state;
+      const messages = (existing.messages ?? []).filter(
+        message => message.clientMessageId !== clientMessageId
+      );
+      if (messages.length === (existing.messages ?? []).length) return state;
+      // Explicit rollback must bypass hydration's monotonic merge, which preserves local rows.
+      const conversations = upsertConversation(state.conversations, sessionId, {
+        ...existing,
+        messages,
+      });
+      const hydratedAtBySessionId = pruneHydratedAt(conversations, state.hydratedAtBySessionId);
+      schedulePersistConversationCache(conversations, hydratedAtBySessionId);
+      return { conversations, hydratedAtBySessionId };
     });
   },
   appendMessage: (sessionId, message, identity) => {

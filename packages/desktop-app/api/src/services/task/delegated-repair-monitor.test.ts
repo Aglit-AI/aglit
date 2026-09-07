@@ -117,6 +117,26 @@ describe('delegated repair monitor', () => {
     expect(getMetrics).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    [{ primary: { used_percent: 47, window_minutes: 10080 }, secondary: null }, 47, 'weekly'],
+    [{ primary: { used_percent: 84, window_minutes: 300 }, secondary: { used_percent: 62, window_minutes: 10080 } }, 84, '5 hour'],
+    [{ primary: { used_percent: 20, window_minutes: 300 }, secondary: { used_percent: 85, window_minutes: 1440 } }, 85, '24 hour'],
+  ])('reads native quota windows using their actual duration', (rateLimits, percent, label) => {
+    recordDelegatedRepairProviderEvent('repair-session', 'codex', {
+      type: 'event_msg',
+      payload: { type: 'token_count', rate_limits: rateLimits },
+    });
+    const snapshot = buildDelegatedRepairMonitorSnapshot({
+      task: makeTask(),
+      sessionId: 'repair-session',
+      getMetrics: () => metrics,
+    });
+    expect(snapshot.provider).toEqual(expect.objectContaining({
+      quotaUsedPercent: percent,
+      quotaWindow: label,
+    }));
+  });
+
   it('marks explicit provider quota failures critical', () => {
     recordDelegatedRepairQuotaFailure('repair-session', 'codex');
     const snapshot = buildDelegatedRepairMonitorSnapshot({

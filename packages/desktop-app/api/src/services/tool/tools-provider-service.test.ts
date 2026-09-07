@@ -160,6 +160,22 @@ describe('ToolsProviderService Integration', () => {
   });
 
   describe('executeTool', () => {
+    it('does not poll unchanged todos or demand redundant views during ordinary tool work', async () => {
+      const getSummary = jest.fn().mockResolvedValue({ unresolvedItems: [{ status: 'pending' }] });
+      (service as any).sessionTodoService = { getSummary };
+      mockFirstParty.getProviderDescriptors.mockResolvedValue([
+        { id: 'p1', displayName: 'File', originalId: 'file', type: 'first-party' },
+      ]);
+      mockFirstParty.executeTool.mockResolvedValue({ content: [{ type: 'text', text: 'match' }] });
+      for (let i = 0; i < 8; i += 1) {
+        const result = await service.executeTool('p1_file', { action: 'view', file_path: 'owned.ts' }, {
+          sessionId: 'investigation', agentId: 'root-agent', source: 'mcp_stdio',
+        } as any);
+        expect(JSON.stringify(result.content)).not.toContain('TODO STATE CHECK REQUIRED');
+      }
+      expect(getSummary).not.toHaveBeenCalled();
+    });
+
     it('preserves a bounded model-supplied tool reason for file actions', async () => {
       mockFirstParty.getProviderDescriptors.mockResolvedValue([
         {
@@ -297,7 +313,7 @@ describe('ToolsProviderService Integration', () => {
       await pendingAwareService.executeTool(
         'p1_chat',
         { action: 'queue_message', message: 'hi', session_id: 'abc' },
-        { sessionId: 'abc' } as any
+        { sessionId: 'abc', source: 'mcp_stdio' } as any
       );
 
       expect(pendingService.consumeAll).not.toHaveBeenCalled();
@@ -340,6 +356,7 @@ describe('ToolsProviderService Integration', () => {
         },
         {
           sessionId: 'abc',
+          source: 'mcp_stdio',
           metadata: { hiddenFromConversation: true },
         } as any
       );
@@ -347,6 +364,35 @@ describe('ToolsProviderService Integration', () => {
       expect(pendingService.consumeAll).not.toHaveBeenCalled();
       expect(result._meta?.x_aglit_user_msg).toBeUndefined();
     });
+
+    it.each([undefined, 'sdk', 'user', 'provider_read_mirror', 'provider_native_search_mirror'])(
+      'leaves pending input intact for an observer with source %s',
+      async source => {
+        const pendingService = { consumeAll: jest.fn().mockReturnValue(['user correction']) };
+        mockFirstParty.getProviderDescriptors.mockResolvedValue([
+          { id: 'p1', displayName: 'First Party', originalId: 'system', type: 'first-party' },
+        ]);
+        mockFirstParty.executeTool.mockResolvedValue({ content: [{ type: 'text', text: 'view' }] });
+        const pendingAwareService = new ToolsProviderService(
+          mockFirstParty,
+          mockLocal,
+          mockThirdParty,
+          mockAgentManagement,
+          mockStreamingInterceptor,
+          undefined,
+          pendingService as any,
+          mockSemanticService
+        );
+        const result = await pendingAwareService.executeTool(
+          'p1_browser',
+          { action: 'view' },
+          { id: 'observer', sessionId: 'abc', source }
+        );
+        expect(mockFirstParty.executeTool).toHaveBeenCalledTimes(1);
+        expect(pendingService.consumeAll).not.toHaveBeenCalled();
+        expect(result._meta?.x_aglit_user_msg).toBeUndefined();
+      }
+    );
 
     it('skips a stale tool when user messages were pending before execution', async () => {
       const pendingService = {
@@ -379,7 +425,7 @@ describe('ToolsProviderService Integration', () => {
       const result = await pendingAwareService.executeTool(
         'p1_chat',
         { action: 'send_message', message: 'hi', agent_id: 'root-agent' },
-        { sessionId: 'abc' } as any
+        { sessionId: 'abc', source: 'mcp_stdio' } as any
       );
 
       expect(pendingService.consumeAll).toHaveBeenCalledWith('abc');
@@ -419,7 +465,7 @@ describe('ToolsProviderService Integration', () => {
       const result = await pendingAwareService.executeTool(
         'p1_chat',
         { action: 'send_message', message: 'hi', agent_id: 'root-agent' },
-        { sessionId: 'abc' } as any
+        { sessionId: 'abc', source: 'mcp_stdio' } as any
       );
 
       expect(mockFirstParty.executeTool).toHaveBeenCalledTimes(1);
@@ -427,6 +473,50 @@ describe('ToolsProviderService Integration', () => {
       expect(result._meta?.x_aglit_user_msg).toBe('new direction');
       expect(result._meta?.x_aglit_tool_skipped_for_user_message).toBeUndefined();
     });
+    it.each(['respond_to_user', 'request_clarification'])(
+      'preserves late input after successful %s',
+      async action => {
+        const pendingService = {
+          consumeAll: jest.fn().mockReturnValueOnce([]).mockReturnValueOnce(['new direction']),
+        };
+
+        mockFirstParty.getProviderDescriptors.mockResolvedValue([
+          {
+            id: 'p1',
+            displayName: 'First Party',
+            originalId: 'system',
+            type: 'first-party',
+          },
+        ]);
+        mockFirstParty.executeTool.mockResolvedValue({
+          content: [{ type: 'text', text: 'Delivered' }],
+          _meta: { action },
+        });
+
+        const pendingAwareService = new ToolsProviderService(
+          mockFirstParty,
+          mockLocal,
+          mockThirdParty,
+          mockAgentManagement,
+          mockStreamingInterceptor,
+          undefined,
+          pendingService as any,
+          mockSemanticService
+        );
+
+        const result = await pendingAwareService.executeTool('p1_system', { action }, {
+          sessionId: 'abc',
+          source: 'mcp_stdio',
+        } as any);
+
+        expect(mockFirstParty.executeTool).toHaveBeenCalledTimes(1);
+        expect(pendingService.consumeAll).toHaveBeenCalledTimes(1);
+        expect(result._meta?.x_aglit_user_msg).toBeUndefined();
+        expect(pendingService.consumeAll('abc')).toEqual(['new direction']);
+        expect(result._meta?.x_aglit_ai_hint).toBeUndefined();
+        expect(result._meta?.x_aglit_tool_skipped_for_user_message).toBeUndefined();
+      }
+    );
   });
 
   describe('getRecommendedCustomTools', () => {

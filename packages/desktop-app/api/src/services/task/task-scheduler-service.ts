@@ -4242,6 +4242,21 @@ export class TaskSchedulerService {
   } | null> {
     const normalizedSessionId = sessionId.trim();
     if (!normalizedSessionId) return null;
+    const activeRun = await this.durableRuntime.getActiveBySessionId(normalizedSessionId);
+    if (activeRun && (activeRun.state === 'starting' || activeRun.state === 'running')) {
+      // The scheduler may claim the queued continuation before the direct chat path
+      // reaches this lookup. Returning null would launch an unowned provider even
+      // though this exact session already has a durable lease.
+      if (
+        activeRun.ownerId === this.leaseOwnerId &&
+        activeRun.leaseExpiresAt !== null &&
+        activeRun.leaseExpiresAt > Date.now() &&
+        activeRun.providerPid === null
+      ) {
+        return { taskId: activeRun.taskId, runId: activeRun.id, ownerId: activeRun.ownerId };
+      }
+      throw new Error('The task continuation is already owned by another provider or expired lease.');
+    }
     const run = (await this.durableRuntime.list(500))
       .filter(
         candidate =>

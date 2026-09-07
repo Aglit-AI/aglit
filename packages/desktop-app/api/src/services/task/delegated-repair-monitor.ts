@@ -171,17 +171,25 @@ const findQuotaWindow = (
     asRecord(usage?.rate_limits) ??
     asRecord(usage?.rateLimits);
   const primary =
+    asRecord(rateLimits?.primary) ??
     asRecord(rateLimits?.primary_window) ??
     asRecord(rateLimits?.primaryWindow) ??
     asRecord(rateLimits?.five_hour) ??
     asRecord(rateLimits?.fiveHour);
   const secondary =
+    asRecord(rateLimits?.secondary) ??
     asRecord(rateLimits?.secondary_window) ??
     asRecord(rateLimits?.secondaryWindow) ??
     asRecord(rateLimits?.weekly);
+  const windowLabel = (window: Record<string, unknown> | null, fallback: string): string => {
+    const minutes = readNumber([window], ['window_minutes', 'windowMinutes']);
+    if (minutes === null || minutes <= 0) return fallback;
+    if (minutes === 10080) return 'weekly';
+    return minutes % 60 === 0 ? `${minutes / 60} hour` : `${minutes} minute`;
+  };
   const candidates: Array<{ window: Record<string, unknown> | null; label: string }> = [
-    { window: primary, label: '5 hour' },
-    { window: secondary, label: 'weekly' },
+    { window: primary, label: windowLabel(primary, '5 hour') },
+    { window: secondary, label: windowLabel(secondary, 'weekly') },
     { window: rateLimits, label: 'provider' },
   ];
   let selected: { usedPercent: number | null; label: string | null } = {

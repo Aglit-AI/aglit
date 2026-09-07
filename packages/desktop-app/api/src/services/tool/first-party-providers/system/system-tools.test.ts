@@ -377,7 +377,7 @@ describe('SystemToolsProvider completion proof follow-up', () => {
     );
   });
 
-  it('reopens a failed todo and sends one visible user-style follow-up to the same chat', async () => {
+  it('reopens a failed todo and durably queues one visible follow-up to resume the same chat', async () => {
     const reopenTodo = jest.fn().mockResolvedValue(undefined);
     const list = jest.fn().mockResolvedValue([{ id: 'todo-1', status: 'pending' }]);
     const getSummary = jest.fn().mockResolvedValue({ pending: 1 });
@@ -419,11 +419,11 @@ describe('SystemToolsProvider completion proof follow-up', () => {
     expect(executeTool).toHaveBeenCalledWith(
       'p1_chat',
       expect.objectContaining({
-        action: 'send_message',
+        action: 'queue_message',
         agent_id: 'source-agent',
         session_id: 'source-session',
         focus: false,
-        completion_mode: 'queued',
+        client_message_id: expect.stringMatching(/^completion-proof-follow-up-[a-f0-9]{64}$/),
         resume_inactive_session: true,
         message: expect.stringMatching(
           /The screenshot does not show the final result\.[\s\S]*Recapture:[\s\S]*A fresh image of the completed UI\./
@@ -2156,12 +2156,12 @@ describe('SystemToolsProvider approval gating', () => {
 
     expect(result.isError).toBe(false);
     expect(toolText(result)).not.toContain('PENDING_APPROVAL');
-    expect(toolText(result)).toContain('[USER MESSAGE] Continue with the same session.');
+    expect(toolText(result)).toContain('Question delivered to the user.');
     expect(getSummary).toHaveBeenCalledWith('agent-waiting-clarify-1', 'session-waiting-clarify-1');
     expect(sendTaskClarificationRequiredPushNotification).toHaveBeenCalled();
   });
 
-  it('keeps the provider alive while request_clarification waits for a reply', async () => {
+  it('returns clarification without blocking or terminating the native provider', async () => {
     const getSummary = jest.fn().mockResolvedValue({
       unresolvedItems: [
         {
@@ -2203,7 +2203,6 @@ describe('SystemToolsProvider approval gating', () => {
       consumeAll: (id: string) => string[];
     };
     pendingService.consumeAll(sessionId);
-    pendingService.queue(sessionId, 'Use WIP base');
 
     try {
       const result = await provider.executeTool(
@@ -2221,17 +2220,14 @@ describe('SystemToolsProvider approval gating', () => {
       );
 
       expect(result.isError).toBe(false);
-      expect(toolText(result)).toContain('[USER MESSAGE] Use WIP base');
+      expect(toolText(result)).toContain('Question delivered to the user.');
       expect(getSummary).toHaveBeenCalledWith('agent-clarify-1', sessionId);
       expect(stateWhenNotified).toMatchObject({
         status: 'active',
       });
       expect(chatOrchestrator.getProviderInvocationEntry(streamId)).toBeDefined();
       expect((provider as any).toolApprovalService.registerUserInputRequest).toHaveBeenCalled();
-      expect((provider as any).toolApprovalService.consumePendingApproval).toHaveBeenCalledWith(
-        expect.any(String),
-        expect.objectContaining({ status: 'approved', message: 'Use WIP base' })
-      );
+      expect((provider as any).toolApprovalService.consumePendingApproval).not.toHaveBeenCalled();
       expect((provider as any).toolApprovalService.waitForApprovalResolution).not.toHaveBeenCalled();
     } finally {
       pendingService.consumeAll(sessionId);
@@ -2239,7 +2235,7 @@ describe('SystemToolsProvider approval gating', () => {
     }
   });
 
-  it('resolves request_clarification from a follow-up queued after the waiter was consumed', async () => {
+  it('leaves follow-ups arriving during clarification publication queued for the next turn', async () => {
     const getSummary = jest.fn().mockResolvedValue({
       unresolvedItems: [
         {
@@ -2255,13 +2251,14 @@ describe('SystemToolsProvider approval gating', () => {
       consumeAll: (id: string) => string[];
     };
     pendingService.consumeAll(sessionId);
-    const waitForApprovalResolution = jest.fn().mockImplementation(async () => {
+    const waitForApprovalResolution = jest.fn();
+    const sendTaskClarificationRequiredPushNotification = jest.fn().mockImplementation(async () => {
       pendingService.queue(sessionId, 'Unlock the debugger and keep going.');
-      return { status: 'aborted' };
     });
     const provider = createProviderWithStubs({
       sessionTodoService: { getSummary },
       pausedToolService: { waitForApprovalResolution },
+      agentService: { sendTaskClarificationRequiredPushNotification },
     });
 
     try {
@@ -2280,8 +2277,9 @@ describe('SystemToolsProvider approval gating', () => {
       );
 
       expect(result.isError).toBe(false);
-      expect(toolText(result)).toContain('[USER MESSAGE] Unlock the debugger and keep going.');
-      expect(waitForApprovalResolution).toHaveBeenCalled();
+      expect(toolText(result)).toContain('Question delivered to the user.');
+      expect(waitForApprovalResolution).not.toHaveBeenCalled();
+      expect(pendingService.consumeAll(sessionId)).toEqual(['Unlock the debugger and keep going.']);
     } finally {
       pendingService.consumeAll(sessionId);
     }
@@ -2358,7 +2356,7 @@ describe('SystemToolsProvider approval gating', () => {
     }
   });
 
-  it('resolves linked-task clarification only after the user reply arrives', async () => {
+  it('persists linked-task clarification without waiting for a user reply', async () => {
     const getSummary = jest.fn().mockResolvedValue({
       unresolvedItems: [
         {
@@ -2393,10 +2391,10 @@ describe('SystemToolsProvider approval gating', () => {
     );
 
     expect(result.isError).toBe(false);
-    expect(toolText(result)).toContain('[USER MESSAGE] Continue with the same session.');
+    expect(toolText(result)).toContain('Question delivered to the user.');
     expect((result as any)._meta).toMatchObject({
       action: 'request_clarification',
-      waitingForUserResolved: true,
+      success: true,
       taskId: 'task-linked-clarify',
     });
     expect(applyChatSessionTaskLifecycleEvent).toHaveBeenCalledWith(
@@ -2406,7 +2404,7 @@ describe('SystemToolsProvider approval gating', () => {
     );
     const pendingService =
       container.resolve<InstanceType<typeof PendingUserMessageService>>(PendingUserMessageService);
-    expect((provider as any).toolApprovalService.waitForApprovalResolution).toHaveBeenCalled();
+    expect((provider as any).toolApprovalService.waitForApprovalResolution).not.toHaveBeenCalled();
     expect(pendingService.hasWaiter(sessionId)).toBe(false);
   });
 
@@ -2463,7 +2461,6 @@ describe('SystemToolsProvider approval gating', () => {
       consumeAll: (id: string) => string[];
     };
     pendingService.consumeAll(sessionId);
-    pendingService.queue(sessionId, 'Use main');
 
     const result = await provider.executeTool(
       'p1_system',
@@ -2526,7 +2523,6 @@ describe('SystemToolsProvider approval gating', () => {
         consumeAll: (id: string) => string[];
       };
       pendingService.consumeAll(sessionId);
-      pendingService.queue(sessionId, 'Resume it now');
 
       const result = await provider.executeTool(
         'p1_system',
@@ -2545,7 +2541,7 @@ describe('SystemToolsProvider approval gating', () => {
       );
 
       expect(result.isError).toBe(false);
-      expect(toolText(result)).toContain('[USER MESSAGE] Continue with the same session.');
+      expect(toolText(result)).toContain('Question delivered to the user.');
 
       const timelinePath = path.join(sessionDir, 'timeline', 'chunk-000000.jsonl');
       const timeline = fs
@@ -2626,13 +2622,9 @@ describe('SystemToolsProvider approval gating', () => {
         'request_clarification',
         'Enter the six-digit code in the desktop stream.'
       );
-      expect(applyChatSessionTaskLifecycleEvent).toHaveBeenNthCalledWith(
-        2,
-        sessionId,
-        'user_message',
-        'Continue with the same session.'
-      );
-      expect(toolText(result)).toContain('[USER MESSAGE] Continue with the same session.');
+      expect(applyChatSessionTaskLifecycleEvent).toHaveBeenCalledTimes(1);
+      expect((provider as any).toolApprovalService.waitForApprovalResolution).not.toHaveBeenCalled();
+      expect(toolText(result)).toContain('Question delivered to the user.');
     } finally {
       userDataSpy.mockRestore();
       fs.rmSync(tmpRoot, { recursive: true, force: true });

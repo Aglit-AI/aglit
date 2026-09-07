@@ -307,11 +307,15 @@ const getLastMessageActivityMs = (
   const fromSummary =
     toTimestampMs(summaryRecord.lastMessageActivity) ??
     toTimestampMs(summaryContext?.lastMessageActivity);
+  const fromConversation = getConversationLastVisibleMessageActivityMs(conversation);
+  // Paginated summaries can lag messages delivered to an open conversation over SSE.
+  // Never let that older summary keep a freshly updated preview's timestamp stale.
+  if (fromSummary !== null && fromConversation !== null) {
+    return Math.max(fromSummary, fromConversation);
+  }
   if (fromSummary !== null) {
     return fromSummary;
   }
-
-  const fromConversation = getConversationLastVisibleMessageActivityMs(conversation);
   if (fromConversation !== null) {
     return fromConversation;
   }
@@ -689,17 +693,17 @@ const resolveLatestVisibleToolReason = (
 };
 
 const resolveRecentConversationPreviewParts = (
-  summary: P1ChatConversationSummary,
+  summary: P1ChatConversationSummary | undefined,
   conversation?: SessionConversation
 ): RecentConversationPreviewParts => {
   const sessionContextRecord =
-    summary.sessionContext && typeof summary.sessionContext === 'object'
+    summary?.sessionContext && typeof summary.sessionContext === 'object'
       ? asRecord(summary.sessionContext)
       : null;
 
   let firstMessage = pickNonEmptyString(sessionContextRecord?.recentPreviewFirstMessage);
   let latestMessage = pickNonEmptyString(sessionContextRecord?.recentPreviewLatestMessage);
-  const fallbackText = pickNonEmptyString(summary.preview);
+  const fallbackText = pickNonEmptyString(summary?.preview);
 
   let latestIsReasoning = sessionContextRecord?.recentPreviewLatestIsReasoning === true;
 
@@ -2238,12 +2242,15 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   ?.summary;
               const matchingConversation = conversations[result.sessionId];
               const matchingActiveEntry = activeSessionsMap[result.sessionId];
-              const livePreviewParts = matchingSummary
-                ? resolveRecentConversationPreviewParts(matchingSummary, matchingConversation)
-                : null;
+              // Search can return a loaded chat outside the paginated history summaries.
+              // Its live messages must not depend on a matching summary being present.
+              const livePreviewParts = resolveRecentConversationPreviewParts(
+                matchingSummary,
+                matchingConversation
+              );
               const searchPreview =
                 collapseDisplayText(
-                  livePreviewParts?.latestMessage || matchingSummary?.preview || ''
+                  livePreviewParts.latestMessage || matchingSummary?.preview || ''
                 ) || result.snippet;
               const searchActivity = matchingSummary
                 ? getLastMessageActivityMs(
@@ -2251,7 +2258,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                     matchingActiveEntry,
                     matchingConversation
                   )
-                : result.lastActivity;
+                : (getConversationLastVisibleMessageActivityMs(matchingConversation) ??
+                  result.lastActivity);
               const taskLabel =
                 taskPresentation?.ticketLabel?.trim() ||
                 taskLabelFromConversationTitle(matchingSummary?.title || result.title);

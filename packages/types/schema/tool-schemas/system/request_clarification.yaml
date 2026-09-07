@@ -48,7 +48,7 @@ $defs:
         description: Success.
       message:
         type: string
-        description: The user's free-form text reply.
+        description: Confirmation that the question was delivered. The user reply starts a new turn in the same native session.
       cutoffSuspected:
         type: boolean
         description: Whether speech cutoff was detected.

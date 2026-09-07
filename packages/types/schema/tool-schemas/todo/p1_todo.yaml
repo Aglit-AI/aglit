@@ -166,7 +166,7 @@ $defs:
       action:
         type: string
         const: view
-        description: View todos action.
+        description: View todos with all available proof details.
       statusFilter:
         type: string
         enum:
@@ -177,9 +177,6 @@ $defs:
           - unresolved
           - resolved
         description: Filter todos by status.
-      includeProofs:
-        type: boolean
-        description: Include proof details in response.
     required:
       - action
     additionalProperties: false

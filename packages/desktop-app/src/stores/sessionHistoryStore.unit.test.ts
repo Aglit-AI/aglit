@@ -119,9 +119,7 @@ describe('sessionHistoryStore remote recents', () => {
     });
 
     expect(fetchJsonMock).toHaveBeenCalledTimes(1);
-    expect(fetchJsonMock.mock.calls[0]?.[1]).toContain(
-      'remoteAuthUserEmail=allen%40example.com'
-    );
+    expect(fetchJsonMock.mock.calls[0]?.[1]).toContain('remoteAuthUserEmail=allen%40example.com');
   });
 
   it('loads workspace recents when remote scope auth is ready before public auth', async () => {
@@ -274,6 +272,75 @@ describe('sessionHistoryStore remote recents', () => {
     expect(useSessionHistoryStore.getState().summaries.map(summary => summary.id)).toEqual([
       'new-workspace-chat',
     ]);
+  });
+
+  it('does not roll back recents when an older identical query finishes last', async () => {
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(1000);
+    try {
+      const older = createDeferred<ReturnType<typeof makeChatResponse>>();
+      fetchJsonMock
+        .mockImplementationOnce(() => older.promise)
+        .mockResolvedValueOnce(makeChatResponse('new-preview'));
+      const { useSessionHistoryStore } = await import('./sessionHistoryStore');
+      const first = useSessionHistoryStore
+        .getState()
+        .loadRecentConversations(10, 'agent-1', 0, { force: true });
+      clock.mockReturnValue(2000);
+      await useSessionHistoryStore
+        .getState()
+        .loadRecentConversations(10, 'agent-1', 0, { force: true });
+      older.resolve(makeChatResponse('old-preview'));
+      expect(await first).toEqual({ success: false, skipped: true });
+      expect(useSessionHistoryStore.getState().summaries[0]?.id).toBe('new-preview');
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('keeps the newer refresh loading when an older identical query fails', async () => {
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(1000);
+    try {
+      const older = createDeferred<ReturnType<typeof makeChatResponse>>();
+      const newer = createDeferred<ReturnType<typeof makeChatResponse>>();
+      fetchJsonMock
+        .mockImplementationOnce(() => older.promise)
+        .mockImplementationOnce(() => newer.promise);
+      const { useSessionHistoryStore } = await import('./sessionHistoryStore');
+      const first = useSessionHistoryStore
+        .getState()
+        .loadRecentConversations(10, 'agent-1', 0, { force: true });
+      clock.mockReturnValue(2000);
+      const second = useSessionHistoryStore
+        .getState()
+        .loadRecentConversations(10, 'agent-1', 0, { force: true });
+      older.reject(new Error('Authentication required'));
+      expect(await first).toEqual({ success: false, skipped: true });
+      expect(useSessionHistoryStore.getState().loading).toBe(true);
+      const pagination = useSessionHistoryStore
+        .getState()
+        .loadRecentConversations(10, 'agent-1', 10);
+      expect(fetchJsonMock).toHaveBeenCalledTimes(2);
+      newer.resolve(makeChatResponse('new-preview'));
+      await Promise.all([second, pagination]);
+      expect(useSessionHistoryStore.getState().summaries[0]?.id).toBe('new-preview');
+      expect(useSessionHistoryStore.getState().loading).toBe(false);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('discards a response after a scope switch even before another load starts', async () => {
+    const pending = createDeferred<ReturnType<typeof makeChatResponse>>();
+    fetchJsonMock.mockImplementationOnce(() => pending.promise);
+    const { useSessionHistoryStore } = await import('./sessionHistoryStore');
+    const load = useSessionHistoryStore
+      .getState()
+      .loadRecentConversations(10, 'agent-1', 0, { force: true });
+    mockedDeviceId = 'another-device';
+    useSessionHistoryStore.setState({ summaries: [], loading: false });
+    pending.resolve(makeChatResponse('old-device-chat'));
+    expect(await load).toEqual({ success: false, skipped: true });
+    expect(useSessionHistoryStore.getState().summaries).toEqual([]);
   });
 
   it('normalizes remote session metadata for hydrated recent chat previews', async () => {

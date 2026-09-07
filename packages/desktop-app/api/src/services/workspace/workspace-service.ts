@@ -1,3 +1,4 @@
+import type { EmployeeDeviceAssignment } from '@aglit-ai/types/device-registration';
 import { createHash } from 'crypto';
 import { appendFileSync, mkdirSync, promises as fs } from 'fs';
 import path from 'path';
@@ -59,6 +60,7 @@ interface PackageResourceManifest {
   websiteBranding?: Record<string, unknown>;
   runtimeConfig?: Record<string, unknown>;
   resources: {
+    deviceAssignments?: EmployeeDeviceAssignment[];
     agents: Array<Record<string, unknown>>;
     tasks: Array<Record<string, unknown>>;
     customTools: Array<Record<string, unknown>>;
@@ -1252,6 +1254,7 @@ async function loadManifestFromDefaults(defaultsRoot: string): Promise<PackageRe
     ...(websiteBranding ? { websiteBranding } : {}),
     ...(runtimeConfig ? { runtimeConfig } : {}),
     resources: {
+      deviceAssignments: Array.isArray(metadata.deviceAssignments) ? metadata.deviceAssignments as EmployeeDeviceAssignment[] : [],
       agents: Array.isArray(agents) ? agents : [],
       tasks,
       customTools: Array.isArray(customTools) ? customTools : [],
@@ -1590,6 +1593,7 @@ async function loadPackageManifestUncached(
               : defaultsManifest.websiteBranding,
           runtimeConfig: toRecord(rawManifest?.runtime) ?? defaultsManifest.runtimeConfig,
           resources: {
+            deviceAssignments: Array.isArray(resources.deviceAssignments) ? resources.deviceAssignments as EmployeeDeviceAssignment[] : [],
             agents: Array.isArray(resources.agents)
               ? (resources.agents as Array<Record<string, unknown>>)
               : [],
@@ -2789,4 +2793,20 @@ export async function isManagedWidgetId(
   }
   const snapshot = await getManagedResourcesSnapshot(storageManager);
   return snapshot.widgets.some(widget => widget.id === widgetId);
+}
+
+
+/** Return code-owned device assignments for one explicit workspace. Authorization belongs to the caller's consolidated middleware. */
+export async function getManagedWorkspaceDeviceAssignments(
+  storageManager: FileStorageManager,
+  workspaceId: string
+): Promise<EmployeeDeviceAssignment[]> {
+  const aliases = new Set(getWorkspaceReferenceIdAliases(workspaceId));
+  if (!aliases.size) throw new Error('Workspace identity is required for device assignments');
+  const references = await listPackageReferences(storageManager);
+  const reference = references.find(candidate => referenceIdMatches(aliases, candidate.id));
+  if (!reference) throw new Error('Workspace device assignments are unavailable');
+  const context = await loadPackageContextFromReference(storageManager, reference);
+  if (!context) throw new Error('Workspace device assignments could not be loaded');
+  return context.manifest.resources.deviceAssignments ?? [];
 }

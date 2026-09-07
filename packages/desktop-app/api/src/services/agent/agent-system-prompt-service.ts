@@ -1191,6 +1191,7 @@ export function buildSystemPromptWithAssets(
   }
 
   parts.push(MARKDOWN_MATH_GUIDANCE);
+  parts.push('Live resource links: Use [Open resource](/session-resources/<agentId>/<sessionId>/<streamId>) to select an existing PTY, desktop, app, or browser control stream. App/browser links also bring the exact native tab/window to the front. URI-encode each ID segment and use only IDs returned by tools for the current session; never invent a resource ID. Prefer a returned sessionResourceUri when available. These are underlined action links, not image embeds or saved proof; keep session-asset image/video evidence for completed work.');
 
   // Note: Recommended custom tools are now injected via ${knowledge:recommendedCustomTools} macro
   // in the agent's system prompt, rather than being automatically appended here.

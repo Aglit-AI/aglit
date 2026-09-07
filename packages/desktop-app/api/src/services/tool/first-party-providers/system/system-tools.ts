@@ -48,6 +48,7 @@ import { PathManager } from '../../../../utils/path-manager';
 import {
   buildDeferredToolExecutionRecoveryHint,
   findDeferredToolExecutionHints,
+  stampDeferredToolResultViewed,
 } from '../../deferred-tool-execution-hints';
 import {
   buildDeferredActionAudit,
@@ -3612,10 +3613,7 @@ export class SystemToolsProvider {
         followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
         bugs,
       };
-      // Relay/proof work above can await for seconds. Re-check at the actual handoff,
-      // not just at entry, so a follow-up arriving during that work keeps this turn alive.
-      const lateFollowUp = this.consumePendingHandoffInput(context?.sessionId);
-      if (lateFollowUp) return lateFollowUp;
+      // Follow-ups arriving after publication belong to the next native turn.
       // A completed response ends this provider turn. The next user message starts a new
       // invocation against the same persisted provider thread. Keeping respond_to_user blocked
       // on a synthetic "manual" approval left providers alive indefinitely, replayed completed
@@ -5074,6 +5072,7 @@ export class SystemToolsProvider {
           ],
         }
       : response;
+    if (!resolvedIsExecuting) await stampDeferredToolResultViewed(toolUseFilePath);
     const modelResponse = this.sanitizeToolResultPayloadForModel(resolvedResponse);
     const resultPayload = buildDeferredActionResult({
       status: resolvedStatus,
@@ -8213,99 +8212,6 @@ export class SystemToolsProvider {
     };
   }
 
-  private async waitForUserReply(
-    pendingEntry: PendingApprovalEntry,
-    context: ToolExecutionContext,
-    resultMetadata: Record<string, unknown> = {}
-  ): Promise<CallToolResult> {
-    const sessionId = pendingEntry.sessionId!;
-    const sessionPath = pendingEntry.sessionPath!;
-    const action = pendingEntry.arguments.action as 'request_clarification' | 'respond_to_user';
-    const consumeQueuedFollowUps = (): string => {
-      try {
-        const pendingService = container.resolve(PendingUserMessageService);
-        return pendingService.consumeAll(sessionId).join('\n\n').trim();
-      } catch (error) {
-        console.warn('[SystemTools] Failed to consume queued follow-up for waiting reply:', error);
-        return '';
-      }
-    };
-
-    let userMessage = consumeQueuedFollowUps();
-    let resolutionStatus: 'approved' | 'rejected' | 'aborted' | undefined;
-    if (userMessage) {
-      this.toolApprovalService.consumePendingApproval(pendingEntry.id, {
-        status: 'approved',
-        resolvedAt: new Date().toISOString(),
-        message: userMessage,
-        chosenActionId: 'reply',
-      });
-    } else {
-      let resolution: Awaited<ReturnType<PausedToolService['waitForApprovalResolution']>>;
-      try {
-        resolution = await this.toolApprovalService.waitForApprovalResolution(pendingEntry.id, {
-          abortSignal: context.abortSignal,
-          pollerKind: 'execution_owner',
-        });
-      } catch (error) {
-        this.toolApprovalService.consumePendingApproval(pendingEntry.id, {
-          status: 'rejected',
-          resolvedAt: new Date().toISOString(),
-          message: 'The waiting provider invocation ended before a reply was delivered.',
-        });
-        throw error;
-      }
-      resolutionStatus = resolution.status;
-      // The mailbox is authoritative and preserves separate identical messages. The
-      // approval text is only a fallback for older transports that do not enqueue.
-      userMessage = consumeQueuedFollowUps() || resolution.entry?.message?.trim() || '';
-      if (resolution.status !== 'approved' || !userMessage) {
-        // The follow-up may have been queued after this waiter was already consumed.
-        userMessage = consumeQueuedFollowUps();
-      }
-    }
-    userMessage = [userMessage, consumeQueuedFollowUps()].filter(Boolean).join('\n\n');
-    if (!userMessage) {
-      return this.createErrorResult(
-        resolutionStatus === 'rejected'
-          ? 'The user stopped this waiting interaction.'
-          : 'The waiting interaction ended before a user reply was delivered.'
-      );
-    }
-
-    await updateSessionPrewarmState(sessionPath, {
-      awaitingUserMessage: false,
-      hiddenUntilUserMessage: false,
-      context: null,
-    });
-    await this.taskService
-      .applyChatSessionTaskLifecycleEvent(sessionId, 'user_message', userMessage)
-      .catch(error => {
-        console.warn('[SystemTools] Failed to reactivate linked task after user reply:', error);
-      });
-
-    return {
-      content: [
-        {
-          type: 'text',
-          text: [
-            '[INSTRUCTIONS] The user replied while this tool was waiting. Treat this as the next user turn and continue in the same session.',
-            '',
-            `[USER MESSAGE] ${userMessage}`,
-          ].join('\n'),
-        },
-      ],
-      isError: false,
-      _meta: {
-        ...resultMetadata,
-        nextUserMessage: userMessage,
-        x_aglit_user_msg: userMessage,
-        waitingForUserResolved: true,
-        action,
-      },
-    };
-  }
-
   private async handleRequestClarification(
     args: Record<string, any>,
     context?: ToolExecutionContext
@@ -8455,7 +8361,7 @@ export class SystemToolsProvider {
     setSessionHiddenUntilUserMessage(sessionId, false);
     // Register the durable interaction before publishing the prompt through any channel. A fast
     // user reply must always have an authoritative waiter to resolve.
-    const waitingInteraction = this.registerWaitingUserReply(
+    this.registerWaitingUserReply(
       'request_clarification',
       args,
       context,
@@ -8533,8 +8439,8 @@ export class SystemToolsProvider {
       }
     }
 
-    // Keep the linked task active while the same provider invocation waits. The pending
-    // interaction below is the single durable source of truth for the UI and reply path.
+    // Persist the input-needed task state without retaining a provider waiter. The
+    // durable interaction remains available to the UI and next native turn.
     const linkedTask = await this.taskService
       .applyChatSessionTaskLifecycleEvent(
         sessionId,
@@ -8545,11 +8451,18 @@ export class SystemToolsProvider {
         console.warn('[SystemTools] Failed to pause linked task for clarification:', error);
       });
 
-    return this.waitForUserReply(waitingInteraction, context as ToolExecutionContext, {
-      cutoffSuspected: cutoffSignal.suspected,
-      cutoffSnippets: cutoffSignal.entries,
-      ...(linkedTask ? { taskId: linkedTask.id } : {}),
-    });
+    return {
+      content: [{ type: 'text', text: 'Question delivered to the user. End this turn.' }],
+      isError: false,
+      _meta: {
+        action: 'request_clarification',
+        success: true,
+        message: 'Question delivered to the user.',
+        cutoffSuspected: cutoffSignal.suspected,
+        cutoffSnippets: cutoffSignal.entries,
+        ...(linkedTask ? { taskId: linkedTask.id } : {}),
+      },
+    };
   }
 
   private normalizeManualActions(actionsInput: any): ManualActionChoice[] {

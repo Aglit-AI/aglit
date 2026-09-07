@@ -7,7 +7,10 @@ import { typedApi } from '../../../api/desktop-api';
 import { getUserNotificationPreferences } from '../../../config/notificationPreferences';
 import analyticsService from '../../../analytics';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
-import { streamProviderInvocation } from '../../../hooks/useProviderInvocationStream';
+import {
+  ProviderInvocationHttpError,
+  streamProviderInvocation,
+} from '../../../hooks/useProviderInvocationStream';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
@@ -65,6 +68,9 @@ export const useChatInputStream = (
     setSlowTextFillerPending,
     setSlowTextFillerText,
     setErrorBanner,
+    setMessage,
+    setCurrentSession,
+    removeMessageFromSessionEvents,
     setLocallyAborted,
     normalizedSessionContext,
     setSessionId,
@@ -871,7 +877,31 @@ export const useChatInputStream = (
               break;
             }
 
-            const hasRetryRemaining = attempt < maxRetries;
+            const explicitlyRejected =
+              error instanceof ProviderInvocationHttpError &&
+              [400, 401, 403, 404, 405, 413, 415, 422].includes(error.status);
+            if (explicitlyRejected && !receivedStreamEvent && userMessageRecord?.clientMessageId) {
+              const rejectedId = userMessageRecord.clientMessageId;
+              removeMessageFromSessionEvents(resolvedSessionId, rejectedId);
+              pendingClientMessagesRef.current[resolvedSessionId] = (
+                pendingClientMessagesRef.current[resolvedSessionId] ?? []
+              ).filter((message: SessionMessage) => message.clientMessageId !== rejectedId);
+              useSessionConversationStore
+                .getState()
+                .removeMessageByClientId(resolvedSessionId, rejectedId);
+              setCurrentSession((previous: SessionConversation | null) =>
+                previous?.id === resolvedSessionId
+                  ? {
+                      ...previous,
+                      messages: (previous.messages ?? []).filter(
+                        message => message.clientMessageId !== rejectedId
+                      ),
+                    }
+                  : previous
+              );
+              setMessage((draft: string) => (draft.trim() ? draft : trimmed));
+            }
+            const hasRetryRemaining = !explicitlyRejected && attempt < maxRetries;
             if (!hasRetryRemaining) {
               handleError(error);
               break;
@@ -972,6 +1002,9 @@ export const useChatInputStream = (
       providerQuotaDialog,
       providerQuotaDialogOpen,
       promoteSketchAttachmentStreams,
+      setMessage,
+      setCurrentSession,
+      removeMessageFromSessionEvents,
       workspaceId,
     ]
   );

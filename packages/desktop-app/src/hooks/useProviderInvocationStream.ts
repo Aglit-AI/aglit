@@ -7,6 +7,13 @@ import {
   isEncryptedPayload as isSymmetricEncryptedPayload,
 } from '../utils/symmetricCrypto';
 
+export class ProviderInvocationHttpError extends Error {
+  constructor(public readonly status: number, statusText: string) {
+    super(`REST API error: ${status} ${statusText}`);
+    this.name = 'ProviderInvocationHttpError';
+  }
+}
+
 interface ProviderInvocationStreamOptions {
   agentId: string;
   body: {
@@ -191,7 +198,7 @@ export async function streamProviderInvocation(
     }
 
     if (!response.ok || !response.body) {
-      throw new Error(`REST API error: ${response.status} ${response.statusText}`);
+      throw new ProviderInvocationHttpError(response.status, response.statusText);
     }
 
     const reader = response.body.getReader();

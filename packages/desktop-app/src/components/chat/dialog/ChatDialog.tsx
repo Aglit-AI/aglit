@@ -3388,8 +3388,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           prev.some(
             entry =>
               entry.sessionId === sessionId &&
-              entry.message.role === 'user' &&
-              entry.message.content.trim() === trimmed
+              entry.message.clientMessageId === clientMessageId
           )
         ) {
           return prev;
@@ -5946,6 +5945,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     isMobileEmbeddedPublicChat,
     hasExplicitStreamSelection: hasExplicitPublicStreamExpansion,
     hasLiveStream: Boolean(livePublicPaneStream),
+    // An embedded chat must stay in its drawer when the outer page owns the stream.
+    suppressPublicStreamPane: suppressPublicStreamPaneResolved,
   });
   const shouldRenderPublicSplitLayout = Boolean(
     allowPublicSidebarStreamPane &&

@@ -15,7 +15,12 @@
       "import": "./dist/generated/*.js",
       "require": "./dist/generated/*.js"
     },
-    "./schema/*": "./schema/*"
+    "./schema/*": "./schema/*",
+    "./device-registration": {
+      "types": "./dist/device-registration.d.ts",
+      "import": "./dist/device-registration.js",
+      "require": "./dist/device-registration.js"
+    }
   },
   "scripts": {
     "generate:api-types": "node ../../scripts/sync/sync-api-types.js",

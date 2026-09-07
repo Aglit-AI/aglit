@@ -487,13 +487,16 @@ export function shouldUseMobileFullscreenStreamLayout({
   isMobileEmbeddedPublicChat,
   hasExplicitStreamSelection,
   hasLiveStream,
+  suppressPublicStreamPane,
 }: {
   isCompactPublicViewport: boolean;
   isMobileEmbeddedPublicChat: boolean;
   hasExplicitStreamSelection: boolean;
   hasLiveStream: boolean;
+  suppressPublicStreamPane: boolean;
 }): boolean {
   return (
+    !suppressPublicStreamPane &&
     (isCompactPublicViewport || isMobileEmbeddedPublicChat) &&
     hasExplicitStreamSelection &&
     hasLiveStream

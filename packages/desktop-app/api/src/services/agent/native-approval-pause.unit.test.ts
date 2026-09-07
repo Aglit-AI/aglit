@@ -48,6 +48,7 @@ describe('native approval MCP pause', () => {
     const sessionId = 'session-native-approval-pause';
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'native-approval-pause-'));
     (harness.storage as any).userDataRoot = tmpRoot;
+    (harness.storage as any).userDataPath = tmpRoot;
     (harness.storage as any).getFullFilePath = (
       segments: string[],
       options: { ensureDirectory?: boolean; ensureParent?: boolean } = {}

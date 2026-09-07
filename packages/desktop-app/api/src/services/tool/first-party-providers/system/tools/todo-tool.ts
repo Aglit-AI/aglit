@@ -193,7 +193,7 @@ export class TodoTool extends BaseTool {
         return this.markDone(agentId, sessionId, args as TodoMarkDoneInput);
       case 'view': {
         const viewArgs = args as TodoViewInput;
-        return this.viewTodos(agentId, sessionId, viewArgs.statusFilter, viewArgs.includeProofs);
+        return this.viewTodos(agentId, sessionId, viewArgs.statusFilter);
       }
       default: {
         return assertNever(normalizedAction as never);
@@ -531,6 +531,11 @@ export class TodoTool extends BaseTool {
         trimmedCompletionSummary!,
         proof.proof
       );
+      const persistedItem =
+        proofVerification && proofVerification.verdict !== 'pass'
+          ? await this.todoService.getItem(agentId, sessionId, updatedItem.id)
+          : updatedItem;
+      const persistedStatus = persistedItem?.status ?? updatedItem.status;
       return this.createSuccessResult(
         {
           todoId: updatedItem.id,
@@ -547,10 +552,7 @@ export class TodoTool extends BaseTool {
             framePath: proof.proof.framePath,
           },
           ...(proofVerification ? { proofVerification } : {}),
-          status:
-            proofVerification && proofVerification.verdict !== 'pass'
-              ? 'pending'
-              : updatedItem.status,
+          status: persistedStatus,
         },
         'system',
         [
@@ -559,7 +561,9 @@ export class TodoTool extends BaseTool {
           proofVerification?.verdict === 'pass'
             ? `Verifier accepted proof: ${proofVerification.reason}`
             : proofVerification
-              ? `Verifier reopened todo: ${proofVerification.reason}`
+              ? persistedStatus === 'pending'
+                ? `Todo is pending after review: ${proofVerification.reason}`
+                : `Proof review ${proofVerification.verdict}: ${proofVerification.reason}. Saved todo status: ${persistedStatus}.`
               : undefined,
         ]
           .filter(Boolean)
@@ -765,11 +769,8 @@ export class TodoTool extends BaseTool {
   private async viewTodos(
     agentId: string,
     sessionId: string,
-    statusFilter?: string,
-    includeProofs?: boolean
+    statusFilter?: string
   ): Promise<CallToolResult> {
-    const shouldIncludeProofs = includeProofs !== false;
-
     try {
       let items = await this.todoService.list(agentId, sessionId);
       const summary = await this.todoService.getSummary(agentId, sessionId);
@@ -786,7 +787,7 @@ export class TodoTool extends BaseTool {
         }
       }
 
-      const formattedItems = items.map(item => this.formatTodoItem(item, shouldIncludeProofs));
+      const formattedItems = items.map(item => this.formatTodoItem(item));
 
       const statusSymbols: Record<SessionTodoItemStatus, string> = {
         pending: '○',
@@ -806,7 +807,7 @@ export class TodoTool extends BaseTool {
                 let line = `${idx + 1}. ${symbol} ${typeLabel} [${item.status}] ${item.content}`;
                 line += ` (id: ${item.id})`;
 
-                if (item.status === 'completed' && item.proof && shouldIncludeProofs) {
+                if (item.proof) {
                   const isManualUserCompletion =
                     item.proof.toolName === 'user_action' ||
                     item.proof.id.startsWith('user-completed-');
@@ -819,7 +820,8 @@ export class TodoTool extends BaseTool {
                       line += `\n   Screenshot: ${item.proof.framePath}`;
                     }
                   }
-                } else if (
+                }
+                if (
                   item.status === 'cancelled' &&
                   (item.cancelledReason || item.reasonNotPossible)
                 ) {
@@ -1008,7 +1010,7 @@ export class TodoTool extends BaseTool {
     return fs.existsSync(localPath) ? localPath : undefined;
   }
 
-  private formatTodoItem(item: SessionTodoItem, includeProofs: boolean): Record<string, unknown> {
+  private formatTodoItem(item: SessionTodoItem): Record<string, unknown> {
     const formatted: Record<string, unknown> = {
       id: item.id,
       content: item.content,
@@ -1040,18 +1042,9 @@ export class TodoTool extends BaseTool {
       }
     }
 
-    if (item.status === 'completed' && item.proof && includeProofs) {
-      formatted.proof = {
-        id: item.proof.id,
-        toolName: item.proof.toolName,
-        displayName: item.proof.displayName,
-        description: item.proof.description,
-        timestamp: item.proof.timestamp,
-        assetUri: item.proof.assetUri,
-        mimeType: item.proof.mimeType,
-        thumbnailAssetUri: item.proof.thumbnailAssetUri,
-        framePath: item.proof.framePath,
-      };
+    if (item.proof) {
+      // Preserve stream linkage and crop/source metadata with the canonical proof record.
+      formatted.proof = { ...item.proof };
     }
 
     return formatted;

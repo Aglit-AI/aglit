@@ -196,44 +196,10 @@ export const useChatInputQueue = (runtime: any) => {
       }
 
       const now = Date.now();
-      const lastQueued = lastQueuedMessageRef.current[activeSessionId];
-      if (
-        lastQueued &&
-        lastQueued.message === trimmed &&
-        now - lastQueued.timestamp < QUEUED_MESSAGE_DEDUPE_WINDOW_MS
-      ) {
-        console.warn('[ChatDialogController] Queue message skipped: recent duplicate', {
-          sessionId: activeSessionId,
-          text: trimmed,
-        });
-        return false;
-      }
-
       const storeState = useSessionConversationStore.getState();
       const storeConversation = storeState.getConversation(activeSessionId);
-      if (hasQueuedUserMessage(storeConversation, trimmed, now, { includeRecentSent: true })) {
-        console.warn('[ChatDialogController] Queue message skipped: already queued', {
-          sessionId: activeSessionId,
-          text: trimmed,
-        });
-        return false;
-      }
-      const lastMessage =
-        storeConversation?.messages?.[storeConversation.messages.length - 1] ?? undefined;
-      if (
-        lastMessage?.role === 'user' &&
-        typeof lastMessage.content === 'string' &&
-        lastMessage.content.trim() === trimmed
-      ) {
-        const lastTimestamp = new Date(lastMessage.timestamp).getTime();
-        if (Number.isFinite(lastTimestamp) && now - lastTimestamp < 1500) {
-          console.warn('[ChatDialogController] Queue message skipped: last message match', {
-            sessionId: activeSessionId,
-            text: trimmed,
-          });
-          return false;
-        }
-      }
+      // The submission latch above protects one in-flight draft. A new submission gets
+      // its own client ID even when its text matches an earlier queued or sent input.
 
       lastQueuedMessageRef.current[activeSessionId] = {
         message: trimmed,
@@ -332,16 +298,7 @@ export const useChatInputQueue = (runtime: any) => {
         if (pendingClientMessagesRef.current[activeSessionId]?.length === 0) {
           delete pendingClientMessagesRef.current[activeSessionId];
         }
-        const existingConversation = storeState.getConversation(activeSessionId);
-        if (existingConversation?.messages) {
-          const filteredMessages = existingConversation.messages.filter(
-            msg => msg.clientMessageId !== clientMessageId
-          );
-          storeState.updateConversation(activeSessionId, {
-            ...existingConversation,
-            messages: filteredMessages,
-          });
-        }
+        storeState.removeMessageByClientId(activeSessionId, clientMessageId);
         setCurrentSession((prev: SessionConversation | null) => {
           if (!prev || prev.id !== activeSessionId) {
             return prev;

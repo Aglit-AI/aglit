@@ -532,6 +532,7 @@ describe('useLiveStreamUI helper logic', () => {
         isMobileEmbeddedPublicChat: false,
         hasExplicitStreamSelection: true,
         hasLiveStream: true,
+        suppressPublicStreamPane: false,
       })
     ).toBe(true);
     expect(
@@ -540,6 +541,7 @@ describe('useLiveStreamUI helper logic', () => {
         isMobileEmbeddedPublicChat: true,
         hasExplicitStreamSelection: true,
         hasLiveStream: true,
+        suppressPublicStreamPane: false,
       })
     ).toBe(true);
     expect(
@@ -548,6 +550,21 @@ describe('useLiveStreamUI helper logic', () => {
         isMobileEmbeddedPublicChat: false,
         hasExplicitStreamSelection: true,
         hasLiveStream: true,
+        suppressPublicStreamPane: false,
+      })
+    ).toBe(false);
+  });
+
+  it.each([
+    { isCompactPublicViewport: true, isMobileEmbeddedPublicChat: false },
+    { isCompactPublicViewport: false, isMobileEmbeddedPublicChat: true },
+  ])('keeps an embedded chat in its drawer when the outer page owns the stream: %j', viewport => {
+    expect(
+      shouldUseMobileFullscreenStreamLayout({
+        ...viewport,
+        hasExplicitStreamSelection: true,
+        hasLiveStream: true,
+        suppressPublicStreamPane: true,
       })
     ).toBe(false);
   });

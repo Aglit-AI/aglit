@@ -107,6 +107,23 @@ export async function stampDeferredToolSoftTimeout(params: {
   }
 }
 
+export async function stampDeferredToolResultViewed(toolUseFilePath: string): Promise<void> {
+  try {
+    const record = toRecord(JSON.parse(await fs.promises.readFile(toolUseFilePath, 'utf-8')));
+    if (!record) return;
+    const metadata = toRecord(record.metadata) ?? {};
+    // Pending reads are not delivery of a final result. Leave their recovery hint intact.
+    if (metadata.deferredSoftTimeout !== true || metadata.isExecuting === true ||
+        metadata.deferredResultViewedAt) return;
+    await fs.promises.writeFile(toolUseFilePath, JSON.stringify({
+      ...record,
+      metadata: { ...metadata, deferredResultViewedAt: new Date().toISOString() },
+    }, null, 2), 'utf-8');
+  } catch (error) {
+    console.warn('[DeferredToolExecutionHints] Failed to record final result delivery:', error);
+  }
+}
+
 export async function findDeferredToolExecutionHints(
   sessionPath: string,
   options: { limit?: number } = {}
@@ -144,7 +161,8 @@ export async function findDeferredToolExecutionHints(
         continue;
       }
       const metadata = toRecord(record.metadata) ?? {};
-      if (metadata.deferredSoftTimeout !== true) {
+      if (metadata.deferredSoftTimeout !== true ||
+          (metadata.isExecuting !== true && metadata.deferredResultViewedAt)) {
         continue;
       }
       const request = toRecord(record.request) ?? {};

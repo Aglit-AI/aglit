@@ -97,6 +97,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
   private initializing: Promise<void> | null = null;
   private tools = new Map<string, RegisteredTool>();
   private providers = new Map<string, FirstPartyToolProvider>();
+  private toolsProviderService?: ToolsProviderService;
   private toolToProviderId = new Map<string, string>();
 
   private static readonly CORE_CATEGORIES = ['System', 'Browser', 'App', 'Shell'] as const;
@@ -370,6 +371,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
    * This should be called by ToolsProviderService after construction.
    */
   public injectToolsProviderService(service: ToolsProviderService): void {
+    this.toolsProviderService = service;
     for (const provider of this.providers.values()) {
       if (typeof provider.setToolsProviderService === 'function') {
         provider.setToolsProviderService(service);
@@ -378,6 +380,11 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
   }
 
   private async registerProvider(provider: FirstPartyToolProvider): Promise<void> {
+    // Providers can initialize after injection or be replaced during hot reload.
+    // Bind the runtime before exposing their tools to execution.
+    if (this.toolsProviderService && typeof provider.setToolsProviderService === 'function') {
+      provider.setToolsProviderService(this.toolsProviderService);
+    }
     const providerKey = this.normalizeFirstPartyProvider(provider.name);
     this.providers.set(providerKey, provider);
 

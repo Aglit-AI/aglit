@@ -23,7 +23,7 @@ import { container } from 'tsyringe';
 import { createDesktopAppTestHarness } from '../../testing/ipc-test-harness';
 import type { PendingApprovalEntry } from './paused-tool-service';
 import { TaskService } from '../task/task-service';
-import { isSuccessfulFinalizationToolResult } from './agent-management-service';
+import { AgentManagementService, isSuccessfulFinalizationToolResult } from './agent-management-service';
 
 describe('finalization tool result classification', () => {
   it('rejects sanitized backend tool errors', () => {
@@ -47,6 +47,38 @@ describe('AgentManagementService approval resume handling', () => {
       process.env.AGLIT_DISABLE_TASK_RESUMPTION = originalDisableTaskResumption;
     }
     jest.restoreAllMocks();
+  });
+
+  it('routes automatic recovery through the shared session queue instead of launching a provider', async () => {
+    delete process.env.AGLIT_DISABLE_TASK_RESUMPTION;
+    const service = Object.create(AgentManagementService.prototype) as any;
+    const executeTool = jest.fn().mockResolvedValue({ isError: false });
+    service.requireToolsProviderService = () => ({ executeTool });
+
+    await service.sendSessionResumeRequest({
+      agentId: 'agent-1', sessionId: 'session-1', sessionPath: '/unused',
+      resumeMessage: 'Approved tool completed.',
+    });
+
+    expect(executeTool).toHaveBeenCalledWith('p1_chat', expect.objectContaining({
+      action: 'queue_message', agent_id: 'agent-1', session_id: 'session-1',
+      message: 'Approved tool completed.', resume_inactive_session: true, focus: false,
+    }), expect.objectContaining({
+      agentId: 'agent-1', sessionId: 'session-1', hiddenFromConversation: true,
+      metadata: { recoveredProviderRestart: true },
+    }));
+  });
+
+  it('does not report recovery delivered when the shared queue returns a sanitized error', async () => {
+    delete process.env.AGLIT_DISABLE_TASK_RESUMPTION;
+    const service = Object.create(AgentManagementService.prototype) as any;
+    service.requireToolsProviderService = () => ({
+      executeTool: jest.fn().mockResolvedValue({ isError: false, _meta: { agentToolError: true } }),
+    });
+
+    await expect(service.sendSessionResumeRequest({
+      agentId: 'agent-1', sessionId: 'session-1', sessionPath: '/unused', resumeMessage: 'Continue',
+    })).rejects.toThrow('could not be queued');
   });
 
   it('fails closed when durable approval state is missing', async () => {
