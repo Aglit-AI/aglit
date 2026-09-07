@@ -7,6 +7,7 @@ const test = require('node:test');
 
 const {
   canDeployOnlyPublicApiMainWorker,
+  materializeCommittedDeploySupport,
   computeManagedFastBuildSignature,
   getTrackedWorkingTreeChanges,
 } = require('./deploy');
@@ -85,4 +86,26 @@ test('managed fast-build signature follows tracked, untracked, and deleted input
     'packages/desktop-app/api/src/tracked.ts',
     'packages/desktop-app/api/src/untracked.ts',
   ]);
+});
+
+
+test('pinned tooling includes shell helpers and repairs missing cached helpers', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-deploy-support-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const sourceRoot = path.join(root, 'source');
+  runGit(root, ['init', '--quiet']);
+  runGit(root, ['config', 'user.email', 'managed-cache-test@aglit.invalid']);
+  runGit(root, ['config', 'user.name', 'Managed Cache Test']);
+  const supportDir = path.join(root, 'scripts/deploy');
+  fs.mkdirSync(supportDir, { recursive: true });
+  const names = ['managed-macos-tcc.py', 'managed-macos-deploy-retention.py'];
+  names.forEach(name => fs.writeFileSync(path.join(supportDir, name), '# pinned helper\n'));
+  runGit(root, ['add', '.']);
+  runGit(root, ['commit', '--quiet', '-m', 'fixture']);
+  names.forEach(name => fs.writeFileSync(path.join(supportDir, name), '# uncommitted change\n'));
+  const first = materializeCommittedDeploySupport({ repoRoot: root, revision: 'HEAD', sourceRoot });
+  names.forEach(name => assert.equal(fs.readFileSync(path.join(sourceRoot, 'scripts/deploy', name), 'utf8'), '# pinned helper\n'));
+  fs.rmSync(path.join(sourceRoot, 'scripts/deploy', names[1]));
+  assert.deepEqual(materializeCommittedDeploySupport({ repoRoot: root, revision: 'HEAD', sourceRoot }), first);
+  assert.ok(fs.existsSync(path.join(sourceRoot, 'scripts/deploy', names[1])));
 });

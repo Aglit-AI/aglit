@@ -10219,6 +10219,24 @@ function pruneCommittedSourceCacheForDiskPressure(committedSourceRoot, completed
   return { removed, retained, skippedLocked };
 }
 
+// Mac capture and retention helpers must match the overlaid shell driver tooling revision.
+// Refresh these on cache hits too, so a removed/stale helper cannot survive validation.
+function materializeCommittedDeploySupport({ repoRoot, revision, sourceRoot }) {
+  return [
+    'scripts/deploy/managed-macos-tcc.py',
+    'scripts/deploy/managed-macos-deploy-retention.py',
+  ].map(repoPath => {
+    const content = execFileSync('git', ['show', `${revision}:${repoPath}`], {
+      cwd: repoRoot,
+      maxBuffer: 4 * 1024 * 1024,
+    });
+    const target = path.join(sourceRoot, repoPath);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, content, { mode: 0o755 });
+    return { path: repoPath, sha256: crypto.createHash('sha256').update(content).digest('hex') };
+  });
+}
+
 async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadata }) {
   const orchestratorCommit = runGit('git rev-parse HEAD');
   const requestedSourceCommit =
@@ -10424,6 +10442,11 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
         fs.existsSync(path.join(sourceRoot, 'node_modules'));
     }
 
+    const remoteMacSupportScripts = materializeCommittedDeploySupport({
+      repoRoot: REPO_ROOT,
+      revision: orchestratorCommit,
+      sourceRoot,
+    });
     manifest = {
       schemaVersion: COMMITTED_SOURCE_CACHE_SCHEMA_VERSION,
       status: 'preparing',
@@ -10442,6 +10465,7 @@ async function runManagedRolloutFromCommittedSource({ args, managedBundleMetadat
       sourceRoot,
       orchestratorCommit,
       toolingOverlay: {
+        remoteMacSupportScripts,
         deployScript: {
           archivedSha256: archivedDeployScriptSha256,
           orchestratorSha256: crypto
@@ -11394,4 +11418,5 @@ module.exports = {
   getTrackedWorkingTreeChanges,
   computeManagedFastBuildSignature,
   canDeployOnlyPublicApiMainWorker,
+  materializeCommittedDeploySupport,
 };
