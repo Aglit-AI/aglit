@@ -2595,9 +2595,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
     writeDevNewChatDebug,
   ]);
   const routeChatAgentId = routeRequestedChatAgentId ?? agentId;
-  const remoteScopedChatAgentReady =
-    !isRemoteScopedPage || routeRequestedChatAgentId !== null || routeChatAgentId !== ROOT_AGENT_ID;
   const isRemoteScopedRoute = isRemoteScopedLocation();
+  // Desktop stream autostart is device-scoped. Waiting for a non-root employee
+  // left mobile new-chat stuck on "Connecting..." whenever the workspace still
+  // resolved to root-agent (agents not loaded yet, or an explicit root fallback).
+  const remoteScopedChatAgentReady =
+    !isRemoteScopedPage || Boolean(effectiveRemoteDeviceId || routeDeviceId);
   const isRemoteLaunchedDesktopView = React.useMemo(() => {
     if (typeof window === 'undefined' || !isRemoteScopedRoute) {
       return false;
@@ -2620,8 +2623,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     return null;
   }, [isDefaultSelectedWorkspace, primaryAssistantId, sessionLaunchAgentId]);
   const remoteScopedAgentReady =
-    !isRemoteScopedRoute ||
-    (Boolean(effectiveRemoteWorkspaceTaskScopeId) && remoteScopedChatAgentReady);
+    !isRemoteScopedRoute || Boolean(effectiveRemoteWorkspaceTaskScopeId);
   const stableSessionLaunchAgentId = remoteScopedChatAgentReady ? sessionLaunchAgentId : null;
   const [mobileBridgeRuntimeVersion, setMobileBridgeRuntimeVersion] = React.useState(0);
   React.useEffect(() => {

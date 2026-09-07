@@ -122,7 +122,7 @@ import {
 import { injectMobileWebViewBridgeRepair } from './utils/mobileWebViewBridgeRepair';
 
 const MOBILE_KEEP_AWAKE_TAG = 'aglit-mobile-app-keep-awake';
-const SHOW_WEBVIEW_DEBUG_OVERLAY = true;
+const SHOW_WEBVIEW_DEBUG_OVERLAY = false;
 const remoteRuntimeClient = createRuntimeApiClient({
   baseUrl: resolveRemoteRuntimeBaseUrlForDevice(null),
   context: 'remote',
@@ -177,36 +177,6 @@ function normalizeDurableMobileChatSessionId(value: string | null | undefined): 
     return undefined;
   }
   return normalized;
-}
-
-function parsePersistedScopedMobileChatTarget(
-  serialized: string | null | undefined
-): ScopedMobileChatTarget | null {
-  if (!serialized) {
-    return null;
-  }
-  try {
-    const value = JSON.parse(serialized) as Record<string, unknown>;
-    const deviceId = typeof value.deviceId === 'string' ? value.deviceId.trim() : '';
-    const workspaceId = typeof value.workspaceId === 'string' ? value.workspaceId.trim() : '';
-    const agentId = typeof value.agentId === 'string' ? value.agentId.trim() : '';
-    const sessionId = normalizeDurableMobileChatSessionId(
-      typeof value.sessionId === 'string' ? value.sessionId : undefined
-    );
-    if (!deviceId || !workspaceId || !sessionId) {
-      return null;
-    }
-    return {
-      agentId,
-      title: 'Chat',
-      deviceId,
-      workspaceId,
-      sessionId,
-      surface: 'chat',
-    };
-  } catch {
-    return null;
-  }
 }
 
 function persistScopedMobileChatTarget(target: ScopedMobileChatTarget): void {
@@ -492,6 +462,7 @@ function AppContent(): React.JSX.Element {
       );
       if (ready) {
         setIsRestoringSession(false);
+        setWebViewDebugLabel(null);
       }
     },
     []
@@ -626,15 +597,10 @@ function AppContent(): React.JSX.Element {
 
     void Linking.getInitialURL()
       .then(async initialUrl => {
-        if (await openScopedChatUrl(initialUrl)) {
-          return;
-        }
-        const restoredTarget = parsePersistedScopedMobileChatTarget(
-          await SecureStore.getItemAsync(ACTIVE_REMOTE_CHAT_TARGET_STORAGE_KEY).catch(() => null)
-        );
-        if (restoredTarget) {
-          await openScopedChatTarget(restoredTarget);
-        }
+        // Cold start should land on new-chat unless a deep link or notification
+        // asked for a concrete session. Restoring the last stored chat made
+        // relaunch open a previous/random conversation.
+        await openScopedChatUrl(initialUrl);
       })
       .catch(() => {})
       .finally(() => setInitialLinkHydrationReady(true));
@@ -789,16 +755,20 @@ function AppContent(): React.JSX.Element {
   useEffect(() => {
     const orientationUpdate = shouldShowNativeLogin
       ? OrientationLockModule?.lockPortrait?.()
-      : OrientationLockModule?.unlockAll();
+      : mobileDesktopStreamFullscreen
+        ? OrientationLockModule?.lockLandscape?.()
+        : OrientationLockModule?.unlockAll();
     void orientationUpdate?.catch(error => {
       console.warn(
         shouldShowNativeLogin
           ? '[mobile orientation] Failed to reset portrait for login'
-          : '[mobile orientation] Failed to unlock authenticated app rotation',
+          : mobileDesktopStreamFullscreen
+            ? '[mobile orientation] Failed to lock landscape for desktop stream fullscreen'
+            : '[mobile orientation] Failed to unlock authenticated app rotation',
         error
       );
     });
-  }, [shouldShowNativeLogin]);
+  }, [mobileDesktopStreamFullscreen, shouldShowNativeLogin]);
 
   const mobileWebChatTarget = useMemo<ActiveChatTarget | null>(() => {
     if (!hasSession || !initialLinkHydrationReady || !mobileWebChatDeviceId) {
@@ -1071,13 +1041,19 @@ function AppContent(): React.JSX.Element {
     setWebViewReloadKey,
   });
 
-  const inferredManagedWorkspaceId = useMemo(() => {
-    if (selectedMobileWebChatWorkspaceId || !mobileWebChatDeviceId) {
+  const inferredManagedWorkspace = useMemo(() => {
+    if (!mobileWebChatDeviceId) {
       return null;
     }
     const activeDevice = remoteDevices.find(device => device.deviceId === mobileWebChatDeviceId);
-    return activeDevice?.managedWorkspaces?.[0]?.workspaceId?.trim() || null;
+    const workspaces = activeDevice?.managedWorkspaces ?? [];
+    const selectedId = selectedMobileWebChatWorkspaceId?.trim();
+    if (selectedId) {
+      return workspaces.find(workspace => workspace.workspaceId?.trim() === selectedId) ?? null;
+    }
+    return workspaces[0] ?? null;
   }, [mobileWebChatDeviceId, remoteDevices, selectedMobileWebChatWorkspaceId]);
+  const inferredManagedWorkspaceId = inferredManagedWorkspace?.workspaceId?.trim() || null;
   const effectiveMobileWebChatWorkspaceId =
     selectedMobileWebChatWorkspaceId ?? inferredManagedWorkspaceId;
   const isWaitingForManagedWorkspaceSelection =
@@ -1086,7 +1062,9 @@ function AppContent(): React.JSX.Element {
     !selectedMobileWebChatWorkspaceId &&
     !effectiveMobileWebChatWorkspaceId &&
     remoteDevicesLoading;
-  const effectiveMobileWebRouteAgentId = effectiveMobileWebChatWorkspaceId ? '' : ROOT_AGENT_ID;
+  const effectiveMobileWebRouteAgentId =
+    inferredManagedWorkspace?.primaryAssistantAgentId?.trim() ||
+    (effectiveMobileWebChatWorkspaceId ? '' : ROOT_AGENT_ID);
   const effectiveMobileWebChatTarget = useMemo<ActiveChatTarget | null>(() => {
     if (
       !hasSession ||
@@ -2007,10 +1985,14 @@ function AppContent(): React.JSX.Element {
       const agentId = route.sessionInitAgentId ?? route.agentId ?? '';
       const previousScopedTarget = scopedChatTargetRef.current;
       const durableRouteSessionId = normalizeDurableMobileChatSessionId(route.sessionId);
+      const sameEmployeeScope =
+        previousScopedTarget?.deviceId === route.deviceId &&
+        normalizeMobileWebWorkspaceId(previousScopedTarget.workspaceId) === route.workspaceId;
+      // Keep a previous session only for computer/terminal proof surfaces. New-chat
+      // and chat landings without a session id must not inherit the last chat.
       const preservedSessionId =
         durableRouteSessionId ??
-        (previousScopedTarget?.deviceId === route.deviceId &&
-        normalizeMobileWebWorkspaceId(previousScopedTarget.workspaceId) === route.workspaceId
+        (sameEmployeeScope && (route.view === 'computer' || route.view === 'terminal')
           ? previousScopedTarget.sessionId
           : undefined);
       const nextScopedChatTarget: ScopedMobileChatTarget = {

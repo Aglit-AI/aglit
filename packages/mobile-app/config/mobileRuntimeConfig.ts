@@ -1,3 +1,4 @@
+import * as Device from 'expo-device';
 import { NativeModules, Platform } from 'react-native';
 import {
   getLocalPublicApiOrigin,
@@ -123,13 +124,14 @@ const resolveIosUsbTunnelHost = (): string => {
   }
   const fromEnv = process.env.EXPO_PUBLIC_IOS_USB_TUNNEL_HOST?.trim() || '';
   const normalizedEnv = fromEnv.replace(/^\[/, '').replace(/\]$/, '');
-  if (normalizedEnv === '127.0.0.1' || normalizedEnv === 'localhost') {
-    return '127.0.0.1';
+  if (normalizedEnv) {
+    if (normalizedEnv === 'localhost') {
+      return '127.0.0.1';
+    }
+    return normalizedEnv;
   }
-  // WKWebView cannot use USB IPv6 (-1003) or Tart host-only IPv4. Public Metro
-  // hostnames rewritten to :6173 are not Vite. Device loopback is the WebKit-safe
-  // target when a USB reverse exists.
-  return '127.0.0.1';
+  // Host-bridge Vite proxy listens on USB NCM IPv4 :6173 and forwards to guest Vite.
+  return '169.254.102.237';
 };
 
 const DEFAULT_LOCAL_PUBLIC_API_BASE_URL = `${
@@ -209,6 +211,7 @@ const resolveRemoteSurfaceHostUrl = (remoteAccessApiUrl: string, appHostUrl: str
     shared: process.env.EXPO_PUBLIC_REMOTE_SURFACE_HOST_URL,
     fallback: resolvePlatformEnv('REMOTE_SURFACE_HOST_URL'),
   });
+  const isPhysicalIos = Platform.OS === 'ios' && Device.isDevice === true;
   const finalizeRemoteSurfaceHostUrl = (value: string): string =>
     rewritePhysicalIosViteSurfaceHost({
       isDev: Boolean(__DEV__),
@@ -219,8 +222,10 @@ const resolveRemoteSurfaceHostUrl = (remoteAccessApiUrl: string, appHostUrl: str
           normalizeDevLoopbackHost(normalizeLocalhostForAndroid(value))
         ),
         localSurfaceHostUrl: localAppPublicOriginOverride,
+        // WKWebView cannot load USB NCM 169.254 or IPv6 literals (-1003/-1004).
+        keepPublicSurface: isPhysicalIos,
       }),
-      usbTunnelHost: resolveIosUsbTunnelHost(),
+      usbTunnelHost: isPhysicalIos ? undefined : resolveIosUsbTunnelHost(),
     });
   if (override && override.trim().length > 0) {
     return finalizeRemoteSurfaceHostUrl(override.trim());

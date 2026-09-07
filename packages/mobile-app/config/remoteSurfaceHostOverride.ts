@@ -22,8 +22,13 @@ export const preferDevClientLocalSurfaceHost = (input: {
   isDev: boolean;
   hostUrl: string;
   localSurfaceHostUrl?: string;
+  keepPublicSurface?: boolean;
 }): string => {
-  if (!input.hostUrl.trim()) {
+  const trimmedHostUrl = input.hostUrl.trim();
+  if (input.keepPublicSurface) {
+    return (trimmedHostUrl || 'https://app.aglit.ai').replace(/\/+$/, '');
+  }
+  if (!trimmedHostUrl) {
     const localSurfaceHostUrl =
       input.localSurfaceHostUrl?.trim() || DEFAULT_DEV_CLIENT_LOCAL_SURFACE_HOST;
     return localSurfaceHostUrl.replace(/\/+$/, '');
@@ -43,10 +48,41 @@ export const preferDevClientLocalSurfaceHost = (input: {
   return localSurfaceHostUrl.replace(/\/+$/, '');
 };
 
+const USB_DEVELOPER_TUNNEL_VITE_PORT = '16173';
+
+const isWkWebViewUnsafeUsbHost = (usbTunnelHost: string): boolean => {
+  const host = usbTunnelHost.replace(/^\[/, '').replace(/\]$/, '');
+  // WKWebView fails USB NCM link-local addresses with NSURLError -1003/-1004.
+  return host.startsWith('169.254.');
+};
+
 const formatUsbViteOrigin = (usbTunnelHost: string): string => {
   const host = usbTunnelHost.replace(/^\[/, '').replace(/\]$/, '');
   // Physical iOS loads the local app Vite surface, not desktop Vite on 5174.
-  return host.includes(':') ? 'http://[' + host + ']:6173' : 'http://' + host + ':6173';
+  // USB developer-tunnel IPv6 is proxied on 16173; unicast IPv4 uses 6173.
+  if (host.includes(':')) {
+    return 'http://[' + host + ']:' + USB_DEVELOPER_TUNNEL_VITE_PORT;
+  }
+  return 'http://' + host + ':6173';
+};
+
+export const resolveMetroUsbViteOrigin = (scriptURL?: string | null): string | null => {
+  if (!scriptURL) {
+    return null;
+  }
+  try {
+    const metro = new URL(scriptURL);
+    if (!metro.hostname) {
+      return null;
+    }
+    metro.port = USB_DEVELOPER_TUNNEL_VITE_PORT;
+    metro.pathname = '/';
+    metro.search = '';
+    metro.hash = '';
+    return metro.origin.replace(/\/+$/, '');
+  } catch {
+    return null;
+  }
 };
 
 export const rewritePhysicalIosViteSurfaceHost = (input: {
@@ -59,7 +95,7 @@ export const rewritePhysicalIosViteSurfaceHost = (input: {
     return input.hostUrl;
   }
   const usbTunnelHost = input.usbTunnelHost?.trim();
-  if (!usbTunnelHost) {
+  if (!usbTunnelHost || isWkWebViewUnsafeUsbHost(usbTunnelHost)) {
     return input.hostUrl;
   }
   try {

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   preferDevClientLocalSurfaceHost,
+  resolveMetroUsbViteOrigin,
   resolveRemoteSurfaceHostOverride,
   rewritePhysicalIosViteSurfaceHost,
 } from './remoteSurfaceHostOverride.ts';
@@ -67,10 +68,54 @@ describe('preferDevClientLocalSurfaceHost', () => {
       'https://app.aglit.dev'
     );
   });
+
+  it('keeps the public HTTPS surface on physical iOS', () => {
+    assert.equal(
+      preferDevClientLocalSurfaceHost({
+        isDev: true,
+        hostUrl: 'https://app.aglit.ai/',
+        keepPublicSurface: true,
+      }),
+      'https://app.aglit.ai'
+    );
+  });
 });
 
 describe('rewritePhysicalIosViteSurfaceHost', () => {
-  it('rewrites hosted and local iOS surfaces onto the USB Vite origin', () => {
+  it('rewrites hosted and local iOS surfaces onto a unicast USB Vite origin', () => {
+    assert.equal(
+      rewritePhysicalIosViteSurfaceHost({
+        isDev: true,
+        isIos: true,
+        hostUrl: 'https://app.aglit.dev',
+        usbTunnelHost: '192.168.1.20',
+      }),
+      'http://192.168.1.20:6173'
+    );
+    assert.equal(
+      rewritePhysicalIosViteSurfaceHost({
+        isDev: true,
+        isIos: true,
+        hostUrl: 'http://allens-macbook-pro.local:5174/',
+        usbTunnelHost: '192.168.1.20',
+      }),
+      'http://192.168.1.20:6173'
+    );
+  });
+
+  it('does not point WKWebView at USB NCM link-local addresses', () => {
+    assert.equal(
+      rewritePhysicalIosViteSurfaceHost({
+        isDev: true,
+        isIos: true,
+        hostUrl: 'https://app.aglit.ai',
+        usbTunnelHost: '169.254.102.237',
+      }),
+      'https://app.aglit.ai'
+    );
+  });
+
+  it('rewrites hosted iOS surfaces onto the USB developer-tunnel Vite port', () => {
     assert.equal(
       rewritePhysicalIosViteSurfaceHost({
         isDev: true,
@@ -78,16 +123,13 @@ describe('rewritePhysicalIosViteSurfaceHost', () => {
         hostUrl: 'https://app.aglit.dev',
         usbTunnelHost: 'fd81:ab67:d21b::2',
       }),
-      'http://[fd81:ab67:d21b::2]:6173'
+      'http://[fd81:ab67:d21b::2]:16173'
     );
     assert.equal(
-      rewritePhysicalIosViteSurfaceHost({
-        isDev: true,
-        isIos: true,
-        hostUrl: 'http://allens-macbook-pro.local:5174/',
-        usbTunnelHost: 'fd81:ab67:d21b::2',
-      }),
-      'http://[fd81:ab67:d21b::2]:6173'
+      resolveMetroUsbViteOrigin(
+        'http://[fd81:ab67:d21b::2]:18081/index.bundle?platform=ios&dev=true'
+      ),
+      'http://[fd81:ab67:d21b::2]:16173'
     );
   });
 
