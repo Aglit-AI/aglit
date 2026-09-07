@@ -14,6 +14,13 @@ describe('CloudflareRealtimePublisher reliable input acknowledgements', () => {
       send: jest.fn(),
       close: jest.fn(),
       addEventListener: jest.fn((name: string, handler: (event: { data: string }) => void) => {
+        void name;
+        void handler;
+      }),
+    };
+    const viewerChannel = {
+      ...inputChannel,
+      addEventListener: jest.fn((name: string, handler: (event: { data: string }) => void) => {
         if (name === 'message') onInputMessage = handler;
       }),
     };
@@ -32,7 +39,11 @@ describe('CloudflareRealtimePublisher reliable input acknowledgements', () => {
       addEventListener: jest.fn(),
       addTransceiver: jest.fn(() => ({ mid: '0' })),
       createDataChannel: jest.fn((name: string) =>
-        name === 'aglit-remote-desktop-input-v1' ? inputChannel : genericChannel
+        name.startsWith('aglit-remote-desktop-viewer-input-v1:')
+          ? viewerChannel
+          : name === 'aglit-remote-desktop-input-v1'
+            ? inputChannel
+            : genericChannel
       ),
       createOffer: jest.fn(async () => offer),
       setLocalDescription: jest.fn(async () => undefined),
@@ -49,6 +60,7 @@ describe('CloudflareRealtimePublisher reliable input acknowledgements', () => {
         dataChannels: [
           { dataChannelName: 'aglit-remote-desktop-cursor-v1', id: 1, location: 'local' },
           { dataChannelName: 'aglit-remote-desktop-input-v1', id: 2, location: 'local' },
+          { dataChannelName: 'aglit-remote-desktop-viewer-input-v1', id: 3, location: 'remote' },
         ],
       })),
       renegotiate: jest.fn(async () => ({ sessionDescription: answer })),
@@ -81,7 +93,7 @@ describe('CloudflareRealtimePublisher reliable input acknowledgements', () => {
       data: JSON.stringify({
         type: 'type',
         text: 'a',
-        viewerSessionId: 'viewer-1',
+        viewerSessionId: 'forged-viewer',
         inputDebugId: 'type-1',
         seq: 1,
       }),
@@ -94,6 +106,18 @@ describe('CloudflareRealtimePublisher reliable input acknowledgements', () => {
       expect.stringContaining('"status":"accepted","hostReceivedAt"')
     );
 
+    expect(onInput.mock.calls[0][1]).toBe('viewer-1');
+    expect(api.addDataChannels).toHaveBeenLastCalledWith({
+      sessionId: 'publisher-session',
+      dataChannels: [
+        {
+          location: 'remote',
+          sessionId: 'viewer-1',
+          dataChannelName: 'aglit-remote-desktop-viewer-input-v1',
+          canReply: false,
+        },
+      ],
+    });
     resolveFirst?.();
     await flushMicrotasks();
     expect(inputChannel.send).toHaveBeenCalledWith(
@@ -147,11 +171,34 @@ describe('CloudflareRealtimePublisher reliable input acknowledgements', () => {
       }),
     });
     await flushMicrotasks();
-    expect(onInput.mock.calls.map(([packet]) => packet.seq)).toEqual([3]);
+    expect(onInput.mock.calls.map(([packet]) => packet.seq)).toEqual([3, 5]);
 
     resolveMove?.();
     await flushMicrotasks();
     expect(onInput.mock.calls.map(([packet]) => packet.seq)).toEqual([3, 5, 4]);
+    onInput.mockReset();
+    let resolveScroll: (() => void) | undefined;
+    onInput
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>(resolve => {
+            resolveScroll = resolve;
+          })
+      )
+      .mockResolvedValue(undefined);
+    for (const deltaY of [1, 2, 3])
+      onInputMessage?.({
+        data: JSON.stringify({
+          type: 'scroll',
+          deltaX: 0,
+          deltaY,
+          viewerSessionId: 'viewer-1',
+        }),
+      });
+    expect(onInput).toHaveBeenCalledTimes(1);
+    resolveScroll?.();
+    await flushMicrotasks();
+    expect(onInput.mock.calls.map(([p]) => p.deltaY)).toEqual([1, 5]);
     await publisher.close();
   });
 });

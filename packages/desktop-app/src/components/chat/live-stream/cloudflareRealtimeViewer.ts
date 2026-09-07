@@ -6,6 +6,7 @@ import {
 import {
   CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED,
   CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL,
+  CLOUDFLARE_REMOTE_DESKTOP_VIEWER_INPUT_CHANNEL,
   type CloudflareRealtimeSessionApi,
   type CloudflareRealtimeSource,
   type CloudflareRealtimeState,
@@ -103,6 +104,8 @@ export class CloudflareRealtimeViewer {
   private lastPublisherProbeAt = 0;
   private lastSlowInputLogAt = 0;
   private canReplyGranted = false;
+  private inputChannelMode?: 'per-viewer';
+  private inputReplyChannel: RTCDataChannel | null = null;
   private lastControlState: RemoteDesktopInputControlState | null = null;
   private reconnectTimer: number | null = null;
   private reconnectPromise: Promise<void> | null = null;
@@ -453,6 +456,7 @@ export class CloudflareRealtimeViewer {
       iceServers: session.iceServers ?? [{ urls: 'stun:stun.cloudflare.com:3478' }],
     });
     this.publisherSessionId = source.publisherSessionId;
+    this.inputChannelMode = source.inputChannelMode;
     this.peer = peer;
     this.options.onPeer?.(peer);
     this.watchConnection(peer);
@@ -576,43 +580,81 @@ export class CloudflareRealtimeViewer {
       if (!publisherSessionId) {
         throw new Error('Cloudflare Realtime publisher source is not ready');
       }
-      // Cloudflare drops subscriber DataChannel writes unless canReply is enabled on the
-      // initial remote attachment. Do not depend on a later updateDataChannels mutation:
-      // that leaves video connected while every hello, heartbeat, click, and key is silently
-      // discarded when the mutation is rejected or races a reconnect. Product-level input
-      // ownership remains enforced by the publisher's viewerSessionId control state.
-      const claimReply = true;
-      const channelResponse = await this.options.api.addDataChannels({
+      // New publishers consume one independent input stream per viewer. Replies
+      // arrive on the publisher's broadcast channel; no exclusive canReply lease
+      // is needed. Retain the old protocol only for publishers not yet upgraded.
+      const independentInput = this.inputChannelMode === 'per-viewer';
+      // The SFU requires separate requests for publishing and subscribing.
+      const publication = independentInput
+        ? await this.options.api.addDataChannels({
+            sessionId,
+            dataChannels: [
+              {
+                location: 'local',
+                dataChannelName: CLOUDFLARE_REMOTE_DESKTOP_VIEWER_INPUT_CHANNEL,
+              },
+            ],
+          })
+        : null;
+      if (peer !== this.peer || sessionId !== this.sessionId || this.closed) return;
+      const subscription = await this.options.api.addDataChannels({
         sessionId,
         dataChannels: [
           {
             location: 'remote',
             sessionId: publisherSessionId,
             dataChannelName: CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL,
-            canReply: claimReply,
+            canReply: !independentInput,
           },
         ],
       });
+      const channelResponse = {
+        dataChannels: [...(publication?.dataChannels ?? []), ...subscription.dataChannels],
+      };
       if (peer !== this.peer || sessionId !== this.sessionId || this.closed) return;
       const input =
         channelResponse.dataChannels.find(
-          channel => channel.dataChannelName === CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL
+          channel =>
+            channel.dataChannelName ===
+              (independentInput
+                ? CLOUDFLARE_REMOTE_DESKTOP_VIEWER_INPUT_CHANNEL
+                : CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL) &&
+            (!independentInput || channel.location === 'local')
         ) ?? channelResponse.dataChannels[0];
       if (!input) {
         throw new Error('Cloudflare Realtime did not attach the remote desktop input channel');
       }
-      if (claimReply) {
-        this.canReplyGranted = true;
-      }
+      this.canReplyGranted = true;
       const inputChannel = peer.createDataChannel(CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL, {
         negotiated: true,
         id: input.id,
         ordered: true,
       });
       this.inputChannel = inputChannel;
-      inputChannel.addEventListener('message', event => {
+      const reply = independentInput
+        ? channelResponse.dataChannels.find(channel => channel.location === 'remote')
+        : null;
+      if (independentInput && !reply) {
+        throw new Error('Cloudflare Realtime did not attach the input acknowledgment channel');
+      }
+      const replyChannel = reply
+        ? peer.createDataChannel(`${CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL}-replies`, {
+            negotiated: true,
+            id: reply.id,
+            ordered: true,
+          })
+        : inputChannel;
+      this.inputReplyChannel = replyChannel;
+      replyChannel.addEventListener('message', event => {
         this.handleInputControlMessage(inputChannel, event.data);
       });
+      if (replyChannel !== inputChannel) {
+        replyChannel.addEventListener('close', () => {
+          if (replyChannel === this.inputReplyChannel && !this.closed) {
+            void this.restartControlPlane('input-channel-closed');
+          }
+        });
+      }
       inputChannel.addEventListener('close', () => {
         if (inputChannel === this.inputChannel && !this.closed) {
           void this.restartControlPlane('input-channel-closed');
@@ -1300,8 +1342,12 @@ export class CloudflareRealtimeViewer {
       globalThis.clearTimeout(timer);
     }
     this.pendingReliableInputAckTimers.clear();
-    this.inputChannel?.close();
+    const inputChannel = this.inputChannel;
+    const replyChannel = this.inputReplyChannel;
     this.inputChannel = null;
+    this.inputReplyChannel = null;
+    inputChannel?.close();
+    if (replyChannel !== inputChannel) replyChannel?.close();
   }
 
   async close(): Promise<void> {

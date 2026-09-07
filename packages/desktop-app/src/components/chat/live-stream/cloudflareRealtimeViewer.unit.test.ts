@@ -1018,6 +1018,78 @@ describe('CloudflareRealtimeViewer control plane', () => {
     }
   };
 
+  it('publishes independent input and receives replies without acquiring exclusive reply access', async () => {
+    const peer = makePeer();
+    const api = createViewerSessionApi();
+    api.addDataChannels
+      .mockResolvedValueOnce({
+        dataChannels: [
+          {
+            dataChannelName: 'aglit-remote-desktop-viewer-input-v1',
+            id: 8,
+            location: 'local',
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        dataChannels: [
+          {
+            dataChannelName: 'aglit-remote-desktop-input-v1',
+            id: 9,
+            location: 'remote' as never,
+          },
+        ],
+      });
+    const viewer = new CloudflareRealtimeViewer({
+      api,
+      correlationId: 'viewer:independent',
+      createPeer: () => peer as never,
+      getSource: async () => ({
+        publisherSessionId: 'publisher-media',
+        videoTrackName: 'desktop-video',
+        inputChannelMode: 'per-viewer',
+      }),
+    });
+    await viewer.connect();
+    for (let i = 0; i < 30; i++) await Promise.resolve();
+    expect(api.addDataChannels.mock.calls).toEqual([
+      [
+        {
+          sessionId: 'viewer-silent-1',
+          dataChannels: [
+            { location: 'local', dataChannelName: 'aglit-remote-desktop-viewer-input-v1' },
+          ],
+        },
+      ],
+      [
+        {
+          sessionId: 'viewer-silent-1',
+          dataChannels: [
+            {
+              location: 'remote',
+              sessionId: 'publisher-media',
+              dataChannelName: 'aglit-remote-desktop-input-v1',
+              canReply: false,
+            },
+          ],
+        },
+      ],
+    ]);
+    const replies = peer.channels.find(c => c.label.endsWith('-replies'))!.channel;
+    replies.emit('message', {
+      data: JSON.stringify({ type: 'inputControlReady', protocolVersion: 2 }),
+    });
+    const ping = getInputChannel(peer)!
+      .send.mock.calls.map(([p]) => JSON.parse(p))
+      .find(p => p.type === 'inputPing');
+    replies.emit('message', {
+      data: JSON.stringify({ type: 'inputPong', nonce: ping.nonce, sentAt: ping.sentAt }),
+    });
+    expect(viewer.inputTransport.readyState).toBe('open');
+    await viewer.close();
+    expect(replies.close).toHaveBeenCalledTimes(1);
+  });
+
   it('retries take-control until the publisher acknowledges this viewer', async () => {
     jest.useFakeTimers({ now: 1_700_000_000_000 });
     try {

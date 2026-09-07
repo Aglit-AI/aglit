@@ -2426,6 +2426,10 @@ components:
       required:
         - participantRole
       properties:
+        inputChannelMode:
+          type: string
+          enum: [per-viewer]
+          description: Publisher capability for independent viewer-published input channels. Omitted by legacy publishers.
         participantRole:
           type: string
           enum:
@@ -2721,6 +2725,10 @@ components:
         - publisherSessionId
         - videoTrackName
       properties:
+        inputChannelMode:
+          type: string
+          enum: [per-viewer]
+          description: Present when the publisher accepts independent viewer-published input channels.
         status:
           type: string
           enum:

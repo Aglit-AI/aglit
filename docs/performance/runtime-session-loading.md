@@ -550,3 +550,68 @@ that split as a production workaround. Cloudflare documents at most one replying
 subscriber per publisher channel; the current shared input channel grants every
 viewer reply access, which lets newly opened viewers displace older ones. Input
 startup and multiple-viewer ownership remain unresolved architecture work.
+
+### Independent viewer input and lazy employee previews (2026-09-07)
+
+Cloudflare permits at most one replying subscriber per publisher DataChannel.
+Each new viewer's `canReply: true` displaced the previous viewer and measured
+about 5.2 seconds inside the provider. Updated publishers advertise
+`inputChannelMode: per-viewer` in the generated API contract. Each viewer publishes
+its input separately and subscribes read-only to the desktop's existing reply
+channel. Publishing and subscribing must be separate SFU requests (mixed batches
+are rejected). The desktop subscribes to each authenticated viewer publication;
+the channel's authorized source fixes viewer identity, overriding packet claims.
+Existing device/stream scope authorization and application input ownership remain.
+Older publishers retain their existing viewer protocol during staged rollout.
+
+```mermaid
+sequenceDiagram
+  participant V as Viewer
+  participant A as Authorized API
+  participant S as Cloudflare SFU
+  participant D as Desktop publisher
+  V->>A: Discover publisher capability
+  V->>S: Establish SCTP and subscribe to video through API
+  V->>A: Publish viewer input channel
+  A->>S: Create local input publication
+  V->>A: Subscribe read-only to desktop replies
+  A->>S: Attach reply subscription
+  V->>A: Finish channel negotiation
+  A->>D: Signed exact-viewer orchestration
+  D->>A: Subscribe read-only to viewer input
+  A->>S: Attach authorized viewer publication
+  V->>S: Input and heartbeat
+  S->>D: Input bound to authorized viewer
+  D->>S: Native completion and control replies
+  S->>V: Replies
+```
+
+Local provider calls measured 61–217 ms instead of the shared grant's ~5200 ms.
+Actual viewer mouse movement at normalized (0.48, 0.43) reached (690, 387),
+verified by native tool execution `34f0d20a-d074-4398-9cb2-1463e69aa509`.
+Focused viewer and publisher ACK checks passed (24 tests), including source
+identity binding, separate publish/subscribe operations, and scroll delta retention.
+Queued wheel deltas accumulate instead of overwriting pending distance; pointer
+positions continue to coalesce to the newest position.
+
+The employee picker previously mounted every preview while hidden. It now mounts
+its contents on opening. A real local reload produced zero device-latest-frame
+requests with the picker closed, removing the previous burst of snapshot captures.
+
+These changes do not establish negligible end-to-end latency. Local bootstrap
+still showed duplicate workspace/agent/chat reads and variable multi-second waits;
+one subsequent refresh exceeded 20 seconds. Production baseline second refresh
+showed first video at 6009 ms and input attachment 5419 ms, plus snapshot 522s.
+Keep the performance task open until repeated production refresh and ten-client
+latency are validated. Local evidence: `/tmp/aglit-independent-local-4.json` and
+`/tmp/aglit-independent-local-5.json`; production baseline:
+`/tmp/aglit-refresh-prod-2.json`.
+
+The actual local wheel check also exposed duplicate native wheel listeners in
+both the player and interaction hook. The player now owns the non-passive wheel
+listener. After a fresh page load, ten wheel events produced exactly ten native
+accepted acknowledgments (previously twenty), approximately 35–50 ms after each
+dispatch. Evidence: `/tmp/aglit-scroll-proof-final.json`. The focused interaction
+and employee-picker files passed 82 checks; publisher/viewer checks passed 24,
+and the narrow publisher/viewer TypeScript check passed. The picker test now
+asserts hidden rows remain unmounted while prefetched metadata is retained.

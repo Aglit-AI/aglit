@@ -415,6 +415,7 @@ export const createCloudflareRealtimeViewerBindings = (
       retryAfterMs?: number;
       publisherSessionId?: string;
       videoTrackName?: string;
+      inputChannelMode?: 'per-viewer';
     };
     if (response.ok && payload.status === 'pending') {
       const error = new Error(
@@ -437,6 +438,7 @@ export const createCloudflareRealtimeViewerBindings = (
     return {
       publisherSessionId: payload.publisherSessionId,
       videoTrackName: payload.videoTrackName,
+      ...(payload.inputChannelMode ? { inputChannelMode: payload.inputChannelMode } : {}),
     };
   },
 });

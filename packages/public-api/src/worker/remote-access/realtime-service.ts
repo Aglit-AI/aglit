@@ -101,7 +101,7 @@ export const createRemoteDesktopRealtimeHandlers = (
     trimOptionalString,
   } = dependencies;
 
-  const REMOTE_DESKTOP_REALTIME_INPUT_CHANNEL = 'aglit-remote-desktop-input-v1';
+  const REMOTE_DESKTOP_REALTIME_INPUT_CHANNEL = 'aglit-remote-desktop-viewer-input-v1';
   const PUBLISHER_WAKE_SUCCESS_COOLDOWN_MS = 5_000;
   const PUBLISHER_WAKE_FAILURE_COOLDOWN_MS = 30_000;
   const publisherWakeStateByEnvironment = new WeakMap<
@@ -466,6 +466,9 @@ export const createRemoteDesktopRealtimeHandlers = (
           streamId,
           createdAt: new Date().toISOString(),
           ...(replicaTracks.length > 0 ? { tracks: replicaTracks } : {}),
+          ...(participantRole === 'publisher' && body?.inputChannelMode === 'per-viewer'
+            ? { inputChannelMode: 'per-viewer' as const }
+            : {}),
         };
         await createCloudflareRealtimeSession(env, replicaRecord);
         if (replicaTracks.length > 0) {
@@ -500,10 +503,14 @@ export const createRemoteDesktopRealtimeHandlers = (
         chatSessionId: sessionId,
         agentId,
         streamId,
+        ...(participantRole === 'publisher' && body?.inputChannelMode === 'per-viewer'
+          ? { inputChannelMode: 'per-viewer' as const }
+          : {}),
         createdAt: new Date().toISOString(),
       });
       console.info('[RemoteDesktopRealtime] session-registered', {
         participantRole,
+        inputChannelMode: body?.inputChannelMode ?? 'shared',
         realtimeSessionId,
         deviceId,
         workspaceId,
@@ -1599,6 +1606,7 @@ export const createRemoteDesktopRealtimeHandlers = (
           status: 'ready',
           publisherSessionId: publisher.realtimeSessionId,
           videoTrackName,
+          ...(publisher.inputChannelMode ? { inputChannelMode: publisher.inputChannelMode } : {}),
           ...(cursorDataChannelName ? { cursorDataChannelName } : {}),
         },
         200

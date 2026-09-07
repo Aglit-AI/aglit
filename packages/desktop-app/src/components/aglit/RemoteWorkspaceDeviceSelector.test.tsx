@@ -776,7 +776,7 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
 
     expect(onRefreshDevices).toHaveBeenCalledTimes(1);
     expect(onRefresh).toHaveBeenCalledTimes(1);
-    expect(host.textContent).toContain('Iris');
+    expect(host.textContent).not.toContain('Iris');
 
     await act(async () => {
       host.querySelector<HTMLButtonElement>('button[aria-label="Select employee"]')?.click();
@@ -797,7 +797,7 @@ describe('RemoteWorkspaceDeviceSelector employee options', () => {
     expect(
       host.querySelector('button[aria-label="Select employee"]')?.getAttribute('aria-expanded')
     ).toBe('false');
-    expect(host.textContent).toContain('Iris');
+    expect(host.textContent).not.toContain('Iris');
 
     await cleanup();
   });

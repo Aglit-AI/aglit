@@ -1255,10 +1255,8 @@ export const RemoteWorkspaceDeviceSelector = memo(function RemoteWorkspaceDevice
           />
         </button>
 
-        {isOpen || visibleFlattenedWorkspaceOptions.length > 0 ? (
+        {isOpen ? (
           <div
-            hidden={!isOpen}
-            aria-hidden={!isOpen}
             className={`absolute left-0 top-[calc(100%+0.6rem)] z-[1000] max-h-[min(30rem,calc(100vh-7rem))] w-[24rem] max-w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-[20px] border border-neutral-200 bg-white p-2 text-neutral-950 shadow-xl max-sm:left-2 max-sm:right-2 max-sm:top-20 max-sm:w-auto max-sm:max-w-none ${isOpen ? 'flex max-sm:fixed' : 'hidden'}`}
           >
             <div className="flex items-center justify-between gap-3 px-2 py-1.5">

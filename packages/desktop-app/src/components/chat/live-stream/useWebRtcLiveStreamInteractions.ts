@@ -4132,9 +4132,6 @@ export const useWebRtcLiveStreamInteractions = ({
       // illegal passive-listener preventDefault.
       preventDefaultIfAllowed(event);
     };
-    const handleNativeWheel = (event: globalThis.WheelEvent) => {
-      handleWheel(event as unknown as WheelEvent<HTMLDivElement>);
-    };
     const preventGestureZoomStart = (event: Event) => {
       const gestureEvent = event as Event & { clientX?: number; clientY?: number };
       suppressRemoteTouchPointerUntilReleaseRef.current = true;
@@ -4196,9 +4193,6 @@ export const useWebRtcLiveStreamInteractions = ({
       capture: true,
       passive: false,
     });
-    container.addEventListener('wheel', handleNativeWheel, {
-      passive: false,
-    });
     container.addEventListener('gesturestart', preventGestureZoomStart, {
       capture: true,
       passive: false,
@@ -4215,12 +4209,11 @@ export const useWebRtcLiveStreamInteractions = ({
     return () => {
       container.removeEventListener('touchstart', preventPageZoom, { capture: true });
       container.removeEventListener('touchmove', preventPageZoom, { capture: true });
-      container.removeEventListener('wheel', handleNativeWheel);
       container.removeEventListener('gesturestart', preventGestureZoomStart, { capture: true });
       container.removeEventListener('gesturechange', preventGestureZoomChange, { capture: true });
       container.removeEventListener('gestureend', preventGestureZoomEnd, { capture: true });
     };
-  }, [handleWheel, isInteractive, releaseActiveRemoteMouseButton, setClampedPanOffset, updateZoom]);
+  }, [isInteractive, releaseActiveRemoteMouseButton, setClampedPanOffset, updateZoom]);
 
   const handleTouchEnd = useCallback(
     (event: TouchEvent<HTMLDivElement>) => {

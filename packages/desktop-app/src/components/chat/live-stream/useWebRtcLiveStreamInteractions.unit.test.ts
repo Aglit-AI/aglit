@@ -2411,7 +2411,7 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     ]);
   });
 
-  it('cancels browser touch and wheel defaults on non-passive stream listeners', () => {
+  it('cancels native touch defaults and dispatches wheel input once through the caller', () => {
     const payloads: SentInputPayload[] = [];
     render(createElement(InteractionHarness, { payloads }));
     const stream = screen.getByTestId('stream');
@@ -2437,7 +2437,8 @@ describe('useWebRtcLiveStreamInteractions remote click semantics', () => {
     stream.dispatchEvent(wheel);
 
     expect(touchStart.defaultPrevented).toBe(true);
-    expect(wheel.defaultPrevented).toBe(true);
+    // The player owns the non-passive wheel listener; the hook does not install a second one.
+    expect(wheel.defaultPrevented).toBe(false);
     expect(payloads.filter(payload => payload.type === 'scroll')).toHaveLength(1);
   });
 

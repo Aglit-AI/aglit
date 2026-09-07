@@ -138,6 +138,7 @@ export type CloudflareRealtimeSessionRecord = {
   agentId: string;
   streamId?: string;
   sessionPurpose?: 'control';
+  inputChannelMode?: 'per-viewer';
   createdAt: string;
   publisherLeaseRequired?: boolean;
   publisherLeaseExpiresAt?: string;

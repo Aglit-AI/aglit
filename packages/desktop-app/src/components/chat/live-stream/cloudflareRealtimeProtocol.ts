@@ -1,12 +1,10 @@
 export const CLOUDFLARE_REMOTE_DESKTOP_VIDEO_TRACK = 'aglit-remote-desktop-video';
 export const CLOUDFLARE_REMOTE_DESKTOP_INPUT_CHANNEL = 'aglit-remote-desktop-input-v1';
+export const CLOUDFLARE_REMOTE_DESKTOP_VIEWER_INPUT_CHANNEL =
+  'aglit-remote-desktop-viewer-input-v1';
 export const CLOUDFLARE_REMOTE_DESKTOP_CURSOR_CHANNEL = 'aglit-remote-desktop-cursor-v1';
 
-// Cloudflare Realtime is the media fanout and low-latency input transport. The
-// control plane must use its own peer/session: renegotiating the media peer for
-// data channels can make Cloudflare reject negotiation and tear down healthy
-// video. Keeping the lifecycles separate makes control failure fall back to the
-// authenticated runtime API without disturbing the stream.
+// Media and input share an established SCTP peer; negotiate video before attaching input.
 export const CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED = true;
 
 export type CloudflareRealtimeRole = 'publisher' | 'viewer';
@@ -83,6 +81,7 @@ export interface CloudflareRealtimeSessionApi {
   createSession(input: {
     correlationId: string;
     role: CloudflareRealtimeRole;
+    inputChannelMode?: 'per-viewer';
   }): Promise<CloudflareRealtimeSession>;
   addTracks(input: {
     sessionId: string;
@@ -130,6 +129,7 @@ export interface CloudflareRealtimeSessionApi {
 export type CloudflareRealtimeSource = {
   publisherSessionId: string;
   videoTrackName: string;
+  inputChannelMode?: 'per-viewer';
 };
 
 export type CloudflareRealtimeClientBindings = {

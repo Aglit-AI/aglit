@@ -35,7 +35,7 @@ type ScopedRequestBase = {
 
 export type CloudflareRealtimeOrchestrationRequest = ScopedRequestBase &
   (
-    | { action: 'create-session' }
+    | { action: 'create-session'; inputChannelMode?: 'per-viewer' }
     | { action: 'close-session'; realtimeSessionId: string }
     | { action: 'publisher-heartbeat'; realtimeSessionId: string; videoTrackName: string }
     | {
@@ -120,6 +120,7 @@ export const buildCloudflareRealtimePublicApiRequest = (
       body: {
         participantRole: request.role,
         streamId: request.streamId,
+        ...(request.inputChannelMode ? { inputChannelMode: request.inputChannelMode } : {}),
       },
     };
   }
@@ -214,10 +215,11 @@ export const createCloudflareRealtimeSessionApi = (
     workspaceId: options.scope.workspaceId,
   };
   return {
-    async createSession() {
+    async createSession(input) {
       const response = await options.invoke({
         ...base,
         action: 'create-session',
+        ...(input.inputChannelMode ? { inputChannelMode: input.inputChannelMode } : {}),
       });
       if (!response.sessionId) {
         throw new Error('Cloudflare Realtime session bootstrap returned no sessionId');
