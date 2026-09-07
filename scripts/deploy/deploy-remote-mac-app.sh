@@ -4748,7 +4748,9 @@ if not success and last_err:
         [str(remote_port), payload, str(promote_timeout)],
         script,
         timeout=promote_timeout + 90,
-        allow_tart_fallback=True,
+        # Promotion consumes the staged path. Recover by reading exact generation state,
+        # never by resubmitting the mutation through a second transport.
+        allow_tart_fallback=False,
     )
     return json.loads(result.stdout.decode('utf-8'))
 
@@ -9356,7 +9358,9 @@ if not success and last_err:
         [str(remote_port), payload, str(promote_timeout)],
         script,
         timeout=promote_timeout + 90,
-        allow_tart_fallback=True,
+        # Promotion consumes the staged path. Recover by reading exact generation state,
+        # never by resubmitting the mutation through a second transport.
+        allow_tart_fallback=False,
     )
     return json.loads(result.stdout.decode('utf-8'))
 
