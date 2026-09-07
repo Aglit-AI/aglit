@@ -2795,46 +2795,51 @@ export class TaskService {
     // an avoidable SQLite/KV write burst during startup; execution still migrates its exact task
     // synchronously before launch.
     let migrationWriteBudget = 10;
-    const localTaskReads = await Promise.all(
-      localTaskEntries.map(async ([key, task]) => {
-        const admission = migrateAndValidatePersistedTaskDefinition(task);
-        if (!admission.accepted) {
-          appendTaskServiceDebugLog('task_definition.rejected', {
-            key,
-            rejection: admission.rejection,
-          });
-          const rejectedRecord = asRecord(task);
-          const rejectedTaskId = toTrimmedString(rejectedRecord?.id);
-          return {
-            task: rejectedTaskId
-              ? ({
-                  ...rejectedRecord,
-                  id: rejectedTaskId,
-                  status: 'paused',
-                  nextRunAt: null,
-                  taskDefinitionRejection: admission.rejection,
-                } as unknown as Task)
-              : null,
-            expiredTaskId: null as string | null,
-          };
-        }
-        const normalizedTask = admission.task;
-        if (admission.migrated && migrationWriteBudget > 0) {
-          migrationWriteBudget -= 1;
-          await this.storageManager.put(TASK_DATABASE, key, normalizedTask);
-        }
-        if (isTaskExpired(normalizedTask, now)) {
-          return { task: null, expiredTaskId: normalizedTask.id };
-        }
-        const enrichedTask =
-          options?.includeSessionMetadata !== false &&
-          getTaskChatSessionId(normalizedTask) &&
-          asRecord(normalizedTask)?.source === 'chat-session'
-            ? this.enrichChatSessionTaskFromSessionConfig(normalizedTask)
-            : normalizedTask;
-        return { task: enrichedTask, expiredTaskId: null as string | null };
-      })
-    );
+    const localTaskReads: Array<{ task: Task | null; expiredTaskId: string | null }> = [];
+    for (let start = 0; start < localTaskEntries.length; start += 16) {
+      localTaskReads.push(
+        ...(await Promise.all(
+          localTaskEntries.slice(start, start + 16).map(async ([key, task]) => {
+            const admission = migrateAndValidatePersistedTaskDefinition(task);
+            if (!admission.accepted) {
+              appendTaskServiceDebugLog('task_definition.rejected', {
+                key,
+                rejection: admission.rejection,
+              });
+              const rejectedRecord = asRecord(task);
+              const rejectedTaskId = toTrimmedString(rejectedRecord?.id);
+              return {
+                task: rejectedTaskId
+                  ? ({
+                      ...rejectedRecord,
+                      id: rejectedTaskId,
+                      status: 'paused',
+                      nextRunAt: null,
+                      taskDefinitionRejection: admission.rejection,
+                    } as unknown as Task)
+                  : null,
+                expiredTaskId: null as string | null,
+              };
+            }
+            const normalizedTask = admission.task;
+            if (admission.migrated && migrationWriteBudget > 0) {
+              migrationWriteBudget -= 1;
+              await this.storageManager.put(TASK_DATABASE, key, normalizedTask);
+            }
+            if (isTaskExpired(normalizedTask, now)) {
+              return { task: null, expiredTaskId: normalizedTask.id };
+            }
+            const enrichedTask =
+              options?.includeSessionMetadata !== false &&
+              getTaskChatSessionId(normalizedTask) &&
+              asRecord(normalizedTask)?.source === 'chat-session'
+                ? this.enrichChatSessionTaskFromSessionConfig(normalizedTask)
+                : normalizedTask;
+            return { task: enrichedTask, expiredTaskId: null as string | null };
+          })
+        ))
+      );
+    }
     const localTasksLoadedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
     appendTaskServiceDebugLog('list_tasks.phase.end', {
       phase: 'load_local_tasks',
