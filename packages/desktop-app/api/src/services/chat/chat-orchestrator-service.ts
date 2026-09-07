@@ -6,6 +6,7 @@ import * as path from 'path';
 import Database from 'better-sqlite3';
 import { container, inject, singleton } from 'tsyringe';
 import { Agent } from 'undici';
+import { PendingUserMessageService } from './pending-user-message-service';
 import {
   clearSessionTerminalState,
   isSessionPersistentlyTerminal,
@@ -6713,11 +6714,22 @@ export class ChatOrchestratorService {
       const clarificationRequested = wasSessionClarificationRequested(sessionId);
       // Provider prose is never an audited handoff, even after every todo is resolved.
       // Only a completed respond_to_user or an explicit clarification can close the run.
-      const hasSafeHandoff = hasAuditedSessionHandoff({
-        hasStructuredTerminalCompletion: isFinalized,
-        clarificationRequested,
-        hasUnresolvedTodos,
-      });
+      const hasQueuedFollowUps = container.resolve(PendingUserMessageService).hasPending(sessionId);
+      if (hasQueuedFollowUps) {
+        // Preserve the recovery attempt budget until real new input is accepted. A stuck
+        // mailbox must not reset the budget on every failed process exit.
+        finalizedSessions.delete(sessionId);
+        naturallyYieldedSessions.delete(sessionId);
+        degradedFinalizationSessions.delete(sessionId);
+        clearClarificationFlag(sessionId);
+      }
+      const hasSafeHandoff =
+        !hasQueuedFollowUps &&
+        hasAuditedSessionHandoff({
+          hasStructuredTerminalCompletion: isFinalized,
+          clarificationRequested,
+          hasUnresolvedTodos,
+        });
       const stopContext = hasUnresolvedTodos
         ? { hasUnresolvedTodos: true, unresolvedMessage: unresolvedMessage ?? undefined }
         : {};
@@ -6931,31 +6943,33 @@ export class ChatOrchestratorService {
 
         // Restart with a continuation prompt that includes conversation history
         // This is critical for Gemini which doesn't have a --resume flag like Claude
-        const continuationMessage = hasUnresolvedTodos
-          ? (isErrorRetry
-              ? `CRITICAL: The previous run exited with an error before the unfinished task work was completed. `
-              : `CRITICAL: The previous run stopped before the unfinished task work was completed. `) +
-            `This is attempt ${attemptNumber} of ${maxAttempts} to resume the task. ` +
-            `There are unresolved todos that must be resolved before you finalize. ` +
-            `Resume the real task work now at the first unresolved todo; do not repeat completed todos or re-verify work already marked done. ` +
-            `Your next meaningful action must advance an unresolved todo with actual tools. ` +
-            `Do not emit status-only acknowledgements, do not just say you are continuing, and do not call p1_system action=speak merely to narrate progress. ` +
-            `If the task already names the required tools or actions, use them directly instead of inspecting tool schemas, reading local source files, or running terminal searches. ` +
-            `If a workbook, document, browser tab, or other output artifact already exists, keep filling that real artifact instead of researching how to do it. ` +
-            `If you need terminal inspection, prefer p1_terminal open + type + view so the terminal stream stays visible; do not default to p1_terminal query unless the task explicitly requires a read-only one-shot query. ` +
-            `Do not call p1_system respond_to_user until every todo is resolved or explicitly cancelled with a concrete blocker. ` +
-            `Only call p1_system request_clarification if you truly need new user input that cannot be derived from the existing session context.` +
-            latestUserRequestReminder +
-            todoReminder
-          : (isErrorRetry
-              ? `CRITICAL: The previous run exited with an error before a proper handoff to the user. `
-              : `CRITICAL: The previous run ended before a proper handoff to the user. `) +
-            `This is attempt ${attemptNumber} of ${maxAttempts} to complete properly. ` +
-            `Before ending this run you MUST call either p1_system respond_to_user ` +
-            `(with finalMessage, summary, feedback, overallScore) OR p1_system request_clarification ` +
-            `if you need more information. Do not exit early; keep the session waiting for the next user message.` +
-            latestUserRequestReminder +
-            deferredToolReminder;
+        const continuationMessage = hasQueuedFollowUps
+          ? 'Continue this existing native conversation. Follow-ups arrived before the previous process exited. Call p1_system wait with seconds=1 to receive the durable mailbox before taking further action. Handle every queued message in arrival order, distinguishing reviewer feedback from human direction.'
+          : hasUnresolvedTodos
+            ? (isErrorRetry
+                ? `CRITICAL: The previous run exited with an error before the unfinished task work was completed. `
+                : `CRITICAL: The previous run stopped before the unfinished task work was completed. `) +
+              `This is attempt ${attemptNumber} of ${maxAttempts} to resume the task. ` +
+              `There are unresolved todos that must be resolved before you finalize. ` +
+              `Resume the real task work now at the first unresolved todo; do not repeat completed todos or re-verify work already marked done. ` +
+              `Your next meaningful action must advance an unresolved todo with actual tools. ` +
+              `Do not emit status-only acknowledgements, do not just say you are continuing, and do not call p1_system action=speak merely to narrate progress. ` +
+              `If the task already names the required tools or actions, use them directly instead of inspecting tool schemas, reading local source files, or running terminal searches. ` +
+              `If a workbook, document, browser tab, or other output artifact already exists, keep filling that real artifact instead of researching how to do it. ` +
+              `If you need terminal inspection, prefer p1_terminal open + type + view so the terminal stream stays visible; do not default to p1_terminal query unless the task explicitly requires a read-only one-shot query. ` +
+              `Do not call p1_system respond_to_user until every todo is resolved or explicitly cancelled with a concrete blocker. ` +
+              `Only call p1_system request_clarification if you truly need new user input that cannot be derived from the existing session context.` +
+              latestUserRequestReminder +
+              todoReminder
+            : (isErrorRetry
+                ? `CRITICAL: The previous run exited with an error before a proper handoff to the user. `
+                : `CRITICAL: The previous run ended before a proper handoff to the user. `) +
+              `This is attempt ${attemptNumber} of ${maxAttempts} to complete properly. ` +
+              `Before ending this run you MUST call either p1_system respond_to_user ` +
+              `(with finalMessage, summary, feedback, overallScore) OR p1_system request_clarification ` +
+              `if you need more information. Do not exit early; keep the session waiting for the next user message.` +
+              latestUserRequestReminder +
+              deferredToolReminder;
 
         // Restart the invocation asynchronously
         // Avoid a tight provider-exit loop while keeping a natively resumable

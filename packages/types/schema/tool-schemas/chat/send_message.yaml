@@ -67,6 +67,9 @@ $defs:
       session_id:
         type: string
         description: Session id (omit for new).
+      client_message_id:
+        type: string
+        description: Stable client-generated identity for this message. Retries reuse the same identity; separate messages use different identities even when text is identical.
       create_session_id:
         type: string
         description: Preferred session id to use when creating a new chat.

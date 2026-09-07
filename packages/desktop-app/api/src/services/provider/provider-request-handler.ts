@@ -332,11 +332,29 @@ function resolveSuccessfulSystemToolInvocation(
   }
   const action =
     typeof toolArguments?.action === 'string' ? toolArguments.action.trim().toLowerCase() : '';
+  // A successful transport result may only deliver queued input, not execute the requested
+  // terminal action. Never turn a skipped/stale reply into a session-finalized event.
+  const result = (event.result ?? eventData?.result) as Record<string, any> | undefined;
+  const pendingInput = [
+    event._meta,
+    eventData?._meta,
+    result?._meta,
+    (event.response as Record<string, any> | undefined)?._meta,
+    (eventData?.response as Record<string, any> | undefined)?._meta,
+  ].some(
+    meta =>
+      meta &&
+      typeof meta === 'object' &&
+      ((meta as Record<string, unknown>).x_aglit_tool_skipped_for_user_message === true ||
+        Boolean((meta as Record<string, unknown>).x_aglit_user_msg))
+  );
   if (
     event.type !== 'tool_complete' ||
     toolName !== 'p1_system' ||
     event.isError === true ||
-    eventData?.isError === true
+    eventData?.isError === true ||
+    result?.isError === true ||
+    pendingInput
   ) {
     return null;
   }
@@ -2771,7 +2789,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             // matching active entry means there is no waiter to receive this message. Clear
             // stale persisted/in-memory prewarm state and let the normal fresh invocation
             // path run. Returning true here accepted follow-ups that could never execute.
-            pendingUserMessageService.clear(targetSessionId);
+            // Clear only the stale waiter state, never accepted human/reviewer input.
             await updateSessionPrewarmState(sessionPath, {
               hiddenUntilUserMessage: false,
               awaitingUserMessage: false,
@@ -3733,7 +3751,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         if (eventType === 'session_finalized') {
           observedProviderSessionFinalized = true;
         }
-        if (isRequestClarificationTool && eventType === 'tool_complete' && !isToolErrorPayload) {
+        if (
+          isRequestClarificationTool &&
+          resolveSuccessfulSystemToolInvocation(event)?.action === 'request_clarification'
+        ) {
           observedProviderClarificationRequested = true;
         }
         handleSuccessfulProviderReleaseToolEvent(event, {
@@ -4078,38 +4099,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           }
         }
 
-        // Check for pending user messages that weren't consumed by a tool execution
-        // (e.g., if session ended without any tool calls after queue_message was called)
-        if (status === 'completed' || !queuedMessageId) {
-          let pendingFollowUpEntry = pendingUserMessageService.consumePendingEntry(actualSessionId);
-          while (pendingFollowUpEntry) {
-            const pendingFollowUp = pendingFollowUpEntry.message;
-            const visiblePendingFollowUp = resolveVisiblePendingFollowUp(pendingFollowUpEntry);
-            if (!visiblePendingFollowUp) {
-              verboseLog(
-                `🛑 [ChatQueue] Discarding recovery scaffold pending message for session ${actualSessionId}`
-              );
-              pendingFollowUpEntry = pendingUserMessageService.consumePendingEntry(actualSessionId);
-              continue;
-            }
-            verboseLog(
-              `ðŸ”„ [ChatQueue] Found unconsumed pending message for session ${actualSessionId}, sending as follow-up: "${pendingFollowUp.substring(0, 50)}..."`
-            );
-            // Add to session todo service so it gets processed as a follow-up
-            try {
-              await sessionTodoService.enqueue(agentId, actualSessionId, visiblePendingFollowUp);
-              verboseLog(
-                `ðŸ”„ [ChatQueue] Added pending message to session todo for follow-up processing`
-              );
-            } catch (error) {
-              console.warn(
-                'âš ï¸ [ProviderInvocationRouter] Failed to add pending message to session todo:',
-                error
-              );
-            }
-            pendingFollowUpEntry = pendingUserMessageService.consumePendingEntry(actualSessionId);
-          }
-        }
+        // Keep undelivered input in its original durable mailbox. Converting it into
+        // todo-message records loses client identity/agent attribution and replays it as
+        // a freshly timestamped message. Native process exit recovery owns this mailbox.
 
         // Always broadcast queue state and trigger processing of any pending queued messages
         verboseLog(
@@ -5802,8 +5794,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }): boolean => {
           const outageStatus =
             extractRetryableProviderHttpStatus(options.errorMessage) ??
-            extractRetryableProviderHttpStatus(options.details) ??
-            extractRetryableProviderHttpStatus(options.detail);
+            extractRetryableProviderHttpStatus(options.details);
           const userInitiatedStop =
             !options.idleTimeoutTriggered &&
             !isMajorProviderOutageStatus(outageStatus) &&
@@ -7285,7 +7276,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   hasCompletedTerminalHandoff:
                     observedProviderSessionFinalized || hasDurableVisibleAssistantReply,
                   hasPendingApproval,
-                  hasPendingInputRequest,
+                  hasPendingInputRequest:
+                    hasPendingInputRequest || pendingUserMessageService.hasPending(actualSessionId),
                 });
 
                 if (!shouldPromoteFinalMessage && !observedProviderSessionFinalized) {

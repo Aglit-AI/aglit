@@ -85,6 +85,37 @@ describe('PendingUserMessageService', () => {
     expect(service.consumeAll(sessionId)).toEqual([]);
   });
 
+  it('keeps identical pending text with distinct client identities', () => {
+    const service = new PendingUserMessageService();
+    service.queue('repeat-before-delivery', 'Continue', { idempotencyKey: 'first' });
+    service.queue('repeat-before-delivery', 'Continue', { idempotencyKey: 'second' });
+    service.queue('repeat-before-delivery', 'Continue', { idempotencyKey: 'first' });
+    expect(service.consumeAll('repeat-before-delivery')).toEqual(['Continue', 'Continue']);
+  });
+
+  it('preserves distinct client identities across the durable mailbox', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-message-identity-'));
+    try {
+      const writer = new DurablePendingUserMessageStore(dir);
+      const reader = new DurablePendingUserMessageStore(dir);
+      expect(
+        writer.queue('repeat', { message: 'Continue', idempotencyKey: 'first', queuedAt: 1 })
+      ).toBe(true);
+      expect(
+        writer.queue('repeat', { message: 'Continue', idempotencyKey: 'second', queuedAt: 2 })
+      ).toBe(true);
+      expect(
+        writer.queue('repeat', { message: 'Continue', idempotencyKey: 'first', queuedAt: 3 })
+      ).toBe(false);
+      expect(reader.consumeAll('repeat').map(entry => entry.idempotencyKey)).toEqual([
+        'first',
+        'second',
+      ]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('delivers a follow-up written by another process mailbox', async () => {
     const previousDir = process.env.AGLIT_PENDING_USER_MESSAGE_DIR;
     const durableDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-pending-message-'));

@@ -1033,6 +1033,10 @@ export class ChatHistoryService {
   private static readonly CONVERSATION_CACHE_MAX_SIZE = 100;
   private static readonly CONVERSATION_CACHE_VERSION = 2;
   private readonly recentConversationInFlight = new Map<string, Promise<SessionHistoryResponse>>();
+  private readonly conversationDetailInFlight = new Map<
+    string,
+    Promise<SessionConversation | null>
+  >();
   private readonly recentConversationPreviewRefreshInFlight = new Set<string>();
   private readonly recentSessionDirectorySelectionCache = new Map<
     string,
@@ -2487,6 +2491,42 @@ export class ChatHistoryService {
     agentId?: string | null,
     options: Partial<ConversationHydrationOptions> = {}
   ): Promise<SessionConversation | null> {
+    // All clients requesting the same page share its file hydration. Authorization remains at
+    // each caller's boundary; scope, projection and invalidation generation are part of identity.
+    // Keep only unfinished work so an external runtime's updates are visible on the next read.
+    const key = JSON.stringify([
+      this.recentConversationCacheGeneration,
+      sessionId,
+      agentId?.trim() || null,
+      options.includeMessages ?? true,
+      options.includeToolExecutions ?? true,
+      options.includeFullToolData ?? false,
+      options.messageLimit,
+      options.messageOffset,
+      options.toolExecutionLimit,
+      options.toolExecutionOffset,
+    ]);
+    let request = this.conversationDetailInFlight.get(key);
+    if (!request) {
+      const pending = Promise.resolve()
+        .then(() => this.loadConversationById(sessionId, agentId, options))
+        .finally(() => {
+          if (this.conversationDetailInFlight.get(key) === pending) {
+            this.conversationDetailInFlight.delete(key);
+          }
+        });
+      this.conversationDetailInFlight.set(key, pending);
+      request = pending;
+    }
+    // Routers enrich/filter their response. Never let one client mutate another client's page.
+    return structuredClone(await request);
+  }
+
+  private async loadConversationById(
+    sessionId: string,
+    agentId?: string | null,
+    options: Partial<ConversationHydrationOptions> = {}
+  ): Promise<SessionConversation | null> {
     const includeToolExecutions = options.includeToolExecutions ?? true;
     const includeFullToolData = options.includeFullToolData ?? false;
     const toolExecutionLimit =
@@ -2688,7 +2728,7 @@ export class ChatHistoryService {
       fallbackAgentId?: string
     ): Promise<SessionMetadata | null> => {
       try {
-        const sessionConfig = readSessionConfig(sessionPath);
+        const sessionConfig = await readSessionConfigAsync(sessionPath);
         const resolvedAgentId =
           typeof sessionConfig?.agentId === 'string' && sessionConfig.agentId.trim().length > 0
             ? sessionConfig.agentId.trim()
@@ -2704,6 +2744,7 @@ export class ChatHistoryService {
         }
         return await this.parseSessionMetadataAsync(sessionPath, resolvedAgentId, sessionDir, {
           lightweight,
+          sessionConfig,
         });
       } catch (error) {
         console.warn('[SessionHistoryService] Failed to parse session:', sessionDir, error);
@@ -2711,11 +2752,17 @@ export class ChatHistoryService {
       }
     };
 
-    const sessionResults = await Promise.all(
-      sessionDirs.map(sessionDir =>
-        parseSessionDir(path.join(sessionsPath, sessionDir), sessionDir)
-      )
-    );
+    const parseDirectories = async (parent: string, names: string[], owner?: string) => {
+      const results: Array<SessionMetadata | null> = [];
+      // Avoid a thousand simultaneous filesystem operations starving auth and stream setup.
+      for (let start = 0; start < names.length; start += 16) {
+        results.push(...await Promise.all(names.slice(start, start + 16).map(name =>
+          parseSessionDir(path.join(parent, name), name, owner)
+        )));
+      }
+      return results;
+    };
+    const sessionResults = await parseDirectories(sessionsPath, sessionDirs);
 
     let ownedSessionResults: Array<SessionMetadata | null> = [];
     if (agentId) {
@@ -2736,11 +2783,7 @@ export class ChatHistoryService {
           ),
           candidateLimit
         );
-        ownedSessionResults = await Promise.all(
-          ownedDirs.map(sessionDir =>
-            parseSessionDir(path.join(ownedSessionsPath, sessionDir), sessionDir, agentId)
-          )
-        );
+        ownedSessionResults = await parseDirectories(ownedSessionsPath, ownedDirs, agentId);
       } catch {
         ownedSessionResults = [];
       }
@@ -2861,10 +2904,12 @@ export class ChatHistoryService {
     sessionPath: string,
     agentId: string,
     sessionId: string,
-    options?: { lightweight?: boolean }
+    options?: { lightweight?: boolean; sessionConfig?: SessionConfigPayload | null }
   ): Promise<RecentSessionMetadata> {
     const lightweight = options?.lightweight === true;
-    const sessionConfig = readSessionConfig(sessionPath);
+    const sessionConfig = options?.sessionConfig !== undefined
+      ? options.sessionConfig
+      : await readSessionConfigAsync(sessionPath);
     const remoteAuth = normalizeRemoteAuthMetadata(sessionConfig?.remoteAuth);
     const workspaceId =
       typeof sessionConfig?.workspaceId === 'string' && sessionConfig.workspaceId.trim().length > 0
@@ -4019,6 +4064,15 @@ ${toolsList}
 
     // Load agent name
     const agentName = await this.loadAgentName(sessionPath, agentId);
+    // Preserve the speaker before shared-session histories are merged across agents.
+    for (const message of allMessages) {
+      if (message.role === 'assistant' && !message.metadata?.author) {
+        message.metadata = {
+          ...message.metadata,
+          author: { kind: 'agent', id: agentId, displayName: agentName },
+        };
+      }
+    }
 
     // Build session context (provider/model/agentVersion already extracted earlier)
     const hasPendingApproval = sessionWasFinalized
@@ -6625,6 +6679,7 @@ ${toolsList}
    * Clear conversation cache
    */
   clearCache(): void {
+    this.conversationDetailInFlight.clear();
     this.agentNameCache.clear();
     this.userAgentCacheLoaded = false;
     this.sessionMetadataCache.allAgents = null;
@@ -8090,6 +8145,20 @@ export function readSessionConfig(sessionPath: string): SessionConfigPayload | n
     return parsed.value;
   } catch (error) {
     console.warn('⚠️ [SessionConfig] Failed to read session config:', error);
+    return null;
+  }
+}
+
+async function readSessionConfigAsync(sessionPath: string): Promise<SessionConfigPayload | null> {
+  try {
+    const raw = await fsPromises.readFile(path.join(sessionPath, SESSION_CONFIG_FILENAME), 'utf8');
+    // Page hydration is read-only. Reuse the recovery parser without rewriting configuration
+    // while another request/provider may be updating it.
+    return parseSessionConfigPayload<SessionConfigPayload>(raw).value;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      console.warn('⚠️ [SessionConfig] Failed to read session config:', error);
+    }
     return null;
   }
 }

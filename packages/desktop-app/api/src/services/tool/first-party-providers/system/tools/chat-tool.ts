@@ -263,6 +263,7 @@ import { getAgentWorkspaceId, resolveWorkspaceScope } from './workspace-scope';
 import { runIdempotentQueuedChatMessage } from './chat-queue-idempotency';
 import { shouldResumeInactiveChatSession } from './chat-inactive-resume-policy';
 import { extractLatestGrokSessionId } from '../../../../provider/adapters/grok-adapter';
+import { COMPLETION_REVIEWER_AUTHOR } from '../../../../chat/message-author';
 
 const getTaskDispatchVisibilityMetadata = (
   context?: ToolExecutionContext
@@ -327,6 +328,25 @@ export class ChatTool extends ChatInvocationTool {
       args.enable_agent_mode === true ||
       (args as { enable_autopilot?: boolean }).enable_autopilot === true
     );
+  }
+
+  private async getMessageAuthorMetadata(
+    targetAgentId: string,
+    context?: ToolExecutionContext
+  ): Promise<Record<string, unknown>> {
+    if (context?.metadata?.completionProofFollowUp === true) {
+      return { author: context.metadata.reviewerAuthor ?? COMPLETION_REVIEWER_AUTHOR };
+    }
+    const sourceAgentId = context?.agentId;
+    if (
+      !sourceAgentId ||
+      sourceAgentId === targetAgentId ||
+      context?.metadata?.userInitiated === true
+    ) {
+      return {};
+    }
+    const author = await this.agentService.getAgent(sourceAgentId).catch(() => null);
+    return author ? { author: { kind: 'agent', id: author.id, displayName: author.name } } : {};
   }
 
   async execute(args: P1ChatInput, context?: ToolExecutionContext): Promise<CallToolResult> {
@@ -462,6 +482,43 @@ export class ChatTool extends ChatInvocationTool {
 
     try {
       const pendingMessageService = container.resolve(PendingUserMessageService);
+      const authorMetadata = await this.getMessageAuthorMetadata(agentId ?? '', context);
+      const author = authorMetadata.author as { displayName?: string } | undefined;
+      const deliveryMessage = author?.displayName
+        ? `[AGENT FOLLOW-UP: ${author.displayName}]\n${message}`
+        : message;
+      // Persist the visible turn before waking a provider. Otherwise a fast reply can
+      // precede its own input in the timeline. The mailbox owns delivery across restarts.
+      const existingMessagePath =
+        resolvedSession?.sessionPath ?? (agentId ? this.getSessionPath(agentId, sessionId) : null);
+      const alreadyLogged = Boolean(
+        clientMessageId &&
+        existingMessagePath &&
+        readRecentSessionTimelineEntries(existingMessagePath, { limit: 256 }).some(
+          entry =>
+            (entry.metadata as Record<string, unknown> | undefined)?.clientMessageId ===
+            clientMessageId
+        )
+      );
+      if (!alreadyLogged)
+        await container
+          .resolve(ChatHistoryService)
+          .logUserMessage(sessionId, agentId ?? 'unknown', {
+            content: message,
+            timestamp: new Date(),
+            metadata: {
+              source: queuedMessageSource,
+              ...authorMetadata,
+              ...(clientMessageId ? { clientMessageId } : {}),
+              ...(hiddenFromConversation ? { hiddenFromConversation: true } : {}),
+            },
+          });
+      pendingMessageService.queue(sessionId, deliveryMessage, {
+        displayMessage: message,
+        hiddenFromConversation,
+        source: queuedMessageSource,
+        ...(clientMessageId ? { idempotencyKey: clientMessageId } : {}),
+      });
       let resumedInactiveSession = false;
       let resumedPausedTaskRun = false;
       let deliveredToWaitingClarification = false;
@@ -573,13 +630,15 @@ export class ChatTool extends ChatInvocationTool {
                 invokeSession({
                   agentId,
                   sessionId,
-                  query: message,
+                  query:
+                    'Continue this existing native conversation. New follow-ups are waiting in the durable mailbox. Call p1_system wait with seconds=1 now to receive all queued input before doing anything else; handle every message in arrival order and distinguish agent feedback from human direction.',
                   provider,
                   model,
                   requestScopedPublicApiToken: context?.publicApiAccessToken ?? null,
                   suppressUserMessageLog: true,
                   recordUserMessage: false,
-                  isSubInvocation: true,
+                  // This owns the durable chat turn, not a disposable side invocation.
+                  isSubInvocation: false,
                   isRecoverySession: Boolean(taskRunIdentity),
                   taskRunIdentity: taskRunIdentity ?? undefined,
                   codexResumeSessionId,
@@ -636,14 +695,6 @@ export class ChatTool extends ChatInvocationTool {
       // Live request_clarification waiters also keep the mailbox: the waiter may already have been
       // consumed before waitForUserReply starts, and the queued copy is how it recovers.
       // clientMessageId is the durable idempotency key, so retries remain exactly-once.
-      if (!resumedInactiveSession) {
-        pendingMessageService.queue(sessionId, message, {
-          hiddenFromConversation,
-          source: queuedMessageSource,
-          ...(clientMessageId ? { idempotencyKey: clientMessageId } : {}),
-        });
-        console.log(`⏱️ [ChatTool] Queued user message for ${sessionId} (${message.length} chars)`);
-      }
       if (agentId) {
         try {
           const sessionPath =
@@ -656,23 +707,6 @@ export class ChatTool extends ChatInvocationTool {
         } catch (updateError) {
           console.warn('⚠️ [ChatTool] Failed to update prewarm state:', updateError);
         }
-      }
-      try {
-        const chatHistoryService = container.resolve(ChatHistoryService);
-        await chatHistoryService.logUserMessage(
-          sessionId,
-          agentId ?? context?.agentId ?? 'unknown',
-          {
-            content: message,
-            timestamp: new Date(),
-            metadata: {
-              source: queuedMessageSource,
-              ...(hiddenFromConversation ? { hiddenFromConversation: true } : {}),
-            },
-          }
-        );
-      } catch (logError) {
-        console.warn('⚠️ [ChatTool] Failed to log queued user message:', logError);
       }
 
       return {
@@ -1193,6 +1227,8 @@ export class ChatTool extends ChatInvocationTool {
         metadata: {
           provider: providerForSession,
           source: this.id,
+          ...(await this.getMessageAuthorMetadata(agentId, context)),
+          ...(args.client_message_id ? { clientMessageId: args.client_message_id } : {}),
           ...getTaskDispatchVisibilityMetadata(context),
           attachments: attachmentMetadata,
           imageAttachment: imageAttachment
@@ -1529,7 +1565,16 @@ export class ChatTool extends ChatInvocationTool {
     // here both duplicates user-visible messages and can grow each follow-up exponentially. A
     // missing provider-native session is an invocation error to diagnose, never a reason to inject
     // an internal history transcript into the user's conversation.
-    const prompt = this.buildNativeFollowUpPrompt(message, attachments);
+    const authorMetadata = await this.getMessageAuthorMetadata(agentId, context);
+    const author = authorMetadata.author as { displayName?: string } | undefined;
+    const deliveryMessage = author?.displayName
+      ? `[AGENT FOLLOW-UP: ${author.displayName}]\n${message}`
+      : message;
+    const nativeMessage = this.buildNativeFollowUpPrompt(deliveryMessage, attachments);
+    const useDurableMailbox = context?.metadata?.completionProofVerifier !== true;
+    const prompt = useDurableMailbox
+      ? 'Continue this existing native conversation. New follow-ups are waiting in the durable mailbox. Call p1_system wait with seconds=1 to receive them before any other action. Handle every message in arrival order and distinguish agent feedback from human direction.'
+      : nativeMessage;
 
     // Process image attachment if provided explicitly, otherwise use the first image attachment.
     let imageAttachment: { path: string; mimeType: string } | undefined =
@@ -1552,6 +1597,8 @@ export class ChatTool extends ChatInvocationTool {
         metadata: {
           provider,
           source: this.id,
+          ...authorMetadata,
+          ...(args.client_message_id ? { clientMessageId: args.client_message_id } : {}),
           ...getTaskDispatchVisibilityMetadata(context),
           attachments: attachmentMetadata,
           imageAttachment: imageAttachment
@@ -1570,11 +1617,12 @@ export class ChatTool extends ChatInvocationTool {
     clearClarificationFlag(sessionId);
     const focusResult = await this.maybeFocusSession(agentId, sessionId, focusRequested, focusMode);
     const activeProviderOwnsSession = hasProviderInvocationOwnerForSession(sessionId);
-    if (activeProviderOwnsSession) {
+    if (activeProviderOwnsSession || useDurableMailbox) {
       const clientMessageId = (
         args as SendMessageTextInput & { client_message_id?: string }
       ).client_message_id?.trim();
-      container.resolve(PendingUserMessageService).queue(sessionId, message, {
+      container.resolve(PendingUserMessageService).queue(sessionId, nativeMessage, {
+        displayMessage: message,
         source: 'send_message_follow_up',
         idempotencyKey: clientMessageId || undefined,
       });

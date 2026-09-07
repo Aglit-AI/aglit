@@ -487,6 +487,42 @@ describe('ChatTool', () => {
     expect(title).toBe('Fix flickering new chat page on mobile app');
   });
 
+  it('attributes reviewer follow-ups without presenting them as human messages', async () => {
+    await expect(
+      chatTool.getMessageAuthorMetadata('test-agent', {
+        agentId: 'test-agent',
+        metadata: { completionProofFollowUp: true, userInitiated: true },
+      })
+    ).resolves.toEqual({
+      author: {
+        kind: 'agent',
+        id: 'completion-proof-verifier',
+        displayName: 'Song (Reviewer)',
+        role: 'reviewer',
+      },
+    });
+  });
+
+  it('uses registered agent presentation for a cross-agent chat input', async () => {
+    mockAgentService.getAgent.mockResolvedValue({ id: 'other-agent', name: 'Maya' });
+    await expect(
+      chatTool.getMessageAuthorMetadata('test-agent', { agentId: 'other-agent' })
+    ).resolves.toEqual({ author: { kind: 'agent', id: 'other-agent', displayName: 'Maya' } });
+    await expect(
+      chatTool.getMessageAuthorMetadata('test-agent', {
+        agentId: 'other-agent',
+        metadata: { userInitiated: true },
+      })
+    ).resolves.toEqual({});
+  });
+
+  it('attributes reviewer feedback to the configured workspace profile', async () => {
+    const author = { kind: 'agent', id: 'completion-reviewer-scoped', displayName: 'Quality (Reviewer)', role: 'reviewer' };
+    await expect(chatTool.getMessageAuthorMetadata('test-agent', {
+      agentId: 'test-agent', metadata: { completionProofFollowUp: true, reviewerAuthor: author, userInitiated: true },
+    })).resolves.toEqual({ author });
+  });
+
   describe('hidden mode', () => {
     it('should detect hidden session_id and route to invokeHidden', async () => {
       // Set up mock to return a successful response
@@ -3338,6 +3374,14 @@ describe('ChatTool', () => {
       );
       expect(mockLogUserMessage).toHaveBeenCalledTimes(1);
       expect(result._meta?.resumedInactiveSession).toBe(false);
+
+      expect(mockLogUserMessage).toHaveBeenCalledWith(
+        'mini-chat-session',
+        'test-agent',
+        expect.objectContaining({
+          metadata: expect.objectContaining({ clientMessageId: 'client-message-1' }),
+        })
+      );
 
       existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
     });

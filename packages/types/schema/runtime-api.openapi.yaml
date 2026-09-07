@@ -237,11 +237,37 @@ components:
         timestamp:
           type: string
           format: date-time
+        clientMessageId:
+          type: string
+          description: Stable client identity shared by dispatch, durable queue, and history projection.
+        metadata:
+          type: object
+          additionalProperties: true
+          properties:
+            author:
+              $ref: '#/components/schemas/MessageAuthor'
         toolCalls:
           type: array
           items:
             $ref: '#/components/schemas/ToolCall'
       required: [id, role, content]
+
+    MessageAuthor:
+      type: object
+      additionalProperties: false
+      description: Backend speaker presentation, independent of provider input role. Never an access or routing credential.
+      properties:
+        kind:
+          type: string
+          enum: [agent]
+        id:
+          type: string
+        displayName:
+          type: string
+        role:
+          type: string
+          description: Optional presentation role, such as reviewer.
+      required: [kind, id, displayName]
 
     ToolCall:
       type: object

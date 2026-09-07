@@ -1,6 +1,7 @@
 import type { LiveStream, WindowIdentity } from './live-stream-types';
 import type { GlobalMemoryOperation } from './memory/entity-memory-types';
 import type { ProviderModelSettings } from './provider-types';
+import type { MessageAuthor } from './generated/runtime-api-types';
 
 // ============================================================================
 // Branded Session ID Type
@@ -464,7 +465,7 @@ export interface SessionMessage {
   toolUseId?: string; // Links to specific tool execution
   hidden?: boolean; // Whether message should be hidden by default
   attachments?: SessionMessageAttachment[];
-  metadata?: Record<string, unknown>;
+  metadata?: Record<string, unknown> & { author?: MessageAuthor };
   /**
    * Message type for rendering:
    * - 'thought': LLM direct output (shown with gradient effect while streaming)

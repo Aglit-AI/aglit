@@ -145,8 +145,9 @@ export class DurablePendingUserMessageStore {
     if (this.hasDeliveredKey(sessionId, entry.idempotencyKey)) return false;
     const normalizedMessage = normalizePendingMessage(entry.message);
     const duplicate = this.readQueuedEntries(sessionId).some(candidate => {
-      if (entry.idempotencyKey && candidate.entry.idempotencyKey === entry.idempotencyKey)
-        return true;
+      if (entry.idempotencyKey || candidate.entry.idempotencyKey) {
+        return candidate.entry.idempotencyKey === entry.idempotencyKey;
+      }
       return (
         normalizePendingMessage(candidate.entry.message) === normalizedMessage &&
         (candidate.entry.source ?? '') === (entry.source ?? '') &&
@@ -410,8 +411,8 @@ export class PendingUserMessageService {
     const queued = this.pendingMessages.get(sessionId) ?? [];
     const normalizedQueuedMessage = normalizePendingMessage(trimmed);
     const duplicateQueued = queued.some(entry => {
-      if (options?.idempotencyKey && entry.idempotencyKey === options.idempotencyKey) {
-        return true;
+      if (options?.idempotencyKey || entry.idempotencyKey) {
+        return entry.idempotencyKey === options?.idempotencyKey;
       }
       if (normalizePendingMessage(entry.message) !== normalizedQueuedMessage) {
         return false;
