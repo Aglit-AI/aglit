@@ -205,6 +205,74 @@ describe('CloudflareRealtimePublisher', () => {
     expect(channels.every(sharedChannel => sharedChannel.close.mock.calls.length === 0)).toBe(true);
   });
 
+  it('replaces one terminal viewer channel and removes it when the replacement closes', async () => {
+    const closeListeners = new Set<() => void>();
+    const staleChannel = {
+      readyState: 'closed',
+      send: jest.fn(),
+      addEventListener: jest.fn(),
+      close: jest.fn(),
+    };
+    const replacementChannel = {
+      readyState: 'open',
+      send: jest.fn(),
+      addEventListener: jest.fn((name: string, listener: () => void) => {
+        if (name === 'close') closeListeners.add(listener);
+      }),
+      close: jest.fn(),
+    };
+    const inputChannel = {
+      readyState: 'open',
+      send: jest.fn(),
+      addEventListener: jest.fn(),
+      close: jest.fn(),
+    };
+    const api = {
+      addDataChannels: jest.fn(async () => ({
+        dataChannels: [
+          {
+            dataChannelName: 'aglit-remote-desktop-viewer-input-v1',
+            id: 7,
+            location: 'remote',
+          },
+        ],
+      })),
+    };
+    const peer = {
+      createDataChannel: jest.fn(() => replacementChannel),
+    };
+    const publisher = new CloudflareRealtimePublisher({
+      api: api as any,
+      correlationId: 'publisher:device-1:display-1',
+      createPeer: jest.fn(),
+      onInput: async () => undefined,
+    });
+    Object.assign(publisher as any, {
+      peer,
+      sessionId: 'publisher-session',
+      cursorChannel: inputChannel,
+      inputChannel,
+    });
+    (publisher as any).viewerInputChannels.set('viewer-session', staleChannel);
+    (publisher as any).attachedViewers.add('viewer-session');
+
+    await publisher.attachViewerInput('viewer-session');
+
+    expect(staleChannel.close).toHaveBeenCalledTimes(1);
+    expect(api.addDataChannels).toHaveBeenCalledTimes(1);
+    expect(peer.createDataChannel).toHaveBeenCalledWith(
+      'aglit-remote-desktop-viewer-input-v1:viewer-session',
+      { negotiated: true, id: 7, ordered: true }
+    );
+    expect(publisher.listAttachedViewerInputs()).toEqual(['viewer-session']);
+
+    replacementChannel.readyState = 'closed';
+    for (const listener of closeListeners) listener();
+
+    expect(replacementChannel.close).toHaveBeenCalledTimes(1);
+    expect(publisher.listAttachedViewerInputs()).toEqual([]);
+  });
+
   it('dispatches rapid reliable input in DataChannel order', async () => {
     const offer = { type: 'offer' as const, sdp: 'offer-sdp' };
     const answer = { type: 'answer' as const, sdp: 'answer-sdp' };

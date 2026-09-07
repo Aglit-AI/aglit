@@ -431,6 +431,16 @@ export class CloudflareRealtimePublisher {
     };
     if (sourceChannel.readyState === 'open') handleOpen();
     else sourceChannel.addEventListener('open', handleOpen, { once: true });
+    if (boundViewerSessionId) {
+      sourceChannel.addEventListener(
+        'close',
+        () => {
+          if (!isCurrentChannel()) return;
+          this.disposeViewerInput(boundViewerSessionId);
+        },
+        { once: true }
+      );
+    }
     sourceChannel.addEventListener('message', event => {
       if (!isCurrentChannel()) return;
       const channel = this.inputChannel;
@@ -616,7 +626,14 @@ export class CloudflareRealtimePublisher {
     await this.ensureControlPlane();
     const normalized = viewerSessionId.trim();
     if (!normalized || this.closed) return;
-    if (this.viewerInputChannels.has(normalized)) return;
+    const existingChannel = this.viewerInputChannels.get(normalized);
+    if (
+      existingChannel &&
+      existingChannel.readyState !== 'closing' &&
+      existingChannel.readyState !== 'closed'
+    )
+      return;
+    if (existingChannel) this.disposeViewerInput(normalized);
     const pending = this.viewerInputAttachments.get(normalized);
     if (pending) return pending;
     const peer = this.peer;

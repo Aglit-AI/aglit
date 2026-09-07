@@ -13,6 +13,7 @@ export type UseWebRtcLiveStreamViewerOptions = {
   browserInteractionWindowId?: string | null;
   browserTabId?: string | number | null;
   deviceId?: string | null;
+  registeredDeviceId?: string | null;
   desktopDisplayId?: number | null;
   speakerAudioEnabled?: boolean;
   viewerMicrophoneEnabled?: boolean;
@@ -224,6 +225,7 @@ export const buildWebRtcViewerTargetKey = ({
   browserInteractionWindowId,
   browserTabId,
   deviceId,
+  registeredDeviceId,
   desktopDisplayId,
   speakerAudioEnabled,
   viewerMicrophoneEnabled,
@@ -236,6 +238,7 @@ export const buildWebRtcViewerTargetKey = ({
   browserInteractionWindowId?: string | null;
   browserTabId?: string | number | null;
   deviceId?: string | null;
+  registeredDeviceId?: string | null;
   desktopDisplayId?: number | null;
   speakerAudioEnabled?: boolean;
   viewerMicrophoneEnabled?: boolean;
@@ -258,6 +261,7 @@ export const buildWebRtcViewerTargetKey = ({
   void windowId;
   return [
     deviceId ?? '',
+    registeredDeviceId ?? '',
     sessionId,
     streamId,
     streamType,

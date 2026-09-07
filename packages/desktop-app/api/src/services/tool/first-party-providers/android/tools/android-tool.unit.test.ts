@@ -13,6 +13,25 @@ const resultPayload = (result: Awaited<ReturnType<AndroidTool['execute']>>) =>
   (result._meta as any)?.result as Record<string, any>;
 
 describe('AndroidTool', () => {
+  it('foregrounds the resolved native launcher activity without Monkey or force-stop', async () => {
+    const runAdb = jest.spyOn(AndroidTool.prototype as any, 'runAdb')
+      .mockResolvedValueOnce(bufferResult('List of devices attached\nphone-1 device\n'))
+      .mockResolvedValueOnce(bufferResult('ai.aglit.mobile/.MainActivity\n'))
+      .mockResolvedValueOnce(bufferResult('Status: ok\nActivity: ai.aglit.mobile/.MainActivity'));
+    const result = await new AndroidTool().execute({action:'launch',serial:'phone-1',packageName:'ai.aglit.mobile'});
+    expect(result.isError).toBe(false);
+    expect(runAdb).toHaveBeenLastCalledWith(['-s','phone-1','shell','am','start','-W','-a','android.intent.action.MAIN','-c','android.intent.category.LAUNCHER','-n','ai.aglit.mobile/.MainActivity']);
+    expect(JSON.stringify(runAdb.mock.calls)).not.toMatch(/monkey|force-stop/);
+  });
+
+  it('does not launch a different package returned by activity resolution', async () => {
+    const runAdb = jest.spyOn(AndroidTool.prototype as any, 'runAdb')
+      .mockResolvedValueOnce(bufferResult('List of devices attached\nphone-1 device\n'))
+      .mockResolvedValueOnce(bufferResult('other.package/.MainActivity\n'));
+    const result = await new AndroidTool().execute({action:'launch',serial:'phone-1',packageName:'ai.aglit.mobile'});
+    expect(result.isError).toBe(true);
+    expect(runAdb).toHaveBeenCalledTimes(2);
+  });
   afterEach(() => {
     ((AndroidTool as any).streams as Map<string, unknown>).clear();
     jest.restoreAllMocks();

@@ -6,6 +6,7 @@ import { WEBRTC_RETRY_EVENT, getWebRtcLiveStreamKey } from './webRtcLiveStreamSt
 type UseWebRtcViewerStateOptions = {
   sessionId?: string | null;
   streamId?: string | null;
+  registeredDeviceId?: string | null;
 };
 
 // A browser visibility change must not replace an established WebRTC viewer/control identity.
@@ -13,7 +14,7 @@ type UseWebRtcViewerStateOptions = {
 // is still being established. Visibility is presentation state, not viewer ownership; turning the
 // client off here tears down the peer/session and makes an ordinary tab switch look like a remount.
 // Native mobile backgrounding still suspends only that device's viewer.
-export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerStateOptions) => {
+export const useWebRtcViewerState = ({ sessionId, streamId, registeredDeviceId }: UseWebRtcViewerStateOptions) => {
   const [webRtcRemoteStream, setWebRtcRemoteStream] = useState<MediaStream | null>(null);
   const [webRtcConnected, setWebRtcConnected] = useState(false);
   const [webRtcBootstrapping, setWebRtcBootstrapping] = useState(false);
@@ -48,8 +49,8 @@ export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerSta
   const webRtcInstanceTokenRef = useRef(0);
   const webRtcSoftRetryCountRef = useRef(0);
   const webRtcStateKey = useMemo(
-    () => getWebRtcLiveStreamKey(sessionId, streamId),
-    [sessionId, streamId]
+    () => getWebRtcLiveStreamKey(sessionId, registeredDeviceId ? `${streamId}:${registeredDeviceId}` : streamId),
+    [sessionId, streamId, registeredDeviceId]
   );
 
   useEffect(() => {

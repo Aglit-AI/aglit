@@ -800,6 +800,7 @@ export const shouldImmediatelyReconnectTerminalWebRtcPeer = ({
   iceConnectionState === 'closed';
 
 export type WebRtcInputTarget = {
+  registeredDeviceId?: string;
   streamType: 'desktop' | 'app' | 'browser';
   chatSessionId: string;
   streamId: string;

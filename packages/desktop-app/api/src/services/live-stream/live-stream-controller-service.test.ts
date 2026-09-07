@@ -329,7 +329,7 @@ describe('LiveStreamControllerService action metadata persistence', () => {
     expect(state['aglit-query-session-1'].displayName).toBe('Inspect the terminal query output');
   });
 
-  it('uses the tool reason for other streams whose display name is a generated id', async () => {
+  it('does not use a browser action reason as a generated stream title', async () => {
     const state: Record<string, any> = {
       'browser-stream-session-1': {
         streamId: 'browser-stream-session-1',
@@ -362,9 +362,52 @@ describe('LiveStreamControllerService action metadata persistence', () => {
       'browser'
     );
 
-    expect(state['browser-stream-session-1'].displayName).toBe(
-      'Open the account settings page'
+    expect(state['browser-stream-session-1'].displayName).toBe('browser-stream-session-1');
+  });
+
+  it('uses explicit browser presentation metadata instead of click diagnostics', async () => {
+    const state: Record<string, any> = {
+      'browser-stream-session-1': {
+        streamId: 'browser-stream-session-1',
+        streamType: 'browser',
+        appId: 'com.google.Chrome',
+        appName: 'Chrome',
+        windowId: 'browser-window-1',
+        windowName: 'Account settings',
+        displayName: 'browser-stream-session-1',
+        tabName: 'Account settings',
+        createdAt: 1,
+        updatedAt: 1,
+        annotations: [],
+      },
+    };
+    const { service } = createService(state);
+
+    await service.annotateLiveStreamWithAction(
+      'root-agent',
+      'session-1',
+      'browser-stream-session-1',
+      {
+        _meta: {
+          action: 'click',
+          appId: 'com.google.Chrome',
+          displayName: 'Aglit AI',
+          toolId: 'p1_browser',
+          toolReason: 'Clicked at (738, 391)',
+          windowId: 'browser-window-1',
+          windowName: 'CLICKED 738 391',
+          tabId: '7',
+          tabName: 'CLICKED 738 391',
+        },
+      },
+      'browser'
     );
+
+    expect(state['browser-stream-session-1']).toMatchObject({
+      displayName: 'Aglit AI',
+      windowName: 'Account settings',
+      tabName: 'Account settings',
+    });
   });
 
   it('does not replace an existing descriptive display name with a later tool reason', async () => {

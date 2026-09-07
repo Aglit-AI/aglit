@@ -65,6 +65,30 @@ describe('selectPersistentPublisherViewersToKeep', () => {
     ).toEqual(new Set(['hello-viewer']));
   });
 
+  it('preserves twelve unchanged viewers across discovery and removes only the departed viewer', () => {
+    const requested = Array.from({ length: 12 }, (_, index) => `viewer-${index + 1}`);
+    const firstPass = selectPersistentPublisherViewersToKeep({
+      requestedViewerSessionIds: requested,
+      discoveredViewerSessionIds: requested,
+      openInputViewerSessionIds: requested,
+    });
+    const secondPass = selectPersistentPublisherViewersToKeep({
+      requestedViewerSessionIds: requested,
+      discoveredViewerSessionIds: requested,
+      openInputViewerSessionIds: firstPass,
+    });
+    expect(secondPass).toEqual(new Set(requested));
+
+    const remaining = requested.slice(1);
+    expect(
+      selectPersistentPublisherViewersToKeep({
+        requestedViewerSessionIds: requested,
+        discoveredViewerSessionIds: remaining,
+        openInputViewerSessionIds: remaining,
+      })
+    ).toEqual(new Set(remaining));
+  });
+
 });
 
 describe('isPersistentPublisherScopeExpired', () => {

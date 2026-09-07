@@ -419,6 +419,38 @@ describe('CollapsedStreamPreview', () => {
     await cleanup();
   });
 
+  it('rejects click diagnostics as browser preview titles', async () => {
+    const browserStream = {
+      ...buildMeridianStream('/frames/browser.png', 250),
+      streamId: 'browser-stream',
+      appId: 'com.google.Chrome',
+      appName: 'Chrome',
+      displayName: undefined,
+      type: 'browser',
+      windowId: 'browser-window-1',
+      windowName: 'CLICKED 738 391',
+      tabId: '7',
+      tabName: 'CLICKED 738 391',
+    } as LiveStream;
+    mockLiveStreamState = {
+      streams: {
+        'session-1': {
+          'browser-stream': browserStream,
+        },
+      },
+    };
+
+    const { container, cleanup } = await renderCollapsedStreamPreview({
+      sessionId: 'session-1',
+      streamId: 'browser-stream',
+      displayName: 'CLICKED 738 391',
+    });
+
+    expect(container.textContent).toContain('Chrome');
+    expect(container.textContent).not.toContain('CLICKED');
+    await cleanup();
+  });
+
   it('uses the PTY renderer for terminal previews even when a visual frame exists', async () => {
     mockTerminalStreamContent = 'live pty output';
     mockLiveStreamState = {

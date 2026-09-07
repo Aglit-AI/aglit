@@ -26,6 +26,7 @@ import { detectMobileEmbed } from '../../../utils/mobileEmbed';
 import { FUNCTION_KEYS, isKeyboardCaptureEnterInputType } from './webRtcLiveStreamShared';
 
 type WebRtcLiveStreamHeaderControlsProps = {
+  deviceSelector?: React.ReactNode;
   handleFixedKey: (key: string) => void;
   handleNativeKeyboardKeyDown: (event: React.KeyboardEvent<HTMLElement>) => void;
   handlePlatformShortcut: (shortcut: 'secure-attention') => void;
@@ -69,6 +70,7 @@ type WebRtcLiveStreamHeaderControlsProps = {
 };
 
 export function WebRtcLiveStreamHeaderControls({
+  deviceSelector,
   handleFixedKey,
   handleNativeKeyboardKeyDown,
   handlePlatformShortcut,
@@ -637,6 +639,7 @@ export function WebRtcLiveStreamHeaderControls({
             : 'h-full w-full max-h-[calc(100vh-2rem)] flex-col overflow-y-auto [&>*:first-child]:mt-auto [&>*:last-child]:mb-auto'
         }`}
       >
+        {deviceSelector}
         {actionItems}
       </div>
       {isTouchLayout ? (

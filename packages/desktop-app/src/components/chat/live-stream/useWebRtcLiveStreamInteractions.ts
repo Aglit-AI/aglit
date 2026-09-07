@@ -38,6 +38,7 @@ type UseWebRtcLiveStreamInteractionsOptions = {
   currentFrame: VisualFrame | null;
   desktopDisplayId?: number | null;
   deviceId?: string | null;
+  registeredDeviceId?: string | null;
   hasInteractionContext: boolean;
   isInteractive: boolean;
   isPreview: boolean;
@@ -421,6 +422,7 @@ export const useWebRtcLiveStreamInteractions = ({
   currentFrame,
   desktopDisplayId,
   deviceId,
+  registeredDeviceId,
   hasInteractionContext,
   isInteractive,
   isPreview,
@@ -633,13 +635,14 @@ export const useWebRtcLiveStreamInteractions = ({
     return JSON.stringify({
       chatSessionId: normalizedSessionId,
       streamId: normalizedStreamId,
+      registeredDeviceId: registeredDeviceId ?? null,
       streamType,
       appId: appId?.trim() || null,
       windowId: browserInteractionWindowId?.trim() || null,
       tabId:
         typeof browserTabId === 'number' && Number.isFinite(browserTabId) ? browserTabId : null,
     });
-  }, [appId, browserInteractionWindowId, browserTabId, sessionId, streamId, streamType]);
+  }, [appId, browserInteractionWindowId, browserTabId, sessionId, streamId, streamType, registeredDeviceId]);
 
   const platformModifierKeys = useMemo(() => {
     const platform = remoteDesktopPlatform === 'mac' ? 'mac' : 'windows';
@@ -726,6 +729,7 @@ export const useWebRtcLiveStreamInteractions = ({
     webrtcSessionId: webrtcSessionId ?? '',
     agentId: agentId ?? '',
     deviceId: deviceId ?? undefined,
+    registeredDeviceId: registeredDeviceId ?? undefined,
     workspaceId: workspaceId ?? undefined,
     streamType,
     windowId: browserInteractionWindowId ?? undefined,
@@ -900,6 +904,7 @@ export const useWebRtcLiveStreamInteractions = ({
   }, [interaction]);
   useEffect(() => {
     remoteKeyboardOwnershipTargetRef.current = null;
+    pendingVolatilePayloadRef.current = null;
   }, [remoteKeyboardTargetIdentity]);
   useEffect(() => {
     return () => {
@@ -1219,7 +1224,7 @@ export const useWebRtcLiveStreamInteractions = ({
     panOffsetRef.current = { x: 0, y: 0 };
     setZoom(1);
     setPanOffset({ x: 0, y: 0 });
-  }, [sessionId, streamType, appId, browserInteractionWindowId, browserTabId, desktopDisplayId]);
+  }, [sessionId, streamType, appId, browserInteractionWindowId, browserTabId, desktopDisplayId, registeredDeviceId]);
 
   const handleVideoLoadedMetadata = useCallback(() => {
     const video = webRtcVideoRef.current;

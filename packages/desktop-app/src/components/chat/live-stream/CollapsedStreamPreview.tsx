@@ -277,12 +277,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   }, [displayTerminalFramePath, remoteScopeAuthReady]);
 
   const displayEntry = liveEntry ?? previewEntry;
-  const previewDisplayName =
-    displayEntry && isTerminalStream(displayEntry)
-      ? getCollapsedPreviewDisplayName(displayEntry)
-      : ((typeof displayName === 'string' && displayName.trim().length > 0
-          ? displayName.trim()
-          : null) ?? getCollapsedPreviewDisplayName(displayEntry));
+  const previewDisplayName = getCollapsedPreviewDisplayName(displayEntry, displayName);
   if (isSessionFileActivityStreamId(streamId) && sessionFileActivityItems.length > 0) {
     const aggregateScale = emphasized ? EMPHASIZED_SCALE : DEFAULT_SCALE;
     const aggregateFrameStyle = {
@@ -522,7 +517,8 @@ function CollapsedPreviewIconBox({ children }: { children: ReactNode }) {
 }
 
 function getCollapsedPreviewDisplayName(
-  entry: NonNullable<SessionStreamMap[string]> | null | undefined
+  entry: NonNullable<SessionStreamMap[string]> | null | undefined,
+  preferredDisplayName?: string | null
 ): string | null {
   if (!entry) {
     return null;
@@ -557,21 +553,55 @@ function getCollapsedPreviewDisplayName(
   const record = entry as NonNullable<SessionStreamMap[string]> & {
     displayName?: unknown;
     tabName?: unknown;
+    type?: unknown;
   };
+  const isBrowserPreview =
+    String(record.type ?? '')
+      .trim()
+      .toLowerCase() === 'browser' ||
+    String(entry.appId ?? '')
+      .trim()
+      .toLowerCase() === 'browser' ||
+    /(?:chrome|safari|firefox|edge|brave|opera)/i.test(String(entry.appId ?? ''));
   const candidates = [
+    preferredDisplayName,
     record.displayName,
-    entry.windowName,
     record.tabName,
+    entry.windowName,
     entry.appName,
     entry.streamId,
   ];
   for (const candidate of candidates) {
     const safeName = normalizeCollapsedPreviewDisplayName(candidate);
-    if (safeName) {
-      return safeName;
+    if (!safeName) {
+      continue;
     }
+    if (isBrowserPreview && isInvalidBrowserPreviewTitle(safeName, entry)) {
+      continue;
+    }
+    return safeName;
   }
-  return null;
+  return isBrowserPreview ? 'Browser' : null;
+}
+
+function isInvalidBrowserPreviewTitle(
+  value: string,
+  entry: NonNullable<SessionStreamMap[string]>
+): boolean {
+  if (
+    /^(?:🖱️\s*)?clicked(?:\s+selector\b|\s+at\b|\s+\d+(?:\s+\d+)*\b|\s*\()/i.test(value) ||
+    /^(?:debug|debugger)\s*:/i.test(value)
+  ) {
+    return true;
+  }
+
+  const normalizedValue = value.toLowerCase();
+  return [entry.streamId, entry.windowId, entry.tabId, entry.appId].some(candidate => {
+    if (typeof candidate !== 'string' && typeof candidate !== 'number') {
+      return false;
+    }
+    return String(candidate).trim().toLowerCase() === normalizedValue;
+  });
 }
 
 function isTerminalPathLabel(value: string): boolean {

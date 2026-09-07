@@ -1308,6 +1308,22 @@ export class LiveStreamControllerService implements LiveStreamController {
       }
       return undefined;
     };
+    const isBrowserActionDebugLabel = (value: string): boolean =>
+      /^(?:🖱️\s*)?clicked(?:\s+selector\b|\s+at\b|\s+\d+(?:\s+\d+)*\b|\s*\()/i.test(value) ||
+      /^(?:debug|debugger)\s*:/i.test(value);
+    const pickFirstPresentationString = (...values: unknown[]): string | undefined => {
+      for (const value of values) {
+        const candidate = pickFirstNonEmptyString(value);
+        if (!candidate) {
+          continue;
+        }
+        if (fallbackStreamType === 'browser' && isBrowserActionDebugLabel(candidate)) {
+          continue;
+        }
+        return candidate;
+      }
+      return undefined;
+    };
     const toIdentifierString = (value: unknown): string | undefined => {
       if (typeof value === 'number' && Number.isFinite(value)) {
         return String(Math.trunc(value));
@@ -1325,17 +1341,19 @@ export class LiveStreamControllerService implements LiveStreamController {
       hasAction && actionTypeValue ? this.buildActionDescription(actionTypeValue, meta) : null;
     const actionReason = hasAction ? this.extractActionReason(toolResult) : null;
     const derivedAppIcon = pickFirstNonEmptyString(meta.appIcon, metadataRecord?.appIcon);
-    const explicitDisplayName = pickFirstNonEmptyString(
+    const explicitDisplayName = pickFirstPresentationString(
       meta.displayName,
       metadataRecord?.displayName
     );
-    const derivedDisplayName = explicitDisplayName ?? actionReason ?? undefined;
+    const derivedDisplayName =
+      explicitDisplayName ??
+      (fallbackStreamType === 'browser' ? undefined : (actionReason ?? undefined));
     const derivedAppName = pickFirstNonEmptyString(
       meta.appName,
       metadataRecord?.appName,
       explicitDisplayName
     );
-    const derivedWindowName = pickFirstNonEmptyString(
+    const derivedWindowName = pickFirstPresentationString(
       meta.windowName,
       meta.windowTitle,
       metadataRecord?.windowName,
@@ -1350,7 +1368,7 @@ export class LiveStreamControllerService implements LiveStreamController {
       toIdentifierString(meta.targetTabId) ??
       toIdentifierString(metadataRecord?.tabId) ??
       toIdentifierString(metadataRecord?.targetTabId);
-    const derivedTabName = pickFirstNonEmptyString(
+    const derivedTabName = pickFirstPresentationString(
       meta.tabName,
       meta.tabTitle,
       metadataRecord?.tabName,
@@ -1488,7 +1506,13 @@ export class LiveStreamControllerService implements LiveStreamController {
     const shouldPersistDisplayName = Boolean(
       derivedDisplayName &&
       ((explicitDisplayName && fallbackStreamType === 'terminal' && actionTypeValue === 'open') ||
-        (!explicitDisplayName && actionReason && currentDisplayNameIsGenerated))
+        (explicitDisplayName &&
+          fallbackStreamType === 'browser' &&
+          currentDisplayNameIsGenerated) ||
+        (!explicitDisplayName &&
+          fallbackStreamType !== 'browser' &&
+          actionReason &&
+          currentDisplayNameIsGenerated))
     );
 
     const existingAnnotations = Array.isArray((currentStream as any).annotations)

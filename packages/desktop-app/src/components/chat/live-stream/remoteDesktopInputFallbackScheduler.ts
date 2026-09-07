@@ -56,7 +56,7 @@ const keyRepeat = (payload: Record<string, unknown>): number =>
     : 1;
 
 export type RemoteDesktopInputFallbackScheduler = {
-  update(fallback: FallbackInput | undefined, buildPayload: BuildPayload): void;
+  update(fallback: FallbackInput | undefined, buildPayload: BuildPayload, targetKey?: string): void;
   sendReliable(payload: Record<string, unknown>): Promise<boolean>;
   sendPreparedReliable(payload: Record<string, unknown>): Promise<boolean>;
   queueVolatile(payload: Record<string, unknown>): boolean;
@@ -75,6 +75,7 @@ export const createRemoteDesktopInputFallbackScheduler = (
   let volatileCoalescedCount = 0;
   let volatileDroppedCount = 0;
   let nextOrder = 0;
+  let targetKey: string | undefined;
 
   const inputType = (payload: Record<string, unknown>): string =>
     typeof payload.type === 'string' ? payload.type : 'unknown';
@@ -221,6 +222,11 @@ export const createRemoteDesktopInputFallbackScheduler = (
           text: `${lastJob.payload.text}${payload.text}`,
         };
         lastJob.resolves.push(resolve);
+      } else if (!prepared && !lastJob?.prepared && payload.type === 'mouseDrag' &&
+                 lastJob?.payload.type === 'mouseDrag') {
+        lastJob.payload = payload;
+        lastJob.resolves.push(resolve);
+        emit('coalesced', lastJob);
       } else if (
         !prepared &&
         !lastJob?.prepared &&
@@ -257,7 +263,20 @@ export const createRemoteDesktopInputFallbackScheduler = (
   };
 
   return {
-    update(nextFallback, nextBuildPayload) {
+    update(nextFallback, nextBuildPayload, nextTargetKey) {
+      if (targetKey !== nextTargetKey) {
+        // Pending work belongs to the old target. Never rebuild it using a new
+        // device/session identity after a selector switch.
+        for (const job of reliableQueue.splice(0)) {
+          job.resolves.forEach(resolve => resolve(false));
+          emit('dropped', job);
+        }
+        if (volatilePending) {
+          emit('dropped', volatilePending);
+          volatilePending = null;
+        }
+        targetKey = nextTargetKey;
+      }
       fallback = nextFallback;
       buildPayload = nextBuildPayload;
     },
@@ -265,6 +284,9 @@ export const createRemoteDesktopInputFallbackScheduler = (
       return enqueueReliable(payload, false);
     },
     sendPreparedReliable(payload) {
+      if (targetKey !== undefined && JSON.stringify(payload.target) !== targetKey) {
+        return Promise.resolve(false);
+      }
       return enqueueReliable(payload, true);
     },
     queueVolatile(payload) {

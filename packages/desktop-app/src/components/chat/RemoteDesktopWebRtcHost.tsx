@@ -35,7 +35,12 @@ import {
 } from './remoteDesktopWebRtcHostLifecycle';
 import { shouldCollectRemoteDesktopHostStats } from './remoteDesktopWebRtcHostStats';
 
+import { createRegisteredDeviceWebRtcCapture } from './registeredDeviceWebRtcCapture';
+
 type RemoteDesktopWebRtcRequest = {
+  registeredDeviceId?: string;
+  workspaceId?: string;
+  primaryLaptopDeviceId?: string;
   streamId: string;
   webrtcSessionId: string;
   chatSessionId?: string;
@@ -68,6 +73,9 @@ type LocalWebRtcPendingSessionsResult = {
     hasAnswer?: boolean;
     iceServers?: RTCIceServer[];
     target?: {
+      registeredDeviceId?: string;
+      workspaceId?: string;
+      primaryLaptopDeviceId?: string;
       streamType?: 'desktop' | 'app' | 'browser';
       appId?: string;
       appName?: string;
@@ -364,10 +372,12 @@ const isWebRtcInputTargetForRequest = (
     target.chatSessionId !== expectedChatSessionId ||
     target.streamId !== request.streamId ||
     target.webrtcSessionId !== request.webrtcSessionId ||
-    target.streamType !== expectedStreamType
+    target.streamType !== expectedStreamType ||
+    target.registeredDeviceId !== request.registeredDeviceId
   ) {
     return false;
   }
+  if (request.registeredDeviceId && request.registeredDeviceId !== request.primaryLaptopDeviceId) return true;
   if (expectedStreamType === 'desktop') {
     return (
       typeof target.displayId === 'number' &&
@@ -877,6 +887,9 @@ const buildWebRtcCaptureTargetKey = (request: RemoteDesktopWebRtcRequest): strin
   const speakerAudio = request.captureSpeakerAudio ? 'speaker:on' : 'speaker:off';
   const viewerMic = request.sendViewerMicrophoneAudio ? 'viewer-mic:on' : 'viewer-mic:off';
 
+  if (request.registeredDeviceId) {
+    return JSON.stringify(['registered-device', request.workspaceId, request.primaryLaptopDeviceId, request.registeredDeviceId, request.webrtcSessionId]);
+  }
   if (isPhysicalIosWebRtcRequest(request)) {
     return `physical-ios:${getPhysicalIosBridgeUdid(request)}:${PHYSICAL_IOS_BUNDLE_ID}`;
   }
@@ -1192,6 +1205,22 @@ const dispatchWebRtcInputMessage = async (
   agentId?: string | null,
   request?: RemoteDesktopWebRtcRequest | null
 ): Promise<void> => {
+  if (request?.registeredDeviceId) {
+    await getRuntimeAPI().requestEndpoint(RuntimeApiEndpoint.SUBMIT_REMOTE_DESKTOP_WEB_RTC_INPUT, {
+      transport: 'http',
+      input: {
+        sessionId,
+        body: {
+          ...message,
+          agentId,
+          registeredDeviceId: request.registeredDeviceId,
+          workspaceId: request.workspaceId,
+          deviceId: request.primaryLaptopDeviceId,
+        },
+      },
+    });
+    return;
+  }
   if (request && isPhysicalIosWebRtcRequest(request)) {
     await dispatchPhysicalIosWebRtcInputMessage(request, message);
     return;
@@ -1241,7 +1270,9 @@ const startHostCursorMetadataPublisher = (
   connection: ActiveWebRtcHostConnection,
   channel: RTCDataChannel
 ): void => {
-  if (connection.request.streamType && connection.request.streamType !== 'desktop') {
+  if ((connection.request.streamType && connection.request.streamType !== 'desktop') ||
+      (connection.request.registeredDeviceId &&
+       connection.request.registeredDeviceId !== connection.request.primaryLaptopDeviceId)) {
     return;
   }
   if (connection.cursorMetadataTimer != null) {
@@ -2967,6 +2998,20 @@ export function RemoteDesktopWebRtcHostProvider({
           mediaCleanup = sharedCapture.release;
         }
 
+        if (!displayStream && normalizedRequest.registeredDeviceId &&
+            normalizedRequest.registeredDeviceId !== normalizedRequest.primaryLaptopDeviceId) {
+          const capture = await createRegisteredDeviceWebRtcCapture({
+            registeredDeviceId: normalizedRequest.registeredDeviceId,
+            workspaceId: normalizedRequest.workspaceId ?? '',
+            primaryLaptopDeviceId: normalizedRequest.primaryLaptopDeviceId ?? '',
+            agentId: normalizedRequest.agentId ?? '',
+            chatSessionId: normalizedRequest.chatSessionId ?? '',
+            webrtcSessionId: normalizedRequest.webrtcSessionId,
+          });
+          displayStream = capture.mediaStream;
+          mediaCleanup = capture.cleanup;
+        }
+
         if (!displayStream && isPhysicalIosWebRtcRequest(normalizedRequest)) {
           const physicalIosCapture = await createPhysicalIosWebRtcMediaStream(normalizedRequest);
           displayStream = physicalIosCapture.mediaStream;
@@ -4507,6 +4552,9 @@ export function RemoteDesktopWebRtcHostProvider({
             }
           }
           const request: RemoteDesktopWebRtcRequest = {
+            registeredDeviceId: sessionRecord.target?.registeredDeviceId,
+            workspaceId: sessionRecord.target?.workspaceId,
+            primaryLaptopDeviceId: sessionRecord.target?.primaryLaptopDeviceId,
             streamId: String(sessionRecord?.streamId ?? ''),
             webrtcSessionId: sessionKey,
             chatSessionId,

@@ -65,6 +65,7 @@ import {
   type WebRtcHostCursorMessage,
 } from './webRtcLiveStreamShared';
 import { getContainedMediaContentRect } from './mediaContentRect';
+import { WebRtcViewerReleaseQueue } from './webRtcViewerReleaseQueue';
 import { publishWebRtcQualityDebugState } from './webRtcQualityDebugState';
 import { createDefaultCloudflareRealtimeViewerBindings } from './cloudflareRealtimePublicApi';
 import { getRemoteUserEmail } from '../../../config/api-auth-storage';
@@ -591,6 +592,7 @@ export const useWebRtcLiveStreamViewer = ({
   browserInteractionWindowId,
   browserTabId,
   deviceId,
+  registeredDeviceId,
   desktopDisplayId,
   speakerAudioEnabled = false,
   viewerMicrophoneEnabled = false,
@@ -631,7 +633,7 @@ export const useWebRtcLiveStreamViewer = ({
   windowId,
   windowName,
 }: UseWebRtcLiveStreamViewerOptions): void => {
-  const canUseCloudflareRealtimePublicAuth = shouldUseCloudflareRealtimeDesktopFanout({
+  const canUseCloudflareRealtimePublicAuth = !registeredDeviceId && shouldUseCloudflareRealtimeDesktopFanout({
     captureSpeakerAudio: speakerAudioEnabled === true,
     deviceId,
     streamId,
@@ -656,6 +658,7 @@ export const useWebRtcLiveStreamViewer = ({
   >(null);
   const webRtcStartTimerRef = useRef<number | null>(null);
   const viewerTargetKeyRef = useRef<string | null>(null);
+  const viewerReleaseRef = useRef(new WebRtcViewerReleaseQueue());
   const viewerStartAttemptKeyRef = useRef<string | null>(null);
   const transientStartupFailureCountRef = useRef(0);
   const webRtcStaleSessionStoppedRef = useRef(false);
@@ -885,12 +888,7 @@ export const useWebRtcLiveStreamViewer = ({
           });
           parkCloudflareRealtimeViewer(handoffKey, cloudflareRealtimeViewer);
         } else {
-          void cloudflareRealtimeViewer.close().catch(error => {
-            console.warn(
-              '[WebRTCLiveStreamWindow] Failed to close Cloudflare Realtime viewer',
-              error
-            );
-          });
+          viewerReleaseRef.current.add(() => cloudflareRealtimeViewer.close());
         }
       } else {
         try {
@@ -934,7 +932,7 @@ export const useWebRtcLiveStreamViewer = ({
         nextSessionId &&
         cleanupAgentId
       ) {
-        void getRuntimeAPI()
+        viewerReleaseRef.current.add(() => getRuntimeAPI()
           .requestEndpoint(RuntimeApiEndpoint.DELETE_REMOTE_DESKTOP_WEB_RTC_SESSION, {
             input: {
               sessionId: cleanupChatSessionId,
@@ -947,13 +945,7 @@ export const useWebRtcLiveStreamViewer = ({
               ...(deviceId ? { deviceId } : {}),
             },
             transport: 'http',
-          })
-          .catch(error => {
-            console.warn(
-              '[WebRTCLiveStreamWindow] Failed to terminate WebRTC session during cleanup:',
-              error
-            );
-          });
+          }));
       }
       if (!shouldHandoffCloudflareRealtimeViewer) {
         try {
@@ -969,6 +961,10 @@ export const useWebRtcLiveStreamViewer = ({
       if (!shouldPreserveRemoteStream) {
         setWebRtcRemoteStream(null);
       }
+      // Retain failed cleanup for the next reconnect; never discard an old lease.
+      void viewerReleaseRef.current.flush().catch(error => {
+        console.warn('[WebRTCLiveStreamWindow] Viewer release failed', error);
+      });
     },
     [
       setDesktopInputControl,
@@ -989,6 +985,7 @@ export const useWebRtcLiveStreamViewer = ({
       webRtcDisconnectedRestartTimerRef,
       sessionId,
       agentId,
+      deviceId,
       recordViewerDebugStep,
       streamType,
       workspaceId,
@@ -1009,6 +1006,15 @@ export const useWebRtcLiveStreamViewer = ({
   );
 
   const startWebRtcViewer = useCallback(async () => {
+    const releaseGeneration = webRtcInstanceTokenRef.current;
+    try {
+      await viewerReleaseRef.current.flush();
+    } catch {
+      setWebRtcUnavailableMessage('The previous device control session could not be released. Reconnect before switching devices.');
+      setWebRtcBootstrapping(false);
+      return;
+    }
+    if (releaseGeneration !== webRtcInstanceTokenRef.current) return;
     const visibilityState = typeof document === 'undefined' ? undefined : document.visibilityState;
     if (
       !shouldRunWebRtcViewerReconnect({
@@ -1162,7 +1168,7 @@ export const useWebRtcLiveStreamViewer = ({
         isStreamOnlyDesktopSession && !windowName ? 'Desktop' : windowName;
       const normalizedDesktopDisplayId =
         isStreamOnlyDesktopSession && desktopDisplayId == null ? 1 : desktopDisplayId;
-      const shouldUseCloudflareRealtimeFanout = shouldUseCloudflareRealtimeDesktopFanout({
+      const shouldUseCloudflareRealtimeFanout = !registeredDeviceId && shouldUseCloudflareRealtimeDesktopFanout({
         captureSpeakerAudio,
         deviceId,
         streamId: normalizedStreamId,
@@ -1411,6 +1417,7 @@ export const useWebRtcLiveStreamViewer = ({
             input: {
               sessionId,
               streamId: normalizedStreamId,
+              ...(registeredDeviceId ? { registeredDeviceId, workspaceId, deviceId } : {}),
               streamType: normalizedStreamType,
               ...(normalizedAppId ? { appId: normalizedAppId } : {}),
               ...(normalizedAppName ? { appName: normalizedAppName } : {}),
@@ -2804,6 +2811,7 @@ export const useWebRtcLiveStreamViewer = ({
     browserInteractionWindowId,
     browserTabId,
     deviceId,
+    registeredDeviceId,
     desktopDisplayId,
     speakerAudioEnabled,
     viewerMicrophoneEnabled,
@@ -3004,6 +3012,7 @@ export const useWebRtcLiveStreamViewer = ({
       browserInteractionWindowId,
       browserTabId,
       deviceId,
+      registeredDeviceId,
       desktopDisplayId,
       speakerAudioEnabled,
       viewerMicrophoneEnabled,
@@ -3037,6 +3046,7 @@ export const useWebRtcLiveStreamViewer = ({
     browserInteractionWindowId,
     browserTabId,
     deviceId,
+    registeredDeviceId,
     desktopDisplayId,
     speakerAudioEnabled,
     viewerMicrophoneEnabled,
@@ -3069,6 +3079,7 @@ export const useWebRtcLiveStreamViewer = ({
       browserInteractionWindowId,
       browserTabId,
       deviceId,
+      registeredDeviceId,
       desktopDisplayId,
       speakerAudioEnabled,
       viewerMicrophoneEnabled,
@@ -3110,6 +3121,7 @@ export const useWebRtcLiveStreamViewer = ({
     browserInteractionWindowId,
     browserTabId,
     deviceId,
+    registeredDeviceId,
     desktopDisplayId,
     speakerAudioEnabled,
     viewerMicrophoneEnabled,

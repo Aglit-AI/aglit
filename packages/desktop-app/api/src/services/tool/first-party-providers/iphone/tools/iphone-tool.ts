@@ -106,6 +106,40 @@ export class IphoneTool extends BaseTool {
     return ['Device', 'Mobile', 'iPhone'];
   }
 
+  async executeRegisteredAction(
+    action: string,
+    args: Record<string, unknown>,
+    connection: { bridgeUrl: string; udid: string },
+    context?: ToolExecutionContext
+  ): Promise<void> {
+    const result = await this.executeAction(
+      action, { ...args, udid: connection.udid },
+      rewriteTartGuestBridgeUrl(normalizeBridgeUrl(connection.bridgeUrl)), context
+    );
+    if (result.ok === false || result.success === false || result.error) {
+      throw new Error('Registered iPhone input was rejected');
+    }
+  }
+
+  /** Private runtime capture for an already authorized registered target. No fallback device selection. */
+  async captureRegisteredScreen(connection: { bridgeUrl: string; udid: string }): Promise<Buffer> {
+    const payload = await this.request(
+      rewriteTartGuestBridgeUrl(normalizeBridgeUrl(connection.bridgeUrl)),
+      'POST',
+      '/screenshot',
+      { udid: connection.udid, allowWda: false, systemUi: false },
+      { timeoutMs: WATCH_REQUEST_TIMEOUT_MS }
+    );
+    if (payload.ok === false || typeof payload.pngBase64 !== 'string') {
+      throw new Error('Registered iPhone capture did not return a frame');
+    }
+    const frame = Buffer.from(payload.pngBase64, 'base64');
+    if (frame.length < 8 || frame.subarray(1, 4).toString('ascii') !== 'PNG') {
+      throw new Error('Registered iPhone capture returned an invalid PNG');
+    }
+    return frame;
+  }
+
   async execute(
     args: Record<string, any>,
     context?: ToolExecutionContext

@@ -350,12 +350,30 @@ const waitForExactViewerInput = (
   if (!viewerSessionId) return Promise.resolve();
   const existing = exactViewerWaits.get(viewerSessionId);
   if (existing) return existing;
-  const wait = runExactViewerInputWait(request).finally(() => {
-    if (exactViewerWaits.get(viewerSessionId) === wait) {
-      exactViewerWaits.delete(viewerSessionId);
-      pendingExactViewers.delete(viewerSessionId);
-    }
-  });
+  const wait = runExactViewerInputWait(request)
+    .catch(error => {
+      // A viewer that has disappeared can remain in provider discovery history after its
+      // publication is no longer attachable. Retrying another full bounded window from every
+      // reconciliation poll creates a permanent control-plane request loop. Retire only this
+      // exact request after its bounded attempt; a live viewer can explicitly orchestrate again.
+      if (
+        requestedViewers.get(viewerSessionId) === request &&
+        !hasPersistentCloudflareRealtimeViewerInput(viewerSessionId)
+      ) {
+        forgetRequestedViewer(viewerSessionId);
+        logPublisherEvent('viewer-input-attach-exhausted', {
+          viewerSessionId,
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+      throw error;
+    })
+    .finally(() => {
+      if (exactViewerWaits.get(viewerSessionId) === wait) {
+        exactViewerWaits.delete(viewerSessionId);
+        pendingExactViewers.delete(viewerSessionId);
+      }
+    });
   exactViewerWaits.set(viewerSessionId, wait);
   return wait;
 };
@@ -369,6 +387,7 @@ const pollOrchestration = async () => {
   try {
     const discoveredViewerSessionIds = new Set<string>();
     const liveInputViewerSessionIds = listPersistentCloudflareRealtimeViewerInputs();
+    const liveInputViewerSessionIdSet = new Set(liveInputViewerSessionIds);
     const scopeExpiry = Date.now() - ORCHESTRATION_SCOPE_TTL_MS;
     for (const scopeKey of [...orchestrationScopes.keys()]) {
       if (
@@ -387,7 +406,10 @@ const pollOrchestration = async () => {
       }
     }
     for (const viewerSessionId of [...attachedViewers]) {
-      if (hasPersistentCloudflareRealtimeViewerInput(viewerSessionId)) continue;
+      // Reconcile attachment identity separately from readiness. A newly negotiated channel can
+      // remain `connecting` across a discovery tick; treating that as a detach causes every
+      // unchanged viewer to oscillate through the retry path every five seconds.
+      if (liveInputViewerSessionIdSet.has(viewerSessionId)) continue;
       attachedViewers.delete(viewerSessionId);
       const viewerScope =
         attachedViewerScopes.get(viewerSessionId) ?? requestedViewers.get(viewerSessionId);

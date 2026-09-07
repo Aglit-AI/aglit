@@ -90,6 +90,31 @@ export class AndroidTool extends BaseTool {
     return ['Device', 'Mobile', 'Android'];
   }
 
+  async executeRegisteredAction(
+    action: string,
+    args: Record<string, unknown>,
+    connection: { host: string; port: number; serial: string },
+    context?: ToolExecutionContext
+  ): Promise<void> {
+    // Each dispatch owns its adapter configuration; concurrent devices cannot
+    // overwrite a singleton's ADB host or fall back to the default serial.
+    const registered = new AndroidTool();
+    registered.hostAdbPrefix = ['-H', connection.host, '-P', String(connection.port)];
+    await registered.executeAction(action, { ...args, serial: connection.serial }, context);
+  }
+
+  /** Private runtime capture; the registered host and serial are always explicit. */
+  async captureRegisteredScreen(connection: { host: string; port: number; serial: string }): Promise<Buffer> {
+    const capture = await this.runAdb(
+      ['-H', connection.host, '-P', String(connection.port), '-s', connection.serial, 'exec-out', 'screencap', '-p'],
+      { timeoutMs: 60000, maxBuffer: 32 * 1024 * 1024 }
+    );
+    if (capture.stdout.length < 8 || capture.stdout.subarray(1, 4).toString('ascii') !== 'PNG') {
+      throw new Error('Registered Android capture did not return a valid PNG');
+    }
+    return capture.stdout;
+  }
+
   async execute(
     args: Record<string, any>,
     context?: ToolExecutionContext
@@ -187,15 +212,16 @@ export class AndroidTool extends BaseTool {
       } else if (typeof args.activity === 'string' && args.activity.trim()) {
         command = ['shell', 'am', 'start', '-W', '-n', args.activity.trim()];
       } else {
-        command = [
-          'shell',
-          'monkey',
-          '-p',
-          packageName,
-          '-c',
-          'android.intent.category.LAUNCHER',
-          '1',
-        ];
+        const resolved = await this.runAdb([
+          '-s', serial, 'shell', 'cmd', 'package', 'resolve-activity', '--brief',
+          '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER', packageName,
+        ]);
+        const component = resolved.stdout.toString('utf8').trim().split(/\r?\n/).at(-1)?.trim();
+        if (!component || !component.startsWith(`${packageName}/`) || /\s/.test(component)) {
+          throw new Error('Android did not resolve a launcher activity for the requested package.');
+        }
+        command = ['shell', 'am', 'start', '-W', '-a', 'android.intent.action.MAIN',
+          '-c', 'android.intent.category.LAUNCHER', '-n', component];
       }
       const result = await this.runAdb(['-s', serial, ...command]);
       return { serial, packageName, launched: true, output: result.stdout.toString('utf8').trim() };

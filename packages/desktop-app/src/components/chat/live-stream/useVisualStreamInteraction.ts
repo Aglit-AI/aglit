@@ -30,6 +30,7 @@ export interface UseVisualStreamInteractionParams {
   agentId: string;
   /** Explicit device owning the stream when viewed through remote access */
   deviceId?: string;
+  registeredDeviceId?: string;
   /** Explicit workspace owning the stream when viewed through remote access */
   workspaceId?: string;
   /** Stream type (desktop or app) */
@@ -294,6 +295,7 @@ export function useVisualStreamInteraction({
   webrtcSessionId,
   agentId,
   deviceId,
+  registeredDeviceId,
   workspaceId,
   streamType,
   displayId,
@@ -335,7 +337,7 @@ export function useVisualStreamInteraction({
     let hasTargetContext = false;
     switch (effectiveDirectInputStreamType) {
       case 'desktop':
-        hasTargetContext = normalizedDisplayId !== undefined;
+        hasTargetContext = Boolean(registeredDeviceId) || normalizedDisplayId !== undefined;
         break;
       case 'app':
         if (!agentId) {
@@ -373,6 +375,7 @@ export function useVisualStreamInteraction({
     windowId,
     tabId,
     normalizedDisplayId,
+    registeredDeviceId,
     directInputTransport,
     requireDirectInputTransport,
   ]);
@@ -384,6 +387,7 @@ export function useVisualStreamInteraction({
       streamId,
       webrtcSessionId,
       ...(deviceId ? { deviceId } : {}),
+      ...(registeredDeviceId ? { registeredDeviceId } : {}),
       ...(workspaceId ? { workspaceId } : {}),
       ...(appId ? { appId } : {}),
       ...(typeof windowId === 'string' && windowId.trim().length > 0
@@ -395,6 +399,7 @@ export function useVisualStreamInteraction({
     [
       appId,
       deviceId,
+      registeredDeviceId,
       effectiveDirectInputStreamType,
       normalizedDisplayId,
       sessionId,
@@ -427,7 +432,7 @@ export function useVisualStreamInteraction({
     () => createRemoteDesktopInputFallbackScheduler(logDirectInputTransportTelemetry),
     []
   );
-  fallbackInputScheduler.update(directInputFallback, buildDirectInputPayload);
+  fallbackInputScheduler.update(directInputFallback, buildDirectInputPayload, JSON.stringify(buildDirectInputTarget()));
   useEffect(() => {
     if (
       preferFallbackInputTransport ||
@@ -699,7 +704,9 @@ export function useVisualStreamInteraction({
         });
         return;
       }
-      if (reliable ? await sendFallbackInput(payload) : queueVolatileFallbackInput(payload)) {
+      // HTTP drag samples share mouseDown/mouseUp ordering. The scheduler
+      // coalesces pending samples without letting them overtake the press.
+      if (await sendFallbackInput(payload)) {
         return;
       }
       warnDirectInputUnavailable('move', effectiveDirectInputStreamType);
@@ -800,7 +807,7 @@ export function useVisualStreamInteraction({
         ...(typeof y === 'number' ? { y: Math.round(y) } : {}),
         coordinateSystem: resolvedCoordinateSystem,
       };
-      if (sendDirectInput(payload, { transport: 'volatile' })) {
+      if (sendDirectInput(payload, { transport: 'volatile' }) || sendDirectInput(payload)) {
         logDirectInputDispatch('scroll', {
           streamType: effectiveDirectInputStreamType,
           deltaX: deltaX ?? null,

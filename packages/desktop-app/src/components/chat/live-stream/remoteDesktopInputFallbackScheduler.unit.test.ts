@@ -7,6 +7,27 @@ const flushMicrotasks = async (): Promise<void> => {
 };
 
 describe('remoteDesktopInputFallbackScheduler', () => {
+  it('drops queued input and late retries when the registered target switches', async () => {
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    const oldTarget = { registeredDeviceId: 'phone-1', webrtcSessionId: 'rtc-1' };
+    const newTarget = { registeredDeviceId: 'phone-2', webrtcSessionId: 'rtc-2' };
+    const oldFallback = jest.fn(async () => pending);
+    const newFallback = jest.fn(async () => undefined);
+    const scheduler = createRemoteDesktopInputFallbackScheduler();
+    scheduler.update(oldFallback, payload => ({ ...payload, target: oldTarget }), JSON.stringify(oldTarget));
+    const inFlight = scheduler.sendReliable({ type: 'type', text: 'first' });
+    const queued = scheduler.sendReliable({ type: 'type', text: 'old queued text' });
+    scheduler.update(newFallback, payload => ({ ...payload, target: newTarget }), JSON.stringify(newTarget));
+    await expect(queued).resolves.toBe(false);
+    await expect(scheduler.sendPreparedReliable({ type: 'type', text: 'late', target: oldTarget })).resolves.toBe(false);
+    release();
+    await inFlight;
+    await expect(scheduler.sendReliable({ type: 'type', text: 'new text' })).resolves.toBe(true);
+    expect(newFallback).toHaveBeenCalledTimes(1);
+    expect(newFallback).toHaveBeenCalledWith({ type: 'type', text: 'new text', target: newTarget });
+  });
+
   it('dispatches reliable input without waiting for an in-flight volatile request', async () => {
     let releaseMove: (() => void) | undefined;
     const moveBlocked = new Promise<void>(resolve => {
