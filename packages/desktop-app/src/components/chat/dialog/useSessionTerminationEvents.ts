@@ -1,7 +1,6 @@
 import { useCallback } from 'react';
 
 import type { SessionConversation, SessionMessage } from '@aglit-ai/types';
-import { fetchSuggestedPhrases } from '../../../hooks/useAgents';
 import { useAgentStore } from '../../../stores/agentStore';
 import { isDesktopStream, useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
@@ -23,7 +22,6 @@ export const useSessionTerminationEvents = (params: UseSessionTerminationEventsP
     agentId,
     currentSession,
     resolvedAgent,
-    setSuggestedPhrases,
     setCurrentSession,
     useSessionConversationStoreState,
     awaitingUserMessageRef,
@@ -365,11 +363,6 @@ export const useSessionTerminationEvents = (params: UseSessionTerminationEventsP
             ? (event as any).agentId
             : resolvedAgent?.id || agentId || null;
         if (updatedAgentId) {
-          void fetchSuggestedPhrases(updatedAgentId).then(phrases => {
-            if (phrases) {
-              setSuggestedPhrases(phrases);
-            }
-          });
           void useAgentStore.getState().refreshAgents();
         }
         return true;
@@ -606,7 +599,6 @@ export const useSessionTerminationEvents = (params: UseSessionTerminationEventsP
       sanitizeBugReportPayload,
       setCurrentSession,
       setLoading,
-      setSuggestedPhrases,
       updateAwaitingUserMessageState,
       updateLocalSessionContext,
       windowed,

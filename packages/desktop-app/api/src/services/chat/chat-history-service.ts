@@ -3168,6 +3168,12 @@ export class ChatHistoryService {
     options: ConversationHydrationOptions
   ): Promise<SessionConversation | null> {
     const startTime = Date.now();
+    let phaseStartedAt = startTime;
+    const recordPhase = (phase: string): void => {
+      const now = Date.now();
+      this.performanceMetrics?.recordMetric(`chat.hydration.${phase}`, now - phaseStartedAt);
+      phaseStartedAt = now;
+    };
     const {
       sessionId,
       agentId,
@@ -3184,7 +3190,10 @@ export class ChatHistoryService {
       toNonNegativeInt(options.toolExecutionOffset, 0) > 0;
 
     // Check conversation cache first (based on file mtime)
-    const currentMtime = this.getSessionLastModified(sessionPath);
+    const currentMtime =
+      !options.includeMessages && !options.includeToolExecutions
+        ? await this.getSessionLastModifiedAsync(sessionPath)
+        : 0;
     const cacheKey = buildScopedSessionKey(agentId, sessionId);
     const cached = this.conversationCache.get(cacheKey);
     if (
@@ -3212,6 +3221,7 @@ export class ChatHistoryService {
     const t1 = Date.now();
     const extractedInfo = await this.extractLLMInfo(sessionPath);
     const extractTime = Date.now() - t1;
+    recordPhase('configuration');
     const {
       providerSettings,
       agentVersion,
@@ -3262,6 +3272,7 @@ export class ChatHistoryService {
         logScan.taskTitle ||
         fallbackTitleFromFirstUserMessage ||
         `Session ${sessionId.split('-').pop()}`;
+      recordPhase('projection');
       const agentName = await this.loadAgentName(sessionPath, agentId);
       const awaitingUserMessage = extractedInfo.awaitingUserMessage === true;
       const hiddenUntilUserMessage =
@@ -3287,6 +3298,7 @@ export class ChatHistoryService {
           sampleStreamIds: Object.keys(liveStreamSnapshots).slice(0, 4),
         });
       }
+      recordPhase('preview');
       const todoSummaryContext = await readTodoSummaryContext(sessionPath);
       const sessionContext = {
         titleSource,
@@ -3393,18 +3405,13 @@ export class ChatHistoryService {
         ? toNonNegativeInt(options.messageOffset, 0) + Math.max(0, options.messageLimit) + 1
         : undefined;
     const toolExecutionOffset = toNonNegativeInt(options.toolExecutionOffset, 0);
-    // Tool timeline entries are deduplicated by execution id after reading (for example,
-    // PENDING_EXECUTION followed by the completed result). A raw read bound based on a
-    // non-zero projected offset can therefore contain fewer unique executions than the
-    // offset itself, causing the projected page to be empty. Keep the fast bounded read
-    // for the initial page, but hydrate the full tool timeline before applying older-page
-    // offsets so pagination remains correct.
-    const toolExecutionWindowLimit =
+    // Read enough raw entries for the requested unique-tool window. Expand only
+    // when repeated pending/completed records leave the projected window short.
+    let toolExecutionWindowLimit =
       hasPagedRequest &&
-      toolExecutionOffset === 0 &&
       (options.includeToolExecutions || hasToolUseData) &&
       options.toolExecutionLimit !== undefined
-        ? (Math.max(0, options.toolExecutionLimit) + 1) * 2
+        ? (toolExecutionOffset + Math.max(0, options.toolExecutionLimit) + 1) * 2
         : hasPagedRequest && !options.includeToolExecutions && hasToolUseData
           ? SESSION_DETAIL_TOOL_STATE_SCAN_LIMIT
           : undefined;
@@ -3420,13 +3427,28 @@ export class ChatHistoryService {
 
     if (shouldLoadToolExecutions) {
       const t3 = Date.now();
-      allToolExecutions = await this.loadToolExecutions(sessionPath, {
-        includeFullToolData: options.includeToolExecutions && options.includeFullToolData,
-        readLimit: toolExecutionWindowLimit,
-      });
+      do {
+        allToolExecutions = await this.loadToolExecutions(sessionPath, {
+          includeFullToolData: options.includeToolExecutions && options.includeFullToolData,
+          readLimit: toolExecutionWindowLimit,
+        });
+        const requiredUniqueTools = toolExecutionOffset + (options.toolExecutionLimit ?? 0) + 1;
+        if (
+          toolExecutionWindowLimit === undefined ||
+          !options.includeToolExecutions ||
+          allToolExecutions.length >= requiredUniqueTools ||
+          toolExecutionWindowLimit >= toolExecutionCountEstimate
+        )
+          break;
+        toolExecutionWindowLimit = Math.min(
+          toolExecutionCountEstimate,
+          toolExecutionWindowLimit * 2
+        );
+      } while (true);
       toolTime = Date.now() - t3;
     }
 
+    recordPhase('timeline');
     const totalTime = Date.now() - startTime;
     const persistedTerminalApprovalById = new Map<string, 'approved' | 'rejected'>();
     const approvalCandidateIds = new Set(
@@ -3509,6 +3531,7 @@ export class ChatHistoryService {
         },
       };
     });
+    recordPhase('approval-records');
     if (totalTime > 50) {
       console.log(
         `⏱️  [ChatHistory] reconstructConversation ${sessionId.slice(0, 8)}: extract=${extractTime}ms, msgs=${msgTime}ms (${allMessages.length}), tools=${toolTime}ms (${allToolExecutions.length}), total=${totalTime}ms`
@@ -3836,6 +3859,18 @@ export class ChatHistoryService {
       pausedAction = livePausedAction;
     }
 
+    const hasApprovalCandidate =
+      Boolean(pausedAction) ||
+      allToolExecutions.some(
+        execution =>
+          [execution.approvalStatus, execution.metadata?.approvalStatus].some(
+            status =>
+              typeof status === 'string' &&
+              ['pending', 'pending_approval', 'awaiting_approval'].includes(
+                status.trim().toLowerCase()
+              )
+          ) || execution.result === 'PENDING_APPROVAL'
+      );
     const sessionWasFinalized =
       wasSessionFinalized(sessionId) ||
       allToolExecutions.some(execution => {
@@ -3848,7 +3883,7 @@ export class ChatHistoryService {
             : null;
         return action === 'respond_to_user';
       }) ||
-      (await this.hasPersistedRespondToUser(sessionPath));
+      (hasApprovalCandidate && (await this.hasPersistedRespondToUser(sessionPath)));
     if (sessionWasFinalized) {
       pausedAction = null;
     }
@@ -3924,10 +3959,12 @@ export class ChatHistoryService {
       allToolExecutions = allToolExecutions.map(normalizeHistoricalApprovalState);
     }
 
+    recordPhase('approval-state');
     if (allMessages.length > 0 && allToolExecutions.length > 0) {
       await this.attachSubtasksToMessages(agentId, sessionId, allMessages, allToolExecutions);
     }
 
+    recordPhase('subtasks');
     const totalToolExecutions = options.includeToolExecutions
       ? toolExecutionWindowLimit !== undefined
         ? Math.max(toolExecutionCountEstimate, allToolExecutions.length)
@@ -4074,6 +4111,7 @@ ${toolsList}
           : generatedTitle.source;
 
     // Load agent name
+    recordPhase('projection');
     const agentName = await this.loadAgentName(sessionPath, agentId);
     // Preserve the speaker before shared-session histories are merged across agents.
     for (const message of allMessages) {
@@ -4113,11 +4151,15 @@ ${toolsList}
     const channel =
       extractedInfo.channel ?? deriveChannelFromContext(extractedInfo.contextText ?? null);
     const derivedSource = extractedInfo.source ?? (voiceMode ? 'voice' : undefined);
+    recordPhase('agent-metadata');
     const liveStreamSnapshots = await this.loadLiveStreamSnapshots(sessionPath, agentId, sessionId);
+    recordPhase('streams');
     const recentPreviewFramePath = await this.resolveRecentPreviewFramePath(
       liveStreamSnapshots,
-      sessionPath
+      sessionPath,
+      { allowToolUseFallback: !hasPagedRequest }
     );
+    recordPhase('preview');
     const todoSummaryContext = await readTodoSummaryContext(sessionPath);
     const taskId = extractedInfo.taskId ?? inferredTaskIdentity.taskId;
     const ticketId = extractedInfo.ticketId ?? inferredTaskIdentity.ticketId;
@@ -6236,7 +6278,7 @@ ${toolsList}
    * Load agent name from persisted session metadata.
    */
   private async loadAgentName(sessionPath: string, agentId: string): Promise<string> {
-    const sessionConfig = readSessionConfig(sessionPath);
+    const sessionConfig = await readSessionConfigAsync(sessionPath);
     const configAgentName = resolveCanonicalAgentName(
       agentId,
       typeof sessionConfig?.agentName === 'string' ? sessionConfig.agentName : null
@@ -6362,7 +6404,7 @@ ${toolsList}
    * Extract provider from session timeline metadata
    */
   private async extractLLMInfo(sessionPath: string): Promise<ExtractedLLMInfo> {
-    const sessionConfig = readSessionConfig(sessionPath);
+    const sessionConfig = await readSessionConfigAsync(sessionPath);
     const configProfiles = sessionConfig?.profiles;
     const configToolIds = Array.isArray(sessionConfig?.toolIds)
       ? (sessionConfig?.toolIds as string[]).filter(id => typeof id === 'string' && id.trim())

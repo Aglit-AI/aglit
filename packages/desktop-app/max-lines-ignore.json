@@ -26,7 +26,6 @@
   "api/src/services/chat/chat-history-service.ts",
   "api/src/services/chat/chat-orchestrator-service.test.ts",
   "api/src/services/chat/chat-orchestrator-service.ts",
-  "api/src/services/chat/proactive-example-phrases-service.ts",
   "api/src/services/core/audio-recording-service.ts",
   "api/src/services/core/auto-updater-service.ts",
   "api/src/services/core/browser/browser-automation-service.test.ts",

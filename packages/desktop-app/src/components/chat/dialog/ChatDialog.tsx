@@ -167,9 +167,9 @@ import type {
 } from './types';
 import { useAutoApproveHandler, useAutoApproveSync } from './useAutoApproveHandler';
 import { useAvatarOverlay } from './useAvatarOverlay';
+import { useChatDialogExamplePhrases } from './useChatDialogExamplePhrases';
 import { useChatDialogLiveStreamsView } from './useChatDialogLiveStreamsView';
 import { useChatDialogOpenHydration } from './useChatDialogOpenHydration';
-import { useChatDialogProactivePhrases } from './useChatDialogProactivePhrases';
 import { useChatDialogSessionContext } from './useChatDialogSessionContext';
 import { useChatDialogViewState } from './useChatDialogViewState';
 import { useChatInput } from './useChatInput';
@@ -2734,22 +2734,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     : undefined;
   const isStreamingOutputSyntheticFiller = isSyntheticFillerOutput(streamingOutput);
 
-  const proactiveAgentModeEnabled = useProviderSettingsStore(
-    state => state.proactiveAgentModeEnabled
-  );
-  const { suggestedPhrases, setSuggestedPhrases, examplePhrases } = useChatDialogProactivePhrases({
-    isOpen,
-    autoLaunch: props.autoLaunch ?? false,
-    proactiveAgentModeEnabled,
-    sessionApiConfig: props.sessionApiConfig,
-    examplePhraseTagFilter: props.examplePhraseTagFilter,
-    sessionId,
-    sessionIdRef,
-    currentSession,
-    initialSession,
-    storeSessionKey,
+  const { examplePhrases } = useChatDialogExamplePhrases({
     resolvedAgent: agent,
-    agentId,
+    examplePhraseTagFilter,
   });
   useChatDialogOpenHydration({
     isOpen,
@@ -2888,7 +2875,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     agentId,
     currentSession,
     resolvedAgent: agent,
-    setSuggestedPhrases,
     setCurrentSession,
     useSessionConversationStoreState: useSessionConversationStore.getState(),
     awaitingUserMessageRef,
@@ -3589,7 +3575,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     mode,
     agent,
     agentConfig,
-    suggestedPhrases,
     examplePhrases,
     resolvedAgentName,
     resolvedWakeWords,

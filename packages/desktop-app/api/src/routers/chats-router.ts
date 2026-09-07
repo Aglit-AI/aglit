@@ -55,7 +55,6 @@ import {
   getAgentSessionPath,
   readSessionAgentIdFromPath,
 } from '../services/chat/session-path-resolver';
-import { ProactiveExamplePhrasesService } from '../services/chat/proactive-example-phrases-service';
 import { PersonalizationService } from '../services/home/personalization-service';
 import { resolveManagedWorkspacePrimaryAgentId } from '../services/workspace/workspace-service';
 import { RemoteSessionService } from '../services/remote/remote-session-service';
@@ -460,7 +459,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   const systemSettingsService = container.resolve(SystemSettingsService);
   const pendingUserMessageService = container.resolve(PendingUserMessageService);
   const agentLearningService = container.resolve(AgentLearningService);
-  const proactiveExamplePhrasesService = container.resolve(ProactiveExamplePhrasesService);
   const personalizationService = container.resolve(PersonalizationService);
   const taskService = container.resolve(TaskService);
 
@@ -1782,40 +1780,14 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       });
     }
 
-    const rawLimit =
-      typeof req.body?.limit === 'number'
-        ? req.body.limit
-        : typeof req.query?.limit === 'string'
-          ? Number(req.query.limit)
-          : undefined;
-    const normalizedLimit =
-      typeof rawLimit === 'number' && Number.isFinite(rawLimit)
-        ? Math.max(1, Math.min(6, Math.floor(rawLimit)))
-        : 6;
-
-    try {
-      const generated = await proactiveExamplePhrasesService.generateForSession({
-        sessionId: sessionId === 'hidden' ? null : sessionId,
-        agentId: resolvedAgentId.trim(),
-        limit: normalizedLimit,
-      });
-
-      return res.status(200).json({
-        success: true,
-        sessionId,
-        agentId: resolvedAgentId.trim(),
-        phrases: generated.phrases,
-        generatedAt: generated.generatedAt,
-        contextSummary: generated.contextSummary,
-      });
-    } catch (error) {
-      console.error('❌ [ChatsRouter] Failed to generate proactive example phrases:', error);
-      return res.status(500).json({
-        success: false,
-        error:
-          error instanceof Error ? error.message : 'Failed to generate proactive example phrases',
-      });
-    }
+    // Keep the existing authenticated contract for older clients during rollout.
+    // Proactive generation is retired; this endpoint performs no background work.
+    return res.status(200).json({
+      success: true,
+      sessionId,
+      agentId: resolvedAgentId.trim(),
+      phrases: [],
+    });
   };
 
   baseRouter.registerRoutes([

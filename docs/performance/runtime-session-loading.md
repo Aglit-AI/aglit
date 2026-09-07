@@ -318,3 +318,27 @@ this change does not claim to eliminate every synchronous operation in the runti
 Validation is in progress: the focused API typecheck passed. Local cold module loading and
 runtime restarts interrupted the initial ten-tab attempt; these are not successful latency
 samples. The existing local conversation `6bbb7e7f-c3c4-4b62-bf1f-0792cd3af983` subsequently rendered its history and file attachments on `app.aglit.dev`. Production deployment and the repeat ten-chat comparison remain pending.
+
+### Follow-up simplification
+
+The first asynchronous-reader rollout (`deploy-20260906-234950-dev-base`, fingerprint
+`4be722f8fa03`) did **not** pass the ten-chat gate. Startup had 12 failed health samples,
+and the warm repeat still recorded roughly 12–22 second chat loads. A direct localhost
+chat read also took 9.15 seconds, so transport alone cannot explain the remaining delay.
+
+Proactive phrase generation and its UI fetch/timer/cache machinery are removed. Existing
+published endpoints retain an authenticated empty response for older clients during rollout;
+new clients render only static phrases from loaded agent metadata. Older tool pages use a
+bounded reverse window that expands only if duplicate execution records leave too few unique
+items. Paged detail requests skip thumbnail tool-file scans and avoid persisted finalization
+scans when there is no pending approval to resolve. Optional diagnostic timings use the
+existing bounded performance-metrics service, split by hydration phase.
+
+These follow-up changes still require local validation, deployment and a repeat production
+load check. The performance task remains open.
+
+Local follow-up checks: the existing chat rendered after the simplification, with no proactive
+requests observed. Direct typed localhost requests returned page 0 in 533 ms (21 messages,
+20 tools) and offset 20 in 516 ms (8 messages, 20 tools). API typecheck passed. The scoped UI
+check reported existing generated-type mismatches for executionStatus and session-prelude
+fields; no errors remained in the replacement example-phrase hook.
