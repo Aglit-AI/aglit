@@ -375,7 +375,7 @@ export const createElectronPersistentDesktopPublisherLifecycle = (options: {
     await options.dispatchInput(payload.request, payload.packet);
   });
 
-  return new PersistentDesktopPublisherLifecycle(async release => {
+  const lifecycle = new PersistentDesktopPublisherLifecycle(async release => {
     console.info('[PersistentDesktopPublisher] create-process', {
       fingerprint: release.fingerprint,
       appPath: release.appPath,
@@ -424,10 +424,14 @@ export const createElectronPersistentDesktopPublisherLifecycle = (options: {
       });
       processes.delete(webContentsId);
       if (!window.isDestroyed()) window.destroy();
+      void lifecycle.recoverExitedProcess(process).catch(error => {
+        console.error('[PersistentDesktopPublisher] renderer recovery failed', error);
+      });
     });
     await window.loadFile(
       resolvePersistentDesktopPublisherArtifact(release, 'persistent-desktop-publisher.html')
     );
     return process;
   });
+  return lifecycle;
 };

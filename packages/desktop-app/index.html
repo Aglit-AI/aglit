@@ -175,6 +175,23 @@
       .startup-screen .startup-progress {
         display: none !important;
       }
+      .startup-screen.startup-failed #initial-startup-status {
+        display: block !important;
+        position: static;
+        margin-top: 20px;
+        text-transform: none;
+      }
+      #initial-startup-retry {
+        display: none;
+        margin: 16px auto 0;
+        padding: 8px 16px;
+        border: 1px solid #d4d4d8;
+        border-radius: 8px;
+        background: white;
+        cursor: pointer;
+        -webkit-app-region: no-drag;
+      }
+      .startup-screen.startup-failed #initial-startup-retry { display: block; }
       .startup-screen .startup-progress {
         position: absolute;
         z-index: 3;
@@ -293,12 +310,30 @@
           <div class="bar"></div>
         </div>
         <p id="initial-startup-status">Starting Aglit...</p>
+        <button id="initial-startup-retry" type="button">Reload</button>
       </div>
     </div>
     <div id="root"></div>
     <script>
       (function() {
-        var startupHardTimeoutMs = 15000;
+        var startupTimeoutMs = 15000;
+
+        function showStartupFailure() {
+          var root = document.getElementById('root');
+          var splash = document.getElementById('initial-startup-screen');
+          if (!splash || (root && root.hasChildNodes())) return;
+          splash.classList.add('startup-failed');
+          document.getElementById('initial-startup-status').textContent =
+            'Aglit could not finish loading. Please reload to try again.';
+        }
+        document.getElementById('initial-startup-retry').onclick = function() {
+          window.location.reload();
+        };
+        window.addEventListener('error', function(event) {
+          if (event.target && event.target.tagName === 'SCRIPT' && event.target.type === 'module') {
+            showStartupFailure();
+          }
+        }, true);
 
         function hideStartupScreen() {
           var splash = document.getElementById('initial-startup-screen');
@@ -318,11 +353,13 @@
         };
 
         window.setTimeout(function() {
-          if (document.getElementById('initial-startup-screen')) {
-            console.warn('[StartupSplash] forcing hide after timeout');
+          var root = document.getElementById('root');
+          if (root && root.hasChildNodes()) {
             hideStartupScreen();
+          } else {
+            showStartupFailure();
           }
-        }, startupHardTimeoutMs);
+        }, startupTimeoutMs);
       })();
     </script>
     <script>

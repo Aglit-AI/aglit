@@ -5,6 +5,10 @@ const MEDIA_SESSION_REPLACE_REASONS = new Set([
   'remote-video-track-ended',
   'reconnect-retry',
   'reconnect-attempt-failed',
+  'publisher-replaced',
+  'input-channel-closed',
+  'input-channel-error',
+  'input-never-opened',
 ]);
 
 const CONTROL_PLANE_FAILURE_REASONS = new Set([
@@ -24,8 +28,9 @@ const INPUT_CHANNEL_DEAD_REASONS = new Set([
 ]);
 
 /**
- * Control-plane failures must not replace a healthy Cloudflare Realtime
- * video session. Brief ICE drops also stay on the current peer; a freeze
+ * Missing acknowledgements alone must not replace a healthy video session.
+ * A closed shared SCTP channel or a replaced publisher requires a new peer.
+ * Brief ICE drops stay on the current peer; a freeze
  * that remains disconnected past the grace period is recovered separately.
  */
 export const shouldReplaceCloudflareRealtimeMediaSession = (reason: string): boolean =>

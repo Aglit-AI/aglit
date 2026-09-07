@@ -70,6 +70,66 @@ describe('CloudflareRealtimeViewer control plane', () => {
     }
   });
 
+  it('reconnects when the shared input channel closes', async () => {
+    jest.useFakeTimers();
+    try {
+      const firstPeer = makePeer();
+      const api = createViewerSessionApi();
+      const viewer = new CloudflareRealtimeViewer({
+        api,
+        correlationId: 'viewer:closed-control',
+        createPeer: jest
+          .fn()
+          .mockReturnValueOnce(firstPeer)
+          .mockImplementation(() => makePeer()),
+        getSource: async () => ({
+          publisherSessionId: 'publisher-media',
+          videoTrackName: 'desktop-video',
+        }),
+      });
+      await viewer.connect();
+      const channel = getInputChannel(firstPeer)!;
+      channel.close();
+      channel.emit('close');
+      await jest.advanceTimersByTimeAsync(1);
+      expect(api.createSession).toHaveBeenCalledTimes(2);
+      expect(firstPeer.close).toHaveBeenCalledTimes(1);
+      await viewer.close();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('replaces a silent publisher only after discovering a new publisher identity', async () => {
+    jest.useFakeTimers({ now: 1_700_000_000_000 });
+    try {
+      const firstPeer = makePeer();
+      const api = createViewerSessionApi();
+      let publisherSessionId = 'publisher-media';
+      const viewer = new CloudflareRealtimeViewer({
+        api,
+        correlationId: 'viewer:publisher-replaced',
+        createPeer: jest
+          .fn()
+          .mockReturnValueOnce(firstPeer)
+          .mockImplementation(() => makePeer()),
+        getSource: async () => ({ publisherSessionId, videoTrackName: 'desktop-video' }),
+      });
+      await viewer.connect();
+      getInputChannel(firstPeer)!.emit('message', {
+        data: JSON.stringify({ type: 'inputControlReady', protocolVersion: 2 }),
+      });
+      await jest.advanceTimersByTimeAsync(7_000);
+      expect(api.createSession).toHaveBeenCalledTimes(1);
+      publisherSessionId = 'replacement-publisher';
+      await jest.advanceTimersByTimeAsync(12_000);
+      expect(api.createSession).toHaveBeenCalledTimes(2);
+      await viewer.close();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('observes source discovery when viewer-session creation fails first', async () => {
     jest.useFakeTimers();
     try {
@@ -340,7 +400,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
     }
   });
 
-  it('does not overlap a replacement with unresolved cleanup of the disconnected generation', async () => {
+  it('reconnects while remote cleanup of the disposed generation is unresolved', async () => {
     jest.useFakeTimers();
     try {
       const firstPeer = makePeer();
@@ -397,13 +457,13 @@ describe('CloudflareRealtimeViewer control plane', () => {
       getPeerListener(firstPeer, 'connectionstatechange')?.({});
       await jest.advanceTimersByTimeAsync(0);
       expect(api.closeSession).toHaveBeenCalledWith('viewer-stuck-cleanup-1');
-      expect(api.createSession).toHaveBeenCalledTimes(1);
+      expect(api.createSession).toHaveBeenCalledTimes(2);
 
       await jest.advanceTimersByTimeAsync(15_000);
 
       expect(firstPeer.close).toHaveBeenCalled();
-      expect(api.createSession).toHaveBeenCalledTimes(1);
-      expect(getInputChannel(replacementPeer)).toBeUndefined();
+      expect(api.createSession).toHaveBeenCalledTimes(2);
+      expect(getInputChannel(replacementPeer)).toBeDefined();
       await viewer.close();
     } finally {
       jest.useRealTimers();
@@ -736,7 +796,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
     expect(api.closeSession).toHaveBeenCalledWith('viewer-media');
   });
 
-  it('settles the previous session close before creating its replacement', async () => {
+  it('creates a replacement independently of the previous session close', async () => {
     jest.useFakeTimers();
     try {
       const firstPeer = makePeer();
@@ -797,7 +857,7 @@ describe('CloudflareRealtimeViewer control plane', () => {
       await Promise.resolve();
 
       expect(api.closeSession).toHaveBeenCalledWith('viewer-old');
-      expect(api.createSession).toHaveBeenCalledTimes(1);
+      expect(api.createSession).toHaveBeenCalledTimes(2);
 
       finishClose?.();
       await Promise.resolve();

@@ -1,27 +1,8 @@
 import type { CloudflareRealtimeSessionApi } from './cloudflareRealtimeProtocol';
 
-export const CLOUDFLARE_ICE_GATHERING_TIMEOUT_MS = 8_000;
-
-export const waitForCloudflareIceGathering = async (peer: RTCPeerConnection): Promise<void> => {
-  if (peer.iceGatheringState === 'complete') {
-    return;
-  }
-  await new Promise<void>(resolve => {
-    const timeout = globalThis.setTimeout(finish, CLOUDFLARE_ICE_GATHERING_TIMEOUT_MS);
-    function finish() {
-      globalThis.clearTimeout(timeout);
-      peer.removeEventListener('icegatheringstatechange', handleChange);
-      resolve();
-    }
-    function handleChange() {
-      if (peer.iceGatheringState === 'complete') {
-        finish();
-      }
-    }
-    peer.addEventListener('icegatheringstatechange', handleChange);
-  });
-};
-
+// Cloudflare is the public ICE-lite peer. Exchange SDP immediately, as in its
+// official SFU examples; the browser gathers candidates and performs connectivity
+// checks concurrently. Waiting for every interface/STUN timeout delays both peers.
 export const establishCloudflareDataChannelTransport = async (
   api: CloudflareRealtimeSessionApi,
   peer: RTCPeerConnection,
@@ -52,7 +33,6 @@ export const establishCloudflareDataChannelTransport = async (
     await peer.setRemoteDescription(response.sessionDescription);
     const answer = await peer.createAnswer();
     await peer.setLocalDescription(answer);
-    await waitForCloudflareIceGathering(peer);
     await api.renegotiate({
       sessionId,
       sessionDescription: peer.localDescription ?? answer,
@@ -61,7 +41,6 @@ export const establishCloudflareDataChannelTransport = async (
   }
   const offer = await peer.createOffer();
   await peer.setLocalDescription(offer);
-  await waitForCloudflareIceGathering(peer);
   const response = await api.establishDataChannelTransport({
     sessionId,
     sessionDescription: peer.localDescription ?? offer,
@@ -76,7 +55,6 @@ export const establishCloudflareDataChannelTransport = async (
   await peer.setRemoteDescription(response.sessionDescription);
   const answer = await peer.createAnswer();
   await peer.setLocalDescription(answer);
-  await waitForCloudflareIceGathering(peer);
   await api.renegotiate({
     sessionId,
     sessionDescription: peer.localDescription ?? answer,
@@ -91,7 +69,6 @@ export const renegotiateCloudflareDataChannelTransport = async (
 ): Promise<void> => {
   const offer = await peer.createOffer();
   await peer.setLocalDescription(offer);
-  await waitForCloudflareIceGathering(peer);
   const response = await api.renegotiate({
     sessionId,
     sessionDescription: peer.localDescription ?? offer,

@@ -2223,13 +2223,16 @@ final class ScreenCaptureHelper {
     private var cachedContent: SCShareableContent?
     private var contentCacheTime: Date?
     private let contentCacheTTL: TimeInterval = 120.0 // Cache valid for 2 minutes
-    private let backgroundRefreshInterval: TimeInterval = 30.0 // Refresh every 30 seconds
-    private var backgroundRefreshTask: Task<Void, Never>?
     private var appIconCache: [String: String] = [:] // bundleId -> base64 PNG icon
 
     /// Get shareable content with caching to avoid repeated slow enumeration
     /// Uses excludingDesktopWindows for faster enumeration by skipping desktop wallpaper windows
     private func getShareableContent(forceRefresh: Bool = false) async throws -> SCShareableContent {
+        // Background thumbnails and input-helper startup must never prompt for capture.
+        // The application permission flow owns consent; this helper only checks it.
+        guard CGPreflightScreenCaptureAccess() else {
+            throw HelperError.captureFailed("Screen Recording permission is required for Aglit Screen Capture Helper")
+        }
         if !forceRefresh,
            let cached = cachedContent,
            let cacheTime = contentCacheTime,
@@ -2289,38 +2292,6 @@ final class ScreenCaptureHelper {
         let base64 = "data:image/png;base64," + pngData.base64EncodedString()
         appIconCache[bundleId] = base64
         return base64
-    }
-
-    /// Pre-warm the content cache at startup and start background refresh
-    func warmup() async {
-        let start = CFAbsoluteTimeGetCurrent()
-        do {
-            _ = try await getShareableContent()
-        } catch {
-            // Ignore warmup errors - will retry on first capture
-        }
-        sckLogSlow("Warmup", start: start, thresholdMs: 750)
-        startBackgroundRefresh()
-    }
-
-    /// Start background task to keep the SCShareableContent cache warm
-    /// This prevents the slow enumeration from blocking actual captures
-    private func startBackgroundRefresh() {
-        backgroundRefreshTask?.cancel()
-        backgroundRefreshTask = Task {
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: UInt64(backgroundRefreshInterval * 1_000_000_000))
-                if Task.isCancelled { break }
-                do {
-                    // Use same optimized query as getShareableContent()
-                    let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
-                    cachedContent = content
-                    contentCacheTime = Date()
-                } catch {
-                    // Ignore refresh errors - cache remains valid until TTL
-                }
-            }
-        }
     }
 
     private func streamSession(for key: String) -> StreamSession? {
@@ -2784,12 +2755,6 @@ struct ScreenCaptureHelperMain {
             parentSource.resume()
 
             helper.writeReady()
-            Task(priority: .utility) {
-                let warmupStart = CFAbsoluteTimeGetCurrent()
-                await helper.warmup()
-                let warmupDuration = CFAbsoluteTimeGetCurrent() - warmupStart
-                FileHandle.standardError.write("[ScreenCaptureHelper] Warmup completed in \(String(format: "%.2f", warmupDuration))s\n".data(using: .utf8)!)
-            }
             await helper.run()
         } else {
             let errorMessage = "ScreenCaptureKit requires macOS 13 or newer."

@@ -2681,7 +2681,7 @@ const configureDesktopDisplayMediaRequestHandler = (): void => {
     context: Record<string, unknown>
   ): void => {
     try {
-      callback({ video: false, audio: false });
+      callback({});
     } catch (error) {
       console.warn('[DesktopCapture] Failed to reject getDisplayMedia request', {
         ...context,
@@ -11417,6 +11417,7 @@ if (shouldRunRuntimeSupervisor) {
         : '';
       if (localManagedDeviceId) {
         try {
+          configureDesktopDisplayMediaRequestHandler();
           localPersistentPublisherLifecycle = createElectronPersistentDesktopPublisherLifecycle({
             BrowserWindow,
             ipcMain,

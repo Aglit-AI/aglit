@@ -171,6 +171,29 @@ export class PersistentDesktopPublisherLifecycle {
     return candidate;
   }
 
+  recoverExitedProcess(process: PersistentDesktopPublisherProcess): Promise<void> {
+    const operation = this.operationTail.then(async () => {
+      const current = this.current;
+      if (
+        this.closing ||
+        this.suspendedRelease ||
+        !current ||
+        current.process !== process ||
+        process.isAlive()
+      )
+        return;
+      await this.replaceCurrent(
+        current.release,
+        this.publisherBootstrapRequest(this.orchestration)
+      );
+    });
+    this.operationTail = operation.then(
+      () => undefined,
+      () => undefined
+    );
+    return operation;
+  }
+
   reconcile(
     release: PersistentDesktopPublisherRelease
   ): Promise<PersistentDesktopPublisherProcess> {

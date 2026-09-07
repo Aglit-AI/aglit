@@ -5310,19 +5310,10 @@ export function createSystemRouter(
         process.env.AGLIT_RUNTIME_SUPERVISOR_PORT || '',
         10
       );
-      const isManagedDevelopmentRuntime =
-        process.env.NODE_ENV !== 'production' &&
-        (process.env.AGLIT_MANAGED_DEVICE === '1' ||
-          process.env.AGLIT_MANAGED_RUNTIME === '1' ||
-          Boolean(process.env.AGLIT_REMOTE_ACCESS_DEVICE_ID?.trim()));
-      const preferLocalPublisher =
-        process.env.AGLIT_PERSISTENT_PUBLISHER_MODE?.trim().toLowerCase() === 'local';
       const supervisorPort =
         Number.isFinite(configuredSupervisorPort) && configuredSupervisorPort > 0
           ? configuredSupervisorPort
-          : isManagedDevelopmentRuntime
-            ? 49118
-            : null;
+          : null;
 
       const forwardToSupervisor = async (): Promise<boolean> => {
         if (!supervisorPort) return false;
@@ -5348,13 +5339,9 @@ export function createSystemRouter(
         }
       };
 
-      // A managed device must have one capture/publisher owner. Local dev can
-      // change the web UI and APIs without starting a second ScreenCaptureKit
-      // pipeline beside the packaged supervisor's publisher.
-      if (isManagedDevelopmentRuntime && !preferLocalPublisher && (await forwardToSupervisor())) {
-        return;
-      }
-
+      // Use the lifecycle owned by this runtime. Guessing the packaged supervisor
+      // port in standalone dev registered sources in the production control plane
+      // while the local viewer waited forever for its own source registry.
       const { orchestrateLocalPersistentPublisher } =
         await import('../services/remote/persistent-publisher-orchestrator');
       if (await orchestrateLocalPersistentPublisher(req.body)) {

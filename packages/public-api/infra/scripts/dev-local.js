@@ -14,8 +14,8 @@
  * 2. Starts multiple wrangler dev instances for each worker
  * 3. Assigns different ports to avoid conflicts
  * 4. Runs the worker locally so hosted app.aglit.dev can reach the desktop
- *    remote-access origin. `pnpm run dev` sets AGLIT_LOCAL_REMOTE_ACCESS_PORT=49118
- *    (packaged supervisor / prod db). Unset, this falls back to isolated 55218.
+ *    remote-access origin. `pnpm run dev` uses the isolated dev runtime on 55218
+ *    so publisher wake requests and the hosted viewer share a control plane.
  * 5. Default KV is local. `--prod` uses production KV bindings.
  */
 

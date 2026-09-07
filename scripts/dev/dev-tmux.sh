@@ -14,9 +14,8 @@ SESSION_NAME="aglit-dev"
 PROJECT_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 export TERM="${TERM:-xterm-256color}"
 # Isolated Electron stays off the packaged supervisor ports (49117 and 49217 + n*20).
-# `pnpm run dev` already sets AGLIT_LOCAL_REMOTE_ACCESS_PORT=49118 so hosted
-# app.aglit.dev uses the packaged supervisor / prod db. Honor that existing
-# config before falling back to isolated 55218.
+# Hosted app.aglit.dev and its publisher wake requests use the local dev runtime.
+# Honor an explicitly configured origin before falling back to isolated 55218.
 export AGLIT_DEV_WITH_ELECTRON="${AGLIT_DEV_ELECTRON_ENABLED:-1}"
 default_local_remote_access_origin="http://127.0.0.1:55218"
 if [[ -z "${AGLIT_DEV_LOCAL_REMOTE_ACCESS_ORIGIN:-}" ]]; then

@@ -122,6 +122,10 @@ const args = [resolvedMainEntry, ...rawArgs.slice(1)];
 let electronBin = null;
 const isDevMode = env.NODE_ENV !== 'production';
 if (isDevMode) {
+  // A local launcher may inherit the managed app's environment from its terminal.
+  // Keep its publisher and runtime registrations in the development control plane.
+  env.AGLIT_RUNTIME_MODE = 'development';
+  env.AGLIT_IS_PACKAGED = '0';
   const localDevCaPath = configureLocalDevNodeCa({ env });
   if (localDevCaPath) {
     console.log(`[launch-electron] Node HTTPS trusts the local development CA: ${localDevCaPath}`);

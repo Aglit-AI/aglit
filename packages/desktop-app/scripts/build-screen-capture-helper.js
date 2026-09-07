@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { needsRebuild, forceRebuild } = require('./swift-build-cache');
+const { resolveLocalMacSigningIdentity } = require('./utils/macos-signing-identity');
 
 const packageDir = path.resolve(__dirname, '..');
 const helperSourceDir = path.join(packageDir, 'native', 'screen-capture-helper');
@@ -40,11 +41,7 @@ function log(message) {
 }
 
 function resolveSigningIdentity() {
-  const raw = (process.env.CSC_NAME || '').trim();
-  if (!raw || raw === '-' || process.env.SKIP_CODE_SIGNING === '1') {
-    return null;
-  }
-  return raw.startsWith('Developer ID Application:') ? raw : `Developer ID Application: ${raw}`;
+  return resolveLocalMacSigningIdentity();
 }
 
 function resolveCodesignKeychain() {
@@ -89,9 +86,6 @@ function hasExpectedSignature(targetPath, identity) {
 
 function signIfConfigured(targetPath, label = 'helper') {
   if (process.platform !== 'darwin') {
-    return;
-  }
-  if (isDevBuild) {
     return;
   }
   const identity = resolveSigningIdentity();
@@ -202,7 +196,6 @@ function ensureSwiftBinary() {
 function writeHelperAppBundle(appPath, appBinaryPath) {
   const identity = resolveSigningIdentity();
   if (
-    !isDevBuild &&
     identity &&
     cachedAppInputsAreFresh(appPath) &&
     filesMatch(binaryPath, appBinaryPath) &&
@@ -251,9 +244,7 @@ function writeHelperAppBundle(appPath, appBinaryPath) {
 </plist>
 `
   );
-  if (!isDevBuild) {
-    signIfConfigured(appPath, 'screen-capture-helper.app');
-  }
+  signIfConfigured(appPath, 'screen-capture-helper.app');
 }
 
 function copyAppBundle(sourceAppPath, targetAppPath) {

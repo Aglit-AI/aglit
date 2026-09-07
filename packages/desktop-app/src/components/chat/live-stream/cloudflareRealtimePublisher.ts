@@ -1,7 +1,6 @@
 import {
   establishCloudflareDataChannelTransport,
   renegotiateCloudflareDataChannelTransport,
-  waitForCloudflareIceGathering,
 } from './cloudflareRealtimePeer';
 import {
   CLOUDFLARE_REALTIME_CONTROL_PLANE_ENABLED,
@@ -249,7 +248,6 @@ export class CloudflareRealtimePublisher {
     });
     const offer = await peer.createOffer();
     await peer.setLocalDescription(offer);
-    await waitForCloudflareIceGathering(peer);
     const tracksResponse = await this.options.api.addTracks({
       sessionId: session.sessionId,
       sessionDescription: peer.localDescription ?? offer,

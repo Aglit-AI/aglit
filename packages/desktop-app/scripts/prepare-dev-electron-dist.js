@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { resolveElectronDistDir } = require('./utils/electron-dist-paths');
+const { resolveLocalMacSigningIdentity } = require('./utils/macos-signing-identity');
 
 const PACKAGE_DIR = path.resolve(__dirname, '..');
 const resolveElectronPackagePath = () => {
@@ -23,6 +24,29 @@ const getResourcesPath = appName => path.join(getAppBundlePath(appName), 'Conten
 const getMacExecutablePath = appName =>
   path.join(getAppBundlePath(appName), 'Contents', 'MacOS', appName);
 const getFrameworksPath = appName => path.join(getAppBundlePath(appName), 'Contents', 'Frameworks');
+
+function signDevAppIfAvailable(appName, bundleId) {
+  const appPath = getAppBundlePath(appName);
+  try {
+    const details = execFileSync('codesign', ['-d', '-r-', appPath], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    if (details.includes(`identifier "${bundleId}"`) && details.includes('anchor apple generic')) {
+      execFileSync('codesign', ['--verify', '--strict', appPath], { stdio: 'ignore' });
+      return;
+    }
+  } catch {
+    // Renaming Electron and changing its plist invalidates its original identity.
+  }
+  const identity = resolveLocalMacSigningIdentity();
+  if (!identity) return;
+  execFileSync(
+    'codesign',
+    ['--force', '--timestamp=none', '--identifier', bundleId, '--sign', identity, appPath],
+    { stdio: 'inherit' }
+  );
+}
 
 function ensureDirectory(dirPath) {
   fs.mkdirSync(dirPath, { recursive: true });
@@ -393,6 +417,7 @@ const prepareDevElectronDist = ({ appName, bundleId }) => {
       updateDevInfoPlist({ infoPlistPath, appName, bundleId });
     }
     ensureDevRuntimeLayout(appName);
+    signDevAppIfAvailable(appName, bundleId);
     return { distPath: DEV_ELECTRON_DIST_DIR, updated: false };
   }
 
@@ -442,6 +467,7 @@ const prepareDevElectronDist = ({ appName, bundleId }) => {
     }
   }
   ensureDevRuntimeLayout(appName);
+  signDevAppIfAvailable(appName, bundleId);
   fs.writeFileSync(VERSION_MARKER, `${electronVersion}\n`, 'utf8');
 
   return { distPath: DEV_ELECTRON_DIST_DIR, updated: true };

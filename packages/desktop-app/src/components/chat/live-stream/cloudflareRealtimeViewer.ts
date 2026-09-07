@@ -99,6 +99,9 @@ export class CloudflareRealtimeViewer {
   private inputChannel: RTCDataChannel | null = null;
   private sessionId: string | null = null;
   private publisherSessionId: string | null = null;
+  private publisherProbePromise: Promise<void> | null = null;
+  private lastPublisherProbeAt = 0;
+  private lastSlowInputLogAt = 0;
   private canReplyGranted = false;
   private lastControlState: RemoteDesktopInputControlState | null = null;
   private controlPlanePromise: Promise<void> | null = null;
@@ -242,6 +245,26 @@ export class CloudflareRealtimeViewer {
 
   private markReliableInputReceived(inputDebugId: string): void {
     if (!this.pendingReliableInputPayloads.has(inputDebugId)) return;
+    const sentAt = this.pendingReliableInputAcks.get(inputDebugId);
+    const now = Date.now();
+    if (sentAt != null && now - sentAt >= 250 && now - this.lastSlowInputLogAt >= 5_000) {
+      this.lastSlowInputLogAt = now;
+      const timing = {
+        inputDebugId,
+        type: this.pendingReliableInputPayloads.get(inputDebugId)?.type,
+        receiptRoundTripMs: now - sentAt,
+        bufferedAmount: this.inputChannel?.bufferedAmount ?? 0,
+      };
+      console.warn('[CloudflareRealtimeViewer] Slow input receipt', timing);
+      void collectCloudflareRealtimePeerStats(this.peer)
+        .then(stats => {
+          console.warn('[CloudflareRealtimeViewer] Slow input receipt transport', {
+            ...timing,
+            stats,
+          });
+        })
+        .catch(() => undefined);
+    }
     this.receivedReliableInputAcks.add(inputDebugId);
     const timer = this.pendingReliableInputAckTimers.get(inputDebugId);
     if (timer != null) globalThis.clearTimeout(timer);
@@ -383,16 +406,18 @@ export class CloudflareRealtimeViewer {
     this.sessionId = null;
     this.disposePeer();
     if (previousSessionId) {
-      // Cloudflare serializes mutations per realtime session. Finish closing the old subscriber
-      // before creating its replacement so late renegotiation cannot target both generations.
-      await (this.options.api.closeSession?.(previousSessionId) ?? Promise.resolve()).catch(
-        error => {
-          console.warn(
-            '[CloudflareRealtimeViewer] Previous viewer cleanup failed before reconnect',
-            { previousSessionId, error }
-          );
-        }
-      );
+      // The old peer is already disposed and the replacement has a distinct SFU
+      // session ID. Remote cleanup must not hold new media behind a dead session.
+      void this.withTimeout(
+        this.options.api.closeSession?.(previousSessionId) ?? Promise.resolve(),
+        SESSION_CLEANUP_TIMEOUT_MS,
+        'close previous viewer session'
+      ).catch(error => {
+        console.warn('[CloudflareRealtimeViewer] Previous viewer cleanup failed', {
+          previousSessionId,
+          error,
+        });
+      });
     }
     const sourcePromise = this.resolveSourceAfterSession();
     // Source discovery intentionally overlaps viewer-session creation. If session creation fails,
@@ -801,9 +826,9 @@ export class CloudflareRealtimeViewer {
               bufferedAmount: channel.bufferedAmount,
               idleChannel,
             });
-            // Browser throttling, a busy host, and dropped unordered liveness traffic can all
-            // delay a pong while media and input remain usable. Liveness is diagnostic only:
-            // never replace a healthy media session based on elapsed time or missing messages.
+            // The SFU peer can stay connected after a deployment replaces the host.
+            // Confirm a new publisher identity before replacing otherwise healthy media.
+            if (this.missedHeartbeats >= 2) void this.probePublisherReplacement();
           }, INPUT_HEARTBEAT_TIMEOUT_MS);
         } catch (error) {
           console.warn('[CloudflareRealtimeViewer] Input heartbeat send failed', {
@@ -1106,6 +1131,41 @@ export class CloudflareRealtimeViewer {
       this.controlRestartPromise = null;
     });
     return this.controlRestartPromise;
+  }
+
+  private probePublisherReplacement(): Promise<void> {
+    if (this.publisherProbePromise) return this.publisherProbePromise;
+    const publisherSessionId = this.publisherSessionId;
+    const peer = this.peer;
+    if (
+      this.closed ||
+      !publisherSessionId ||
+      !peer ||
+      Date.now() - this.lastPublisherProbeAt < 10_000
+    )
+      return Promise.resolve();
+    this.lastPublisherProbeAt = Date.now();
+    this.publisherProbePromise = this.withTimeout(
+      this.options.getSource(),
+      NEGOTIATION_PHASE_TIMEOUT_MS,
+      'probe publisher replacement'
+    )
+      .then(source => {
+        if (this.closed || peer !== this.peer || publisherSessionId !== this.publisherSessionId)
+          return;
+        if (source.publisherSessionId !== publisherSessionId) {
+          this.emitDisconnectDiagnostic('publisher-replaced', { peer });
+          this.scheduleReconnect(0, 'publisher-replaced');
+        }
+      })
+      .catch(() => {
+        // Registration can be unavailable during rollout. Heartbeats keep probing
+        // until it recovers; a transient HTTP failure is not proof of dead media.
+      })
+      .finally(() => {
+        this.publisherProbePromise = null;
+      });
+    return this.publisherProbePromise;
   }
 
   private watchConnection(peer: RTCPeerConnection): void {

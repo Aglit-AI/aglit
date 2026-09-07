@@ -229,10 +229,13 @@ const sourceScopeMatches = (
   (record.streamId || DEFAULT_REALTIME_STREAM_ID) ===
     (scope.streamId || DEFAULT_REALTIME_STREAM_ID);
 
+const hasValidPublisherLease = (record: CloudflareRealtimeSessionRecord): boolean =>
+  record.publisherLeaseRequired !== true ||
+  Date.parse(record.publisherLeaseExpiresAt ?? '') > Date.now();
+
 const hasReadyLocalPublisherTrack = (record: CloudflareRealtimeSessionRecord): boolean =>
   record.participantRole === 'publisher' &&
-  (record.publisherLeaseRequired !== true ||
-    Date.parse(record.publisherLeaseExpiresAt ?? '') > Date.now()) &&
+  hasValidPublisherLease(record) &&
   (record.tracks ?? []).some(
     track =>
       track.location === 'local' &&
@@ -582,7 +585,10 @@ export const listCloudflareRealtimeSessionsForSourceScope = async (
     lists: listCount,
     cache: 'miss',
   });
-  return records;
+  // The legacy membership scan must enforce the same lease as the active source.
+  // Otherwise an expired active publisher reappears through this fallback and
+  // viewers keep attaching to its dead tracks instead of waking a replacement.
+  return records.filter(hasValidPublisherLease);
 };
 
 const loadCloudflareRealtimeSourceActiveSession = async (

@@ -342,3 +342,113 @@ requests observed. Direct typed localhost requests returned page 0 in 533 ms (21
 20 tools) and offset 20 in 516 ms (8 messages, 20 tools). API typecheck passed. The scoped UI
 check reported existing generated-type mismatches for executionStatus and session-prelude
 fields; no errors remained in the replacement example-phrase hook.
+
+### Intermittent input and publisher recovery (2026-09-07)
+
+The simplification is deployed to public web version
+`5cf360aa-65f0-41d2-a0dc-6b9e39273079` and Agle runtime
+`deploy-20260907-002109-dev-base` (`3b19d5314f66`). Actual local older-history
+navigation took 523 ms. Production still failed the latency gate: a desktop viewer
+started after roughly 45 seconds, with an initial state read of 19.4 seconds and
+tool execution of 11.25 seconds. The user confirms ten open chats and a refreshed
+tab; mouse movement and clicks sometimes lag while typing remains fast, then all
+recover. This does not establish a bandwidth, encryption, or display-lookup cause.
+
+The viewer now replaces a closed shared input channel. Repeated missed heartbeats
+trigger a coalesced source-identity probe, at most once per ten seconds, through
+the existing authenticated source endpoint. Only a changed publisher identity
+triggers media replacement; an unchanged source or transient HTTP failure leaves
+the current media alone. Old-peer probe results cannot replace a newer peer.
+
+```mermaid
+sequenceDiagram
+  participant Viewer
+  participant SFU
+  participant Source as Authenticated source registry
+  participant Host
+  Host--xSFU: Publisher disappears during rollout
+  Note over Viewer,SFU: Subscriber peer may remain connected
+  Viewer->>SFU: Input heartbeat
+  Note over Viewer: Repeated missing replies
+  Viewer->>Source: Resolve current publisher
+  Source-->>Viewer: Publisher identity
+  alt Identity changed
+    Viewer->>SFU: Replace subscriber and attach new publisher
+  else Same identity or temporary lookup failure
+    Note over Viewer: Preserve media; retry probe after throttle interval
+  end
+```
+
+The focused viewer checks pass (22 cases, including closed-channel recovery and
+changed-publisher detection). This is supporting evidence only.
+
+Local recovery exposed two independent causes of `publisher_not_ready`:
+
+- The dev launcher inherited `AGLIT_IS_PACKAGED=1` and runtime mode `bundled`
+  from the managed runtime. It now explicitly selects development runtime identity.
+  Orchestration uses the registered local lifecycle before an explicitly configured
+  supervisor; it no longer guesses a production supervisor port from managed flags.
+- Renamed Electron and native helper builds had ad-hoc code identities. macOS
+  retained permissions against obsolete code hashes. Builds now use the configured
+  or sole local Developer ID certificate when available, preserving stable bundle
+  requirements. Existing stale grants need normal System Settings removal/re-add;
+  toggling an old grant alone can retain its obsolete requirement. No TCC database
+  writes or authorization bypasses are used.
+
+The native helper no longer enumerates ScreenCaptureKit content on startup or
+on a 30-second background timer, including in keyboard-only helper instances.
+Actual capture performs permission preflight and uses the existing on-demand cache.
+The app's consent flow owns permission requests.
+
+A real authenticated local chat displayed 1440-pixel live desktop video at
+08:18–08:20 UTC on September 7. Warm local source/state requests were approximately
+70–200 ms. A subsequent publisher-exit check reproduced frozen video: the source
+registry still advertised the exited publisher. The lifecycle now recovers only
+its exact current failed process, preserving serialized replacement and ignoring
+old-process exits during handoff or shutdown. This recovery change is awaiting
+its repeated real runtime gate.
+
+A failed Vite module returned 502 after 20.4 seconds while the splash timer hid all
+loading UI at 15 seconds. The shared shell now retains a metadata-free load error
+and Reload button when the root is empty. Intermittent local HTTPS connection
+closure was also observed; the error UI does not itself fix transport failure.
+
+These changes are **not yet deployed**. The performance task remains open pending
+local recovery/input validation and production verification under the user's
+existing ten-chat load. Evidence includes `/tmp/aglit-reconnect-check.log`,
+`/tmp/aglit-helper-signed-build.log`, and dev/managed runtime logs.
+
+### Validated local follow-up (2026-09-07, 08:55 UTC)
+
+- Screen Recording and Accessibility grants were both repaired through System Settings
+  for the signed dev app and helper. Both permissions had to match the stable identity.
+- The real local chat `6bbb7e7f-c3c4-4b62-bf1f-0792cd3af983` rendered history and
+  advancing 1440-pixel desktop video. Background viewer movement to normalized
+  `(0.46, 0.41)` yielded native `(661, 369)` through `p1_desktop get_cursor_position`
+  (tool execution `3d7d1c32-7630-4910-ac01-4fbcc450d0bb`).
+- Typing `12345` through the actual keyboard-capture input arrived in a writable
+  TextEdit document. Receipt was 897 ms after the input event; host acceptance
+  followed 76 ms later. Background browser timer throttling is included. This is
+  functional proof, not proof of negligible production input latency.
+- The local publisher-exit check resumed video automatically without refreshing.
+  Its first measured recovery was about 40 seconds. Subsequent changes remove
+  synchronous remote cleanup of the already disposed subscriber and ICE gathering waits.
+- A bounded ICE probe produced a server-reflexive UDP candidate in 105 ms while
+  gathering remained pending after ten seconds. Follow Cloudflare's official
+  [DataChannel example](https://github.com/cloudflare/realtime-examples/blob/main/echo-datachannels/index.html):
+  send SDP after `setLocalDescription` and let candidate gathering/connectivity run
+  concurrently. Do not wait for every interface/STUN timeout before exchanging SDP.
+  Real local video also connected successfully with this wait removed.
+- Expired publisher leases are filtered in the source-membership fallback as well
+  as the active-source lookup, so a dead publisher cannot reappear through fallback.
+- `pnpm run dev` now starts the dev runtime and routes local proxy/wake requests to
+  it on 55218. The packaged production supervisor retains its own control plane.
+- Focused source-registry checks passed (21); viewer checks passed (22); lifecycle
+  checks passed (14). The publisher check reports a pre-existing bitrate expectation
+  mismatch (test expects 10 Mbps/24 fps, implementation is 8 Mbps/18 fps). No broad
+  tests were run. Runtime proof is `/tmp/aglit-local-input-proof.png` and
+  `/tmp/aglit-input-verification.rtf`.
+
+Production deployment and ten-chat latency verification remain pending. One local
+DataChannel request still took 5.3 seconds despite other negotiation requests
+completing in approximately 80–330 ms; retain this as an unresolved latency finding.
