@@ -2610,7 +2610,10 @@ if not isinstance(settings, dict):
     settings = {}
 
 settings['remoteAccessDeviceId'] = device_id
-settings['runInVirtualMachine'] = True
+# This runtime is already inside the managed guest; the flag enables outbound
+# host-to-VM proxying, not VM identity. Never proxy into a stale nested VM port.
+settings['runInVirtualMachine'] = False
+settings.pop('vmExecutionConfig', None)
 settings['remoteAccessDeviceName'] = device_name
 settings['enableAnywhereAccess'] = True
 settings['requireAnywhereAccessTwoFactor'] = require_two_factor
@@ -7249,7 +7252,10 @@ if not isinstance(settings, dict):
     settings = {}
 
 settings['remoteAccessDeviceId'] = device_id
-settings['runInVirtualMachine'] = True
+# This runtime is already inside the managed guest; the flag enables outbound
+# host-to-VM proxying, not VM identity. Never proxy into a stale nested VM port.
+settings['runInVirtualMachine'] = False
+settings.pop('vmExecutionConfig', None)
 settings['remoteAccessDeviceName'] = device_name
 settings['enableAnywhereAccess'] = True
 settings['requireAnywhereAccessTwoFactor'] = require_two_factor

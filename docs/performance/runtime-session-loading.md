@@ -873,3 +873,5 @@ Eglit installed successfully. Iris reached runtime health but failed the require
 Promotion transport failure now uses the existing exact-generation status recovery only. It never replays the consuming POST through Tart after an SSH error, which previously replaced the original failure with a misleading missing-stage/build-info response.
 
 Brian exposed a separate false preflight failure: optional-status guest shell calls returned SSH authentication failure directly rather than trying the available Tart agent. SSH exit 255 now enters the existing transport fallback even when the caller requests a non-throwing command result; ordinary guest command exit statuses remain intact.
+
+Mike’s candidate MCP gate exposed incorrect guest seeding: `runInVirtualMachine=true` enables outbound host-to-VM proxying; it does not identify a guest. The managed macOS guest seed now disables that proxy and removes inherited VM forwarding configuration. Tool calls execute in the already-managed guest rather than a stale nested-VM port.
