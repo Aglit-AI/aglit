@@ -2756,9 +2756,13 @@ export class ChatHistoryService {
       const results: Array<SessionMetadata | null> = [];
       // Avoid a thousand simultaneous filesystem operations starving auth and stream setup.
       for (let start = 0; start < names.length; start += 16) {
-        results.push(...await Promise.all(names.slice(start, start + 16).map(name =>
-          parseSessionDir(path.join(parent, name), name, owner)
-        )));
+        results.push(
+          ...(await Promise.all(
+            names
+              .slice(start, start + 16)
+              .map(name => parseSessionDir(path.join(parent, name), name, owner))
+          ))
+        );
       }
       return results;
     };
@@ -2907,9 +2911,10 @@ export class ChatHistoryService {
     options?: { lightweight?: boolean; sessionConfig?: SessionConfigPayload | null }
   ): Promise<RecentSessionMetadata> {
     const lightweight = options?.lightweight === true;
-    const sessionConfig = options?.sessionConfig !== undefined
-      ? options.sessionConfig
-      : await readSessionConfigAsync(sessionPath);
+    const sessionConfig =
+      options?.sessionConfig !== undefined
+        ? options.sessionConfig
+        : await readSessionConfigAsync(sessionPath);
     const remoteAuth = normalizeRemoteAuthMetadata(sessionConfig?.remoteAuth);
     const workspaceId =
       typeof sessionConfig?.workspaceId === 'string' && sessionConfig.workspaceId.trim().length > 0

@@ -2134,13 +2134,13 @@ function toManagedAgentResource(
 export async function listPackageReferences(
   storageManager: FileStorageManager
 ): Promise<PackageReferenceRecord[]> {
-  const keys = await storageManager.list(PACKAGE_TRACKING_DATABASE, REFERENCE_KEY_PREFIX);
-  const records = await Promise.all(
-    keys.map(async key =>
-      storageManager.get<PackageReferenceRecord>(PACKAGE_TRACKING_DATABASE, key)
-    )
+  // Read one consistent prefix snapshot. Per-key reads flood the shared SQLite worker
+  // during workspace hydration and delay auth, tools, and desktop input behind them.
+  const entries = await storageManager.entries<PackageReferenceRecord>(
+    PACKAGE_TRACKING_DATABASE,
+    REFERENCE_KEY_PREFIX
   );
-
+  const records = entries.map(([, record]) => record);
   const storedRecords = records.filter((record): record is PackageReferenceRecord => !!record);
   const bundledReferences = await listBundledPackageReferences();
   const bundledByIdentity = new Map<string, PackageReferenceRecord>();

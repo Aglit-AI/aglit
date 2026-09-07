@@ -5,8 +5,7 @@
  * Uses CGWindowListCopyWindowInfo for efficient window enumeration.
  */
 
-import { execFile, execFileSync, execSync } from 'child_process';
-import * as fsSync from 'node:fs';
+import { execFile } from 'child_process';
 import * as fsPromises from 'node:fs/promises';
 import * as os from 'os';
 import * as path from 'path';
@@ -458,30 +457,30 @@ const KNOWN_BUNDLE_ID_PATHS: Record<string, readonly string[]> = {
   'com.apple.Photos': ['/System/Applications/Photos.app', '/Applications/Photos.app'],
 };
 
-const readBundleIdentifierFromAppPath = (appPath: string): string | null => {
-  const infoPlistPath = path.join(appPath, 'Contents', 'Info.plist');
-  if (!fsSync.existsSync(infoPlistPath)) {
-    return null;
-  }
+const appIconRequests = new Map<string, Promise<string | null>>();
+
+const exists = async (filePath: string): Promise<boolean> =>
+  fsPromises.access(filePath).then(
+    () => true,
+    () => false
+  );
+
+const readBundleIdentifierFromAppPath = async (appPath: string): Promise<string | null> => {
   try {
-    const identifier = execFileSync('defaults', ['read', infoPlistPath, 'CFBundleIdentifier'], {
-      encoding: 'utf-8',
-      timeout: 1000,
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim();
-    return identifier.length > 0 ? identifier : null;
+    const { stdout } = await execFileAsync(
+      'defaults',
+      ['read', path.join(appPath, 'Contents', 'Info.plist'), 'CFBundleIdentifier'],
+      { encoding: 'utf8', timeout: 1000 }
+    );
+    return stdout.trim() || null;
   } catch {
     return null;
   }
 };
 
-const listAppBundlesInDirectory = (directoryPath: string): string[] => {
-  if (!fsSync.existsSync(directoryPath)) {
-    return [];
-  }
+const listAppBundlesInDirectory = async (directoryPath: string): Promise<string[]> => {
   try {
-    return fsSync
-      .readdirSync(directoryPath, { withFileTypes: true })
+    return (await fsPromises.readdir(directoryPath, { withFileTypes: true }))
       .filter(entry => entry.isDirectory() && entry.name.endsWith('.app'))
       .map(entry => path.join(directoryPath, entry.name));
   } catch {
@@ -489,139 +488,104 @@ const listAppBundlesInDirectory = (directoryPath: string): string[] => {
   }
 };
 
-const resolveAppPathFromBundleId = (appId: string): string | null => {
-  if (!appId || process.platform !== 'darwin') {
-    return null;
-  }
-  if (appBundlePathCache.has(appId)) {
-    return appBundlePathCache.get(appId) ?? null;
-  }
+const resolveAppPathFromBundleId = async (appId: string): Promise<string | null> => {
+  if (appBundlePathCache.has(appId)) return appBundlePathCache.get(appId) ?? null;
 
-  const cachedKnownPaths = KNOWN_BUNDLE_ID_PATHS[appId] ?? [];
-  for (const candidatePath of cachedKnownPaths) {
-    if (!fsSync.existsSync(candidatePath)) {
-      continue;
-    }
-    const bundleIdentifier = readBundleIdentifierFromAppPath(candidatePath);
-    if (bundleIdentifier === appId) {
+  for (const candidatePath of KNOWN_BUNDLE_ID_PATHS[appId] ?? []) {
+    if ((await readBundleIdentifierFromAppPath(candidatePath)) === appId) {
       appBundlePathCache.set(appId, candidatePath);
       return candidatePath;
     }
   }
 
   try {
-    const spotlightPath = execFileSync('mdfind', [`kMDItemCFBundleIdentifier == "${appId}"`], {
-      encoding: 'utf-8',
+    const { stdout } = await execFileAsync('mdfind', [`kMDItemCFBundleIdentifier == "${appId}"`], {
+      encoding: 'utf8',
       timeout: 2000,
-      stdio: ['ignore', 'pipe', 'ignore'],
-    })
+    });
+    const spotlightPath = stdout
       .split('\n')
       .map(line => line.trim())
       .find(line => line.length > 0 && line.endsWith('.app'));
-    if (spotlightPath && fsSync.existsSync(spotlightPath)) {
+    if (spotlightPath && (await exists(spotlightPath))) {
       appBundlePathCache.set(appId, spotlightPath);
       return spotlightPath;
     }
   } catch {
-    // Ignore Spotlight lookup failures; filesystem scan fallback below.
+    // Spotlight is unavailable on some managed guests; inspect installed bundles asynchronously.
   }
 
   for (const rootPath of APP_BUNDLE_SEARCH_ROOTS) {
-    const appBundles = listAppBundlesInDirectory(rootPath);
-    for (const appBundlePath of appBundles) {
-      const bundleIdentifier = readBundleIdentifierFromAppPath(appBundlePath);
-      if (bundleIdentifier === appId) {
-        appBundlePathCache.set(appId, appBundlePath);
-        return appBundlePath;
-      }
+    for (const appBundlePath of await listAppBundlesInDirectory(rootPath)) {
+      const bundleIdentifier = await readBundleIdentifierFromAppPath(appBundlePath);
+      // One fallback scan also resolves other installed applications, avoiding a scan per icon.
+      if (bundleIdentifier) appBundlePathCache.set(bundleIdentifier, appBundlePath);
+      if (bundleIdentifier === appId) return appBundlePath;
     }
   }
-
   appBundlePathCache.set(appId, null);
   return null;
 };
 
-export async function getAppIconBase64(appId: string): Promise<string | null> {
-  if (!appId || process.platform !== 'darwin') {
-    return null;
-  }
-  if (appIconCache.has(appId)) {
-    return appIconCache.get(appId) ?? null;
-  }
-
-  try {
-    const appPath = resolveAppPathFromBundleId(appId);
-
-    if (!appPath) {
-      appIconCache.set(appId, null);
-      return null;
-    }
-
-    const infoPlistPath = path.join(appPath, 'Contents', 'Info.plist');
-    if (!fsSync.existsSync(infoPlistPath)) {
-      appIconCache.set(appId, null);
-      return null;
-    }
-
-    let iconFileName: string;
+async function loadAppIconBase64(appId: string): Promise<string | null> {
+  const appPath = await resolveAppPathFromBundleId(appId);
+  if (!appPath) return null;
+  const infoPlistPath = path.join(appPath, 'Contents', 'Info.plist');
+  let iconFileName = 'AppIcon';
+  for (const property of ['CFBundleIconFile', 'CFBundleIconName']) {
     try {
-      iconFileName = execSync(
-        `defaults read "${infoPlistPath}" CFBundleIconFile 2>/dev/null || defaults read "${infoPlistPath}" CFBundleIconName 2>/dev/null`,
-        { encoding: 'utf-8', timeout: 1000 }
-      ).trim();
+      const { stdout } = await execFileAsync('defaults', ['read', infoPlistPath, property], {
+        encoding: 'utf8',
+        timeout: 1000,
+      });
+      if (stdout.trim()) {
+        iconFileName = stdout.trim();
+        break;
+      }
     } catch {
-      iconFileName = 'AppIcon';
+      // Try the alternate bundle icon property.
     }
-
-    if (!iconFileName.endsWith('.icns')) {
-      iconFileName += '.icns';
-    }
-
-    const iconPath = path.join(appPath, 'Contents', 'Resources', iconFileName);
-    const tmpPng = path.join(os.tmpdir(), `icon-${appId.replace(/\./g, '-')}-${Date.now()}.png`);
-
-    const convertIconToBase64 = (sourcePath: string): string | null => {
-      try {
-        execSync(
-          `sips -s format png "${sourcePath}" --out "${tmpPng}" --resampleHeight 64 2>/dev/null`,
-          {
-            timeout: 2000,
-          }
-        );
-        const pngData = fsSync.readFileSync(tmpPng);
-        fsSync.unlinkSync(tmpPng);
-        return `data:image/png;base64,${pngData.toString('base64')}`;
-      } catch {
-        return null;
-      }
-    };
-
-    if (fsSync.existsSync(iconPath)) {
-      const converted = convertIconToBase64(iconPath);
-      if (converted) {
-        appIconCache.set(appId, converted);
-        return converted;
-      }
-    }
-
-    const fallbacks = ['AppIcon.icns', 'app.icns', 'Icon.icns'];
-    for (const fallback of fallbacks) {
-      const fallbackPath = path.join(appPath, 'Contents', 'Resources', fallback);
-      if (fsSync.existsSync(fallbackPath)) {
-        const converted = convertIconToBase64(fallbackPath);
-        if (converted) {
-          appIconCache.set(appId, converted);
-          return converted;
-        }
-      }
-    }
-
-    appIconCache.set(appId, null);
-    return null;
-  } catch {
-    appIconCache.set(appId, null);
-    return null;
   }
+  if (!iconFileName.endsWith('.icns')) iconFileName += '.icns';
+  const tempDirectory = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'aglit-app-icon-'));
+  try {
+    const tmpPng = path.join(tempDirectory, 'icon.png');
+    for (const name of new Set([iconFileName, 'AppIcon.icns', 'app.icns', 'Icon.icns'])) {
+      const sourcePath = path.join(appPath, 'Contents', 'Resources', name);
+      if (!(await exists(sourcePath))) continue;
+      try {
+        await execFileAsync(
+          'sips',
+          ['-s', 'format', 'png', sourcePath, '--out', tmpPng, '--resampleHeight', '64'],
+          { timeout: 2000 }
+        );
+        return `data:image/png;base64,${(await fsPromises.readFile(tmpPng)).toString('base64')}`;
+      } catch {
+        // An unusable icon should not prevent listing windows or returning other applications.
+      }
+    }
+    return null;
+  } finally {
+    await fsPromises.rm(tempDirectory, { recursive: true, force: true });
+  }
+}
+
+export async function getAppIconBase64(appId: string): Promise<string | null> {
+  if (!appId || process.platform !== 'darwin') return null;
+  if (appIconCache.has(appId)) return appIconCache.get(appId) ?? null;
+  const existing = appIconRequests.get(appId);
+  if (existing) return existing;
+  const request = loadAppIconBase64(appId)
+    .catch(() => null)
+    .then(icon => {
+      if (appIconRequests.get(appId) === request) {
+        appIconCache.set(appId, icon);
+        appIconRequests.delete(appId);
+      }
+      return icon;
+    });
+  appIconRequests.set(appId, request);
+  return request;
 }
 
 export async function preloadAppIcons(bundleIds: string[]): Promise<void> {
@@ -634,6 +598,7 @@ export function getCachedAppIcon(appId: string): string | null | undefined {
 
 export function clearAppIconCache(): void {
   appIconCache.clear();
+  appIconRequests.clear();
   appBundlePathCache.clear();
 }
 

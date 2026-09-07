@@ -2,12 +2,15 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import type { Worker } from 'node:worker_threads';
 
 import { SqliteStorageBackend } from './sqlite-storage-backend';
 
 describe('SqliteStorageBackend', () => {
   const backends: SqliteStorageBackend[] = [];
+  const roots = new Set<string>();
   const createBackend = (userData: string) => {
+    roots.add(userData);
     const backend = new SqliteStorageBackend(userData);
     backends.push(backend);
     return backend;
@@ -15,6 +18,68 @@ describe('SqliteStorageBackend', () => {
 
   afterEach(async () => {
     await Promise.all(backends.splice(0).map(backend => backend.close()));
+    for (const root of roots) fs.rmSync(root, { recursive: true, force: true });
+    roots.clear();
+  });
+
+  it('coalesces concurrent reads while returning independently mutable results', async () => {
+    const backend = createBackend(fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sqlite-reads-')));
+    await backend.put('settings', 'value', { enabled: true });
+    const worker = (backend as unknown as { worker: Worker }).worker;
+    const post = jest.spyOn(worker, 'postMessage');
+    const values = await Promise.all(
+      Array.from({ length: 100 }, () => backend.get<{ enabled: boolean }>('settings', 'value'))
+    );
+    expect(post).toHaveBeenCalledTimes(1);
+    values[0]!.enabled = false;
+    expect(values[1]).toEqual({ enabled: true });
+    post.mockClear();
+    const lists = await Promise.all([backend.list('settings'), backend.list('settings')]);
+    expect(post).toHaveBeenCalledTimes(1);
+    lists[0].pop();
+    expect(lists[1]).toEqual(['value']);
+    post.mockClear();
+    const entries = await Promise.all([
+      backend.entries<{ enabled: boolean }>('settings'),
+      backend.entries<{ enabled: boolean }>('settings'),
+    ]);
+    expect(post).toHaveBeenCalledTimes(1);
+    entries[0][0][1].enabled = false;
+    expect(entries[1][0][1]).toEqual({ enabled: true });
+  });
+
+  it('does not coalesce reads across a queued mutation or retain completed snapshots', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sqlite-order-'));
+    const backend = createBackend(root);
+    await backend.put('settings', 'value', 'before');
+    const before = backend.get('settings', 'value');
+    const write = backend.put('settings', 'value', 'after');
+    const after = backend.get('settings', 'value');
+    await expect(before).resolves.toBe('before');
+    await write;
+    await expect(after).resolves.toBe('after');
+    const beforeDelete = backend.list('settings');
+    const deletion = backend.delete('settings', 'value');
+    const afterDelete = backend.list('settings');
+    await expect(beforeDelete).resolves.toEqual(['value']);
+    await deletion;
+    await expect(afterDelete).resolves.toEqual([]);
+    const otherRuntime = createBackend(root);
+    await otherRuntime.put('settings', 'value', 'external');
+    await expect(backend.get('settings', 'value')).resolves.toBe('external');
+  });
+
+  it('releases failed in-flight reads so a repaired namespace can be retried', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sqlite-read-retry-'));
+    fs.writeFileSync(path.join(root, 'settings.json'), '{invalid');
+    const backend = createBackend(root);
+    const reads = await Promise.allSettled([
+      backend.get('settings', 'value'),
+      backend.get('settings', 'value'),
+    ]);
+    expect(reads.map(read => read.status)).toEqual(['rejected', 'rejected']);
+    fs.writeFileSync(path.join(root, 'settings.json'), JSON.stringify({ value: 'repaired' }));
+    await expect(backend.get('settings', 'value')).resolves.toBe('repaired');
   });
 
   it('lazily migrates legacy JSON and persists updates without rewriting it', async () => {

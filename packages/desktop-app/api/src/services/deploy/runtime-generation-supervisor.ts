@@ -238,8 +238,18 @@ export { GENERATION_PROXY_MAX_SOCKETS };
 export const SUPERVISOR_MAX_CONNECTIONS = DEFAULT_SUPERVISOR_MAX_CONNECTIONS;
 const generationProxyAgent = new http.Agent({
   keepAlive: true,
-  maxSockets: GENERATION_PROXY_MAX_SOCKETS,
+  maxSockets: Math.floor(GENERATION_PROXY_MAX_SOCKETS / 4),
   maxFreeSockets: 64,
+  keepAliveMsecs: 5_000,
+  scheduling: 'lifo',
+});
+// SSE and long-running SDK calls hold a socket for their lifetime. They must not consume the
+// slots needed for authentication, chat pages, and stream negotiation. Keep the same combined
+// per-origin socket budget instead of raising limits whenever another client connects.
+const generationStreamProxyAgent = new http.Agent({
+  keepAlive: true,
+  maxSockets: GENERATION_PROXY_MAX_SOCKETS - Math.floor(GENERATION_PROXY_MAX_SOCKETS / 4),
+  maxFreeSockets: 16,
   keepAliveMsecs: 5_000,
   scheduling: 'lifo',
 });
@@ -4534,12 +4544,16 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         1_500
       );
       if (localOriginOk) {
-        console.log('[DeploySupervisor] Cloudflare connector is running with a healthy local origin');
+        console.log(
+          '[DeploySupervisor] Cloudflare connector is running with a healthy local origin'
+        );
         return;
       }
       await sleep(CLOUDFLARE_TUNNEL_STARTUP_VERIFY_INTERVAL_MS);
     }
-    throw new Error('Cloudflare connector did not stay alive with a healthy local origin before timeout');
+    throw new Error(
+      'Cloudflare connector did not stay alive with a healthy local origin before timeout'
+    );
   }
 
   private async requestCloudflareConnectorToken(
@@ -5480,7 +5494,10 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         method: req.method,
         path: req.url,
         headers,
-        agent: generationProxyAgent,
+        agent:
+          isLongLivedRequest || requiresLocalSdkAuthorization(url.pathname)
+            ? generationStreamProxyAgent
+            : generationProxyAgent,
       },
       upstreamRes => {
         if (clientClosed || res.destroyed || res.writableEnded) {

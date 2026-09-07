@@ -5059,7 +5059,6 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           pageTitle = typeof pageInfo?.title === 'string' ? pageInfo.title : undefined;
           pageUrl = typeof pageInfo?.url === 'string' ? pageInfo.url : undefined;
         }
-        const standardSiteMetadata: StandardBrowserSiteMetadata | null = null;
 
         const browserType = extensionSession?.browserType ?? 'chrome';
         const { appId, appName, appIcon, tabName, windowName } =
@@ -5067,8 +5066,6 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
             browserType,
             pageUrl,
             pageTitle,
-            standardSiteName: standardSiteMetadata?.siteName,
-            standardFaviconUrl: standardSiteMetadata?.faviconUrl,
           });
 
         const liveStreamController = container.resolve<LiveStreamControllerService>(

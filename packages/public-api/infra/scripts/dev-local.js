@@ -25,6 +25,12 @@ const http2 = require('http2');
 const net = require('net');
 const path = require('path');
 const fs = require('fs');
+const { Console } = require('node:console');
+const { createBoundedDevLogOutput } = require('./bounded-dev-log-output');
+const console = new Console({
+  stdout: createBoundedDevLogOutput(1),
+  stderr: createBoundedDevLogOutput(2),
+});
 const { LocalViteImporterTracker } = require('./local-vite-importer-tracker');
 const { namespaceDesktopViteResponse } = require('./local-vite-response-namespace');
 const { assertLocalDevTlsCerts } = require('../../../../scripts/dev/local-aglit-dev-certs');

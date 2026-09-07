@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'crypto';
-import { execFile, execFileSync } from 'child_process';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
 import os from 'os';
 import * as fs from 'fs';
 import path from 'path';
@@ -1928,9 +1929,13 @@ export class TaskSchedulerService {
       const attachedProviderAlive = Boolean(
         run.sessionId &&
         run.providerPid &&
-        (this.isPersistedProviderInvocationAlive(run.sessionId, run.taskId, run.providerPid) ||
+        ((await this.isPersistedProviderInvocationAlive(
+          run.sessionId,
+          run.taskId,
+          run.providerPid
+        )) ||
           (liveTaskProcessSessionIds.has(run.sessionId) &&
-            this.isManagedProviderProcessAlive(run.providerPid)))
+            (await this.isManagedProviderProcessAlive(run.providerPid))))
       );
       if (task?.status === 'paused' && attachedProviderAlive) {
         // Pausing controls future scheduling. It must never kill an already-running provider:
@@ -1972,11 +1977,11 @@ export class TaskSchedulerService {
         // the sidecar, not Codex itself. Only the persisted invocation row can supply a replacement
         // provider PID; ownership evidence from the sidecar is handled separately below.
         const replacementPid = selectRecoveredProviderPid(
-          this.readPersistedProviderInvocationPid(run.sessionId, run.taskId),
+          await this.readPersistedProviderInvocationPid(run.sessionId, run.taskId),
           this.liveTaskProcessPidBySessionId.get(run.sessionId)
         );
         const priorProviderIsDead =
-          !providerPid || !this.isManagedProviderProcessAlive(providerPid);
+          !providerPid || !(await this.isManagedProviderProcessAlive(providerPid));
         if (replacementPid && replacementPid !== providerPid && priorProviderIsDead) {
           const adopted = await this.durableRuntime.attachProviderForRun({
             runId: run.id,
@@ -2033,7 +2038,11 @@ export class TaskSchedulerService {
         ) {
           continue;
         }
-        if (providerPid && !this.isManagedProviderProcessAlive(providerPid) && run.sessionId) {
+        if (
+          providerPid &&
+          !(await this.isManagedProviderProcessAlive(providerPid)) &&
+          run.sessionId
+        ) {
           const requeuedByOwner = await this.durableRuntime.requeueOwnedProviderRun({
             runId: run.id,
             ownerId: this.leaseOwnerId,
@@ -2184,13 +2193,13 @@ export class TaskSchedulerService {
     });
   }
 
-  private readPersistedProviderInvocationPid(
+  private async readPersistedProviderInvocationPid(
     sessionId: string,
     expectedTaskId: string
-  ): number | null {
+  ): Promise<number | null> {
     try {
       const parsed = JSON.parse(
-        fs.readFileSync(this.getPersistedProviderInvocationPath(sessionId), 'utf8')
+        await fs.promises.readFile(this.getPersistedProviderInvocationPath(sessionId), 'utf8')
       ) as {
         pid?: unknown;
         taskId?: unknown;
@@ -2205,10 +2214,11 @@ export class TaskSchedulerService {
           : null;
       const taskIdentityMatches =
         persistedTaskId === expectedTaskId ||
-        (!persistedTaskId && this.readActiveTaskSessionIdentityKeys(sessionId).has(expectedTaskId));
+        (!persistedTaskId &&
+          (await this.readActiveTaskSessionIdentityKeys(sessionId)).has(expectedTaskId));
       if (!taskIdentityMatches) return null;
       const pid = typeof parsed.pid === 'number' && Number.isFinite(parsed.pid) ? parsed.pid : null;
-      return pid && this.isManagedProviderProcessAlive(pid) ? pid : null;
+      return pid && (await this.isManagedProviderProcessAlive(pid)) ? pid : null;
     } catch {
       return null;
     }
@@ -2303,9 +2313,9 @@ export class TaskSchedulerService {
         break;
       }
       const attachedPid = currentRun.providerPid;
-      const persistedPid = this.readPersistedProviderInvocationPid(run.sessionId, run.taskId);
+      const persistedPid = await this.readPersistedProviderInvocationPid(run.sessionId, run.taskId);
       providerPid = attachedPid ?? persistedPid;
-      if (providerPid && this.isManagedProviderProcessAlive(providerPid)) {
+      if (providerPid && (await this.isManagedProviderProcessAlive(providerPid))) {
         break;
       }
       providerPid = null;
@@ -2657,7 +2667,7 @@ export class TaskSchedulerService {
         !run.sessionId ||
         !run.providerPid ||
         (run.state !== 'starting' && run.state !== 'running') ||
-        !this.isPersistedProviderInvocationAlive(run.sessionId, run.taskId, run.providerPid)
+        !(await this.isPersistedProviderInvocationAlive(run.sessionId, run.taskId, run.providerPid))
       ) {
         continue;
       }
@@ -2769,16 +2779,20 @@ export class TaskSchedulerService {
           run.ownerId !== this.leaseOwnerId &&
           (run.state === 'starting' || run.state === 'running')
         ) {
-          const persistedProviderPid = this.readPersistedProviderInvocationPid(
+          const persistedProviderPid = await this.readPersistedProviderInvocationPid(
             run.sessionId,
             run.taskId
           );
           const durableProviderAlive = Boolean(
             run.providerPid &&
-            this.isPersistedProviderInvocationAlive(run.sessionId, run.taskId, run.providerPid)
+            (await this.isPersistedProviderInvocationAlive(
+              run.sessionId,
+              run.taskId,
+              run.providerPid
+            ))
           );
           const persistedProviderAlive = Boolean(
-            persistedProviderPid && this.isManagedProviderProcessAlive(persistedProviderPid)
+            persistedProviderPid && (await this.isManagedProviderProcessAlive(persistedProviderPid))
           );
           const priorOwnerPid = Number.parseInt(
             run.ownerId.slice(run.ownerId.lastIndexOf(':') + 1),
@@ -2789,7 +2803,7 @@ export class TaskSchedulerService {
           const priorOwnerStillEligible =
             priorOwnerGenerationId === localGenerationId &&
             Number.isFinite(priorOwnerPid) &&
-            this.isManagedProviderProcessAlive(priorOwnerPid);
+            (await this.isManagedProviderProcessAlive(priorOwnerPid));
           if (!durableProviderAlive && !persistedProviderAlive && !priorOwnerStillEligible) {
             task = await this.taskService.getTaskForExecution(run.taskId).catch(() => null);
             const persistedRun = await this.taskService
@@ -3009,7 +3023,7 @@ export class TaskSchedulerService {
         // task-definition reconciliation. A live provider is authoritative ownership evidence;
         // retiring its durable row here leaves the task marked failed while Codex and MCP continue
         // running, and all later continuation attempts are then rejected as duplicates.
-        let recoveredProviderPid = this.readPersistedProviderInvocationPid(
+        let recoveredProviderPid = await this.readPersistedProviderInvocationPid(
           run.sessionId,
           run.taskId
         );
@@ -3429,7 +3443,7 @@ export class TaskSchedulerService {
       if (
         !run.sessionId ||
         !run.providerPid ||
-        !this.isPersistedProviderInvocationAlive(run.sessionId, run.taskId, run.providerPid)
+        !(await this.isPersistedProviderInvocationAlive(run.sessionId, run.taskId, run.providerPid))
       ) {
         continue;
       }
@@ -3673,30 +3687,29 @@ export class TaskSchedulerService {
     );
   }
 
-  private getTaskSessionConfigPaths(sessionId: string): string[] {
+  private async *getTaskSessionConfigPaths(sessionId: string): AsyncGenerator<string> {
     const userDataPath = PathManager.getUserDataPath();
-    const paths = [path.join(userDataPath, 'sessions', sessionId, 'session-config.json')];
+    yield path.join(userDataPath, 'sessions', sessionId, 'session-config.json');
     const agentsPath = path.join(userDataPath, 'agents');
     try {
-      for (const entry of fs.readdirSync(agentsPath, { withFileTypes: true })) {
+      for (const entry of await fs.promises.readdir(agentsPath, { withFileTypes: true })) {
         if (!entry.isDirectory()) continue;
-        paths.push(path.join(agentsPath, entry.name, 'sessions', sessionId, 'session-config.json'));
+        yield path.join(agentsPath, entry.name, 'sessions', sessionId, 'session-config.json');
       }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
         console.warn('[TaskSchedulerService] Failed to enumerate agent session roots:', error);
       }
     }
-    return paths;
   }
 
-  private readActiveTaskSessionIdentityKeys(sessionId: string): Set<string> {
+  private async readActiveTaskSessionIdentityKeys(sessionId: string): Promise<Set<string>> {
     const keys = new Set<string>();
     const sessionConfigPaths = this.getTaskSessionConfigPaths(sessionId);
 
-    for (const configPath of sessionConfigPaths) {
+    for await (const configPath of sessionConfigPaths) {
       try {
-        const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8')) as unknown;
+        const parsed = JSON.parse(await fs.promises.readFile(configPath, 'utf8')) as unknown;
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
           continue;
         }
@@ -3788,7 +3801,7 @@ export class TaskSchedulerService {
       // The MCP stdio process command contains the exact task session ID and exits with its Codex
       // provider. It is stronger evidence of a live cross-generation provider than a persisted
       // lastActivity timestamp, which legitimately goes quiet during long tools and model waits.
-      if (this.isScheduledTaskSession(sessionId)) {
+      if (await this.isScheduledTaskSession(sessionId)) {
         sessionIds.add(sessionId);
         processPidBySessionId.set(sessionId, pid);
       }
@@ -3797,7 +3810,7 @@ export class TaskSchedulerService {
     this.liveTaskProcessPidBySessionId = processPidBySessionId;
   }
 
-  private hasActiveProviderForTask(task: Task): boolean {
+  private async hasActiveProviderForTask(task: Task): Promise<boolean> {
     const taskKeys = this.getTaskIdentityKeys(task);
     if (taskKeys.size === 0) {
       return false;
@@ -3810,7 +3823,7 @@ export class TaskSchedulerService {
       if (
         typeof invocation.pid === 'number' &&
         Number.isFinite(invocation.pid) &&
-        !this.isManagedProviderProcessAlive(invocation.pid)
+        !(await this.isManagedProviderProcessAlive(invocation.pid))
       ) {
         continue;
       }
@@ -3831,7 +3844,7 @@ export class TaskSchedulerService {
         return true;
       }
       for (const sessionId of sessionIds) {
-        const sessionKeys = this.readActiveTaskSessionIdentityKeys(sessionId);
+        const sessionKeys = await this.readActiveTaskSessionIdentityKeys(sessionId);
         for (const key of sessionKeys) {
           if (taskKeys.has(key)) {
             return true;
@@ -3844,12 +3857,15 @@ export class TaskSchedulerService {
     // promoted scheduler can briefly have a cold/incomplete resident cache. Consult the exact
     // canonical task session on disk before launching another run so deploy handoff cannot
     // create duplicate durable rows.
-    if (linkedChatSessionId && this.isPersistedProviderInvocationAlive(linkedChatSessionId)) {
+    if (
+      linkedChatSessionId &&
+      (await this.isPersistedProviderInvocationAlive(linkedChatSessionId))
+    ) {
       return true;
     }
 
     for (const sessionId of this.getLiveTaskProcessSessionIds()) {
-      const sessionKeys = this.readActiveTaskSessionIdentityKeys(sessionId);
+      const sessionKeys = await this.readActiveTaskSessionIdentityKeys(sessionId);
       for (const key of sessionKeys) {
         if (taskKeys.has(key)) {
           return true;
@@ -3877,7 +3893,7 @@ export class TaskSchedulerService {
     return parsed;
   }
 
-  public getActiveRunCount(): number {
+  public async getActiveRunCount(): Promise<number> {
     let count = 0;
     const now = Date.now();
     for (const [taskId, value] of this.runningTaskCounts.entries()) {
@@ -3894,7 +3910,7 @@ export class TaskSchedulerService {
       if (
         typeof invocation.pid === 'number' &&
         Number.isFinite(invocation.pid) &&
-        !this.isManagedProviderProcessAlive(invocation.pid)
+        !(await this.isManagedProviderProcessAlive(invocation.pid))
       ) {
         continue;
       }
@@ -3904,7 +3920,7 @@ export class TaskSchedulerService {
           : typeof invocation.streamId === 'string' && invocation.streamId.trim().length > 0
             ? invocation.streamId.trim()
             : null;
-      if (sessionId && this.isScheduledTaskSession(sessionId)) {
+      if (sessionId && (await this.isScheduledTaskSession(sessionId))) {
         activeProviderSessionIds.push(sessionId);
       }
     }
@@ -3924,32 +3940,8 @@ export class TaskSchedulerService {
     return activeRunCount;
   }
 
-  private isScheduledTaskSession(sessionId: string): boolean {
-    const sessionConfigPaths = this.getTaskSessionConfigPaths(sessionId);
-
-    for (const configPath of sessionConfigPaths) {
-      try {
-        const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8')) as unknown;
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-          continue;
-        }
-        const config = parsed as Record<string, unknown>;
-        const taskId = typeof config.taskId === 'string' ? config.taskId.trim() : '';
-        const ticketId = typeof config.ticketId === 'string' ? config.ticketId.trim() : '';
-        if (taskId.length > 0 || ticketId.length > 0) {
-          return true;
-        }
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-          console.warn(
-            `[TaskSchedulerService] Failed to read active task session config ${configPath}:`,
-            error
-          );
-        }
-      }
-    }
-
-    return false;
+  private async isScheduledTaskSession(sessionId: string): Promise<boolean> {
+    return (await this.readActiveTaskSessionIdentityKeys(sessionId)).size > 0;
   }
 
   public requestCancel(taskId: string): boolean {
@@ -4096,11 +4088,14 @@ export class TaskSchedulerService {
     if (run.state === 'waiting') {
       // The continuation owns this exact queued row below.
     } else if (run.state === 'starting' || run.state === 'running') {
-      const persistedProviderPid = this.readPersistedProviderInvocationPid(sessionId, task.id);
+      const persistedProviderPid = await this.readPersistedProviderInvocationPid(
+        sessionId,
+        task.id
+      );
       providerAlive = Boolean(
         (run.providerPid &&
-          this.isPersistedProviderInvocationAlive(sessionId, task.id, run.providerPid)) ||
-        (persistedProviderPid && this.isManagedProviderProcessAlive(persistedProviderPid))
+          (await this.isPersistedProviderInvocationAlive(sessionId, task.id, run.providerPid))) ||
+        (persistedProviderPid && (await this.isManagedProviderProcessAlive(persistedProviderPid)))
       );
       if (!providerAlive) {
         const requeued = run.providerPid
@@ -4251,7 +4246,8 @@ export class TaskSchedulerService {
       .filter(
         candidate =>
           candidate.sessionId === normalizedSessionId &&
-          (candidate.state === 'paused' ||
+          (candidate.state === 'waiting' ||
+            candidate.state === 'paused' ||
             candidate.state === 'succeeded' ||
             candidate.state === 'failed')
       )
@@ -4259,13 +4255,27 @@ export class TaskSchedulerService {
     if (!run) return null;
     const task = await this.taskService.getTask(run.taskId);
     if (!task) return null;
-    const resumedRun = await this.resumeTaskRun(task, run.id, {
-      explicitContinuation: true,
-      deferTick: true,
-    });
-    return resumedRun
-      ? { taskId: task.id, runId: resumedRun.id, ownerId: this.leaseOwnerId }
-      : null;
+    const resumedRun =
+      run.state === 'waiting'
+        ? run
+        : await this.resumeTaskRun(task, run.id, {
+            explicitContinuation: true,
+            deferTick: true,
+          });
+    if (!resumedRun) return null;
+    // Reopening only puts the row back in queued state. Acquire the actual lease before
+    // handing an identity to native resume; an invented owner is rejected at launch.
+    const claimed = await this.durableRuntime.claim(
+      resumedRun.id,
+      this.leaseOwnerId,
+      Math.max(DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS, 5 * 60_000)
+    );
+    if (!claimed || claimed.ownerId !== this.leaseOwnerId) {
+      throw new Error(
+        'The task continuation is queued behind its current owner or required resource.'
+      );
+    }
+    return { taskId: task.id, runId: claimed.id, ownerId: claimed.ownerId };
   }
 
   public async resumeTaskRun(
@@ -4454,7 +4464,7 @@ export class TaskSchedulerService {
     const callerSessionId = options.callerSessionId?.trim();
     if (callerSessionId) {
       const taskKeys = this.getTaskIdentityKeys(task);
-      const callerTaskKeys = this.readActiveTaskSessionIdentityKeys(callerSessionId);
+      const callerTaskKeys = await this.readActiveTaskSessionIdentityKeys(callerSessionId);
       if ([...callerTaskKeys].some(key => taskKeys.has(key))) {
         // A task agent commonly persists its final status before emitting its terminal reply.
         // Let the owning run finish normally instead of killing the provider from inside its
@@ -4587,7 +4597,7 @@ export class TaskSchedulerService {
       return false;
     }
 
-    if (this.isTaskRunProviderActive(latestRun)) {
+    if (await this.isTaskRunProviderActive(latestRun)) {
       appendTaskSchedulerDebugLog('task.run.orphan_cancel_rejected', {
         taskId: task.id,
         ticketId: task.ticketId,
@@ -4596,7 +4606,7 @@ export class TaskSchedulerService {
         sessionIds: this.getTaskRunProviderSessionIds(latestRun).slice(0, 10),
       });
       return false;
-    } else if (this.hasActiveProviderForTask(task)) {
+    } else if (await this.hasActiveProviderForTask(task)) {
       appendTaskSchedulerDebugLog('task.run.orphan_cancel_rejected', {
         taskId: task.id,
         ticketId: task.ticketId,
@@ -4697,7 +4707,7 @@ export class TaskSchedulerService {
     if (
       this.hasActiveRun(task.id) ||
       this.hasActiveRunForKey(singleFlightKey) ||
-      this.hasActiveProviderForTask(task)
+      (await this.hasActiveProviderForTask(task))
     ) {
       throw new Error(`Task ${taskId} is already running`);
     }
@@ -4997,7 +5007,7 @@ export class TaskSchedulerService {
       if (
         this.hasActiveRun(task.id) ||
         this.hasActiveRunForKey(singleFlightKey) ||
-        this.hasActiveProviderForTask(task) ||
+        (await this.hasActiveProviderForTask(task)) ||
         activeDurableRun?.taskId === task.id
       ) {
         continue;
@@ -5457,7 +5467,7 @@ export class TaskSchedulerService {
     // cache. It is a snapshot for this scheduler pass, so compute it once rather than repeating the
     // same filesystem/process work for every due task. Global admission still performs the
     // authoritative reservation immediately before each launch.
-    const activeScheduledRunsAtTickStart = this.getActiveRunCount();
+    const activeScheduledRunsAtTickStart = await this.getActiveRunCount();
 
     for (const task of this.sortTasksForScheduling(tasks, now)) {
       if (isTaskTerminalForAutomaticScheduling(task)) {
@@ -5609,7 +5619,7 @@ export class TaskSchedulerService {
       if (
         this.hasActiveRun(task.id) ||
         this.hasActiveRunForKey(singleFlightKey) ||
-        this.hasActiveProviderForTask(task) ||
+        (await this.hasActiveProviderForTask(task)) ||
         activeDurableRun?.taskId === task.id
       ) {
         dueCandidates[dueCandidates.length - 1].reason = 'already_active';
@@ -6319,7 +6329,7 @@ export class TaskSchedulerService {
     if (toolId !== TOOL_IDS.chat && toolId !== 'p1_system_chat') return;
     const deadline = Date.now() + DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS;
     while (Date.now() < deadline) {
-      if (this.hasActiveProviderForTask(task)) return;
+      if (await this.hasActiveProviderForTask(task)) return;
       const run = await this.taskService.getTaskRun(task.id, runId).catch(() => null);
       if (run && run.status !== 'running') return;
       await new Promise(resolve => setTimeout(resolve, 1_000));
@@ -6429,10 +6439,10 @@ export class TaskSchedulerService {
     );
   }
 
-  private isDurableProviderRecoveryPending(
+  private async isDurableProviderRecoveryPending(
     durableRun: DurableTaskRun | null | undefined,
     persistedRun: TaskRunDetail
-  ): boolean {
+  ): Promise<boolean> {
     if (
       !durableRun ||
       durableRun.id !== persistedRun.id ||
@@ -6445,11 +6455,11 @@ export class TaskSchedulerService {
     if (durableRun.state !== 'starting' && durableRun.state !== 'running') return false;
     if (
       durableRun.providerPid &&
-      this.isPersistedProviderInvocationAlive(
+      (await this.isPersistedProviderInvocationAlive(
         durableRun.sessionId,
         durableRun.taskId,
         durableRun.providerPid
-      )
+      ))
     ) {
       return true;
     }
@@ -6464,7 +6474,7 @@ export class TaskSchedulerService {
     durableRun: DurableTaskRun | null | undefined,
     source: string
   ): Promise<boolean> {
-    if (!this.isDurableProviderRecoveryPending(durableRun, persistedRun)) {
+    if (!(await this.isDurableProviderRecoveryPending(durableRun, persistedRun))) {
       return false;
     }
     if (persistedRun.status === 'failed' && this.isRuntimeInterruptionFailure(persistedRun)) {
@@ -6552,17 +6562,17 @@ export class TaskSchedulerService {
     return { hold: false };
   }
 
-  private isPersistedProviderInvocationAlive(
+  private async isPersistedProviderInvocationAlive(
     sessionId: string | undefined,
     expectedTaskId?: string,
     expectedProviderPid?: number
-  ): boolean {
+  ): Promise<boolean> {
     if (!sessionId) {
       return false;
     }
     const invocationPath = this.getPersistedProviderInvocationPath(sessionId);
     try {
-      const parsed = JSON.parse(fs.readFileSync(invocationPath, 'utf8')) as {
+      const parsed = JSON.parse(await fs.promises.readFile(invocationPath, 'utf8')) as {
         pid?: unknown;
         taskId?: unknown;
         sessionId?: unknown;
@@ -6583,7 +6593,8 @@ export class TaskSchedulerService {
       const taskIdentityMatches =
         !expectedTaskId ||
         persistedTaskId === expectedTaskId ||
-        (!persistedTaskId && this.readActiveTaskSessionIdentityKeys(sessionId).has(expectedTaskId));
+        (!persistedTaskId &&
+          (await this.readActiveTaskSessionIdentityKeys(sessionId)).has(expectedTaskId));
       if (
         !taskIdentityMatches ||
         (parsed.sessionId !== undefined && parsed.sessionId !== sessionId) ||
@@ -6609,7 +6620,7 @@ export class TaskSchedulerService {
                 ? parsed.startTime
                 : typeof parsed.startTime === 'string'
                   ? Date.parse(parsed.startTime)
-                  : fs.statSync(invocationPath).mtimeMs;
+                  : (await fs.promises.stat(invocationPath)).mtimeMs;
         if (
           Number.isFinite(startupActivity) &&
           Date.now() - startupActivity <= DEFAULT_TASK_PROVIDER_STARTUP_GRACE_MS
@@ -6623,7 +6634,7 @@ export class TaskSchedulerService {
         this.removeStalePersistedProviderInvocation(invocationPath, sessionId, 'startup_expired');
         return false;
       }
-      if (!this.isManagedProviderProcessAlive(pid)) {
+      if (!(await this.isManagedProviderProcessAlive(pid))) {
         this.removeStalePersistedProviderInvocation(invocationPath, sessionId, 'dead_child', {
           pid,
         });
@@ -6633,7 +6644,7 @@ export class TaskSchedulerService {
         typeof parsed.ownerProcessPid === 'number' && Number.isFinite(parsed.ownerProcessPid)
           ? parsed.ownerProcessPid
           : null;
-      if (ownerProcessPid && !this.isNonZombieProcessAlive(ownerProcessPid)) {
+      if (ownerProcessPid && !(await this.isNonZombieProcessAlive(ownerProcessPid))) {
         appendTaskSchedulerDebugLog('provider_invocation.stale_owner', {
           sessionId,
           pid,
@@ -6721,93 +6732,7 @@ export class TaskSchedulerService {
     );
   }
 
-  private isFreshTaskProviderInvocation(
-    invocation: {
-      streamId?: string;
-      sessionId?: string;
-      pid?: unknown;
-      ownerProcessPid?: unknown;
-      lastActivity?: unknown;
-      hasPendingApproval?: boolean;
-    },
-    ids: Set<string>,
-    now = Date.now()
-  ): boolean {
-    const matches =
-      (typeof invocation.streamId === 'string' && ids.has(invocation.streamId)) ||
-      (typeof invocation.sessionId === 'string' && ids.has(invocation.sessionId));
-    if (!matches) {
-      return false;
-    }
-    const pid =
-      typeof invocation.pid === 'number' && Number.isFinite(invocation.pid) ? invocation.pid : null;
-    const lastActivity =
-      typeof invocation.lastActivity === 'number'
-        ? invocation.lastActivity
-        : invocation.lastActivity instanceof Date
-          ? invocation.lastActivity.getTime()
-          : typeof invocation.lastActivity === 'string'
-            ? Date.parse(invocation.lastActivity)
-            : 0;
-    const hasRecentActivity =
-      Number.isFinite(lastActivity) &&
-      lastActivity > 0 &&
-      now - lastActivity <= DEFAULT_TASK_ACTIVE_IDLE_TIMEOUT_MS;
-    if (!pid) {
-      const ownerProcessPid =
-        typeof invocation.ownerProcessPid === 'number' &&
-        Number.isFinite(invocation.ownerProcessPid)
-          ? invocation.ownerProcessPid
-          : null;
-      if (!ownerProcessPid) {
-        const invocationStatus =
-          typeof (invocation as { status?: unknown }).status === 'string'
-            ? (invocation as { status: string }).status
-            : 'active';
-        return invocationStatus === 'active' && (lastActivity <= 0 || hasRecentActivity);
-      }
-      if (invocation.hasPendingApproval === true && hasRecentActivity) {
-        return true;
-      }
-      const persistedSessionId =
-        typeof invocation.sessionId === 'string' && invocation.sessionId.trim().length > 0
-          ? invocation.sessionId.trim()
-          : typeof invocation.streamId === 'string' && invocation.streamId.trim().length > 0
-            ? invocation.streamId.trim()
-            : undefined;
-      if (this.isPersistedProviderInvocationAlive(persistedSessionId)) {
-        return true;
-      }
-      this.removeStaleTaskProviderInvocation(invocation, 'missing_pid');
-      return false;
-    }
-    if (!this.isManagedProviderProcessAlive(pid)) {
-      this.removeStaleTaskProviderInvocation(invocation, 'dead_child', { pid });
-      return false;
-    }
-    const ownerProcessPid =
-      typeof invocation.ownerProcessPid === 'number' && Number.isFinite(invocation.ownerProcessPid)
-        ? invocation.ownerProcessPid
-        : null;
-    if (ownerProcessPid && !this.isNonZombieProcessAlive(ownerProcessPid)) {
-      appendTaskSchedulerDebugLog('provider_invocation.stale_owner', {
-        sessionId: invocation.sessionId ?? invocation.streamId ?? null,
-        pid,
-        ownerProcessPid,
-      });
-      this.removeStaleTaskProviderInvocation(invocation, 'dead_owner', {
-        pid,
-        ownerProcessPid,
-      });
-      return false;
-    }
-    if (invocation.hasPendingApproval === true) {
-      return true;
-    }
-    return hasRecentActivity;
-  }
-
-  private isNonZombieProcessAlive(pid: number): boolean {
+  private async isNonZombieProcessAlive(pid: number): Promise<boolean> {
     // Missing processes are the overwhelmingly common recovery case after a deploy or restart.
     // Check that without spawning `ps`: under host pressure, repeated synchronous `ps` timeouts
     // blocked the Electron main loop long enough to make health, remote input, and chat appear down.
@@ -6817,36 +6742,23 @@ export class TaskSchedulerService {
       return false;
     }
     try {
-      const stat = execFileSync('/bin/ps', ['-p', String(pid), '-o', 'stat='], {
+      const { stdout } = await promisify(execFile)('/bin/ps', ['-p', String(pid), '-o', 'stat='], {
         encoding: 'utf8',
         timeout: 1_000,
         maxBuffer: 8 * 1024,
-      }).trim();
+      });
+      const stat = stdout.trim();
       return stat.length > 0 && !stat.toUpperCase().startsWith('Z');
     } catch {
       return false;
     }
   }
 
-  private getProcessParentPid(pid: number): number | null {
-    try {
-      const output = execFileSync('/bin/ps', ['-p', String(pid), '-o', 'ppid='], {
-        encoding: 'utf8',
-        timeout: 1_000,
-        maxBuffer: 8 * 1024,
-      }).trim();
-      const parsed = Number.parseInt(output, 10);
-      return Number.isFinite(parsed) ? parsed : null;
-    } catch {
-      return null;
-    }
+  private async isManagedProviderProcessAlive(pid: number): Promise<boolean> {
+    return await this.isNonZombieProcessAlive(pid);
   }
 
-  private isManagedProviderProcessAlive(pid: number): boolean {
-    return this.isNonZombieProcessAlive(pid);
-  }
-
-  private isTaskRunProviderActive(run: TaskRunDetail | null): boolean {
+  private async isTaskRunProviderActive(run: TaskRunDetail | null): Promise<boolean> {
     if (!run) {
       return false;
     }
@@ -6871,9 +6783,10 @@ export class TaskSchedulerService {
     if (Array.from(candidateIds).some(sessionId => liveTaskSessionIds.has(sessionId))) {
       return true;
     }
-    return Array.from(candidateIds).some(sessionId =>
-      this.isPersistedProviderInvocationAlive(sessionId, run.taskId)
-    );
+    for (const sessionId of candidateIds) {
+      if (await this.isPersistedProviderInvocationAlive(sessionId, run.taskId)) return true;
+    }
+    return false;
   }
 
   private async recordOrphanedRunningTaskRun(
@@ -7631,7 +7544,7 @@ export class TaskSchedulerService {
             return null;
           }
           const runStartedAtMs = Date.parse(latestRun.startedAt ?? '');
-          if (this.isTaskRunProviderActive(latestRun)) {
+          if (await this.isTaskRunProviderActive(latestRun)) {
             // A live provider is authoritative. Quiet session artifacts are not evidence that
             // the provider is orphaned: it may be reasoning, running a long tool, or waiting for
             // approval. Only the dead-provider branch below may schedule recovery.
@@ -7665,7 +7578,11 @@ export class TaskSchedulerService {
           }
           return this.recordOrphanedRunningTaskRun(task, latestRun, now);
         }
-        if (latestRun && latestRunStatus === 'failed' && this.isTaskRunProviderActive(latestRun)) {
+        if (
+          latestRun &&
+          latestRunStatus === 'failed' &&
+          (await this.isTaskRunProviderActive(latestRun))
+        ) {
           const { finishedAt: _finishedAt, errorDetails: _errorDetails, ...resumedRun } = latestRun;
           await this.taskService.recordTaskRun(task.id, {
             ...resumedRun,
@@ -7683,7 +7600,7 @@ export class TaskSchedulerService {
         if (
           latestRun &&
           latestRunStatus === 'succeeded' &&
-          this.isTaskRunProviderActive(latestRun) &&
+          (await this.isTaskRunProviderActive(latestRun)) &&
           !this.readTaskRunUserHandoff(latestRun) &&
           !this.readTaskRunFinalMessageCompletion(latestRun)
         ) {
@@ -7910,7 +7827,7 @@ export class TaskSchedulerService {
         DEFAULT_TASK_PROVIDER_RESTART_GRACE_MS;
     const providerStillActive =
       (runStatus === 'failed' || (runStatus === 'succeeded' && isChatSendMessageTask)) &&
-      (this.isTaskRunProviderActive(provisionalRun) || providerSessionRecentlyActive);
+      ((await this.isTaskRunProviderActive(provisionalRun)) || providerSessionRecentlyActive);
 
     // Runtime task overrides may ask p1_chat to await the final assistant response even when the
     // stored task sequence omits await_final_message and therefore looks asynchronous. Canonical

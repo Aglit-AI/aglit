@@ -134,6 +134,9 @@ const resolveStorageWorkerPath = (): string => {
 export class SqliteStorageBackend {
   private readonly worker: Worker;
   private readonly pending = new Map<number, PendingRequest>();
+  // Share only unfinished reads, never completed values. Other runtimes can write the same WAL
+  // database, so a time-based cache here would hide their updates (including access revocation).
+  private readonly reads = new Map<string, Map<string, Promise<unknown>>>();
   private nextRequestId = 1;
   private readyResolve!: () => void;
   private readyReject!: (error: Error) => void;
@@ -188,7 +191,7 @@ export class SqliteStorageBackend {
   }
 
   async list(namespace: string, prefix?: string): Promise<string[]> {
-    return (await this.request('list', namespace, { prefix })) as string[];
+    return [...((await this.request('list', namespace, { prefix })) as string[])];
   }
 
   async entries<T>(namespace: string, prefix?: string): Promise<Array<[string, T]>> {
@@ -213,6 +216,7 @@ export class SqliteStorageBackend {
     this.readyReject(error);
     for (const request of this.pending.values()) request.reject(error);
     this.pending.clear();
+    this.reads.clear();
     this.worker.removeAllListeners();
     await this.worker.terminate();
   }
@@ -225,7 +229,22 @@ export class SqliteStorageBackend {
     if (this.closed) {
       return Promise.reject(new Error('SQLite storage backend is closed'));
     }
-    return this.ready.then(
+    const isRead = operation === 'get' || operation === 'list' || operation === 'entries';
+    const readKey = JSON.stringify([operation, payload.key, payload.prefix]);
+    let namespaceReads = this.reads.get(namespace);
+    if (isRead) {
+      const existing = namespaceReads?.get(readKey);
+      if (existing) return existing;
+      if (!namespaceReads) {
+        namespaceReads = new Map();
+        this.reads.set(namespace, namespaceReads);
+      }
+    } else if (operation === 'put' || operation === 'delete') {
+      // A read after a queued write must not join a read from before that write. The worker's
+      // FIFO preserves ordering; detached readers still receive their original snapshot.
+      this.reads.delete(namespace);
+    }
+    const result = this.ready.then(
       () =>
         new Promise((resolve, reject) => {
           if (this.failure) {
@@ -243,15 +262,28 @@ export class SqliteStorageBackend {
           if (this.pending.size === 256) {
             console.warn('[SqliteStorageBackend] Worker backlog reached 256 requests');
           }
-          this.worker.postMessage({
-            id,
-            operation,
-            namespace,
-            legacyPath: path.join(this.userDataRoot, `${namespace}.json`),
-            ...payload,
-          });
+          try {
+            this.worker.postMessage({
+              id,
+              operation,
+              namespace,
+              legacyPath: path.join(this.userDataRoot, `${namespace}.json`),
+              ...payload,
+            });
+          } catch (error) {
+            this.pending.delete(id);
+            reject(error);
+          }
         })
     );
+    if (!isRead) return result;
+    const group = namespaceReads!;
+    const shared = result.finally(() => {
+      if (group.get(readKey) === shared) group.delete(readKey);
+      if (group.size === 0 && this.reads.get(namespace) === group) this.reads.delete(namespace);
+    });
+    group.set(readKey, shared);
+    return shared;
   }
 
   private handleResponse(response: WorkerResponse): void {
@@ -279,5 +311,6 @@ export class SqliteStorageBackend {
     this.readyReject(error);
     for (const request of this.pending.values()) request.reject(error);
     this.pending.clear();
+    this.reads.clear();
   }
 }

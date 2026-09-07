@@ -4,6 +4,19 @@ import { RemoteSessionService } from '../services/remote/remote-session-service'
 import type { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 
 const ENCRYPTED_HEADER = 'X-Aglit-Encrypted';
+const MAX_PENDING_SSE_BYTES = 1024 * 1024;
+
+// A stalled client must not retain an unlimited copy of every device event. Already accepted
+// writes may drain normally; once the backlog exceeds the bound, disconnect this client so its
+// normal reconnect/snapshot path can catch up. Never silently drop an event on a live connection.
+const canWriteRemoteSse = (res: Response): boolean => {
+  if (res.writableEnded || res.destroyed) return false;
+  if (res.writableLength > MAX_PENDING_SSE_BYTES) {
+    res.destroy();
+    return false;
+  }
+  return true;
+};
 
 const ensureExposedHeaders = (res: Response, headers: string[]): void => {
   const existing = res.getHeader('Access-Control-Expose-Headers');
@@ -56,7 +69,7 @@ export const writeRemoteSseData = (
   res: Response,
   payload: unknown
 ): boolean => {
-  if (res.writableEnded || res.destroyed) {
+  if (!canWriteRemoteSse(res)) {
     return false;
   }
 
@@ -84,7 +97,7 @@ export const writeRemoteSseComment = (
   res: Response,
   comment = 'keep-alive'
 ): boolean => {
-  if (res.writableEnded || res.destroyed) {
+  if (!canWriteRemoteSse(res)) {
     return false;
   }
 
@@ -132,6 +145,7 @@ export const wrapRemoteSseWrite = (req: RemoteAccessRequest, res: Response): voi
   const originalWrite = res.write.bind(res);
 
   res.write = ((chunk: any, ...args: any[]) => {
+    if (!canWriteRemoteSse(res)) return false;
     try {
       const text =
         typeof chunk === 'string' ? chunk : Buffer.isBuffer(chunk) ? chunk.toString('utf8') : null;
@@ -148,7 +162,9 @@ export const wrapRemoteSseWrite = (req: RemoteAccessRequest, res: Response): voi
       return originalWrite(`data: ${JSON.stringify(encrypted)}\n\n`, ...args);
     } catch (error) {
       console.error('❌ [RemoteAccessSSE] Failed to wrap SSE write:', error);
-      return originalWrite(chunk, ...args);
+      // An encrypted stream must never fall back to sending the plaintext event.
+      res.destroy();
+      return false;
     }
   }) as typeof res.write;
 };

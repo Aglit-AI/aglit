@@ -41,6 +41,10 @@ flowchart LR
 - Task-list hydration uses one prefix-entry query rather than a key listing followed by thousands
   of worker messages. UI list requests retain their stale-while-revalidate cache, so warm page loads
   render immediately while a single bounded snapshot refreshes in the background.
+- Workspace reference discovery also uses one prefix-entry query. Listing keys and issuing a
+  parallel read per reference flooded the shared storage worker during local startup (over 190
+  queued requests and 25-second workspace reads observed). Keep bundled-resource precedence and
+  access checks unchanged; reducing storage fan-out must not cache or bypass authorization.
 - Stream state is sanitized when it enters the in-memory repository. Historical frame discovery is
   cached after its first hydration, and connected clients receive subsequent snapshots through
   repository events. The number of SSE viewers must not multiply filesystem scans.
@@ -49,7 +53,77 @@ flowchart LR
   write a 30-second Chrome-compatible `.cpuprofile` under the desktop log directory. Adjust the
   duration with `AGLIT_AUTO_PROFILE_DURATION_MS` (clamped to 5–120 seconds).
 
+## Local proxy logging
+
+The local HTTPS proxy must not synchronously write worker logs to a terminal. A sampled loading
+stall held its entire main thread in a TTY `write`; that terminal was owned by the busy packaged
+runtime. The local worker runner now uses asynchronous descriptor writes with a 256 KiB bound per
+output stream. If the reader stalls, it drops excess diagnostic output and reports the skipped byte
+count when output resumes. Run the service in the existing `aglit-dev` tmux pane, whose rotating log
+capture is independent of the product runtime.
+
+```mermaid
+flowchart LR
+  Browser[app.aglit.dev browser] --> Proxy[Local HTTPS proxy]
+  Proxy --> Vite[Vite and authenticated API workers]
+  Workers[Worker diagnostics] --> Queue[Bounded asynchronous log output]
+  Queue --> Tmux[tmux and rotating logs]
+  Queue -. full: count skipped bytes .-> Queue
+```
+
+### Recovery evidence (2026-09-06)
+
+- Local authenticated `app.aglit.dev` rendered the Agle workspace and recent chats after recovery.
+  The isolated dev stream remained connecting. The proxy was subsequently restored to the current
+  canonical supervisor target (`49118`, rather than isolated `55218`). Its fresh browser check
+  reached the scoped workspace URL but still showed a blank page, despite HTTP 200 responses.
+  Local recovery is therefore partial; neither consistent startup nor the local stream is verified.
+- Production on device `6274c588cc041450` initially remained connecting after runtime recovery,
+  then negotiated connected ICE and a 1440×900 live video. Video time advanced from 23.615 to
+  170.395 seconds without a new viewer session. After Take control, a UI mouse move at normalized
+  `(0.45, 0.40)` was independently verified through `p1_desktop get_cursor_position` as native
+  `(648, 360)`. This establishes recovered input, not prevention of future production stalls.
+- Proof is in the dev runtime's existing `root-agent/codex-cli-aglit` tool-use records:
+  `5e0ee95c-2f34-4387-9147-4439928c89af` (local shell),
+  `81446ee9-7a2d-4e6c-9704-398c820809b7` (production UI movement), and
+  `18ddecbb-d596-409e-bd34-0a1c722f4b5f` (native position).
+- The two bounded-log regression checks pass. The API type check reports unrelated errors in
+  browser metadata narrowing, provider exit details, and chat tool generated inputs. No production
+  deployment was performed; production recurrence and the local stream remain unverified.
+
 Rust migration should be considered only for measured CPU-bound transforms that remain after these
 I/O and payload bounds. Moving unbounded serialization or scanning to another runtime would
 preserve the underlying amplification; the storage worker exists to isolate the small native SQLite
 critical section, not to make unbounded work acceptable.
+
+### Production latency follow-up (2026-09-07 UTC)
+
+The running 5.0.82 bundle differs from the checkout: its FileStorageManager defaults to an explicit
+SQLite namespace allowlist, while source defaults to `*`. Production diagnostics still show legacy
+JSON reads for `agents` and `system-settings`; a 548-byte settings read reported 2629 ms. That timer
+includes asynchronous scheduling delay and does not establish that disk access itself took 2.6 s.
+Verify the installed artifact and effective namespace configuration when validating the migration.
+
+Read-only measurements against the production database returned all 41 workspace rows (107 KB)
+in 0.2–1.8 ms, and 1072 task rows (5.9 MB) in 33–54 ms warm, 310 ms initially. An aggregate scanning
+values across the database took 7.7 seconds; it is not representative of indexed request queries.
+These checks do not measure contention on the application's shared worker queue.
+
+Runtime 68640 reported repeated 3–4.4 second maximum event-loop delays while the supervisor logged
+5-second auth timeouts and 30-second chat timeouts. A three-second native sample captured 515 of
+1728 main-thread samples beneath Node's synchronous child-process runner. The JavaScript caller
+was not symbolicated, so attribution to a particular process-probing or icon helper remains open.
+Sample evidence: `/tmp/aglit-prod-current.sample.txt`. This confirms a blocking request-thread path,
+but does not establish it as the only source of stream negotiation delay.
+
+The immediate work is to remove measured request fan-out and synchronous hot-path work, then verify
+the complete SQLite migration through the real product. Keep stream/auth control responsive while
+chat hydration and automation run. The durable messenger data model should use stable scoped entity
+IDs, bounded cursor pages, deduplicated requests, revisions and resumable event delivery, with full
+resynchronization when a retained event cursor expires. Cache keys must include authorized account
+and workspace/device scope; cached IDs never grant access. Relay's normalized store can implement
+the client model, but GraphQL is not required and cannot resolve a blocked runtime. Any API redesign
+must preserve the consolidated authorization boundary and the OpenAPI-managed HTTP contracts.
+
+No deployment or new successful product E2E gate followed these measurements. The debugging task
+remains open; eventual stream connection is not proof of acceptable startup latency.
