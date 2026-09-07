@@ -6,6 +6,15 @@ surface merely because local networking needs recovery. The configured canonical
 HTTPS origin remains the WebView target; transport and certificate provisioning are
 separate responsibilities. Production origin resolution is unchanged.
 
+Native endpoint, environment, domain, and OAuth settings use explicit
+`process.env.EXPO_PUBLIC_*` accesses before platform selection. Expo cannot bundle
+computed environment-property names. The resolver retains platform, shared, then
+default precedence for iOS, Android, macOS, and Windows. A focused regression runs
+the actual Expo Babel transform and checks that all 45 public settings become
+bundled environment references, with no unresolved `process.env` access. This
+corrects configuration delivery; effective phone endpoints still require runtime
+verification after Metro reconnects.
+
 The generated tool registry stores full definitions only in `TOOL_SCHEMAS`.
 `TOOL_SCHEMAS_BY_PROVIDER` indexes those same definitions by reference. Consumers
 must treat generated definitions as shared schema data. Regenerate only this artifact

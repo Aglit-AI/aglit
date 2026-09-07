@@ -1,6 +1,10 @@
 import * as Device from 'expo-device';
 import { NativeModules, Platform } from 'react-native';
 import {
+  resolvePublicRuntimeEnvironment,
+  type PublicRuntimeEnvironmentKey,
+} from './publicRuntimeEnvironment';
+import {
   getLocalPublicApiOrigin,
   LOCAL_APP_HOSTNAME,
   LOCAL_PUBLIC_API_PORT,
@@ -75,18 +79,8 @@ const normalizeLocalhostForAndroid = (value: string): string => {
   return value;
 };
 
-export const resolvePlatformEnv = (key: string, fallback?: string): string => {
-  const suffix = Platform.OS.toUpperCase();
-  const platformValue = process.env[`EXPO_PUBLIC_${key}_${suffix}`];
-  if (platformValue && platformValue.trim().length > 0) {
-    return platformValue.trim();
-  }
-  const baseValue = process.env[`EXPO_PUBLIC_${key}`];
-  if (baseValue && baseValue.trim().length > 0) {
-    return baseValue.trim();
-  }
-  return fallback ?? '';
-};
+export const resolvePlatformEnv = (key: PublicRuntimeEnvironmentKey, fallback?: string): string =>
+  resolvePublicRuntimeEnvironment(key, Platform.OS, fallback);
 
 const stripTrailingSlashes = (value: string): string => value.replace(/\/+$/, '');
 
