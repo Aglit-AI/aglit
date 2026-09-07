@@ -742,3 +742,22 @@ connector PID 80175 with detached connector PID 3006. A localhost health probe m
 controller/listener restart gap, not a seamless-handoff success. The corrected fingerprint needs its
 one-time identity migration, followed by a routine rollout with controller/connector PID continuity
 verification. Hosted web deployment of the UI changes completed September 7 at 11:30 UTC.
+
+### Progressive task pages
+
+Production Tasks with ten persisted mini chats took 11.8 seconds to show rows. The selected
+workspace list contained 1,004 tasks: the hook awaited every 100-row page before publishing
+that scope. Each authorized page now updates its existing scoped query cache immediately;
+remaining pages continue loading and the final response replaces the full list. Refreshes
+retain existing rows until all pages arrive, and cancellation prevents stale page writes.
+Task mutations invalidate scoped lists instead of inserting one result into every employee cache.
+
+The real local hosted Tasks board renders task rows while scoped reads are still fetching,
+and successful employee scopes remain visible when a separate stale employee returns 404.
+The focused Tasks TypeScript check passed. Local scope sizes are smaller than production,
+so production first-page timing remains a separate verification gate.
+
+The fingerprint-migration rollout (`fbfd86dfd`, generation `deploy-20260907-043310-dev-base`)
+replaced supervisor PID 2694 with 9572 while preserving connector PID 3006. Health recovered
+following the expected listener restart. This confirms connector adoption, not seamless
+controller replacement; the subsequent routine rollout must verify listener continuity.

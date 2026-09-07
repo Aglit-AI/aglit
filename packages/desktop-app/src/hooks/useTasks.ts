@@ -153,31 +153,9 @@ const syncTaskListCaches = (queryClient: QueryClient, task?: Task): void => {
   if (!task) {
     return;
   }
-  queryClient.setQueriesData<Task[]>({ queryKey: taskKeys.listPrefix() }, current =>
-    mergeTaskIntoTaskList(current, task)
-  );
+  // A mutation result belongs to its authorized scope. Never insert it into every
+  // employee cache; let each scoped query refresh its authoritative list.
   queryClient.setQueryData(taskKeys.detail(task.id), task);
-};
-
-const mergeTaskIntoTaskList = (tasks: readonly Task[] | undefined, nextTask: Task): Task[] => {
-  const currentTasks = tasks ? [...tasks] : [];
-  const nextStableKey = getTaskStableKey(nextTask);
-  let replaced = false;
-
-  const merged = currentTasks.map(task => {
-    const stableKey = getTaskStableKey(task);
-    if (stableKey === nextStableKey) {
-      replaced = true;
-      return nextTask;
-    }
-    return task;
-  });
-
-  if (!replaced) {
-    merged.push(nextTask);
-  }
-
-  return sortTasksByActivity(dedupeTasks(merged));
 };
 
 const normalizeTask = (task: ApiTask): Task => task;
@@ -316,6 +294,7 @@ export function useTasks(options?: {
   deviceId?: string | null;
   scopes?: readonly TaskEmployeeScope[];
 }) {
+  const queryClient = useQueryClient();
   const live = options?.live === true;
   const workspaceId =
     typeof options?.workspaceId === 'string' && options.workspaceId.trim().length > 0
@@ -370,7 +349,7 @@ export function useTasks(options?: {
   const result = useQueries({
     queries: scopesToLoad.map(scope => ({
       queryKey: taskKeys.list(scope.workspaceId, scope.agentId, scope.deviceId),
-      queryFn: async (): Promise<Task[]> => {
+      queryFn: async ({ signal }): Promise<Task[]> => {
         const requestStartedAt =
           typeof performance !== 'undefined' ? performance.now() : Date.now();
         const requestId = Math.random().toString(36).slice(2, 10);
@@ -386,7 +365,9 @@ export function useTasks(options?: {
           });
         }
         const loadScopeTasks = async (scope: TaskEmployeeScope): Promise<Task[]> => {
-          const loadedTasks: ApiTask[] = [];
+          const queryKey = taskKeys.list(scope.workspaceId, scope.agentId, scope.deviceId);
+          const previousTasks = queryClient.getQueryData<Task[]>(queryKey) ?? [];
+          const loadedTasks: Task[] = [];
           const seenCursors = new Set<string>();
           let cursor: string | undefined;
 
@@ -430,7 +411,22 @@ export function useTasks(options?: {
               hasMore?: boolean;
               nextCursor?: string;
             };
-            loadedTasks.push(...(page.tasks ?? []));
+            signal.throwIfAborted();
+            loadedTasks.push(
+              ...(page.tasks ?? []).map(task => ({
+                ...normalizeTask(task),
+                ...(scope.deviceId ? { __remoteDeviceId: scope.deviceId } : {}),
+                ...(scope.workspaceId ? { __remoteWorkspaceId: scope.workspaceId } : {}),
+                ...(scope.agentId ? { __remoteAgentId: scope.agentId } : {}),
+                ...(scope.agentName ? { __remoteAgentName: scope.agentName } : {}),
+              }))
+            );
+            // Publish each authorized page immediately. Keep existing rows during a
+            // refresh until the complete response can authoritatively remove them.
+            queryClient.setQueryData(
+              queryKey,
+              sortTasksByActivity(dedupeTasks([...previousTasks, ...loadedTasks]))
+            );
             const nextCursor = page.nextCursor?.trim();
             if (!page.hasMore || !nextCursor || seenCursors.has(nextCursor)) {
               cursor = undefined;
@@ -442,14 +438,7 @@ export function useTasks(options?: {
 
           const toolCompletedAt =
             typeof performance !== 'undefined' ? performance.now() : Date.now();
-          // Cast to ApiTask[] since P1SystemTaskOutput.tasks has compatible but structurally different types
-          const tasks = loadedTasks.map(task => ({
-            ...normalizeTask(task),
-            ...(scope.deviceId ? { __remoteDeviceId: scope.deviceId } : {}),
-            ...(scope.workspaceId ? { __remoteWorkspaceId: scope.workspaceId } : {}),
-            ...(scope.agentId ? { __remoteAgentId: scope.agentId } : {}),
-            ...(scope.agentName ? { __remoteAgentName: scope.agentName } : {}),
-          })) as Task[];
+          const tasks = loadedTasks;
           const normalizedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
           if (shouldLogTaskTiming) {
             console.info('[desktop useTasks] request:result', {
