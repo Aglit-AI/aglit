@@ -24,6 +24,38 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
   primaryAssistantName: AGLIT_BASE_AGENT_NAME,
   primaryAssistantShortDescription: AGLIT_AGLE_AGENT.shortDescription,
   resources: {
+    deviceAssignments: [
+      {
+        employeeId: 'employee-6274c588cc041450',
+        agentId: AGLIT_BASE_AGENT_ID,
+        primaryLaptopDeviceId: '6274c588cc041450',
+        additionalDeviceIds: ["device-agle-iphone", "device-agle-android"],
+      },
+      {
+        employeeId: 'employee-fc9035e43a728bf5',
+        agentId: AGLIT_BASE_AGENT_ID,
+        primaryLaptopDeviceId: 'fc9035e43a728bf5',
+        additionalDeviceIds: [],
+      },
+      {
+        employeeId: 'employee-ecc0ab8810cb1ebf',
+        agentId: AGLIT_BASE_AGENT_ID,
+        primaryLaptopDeviceId: 'ecc0ab8810cb1ebf',
+        additionalDeviceIds: [],
+      },
+      {
+        employeeId: 'employee-6ff440cb793a8849',
+        agentId: AGLIT_BASE_AGENT_ID,
+        primaryLaptopDeviceId: '6ff440cb793a8849',
+        additionalDeviceIds: [],
+      },
+      {
+        employeeId: 'employee-591197d57223499c',
+        agentId: AGLIT_BASE_AGENT_ID,
+        primaryLaptopDeviceId: '591197d57223499c',
+        additionalDeviceIds: [],
+      },
+    ],
     agents: [AGLIT_AGLE_AGENT],
     tasks: [],
     customTools: [],

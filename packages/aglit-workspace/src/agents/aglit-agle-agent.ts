@@ -36,6 +36,10 @@ export const AGLIT_AGLE_AGENT: AgentConfig = {
     terminalProfileId: DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX,
     desktopAppProfileId: DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP,
   },
-  providerSettings: {},
+  providerSettings: {
+    chatProvider: 'codex',
+    chatModel: 'gpt-6-astra',
+    reasoningEffort: 'medium',
+  },
   extendedSystemPrompt: AGLIT_BASE_SYSTEM_PROMPT,
 };

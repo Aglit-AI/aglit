@@ -66,6 +66,7 @@ async function run(): Promise<void> {
     ...(AGLIT_AGLIT_PACKAGE.taskIdPrefix ? { taskIdPrefix: AGLIT_AGLIT_PACKAGE.taskIdPrefix } : {}),
     companyId: AGLIT_AGLIT_PACKAGE.companyId,
     companyName: AGLIT_AGLIT_PACKAGE.companyName,
+    deviceAssignments: AGLIT_AGLIT_PACKAGE.resources.deviceAssignments ?? [],
     primaryAssistantAgentId: AGLIT_AGLIT_PACKAGE.primaryAssistantAgentId,
     primaryAssistantName: AGLIT_AGLIT_PACKAGE.primaryAssistantName,
     ...(typeof AGLIT_AGLIT_PACKAGE.primaryAssistantShortDescription === 'string' &&

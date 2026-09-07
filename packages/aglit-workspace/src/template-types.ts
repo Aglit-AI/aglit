@@ -1,3 +1,4 @@
+import type { EmployeeDeviceAssignment } from '@aglit-ai/types/device-registration';
 import type {
   AgentConfig,
   AglitWidgetDefinition,
@@ -8,6 +9,8 @@ import type {
 } from '@aglit-ai/types';
 
 export interface AglitRepoResources {
+  /** Code-owned device assignments; primary laptops are mandatory when registering employees. */
+  deviceAssignments?: EmployeeDeviceAssignment[];
   agents: AgentConfig[];
   tasks: [];
   customTools: CustomToolRecordDef[];
