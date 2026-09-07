@@ -1696,7 +1696,7 @@ export class TaskService {
         sessionId: normalizedSessionId,
       });
       const sessionConfig = JSON.parse(
-        fs.readFileSync(path.join(sessionPath, SESSION_CONFIG_FILENAME), 'utf8')
+        await fs.promises.readFile(path.join(sessionPath, SESSION_CONFIG_FILENAME), 'utf8')
       ) as Record<string, unknown>;
       const configuredTaskId = toTrimmedString(sessionConfig.taskId);
       if (configuredTaskId) {
@@ -1712,7 +1712,7 @@ export class TaskService {
     return null;
   }
 
-  private readChatSessionConfigForTask(task: Task): Record<string, unknown> | null {
+  private async readChatSessionConfigForTask(task: Task): Promise<Record<string, unknown> | null> {
     const sessionId = getTaskChatSessionId(task);
     if (!sessionId) {
       return null;
@@ -1720,7 +1720,7 @@ export class TaskService {
     try {
       const sessionPath = resolveSessionPath(this.storageManager, { sessionId });
       const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
-      const parsed = JSON.parse(fs.readFileSync(configPath, 'utf-8')) as unknown;
+      const parsed = JSON.parse(await fs.promises.readFile(configPath, 'utf-8')) as unknown;
       return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
         ? (parsed as Record<string, unknown>)
         : null;
@@ -1817,8 +1817,8 @@ export class TaskService {
     return title.length > 72 ? `${title.slice(0, 69).trim()}...` : title;
   }
 
-  private enrichChatSessionTaskFromSessionConfig(task: Task): Task {
-    const sessionConfig = this.readChatSessionConfigForTask(task);
+  private async enrichChatSessionTaskFromSessionConfig(task: Task): Promise<Task> {
+    const sessionConfig = await this.readChatSessionConfigForTask(task);
     const remoteAuth = asRecord(sessionConfig?.remoteAuth);
     const title = toTrimmedString(sessionConfig?.title);
     const requestedByEmail = toTrimmedString(remoteAuth?.userEmail)?.toLowerCase();
@@ -2833,7 +2833,7 @@ export class TaskService {
               options?.includeSessionMetadata !== false &&
               getTaskChatSessionId(normalizedTask) &&
               asRecord(normalizedTask)?.source === 'chat-session'
-                ? this.enrichChatSessionTaskFromSessionConfig(normalizedTask)
+                ? await this.enrichChatSessionTaskFromSessionConfig(normalizedTask)
                 : normalizedTask;
             return { task: enrichedTask, expiredTaskId: null as string | null };
           })

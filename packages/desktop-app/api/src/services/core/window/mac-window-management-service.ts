@@ -458,6 +458,7 @@ const KNOWN_BUNDLE_ID_PATHS: Record<string, readonly string[]> = {
 };
 
 const appIconRequests = new Map<string, Promise<string | null>>();
+let appBundleScan: Promise<void> | null = null;
 
 const exists = async (filePath: string): Promise<boolean> =>
   fsPromises.access(filePath).then(
@@ -515,16 +516,22 @@ const resolveAppPathFromBundleId = async (appId: string): Promise<string | null>
     // Spotlight is unavailable on some managed guests; inspect installed bundles asynchronously.
   }
 
-  for (const rootPath of APP_BUNDLE_SEARCH_ROOTS) {
-    for (const appBundlePath of await listAppBundlesInDirectory(rootPath)) {
-      const bundleIdentifier = await readBundleIdentifierFromAppPath(appBundlePath);
-      // One fallback scan also resolves other installed applications, avoiding a scan per icon.
-      if (bundleIdentifier) appBundlePathCache.set(bundleIdentifier, appBundlePath);
-      if (bundleIdentifier === appId) return appBundlePath;
-    }
+  if (!appBundleScan) {
+    appBundleScan = (async () => {
+      for (const rootPath of APP_BUNDLE_SEARCH_ROOTS) {
+        for (const appBundlePath of await listAppBundlesInDirectory(rootPath)) {
+          const bundleIdentifier = await readBundleIdentifierFromAppPath(appBundlePath);
+          if (bundleIdentifier && !appBundlePathCache.has(bundleIdentifier)) {
+            appBundlePathCache.set(bundleIdentifier, appBundlePath);
+          }
+        }
+      }
+    })();
   }
-  appBundlePathCache.set(appId, null);
-  return null;
+  await appBundleScan;
+  const resolved = appBundlePathCache.get(appId) ?? null;
+  appBundlePathCache.set(appId, resolved);
+  return resolved;
 };
 
 async function loadAppIconBase64(appId: string): Promise<string | null> {
@@ -600,6 +607,7 @@ export function clearAppIconCache(): void {
   appIconCache.clear();
   appIconRequests.clear();
   appBundlePathCache.clear();
+  appBundleScan = null;
 }
 
 /**
