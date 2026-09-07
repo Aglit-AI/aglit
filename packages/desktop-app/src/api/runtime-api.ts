@@ -1978,6 +1978,27 @@ const makeRequest = async <T>(
     }
   }
 
+  if (context === 'remote' && !isPublicAuthPath(path) && typeof window !== 'undefined') {
+    const target = new URL(path, window.location.origin);
+    const deviceId = target.searchParams.get('deviceId');
+    const workspaceId = target.searchParams.get('workspaceId');
+    if (
+      deviceId &&
+      workspaceId &&
+      (deviceId !== getRemoteDeviceId() || workspaceId !== getScopedAglitReferenceId())
+    ) {
+      const { requestScopedRemoteJson } = await import('./scoped-remote-request');
+      return requestScopedRemoteJson<T>({ deviceId, workspaceId }, path, method, body, {
+        ...options,
+        sessionId:
+          options?.sessionId ||
+          extractSessionIdFromPath(path) ||
+          extractSessionIdFromRequestBody(body) ||
+          undefined,
+      });
+    }
+  }
+
   const isRemoteSessionContext = context === 'remote';
   const publicAuthRecoveryAttempted = retryState?.publicAuthRecoveryAttempted === true;
   const publicOwnerRecoveryAttempted = retryState?.publicOwnerRecoveryAttempted === true;

@@ -1994,6 +1994,10 @@ const buildDevNewChatDebugPayload = (payload: unknown): string => {
 
 export const NewChatPage = React.memo(function NewChatPage() {
   const isDocumentVisible = useDocumentVisibility();
+  const isChatPageActive = usePageStore(state =>
+    ['new-chat', 'home', 'chat'].includes(state.currentView)
+  );
+  const canStartWorkspaceStreams = isDocumentVisible && isChatPageActive;
   const [desktopBrowserShortcutKey, setDesktopBrowserShortcutKey] =
     React.useState<DesktopBrowserShortcutKey | null>(null);
   const remoteHeaderDevices = useRemoteBootstrapStore(state => state.remoteHeaderDevices);
@@ -5769,7 +5773,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       (isRemoteScopedLocation() && !isElectronDesktopContext()) ||
       (canUseWindowedOverlay && !isElectronDefaultStreamOnlySession(streamOnlySessionId));
     if (
-      !isDocumentVisible ||
+      !canStartWorkspaceStreams ||
       !shouldAutostartDesktopStream ||
       (!isRemoteScopedLocation() && concreteRouteSessionId) ||
       !agentId ||
@@ -6064,7 +6068,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     getCreatedSessionAgentId,
     isDefaultSelectedWorkspace,
     isElectronDefaultStreamOnlySession,
-    isDocumentVisible,
+    canStartWorkspaceStreams,
     isRemoteScopedRoute,
     remoteScopedChatAgentReady,
     remoteScopedAgentReady,
@@ -6360,7 +6364,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const focusedDesktopAutostartKeyRef = React.useRef<string | null>(null);
   React.useEffect(() => {
     if (
-      !isDocumentVisible ||
+      !canStartWorkspaceStreams ||
       !isRemoteScopedRoute ||
       isElectronDesktopContext() ||
       !remoteScopedAgentReady ||
@@ -6398,7 +6402,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     desktopLiveStream?.status,
     handleFocusedDesktopAction,
     isDefaultSelectedWorkspace,
-    isDocumentVisible,
+    canStartWorkspaceStreams,
     isRemoteScopedRoute,
     remoteHeaderSelectedDeviceId,
     remoteScopeDeviceId,
@@ -6413,7 +6417,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const mobileDesktopPlaceholderRetryKeyRef = React.useRef<string | null>(null);
   React.useEffect(() => {
     if (
-      !isDocumentVisible ||
+      !canStartWorkspaceStreams ||
       !isRemoteScopedRoute ||
       !detectMobileEmbed() ||
       isElectronDesktopContext() ||
@@ -6470,7 +6474,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     embeddedLiveStream?.streamId,
     handleFocusedDesktopAction,
     isDefaultSelectedWorkspace,
-    isDocumentVisible,
+    canStartWorkspaceStreams,
     isRemoteScopedRoute,
     remoteHeaderSelectedDeviceId,
     remoteScopeDeviceId,
@@ -7215,7 +7219,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   );
 
   React.useEffect(() => {
-    if (!isDocumentVisible) {
+    if (!canStartWorkspaceStreams) {
       return;
     }
     if (concreteRouteSessionId) {
@@ -7408,7 +7412,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     handleConfiguredStreamAction,
     hasConfiguredWorkspaceStreams,
     isDefaultSelectedWorkspace,
-    isDocumentVisible,
+    canStartWorkspaceStreams,
     liveStreams,
     liveStreamsRef,
     remoteHeaderSelectedDeviceId,
@@ -7422,7 +7426,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
   ]);
 
   React.useEffect(() => {
-    if (!isDocumentVisible || concreteRouteSessionId || visibleConfiguredStreams.length === 0) {
+    if (
+      !canStartWorkspaceStreams ||
+      concreteRouteSessionId ||
+      visibleConfiguredStreams.length === 0
+    ) {
       return;
     }
     if (!canAutostartConfiguredWorkspaceStreams) {
@@ -7512,7 +7520,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
     desktopStreamStartState,
     handleConfiguredStreamAction,
     isDefaultSelectedWorkspace,
-    isDocumentVisible,
+    canStartWorkspaceStreams,
     liveStreams,
     liveStreamsRef,
     remoteHeaderSelectedDeviceId,
@@ -8281,7 +8289,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
         });
       }
       closeActiveChatPanel();
-      return;
     }
     if (shouldOpenNewChatAsMiniChat()) {
       if (newMiniChatPromiseRef.current) {

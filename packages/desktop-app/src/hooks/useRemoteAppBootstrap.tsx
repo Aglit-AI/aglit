@@ -2398,6 +2398,14 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     authCheckInFlightScopeRef.current = authScopeKey;
     const authCheckId = latestAuthCheckIdRef.current + 1;
     latestAuthCheckIdRef.current = authCheckId;
+    const isCurrentAuthCheck = () => {
+      const currentRoute = useRemoteRouteStore.getState();
+      return (
+        authCheckId === latestAuthCheckIdRef.current &&
+        currentRoute.deviceId === routeDeviceId &&
+        currentRoute.workspaceId === routeWorkspaceId
+      );
+    };
 
     try {
       setIsInitializing(true);
@@ -2437,6 +2445,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           typeof payload?.selectedDeviceId === 'string' ? payload.selectedDeviceId.trim() : null,
         workspaceId: typeof payload?.workspaceId === 'string' ? payload.workspaceId.trim() : null,
       });
+      if (!isCurrentAuthCheck()) return;
       if (getRemoteSessionToken() && !ok && shouldRetryRemoteAuthCheckWithoutSession(payload)) {
         clearStaleRemoteWorkspaceSessionState();
         ({ ok, status, payload } = await runCheckAuthRequest(false));
@@ -2450,7 +2459,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
 
       const currentRouteDeviceId = getCurrentRouteDeviceId();
       if (
-        authCheckId !== latestAuthCheckIdRef.current ||
+        !isCurrentAuthCheck() ||
         (effectiveDeviceId && currentRouteDeviceId && currentRouteDeviceId !== effectiveDeviceId)
       ) {
         logHydrationPhase('stale-auth-response-ignored', {
@@ -2581,6 +2590,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
               console.warn('[RemoteSurface] Failed to read stored encryption key info:', error);
               return null;
             });
+          if (!isCurrentAuthCheck()) return;
           storedEncryptionMatchesServer =
             localEncryptionInfo?.publicKeyBase64 === serverStoredClientKey &&
             localEncryptionInfo.hasServerKey;
@@ -2614,6 +2624,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
               logPrefix: '[RemoteSurface]',
               authenticatedEmail: fallbackAuthenticatedEmail,
               request: async authBody => {
+                if (!isCurrentAuthCheck()) return null;
                 const authenticateResult = await authenticateRemoteSurface({
                   workspaceId: resolvedWorkspaceId || workspaceReferenceId,
                   deviceId: payloadDeviceId || effectiveDeviceId || undefined,
@@ -2627,6 +2638,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
                       : {}),
                   },
                 });
+                if (!isCurrentAuthCheck()) return null;
                 freshAuthenticationPayload = authenticateResult.payload;
                 return authenticateResult.ok && authenticateResult.payload?.authenticated === true
                   ? authenticateResult.payload
@@ -2738,6 +2750,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           }
         }
 
+        if (!isCurrentAuthCheck()) return;
         if (!bootstrap) {
           logHydrationPhase('apply-bootstrap-payload-start');
           bootstrap = await runtimeAPI.applySecurityBootstrapPayload(payload, {
@@ -3007,6 +3020,7 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
           : 'Unable to validate remote workspace access.'
       );
     } catch (authError) {
+      if (!isCurrentAuthCheck()) return;
       console.error('[RemoteSurface] Auth check failed:', authError);
       if (isAuthenticationRequiredError(authError)) {
         setHasAuthorizedWorkspaceShell(false);
@@ -3040,8 +3054,10 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
       if (authCheckInFlightScopeRef.current === authScopeKey) {
         authCheckInFlightScopeRef.current = null;
       }
-      setIsRemoteScopeSwitching(false);
-      setIsInitializing(false);
+      if (isCurrentAuthCheck()) {
+        setIsRemoteScopeSwitching(false);
+        setIsInitializing(false);
+      }
     }
   }, [
     bootstrapRouteTarget,
@@ -3059,6 +3075,8 @@ export function useRemoteAppBootstrap(): RemoteAppBootstrapState {
     requestedSessionId,
     resolveLiveRemoteRouteTarget,
     routeView,
+    routeDeviceId,
+    routeWorkspaceId,
     showLoginDialog,
     showTwoFactorPage,
     workspaceReferenceId,

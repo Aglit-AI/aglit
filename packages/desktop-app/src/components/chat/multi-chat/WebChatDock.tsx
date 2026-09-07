@@ -17,6 +17,7 @@ import {
   INITIAL_LATEST_TOOL_EXECUTION_LIMIT,
   INITIAL_SESSION_HISTORY_PAGE_SIZE,
 } from '../../../constants/sessionHistoryPagination';
+import { useDocumentVisibility } from '../../../hooks/useDocumentVisibility';
 import { usePersistedTaskTitle } from '../../../hooks/usePersistedTaskTitle';
 import { useAgentStore } from '../../../stores/agentStore';
 import { useRemoteNewChatLaunchStore } from '../../../stores/remoteNewChatLaunchStore';
@@ -128,9 +129,7 @@ const MiniChat = memo(function MiniChat({
   });
   const [hasUnreadReply, setHasUnreadReply] = useState(false);
   const articleRef = useRef<HTMLElement | null>(null);
-  const [isDocumentVisible, setIsDocumentVisible] = useState(
-    () => typeof document === 'undefined' || document.visibilityState !== 'hidden'
-  );
+  const isDocumentVisible = useDocumentVisibility();
   const [isRuntimeSurfaceVisible, setIsRuntimeSurfaceVisible] = useState(
     () => typeof window === 'undefined' || typeof window.IntersectionObserver === 'undefined'
   );
@@ -166,16 +165,6 @@ const MiniChat = memo(function MiniChat({
     hasCachedTranscript;
 
   useEffect(() => {
-    if (typeof document === 'undefined') {
-      return;
-    }
-    const updateVisibility = () => setIsDocumentVisible(document.visibilityState !== 'hidden');
-    document.addEventListener('visibilitychange', updateVisibility);
-    updateVisibility();
-    return () => document.removeEventListener('visibilitychange', updateVisibility);
-  }, []);
-
-  useEffect(() => {
     if (typeof window.IntersectionObserver === 'undefined') {
       setIsRuntimeSurfaceVisible(true);
       return;
@@ -190,7 +179,7 @@ const MiniChat = memo(function MiniChat({
         // Chromium may report every card as non-intersecting while the whole document is
         // hidden. Preserve the last foreground intersection so the mounted WebRTC viewer can
         // apply its bounded hidden-idle lease instead of being torn down immediately.
-        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        if (!isDocumentVisible) {
           return;
         }
         const entry = entries[0];
@@ -206,7 +195,7 @@ const MiniChat = memo(function MiniChat({
     );
     observer.observe(target);
     return () => observer.disconnect();
-  }, [viewportRootRef, chat.sessionId, minimized]);
+  }, [viewportRootRef, chat.sessionId, minimized, isDocumentVisible]);
 
   useEffect(() => {
     if (minimized) {

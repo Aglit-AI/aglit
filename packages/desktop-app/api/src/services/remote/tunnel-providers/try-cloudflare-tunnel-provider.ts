@@ -107,15 +107,33 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
       }`
     );
 
-    const child = spawn(
-      binaryPath,
-      args,
-      withWindowsHideSpawn({
-        stdio: ['ignore', 'pipe', 'pipe'],
-        // Don't detach - tunnels should die with the parent process on app restart
-        // to avoid orphaned cloudflared processes accumulating
-      })
-    );
+    const persistentLogPath = options.persistentLogPath;
+    let logFd: number | undefined;
+    if (persistentLogPath) {
+      fs.mkdirSync(path.dirname(persistentLogPath), { recursive: true });
+      // Rotate only when starting a replacement, never truncate a live connector's file.
+      if (
+        fs.existsSync(persistentLogPath) &&
+        fs.statSync(persistentLogPath).size > 10 * 1024 * 1024
+      ) {
+        fs.renameSync(persistentLogPath, `${persistentLogPath}.previous`);
+      }
+      logFd = fs.openSync(persistentLogPath, 'a', 0o600);
+    }
+    let child: ChildProcess;
+    try {
+      child = spawn(
+        binaryPath,
+        args,
+        withWindowsHideSpawn({
+          stdio: logFd === undefined ? ['ignore', 'pipe', 'pipe'] : ['ignore', logFd, logFd],
+          detached: Boolean(persistentLogPath),
+        })
+      );
+      if (persistentLogPath) child.unref();
+    } finally {
+      if (logFd !== undefined) fs.closeSync(logFd);
+    }
 
     // Pipe stderr/stdout for diagnostics so we can see CF errors (e.g., 1033/530)
     child.stdout?.setEncoding('utf-8');

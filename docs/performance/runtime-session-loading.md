@@ -651,3 +651,72 @@ AbandonProcessGroup. App-generation promotion alone preserves the supervisor.
 Do not claim zero-downtime supervisor upgrades. A transport service with a lifecycle
 independent from runtime/controller upgrades is the durable boundary; do not hide
 this by reporting the new controller fingerprint while continuing to run old code.
+
+## Tasks, employee navigation, and connector lifetime (September 7 follow-up)
+
+The Tasks board previously waited for every employee scope through one `Promise.allSettled`
+query. It now observes an independent TanStack Query per device/workspace/agent, merges available
+results as they arrive, and reuses the same scoped cache as the new-chat task rail. Failed scopes
+show a partial-load notice with Retry. Pagination remains complete within each scope.
+Task-list polling no longer persists a tool execution, and preview frames/activity timestamps no
+longer invalidate task lists. Initial conversation summaries load alongside task definitions.
+The five-second timer that hid loading without finishing the request was removed.
+
+Cross-device JSON requests previously encrypted their payload using the selected page's mutable
+session credentials. Devices rejected these with `Remote session is required to decrypt payload`.
+Explicit non-selected device/workspace requests now use an isolated handshake and immutable crypto
+snapshot per account/scope, reusing existing ECDH/AES/signing primitives and the generated auth route.
+They never commit credentials or metadata to the selected page's bootstrap state. Authentication and
+scope authorization still run at the existing middleware boundary; IDs grant no access.
+
+```mermaid
+sequenceDiagram
+  participant UI as Tasks board
+  participant Q as Scoped query cache
+  participant A as Employee A
+  participant B as Employee B
+  UI->>Q: Observe authorized employee scopes
+  par Scope A
+    Q->>A: Authenticate scope if needed, then list tasks
+    A-->>Q: Tasks
+    Q-->>UI: Render available rows
+  and Scope B
+    Q->>B: Independent scoped request
+    B-->>Q: Tasks or scope error
+    Q-->>UI: Merge rows or show partial-load notice
+  end
+```
+
+New Chat from Tasks navigates immediately to `/chats` and opens an empty mini chat with
+`returnView: new-chat`. New Chat from an existing conversation preserves that conversation in the
+dock and continues into the empty-chat path. Employee auth responses, errors, credential commits,
+and final cleanup are guarded against a superseding device/workspace selection. The New Chat page
+can remain mounted behind Tasks, but must not automatically start desktop/configured streams there.
+Mini-chat visibility uses the shared visibility subscription, including the explicit automation
+lease. The redundant “This desktop is also open in another tab” warning is removed; actual control
+ownership and multi-account notices remain.
+
+Local product evidence from the owned background tab on `https://app.aglit.dev`:
+
+- Final Tasks trace: six successful task-list requests at 111–176 ms; one stale employee registration
+  returned missing-agent 404, isolated from the successful scopes. No desktop-start requests from
+  Tasks. These are local hosted-path measurements, not production device latency claims.
+- Tasks → New Chat kept the same document and created blank mini session
+  `10252cb4-6d5c-4304-99c2-3c6714fc2e89`, with explicit device/workspace scope and `returnView: new-chat`.
+- Agle → Brian selection retained the document and header, without the full-page loading mark.
+- Browser proof execution: `ab16a82b-2851-4f10-b666-5adb9ee7e829` (Tasks view).
+- Focused connector checks: 7 passed. Input-control checks: 18 passed. The scoped Tasks TypeScript
+  check passed before concurrent unrelated `packages/types/src/device-registration.ts` changes
+  introduced a capabilities typing error; no unrelated edits were reverted.
+
+Connector changes separate cloudflared from the upgradeable controller's process group and output
+pipes: supervisor-owned connectors use a detached process with file-backed diagnostics. A replacement
+controller adopts the live connector matching its current signed device connector token, and monitors
+that PID. Managed supervisor LaunchAgents preserve descendants on controller replacement. Normal
+shutdown still explicitly terminates the adopted connector. Runtime promotion continues to route
+through the existing stable listener and preserve generation ownership.
+
+This removes connector teardown during subsequent controller upgrades; it does **not** establish a
+zero-downtime stable-listener handoff. The supervisor still owns that listener and drains/closes it
+on replacement. The first migration from the old piped connector may reconnect. Canary rollout and
+actual connector-PID continuity evidence must be recorded before calling that behavior verified.

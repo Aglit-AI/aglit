@@ -1667,6 +1667,7 @@ def write_launch_agent(app_path, target):
         'WorkingDirectory': os.path.expanduser('~'),
         'RunAtLoad': True,
         'KeepAlive': True,
+        'AbandonProcessGroup': True,
         'Nice': 0,
         'EnvironmentVariables': env,
         'StandardOutPath': os.path.join(log_dir, 'managed-startup.out.log'),
@@ -1969,6 +1970,7 @@ def write_launch_agent(app_path, target):
         'WorkingDirectory': os.path.expanduser('~'),
         'RunAtLoad': True,
         'KeepAlive': True,
+        'AbandonProcessGroup': True,
         'Nice': 0,
         'EnvironmentVariables': env,
         'StandardOutPath': os.path.join(log_dir, 'managed-startup.out.log'),
@@ -2786,6 +2788,7 @@ payload = {
     'WorkingDirectory': os.path.expanduser('~'),
     'RunAtLoad': True,
     'KeepAlive': True,
+    'AbandonProcessGroup': True,
     'Nice': int(os.environ.get('AGLIT_MANAGED_APP_NICE', '-20') or '-20'),
     'EnvironmentVariables': {
         'NODE_ENV': 'production',
@@ -4494,6 +4497,7 @@ payload.update({
     'WorkingDirectory': expected_workdir,
     'RunAtLoad': True,
     'KeepAlive': True,
+    'AbandonProcessGroup': True,
     'Nice': int(env.get('AGLIT_MANAGED_APP_NICE', '-20') or '-20'),
     'EnvironmentVariables': env,
     'StandardOutPath': os.path.join(log_dir, 'managed-startup.out.log'),
@@ -5910,6 +5914,7 @@ payload = {{
     'WorkingDirectory': os.path.expanduser('~'),
     'RunAtLoad': True,
     'KeepAlive': True,
+    'AbandonProcessGroup': True,
     'Nice': int(os.environ.get('AGLIT_MANAGED_APP_NICE', '-20') or '-20'),
     'EnvironmentVariables': {{
         'NODE_ENV': 'production',
@@ -7413,6 +7418,7 @@ payload = {
     'WorkingDirectory': os.path.expanduser('~'),
     'RunAtLoad': True,
     'KeepAlive': True,
+    'AbandonProcessGroup': True,
     'EnvironmentVariables': {
         'NODE_ENV': 'production',
         'AGLIT_RUNTIME_MODE': 'production',
@@ -9099,6 +9105,7 @@ payload.update({
     'WorkingDirectory': expected_workdir,
     'RunAtLoad': True,
     'KeepAlive': True,
+    'AbandonProcessGroup': True,
     'Nice': int(env.get('AGLIT_MANAGED_APP_NICE', '-20') or '-20'),
     'EnvironmentVariables': env,
     'StandardOutPath': os.path.join(log_dir, 'managed-startup.out.log'),
@@ -10505,6 +10512,7 @@ payload = {{
     'WorkingDirectory': os.path.expanduser('~'),
     'RunAtLoad': True,
     'KeepAlive': True,
+    'AbandonProcessGroup': True,
     'Nice': int(os.environ.get('AGLIT_MANAGED_APP_NICE', '-20') or '-20'),
     'EnvironmentVariables': {{
         'NODE_ENV': 'production',

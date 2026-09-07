@@ -436,7 +436,7 @@ describe('remote desktop input control', () => {
       })
     ).toEqual({
       showTakeControl: false,
-      warning: 'This desktop is also open in another tab',
+      warning: null,
     });
   });
 });

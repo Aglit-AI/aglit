@@ -1791,6 +1791,7 @@ export class RuntimeGenerationSupervisor {
     null;
   private readonly isStandby: boolean;
   private tunnelProcess: ChildProcess | null = null;
+  private adoptedTunnelPid: number | null = null;
   private tunnelStartupPromise: Promise<void> | null = null;
   private tunnelMonitorTimer: NodeJS.Timeout | null = null;
   private tunnelMonitorInFlight = false;
@@ -2380,6 +2381,10 @@ export class RuntimeGenerationSupervisor {
         this.server.closeAllConnections?.();
       }
       return;
+    }
+    if (this.adoptedTunnelPid) {
+      await terminateCloudflaredConnectorPids([this.adoptedTunnelPid]);
+      this.adoptedTunnelPid = null;
     }
     await terminateStaleSupervisorCloudflareConnectors({ keepPid: null });
     for (const child of this.children.values()) {
@@ -4414,11 +4419,13 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
   }
 
   private async monitorCloudflareTunnelOnce(): Promise<void> {
-    const processAlive = this.tunnelProcess?.pid ? isPidAlive(this.tunnelProcess.pid) : false;
+    const pid = this.tunnelProcess?.pid ?? this.adoptedTunnelPid;
+    const processAlive = pid ? isPidAlive(pid) : false;
     if (processAlive) {
       this.cloudflarePublicAliasFailures = null;
       return;
     }
+    this.adoptedTunnelPid = null;
     await this.ensureCloudflareTunnel('connector process missing');
   }
 
@@ -4441,6 +4448,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
     if (!this.tunnelProcess?.pid) {
       const existingConnectorPids = listDirectSupervisorCloudflaredConnectorPids();
       if (existingConnectorPids.length === 1) {
+        this.adoptedTunnelPid = existingConnectorPids[0]!;
         this.cloudflarePublicAliasFailures = null;
         console.log(
           `[DeploySupervisor] Preserving existing Cloudflare connector ${existingConnectorPids[0]} for ${reason}`
@@ -4475,11 +4483,22 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       const deviceId = getManagedRemoteAccessDeviceId() || getFallbackDeviceId();
       const deviceName = getManagedRemoteAccessDeviceName();
       const connectorToken = await this.requestCloudflareConnectorToken(deviceId, deviceName);
+      // A managed connector outlives its launching controller. Reattach by the
+      // current device's signed connector identity, never by an arbitrary cloudflared PID.
+      const existingPids = listCloudflaredConnectorPidsForToken(connectorToken);
+      if (existingPids.length > 0) {
+        const keepPid = Math.max(...existingPids);
+        this.adoptedTunnelPid = keepPid;
+        await terminateStaleSupervisorCloudflareConnectors({ keepPid, connectorToken });
+        console.log(`[DeploySupervisor] Adopted persistent Cloudflare connector ${keepPid}`);
+        return;
+      }
       previousTunnelProcess = this.tunnelProcess;
 
       const tunnelProcess = provider.spawnTunnel({
         localPort: this.stableRemotePort,
         targetHost: `http://127.0.0.1:${this.stableRemotePort}`,
+        persistentLogPath: path.join(PathManager.getUserDataPath(), 'logs', 'cloudflare-connector.log'),
         metadata: {
           purpose: 'user-remote-access',
           deviceId,
@@ -4612,7 +4631,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
   }
 
   private getCloudflareTunnelState(): CloudflareTunnelSupervisorState {
-    const pid = this.tunnelProcess?.pid ?? null;
+    const pid = this.tunnelProcess?.pid ?? this.adoptedTunnelPid;
     return {
       pid,
       processAlive: pid ? isPidAlive(pid) : false,

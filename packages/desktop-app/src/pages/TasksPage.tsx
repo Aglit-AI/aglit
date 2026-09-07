@@ -2338,19 +2338,15 @@ export const TasksPage = React.memo(function TasksPage() {
       .map(([sessionId, entry]) =>
         [
           sessionId,
-          entry.lastActivity ?? entry.streamingUpdatedAt ?? entry.startedAt,
           entry.status ?? '',
           entry.isStreaming === true ? 'streaming' : '',
           entry.hasPendingApproval === true ? 'approval' : '',
           entry.awaitingUserMessage === true ? 'waiting' : '',
           entry.pausedAction?.id ?? '',
-          entry.recentPreviewFramePath ?? '',
-          entry.previewFramePath ?? '',
-          entry.screenshotPath ?? '',
         ].join(':')
       );
     const endedEntries = Object.keys(state.endedSessions).map(sessionId => `ended:${sessionId}`);
-    return `${state.eventRevision}|${[...activeEntries, ...endedEntries].sort().join('|')}`;
+    return [...activeEntries, ...endedEntries].sort().join('|');
   });
   const taskSessionHistoryLoadKeyRef = React.useRef<string | null>(null);
   const taskLoadingScopeKey = React.useMemo(() => {
@@ -2359,34 +2355,19 @@ export const TasksPage = React.memo(function TasksPage() {
     const agentKey = taskAgentId?.trim() || 'root-agent';
     return `${workspaceKey}:${deviceKey}:${agentKey}`;
   }, [selectedWorkspaceTaskScopeId, taskAgentId, taskDeviceId]);
-  const [allowTaskHardLoading, setAllowTaskHardLoading] = React.useState(true);
   useActiveSessionsStream(
     shouldLoadTasks && Boolean(taskAgentId),
     taskAgentId,
     taskLoadingScopeKey
   );
   React.useEffect(() => {
-    setAllowTaskHardLoading(true);
-    const timeout = window.setTimeout(() => {
-      setAllowTaskHardLoading(false);
-    }, 5000);
-    return () => window.clearTimeout(timeout);
-  }, [taskLoadingScopeKey]);
-  React.useEffect(() => {
     if (!shouldLoadTasks || !taskAgentId) {
-      return;
-    }
-    const taskDefinitionCount = tasksQuery.data?.length ?? 0;
-    const waitingForInitialTaskDefinitions =
-      taskDefinitionCount === 0 && (tasksQuery.isLoading || tasksQuery.isFetching);
-    if (waitingForInitialTaskDefinitions) {
       return;
     }
     const requestKey = taskLoadingScopeKey;
     if (taskSessionHistoryLoadKeyRef.current === requestKey) {
       return;
     }
-    const delayMs = isRemoteScopedPage ? 0 : taskDefinitionCount > 0 ? 750 : 1500;
     const timeout = window.setTimeout(() => {
       taskSessionHistoryLoadKeyRef.current = requestKey;
       void loadRecentConversations(TASK_SESSION_HISTORY_LIMIT, taskAgentId, 0, {
@@ -2395,19 +2376,15 @@ export const TasksPage = React.memo(function TasksPage() {
         taskSessionHistoryLoadKeyRef.current = null;
         console.warn('[TasksPage] Failed to load task chat session summaries:', error);
       });
-    }, delayMs);
+    }, 0);
     return () => window.clearTimeout(timeout);
   }, [
-    isRemoteScopedPage,
     loadRecentConversations,
     selectedWorkspaceTaskScopeId,
     shouldLoadTasks,
     taskAgentId,
     taskLoadingScopeKey,
     taskSummaries.length,
-    tasksQuery.data?.length,
-    tasksQuery.isFetching,
-    tasksQuery.isLoading,
   ]);
   const taskDefinitionSummaries = React.useMemo(() => {
     const hasSnapshotTasks = (tasksQuery.data?.length ?? 0) > 0;
@@ -2546,6 +2523,8 @@ export const TasksPage = React.memo(function TasksPage() {
       }),
     [combinedTaskSummaries, issueKeyBySummaryId]
   );
+  const tasksQueryRef = React.useRef(tasksQuery);
+  tasksQueryRef.current = tasksQuery;
   const taskStreamingRefreshLastKeyRef = React.useRef<string | null>(null);
   React.useEffect(() => {
     if (!shouldLoadTasks || !taskAgentId || !taskStreamingRefreshKey) {
@@ -2558,8 +2537,8 @@ export const TasksPage = React.memo(function TasksPage() {
     if (taskStreamingRefreshLastKeyRef.current === taskStreamingRefreshKey) {
       return;
     }
-    taskStreamingRefreshLastKeyRef.current = taskStreamingRefreshKey;
     const timeout = window.setTimeout(() => {
+      taskStreamingRefreshLastKeyRef.current = taskStreamingRefreshKey;
       void loadRecentConversations(TASK_SESSION_HISTORY_LIMIT, taskAgentId, 0, {
         force: true,
       }).catch(error => {
@@ -2568,27 +2547,15 @@ export const TasksPage = React.memo(function TasksPage() {
           error
         );
       });
-      if (!tasksQuery.isFetching && !tasksQuery.isLoading) {
-        void tasksQuery.refetch();
-      }
+      void tasksQueryRef.current.refetch();
     }, 1000);
     return () => window.clearTimeout(timeout);
-  }, [
-    loadRecentConversations,
-    shouldLoadTasks,
-    taskAgentId,
-    taskStreamingRefreshKey,
-    tasksQuery.isFetching,
-    tasksQuery.isLoading,
-    tasksQuery.refetch,
-  ]);
+  }, [loadRecentConversations, shouldLoadTasks, taskAgentId, taskStreamingRefreshKey]);
   const hasTaskRows = visibleTaskSummaries.length > 0;
   const tasksLoading =
     !hasTaskRows &&
     (!remoteScopedAgentReady ||
-      (shouldLoadTasks &&
-        allowTaskHardLoading &&
-        (tasksQuery.isLoading || tasksQuery.isFetching || sessionTasksLoading)));
+      (shouldLoadTasks && (tasksQuery.isLoading || tasksQuery.isFetching || sessionTasksLoading)));
   const handleTaskClick = React.useCallback(
     (summary: P1ChatConversationSummary) => {
       const context = getSummaryContext(summary);
@@ -2693,6 +2660,13 @@ export const TasksPage = React.memo(function TasksPage() {
     return '/';
   }, [selectedWorkspaceTaskScopeId, taskDeviceId]);
   const handleOpenNewChatPage = React.useCallback(() => {
+    pushRemoteRoute({
+      view: 'new-chat',
+      sessionId: null,
+      mode: 'text',
+      agentId: null,
+    });
+    setCurrentView('new-chat');
     if (typeof window !== 'undefined' && isFloatingChatViewport(window) && taskAgentId) {
       if (newMiniChatPromiseRef.current) {
         return;
@@ -2718,7 +2692,7 @@ export const TasksPage = React.memo(function TasksPage() {
             participants: [{ id: sessionAgentId, name: tasksAgentName }],
             workspaceId: selectedWorkspaceTaskScopeId,
             deviceId: taskDeviceId,
-            returnView: 'tasks',
+            returnView: 'new-chat',
           });
         })
         .catch(error => {
@@ -2731,13 +2705,6 @@ export const TasksPage = React.memo(function TasksPage() {
       newMiniChatPromiseRef.current = promise;
       return;
     }
-    pushRemoteRoute({
-      view: 'new-chat',
-      sessionId: null,
-      mode: 'text',
-      agentId: null,
-    });
-    setCurrentView('new-chat');
   }, [
     openMiniChat,
     pushRemoteRoute,
@@ -3212,6 +3179,14 @@ export const TasksPage = React.memo(function TasksPage() {
           newChatHref={newChatHref}
         />
         <main className="relative flex min-h-0 min-w-0 max-w-full flex-1 flex-col overflow-hidden pt-3 sm:pt-4">
+          {tasksQuery.error ? (
+            <div role="status" className="mb-2 flex items-center gap-2 text-sm text-amber-800">
+              <span>Some employee tasks could not be loaded.</span>
+              <button type="button" className="underline" onClick={() => void tasksQuery.refetch()}>
+                Retry
+              </button>
+            </div>
+          ) : null}
           <div className="aglit-tasks-header flex shrink-0 flex-col gap-3 pb-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between sm:gap-4 sm:pb-5">
             <div className="hidden min-w-0 flex-1 sm:block">
               <h1 className="text-[22px] font-semibold leading-7 text-neutral-950 sm:text-[28px] sm:leading-8">

@@ -210,9 +210,9 @@ export const viewerReclaimsRemoteDesktopControlOnHello = (input: {
       connectedEmails[0]?.toLowerCase() === ownerEmail?.toLowerCase();
     return Boolean(
       viewerEmail &&
-        ownerEmail &&
-        viewerEmail.toLowerCase() === ownerEmail.toLowerCase() &&
-        everyConnectedViewerMatchesOwner
+      ownerEmail &&
+      viewerEmail.toLowerCase() === ownerEmail.toLowerCase() &&
+      everyConnectedViewerMatchesOwner
     );
   }
   return (
@@ -252,14 +252,10 @@ export const formatRemoteDesktopControlBanner = (
 ): { showTakeControl: boolean; warning: string | null } => {
   const connectedEmails = uniqueRemoteDesktopViewerEmails(state.connectedEmails);
   const owner = normalizeRemoteDesktopViewerEmail(state.ownerEmail);
-  const viewer = normalizeRemoteDesktopViewerEmail(state.viewerEmail);
   const connectedViewerCount = Math.max(
     state.connectedViewerCount ?? 0,
     connectedEmails.length,
     owner ? 1 : 0
-  );
-  const sameAccountController = Boolean(
-    owner && viewer && owner.toLowerCase() === viewer.toLowerCase()
   );
   const viewerOwnsControl = Boolean(
     state.hasControl ||
@@ -274,7 +270,7 @@ export const formatRemoteDesktopControlBanner = (
         warning: `${owner} is controlling this desktop`,
       };
     }
-    if (sameAccountController || connectedViewerCount > 1) {
+    if (connectedViewerCount > 1) {
       return {
         showTakeControl: true,
         warning: 'This desktop is being controlled from another session',
@@ -289,12 +285,6 @@ export const formatRemoteDesktopControlBanner = (
     return {
       showTakeControl: false,
       warning: `Multiple accounts are connected: ${connectedEmails.join(', ')}`,
-    };
-  }
-  if (viewerOwnsControl && connectedViewerCount > 1 && connectedEmails.length <= 1) {
-    return {
-      showTakeControl: false,
-      warning: 'This desktop is also open in another tab',
     };
   }
   return { showTakeControl: false, warning: null };

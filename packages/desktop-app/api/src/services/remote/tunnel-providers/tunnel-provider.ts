@@ -6,6 +6,8 @@ export interface TunnelSpawnOptions {
   label?: string;
   localPort: number;
   targetHost?: string;
+  /** Supervisor-owned connector: survive controller replacement with file-backed diagnostics. */
+  persistentLogPath?: string;
   metadata?: Record<string, string | number | boolean | null | undefined>;
 }
 
