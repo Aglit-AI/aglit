@@ -502,3 +502,22 @@ not ten independent browser clients. Blob preview opening produced no CSP
 violations, but that existing recording remained at Loading video; playback is
 not verified. Focused public CSRF checks passed (8). This follow-up is not yet
 deployed; production verification remains required.
+
+
+Production follow-up deployed at 2026-09-07 09:30 UTC from `9b8239274`:
+public worker `c86ef5d9-7bc3-4b77-b6f1-e31e25e3925a`. The normal public-only
+rollout also deployed the subdomain proxy and notification capabilities worker;
+managed desktop guests were not restarted. The build, TypeScript compile, and
+security scan passed. The focused remote route selection had six passes and
+three failures; all three failures were reproduced with the baseline worker
+(legacy routes returned 404 and a scoped fixture returned 502).
+
+Fresh production chat `3626cfa2-4eed-4791-af14-eb29a308448f` loaded history and
+advancing 1440-pixel desktop video. Its observed requests included no 403s:
+auth GETs 100–233 ms, tool executions 572–2361 ms, and successful push registration
+at 5392 ms. Initial chat reads still took 8641–8664 ms, with a later refresh at
+1394 ms; state.json reads took 1932–3245 ms. These unresolved times are not
+explained by the now-removed browser CSRF preflight. Do not claim negligible
+latency or ten independent-client validation. Evidence is saved locally in
+`/tmp/aglit-csrf-local-proof.json`, `/tmp/aglit-csrf-production-proof.json`, and
+`/tmp/aglit-csrf-public-deploy.log`. The performance task remains active.
