@@ -133,16 +133,15 @@ const readExecution = (execution: ToolExecutionRecord) => {
     asRecord(asRecord(responseMeta?.result)?.proof) ?? asRecord(responseMeta?.proof);
   const toolName = pickString(execution.toolName, request?.toolName);
   const action = pickString(args?.action, requestArgs?.action);
-  const explicitProofPath = pickString(
-    responseProof?.thumbnailAssetUri,
-    responseProof?.imageAssetUri,
-    responseProof?.framePath,
-    resultProof?.thumbnailAssetUri,
-    resultProof?.framePath,
-    resultProof?.imageAssetUri,
-    argsProof?.imageAssetUri,
-    requestProof?.imageAssetUri
-  );
+  const explicitProofPath = [responseProof, resultProof, argsProof, requestProof]
+    .flatMap(proof => [
+      proof?.thumbnailAssetUri,
+      proof?.imageAssetUri,
+      proof?.framePath,
+      proof?.assetUri,
+    ])
+    .map(value => pickString(value))
+    .find(isRenderableImagePath);
 
   const isCompletion =
     (toolName === 'p1_todo' && action === 'mark_done') ||
