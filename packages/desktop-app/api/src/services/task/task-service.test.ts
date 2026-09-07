@@ -305,6 +305,8 @@ describe('TaskService email trigger runtime state', () => {
       ...executionTask,
       latestRun: { ...run, status: 'cancelled' },
     });
+    expect((await taskService.getTaskForLifecycle(task.id))?.latestRun).toBeUndefined();
+    expect((await taskService.getTaskForExecution(task.id))?.latestRun).toBeUndefined();
     const fastTasks = await taskService.listTasks({
       includeLatestRuns: false,
       includeFastRunState: true,
@@ -312,6 +314,17 @@ describe('TaskService email trigger runtime state', () => {
     const fastTask = fastTasks.find(candidate => candidate.id === task.id);
     expect(fastTask?.latestRunStatus).toBe('running');
     expect(fastTask?.latestRun).toBeUndefined();
+
+    // A writer needs the definition, never the hydrated UI detail/list path.
+    const detailRead = jest.spyOn(taskService, 'getTask');
+    await taskService.recordTaskRun(task.id, {
+      ...run,
+      status: 'running',
+      summary: 'Continue physical verification',
+    });
+    expect(detailRead).not.toHaveBeenCalled();
+    const stored = await storageManager.get('tasks', `task:${task.id}`);
+    expect((stored as any).latestRun).toBeUndefined();
   });
 
   it('limits bundled managed workspace tasks to the current device workspace ids', async () => {

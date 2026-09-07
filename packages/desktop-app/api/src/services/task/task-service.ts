@@ -1068,6 +1068,12 @@ function normalizeTaskCategories(categories: unknown): string[] {
 }
 
 function normalizeTask(task: Task): Task {
+  // Run detail belongs to the run store and is hydrated explicitly for detail
+  // reads. Legacy task writes sometimes embedded an older hydrated projection.
+  if ('latestRun' in task) {
+    const { latestRun: _storedLatestRun, ...definition } = task;
+    task = definition as Task;
+  }
   const rawTriggers = (task as { trigger?: unknown }).trigger;
   const normalizedTriggers = normalizeTaskTriggers(rawTriggers);
   const normalizedCategories = normalizeTaskCategories(
@@ -2174,10 +2180,6 @@ export class TaskService {
   }
 
   private async attachFastRunState(task: Task): Promise<Task> {
-    // Older writes persisted hydrated detail responses. The fast projection must
-    // never expose that stale nested run alongside current run summary fields.
-    const { latestRun: _storedLatestRun, ...taskWithoutRun } = task;
-    task = taskWithoutRun as Task;
     if (!this.shouldAttachFastRunState(task)) {
       return task;
     }
@@ -2861,7 +2863,8 @@ export class TaskService {
       typeof performance !== 'undefined' ? performance.now() : Date.now();
     const tasks = localTaskReads
       .map(entry => entry.task)
-      .filter((task): task is Task => task !== null);
+      .filter((task): task is Task => task !== null)
+      .map(normalizeTask);
     const scopedLocalTasks = scopedWorkspaceId
       ? tasks.filter(task =>
           isTaskAccessibleForWorkspaceScope(task, scopedWorkspaceId, defaultWorkspaceId)
@@ -3081,7 +3084,7 @@ export class TaskService {
       if (!admission.accepted) {
         throw new Error(`Bundled task definition rejected: ${JSON.stringify(admission.rejection)}`);
       }
-      return admission.task;
+      return normalizeTask(admission.task);
     }
     const canonicalTaskId = await this.resolveCanonicalTaskId(taskId);
     const snapshot = await getManagedResourcesSnapshot(this.storageManager);
@@ -3099,7 +3102,7 @@ export class TaskService {
           `Managed source task definition rejected: ${JSON.stringify(admission.rejection)}`
         );
       }
-      return admission.task;
+      return normalizeTask(admission.task);
     }
 
     const local = await this.storageManager.get<Task>(
@@ -3126,7 +3129,7 @@ export class TaskService {
           admission.task
         );
       }
-      return admission.task;
+      return normalizeTask(admission.task);
     }
     return null;
   }
@@ -3930,7 +3933,7 @@ export class TaskService {
   ): Promise<TaskRunDetail> {
     const directBundledTask = this.readBundledTaskForExecution(taskId);
     const canonicalTaskId = directBundledTask ? taskId : await this.resolveCanonicalTaskId(taskId);
-    const task = await this.getTask(canonicalTaskId);
+    const task = await this.getTaskForLifecycle(canonicalTaskId);
     if (!task) {
       throw new Error(`Task not found: ${taskId}`);
     }
@@ -3996,9 +3999,8 @@ export class TaskService {
     const managedTask = await isManagedTaskId(this.storageManager, canonicalTaskId);
     let updatedTask: Task;
     if (!managedTask) {
-      const { latestRun: _hydratedLatestRun, ...taskWithoutRun } = task;
       updatedTask = {
-        ...taskWithoutRun,
+        ...task,
         lastRunAt: recordedLastRunAt,
         latestRunStatus: run.status,
         latestRunStartedAt: run.startedAt,
