@@ -120,6 +120,10 @@ interface TokenVerificationCacheEntry {
 }
 
 const tokenVerificationCache = new Map<string, TokenVerificationCacheEntry>();
+const tokenVerificationInFlight = new Map<
+  string,
+  Promise<{ email: string; id?: string } | null>
+>();
 const TOKEN_CACHE_TTL_MS = 60 * 1000; // 1 minute cache to limit Google tokeninfo usage
 
 const timingMs = (startedAt: number): number => Date.now() - startedAt;
@@ -946,8 +950,23 @@ async function verifyGoogleAccessToken(
     return { email: cached.email, id: cached.id };
   }
 
+  const pending = tokenVerificationInFlight.get(accessToken);
+  if (pending) return pending;
+  const verification = fetchVerifiedGoogleUser(accessToken);
+  tokenVerificationInFlight.set(accessToken, verification);
+  try {
+    return await verification;
+  } finally {
+    tokenVerificationInFlight.delete(accessToken);
+  }
+}
+
+async function fetchVerifiedGoogleUser(
+  accessToken: string
+): Promise<{ email: string; id?: string } | null> {
   try {
     const response = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+      signal: AbortSignal.timeout(5_000),
       headers: {
         Authorization: `Bearer ${accessToken}`,
       },
@@ -970,7 +989,7 @@ async function verifyGoogleAccessToken(
     const entry: TokenVerificationCacheEntry = {
       email: data.email.toLowerCase(),
       id: data.sub || data.id,
-      expiresAt: now + TOKEN_CACHE_TTL_MS,
+      expiresAt: Date.now() + TOKEN_CACHE_TTL_MS,
     };
     tokenVerificationCache.set(accessToken, entry);
     return { email: entry.email, id: entry.id };
@@ -1706,7 +1725,9 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
                 `✅ [RemoteAccessSec] [${requestId}] Trusting signed worker email auth for ${remoteUserEmail}`
               );
             }
-          } else if (token) {
+          } else if (!authenticatedViaOAuth && token) {
+            // Do not reverify a redundant token after a workspace/owner session has already
+            // established identity. All requests continue through authorization below.
             const googleVerifyStartedAt = Date.now();
             const verifiedUser = preverifiedRemoteUser ?? (await verifyGoogleAccessToken(token));
             console.log(`⏱️ [RemoteAccessSec] [${requestId}] Google token verification`, {
