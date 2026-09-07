@@ -137,15 +137,12 @@ const extractSsePayload = (chunk: string): unknown => {
 };
 
 export const wrapRemoteSseWrite = (req: RemoteAccessRequest, res: Response): void => {
-  if (!req.encryptionKey) {
-    return;
-  }
-
-  const remoteSessionService = container.resolve(RemoteSessionService);
+  const remoteSessionService = req.encryptionKey ? container.resolve(RemoteSessionService) : null;
   const originalWrite = res.write.bind(res);
 
   res.write = ((chunk: any, ...args: any[]) => {
     if (!canWriteRemoteSse(res)) return false;
+    if (!remoteSessionService) return originalWrite(chunk, ...args);
     try {
       const text =
         typeof chunk === 'string' ? chunk : Buffer.isBuffer(chunk) ? chunk.toString('utf8') : null;
