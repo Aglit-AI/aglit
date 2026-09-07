@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import { dispatchRegisteredDeviceInput } from '../../devices/registered-device-input';
 import * as os from 'os';
 import * as path from 'path';
 import { spawn } from 'child_process';
@@ -108,6 +109,7 @@ type PersistedWebRtcUserAction = {
 };
 
 export type WebRtcInputTarget = {
+  registeredDeviceId?: string;
   streamType: 'desktop' | 'app' | 'browser';
   chatSessionId: string;
   streamId: string;
@@ -1033,6 +1035,12 @@ const dispatchWebRtcInputOnceUnarbitratedBody = async (
   sessionId: string,
   message: WebRtcInputMessage
 ): Promise<void> => {
+  if (await dispatchRegisteredDeviceInput(agentId, sessionId, message)) {
+    persistWebRtcUserActionBestEffort(agentId, sessionId, message, {
+      registeredDeviceId: message.target.registeredDeviceId,
+    });
+    return;
+  }
   if (message.type === 'key') {
     await paceDesktopInterruptChord(message);
   }

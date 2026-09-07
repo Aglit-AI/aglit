@@ -1,6 +1,7 @@
 import { Response, Router, RequestHandler } from 'express';
+import { captureRegisteredDeviceScreen } from '../services/devices/registered-device-capture';
 import { container } from 'tsyringe';
-import { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
+import { registeredDeviceScopeMiddleware, type RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware';
 import { emitEventToSession } from '../services/chat/chat-orchestrator-service';
 import {
   RemoteDesktopWebRtcService,
@@ -148,6 +149,7 @@ const getRequestedTarget = (body: unknown): RemoteDesktopWebRtcSessionTarget | u
   }
 
   const payload = body as Record<string, unknown>;
+  const registeredDeviceId = typeof payload.registeredDeviceId === 'string' ? payload.registeredDeviceId : undefined;
   const streamType =
     payload.streamType === 'desktop' ||
     payload.streamType === 'app' ||
@@ -183,6 +185,7 @@ const getRequestedTarget = (body: unknown): RemoteDesktopWebRtcSessionTarget | u
   const fanoutOnly = typeof payload.fanoutOnly === 'boolean' ? payload.fanoutOnly : undefined;
 
   if (
+    !registeredDeviceId &&
     !streamType &&
     !appId &&
     !appName &&
@@ -197,6 +200,11 @@ const getRequestedTarget = (body: unknown): RemoteDesktopWebRtcSessionTarget | u
   }
 
   return {
+    ...(registeredDeviceId ? {
+      registeredDeviceId,
+      workspaceId: typeof payload.workspaceId === 'string' ? payload.workspaceId : undefined,
+      primaryLaptopDeviceId: typeof payload.deviceId === 'string' ? payload.deviceId : undefined,
+    } : {}),
     ...(streamType ? { streamType } : {}),
     ...(appId ? { appId } : {}),
     ...(appName ? { appName } : {}),
@@ -354,6 +362,7 @@ const parseWebRtcInputTarget = (value: unknown): WebRtcInputTarget | null => {
     chatSessionId,
     streamId,
     webrtcSessionId,
+    ...(toTrimmedString(record.registeredDeviceId) ? { registeredDeviceId: toTrimmedString(record.registeredDeviceId)! } : {}),
     ...(toTrimmedString(record.appId) ? { appId: toTrimmedString(record.appId) ?? undefined } : {}),
     ...(toTrimmedString(record.windowId)
       ? { windowId: toTrimmedString(record.windowId) ?? undefined }
@@ -577,8 +586,36 @@ export function addRemoteDesktopWebRtcRoutes(
   if (cryptoMiddleware) {
     middleware.push(cryptoMiddleware);
   }
+  middleware.push(registeredDeviceScopeMiddleware);
   const routePath = (suffix: string): string =>
     buildRemoteDesktopWebRtcRoutePath(routePrefix, suffix);
+
+  router.get(
+    routePath('/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/device-frame'),
+    ...middleware,
+    async (req: RemoteAccessRequest, res: Response) => {
+      const { sessionId, webrtcSessionId } = req.params;
+      if (validateSessionOwner && !validateSessionOwner(req, res, sessionId)) return;
+      const session = getRemoteDesktopWebRtcService().getSession(webrtcSessionId);
+      if (!session || session.chatSessionId !== sessionId) {
+        return res.status(404).json({ error: 'Signaling session not found' });
+      }
+      const target = req.registeredDeviceTarget;
+      if (!target || session.agentId !== req.agentId ||
+          session.target?.registeredDeviceId !== target.deviceId ||
+          session.target.workspaceId !== target.workspaceId ||
+          session.target.primaryLaptopDeviceId !== target.primaryLaptopDeviceId) {
+        return res.status(403).json({ error: 'Registered stream target mismatch' });
+      }
+      try {
+        const frame = await captureRegisteredDeviceScreen(target.deviceId, target.connection);
+        res.setHeader('Cache-Control', 'no-store');
+        return res.json({ registeredDeviceId: target.deviceId, pngBase64: frame.toString('base64') });
+      } catch {
+        return res.status(503).json({ error: 'Registered screen capture unavailable' });
+      }
+    }
+  );
 
   router.get(
     routePath('/remote-desktop/webrtc/host'),
@@ -598,7 +635,14 @@ export function addRemoteDesktopWebRtcRoutes(
         if (!decryptRemoteAccessBodyIfNeeded(req, res, logPrefix)) {
           return;
         }
-        const requestedTarget = getRequestedTarget(req.body);
+        const requestedTarget = getRequestedTarget({
+          ...req.body,
+          ...(req.registeredDeviceTarget ? {
+            registeredDeviceId: req.registeredDeviceTarget.deviceId,
+            workspaceId: req.registeredDeviceTarget.workspaceId,
+            deviceId: req.registeredDeviceTarget.primaryLaptopDeviceId,
+          } : {}),
+        });
         const hostContext = getRemoteDesktopHostService().resolveConnectContext({
           agentId: resolveWebRtcRequestAgentId(req),
           sessionId: toTrimmedString(req.body?.sessionId),
@@ -639,6 +683,11 @@ export function addRemoteDesktopWebRtcRoutes(
             chatSessionId: hostContext.chatSessionId,
             agentId: hostContext.agentId,
             iceServers: sessionIceServers,
+            ...(requestedTarget?.registeredDeviceId ? {
+              registeredDeviceId: requestedTarget.registeredDeviceId,
+              workspaceId: requestedTarget.workspaceId,
+              primaryLaptopDeviceId: requestedTarget.primaryLaptopDeviceId,
+            } : {}),
             ...(requestedTarget?.streamType ? { streamType: requestedTarget.streamType } : {}),
             ...(requestedTarget?.appId ? { appId: requestedTarget.appId } : {}),
             ...(requestedTarget?.appName ? { appName: requestedTarget.appName } : {}),
@@ -661,7 +710,12 @@ export function addRemoteDesktopWebRtcRoutes(
           webrtcSessionId: session.sessionId,
           chatSessionId: hostContext.chatSessionId,
           iceServers: sessionIceServers,
-          ...(requestedTarget?.streamType ? { streamType: requestedTarget.streamType } : {}),
+          ...(requestedTarget?.registeredDeviceId ? {
+              registeredDeviceId: requestedTarget.registeredDeviceId,
+              workspaceId: requestedTarget.workspaceId,
+              primaryLaptopDeviceId: requestedTarget.primaryLaptopDeviceId,
+            } : {}),
+            ...(requestedTarget?.streamType ? { streamType: requestedTarget.streamType } : {}),
           ...(requestedTarget?.appId ? { appId: requestedTarget.appId } : {}),
           ...(requestedTarget?.appName ? { appName: requestedTarget.appName } : {}),
           ...(requestedTarget?.windowId ? { windowId: requestedTarget.windowId } : {}),
@@ -732,7 +786,14 @@ export function addRemoteDesktopWebRtcRoutes(
           return;
         }
         const chatSessionId = req.params?.sessionId;
-        const requestedTarget = getRequestedTarget(req.body);
+        const requestedTarget = getRequestedTarget({
+          ...req.body,
+          ...(req.registeredDeviceTarget ? {
+            registeredDeviceId: req.registeredDeviceTarget.deviceId,
+            workspaceId: req.registeredDeviceTarget.workspaceId,
+            deviceId: req.registeredDeviceTarget.primaryLaptopDeviceId,
+          } : {}),
+        });
         const hostContext = getRemoteDesktopHostService().resolveConnectContext({
           agentId: resolveWebRtcRequestAgentId(req),
           sessionId: chatSessionId,
@@ -788,6 +849,11 @@ export function addRemoteDesktopWebRtcRoutes(
             chatSessionId,
             agentId: requestAgentId,
             iceServers: sessionIceServers,
+            ...(requestedTarget?.registeredDeviceId ? {
+              registeredDeviceId: requestedTarget.registeredDeviceId,
+              workspaceId: requestedTarget.workspaceId,
+              primaryLaptopDeviceId: requestedTarget.primaryLaptopDeviceId,
+            } : {}),
             ...(requestedTarget?.streamType ? { streamType: requestedTarget.streamType } : {}),
             ...(requestedTarget?.appId ? { appId: requestedTarget.appId } : {}),
             ...(requestedTarget?.appName ? { appName: requestedTarget.appName } : {}),
@@ -810,7 +876,12 @@ export function addRemoteDesktopWebRtcRoutes(
           webrtcSessionId: session.sessionId,
           chatSessionId,
           iceServers: sessionIceServers,
-          ...(requestedTarget?.streamType ? { streamType: requestedTarget.streamType } : {}),
+          ...(requestedTarget?.registeredDeviceId ? {
+              registeredDeviceId: requestedTarget.registeredDeviceId,
+              workspaceId: requestedTarget.workspaceId,
+              primaryLaptopDeviceId: requestedTarget.primaryLaptopDeviceId,
+            } : {}),
+            ...(requestedTarget?.streamType ? { streamType: requestedTarget.streamType } : {}),
           ...(requestedTarget?.appId ? { appId: requestedTarget.appId } : {}),
           ...(requestedTarget?.appName ? { appName: requestedTarget.appName } : {}),
           ...(requestedTarget?.windowId ? { windowId: requestedTarget.windowId } : {}),

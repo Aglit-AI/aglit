@@ -7,6 +7,42 @@ const target = {
 };
 
 describe('remote desktop WebRTC input target authorization', () => {
+  const registeredSession = {
+    chatSessionId: 'chat-1',
+    streamId: 'display-1',
+    agentId: 'agent-1',
+    target: { streamType: 'desktop', registeredDeviceId: 'phone-1' },
+  };
+
+  it('accepts the exact registered device and agent binding', () => {
+    expect(isAuthorizedRemoteDesktopInputTarget({
+      activeStream: null, chatSessionId: 'chat-1',
+      directSession: registeredSession, requestAgentId: 'agent-1',
+      target: { ...target, registeredDeviceId: 'phone-1' },
+    })).toBe(true);
+  });
+
+  it.each([
+    { registeredDeviceId: 'phone-2', requestAgentId: 'agent-1' },
+    { registeredDeviceId: undefined, requestAgentId: 'agent-1' },
+    { registeredDeviceId: 'phone-1', requestAgentId: 'agent-2' },
+  ])('rejects a changed or missing registered binding: %j', binding => {
+    expect(isAuthorizedRemoteDesktopInputTarget({
+      activeStream: null, chatSessionId: 'chat-1',
+      directSession: registeredSession, requestAgentId: binding.requestAgentId,
+      target: { ...target, registeredDeviceId: binding.registeredDeviceId },
+    })).toBe(false);
+  });
+
+  it('rejects a retired registered session despite a running generic stream', () => {
+    expect(isAuthorizedRemoteDesktopInputTarget({
+      activeStream: { sessionId: 'chat-1', streamId: 'display-1',
+        agentId: 'agent-1', status: 'running', appId: 'desktop' },
+      chatSessionId: 'chat-1', directSession: null, requestAgentId: 'agent-1',
+      target: { ...target, registeredDeviceId: 'phone-1' },
+    })).toBe(false);
+  });
+
   it('accepts an exact direct WebRTC session binding', () => {
     expect(
       isAuthorizedRemoteDesktopInputTarget({

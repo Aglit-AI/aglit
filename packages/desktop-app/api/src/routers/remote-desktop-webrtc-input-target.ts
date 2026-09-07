@@ -3,13 +3,15 @@ import { getStreamTypeFromAppId } from '@aglit-ai/types';
 export type RemoteDesktopInputTargetScope = {
   chatSessionId: string;
   streamId: string;
+  registeredDeviceId?: string;
   streamType: 'desktop' | 'app' | 'browser';
 };
 
 type DirectWebRtcSessionScope = {
   chatSessionId: string;
   streamId: string;
-  target?: { streamType?: string };
+  agentId?: string;
+  target?: { streamType?: string; registeredDeviceId?: string };
 };
 
 const readString = (value: unknown): string | null =>
@@ -40,9 +42,15 @@ export const isAuthorizedRemoteDesktopInputTarget = (input: {
     return (
       input.directSession.chatSessionId === input.chatSessionId &&
       input.directSession.streamId === input.target.streamId &&
-      input.directSession.target?.streamType === input.target.streamType
+      input.directSession.target?.streamType === input.target.streamType &&
+      input.directSession.target?.registeredDeviceId === input.target.registeredDeviceId &&
+      (!input.target.registeredDeviceId || input.directSession.agentId === input.requestAgentId)
     );
   }
+
+  // Registered devices require the persisted signaling binding. A generic active
+  // stream cannot authorize a selected phone or a retired device session.
+  if (input.target.registeredDeviceId) return false;
 
   const stream = input.activeStream;
   if (!stream || readString(stream.status) !== 'running') return false;

@@ -77,6 +77,60 @@ components:
       description: Short-lived, single-action capability issued with a mobile notification
 
   schemas:
+    RegisteredDeviceDescriptor:
+      type: object
+      additionalProperties: false
+      required: [deviceId, displayName, kind, capabilities]
+      description: Public device metadata. Transport addresses and credentials remain private to the owning runtime.
+      properties:
+        deviceId:
+          type: string
+          minLength: 1
+        displayName:
+          type: string
+          minLength: 1
+        kind:
+          type: string
+          enum: [laptop, phone, tablet, printer, peripheral]
+        platform:
+          type: string
+          enum: [mac, win, linux, ios, android, other]
+        capabilities:
+          type: array
+          uniqueItems: true
+          items:
+            type: string
+            enum: [screen_view, pointer_input, text_input, hardware_buttons, terminal, files, print, scan]
+        icon:
+          type: string
+          description: Backend-provided device icon asset.
+        availability:
+          type: string
+          enum: [online, offline, unknown]
+
+    EmployeeDeviceAssignment:
+      type: object
+      additionalProperties: false
+      required: [employeeId, agentId, primaryLaptopDeviceId, additionalDeviceIds]
+      description: Workspace-owned employee assignment. Every employee requires a registered primary laptop; optional devices are referenced by their stable registration IDs.
+      properties:
+        employeeId:
+          type: string
+          minLength: 1
+          description: Stable workspace employee identity, independent of its current laptop or reusable agent profile.
+        agentId:
+          type: string
+          minLength: 1
+        primaryLaptopDeviceId:
+          type: string
+          minLength: 1
+        additionalDeviceIds:
+          type: array
+          uniqueItems: true
+          items:
+            type: string
+            minLength: 1
+
     # -------------------------------------------------------------------------
     # Common Types
     # -------------------------------------------------------------------------
@@ -1503,6 +1557,57 @@ paths:
                   success:
                     type: boolean
 
+  /chats/{sessionId}/live-streams/devices:
+    get:
+      operationId: listEmployeeStreamDevices
+      summary: List registered devices assigned to the employee
+      description: Requires consolidated authenticated workspace/device access. IDs are routing context only; private transport and credential fields are never returned.
+      tags: [Session]
+      x-remote-access: true
+      security:
+        - oauth: []
+        - apiKey: []
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+        - name: workspaceId
+          in: query
+          required: true
+          schema: { type: string, minLength: 1 }
+        - name: agentId
+          in: query
+          required: true
+          schema: { type: string, minLength: 1 }
+        - name: deviceId
+          in: query
+          required: true
+          schema: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: Authorized employee device inventory
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [assignment, devices]
+                properties:
+                  assignment:
+                    $ref: '#/components/schemas/EmployeeDeviceAssignment'
+                  devices:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/RegisteredDeviceDescriptor'
+        '400':
+          description: Required explicit scope fields are missing
+        '401':
+          description: Authentication required; no device metadata returned
+        '403':
+          description: Workspace, employee, or device access denied
+        '503':
+          description: Code-owned registration data unavailable
+
   /chats/{sessionId}/live-streams/desktop/start:
     post:
       operationId: startDesktopLiveStream
@@ -1677,6 +1782,18 @@ paths:
                   type: string
                 agentId:
                   type: string
+                registeredDeviceId:
+                  type: string
+                  minLength: 1
+                  description: Explicit assigned registered device selected for capture and input.
+                workspaceId:
+                  type: string
+                  minLength: 1
+                  description: Required workspace scope for a registered device.
+                deviceId:
+                  type: string
+                  minLength: 1
+                  description: Required primary laptop scope for a registered device.
                 streamId:
                   type: string
                 streamType:
@@ -1712,6 +1829,7 @@ paths:
     post:
       operationId: createRemoteDesktopWebRtcSession
       summary: Create a remote desktop WebRTC signaling session
+      description: Registered device targets require explicit workspaceId and deviceId scope, code-owned assignment, and screen capability validated by consolidated authorization.
       tags: [Session]
       parameters:
         - name: sessionId
@@ -1747,6 +1865,18 @@ paths:
                 sendViewerMicrophoneAudio:
                   type: boolean
                   description: Request a viewer microphone audio track to be sent to the host.
+                registeredDeviceId:
+                  type: string
+                  minLength: 1
+                  description: Exact assigned screen device; never interpreted as a native transport identifier.
+                workspaceId:
+                  type: string
+                  minLength: 1
+                  description: Required explicit workspace scope when registeredDeviceId is supplied.
+                deviceId:
+                  type: string
+                  minLength: 1
+                  description: Required primary laptop scope when registeredDeviceId is supplied.
                 agentId:
                   $ref: '#/components/schemas/AgentId'
               required: [streamId, agentId]
@@ -1779,6 +1909,62 @@ paths:
             application/json:
               schema:
                 type: object
+
+  /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/device-frame:
+    get:
+      operationId: getRegisteredDeviceWebRtcFrame
+      summary: Capture the exact registered screen bound to a WebRTC session
+      description: Consolidated authorization validates workspace, employee assignment, primary laptop, and registered target before native capture. Private native identifiers and transport addresses are never returned.
+      tags: [Session]
+      x-remote-access: true
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+        - name: webrtcSessionId
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+        - name: registeredDeviceId
+          in: query
+          required: true
+          schema: { type: string, minLength: 1 }
+        - name: workspaceId
+          in: query
+          required: true
+          schema: { type: string, minLength: 1 }
+        - name: deviceId
+          in: query
+          required: true
+          schema: { type: string, minLength: 1 }
+        - name: agentId
+          in: query
+          required: true
+          schema: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: Fresh PNG frame from the registered screen
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [registeredDeviceId, pngBase64]
+                properties:
+                  registeredDeviceId:
+                    type: string
+                  pngBase64:
+                    type: string
+                    format: byte
+        '401':
+          description: Authentication required
+        '403':
+          description: Registered target or workspace access denied
+        '404':
+          description: Signaling session not found
+        '503':
+          description: Registered screen capture unavailable
 
   /chats/{sessionId}/remote-desktop/webrtc/input:
     post:

@@ -1,3 +1,5 @@
+import type { RegisteredDeviceDescriptor } from '@aglit-ai/types/device-registration';
+
 export type ManagedRegistryPlatform = 'mac' | 'win' | 'linux';
 
 export type ManagedRegistryWorkspace = {
@@ -75,6 +77,10 @@ export type ManagedRegistryMacosVmOptimizations = {
 };
 
 export type ManagedDeviceRegistryEntry = {
+  /** Stable employee identity, independent of the primary laptop deviceId. */
+  employeeId?: string;
+  /** Additional registered devices. Private connection details are never projected. */
+  registeredDevices?: RegisteredDeviceDescriptor[];
   deviceId?: string;
   deviceName: string;
   notes?: string;
@@ -114,8 +120,24 @@ export const assertManagedDeviceRegistryInvariants = (
 ): ManagedDeviceRegistry => {
   const deviceNames = new Map<string, string>();
   const agentNames = new Map<string, string>();
+  const employeeIds = new Set<string>();
+  const registeredDeviceIds = new Set<string>();
 
   for (const device of registry) {
+    if (device.employeeId) {
+      if (employeeIds.has(device.employeeId)) {
+        throw new Error(`Duplicate registered employee: ${device.employeeId}`);
+      }
+      employeeIds.add(device.employeeId);
+      if (!device.deviceId) throw new Error('A registered employee requires a primary laptop identity');
+    }
+    for (const deviceId of [device.deviceId, ...(device.registeredDevices ?? []).map(entry => entry.deviceId)]) {
+      if (!deviceId) continue;
+      if (registeredDeviceIds.has(deviceId)) {
+        throw new Error(`Duplicate registered device: ${deviceId}`);
+      }
+      registeredDeviceIds.add(deviceId);
+    }
     const deviceNameKey = normalizeRegistryIdentity(device.deviceName);
     const existingDeviceName = deviceNames.get(deviceNameKey);
     if (existingDeviceName) {
@@ -187,9 +209,22 @@ const normalizeFlatDevice = (value: unknown): ManagedDeviceRegistryEntry | null 
   const platform = isManagedRegistryPlatform(record.platform) ? record.platform : null;
   const deviceName = normalizeOptionalString(record.deviceName);
   if (!platform || !deviceName) {
+    if (record.employeeId !== undefined || record.registeredDevices !== undefined) {
+      throw new Error('Registered employees require a valid primary laptop platform and name');
+    }
     return null;
   }
+  if (record.employeeId !== undefined && !normalizeOptionalString(record.employeeId)) {
+    throw new Error('Registered employees require a nonempty identity');
+  }
+  if (record.registeredDevices !== undefined && !Array.isArray(record.registeredDevices)) {
+    throw new Error('Registered devices must be an array');
+  }
   return {
+    employeeId: normalizeOptionalString(record.employeeId) || undefined,
+    ...(Array.isArray(record.registeredDevices)
+      ? { registeredDevices: record.registeredDevices.map(projectRegisteredDevice) }
+      : {}),
     deviceId: normalizeOptionalString(record.deviceId) || undefined,
     deviceName,
     ...(normalizeOptionalString(record.notes)
@@ -259,3 +294,29 @@ export const normalizeManagedDeviceRegistry = (value: unknown): ManagedDeviceReg
 
   return assertManagedDeviceRegistryInvariants(registry);
 };
+
+
+/** Strip private connection/credential fields before worker or UI consumption. */
+export function projectRegisteredDevice(value: unknown): RegisteredDeviceDescriptor {
+  if (!value || typeof value !== 'object') throw new Error('Invalid device registration');
+  const device = value as Record<string, unknown>;
+  const deviceId = normalizeOptionalString(device.deviceId);
+  const displayName = normalizeOptionalString(device.displayName);
+  const kinds = ['laptop', 'phone', 'tablet', 'printer', 'peripheral'];
+  const capabilities = ['screen_view', 'pointer_input', 'text_input', 'hardware_buttons', 'terminal', 'files', 'print', 'scan'];
+  if (!deviceId || !displayName || !kinds.includes(String(device.kind)) ||
+      !Array.isArray(device.capabilities) || device.capabilities.some(capability => !capabilities.includes(String(capability)))) {
+    throw new Error(`Invalid device registration: ${deviceId || 'missing identity'}`);
+  }
+  if (device.platform !== undefined && !['mac', 'win', 'linux', 'ios', 'android', 'other'].includes(String(device.platform))) {
+    throw new Error(`Invalid device platform: ${deviceId}`);
+  }
+  return {
+    deviceId,
+    displayName,
+    kind: device.kind as RegisteredDeviceDescriptor['kind'],
+    capabilities: [...new Set(device.capabilities)] as RegisteredDeviceDescriptor['capabilities'],
+    ...(device.platform ? { platform: device.platform as RegisteredDeviceDescriptor['platform'] } : {}),
+    ...(normalizeOptionalString(device.icon) ? { icon: normalizeOptionalString(device.icon) } : {}),
+  };
+}

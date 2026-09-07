@@ -1,0 +1,81 @@
+import {
+  getEmployeeRegisteredDevices,
+  validateEmployeeDeviceRegistrations,
+  type EmployeeDeviceAssignment,
+  type RegisteredDeviceDescriptor,
+} from '@aglit-ai/types/device-registration';
+import {
+  normalizeRegisteredDeviceCatalog,
+  type RegisteredDeviceConnection,
+} from '../../../../../public-api/src/worker/registered-device-catalog';
+
+export interface RegisteredDeviceScope {
+  workspaceId: string;
+  agentId: string;
+  primaryLaptopDeviceId: string;
+}
+
+export interface EmployeeDeviceInventory {
+  assignment: EmployeeDeviceAssignment;
+  devices: RegisteredDeviceDescriptor[];
+}
+
+/** Resolve native routing only after consolidated authorization and explicit assignment checks.
+ * The result is private runtime data, never a public API response.
+ */
+export function resolveAssignedDeviceConnection(
+  rawRegistry: unknown,
+  assignments: readonly EmployeeDeviceAssignment[],
+  scope: RegisteredDeviceScope,
+  targetDeviceId: string,
+  capability: RegisteredDeviceDescriptor['capabilities'][number],
+  runtimeHostDeviceId: string
+): RegisteredDeviceConnection {
+  const inventory = resolveEmployeeDeviceInventory(rawRegistry, assignments, scope);
+  const selected = inventory.devices.find(device => device.deviceId === targetDeviceId);
+  if (!selected || !selected.capabilities.includes(capability)) {
+    throw new Error('The assigned device does not support this action');
+  }
+  const registration = normalizeRegisteredDeviceCatalog(rawRegistry).runtimeRegistrations
+    .find(runtime => runtime.deviceId === targetDeviceId);
+  if (!registration || registration.availability === 'offline' ||
+      registration.connection.hostDeviceId !== runtimeHostDeviceId) {
+    throw new Error('The assigned device is unavailable on this runtime');
+  }
+  return registration.connection;
+}
+
+/** Call only after consolidated request authorization. Native connection data never leaves this service. */
+export function resolveEmployeeDeviceInventory(
+  rawRegistry: unknown,
+  assignments: readonly EmployeeDeviceAssignment[],
+  scope: RegisteredDeviceScope
+): EmployeeDeviceInventory {
+  if (!scope.workspaceId || !scope.agentId || !scope.primaryLaptopDeviceId) {
+    throw new Error('Explicit workspace, employee agent, and primary laptop scope are required');
+  }
+  const registry = normalizeRegisteredDeviceCatalog(rawRegistry);
+  const catalog = registry.devices
+    .filter(device => device.workspaceIds.includes(scope.workspaceId))
+    .map(device => ({
+      ...device.descriptor,
+      availability: registry.runtimeRegistrations.find(runtime =>
+        runtime.deviceId === device.descriptor.deviceId)?.availability ?? 'unknown' as const,
+    }));
+  validateEmployeeDeviceRegistrations(catalog, assignments, assignments.map(entry => entry.employeeId));
+  const assignment = assignments.find(candidate =>
+    candidate.agentId === scope.agentId &&
+    candidate.primaryLaptopDeviceId === scope.primaryLaptopDeviceId
+  );
+  if (!assignment) throw new Error('This employee has no matching code-owned laptop assignment');
+  // Assignments are a public contract too; never forward extra stored/source fields.
+  return {
+    assignment: {
+      employeeId: assignment.employeeId,
+      agentId: assignment.agentId,
+      primaryLaptopDeviceId: assignment.primaryLaptopDeviceId,
+      additionalDeviceIds: [...assignment.additionalDeviceIds],
+    },
+    devices: getEmployeeRegisteredDevices(catalog, assignment),
+  };
+}

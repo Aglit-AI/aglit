@@ -65,6 +65,7 @@ import {
 import { recoverConnectedWebRtcVideoElement } from './webRtcMediaElementRecovery';
 
 type WebRTCLiveStreamPlayerProps = {
+  deviceSelector?: ReactNode;
   variant?: LiveStreamWindowVariant;
   showControls?: boolean;
   stream: LiveStream;
@@ -294,6 +295,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   stream,
   rightContent,
   floatingRightContent,
+  deviceSelector,
   onBack,
   className,
   borderless = false,
@@ -1787,6 +1789,11 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           {isFullscreenLike ? <Minimize size={20} /> : <Maximize size={20} />}
         </button>
       )}
+      {deviceSelector ? (
+        <div className="absolute left-3 top-3 z-[60]" data-testid="assigned-device-control">
+          {deviceSelector}
+        </div>
+      ) : null}
       <div
         ref={interactiveContainerRef}
         data-testid="webrtc-live-stream-interactive-container"

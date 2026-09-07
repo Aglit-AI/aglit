@@ -12,6 +12,7 @@ import {
 } from '@aglit-ai/types';
 
 import { getRuntimeAPI } from '../../../api/runtime-api';
+import { AssignedStreamDeviceSelector, useAssignedStreamDevices } from './useAssignedStreamDevices';
 import { getRemoteRuntime } from '../../../config/remote-runtime';
 import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client';
 import { useAttachmentStore } from '../../../stores/attachmentStore';
@@ -215,6 +216,12 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   const previewBodyHeight = borderless ? containerHeight : containerHeight - PREVIEW_FOOTER_HEIGHT;
 
   const streamType = useMemo(() => getVisualStreamType(appId, event.type), [appId, event.type]);
+  const assignedDevices = useAssignedStreamDevices({
+    enabled: streamType === 'desktop',
+    sessionId: webRtcSignalingSessionId, agentId, workspaceId, deviceId,
+  });
+  const registeredDeviceId = assignedDevices.selectedId;
+  const selectedPeripheral = Boolean(registeredDeviceId && assignedDevices.selected?.kind !== 'laptop');
   useEffect(() => {
     setStreamRotationEnabled(false);
   }, [streamId]);
@@ -469,6 +476,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     webRtcUnavailableMessage,
     webRtcVideoRef,
   } = useWebRtcViewerState({
+    registeredDeviceId,
     sessionId,
     streamId,
   });
@@ -580,6 +588,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     }) &&
     hasInteractionContext &&
     webRtcConnected &&
+    (!registeredDeviceId || assignedDevices.selected?.capabilities.includes('pointer_input') === true) &&
     canDispatchDesktopInput;
   useEffect(() => {
     if (streamType !== 'desktop' || !shouldAttachOwnedDedicatedWebRtc) {
@@ -662,12 +671,13 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     typeInputRef,
     zoom,
   } = useWebRtcLiveStreamInteractions({
+    registeredDeviceId,
     agentId,
     appId,
     browserInteractionWindowId,
     browserTabId,
-    currentFrame: currentInteractionFrame,
-    desktopDisplayId,
+    currentFrame: selectedPeripheral ? null : currentInteractionFrame,
+    desktopDisplayId: selectedPeripheral ? null : desktopDisplayId,
     deviceId,
     hasInteractionContext,
     isPreview,
@@ -677,7 +687,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     remotePlatform: event.desktopPlatform ?? null,
     sessionId,
     streamId,
-    webrtcSessionId: webRtcSignalingSessionId,
+    webrtcSessionId: registeredDeviceId ? webRtcSessionIdRef.current : webRtcSignalingSessionId,
     streamType,
     webRtcInputReliableChannelRef,
     webRtcInputVolatileChannelRef,
@@ -727,6 +737,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   }, []);
 
   useWebRtcLiveStreamViewer({
+    registeredDeviceId,
     agentId,
     appId,
     appName,
@@ -734,8 +745,8 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     browserTabId,
     deviceId,
     desktopDisplayId,
-    speakerAudioEnabled,
-    viewerMicrophoneEnabled,
+    speakerAudioEnabled: selectedPeripheral ? false : speakerAudioEnabled,
+    viewerMicrophoneEnabled: selectedPeripheral ? false : viewerMicrophoneEnabled,
     restartNonce,
     remoteRuntimeAuthReady,
     sessionId: webRtcSignalingSessionId,
@@ -1192,7 +1203,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       isStreamRotated={streamRotationEnabled}
       keyboardPanelHost={keyboardPanelHost}
       showDesktopActionControls={showDesktopActionControls}
-      showAppPickerControl={showAppPickerControl}
+      showAppPickerControl={showAppPickerControl && !selectedPeripheral}
       microphoneEnabled={viewerMicrophoneEnabled}
       speakerEnabled={speakerAudioEnabled}
       typeInput={typeInput}
@@ -1239,6 +1250,23 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   return (
     <>
       <WebRTCLiveStreamPlayer
+        key={registeredDeviceId ?? deviceId ?? 'current-device'}
+        deviceSelector={streamType === 'desktop' ? (
+        <AssignedStreamDeviceSelector
+          devices={assignedDevices.devices}
+          selectedId={registeredDeviceId ?? deviceId}
+          error={assignedDevices.error}
+          onSelect={nextDeviceId => {
+            if (nextDeviceId === (registeredDeviceId ?? deviceId)) return;
+            setWebRtcInputReady(false);
+            setWebRtcConnected(false);
+            setWebRtcRemoteStream(null);
+            setRemoteCursorOverlay(previous => ({ ...previous, visible: false }));
+            setLiveDesktopDisplayBounds(null);
+            assignedDevices.setSelectedId(nextDeviceId);
+          }}
+        />
+      ) : undefined}
         variant={variant}
         showControls={showControls}
         stream={event}

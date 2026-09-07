@@ -26,6 +26,9 @@ export interface RemoteDesktopWebRtcIceServer {
 }
 
 export interface RemoteDesktopWebRtcSessionTarget {
+  registeredDeviceId?: string;
+  workspaceId?: string;
+  primaryLaptopDeviceId?: string;
   streamType?: RemoteDesktopWebRtcStreamType;
   appId?: string;
   appName?: string;
