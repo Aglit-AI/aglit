@@ -140,3 +140,108 @@ module.exports = {
   rewriteTartGuestBridgeUrl,
   selectSupersededMetroProxyKeys,
 };
+
+const http = require('node:http');
+const net = require('node:net');
+
+function getProxyUpstreamLocalAddress(targetHost) {
+  if (process.env.AGLIT_IOS_METRO_PROXY_UPSTREAM_LOCAL_ADDRESS) {
+    return process.env.AGLIT_IOS_METRO_PROXY_UPSTREAM_LOCAL_ADDRESS;
+  }
+  return undefined;
+}
+
+function proxyHttpRequest(req, res, targetHost, targetPort) {
+  const localAddress = getProxyUpstreamLocalAddress(targetHost);
+  const forwardedHost = req.headers.host || `${targetHost}:${targetPort}`;
+  const forwardedPort = String(req.socket.localPort || targetPort);
+  const upstreamReq = http.request(
+    {
+      host: targetHost,
+      port: targetPort,
+      ...(localAddress ? { localAddress } : {}),
+      method: req.method,
+      path: req.url,
+      headers: {
+        ...req.headers,
+        // Metro derives the bundle and HMR URLs from Host. Preserve the
+        // phone-visible USB/LAN endpoint while only routing the TCP connection
+        // to the VM; otherwise Metro leaks an unreachable VM/Tailscale address
+        // back to the physical iPhone.
+        host: forwardedHost,
+        'x-forwarded-host': forwardedHost,
+        'x-forwarded-port': forwardedPort,
+        'x-forwarded-proto': 'http',
+      },
+    },
+    upstreamRes => {
+      res.writeHead(upstreamRes.statusCode || 502, upstreamRes.headers);
+      upstreamRes.pipe(res);
+    }
+  );
+  upstreamReq.on('error', error => {
+    if (!res.headersSent) {
+      res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' });
+    }
+    res.end(`Metro proxy upstream error: ${error.message || error}`);
+  });
+  req.once('aborted', () => upstreamReq.destroy());
+  res.once('close', () => upstreamReq.destroy());
+  req.pipe(upstreamReq);
+}
+
+function proxyUpgrade(req, socket, head, targetHost, targetPort) {
+  const localAddress = getProxyUpstreamLocalAddress(targetHost);
+  const forwardedHost = req.headers.host || `${targetHost}:${targetPort}`;
+  const forwardedPort = String(req.socket.localPort || targetPort);
+  const upstream = net.connect(
+    {
+      host: targetHost,
+      port: targetPort,
+      ...(localAddress ? { localAddress } : {}),
+    },
+    () => {
+      upstream.write(
+        `${req.method} ${req.url} HTTP/${req.httpVersion}\r\n` +
+          Object.entries({
+            ...req.headers,
+            host: forwardedHost,
+            'x-forwarded-host': forwardedHost,
+            'x-forwarded-port': forwardedPort,
+            'x-forwarded-proto': 'http',
+          })
+            .map(([key, value]) => `${key}: ${Array.isArray(value) ? value.join(', ') : value}`)
+            .join('\r\n') +
+          '\r\n\r\n'
+      );
+      if (head?.length) {
+        upstream.write(head);
+      }
+      upstream.pipe(socket);
+      socket.pipe(upstream);
+    }
+  );
+  const closePair = () => {
+    socket.destroy();
+    upstream.destroy();
+  };
+  socket.once('error', closePair);
+  socket.once('close', closePair);
+  socket.once('end', closePair);
+  upstream.once('error', closePair);
+  upstream.once('close', closePair);
+  upstream.once('end', closePair);
+}
+
+function trackConnections(server) {
+  const sockets = new Set();
+  server.on('connection', socket => {
+    sockets.add(socket);
+    socket.once('close', () => sockets.delete(socket));
+  });
+  return () => {
+    for (const socket of sockets) socket.destroy();
+  };
+}
+
+Object.assign(module.exports, { proxyHttpRequest, proxyUpgrade, trackConnections });

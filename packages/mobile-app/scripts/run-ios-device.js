@@ -598,16 +598,7 @@ async function fetchWithTimeout(url, timeoutMs) {
 }
 
 async function isMetroRunning() {
-  try {
-    const res = await fetchWithTimeout(METRO_STATUS_ENDPOINT, 500);
-    if (!res.ok) {
-      return false;
-    }
-    const text = await res.text();
-    return text.includes('packager-status:running');
-  } catch {
-    return false;
-  }
+  return require('./metro-endpoint').isProjectMetroRunning(METRO_STATUS_ENDPOINT, WORKSPACE_ROOT);
 }
 
 async function ensureMetro() {
@@ -625,8 +616,16 @@ async function ensureMetro() {
   console.log(
     `[mobile-app] Starting Expo dev server (Metro) for connected devices using host "${HOST_TYPE}"…`
   );
-  const expoArgs = ['expo', 'start', '--dev-client', '--host', HOST_TYPE];
-  const metroSpawnSpec = createLowPrioritySpawn('npx', expoArgs);
+  const expoArgs = [
+    path.join(__dirname, 'start-expo.js'),
+    '--skip-build',
+    '--dev-client',
+    '--host',
+    HOST_TYPE,
+    '--port',
+    getMetroPort(),
+  ];
+  const metroSpawnSpec = createLowPrioritySpawn(process.execPath, expoArgs);
   metroProcess = spawn(metroSpawnSpec.command, metroSpawnSpec.args, {
     cwd: WORKSPACE_ROOT,
     stdio: 'inherit',
@@ -638,7 +637,11 @@ async function ensureMetro() {
     },
   });
 
-  metroProcess.on('exit', (code, signal) => {
+  metroProcess.on('exit', async (code, signal) => {
+    if (code === 0 && (await isMetroRunning())) {
+      metroStartedExternally = true;
+      return;
+    }
     if (!metroStartedExternally) {
       const reason = signal ? `${signal}` : `${code ?? 0}`;
       console.warn(`[mobile-app] Metro server exited (${reason}).`);

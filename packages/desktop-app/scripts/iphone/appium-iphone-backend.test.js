@@ -567,3 +567,58 @@ test('read-only capture can recover a broken connection within the same device',
   assert.deepEqual(await backend.executeWithRecovery('phone', { action: 'screenshot' }), { ok: true });
   assert.equal(attempts, 2);
 });
+
+test('capture timeout recovers once without replaying timed-out input', async () => {
+  for (const action of ['screenshot', 'tap']) {
+    const backend = new AppiumIphoneBackend({ bootstrapWda: async () => ({ ok: true }) });
+    let attempts = 0;
+    let recoveries = 0;
+    backend.executeOnce = async () => {
+      if (++attempts === 1) throw new Error('Appium MCP tools/call timed out after 45000ms');
+      return { ok: true };
+    };
+    backend.invalidate = async () => { recoveries++; };
+    backend.startSession = async () => {};
+    if (action === 'screenshot') {
+      assert.deepEqual(await backend.executeWithRecovery('phone', { action }), { ok: true });
+      assert.equal(attempts, 2);
+      assert.equal(recoveries, 1);
+    } else {
+      await assert.rejects(backend.executeWithRecovery('phone', { action }), /unknown.*not replayed/);
+      assert.equal(attempts, 1);
+      assert.equal(recoveries, 0);
+    }
+  }
+});
+
+test('session recovery releases the stuck transport before deleting the Appium session', async () => {
+  const calls = [];
+  const backend = new AppiumIphoneBackend({ client: {
+    callTool: async (name, args) => {
+      assert.equal(calls[0], 'stopProxy');
+      calls.push(args.action);
+    },
+  } });
+  backend.sessions.set('phone', { sessionId: 'stuck-session' });
+  backend.stopProxy = async () => { calls.push('stopProxy'); };
+  await backend.invalidate('phone', { resetProxy: true });
+  assert.deepEqual(calls, ['stopProxy', 'delete']);
+  assert.equal(backend.sessions.has('phone'), false);
+});
+
+test('WDA readiness deadline aborts a real HTTP request that never responds', async () => {
+  const http = require('node:http');
+  let requests = 0;
+  const server = http.createServer(() => { requests++; });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const backend = new AppiumIphoneBackend({});
+  const started = Date.now();
+  try {
+    await assert.rejects(backend.waitForWda(server.address().port, 200), /did not become ready/);
+    assert.ok(Date.now() - started < 1500, 'readiness must not wait for the HTTP default timeout');
+    assert.equal(requests, 1);
+  } finally {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  }
+});

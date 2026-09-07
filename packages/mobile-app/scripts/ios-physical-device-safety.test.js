@@ -3,10 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 
-const {
-  listPhysicalIosDevices,
-  selectPhysicalIosDevice,
-} = require('./ios-physical-device-safety');
+const { listPhysicalIosDevices, selectPhysicalIosDevice } = require('./ios-physical-device-safety');
 
 const packageRoot = path.resolve(__dirname, '..');
 const repoRoot = path.resolve(packageRoot, '..', '..');
@@ -16,7 +13,13 @@ test('all default iOS scripts are Metro-only or use the physical-device runner',
   for (const name of ['start', 'dev', 'dev:prod', 'dev:client', 'dev:go']) {
     assert.match(pkg.scripts[name], /start-expo\.js .*--skip-build/);
   }
-  for (const name of ['build:ios', 'ios', 'ios:device', 'ios:device:physical', 'ios:device:native']) {
+  for (const name of [
+    'build:ios',
+    'ios',
+    'ios:device',
+    'ios:device:physical',
+    'ios:device:native',
+  ]) {
     assert.match(pkg.scripts[name], /run-ios-device\.js/);
     assert.doesNotMatch(pkg.scripts[name], /expo run:ios/);
   }
@@ -52,7 +55,8 @@ test('the Metro entry point contains no iOS simulator command path', () => {
   assert.doesNotMatch(source, /xcrun\s+simctl/);
   assert.doesNotMatch(source, /open\s+-a\s+Simulator/);
   assert.doesNotMatch(source, /expo\s+run:ios/);
-  assert.match(source, /\['ignore', 'inherit', 'inherit'\]/);
+  assert.match(source, /\['ignore', 'pipe', 'inherit'\]/);
+  assert.match(source, /child\.stdout\.pipe\(process\.stdout\)/);
 });
 
 test('the physical iPhone launch bypasses Metro manifests that advertise localhost', () => {
@@ -64,10 +68,7 @@ test('the physical iPhone launch bypasses Metro manifests that advertise localho
   assert.match(source, /hostBridgeDevClientServerUrl/);
   assert.match(source, /\.expo\/\.virtual-metro-entry\.bundle/);
   assert.match(source, /transform\.routerRoot', 'app'/);
-  assert.match(
-    appDelegate,
-    /if AglitAIInitialDevClientURL\(\) != nil \{\s*return bundleURL\(\)/
-  );
+  assert.match(appDelegate, /if AglitAIInitialDevClientURL\(\) != nil \{\s*return bundleURL\(\)/);
   assert.match(appDelegate, /return bridge\.bundleURL \?\? bundleURL\(\)/);
 });
 

@@ -51,7 +51,7 @@ const parseActiveBundleId = source =>
   String(source || '').match(/XCUIElementTypeApplication[^>]*\sbundleId="([^"]+)"/)?.[1] || null;
 
 const isRecoverableSessionError = error =>
-  /fetch failed|ECONNRESET|ECONNREFUSED|socket|connection (?:closed|reset)|invalid session|session (?:does not exist|not found)|could not proxy command/i.test(
+  /fetch failed|ECONNRESET|ECONNREFUSED|socket|connection (?:closed|reset)|invalid session|session (?:does not exist|not found)|could not proxy command|timed out|timeout|aborted/i.test(
     error?.message || String(error)
   );
 
@@ -280,7 +280,10 @@ class AppiumIphoneBackend {
     let lastError = null;
     while (Date.now() - startedAt < timeoutMs) {
       try {
-        const response = await fetch(`http://127.0.0.1:${port}/status`);
+        const remainingMs = Math.max(1, timeoutMs - (Date.now() - startedAt));
+        const response = await fetch(`http://127.0.0.1:${port}/status`, {
+          signal: AbortSignal.timeout(Math.min(1_500, remainingMs)),
+        });
         if (response.ok) {
           const payload = await response.json();
           if (payload?.value?.ready === true) return payload;
@@ -288,7 +291,8 @@ class AppiumIphoneBackend {
       } catch (error) {
         lastError = error;
       }
-      await sleep(150);
+      const remainingMs = timeoutMs - (Date.now() - startedAt);
+      if (remainingMs > 0) await sleep(Math.min(150, remainingMs));
     }
     throw new Error(`WDA proxy did not become ready: ${lastError?.message || 'timeout'}`);
   }
@@ -298,6 +302,7 @@ class AppiumIphoneBackend {
     try {
       await fetch(`http://127.0.0.1:${port}/session/${encodeURIComponent(sessionId)}`, {
         method: 'DELETE',
+        signal: AbortSignal.timeout(5_000),
       });
     } catch {
       // WDA may close the response socket after deleting a session. Readiness below is authoritative.
@@ -385,6 +390,10 @@ class AppiumIphoneBackend {
   async invalidate(udid, options = {}) {
     const existing = this.sessions.get(udid);
     this.sessions.delete(udid);
+    // Release a hung WDA request before queueing Appium session deletion behind it.
+    if (options.resetProxy) {
+      await this.stopProxy(udid);
+    }
     if (existing) {
       try {
         await this.client.callTool('appium_session_management', {
@@ -394,9 +403,6 @@ class AppiumIphoneBackend {
       } catch {
         // A dead Appium session is repaired by the next ensureSession call.
       }
-    }
-    if (options.resetProxy) {
-      await this.stopProxy(udid);
     }
   }
 

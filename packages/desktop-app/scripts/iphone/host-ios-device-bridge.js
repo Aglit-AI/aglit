@@ -11,7 +11,7 @@
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const http = require('node:http');
-const net = require('node:net');
+const { proxyHttpRequest, proxyUpgrade, trackConnections } = require('./iphone-bridge-reliability');
 const os = require('node:os');
 const path = require('node:path');
 const { pipeline } = require('node:stream/promises');
@@ -101,9 +101,6 @@ const STREAM_FIRST_FRAME_TIMEOUT_MS = Number.parseInt(
   process.env.AGLIT_IOS_STREAM_FIRST_FRAME_TIMEOUT_MS || '25000',
   10
 );
-const SCREENSHOT_CACHE_DIR =
-  process.env.AGLIT_IOS_SCREENSHOT_CACHE_DIR ||
-  path.join(os.homedir(), 'Library', 'Application Support', 'Aglit AI', 'host-ios-bridge', 'cache');
 const METRO_PROXY_STATE_PATH =
   process.env.AGLIT_IOS_METRO_PROXY_STATE_PATH ||
   path.join(
@@ -631,7 +628,10 @@ async function closeMetroProxyState(proxyKey, state) {
     metroProxyStates.delete(proxyKey);
   }
   if (!state.server?.listening) return;
-  await new Promise(resolve => state.server.close(resolve));
+  await new Promise(resolve => {
+    state.server.close(resolve);
+    state.closeConnections();
+  });
 }
 
 function serializableMetroProxyConfigurations() {
@@ -697,85 +697,6 @@ async function validateMetroProxyState(state) {
   if (activeTunnelHost !== state.listenHost) return false;
   return await validateMetroUpstreamFromHost(state.targetHost, state.targetPort);
 }
-function getProxyUpstreamLocalAddress(targetHost) {
-  if (process.env.AGLIT_IOS_METRO_PROXY_UPSTREAM_LOCAL_ADDRESS) {
-    return process.env.AGLIT_IOS_METRO_PROXY_UPSTREAM_LOCAL_ADDRESS;
-  }
-  return undefined;
-}
-
-function proxyHttpRequest(req, res, targetHost, targetPort) {
-  const localAddress = getProxyUpstreamLocalAddress(targetHost);
-  const forwardedHost = req.headers.host || `${targetHost}:${targetPort}`;
-  const forwardedPort = String(req.socket.localPort || targetPort);
-  const upstreamReq = http.request(
-    {
-      host: targetHost,
-      port: targetPort,
-      ...(localAddress ? { localAddress } : {}),
-      method: req.method,
-      path: req.url,
-      headers: {
-        ...req.headers,
-        // Metro derives the bundle and HMR URLs from Host. Preserve the
-        // phone-visible USB/LAN endpoint while only routing the TCP connection
-        // to the VM; otherwise Metro leaks an unreachable VM/Tailscale address
-        // back to the physical iPhone.
-        host: forwardedHost,
-        'x-forwarded-host': forwardedHost,
-        'x-forwarded-port': forwardedPort,
-        'x-forwarded-proto': 'http',
-      },
-    },
-    upstreamRes => {
-      res.writeHead(upstreamRes.statusCode || 502, upstreamRes.headers);
-      upstreamRes.pipe(res);
-    }
-  );
-  upstreamReq.on('error', error => {
-    if (!res.headersSent) {
-      res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' });
-    }
-    res.end(`Metro proxy upstream error: ${error.message || error}`);
-  });
-  req.pipe(upstreamReq);
-}
-
-function proxyUpgrade(req, socket, head, targetHost, targetPort) {
-  const localAddress = getProxyUpstreamLocalAddress(targetHost);
-  const forwardedHost = req.headers.host || `${targetHost}:${targetPort}`;
-  const forwardedPort = String(req.socket.localPort || targetPort);
-  const upstream = net.connect(
-    {
-      host: targetHost,
-      port: targetPort,
-      ...(localAddress ? { localAddress } : {}),
-    },
-    () => {
-      upstream.write(
-        `${req.method} ${req.url} HTTP/${req.httpVersion}\r\n` +
-          Object.entries({
-            ...req.headers,
-            host: forwardedHost,
-            'x-forwarded-host': forwardedHost,
-            'x-forwarded-port': forwardedPort,
-            'x-forwarded-proto': 'http',
-          })
-            .map(([key, value]) => `${key}: ${Array.isArray(value) ? value.join(', ') : value}`)
-            .join('\r\n') +
-          '\r\n\r\n'
-      );
-      if (head?.length) {
-        upstream.write(head);
-      }
-      upstream.pipe(socket);
-      socket.pipe(upstream);
-    }
-  );
-  upstream.on('error', () => {
-    socket.destroy();
-  });
-}
 
 async function startMetroProxyUnlocked(payload) {
   const targetHost = String(payload.targetHost || '').trim();
@@ -828,6 +749,8 @@ async function startMetroProxyUnlocked(payload) {
     existingState.targetPort = targetPort;
     existingState.advertisedHost = advertisedHost;
     existingState.url = url;
+    // Existing HMR sockets belong to the old upstream. Let clients reconnect.
+    if (retargeted) existingState.closeConnections();
     persistMetroProxyConfigurations();
     return {
       ok: true,
@@ -879,6 +802,7 @@ async function startMetroProxyUnlocked(payload) {
   const proxyServer = http.createServer((req, res) =>
     proxyHttpRequest(req, res, state.targetHost, state.targetPort)
   );
+  state.closeConnections = trackConnections(proxyServer);
   proxyServer.on('upgrade', (req, socket, head) =>
     proxyUpgrade(req, socket, head, state.targetHost, state.targetPort)
   );
@@ -991,35 +915,10 @@ async function stopMetroProxy(payload) {
   });
 }
 
-function safeCacheUdid(udid) {
-  return String(udid || '').replace(/[^a-zA-Z0-9._-]/g, '_');
-}
-
-function screenshotCachePath(udid) {
-  return path.join(SCREENSHOT_CACHE_DIR, `${safeCacheUdid(udid)}.json`);
-}
-
 function loadScreenshotCache(udid) {
-  const memoryCache = screenshotCacheByUdid.get(udid);
-  if (memoryCache?.pngBase64) {
-    return memoryCache;
-  }
-  try {
-    const raw = fs.readFileSync(screenshotCachePath(udid), 'utf8');
-    const parsed = JSON.parse(raw);
-    if (
-      parsed &&
-      typeof parsed.pngBase64 === 'string' &&
-      parsed.pngBase64.length > 0 &&
-      typeof parsed.at === 'number'
-    ) {
-      screenshotCacheByUdid.set(udid, parsed);
-      return parsed;
-    }
-  } catch {
-    // Cold start without a persisted frame is normal.
-  }
-  return null;
+  // Live video is ephemeral. After a restart, acquire a fresh device frame.
+  // Session proof persistence belongs to the caller, not the capture loop.
+  return screenshotCacheByUdid.get(udid) ?? null;
 }
 
 function getScreenshotCacheAgeMs(cacheEntry) {
@@ -1035,25 +934,21 @@ function isFreshScreenshotCache(cacheEntry) {
   );
 }
 
-function persistScreenshotCache(udid, cacheEntry) {
-  try {
-    fs.mkdirSync(SCREENSHOT_CACHE_DIR, { recursive: true });
-    fs.writeFileSync(screenshotCachePath(udid), JSON.stringify(cacheEntry), 'utf8');
-  } catch (error) {
-    console.warn('[host-ios-device-bridge] Failed to persist screenshot cache:', error);
-  }
-}
-
-function withTimeout(promise, timeoutMs, label) {
+async function withTimeout(promise, timeoutMs, label) {
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
     return promise;
   }
-  return Promise.race([
-    promise,
-    new Promise((_, reject) => {
-      setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs);
-    }),
-  ]);
+  let timer;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function refreshScreenshotCache(udid) {
@@ -1098,6 +993,38 @@ async function getDisplayInfo(udid) {
     // Keep the raw output in the returned payload below.
   }
   return { ...resultPayload(result), info };
+}
+
+// CoreDevice panel dimensions/scale are hardware properties, not the current
+// app orientation. Reuse them for input; diagnostics above still read fresh.
+// Never retain failures or start a Python subprocess for every pointer packet.
+const inputDisplayInfoByUdid = new Map();
+async function getInputDisplayInfo(udid) {
+  const now = Date.now();
+  for (const [key, entry] of inputDisplayInfoByUdid) {
+    if (now - entry.at >= 300_000) inputDisplayInfoByUdid.delete(key);
+  }
+  const existing = inputDisplayInfoByUdid.get(udid);
+  if (existing) return existing.promise;
+  if (inputDisplayInfoByUdid.size >= 32) {
+    inputDisplayInfoByUdid.delete(inputDisplayInfoByUdid.keys().next().value);
+  }
+  const entry = { at: now, promise: null };
+  entry.promise = getDisplayInfo(udid).then(result => {
+    const displays = result.info?.displays;
+    const primary = displays?.find(display => display.primary) || displays?.[0];
+    const size = primary?.nativeSize || primary?.currentMode?.size;
+    if (!result.ok || !size?.every(value => Number.isFinite(value) && value > 0) ||
+        size.length !== 2 || !(Number(primary.pointScale) > 0)) {
+      if (inputDisplayInfoByUdid.get(udid) === entry) inputDisplayInfoByUdid.delete(udid);
+    }
+    return result;
+  }, error => {
+    if (inputDisplayInfoByUdid.get(udid) === entry) inputDisplayInfoByUdid.delete(udid);
+    throw error;
+  });
+  inputDisplayInfoByUdid.set(udid, entry);
+  return entry.promise;
 }
 
 async function pressHidButton(udid, button) {
@@ -1761,7 +1688,7 @@ async function toWdaPointCoordinates(udid, x, y, coordinateSpaceWidth, coordinat
   if (!Number.isFinite(numericX) || !Number.isFinite(numericY)) {
     throw new Error('tap requires numeric x and y coordinates');
   }
-  const display = await getDisplayInfo(udid);
+  const display = await getInputDisplayInfo(udid);
   const primary =
     display.info?.displays?.find(candidate => candidate.primary) || display.info?.displays?.[0];
   const nativeSize = primary?.nativeSize || primary?.currentMode?.size || [0, 0];
@@ -3238,14 +3165,14 @@ async function screenshot(payload) {
           error: result?.error || 'Appium did not return an iPhone screenshot',
         };
       }
-      const outputPath =
-        payload.outputPath || path.join(os.tmpdir(), `aglit-iphone-${Date.now()}-screenshot.png`);
-      fs.mkdirSync(path.dirname(outputPath), { recursive: true });
-      fs.writeFileSync(outputPath, Buffer.from(result.pngBase64, 'base64'));
+      const outputPath = payload.outputPath;
+      if (outputPath) {
+        fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+        fs.writeFileSync(outputPath, Buffer.from(result.pngBase64, 'base64'));
+      }
       const cacheEntry = { at: Date.now(), pngBase64: result.pngBase64, backend: 'appium-mcp' };
       screenshotCacheByUdid.set(udid, cacheEntry);
-      persistScreenshotCache(udid, cacheEntry);
-      return { ...result, outputPath };
+      return { ...result, ...(outputPath ? { outputPath } : {}) };
     } catch (error) {
       return {
         ok: false,

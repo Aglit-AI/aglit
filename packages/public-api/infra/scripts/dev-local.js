@@ -764,21 +764,10 @@ function resolveLocalAppHostUpstream(pathname, headers = {}, rawUrl = pathname, 
     normalizedPathname === '/devices' ||
     normalizedPathname.startsWith('/devices/')
   ) {
-    // Serve local page navigations from Vite so the remote UI gets the same HMR loop as the
-    // desktop UI. Browser reloads and restored tabs do not consistently retain navigation
-    // hint headers, so safe document-route methods must remain deterministic without them.
-    // Data/API mutations remain on the Public API worker.
-    const normalizedMethod = String(method || 'GET').toUpperCase();
-    const isRemoteUiRoute =
-      normalizedPathname === '/remote-access' ||
-      (normalizedPathname.startsWith('/remote-access/') &&
-        !normalizedPathname.startsWith('/remote-access/api/')) ||
-      normalizedPathname === '/devices' ||
-      normalizedPathname.startsWith('/devices/');
-    return isRemoteUiRoute &&
-      (isDocumentNavigation || normalizedMethod === 'GET' || normalizedMethod === 'HEAD')
-      ? desktopViteTarget()
-      : { host: '127.0.0.1', port: LOCAL_PUBLIC_API_PORT };
+    // Page entry must cross the same authentication/scope boundary as production.
+    // The worker serves the local Vite shell only after authorizing the request;
+    // sending document GETs directly to Vite bypasses that boundary entirely.
+    return { host: '127.0.0.1', port: LOCAL_PUBLIC_API_PORT };
   }
 
   if (isExplicitDesktopViteRequest(normalizedPathname)) {
@@ -2350,7 +2339,7 @@ async function main() {
     console.log('\nShutting down workers...');
     localSubdomainHostProxy.close();
     children.forEach(child => {
-      child.kill('SIGINT');
+      killProcessTree(child.pid);
     });
     clearPublicApiDevLock();
     process.exit(0);
@@ -2361,7 +2350,7 @@ async function main() {
     console.log('\nShutting down workers...');
     localSubdomainHostProxy.close();
     children.forEach(child => {
-      child.kill('SIGTERM');
+      killProcessTree(child.pid);
     });
     clearPublicApiDevLock();
     process.exit(0);

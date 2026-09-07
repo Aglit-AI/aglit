@@ -14,12 +14,11 @@ const { spawn, execSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const net = require('node:net');
+const { isProjectMetroRunning } = require('./metro-endpoint');
 
 const crypto = require('node:crypto');
 const { ensureJavaHome } = require('./resolve-java');
-const {
-  applyInitialSharedEndpointOverrides,
-} = require('./initial-remote-surface-override');
+const { applyInitialSharedEndpointOverrides } = require('./initial-remote-surface-override');
 
 const projectRoot = path.resolve(__dirname, '..');
 const repoRoot = path.resolve(projectRoot, '..', '..');
@@ -387,50 +386,6 @@ function isPortAvailable(port) {
   });
 }
 
-function killPortOnWindows(port) {
-  if (process.platform !== 'win32') {
-    return false;
-  }
-  try {
-    const psScript = [
-      `$port = ${port};`,
-      '$conns = Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue;',
-      '$pids = @();',
-      'foreach ($conn in $conns) { $pids += $conn.OwningProcess }',
-      '$pids | Sort-Object -Unique | ForEach-Object {',
-      '  try {',
-      '    Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue;',
-      '  } catch {}',
-      '}',
-    ].join(' ');
-    execSync(`powershell -NoProfile -Command "${psScript.replace(/"/g, '\\"')}"`, {
-      stdio: 'ignore',
-    });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function cleanupMetroPortsOnWindows(ports) {
-  if (process.platform !== 'win32') {
-    return;
-  }
-  ports.forEach(port => killPortOnWindows(port));
-}
-
-async function pickExpoPort(preferredPort = 8081, fallbackPorts = [8082, 8083, 8084]) {
-  if (await isPortAvailable(preferredPort)) {
-    return preferredPort;
-  }
-  for (const port of fallbackPorts) {
-    if (await isPortAvailable(port)) {
-      return port;
-    }
-  }
-  return preferredPort;
-}
-
 const hasArgValue = (args, flag) => args.some(arg => arg === flag || arg.startsWith(`${flag}=`));
 
 const readArgValue = (args, flag) => {
@@ -454,31 +409,14 @@ const isLocalMetroHost = host => {
 };
 
 async function configureMetroEndpoint(env, expoArgs, filteredArgs) {
-  if (hasArgValue(filteredArgs, '--port')) {
-    return;
+  const explicitPort = readArgValue(filteredArgs, '--port');
+  const port = Number(explicitPort || env.EXPO_DEV_SERVER_PORT || env.RCT_METRO_PORT || '8081');
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error(`Invalid Metro port: ${explicitPort || port}`);
   }
-
-  const desiredPort = Number.parseInt(env.EXPO_DEV_SERVER_PORT || env.RCT_METRO_PORT || '8081', 10);
-  const preferredPort = Number.isFinite(desiredPort) ? desiredPort : 8081;
-  const port =
-    process.platform === 'win32'
-      ? preferredPort
-      : await pickExpoPort(preferredPort, [8082, 8083, 8084, 8085, 8086]);
-
-  if (process.platform === 'win32') {
-    cleanupMetroPortsOnWindows([port]);
-    const available = await isPortAvailable(port);
-    if (!available) {
-      console.error(
-        `[mobile-app] Metro port ${port} is still in use. Close other Metro instances and retry.`
-      );
-      process.exit(1);
-    }
-  }
-
   env.EXPO_DEV_SERVER_PORT = String(port);
   env.RCT_METRO_PORT = String(port);
-  expoArgs.push('--port', String(port));
+  if (!hasArgValue(filteredArgs, '--port')) expoArgs.push('--port', String(port));
 
   const explicitHost = readArgValue(filteredArgs, '--host');
   if (!explicitHost) {
@@ -1201,7 +1139,10 @@ const hasExpoTunnelHostArg = args => {
     if (arg === '--host' && normalizeHostArgValue(args[index + 1]) === 'tunnel') {
       return true;
     }
-    if (arg.startsWith('--host=') && normalizeHostArgValue(arg.slice('--host='.length)) === 'tunnel') {
+    if (
+      arg.startsWith('--host=') &&
+      normalizeHostArgValue(arg.slice('--host='.length)) === 'tunnel'
+    ) {
       return true;
     }
   }
@@ -1287,9 +1228,7 @@ const allowManagedNativeMobile = truthyEnv(process.env.AGLIT_MANAGED_MOBILE_NATI
 
 if (managedRemoteVmMode && useDevClient && !skipBuild && !allowManagedNativeMobile) {
   skipBuild = true;
-  console.log(
-    '[mobile-app] Managed remote VM detected; starting Metro only.'
-  );
+  console.log('[mobile-app] Managed remote VM detected; starting Metro only.');
 }
 
 // On Windows, default to Android if no explicit platform was chosen.
@@ -1527,24 +1466,36 @@ async function startExpo() {
 
   // Avoid interactive port prompts and Expo free-port scans in local dev.
   await configureMetroEndpoint(env, expoArgs, filteredArgs);
-
-  if (process.platform === 'win32') {
-    if (!process.env.AGLIT_EXPO_KEEP_CI) {
-      delete env.CI;
-    } else if (!env.CI) {
-      env.CI = '1';
+  const metroPort = Number(env.EXPO_DEV_SERVER_PORT);
+  if (await isProjectMetroRunning(`http://127.0.0.1:${metroPort}`, projectRoot)) {
+    console.log(`[mobile-app] Reusing this workspace's Metro on port ${metroPort}.`);
+    if (targetAndroid) {
+      const emulator = getRunningAndroidEmulator();
+      if (emulator)
+        launchAndroidDevClient(emulator.id, metroPort, env.EXPO_DEV_SERVER_HOST || 'localhost');
     }
+    return;
   }
+  if (!(await isPortAvailable(metroPort))) {
+    throw new Error(
+      `Metro port ${metroPort} is occupied but is not a healthy Metro for ${projectRoot}. Restore that server or explicitly choose a port; no process was stopped.`
+    );
+  }
+  // CI disables Metro's file watcher. Keep HMR enabled; piped stdout below
+  // makes Expo non-interactive without changing its development behavior.
+  delete env.CI;
 
   const command = process.platform === 'win32' ? 'npx.cmd' : 'npx';
   const child = spawn(command, expoArgs, {
     cwd: projectRoot,
     // Expo binds the `i` key to launching Simulator even without an iOS flag.
     // Disconnect iOS Metro stdin while preserving stdout/HMR file watching.
-    stdio: targetAndroid ? 'inherit' : ['ignore', 'inherit', 'inherit'],
+    stdio: ['ignore', 'pipe', 'inherit'],
     env,
     shell: false,
   });
+
+  child.stdout.pipe(process.stdout);
 
   const stopChild = signal => {
     if (child.exitCode !== null || child.killed) {
