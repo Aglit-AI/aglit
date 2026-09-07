@@ -72,6 +72,18 @@ stateDiagram-v2
     end note
 ```
 
+## Workspace chat visibility
+
+Authentication and workspace authorization happen before chat history reaches the desktop runtime.
+After that boundary succeeds, chats are shared workspace records: every authenticated subscriber
+authorized for the same workspace and agent can list and open them, regardless of which subscriber
+created the session. The desktop chat list therefore applies `workspaceId` filtering without an
+additional creator-email filter. Unscoped history queries may retain creator-email filtering.
+
+Notification recipients and chat participant labels are presentation and delivery metadata; they
+do not grant workspace access. Knowing a `workspaceId`, `sessionId`, or participant email never
+bypasses the consolidated remote-scope middleware.
+
 ## Realtime source authorization
 
 The transport authorization key is `deviceId + streamId`. Chat, workspace, and agent values are

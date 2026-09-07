@@ -332,6 +332,21 @@ const getLocalMainServerUrl = (): string => {
   return `http://127.0.0.1:${port}`;
 };
 
+export const resolveWorkspaceChatHistoryUserEmailFilter = (params: {
+  workspaceId?: string;
+  remoteAuthUserEmail?: string;
+}): string | undefined => {
+  // The consolidated remote-access boundary has already authenticated the caller and authorized
+  // the workspace before this handler runs. Within that scope, chats are shared workspace records,
+  // so filtering by the email that created a chat would hide it from other authorized subscribers.
+  if (params.workspaceId?.trim()) {
+    return undefined;
+  }
+
+  const normalizedEmail = params.remoteAuthUserEmail?.trim().toLowerCase();
+  return normalizedEmail || undefined;
+};
+
 export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: BaseRouterConfig) {
   // ===========================================
   // Resolve all dependencies from container (deps allows overrides for testing)
@@ -1523,6 +1538,10 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           ? req.query.remoteAuthUserEmail.trim()
           : undefined;
       const workspaceId = extractWorkspaceIdFromRequest(req) ?? undefined;
+      const historyUserEmailFilter = resolveWorkspaceChatHistoryUserEmailFilter({
+        workspaceId,
+        remoteAuthUserEmail,
+      });
 
       const result = await chatHistoryService.getRecentConversations({
         ...(agentId ? { agentId } : {}),
@@ -1534,7 +1553,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         includeMessages: false,
         includeToolExecutions: false,
         includeHidden,
-        ...(remoteAuthUserEmail ? { remoteAuthUserEmail } : {}),
+        ...(historyUserEmailFilter ? { remoteAuthUserEmail: historyUserEmailFilter } : {}),
       });
 
       const durableRuns = await container.resolve(DurableTaskRuntimeStore).list(500);

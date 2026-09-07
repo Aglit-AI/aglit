@@ -455,6 +455,26 @@ function extractOptionalQueryString(value: unknown): string | null {
   return null;
 }
 
+function extractToolWorkspaceIds(req: RemoteAccessRequest): string[] {
+  const args = req.body?.params?.arguments;
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return [];
+  return [args.workspace_id, args.workspaceId]
+    .map(extractOptionalQueryString)
+    .filter((value): value is string => Boolean(value));
+}
+
+function hasConflictingToolWorkspace(req: RemoteAccessRequest): boolean {
+  const toolScopes = extractToolWorkspaceIds(req);
+  if (!toolScopes.length) return false;
+  const scopes = [
+    ...toolScopes,
+    extractOptionalQueryString(req.params?.workspaceId),
+    extractOptionalQueryString(req.query?.workspaceId),
+    extractOptionalQueryString(req.body?.workspaceId),
+  ].filter(Boolean);
+  return new Set(scopes).size > 1;
+}
+
 function extractRequestedWorkspaceId(req: RemoteAccessRequest): string | null {
   const fromParams = extractOptionalQueryString(
     (req.params as Record<string, unknown> | undefined)?.workspaceId
@@ -475,6 +495,9 @@ function extractRequestedWorkspaceId(req: RemoteAccessRequest): string | null {
       return fromBody;
     }
   }
+
+  const toolWorkspaceId = extractToolWorkspaceIds(req)[0];
+  if (toolWorkspaceId) return toolWorkspaceId;
 
   const refererHeader = normalizeHeaderValue(req.headers?.referer);
   if (refererHeader) {
@@ -1081,6 +1104,9 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       let agentId: string | null = null;
       const usedDemoAgentFallback = false;
 
+      if (hasConflictingToolWorkspace(req)) {
+        return res.status(403).json({ error: 'Conflicting workspace scope.' });
+      }
       let requestedWorkspaceId = extractRequestedWorkspaceId(req);
       let requestedDeviceId = extractRequestedDeviceId(req);
       let resolvedWorkspaceAgentId: string | null = null;
@@ -2069,6 +2095,8 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
 export const mcpSecurity = createRemoteAccessSecurityMiddleware('mcp');
 
 export const __testOnly__ = {
+  extractRequestedWorkspaceId,
+  hasConflictingToolWorkspace,
   extractExplicitBodyAgentId,
   extractScopedRemoteBrowserRouteIds,
   getTrustedWorkspaceEmailSessionIdentity,

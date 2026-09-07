@@ -49,6 +49,17 @@ const { AgentManagementService } = require('../services/agent/agent-management-s
 const { getManagedResourcesSnapshot } = require('../services/workspace/workspace-service');
 
 describe('remote-api-access-security-middleware workspace email session identity', () => {
+  it('uses nested tool workspace scope and rejects conflicting explicit scopes', () => {
+    const request = {
+      params: {}, query: {}, headers: {},
+      body: { params: { name: 'p1_task', arguments: { action: 'get_reviewers', workspace_id: 'workspace-a' } } },
+    };
+    expect(__testOnly__.extractRequestedWorkspaceId(request)).toBe('workspace-a');
+    expect(__testOnly__.hasConflictingToolWorkspace(request)).toBe(false);
+    expect(__testOnly__.hasConflictingToolWorkspace({ ...request, query: { workspaceId: 'workspace-b' } })).toBe(true);
+    expect(__testOnly__.hasConflictingToolWorkspace({ ...request, params: { workspaceId: 'workspace-b' } })).toBe(true);
+    expect(__testOnly__.hasConflictingToolWorkspace({ ...request, body: { ...request.body, workspaceId: 'workspace-b' } })).toBe(true);
+  });
   it('treats root-agent and assistant as placeholders for workspace-scoped remote chats', () => {
     expect(__testOnly__.isPlaceholderRemoteAgentId('root-agent')).toBe(true);
     expect(__testOnly__.isPlaceholderRemoteAgentId(' assistant ')).toBe(true);
