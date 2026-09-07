@@ -625,3 +625,29 @@ still refreshes its options. Local real reload showed two workspace GETs and one
 sync request, versus the earlier seven-plus GETs and three syncs. This reduces
 fan-out but the remaining individual GETs still measured 2358–2568 ms, so it is
 not an end-to-end latency success. Evidence: `/tmp/aglit-workspace-read-proof-2.json`.
+
+Canary rollout completed: device `6274c588cc041450`, generation
+`deploy-20260907-031906-dev-base`, runtime fingerprint `68a3c207e2bc`.
+Web follow-up `1ba9c70c8` deployed with public worker version
+`5df851b5-bb77-4c52-a38c-39951300c533`. The publisher was restarted once through
+the authenticated localhost SDK after the new worker could persist its capability.
+Production confirmed `per-viewer`, both channels open, and input delivery ready.
+
+Warm production reload: first advancing video 6776 ms; tool requests 143–411 ms;
+workspace GETs 585–1082 ms; chat reads 926–2098 ms. Push registration remained
+5307 ms. Native localhost reads measured 73 ms for workspaces and 23 ms for the
+same chat, so remaining remote delay needs transport/auth/hydration investigation.
+Evidence: `/tmp/aglit-canary-warm-proof.json`; no ten-client success is claimed.
+Production wheel proof overlapped another active viewer and contains broadcast
+ACKs, so it is not a clean isolated scrolling-latency measurement. The owned
+background viewer was closed after the check.
+
+Deployment continuity remains incomplete for supervisor upgrades. The deployed
+script detected a changed supervisor fingerprint, called restart-supervisor, then
+booted out/reloaded its LaunchAgent. The restart endpoint preserves generations
+and attempts to retain the connector, but closes the stable HTTP listener; the
+connector is spawned without detachment and the installed LaunchAgent lacks
+AbandonProcessGroup. App-generation promotion alone preserves the supervisor.
+Do not claim zero-downtime supervisor upgrades. A transport service with a lifecycle
+independent from runtime/controller upgrades is the durable boundary; do not hide
+this by reporting the new controller fingerprint while continuing to run old code.
