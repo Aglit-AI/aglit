@@ -218,3 +218,44 @@ Local hosted chat rendered, but its stream was initially routed to packaged port
 the tmux environment supplied a stale explicit origin. Restarting the owned dev stack with
 `AGLIT_LOCAL_REMOTE_ACCESS_ORIGIN=http://127.0.0.1:55218` and matching port corrected the
 runtime/proxy configuration. No persistent startup guard was added in this rollout.
+
+### Terminal asset follow-up
+
+The reported `terminal-b832f9d5-bbf6-443b-831f-a78a8cff227c.ansi` in session
+`3626cfa2-4eed-4791-af14-eb29a308448f` exists in legacy session storage and is 194 bytes.
+The actual authenticated production chat was inspected in the existing Chrome profile. Reads
+through its loaded runtime client returned 200: 2,625 ms initially, 14–21 ms for three repeated
+concurrent reads, and 725 ms with an explicit cache-busting query and `cache: no-store`.
+Repeated reads may benefit from browser caching and must not be treated as cold network timings.
+A matching Cloudflare tail event reported 385 ms wall time and 6 ms CPU. The reported 20-second
+terminal delay was not reproduced in these samples.
+
+The trace confirms session assets forward both signed worker identity and an OAuth user token.
+The consolidated device middleware had an `else if (token)` branch that could reverify this token
+with Google even after a trusted workspace/owner session established identity. Commit `d95121a71`
+guards that branch with `!authenticatedViaOAuth`, coalesces identical pending Google verification,
+and bounds Google requests to five seconds. Existing signature failures, session validation and
+scope authorization remain in place; verification failure does not grant access. Focused API
+type checking passed. This fixes a concrete redundant network path, but it is not yet evidence
+that this path caused the user's 20-second sample.
+
+The auth follow-up was deployed to Agle as `deploy-20260906-230123-dev-base`, fingerprint
+`d34c9082a020`. The managed deploy restarted the supervisor and recorded five failed health
+samples before reporting recovery. User then reported broad 5xxs. Actual browser evidence
+confirmed thumbnail 522s around 10.5 seconds and WebRTC data-channel establish 502s around
+5.2 seconds. Supervisor logs showed origin connection resets, 5-second auth timeouts and
+30-second chat/agent timeouts. A successful health endpoint was therefore insufficient proof
+of post-rollout application readiness.
+
+During recovery, direct runtime health was 2 ms, chat lists 57 ms, and workspaces 27 ms.
+A native runtime sample showed the event loop mostly waiting, not blocking in FTS. Cloudflared
+metrics showed four active HTTP/2 tunnel connections and 20 concurrent requests; socket counts
+showed 21 supervisor connections to the remote runtime, below the ordinary pool's 128 slots.
+The tunnel recorded 20 origin 504s and 99 proxy errors since restart. These snapshots do not
+prove earlier queues were empty, but do not support increasing connection caps or blaming
+router bandwidth. The reported ANSI payload is only 194 bytes.
+
+The same authenticated background page subsequently recovered: live 1440-pixel-wide video
+advanced to 241.033 seconds, with no recorded 5xx resource starts in its final 60-second window.
+The exact owned viewer was closed. No further restart was performed during that recovery.
+The original intermittent terminal delay and rollout readiness failure remain open issues.
