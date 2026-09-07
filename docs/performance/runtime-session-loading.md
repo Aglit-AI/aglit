@@ -898,3 +898,5 @@ sequenceDiagram
         Deploy->>Supervisor: Read exact generation status (no POST replay)
     end
 ```
+
+Full-bundle packaging must unpack both `sqlite-storage-worker.cjs` and its `sqlite-task-list-index.cjs` dependency. Fast runtime payloads already carried both; the full bundle previously left the index in ASAR, invisible to the standalone Node worker. Exact packaged worker startup is required before retrying fleet installation.
