@@ -848,3 +848,11 @@ range published the first 100 tasks at 2,627 ms (first request 2,396 ms, followi
 ranges and full-history completion still need further profiling under load.
 Production proof images for AGLE-2135 and AGLE-2146 loaded at natural widths 1,100 and 321.
 Browser proof execution: `28a9cf5a-f4ed-438f-b4ef-5627afcf138e`. No desktop video mounted on Tasks.
+
+### Full-fleet rollout failure handling
+
+The all-device rollout exposed an orchestration bug: a rejected host install caused Promise.all
+to exit before unrelated in-flight/queued hosts could finish. The deploy queue now records
+per-target errors, continues all queues, waits for their completion, and reports aggregate failure.
+It never turns an individual failed install into success. A focused queue check confirmed that
+a failed first host still allows both remaining hosts to run before failure is reported.

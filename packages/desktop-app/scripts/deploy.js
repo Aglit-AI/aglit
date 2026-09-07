@@ -8727,32 +8727,41 @@ async function deployManagedHosts({
     `Deploying ${hosts.length} managed target(s) across ${hostQueues.length} host(s) with host-level concurrency=${concurrency}`
   );
   let cursor = 0;
+  const failures = [];
+  const attempt = async (host, targets) => {
+    try {
+      const result = await deployOneHost(host);
+      for (const target of targets) {
+        results[target.index] = { ...result, targetDeviceId: target.host.targetDeviceId };
+      }
+    } catch (err) {
+      failures.push({ hostId: host.hostId, deviceName: host.deviceName, error: err });
+      warn(`Managed rollout failed for ${host.deviceName}; continuing remaining targets: ${err.message}`);
+    }
+  };
   const workers = Array.from({ length: concurrency }, async () => {
     while (cursor < hostQueues.length) {
-      const index = cursor;
-      cursor += 1;
-      const hostQueue = hostQueues[index];
+      const hostQueue = hostQueues[cursor++];
       if (consolidateSharedHosts && hostQueue.length > 1) {
-        const representative = hostQueue[0].host;
-        const sharedResult = await deployOneHost({
-          ...representative,
+        await attempt({
+          ...hostQueue[0].host,
           targetDeviceId: null,
           deviceName: hostQueue.map(target => target.host.deviceName).join(', '),
-        });
-        for (const target of hostQueue) {
-          results[target.index] = {
-            ...sharedResult,
-            targetDeviceId: target.host.targetDeviceId,
-          };
-        }
+        }, hostQueue);
         continue;
       }
       for (const target of hostQueue) {
-        results[target.index] = await deployOneHost(target.host);
+        await attempt(target.host, [target]);
       }
     }
   });
   await Promise.all(workers);
+  if (failures.length > 0) {
+    throw new AggregateError(
+      failures.map(failure => failure.error),
+      `Managed rollout failed for ${failures.map(failure => failure.deviceName).join(', ')}; other targets were allowed to finish.`
+    );
+  }
   return results;
 }
 
