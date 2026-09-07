@@ -801,11 +801,11 @@ const isPidAlive = (pid: number | undefined): boolean => {
 const sanitizeProviderInvocationIdForFilename = (value: string): string =>
   value.replace(/[^a-zA-Z0-9_-]+/g, '_');
 
-const countLiveProviderSessionsOwnedByGeneration = (
-  generation: RuntimeGeneration,
-  sessionIds: readonly string[]
+export const countLiveProviderSessionsOwnedByGeneration = (
+  generation: Pick<RuntimeGeneration, 'pid'>,
+  sessionIds?: readonly string[]
 ): number => {
-  if (!generation.pid || sessionIds.length === 0) {
+  if (!generation.pid) {
     return 0;
   }
   const invocationDir =
@@ -813,8 +813,19 @@ const countLiveProviderSessionsOwnedByGeneration = (
     process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR.trim()
       ? process.env.AGLIT_ACTIVE_PROVIDER_INVOCATIONS_DIR.trim()
       : path.join(os.homedir(), '.aglit-ai', 'runtime', 'active-provider-invocations');
+  let ownedSessionCandidates = sessionIds;
+  if (!ownedSessionCandidates) {
+    try {
+      ownedSessionCandidates = fs.readdirSync(invocationDir)
+        .filter(filename => filename.endsWith('.json'))
+        .map(filename => filename.slice(0, -5));
+    } catch (error) {
+      // An unreadable registry is not proof that the old owner is idle.
+      return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 0 : 1;
+    }
+  }
   const matchedStreams = new Set<string>();
-  for (const rawSessionId of sessionIds) {
+  for (const rawSessionId of ownedSessionCandidates) {
     const sessionId = rawSessionId.trim();
     if (!sessionId) continue;
     try {
@@ -833,7 +844,6 @@ const countLiveProviderSessionsOwnedByGeneration = (
       const ownerProcessPid = Number(record.ownerProcessPid);
       const providerPid = Number(record.pid);
       if (
-        record.status === 'active' &&
         ownerProcessPid === generation.pid &&
         Number.isFinite(providerPid) &&
         isPidAlive(providerPid)
@@ -5791,8 +5801,8 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
 
     // Promotion is an atomic pointer swap at the stable supervisor listener. MCP stdio already
     // targets this supervisor port, so in-flight Grok/Codex tool calls follow the promoted
-    // generation once post-promotion MCP has been verified. After the swap grace, retire only
-    // the old Electron pid. Do not walk/kill its process tree: that is what aborted live CLIs.
+    // generation once post-promotion MCP has been verified. After the swap grace and native
+    // turn drain, retire only the old Electron pid. Its pipes must survive until then.
     for (const generation of Object.values(this.state.generations)) {
       if (generation.id === activeId) {
         continue;
@@ -5847,6 +5857,14 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
         console.warn(
           `[DeploySupervisor] Deferring retirement of ${generation.id} until promoted generation ${activeGeneration.id} MCP/health is ok`
         );
+        continue;
+      }
+
+      // Detached provider CLIs still own pipes and MCP children created by this runtime.
+      // Killing only Electron closes those pipes even without signaling the native PID.
+      // New requests already follow the promoted pointer; retain the old owner only until
+      // its live native turns (including approval waits) have finished.
+      if (!force && countLiveProviderSessionsOwnedByGeneration(generation) > 0) {
         continue;
       }
 

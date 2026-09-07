@@ -206,8 +206,6 @@ export interface TerminalSession {
   activeCommandEntryId?: string;
   activeCommandStarted?: boolean;
   activeCommandCreatedAt?: number;
-  /** Logical command whose immediate PTY echo may arrive split across chunks. */
-  pendingCommandEcho?: string;
   streamParser: TerminalStreamParser;
   backlogPersistTimer?: NodeJS.Timeout | null;
   backlogDirty?: boolean;
@@ -3006,9 +3004,6 @@ This README is generated once per session and provides guidance for analyzing te
         const entry = shouldRecordCommand
           ? await this.addToTerminalBuffer(windowId, input, '')
           : undefined;
-        if (shouldRecordCommand) {
-          session.pendingCommandEcho = input.replace(/\r/g, '').split('\n')[0]?.trimEnd();
-        }
 
         // Keep the clear-line prelude and logical input in one synchronous dispatch section, but
         // use separate PTY writes. Real zsh PTYs can duplicate the first printable byte when
@@ -3766,63 +3761,14 @@ exec bash --rcfile /tmp/aglit-terminal-bashrc -i`
         verboseLog(`📺 [TerminalService] Terminal title: "${session.terminalTitle}"`);
       }
 
-      // Normalize once and pass to both methods to avoid duplicate processing
-      let rawForStream = data;
-      let normalized = this.normalizeTerminalChunk(data);
+      // PTY chunk boundaries have no semantic meaning. Preserve every byte for the
+      // native terminal renderer; filtering "duplicate" echo bytes deletes legitimate
+      // output when a wrapped command never arrives as one complete chunk.
+      const normalized = this.normalizeTerminalChunk(data);
       if (!normalized) {
         return;
       }
-
-      // Some real zsh/node-pty combinations split command echo into a one-byte chunk followed by
-      // the complete command. Appending both produces `ffor`/`eecho` visually even though the shell
-      // executes the logical command once. Suppress only that pending command's orphan first byte.
-      const pendingCommandEcho = session.pendingCommandEcho;
-      if (pendingCommandEcho) {
-        const normalizedText = normalized.replace(/\r/g, '').trim();
-        if (normalizedText === pendingCommandEcho[0]) {
-          return;
-        }
-        if (normalizedText === '\b') {
-          return;
-        }
-
-        // The orphan byte can share a PTY chunk with the already-rendered shell prompt. Remove
-        // only a trailing first byte when the full pending command is not present, preserving the
-        // prompt portion and keeping the pending echo armed for the following complete chunk.
-        if (
-          !normalized.includes(pendingCommandEcho) &&
-          normalizedText.endsWith(pendingCommandEcho[0])
-        ) {
-          const orphanIndex = normalized.lastIndexOf(pendingCommandEcho[0]);
-          if (orphanIndex >= 0 && normalized.slice(orphanIndex + 1).trim().length === 0) {
-            normalized = `${normalized.slice(0, orphanIndex)}${normalized.slice(orphanIndex + 1)}`;
-            rawForStream = normalized;
-            if (!normalized) {
-              return;
-            }
-          }
-        }
-
-        const leadingBackspaceEcho = `\b${pendingCommandEcho}`;
-        const backspacedEcho = `${pendingCommandEcho[0]}\b${pendingCommandEcho}`;
-        const duplicatedEcho = `${pendingCommandEcho[0]}${pendingCommandEcho}`;
-        if (normalized.includes(leadingBackspaceEcho)) {
-          normalized = normalized.replace(leadingBackspaceEcho, pendingCommandEcho);
-          rawForStream = rawForStream.replace(leadingBackspaceEcho, pendingCommandEcho);
-          session.pendingCommandEcho = undefined;
-        } else if (normalized.includes(backspacedEcho)) {
-          normalized = normalized.replace(backspacedEcho, pendingCommandEcho);
-          rawForStream = rawForStream.replace(backspacedEcho, pendingCommandEcho);
-          session.pendingCommandEcho = undefined;
-        } else if (normalized.includes(duplicatedEcho)) {
-          normalized = normalized.replace(duplicatedEcho, pendingCommandEcho);
-          rawForStream = rawForStream.replace(duplicatedEcho, pendingCommandEcho);
-          session.pendingCommandEcho = undefined;
-        } else if (normalized.includes(pendingCommandEcho)) {
-          session.pendingCommandEcho = undefined;
-        }
-      }
-      this.notifyRawStreamSubscribers(session.windowId, rawForStream);
+      this.notifyRawStreamSubscribers(session.windowId, data);
       const sequence = this.appendToBacklog(session, normalized, true);
       session.lastActivity = new Date();
       this.broadcastToSubscribers(session, normalized, true, sequence, data);
