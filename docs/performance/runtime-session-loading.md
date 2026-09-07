@@ -832,3 +832,19 @@ had no thumbnail. Browser capture execution `fd6e88a1-398e-49f8-ae30-7d752ba131a
 shows the real hosted product. The same page's prior-week list excluded the current task;
 returning to Sep 6–12 restored it. Local proxy aliases can point at the same runtime, so
 repeated employee copies in this local check are not a production multi-device load claim.
+
+Canary worker deployment of `b8c69cdbb` completed at 12:05 UTC on September 7, generation
+`deploy-20260907-050320-dev-base`, build `79114ef50900`. Connector PID 3006 survived; supervisor
+changed from 9572 to 37997. Four rollout health samples failed during the expected controller
+restart and health recovered. A real authenticated canary `p1_task list` request for Sep 6–13
+returned all 18 matching tasks in 769 ms, including tool dispatch. This is a direct runtime
+measurement; browser timing after hosted deployment is a separate check.
+
+Hosted deployment of `25f80889d` completed at 12:09 UTC, public worker version
+`cb3b3a8f-78f3-4d43-923b-75c1b152311a`. On the real production page with ten persisted mini chats,
+a selected-week list refresh took 441 ms. Switching to the previously unloaded Aug 30–Sep 5
+range published the first 100 tasks at 2,627 ms (first request 2,396 ms, following requests
+634 and 363 ms). This removes the all-history barrier but is not a zero-latency claim; colder
+ranges and full-history completion still need further profiling under load.
+Production proof images for AGLE-2135 and AGLE-2146 loaded at natural widths 1,100 and 321.
+Browser proof execution: `28a9cf5a-f4ed-438f-b4ef-5627afcf138e`. No desktop video mounted on Tasks.
