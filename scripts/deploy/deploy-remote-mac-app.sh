@@ -5461,6 +5461,18 @@ launchctl kickstart -k "$service" >/dev/null 2>&1 || true
     )
     if not supervisor_available(vm_name, remote_port, wait_seconds=120):
         raise RuntimeError('signed canonical recovery did not restore the managed supervisor')
+    # The control listener binds before cold-start recovery has activated a runtime.
+    # Wait for that runtime before the caller verifies the pre-promotion active pointer.
+    deadline = time.time() + 120
+    while time.time() < deadline:
+        supervisor = (supervisor_status(vm_name, remote_port) or {}).get('supervisor') or {}
+        active_id = supervisor.get('activeGenerationId')
+        active = (supervisor.get('generations') or {}).get(active_id) or {}
+        health = active.get('lastHealth') or {}
+        if active_id and active.get('status') == 'ready' and health.get('mainOk') is True and health.get('remoteOk') is True:
+            return
+        time.sleep(1)
+    raise RuntimeError('signed canonical recovery did not activate a healthy runtime')
 
 
 def install_staged_app_for_supervised_promotion(vm_name, stage_app, target_app, backup_app):
@@ -10078,6 +10090,18 @@ launchctl kickstart -k "$service" >/dev/null 2>&1 || true
     )
     if not supervisor_available(vm_name, remote_port, wait_seconds=120):
         raise RuntimeError('signed canonical recovery did not restore the managed supervisor')
+    # The control listener binds before cold-start recovery has activated a runtime.
+    # Wait for that runtime before the caller verifies the pre-promotion active pointer.
+    deadline = time.time() + 120
+    while time.time() < deadline:
+        supervisor = (supervisor_status(vm_name, remote_port) or {}).get('supervisor') or {}
+        active_id = supervisor.get('activeGenerationId')
+        active = (supervisor.get('generations') or {}).get(active_id) or {}
+        health = active.get('lastHealth') or {}
+        if active_id and active.get('status') == 'ready' and health.get('mainOk') is True and health.get('remoteOk') is True:
+            return
+        time.sleep(1)
+    raise RuntimeError('signed canonical recovery did not activate a healthy runtime')
 
 
 def install_staged_app_for_supervised_promotion(vm_name, stage_app, target_app, backup_app):

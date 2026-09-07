@@ -922,7 +922,7 @@ sequenceDiagram
 Fleet verification at this point: Agle and Lucas run `c52249000421`; Milly, Miki,
 and Mike run `a676f96fa168`. Each active Mac build was independently read through
 its supervisor and generation health endpoint; all five report capture readiness
-and the cleanup guard. Eglit and Iris passed Windows install, runtime, display,
+and the cleanup guard. Eglit and Iris run `dcf9a8e60c37` and passed Windows install, runtime, display,
 and public-access gates. Iris required a graceful VM shutdown to restore the
 expected Hyper-V display configuration. Brian remains pending a signed full-bundle
 install because its guest lacks a signing identity.
@@ -931,3 +931,5 @@ Post-deploy production validation used the real Agle workspace Tasks route. It
 rendered ten visible task tickets, and observed tool requests returned HTTP 200;
 the slowest observed tool request was 1,936 ms. This is improved relative to the
 reported 10–20 second requests, but does not establish near-zero latency.
+
+Cold signed-bundle recovery waits for an active generation with healthy main and remote APIs, not just the supervisor listener. Brian demonstrated that the listener can bind before the recovery generation becomes active; checking the pointer immediately caused a false deployment failure.
