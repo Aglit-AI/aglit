@@ -900,3 +900,5 @@ sequenceDiagram
 ```
 
 Full-bundle packaging must unpack both `sqlite-storage-worker.cjs` and its `sqlite-task-list-index.cjs` dependency. Fast runtime payloads already carried both; the full bundle previously left the index in ASAR, invisible to the standalone Node worker. Exact packaged worker startup is required before retrying fleet installation.
+
+The fast delta’s missing-runtime recovery must also copy and validate both SQLite modules after rebuilding Electron. Copying only the main worker left the task index out of newly prepared deltas even when the compiler emitted it. Both modules now share the same required-file check and copy loop.

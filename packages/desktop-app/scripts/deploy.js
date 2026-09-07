@@ -6160,28 +6160,16 @@ async function prepareManagedMacFastPayload({
       }
     );
     const stagedElectronDir = path.join(unpackedDir, 'dist-electron', 'desktop-app', 'electron');
-    const sqliteStorageWorkerRelativePath = path.join(
-      'desktop-app',
-      'api',
-      'src',
-      'services',
-      'core',
-      'sqlite-storage-worker.cjs'
-    );
-    const stagedSqliteStorageWorkerPath = path.join(
-      unpackedDir,
-      'dist-electron',
-      sqliteStorageWorkerRelativePath
-    );
-    const builtSqliteStorageWorkerPath = path.join(
-      DESKTOP_APP_DIR,
-      'dist-electron',
-      sqliteStorageWorkerRelativePath
-    );
+    const sqliteRuntimeRelativeDir = path.join('desktop-app', 'api', 'src', 'services', 'core');
+    const stagedSqliteRuntimeDir = path.join(unpackedDir, 'dist-electron', sqliteRuntimeRelativeDir);
+    const builtSqliteRuntimeDir = path.join(DESKTOP_APP_DIR, 'dist-electron', sqliteRuntimeRelativeDir);
+    const sqliteRuntimeFiles = ['sqlite-storage-worker.cjs', 'sqlite-task-list-index.cjs'];
+    const hasSqliteRuntime = () =>
+      sqliteRuntimeFiles.every(filename => fs.existsSync(path.join(stagedSqliteRuntimeDir, filename)));
     let hasRuntimeEntrypoint = ['main.js', 'main.real.js'].some(entryName =>
       fs.existsSync(path.join(stagedElectronDir, entryName))
     );
-    if (!hasRuntimeEntrypoint || !fs.existsSync(stagedSqliteStorageWorkerPath)) {
+    if (!hasRuntimeEntrypoint || !hasSqliteRuntime()) {
       log(
         'Managed macOS runtime delta is missing a required Electron entry or SQLite worker; building the required Electron runtime.'
       );
@@ -6202,13 +6190,15 @@ async function prepareManagedMacFastPayload({
         path.join(DESKTOP_APP_DIR, 'dist-electron', 'desktop-app', 'build-info.json'),
         path.join(unpackedDir, 'dist-electron', 'desktop-app', 'build-info.json')
       );
-      fs.mkdirSync(path.dirname(stagedSqliteStorageWorkerPath), { recursive: true });
-      fs.copyFileSync(builtSqliteStorageWorkerPath, stagedSqliteStorageWorkerPath);
+      fs.mkdirSync(stagedSqliteRuntimeDir, { recursive: true });
+      for (const filename of sqliteRuntimeFiles) {
+        fs.copyFileSync(path.join(builtSqliteRuntimeDir, filename), path.join(stagedSqliteRuntimeDir, filename));
+      }
       hasRuntimeEntrypoint = ['main.js', 'main.real.js'].some(entryName =>
         fs.existsSync(path.join(stagedElectronDir, entryName))
       );
     }
-    if (!hasRuntimeEntrypoint || !fs.existsSync(stagedSqliteStorageWorkerPath)) {
+    if (!hasRuntimeEntrypoint || !hasSqliteRuntime()) {
       log(
         '⚠️ Targeted Electron build did not produce the required runtime entrypoint and SQLite worker; rebuilding fully.'
       );
