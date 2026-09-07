@@ -6307,6 +6307,9 @@ async function prepareManagedMacFastPayload({
         recursive: true,
       });
     }
+    // Runtime-only rollout must update provider binaries as well as bundled JS.
+    copyManagedMacUnpackedRootNodeModules(unpackedDir);
+    validateManagedMacUnpackedRootNodeModules(unpackedDir);
     const nodePtyPackagePath = resolveNodePtyPackagePath();
     if (!nodePtyPackagePath) {
       throw new Error(
@@ -7051,6 +7054,21 @@ function validateManagedMacUnpackedRootNodeModules(unpackedRootDir) {
       `Managed macOS unpacked root node_modules is incomplete in the deployment payload:\n${missing.join('\n')}`
     );
   }
+  const codex = readPackageJsonFromDir(path.join(nodeModulesRoot, '@openai', 'codex'));
+  const native = readPackageJsonFromDir(path.join(nodeModulesRoot, ...MANAGED_MAC_CODEX_NATIVE_PACKAGE.split('/')));
+  const requiredCodex = readPackageJsonFromDir(DESKTOP_APP_DIR)?.dependencies?.['@openai/codex'];
+  const nativeSpec = codex?.optionalDependencies?.[MANAGED_MAC_CODEX_NATIVE_PACKAGE];
+  const requiredNative = typeof nativeSpec === 'string'
+    ? nativeSpec.slice(nativeSpec.lastIndexOf('@') + 1)
+    : '';
+  const semver = require('semver');
+  if (!requiredCodex || !semver.satisfies(codex?.version || '', requiredCodex)) {
+    throw new Error(`Managed macOS payload Codex ${codex?.version} does not satisfy ${requiredCodex}.`);
+  }
+  if (!requiredNative || !semver.satisfies(native?.version || '', requiredNative)) {
+    throw new Error(`Managed macOS payload Codex native ${native?.version} does not satisfy ${requiredNative}.`);
+  }
+
 }
 
 function copyManagedLinuxUnpackedRootNodeModules(unpackedRootDir) {
@@ -11419,4 +11437,6 @@ module.exports = {
   computeManagedFastBuildSignature,
   canDeployOnlyPublicApiMainWorker,
   materializeCommittedDeploySupport,
+  copyManagedMacUnpackedRootNodeModules,
+  validateManagedMacUnpackedRootNodeModules,
 };

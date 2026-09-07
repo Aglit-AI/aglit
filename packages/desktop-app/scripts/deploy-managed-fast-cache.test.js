@@ -8,6 +8,8 @@ const test = require('node:test');
 const {
   canDeployOnlyPublicApiMainWorker,
   materializeCommittedDeploySupport,
+  copyManagedMacUnpackedRootNodeModules,
+  validateManagedMacUnpackedRootNodeModules,
   computeManagedFastBuildSignature,
   getTrackedWorkingTreeChanges,
 } = require('./deploy');
@@ -108,4 +110,18 @@ test('pinned tooling includes shell helpers and repairs missing cached helpers',
   fs.rmSync(path.join(sourceRoot, 'scripts/deploy', names[1]));
   assert.deepEqual(materializeCommittedDeploySupport({ repoRoot: root, revision: 'HEAD', sourceRoot }), first);
   assert.ok(fs.existsSync(path.join(sourceRoot, 'scripts/deploy', names[1])));
+});
+
+
+test('Mac runtime payload contains a runnable matching Codex CLI and rejects stale versions', { skip: process.platform !== 'darwin' }, t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-mac-codex-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  copyManagedMacUnpackedRootNodeModules(root);
+  validateManagedMacUnpackedRootNodeModules(root);
+  const manifestPath = path.join(root, 'node_modules/@openai/codex/package.json');
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  const version = execFileSync(process.execPath, [path.join(root, 'node_modules/@openai/codex/bin/codex.js'), '--version'], { encoding: 'utf8', timeout: 10000 }).trim();
+  assert.equal(version, `codex-cli ${manifest.version}`);
+  fs.writeFileSync(manifestPath, JSON.stringify({ ...manifest, version: '0.1.0' }));
+  assert.throws(() => validateManagedMacUnpackedRootNodeModules(root), /does not satisfy/);
 });
