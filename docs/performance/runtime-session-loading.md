@@ -864,17 +864,37 @@ installation now rejects such a payload before stopping the installed runtime, w
 canonical base app. Lucas requires the full-bundle recovery path; its alias was already 530
 before the fleet rollout.
 
-### Fleet rollout recovery (2026-09-07)
+### Fleet rollout reliability (2026-09-07)
 
-The all-device rollout exposed an orphan sweep terminating a starting replacement on Agle. Supervisors now advertise `protectsInFlightPromotionFromReaping`: orphan cleanup is suspended during promotion and rechecks ownership after each asynchronous termination. The managed adapter requires this capability before candidate promotion, upgrading older controllers through the existing durable handoff. A focused execution check covers promotion admission and a promotion beginning between two cleanup operations. Real fleet promotion remains the acceptance gate.
+Orphan cleanup must not terminate a promotion candidate. Supervisors advertise
+`protectsInFlightPromotionFromReaping`, suspend orphan sweeps during promotion,
+and recheck PID ownership after asynchronous cleanup operations. The managed
+adapter requires this capability before promoting, upgrading older controllers
+through the existing durable handoff. A controller upgrade can interrupt the
+stable listener; ordinary same-controller generation swaps preserve it.
 
-Eglit installed successfully. Iris reached runtime health but failed the required display gate; its Hyper-V display configuration requires a graceful VM shutdown before restoring 1440×900. Lucas needs a complete app bundle because its host runtime lacks the Electron executable. Failed targets remain unverified pending recovery.
+Promotion consumes its staged path. An SSH error must use exact-generation status
+recovery, never repeat the POST through Tart. Optional-status guest shell probes
+still fall back to Tart on SSH transport failure (exit 255), while preserving
+ordinary guest-command exit codes.
 
-Promotion transport failure now uses the existing exact-generation status recovery only. It never replays the consuming POST through Tart after an SSH error, which previously replaced the original failure with a misleading missing-stage/build-info response.
+Managed guest seeding disables `runInVirtualMachine` and clears inherited
+`vmExecutionConfig`. That setting enables outbound host-to-VM proxying; enabling
+it inside the guest caused tool requests to hit an obsolete nested-VM port.
 
-Brian exposed a separate false preflight failure: optional-status guest shell calls returned SSH authentication failure directly rather than trying the available Tart agent. SSH exit 255 now enters the existing transport fallback even when the caller requests a non-throwing command result; ordinary guest command exit statuses remain intact.
+Both full bundles and runtime deltas must carry `sqlite-storage-worker.cjs` and
+`sqlite-task-list-index.cjs` together. Full bundles unpack both beside each other;
+the delta rebuild path checks and copies both. Full-bundle admission starts the
+actual worker under bundled Node and verifies a database health response before
+upload. The corrected delta was also checked through the same real worker path.
+Native capture helper bytes matched their signed bundle manifests.
 
-Mike’s candidate MCP gate exposed incorrect guest seeding: `runInVirtualMachine=true` enables outbound host-to-VM proxying; it does not identify a guest. The managed macOS guest seed now disables that proxy and removes inherited VM forwarding configuration. Tool calls execute in the already-managed guest rather than a stale nested-VM port.
+Host runtime installs reject incomplete runtime-only app skeletons before stopping
+the existing app. A missing executable requires a signed full bundle. A guest
+without a Developer ID signing identity likewise uses an already-signed full
+bundle with `--no-sign`, preserving its verified signature. Slow transfers can
+use the existing `AGLIT_MANAGED_HOST_TRANSFER_TIMEOUT_SECONDS=1800` setting; the
+300-second default expired while these hosts were still receiving data.
 
 ```mermaid
 sequenceDiagram
@@ -899,6 +919,15 @@ sequenceDiagram
     end
 ```
 
-Full-bundle packaging must unpack both `sqlite-storage-worker.cjs` and its `sqlite-task-list-index.cjs` dependency. Fast runtime payloads already carried both; the full bundle previously left the index in ASAR, invisible to the standalone Node worker. Exact packaged worker startup is required before retrying fleet installation.
+Fleet verification at this point: Agle and Lucas run `c52249000421`; Milly, Miki,
+and Mike run `a676f96fa168`. Each active Mac build was independently read through
+its supervisor and generation health endpoint; all five report capture readiness
+and the cleanup guard. Eglit and Iris passed Windows install, runtime, display,
+and public-access gates. Iris required a graceful VM shutdown to restore the
+expected Hyper-V display configuration. Brian remains pending a signed full-bundle
+install because its guest lacks a signing identity.
 
-The fast delta’s missing-runtime recovery must also copy and validate both SQLite modules after rebuilding Electron. Copying only the main worker left the task index out of newly prepared deltas even when the compiler emitted it. Both modules now share the same required-file check and copy loop.
+Post-deploy production validation used the real Agle workspace Tasks route. It
+rendered ten visible task tickets, and observed tool requests returned HTTP 200;
+the slowest observed tool request was 1,936 ms. This is improved relative to the
+reported 10–20 second requests, but does not establish near-zero latency.
