@@ -56,7 +56,9 @@ const readTaskRecordProofPath = (
     record.proofThumbnailPath,
     record.proofFramePath,
     readLastExplicitImageFromText(record.resolutionNote),
-    readLastExplicitImageFromText(record.description)
+    record.status === 'completed' || record.status === 'succeeded'
+      ? readLastExplicitImageFromText(record.description)
+      : undefined
   );
 };
 

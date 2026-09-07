@@ -60,6 +60,7 @@ describe('resolveTaskRecordProofPath', () => {
   it('uses the final explicit task proof image instead of an ambient preview frame', () => {
     expect(
       resolveTaskRecordProofPath({
+        status: 'completed',
         recentPreviewFramePath: '/session-assets/sessions/session-1/frames/random.png',
         description: [
           'Completed with visual evidence.',
