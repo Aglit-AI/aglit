@@ -4976,6 +4976,7 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
           ...clonePublicState(this.state),
           capabilities: {
             preservesUnpromotedCandidates: true,
+            protectsInFlightPromotionFromReaping: true,
             durablePromotionState: true,
             boundedGenerationHandoff: true,
             standbyPreflight: true,
@@ -5750,6 +5751,11 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       return 0;
     }
 
+    // Promotion owns candidate lifetime, including the interval before registration and
+    // rollback cleanup. A periodic orphan sweep must not compete with that transition.
+    if (this.promotionInFlightGenerationId) {
+      return 0;
+    }
     const trackedPids = this.getTrackedAppRootPids();
     const stalePids = listAglitAppRootPids().filter(pid => !trackedPids.has(pid));
     if (stalePids.length === 0) {
@@ -5760,6 +5766,9 @@ if renameatx_np(AT_FDCWD, left, AT_FDCWD, right, RENAME_SWAP) != 0:
       `[DeploySupervisor] Reaping untracked Aglit app root(s) during ${reason}: ${stalePids.join(', ')}`
     );
     for (const pid of stalePids) {
+      // Earlier process shutdowns yield; revalidate ownership before each signal.
+      if (this.promotionInFlightGenerationId) break;
+      if (this.getTrackedAppRootPids().has(pid)) continue;
       await terminateProcessTree(pid);
     }
     return stalePids.length;

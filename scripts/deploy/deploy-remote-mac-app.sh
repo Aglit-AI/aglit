@@ -5212,6 +5212,7 @@ def supervisor_supports_safe_promotion(vm_name, remote_port, status=None):
     capabilities = ((status or {}).get('supervisor') or {}).get('capabilities') or {}
     return (
         capabilities.get('preservesUnpromotedCandidates') is True
+        and capabilities.get('protectsInFlightPromotionFromReaping') is True
         and capabilities.get('durablePromotionState') is True
         and int(capabilities.get('mcpCanaryVerifyTimeoutMs') or 0) >= 120000
     )
@@ -9819,6 +9820,7 @@ def supervisor_supports_safe_promotion(vm_name, remote_port, status=None):
     capabilities = ((status or {}).get('supervisor') or {}).get('capabilities') or {}
     return (
         capabilities.get('preservesUnpromotedCandidates') is True
+        and capabilities.get('protectsInFlightPromotionFromReaping') is True
         and capabilities.get('durablePromotionState') is True
         and int(capabilities.get('mcpCanaryVerifyTimeoutMs') or 0) >= 120000
     )

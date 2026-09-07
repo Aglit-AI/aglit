@@ -863,3 +863,9 @@ installation now rejects such a payload before stopping the installed runtime, w
 `--managed-full-bundle` recovery instruction. VM adapters continue to apply deltas to their
 canonical base app. Lucas requires the full-bundle recovery path; its alias was already 530
 before the fleet rollout.
+
+### Fleet rollout recovery (2026-09-07)
+
+The all-device rollout exposed an orphan sweep terminating a starting replacement on Agle. Supervisors now advertise `protectsInFlightPromotionFromReaping`: orphan cleanup is suspended during promotion and rechecks ownership after each asynchronous termination. The managed adapter requires this capability before candidate promotion, upgrading older controllers through the existing durable handoff. A focused execution check covers promotion admission and a promotion beginning between two cleanup operations. Real fleet promotion remains the acceptance gate.
+
+Eglit installed successfully. Iris reached runtime health but failed the required display gate; its Hyper-V display configuration requires a graceful VM shutdown before restoring 1440×900. Lucas needs a complete app bundle because its host runtime lacks the Electron executable. Failed targets remain unverified pending recovery.
