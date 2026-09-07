@@ -875,3 +875,26 @@ Promotion transport failure now uses the existing exact-generation status recove
 Brian exposed a separate false preflight failure: optional-status guest shell calls returned SSH authentication failure directly rather than trying the available Tart agent. SSH exit 255 now enters the existing transport fallback even when the caller requests a non-throwing command result; ordinary guest command exit statuses remain intact.
 
 Mike’s candidate MCP gate exposed incorrect guest seeding: `runInVirtualMachine=true` enables outbound host-to-VM proxying; it does not identify a guest. The managed macOS guest seed now disables that proxy and removes inherited VM forwarding configuration. Tool calls execute in the already-managed guest rather than a stale nested-VM port.
+
+```mermaid
+sequenceDiagram
+    participant Deploy as Managed deploy adapter
+    participant Supervisor as Stable supervisor
+    participant Reaper as Orphan cleanup
+    participant Candidate as Replacement runtime
+    Deploy->>Supervisor: Read promotion capabilities
+    opt Cleanup guard capability missing
+        Deploy->>Supervisor: Durable controller upgrade
+    end
+    Deploy->>Supervisor: Promote staged app (one POST)
+    Supervisor->>Supervisor: Mark promotion in flight
+    Reaper->>Supervisor: Check promotion and PID ownership
+    Supervisor-->>Reaper: Defer orphan cleanup during promotion
+    Supervisor->>Candidate: Launch immutable generation
+    Candidate-->>Supervisor: Health, capture, and MCP readiness
+    Supervisor->>Supervisor: Commit active generation or retain previous
+    Supervisor-->>Deploy: Exact generation result
+    opt Transport response lost
+        Deploy->>Supervisor: Read exact generation status (no POST replay)
+    end
+```
