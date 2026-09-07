@@ -2772,7 +2772,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
           [bool]$browserReadiness.extensionInstalled -and
           ([bool]$browserReadiness.extensionEnabled -or [bool]$browserReadiness.connected) -and
           [bool]$browserReadiness.nativeHostManifestExists -and
-          [bool]$browserReadiness.connected
+          [bool]$browserReadiness.connected -and
+          -not [string]::IsNullOrWhiteSpace([string]$browserReadiness.bundleVersion) -and
+          ([string]$browserReadiness.extensionVersion -eq [string]$browserReadiness.bundleVersion)
         ) {
           break
         }
@@ -2788,7 +2790,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
     [bool]$browserReadiness.extensionInstalled -and
     ([bool]$browserReadiness.extensionEnabled -or [bool]$browserReadiness.connected) -and
     [bool]$browserReadiness.nativeHostManifestExists -and
-    [bool]$browserReadiness.connected
+    [bool]$browserReadiness.connected -and
+    -not [string]::IsNullOrWhiteSpace([string]$browserReadiness.bundleVersion) -and
+    ([string]$browserReadiness.extensionVersion -eq [string]$browserReadiness.bundleVersion)
   )
   Add-GuestTiming -Name 'verify-chrome-extension-readiness' -StartedAt $guestStepStartedAt -Details "ready=$browserReady"
   if (-not $browserReady) {
@@ -2797,7 +2801,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$startupRunnerPath"
     } else {
       'no status response'
     }
-    throw "Managed Windows browser readiness failed. Chrome, the Aglit extension, native host, and live extension connection are mandatory. status=$browserContext"
+    throw "Managed Windows browser readiness failed. Chrome, the native host, and a live extension connection running the bundled version are mandatory. status=$browserContext"
   }
 
   if ($launchProcess -and $null -ne $launchSessionId -and -not ($explorerSessionIds -contains $launchSessionId)) {

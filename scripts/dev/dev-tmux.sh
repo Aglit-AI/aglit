@@ -120,9 +120,7 @@ cleanup_opt_out_services() {
     kill_listening_port 8788
     kill_listening_port 8789
   fi
-  if [[ "$AGLIT_DEV_WITH_MOBILE" != "1" ]]; then
-    kill_listening_port 8081
-  fi
+  # Mobile is opt-in for startup, not ownership of an independently running Metro.
 }
 
 desktop_pane_command() {

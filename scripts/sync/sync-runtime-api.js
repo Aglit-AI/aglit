@@ -123,7 +123,8 @@ const buildType = (schema, schemas, allSpecs = {}) => {
   }
 
   if (schema.type === 'array') {
-    return `${buildType(schema.items || { type: 'unknown' }, schemas, allSpecs)}[]`;
+    // Array<T> preserves precedence for enum/union item types.
+    return `Array<${buildType(schema.items || { type: 'unknown' }, schemas, allSpecs)}>`;
   }
 
   if (schema.type === 'object') {
