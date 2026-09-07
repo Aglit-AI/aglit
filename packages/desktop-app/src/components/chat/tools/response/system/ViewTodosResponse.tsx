@@ -123,9 +123,9 @@ export const ViewTodosResponse = memo(({ result, _meta }: ToolResponseProps) => 
     Array.isArray(typedResult?.items) && typedResult.items.length === 0;
 
   return (
-    <div className="space-y-1.5">
+    <div className="space-y-1.5 text-neutral-700">
       <ToolPreviewHeader
-        icon={<ListChecks size={12} />}
+        icon={<ListChecks size={12} className="text-neutral-700" />}
         title={
           summary
             ? `${t('toolResponse.todoList')} · ${t('toolResponse.todoProgress', { completed: summary.completed, total: summary.total })}`

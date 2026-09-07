@@ -111,7 +111,7 @@ const TodoItemRow = memo(({ item }: TodoItemRowProps) => {
           )}
         </p>
         {item.status === 'completed' && item.completionSummary ? (
-          <p className="mt-0.5 text-[9px] leading-relaxed text-emerald-700 dark:text-emerald-300">
+          <p className="mt-0.5 text-[9px] leading-relaxed text-neutral-600 dark:text-neutral-400">
             {item.completionSummary}
           </p>
         ) : null}
@@ -121,9 +121,11 @@ const TodoItemRow = memo(({ item }: TodoItemRowProps) => {
           </p>
         )}
       </div>
-      <span className="inline-flex shrink-0 items-center text-[9px] font-medium text-muted-foreground">
-        {getStatusLabel()}
-      </span>
+      {item.status === 'completed' ? null : (
+        <span className="inline-flex shrink-0 items-center text-[9px] font-medium text-muted-foreground">
+          {getStatusLabel()}
+        </span>
+      )}
     </div>
   );
 });

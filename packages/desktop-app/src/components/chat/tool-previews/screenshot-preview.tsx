@@ -1,6 +1,7 @@
 import { type ReactNode, memo, useState } from 'react';
 
-import { SecureImage } from '../../shared/SecureMedia';
+import { ExpandableSecureImage } from '../../shared/ExpandableSecureMedia';
+import { useIsTimelineToolPreview } from './TimelineToolPreviewContext';
 import { ToolPreviewHeader } from '../tools/components/ToolPreviewHeader';
 
 interface ScreenshotPreviewProps {
@@ -25,16 +26,20 @@ export const ScreenshotPreview = memo(
   }: ScreenshotPreviewProps) => {
     const [failedScreenshotUrl, setFailedScreenshotUrl] = useState<string | null>(null);
     const imageError = Boolean(screenshotUrl && failedScreenshotUrl === screenshotUrl);
+    const isTimelinePreview = useIsTimelineToolPreview();
 
     return (
       <div className="space-y-2 text-foreground">
         <ToolPreviewHeader icon={icon} title={title} status={status} reason={reason} />
-        {description && <div className="text-xs text-muted-foreground">{description}</div>}
+        {!isTimelinePreview && description ? (
+          <div className="text-xs text-muted-foreground">{description}</div>
+        ) : null}
         {screenshotUrl && !imageError && (
           <div className="h-40 overflow-hidden rounded-lg bg-background">
-            <SecureImage
+            <ExpandableSecureImage
               src={screenshotUrl}
               alt={title}
+              dialogTitle={title}
               className="h-full w-full object-contain"
               onError={() => setFailedScreenshotUrl(screenshotUrl ?? null)}
             />

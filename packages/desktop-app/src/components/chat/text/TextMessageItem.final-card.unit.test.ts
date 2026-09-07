@@ -32,7 +32,9 @@ describe('assistant final response card presentation', () => {
     );
     expect(source).toContain("const COMPACT_TOOL_PREVIEW_HEIGHT_CLASS = 'max-h-[160px]'");
     expect(source).toContain('overflow-hidden rounded-[14px]');
-    expect(source).toContain('pointer-events-none h-full overflow-hidden');
+    expect(source).toContain('h-full overflow-hidden');
+    expect(source).toContain('data-timeline-tool-preview-card');
+    expect(source).not.toContain('aria-label="Open tool details"');
     expect(source).not.toContain('preferImageOnly');
   });
 

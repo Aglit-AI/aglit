@@ -225,7 +225,6 @@ const TodoItemCard = memo(function TodoItemCard({
   proofStream,
   proofExecution,
   onViewProof,
-  onViewToolExecution,
   onCancelTodo,
   onMarkTodoDone,
 }: TodoItemProps) {
@@ -298,16 +297,7 @@ const TodoItemCard = memo(function TodoItemCard({
                 </p>
               )}
               <div className="mt-1.5 flex items-center gap-2 text-[10px]">
-                {item.status === 'completed' && item.proof && proofExecution && !proofFrameSrc ? (
-                  <button
-                    type="button"
-                    onClick={() => onViewToolExecution(item.proof!.id)}
-                    className={`${statusBadgeClassName} cursor-pointer transition hover:bg-emerald-300/15`}
-                    title={t('chat.viewToolDetails')}
-                  >
-                    {getStatusLabel(item.status, t, item)}
-                  </button>
-                ) : (
+                {item.status === 'completed' ? null : (
                   <span className={statusBadgeClassName}>
                     {getStatusLabel(item.status, t, item)}
                   </span>

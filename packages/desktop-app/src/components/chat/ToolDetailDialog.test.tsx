@@ -55,6 +55,13 @@ jest.mock('../shared/SecureMedia', () => ({
   SecureImage: ({ alt }: { alt?: string }) => <img alt={alt ?? ''} />,
 }));
 
+jest.mock('../shared/ExpandableSecureMedia', () => ({
+  ExpandableSecureImage: ({ alt }: { alt?: string }) => <img alt={alt ?? ''} />,
+  ExpandableSecureVideo: () => null,
+  openExpandableMediaDialog: jest.fn(),
+  closeExpandableMediaDialog: jest.fn(),
+}));
+
 jest.mock('./FormattedToolRequestAndResponse', () => ({
   __esModule: true,
   FormattedToolRequestAndResponse: ({ execution, showResponse }: any) => (

@@ -34,12 +34,15 @@ describe('p1_browser download_file timeline preview', () => {
     expect(formattedPreviewSource).toContain('<BrowserDownloadPreview');
   });
 
-  it('transitions the shared preview from request to response after data exists', () => {
+  it('keeps the request visible when the completed response is added', () => {
     expect(formattedPreviewSource).toContain('showRequest?: boolean');
     expect(formattedPreviewSource).toContain('hasResponseData');
     expect(formattedPreviewSource).toContain('data-tool-preview-request');
     expect(formattedPreviewSource).toContain('data-tool-preview-response');
     expect(formattedPreviewSource).not.toContain('data-tool-preview-stack');
+    expect(formattedPreviewSource).toMatch(
+      /data-tool-preview-request[\s\S]*?hasResponseData \? \([\s\S]*?data-tool-preview-response/
+    );
     expect(formattedPreviewSource).toContain(
       'props.execution.result != null || props.execution.isError === true'
     );

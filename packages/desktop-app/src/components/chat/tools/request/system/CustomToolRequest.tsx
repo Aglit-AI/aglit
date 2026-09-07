@@ -4,7 +4,7 @@ import { memo, useEffect, useMemo, useState } from 'react';
 
 import { useLiveStreamStore } from '../../../../../stores/liveStreamStore';
 import { AnchoredDialog } from '../../../../AnchoredDialog';
-import { SecureImage } from '../../../../shared/SecureMedia';
+import { ExpandableSecureImage } from '../../../../shared/ExpandableSecureMedia';
 import { AttachmentPill } from '../../../shared/AttachmentPill';
 import { resolveToolPreviewFrame } from '../../../utils/toolPreview';
 import { RequestHeader } from '../../components/BaseToolPreview';
@@ -448,9 +448,10 @@ export const CustomToolRequest = memo(({ args, _meta }: ToolRequestProps) => {
               <div className="flex h-full min-h-0 flex-col">
                 <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto rounded-lg border border-slate-700/70 bg-slate-950/75 p-2">
                   {selectedAsset.kind === 'image' ? (
-                    <SecureImage
+                    <ExpandableSecureImage
                       src={selectedAsset.resolvedUrl}
                       alt={getAssetDisplayName(selectedAsset)}
+                      dialogTitle={getAssetDisplayName(selectedAsset)}
                       className="w-full max-h-[64vh] object-contain"
                       loading="lazy"
                     />
@@ -484,19 +485,15 @@ export const CustomToolRequest = memo(({ args, _meta }: ToolRequestProps) => {
             </pre>
           ) : null}
           {primaryInlinePreviewAsset ? (
-            <button
-              type="button"
-              className="block w-full overflow-hidden rounded border border-black/10 bg-white transition hover:border-black/25"
-              onClick={() => setSelectedAsset(primaryInlinePreviewAsset)}
-              title={getAssetDisplayName(primaryInlinePreviewAsset)}
-            >
-              <SecureImage
+            <div className="block w-full overflow-hidden rounded border border-black/10 bg-white">
+              <ExpandableSecureImage
                 src={primaryInlinePreviewAsset.resolvedUrl}
                 alt={getAssetDisplayName(primaryInlinePreviewAsset)}
+                dialogTitle={getAssetDisplayName(primaryInlinePreviewAsset)}
                 className="max-h-[220px] w-full object-contain"
                 loading="lazy"
               />
-            </button>
+            </div>
           ) : null}
           {!primaryInlinePreviewAsset && attachmentPreviewAssets.length > 0
             ? renderAssetPills(attachmentPreviewAssets)

@@ -7,7 +7,7 @@ import { memo } from 'react';
 
 import { CheckCircle2, Clock, Loader2, Play, XCircle } from 'lucide-react';
 
-import { SecureImage } from '../../../shared/SecureMedia';
+import { ExpandableSecureImage } from '../../../shared/ExpandableSecureMedia';
 import { useIsTimelineToolPreview } from '../../tool-previews/TimelineToolPreviewContext';
 import { ToolPreviewHeader } from './ToolPreviewHeader';
 
@@ -73,9 +73,10 @@ export const BaseResponsePreview = memo(
         />
         {frameUrl && (
           <div className="overflow-hidden rounded border border-border/70 bg-muted/20">
-            <SecureImage
+            <ExpandableSecureImage
               src={frameUrl}
               alt={`${title} result`}
+              dialogTitle={title}
               className="h-auto max-h-[160px] w-full bg-black object-contain"
               loading="lazy"
             />

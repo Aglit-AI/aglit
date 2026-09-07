@@ -32,7 +32,7 @@ export const WaitRequest = memo(({ args }: ToolRequestProps) => {
           emptyLabel="Waiting for the first live update…"
         />
         <div className="pointer-events-none absolute bottom-2 left-2 rounded-full border border-white/20 bg-black/75 px-2 py-1 text-[10px] font-medium text-white shadow-sm backdrop-blur-sm">
-          Live updates
+          {remaining > 0 ? `Waiting · ${remaining}s` : 'Continuing…'}
         </div>
       </div>
     );

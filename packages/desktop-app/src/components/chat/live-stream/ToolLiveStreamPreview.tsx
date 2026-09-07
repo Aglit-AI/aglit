@@ -11,7 +11,8 @@ import {
   isTerminalStream,
   useLiveStreamStore,
 } from '../../../stores/liveStreamStore';
-import { SecureImage, fetchTextWithSignedHeaders } from '../../shared/SecureMedia';
+import { ExpandableSecureImage } from '../../shared/ExpandableSecureMedia';
+import { fetchTextWithSignedHeaders } from '../../shared/SecureMedia';
 import { StreamFooter } from '../../shared/StreamFooter';
 import { ToolPillIcon } from '../shared/ToolPillIcon';
 import { useIsTimelineToolPreview } from '../tool-previews/TimelineToolPreviewContext';
@@ -694,11 +695,12 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
             </div>
           </div>
         ) : loadedFrameSrc ? (
-          <div className="relative h-full w-full overflow-hidden bg-zinc-100">
-            <SecureImage
+          <div className="relative h-full w-full overflow-hidden bg-zinc-100 [&>button]:h-full [&>button]:w-full">
+            <ExpandableSecureImage
               src={loadedFrameSrc}
               assetId={displayFrameAssetId ?? undefined}
               alt={t('liveStream.preview.imageAlt')}
+              dialogTitle={title}
               className="h-full w-full select-none object-contain"
               style={maxHeight ? { maxHeight } : undefined}
               draggable={false}

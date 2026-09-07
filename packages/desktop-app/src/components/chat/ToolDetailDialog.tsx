@@ -19,7 +19,7 @@ import {
   useToolPresentationStore,
 } from '../../stores/toolPresentationStore';
 import { AnchoredDialog } from '../AnchoredDialog';
-import { SecureImage } from '../shared/SecureMedia';
+import { ExpandableSecureImage } from '../shared/ExpandableSecureMedia';
 import { ApprovalRequestFallback, hasApprovalRequestFallback } from './ApprovalRequestFallback';
 import {
   FormattedToolRequestAndResponse,
@@ -846,9 +846,10 @@ function ToolDetailDialogComponent({
             <div className="flex h-full min-h-0 flex-col">
               {isApprovalMode && approvalImageSrc ? (
                 <div className="mt-2 shrink-0 overflow-hidden rounded-xl border border-neutral-200 bg-black">
-                  <SecureImage
+                  <ExpandableSecureImage
                     src={approvalImageSrc}
                     alt="Approval context"
+                    dialogTitle="Approval context"
                     className="max-h-[28vh] w-full object-contain"
                     loading="eager"
                   />
@@ -881,9 +882,10 @@ function ToolDetailDialogComponent({
                           />
                         ) : viewMode === 'stream' && beforeFrameSrc ? (
                           <div className="relative w-full">
-                            <SecureImage
+                            <ExpandableSecureImage
                               src={beforeFrameSrc}
                               alt={t('common.toolDetail.stream.before')}
+                              dialogTitle={t('common.toolDetail.stream.before')}
                               className="w-full max-h-[40vh] rounded bg-black object-contain"
                               loading="lazy"
                             />
@@ -947,9 +949,10 @@ function ToolDetailDialogComponent({
                           />
                         ) : viewMode === 'stream' && afterFrameSrc ? (
                           <div className="relative w-full">
-                            <SecureImage
+                            <ExpandableSecureImage
                               src={afterFrameSrc}
                               alt={t('common.toolDetail.stream.after')}
+                              dialogTitle={t('common.toolDetail.stream.after')}
                               className="w-full max-h-[40vh] rounded bg-black object-contain"
                               loading="lazy"
                             />

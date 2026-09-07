@@ -3,6 +3,18 @@ import path from 'node:path';
 
 describe('expandable secure media', () => {
   const source = fs.readFileSync(path.join(__dirname, 'ExpandableSecureMedia.tsx'), 'utf8');
+  const screenshotPreviewSource = fs.readFileSync(
+    path.join(__dirname, '../chat/tool-previews/screenshot-preview.tsx'),
+    'utf8'
+  );
+  const baseToolPreviewSource = fs.readFileSync(
+    path.join(__dirname, '../chat/tools/components/BaseToolPreview.tsx'),
+    'utf8'
+  );
+  const liveStreamPreviewSource = fs.readFileSync(
+    path.join(__dirname, '../chat/live-stream/ToolLiveStreamPreview.tsx'),
+    'utf8'
+  );
 
   it('opens image and video assets in a large authenticated dialog', () => {
     expect(source).toContain('className="h-[96vh] !max-w-[96vw]"');
@@ -21,5 +33,12 @@ describe('expandable secure media', () => {
   it('prevents media clicks from opening the parent reasoning timeline', () => {
     expect(source).toContain('data-prevent-assistant-dialog');
     expect(source.match(/event\.stopPropagation\(\)/g)?.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('opens screenshot and live-frame previews with the shared large viewer', () => {
+    expect(screenshotPreviewSource).toContain('<ExpandableSecureImage');
+    expect(baseToolPreviewSource).toContain('<ExpandableSecureImage');
+    expect(liveStreamPreviewSource).toContain('<ExpandableSecureImage');
+    expect(liveStreamPreviewSource).toContain('dialogTitle={title}');
   });
 });

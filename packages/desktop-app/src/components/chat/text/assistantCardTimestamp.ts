@@ -60,6 +60,11 @@ export const resolveAssistantCardTimestamp = (
   tools: ToolExecutionRecord[]
 ): Date => {
   const messageTimestampValue = toTimestampValue(messageTimestamp);
+  // A reply's timestamp identifies when its text was sent. Later tool updates belong to
+  // activity indicators; moving this clock makes an old reply appear newly delivered.
+  if (messageTimestampValue !== null) {
+    return messageTimestamp;
+  }
   const activityTimestamps = tools
     .map(resolveToolActivityTimestamp)
     .filter((value): value is number => value !== null);

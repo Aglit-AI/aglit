@@ -22,16 +22,16 @@ describe('resolveAssistantCardTimestamp', () => {
     expect(resolveAssistantCardTimestamp(messageTimestamp, [])).toBe(messageTimestamp);
   });
 
-  it('uses the newest tool activity timestamp', () => {
+  it('does not redate old reply text when attached tools update', () => {
     const timestamp = resolveAssistantCardTimestamp(messageTimestamp, [
       createTool({ metadata: { updatedAt: '2026-08-16T05:04:00.000Z' } }),
     ]);
 
-    expect(timestamp.toISOString()).toBe('2026-08-16T05:04:00.000Z');
+    expect(timestamp).toBe(messageTimestamp);
   });
 
-  it('derives completion activity from start time and duration', () => {
-    const timestamp = resolveAssistantCardTimestamp(messageTimestamp, [
+  it('uses tool activity only when the message timestamp is invalid', () => {
+    const timestamp = resolveAssistantCardTimestamp(new Date(NaN), [
       createTool({
         timestamp: new Date('2026-08-16T05:00:00.000Z'),
         duration: 90_000,

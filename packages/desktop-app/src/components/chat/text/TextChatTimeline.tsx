@@ -76,6 +76,7 @@ import {
   resolveCompletedTodoProofItemFromTodo,
   resolveCompletedTodoProofItemsFromMetadata,
 } from './completedTodoProofItems';
+import { getMessageAuthor } from './messageAuthor';
 import { resolveSpeakProofAttachments } from './speakProofAttachment';
 import { shouldRequestOlderTimelineHistory } from './timelineHistoryPagination';
 import { useTextChatTimelineController } from './useTextChatTimelineController';
@@ -1025,34 +1026,8 @@ export function buildTimelineItems(
         if (stableMessageId && seenUserMessageIds.has(stableMessageId)) {
           return;
         }
-        const metadata =
-          displayMessage.metadata && typeof displayMessage.metadata === 'object'
-            ? (displayMessage.metadata as Record<string, unknown>)
-            : null;
-        const source = typeof metadata?.source === 'string' ? metadata.source : '';
-        const isEchoPlaceholder =
-          displayMessage.status === 'queued' ||
-          source === 'local_optimistic_text_send' ||
-          source === 'remote_new_chat_handoff' ||
-          source === 'remote_scoped_launch' ||
-          source === 'queued_user_message' ||
-          clientMessageId.startsWith('local-optimistic-') ||
-          clientMessageId.startsWith('remote-new-chat-') ||
-          explicitMessageId.startsWith('local-optimistic-') ||
-          explicitMessageId.startsWith('remote-new-chat-');
-        const normalizedUserText = messageText.replace(/\s+/g, ' ').trim();
-        if (
-          isEchoPlaceholder &&
-          normalizedUserText &&
-          seenUserMessageIds.has(`text:${normalizedUserText}`)
-        ) {
-          return;
-        }
         if (stableMessageId) {
           seenUserMessageIds.add(stableMessageId);
-        }
-        if (normalizedUserText) {
-          seenUserMessageIds.add(`text:${normalizedUserText}`);
         }
       }
       if (displayMessage.role === 'assistant' && messageText.length === 0) {
@@ -2255,15 +2230,14 @@ const isSameAssistantMessage = (
   if (candidate === latest) {
     return true;
   }
+  if (getMessageAuthor(candidate)?.id !== getMessageAuthor(latest)?.id) return false;
+  const candidateId = candidate.toolUseId || candidate.id;
+  const latestId = latest.toolUseId || latest.id;
+  if (candidateId && latestId) return candidateId === latestId;
   const candidateTs = toTimestampValue(candidate.timestamp);
   const latestTs = toTimestampValue(latest.timestamp);
   if (candidateTs !== null && latestTs !== null) {
     return candidateTs === latestTs;
-  }
-  const candidateId = candidate.toolUseId || (candidate as any).id || null;
-  const latestId = latest.toolUseId || (latest as any).id || null;
-  if (candidateId && latestId && candidateId === latestId) {
-    return true;
   }
   if (typeof candidate.content === 'string' && typeof latest.content === 'string') {
     return candidate.content === latest.content;
@@ -2515,6 +2489,12 @@ export const collapseAssistantTimelineItems = (
       const latestActiveMessage =
         activeAssistant?.chainEntries[activeAssistant.chainEntries.length - 1] ?? null;
       if (
+        latestActiveMessage &&
+        getMessageAuthor(latestActiveMessage)?.id !== getMessageAuthor(message)?.id
+      ) {
+        flushAssistantChain();
+      }
+      if (
         activeAssistant &&
         activeAssistant.chainEntries.some(entry =>
           isAssistantSpeakMessage(entry as SessionMessage)
@@ -2604,14 +2584,14 @@ export const filterThoughtCardsHiddenByLaterFinal = (
   const thoughtIndexesToHide = new Set<number>();
   let turnStart = 0;
   const markTurn = (endExclusive: number) => {
-    let lastAuditedFinalIndex = -1;
+    const lastAuditedFinalByAuthor = new Map<string | undefined, number>();
     for (let index = turnStart; index < endExclusive; index += 1) {
       const item = items[index];
       if (item?.type === 'message' && isAuditedRespondToUserMessage(item.data as SessionMessage)) {
-        lastAuditedFinalIndex = index;
+        lastAuditedFinalByAuthor.set(getMessageAuthor(item.data)?.id, index);
       }
     }
-    if (lastAuditedFinalIndex < 0) {
+    if (lastAuditedFinalByAuthor.size === 0) {
       return;
     }
     // Hide historical reasoning that led up to the reply. After that reply, keep only
@@ -2626,6 +2606,8 @@ export const filterThoughtCardsHiddenByLaterFinal = (
       ) {
         continue;
       }
+      const lastAuditedFinalIndex = lastAuditedFinalByAuthor.get(getMessageAuthor(item.data)?.id);
+      if (lastAuditedFinalIndex === undefined) continue;
       if (index < lastAuditedFinalIndex || !messageHasLatestActionTools(item.data)) {
         thoughtIndexesToHide.add(index);
       }
@@ -2686,7 +2668,7 @@ const fingerprintToolRecord = (tool: ToolExecutionRecord | undefined): string =>
     tool.arguments && typeof tool.arguments === 'object'
       ? (tool.arguments as Record<string, unknown>)
       : {};
-  const finalMessage = typeof rawArgs.finalMessage === 'string' ? rawArgs.finalMessage.length : 0;
+  const finalMessage = typeof rawArgs.finalMessage === 'string' ? rawArgs.finalMessage : '';
   return [
     tool.id ?? '',
     tool.isExecuting ? '1' : '0',
@@ -2705,13 +2687,25 @@ const fingerprintTimelineContent = (
 ): string => {
   const messages = session.messages ?? [];
   const tools = session.toolExecutions ?? [];
-  const messageTail = messages.slice(-4).map(message => {
-    const contentLength = typeof message.content === 'string' ? message.content.length : 0;
-    return `${message.id ?? ''}:${message.role}:${message.messageType ?? ''}:${contentLength}`;
-  });
+  // Sparse reconciliation can enrich any existing message, including with equal-length text.
+  // Lengths and a four-message tail cannot identify that change and can replay stale cards.
+  const messageFingerprint = JSON.stringify(
+    messages.map(message => [
+      message.id,
+      message.clientMessageId,
+      message.role,
+      message.messageType,
+      message.content,
+      message.timestamp,
+      message.status,
+      message.hidden,
+      message.metadata?.author,
+      message.metadata?.timelineSequence,
+    ])
+  );
   return [
     messages.length,
-    messageTail.join(','),
+    messageFingerprint,
     tools.length,
     tools.map(fingerprintToolRecord).join(','),
     options?.todos?.length ?? 0,
@@ -4187,7 +4181,11 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       }
       const turnHasFinal = displayItems
         .slice(lastUserBefore + 1, nextUserAfter)
-        .some(candidate => isAssistantFinalMessage(candidate.data as SessionMessage));
+        .some(
+          candidate =>
+            getMessageAuthor(candidate.data)?.id === getMessageAuthor(messageData)?.id &&
+            isAssistantFinalMessage(candidate.data as SessionMessage)
+        );
       if (turnHasFinal) {
         return null;
       }

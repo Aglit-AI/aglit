@@ -49,7 +49,9 @@ export const WaitResponse = memo(({ args, result, isError, _meta }: ToolResponse
     const statusLabel = isError
       ? 'Wait did not complete'
       : stillWaiting
-        ? 'Live updates'
+        ? remaining > 0
+          ? `Waiting · ${remaining}s`
+          : 'Continuing…'
         : actualSeconds !== null
           ? `Continued after ${actualSeconds.toFixed(1)}s`
           : 'Latest update';

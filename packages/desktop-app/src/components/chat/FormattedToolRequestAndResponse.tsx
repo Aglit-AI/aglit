@@ -856,23 +856,22 @@ function FormattedToolRequestAndResponseComponent({
     toolId ??
     execution.toolName ??
     'Tool';
-  const fallbackRequest = developerModeEnabled ? (
-    renderFallbackGrid(`${fallbackTitle} Request`, argsRecord, execution.isError)
-  ) : showApprovalFallback ? (
+  const fallbackRequest = showApprovalFallback && !developerModeEnabled ? (
     <ApprovalRequestFallback
       args={argsRecord}
       reason={toTrimmedString(previewMeta?.toolReason) ?? toTrimmedString(previewMeta?.reason)}
     />
   ) : (
-    renderFallbackSummary(fallbackTitle, execution.isError)
+    renderFallbackGrid(`${fallbackTitle} Request`, argsRecord, execution.isError)
   );
-  const fallbackResponse = developerModeEnabled
-    ? renderFallbackGrid(
-        `${fallbackTitle} Response`,
-        previewMeta?.result ?? result ?? {},
-        execution.isError
-      )
-    : renderFallbackSummary(fallbackTitle, execution.isError);
+  const fallbackResponse =
+    developerModeEnabled || isTimelinePreview
+      ? renderFallbackGrid(
+          `${fallbackTitle} Response`,
+          previewMeta?.result ?? result ?? {},
+          execution.isError
+        )
+      : renderFallbackSummary(fallbackTitle, execution.isError);
 
   const legacyFileActionByToolId: Record<string, string> = {
     p1_file_view: 'view',
@@ -3025,15 +3024,16 @@ export const FormattedToolRequestAndResponse = memo(
       props.sessionId ?? toTrimmedString(executionMetadata?.sessionId) ?? undefined;
     const previewContent =
       showRequest && showResponse ? (
-        hasResponseData ? (
-          <div data-tool-preview-response>
-            <FormattedToolRequestAndResponseContent {...props} showResponse={true} />
-          </div>
-        ) : (
+        <div className="space-y-2">
           <div data-tool-preview-request>
             <FormattedToolRequestAndResponseContent {...props} showResponse={false} />
           </div>
-        )
+          {hasResponseData ? (
+            <div data-tool-preview-response>
+              <FormattedToolRequestAndResponseContent {...props} showResponse={true} />
+            </div>
+          ) : null}
+        </div>
       ) : (
         <FormattedToolRequestAndResponseContent {...props} />
       );

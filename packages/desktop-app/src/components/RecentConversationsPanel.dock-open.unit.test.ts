@@ -44,6 +44,15 @@ describe('RecentConversationsPanel task promotion', () => {
       'reconciledDurableSessionKeysRef.current.set(summary.id, reconciliationKey)'
     );
   });
+
+  it('keeps search preview content aligned with live activity', () => {
+    expect(source).toContain('const matchingConversation = conversations[result.sessionId]');
+    expect(source).toContain(
+      'resolveRecentConversationPreviewParts(matchingSummary, matchingConversation)'
+    );
+    expect(source).toContain('formatRelativeTime(searchActivity)');
+    expect(source).toContain('buildSearchSnippetSegments(searchPreview)');
+  });
 });
 
 describe('RecentConversationsPanel responsive actions', () => {

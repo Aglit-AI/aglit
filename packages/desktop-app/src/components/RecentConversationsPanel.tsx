@@ -2236,6 +2236,22 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 summaries.find(summary => summary.id === result.sessionId) ??
                 visibleDisplaySummaries.find(entry => entry.summary.id === result.sessionId)
                   ?.summary;
+              const matchingConversation = conversations[result.sessionId];
+              const matchingActiveEntry = activeSessionsMap[result.sessionId];
+              const livePreviewParts = matchingSummary
+                ? resolveRecentConversationPreviewParts(matchingSummary, matchingConversation)
+                : null;
+              const searchPreview =
+                collapseDisplayText(
+                  livePreviewParts?.latestMessage || matchingSummary?.preview || ''
+                ) || result.snippet;
+              const searchActivity = matchingSummary
+                ? getLastMessageActivityMs(
+                    matchingSummary,
+                    matchingActiveEntry,
+                    matchingConversation
+                  )
+                : result.lastActivity;
               const taskLabel =
                 taskPresentation?.ticketLabel?.trim() ||
                 taskLabelFromConversationTitle(matchingSummary?.title || result.title);
@@ -2244,7 +2260,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 taskLabel,
                 collapseDisplayText(matchingSummary?.agentName || result.agentName),
                 requesterEmail,
-                formatRelativeTime(result.lastActivity),
+                formatRelativeTime(searchActivity),
               ].filter(Boolean);
               const resultDisplayTitle =
                 resolveConversationDisplayTitle({
@@ -2287,7 +2303,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                         ))}
                       </div>
                       <div className="line-clamp-1 text-xs text-neutral-600">
-                        {buildSearchSnippetSegments(result.snippet).map((segment, index) =>
+                        {buildSearchSnippetSegments(searchPreview).map((segment, index) =>
                           segment.highlighted ? (
                             <span
                               key={`highlight-${index}`}

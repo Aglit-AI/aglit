@@ -56,11 +56,13 @@ import {
 import { isToolExecutionPendingOrExecuting } from '../shared/toolExecutionStatus';
 import { TimelineToolPreviewProvider } from '../tool-previews/TimelineToolPreviewContext';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
+import { WaitPreviewBadge, isWaitPreviewExecution } from './WaitPreviewBadge';
 import { resolveAssistantCardTimestamp } from './assistantCardTimestamp';
 import {
   collectAssistantMessageAttachments,
   resolveCompletedTodoProofItemsFromMetadata,
 } from './completedTodoProofItems';
+import { getMessageAuthor } from './messageAuthor';
 import {
   decodeCodexMarkersForPlainText,
   hasMarkdown,
@@ -291,12 +293,13 @@ const isSameAssistantMessage = (
 ): boolean => {
   if (!candidate || !latest) return false;
   if (candidate === latest) return true;
+  if (getMessageAuthor(candidate)?.id !== getMessageAuthor(latest)?.id) return false;
+  const candidateId = candidate.toolUseId || candidate.id;
+  const latestId = latest.toolUseId || latest.id;
+  if (candidateId && latestId) return candidateId === latestId;
   const candidateTs = toTimestampValue(candidate.timestamp);
   const latestTs = toTimestampValue(latest.timestamp);
   if (candidateTs !== null && latestTs !== null) return candidateTs === latestTs;
-  const candidateId = candidate.toolUseId || (candidate as any).id || null;
-  const latestId = (latest as any).toolUseId || (latest as any).id || null;
-  if (candidateId && latestId && candidateId === latestId) return true;
   if (typeof candidate.content === 'string' && typeof latest.content === 'string') {
     return candidate.content === latest.content;
   }
@@ -810,8 +813,11 @@ export const MessageItem = memo(function MessageItem({
   compactSpacing = false,
 }: MessageItemProps) {
   const message = item.data;
+  const author = getMessageAuthor(message);
+  const isAgentFollowUp = message.role === 'user' && Boolean(author);
+  const isReviewerMessage = author?.role === 'reviewer';
   const tools = (message.tools || []) as ToolExecutionRecord[];
-  const isUserMessage = message.role === 'user';
+  const isUserMessage = message.role === 'user' && !isAgentFollowUp;
   const isAssistantMessage = message.role === 'assistant';
   const isSystemMessage = message.role === 'system';
   const displayTimestamp = isAssistantMessage
@@ -832,18 +838,20 @@ export const MessageItem = memo(function MessageItem({
 
   const subtasks = Array.isArray(message.subtasks) ? message.subtasks : [];
   const containerClass =
-    isAssistantMessage || isSystemMessage
+    isAssistantMessage || isSystemMessage || isAgentFollowUp
       ? compactSpacing
         ? 'flex justify-start px-1'
         : 'flex justify-start px-1 sm:px-3'
       : compactSpacing
         ? 'flex justify-end px-1'
         : 'flex justify-end px-1 sm:px-3';
-  const baseBubbleClass = isAssistantMessage
-    ? isCardInteractive
-      ? 'chat-message-assistant-plain chat-dialog-card-interactive chat-message-font w-full pl-4 pr-1 py-3 break-words relative overflow-hidden'
-      : 'chat-message-assistant-plain chat-message-font w-full pl-4 pr-1 py-3 break-words relative overflow-hidden transition-shadow'
-    : 'chat-message-user-bubble chat-message-font w-full min-w-0 max-w-[640px] rounded-3xl border px-4 py-4 break-words relative overflow-hidden';
+  const baseBubbleClass = isAgentFollowUp || isReviewerMessage
+    ? 'chat-message-font w-full max-w-[640px] rounded-xl border border-violet-200 bg-violet-50/60 px-4 py-3 break-words text-neutral-800'
+    : isAssistantMessage
+      ? isCardInteractive
+        ? 'chat-message-assistant-plain chat-dialog-card-interactive chat-message-font w-full pl-4 pr-1 py-3 break-words relative overflow-hidden'
+        : 'chat-message-assistant-plain chat-message-font w-full pl-4 pr-1 py-3 break-words relative overflow-hidden transition-shadow'
+      : 'chat-message-user-bubble chat-message-font w-full min-w-0 max-w-[640px] rounded-3xl border px-4 py-4 break-words relative overflow-hidden';
   const bubbleClass = [baseBubbleClass, isCardInteractive ? 'cursor-pointer' : '']
     .filter(Boolean)
     .join(' ');
@@ -877,15 +885,17 @@ export const MessageItem = memo(function MessageItem({
     }
   };
 
-  const iconNode = isAssistantMessage ? (
-    <Bot size={16} className="text-neutral-500" />
-  ) : isUserMessage ? (
-    <User size={16} className="text-sky-200" />
-  ) : (
-    <MessageCircle size={16} className="text-slate-400" />
-  );
+  const iconNode =
+    isAssistantMessage || isAgentFollowUp ? (
+      <Bot size={16} className="text-neutral-500" />
+    ) : isUserMessage ? (
+      <User size={16} className="text-sky-200" />
+    ) : (
+      <MessageCircle size={16} className="text-slate-400" />
+    );
 
-  const labelText = isAssistantMessage ? agentName || session.agentName : 'You';
+  const labelText =
+    author?.displayName || (isAssistantMessage ? agentName || session.agentName : 'You');
 
   const messageType = (message as any)?.messageType as 'thought' | 'message' | undefined;
   const messageMetadata =
@@ -1008,9 +1018,11 @@ export const MessageItem = memo(function MessageItem({
   const showAssistantThinkingStyle = Boolean(isThought && !isActiveThinkingAssistant);
   const thoughtClampClass = isThought ? 'line-clamp-3' : '';
   const assistantMessageTextClass = compactSpacing ? 'text-sm leading-relaxed' : 'text-sm';
-  const userMessageTextClass = compactSpacing
-    ? 'chat-message-user-text text-sm leading-relaxed'
-    : 'chat-message-user-text text-sm';
+  const userMessageTextClass = isAgentFollowUp
+    ? 'text-neutral-800 text-sm leading-relaxed'
+    : compactSpacing
+      ? 'chat-message-user-text text-sm leading-relaxed'
+      : 'chat-message-user-text text-sm';
   const assistantTextBaseClass = isFinalMessage
     ? `text-neutral-950 ${assistantMessageTextClass}`
     : showAssistantThinkingStyle
@@ -1154,6 +1166,35 @@ export const MessageItem = memo(function MessageItem({
     rawFormattedPreviewTool
   );
   const formattedPreviewKeyRef = useRef<string | null>(rawFormattedPreviewToolKey);
+  const retainedWaitPreview = useMemo(() => {
+    if (!isWaitPreviewExecution(formattedPreviewTool)) return null;
+    const index = toolPillDisplayTargets.findIndex(
+      tool =>
+        resolveToolExecutionKey(tool, 'formatted-preview') ===
+        resolveToolExecutionKey(formattedPreviewTool!, 'formatted-preview')
+    );
+    for (let previous = index - 1; previous >= 0; previous -= 1) {
+      const tool = toolPillDisplayTargets[previous];
+      if (!isWaitPreviewExecution(tool) && hasMeaningfulInlineFormattedPreview(tool)) return tool;
+    }
+    const waitTime = resolveToolExecutionTimestamp(formattedPreviewTool!);
+    if (waitTime === null) return null;
+    return (
+      [...(session.toolExecutions ?? [])]
+        .filter(
+          tool =>
+            !isWaitPreviewExecution(tool) &&
+            !isToolExecutionHiddenFromPill(tool) &&
+            hasMeaningfulInlineFormattedPreview(tool) &&
+            resolveToolExecutionTimestamp(tool) !== null &&
+            resolveToolExecutionTimestamp(tool)! <= waitTime
+        )
+        .sort(
+          (left, right) =>
+            (resolveToolExecutionTimestamp(right) ?? 0) - (resolveToolExecutionTimestamp(left) ?? 0)
+        )[0] ?? null
+    );
+  }, [formattedPreviewTool, toolPillDisplayTargets, session.toolExecutions]);
   const formattedPreviewShownAtRef = useRef<number>(rawFormattedPreviewToolKey ? Date.now() : 0);
   const userPinnedPreviewKeyRef = useRef<string | null>(null);
 
@@ -1343,6 +1384,8 @@ export const MessageItem = memo(function MessageItem({
     <div className={containerClass}>
       <div
         className={resolvedBubbleClass}
+        data-message-author={author?.id}
+        data-agent-follow-up={isAgentFollowUp || undefined}
         role={isTodoCardInteractive ? 'button' : undefined}
         tabIndex={isTodoCardInteractive ? 0 : undefined}
         onClick={isTodoCardInteractive ? handleAssistantClick : undefined}
@@ -1358,7 +1401,7 @@ export const MessageItem = memo(function MessageItem({
                 {iconNode}
                 <span
                   className={
-                    isAssistantMessage
+                    isAssistantMessage || isAgentFollowUp
                       ? 'text-neutral-700 font-semibold'
                       : isUserMessage
                         ? 'chat-message-user-text font-semibold'
@@ -1417,7 +1460,7 @@ export const MessageItem = memo(function MessageItem({
             <div
               data-prevent-assistant-dialog
               data-completed-todo-proof-card
-              className={`${isTodoCompletedOnlyCard ? '' : 'mt-3 '}rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-950`}
+              className={`${isTodoCompletedOnlyCard ? '' : 'mt-3 '}rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-700`}
             >
               <ul className="space-y-1">
                 {completedTodoProofItems.map(item => (
@@ -1431,13 +1474,13 @@ export const MessageItem = memo(function MessageItem({
                       <div>
                         <span>{item.content}</span>
                         {item.completionSummary ? (
-                          <p className="mt-1 text-[11px] leading-relaxed text-emerald-800">
+                          <p className="mt-1 text-[11px] leading-relaxed text-neutral-600">
                             {item.completionSummary}
                           </p>
                         ) : null}
                       </div>
                       {item.proofAssetPath || item.proofImagePath ? (
-                        <div className="mt-2 overflow-hidden rounded-md border border-emerald-200 bg-white/70">
+                        <div className="mt-2 overflow-hidden rounded-md border border-neutral-200 bg-white/70">
                           {item.proofMimeType?.startsWith('video/') ||
                           /\.(?:mp4|m4v|mov|webm|ogv)(?:[?#]|$)/i.test(
                             item.proofAssetPath || ''
@@ -1594,28 +1637,20 @@ export const MessageItem = memo(function MessageItem({
                 {formattedPreviewTool ? (
                   <div
                     data-prevent-assistant-dialog
-                    role="button"
-                    tabIndex={0}
-                    aria-label="Open tool details"
-                    onClick={() => onToolBadgeClick?.(formattedPreviewTool)}
-                    onKeyDown={event => {
-                      if (event.key === 'Enter' || event.key === ' ') {
-                        event.preventDefault();
-                        onToolBadgeClick?.(formattedPreviewTool);
-                      }
-                    }}
-                    className={`relative mt-3 w-full max-w-[56rem] cursor-pointer overflow-hidden rounded-[14px] text-neutral-900 focus:outline-none focus:ring-2 focus:ring-sky-400/40 ${COMPACT_TOOL_PREVIEW_HEIGHT_CLASS}`}
+                    data-timeline-tool-preview-card
+                    className={`relative mt-3 w-full max-w-[56rem] overflow-hidden rounded-[14px] text-neutral-900 ${COMPACT_TOOL_PREVIEW_HEIGHT_CLASS}`}
                   >
-                    <div className="pointer-events-none h-full overflow-hidden" aria-hidden="true">
+                    <div className="h-full overflow-hidden">
                       <TimelineToolPreviewProvider>
                         <FormattedToolRequestAndResponse
-                          execution={formattedPreviewTool}
+                          execution={retainedWaitPreview ?? formattedPreviewTool}
                           showRequest={true}
                           showResponse={true}
                           sessionId={session.id}
                         />
                       </TimelineToolPreviewProvider>
                     </div>
+                    {retainedWaitPreview && <WaitPreviewBadge execution={formattedPreviewTool} />}
                   </div>
                 ) : null}
               </>

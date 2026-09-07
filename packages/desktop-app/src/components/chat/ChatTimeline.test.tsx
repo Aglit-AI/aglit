@@ -1,4 +1,5 @@
 import type { ReactElement } from 'react';
+import type { SessionMessage } from '@aglit-ai/types';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 
@@ -255,6 +256,106 @@ const baseProps = () => ({
 });
 
 describe('ChatTimeline', () => {
+  it('keeps queued follow-ups with identical text and distinct client identities', () => {
+    const session = {
+      id: 'repeat-session',
+      agentId: 'agent-a',
+      agentName: 'Agle',
+      sessionContext: {},
+      toolExecutions: [],
+      messages: ['first', 'second', 'first'].map((clientMessageId, index) => ({
+        role: 'user',
+        content: 'Continue',
+        clientMessageId,
+        timestamp: new Date(1000 + index),
+        metadata: { source: 'queued_user_message' },
+      })),
+    };
+    const messages = buildTimelineItems(session as any).filter(item => item.data.role === 'user');
+    expect(messages.map(item => item.data.clientMessageId)).toEqual(['first', 'second']);
+  });
+
+  it('keeps different agent speakers in separate cards even at the same timestamp', () => {
+    const timestamp = new Date('2026-09-07T03:00:00Z');
+    const items = ['agent-a', 'agent-b'].map(id => ({
+      type: 'message' as const,
+      timestamp,
+      data: {
+        id,
+        role: 'assistant' as const,
+        content: `Reply from ${id}`,
+        timestamp,
+        metadata: { author: { kind: 'agent' as const, id, displayName: id } },
+      },
+    }));
+    expect(collapseAssistantTimelineItems(items).map(item => item.data.content)).toEqual([
+      'Reply from agent-a',
+      'Reply from agent-b',
+    ]);
+  });
+
+  it('does not hide another agent behind a different speakers final reply', () => {
+    const timestamp = new Date('2026-09-07T03:00:00Z');
+    const items = ['worker', 'reviewer'].map((id, index) => ({
+      type: 'message' as const,
+      timestamp,
+      data: {
+        id,
+        role: 'assistant' as const,
+        content: id,
+        timestamp,
+        messageType: index === 0 ? ('thought' as const) : ('message' as const),
+        metadata: {
+          author: { kind: 'agent' as const, id, displayName: id },
+          ...(index === 1 ? { fromRespondToUserTool: true, source: 'respond_to_user' } : {}),
+        },
+      },
+    }));
+    expect(filterThoughtCardsHiddenByLaterFinal(items)).toHaveLength(2);
+  });
+
+  it('renders reviewer input in a distinct card with its own label', async () => {
+    const timestamp = new Date('2026-09-07T03:00:00Z');
+    const { host, cleanup } = await renderTimeline(
+      <ChatTimeline
+        {...baseProps()}
+        sessionProp={
+          {
+            id: 'session-1',
+            agentId: 'test-agent',
+            agentName: 'Agle',
+            title: 'Review',
+            startTime: timestamp,
+            lastActivity: timestamp,
+            toolExecutions: [],
+            sessionContext: {},
+            messages: [
+              { id: 'human', role: 'user', content: 'Check the result', timestamp },
+              {
+                id: 'review',
+                role: 'user',
+                content: 'Please show the completed interaction.',
+                timestamp,
+                metadata: {
+                  author: { kind: 'agent', id: 'reviewer', displayName: 'Lucas (Reviewer)' },
+                },
+              },
+            ],
+          } as any
+        }
+      />
+    );
+    try {
+      const reviewer = host.querySelector('[data-agent-follow-up]');
+      expect(reviewer?.textContent).toContain('Lucas (Reviewer)');
+      expect(reviewer?.textContent).toContain('Please show the completed interaction.');
+      expect(reviewer?.textContent).not.toContain('You');
+      expect(host.textContent).toContain('Check the result');
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('bounds the incremental tool cache to the most recent executions', () => {
     const tools = Array.from({ length: TIMELINE_TOOL_CACHE_LIMIT + 5 }, (_, index) => ({
       id: `tool-${index}`,
@@ -2749,6 +2850,35 @@ describe('timeline memo cache', () => {
       arguments: { action: 'view', file_path: '/tmp/AGENTS.md' },
     },
   ];
+
+  it('refreshes equal-length edits and author changes outside the last four messages', () => {
+    const sessionMessages: SessionMessage[] = [
+      { ...messages[0] },
+      { ...messages[1], metadata: {} as Record<string, unknown> },
+      ...Array.from({ length: 5 }, (_, i) => ({
+        ...messages[1],
+        id: `later-${i}`,
+        content: `Later ${i}`,
+        timestamp: new Date(`2026-09-03T12:00:0${i + 2}.000Z`),
+      })),
+    ];
+    const session = {
+      id: 'edited-message',
+      agentId: 'test-agent',
+      agentName: 'Agle',
+      sessionContext: {},
+      messages: sessionMessages,
+      toolExecutions: [],
+    };
+    const first = getMemoizedBuiltTimelineItems(session as any);
+    sessionMessages[1].content = 'new text';
+    const second = getMemoizedBuiltTimelineItems(session as any);
+    expect(second).not.toBe(first);
+    expect(second.some(item => item.data.content === 'new text')).toBe(true);
+    sessionMessages[1].metadata = { author: { kind: 'agent', id: 'other', displayName: 'Maya' } };
+    const third = getMemoizedBuiltTimelineItems(session as any);
+    expect(third).not.toBe(second);
+  });
 
   it('reuses the built timeline when only lastActivity changes', () => {
     const session = {
