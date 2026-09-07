@@ -28,6 +28,7 @@ import { Dialog } from './Dialog';
 import { cn } from './layouts/typography';
 import { ExpandableSecureImage, ExpandableSecureVideo } from './shared/ExpandableSecureMedia';
 import { SecureAudio } from './shared/SecureMedia';
+import { SessionResourceLink, type SessionResourceScope } from './chat/live-stream/SessionResourceLink';
 
 interface MarkdownRendererProps {
   content: string;
@@ -35,6 +36,7 @@ interface MarkdownRendererProps {
   components?: Components;
   enableBreaks?: boolean;
   inlineMediaExclusions?: string[];
+  sessionResourceScope?: SessionResourceScope;
 }
 
 const listClassName = 'list-disc pl-5 space-y-1';
@@ -769,6 +771,7 @@ const MarkdownRendererInner = ({
   components,
   enableBreaks = false,
   inlineMediaExclusions = [],
+  sessionResourceScope,
 }: MarkdownRendererProps) => {
   const openExternalLink = useCallback((href: string): boolean => {
     return openExternalUrl(href);
@@ -788,6 +791,9 @@ const MarkdownRendererInner = ({
     () => ({
       ...baseComponents,
       a: ({ className, children, href, onClick, target, rel, ...props }) => {
+        if (href?.startsWith('/session-resources/')) {
+          return <SessionResourceLink href={href} scope={sessionResourceScope}>{children}</SessionResourceLink>;
+        }
         const sessionMediaKind = getSessionMediaLinkKind(href);
         if (sessionMediaKind && href && !excludedInlineMedia.has(getSessionMediaIdentity(href))) {
           return (
@@ -825,7 +831,7 @@ const MarkdownRendererInner = ({
       },
       ...components,
     }),
-    [components, excludedInlineMedia, openExternalLink]
+    [components, excludedInlineMedia, openExternalLink, sessionResourceScope]
   );
 
   const remarkPlugins = useMemo(() => {

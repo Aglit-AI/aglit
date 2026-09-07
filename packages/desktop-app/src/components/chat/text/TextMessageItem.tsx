@@ -1433,6 +1433,11 @@ export const MessageItem = memo(function MessageItem({
                 ) : isAssistantMessage && hasMarkdown(messageText) && !isThinkingAssistant ? (
                   <MarkdownRenderer
                     content={renderedContent}
+                    sessionResourceScope={{
+                      agentId: session.agentId,
+                      sessionId: session.id,
+                      workspaceId: session.sessionContext?.workspaceId,
+                    }}
                     inlineMediaExclusions={completedTodoProofItems
                       .map(item => item.proofAssetPath)
                       .filter((path): path is string => Boolean(path))}

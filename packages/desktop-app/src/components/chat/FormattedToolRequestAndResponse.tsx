@@ -2,6 +2,7 @@ import { resolveSessionAssetSrc } from '@/components/shared/SecureMedia';
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
 
 import { memo, useEffect, useMemo, useState } from 'react';
+import { TimelinePreview } from './tool-previews/TimelinePreview';
 
 import {
   LiveStream,
@@ -2996,6 +2997,7 @@ const FormattedToolRequestAndResponseContent = memo(FormattedToolRequestAndRespo
 
 export const FormattedToolRequestAndResponse = memo(
   (props: FormattedToolRequestAndResponseProps) => {
+    const isTimelinePreview = useIsTimelineToolPreview();
     const resolvePresentation = useToolPresentationStore(state => state.resolvePresentation);
     const presentation = useMemo(
       () => resolvePresentation({ execution: props.execution }),
@@ -3023,7 +3025,17 @@ export const FormattedToolRequestAndResponse = memo(
     const executionSessionId =
       props.sessionId ?? toTrimmedString(executionMetadata?.sessionId) ?? undefined;
     const previewContent =
-      showRequest && showResponse ? (
+      // A timeline card advances from request to response; it never stacks both.
+      isTimelinePreview && showRequest && showResponse ? (
+        <TimelinePreview
+          request={<FormattedToolRequestAndResponseContent {...props} showResponse={false} />}
+          response={
+            hasResponseData ? (
+              <FormattedToolRequestAndResponseContent {...props} showResponse={true} />
+            ) : null
+          }
+        />
+      ) : showRequest && showResponse ? (
         <div className="space-y-2">
           <div data-tool-preview-request>
             <FormattedToolRequestAndResponseContent {...props} showResponse={false} />
