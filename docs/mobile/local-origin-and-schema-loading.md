@@ -15,6 +15,24 @@ bundled environment references, with no unresolved `process.env` access. This
 corrects configuration delivery; effective phone endpoints still require runtime
 verification after Metro reconnects.
 
+The current Metro launcher defaults to production-shaped endpoints even without
+`--prod`. For local physical-device validation, start the existing Metro pane with
+explicit local endpoint selection and a phone-reachable canonical API origin:
+
+```sh
+AGLIT_PUBLIC_API_URL=https://app.aglit.dev/api \
+AGLIT_LOCAL_PUBLIC_API_ORIGIN=https://app.aglit.dev \
+EXPO_PUBLIC_ENVIRONMENT=development AGLIT_METRO_MAX_WORKERS=1 \
+pnpm --filter @aglit-ai/mobile-app run dev:metro-only --local-endpoints --port 8081
+```
+
+Reuse one server. If an existing server has incorrect launch-time settings, stop
+that exact owned tree and restart its existing pane; starting another launcher
+against an occupied port does not update the running process environment. After
+Metro reconnects, use normal React Native JavaScript reload and verify effective
+endpoints in the phone runtime. Source edits and debugger reconnection alone do
+not prove that an already initialized configuration module has changed.
+
 The generated tool registry stores full definitions only in `TOOL_SCHEMAS`.
 `TOOL_SCHEMAS_BY_PROVIDER` indexes those same definitions by reference. Consumers
 must treat generated definitions as shared schema data. Regenerate only this artifact
