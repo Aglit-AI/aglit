@@ -375,14 +375,15 @@ renice_matching_processes() {
 
   log "Setting nice ${nice_value} for ${label}: ${pids}"
   if [ "$dry_run" -eq 0 ]; then
+    # macOS renice -n is an increment; absolute values keep repeated runs idempotent.
     # Positive nice values are allowed for the current user and reduce contention
     # with the packaged managed app and remote stream encoder.
-    renice -n "$nice_value" -p $pids >/dev/null 2>&1 || true
+    renice "$nice_value" -p $pids >/dev/null 2>&1 || true
   fi
 }
 
 prioritize_managed_runtime() {
-  log 'Applying process priorities: keep packaged Aglit normal/high, push dev/build/simulator work lower'
+  log 'Applying process priorities: keep packaged Aglit at normal priority, push dev/build/simulator work lower'
 
   local project_pattern
   project_pattern="$(printf '%s' "$project_root" | sed -e 's/[.[\*^$()+?{}|\\]/\\&/g' -e 's#/#\\/#g')"
@@ -390,7 +391,7 @@ prioritize_managed_runtime() {
   renice_matching_processes 15 "${project_pattern}.*(node|pnpm|vite|esbuild|wrangler|workerd|tsc|expo|xcodebuild)" 'repo dev/build processes'
   renice_matching_processes 15 'node_modules/.bin/(tsc|vite|expo|wrangler)|/opt/homebrew/bin/pnpm exec (tsc|wrangler)' 'package tool runners'
   renice_matching_processes 12 'CoreSimulator|/Simulator\\.app|simctl|xcodebuild' 'simulator and native mobile processes'
-  renice_matching_processes 8 '/Applications/Google Chrome\\.app/.*Google Chrome Helper' 'Chrome helper processes'
+  renice_matching_processes 0 '/Applications/Google Chrome\\.app/.*Google Chrome Helper' 'Chrome helper processes'
 
   local packaged_pids
   packaged_pids="$(
@@ -404,11 +405,10 @@ prioritize_managed_runtime() {
     if [ "$dry_run" -eq 0 ]; then
       kill -CONT $packaged_pids 2>/dev/null || true
       if command -v sudo >/dev/null 2>&1; then
-        sudo -n renice -n -10 -p $packaged_pids >/dev/null 2>&1 ||
-          sudo -n renice -n 0 -p $packaged_pids >/dev/null 2>&1 ||
-          true
+        sudo -n renice 0 -p $packaged_pids >/dev/null 2>&1 ||
+          renice 0 -p $packaged_pids >/dev/null 2>&1 || true
       else
-        renice -n 0 -p $packaged_pids >/dev/null 2>&1 || true
+        renice 0 -p $packaged_pids >/dev/null 2>&1 || true
       fi
     fi
   fi

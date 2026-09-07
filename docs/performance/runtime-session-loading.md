@@ -945,3 +945,11 @@ the slowest observed tool request was 1,936 ms. This is improved relative to the
 reported 10–20 second requests, but does not establish near-zero latency.
 
 Cold signed-bundle recovery waits for an active generation with healthy main and remote APIs, not just the supervisor listener. Brian demonstrated that the listener can bind before the recovery generation becomes active; checking the pointer immediately caused a false deployment failure.
+
+### Recurring VM latency: inherited process priorities (2026-09-07)
+
+Agle experienced event-loop pauses up to 15.2 seconds and screen captures taking 2–5 seconds (one 12.3 seconds) while its eight-core VM had load average near 101 and was swapping. Inspection found 105 app, terminal, development, and agent processes at inherited negative priority, many at nice -20. Managed macOS installation must default to normal nice 0: priority boosts propagate to child processes and cannot isolate interactive input from tool/build work. Deployment and lean-VM scripts use absolute macOS `renice VALUE`, never `renice -n VALUE` (an increment on macOS), and do not fall back to negative priorities. Repeated maintenance must not compound priorities.
+
+Live affected current-user processes were normalized without restarting the serving generation or tunnel. Subsequent delay decreased, but Chrome independently exited/restarted during measurement, so the improvement is confounded and is not proof of ten-chat input latency. AGLE-28 remains active pending real multi-client verification.
+
+Follow-up canary configuration rollout: persisted `Nice: 0` and `AGLIT_MANAGED_APP_NICE=0` in Agle’s existing managed LaunchAgent plist without bootout/bootstrap or app restart. The currently running supervisor, generation, publisher and dev server are verified at nice 0. Local health returned HTTP 200 in 17 ms; curl against the stable device alias returned HTTP 200 in 88 ms. The active generation remained `deploy-20260907-061639-dev-base` with one generation. launchd may retain its previously loaded job definition until the next managed bootstrap/login; the saved plist and corrected deploy adapter apply normal priority when it is reloaded. This configuration-only rollout is not proof that remaining multi-client latency is resolved.

@@ -2796,7 +2796,8 @@ payload = {
     'RunAtLoad': True,
     'KeepAlive': True,
     'AbandonProcessGroup': True,
-    'Nice': int(os.environ.get('AGLIT_MANAGED_APP_NICE', '-20') or '-20'),
+    # Normal priority is inherited by tools, shells, and dev servers; never boost the whole tree.
+    'Nice': int(os.environ.get('AGLIT_MANAGED_APP_NICE', '0') or '0'),
     'EnvironmentVariables': {
         'NODE_ENV': 'production',
         'AGLIT_RUNTIME_MODE': 'production',
@@ -2811,7 +2812,7 @@ payload = {
         'AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT': '0',
         'AGLIT_MANAGED_GENERATION_NICE': os.environ.get('AGLIT_MANAGED_GENERATION_NICE') or '0',
         'AGLIT_MANAGED_APP_RENICE': os.environ.get('AGLIT_MANAGED_APP_RENICE', '1'),
-        'AGLIT_MANAGED_APP_NICE': os.environ.get('AGLIT_MANAGED_APP_NICE', '-20'),
+        'AGLIT_MANAGED_APP_NICE': os.environ.get('AGLIT_MANAGED_APP_NICE', '0'),
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
         'AGLIT_SDK_XPC_ONLY': '0',
         'AGLIT_REMOTE_ACCESS_DEVICE_NAME': device_name,
@@ -4482,7 +4483,7 @@ env.update({
     'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
     'AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT': '0',
     'AGLIT_MANAGED_APP_RENICE': env.get('AGLIT_MANAGED_APP_RENICE', '1'),
-    'AGLIT_MANAGED_APP_NICE': env.get('AGLIT_MANAGED_APP_NICE', '-20'),
+    'AGLIT_MANAGED_APP_NICE': os.environ.get('AGLIT_MANAGED_APP_NICE', '0'),
     'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
     'AGLIT_PUBLIC_API_BASE_URL': 'https://app.aglit.ai',
     'AGLIT_SDK_XPC_ONLY': '0',
@@ -4510,7 +4511,7 @@ payload.update({
     'RunAtLoad': True,
     'KeepAlive': True,
     'AbandonProcessGroup': True,
-    'Nice': int(env.get('AGLIT_MANAGED_APP_NICE', '-20') or '-20'),
+    'Nice': int(env.get('AGLIT_MANAGED_APP_NICE', '0') or '0'),
     'EnvironmentVariables': env,
     'StandardOutPath': os.path.join(log_dir, 'managed-startup.out.log'),
     'StandardErrorPath': os.path.join(log_dir, 'managed-startup.err.log'),
@@ -5942,7 +5943,8 @@ payload = {{
     'RunAtLoad': True,
     'KeepAlive': True,
     'AbandonProcessGroup': True,
-    'Nice': int(os.environ.get('AGLIT_MANAGED_APP_NICE', '-20') or '-20'),
+    # Normal priority is inherited by tools, shells, and dev servers; never boost the whole tree.
+    'Nice': int(os.environ.get('AGLIT_MANAGED_APP_NICE', '0') or '0'),
     'EnvironmentVariables': {{
         'NODE_ENV': 'production',
         'AGLIT_RUNTIME_MODE': 'production',
@@ -5957,7 +5959,7 @@ payload = {{
         'AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT': '0',
         'AGLIT_MANAGED_GENERATION_NICE': os.environ.get('AGLIT_MANAGED_GENERATION_NICE') or '0',
         'AGLIT_MANAGED_APP_RENICE': os.environ.get('AGLIT_MANAGED_APP_RENICE', '1'),
-        'AGLIT_MANAGED_APP_NICE': os.environ.get('AGLIT_MANAGED_APP_NICE', '-20'),
+        'AGLIT_MANAGED_APP_NICE': os.environ.get('AGLIT_MANAGED_APP_NICE', '0'),
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
         'AGLIT_PUBLIC_API_BASE_URL': 'https://app.aglit.ai',
         'AGLIT_SDK_XPC_ONLY': '0',
@@ -6021,7 +6023,7 @@ prioritize_managed_app() {{
   if [ "${{AGLIT_MANAGED_APP_RENICE:-1}}" != "1" ]; then
     return 0
   fi
-  target_nice="${{AGLIT_MANAGED_APP_NICE:--20}}"
+  target_nice="${{AGLIT_MANAGED_APP_NICE:-0}}"
   {{
     pgrep -f "$managed_app_path/Contents/" 2>/dev/null || true
     pgrep -f "screen-capture-helper" 2>/dev/null || true
@@ -6029,15 +6031,11 @@ prioritize_managed_app() {{
     [ -n "$app_pid" ] || continue
     taskpolicy -B -p "$app_pid" >/dev/null 2>&1 || true
     if command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
-      sudo -n renice -n "$target_nice" -p "$app_pid" >/dev/null 2>&1 ||
-        sudo -n renice -n -10 -p "$app_pid" >/dev/null 2>&1 ||
-        sudo -n renice -n -5 -p "$app_pid" >/dev/null 2>&1 ||
-        echo "Unable to elevate Aglit AI priority for pid $app_pid" >&2
+      sudo -n renice "$target_nice" -p "$app_pid" >/dev/null 2>&1 ||
+        echo "Unable to set Aglit AI priority for pid $app_pid" >&2
     else
-      renice -n "$target_nice" -p "$app_pid" >/dev/null 2>&1 ||
-        renice -n -10 -p "$app_pid" >/dev/null 2>&1 ||
-        renice -n -5 -p "$app_pid" >/dev/null 2>&1 ||
-        echo "Unable to elevate Aglit AI priority for pid $app_pid; sudo is unavailable" >&2
+      renice "$target_nice" -p "$app_pid" >/dev/null 2>&1 ||
+        echo "Unable to set Aglit AI priority for pid $app_pid; sudo is unavailable" >&2
     fi
   done
 }}
@@ -6197,7 +6195,7 @@ if [ -d {q(target_app)} ]; then
   launchctl setenv AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT 0
   launchctl setenv AGLIT_MANAGED_GENERATION_NICE {q(os.environ.get('AGLIT_MANAGED_GENERATION_NICE') or '0')}
   launchctl setenv AGLIT_MANAGED_APP_RENICE {q(os.environ.get('AGLIT_MANAGED_APP_RENICE', '1'))}
-  launchctl setenv AGLIT_MANAGED_APP_NICE {q(os.environ.get('AGLIT_MANAGED_APP_NICE', '-20'))}
+  launchctl setenv AGLIT_MANAGED_APP_NICE {q(os.environ.get('AGLIT_MANAGED_APP_NICE', '0'))}
   launchctl setenv AGLIT_SKIP_STARTUP_RUNTIME_ENSURE 1
   launchctl setenv AGLIT_PUBLIC_API_BASE_URL https://app.aglit.ai
   launchctl setenv AGLIT_PROXY_DUMMY_TOKEN local-signed-proxy
@@ -6211,7 +6209,7 @@ if [ -d {q(target_app)} ]; then
     echo "Managed LaunchAgent plist is missing after rollback; refusing to launch unmanaged app with open -na." >&2
   fi
   if [ "${{AGLIT_MANAGED_APP_RENICE:-1}}" = "1" ]; then
-    target_nice="${{AGLIT_MANAGED_APP_NICE:--20}}"
+    target_nice="${{AGLIT_MANAGED_APP_NICE:-0}}"
     {{
       pgrep -f {q(target_app + '/Contents/')} 2>/dev/null || true
       pgrep -f "screen-capture-helper" 2>/dev/null || true
@@ -6219,15 +6217,11 @@ if [ -d {q(target_app)} ]; then
       [ -n "$app_pid" ] || continue
       taskpolicy -B -p "$app_pid" >/dev/null 2>&1 || true
       if command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
-        sudo -n renice -n "$target_nice" -p "$app_pid" >/dev/null 2>&1 ||
-          sudo -n renice -n -10 -p "$app_pid" >/dev/null 2>&1 ||
-          sudo -n renice -n -5 -p "$app_pid" >/dev/null 2>&1 ||
-          echo "Unable to elevate Aglit AI priority for pid $app_pid" >&2
+        sudo -n renice "$target_nice" -p "$app_pid" >/dev/null 2>&1 ||
+          echo "Unable to set Aglit AI priority for pid $app_pid" >&2
       else
-        renice -n "$target_nice" -p "$app_pid" >/dev/null 2>&1 ||
-          renice -n -10 -p "$app_pid" >/dev/null 2>&1 ||
-          renice -n -5 -p "$app_pid" >/dev/null 2>&1 ||
-          echo "Unable to elevate Aglit AI priority for pid $app_pid; sudo is unavailable" >&2
+        renice "$target_nice" -p "$app_pid" >/dev/null 2>&1 ||
+          echo "Unable to set Aglit AI priority for pid $app_pid; sudo is unavailable" >&2
       fi
     done
   fi
@@ -9113,7 +9107,7 @@ env.update({
     'AGLIT_REMOTE_ACCESS_TUNNEL_DIAGNOSTICS': '1',
     'AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT': '0',
     'AGLIT_MANAGED_APP_RENICE': env.get('AGLIT_MANAGED_APP_RENICE', '1'),
-    'AGLIT_MANAGED_APP_NICE': env.get('AGLIT_MANAGED_APP_NICE', '-20'),
+    'AGLIT_MANAGED_APP_NICE': os.environ.get('AGLIT_MANAGED_APP_NICE', '0'),
     'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
     'AGLIT_PUBLIC_API_BASE_URL': 'https://app.aglit.ai',
     'AGLIT_SDK_XPC_ONLY': '0',
@@ -9141,7 +9135,7 @@ payload.update({
     'RunAtLoad': True,
     'KeepAlive': True,
     'AbandonProcessGroup': True,
-    'Nice': int(env.get('AGLIT_MANAGED_APP_NICE', '-20') or '-20'),
+    'Nice': int(env.get('AGLIT_MANAGED_APP_NICE', '0') or '0'),
     'EnvironmentVariables': env,
     'StandardOutPath': os.path.join(log_dir, 'managed-startup.out.log'),
     'StandardErrorPath': os.path.join(log_dir, 'managed-startup.err.log'),
@@ -10563,7 +10557,8 @@ payload = {{
     'RunAtLoad': True,
     'KeepAlive': True,
     'AbandonProcessGroup': True,
-    'Nice': int(os.environ.get('AGLIT_MANAGED_APP_NICE', '-20') or '-20'),
+    # Normal priority is inherited by tools, shells, and dev servers; never boost the whole tree.
+    'Nice': int(os.environ.get('AGLIT_MANAGED_APP_NICE', '0') or '0'),
     'EnvironmentVariables': {{
         'NODE_ENV': 'production',
         'AGLIT_RUNTIME_MODE': 'production',
@@ -10578,7 +10573,7 @@ payload = {{
         'AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT': '0',
         'AGLIT_MANAGED_GENERATION_NICE': os.environ.get('AGLIT_MANAGED_GENERATION_NICE') or '0',
         'AGLIT_MANAGED_APP_RENICE': os.environ.get('AGLIT_MANAGED_APP_RENICE', '1'),
-        'AGLIT_MANAGED_APP_NICE': os.environ.get('AGLIT_MANAGED_APP_NICE', '-20'),
+        'AGLIT_MANAGED_APP_NICE': os.environ.get('AGLIT_MANAGED_APP_NICE', '0'),
         'AGLIT_SKIP_STARTUP_RUNTIME_ENSURE': '1',
         'AGLIT_PUBLIC_API_BASE_URL': 'https://app.aglit.ai',
         'AGLIT_SDK_XPC_ONLY': '0',
@@ -10642,7 +10637,7 @@ prioritize_managed_app() {{
   if [ "${{AGLIT_MANAGED_APP_RENICE:-1}}" != "1" ]; then
     return 0
   fi
-  target_nice="${{AGLIT_MANAGED_APP_NICE:--20}}"
+  target_nice="${{AGLIT_MANAGED_APP_NICE:-0}}"
   {{
     pgrep -f "$managed_app_path/Contents/" 2>/dev/null || true
     pgrep -f "screen-capture-helper" 2>/dev/null || true
@@ -10650,15 +10645,11 @@ prioritize_managed_app() {{
     [ -n "$app_pid" ] || continue
     taskpolicy -B -p "$app_pid" >/dev/null 2>&1 || true
     if command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
-      sudo -n renice -n "$target_nice" -p "$app_pid" >/dev/null 2>&1 ||
-        sudo -n renice -n -10 -p "$app_pid" >/dev/null 2>&1 ||
-        sudo -n renice -n -5 -p "$app_pid" >/dev/null 2>&1 ||
-        echo "Unable to elevate Aglit AI priority for pid $app_pid" >&2
+      sudo -n renice "$target_nice" -p "$app_pid" >/dev/null 2>&1 ||
+        echo "Unable to set Aglit AI priority for pid $app_pid" >&2
     else
-      renice -n "$target_nice" -p "$app_pid" >/dev/null 2>&1 ||
-        renice -n -10 -p "$app_pid" >/dev/null 2>&1 ||
-        renice -n -5 -p "$app_pid" >/dev/null 2>&1 ||
-        echo "Unable to elevate Aglit AI priority for pid $app_pid; sudo is unavailable" >&2
+      renice "$target_nice" -p "$app_pid" >/dev/null 2>&1 ||
+        echo "Unable to set Aglit AI priority for pid $app_pid; sudo is unavailable" >&2
     fi
   done
 }}
@@ -10815,7 +10806,7 @@ if [ -d {q(target_app)} ]; then
   launchctl setenv AGLIT_ENABLE_WORKSPACE_START_STREAM_HEARTBEAT 0
   launchctl setenv AGLIT_MANAGED_GENERATION_NICE {q(os.environ.get('AGLIT_MANAGED_GENERATION_NICE') or '0')}
   launchctl setenv AGLIT_MANAGED_APP_RENICE {q(os.environ.get('AGLIT_MANAGED_APP_RENICE', '1'))}
-  launchctl setenv AGLIT_MANAGED_APP_NICE {q(os.environ.get('AGLIT_MANAGED_APP_NICE', '-20'))}
+  launchctl setenv AGLIT_MANAGED_APP_NICE {q(os.environ.get('AGLIT_MANAGED_APP_NICE', '0'))}
   launchctl setenv AGLIT_SKIP_STARTUP_RUNTIME_ENSURE 1
   launchctl setenv AGLIT_PUBLIC_API_BASE_URL https://app.aglit.ai
   launchctl setenv AGLIT_PROXY_DUMMY_TOKEN local-signed-proxy
@@ -10829,7 +10820,7 @@ if [ -d {q(target_app)} ]; then
     echo "Managed LaunchAgent plist is missing after rollback; refusing to launch unmanaged app with open -na." >&2
   fi
   if [ "${{AGLIT_MANAGED_APP_RENICE:-1}}" = "1" ]; then
-    target_nice="${{AGLIT_MANAGED_APP_NICE:--20}}"
+    target_nice="${{AGLIT_MANAGED_APP_NICE:-0}}"
     {{
       pgrep -f {q(target_app + '/Contents/')} 2>/dev/null || true
       pgrep -f "screen-capture-helper" 2>/dev/null || true
@@ -10837,15 +10828,11 @@ if [ -d {q(target_app)} ]; then
       [ -n "$app_pid" ] || continue
       taskpolicy -B -p "$app_pid" >/dev/null 2>&1 || true
       if command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
-        sudo -n renice -n "$target_nice" -p "$app_pid" >/dev/null 2>&1 ||
-          sudo -n renice -n -10 -p "$app_pid" >/dev/null 2>&1 ||
-          sudo -n renice -n -5 -p "$app_pid" >/dev/null 2>&1 ||
-          echo "Unable to elevate Aglit AI priority for pid $app_pid" >&2
+        sudo -n renice "$target_nice" -p "$app_pid" >/dev/null 2>&1 ||
+          echo "Unable to set Aglit AI priority for pid $app_pid" >&2
       else
-        renice -n "$target_nice" -p "$app_pid" >/dev/null 2>&1 ||
-          renice -n -10 -p "$app_pid" >/dev/null 2>&1 ||
-          renice -n -5 -p "$app_pid" >/dev/null 2>&1 ||
-          echo "Unable to elevate Aglit AI priority for pid $app_pid; sudo is unavailable" >&2
+        renice "$target_nice" -p "$app_pid" >/dev/null 2>&1 ||
+          echo "Unable to set Aglit AI priority for pid $app_pid; sudo is unavailable" >&2
       fi
     done
   fi
