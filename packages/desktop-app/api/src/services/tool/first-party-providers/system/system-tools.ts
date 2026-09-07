@@ -3,7 +3,7 @@
  * Provides core system functionality for agent operations
  */
 
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -107,6 +107,8 @@ import {
   setSessionPendingApproval,
   setSessionTitle,
   wasSessionFinalized,
+  clearFinalizedFlag,
+  clearClarificationFlag,
 } from '../../../chat/chat-orchestrator-service';
 import { PendingUserMessageService } from '../../../chat/pending-user-message-service';
 import { persistSessionTerminalState } from '../../../chat/session-lifecycle-state-service';
@@ -119,6 +121,7 @@ import {
 } from '../../../core/desktop-automation-service';
 import { SessionManager } from '../../../core/session-manager';
 import { FileStorageManager } from '../../../core/file-storage-manager';
+import { WorkspaceReviewers } from '../../../task/workspace-reviewers';
 import { WindowRecordingService } from '../../../core/window/window-recording-service';
 import { AgentSyncService } from '../../../default/agent-sync-service';
 import {
@@ -454,7 +457,12 @@ export class SystemToolsProvider {
     this.anywhereAccessTool = new AnywhereAccessTool();
     this.completionProofVerifier = new CompletionProofVerifier(
       this.agentService,
-      () => this.toolsProviderService
+      () => this.toolsProviderService,
+      undefined,
+      undefined,
+      undefined,
+      workspaceId =>
+        new WorkspaceReviewers(container.resolve(FileStorageManager)).selected(workspaceId)
     );
 
     // Consolidated tools
@@ -567,7 +575,8 @@ export class SystemToolsProvider {
     const proofMimeType = options.proofMimeType?.trim().toLowerCase();
     const hasVideoProof = Boolean(
       proofAssetUri &&
-        (proofMimeType?.startsWith('video/') || /\.(?:mp4|mov|m4v|webm)(?:$|[?#])/i.test(proofAssetUri))
+      (proofMimeType?.startsWith('video/') ||
+        /\.(?:mp4|mov|m4v|webm)(?:$|[?#])/i.test(proofAssetUri))
     );
     const verdict = await this.completionProofVerifier.verify({
       kind: 'todo',
@@ -587,6 +596,13 @@ export class SystemToolsProvider {
       missingEvidence: verdict.missingEvidence,
     });
     if (verdict.verdict === 'pass') {
+      this.recordCompletionProofPass(
+        options.agentId,
+        options.sessionId,
+        options.todoId,
+        options.todoContent,
+        verdict
+      );
       const agent = await this.agentService.getAgent(options.agentId).catch(() => null);
       await this.agentService.sendTodoCompletedPushNotification(
         options.agentId,
@@ -651,6 +667,7 @@ export class SystemToolsProvider {
       sourceAgentId: agentId,
       sourceSessionId: options.sessionId,
       itemId: options.task.id,
+      workspaceId: typeof taskRecord.workspaceId === 'string' ? taskRecord.workspaceId : undefined,
       title: options.task.name,
       completionClaim,
       proofImageAssetUri: options.proofImageAssetUri,
@@ -663,6 +680,16 @@ export class SystemToolsProvider {
       reason: verdict.reason,
       missingEvidence: verdict.missingEvidence,
     });
+    if (verdict.verdict === 'pass') {
+      this.recordCompletionProofPass(
+        agentId,
+        options.sessionId,
+        options.task.id,
+        options.task.name,
+        verdict
+      );
+      return;
+    }
     const followUp = formatActionableCompletionProofFollowUp(verdict);
     if (!followUp) {
       console.info('[SystemTools] Completion proof verifier error is observational only', {
@@ -698,6 +725,40 @@ export class SystemToolsProvider {
       .join('\n');
   }
 
+  private recordCompletionProofPass(
+    agentId: string,
+    sessionId: string | undefined,
+    itemId: string,
+    title: string,
+    verdict: CompletionProofVerdict
+  ): void {
+    if (!sessionId || !verdict.reviewer) return;
+    const { sessionPath } = this.ensureSessionPaths(agentId, sessionId);
+    const id = `review-${createHash('sha256')
+      .update(JSON.stringify([sessionId, itemId, verdict.reviewer, verdict.reason]))
+      .digest('hex')
+      .slice(0, 24)}`;
+    if (
+      readRecentSessionTimelineEntries(sessionPath, { limit: 80 }).some(
+        entry => (entry.metadata as Record<string, unknown> | undefined)?.clientMessageId === id
+      )
+    )
+      return;
+    const message = {
+      role: 'assistant' as const,
+      content: `Reviewed “${title}”: ${verdict.reason}`,
+      timestamp: new Date().toISOString(),
+      metadata: {
+        messageType: 'message',
+        source: 'completion_proof_review',
+        clientMessageId: id,
+        author: verdict.reviewer,
+      },
+    };
+    appendSessionTimelineEntry(sessionPath, message);
+    emitEventToSession(sessionId, { type: 'message_added', message });
+  }
+
   private async sendCompletionProofFollowUp(options: {
     kind: 'todo' | 'task';
     itemId: string;
@@ -711,7 +772,15 @@ export class SystemToolsProvider {
     }
 
     const missing = options.verdict.missingEvidence.map(item => item.trim()).filter(Boolean);
-    const dedupeKey = [options.kind, options.itemId, options.verdict.reason, ...missing].join(':');
+    const dedupeKey = [
+      options.sessionId,
+      options.verdict.reviewId,
+      options.verdict.reviewer?.id,
+      options.kind,
+      options.itemId,
+      options.verdict.reason,
+      ...missing,
+    ].join(':');
     if (this.completionProofFollowUpsSent.has(dedupeKey)) return;
     this.completionProofFollowUpsSent.add(dedupeKey);
     while (this.completionProofFollowUpsSent.size > 256) {
@@ -726,14 +795,13 @@ export class SystemToolsProvider {
       const result = await this.toolsProviderService.executeTool(
         'p1_chat',
         {
-          action: 'send_message',
+          action: 'queue_message',
           message,
           agent_id: options.agentId,
           session_id: options.sessionId,
           focus: false,
-          completion_mode: 'queued',
           resume_inactive_session: true,
-          client_message_id: `completion-proof-follow-up-${randomUUID()}`,
+          client_message_id: `completion-proof-follow-up-${createHash('sha256').update(dedupeKey).digest('hex')}`,
           x_aglit_ai_tool_reason: 'Request better completion proof',
           x_aglit_ai_risk_score: 10,
         },
@@ -744,6 +812,7 @@ export class SystemToolsProvider {
           hiddenFromConversation: false,
           metadata: {
             completionProofFollowUp: true,
+            reviewerAuthor: options.verdict.reviewer,
             userInitiated: true,
             sourceKind: options.kind,
             sourceItemId: options.itemId,
@@ -3543,6 +3612,10 @@ export class SystemToolsProvider {
         followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
         bugs,
       };
+      // Relay/proof work above can await for seconds. Re-check at the actual handoff,
+      // not just at entry, so a follow-up arriving during that work keeps this turn alive.
+      const lateFollowUp = this.consumePendingHandoffInput(context?.sessionId);
+      if (lateFollowUp) return lateFollowUp;
       // A completed response ends this provider turn. The next user message starts a new
       // invocation against the same persisted provider thread. Keeping respond_to_user blocked
       // on a synthetic "manual" approval left providers alive indefinitely, replayed completed
@@ -6065,8 +6138,8 @@ export class SystemToolsProvider {
       typeof sessionConfig?.title === 'string' ? sessionConfig.title.trim() : '';
     const alreadyLinked = Boolean(
       linkedTaskId ||
-        (typeof sessionConfig?.taskId === 'string' && sessionConfig.taskId.trim()) ||
-        (typeof sessionConfig?.ticketId === 'string' && sessionConfig.ticketId.trim())
+      (typeof sessionConfig?.taskId === 'string' && sessionConfig.taskId.trim()) ||
+      (typeof sessionConfig?.ticketId === 'string' && sessionConfig.ticketId.trim())
     );
     const keepExistingTitle =
       Boolean(existingTitle) &&
@@ -8121,6 +8194,25 @@ export class SystemToolsProvider {
     return pendingEntry;
   }
 
+  private consumePendingHandoffInput(sessionId?: string): CallToolResult | null {
+    if (!sessionId) return null;
+    const messages = container.resolve(PendingUserMessageService).consumeAll(sessionId);
+    if (!messages.length) return null;
+    const message = messages.join('\n\n');
+    clearFinalizedFlag(sessionId);
+    clearClarificationFlag(sessionId);
+    return {
+      content: [
+        {
+          type: 'text',
+          text: `[INSTRUCTIONS] Follow-ups arrived before the handoff. Handle every queued message below in arrival order; distinguish agent feedback from human direction. Continue in this same session.\n\n${message}`,
+        },
+      ],
+      isError: false,
+      _meta: { x_aglit_user_msg: message, x_aglit_tool_skipped_for_user_message: true },
+    };
+  }
+
   private async waitForUserReply(
     pendingEntry: PendingApprovalEntry,
     context: ToolExecutionContext,
@@ -8137,16 +8229,6 @@ export class SystemToolsProvider {
         console.warn('[SystemTools] Failed to consume queued follow-up for waiting reply:', error);
         return '';
       }
-    };
-    const appendUniqueFollowUp = (current: string, next: string): string => {
-      const leftover = next.trim();
-      if (!leftover) {
-        return current;
-      }
-      if (!current || current === leftover || current.includes(leftover)) {
-        return current || leftover;
-      }
-      return `${current}\n\n${leftover}`;
     };
 
     let userMessage = consumeQueuedFollowUps();
@@ -8174,13 +8256,15 @@ export class SystemToolsProvider {
         throw error;
       }
       resolutionStatus = resolution.status;
-      userMessage = resolution.entry?.message?.trim() ?? '';
+      // The mailbox is authoritative and preserves separate identical messages. The
+      // approval text is only a fallback for older transports that do not enqueue.
+      userMessage = consumeQueuedFollowUps() || resolution.entry?.message?.trim() || '';
       if (resolution.status !== 'approved' || !userMessage) {
         // The follow-up may have been queued after this waiter was already consumed.
         userMessage = consumeQueuedFollowUps();
       }
     }
-    userMessage = appendUniqueFollowUp(userMessage, consumeQueuedFollowUps());
+    userMessage = [userMessage, consumeQueuedFollowUps()].filter(Boolean).join('\n\n');
     if (!userMessage) {
       return this.createErrorResult(
         resolutionStatus === 'rejected'
@@ -8226,6 +8310,8 @@ export class SystemToolsProvider {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    const queuedFollowUp = this.consumePendingHandoffInput(context?.sessionId);
+    if (queuedFollowUp) return queuedFollowUp;
     const detectCutoff = args.detect_cutoff !== false;
     const sessionId =
       (typeof args.sessionId === 'string' && args.sessionId.trim()) ||

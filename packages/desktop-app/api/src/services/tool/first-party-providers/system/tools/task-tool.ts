@@ -27,6 +27,7 @@ import {
 
 import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { TaskService } from '../../../../task/task-service';
+import { WorkspaceReviewers } from '../../../../task/workspace-reviewers';
 import {
   getConfiguredTaskAgentId,
   TaskSchedulerService,
@@ -693,7 +694,16 @@ export class TaskTool extends BaseTool {
 
     try {
       const storageManager = container.resolve(FileStorageManager);
-      const workspaceScope = await resolveWorkspaceScope(storageManager, inputArgs, context);
+      const workspaceScope = await resolveWorkspaceScope(
+        storageManager,
+        {
+          ...inputArgs,
+          ...(action === 'get_reviewers' || action === 'set_reviewers'
+            ? { workspaceId: inputArgs.workspace_id }
+            : {}),
+        },
+        context
+      );
       const inferredAgentWorkspaceId =
         (workspaceScope.workspaceId && workspaceScope.workspaceIdSource !== 'default') ||
         !context?.agentId
@@ -724,6 +734,26 @@ export class TaskTool extends BaseTool {
 
       // Exhaustive switch ensures all actions are handled
       switch (typedAction) {
+        case 'get_reviewers':
+        case 'set_reviewers': {
+          const workspaceId = inputArgs.workspace_id?.trim();
+          if (!workspaceId) return this.createErrorResult('workspace_id is required.');
+          const reviewers = new WorkspaceReviewers(storageManager);
+          const configuration =
+            typedAction === 'get_reviewers'
+              ? await reviewers.get(workspaceId)
+              : await reviewers.save(
+                  workspaceId,
+                  inputArgs.reviewers ?? [],
+                  inputArgs.default_reviewer_id ?? ''
+                );
+          return this.createSuccessResult(
+            { success: true, action: typedAction, configuration },
+            typedAction === 'get_reviewers'
+              ? 'Loaded workspace reviewers.'
+              : 'Saved workspace reviewers.'
+          );
+        }
         case 'create':
           return await this.createTask(scopedArgs);
         case 'create_ephemeral_browser_link_task':

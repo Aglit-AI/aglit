@@ -2,6 +2,7 @@ p1_task:
   displayName: Task
   description: Unified automation task management. Use action="continue" before creating or delegating overlapping complex, recovery, bug-fix, or repeated work so unfinished task chats receive follow-ups instead of duplicate tasks. Use action="get_active_count" before starting additional concurrent work; when it reports more than five active runs, prefer enqueueing to prevent computer overload, while allowing an explicitly user-required task to start immediately. For multi-step work, create explicit subtasks with parentTaskId and blockedByTaskIds only after continuation search is not a strong match, so progress and dependencies are visible on the Tasks page.
   x_aglit_ai_autoexecute:
+    - get_reviewers
     - get
     - get_active_count
     - list
@@ -230,6 +231,8 @@ p1_task:
             additionalProperties: false
     oneOf:
       - $ref: ./create.yaml#/$defs/P1TaskCreateInput
+      - $ref: ./reviewers.yaml#/$defs/P1TaskGetReviewersInput
+      - $ref: ./reviewers.yaml#/$defs/P1TaskSetReviewersInput
       - $ref: ./update.yaml#/$defs/P1TaskUpdateInput
       - $ref: ./delete.yaml#/$defs/P1TaskDeleteInput
       - $ref: ./clone.yaml#/$defs/P1TaskCloneInput
@@ -259,6 +262,8 @@ p1_task:
     discriminator:
       propertyName: action
       mapping:
+        get_reviewers: ./reviewers.yaml#/$defs/P1TaskGetReviewersInput
+        set_reviewers: ./reviewers.yaml#/$defs/P1TaskSetReviewersInput
         create: ./create.yaml#/$defs/P1TaskCreateInput
         update: ./update.yaml#/$defs/P1TaskUpdateInput
         delete: ./delete.yaml#/$defs/P1TaskDeleteInput
@@ -440,6 +445,8 @@ p1_task:
         additionalProperties: false
     oneOf:
       - $ref: ./create.yaml#/$defs/P1TaskCreateOutput
+      - $ref: ./reviewers.yaml#/$defs/P1TaskGetReviewersOutput
+      - $ref: ./reviewers.yaml#/$defs/P1TaskSetReviewersOutput
       - $ref: ./update.yaml#/$defs/P1TaskUpdateOutput
       - $ref: ./delete.yaml#/$defs/P1TaskDeleteOutput
       - $ref: ./clone.yaml#/$defs/P1TaskCloneOutput

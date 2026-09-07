@@ -17,6 +17,8 @@ import {
   readRecentSessionTimelineEntries,
 } from '../chat/session-timeline-log';
 import { loadConversationHistory } from '../tool/first-party-providers/system/tools/chat-history-service';
+import { DEFAULT_REVIEWER, reviewerAuthor, type SelectedReviewer } from './workspace-reviewers';
+import type { MessageAuthor } from '@aglit-ai/types/generated/runtime-api-types';
 
 export const COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT = [
   'You are the Completion Proof Verifier. You are a strict, read-only evidence reviewer.',
@@ -40,6 +42,7 @@ export const COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT = [
 export type CompletionProofKind = 'todo' | 'task';
 
 export type CompletionProofVerificationRequest = {
+  workspaceId?: string;
   kind: CompletionProofKind;
   sourceAgentId: string;
   sourceSessionId?: string;
@@ -51,6 +54,8 @@ export type CompletionProofVerificationRequest = {
 };
 
 export type CompletionProofVerdict = {
+  reviewer?: MessageAuthor;
+  reviewId?: string;
   verdict: 'pass' | 'fail' | 'error';
   reason: string;
   missingEvidence: string[];
@@ -58,6 +63,7 @@ export type CompletionProofVerdict = {
 };
 
 export type CompletionProofSourceContext = {
+  workspaceId?: string;
   sessionId: string;
   userRequests: string[];
   todos: string[];
@@ -136,15 +142,18 @@ const resolveCompletionProofSessionPaths = (
 };
 
 const loadSourceUserRequests = (sessionPath: string): string[] => {
+  const isHumanRequest = (entry: { role: string; metadata?: Record<string, unknown> }) =>
+    entry.role === 'user' &&
+    (entry.metadata?.author as { kind?: string } | undefined)?.kind !== 'agent';
   const firstUser = readFirstSessionTimelineMatches(sessionPath, {
     limit: 1,
     roles: ['user'],
-    predicate: entry => entry.role === 'user',
+    predicate: isHumanRequest,
   })[0];
   const recentUsers = readRecentSessionTimelineEntries(sessionPath, {
     limit: COMPLETION_PROOF_SOURCE_REQUEST_LIMIT,
     roles: ['user'],
-    predicate: entry => entry.role === 'user',
+    predicate: isHumanRequest,
     newestFirst: false,
   });
   const distinct: string[] = [];
@@ -211,8 +220,23 @@ export const loadCompletionProofSourceContext = (
       request.sourceAgentId,
       sessionId
     );
+    let workspaceId: string | undefined;
+    for (const sessionPath of candidatePaths) {
+      try {
+        const config = JSON.parse(
+          fs.readFileSync(path.join(sessionPath, 'session-config.json'), 'utf8')
+        );
+        if (typeof config.workspaceId === 'string' && config.workspaceId.trim()) {
+          workspaceId = config.workspaceId.trim();
+          break;
+        }
+      } catch {
+        /* Older sessions can lack a persisted workspace. */
+      }
+    }
     return {
       sessionId,
+      ...(workspaceId ? { workspaceId } : {}),
       userRequests: timelinePath ? loadSourceUserRequests(timelinePath) : [],
       todos: loadSourceTodoSummaries(candidatePaths),
     };
@@ -446,10 +470,13 @@ export class CompletionProofVerifier {
     private readonly reviewerSessionHasHistory: (
       agentId: string,
       sessionId: string
-    ) => boolean = hasCompletionProofVerifierSessionHistory
+    ) => boolean = hasCompletionProofVerifierSessionHistory,
+    private readonly loadReviewer: (
+      workspaceId?: string
+    ) => Promise<SelectedReviewer> = async () => ({ ...DEFAULT_REVIEWER })
   ) {}
 
-  verify(request: CompletionProofVerificationRequest): Promise<CompletionProofVerdict> {
+  async verify(request: CompletionProofVerificationRequest): Promise<CompletionProofVerdict> {
     // The bounded reviewer is enabled by default now that it is serialized, deduplicated, and
     // tool-less. Operators retain an explicit emergency kill switch without requiring every
     // managed runtime to carry an enable flag.
@@ -461,7 +488,19 @@ export class CompletionProofVerifier {
       });
     }
     const sourceContext = this.loadSourceContext(request);
+    let reviewer: SelectedReviewer;
+    try {
+      reviewer = await this.loadReviewer(request.workspaceId ?? sourceContext?.workspaceId);
+    } catch (error) {
+      return {
+        verdict: 'error',
+        reason: `Could not load workspace reviewer: ${error instanceof Error ? error.message : String(error)}`,
+        missingEvidence: [],
+      };
+    }
     const key = [
+      JSON.stringify(reviewer),
+      request.sourceAgentId,
       request.kind,
       request.itemId,
       request.completionClaim,
@@ -478,7 +517,12 @@ export class CompletionProofVerifier {
     if (cached) this.recentVerdicts.delete(key);
     const existing = this.inFlight.get(key);
     if (existing) return existing;
-    const pending = this.enqueue(() => this.runVerification(request, sourceContext))
+    const pending = this.enqueue(() => this.runVerification(request, sourceContext, reviewer))
+      .then(verdict => ({
+        ...verdict,
+        reviewer: reviewerAuthor(reviewer),
+        reviewId: createHash('sha256').update(key).digest('hex'),
+      }))
       .then(verdict => {
         this.recentVerdicts.set(key, {
           expiresAt: Date.now() + COMPLETION_PROOF_VERDICT_CACHE_TTL_MS,
@@ -507,7 +551,8 @@ export class CompletionProofVerifier {
 
   private async runVerification(
     request: CompletionProofVerificationRequest,
-    sourceContext?: CompletionProofSourceContext
+    sourceContext: CompletionProofSourceContext | undefined,
+    reviewer: SelectedReviewer
   ): Promise<CompletionProofVerdict> {
     const toolsProvider = this.getToolsProvider();
     if (!toolsProvider) {
@@ -558,18 +603,30 @@ export class CompletionProofVerifier {
     // next proof attempt is reviewed in this same session, while unrelated items never share
     // reviewer context. Do not inherit the source chat's locked Codex settings: a quota/429
     // there would make the reviewer return no JSON, which used to spam a static follow-up.
+    const reviewerScope =
+      reviewer.workspaceId ||
+      reviewer.id !== DEFAULT_REVIEWER.id ||
+      reviewer.instructions ||
+      reviewer.name !== DEFAULT_REVIEWER.name
+        ? JSON.stringify(reviewer)
+        : '';
     const reviewerItemKey = createHash('sha256')
-      .update(`${request.sourceAgentId}:${request.kind}:${request.itemId}`)
+      .update(`${request.sourceAgentId}:${request.kind}:${request.itemId}${reviewerScope}`)
       .digest('hex')
       .slice(0, 24);
     const verifierSessionId = `proof-verifier-${request.kind}-${reviewerItemKey}`;
     const verifierAgent = this.agentService.registerEphemeralAgent(
       {
-        id: 'completion-proof-verifier',
-        name: 'Task Proof Validator',
+        id: reviewerAuthor(reviewer).id,
+        name: reviewerAuthor(reviewer).displayName,
         hidden: true,
         toolIds: [],
-        systemPrompt: COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT,
+        systemPrompt: [
+          COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT,
+          ...(reviewer.instructions
+            ? [`Workspace review guidance:\n${reviewer.instructions}`]
+            : []),
+        ].join('\n\n'),
       } as AgentConfig,
       { ttlMs: 10 * 60 * 1000 }
     );

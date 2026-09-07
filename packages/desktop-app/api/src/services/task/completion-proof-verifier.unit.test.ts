@@ -33,6 +33,53 @@ describe('CompletionProofVerifier', () => {
     jest.restoreAllMocks();
   });
 
+  it('selects the source workspace reviewer and invalidates verdicts when guidance changes', async () => {
+    process.env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER = 'true';
+    const profile = {
+      id: 'qa',
+      name: 'Quality',
+      instructions: 'Check ordering.',
+      workspaceId: 'workspace-a',
+    };
+    const loadReviewer = jest.fn().mockImplementation(async () => ({ ...profile }));
+    const verifier = new CompletionProofVerifier(
+      {} as any,
+      () => undefined,
+      undefined,
+      () => ({
+        sessionId: 'source-session',
+        workspaceId: 'workspace-a',
+        userRequests: [],
+        todos: [],
+      }),
+      undefined,
+      loadReviewer
+    );
+    const run = jest
+      .spyOn(verifier as any, 'runVerification')
+      .mockResolvedValue({ verdict: 'pass', reason: 'Verified', missingEvidence: [] });
+    const request = {
+      kind: 'task' as const,
+      sourceAgentId: 'source-agent',
+      itemId: 'task-1',
+      title: 'Check ordering',
+      completionClaim: 'Done',
+    };
+    const first = await verifier.verify(request);
+    expect(loadReviewer).toHaveBeenCalledWith('workspace-a');
+    expect(first.reviewer).toMatchObject({ displayName: 'Quality (Reviewer)', role: 'reviewer' });
+    await verifier.verify(request);
+    expect(run).toHaveBeenCalledTimes(1);
+    profile.instructions = 'Check replay after reconnect.';
+    await verifier.verify(request);
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(run).toHaveBeenLastCalledWith(
+      request,
+      expect.anything(),
+      expect.objectContaining({ instructions: profile.instructions })
+    );
+  });
+
   it('is enabled by default and supports an explicit false kill switch', () => {
     delete process.env.AGLIT_ENABLE_COMPLETION_PROOF_VERIFIER;
     expect(isCompletionProofVerifierEnabled()).toBe(true);
@@ -105,6 +152,12 @@ describe('CompletionProofVerifier', () => {
     const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tempUserData);
     try {
       ensureSessionTimeline(sessionPath);
+      appendSessionTimelineEntry(sessionPath, {
+        role: 'user',
+        content: 'Old reviewer feedback is not a human requirement.',
+        metadata: { author: { kind: 'agent', id: 'reviewer', displayName: 'Song (Reviewer)' } },
+        timestamp: new Date().toISOString(),
+      } as any);
       appendSessionTimelineEntry(sessionPath, {
         role: 'user',
         content: 'Fix blank browser previews in the real app.',
@@ -341,7 +394,7 @@ describe('CompletionProofVerifier', () => {
       expect(registerEphemeralAgent).toHaveBeenCalledWith(
         expect.objectContaining({
           id: 'completion-proof-verifier',
-          name: 'Task Proof Validator',
+          name: 'Song (Reviewer)',
           hidden: true,
           toolIds: [],
           systemPrompt: COMPLETION_PROOF_VERIFIER_SYSTEM_PROMPT,

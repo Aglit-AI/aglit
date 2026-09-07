@@ -36,6 +36,7 @@ import {
 import { ChatInputPanel } from '../components/chat/shared/ChatInputPanel';
 import { TaskBoardPanel, buildTaskIssueKeyMap } from '../components/tasks/TaskBoardPanel';
 import { TaskListPanel } from '../components/tasks/TaskListPanel';
+import { WorkspaceReviewersDialog } from '../components/tasks/WorkspaceReviewersDialog';
 import {
   pickDistinctTaskUpdate,
   sanitizeTaskPresentationText,
@@ -2079,6 +2080,7 @@ export const TasksPage = React.memo(function TasksPage() {
   const newMiniChatPromiseRef = React.useRef<Promise<void> | null>(null);
   const [mobileTaskSearchOpen, setMobileTaskSearchOpen] = React.useState(false);
   const [tasksDisplaySettingsOpen, setTasksDisplaySettingsOpen] = React.useState(false);
+  const [reviewersOpen, setReviewersOpen] = React.useState(false);
   const [showOnlyCurrentUserTasks, setShowOnlyCurrentUserTasks] = React.useState(() => {
     if (typeof window === 'undefined') return false;
     return window.localStorage.getItem(TASKS_ONLY_CURRENT_USER_STORAGE_KEY) === 'true';
@@ -2698,9 +2700,7 @@ export const TasksPage = React.memo(function TasksPage() {
       const promise = getRuntimeAPI()
         .initSession({
           agentId: taskAgentId,
-          ...(selectedWorkspaceTaskScopeId
-            ? { workspaceId: selectedWorkspaceTaskScopeId }
-            : {}),
+          ...(selectedWorkspaceTaskScopeId ? { workspaceId: selectedWorkspaceTaskScopeId } : {}),
           userInitiated: true,
           focus: false,
         })
@@ -3317,6 +3317,17 @@ export const TasksPage = React.memo(function TasksPage() {
                   role="dialog"
                   aria-label="Task display settings"
                 >
+                  <button
+                    type="button"
+                    className="w-full rounded-lg p-2 text-left text-sm font-semibold hover:bg-neutral-50 disabled:opacity-50"
+                    disabled={!selectedWorkspaceTaskScopeId}
+                    onClick={() => {
+                      setTasksDisplaySettingsOpen(false);
+                      setReviewersOpen(true);
+                    }}
+                  >
+                    Workspace reviewers
+                  </button>
                   <label className="flex cursor-pointer items-start gap-3 rounded-lg p-2 hover:bg-neutral-50">
                     <input
                       type="checkbox"
@@ -3373,6 +3384,15 @@ export const TasksPage = React.memo(function TasksPage() {
               </a>
             </div>
           </div>
+          {reviewersOpen && selectedWorkspaceTaskScopeId && (
+            <WorkspaceReviewersDialog
+              key={`${taskDeviceId}:${selectedWorkspaceTaskScopeId}:${taskAgentId}`}
+              workspaceId={selectedWorkspaceTaskScopeId}
+              deviceId={taskDeviceId}
+              agentId={taskAgentId}
+              onClose={() => setReviewersOpen(false)}
+            />
+          )}
           <section className="relative min-h-0 min-w-0 max-w-full flex-1 overflow-hidden">
             {tasksView === 'board' ? (
               <TaskBoardPanel
